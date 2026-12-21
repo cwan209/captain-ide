@@ -36,8 +36,8 @@ struct AgentsSection {
     permission_mode: Option<AgentMode>,
 }
 
-/// `agents.permissionMode`: how a run whose role sets no mode of its own (a worker, a trial
-/// variant) handles a call no rule covers.
+/// `agents.permissionMode`: how a run handles a call no rule covers. `auto`: every role, the ones
+/// that never ask included. `acceptEdits`: workers ask; Captain, leaders and verifiers keep `dontAsk`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentMode {
@@ -45,7 +45,8 @@ pub enum AgentMode {
     /// in Needs you (Luke 12/20: "所有任务都弄成 Auto Mode").
     #[default]
     Auto,
-    /// Every such call asks the person in Needs you (the behaviour before 12/20).
+    /// A worker's such call asks the person in Needs you; roles that never ask refuse it (the
+    /// behaviour before 12/20).
     AcceptEdits,
 }
 
@@ -267,16 +268,21 @@ pub fn apply(
         // ~175k tokens a turn instead of ~47k (Mac mini 12/21).
         add_tool(&mut policy, "ToolSearch");
     }
-    // Captain, leaders and verifiers run in dontAsk: they never ask, and auto would only add a
-    // classifier that can approve what their lock refuses (an unapproved connector tool).
-    if policy.permission_mode.is_none() {
-        policy.permission_mode = Some(cfg.mode.permission_mode());
-    }
-    // dontAsk refuses every MCP call no rule allows, so Captain, leaders and verifiers would see
-    // the person's tools and never run one. A hook lets their lookups through; a write (a mail,
-    // a Drive file) can't be taken back and nobody watches these roles, so it stays refused.
-    // Auto mode's classifier judges a worker's calls, writes included.
-    if user_mcp && policy.permission_mode == Some(PermissionMode::DontAsk) {
+    // A role that sets dontAsk (Captain, leaders, verifiers, plan checks) runs unattended. With
+    // agents.permissionMode auto it runs in auto too (Luke 12/21: "所有的 agents 默认改为 auto
+    // mode"): its --tools list, deny rules, read-only sandbox and drafts-only writes still hold,
+    // and what no rule covers goes to the classifier instead of being refused. acceptEdits keeps
+    // the old split: workers ask, these roles never do.
+    let unattended = policy.permission_mode == Some(PermissionMode::DontAsk);
+    policy.permission_mode = Some(match policy.permission_mode {
+        Some(PermissionMode::DontAsk) if cfg.mode == AgentMode::Auto => PermissionMode::Auto,
+        Some(m) => m,
+        None => cfg.mode.permission_mode(),
+    });
+    // The person's MCP tools in an unattended role: lookups run, writes are refused. dontAsk would
+    // refuse them all; auto's classifier would judge a sent mail or a changed Drive file with
+    // nobody watching, and those can't be taken back. A worker's are left to its mode.
+    if user_mcp && unattended {
         policy.gate_user_mcp = Some(true);
     }
     policy
@@ -377,7 +383,7 @@ mod tests {
     }
 
     #[test]
-    fn permission_mode_defaults_to_auto_and_never_overrides_a_role() {
+    fn every_role_defaults_to_auto_and_accept_edits_restores_the_old_split() {
         let home = tempfile::tempdir().unwrap();
         let run = |cfg: &AgentConfig, mode| {
             let p = RunPolicy {
@@ -390,7 +396,11 @@ mod tests {
         assert_eq!(run(&cfg, None), Some(PermissionMode::Auto));
         assert_eq!(
             run(&cfg, Some(PermissionMode::DontAsk)),
-            Some(PermissionMode::DontAsk)
+            Some(PermissionMode::Auto)
+        );
+        assert_eq!(
+            run(&cfg, Some(PermissionMode::Plan)),
+            Some(PermissionMode::Plan)
         );
 
         std::fs::write(
@@ -401,6 +411,10 @@ mod tests {
         let cfg = AgentConfig::load(home.path());
         assert!(cfg.errors.is_empty(), "{:?}", cfg.errors);
         assert_eq!(run(&cfg, None), Some(PermissionMode::AcceptEdits));
+        assert_eq!(
+            run(&cfg, Some(PermissionMode::DontAsk)),
+            Some(PermissionMode::DontAsk)
+        );
 
         // A typo drops the section (reported) and keeps the default.
         std::fs::write(
@@ -437,7 +451,12 @@ mod tests {
         assert_eq!(p.no_user_mcp, Some(false));
         assert_eq!(p.claude_ai_connectors, Some(true));
         assert_eq!(p.allowed_tools.unwrap(), ["Bash", "Skill", "ToolSearch"]);
-        assert_eq!(p.gate_user_mcp, Some(true));
+        assert_eq!(p.permission_mode, Some(PermissionMode::Auto));
+        assert_eq!(
+            p.gate_user_mcp,
+            Some(true),
+            "auto keeps the MCP write guard"
+        );
 
         // Auto mode's classifier judges a worker's MCP calls: no blanket allow.
         let p = apply(

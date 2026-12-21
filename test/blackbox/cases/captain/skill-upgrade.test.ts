@@ -1,8 +1,9 @@
 // The plan's prose step (12/20) is a rule in the task-sizing skill. The daemon writes that
 // skill once and keeps a file the person edited; a file still byte-for-byte an earlier default
 // is brought up to date, else an install made before the rule never gets it. Rust daemon only:
-// the frozen TS daemon never rewrites the file. Later edits to the default (criteria one per line)
-// are taken out first, so EARLIER stays the 12/20 default that skills.rs lists.
+// the frozen TS daemon never rewrites the file. Later edits to the default (criteria one per line,
+// talking new work through first, handing complex plans to the tree's leader) are taken out first, so
+// EARLIER stays the 12/20 default that skills.rs lists.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -11,6 +12,8 @@ import { IMPL, REPO_ROOT, closeAllWorlds, realDaemonAvailable, world } from '../
 afterEach(closeAllWorlds);
 
 const RULE = "write the plan's prose";
+/** In today's default only: Captain hands a complex plan to the tree's leader (12/21). */
+const NEWEST = 'capi run start <root> --role leader';
 const CURRENT = readFileSync(
   join(REPO_ROOT, 'rust/crates/captain-daemon/src/domains/captain/task_sizing.md'),
   'utf8',
@@ -22,9 +25,35 @@ const ONE_PER_LINE =
  * The default as shipped until 12/20: today's without the one-per-line rule and without the prose
  * step (Luke 12/20).
  */
+/** Added 12/21 (the tree's leader writes a complex plan); skills.rs swaps the old block back the same way. */
+const OWN_PLANS = (() => {
+  const old = readFileSync(
+    join(
+      REPO_ROOT,
+      'rust/crates/captain-daemon/src/domains/captain/testdata/task_sizing_complex_1221.md',
+    ),
+    'utf8',
+  );
+  const start = CURRENT.indexOf('Do: create the top-level task without `--phase`');
+  const end = CURRENT.indexOf('### When the person split it themselves', start);
+  if (start < 0 || end < 0) throw new Error('task_sizing.md lost the leader-plans paragraph');
+  return `${CURRENT.slice(0, start)}${old}${CURRENT.slice(end)}`;
+})();
+/** Added 12/21 (talk new work through before creating tasks); skills.rs takes it out the same way. */
+const WITHOUT_TALK = (() => {
+  const start = OWN_PLANS.indexOf('## Talk it through first');
+  const end = OWN_PLANS.indexOf("## The person's", start);
+  if (start < 0 || end < 0) throw new Error('task_sizing.md lost the talk-first section');
+  return `${OWN_PLANS.slice(0, start)}${OWN_PLANS.slice(end)}`
+    .replace('started now),\n  with no talk first.', 'started now).')
+    .replace('"write the plan": the complex', '"plan it": the complex')
+    .replace(' If the scope is still unclear, talk it through\n  first as above.', '');
+})();
 const EARLIER = (() => {
-  if (!CURRENT.includes(ONE_PER_LINE)) throw new Error('task_sizing.md lost the one-per-line rule');
-  const base = CURRENT.replace(ONE_PER_LINE, '');
+  if (!WITHOUT_TALK.includes(ONE_PER_LINE)) {
+    throw new Error('task_sizing.md lost the one-per-line rule');
+  }
+  const base = WITHOUT_TALK.replace(ONE_PER_LINE, '');
   const start = base.indexOf(RULE);
   const end = base.indexOf('Then run\n', start) + 'Then run\n'.length;
   return `${base.slice(0, start)}run\n${base.slice(end)}`
@@ -66,7 +95,7 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
           .map((e) => String(e['text']));
       await until('the first message', () => inputs().length >= 1);
       expect(readFileSync(skill, 'utf8')).toBe(after);
-      expect(inputs()[0]?.includes(RULE)).toBe(after === CURRENT);
+      expect(inputs()[0]?.includes(NEWEST)).toBe(after === CURRENT);
     });
   },
 );

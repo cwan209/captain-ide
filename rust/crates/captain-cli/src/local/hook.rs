@@ -95,6 +95,13 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
             }
             return Ok(0);
         }
+        if args.get(1).is_some_and(|a| a == "--writes-only") {
+            let dir = args.get(2).map_or("", String::as_str);
+            if let Some(out) = super::hook_writes::output(&payload, dir) {
+                let _ = ctx.out.write_all(out.as_bytes());
+            }
+            return Ok(0);
+        }
         let locked = args.get(1).is_some_and(|a| a == "--sandbox-locked");
         if let Some(out) = pre_tool_use_output(&payload, locked) {
             let _ = ctx.out.write_all(out.as_bytes());

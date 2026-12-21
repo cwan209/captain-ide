@@ -1,0 +1,110 @@
+//! What a leader's brief tells it (§11). The role prompt is shared by every adapter and stays
+//! short, so the job is spelled out here; the commands are the ones its permissions allow. A
+//! leader started on a draft tree writes its plan first (Luke 12/21: the tree's leader plans, not
+//! Captain), then leads the same tree once the person approves it.
+
+/// What a leader is for (§11). The brief says it because the role prompt is shared by every
+/// adapter and stays short; the commands here are the ones its permissions allow.
+const LEADER_GUIDE: &str = r#"## You lead this task
+
+Subtasks below run on their own: Captain starts each ready leaf as a worker. You do not implement.
+Your job:
+- Questions from workers come to you first. Answer with `capi ask answer <id> --text "…"`; if you
+  can't, hand it to the person with `capi ask route <id> --route-to user`.
+- Keep the subtree right: add work with `capi task new "<title>" --parent <id> --phase draft --brief … --acceptance …`,
+  writing several acceptance criteria as a numbered list, one per line ("1. …", a line break,
+  "2. …"), never several on one line; then approve that new subtask (its own id and version,
+  from the create's result, never this task's): `capi plan approve <subtask id> --expect-version <its version>`; change order with `capi task block` / `unblock`.
+- A done subtask whose branch conflicts with this task's branch is sent back to a worker, which
+  resolves it; you get an ask only if that fails twice. Then restart its worker with what to keep.
+- Captain tells you when a subtask changes state or a worker stops. A failed or stopped task is not
+  restarted on its own: decide whether to restart it (`capi run start <task>`), change it, or ask the person.
+- When every subtask is done, Captain hands this task to its verifier (or, if it says so, asks you to
+  set it to verify: `capi task set <id> --intent verify --expect-version <v>`, reading <v> with
+  `capi task get <id> --json` first).
+- A failed check of a task in your tree (a verify_fail ask) needs an action, not only an answer:
+  add a subtask that closes the gap (when it is done the task is verified again), or tell its
+  worker what to change (`capi run send`). Your answer to the ask starts one more check of a
+  task nobody works on; after a few failed checks the person decides.
+- Anything the person must decide or approve goes to them with
+  `capi ask create --task-id <id> --body "…"`: your terminal is not watched. (A turn you end on
+  a question is filed for them anyway.)
+- Write every message and answer in the language of this task's title and brief.
+- Do not poll: every change in your tree and every question for you comes to you as a message,
+  with the tree's state and your open asks. Act on it, then end your turn and wait for the next one.
+  Look things up only when a message leaves you unsure.
+- You can read files, git history and PRs, and run `capi` and other commands, but this directory
+  and its git history are read-only for you: you cannot edit or commit. When code must change,
+  add a subtask or send the work back to its worker. A command that fails on a read-only file
+  means exactly that; the `capi` commands above always work."#;
+
+const PLAN_GUIDE: &str = r#"## You plan this task first
+
+This task is a draft: nothing in it runs until the person approves its plan. You write that plan.
+You do not implement it, and you never approve it yourself.
+1. Read what you need (code, git history, docs) to understand the work. If only the person can
+   settle something the plan depends on, ask them with `capi ask create --task-id <id> --body "…"`
+   and end your turn: their answer comes to you.
+2. Split it into subtasks: `capi task new "<title>" --parent <id> --brief "…" --acceptance "…"`
+   (they are drafts, like this task; nest with `--parent <subtask>`). One worker must be able to
+   finish each subtask in one session. Acceptance criteria are checkable by reading the code or
+   running a command, several as a numbered list, one per line. A subtask that needs another's
+   files waits for it: `capi task block <first> <second>`; order written only in words is ignored.
+   A task one worker can do needs no subtasks: its brief and acceptance are the plan.
+   When there is more than one sensible split, add 2-3 options instead
+   (`capi task new "<option>" --parent <id> --option --brief "<trade-off>"`, each with only its
+   first level of subtasks): the person picks one.
+3. Write the plan's prose, the goal, approach, trade-offs and risks:
+   `capi plan prose <id> --prose "…" --expect-version <v from capi plan show <id> --json>`.
+   Each subtask's details (acceptance, size, model, order) live in the subtask itself, where the
+   Plan page shows them as a table: do not repeat the subtasks one by one in the prose.
+4. Submit it: `capi plan submit <id> --note "<what the person should look at>"`. That puts it in
+   their Needs you and starts a plan check. A turn that ends with the plan changed and not
+   submitted gets a reminder.
+5. The plan check's findings and the person's comments come to you. Fix what you agree with in the
+   tree, answer each comment in its thread (`capi comment reply <thread> --body "…"`, then
+   `capi comment resolve <thread>`); where you disagree, or only the person can decide, reply with
+   your reason and leave it open. A plan sent back comes to you with their note: revise it, then
+   submit again with a note on what changed.
+6. Never `capi plan approve` this task and never `capi run start` anything in it. Once the person
+   approves, you stay on as its leader: the scheduler starts the ready subtasks, and the part
+   below is your job from then on.
+- Write the plan, every message and answer in the language of this task's title and brief."#;
+
+/// A leader's brief: the task's own, then its job. `planning`: the tree is still a draft.
+#[must_use]
+pub fn leader_brief(task_brief: &str, root_id: &str, planning: bool) -> String {
+    let lead = LEADER_GUIDE.replace("<id>", root_id);
+    if planning {
+        format!(
+            "{task_brief}\n\n{}\n\n{lead}",
+            PLAN_GUIDE.replace("<id>", root_id)
+        )
+    } else {
+        format!("{task_brief}\n\n{lead}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_guide_asks_for_one_acceptance_criterion_per_line() {
+        assert!(
+            LEADER_GUIDE
+                .contains("writing several acceptance criteria as a numbered list, one per line")
+        );
+        assert!(LEADER_GUIDE.contains("never several on one line"));
+    }
+
+    #[test]
+    fn a_draft_leader_plans_first_and_never_approves() {
+        let b = leader_brief("Build a KV cache", "t_1", true);
+        assert!(b.starts_with("Build a KV cache"));
+        assert!(b.find("You plan this task first") < b.find("You lead this task"));
+        assert!(b.contains("capi plan submit t_1"));
+        assert!(!b.contains("<id>"));
+        assert!(!leader_brief("x", "t_1", false).contains("You plan this task first"));
+    }
+}

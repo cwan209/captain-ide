@@ -116,6 +116,7 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
           env: {
             CAPTAIN_WEB_PORT: '0',
             CAPTAIN_CHROME: CHROME ?? '',
+            CAPTAIN_BROWSER_HEADED: '0',
             CAPTAIN_TEST_BROWSER_HOST_RULES: 'MAP blocked.test 127.0.0.1',
           },
         });
@@ -262,6 +263,7 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
           agents: { worker: 'captain-exec' },
           env: {
             CAPTAIN_CHROME: CHROME ?? '',
+            CAPTAIN_BROWSER_HEADED: '0',
             CAPTAIN_TEST_BROWSER_HOST_RULES: 'MAP blocked.test 127.0.0.1',
           },
         });
@@ -321,7 +323,7 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
       try {
         const w = await world({
           agents: { worker: 'captain-exec' },
-          env: { CAPTAIN_CHROME: CHROME ?? '' },
+          env: { CAPTAIN_CHROME: CHROME ?? '', CAPTAIN_BROWSER_HEADED: '0' },
         });
         const { task: mine } = await w.capJson<{ task: Task }>`task new ${'Mine'}`;
         const { task: theirs } = await w.capJson<{ task: Task }>`task new ${'Theirs'}`;

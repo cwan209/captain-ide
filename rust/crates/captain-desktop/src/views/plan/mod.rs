@@ -10,6 +10,7 @@ pub mod edits;
 pub mod fetch;
 pub mod labels;
 pub mod model;
+pub mod table;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod bar;

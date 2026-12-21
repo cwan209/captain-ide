@@ -84,7 +84,7 @@ fn keys() -> [(&'static str, &'static str, &'static str); 14] {
         (
             "browser.headed",
             t!("浏览器显示窗口", "Show browser window"),
-            t!("否（后台跑）", "No (runs in background)"),
+            t!("是（显示窗口）", "Yes (shows a window)"),
         ),
         (
             "browser.maxRunning",
@@ -239,7 +239,7 @@ impl Settings {
     #[must_use]
     pub fn browser_headed(&self) -> bool {
         self.get("browser.headed")
-            .is_some_and(|r| !r.default && r.value == t!("是", "Yes"))
+            .is_none_or(|r| r.default || r.value == t!("是", "Yes"))
     }
 }
 

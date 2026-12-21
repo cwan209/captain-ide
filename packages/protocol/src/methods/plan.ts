@@ -126,8 +126,9 @@ export const planMethods = defineMethods('plan', {
     /** The open review: a new one, or the one already open (submitting twice files one). */
     result: z.object({ ask: AskSchema }),
     mutates: true,
-    // Plans for the user to review come from Captain (or the user marking their own); a leader's drafts are its own to approve.
-    perm: { user: 'any', captain: 'any' },
+    // Plans for the user to review come from Captain (or the user marking their own), or from the leader writing its
+    // draft tree's plan (1.31.0, Luke 12/21); a leader's drafts under an approved tree are its own to approve.
+    perm: { user: 'any', captain: 'any', leader: 'subtree' },
     cli: {
       positional: ['id'],
       fileArgs: ['note'],

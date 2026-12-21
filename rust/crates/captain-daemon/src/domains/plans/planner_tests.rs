@@ -1,0 +1,137 @@
+#![allow(clippy::many_single_char_names)]
+//! Luke 12/21: a draft tree's plan is written by its leader, not Captain. The leader started on
+//! the draft (its brief: `scheduler/leader_guide.rs`) submits like Captain, hears the send-back and the person's
+//! comments, cannot approve anything before the person does, and leads the tree after.
+
+use captain_core::RunRole;
+use captain_core::domains::tasks::SetLeaderParams;
+use captain_protocol::ErrorCode;
+use serde_json::{Value, json};
+
+use crate::domain::CallOptions;
+use crate::testkit::{Harness, RunCall, settle};
+
+fn sent_to(h: &Harness, run: &str) -> Vec<String> {
+    h.runs
+        .calls()
+        .into_iter()
+        .filter_map(|c| match c {
+            RunCall::Send(to, t) if to == run => Some(t),
+            _ => None,
+        })
+        .collect()
+}
+
+fn to_captain(h: &Harness) -> Vec<String> {
+    h.runs
+        .calls()
+        .into_iter()
+        .filter_map(|c| match c {
+            RunCall::Relay(t) | RunCall::Notify(t) => Some(t),
+            _ => None,
+        })
+        .collect()
+}
+
+async fn as_leader(h: &Harness, l: &crate::caller::Caller, method: &str, params: Value) -> Value {
+    h.call_as(l, method, params, CallOptions::default())
+        .await
+        .unwrap_or_else(|e| panic!("{method}: {e:?}"))
+}
+
+#[tokio::test]
+async fn the_draft_trees_leader_writes_and_submits_its_plan() {
+    let h = Harness::new(true).await;
+    let root = h
+        .ok(
+            "task.create",
+            json!({"title": "KV cache", "brief": "b", "acceptance": "a", "phase": "draft"}),
+        )
+        .await["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // `run.start --role leader` on the draft (the runs domain is not in this harness): a live
+    // leader run on the tree, recorded as its leader.
+    let l = h.agent(RunRole::Leader, Some(&root));
+    let run = l.run.as_ref().unwrap().id.clone();
+    let p = SetLeaderParams {
+        id: root.clone(),
+        run_id: run.clone(),
+    };
+    h.store
+        .command_as("system", |c, ctx| c.task_set_leader(ctx, &p))
+        .unwrap();
+
+    let child = as_leader(
+        &h,
+        &l,
+        "task.create",
+        json!({"title": "engine", "brief": "b", "acceptance": "a", "parentId": root, "phase": "draft"}),
+    )
+    .await["task"]
+        .clone();
+    // Nothing is approved before the person approves the whole plan.
+    let e = h
+        .call_as(
+            &l,
+            "plan.approve",
+            json!({"id": child["id"], "expectVersion": child["version"]}),
+            CallOptions::default(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::Forbidden);
+    // Like Captain, it cannot submit subtasks without prose.
+    let e = h
+        .call_as(
+            &l,
+            "plan.submit",
+            json!({"id": root}),
+            CallOptions::default(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.code, ErrorCode::Validation);
+    as_leader(
+        &h,
+        &l,
+        "plan.setProse",
+        json!({"id": root, "prose": "### Goal\nship it", "expectVersion": 0}),
+    )
+    .await;
+    let review = as_leader(&h, &l, "plan.submit", json!({"id": root})).await["ask"].clone();
+    assert_eq!(review["kind"], "plan_review");
+
+    // The person's comment and send-back go to the leader, not Captain.
+    h.ok(
+        "comment.add",
+        json!({"taskId": child["id"], "field": "brief", "quote": "b", "body": "which b?"}),
+    )
+    .await;
+    h.domains.comments.flush().await;
+    settle().await;
+    h.ok(
+        "ask.answer",
+        json!({"id": review["id"], "text": "too coarse"}),
+    )
+    .await;
+    settle().await;
+    let heard = sent_to(&h, &run).join("\n");
+    assert!(heard.contains("which b?"), "{heard}");
+    assert!(heard.contains("too coarse"), "{heard}");
+    assert!(
+        !to_captain(&h)
+            .iter()
+            .any(|t| t.contains("which b?") || t.contains("too coarse")),
+        "Captain heard it too"
+    );
+
+    // Approved: the same leader leads it, no second one.
+    let v = h.ok("task.get", json!({"id": root})).await["task"]["version"].clone();
+    h.ok("plan.approve", json!({"id": root, "expectVersion": v}))
+        .await;
+    settle().await;
+    let task = h.ok("task.get", json!({"id": root})).await;
+    assert_eq!(task["task"]["leaderRunId"], json!(run));
+}

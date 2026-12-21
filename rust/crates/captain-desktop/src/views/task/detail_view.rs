@@ -1,11 +1,13 @@
 //! The task's detail beside its terminal, drawn from [`super::detail::Detail`]. Only the
-//! status mark takes a status colour; text is body or muted grey.
+//! status mark and the verdict take a colour; text is body or muted grey; task names are links.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, div};
+use gpui_kit::{AnyElement, App, ClickEvent, SharedString, TestSupportExt as _, div};
 
-use super::detail::{Detail, Evidence};
+use super::detail::{Detail, Evidence, TaskRef};
+use crate::app::nav;
+use crate::app::routes::{Route, TaskTab};
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
@@ -18,6 +20,54 @@ fn line(id: &'static str, text: String, tone: Tone, cx: &App) -> AnyElement {
         .text_color(tone.hsla(cx))
         .child(text)
         .into_any_element()
+}
+
+/// `⇠ 等 [A]、[B]`: each task name opens its page (Luke 12/21).
+fn task_refs(id: &'static str, head: &str, tail: &str, refs: &[TaskRef], cx: &App) -> AnyElement {
+    let names: Vec<&str> = refs.iter().map(|r| r.title.as_str()).collect();
+    let mut row = h_flex()
+        .id(id)
+        .test_support()
+        .aria_label(SharedString::from(format!(
+            "{head}{}{tail}",
+            names.join(t!("、", ", "))
+        )))
+        .flex_wrap()
+        .text_xs()
+        .text_color(Tone::Muted.hsla(cx))
+        .child(head.to_owned());
+    for (i, r) in refs.iter().enumerate() {
+        let to = r.id.clone();
+        let sep = if i + 1 < refs.len() {
+            t!("、", ", ")
+        } else {
+            ""
+        };
+        row = row.child(
+            div()
+                .id(SharedString::from(format!("{id}-{}", r.id)))
+                .text_color(Tone::Text.hsla(cx))
+                .cursor_pointer()
+                .hover(gpui_kit::Styled::underline)
+                .on_click(move |_: &ClickEvent, _, cx| {
+                    let to = Route::Task {
+                        id: to.clone(),
+                        tab: TaskTab::Work,
+                    };
+                    nav::go(to, cx);
+                })
+                .test_support()
+                .aria_label(SharedString::from(r.title.clone()))
+                .child(r.title.clone()),
+        );
+        if !sep.is_empty() {
+            row = row.child(sep);
+        }
+    }
+    if !tail.is_empty() {
+        row = row.child(tail.to_owned());
+    }
+    row.into_any_element()
 }
 
 fn section(id: &'static str, head: &str, body: &str, cx: &App) -> Option<AnyElement> {
@@ -74,20 +124,13 @@ pub fn detail_view(x: &Detail, cx: &App) -> AnyElement {
     if !x.meta.is_empty() {
         rows.push(line("detail-meta", x.meta.clone(), Tone::Muted, cx));
     }
-    if let Some(w) = &x.wave {
-        rows.push(line("detail-wave", w.clone(), Tone::Muted, cx));
-    }
     if !x.waits.is_empty() {
-        let t = tf!("⇠ 等 {}", "⇠ waits for {}", x.waits.join(t!("、", ", ")));
-        rows.push(line("detail-waits", t, Tone::Muted, cx));
+        let head = t!("⇠ 等 ", "⇠ waits for ");
+        rows.push(task_refs("detail-waits", head, "", &x.waits, cx));
     }
     if !x.holds.is_empty() {
-        let t = tf!(
-            "⇢ {} 在等它",
-            "⇢ {} wait for it",
-            x.holds.join(t!("、", ", "))
-        );
-        rows.push(line("detail-holds", t, Tone::Muted, cx));
+        let tail = t!(" 在等它", " wait for it");
+        rows.push(task_refs("detail-holds", "⇢ ", tail, &x.holds, cx));
     }
     if let Some((kind, text)) = &x.evidence {
         // A failed check is shown, not asked: its Needs-you card is the red one.
@@ -96,12 +139,17 @@ pub fn detail_view(x: &Detail, cx: &App) -> AnyElement {
             Evidence::Bad => Tone::Caution,
             Evidence::Checking => Tone::Muted,
         };
-        rows.push(line(
-            "detail-evidence",
-            tf!("证据 {text}", "Evidence {text}"),
-            tone,
-            cx,
-        ));
+        // Say who judged: "Evidence PASS" read as if it came from nowhere (Luke 12/21).
+        let by = x
+            .judged_by
+            .as_deref()
+            .map_or_else(String::new, |b| tf!("（{b} 判定）", " (by {b})"));
+        let text = if *kind == Evidence::Checking {
+            text.clone()
+        } else {
+            tf!("验收 {text}{by}", "Verified {text}{by}")
+        };
+        rows.push(line("detail-evidence", text, tone, cx));
     }
     if let Some(r) = &x.run {
         rows.push(line("detail-run", r.clone(), Tone::Muted, cx));
