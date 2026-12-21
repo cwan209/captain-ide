@@ -66,6 +66,8 @@ pub struct PlanReviews {
     subs: Mutex<Vec<Subscription>>,
     /// Draft trees Captain was reminded to submit, with the tree's change time then.
     reminded: Mutex<HashMap<String, String>>,
+    /// Times the person sent each tree's plan back: a resubmit after one is checked again.
+    sent_back: Mutex<HashMap<String, u32>>,
 }
 
 /// What a committed batch asks of the reviews, picked under the store lock.
@@ -88,6 +90,7 @@ impl PlanReviews {
             comments,
             subs: Mutex::new(Vec::new()),
             reminded: Mutex::new(HashMap::new()),
+            sent_back: Mutex::new(HashMap::new()),
         })
     }
 
@@ -395,6 +398,16 @@ impl PlanReviews {
     }
 
     /// An answered review whose tree is still a draft was sent back: Captain gets the note.
+    /// How many times the person has sent this tree's plan back since the daemon started.
+    pub fn sent_backs(&self, root_id: &str) -> u32 {
+        self.sent_back
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(root_id)
+            .copied()
+            .unwrap_or_default()
+    }
+
     async fn forward_sent_back(&self, ask_id: &str) -> Result<(), CaptainError> {
         let text = self.store.query(|c| {
             let Ok(got) = c.ask_get(ask_id) else {
@@ -436,6 +449,12 @@ impl PlanReviews {
         let Some((root_id, to, text)) = text else {
             return Ok(());
         };
+        *self
+            .sent_back
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(root_id.clone())
+            .or_default() += 1;
         self.comments.discard_for(&root_id);
         let rc = self.rt.run_control();
         let sent = match &to {
