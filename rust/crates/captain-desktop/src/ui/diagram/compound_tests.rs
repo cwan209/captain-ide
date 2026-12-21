@@ -192,3 +192,49 @@ fn a_labelled_self_loop_keeps_clear_of_its_neighbours() {
         }
     }
 }
+
+/// Whether the segment a–b runs through the inside of `r` (its border does not count).
+fn crosses(r: &Rect, from: (f32, f32), to: (f32, f32)) -> bool {
+    let (left, top, right, bottom) = (r.x + 1., r.y + 1., r.right() - 1., r.bottom() - 1.);
+    (0..=40u8).any(|step| {
+        let t = f32::from(step) / 40.;
+        let (px, py) = (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+        px > left && px < right && py > top && py < bottom
+    })
+}
+
+fn assert_lines_miss_other_boxes(g: &Graph, p: &Placed) {
+    for (ei, (e, r)) in g.edges.iter().zip(&p.routes).enumerate() {
+        for (n, b) in p.nodes.iter().enumerate() {
+            if n == e.from || n == e.to {
+                continue;
+            }
+            for w in r.windows(2) {
+                assert!(
+                    !crosses(b, w[0], w[1]),
+                    "edge {ei} runs through {} {b:?}: {r:?}",
+                    g.nodes[n].id
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn labels_of_edges_between_the_same_ranks_never_overlap() {
+    for dir in ["TD", "LR"] {
+        let (g, p) = place(&format!(
+            "flowchart {dir}\na[待下载] -->|分片入队| b[下载中]\nb -->|失败重排| a\nb -->|全部完成| c[校验]\nb -->|暂停| d[已暂停]\nb -->|取消| e[已取消]\n"
+        ));
+        let labels: Vec<Rect> = p.labels.iter().flatten().copied().collect();
+        assert_eq!(labels.len(), 5);
+        for (i, a) in labels.iter().enumerate() {
+            for b in &labels[i + 1..] {
+                assert!(!overlaps(a, b), "{dir}: {a:?} overlaps {b:?}");
+            }
+            assert!(p.nodes.iter().all(|n| !overlaps(n, a)), "{dir}: {a:?}");
+        }
+        assert_lines_miss_other_boxes(&g, &p);
+        inside(&p);
+    }
+}

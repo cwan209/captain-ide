@@ -4,13 +4,14 @@
 use super::layout::{LABEL_GAP, MARGIN, Placed, Rect};
 use super::parse::{Dir, Graph};
 
-/// Turns top-down coordinates the graph's way, places labels and moves the
-/// whole picture to start at the margin.
+/// Turns top-down coordinates the graph's way, places self-loop labels (`placed` has the
+/// others) and moves the whole picture to start at the margin.
 pub(super) fn finish(
     graph: &Graph,
     nodes: usize,
     rect: &dyn Fn(usize) -> Rect,
     routes: Vec<Vec<(f32, f32)>>,
+    placed: &[Option<Rect>],
     label_sizes: &[Option<(f32, f32)>],
     sideways: bool,
 ) -> Placed {
@@ -33,20 +34,39 @@ pub(super) fn finish(
             .into_iter()
             .map(|r| r.into_iter().map(turn_pt).collect())
             .collect(),
+        labels: placed.iter().map(|l| l.map(turn_rect)).collect(),
         ..Placed::default()
     };
     mirror(&mut out, graph.dir);
-    let loops: Vec<bool> = graph.edges.iter().map(|e| e.from == e.to).collect();
-    out.labels = labels(&out.routes, label_sizes, &loops);
+    for (i, e) in graph.edges.iter().enumerate() {
+        if e.from != e.to {
+            continue;
+        }
+        let at = label_sizes
+            .get(i)
+            .copied()
+            .flatten()
+            .zip(out.routes.get(i))
+            .and_then(|((lw, lh), r)| loop_label(r, lw, lh));
+        if let Some(slot) = out.labels.get_mut(i) {
+            *slot = at;
+        }
+    }
     shift_to_margin(&mut out);
     out
 }
 
 /// `RL` and `BT` are `LR` and `TD` mirrored.
 fn mirror(out: &mut Placed, dir: Dir) {
-    let (full_w, full_h) = extent(&out.nodes, &out.routes);
+    let all: Vec<Rect> = out
+        .nodes
+        .iter()
+        .chain(out.labels.iter().flatten())
+        .copied()
+        .collect();
+    let (full_w, full_h) = extent(&all, &out.routes);
     let (flip_x, flip_y) = (dir == Dir::Left, dir == Dir::Up);
-    for r in &mut out.nodes {
+    for r in out.nodes.iter_mut().chain(out.labels.iter_mut().flatten()) {
         if flip_x {
             r.x = full_w - r.right();
         }
@@ -64,33 +84,7 @@ fn mirror(out: &mut Placed, dir: Dir) {
     }
 }
 
-/// A label sits on the middle of its route's first segment, in the gap kept for it.
-/// A self-loop's label sits just outside the loop instead, on the side the loop sticks out.
-fn labels(
-    routes: &[Vec<(f32, f32)>],
-    sizes: &[Option<(f32, f32)>],
-    loops: &[bool],
-) -> Vec<Option<Rect>> {
-    routes
-        .iter()
-        .zip(sizes.iter().chain(std::iter::repeat(&None)))
-        .zip(loops.iter().chain(std::iter::repeat(&false)))
-        .map(|((r, s), &is_loop)| {
-            let (lw, lh) = (*s)?;
-            if is_loop {
-                return loop_label(r, lw, lh);
-            }
-            let (a, b) = (r.first()?, r.get(1)?);
-            Some(Rect {
-                x: f32::midpoint(a.0, b.0) - lw / 2.,
-                y: f32::midpoint(a.1, b.1) - lh / 2.,
-                w: lw,
-                h: lh,
-            })
-        })
-        .collect()
-}
-
+/// A self-loop's label sits just outside the loop, on the side the loop sticks out.
 fn loop_label(route: &[(f32, f32)], lw: f32, lh: f32) -> Option<Rect> {
     let (start, out, back) = (route.first()?, route.get(1)?, route.get(2)?);
     let mid = (f32::midpoint(out.0, back.0), f32::midpoint(out.1, back.1));

@@ -105,7 +105,7 @@ fn level(
         origin.push(ei);
         labels.push(label_sizes.get(ei).copied().flatten());
     }
-    let p = flat(&lg, &item_sizes, &labels);
+    let p = flat(&lg, &item_sizes, &labels, &[]);
     let shift = |r: Rect| Rect {
         x: r.x + at.0,
         y: r.y + at.1,
