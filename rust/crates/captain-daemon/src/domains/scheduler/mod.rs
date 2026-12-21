@@ -8,6 +8,7 @@
 //! On unless `CAPTAIN_SCHEDULER=0` (off in test mode unless `=1`): off is manual mode.
 
 pub mod finished;
+pub mod leader_guide;
 pub mod leader_questions;
 pub mod leaders;
 mod split;
@@ -724,6 +725,7 @@ mod tests {
         wh.on_turn_ended(&worker, "Anything else?").await.unwrap();
         assert!(sent(&h).is_empty());
         let p = captain_core::CreateAskParams {
+            options: Vec::new(),
             body: "Write outside the worktree?".into(),
             task_id: Some(task.clone()),
             run_id: Some(worker.clone()),

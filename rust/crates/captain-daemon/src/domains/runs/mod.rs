@@ -15,7 +15,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use captain_adapters::{Adapter, AgentEvent, ClaudeCode, Origin};
-use captain_core::{Run, RunListParams, RunRole, RunState};
+use captain_core::domains::tasks::SetLeaderParams;
+use captain_core::{Run, RunListParams, RunRole, RunState, TaskPhase};
 use captain_protocol::{CaptainError, ErrorCode, Role};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -29,13 +30,17 @@ use crate::caller::{CallerRun, RunTokens};
 use crate::config::DaemonConfig;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::limits::Limiter;
+use crate::domains::scheduler::leader_guide::leader_brief;
 use crate::run_control::{PersonTyped, RunControl, SendOutcome, StartRunRequest, StopOptions};
 use crate::runtime::{RunRegistry, Runtime};
 use crate::store::Store;
 use crate::supervisor::keyframes;
 use crate::terminal::{Attached, TerminalHost, TerminalSink};
 
-const DEFAULT_APPROVAL_WAIT_S: f64 = 300.0;
+/// Just under the `PermissionRequest` hook's own timeout (24 h), as in TS: while the hook is open the
+/// card can be answered with a click. 5 min sent the card to the terminal while the person was away
+/// (Luke 12/21: workers sat for hours behind a "去终端回答" card).
+const DEFAULT_APPROVAL_WAIT_S: f64 = 24.0 * 60.0 * 60.0 - 60.0;
 
 impl RunsOptions {
     /// The TS daemon's variables (`config.ts`), so the black-box harness drives both the same way.
@@ -271,6 +276,14 @@ impl RunsDomain {
             Some(b) => b,
             None => self.store.query(|c| c.task_brief(&task.id))?.brief,
         };
+        // A leader started by hand gets the job a scheduled one gets; on a draft top-level task
+        // that job is writing its plan first (Luke 12/21: the tree's leader plans, not Captain).
+        let top = role == RunRole::Leader && task.parent_id.is_none();
+        let brief = if top {
+            leader_brief(&brief, &task.id, task.phase == TaskPhase::Draft)
+        } else {
+            brief
+        };
         let (tree_model, tree_effort) =
             crate::domains::tasks::inherit::model_and_effort(&self.store, &task)?;
         let effort = p.effort.or(tree_effort);
@@ -281,6 +294,19 @@ impl RunsDomain {
         let mut req = StartRunRequest::new(&task.id, role, brief, model);
         req.effort = effort;
         let run = self.runs.start_run(req, &call.caller.actor).await?;
+        if top {
+            // Recorded now, so the task page shows its terminal while it plans.
+            let p = SetLeaderParams {
+                id: task.id.clone(),
+                run_id: run.id.clone(),
+            };
+            if let Err(err) = self
+                .store
+                .command_as("system", |c, ctx| c.task_set_leader(ctx, &p))
+            {
+                tracing::warn!(task = task.id, error = %err, "could not record a leader started by hand");
+            }
+        }
         Ok(json!({ "run": run }))
     }
 

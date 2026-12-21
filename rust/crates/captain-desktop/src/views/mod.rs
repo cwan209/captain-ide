@@ -9,6 +9,7 @@ pub mod captain;
 pub mod code;
 pub mod connectors;
 pub mod home;
+pub mod library;
 pub mod newtask;
 pub mod plan;
 pub mod report;

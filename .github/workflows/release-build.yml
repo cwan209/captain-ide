@@ -1,4 +1,6 @@
 name: Release build
+# scripts/release/nightly.ts finds its runs by this name.
+run-name: Release build ${{ inputs.version }}
 
 # Builds the v2 install tarballs (scripts/release/build-rust.ts) for every platform Captain ships to,
 # installs each one with the real install.sh (throwaway key) and starts its daemon, then keeps them

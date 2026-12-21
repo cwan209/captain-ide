@@ -17,7 +17,7 @@ fn art(n: u8, task: &str, kind: &str, r: &str, title: &str) -> Value {
 }
 
 #[gpui_kit::test]
-fn grouped_by_type_named_by_task_and_a_wiki_row_opens_the_page(cx: &mut TestAppContext) {
+fn the_outputs_shelf_leaves_wiki_pages_to_the_knowledge_shelf(cx: &mut TestAppContext) {
     let app = support::open(cx, support::sample());
     cx.update(|cx| {
         app.store.update(cx, |s, _| {
@@ -27,6 +27,7 @@ fn grouped_by_type_named_by_task_and_a_wiki_row_opens_the_page(cx: &mut TestAppC
                         art(1, "t_a", "pr", "https://github.com/o/r/pull/7", "加重试"),
                         art(2, "t_b", "wiki", W1, "测试约定"),
                     ]}),
+                    "wiki.list" => json!({"items": []}),
                     _ => json!({}),
                 })
             });
@@ -35,15 +36,14 @@ fn grouped_by_type_named_by_task_and_a_wiki_row_opens_the_page(cx: &mut TestAppC
     app.go(cx, Route::Artifacts);
     app.window(cx, |w, _| {
         assert_eq!(w.find("artifact-Pull request-0").label(), Some("加重试"));
-        assert_eq!(w.find("artifact-Wiki-0").label(), Some("测试约定"));
+        assert!(w.try_find("artifact-Wiki-0").is_none());
+        assert!(w.try_find("library-outputs").is_some());
     });
-    app.window(cx, |w, cx| w.click("artifact-Wiki-0", cx));
-    assert_eq!(
-        app.route(cx),
-        Route::Wiki {
-            slug: Some(W1.into())
-        }
-    );
     let calls = app.calls(cx);
     assert_eq!(calls[0].method, "artifact.list");
+    // The other shelf is one click away, and back.
+    app.window(cx, |w, cx| w.click("library-knowledge", cx));
+    assert_eq!(app.route(cx), Route::Wiki { slug: None });
+    app.window(cx, |w, cx| w.click("library-outputs", cx));
+    assert_eq!(app.route(cx), Route::Artifacts);
 }

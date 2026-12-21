@@ -32,6 +32,8 @@ pub struct CreateParams {
     pub body: String,
     pub task_id: Option<String>,
     pub route_to: Option<String>,
+    #[serde(default)]
+    pub options: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -138,6 +140,7 @@ impl Asks {
             run_id: call.caller.run.as_ref().map(|r| r.id.clone()),
             kind: None,
             route_to: Some(route_to),
+            options: p.options,
             request_id: None,
         };
         Ok(self
@@ -436,6 +439,7 @@ mod tests {
             .create(
                 &call(&rt, caller),
                 CreateParams {
+                    options: Vec::new(),
                     body: "which API?".into(),
                     task_id: None,
                     route_to: None,
@@ -479,6 +483,7 @@ mod tests {
         let root = create(&st, json!({"title": "root"}));
         let leader = live_run(&st, Some(&root.id), RunRole::Leader);
         let p = CreateAskParams {
+            options: Vec::new(),
             body: "verify failed".into(),
             task_id: Some(root.id.clone()),
             run_id: None,

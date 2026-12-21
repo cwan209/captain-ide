@@ -20,8 +20,8 @@ use captain_core::{
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
 
-use super::is_live_node;
 use super::reviews::{PlanReviews, SubmitParams};
+use super::{is_live_node, planner};
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::git::Worktrees;
@@ -304,7 +304,7 @@ impl PlanCheck {
     /// dependency). A check already running on that tree is enough, and so is one earlier submit
     /// check of it; a failure to start is logged, never the submit's problem.
     pub async fn after_submit(&self, root_id: &str, actor: &str) {
-        if !self.on_submit || actor != "captain" {
+        if !self.on_submit || actor == "user" {
             return;
         }
         {
@@ -469,13 +469,20 @@ impl PlanCheck {
             .map(|t| t.task.task.title)
             .unwrap_or_default();
         let head = format!("Plan check of \"{title}\" ({}): {text}", check.task_id);
-        let from_run = check.requester.starts_with("run:");
-        let own = !from_run && self.captain_draft(&check.task_id);
+        let from_run = check.requester.strip_prefix("run:");
+        // The draft's leader writes its plan (Luke 12/21): it acts on the findings as Captain
+        // does on its own drafts.
+        let planner = self
+            .store
+            .query(|c| planner(c, &check.task_id))
+            .unwrap_or_default();
+        let by_planner = from_run.is_some() && from_run == planner.as_deref();
+        let own = (from_run.is_none() || by_planner) && self.captain_draft(&check.task_id);
         let hint = findings_hint(&check.task_id);
         let rc = Arc::clone(&self.rt);
         if check.requester == "captain" || own {
             let message = if own {
-                let who = if check.requester == "captain" {
+                let who = if check.requester == "captain" || by_planner {
                     ""
                 } else {
                     "The person ran this check on your draft. "
@@ -485,8 +492,16 @@ impl PlanCheck {
                 format!("{head}\n{hint} Nothing in the tree was changed.")
             };
             tokio::spawn(async move {
-                if let Err(err) = rc.run_control().notify_captain(&message).await {
-                    tracing::warn!(error = %err, "could not tell Captain a plan check ended");
+                let sent = match &planner {
+                    Some(run) => rc
+                        .run_control()
+                        .send_to_run(run, &format!("[captain] {message}"), Origin::System)
+                        .await
+                        .map(|_| ()),
+                    None => rc.run_control().notify_captain(&message).await,
+                };
+                if let Err(err) = sent {
+                    tracing::warn!(error = %err, "could not tell the planner a plan check ended");
                 }
             });
             return;
@@ -920,236 +935,5 @@ impl Domain for PlanCheck {
 }
 
 #[cfg(test)]
-#[allow(clippy::many_single_char_names)]
-mod tests {
-    use super::*;
-    use crate::caller::{Caller, CallerRun};
-    use crate::domain::CallOptions;
-    use crate::testkit::{Harness, RunCall, settle};
-    use serde_json::json;
-
-    async fn split(h: &Harness) -> (String, String) {
-        let root = h
-            .ok(
-                "task.create",
-                json!({"title": "root", "brief": "build it", "acceptance": "tests pass"}),
-            )
-            .await["task"]["id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let child = h
-            .ok(
-                "task.create",
-                json!({"title": "api", "brief": "first the api, then the page", "acceptance": "", "parentId": root}),
-            )
-            .await["task"]["id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        (root, child)
-    }
-
-    fn starts(h: &Harness) -> Vec<StartRunRequest> {
-        h.runs
-            .calls()
-            .into_iter()
-            .filter_map(|c| match c {
-                RunCall::Start(r) => Some(r),
-                _ => None,
-            })
-            .collect()
-    }
-
-    fn checker(run_id: &str, task: &str) -> Caller {
-        Caller {
-            token: None,
-            actor: format!("run:{run_id}"),
-            kind: captain_protocol::Role::Verifier,
-            run: Some(CallerRun {
-                id: run_id.to_owned(),
-                role: captain_protocol::Role::Verifier,
-                task_id: Some(task.to_owned()),
-                trial_id: None,
-            }),
-        }
-    }
-
-    async fn run_state(h: &Harness, run_id: &str, state: RunState) {
-        let run = h.store.query(|c| c.run_get(run_id)).unwrap().run;
-        h.rt.bus.emit(&RunChanged(Run { state, ..run }));
-        settle().await;
-    }
-
-    fn notes(h: &Harness, task: &str) -> Vec<String> {
-        h.store
-            .query(|c| {
-                c.task_history(&captain_core::domains::tasks::HistoryParams {
-                    id: task.to_owned(),
-                    limit: Some(100),
-                    cursor: None,
-                })
-            })
-            .unwrap()
-            .items
-            .into_iter()
-            .map(|i| i.text)
-            .collect()
-    }
-
-    #[tokio::test]
-    async fn a_check_leaves_findings_and_a_note_and_never_runs_twice() {
-        let h = Harness::new(true).await;
-        let (root, child) = split(&h).await;
-        let out = h.ok("plan.check", json!({"id": root})).await;
-        let run_id = out["runId"].as_str().unwrap().to_owned();
-        let req = &starts(&h)[0];
-        assert_eq!(req.role, RunRole::Verifier);
-        assert_eq!(req.purpose, Some(RunPurpose::PlanCheck));
-        assert_eq!(req.model, "haiku");
-        let policy = req.policy.clone().unwrap();
-        assert_eq!(policy.read_only_cwd, Some(true));
-        assert!(
-            policy
-                .deny_rules
-                .unwrap()
-                .contains(&"Bash(git commit*)".to_owned())
-        );
-        assert!(req.brief.contains("first the api, then the page"));
-        assert!(req.brief.contains("depends on: nothing"));
-        let again = h.user("plan.check", json!({"id": root})).await.unwrap_err();
-        assert_eq!(again.code, ErrorCode::Conflict);
-
-        let me = checker(&run_id, &root);
-        let call = |params: serde_json::Value| {
-            h.call_as(&me, "plan.finding", params, CallOptions::default())
-        };
-        let e = call(json!({"taskId": child, "kind": "order", "field": "brief", "quote": "the page x", "body": "b"}))
-            .await
-            .unwrap_err();
-        assert_eq!(e.code, ErrorCode::Validation);
-        let ok = call(json!({"taskId": child, "kind": "order", "field": "brief", "quote": "then the page", "body": "add a dependency"}))
-            .await
-            .unwrap();
-        assert_eq!(ok["findings"], 1);
-        let threads = h.ok("comment.list", json!({"rootId": root})).await;
-        assert_eq!(threads["threads"][0]["label"], "order");
-        assert_eq!(
-            threads["threads"][0]["comments"][0]["author"],
-            format!("run:{run_id}")
-        );
-
-        let done = h
-            .call_as(
-                &me,
-                "plan.checked",
-                json!({"summary": "nearly"}),
-                CallOptions::default(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(done["findings"], 1);
-        assert!(
-            notes(&h, &root)
-                .iter()
-                .any(|n| n.contains("plan check done: 1 finding. nearly"))
-        );
-        // The person asked: nobody is told; the run stops once its turn ends.
-        run_state(&h, &run_id, RunState::Idle).await;
-        assert!(
-            h.runs
-                .calls()
-                .iter()
-                .any(|c| *c == RunCall::Stop(run_id.clone()))
-        );
-        assert!(
-            !h.runs
-                .calls()
-                .iter()
-                .any(|c| matches!(c, RunCall::Notify(_) | RunCall::Send(..)))
-        );
-        // Over: a second check may start, and it is told about the open finding.
-        h.ok("plan.check", json!({"id": root})).await;
-        assert!(starts(&h)[1].brief.contains("## Already reported"));
-    }
-
-    #[tokio::test]
-    async fn a_silent_checker_runs_once_more_then_the_check_closes() {
-        let h = Harness::new(true).await;
-        let (root, _) = split(&h).await;
-        let leader = h.agent(RunRole::Leader, Some(&root));
-        let out = h
-            .call_as(
-                &leader,
-                "plan.check",
-                json!({"id": root}),
-                CallOptions::default(),
-            )
-            .await
-            .unwrap();
-        let first = out["runId"].as_str().unwrap().to_owned();
-        run_state(&h, &first, RunState::Idle).await;
-        let s = starts(&h);
-        assert_eq!(s.len(), 2);
-        assert!(s[1].brief.contains("## Again"));
-        let second = h
-            .store
-            .query(captain_core::Core::runs_active)
-            .unwrap()
-            .into_iter()
-            .map(|r| r.run)
-            .rfind(|r| r.role == RunRole::Verifier && r.id != first)
-            .unwrap();
-        run_state(&h, &second.id, RunState::Exited).await;
-        let n = notes(&h, &root);
-        assert!(
-            n.iter()
-                .any(|n| n.contains("plan check stopped without a summary")),
-            "{n:?}"
-        );
-        let leader_run = leader.run.unwrap().id;
-        assert!(h.runs.calls().iter().any(|c| matches!(c, RunCall::Send(to, text) if *to == leader_run && text.starts_with("[captain] Plan check of \"root\""))));
-    }
-
-    #[tokio::test]
-    async fn the_brief_nests_nodes_and_lists_dependencies() {
-        let h = Harness::new(true).await;
-        let id = |v: serde_json::Value| v["task"]["id"].as_str().unwrap().to_owned();
-        let top = id(h
-            .ok("task.create", json!({"title": "top", "acceptance": "x"}))
-            .await);
-        let a = id(h
-            .ok("task.create", json!({"title": "a", "parentId": top}))
-            .await);
-        let b = id(h
-            .ok("task.create", json!({"title": "b", "parentId": a}))
-            .await);
-        let c = id(h
-            .ok("task.create", json!({"title": "c", "parentId": top}))
-            .await);
-        h.ok("task.addDep", json!({"blockerId": b, "blockedId": c}))
-            .await;
-        let tree = h
-            .store
-            .query(|c| {
-                c.task_tree(&TaskTreeParams {
-                    root_id: Some(top.clone()),
-                    ..TaskTreeParams::default()
-                })
-            })
-            .unwrap();
-        let brief = checker_brief(&top, &tree.nodes, &tree.deps, None, true, &[], "");
-        assert!(
-            brief.contains(&format!("### {} top", short_id(&top))),
-            "{brief}"
-        );
-        assert!(brief.contains(&format!("#### {} a", short_id(&a))));
-        assert!(brief.contains(&format!("##### {} b", short_id(&b))));
-        assert!(brief.contains(&format!("depends on: {} b", short_id(&b))));
-        assert!(brief.contains("Brief:\n(empty)"));
-        assert!(brief.contains("This work has no repository"));
-        assert!(!brief.contains("## The plan's prose"));
-        assert!(brief.contains("- unclear, too: several numbered acceptance criteria on one line"));
-        assert!(brief.contains("ask for each on its own line"));
-    }
-}
+#[path = "check_tests.rs"]
+mod tests;

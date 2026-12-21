@@ -51,6 +51,7 @@ pub const MIGRATIONS: &[Migration] = &[
     migration!(17, "trials", "0017_trials.sql"),
     migration!(18, "wiki", "0018_wiki.sql"),
     migration!(19, "run_agent_status", "0019_run_agent_status.sql"),
+    migration!(20, "ask_options", "0020_ask_options.sql"),
 ];
 
 /// How [`Core::open`] treats an existing file.

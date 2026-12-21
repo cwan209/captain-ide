@@ -1,0 +1,154 @@
+//! The conversation as chat bubbles (Luke 12/21: "说话要有泡泡、泡泡框组"): the person's on the
+//! right, Captain's on the left, a run of messages from one side under one name. While Captain
+//! works, an empty Captain bubble with a spinner stands where its answer will come ("loading 时候
+//! 有一个空的 message，然后上面再转"), not a mark on the person's own message.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui_kit::component::bubble::{Bubble, BubbleContent, BubbleGroup, BubbleVariant};
+use gpui_kit::component::message::MessageAlignment;
+use gpui_kit::component::shimmer::ShimmerText;
+use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::text::TextViewState;
+use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, Entity, SharedString, TestSupportExt as _, base::text::TextView, div,
+};
+
+use super::chat::{Line, Who};
+use super::rich;
+use super::run_block::{self, OnRun};
+use crate::ui::tone::Tone;
+use crate::{t, tf};
+
+/// The bubbles, grouped by sender, oldest first; with `thinking`, Captain's empty bubble last.
+pub fn conversation(
+    shown: &[&(Line, Entity<TextViewState>)],
+    thinking: bool,
+    on_run: &OnRun,
+    cx: &App,
+) -> Vec<AnyElement> {
+    let mut groups: Vec<(Who, Vec<AnyElement>)> = Vec::new();
+    for (i, (line, md)) in shown.iter().map(|m| (&m.0, &m.1)).enumerate() {
+        let bubble = message(i, line, md, on_run, cx);
+        match groups.last_mut() {
+            Some((who, items)) if *who == line.who => items.push(bubble),
+            _ => groups.push((line.who, vec![bubble])),
+        }
+    }
+    if thinking {
+        let placeholder = placeholder(cx);
+        match groups.last_mut() {
+            Some((Who::Captain, items)) => items.push(placeholder),
+            _ => groups.push((Who::Captain, vec![placeholder])),
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(who, items)| group(who, items, cx))
+        .collect()
+}
+
+fn align(who: Who) -> MessageAlignment {
+    match who {
+        Who::You => MessageAlignment::End,
+        Who::Captain => MessageAlignment::Start,
+    }
+}
+
+/// One sender's run: their name once, then the bubbles close together.
+fn group(who: Who, items: Vec<AnyElement>, cx: &App) -> AnyElement {
+    let you = who == Who::You;
+    v_flex()
+        .w_full()
+        .gap_1()
+        .when(you, Styled::items_end)
+        .child(
+            div()
+                .px_1()
+                .text_xs()
+                .text_color(Tone::Muted.hsla(cx))
+                .child(who.label()),
+        )
+        .child(BubbleGroup::new().w_full().gap_1().children(items))
+        .into_any_element()
+}
+
+/// The person's side tinted blue, Captain's an outlined card: the theme's own bubble colours
+/// were grey on grey in light mode and the panel's exact colour in dark mode (Mac mini 12/21).
+fn surface(who: Who, cx: &App) -> (BubbleVariant, BubbleContent) {
+    match who {
+        Who::You => (
+            BubbleVariant::Tinted,
+            BubbleContent::new().bg(Tone::Series(0).hsla(cx).opacity(0.16)),
+        ),
+        Who::Captain => (BubbleVariant::Outline, BubbleContent::new()),
+    }
+}
+
+fn message(
+    i: usize,
+    line: &Line,
+    md: &Entity<TextViewState>,
+    on_run: &OnRun,
+    cx: &App,
+) -> AnyElement {
+    let (variant, content) = surface(line.who, cx);
+    div()
+        .id(SharedString::from(format!("captain-msg-{i}")))
+        .test_support()
+        .aria_label(SharedString::from(tf!(
+            "{}：{}",
+            "{}: {}",
+            line.who.label(),
+            line.text
+        )))
+        .w_full()
+        .flex()
+        .flex_col()
+        .child(
+            Bubble::new()
+                .alignment(align(line.who))
+                .with_variant(variant)
+                .content(content)
+                .child(
+                    TextView::new(md)
+                        .markdown_extensions(run_block::extend(
+                            rich::extensions(),
+                            Arc::clone(on_run),
+                        ))
+                        .image_source(rich::image_source),
+                ),
+        )
+        .into_any_element()
+}
+
+/// Captain's answer before it has any words: a spinner and a shimmering "在想…".
+fn placeholder(cx: &App) -> AnyElement {
+    let muted = Tone::Muted.hsla(cx);
+    div()
+        .id("captain-thinking")
+        .test_support()
+        .aria_label(t!("Captain 在想", "Captain is thinking"))
+        .w_full()
+        .flex()
+        .flex_col()
+        .child(
+            Bubble::new()
+                .alignment(MessageAlignment::Start)
+                .with_variant(BubbleVariant::Outline)
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(Spinner::new().small().color(muted))
+                        .child(
+                            ShimmerText::new(t!("在想…", "Thinking…"))
+                                .id("captain-thinking-text")
+                                .duration(Duration::from_millis(1600)),
+                        ),
+                ),
+        )
+        .into_any_element()
+}

@@ -11,22 +11,26 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Entity, ScrollEvent, ScrollHandle, SharedString, Subscription, TestSupportExt as _,
-    Window, base::MarkdownExtensions, base::text::TextView, div, px,
+    Window, div, px,
 };
 use serde_json::json;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use super::bubbles;
 use super::chat::{self, Line, Who};
+use super::rich;
+use super::run_block::{OnRun, Run};
 use super::title::{State, empty_text, title};
 use super::trust;
 use crate::app::nav;
 use crate::store::Store;
 use crate::store::model::Data;
+use crate::t;
 use crate::term::pane::{Connect, TermPane};
 use crate::term::source::Source;
 use crate::ui::tone::Tone;
 use crate::views::failed;
-use crate::{t, tf};
 
 #[allow(missing_debug_implementations)] // holds entities
 pub struct CaptainPanel {
@@ -45,15 +49,18 @@ pub struct CaptainPanel {
     /// Keep the newest message in view; off once the person scrolls up to read, and a reply
     /// arriving then does not yank them down. Their own send or scrolling back down turns it on.
     follow: bool,
-    /// The person's message from Enter until `captain.history` has it, so 🤔 sits on it at once.
+    /// The person's message from Enter until `captain.history` has it, shown at once.
     pending: Option<(Line, Entity<TextViewState>)>,
     notice: Option<(String, bool)>,
     /// When the person last sent a message that Captain has not yet reported working on.
     sent_at: Option<Instant>,
+    /// The command the person last ran from a ▶ in the conversation.
+    run: Option<Run>,
+    on_run: OnRun,
     _subs: Vec<Subscription>,
 }
 
-/// How long a sent message shows 🤔 before Captain reports working: a Captain that never reports
+/// How long a sent message shows Captain thinking before Captain reports working: a Captain that never reports
 /// (no OSC 7501) must not think forever, and a new one takes a few seconds to start.
 const SENT_GRACE: Duration = Duration::from_secs(15);
 
@@ -90,6 +97,10 @@ impl CaptainPanel {
                 }
             }),
         ];
+        let me = cx.weak_entity();
+        let on_run: OnRun = Arc::new(move |cmd, _, cx| {
+            let _ = me.update(cx, |this, cx| this.start_run(cmd, cx));
+        });
         let mut this = Self {
             store,
             pane: None,
@@ -103,6 +114,8 @@ impl CaptainPanel {
             pending: None,
             notice: None,
             sent_at: None,
+            run: None,
+            on_run,
             _subs: subs,
         };
         this.sync_pane(cx);
@@ -193,46 +206,7 @@ impl CaptainPanel {
                 .child(text)
                 .into_any_element();
         }
-        let last = shown.len() - 1;
-        let lines = shown.into_iter().enumerate().map(|(i, (l, md))| {
-            let you = l.who == Who::You;
-            // On the newest message, as a reaction would be, not on a line of its own.
-            let mark = (thinking && i == last).then(|| {
-                div()
-                    .id("captain-thinking")
-                    .test_support()
-                    .aria_label(t!("Captain 在想", "Captain is thinking"))
-                    .child(chat::THINKING)
-            });
-            v_flex()
-                .id(SharedString::from(format!("captain-msg-{i}")))
-                .test_support()
-                .aria_label(SharedString::from(tf!(
-                    "{}：{}",
-                    "{}: {}",
-                    l.who.label(),
-                    l.text
-                )))
-                .gap_1()
-                .child(
-                    h_flex()
-                        .gap_1()
-                        .text_xs()
-                        .text_color(Tone::Muted.hsla(cx))
-                        .child(l.who.label())
-                        .children(mark),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .when(you, |d| d.text_color(Tone::Muted.hsla(cx)))
-                        // Chat is plain words, not HTML: `<n>` must show as written (#658).
-                        .child(
-                            TextView::new(md)
-                                .markdown_extensions(MarkdownExtensions::default().raw_html(false)),
-                        ),
-                )
-        });
+        let bubbles = bubbles::conversation(&shown, thinking, &self.on_run, cx);
         v_flex()
             .id("captain-chat")
             .test_support()
@@ -251,7 +225,7 @@ impl CaptainPanel {
                 }
                 cx.notify();
             }))
-            .children(lines)
+            .children(bubbles)
             .into_any_element()
     }
 
@@ -314,6 +288,33 @@ impl CaptainPanel {
         });
     }
 
+    /// Runs a block's command in Captain's workspace; a new one replaces (and stops) the last.
+    fn start_run(&mut self, cmd: String, cx: &mut Context<Self>) {
+        let d = self.store.read(cx).data();
+        let dir = d
+            .runs
+            .values()
+            .find(|r| r.role == "captain" && r.ended_at.is_none() && !r.cwd.is_empty())
+            .map(|r| r.cwd.clone())
+            .or_else(|| std::env::var("HOME").ok())
+            .unwrap_or_default();
+        let real = self.store.read(cx).is_live();
+        self.run = Some(Run::start(cmd, &dir, real, cx));
+        cx.notify();
+    }
+
+    /// The pane of the command run from a ▶, with its close button.
+    fn run_view(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let me = cx.weak_entity();
+        let close = move |_: &mut Window, cx: &mut gpui_kit::App| {
+            let _ = me.update(cx, |this, cx| {
+                this.run = None;
+                cx.notify();
+            });
+        };
+        Some(self.run.as_ref()?.render(close, cx))
+    }
+
     /// The input box's message, whole, into Captain's terminal as the person's own words.
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().trim().to_owned();
@@ -332,7 +333,7 @@ impl CaptainPanel {
         let md = markdown(&line.text, cx);
         self.pending = Some((line, md));
         self.follow = true;
-        // Clears the 🤔 of a Captain that never reports working.
+        // Clears the thinking bubble of a Captain that never reports working.
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SENT_GRACE).await;
             let _ = this.update(cx, |_, cx| cx.notify());
@@ -362,8 +363,23 @@ impl CaptainPanel {
 /// A message's Markdown. Re-renders the panel as it finishes laying out, so following the
 /// newest message reaches the real end.
 fn markdown(text: &str, cx: &mut Context<CaptainPanel>) -> Entity<TextViewState> {
-    let md = cx.new(|cx| TextViewState::markdown(text, cx));
+    let md = cx.new(|cx| TextViewState::markdown(&rich::sanitize(text), cx));
     cx.observe(&md, |_, _, cx| cx.notify()).detach();
+    if rich::has_image(text) {
+        // gpui-kit keeps a block's first measured height; an image that loads later stayed cut
+        // in half with everything after it hidden (Mac mini 12/21). Measure again as it loads.
+        let weak = md.downgrade();
+        cx.spawn(async move |_, cx| {
+            for ms in [100, 400, 1200, 3000] {
+                cx.background_executor()
+                    .timer(Duration::from_millis(ms))
+                    .await;
+                let Some(md) = weak.upgrade() else { return };
+                md.update(cx, TextViewState::invalidate_inline_layout);
+            }
+        })
+        .detach();
+    }
     md
 }
 
@@ -487,6 +503,7 @@ impl Render for CaptainPanel {
             )
             .children(card)
             .child(body)
+            .children(self.run_view(cx))
             .children(notice)
             .child(
                 div()

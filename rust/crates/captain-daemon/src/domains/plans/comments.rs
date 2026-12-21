@@ -1,5 +1,6 @@
 //! Sends the person's plan comments to whoever can act on them (§5.5 `route_to`; design: to the
-//! owner or leader, not always Captain). A draft task is Captain's (it drafted the plan); an
+//! owner or leader, not always Captain). A draft task is its planner's: the leader writing the
+//! tree's plan, else Captain (it drafted the plan); an
 //! approved one goes to its live worker, else the nearest live leader, else Captain. Only the
 //! person's comments are sent: agents' replies and a plan check's findings are for the person to
 //! read.
@@ -18,6 +19,7 @@ use captain_core::{
 use captain_protocol::CaptainError;
 use tokio::sync::mpsc;
 
+use super::planner;
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
 use crate::domains::asks::Asks;
@@ -223,7 +225,9 @@ impl CommentRouting {
                 return Ok(Some(Target::Captain));
             };
             if node.task.phase == TaskPhase::Draft {
-                return Ok(Some(Target::Captain));
+                return Ok(Some(
+                    planner(c, task_id)?.map_or(Target::Captain, Target::Run),
+                ));
             }
             if let Some(run_id) = &node.current_run_id {
                 let run = c.run_get(run_id)?.run;

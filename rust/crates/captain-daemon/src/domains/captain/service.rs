@@ -949,7 +949,7 @@ impl Captain {
         Some((
             hash,
             format!(
-                "[system] Your task-sizing skill ({}) as it is now; follow this version for the request above:\n\n{}",
+                "[system] Your task-sizing skill ({}) as it is now; follow this version (it matters when the message above brings new work):\n\n{}",
                 path.display(),
                 text.trim()
             ),

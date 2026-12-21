@@ -1,7 +1,8 @@
 //! The sidebar's GPUI view: Home, Needs you with its red count, the main tasks (the current one
-//! unfolded, #418), t!("+ 新任务", "+ New task"), and Wiki / 连接器 / 归档 at the bottom. A click on a task opens its
+//! unfolded, #418), t!("+ 新任务", "+ New task"), and 资料 / 连接器 / 归档 at the bottom. A click on a task opens its
 //! page; the triangle folds its tree. The selection follows the page shown, so going to a task
-//! from anywhere unfolds its tree here.
+//! from anywhere unfolds its tree here. It is the only task tree beside a task's terminal (Luke
+//! 12/21), so its rows carry the waits, progress and cost the page's own list had.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -15,12 +16,15 @@ use super::unseen::Unseen;
 use crate::app::nav::{self, Nav};
 use crate::app::routes::Route;
 use crate::store::Store;
+use crate::store::model::{Data, Node};
 use crate::t;
 use crate::ui::menu::MenuExt as _;
 use crate::ui::tone::Tone;
+use crate::views::library::{self, Shelf};
 use crate::views::status::Status;
 use crate::views::task::menu::Item;
 use crate::views::task::menu::calls::ui_menu;
+use crate::views::task::rows;
 
 /// How long a menu pick's outcome stays under the tasks.
 const NOTICE_FOR: std::time::Duration = std::time::Duration::from_secs(6);
@@ -153,18 +157,10 @@ impl Sidebar {
             .border_color(Tone::Border.hsla(cx))
             .pt_1()
             .child(Self::entry(
-                "sidebar-wiki",
-                "Wiki",
-                matches!(route, Route::Wiki { .. }),
-                Route::Wiki { slug: None },
-                0,
-                cx,
-            ))
-            .child(Self::entry(
-                "sidebar-artifacts",
-                t!("产出", "Artifacts"),
-                *route == Route::Artifacts,
-                Route::Artifacts,
+                "sidebar-library",
+                library::name(),
+                Shelf::of(route).is_some(),
+                Shelf::Knowledge.route(),
                 0,
                 cx,
             ))
@@ -192,6 +188,23 @@ impl Sidebar {
                 0,
                 cx,
             ))
+    }
+
+    /// What the task page's own tree list used to show after a title (Luke 12/21: one tree, here).
+    fn meta(d: &Data, n: &Node, cx: &App) -> Option<AnyElement> {
+        let meta = rows::meta(d, n);
+        (!meta.is_empty()).then(|| {
+            let text = meta.join(" · ");
+            div()
+                .id(SharedString::from(format!("task-meta-{}", n.id)))
+                .test_support()
+                .aria_label(SharedString::from(text.clone()))
+                .flex_none()
+                .text_xs()
+                .text_color(Tone::Muted.hsla(cx))
+                .child(text)
+                .into_any_element()
+        })
     }
 
     fn task_rows(&self, current: Option<&str>, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -257,6 +270,7 @@ impl Sidebar {
                         .child(status.shape()),
                 )
                 .child(div().flex_1().min_w_0().truncate().child(n.title.clone()));
+            line = line.children(Self::meta(d, n, cx));
             if self.unseen.is_new(&id) {
                 line = line.child(
                     div()
@@ -278,9 +292,9 @@ impl Sidebar {
             out.push(
                 line.captain_menu(
                     menu,
-                    Rc::new(move |picked, _, cx| {
+                    Rc::new(move |picked, window, cx| {
                         if let Some(item) = Item::from_id(picked) {
-                            super::menu::pick(&say, &store, &menu_id, item, cx);
+                            super::menu::pick(&say, &store, &menu_id, item, window, cx);
                         }
                     }),
                 )

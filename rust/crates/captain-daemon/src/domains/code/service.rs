@@ -17,6 +17,9 @@ use crate::domains::git::worktrees::IntegrationMode;
 use crate::domains::git::{GitOptions, Worktrees, git, git_ok, git_ok_untrimmed};
 use crate::store::Store;
 
+mod dir;
+pub use dir::{DirOut, DirParams};
+
 pub const CODE_DEFAULT_MAX_BYTES: usize = 1024 * 1024;
 /// Every diff: git's own output only, never a driver from the repository (§22.5).
 const DIFF: [&str; 5] = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M"];
@@ -1244,6 +1247,11 @@ impl Domain for Code {
         reg.method("code.search", move |p: SearchParams, _: Call| {
             let me = Arc::clone(&me);
             async move { me.search(&p).await }
+        })?;
+        let me = Arc::clone(&self);
+        reg.method("code.dir", move |p: DirParams, _: Call| {
+            let me = Arc::clone(&me);
+            async move { me.dir(&p).await }
         })
     }
 

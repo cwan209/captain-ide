@@ -342,6 +342,14 @@ impl Tasks {
                 "ask the person to approve it: capi ask create \"<question>\" --route-to user",
             ));
         }
+        // A leader still writing its draft tree's plan (Luke 12/21) approves nothing in it: the
+        // person approves the whole plan at once.
+        if !picking && self.store.query(|c| c.task_get(&own))?.task.task.phase == TaskPhase::Draft {
+            return Err(forbidden(
+                "plan.approve: your task's plan is not approved yet; the person approves it whole",
+                "submit it for review: capi plan submit <your task>",
+            ));
+        }
         Ok(())
     }
 
@@ -584,6 +592,7 @@ impl Tasks {
             shown.push(format!("- … and {} more", all.len() - 20));
         }
         let p = CreateAskParams {
+            options: Vec::new(),
             body: format!(
                 "{ORPHAN_ASK} ({}):\n{}\n\nNothing was deleted. Check them, then `capi orphans list` and `capi orphans remove --params '{{\"paths\":[…]}}' --yes` for the ones to go.",
                 all.len(),
