@@ -102,9 +102,9 @@ impl Home {
             let _ = this.update(cx, |h, cx| h.say(text, failed, cx));
         });
         let (store, id) = (self.store.clone(), id.to_owned());
-        let pick: Pick = Rc::new(move |picked, _, cx| {
+        let pick: Pick = Rc::new(move |picked, window, cx| {
             if let Some(item) = Item::from_id(picked) {
-                menu::pick(&say, &store, &id, item, cx);
+                menu::pick(&say, &store, &id, item, window, cx);
             }
         });
         Some((Rc::new(items), pick))
