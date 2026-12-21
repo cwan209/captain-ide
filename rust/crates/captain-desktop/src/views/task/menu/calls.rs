@@ -104,8 +104,18 @@ pub fn confirm(d: &Data, n: &Node, item: Item) -> Option<Confirm> {
     };
     match item {
         Item::Stop => ask(format!("停掉「{t}」的运行？agent 会被打断。"), "停止"),
-        Item::Cancel if live => ask(format!("取消「{t}」？正在进行的运行会被停掉。"), "取消任务"),
-        Item::Cancel => ask(format!("取消「{t}」？"), "取消任务"),
+        Item::Cancel => ask(
+            format!(
+                "取消{what}？{}{}",
+                if lives > 0 {
+                    format!("正在进行的 {lives} 个运行会被停掉。")
+                } else {
+                    String::new()
+                },
+                waiting(d, n)
+            ),
+            "取消任务",
+        ),
         Item::Done if live => ask(
             format!("把「{t}」标为完成？正在进行的运行会被停掉。"),
             "标为完成",
@@ -126,6 +136,22 @@ pub fn confirm(d: &Data, n: &Node, item: Item) -> Option<Confirm> {
         }),
         _ => None,
     }
+}
+
+/// Tasks that wait on `n` (#670): cancelling it lets them start without it, so say so.
+fn waiting(d: &Data, n: &Node) -> String {
+    let names: Vec<String> = d
+        .deps
+        .iter()
+        .filter(|x| x.blocker_id == n.id)
+        .filter_map(|x| d.node(&x.blocked_id))
+        .filter(|b| !matches!(b.intent.as_str(), "done" | "cancelled"))
+        .map(|b| format!("「{}」", b.title))
+        .collect();
+    if names.is_empty() {
+        return String::new();
+    }
+    format!("{} 在等它：取消后不再等它，直接开始。", names.join("、"))
 }
 
 /// What `item` does on `n`, once confirmed.

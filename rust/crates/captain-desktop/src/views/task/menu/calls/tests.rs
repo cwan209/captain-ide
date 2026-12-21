@@ -123,3 +123,20 @@ fn the_ui_menu_has_separators_ids_and_confirms() {
     // Eval on a parent is greyed: its key picks nothing.
     assert!(ui_menu(&d, get(&d, "t_1")).by_key("t").is_none());
 }
+
+#[test]
+fn cancel_names_the_tasks_that_wait_on_it_and_the_runs_it_stops() {
+    let mut d = tree();
+    d.deps.push(crate::views::task::fixtures::dep("t_3", "t_2"));
+    with_run(&mut d, "t_4", "r_1", "opus");
+    let waits = get(&d, "t_2").title.clone();
+    let c = confirm(&d, get(&d, "t_3"), Item::Cancel).unwrap_or_else(|| unreachable!());
+    assert!(
+        c.text.contains(&format!("「{waits}」 在等它")),
+        "{}",
+        c.text
+    );
+    // Cancelling the parent stops its subtree's runs too (#665).
+    let c = confirm(&d, get(&d, "t_2"), Item::Cancel).unwrap_or_else(|| unreachable!());
+    assert!(c.text.contains("1 个运行会被停掉"), "{}", c.text);
+}
