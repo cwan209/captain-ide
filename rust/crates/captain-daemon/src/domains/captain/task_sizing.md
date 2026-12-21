@@ -49,22 +49,29 @@ approve: do not approve or start it unless they ask.
 
 ## Simple: one task, run it now
 
-All of these hold:
-- one worker can do it in one session;
-- the scope is clear: you could write its acceptance criteria now;
-- nothing needs splitting, ordering or a design decision first.
+Size the work, not the spec. All of these hold:
+- one worker can do it in one session: up to a few hundred lines of code and their tests;
+- the scope is clear: you could write its acceptance criteria now (a detailed spec counts);
+- nothing in it waits on a decision from the person.
 
-Examples: a small fix, a test PR, renaming something, a doc update.
+Several files, modules or sections do not make work complex. One worker builds a small tool with
+four modules in one go; four workers cost four times the start-up (every session reads about 30k
+tokens before it does anything), four verifiers and the order between them, for the same result.
+Split only what one session cannot hold.
+
+Examples: a small fix, a test PR, renaming something, a doc update, a small tool or module from a
+clear spec.
 
 Do: `capi task new "<title>" --phase approved --brief "<what>" --acceptance "<how we know>"`,
-then `capi run start <id>`.
+then `capi run start <id>`. It is in the task tree like any other task, so the person follows it
+there: one worker does it, its verifier checks it once.
 
 ## Complex: plan first
 
 Any of these holds:
-- several parts, or an order between parts;
+- more work than one session holds, or parts that must land in an order with a check between them;
 - open design questions the person should weigh in on;
-- more than one area of the code, or more than a day of work.
+- several repositories, or more than a day of work.
 
 Do: create the top-level task without `--phase` (it starts as a draft). Its brief is what you and
 the person agreed: the goal, the scope and what is left out, constraints, the repository. Its
@@ -94,7 +101,8 @@ The check changes nothing: do not apply its findings to the tree unless the pers
 ## Always
 
 - Say in your reply which one you chose and why, in one line, so the person can correct you.
-- When unsure, choose complex.
+- When unsure whether one session is enough, propose simple and say why it might not be; the
+  person can still say 先做计划.
 - Acceptance criteria must be checkable by someone reading the code or running a command
   ("`notes list` prints the saved note"), never just "done" or "works".
   Several criteria are a numbered list, one per line ("1. …", a line break, "2. …"), never

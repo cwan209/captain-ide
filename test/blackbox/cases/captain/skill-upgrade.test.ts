@@ -2,7 +2,7 @@
 // skill once and keeps a file the person edited; a file still byte-for-byte an earlier default
 // is brought up to date, else an install made before the rule never gets it. Rust daemon only:
 // the frozen TS daemon never rewrites the file. Later edits to the default (criteria one per line,
-// talking new work through first, handing complex plans to the tree's leader) are taken out first, so
+// talking new work through first, handing complex plans to the tree's leader, sizing by session) are taken out first, so
 // EARLIER stays the 12/20 default that skills.rs lists.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -12,8 +12,8 @@ import { IMPL, REPO_ROOT, closeAllWorlds, realDaemonAvailable, world } from '../
 afterEach(closeAllWorlds);
 
 const RULE = "write the plan's prose";
-/** In today's default only: Captain hands a complex plan to the tree's leader (12/21). */
-const NEWEST = 'capi run start <root> --role leader';
+/** In today's default only: work is sized by what one session holds, not by its parts (12/21). */
+const NEWEST = 'Size the work, not the spec.';
 const CURRENT = readFileSync(
   join(REPO_ROOT, 'rust/crates/captain-daemon/src/domains/captain/task_sizing.md'),
   'utf8',
@@ -25,6 +25,23 @@ const ONE_PER_LINE =
  * The default as shipped until 12/20: today's without the one-per-line rule and without the prose
  * step (Luke 12/20).
  */
+/** Changed 12/21 (size by one session, not by parts); skills.rs swaps the old block back the same way. */
+const PART_SIZING = (() => {
+  const old = readFileSync(
+    join(
+      REPO_ROOT,
+      'rust/crates/captain-daemon/src/domains/captain/testdata/task_sizing_sizes_1221.md',
+    ),
+    'utf8',
+  );
+  const start = CURRENT.indexOf('## Simple: one task, run it now');
+  const end = CURRENT.indexOf('Do: create the top-level task without `--phase`', start);
+  if (start < 0 || end < 0) throw new Error('task_sizing.md lost the sizing rules');
+  return `${CURRENT.slice(0, start)}${old}${CURRENT.slice(end)}`.replace(
+    '- When unsure whether one session is enough, propose simple and say why it might not be; the\n  person can still say 先做计划.\n',
+    '- When unsure, choose complex.\n',
+  );
+})();
 /** Added 12/21 (the tree's leader writes a complex plan); skills.rs swaps the old block back the same way. */
 const OWN_PLANS = (() => {
   const old = readFileSync(
@@ -34,10 +51,10 @@ const OWN_PLANS = (() => {
     ),
     'utf8',
   );
-  const start = CURRENT.indexOf('Do: create the top-level task without `--phase`');
-  const end = CURRENT.indexOf('### When the person split it themselves', start);
+  const start = PART_SIZING.indexOf('Do: create the top-level task without `--phase`');
+  const end = PART_SIZING.indexOf('### When the person split it themselves', start);
   if (start < 0 || end < 0) throw new Error('task_sizing.md lost the leader-plans paragraph');
-  return `${CURRENT.slice(0, start)}${old}${CURRENT.slice(end)}`;
+  return `${PART_SIZING.slice(0, start)}${old}${PART_SIZING.slice(end)}`;
 })();
 /** Added 12/21 (talk new work through before creating tasks); skills.rs takes it out the same way. */
 const WITHOUT_TALK = (() => {
