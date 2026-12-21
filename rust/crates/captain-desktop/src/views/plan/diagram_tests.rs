@@ -4,7 +4,7 @@
 
 use gpui_kit::component::text::CaretAffinity;
 use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
-use gpui_kit::{AppContext as _, MouseButton, TestAppContext, point, px};
+use gpui_kit::{AppContext as _, MouseButton, ScrollDelta, TestAppContext, point, px};
 
 use super::page_tests::{calls, open, plan};
 
@@ -102,4 +102,59 @@ fn a_block_that_does_not_parse_stays_code(cx: &mut TestAppContext) {
         );
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn the_wheel_scrolls_the_page_and_a_sideways_swipe_only_the_diagram(cx: &mut TestAppContext) {
+    let (handle, page, _) = open(cx);
+    let chain: Vec<String> = (0..14)
+        .map(|i| format!("n{i}[第 {i} 步处理请求]"))
+        .collect();
+    let wide = format!("```mermaid\nflowchart LR\n{}\n```", chain.join(" --> "));
+    let tail = "\n\n后面还有很多段落。".repeat(40);
+    let mut d = plan();
+    if let Some(doc) = d.doc.as_mut() {
+        doc.markdown = doc
+            .markdown
+            .replace("先做后端", &format!("{wide}\n\n先做后端"))
+            .replace("## Tasks", &format!("{tail}\n\n## Tasks"));
+    }
+    cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
+    cx.run_until_parked();
+    let at = |cx: &mut TestAppContext| {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let canvas = window.find("diagram-canvas").bounds();
+            let text = gpui_kit::base::test_support::texts(window)
+                .into_iter()
+                .find(|t| t.text().starts_with("先做后端"))
+                .expect("the prose after the diagram")
+                .bounds();
+            (canvas.left(), canvas.top(), text.top())
+        })
+        .unwrap()
+    };
+    let (x0, y0, t0) = at(cx);
+    // The diagram's own box is named after where its block starts on the page.
+    let start = cx.update(|cx| page.read(cx).labels.text.find("```mermaid").unwrap());
+    let outer = format!("diagram-{start}");
+    let wheel = |cx: &mut TestAppContext, dx: f32, dy: f32| {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.scroll(
+                gpui_kit::SharedString::from(outer.clone()),
+                ScrollDelta::Pixels(point(px(dx), px(dy))),
+                cx,
+            );
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    wheel(cx, 0., -120.);
+    let (x1, y1, t1) = at(cx);
+    assert_eq!(x1, x0, "the wheel must not slide the diagram sideways");
+    assert!(y1 < y0 && t1 < t0, "the wheel scrolls the page");
+    wheel(cx, -200., 0.);
+    let (x2, y2, t2) = at(cx);
+    assert!(x2 < x1, "a sideways swipe slides the diagram");
+    assert_eq!((y2, t2), (y1, t1), "and leaves the page where it was");
 }

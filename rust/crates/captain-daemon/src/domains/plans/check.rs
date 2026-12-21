@@ -118,8 +118,10 @@ struct State {
     /// Trees already checked on submit. Once per tree: Haiku Captain fixed the findings,
     /// resubmitted, got a fresh check with new findings, and looped eight times (~$0.5) on the Mac
     /// mini (#194). In memory on purpose: after a daemon restart one more check is cheap, and an
-    /// explicit `capi plan check` (or K in the TUI) still runs any time.
-    checked_on_submit: HashSet<String>,
+    /// explicit `capi plan check` (or K in the TUI) still runs any time. With the person's
+    /// send-backs counted then: a resubmit after the person sent it back is checked again (their
+    /// note can change the plan as much as a first draft, Mac mini 12/21).
+    checked_on_submit: HashMap<String, u32>,
     /// Checks being started: a second check of the same tree is refused while the first starts.
     starting: HashSet<String>,
     sub: Option<Subscription>,
@@ -307,14 +309,18 @@ impl PlanCheck {
         if !self.on_submit || actor == "user" {
             return;
         }
+        let sent_back = self.reviews.sent_backs(root_id);
         {
             let mut st = self.lock();
-            if st.checked_on_submit.contains(root_id)
+            if st
+                .checked_on_submit
+                .get(root_id)
+                .is_some_and(|seen| *seen >= sent_back)
                 || st.by_run.values().any(|c| c.nodes.contains(root_id))
             {
                 return;
             }
-            st.checked_on_submit.insert(root_id.to_owned());
+            st.checked_on_submit.insert(root_id.to_owned(), sent_back);
         }
         if let Err(err) = self.check(root_id, None, actor).await {
             tracing::warn!(task = root_id, error = %err, "could not check a submitted plan");

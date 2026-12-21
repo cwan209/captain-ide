@@ -1,7 +1,7 @@
 //! The last step of [`layout`](super::layout::flat): turn the top-down picture the graph's
 //! way, place edge labels, and move everything to start at the margin.
 
-use super::layout::{MARGIN, Placed, Rect};
+use super::layout::{LABEL_GAP, MARGIN, Placed, Rect};
 use super::parse::{Dir, Graph};
 
 /// Turns top-down coordinates the graph's way, places labels and moves the
@@ -36,7 +36,8 @@ pub(super) fn finish(
         ..Placed::default()
     };
     mirror(&mut out, graph.dir);
-    out.labels = labels(&out.routes, label_sizes);
+    let loops: Vec<bool> = graph.edges.iter().map(|e| e.from == e.to).collect();
+    out.labels = labels(&out.routes, label_sizes, &loops);
     shift_to_margin(&mut out);
     out
 }
@@ -64,12 +65,21 @@ fn mirror(out: &mut Placed, dir: Dir) {
 }
 
 /// A label sits on the middle of its route's first segment, in the gap kept for it.
-fn labels(routes: &[Vec<(f32, f32)>], sizes: &[Option<(f32, f32)>]) -> Vec<Option<Rect>> {
+/// A self-loop's label sits just outside the loop instead, on the side the loop sticks out.
+fn labels(
+    routes: &[Vec<(f32, f32)>],
+    sizes: &[Option<(f32, f32)>],
+    loops: &[bool],
+) -> Vec<Option<Rect>> {
     routes
         .iter()
         .zip(sizes.iter().chain(std::iter::repeat(&None)))
-        .map(|(r, s)| {
+        .zip(loops.iter().chain(std::iter::repeat(&false)))
+        .map(|((r, s), &is_loop)| {
             let (lw, lh) = (*s)?;
+            if is_loop {
+                return loop_label(r, lw, lh);
+            }
             let (a, b) = (r.first()?, r.get(1)?);
             Some(Rect {
                 x: f32::midpoint(a.0, b.0) - lw / 2.,
@@ -79,6 +89,33 @@ fn labels(routes: &[Vec<(f32, f32)>], sizes: &[Option<(f32, f32)>]) -> Vec<Optio
             })
         })
         .collect()
+}
+
+fn loop_label(route: &[(f32, f32)], lw: f32, lh: f32) -> Option<Rect> {
+    let (start, out, back) = (route.first()?, route.get(1)?, route.get(2)?);
+    let mid = (f32::midpoint(out.0, back.0), f32::midpoint(out.1, back.1));
+    let away = (out.0 - start.0, out.1 - start.1);
+    let at = if away.0.abs() >= away.1.abs() {
+        let left = if away.0 > 0. {
+            mid.0 + LABEL_GAP
+        } else {
+            mid.0 - LABEL_GAP - lw
+        };
+        (left, mid.1 - lh / 2.)
+    } else {
+        let top = if away.1 > 0. {
+            mid.1 + LABEL_GAP
+        } else {
+            mid.1 - LABEL_GAP - lh
+        };
+        (mid.0 - lw / 2., top)
+    };
+    Some(Rect {
+        x: at.0,
+        y: at.1,
+        w: lw,
+        h: lh,
+    })
 }
 
 fn boxes(out: &Placed) -> impl Iterator<Item = &Rect> + Clone {

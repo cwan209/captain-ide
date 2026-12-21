@@ -22,6 +22,15 @@ pub struct Dir {
 /// The notice after the editor started.
 #[must_use]
 pub fn opened(label: &str, detected: bool, dir: &Dir, line_lost: bool) -> String {
+    // macOS `open` is no editor's name (Mac mini 12/21: "已在 open 打开"): say what it does.
+    let label = if label == "open" {
+        t!(
+            "系统默认程序（文件夹在访达）",
+            "the system default app (Finder for a folder)"
+        )
+    } else {
+        label
+    };
     let mut s = if dir.kind == "repo" {
         tf!(
             "已在 {label} 打开仓库目录（{}）",

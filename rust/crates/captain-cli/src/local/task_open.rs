@@ -63,6 +63,19 @@ fn parse(args: &[String]) -> Result<Opts, CaptainError> {
     if o.line.is_some() && o.file.is_none() {
         return Err(usage("--line goes with --file"));
     }
+    // The file is joined to the task's directory: keep it inside (Mac mini 12/21 passed
+    // ../../../etc/passwd straight to the editor).
+    if let Some(f) = &o.file {
+        let p = std::path::Path::new(f);
+        if p.is_absolute()
+            || p.components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            return Err(usage(format!(
+                "--file is a path inside the task's folder, got {f}"
+            )));
+        }
+    }
     Ok(o)
 }
 
@@ -106,8 +119,12 @@ fn report(env: &Env, dir: &Dir, t: &Target, print: bool) -> Result<String, Capta
         out.push_str("no editor found: set \"editor\" in config.json (e.g. \"code\", \"cursor\", \"zed\", \"idea\") or CAPTAIN_EDITOR\n");
         return Ok(out);
     };
+    let lost = t.line.is_some() && !ed.jumps_to_line();
     if print {
         let _ = writeln!(out, "command: {}", command_line(&ed, t));
+        if lost {
+            let _ = writeln!(out, "note: {} can't jump to a line", ed.label);
+        }
         return Ok(out);
     }
     ed.launch(t).map_err(|e| {
@@ -117,11 +134,15 @@ fn report(env: &Env, dir: &Dir, t: &Target, print: bool) -> Result<String, Capta
         )
         .with_hint("set \"editor\" in config.json to a command that exists, or use --print")
     })?;
-    let _ = write!(out, "opened in {}", ed.label);
+    if ed.label == "open" {
+        out.push_str("opened with the system default app (Finder for a folder)");
+    } else {
+        let _ = write!(out, "opened in {}", ed.label);
+    }
     if ed.detected {
         out.push_str(" (found on this Mac; set \"editor\" in config.json to choose)");
     }
-    if t.line.is_some() && !ed.jumps_to_line() {
+    if lost {
         let _ = write!(out, "; {} can't jump to a line", ed.label);
     }
     out.push('\n');
@@ -163,6 +184,8 @@ mod tests {
             "t_1 --line 3",
             "t_1 --file a --line 0",
             "t_1 --x",
+            "t_1 --file ../../etc/passwd",
+            "t_1 --file /etc/passwd",
         ] {
             let args: Vec<String> = bad
                 .split(' ')

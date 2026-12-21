@@ -113,3 +113,16 @@ fn list_and_stats() {
     .unwrap_or_default();
     assert!(s.groups[0].low_sample);
 }
+
+#[test]
+fn a_summary_is_one_plain_line() {
+    use super::labels::summary_line;
+    assert_eq!(summary_line("  \n"), None);
+    assert_eq!(summary_line("all 8 pass").as_deref(), Some("all 8 pass"));
+    assert_eq!(
+        summary_line("\u{1b}[31mFAIL\u{1b}[0m test_empty\nmore output").as_deref(),
+        Some("FAIL test_empty…")
+    );
+    let long = "x".repeat(200);
+    assert_eq!(summary_line(&long).map(|s| s.chars().count()), Some(121));
+}

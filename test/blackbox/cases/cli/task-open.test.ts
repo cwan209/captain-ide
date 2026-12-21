@@ -62,7 +62,7 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
         env,
       );
       expect(printed.stdout).toBe(
-        `${dir.path}\ncommand: '${ed.program}' ${dir.path} ${dir.path}/README.md\n`,
+        `${dir.path}\ncommand: '${ed.program}' ${dir.path} ${dir.path}/README.md\nnote: my editor can't jump to a line\n`,
       );
 
       const opened = await w.capArgv(['task', 'open', task.id, '--file', 'README.md'], env);

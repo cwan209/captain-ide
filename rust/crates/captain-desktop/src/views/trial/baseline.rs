@@ -51,7 +51,8 @@ impl TrialPage {
             .rounded_lg()
             .border_1()
             .border_dashed()
-            .border_color(Tone::Border.hsla(cx))
+            // The plain border is too faint for the dashes to read as dashes.
+            .border_color(Tone::Muted.hsla(cx))
             .when(ticked, |d| d.bg(Tone::Selected.hsla(cx)))
             .child(
                 h_flex()
@@ -88,6 +89,7 @@ impl TrialPage {
                         cx,
                     )),
             )
+            .child(div().flex_1())
             .child(
                 h_flex()
                     .gap_2()

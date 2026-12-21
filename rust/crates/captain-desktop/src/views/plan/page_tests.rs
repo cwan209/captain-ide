@@ -164,6 +164,9 @@ fn send_back_needs_a_note_and_goes_to_captain(cx: &mut TestAppContext) {
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         window.click("plan-send-back", cx);
+        window.render_frame(cx);
+        // Not the comment box's "select text to comment" (Mac mini 12/21).
+        assert_eq!(window.find("plan-draft").placeholder(), Some("要改什么？"));
         window.input("先补回滚方案", cx);
         window.click("plan-submit", cx);
     })
