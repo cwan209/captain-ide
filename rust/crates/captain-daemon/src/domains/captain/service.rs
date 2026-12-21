@@ -19,7 +19,6 @@ use captain_core::{
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::Serialize;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 
 mod answers;
@@ -31,7 +30,7 @@ use super::chat::{Chat, ChatRow, Pending, wire_text};
 use super::checkpoint::{build_digest, prime_text, write_checkpoint_files};
 use super::news::{quiet_tree, routine_end, task_news};
 use super::prompt_rev::{captain_prompt, prompt_hash, read_seen, update_note, write_seen};
-use super::skills::{ensure_task_sizing_skill, task_sizing_pointer};
+use super::skills::{ensure_task_sizing_skill, task_sizing_block};
 use crate::bus::Subscription;
 use crate::clock::ms_from_iso;
 use crate::config::DaemonConfig;
@@ -196,8 +195,6 @@ struct State {
     run_id: Option<String>,
     mode: Mode,
     chat: Chat,
-    /// `<session>|<hash>`: the task-sizing skill text that Captain session has been given.
-    skill_seen: String,
     /// `<session>|<hash>`: the task list digest that Captain session was given last.
     digest_seen: String,
     /// Agent and system input that arrived while the person had Captain in a terminal.
@@ -282,7 +279,6 @@ impl Captain {
                 run_id: None,
                 mode: Mode::Off,
                 chat: Chat::default(),
-                skill_seen: String::new(),
                 digest_seen: String::new(),
                 backlog: Vec::new(),
                 switching: false,
@@ -868,18 +864,20 @@ impl Captain {
             }
             live = None;
         }
-        let skill = if p.origin == Origin::User {
-            self.skill_update(live.as_ref().and_then(|r| r.session_ref.as_deref()))
-                .await
-        } else {
-            None
-        };
         let digest = if p.origin == Origin::User {
             self.digest_update(live.as_ref().and_then(|r| r.session_ref.as_deref()))
         } else {
             None
         };
         let live_session = live.as_ref().and_then(|r| r.session_ref.clone());
+        // The person may have edited the task-sizing skill since this session got its
+        // instructions; new work they bring should meet the current text.
+        if p.origin == Origin::User
+            && let Some(s) = &live_session
+        {
+            let now = captain_prompt(&self.policy().await);
+            self.track_prompt(s, &now, true).await;
+        }
         let prompt = self
             .lock()
             .prompt_pending
@@ -887,7 +885,6 @@ impl Captain {
             .filter(|(s, _, _)| Some(s) == live_session.as_ref());
         let extra: Vec<&str> = [
             prompt.as_ref().map(|(_, _, note)| note.as_str()),
-            skill.as_ref().map(|(_, note)| note.as_str()),
             digest.as_ref().map(|(_, note)| note.as_str()),
             if p.origin == Origin::User {
                 language_nudge(&p.text)
@@ -914,18 +911,11 @@ impl Captain {
                 write_seen(&self.opts.home, session, hash).await;
                 self.lock().prompt_pending = None;
             }
-            if let Some((hash, _)) = &skill {
-                self.lock().skill_seen =
-                    format!("{}|{hash}", live.session_ref.as_deref().unwrap_or(""));
-            }
             self.digest_given(digest.as_ref(), live.session_ref.as_deref());
             return Ok((turn_id, live.id, outcome));
         }
         // Not running: this message starts it (or resumes its session) as the first input.
         let run = self.launch(&wire, self.opts.terminal_default).await?;
-        if let Some((hash, _)) = &skill {
-            self.lock().skill_seen = format!("{}|{hash}", run.session_ref.as_deref().unwrap_or(""));
-        }
         self.digest_given(digest.as_ref(), run.session_ref.as_deref());
         self.record_logged(&run.id, &row);
         let outcome = if run.state == RunState::Queued {
@@ -951,28 +941,10 @@ impl Captain {
             (!up_to_date).then(|| (session.to_owned(), hash, update_note(text)));
     }
 
-    /// The task-sizing skill, when this Captain run has not seen its current text. Asking Captain
-    /// to re-read the file was not enough (Mac mini 12/16: Haiku read it once and missed an edit).
-    async fn skill_update(&self, session: Option<&str>) -> Option<(String, String)> {
-        let path = ensure_task_sizing_skill(&self.opts.home).await;
-        let text = tokio::fs::read_to_string(&path).await.ok()?;
-        let hash = super::checkpoint::hex_prefix(&Sha256::digest(text.as_bytes()), 8);
-        if let Some(s) = session
-            && self.lock().skill_seen == format!("{s}|{hash}")
-        {
-            return None;
-        }
-        Some((
-            hash,
-            format!(
-                "[system] Your task-sizing skill ({}) as it is now; follow this version (it matters when the message above brings new work):\n\n{}",
-                path.display(),
-                text.trim()
-            ),
-        ))
-    }
-
-    /// Captain's policy, pointing it at the task-sizing skill in its home and its drafts directory.
+    /// Captain's policy: the task-sizing skill's current text and its drafts directory. The skill
+    /// rides in the instructions, not in each first message: 6 KB in front of the person's words
+    /// made Claude Code take the whole message as a paste (Mac mini 12/21), and `prompt_rev` hands
+    /// a session an edited skill once, across daemon restarts.
     async fn policy(&self) -> RunPolicy {
         let path = ensure_task_sizing_skill(&self.opts.home).await;
         let drafts = drafts_dir(&self.opts.home);
@@ -984,7 +956,7 @@ impl Captain {
         });
         p.append_prompt = Some(format!(
             "{}\n\n{}",
-            task_sizing_pointer(&path),
+            task_sizing_block(&path).await,
             drafts_pointer(&drafts)
         ));
         p
