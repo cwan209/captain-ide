@@ -46,6 +46,7 @@ pub fn rows(v: &Value, d: &Data, now_s: i64) -> Vec<VerdictRow> {
         .cloned()
         .and_then(|x| serde_json::from_value(x).ok())
         .unwrap_or_default();
+    let mut first_who: Option<String> = None;
     items
         .into_iter()
         .take(SHOWN)
@@ -54,21 +55,18 @@ pub fn rows(v: &Value, d: &Data, now_s: i64) -> Vec<VerdictRow> {
                 (Some(p), Some(n)) => format!(" {p}/{n}"),
                 _ => String::new(),
             };
-            let who = if i.stage == "commands" {
-                t!("检查命令", "check commands").to_owned()
-            } else {
-                let model = i
-                    .verifier_run_id
-                    .as_deref()
-                    .and_then(|id| d.runs.get(id))
-                    .map(|r| r.model.clone());
-                match model {
-                    // Lower case in English, as the verdict line's "(by verifier opus)".
-                    Some(m) => tf!("验收者 {m}", "verifier {m}"),
-                    None => t!("验收者", "verifier").to_owned(),
+            let who = who_judged(&i, d);
+            let mut head = format!("{}{score}", i.result.to_uppercase());
+            // The newest is the badge above, which already names its judge; an older row names
+            // its own only when another one judged it (coordinator 12/21: say it once).
+            match &first_who {
+                None => first_who = Some(who),
+                Some(first) if *first != who => {
+                    head.push_str(" · ");
+                    head.push_str(&who);
                 }
-            };
-            let mut head = format!("{}{score} · {who}", i.result.to_uppercase());
+                Some(_) => {}
+            }
             if let Some(at) = unix_seconds(&i.created_at) {
                 head.push_str(" · ");
                 head.push_str(&ago(now_s - at));
@@ -80,6 +78,23 @@ pub fn rows(v: &Value, d: &Data, now_s: i64) -> Vec<VerdictRow> {
             }
         })
         .collect()
+}
+
+/// `检查命令`, or `验收者 opus` from the verifier run's model.
+fn who_judged(i: &Item, d: &Data) -> String {
+    if i.stage == "commands" {
+        return t!("检查命令", "check commands").to_owned();
+    }
+    let model = i
+        .verifier_run_id
+        .as_deref()
+        .and_then(|id| d.runs.get(id))
+        .map(|r| r.model.clone());
+    match model {
+        // Lower case in English, as the verdict line's "(by verifier opus)".
+        Some(m) => tf!("验收者 {m}", "verifier {m}"),
+        None => t!("验收者", "verifier").to_owned(),
+    }
 }
 
 /// The line under the rows when the list is empty or failed to load.
@@ -118,7 +133,8 @@ mod tests {
         ]});
         let now = unix_seconds("2026-12-21T06:03:00Z").unwrap_or_default();
         let r = rows(&v, &d, now);
-        assert_eq!(r[0].head, "PASS 6/6 · 验收者 opus · 3 分钟前");
+        // The newest is the badge, which names its judge; an older one by another judge says so.
+        assert_eq!(r[0].head, "PASS 6/6 · 3 分钟前");
         assert!(r[0].pass);
         assert_eq!(r[0].summary, "all 6 criteria hold");
         assert_eq!(r[1].head, "FAIL · 检查命令 · 1 小时前");

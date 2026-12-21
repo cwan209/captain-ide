@@ -89,7 +89,8 @@ fn the_verdict_line_lists_the_verdicts(cx: &mut TestAppContext) {
     app.window(cx, |w, cx| w.click("detail-evidence", cx));
     app.window(cx, |w, _| {
         let row = w.find("detail-verdict-0").label().unwrap_or("").to_owned();
-        assert!(row.starts_with("PASS 6/6 · 验收者 opus · "), "{row}");
+        assert!(row.starts_with("PASS 6/6 · "), "{row}");
+        assert!(!row.contains("验收者"), "the badge names the judge: {row}");
         assert!(row.ends_with("all 6 criteria hold"), "{row}");
     });
     // A second click folds it again.
