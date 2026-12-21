@@ -36,11 +36,12 @@ use crate::runtime::Runtime;
 use crate::store::Store;
 
 /// `browser` in `~/.captain/config.json`.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BrowserConfig {
-    /// A visible Chrome window instead of a headless one (Luke 12/19: both, headless by default).
-    #[serde(default)]
+    /// A visible Chrome window instead of a headless one. On by default since the desktop app
+    /// (Luke 12/20: "打开浏览器" means a real Chrome window); `false` keeps it in the background.
+    #[serde(default = "headed_default")]
     pub headed: bool,
     /// The Chrome to start; found in the usual places when absent.
     pub chrome: Option<String>,
@@ -48,6 +49,21 @@ pub struct BrowserConfig {
     pub max_running: Option<usize>,
     /// Close a tree's Chrome after this many idle minutes (default 10).
     pub idle_minutes: Option<f64>,
+}
+
+const fn headed_default() -> bool {
+    true
+}
+
+impl Default for BrowserConfig {
+    fn default() -> Self {
+        Self {
+            headed: headed_default(),
+            chrome: None,
+            max_running: None,
+            idle_minutes: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
