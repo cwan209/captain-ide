@@ -293,6 +293,14 @@ pub fn parse_params(
     }
     for (raw, (key, field)) in positional.iter().zip(&spec.positional) {
         let v = coerce(field, raw, &format!("<{key}>"))?;
+        // `comment add t_root --task-id t_child` used to land on t_root without a word (Mac mini
+        // 12/21): two different values for one param are refused, not silently overwritten.
+        if let Some(prev) = params.get(key)
+            && *prev != v
+        {
+            return Err(usage(format!("<{key}> given twice: {raw} and {prev}"))
+                .with_hint(format!("give <{key}> once, as the positional argument")));
+        }
         params.insert(key.clone(), v);
     }
     Ok(Value::Object(params))
@@ -712,6 +720,14 @@ mod tests {
             parse("task new Title --parent t_9 --brief-file b.md").unwrap(),
             json!({"parentId": "t_9", "brief": "file:b.md", "title": "Title"})
         );
+    }
+
+    #[test]
+    fn a_param_given_twice_differently_is_refused() {
+        let e = parse("comment add t_root --task-id t_child --field node --body hi").unwrap_err();
+        assert!(e.to_string().contains("given twice"), "{e}");
+        // The same value twice is harmless.
+        assert!(parse("comment add t_root --task-id t_root --field node --body hi").is_ok());
     }
 
     #[test]
