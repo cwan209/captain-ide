@@ -22,6 +22,7 @@ use super::land::{Landing, has_no_origin, land};
 use super::worktrees::{Worktrees, branch_of};
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
+use crate::domains::subscriptions::pr_links::record_pr;
 use crate::domains::workspace_config::{self, PullRequestMode};
 use crate::events::Committed;
 use crate::run_control::short_id;
@@ -189,6 +190,7 @@ impl ShipTrees {
                 &task.id,
                 format!("Pushed {branch}; it already has a PR: {known}"),
             )?;
+            record_pr(&self.store, &task.id, &known);
             return Ok(Some(known));
         }
         let body = self.body(task)?;
@@ -242,6 +244,7 @@ impl ShipTrees {
             &task.id,
             format!("PR attached (opened by Captain{draft}): {url}"),
         )?;
+        record_pr(&self.store, &task.id, &url);
         tracing::info!(task = task.id, url, "finished tree shipped");
         Ok(Some(url))
     }
