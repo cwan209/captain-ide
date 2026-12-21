@@ -150,6 +150,10 @@ impl Adapter for ClaudeCode {
         screen::is_at_input_prompt(screen)
     }
 
+    fn dismiss_popup(&self, screen: &ScreenProbe) -> Option<&'static str> {
+        screen::popup_dismiss_keys(screen)
+    }
+
     fn approval_reply(&self, decision: &ApprovalDecision) -> Option<String> {
         // PermissionRequest decision control (code.claude.com/docs/en/hooks).
         let d = if decision.allow {

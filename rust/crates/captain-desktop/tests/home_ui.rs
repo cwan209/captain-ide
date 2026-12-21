@@ -133,6 +133,28 @@ fn captain_panel_shows_the_conversation_and_the_terminal_on_request(cx: &mut Tes
             Some("Captain：我是 **Captain**。")
         );
         assert!(w.try_find("captain-msg-2").is_none());
+        assert!(w.try_find("captain-thinking").is_none());
+    });
+    // Captain works on an answer: 🤔 on the newest message, gone when its turn is done.
+    captain_status(cx, &app.store, "working");
+    cx.run_until_parked();
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("captain-thinking").label(), Some("Captain 在想"));
+        let mark = w.find("captain-thinking").bounds();
+        assert!(w.find("captain-msg-1").bounds().contains(&mark.center()));
+    });
+    captain_status(cx, &app.store, "done");
+    cx.run_until_parked();
+    app.window(cx, |w, _| assert!(w.try_find("captain-thinking").is_none()));
+    // Enter: the person's words show at once, with 🤔, before the history has them.
+    app.window(cx, |w, cx| w.click("captain-input", cx));
+    app.window(cx, |w, cx| w.input("再说一句", cx));
+    app.window(cx, |w, cx| w.press("enter", cx));
+    cx.run_until_parked();
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("captain-msg-2").label(), Some("你：再说一句"));
+        let mark = w.find("captain-thinking").bounds();
+        assert!(w.find("captain-msg-2").bounds().contains(&mark.center()));
     });
     app.window(cx, |w, cx| w.click("captain-mode", cx));
     app.window(cx, |w, _| assert!(w.try_find("captain-chat").is_none()));
@@ -189,4 +211,28 @@ fn captain_held_at_the_trust_check_shows_the_card_in_its_panel(cx: &mut TestAppC
     let answer = calls.iter().find(|c| c.method == "ask.answer").unwrap();
     assert_eq!(answer.params["id"], "a_trust");
     assert_eq!(answer.params["text"], "trust");
+}
+
+/// Captain's run as it reports its own status (OSC 7501).
+fn captain_status(
+    cx: &mut TestAppContext,
+    store: &gpui_kit::Entity<captain_desktop::store::Store>,
+    status: &str,
+) {
+    cx.update(|cx| {
+        store.update(cx, |st, cx| {
+            let mut d = st.data().clone();
+            d.runs.insert(
+                "r_cap".into(),
+                captain_desktop::store::model::Run {
+                    id: "r_cap".into(),
+                    role: "captain".into(),
+                    state: "running".into(),
+                    agent_status: Some(status.into()),
+                    ..Default::default()
+                },
+            );
+            st.set_data(d, cx);
+        });
+    });
 }
