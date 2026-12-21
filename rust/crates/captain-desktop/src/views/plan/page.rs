@@ -91,8 +91,8 @@ impl PlanPage {
         });
         let pop_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(t!(
-                "写评论，Enter 发送，Esc 关掉",
-                "Write a comment; Enter sends, Esc closes"
+                "写评论或回复，Enter 发送，Esc 关掉",
+                "Write a comment or reply; Enter sends, Esc closes"
             ))
         });
         let pop_enter = cx.subscribe_in(&pop_input, window, |p, _, ev: &InputEvent, window, cx| {

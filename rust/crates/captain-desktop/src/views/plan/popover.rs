@@ -187,7 +187,8 @@ impl PlanPage {
             .rounded_lg()
             .border_1()
             .border_color(Tone::Border.hsla(cx))
-            .bg(Tone::Surface.hsla(cx))
+            // The page's own background, not the column's grey: the box must stand out over it.
+            .bg(Tone::Background.hsla(cx))
             .shadow_lg()
             .on_key_down(cx.listener(|p, ev: &KeyDownEvent, window, cx| {
                 if ev.keystroke.key == "escape" {
