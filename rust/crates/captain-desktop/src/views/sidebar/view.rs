@@ -278,9 +278,9 @@ impl Sidebar {
             out.push(
                 line.captain_menu(
                     menu,
-                    Rc::new(move |picked, _, cx| {
+                    Rc::new(move |picked, window, cx| {
                         if let Some(item) = Item::from_id(picked) {
-                            super::menu::pick(&say, &store, &menu_id, item, cx);
+                            super::menu::pick(&say, &store, &menu_id, item, window, cx);
                         }
                     }),
                 )
