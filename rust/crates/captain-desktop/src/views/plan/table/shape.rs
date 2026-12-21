@@ -11,8 +11,9 @@ use super::rows::{children, join, lines};
 use crate::{t, tf};
 
 /// Split `n` before done-when line `at`: that line and the ones after it go to a new task right
-/// after `n`, which keeps its brief, size, model and effort. It waits for what `n` waits for, and
-/// what waited for `n` waits for it too (sent once the new id is known): the work was one task.
+/// after `n`, which keeps its size, model and effort. Its brief only points back at `n`: a copy of
+/// `n`'s whole brief told the agent to do `n`'s work too (Mac mini 12/21). It waits for what `n`
+/// waits for, and what waited for `n` waits for it too (sent once the new id is known).
 pub fn split(d: &PlanData, n: &PlanNode, at: usize) -> Result<Edit, String> {
     let all = lines(&n.acceptance);
     let parent = n.parent_id.as_deref().ok_or_else(|| {
@@ -25,7 +26,12 @@ pub fn split(d: &PlanData, n: &PlanNode, at: usize) -> Result<Edit, String> {
         )
         .into());
     }
-    let mut fields = json!({"brief": n.brief, "acceptance": join(&all[at..])});
+    let brief = tf!(
+        "从「{}」拆出来：只做这里列的验收条。",
+        "Split from \"{}\": do only the done-when lines listed here.",
+        n.title
+    );
+    let mut fields = json!({"brief": brief, "acceptance": join(&all[at..])});
     for (key, v) in [
         ("size", &n.size),
         ("model", &n.model),

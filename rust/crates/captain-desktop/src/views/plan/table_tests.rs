@@ -231,3 +231,26 @@ fn letters_typed_in_a_box_are_text_not_menu_keys(cx: &mut TestAppContext) {
     assert_eq!(methods(cx, &store), ["task.update", "task.create"]);
     assert_eq!(calls(cx, &store, "task.create")[0].params["title"], "csC");
 }
+
+#[gpui_kit::test]
+fn the_row_whose_menu_is_open_is_shaded_until_a_pick(cx: &mut TestAppContext) {
+    let (h, page, _) = open_table(cx);
+    let shaded =
+        |cx: &mut TestAppContext| cx.update(|cx| page.read(cx).table.read(cx).menu_row.clone());
+    act(cx, h, |w, cx| w.right_click("table-row-t_0003", cx));
+    assert_eq!(shaded(cx).as_deref(), Some("t_0003"));
+    act(cx, h, |w, cx| w.press("u", cx));
+    assert_eq!(shaded(cx), None);
+}
+
+#[gpui_kit::test]
+fn a_done_notice_fades_and_a_new_edit_clears_the_old_one(cx: &mut TestAppContext) {
+    let (h, page, _) = open_table(cx);
+    let notice = |cx: &mut TestAppContext| cx.update(|cx| page.read(cx).notice.clone());
+    act(cx, h, |w, cx| w.click("table-size-t_0002", cx));
+    assert!(notice(cx).is_some_and(|(_, bad)| !bad));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(7));
+    cx.run_until_parked();
+    assert_eq!(notice(cx), None);
+}

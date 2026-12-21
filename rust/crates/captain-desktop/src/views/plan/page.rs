@@ -32,6 +32,9 @@ use crate::ui::menu::{Menu, MenuExt as _};
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
+/// How long a notice that something worked stays up.
+const NOTICE_FADES: std::time::Duration = std::time::Duration::from_secs(6);
+
 pub struct PlanPage {
     pub(super) task: String,
     pub(super) data: PlanData,
@@ -57,12 +60,14 @@ pub struct PlanPage {
     pub(super) down_at: Option<Point<Pixels>>,
     /// The last notice: (text, is an error).
     pub(super) notice: Option<(String, bool)>,
+    /// Bumped by every notice, so a fading one only clears itself if nothing replaced it.
+    said: u64,
     pub(super) source: bool,
     /// Lets ⌘↵ reach the page while nothing inside it has focus.
     pub(super) focus: FocusHandle,
     pub(super) store: Entity<Store>,
     /// The subtasks, edited in place under the plan prose.
-    table: Entity<TaskTable>,
+    pub(super) table: Entity<TaskTable>,
     _store: Subscription,
     _enter: Subscription,
     _pop_enter: Subscription,
@@ -117,11 +122,12 @@ impl PlanPage {
             &table,
             window,
             |p, _, ev: &TableEvent, window, cx| match ev {
-                TableEvent::Edit(e) => p.run_edit(e.clone(), cx),
-                TableEvent::Notice(text, bad) => {
-                    p.notice = Some((text.clone(), *bad));
-                    cx.notify();
+                TableEvent::Edit(e) => {
+                    // The last edit's notice must not stand for this one while it runs.
+                    p.notice = None;
+                    p.run_edit(e.clone(), cx);
                 }
+                TableEvent::Notice(text, bad) => p.say((text.clone(), *bad), cx),
                 TableEvent::Comment(id) => p.start(Draft::Node(id.clone()), window, cx),
             },
         );
@@ -143,6 +149,7 @@ impl PlanPage {
             pop_seen: 0,
             down_at: None,
             notice: None,
+            said: 0,
             source: false,
             focus: cx.focus_handle(),
             store,
@@ -274,6 +281,28 @@ impl PlanPage {
         self.highlights_stale = done.is_err();
     }
 
+    /// Shows a notice. One that says something worked fades after a few seconds, so it never
+    /// reads as the outcome of a later step (Mac mini 12/21); a refusal stays until replaced.
+    pub(super) fn say(&mut self, notice: (String, bool), cx: &mut Context<Self>) {
+        self.said += 1;
+        let (said, bad) = (self.said, notice.1);
+        self.notice = Some(notice);
+        cx.notify();
+        if bad {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(NOTICE_FADES).await;
+            let _ = this.update(cx, |p, cx| {
+                if p.said == said {
+                    p.notice = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Sends an action; the notice says how it went. The store's events bring the new state.
     pub(super) fn run(&mut self, a: Action, cx: &mut Context<Self>) {
         let opts = CallOptions {
@@ -287,10 +316,13 @@ impl PlanPage {
         cx.spawn(async move |this, cx| {
             let r = reply.await;
             let _ = this.update(cx, |p, cx| {
-                p.notice = Some(match &r {
-                    Ok(_) => (a.ok.clone(), false),
-                    Err(e) => (refusal(&a, e), true),
-                });
+                p.say(
+                    match &r {
+                        Ok(_) => (a.ok.clone(), false),
+                        Err(e) => (refusal(&a, e), true),
+                    },
+                    cx,
+                );
                 // A fake or slow store may not bump: read again so the page shows the result.
                 p.seen = None;
                 p.sync(cx);
@@ -346,7 +378,7 @@ impl PlanPage {
             }
             let ok = e.steps.last().map(|a| a.ok.clone()).unwrap_or_default();
             let _ = this.update(cx, |p, cx| {
-                p.notice = Some(outcome.unwrap_or((ok, false)));
+                p.say(outcome.unwrap_or((ok, false)), cx);
                 p.seen = None;
                 p.sync(cx);
                 cx.notify();
