@@ -42,6 +42,14 @@ pub fn variant_branch(task_id: &str, k: i64) -> String {
     format!("captain/{task_id}-try-{k}")
 }
 
+/// The highest `k` among these variant branches; 0 when there are none.
+pub fn last_try_number<'a>(branches: impl Iterator<Item = &'a String>) -> i64 {
+    branches
+        .filter_map(|b| b.rsplit_once("-try-")?.1.parse::<i64>().ok())
+        .max()
+        .unwrap_or(0)
+}
+
 /// Variant `k`'s worktree: a direct child of the worktrees directory, like a task's.
 #[must_use]
 pub fn variant_path(worktrees_dir: &std::path::Path, task_id: &str, k: i64) -> PathBuf {

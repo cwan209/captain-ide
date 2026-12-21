@@ -14,7 +14,7 @@ use gpui_kit::{
 
 use super::labels::{
     Look, best, cost_label, diff_label, duration, model_effort, outcome_label, state_label,
-    verdict_label,
+    variant_verdict_label,
 };
 use super::launch::Spec;
 use super::model::{TrialView, Variant};
@@ -249,7 +249,7 @@ impl TrialPage {
         let picked = t.picked_variant == Some(n);
         let suggested = t.picked_variant.is_none() && best(t) == Some(n);
         let (outcome, ol) = outcome_label(v);
-        let (verdict, vl) = verdict_label(v.verify.as_ref());
+        let (verdict, vl) = variant_verdict_label(v);
         let (cost, cl) = cost_label(v);
         let marked = self.state.marked == Some(n);
         let mark = if picked {
@@ -293,10 +293,10 @@ impl TrialPage {
             )
             .child(
                 Button::new(SharedString::from(format!("mark-{n}")))
-                    .label(if marked {
-                        t!("取消对比", "Cancel compare")
-                    } else {
-                        t!("对比…", "Compare…")
+                    .label(match self.state.marked {
+                        Some(m) if m == n => t!("取消对比", "Cancel compare").to_owned(),
+                        Some(m) => tf!("和 #{m} 比", "Compare with #{m}"),
+                        None => t!("对比…", "Compare…").to_owned(),
                     })
                     .ghost()
                     .compact()
@@ -345,6 +345,15 @@ impl TrialPage {
                         "已选 #{p}：{}",
                         "Picked #{p}: {}",
                         t.pick_reason.clone().unwrap_or_default()
+                    ),
+                    cx,
+                )
+            }))
+            .children(self.state.marked.map(|m| {
+                muted(
+                    tf!(
+                        "已选 #{m}：再点另一行的「和 #{m} 比」看两份改动的差别，点「取消对比」退出。",
+                        "#{m} chosen: press Compare with #{m} on another row to see how the two differ, or Cancel compare."
                     ),
                     cx,
                 )
