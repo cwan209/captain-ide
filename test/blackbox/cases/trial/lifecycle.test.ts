@@ -38,6 +38,7 @@ interface VariantView {
     verdict: string | null;
     passed: number | null;
     total: number | null;
+    summary?: string | null;
   };
   costUsd: number | null;
   capUsd: number;
@@ -47,6 +48,13 @@ interface VariantView {
   asks: number | null;
   diff: { files: number | null; insertions: number | null; deletions: number | null };
   branch: string;
+}
+
+interface Baseline {
+  branch: string;
+  sha: string;
+  diff: { files: number; insertions: number; deletions: number };
+  verdict: { verdict: string; passed: number | null; total: number | null } | null;
 }
 
 interface TrialView {
@@ -364,6 +372,19 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')(
         verify: { commands: 'none', verdict: 'fail', passed: null, total: null },
         diff: { files: 0, insertions: 0, deletions: 0 },
       });
+      expect(v?.verify.summary).toContain('changed nothing');
+
+      // The task's own work is the #0 baseline: its one file, and the verifier's pass.
+      const shown = await w.capJson<TrialView & { baseline: Baseline | null }>`trial show ${id}`;
+      expect(shown.baseline).toMatchObject({
+        branch: `captain/${task.id}`,
+        diff: { files: 1, insertions: 1, deletions: 0 },
+        verdict: { verdict: 'pass' },
+      });
+      const vsOriginal = await w.capJson<{
+        files: { path: string }[];
+      }>`trial diff ${id} --a ${'1'} --original`;
+      expect(vsOriginal.files.map((f) => f.path)).toEqual([`${task.id}.txt`]);
 
       // Nobody picked it, so its branch and worktree stay; another trial numbers past them.
       const again =

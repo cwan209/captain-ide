@@ -46,6 +46,7 @@ pub struct DiffIn {
     pub trial_id: String,
     pub a: i64,
     pub b: Option<i64>,
+    pub original: Option<bool>,
     pub path: Option<String>,
     pub max_bytes: Option<usize>,
 }
@@ -120,9 +121,9 @@ fn sample_of(r: &captain_core::domains::trials::TrialResultRow) -> Sample {
 
 pub struct TrialPicks {
     rt: Arc<Runtime>,
-    store: Arc<Store>,
-    worktrees: Arc<Worktrees>,
-    code: Arc<Code>,
+    pub(super) store: Arc<Store>,
+    pub(super) worktrees: Arc<Worktrees>,
+    pub(super) code: Arc<Code>,
     /// One pick at a time: two at once would race over the same task's worktree.
     picking: tokio::sync::Mutex<()>,
     timers: Mutex<Vec<tokio::task::JoinHandle<()>>>,
@@ -227,7 +228,7 @@ impl TrialPicks {
         })
     }
 
-    async fn rev(&self, repo: &str, branch: &str) -> Option<String> {
+    pub(super) async fn rev(&self, repo: &str, branch: &str) -> Option<String> {
         git_ok(
             Path::new(repo),
             &[
@@ -244,7 +245,10 @@ impl TrialPicks {
     }
 
     /// Where a variant's work is now: its own branch and worktree, or the task's once picked.
-    fn place_of_variant(full: &TrialFull, n: i64) -> Result<(String, String), CaptainError> {
+    pub(super) fn place_of_variant(
+        full: &TrialFull,
+        n: i64,
+    ) -> Result<(String, String), CaptainError> {
         let v = full
             .variant(n)
             .ok_or_else(|| not_found(format!("trial {} has no variant {n}", full.trial.id)))?;
@@ -256,6 +260,9 @@ impl TrialPicks {
 
     pub async fn diff(&self, p: DiffIn) -> Result<CodeDiff, CaptainError> {
         let full = self.store.query(|c| c.trial_get(&p.trial_id))?;
+        if p.original == Some(true) {
+            return self.diff_with_original(&full, &p).await;
+        }
         let task = full.trial.task_id.clone();
         let repo = self.worktrees.repo_for(Some(&task)).await?;
         let (branch_a, path_a) = Self::place_of_variant(&full, p.a)?;

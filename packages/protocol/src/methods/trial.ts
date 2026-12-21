@@ -103,11 +103,13 @@ export const trialMethods = defineMethods('trial', {
 
   diff: method({
     summary:
-      "Compare two variants' changes (b omitted: variant a against the trial's base commit).",
+      "Compare two variants' changes (b omitted: variant a against the trial's base commit). With original: variant a against the task's own work (1.32.0).",
     params: z.object({
       trialId: IdRefSchema,
       a: z.int().positive(),
       b: z.int().positive().optional(),
+      /** Compare variant a with the task's own work (the #0 baseline) instead of b (1.32.0). */
+      original: z.boolean().optional(),
       path: RelPathSchema.optional(),
       maxBytes: MaxBytesSchema.optional(),
     }),
@@ -119,6 +121,7 @@ export const trialMethods = defineMethods('trial', {
       examples: [
         'capi trial diff tr_4a1b --a 1 --b 2',
         'capi trial diff tr_4a1b --a 2 src/cache.ts',
+        'capi trial diff tr_4a1b --a 2 --original',
       ],
     },
   }),

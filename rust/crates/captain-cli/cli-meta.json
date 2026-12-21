@@ -1,5 +1,5 @@
 {
-  "protocol": "1.31.0",
+  "protocol": "1.32.0",
   "methods": {
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
@@ -807,10 +807,11 @@
       "hidden": false
     },
     "trial.diff": {
-      "summary": "Compare two variants' changes (b omitted: variant a against the trial's base commit).",
+      "summary": "Compare two variants' changes (b omitted: variant a against the trial's base commit). With original: variant a against the task's own work (1.32.0).",
       "examples": [
         "capi trial diff tr_4a1b --a 1 --b 2",
-        "capi trial diff tr_4a1b --a 2 src/cache.ts"
+        "capi trial diff tr_4a1b --a 2 src/cache.ts",
+        "capi trial diff tr_4a1b --a 2 --original"
       ],
       "hidden": false
     },
