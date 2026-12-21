@@ -80,3 +80,30 @@ fn lines_keep_their_markers_and_renumber() {
     );
     assert_eq!(join(&ten[9..]), "1. x");
 }
+
+#[test]
+fn the_page_keeps_plan_md_up_to_the_tasks() {
+    use super::super::super::data::{Field, PlanDoc, Section};
+    let sec = |task: &str, line: usize| Section {
+        task_id: task.into(),
+        field: Field::Title,
+        line,
+        col: 0,
+    };
+    let mut doc = PlanDoc {
+        markdown: "# 根\n\n## Plan\n\n正文\n\n## Tasks\n\n### 1 后端\n".into(),
+        sections: vec![sec("t_r", 0), sec("t_a", 8)],
+        ..PlanDoc::default()
+    };
+    prose_only(&mut doc, "t_r");
+    assert_eq!(doc.markdown, "# 根\n\n## Plan\n\n正文\n");
+    assert_eq!(doc.sections.len(), 1);
+    // No subtasks: nothing to cut.
+    let mut alone = PlanDoc {
+        markdown: "# 根\n".into(),
+        sections: vec![sec("t_r", 0)],
+        ..PlanDoc::default()
+    };
+    prose_only(&mut alone, "t_r");
+    assert_eq!(alone.markdown, "# 根\n");
+}

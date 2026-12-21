@@ -1,5 +1,5 @@
 //! The plan tab (TUI plan tab, mockup screen 3): PLAN.md rendered with open comments highlighted,
-//! the review bar, the comment column and the plan tree. This file holds the state and the
+//! the review bar, the comment column and the task table. This file holds the state and the
 //! document; `bar.rs` and `comments.rs` draw the rest. All decisions live in the platform-free modules beside it.
 
 use std::ops::Range;
@@ -23,12 +23,14 @@ use super::data::{Field, PlanData};
 use super::fetch::{apply, reads};
 use super::labels::{Shown, shown_plain};
 use super::popover::Pop;
+use super::table::ops::Edit;
+use super::table::{TableEvent, TaskTable};
 use crate::app::nav;
 use crate::store::Store;
-use crate::t;
 use crate::ui::diagram::with_diagrams;
 use crate::ui::menu::{Menu, MenuExt as _};
 use crate::ui::tone::Tone;
+use crate::{t, tf};
 
 pub struct PlanPage {
     pub(super) task: String,
@@ -55,10 +57,13 @@ pub struct PlanPage {
     pub(super) source: bool,
     /// Lets ⌘↵ reach the page while nothing inside it has focus.
     pub(super) focus: FocusHandle,
-    store: Entity<Store>,
+    pub(super) store: Entity<Store>,
+    /// The subtasks, edited in place under the plan prose.
+    table: Entity<TaskTable>,
     _store: Subscription,
     _enter: Subscription,
     _pop_enter: Subscription,
+    _table: Subscription,
 }
 
 impl std::fmt::Debug for PlanPage {
@@ -104,6 +109,19 @@ impl PlanPage {
                 p.submit(window, cx);
             }
         });
+        let table = cx.new(|cx| TaskTable::new(window, cx));
+        let on_table = cx.subscribe_in(
+            &table,
+            window,
+            |p, _, ev: &TableEvent, window, cx| match ev {
+                TableEvent::Edit(e) => p.run_edit(e.clone(), cx),
+                TableEvent::Notice(text, bad) => {
+                    p.notice = Some((text.clone(), *bad));
+                    cx.notify();
+                }
+                TableEvent::Comment(id) => p.start(Draft::Node(id.clone()), window, cx),
+            },
+        );
         let mut page = Self {
             task: task.into(),
             data: PlanData::default(),
@@ -123,9 +141,11 @@ impl PlanPage {
             source: false,
             focus: cx.focus_handle(),
             store,
+            table,
             _store: sub,
             _enter: enter,
             _pop_enter: pop_enter,
+            _table: on_table,
         };
         page.sync(cx);
         page
@@ -187,6 +207,8 @@ impl PlanPage {
     }
 
     fn landed(&mut self, cx: &mut Context<Self>) {
+        let data = self.data.clone();
+        self.table.update(cx, |t, cx| t.set(data, cx));
         let md = self.data.doc.as_ref().map_or("", |d| d.markdown.as_str());
         if md != self.shown {
             self.shown = md.to_owned();
@@ -272,6 +294,61 @@ impl PlanPage {
         .detach();
     }
 
+    /// Sends a task table edit's calls one after another, stopping at the first refusal. A refusal
+    /// after the first step says the edit stopped halfway, so the person knows to look.
+    fn run_edit(&mut self, e: Edit, cx: &mut Context<Self>) {
+        let store = self.store.clone();
+        cx.spawn(async move |this, cx| {
+            let mut steps = e.steps.clone();
+            let mut outcome = None;
+            let mut i = 0;
+            while let Some(a) = steps.get(i).cloned() {
+                let total = steps.len();
+                let opts = CallOptions {
+                    confirmed: a.call.confirmed,
+                    ..CallOptions::default()
+                };
+                let reply = cx.update(|cx| {
+                    store
+                        .read(cx)
+                        .call(a.call.method, &a.call.params, &opts, cx)
+                });
+                let answer = reply.await;
+                // The new task's id, once it exists, carries the waits it takes over.
+                if let (Ok(v), "task.create") = (&answer, a.call.method)
+                    && let Some(id) = v["task"]["id"].as_str()
+                {
+                    steps.extend(e.wires.calls(id));
+                }
+                if let Err(err) = answer {
+                    let why = refusal(&a, &err);
+                    outcome = Some((
+                        if i == 0 {
+                            why
+                        } else {
+                            tf!(
+                                "做到第 {} 步（共 {total} 步）停了：{why}",
+                                "Stopped at step {} of {total}: {why}",
+                                i + 1
+                            )
+                        },
+                        true,
+                    ));
+                    break;
+                }
+                i += 1;
+            }
+            let ok = e.steps.last().map(|a| a.ok.clone()).unwrap_or_default();
+            let _ = this.update(cx, |p, cx| {
+                p.notice = Some(outcome.unwrap_or((ok, false)));
+                p.seen = None;
+                p.sync(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// ⌘↵ (Ctrl+↵ off macOS) approves while the review bar shows, as its button says.
     fn key(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let m = &ev.keystroke.modifiers;
@@ -337,12 +414,24 @@ impl PlanPage {
             .h_full()
             .overflow_y_scroll()
             .p_5()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|p, ev: &gpui_kit::MouseDownEvent, _, _| p.down_at = Some(ev.position)),
+            .child(
+                v_flex()
+                    .gap_6()
+                    .child(
+                        // Selecting and clicking highlights is for the prose; the table has its own
+                        // clicks.
+                        div()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|p, ev: &gpui_kit::MouseDownEvent, _, _| {
+                                    p.down_at = Some(ev.position);
+                                }),
+                            )
+                            .on_mouse_up(MouseButton::Left, cx.listener(Self::doc_up))
+                            .child(body),
+                    )
+                    .child(self.table.clone()),
             )
-            .on_mouse_up(MouseButton::Left, cx.listener(Self::doc_up))
-            .child(body)
             .captain_menu(
                 std::rc::Rc::new(menu),
                 std::rc::Rc::new(move |id, window, cx| {

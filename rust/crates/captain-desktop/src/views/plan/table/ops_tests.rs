@@ -51,7 +51,7 @@ fn field_edits() {
     valid(&a);
     assert_eq!(a.call.params["patch"], json!({"size": "S"}));
     assert_eq!(next_size(Some("L")), None);
-    all_valid(&Edit::from(size(n, None)));
+    valid(&size(n, None));
     let a = edit_line(n, 1, "a2 改").unwrap_or_else(|| unreachable!());
     assert_eq!(a.call.params["patch"]["acceptance"], "- a1\n- a2 改");
     let a = edit_line(n, 0, " ").unwrap_or_else(|| unreachable!());
