@@ -55,6 +55,9 @@ pub fn lines(history: &Value) -> Vec<Line> {
             let who = match (i.origin.as_str(), i.kind.as_str()) {
                 // Only the person's own words: workers and the daemon write to Captain too.
                 ("user", "user_text") => Who::You,
+                // Its prompt has Captain answer a status notice it need not act on with a bare
+                // "ok" (to end the turn); that says nothing to the person (Mac mini 12/21).
+                (o, "assistant_text") if o != "user" && is_bare_ok(&i.body) => return None,
                 // Captain's answers, also to a worker's news: that is what it tells the person.
                 (_, "assistant_text") => Who::Captain,
                 _ => return None,
@@ -63,6 +66,11 @@ pub fn lines(history: &Value) -> Vec<Line> {
             (!text.is_empty()).then_some(Line { who, text })
         })
         .collect()
+}
+
+fn is_bare_ok(body: &str) -> bool {
+    let t = body.trim().trim_end_matches(['.', '。', '!', '！']);
+    t.eq_ignore_ascii_case("ok") || t == "好" // lang: as-is
 }
 
 /// The daemon hands the person's click on a Captain ask to Captain as "Answer to your question
@@ -134,6 +142,9 @@ mod tests {
             item("agent", "user_text", "Another Claude session sent a message: [agent] Run r_1 ended"),
             item("agent", "assistant_text", "好的，我去看一下 worker 的结果。"),
             item("user", "user_text", "Answer to your question a_01a2:\nPython"),
+            item("agent", "assistant_text", "ok"),
+            item("system", "assistant_text", " OK. "),
+            item("user", "assistant_text", "ok"),
         ]});
         let got: Vec<(Who, String)> = lines(&page).into_iter().map(|l| (l.who, l.text)).collect();
         assert_eq!(
@@ -143,6 +154,7 @@ mod tests {
                 (Who::Captain, "我是 Captain，负责拆任务。".to_owned()),
                 (Who::Captain, "好的，我去看一下 worker 的结果。".to_owned()),
                 (Who::You, "回答你的问题：Python".to_owned()),
+                (Who::Captain, "ok".to_owned()),
             ]
         );
         assert!(lines(&json!({"oops": 1})).is_empty());
