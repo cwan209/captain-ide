@@ -83,6 +83,7 @@ impl SourcesDomain {
             Arc::clone(&service),
             Box::new(move |source, error| {
                 let p = CreateAskParams {
+                    options: Vec::new(),
                     body: defaults::broken_source_ask(source, error),
                     task_id: None,
                     run_id: None,

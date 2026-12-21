@@ -1,0 +1,43 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! Suggested answers on an ask (protocol 1.29): stored, read back, off the wire when absent.
+
+use captain_core::domains::asks::{AnswerParams, CreateAskParams};
+use captain_core::{Core, Ctx};
+
+fn ctx() -> Ctx {
+    Ctx::new("captain", "2026-12-21T06:00:00.000Z")
+}
+
+#[test]
+fn options_round_trip_and_survive_an_answer() {
+    let mut core = Core::open_in_memory().unwrap();
+    let p = CreateAskParams {
+        body: "Postgres or SQLite?".into(),
+        options: vec![" Postgres ".into(), "SQLite".into()],
+        ..CreateAskParams::default()
+    };
+    let ask = core.ask_create(&ctx(), &p).unwrap().result.ask;
+    assert_eq!(ask.options, ["Postgres", "SQLite"]);
+    let read = core.ask_get(&ask.id).unwrap().ask;
+    assert_eq!(read.options, ["Postgres", "SQLite"]);
+    let a = AnswerParams {
+        id: ask.id.clone(),
+        text: "SQLite".into(),
+    };
+    let answered = core.ask_answer(&ctx(), &a).unwrap().result.ask;
+    assert_eq!(answered.options, ["Postgres", "SQLite"]);
+    assert_eq!(answered.answer.as_deref(), Some("SQLite"));
+}
+
+#[test]
+fn an_ask_without_options_leaves_the_field_off() {
+    let mut core = Core::open_in_memory().unwrap();
+    let p = CreateAskParams {
+        body: "Anything?".into(),
+        ..CreateAskParams::default()
+    };
+    let ask = core.ask_create(&ctx(), &p).unwrap().result.ask;
+    assert!(ask.options.is_empty());
+    let wire = serde_json::to_value(core.ask_get(&ask.id).unwrap().ask).unwrap();
+    assert!(wire.get("options").is_none(), "{wire}");
+}

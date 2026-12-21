@@ -724,6 +724,7 @@ mod tests {
         wh.on_turn_ended(&worker, "Anything else?").await.unwrap();
         assert!(sent(&h).is_empty());
         let p = captain_core::CreateAskParams {
+            options: Vec::new(),
             body: "Write outside the worktree?".into(),
             task_id: Some(task.clone()),
             run_id: Some(worker.clone()),

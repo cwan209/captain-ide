@@ -343,6 +343,9 @@ pub struct Ask {
     pub closed_by: Option<String>,
     #[serde(default)]
     pub close_reason: Option<String>,
+    /// Answers the asker suggests (1.29.0); left off the wire when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
 }
 
 /// One tree's open asks (`ask.trees`).
