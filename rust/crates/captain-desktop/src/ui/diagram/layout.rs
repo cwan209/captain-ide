@@ -226,7 +226,7 @@ fn bend(
 }
 
 /// Edges that close a cycle in a depth-first walk from each node in source order.
-fn back_edges(g: &Graph, n: usize) -> Vec<bool> {
+pub(super) fn back_edges(g: &Graph, n: usize) -> Vec<bool> {
     let mut out_edges = vec![Vec::new(); n];
     for (i, e) in g.edges.iter().enumerate() {
         out_edges[e.from].push(i);

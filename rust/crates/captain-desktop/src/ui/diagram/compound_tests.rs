@@ -221,6 +221,23 @@ fn assert_lines_miss_other_boxes(g: &Graph, p: &Placed) {
 }
 
 #[test]
+fn a_line_leaving_a_group_goes_round_the_boxes_in_it() {
+    for dir in ["LR", "TD", "RL", "BT"] {
+        let (g, p) = place(&format!(
+            "flowchart {dir}\ncli --> DL\nsubgraph dld\nsubgraph core\nDL[分片下载器] --> V[校验器] -->|校验结果| R[结果]\nend\nend\nDL -->|Range GET| SRV[源站]\nSRV --> R\n"
+        ));
+        assert_lines_miss_other_boxes(&g, &p);
+        assert_no_overlap(&p);
+        inside(&p);
+        // Still ends on the members, not on the frames.
+        let (into, r) = (&p.routes[4], p.nodes[3]);
+        let end = into[into.len() - 1];
+        assert!(end.0 >= r.x - 0.01 && end.0 <= r.right() + 0.01, "{dir}");
+        assert!(end.1 >= r.y - 0.01 && end.1 <= r.bottom() + 0.01, "{dir}");
+    }
+}
+
+#[test]
 fn labels_of_edges_between_the_same_ranks_never_overlap() {
     for dir in ["TD", "LR"] {
         let (g, p) = place(&format!(
