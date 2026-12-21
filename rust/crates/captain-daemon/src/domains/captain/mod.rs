@@ -4,6 +4,7 @@
 pub mod chat;
 pub mod checkpoint;
 pub mod news;
+pub mod prompt_rev;
 pub mod service;
 pub mod skills;
 

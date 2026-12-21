@@ -28,6 +28,7 @@ mod trust_ask;
 use super::chat::{Chat, ChatRow, Pending, wire_text};
 use super::checkpoint::{build_digest, prime_text, write_checkpoint_files};
 use super::news::{quiet_tree, routine_end, task_news};
+use super::prompt_rev::{captain_prompt, prompt_hash, read_seen, update_note, write_seen};
 use super::skills::{ensure_task_sizing_skill, task_sizing_pointer};
 use crate::bus::Subscription;
 use crate::clock::ms_from_iso;
@@ -204,6 +205,9 @@ struct State {
     session_up: bool,
     /// The first message the current run was launched with, to retry it on a fresh session.
     launch_brief: String,
+    /// `(session, hash, note)`: a resumed session whose instructions are older than the current
+    /// ones; its next input carries the note (`prompt_rev`).
+    prompt_pending: Option<(String, String, String)>,
     /// A session `--resume` could not open; the next launch starts fresh instead.
     bad_session: Option<String>,
     /// A Captain run that wrote a rotating checkpoint: replaced once its current turn ends.
@@ -278,6 +282,7 @@ impl Captain {
                 shutting_down: false,
                 session_up: false,
                 launch_brief: String::new(),
+                prompt_pending: None,
                 bad_session: None,
                 rotate_after: None,
                 nudged: None,
@@ -861,7 +866,14 @@ impl Captain {
         } else {
             None
         };
+        let live_session = live.as_ref().and_then(|r| r.session_ref.clone());
+        let prompt = self
+            .lock()
+            .prompt_pending
+            .clone()
+            .filter(|(s, _, _)| Some(s) == live_session.as_ref());
         let extra: Vec<&str> = [
+            prompt.as_ref().map(|(_, _, note)| note.as_str()),
             skill.as_ref().map(|(_, note)| note.as_str()),
             if p.origin == Origin::User {
                 language_nudge(&p.text)
@@ -884,6 +896,10 @@ impl Captain {
                 .runs
                 .send_to_run(&live.id, &wire, adapter_origin(p.origin))
                 .await?;
+            if let Some((session, hash, _)) = &prompt {
+                write_seen(&self.opts.home, session, hash).await;
+                self.lock().prompt_pending = None;
+            }
             if let Some((hash, _)) = &skill {
                 self.lock().skill_seen =
                     format!("{}|{hash}", live.session_ref.as_deref().unwrap_or(""));
@@ -902,6 +918,21 @@ impl Captain {
             SendOutcome::Delivered
         };
         Ok((turn_id, run.id, outcome))
+    }
+
+    /// A fresh session starts with the current instructions; a resumed one keeps those it started
+    /// with, so it is handed the current text with its next input when they differ.
+    async fn track_prompt(&self, session: &str, text: &str, resumed: bool) {
+        let hash = prompt_hash(text);
+        if !resumed {
+            write_seen(&self.opts.home, session, &hash).await;
+            self.lock().prompt_pending = None;
+            return;
+        }
+        let up_to_date =
+            read_seen(&self.opts.home).await == Some((session.to_owned(), hash.clone()));
+        self.lock().prompt_pending =
+            (!up_to_date).then(|| (session.to_owned(), hash, update_note(text)));
     }
 
     /// The task-sizing skill, when this Captain run has not seen its current text. Asking Captain
@@ -976,6 +1007,8 @@ impl Captain {
         } else {
             format!("{prime}\n\n{brief}")
         };
+        let policy = self.policy().await;
+        let instructions = captain_prompt(&policy);
         let req = StartRunRequest {
             task_id: None,
             role: RunRole::Captain,
@@ -986,7 +1019,7 @@ impl Captain {
                 .map_or_else(|| self.opts.model.clone(), |r| r.model.clone()),
             effort: None,
             cwd: Some(self.opts.workspace.clone()),
-            policy: Some(self.policy().await),
+            policy: Some(policy),
             adapter: None,
             resume: resumable.as_ref().map(|r| Resume {
                 from: r.id.clone(),
@@ -1007,6 +1040,10 @@ impl Captain {
             };
             st.session_up = false;
             brief.clone_into(&mut st.launch_brief);
+        }
+        if let Some(session) = run.session_ref.as_deref() {
+            self.track_prompt(session, &instructions, resumable.is_some())
+                .await;
         }
         // A resume that fails at once can end before run_id was set.
         if let Ok(now) = self.runs.get(&run.id)
