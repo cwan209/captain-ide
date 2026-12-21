@@ -201,3 +201,17 @@ pub fn summary_line(text: &str) -> Option<String> {
     }
     Some(out)
 }
+
+/// The #0 verdict is the task's own last check, not this eval's verifier: say so, and say why
+/// the counts differ when they do (Mac mini 12/21: #0 9/9 beside variants at 8/8).
+#[must_use]
+pub fn whose_check(b: &super::model::Baseline, eval_total: Option<u32>) -> String {
+    let own = b.verdict.as_ref().and_then(|v| v.total);
+    match (own, eval_total) {
+        (Some(o), Some(e)) if o != e => tf!(
+            "任务自己上次的验收，按 {o} 项算；这次评测按 {e} 项",
+            "The task's own last check, {o} items; this eval counted {e}"
+        ),
+        _ => t!("任务自己上次的验收", "The task's own last check").into(),
+    }
+}

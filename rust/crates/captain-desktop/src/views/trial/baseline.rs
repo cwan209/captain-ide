@@ -8,7 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, FontWeight, IntoElement, SharedString, TestSupportExt as _, div, px};
 
 use super::cards::{CARD_MIN_W, fact, muted, tone};
-use super::labels::{Look, diff_label, verdict_label};
+use super::labels::{Look, diff_label, verdict_label, whose_check};
 use super::model::{Baseline, Verify};
 use super::page::TrialPage;
 use crate::t;
@@ -33,9 +33,16 @@ fn verdict(b: &Baseline) -> (String, Look) {
 }
 
 impl TrialPage {
-    pub(super) fn baseline_card(&self, b: &Baseline, cx: &mut Context<Self>) -> impl IntoElement {
+    /// `eval_total`: how many checks this eval's verifier counted, when the variants agree on it.
+    pub(super) fn baseline_card(
+        &self,
+        b: &Baseline,
+        eval_total: Option<u32>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let ticked = self.state.compared().contains(&0);
         let (verdict, vl) = verdict(b);
+        let whose = whose_check(b, eval_total);
         let sha: String = b.sha.chars().take(7).collect();
         v_flex()
             .id("variant-0")
@@ -72,6 +79,7 @@ impl TrialPage {
                     .text_color(tone(vl).hsla(cx))
                     .child(verdict),
             )
+            .child(muted(whose, cx))
             .child(
                 v_flex()
                     .gap_1()

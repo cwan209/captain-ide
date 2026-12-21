@@ -98,7 +98,8 @@ impl Item {
             Self::Rerun => 'r',
             Self::Verify => 'v',
             Self::Child => 'n',
-            Self::Eval => 't',
+            // 评 (píng): e, v, a and l, the letters of Eval, are Edit, Verify, Archive and Dep.
+            Self::Eval => 'p',
             Self::Browser => 'w',
             Self::Editor => 'i',
             Self::Edit => 'e',
@@ -280,7 +281,7 @@ pub fn entries(d: &Data, n: &Node) -> Vec<Entry> {
         .map(|item| Entry {
             item,
             disabled: (item == Item::Eval && parent).then_some(t!(
-                "Eval 只对叶子任务：有子任务的任务组合太多",
+                "评测只对叶子任务：有子任务的任务组合太多",
                 "Eval is for leaf tasks only: a task with subtasks has too many combinations"
             )),
         })

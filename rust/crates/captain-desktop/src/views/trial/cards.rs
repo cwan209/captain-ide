@@ -106,6 +106,16 @@ fn facts(v: &Variant, cost: String, cl: Look, cx: &App) -> impl IntoElement {
         ))
 }
 
+/// The verifier's check count when every verified variant has the same one.
+fn eval_total(t: &TrialView) -> Option<u32> {
+    let mut totals = t
+        .variants
+        .iter()
+        .filter_map(|v| v.verify.as_ref().and_then(|x| x.total));
+    let first = totals.next()?;
+    totals.all(|x| x == first).then_some(first)
+}
+
 impl TrialPage {
     fn banner(&self, t: &TrialView, cx: &mut Context<Self>) -> Option<AnyElement> {
         if let Some(p) = t.picked_variant {
@@ -302,7 +312,7 @@ impl TrialPage {
         let base = t
             .baseline
             .as_ref()
-            .map(|b| self.baseline_card(b, cx).into_any_element());
+            .map(|b| self.baseline_card(b, eval_total(t), cx).into_any_element());
         let cards: Vec<_> = base
             .into_iter()
             .chain(

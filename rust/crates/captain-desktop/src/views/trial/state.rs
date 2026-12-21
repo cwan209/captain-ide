@@ -444,15 +444,17 @@ impl TrialState {
         out
     }
 
-    /// A shown trial whose spend or state moved also moved the 24-hour total: read it again.
+    /// A shown trial that changed at all may have moved the 24-hour total: a variant's cost, or a
+    /// verifier's run, can land without the trial's own state or spend moving (Mac mini 12/21:
+    /// the header kept the old allowance after the verdicts came in). Read it again.
     pub(super) fn shown_in(&mut self, t: TrialView) -> Vec<Req> {
         if self.current().is_none_or(|c| c.id != t.trial) {
             return Vec::new();
         }
-        let moved = self.shown.as_ref().is_some_and(|old| {
-            old.trial == t.trial
-                && (old.state != t.state || (old.spent_usd - t.spent_usd).abs() > f64::EPSILON)
-        });
+        let moved = self
+            .shown
+            .as_ref()
+            .is_some_and(|old| old.trial == t.trial && *old != t);
         self.shown = Some(t);
         if moved {
             vec![Req::Presets]
