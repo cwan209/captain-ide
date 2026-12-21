@@ -111,16 +111,22 @@ impl Runs {
     /// dropped it from the conversation.
     pub async fn stop_turn(&self, run: &Run) -> Result<bool, CaptainError> {
         let (adapter, keys) = self.recall_keys(run)?;
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<bool>();
         let id = run.id.clone();
         let _sub = self.rt.bus.on(move |m: &AgentEventMsg| {
-            if m.run_id == id && matches!(m.event, AgentEvent::Interrupted) {
-                let _ = tx.send(());
+            let stopped = match m.event {
+                AgentEvent::Interrupted => true,
+                AgentEvent::TurnEnded { .. } => false,
+                _ => return,
+            };
+            if m.run_id == id {
+                let _ = tx.send(stopped);
             }
         });
         // Once only: a second Esc on an empty box opens Claude's rewind menu.
         self.press_keys(run, &adapter, keys.stop_turn).await?;
-        if tokio::time::timeout(STOP_WAIT, rx.recv()).await.is_err() {
+        let stopped = tokio::time::timeout(STOP_WAIT, rx.recv()).await;
+        if stopped != Ok(Some(true)) {
             return Err(conflict("Captain's turn ended before it could be stopped"));
         }
         let deadline = Instant::now() + BOX_WAIT;

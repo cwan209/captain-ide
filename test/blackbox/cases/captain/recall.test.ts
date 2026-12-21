@@ -108,6 +108,21 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       expect((await w.capJson<Recalled>`captain recall`).text).toBe('ponder first');
     });
 
+    test('withdraws a message that waited and then got a turn of its own', async () => {
+      const w = await start();
+      const id = await answered(w);
+      await say(w, id, 'nap a little');
+      await say(w, id, 'ponder next');
+      await until('the first answer', async () => (await rows(w)).some((m) => m.body === 'Slept.'));
+      // As real Claude: no hook says the queued message is being worked on.
+      await until('the queued one taken', async () => {
+        const r = await run(w);
+        return r?.state === 'idle' && r.agentStatus === 'working';
+      });
+      const r = await w.capJson<Recalled>`captain recall`;
+      expect(r).toMatchObject({ text: 'ponder next', outcome: 'withdrawn' });
+    });
+
     test('an answered message stays', async () => {
       const w = await start();
       await answered(w);

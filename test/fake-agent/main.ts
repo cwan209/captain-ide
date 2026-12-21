@@ -374,6 +374,12 @@ class FakeAgent {
     return true;
   }
 
+  /** `raw_keys`: Claude's own word on whether it works (OSC 7501). */
+  private status(state: 'working' | 'idle'): void {
+    if (this.script.raw_keys && !this.headless)
+      this.out(`\u001b]7501;state=${state}:app=claude-code\u0007`);
+  }
+
   private fillBox(text: string): void {
     this.out(`\r\u001b[2K${'─'.repeat(40)}\n> ${text}`);
   }
@@ -548,6 +554,7 @@ class FakeAgent {
           message: { role: 'user', content: next.text },
         });
         this.unanswered = next.text;
+        this.status('working');
         if (this.script.raw_keys) this.out(this.script.prompt);
         if (this.headless) this.openInput = next;
         // `sh` steps can act on what they were sent (captain-exec.yaml runs it).
@@ -679,6 +686,7 @@ class FakeAgent {
     this.interruptRequested = false;
     this.inTurn = false;
     this.openInput = null;
+    this.status('idle');
     if (this.script.raw_keys && !this.headless) {
       // Nothing is logged for a message given back: the next prompt just takes its place.
       if (this.unanswered !== null) this.fillBox(this.unanswered);
@@ -709,6 +717,7 @@ class FakeAgent {
     await this.checkInterrupt();
     this.lastMessage = message;
     this.say(message, 'end_turn');
+    this.status('idle');
     await this.hook('Stop', {
       last_assistant_message: message,
       stop_hook_active: false,

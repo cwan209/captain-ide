@@ -5,13 +5,13 @@
 use captain_adapters::InputState;
 use captain_adapters::claude_code::recall::same_message;
 use captain_core::{
-    CaptainHistoryParams, CaptainMessage, CaptainMessageKind, Origin, Run, RunState,
+    AgentStatus, CaptainHistoryParams, CaptainMessage, CaptainMessageKind, Origin, Run, RunState,
 };
 use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::{Value, json};
 
 use super::{Captain, ChatRow, Mode, write_seen};
-use crate::run_control::SendOutcome;
+use crate::run_control::{SendOutcome, StopOptions};
 
 /// Starts the history row that says what became of a message: `recalled <id> <outcome>`.
 pub const RECALLED: &str = "recalled ";
@@ -93,7 +93,10 @@ impl Captain {
         let InputState::Working { first } = state else {
             return Err(conflict("Captain has already answered this message"));
         };
-        if self.runs.get(&live.id)?.state != RunState::Working {
+        // A message that waited in Claude's queue gets a turn no hook announces: the run still
+        // reads idle, and only Claude's own status says it works.
+        let now = self.runs.get(&live.id)?;
+        if now.state != RunState::Working && now.agent_status != Some(AgentStatus::Working) {
             return Err(conflict("Captain is not working on this message now"));
         }
         let unread = self.runs.stop_turn(&live).await?;
@@ -107,8 +110,23 @@ impl Captain {
 
     /// Ends a session that has read nothing worth keeping.
     async fn abandon(&self, live: &Run) {
-        self.stop_for_switch(Some(live)).await;
+        let starting = {
+            let mut st = self.lock();
+            st.switching = true;
+            st.switched_out.insert(live.id.clone());
+            st.chat.reset();
+            !st.session_up
+        };
+        // A starting Claude takes seconds to hear a polite exit, and has nothing to save.
+        let opts = StopOptions {
+            force: starting,
+            ..StopOptions::default()
+        };
+        if let Err(e) = self.runs.stop_run(&live.id, opts).await {
+            tracing::warn!(run_id = live.id, error = %e, "stopping a taken-back start failed");
+        }
         let mut st = self.lock();
+        st.switching = false;
         st.run_id = None;
         st.mode = Mode::Off;
         if live.resumed_from.is_none() {

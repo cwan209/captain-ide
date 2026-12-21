@@ -26,9 +26,10 @@ pub(super) const KEYS: RecallKeys = RecallKeys {
     clear_box: CLEAR,
 };
 
-/// Claude wraps typed text of four lines or about 1 KB as `<pasted_content id="…">`.
+/// Claude wraps typed text of four lines or about 1 KB as `<pasted_content id="…">`, in a prompt
+/// with blank lines around it.
 static PASTE_TAG: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r#"(?:<pasted_content id="[^"]*">\n?|\n?</pasted_content id="[^"]*">)"#).ok()
+    Regex::new(r#"(?:\s*<pasted_content id="[^"]*">\n?|\n?</pasted_content id="[^"]*">\s*)"#).ok()
 });
 
 /// The text as the person wrote it.
@@ -237,6 +238,8 @@ mod tests {
         let wrapped =
             "<pasted_content id=\"25fe\">\nFirst line.\nSecond.\n</pasted_content id=\"25fe\">";
         assert_eq!(unwrap_paste(wrapped), "First line.\nSecond.");
+        let prompt = format!("\n\n{wrapped}\n");
+        assert_eq!(unwrap_paste(&prompt), "First line.\nSecond.");
         let l = log(&[queue("enqueue", wrapped)]);
         assert_eq!(
             input_state(&l, "First line.\r\nSecond."),
