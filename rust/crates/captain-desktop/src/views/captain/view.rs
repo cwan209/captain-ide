@@ -11,13 +11,14 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Entity, ScrollEvent, ScrollHandle, SharedString, Subscription, TestSupportExt as _,
-    Window, base::MarkdownExtensions, base::text::TextView, div, px,
+    Window, base::text::TextView, div, px,
 };
 use serde_json::json;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::chat::{self, Line, Who};
+use super::rich;
 use super::run_block::{self, OnRun, Run};
 use super::title::{State, empty_text, title};
 use super::trust;
@@ -237,11 +238,16 @@ impl CaptainPanel {
                     div()
                         .text_sm()
                         .when(you, |d| d.text_color(Tone::Muted.hsla(cx)))
-                        // Chat is plain words, not HTML: `<n>` must show as written (#658).
-                        .child(TextView::new(md).markdown_extensions(run_block::extend(
-                            MarkdownExtensions::default().raw_html(false),
-                            Arc::clone(&self.on_run),
-                        ))),
+                        // Chat is words, not HTML: `<n>` shows as written (#658); `rich` lets a
+                        // few tags and callouts through.
+                        .child(
+                            TextView::new(md)
+                                .markdown_extensions(run_block::extend(
+                                    rich::extensions(),
+                                    Arc::clone(&self.on_run),
+                                ))
+                                .image_source(rich::image_source),
+                        ),
                 )
         });
         v_flex()
@@ -400,7 +406,7 @@ impl CaptainPanel {
 /// A message's Markdown. Re-renders the panel as it finishes laying out, so following the
 /// newest message reaches the real end.
 fn markdown(text: &str, cx: &mut Context<CaptainPanel>) -> Entity<TextViewState> {
-    let md = cx.new(|cx| TextViewState::markdown(text, cx));
+    let md = cx.new(|cx| TextViewState::markdown(&rich::sanitize(text), cx));
     cx.observe(&md, |_, _, cx| cx.notify()).detach();
     md
 }
