@@ -7,7 +7,8 @@ A background daemon owns every agent, so closing the app never stops the work.
 ![Home: tasks on the left, what needs you in the middle, Captain on the right](docs/images/desktop-01-home.png)
 
 **Status:** early, personal tool, in daily use by its author. Agents are
-[Claude Code](https://docs.claude.com/en/docs/claude-code). The UI text is Chinese for now.
+[Claude Code](https://docs.claude.com/en/docs/claude-code). The app is in Chinese by default; switch
+it to English from the 语言 (Language) menu.
 
 You use Captain in two ways:
 
@@ -31,23 +32,21 @@ The installer checks the release signature, then puts everything under `~/.capta
 `~/.local/bin/capi` and, on macOS, `~/Applications/Captain.app` (no sudo, no Node). Open
 Captain.app; it starts the daemon if it isn't running. Upgrade later with `capi upgrade`.
 
-> **The desktop app is not in a published release yet.** The latest release (v0.2.0) installs the
-> CLI and daemon only. Until the next release, build both from source on a Mac:
->
-> ```sh
-> cd rust && cargo build --release -p captain-cli -p captain-desktop
-> target/release/captain-desktop   # starts target/release/capi as the daemon if none is running
-> ```
->
-> Don't point a source build at an older installed daemon: the app needs the same protocol version.
+Since v0.3.0 the macOS release includes Captain.app. On v0.2.0 (CLI and daemon only), run
+`capi upgrade` to get it.
+
+Agents start like your own Claude Code: your settings, skills, plugins and MCP servers load, and
+they run in auto permission mode. Change this in settings (`⌘,`) or with `agents.userMcp`,
+`agents.loadUserSettings` and `agents.permissionMode` in `~/.captain/config.json`.
 
 ## How a task goes
 
 **1. Ask Captain.** Type in the Captain panel, or press `⌘N` for a new task. Choose 直接跑 (just
 run it) or 先做计划 (plan first). For anything non-trivial, Captain drafts a task tree.
 
-**2. Review the plan.** You get the generated `PLAN.md` next to the tree. Select any text to comment
-on it, change a subtask's model or size, then approve. A checker agent reviews the plan first,
+**2. Review the plan.** You get the generated `PLAN.md`, with Mermaid diagrams drawn in place, next
+to the tree. Select any text to comment on it. Edit the task table (split, merge, move, change a
+subtask's model, size or done-when lines), then approve. A checker agent reviews the plan first,
 and its findings show up inline.
 
 ![Plan review: a comment on the plan text, and the task tree](docs/images/desktop-02-plan.png)
@@ -74,6 +73,9 @@ A task page has five tabs: 工作 (work: tree and terminals), 计划 (plan), 代
 the best; `capi eval`).
 
 ![Report: where the time and money went](docs/images/desktop-07-report.png)
+
+Open a task's code in your editor from its menu, page or diff, or with `capi task open <id>`
+(Cursor, Windsurf, Zed, VS Code, Sublime or JetBrains; set `CAPTAIN_EDITOR` to choose).
 
 Also built: a wiki of specs and decisions that feeds later briefs, Artifacts, tasks without a
 repository, several repos in one workspace, an archive, crash and restart recovery, Captain
@@ -127,8 +129,10 @@ Slack has no dynamic client registration, so it needs a Slack app of your own:
 ### Upkeep
 
 - `capi doctor` checks the install, Captain.app included.
-- `capi upgrade` moves you to the newest signed release (the app updates with it). An install built
-  from a main commit is only replaced by a release that holds that commit.
+- `capi upgrade` moves you to the newest signed build (the app updates with it): stable releases
+  and main's signed prereleases. Add `--stable` for stable releases only, `--dry-run` to check
+  without installing. An install built from a main commit is only replaced by a build that holds
+  that commit.
 - `capi uninstall --yes` removes Captain and its app; add `--purge` to delete its data too.
 - Logs are in `~/.captain/logs/`. DB backups are in `~/.captain/backups/`.
 
@@ -141,7 +145,9 @@ maintained: they get no new features and no fixes. Use Captain.app or `capi`.
 
 Design: [`docs/TECH_DESIGN.md`](docs/TECH_DESIGN.md) and the v2 plan
 [`docs/proposals/V2-RUST.md`](docs/proposals/V2-RUST.md). Protocol: [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
-How to work in the repo: [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CLAUDE.md`](CLAUDE.md). The
+Build from source on a Mac with
+`cd rust && cargo build --release -p captain-cli -p captain-desktop`; don't point a source build
+at an older installed daemon, the app needs the same protocol version. How to work in the repo: [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CLAUDE.md`](CLAUDE.md). The
 TypeScript packages under `packages/` are the frozen v1 and hold the protocol snapshot.
 
 ## License
