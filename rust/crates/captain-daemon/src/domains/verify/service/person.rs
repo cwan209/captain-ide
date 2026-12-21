@@ -170,4 +170,15 @@ mod tests {
             "{b}"
         );
     }
+
+    /// Bench 12/21: a verifier with no network could not install ruff, counted line widths by
+    /// hand and returned partial.
+    #[tokio::test]
+    async fn the_brief_says_a_check_that_cannot_run_is_not_a_failure() {
+        let h = Harness::new(true).await;
+        let t = task(&h, None).await;
+        let b = brief(&h, &t);
+        assert!(b.contains("is not the work's failure"), "{b}");
+        assert!(b.contains("never estimate its result by hand"), "{b}");
+    }
 }

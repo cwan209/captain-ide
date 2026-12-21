@@ -1212,7 +1212,7 @@ impl Verify {
             // Mac mini 12/17: each round a verifier found a new formatting nit, the leader added a
             // draft to fix it, and the root never passed.
             "Judge only what the criteria say. Style, formatting or wording a criterion does not ask for never lowers the result; mention it at the end of the summary as a note if it matters.",
-            "You may run the code to check it (it runs in a sandbox); do not change, create or commit any file in this directory: Captain compares it before and after, and a verifier that changed it has its verdict thrown away. A few dangerous commands (force pushes, merges, sudo…) are refused. If a command is refused or fails, judge from what you can read, and say so in the summary. Always record a verdict before you stop, even an uncertain one.",
+            "You may run the code to check it (it runs in a sandbox); do not change, create or commit any file in this directory: Captain compares it before and after, and a verifier that changed it has its verdict thrown away. A few dangerous commands (force pushes, merges, sudo…) are refused. If a command is refused or fails, judge from what you can read, and say so in the summary. A check this sandbox cannot run (no network to install a tool, a tool that is missing) is not the work's failure: never estimate its result by hand (counting line widths for a linter, say); name it in the summary as not run here and judge that criterion from the rest of what you read. Always record a verdict before you stop, even an uncertain one.",
         ]
         .join("\n\n");
         Ok([
