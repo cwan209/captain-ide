@@ -83,11 +83,19 @@ fn a_file_opens_its_diff_and_an_unmerged_subtask_opens_that_task(cx: &mut TestAp
         assert_eq!(w.find(("code-row", 0usize)).label(), Some("M src/a.rs"));
         assert_eq!(w.find(("code-row", 1usize)).label(), Some("⏳ 写测试"));
     });
+    let before = app.calls(cx).len();
     with(cx, h, |w, cx| w.click(("code-row", 0usize), cx));
-    let calls = app.calls(cx);
+    // The file first, then the list again: the daemon answers in order.
+    let params: Vec<Value> = app.calls(cx)[before..]
+        .iter()
+        .map(|c| c.params.clone())
+        .collect();
     assert_eq!(
-        calls.last().unwrap().params,
-        json!({"taskId": "t_a", "path": "src/a.rs"})
+        params,
+        vec![
+            json!({"taskId": "t_a", "path": "src/a.rs"}),
+            json!({"taskId": "t_a"})
+        ]
     );
     with(cx, h, |w, _| assert!(w.try_find("code-diff").is_some()));
     with(cx, h, |w, cx| w.click(("code-row", 1usize), cx));
@@ -114,4 +122,28 @@ fn a_task_without_a_repository_lists_and_reads_its_files(cx: &mut TestAppContext
     assert!(methods.contains(&"code.read"), "{methods:?}");
     assert!(methods.contains(&"code.tree"), "{methods:?}");
     with(cx, h, |w, _| assert!(w.try_find("code-text").is_some()));
+}
+
+#[gpui_kit::test]
+fn files_are_fetched_ahead_so_a_click_shows_the_diff_at_once(cx: &mut TestAppContext) {
+    let (app, h) = open(cx, "tree");
+    // Fetched ahead once the list arrived, before any click.
+    let ahead = app
+        .calls(cx)
+        .iter()
+        .filter(|c| c.params == json!({"taskId": "t_a", "path": "src/a.rs"}))
+        .count();
+    assert_eq!(ahead, 1);
+    // The click shows the kept patch in the same frame, before any reply is handled.
+    let shown = cx
+        .update_window(h.into(), |_, w, cx| {
+            w.render_frame(cx);
+            w.click(("code-row", 0usize), cx);
+            w.render_frame(cx);
+            w.try_find("code-diff").is_some()
+        })
+        .unwrap();
+    assert!(shown);
+    cx.run_until_parked();
+    with(cx, h, |w, _| assert!(w.try_find("code-diff").is_some()));
 }

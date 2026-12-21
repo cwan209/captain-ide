@@ -4,10 +4,11 @@
 //! the theme's light or dark palette). An unmerged subtask's row moves the page to that subtask.
 //! The task page (line P) embeds this with [`CodeView::new`] and [`CodeView::set_task`].
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::diff::{Diff, DiffFile, DiffMode, DiffSide, DiffState};
+use gpui_kit::component::diff::{Diff, DiffMode, DiffSide, DiffState};
 use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -22,15 +23,21 @@ use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
 use crate::ui::tone::Tone;
 use crate::views::Call;
-use crate::views::task::editor::{self, first_changed_line};
+use crate::views::task::editor;
 use crate::{t, tf};
 use captain_client::CallOptions;
+
+#[path = "view_patch.rs"]
+mod patch;
 
 /// What the right side shows.
 enum Shown {
     Nothing,
+    /// Asked for, not here yet: the row is selected at once.
+    Loading,
     Patch {
         path: String,
+        text: Arc<str>,
         state: Entity<DiffState>,
         /// Where "open in editor" goes when nothing is selected or scrolled to.
         first: Option<u32>,
@@ -54,8 +61,20 @@ pub struct CodeView {
     seen: u64,
     /// How the last "open in editor" went.
     notice: Option<(String, Tone)>,
+    /// The file last clicked: a slower reply for an earlier click must not replace it.
+    selected: Option<String>,
+    /// Diffs built lately, newest last, so going back to a file is instant.
+    built: Vec<Built>,
+    /// A patch is being fetched ahead.
+    prefetching: bool,
     _subs: Vec<Subscription>,
 }
+
+/// A built diff: (node, path), the patch text it was built from, its state.
+type Built = ((String, String), Arc<str>, Entity<DiffState>);
+
+/// Diffs kept built for going back: each holds its rows and colours.
+const BUILT_MAX: usize = 12;
 
 fn task_events(store: &Store) -> u64 {
     store.data().bumps.get("task").copied().unwrap_or(0)
@@ -78,6 +97,9 @@ impl CodeView {
             mode: DiffMode::Split,
             seen: task_events(store.read(cx)),
             notice: None,
+            selected: None,
+            built: Vec::new(),
+            prefetching: false,
             _subs: subs,
         };
         this.refresh(false, cx);
@@ -89,6 +111,7 @@ impl CodeView {
         if self.task_id != task_id {
             task_id.clone_into(&mut self.task_id);
             self.shown = Shown::Nothing;
+            self.selected = None;
             self.refresh(false, cx);
         }
     }
@@ -129,14 +152,19 @@ impl CodeView {
                     this.state.on_tree(&task, reply);
                 });
             }
+            this.prefetch(cx);
         });
     }
 
     fn open_file(&mut self, path: String, cx: &mut Context<Self>) {
         self.notice = None;
         let task = self.task_id.clone();
+        self.selected = Some(path.clone());
         if self.state.is_plain(&task) {
             Self::send(&read_call(&task, &path), cx, move |this, reply, _| {
+                if this.selected.as_deref() != Some(path.as_str()) {
+                    return;
+                }
                 this.shown = match reply.and_then(|v| parse::<ReadResult>("code.read", v)) {
                     Ok(r) => Shown::Text {
                         path,
@@ -148,32 +176,32 @@ impl CodeView {
             });
             return;
         }
-        let mode = self.mode;
+        // Shown at once from what was fetched before; asked again all the same, since a live
+        // worktree's file can change without its counts changing.
+        let sig = self.sig(&path);
+        self.state.patches.unqueue(&task, &path);
+        match self.state.patches.fresh(&task, &path, sig.as_ref()) {
+            Some(text) => self.show_patch(&path, text, cx),
+            None => self.shown = Shown::Loading,
+        }
+        cx.notify();
         Self::send(
             &diff_call(&task, Some(&path)),
             cx,
             move |this, reply, cx| {
                 let text = reply
                     .and_then(|v| parse::<super::model::DiffResult>("code.diff", v))
-                    .map(|d| d.patch.unwrap_or_default());
-                let first = text.as_deref().ok().and_then(first_changed_line);
-                this.shown = match text.map(|p| DiffFile::parse(&p)) {
-                    Ok(Ok(files)) => Shown::Patch {
-                        path,
-                        state: cx.new(|cx| DiffState::new(files, cx).with_mode(mode)),
-                        first,
-                    },
-                    Ok(Err(e)) => Shown::Error(
-                        tf!(
-                            "diff 读不懂：第 {} 行 {}",
-                            "Could not read the diff: line {} {}",
-                            e.line(),
-                            e.message()
-                        )
-                        .into(),
-                    ),
-                    Err(e) => Shown::Error(e.body.message.into()),
-                };
+                    .map(|d| Arc::<str>::from(d.patch.unwrap_or_default()));
+                if let Ok(t) = &text {
+                    this.state.patches.put(&task, &path, sig, t.clone());
+                }
+                if this.task_id != task || this.selected.as_deref() != Some(path.as_str()) {
+                    return;
+                }
+                match text {
+                    Ok(t) => this.show_patch(&path, t, cx),
+                    Err(e) => this.shown = Shown::Error(e.body.message.into()),
+                }
             },
         );
     }
@@ -182,7 +210,9 @@ impl CodeView {
     /// else the first change (new-file numbering: that is what is on disk).
     fn open_in_editor(&mut self, cx: &mut Context<Self>) {
         let (path, line) = match &self.shown {
-            Shown::Patch { path, state, first } => {
+            Shown::Patch {
+                path, state, first, ..
+            } => {
                 let s = state.read(cx);
                 let line = s
                     .selected_lines()
@@ -255,10 +285,7 @@ impl CodeView {
 
     fn list(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let plain = self.state.is_plain(&self.task_id);
-        let open = match &self.shown {
-            Shown::Patch { path, .. } | Shown::Text { path, .. } => Some(path.clone()),
-            _ => None,
-        };
+        let open = self.selected.clone();
         let rows = self.rows().into_iter().enumerate().map(|(i, row)| {
             let (label, meta, path, pending) = row_text(row, plain);
             let selected = path.is_some() && path == open;
@@ -283,8 +310,10 @@ impl CodeView {
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(p) = path.clone() {
-                        this.refresh(true, cx);
+                        // The daemon answers one connection in order: the file first, then the
+                        // list asked again (#684), or the diff waits for a whole re-list.
                         this.open_file(p, cx);
+                        this.refresh(true, cx);
                     } else if let Some(t) = pending.clone() {
                         nav::go(
                             Route::Task {
@@ -379,6 +408,11 @@ impl CodeView {
                 .p_6()
                 .text_color(Tone::Muted.hsla(cx))
                 .child(t!("在左边选一个文件", "Pick a file on the left"))
+                .into_any_element(),
+            Shown::Loading => div()
+                .p_6()
+                .text_color(Tone::Muted.hsla(cx))
+                .child(t!("正在读取 diff…", "Loading the diff…"))
                 .into_any_element(),
             Shown::Error(e) => div()
                 .p_6()

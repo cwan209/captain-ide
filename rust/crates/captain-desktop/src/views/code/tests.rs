@@ -116,3 +116,87 @@ fn read_body_says_why_it_shows_no_text() {
         Body::Note("文件太大（3.0 MB），不显示内容".into())
     );
 }
+
+mod patches {
+    use std::sync::Arc;
+
+    use super::super::model::{ChangedFile, DiffResult};
+    use super::super::patches::{PREFETCH_MAX, Patches, Sig, sig_in};
+
+    fn file(path: &str, adds: u64) -> ChangedFile {
+        ChangedFile {
+            path: path.into(),
+            additions: Some(adds),
+            deletions: Some(0),
+            ..ChangedFile::default()
+        }
+    }
+
+    fn list(task: &str, head: &str, files: Vec<ChangedFile>) -> DiffResult {
+        DiffResult {
+            task_id: task.into(),
+            head: Some(head.into()),
+            files,
+            ..DiffResult::default()
+        }
+    }
+
+    #[test]
+    fn a_kept_patch_is_stale_once_the_files_line_or_the_head_moves() {
+        let mut p = Patches::default();
+        let d = list("t", "h1", vec![file("a.rs", 1)]);
+        p.put("t", "a.rs", sig_in(&d, "a.rs"), Arc::from("patch"));
+        assert!(p.fresh("t", "a.rs", sig_in(&d, "a.rs").as_ref()).is_some());
+        let more = list("t", "h1", vec![file("a.rs", 2)]);
+        assert!(
+            p.fresh("t", "a.rs", sig_in(&more, "a.rs").as_ref())
+                .is_none()
+        );
+        let moved = list("t", "h2", vec![file("a.rs", 1)]);
+        assert!(
+            p.fresh("t", "a.rs", sig_in(&moved, "a.rs").as_ref())
+                .is_none()
+        );
+        assert!(p.fresh("u", "a.rs", sig_in(&d, "a.rs").as_ref()).is_none());
+    }
+
+    #[test]
+    fn a_list_queues_what_is_missing_or_stale_in_order_capped_without_binaries() {
+        let mut p = Patches::default();
+        let mut files: Vec<ChangedFile> = (0..PREFETCH_MAX + 5)
+            .map(|i| file(&format!("f{i}.rs"), 1))
+            .collect();
+        files[1].binary = true;
+        let d = list("t", "h", files);
+        p.put("t", "f0.rs", sig_in(&d, "f0.rs"), Arc::from("x"));
+        p.plan(&d);
+        p.unqueue("t", "f3.rs");
+        let mut got = Vec::new();
+        while let Some((_, path)) = p.take_next() {
+            got.push(path);
+        }
+        assert_eq!(got.first().map(String::as_str), Some("f2.rs"));
+        assert!(
+            !got.iter()
+                .any(|f| f == "f0.rs" || f == "f1.rs" || f == "f3.rs")
+        );
+        assert_eq!(got.len(), PREFETCH_MAX - 1);
+        // Another node's list replaces the queue: the person left this one.
+        p.plan(&d);
+        p.plan(&list("u", "h", vec![file("b.rs", 1)]));
+        assert_eq!(p.take_next(), Some(("u".into(), "b.rs".into())));
+        assert_eq!(p.take_next(), None);
+    }
+
+    #[test]
+    fn the_oldest_nodes_patches_go_first_past_the_cap() {
+        let mut p = Patches::default();
+        let sig: Option<Sig> = None;
+        for i in 0..super::super::patches::KEEP_MAX {
+            p.put("old", &format!("{i}"), sig.clone(), Arc::from("x"));
+        }
+        p.put("new", "a", sig.clone(), Arc::from("y"));
+        assert!(p.fresh("old", "0", None).is_none());
+        assert!(p.fresh("new", "a", None).is_some());
+    }
+}
