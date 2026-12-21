@@ -121,9 +121,9 @@ pub fn own_bundle(exe: &Path) -> Option<PathBuf> {
 }
 
 /// Opens the (replaced) bundle again once this process has quit. `-n`: another old copy of the
-/// same bundle id may still run, and plain `open` would only bring that one forward. `open` passes
-/// no environment, so `CAPTAIN_HOME` goes along by `--env`, or a dev or demo home's app would come
-/// back on `~/.captain`. The caller quits right after.
+/// same bundle id may still run, and plain `open` would only bring that one forward. `CAPTAIN_HOME`
+/// is named with `--env` so a dev or demo home's app comes back on that home whatever environment
+/// `open` hands on. The caller quits right after.
 pub fn reopen_after_quit(env: &Env) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let app = own_bundle(&exe).ok_or_else(|| {
