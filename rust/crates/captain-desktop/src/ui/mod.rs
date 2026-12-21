@@ -1,7 +1,11 @@
-//! Shared pieces every page uses: light or dark ([`appearance`]), colour meanings ([`tone`]),
-//! right-click menus ([`menu`]) and buttons, cards, rows and empty states (`parts`).
+//! Shared pieces every page uses: light or dark ([`appearance`]), Chinese or English ([`lang`]),
+//! colour meanings ([`tone`]), right-click menus ([`menu`]) and buttons, cards, rows and empty
+//! states (`parts`).
 
 pub mod appearance;
+pub mod lang;
+#[cfg(test)]
+mod lang_scan;
 pub mod menu;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod parts;

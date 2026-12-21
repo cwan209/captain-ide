@@ -52,6 +52,7 @@ fn open_main_window() {
             let env = captain_client::Env::from_process();
             let place_file = window_state::path(&env.captain_home());
             crate::ui::appearance::install(crate::ui::appearance::path(&env.captain_home()), cx);
+            crate::ui::lang::install(crate::ui::lang::path(&env.captain_home()), cx);
             nav::install(|cx| crate::store::Store::live(env, cx), cx);
             shell::install(cx);
             notify::start(cx);

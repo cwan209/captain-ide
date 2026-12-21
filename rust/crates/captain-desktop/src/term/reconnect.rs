@@ -17,7 +17,8 @@ use super::source::Source;
 const GIVE_UP_AFTER: Duration = Duration::from_secs(300);
 
 /// What the client says when the daemon closed an attach without an `ended` frame.
-const LOST: &str = "captaind 断开了";
+/// The client's own wording (`captain_client::terminal`), matched, never shown as is.
+const LOST: &str = "captaind 断开了"; // lang: as-is
 
 /// Where to attach again: the run, the connection options, and whether keys take it over.
 #[derive(Debug, Clone)]
@@ -108,7 +109,10 @@ pub fn forward(
         let Some(p) = plan.as_mut() else {
             return;
         };
-        let msg = format!("{LOST}，正在重连…");
+        let msg = trf!(
+            "captaind 断开了，正在重连…",
+            "captaind disconnected, reconnecting…"
+        );
         if events.send_blocking(TermEvent::Error(msg)).is_err() {
             return;
         }
@@ -145,14 +149,22 @@ fn reattach(
                 }
             }
             Ok(None) => {
-                let _ =
-                    events.send_blocking(TermEvent::Error("run 已结束，没有接上的新 run".into()));
+                let _ = events.send_blocking(TermEvent::Error(
+                    tr!(
+                        "run 已结束，没有接上的新 run",
+                        "the run ended and no new run took over"
+                    )
+                    .into(),
+                ));
                 return None;
             }
             Err(_) => {}
         }
     }
-    let _ = events.send_blocking(TermEvent::Error(format!("{LOST}，5 分钟内没连上")));
+    let _ = events.send_blocking(TermEvent::Error(trf!(
+        "captaind 断开了，5 分钟内没连上",
+        "captaind disconnected and did not come back within 5 minutes"
+    )));
     None
 }
 

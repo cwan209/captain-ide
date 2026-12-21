@@ -30,8 +30,8 @@ pub fn changes(before: &Data, after: &Data) -> Vec<Note> {
         out.push(Note {
             tag: format!("ask-{}", ask.id),
             title: task.map_or_else(
-                || "等你处理".to_owned(),
-                |n| format!("等你处理：{}", n.title),
+                || tr!("等你处理", "Needs you").to_owned(),
+                |n| trf!("等你处理：{}", "Needs you: {}", n.title),
             ),
             body: first_line(&ask.body),
             task_id: ask.task_id.clone(),
@@ -40,14 +40,14 @@ pub fn changes(before: &Data, after: &Data) -> Vec<Note> {
     for n in after.top_level() {
         let was = before.node(&n.id).map(|b| b.display_state.as_str());
         let word = match n.display_state.as_str() {
-            "done" => "完成",
-            "failed" => "失败",
+            "done" => tr!("完成", "Done"),
+            "failed" => tr!("失败", "Failed"),
             _ => continue,
         };
         if was.is_some_and(|w| w != n.display_state) {
             out.push(Note {
                 tag: format!("task-{}", n.id),
-                title: format!("{word}：{}", n.title),
+                title: trf!("{word}：{}", "{word}: {}", n.title),
                 body: String::new(),
                 task_id: Some(n.id.clone()),
             });
