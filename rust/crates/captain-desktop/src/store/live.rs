@@ -65,7 +65,8 @@ impl Dirty {
             // New commits change only the code page, which refetches on its bump.
             "task" if kind == "task.commits_changed" => {}
             "task" => self.tree = true,
-            // A run's state shows in its node's display state; Captain's run in its status.
+            // A run's state shows in its node's display state; Captain's run in its status, and an
+            // eval variant's spend in Captain's title.
             "run" => {
                 self.runs = true;
                 self.tree = true;
@@ -239,6 +240,11 @@ fn refresh(conn: &Connection, data: &mut Data, dirty: Dirty) -> Result<(), Capta
         captain: Option<Spent>,
     }
     #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Trials {
+        spent_today_usd: Option<f64>,
+    }
+    #[derive(serde::Deserialize)]
     struct Runs {
         items: Vec<Run>,
     }
@@ -259,6 +265,10 @@ fn refresh(conn: &Connection, data: &mut Data, dirty: Dirty) -> Result<(), Capta
     if dirty.captain {
         let mut c = call::<Captain>(conn, "captain.status", &json!({}))?;
         c.spent = call::<Cost>(conn, "run.cost", &json!({}))?.captain;
+        // A daemon without trials, or a config it cannot read, just leaves the title without it.
+        c.trial_spent_usd = call::<Trials>(conn, "trial.presets", &json!({}))
+            .ok()
+            .and_then(|t| t.spent_today_usd);
         data.captain = Some(c);
     }
     if dirty.asks {
