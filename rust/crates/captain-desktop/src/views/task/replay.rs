@@ -9,6 +9,7 @@ use captain_client::{CallOptions, ClientOptions, Connection, TermEvent};
 use serde_json::{Value, json};
 
 use crate::store::model::Run;
+use crate::{t, tf};
 
 /// How much log is replayed at most: `run.log`'s cap, as in the TUI.
 const LOG_TAIL: u64 = 1024 * 1024;
@@ -40,7 +41,7 @@ pub fn events(
     }
     if headless {
         out.push(TermEvent::Output(
-            "这是无头运行，没有终端画面：过程见「报告」页。\r\n"
+            t!("这是无头运行，没有终端画面：过程见「报告」页。\r\n", "This was a headless run with no terminal screen: see the Report page for what happened.\r\n")
                 .as_bytes()
                 .to_vec(),
         ));
@@ -63,12 +64,12 @@ fn end_event(state: &str, exit_code: Option<i64>) -> TermEvent {
 #[must_use]
 pub fn end_line(state: &str) -> Vec<u8> {
     let how = match state {
-        "killed" => "运行已被停止",
-        "interrupted" => "运行被中断",
-        _ => "运行已结束",
+        "killed" => t!("运行已被停止", "The run was stopped"),
+        "interrupted" => t!("运行被中断", "The run was interrupted"),
+        _ => t!("运行已结束", "The run ended"),
     };
-    format!(
-        "\x1b[0m\r\n\x1b[2m── {how} · 只读回放 · 右键任务 → 启动运行，或 换模型重跑… ──\x1b[0m\r\n"
+    tf!(
+        "\x1b[0m\r\n\x1b[2m── {how} · 只读回放 · 右键任务 → 启动运行，或 换模型重跑… ──\x1b[0m\r\n", "\x1b[0m\r\n\x1b[2m── {how} · read-only replay · right-click the task → Start run, or Rerun with another model… ──\x1b[0m\r\n"
     )
     .into_bytes()
 }
@@ -147,7 +148,13 @@ pub fn load_or_say(
     opts.and_then(|o| load(&o, run, state, exit_code))
         .unwrap_or_else(|e| {
             vec![
-                TermEvent::Output(format!("读不到这次运行的输出：{e}").into_bytes()),
+                TermEvent::Output(
+                    tf!(
+                        "读不到这次运行的输出：{e}",
+                        "Can't read this run's output: {e}"
+                    )
+                    .into_bytes(),
+                ),
                 TermEvent::Output(end_line(state)),
                 end_event(state, exit_code),
             ]

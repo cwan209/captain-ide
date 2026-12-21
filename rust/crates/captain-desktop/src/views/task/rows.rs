@@ -7,6 +7,7 @@ use std::hash::BuildHasher;
 
 use super::menu::is_live;
 use crate::store::model::{Data, Node, usd};
+use crate::t;
 use crate::views::status::Status;
 
 /// One line of the tree list.
@@ -78,17 +79,17 @@ pub fn terminal_title(d: &Data, n: &Node) -> String {
             parts.push(if is_live(r) {
                 Status::of(d, n).label().to_owned()
             } else {
-                "已结束".to_owned()
+                t!("已结束", "ended").to_owned()
             });
             // Taken over: the header says so, not only the detail's small text (#604).
             if r.taken_over && is_live(r) {
-                parts.push("你已接管".to_owned());
+                parts.push(t!("你已接管", "you took over").to_owned());
             }
             if let Some(c) = r.ctx_pct {
                 parts.push(format!("ctx {c:.0}%"));
             }
         }
-        None => parts.push("还没有运行".to_owned()),
+        None => parts.push(t!("还没有运行", "not run yet").to_owned()),
     }
     if n.badges.own_cost_usd > 0.0 {
         parts.push(usd(n.badges.own_cost_usd, n.badges.cost_is_estimate));

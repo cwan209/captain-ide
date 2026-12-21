@@ -34,6 +34,7 @@ use super::tree_list::{TreeEvent, TreeList};
 use crate::app::nav::{self, Moved};
 use crate::app::routes::{Route, TaskTab};
 use crate::store::{Changed, Store};
+use crate::t;
 use crate::term::input_box::{OnSend, TermInput};
 use crate::term::pane::{Connect, TermPane};
 use crate::term::source::Source;
@@ -70,7 +71,13 @@ struct Tabs {
 
 /// The box under the terminal. Claude's own `›` prompt is right above it, so it says what it is
 /// for: typing Chinese and several lines, which the terminal prompt makes awkward (#602).
-const AGENT_HINT: &str = "在这里输入，发给 Claude（中文、多行都行）：回车发送，⇧回车换行";
+/// A function, not a const: it follows the app's language.
+fn agent_hint() -> &'static str {
+    t!(
+        "在这里输入，发给 Claude（中文、多行都行）：回车发送，⇧回车换行",
+        "Type here to send to Claude (several lines are fine): Enter sends, ⇧Enter for a new line"
+    )
+}
 
 /// How long a success notice stays in the tab bar.
 const NOTICE_FOR: std::time::Duration = std::time::Duration::from_secs(8);
@@ -139,7 +146,7 @@ impl TaskPage {
             let on_send: OnSend = Box::new(move |text, _, cx| {
                 let _ = page.update(cx, |p, cx| p.send_input(&text, cx));
             });
-            TermInput::new(AGENT_HINT, on_send, window, cx)
+            TermInput::new(agent_hint(), on_send, window, cx)
         });
         let subs = vec![
             cx.subscribe(&store, |this, _, _: &Changed, cx| this.data_changed(cx)),
@@ -467,7 +474,7 @@ impl TaskPage {
             .map(|p| p.run.clone())
         else {
             self.notice = Some((
-                "没有正在运行的 agent，消息没发出去：右键任务 → 启动运行".into(),
+                t!("没有正在运行的 agent，消息没发出去：右键任务 → 启动运行", "No agent is running, so the message wasn't sent: right-click the task → Start run").into(),
                 Tone::Muted,
             ));
             cx.notify();
@@ -605,8 +612,11 @@ impl TaskPage {
                 // A plain button, not a ghost: `v` works only in the tree list, since in the
                 // terminal every key goes to the agent (#604).
                 Button::new("task-tree")
-                    .label("看树图")
-                    .tooltip("这棵任务树的方框图（在左边的树列表里按 v 也行）")
+                    .label(t!("看树图", "Tree view"))
+                    .tooltip(t!(
+                        "这棵任务树的方框图（在左边的树列表里按 v 也行）",
+                        "Box diagram of this task tree (or press v in the tree list on the left)"
+                    ))
                     .on_click(move |_, _, cx| nav::go(Route::Tree { id: id.clone() }, cx))
             })
     }
