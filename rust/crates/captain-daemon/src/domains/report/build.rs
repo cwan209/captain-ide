@@ -311,8 +311,9 @@ pub fn build_run(input: &RunInput, now: i64, max_segments: usize) -> (ReportRun,
     }
     totals.cost_usd = run.cost_usd.unwrap_or(0.0);
     totals.cost_is_estimate = run.cost_is_estimate || run.cost_usd.is_none();
-    let total_weight = totals.tokens.weight();
-    let (startup, rewarm) = super::startup::startup_of(&segs, &totals, run.cost_usd);
+    let read = super::model::read_ratio(&run.model);
+    let total_weight = totals.tokens.weight(read);
+    let (startup, rewarm) = super::startup::startup_of(&segs, &totals, run.cost_usd, read);
     let mut shown = segs.clone();
     let merged = merge_down(&mut shown, max_segments.max(10));
     let segments = shown
@@ -320,7 +321,7 @@ pub fn build_run(input: &RunInput, now: i64, max_segments: usize) -> (ReportRun,
         .map(|s| {
             let cost = s.tokens.and_then(|t| {
                 (total_weight > 0.0 && run.cost_usd.is_some())
-                    .then(|| round_usd(totals.cost_usd * t.weight() / total_weight))
+                    .then(|| round_usd(totals.cost_usd * t.weight(read) / total_weight))
             });
             Segment {
                 kind: s.kind,

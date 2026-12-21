@@ -7,22 +7,20 @@ use captain_adapters::{ContextKind, SessionContext};
 use super::build::Seg;
 use super::model::{RunContext, RunContextPart, SegmentKind, Tokens, Totals};
 
-/// Weight of a token read from the cache, against plain input (see `Tokens::weight`).
-const READ: f64 = 0.1;
-
 #[must_use]
 pub fn context_of(
     ctx: &SessionContext,
     segs: &[Seg],
     totals: &Totals,
     cost: Option<f64>,
+    read: f64,
 ) -> RunContext {
     let calls: Vec<Tokens> = segs
         .iter()
         .filter(|s| s.kind == SegmentKind::Llm)
         .filter_map(|s| s.tokens)
         .collect();
-    let whole = totals.tokens.weight();
+    let whole = totals.tokens.weight(read);
     let share = |w: f64| {
         cost.filter(|_| whole > 0.0 && !calls.is_empty())
             .map(|c| round_usd(c * w / whole))
@@ -37,7 +35,7 @@ pub fn context_of(
         ..first
     };
     #[allow(clippy::cast_precision_loss)]
-    let cold_rate = cold.weight() / (cold.total_in() as f64).max(1.0);
+    let cold_rate = cold.weight(read) / (cold.total_in() as f64).max(1.0);
     // Later requests read the opening prompt again from the cache, as far as the cache held it.
     #[allow(clippy::cast_precision_loss)]
     let held: f64 = calls
@@ -57,13 +55,15 @@ pub fn context_of(
             // The cache covers a prefix: the part's tokens inside it were read, the rest written.
             let hot = (pos + v).min(warm).max(pos) - pos;
             pos += v;
-            let start = hot * READ + (v - hot) * cold_rate;
+            let start = hot * read + (v - hot) * cold_rate;
             let carry = if total > 0.0 {
-                held * READ * v / total
+                held * read * v / total
             } else {
                 0.0
             };
             let used = match p.kind {
+                // Claude Code's placeholder for deferred tools cannot be called: not waste.
+                ContextKind::Tool if p.name == "DeferredToolPlaceholder" => None,
                 ContextKind::Tool => Some(ctx.tools_called.contains_key(&p.name)),
                 ContextKind::Attachment if p.name == "skill list" => Some(any_skill),
                 _ => None,
@@ -129,7 +129,8 @@ mod tests {
             parts: vec![
                 part(ContextKind::Tool, "Bash", 4_000),
                 part(ContextKind::Tool, "NotebookEdit", 2_000),
-                part(ContextKind::System, "Claude Code system prompt", 10_000),
+                part(ContextKind::System, "Claude Code system prompt", 9_000),
+                part(ContextKind::Tool, "DeferredToolPlaceholder", 1_000),
                 part(ContextKind::Attachment, "skill list", 4_000),
             ],
             tools_called: BTreeMap::from([("Bash".into(), 3)]),
@@ -143,12 +144,13 @@ mod tests {
         for s in &segs {
             t.tokens.add(&s.tokens.unwrap());
         }
-        let c = context_of(&ctx, &segs, &t, Some(1.0));
+        let c = context_of(&ctx, &segs, &t, Some(1.0), 0.1);
         let by: BTreeMap<_, _> = c.parts.iter().map(|p| (p.name.as_str(), p)).collect();
         assert_eq!(by["Bash"].used, Some(true));
         assert_eq!(by["NotebookEdit"].used, Some(false));
         assert_eq!(by["skill list"].used, Some(false));
         assert_eq!(by["Claude Code system prompt"].used, None);
+        assert_eq!(by["DeferredToolPlaceholder"].used, None);
         // Warm tools cost a tenth of a cold part of the same size to start.
         let warm = by["NotebookEdit"].start_usd.unwrap();
         let cold = by["skill list"].start_usd.unwrap();
@@ -163,13 +165,23 @@ mod tests {
     }
 
     #[test]
+    fn cache_reads_are_priced_per_model() {
+        use super::super::model::read_ratio;
+        assert!((read_ratio("claude-sonnet-5-6") - 0.05).abs() < 1e-9);
+        assert!((read_ratio("claude-opus-5-5") - 0.05).abs() < 1e-9);
+        assert!((read_ratio("claude-haiku-5-5") - 0.1).abs() < 1e-9);
+        assert!((read_ratio("claude-fable-5-2") - 0.025).abs() < 1e-9);
+        assert!((read_ratio("") - 0.05).abs() < 1e-9);
+    }
+
+    #[test]
     fn without_a_cost_the_parts_have_no_price() {
         let ctx = SessionContext {
             tokens: 1_000,
             parts: vec![part(ContextKind::Brief, "brief", 1_000)],
             ..SessionContext::default()
         };
-        let c = context_of(&ctx, &[llm(0, 1_000)], &Totals::default(), None);
+        let c = context_of(&ctx, &[llm(0, 1_000)], &Totals::default(), None, 0.1);
         assert_eq!(c.parts[0].start_usd, None);
         assert_eq!(c.unused_usd, None);
     }
