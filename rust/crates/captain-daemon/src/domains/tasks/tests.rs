@@ -220,6 +220,14 @@ async fn comments_plan_and_commits_answer_in_protocol_shape() {
     h.ok("comment.resolve", json!({"threadId": thread})).await;
     let l = h.ok("comment.list", json!({"rootId": id})).await;
     assert_eq!(l["threads"][0]["state"], "resolved");
+    // #658: an agent's bare `capi comment list` lists its own tree; the person must say which.
+    let leader = h.agent(RunRole::Leader, Some(&id));
+    let mine = h
+        .call_as(&leader, "comment.list", json!({}), CallOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(mine, l);
+    assert!(h.user("comment.list", json!({})).await.is_err());
     h.ok("plan.get", json!({"id": id})).await;
     let commits = h.ok("task.commits", json!({"id": id})).await;
     assert_eq!(commits["items"], json!([]));
