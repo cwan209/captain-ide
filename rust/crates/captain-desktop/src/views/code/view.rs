@@ -7,7 +7,7 @@
 use std::time::Instant;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::diff::{Diff, DiffFile, DiffMode, DiffState};
+use gpui_kit::component::diff::{Diff, DiffFile, DiffMode, DiffSide, DiffState};
 use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -22,6 +22,7 @@ use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
 use crate::ui::tone::Tone;
 use crate::views::Call;
+use crate::views::task::editor::{self, first_changed_line};
 use crate::{t, tf};
 use captain_client::CallOptions;
 
@@ -31,6 +32,8 @@ enum Shown {
     Patch {
         path: String,
         state: Entity<DiffState>,
+        /// Where "open in editor" goes when nothing is selected or scrolled to.
+        first: Option<u32>,
     },
     Text {
         path: String,
@@ -49,6 +52,8 @@ pub struct CodeView {
     mode: DiffMode,
     /// Task events seen when the diff was last asked for: new commits arrive as task events.
     seen: u64,
+    /// How the last "open in editor" went.
+    notice: Option<(String, Tone)>,
     _subs: Vec<Subscription>,
 }
 
@@ -72,6 +77,7 @@ impl CodeView {
             shown: Shown::Nothing,
             mode: DiffMode::Split,
             seen: task_events(store.read(cx)),
+            notice: None,
             _subs: subs,
         };
         this.refresh(false, cx);
@@ -127,6 +133,7 @@ impl CodeView {
     }
 
     fn open_file(&mut self, path: String, cx: &mut Context<Self>) {
+        self.notice = None;
         let task = self.task_id.clone();
         if self.state.is_plain(&task) {
             Self::send(&read_call(&task, &path), cx, move |this, reply, _| {
@@ -149,10 +156,12 @@ impl CodeView {
                 let text = reply
                     .and_then(|v| parse::<super::model::DiffResult>("code.diff", v))
                     .map(|d| d.patch.unwrap_or_default());
+                let first = text.as_deref().ok().and_then(first_changed_line);
                 this.shown = match text.map(|p| DiffFile::parse(&p)) {
                     Ok(Ok(files)) => Shown::Patch {
                         path,
                         state: cx.new(|cx| DiffState::new(files, cx).with_mode(mode)),
+                        first,
                     },
                     Ok(Err(e)) => Shown::Error(
                         tf!(
@@ -167,6 +176,36 @@ impl CodeView {
                 };
             },
         );
+    }
+
+    /// The open file in the person's editor, at the selected line, else the top line in view,
+    /// else the first change (new-file numbering: that is what is on disk).
+    fn open_in_editor(&mut self, cx: &mut Context<Self>) {
+        let (path, line) = match &self.shown {
+            Shown::Patch { path, state, first } => {
+                let s = state.read(cx);
+                let line = s
+                    .selected_lines()
+                    .filter(|r| r.side() == DiffSide::Modified)
+                    .map(|r| r.start())
+                    .or_else(|| s.top_visible_line(DiffSide::Modified).map(|p| p.line()))
+                    .and_then(|n| u32::try_from(n).ok())
+                    .or(*first);
+                (path.clone(), line)
+            }
+            Shown::Text { path, .. } => (path.clone(), None),
+            _ => return,
+        };
+        let task = editor::open(&nav::store(cx), &self.task_id, Some(path), line, cx);
+        cx.spawn(async move |this, cx| {
+            let notice = task.await;
+            this.update(cx, |this, cx| {
+                this.notice = Some(notice);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn toggle_mode(&mut self, cx: &mut Context<Self>) {
@@ -296,6 +335,44 @@ impl CodeView {
         }
     }
 
+    /// Above the open file: how the last open-in-editor went, the editor button, the diff mode.
+    fn header(&self, mode_label: &'static str, cx: &mut Context<Self>) -> impl IntoElement {
+        let patch = matches!(self.shown, Shown::Patch { .. });
+        h_flex()
+            .p_1()
+            .gap_1()
+            .justify_end()
+            .children(self.notice.clone().map(|(text, tone)| {
+                div()
+                    .id("code-editor-notice")
+                    .test_support()
+                    .aria_label(text.clone())
+                    .flex_1()
+                    .min_w_0()
+                    .px_2()
+                    .text_xs()
+                    .truncate()
+                    .text_color(tone.hsla(cx))
+                    .child(text)
+            }))
+            .child(
+                crate::ui::parts::secondary("code-editor", t!("在编辑器打开", "Open in editor"))
+                    .tooltip(t!(
+                        "在你的编辑器里打开这个文件：选中的行，否则看到的位置",
+                        "Open this file in your editor: at the selected line, else where you are"
+                    ))
+                    .on_click(cx.listener(|this, _, _, cx| this.open_in_editor(cx))),
+            )
+            .when(patch, |d| {
+                d.child(
+                    Button::new("code-mode")
+                        .ghost()
+                        .label(mode_label)
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_mode(cx))),
+                )
+            })
+    }
+
     fn detail(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let body = match &self.shown {
             Shown::Nothing => div()
@@ -360,16 +437,10 @@ impl CodeView {
             // mode button out of sight.
             .min_w_0()
             .h_full()
-            .when(matches!(self.shown, Shown::Patch { .. }), |d| {
-                d.child(
-                    h_flex().p_1().justify_end().child(
-                        Button::new("code-mode")
-                            .ghost()
-                            .label(label)
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_mode(cx))),
-                    ),
-                )
-            })
+            .when(
+                matches!(self.shown, Shown::Patch { .. } | Shown::Text { .. }),
+                |d| d.child(self.header(label, cx)),
+            )
             .child(body)
     }
 }

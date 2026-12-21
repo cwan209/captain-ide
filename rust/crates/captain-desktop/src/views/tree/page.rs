@@ -20,6 +20,7 @@ use crate::store::Changed;
 use crate::ui::menu::Pick;
 use crate::ui::tone::Tone;
 use crate::views::settings::{Settings, browser, config_path};
+use crate::views::task::editor;
 use crate::views::task::forms_view::{Send, open_child, open_edit, open_pick, open_rerun};
 use crate::views::task::menu::Item;
 use crate::views::task::menu::calls::{self, Action, Call, Form};
@@ -145,6 +146,15 @@ fn run_item(
     match calls::action(&data, &n, item) {
         Action::Calls(list) => run_calls(page, list, cx),
         Action::OpenBrowser => open_browser(page, task, cx),
+        Action::OpenEditor => {
+            let opening = editor::open(&nav::store(cx), task, None, None, cx);
+            let page = page.clone();
+            cx.spawn(async move |cx| {
+                let notice = opening.await;
+                let _ = page.update(cx, |p, cx| p.set_notice(notice, cx));
+            })
+            .detach();
+        }
         Action::Form(Form::Rerun) => open_rerun(&data, &n, send, window, cx),
         Action::Form(Form::Child) => open_child(&n, send, window, cx),
         Action::Form(Form::Edit) => open_edit(&n, send, window, cx),

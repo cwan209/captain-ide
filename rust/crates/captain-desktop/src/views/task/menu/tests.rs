@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use super::calls::{Action, action};
 use super::*;
 use crate::views::task::fixtures::{get, tree, with_run};
 
@@ -92,4 +93,16 @@ fn browser_entry_is_on_w_and_left_for_drafts() {
     d.nodes[3].phase = "draft".into();
     assert!(items(&d, "t_3").contains(&Item::Browser));
     assert_eq!(Item::from_id("browser"), Some(Item::Browser));
+}
+
+#[test]
+fn editor_entry_is_on_i_for_every_task_drafts_included() {
+    let mut d = tree();
+    assert_eq!(by_key(&d, get(&d, "t_1"), 'i'), Some(Item::Editor));
+    d.nodes[3].phase = "draft".into();
+    d.nodes[1].intent = "done".into();
+    assert!(items(&d, "t_3").contains(&Item::Editor));
+    assert!(items(&d, "t_2").contains(&Item::Editor));
+    assert_eq!(Item::from_id("editor"), Some(Item::Editor));
+    assert_eq!(action(&d, get(&d, "t_3"), Item::Editor), Action::OpenEditor);
 }
