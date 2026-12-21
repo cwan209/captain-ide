@@ -2,6 +2,7 @@
 //! them, and plan checks.
 
 pub mod check;
+pub mod check_text;
 pub mod comments;
 pub mod reviews;
 
