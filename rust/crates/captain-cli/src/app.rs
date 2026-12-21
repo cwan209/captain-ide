@@ -59,6 +59,7 @@ pub fn main(argv: &[String], ctx: &mut Ctx<'_>) -> i32 {
             return e.exit_code();
         }
     };
+    let words = eval_is_trial(&words).unwrap_or(words);
     match run(ctx, &globals, &words) {
         Ok(code) => code,
         Err(e) => {
@@ -89,7 +90,7 @@ fn eval_is_trial(words: &[String]) -> Option<Vec<String>> {
         _ => return None,
     };
     let mut w = words.to_vec();
-    w[at] = "trial".to_owned();
+    "trial".clone_into(&mut w[at]);
     Some(w)
 }
 
@@ -100,8 +101,6 @@ enum Target<'a> {
 }
 
 fn run(ctx: &mut Ctx<'_>, globals: &GlobalOpts, words: &[String]) -> Result<i32, CaptainError> {
-    let renamed = eval_is_trial(words);
-    let words = renamed.as_deref().unwrap_or(words);
     let api = Api::get()?;
     let table = CommandTable::build(api)?;
     let first = words.first().map(String::as_str);
