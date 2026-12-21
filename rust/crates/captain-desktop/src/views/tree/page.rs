@@ -8,13 +8,13 @@ use std::rc::Rc;
 use captain_client::Env;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, App, Context, Entity, SharedString, Subscription, TestSupportExt as _, WeakEntity,
-    Window, div,
+    AnyView, App, Context, Entity, Focusable as _, SharedString, Subscription, TestSupportExt as _,
+    WeakEntity, Window, div,
 };
 
 use super::layout::Metrics;
 use super::view::{MenuHook, TreeEvent, TreeView};
-use crate::app::nav;
+use crate::app::nav::{self, Moved};
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Changed;
 use crate::ui::menu::Pick;
@@ -41,20 +41,21 @@ impl std::fmt::Debug for TreePage {
 }
 
 /// The page for `route` (registered in `app/pages.rs`).
-pub fn page(route: &Route, _: &mut Window, cx: &mut App) -> AnyView {
+pub fn page(route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
     let id = match route {
         Route::Tree { id } => Some(id.as_str()),
         _ => None,
     };
-    cx.new(|cx| TreePage::new(id, cx)).into()
+    cx.new(|cx| TreePage::new(id, window, cx)).into()
 }
 
 impl TreePage {
-    pub fn new(id: Option<&str>, cx: &mut Context<Self>) -> Self {
+    pub fn new(id: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let store = nav::store(cx);
         let data = store.read(cx).data().clone();
         let root = id.map(|i| data.root_of(i).to_owned());
         let shown = root.clone();
+        let mine = root.clone();
         let seen = Cell::new(root.as_deref().is_some_and(|r| data.node(r).is_some()));
         let page = cx.entity().downgrade();
         let hook: MenuHook = Rc::new(move |d, n| {
@@ -90,10 +91,26 @@ impl TreePage {
                 nav::go(Route::task(id.clone()), cx);
             }
         });
+        // #663: F and the other keys did nothing until the canvas was clicked. The diagram takes
+        // the keys each time its page shows, as the plan tab does (#649).
+        let keys = view.read(cx).focus_handle(cx);
+        let first = keys.clone();
+        window.defer(cx, move |window, cx| window.focus(&first, cx));
+        let shown_again = cx.subscribe_in(
+            &nav::navigator(cx),
+            window,
+            move |_, _, Moved(route), window, cx| {
+                let Route::Tree { id } = route else { return };
+                // Another tree's page may be kept in its own slot: only this tree's takes keys.
+                if nav::store(cx).read(cx).data().root_of(id) == mine.as_deref().unwrap_or(id) {
+                    window.focus(&keys, cx);
+                }
+            },
+        );
         Self {
             view,
             notice: None,
-            _subs: vec![follow, open],
+            _subs: vec![follow, open, shown_again],
         }
     }
 
