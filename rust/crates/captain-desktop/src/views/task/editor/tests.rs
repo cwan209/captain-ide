@@ -71,3 +71,9 @@ impl Dir {
         self
     }
 }
+
+#[test]
+fn open_is_named_for_what_it_does() {
+    let s = opened("open", false, &dir("worktree", None), false);
+    assert_eq!(s, "已在 系统默认程序（文件夹在访达） 打开");
+}

@@ -26,6 +26,9 @@ use crate::views::task::editor::{self, first_changed_line};
 use crate::{t, tf};
 use captain_client::CallOptions;
 
+/// Rows the sticky headers hide at the top of the diff when it is scrolled.
+const STICKY_ROWS: usize = 2;
+
 /// What the right side shows.
 enum Shown {
     Nothing,
@@ -188,7 +191,17 @@ impl CodeView {
                     .selected_lines()
                     .filter(|r| r.side() == DiffSide::Modified)
                     .map(|r| r.start())
-                    .or_else(|| s.top_visible_line(DiffSide::Modified).map(|p| p.line()))
+                    // The sticky file and hunk headers cover the first rows the list counts as
+                    // visible (Mac mini 12/21: line 6 on screen, :4 opened).
+                    // Above the first change (not scrolled into the file yet) the first change
+                    // is the better place.
+                    .or_else(|| {
+                        s.top_visible_line(DiffSide::Modified)
+                            .map(|p| p.line() + STICKY_ROWS)
+                            .and_then(|n| u32::try_from(n).ok())
+                            .map(|n| first.map_or(n, |f| n.max(f)))
+                            .and_then(|n| usize::try_from(n).ok())
+                    })
                     .and_then(|n| u32::try_from(n).ok())
                     .or(*first);
                 (path.clone(), line)
@@ -356,10 +369,10 @@ impl CodeView {
                     .child(text)
             }))
             .child(
-                crate::ui::parts::secondary("code-editor", t!("在编辑器打开", "Open in editor"))
+                crate::ui::parts::secondary("code-editor", t!("在编辑器打开此文件", "Open file in editor"))
                     .tooltip(t!(
-                        "在你的编辑器里打开这个文件：选中的行，否则看到的位置",
-                        "Open this file in your editor: at the selected line, else where you are"
+                        "在你的编辑器里打开这个文件：停在点过的行号那一行，没点就停在看到的位置",
+                        "Open this file in your editor at the line number you clicked, else where you are"
                     ))
                     .on_click(cx.listener(|this, _, _, cx| this.open_in_editor(cx))),
             )

@@ -572,12 +572,15 @@ impl TaskPage {
                     })),
             )
             .child(
-                crate::ui::parts::secondary("task-editor", t!("在编辑器打开", "Open in editor"))
-                    .tooltip(t!(
-                        "用你的编辑器或 IDE 打开这个任务的代码（config.json 的 editor）",
-                        "Open this task's code in your editor or IDE (editor in config.json)"
-                    ))
-                    .on_click(cx.listener(|this, _, _, cx| this.open_in_editor(cx))),
+                crate::ui::parts::secondary(
+                    "task-editor",
+                    t!("在编辑器打开代码", "Open code in editor"),
+                )
+                .tooltip(t!(
+                    "用你的编辑器或 IDE 打开这个任务的代码（config.json 的 editor）",
+                    "Open this task's code in your editor or IDE (editor in config.json)"
+                ))
+                .on_click(cx.listener(|this, _, _, cx| this.open_in_editor(cx))),
             )
             .child({
                 let id = sel.clone();
