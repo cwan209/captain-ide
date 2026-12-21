@@ -128,17 +128,45 @@ fn a_queued_run_gets_its_terminal_once_it_has_started(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn draft_asks_captain_for_its_plan(cx: &mut TestAppContext) {
+fn a_draft_with_its_plan_written_offers_review_not_another_plan(cx: &mut TestAppContext) {
     let mut data = support::sample();
     for n in &mut data.nodes {
         n.phase = "draft".into();
     }
     let app = support::open(cx, data);
-    app.go(cx, Route::task("t_b"));
+    app.go(cx, Route::task("t_root"));
+    // Subtasks exist: the plan is written, so asking for one again would be wrong (Luke 12/21).
+    app.window(cx, |w, _| {
+        assert!(w.try_find("term-draft").is_some());
+        assert!(w.try_find("task-plan-ask").is_none());
+        assert!(w.try_find("task-plan-review").is_some());
+    });
+    app.window(cx, |w, cx| w.click("task-plan-review", cx));
+    assert_eq!(
+        app.route(cx),
+        Route::Task {
+            id: "t_root".into(),
+            tab: TaskTab::Plan,
+        }
+    );
+}
+
+#[gpui_kit::test]
+fn draft_without_a_plan_asks_captain_for_it(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    data.nodes.retain(|n| n.parent_id.is_none());
+    for n in &mut data.nodes {
+        n.phase = "draft".into();
+        n.child_count = 0;
+    }
+    data.deps.clear();
+    let app = support::open(cx, data);
+    app.go(cx, Route::task("t_root"));
     // A plan-first draft says what comes first, with one primary button instead of "start a run".
     app.window(cx, |w, _| {
         assert!(w.try_find("term-draft").is_some());
         assert!(w.try_find("term-empty").is_none());
+        assert!(w.try_find("task-plan-review").is_none());
     });
     app.window(cx, |w, cx| w.click("task-plan-ask", cx));
     let calls = app.calls(cx);
@@ -151,9 +179,14 @@ fn draft_asks_captain_for_its_plan(cx: &mut TestAppContext) {
         text.contains("重写登录流程") && text.contains("t_root"),
         "{text}"
     );
-    app.window(cx, |w, _| assert!(w.try_find("task-notice").is_some()));
-    // Asked once: a second click sends nothing more (#638).
-    app.window(cx, |w, cx| w.click("task-plan-ask", cx));
+    // Asked once (#638): no dead button, the column says who is writing it since when.
+    app.window(cx, |w, _| {
+        assert!(w.try_find("task-notice").is_some());
+        assert!(w.try_find("task-plan-ask").is_none());
+        let line = w.find("term-draft-line");
+        let line = line.label().unwrap_or("");
+        assert!(line.contains("Captain"), "{line}");
+    });
     let asks = app
         .calls(cx)
         .iter()

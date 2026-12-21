@@ -268,6 +268,14 @@
       ],
       "hidden": false
     },
+    "code.dir": {
+      "summary": "The directory a task's code is in, for an editor: its live worktree, a no-repo tree's directory, else the repository checkout.",
+      "examples": [
+        "capi code dir t_9c1d",
+        "capi code dir"
+      ],
+      "hidden": false
+    },
     "code.read": {
       "summary": "One file as a task sees it: from its live worktree, else from its branch; too big or binary comes back without content.",
       "examples": [

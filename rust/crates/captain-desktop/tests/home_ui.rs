@@ -150,26 +150,30 @@ fn captain_panel_shows_the_conversation_and_the_terminal_on_request(cx: &mut Tes
         assert!(w.try_find("captain-msg-2").is_none());
         assert!(w.try_find("captain-thinking").is_none());
     });
-    // Captain works on an answer: 🤔 on the newest message, gone when its turn is done.
+    // Captain works on an answer: an empty Captain bubble below the newest message, on
+    // Captain's side, gone when its turn is done.
     captain_status(cx, &app.store, "working");
     cx.run_until_parked();
     app.window(cx, |w, _| {
         assert_eq!(w.find("captain-thinking").label(), Some("Captain 在想"));
         let mark = w.find("captain-thinking").bounds();
-        assert!(w.find("captain-msg-1").bounds().contains(&mark.center()));
+        let newest = w.find("captain-msg-1").bounds();
+        assert!(mark.origin.y >= newest.origin.y + newest.size.height);
     });
     captain_status(cx, &app.store, "done");
     cx.run_until_parked();
     app.window(cx, |w, _| assert!(w.try_find("captain-thinking").is_none()));
-    // Enter: the person's words show at once, with 🤔, before the history has them.
+    // Enter: the person's words show at once on the right, Captain's empty bubble under them.
     app.window(cx, |w, cx| w.click("captain-input", cx));
     app.window(cx, |w, cx| w.input("再说一句", cx));
     app.window(cx, |w, cx| w.press("enter", cx));
     cx.run_until_parked();
     app.window(cx, |w, _| {
         assert_eq!(w.find("captain-msg-2").label(), Some("你：再说一句"));
+        let mine = w.find("captain-msg-2").bounds();
         let mark = w.find("captain-thinking").bounds();
-        assert!(w.find("captain-msg-2").bounds().contains(&mark.center()));
+        assert!(!mine.contains(&mark.center()));
+        assert!(mark.origin.y >= mine.origin.y + mine.size.height);
     });
     app.window(cx, |w, cx| w.click("captain-mode", cx));
     app.window(cx, |w, _| assert!(w.try_find("captain-chat").is_none()));

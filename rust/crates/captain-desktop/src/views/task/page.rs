@@ -8,6 +8,7 @@
 //! `store::Changed`; its own calls run in order through `Store::call` ([`super::sequence`]).
 
 use std::rc::Rc;
+use std::time::Instant;
 
 use captain_client::{CallOptions, ClientOptions, Env};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -104,8 +105,8 @@ pub struct TaskPage {
     pane: Option<Pane>,
     input: Entity<TermInput>,
     notice: Option<(SharedString, Tone)>,
-    /// The tree Captain was asked to plan from here, while that request stands.
-    plan_asked: Option<String>,
+    /// The tree Captain was asked to plan from here and when, while that request stands.
+    plan_asked: Option<(String, Instant)>,
     /// `bumps["task"]` when the links were last fetched.
     links_at: Option<u64>,
     /// Other lines' tabs, made the first time they show.
@@ -397,7 +398,7 @@ impl TaskPage {
         if let Some(root) = data.node(&self.root) {
             let call = empty::plan_request(&data, root);
             // Asked once is enough (#638): the button stays off unless the request failed.
-            self.plan_asked = Some(root.id.clone());
+            self.plan_asked = Some((root.id.clone(), Instant::now()));
             self.run_calls(vec![call], cx);
         }
     }
@@ -558,10 +559,25 @@ impl TaskPage {
             let on_plan = move |cx: &mut App| {
                 let _ = page.update(cx, TaskPage::ask_captain_to_plan);
             };
+            let root = self.root.clone();
+            let on_review = move |cx: &mut App| {
+                nav::go(
+                    Route::Task {
+                        id: root.clone(),
+                        tab: TaskTab::Plan,
+                    },
+                    cx,
+                );
+            };
+            let asked = self
+                .plan_asked
+                .as_ref()
+                .filter(|(id, _)| *id == self.root)
+                .map(|(_, at)| *at);
             empty::view(
-                empty::kind(&data, node, queued),
-                self.plan_asked.is_some(),
+                empty::kind(&data, node, queued, asked),
                 on_plan,
+                on_review,
                 cx,
             )
         };
