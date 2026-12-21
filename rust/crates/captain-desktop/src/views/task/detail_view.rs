@@ -1,9 +1,10 @@
 //! The task's detail beside its terminal, drawn from [`super::detail::Detail`]. Only the status
 //! mark and the verdict take a colour; text is body or muted grey.
 //!
-//! Luke 12/21: the verdict line says who gave it and opens the verdicts on a click; tasks named
-//! here (waits / waited on) open their page on a click; a long brief or done-when folds to a few
-//! lines with 展开. The page scrolls this panel; it only lays it out.
+//! Luke 12/21: design A. Title, then the verdict as a badge (who gave it beside it; a click opens
+//! the verdicts), then key-figure tiles (progress, cost, run), then one grey line of the rest;
+//! tasks named here open their page on a click; the brief and done-when are sections that fold
+//! to a few lines with 展开. The page scrolls this panel; it only lays it out.
 
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -16,6 +17,7 @@ use gpui_kit::{
 };
 
 use super::detail::{Detail, Evidence, TaskRef, folded, is_long};
+use super::detail_card::{pill, tiles};
 use super::verdicts::{self, VerdictRow};
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
@@ -308,10 +310,15 @@ impl DetailPanel {
         });
         Some(
             v_flex()
-                .gap_0p5()
+                .gap_1()
+                .mt_1()
+                .pt_2()
+                .border_t_1()
+                .border_color(Tone::Border.hsla(cx))
                 .child(
                     div()
                         .text_xs()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .text_color(Tone::Muted.hsla(cx))
                         .child(head.to_owned()),
                 )
@@ -335,21 +342,36 @@ impl DetailPanel {
             Evidence::Checking => Tone::Muted,
         };
         if kind == Evidence::Checking {
-            return line("detail-evidence", text.to_owned(), tone, cx);
+            return div()
+                .id("detail-evidence")
+                .test_support()
+                .aria_label(SharedString::from(text.to_owned()))
+                .child(pill(text.to_owned(), tone, cx))
+                .into_any_element();
         }
         let mark = if self.verdicts.is_some() {
             "▴"
         } else {
             "▾"
         };
-        let by = by.map_or_else(String::new, |b| tf!("（{b} 判定）", " (by {b})"));
-        let head = clickable(
-            "detail-evidence",
-            tf!("验收 {text}{by} {mark}", "Verified {text}{by} {mark}"),
-            (tone, false),
-            cx,
-            cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_verdicts(cx)),
-        );
+        let sign = if kind == Evidence::Pass { "✓" } else { "⚠" };
+        let by = by.map_or_else(String::new, |b| tf!("{b} 判定", "by {b}"));
+        let head = h_flex()
+            .id("detail-evidence")
+            .gap_2()
+            .flex_wrap()
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_verdicts(cx)))
+            .test_support()
+            .aria_label(SharedString::from(format!("{text} {by} {mark}")))
+            .child(pill(format!("{sign} {text}"), tone, cx))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(Tone::Muted.hsla(cx))
+                    .hover(gpui_kit::Styled::underline)
+                    .child(format!("{by} {mark}")),
+            );
         let mut col = v_flex().gap_1().child(head);
         match &self.verdicts {
             None => {}
@@ -433,7 +455,7 @@ impl Render for DetailPanel {
                                 x.title,
                                 x.status.label()
                             )))
-                            .text_sm()
+                            .text_base()
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .whitespace_normal()
                             .child(x.title.clone()),
@@ -443,6 +465,10 @@ impl Render for DetailPanel {
                 )
                 .into_any_element(),
         ];
+        if let Some((kind, text)) = &x.evidence {
+            rows.push(self.verdict(*kind, text, x.judged_by.as_deref(), cx));
+        }
+        rows.extend(tiles(&x.tiles, cx));
         if !x.meta.is_empty() {
             rows.push(line("detail-meta", x.meta.clone(), Tone::Muted, cx));
         }
@@ -469,15 +495,6 @@ impl Render for DetailPanel {
                 cx,
             ));
         }
-        if let Some((kind, text)) = &x.evidence {
-            rows.push(self.verdict(*kind, text, x.judged_by.as_deref(), cx));
-        }
-        if let Some(r) = &x.run {
-            rows.push(line("detail-run", r.clone(), Tone::Muted, cx));
-        }
-        if let Some(c) = &x.cost {
-            rows.push(line("detail-cost", c.clone(), Tone::Muted, cx));
-        }
         if x.options > 0 {
             let t = tf!(
                 "{} 个拆法待选：在计划页选一个",
@@ -503,8 +520,8 @@ impl Render for DetailPanel {
         ));
         v_flex()
             .id("task-detail")
-            .gap_1()
-            .p_2()
+            .gap_2()
+            .p_3()
             .children(rows)
             .into_any_element()
     }
