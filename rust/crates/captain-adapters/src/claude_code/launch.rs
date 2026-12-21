@@ -262,6 +262,7 @@ pub fn plan(spec: &SpawnSpec) -> Result<LaunchPlan, PlanError> {
         sandbox.as_ref(),
         claude_ai_connectors(spec),
         (p.gate_user_mcp == Some(true)).then_some(own.as_slice()),
+        p.writes_only_in.as_deref(),
     );
     let mut setup_files = vec![SetupFile {
         path: settings_path,

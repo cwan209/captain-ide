@@ -91,8 +91,11 @@ pub fn drafts_dir(home: &Path) -> PathBuf {
 }
 
 /// Plan prose holds code fences and `$`, which dontAsk refuses in any Bash command line (Mac mini
-/// 12/17), so Captain may use the Write tool in its drafts directory only.
+/// 12/17), so Captain may use the Write tool in its drafts directory only. The allow rules are
+/// enough under dontAsk; under auto, edits in the workspace need no approval, so a hook refuses
+/// every write outside the drafts.
 fn with_drafts(mut p: RunPolicy, dir: &Path) -> RunPolicy {
+    p.writes_only_in = Some(dir.display().to_string());
     if let Some(t) = p.allowed_tools.as_mut() {
         t.push("Write".to_owned());
     }
@@ -1517,6 +1520,7 @@ mod tests {
                 .unwrap_or_default()
                 .contains(&"Write(//h/captain/drafts/**)".to_owned())
         );
+        assert_eq!(p.writes_only_in.as_deref(), Some("/h/captain/drafts"));
     }
 
     #[test]
