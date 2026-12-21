@@ -1,6 +1,8 @@
 // Luke 12/21: changing an approved tree while its workers run. Adding, deleting and splitting
 // nodes and changing dependencies must reach the scheduler at once, and must not disturb the
 // workers already running.
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
@@ -139,6 +141,46 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       await w.capJson`task delete ${a} --yes`;
       await until('b to work', () => working(w, b));
       await finish(w, b);
+      expect((await checkInvariants(w)).violations).toEqual([]);
+    });
+
+    // Luke 12/21: when a running leaf is split, its subtasks start at once; its worker is stopped
+    // if it has done little (under 20 changed lines), else it goes on beside them.
+    test('splitting a running leaf with little done: its worker stops, its subtasks run', async () => {
+      const w = await liveWorld(3);
+      const { root, kids } = await approvedTree(w, ['a']);
+      await approve(w, root);
+      const a = kid(kids, 'a');
+      await until('a to work', () => working(w, a));
+
+      const a1 = await child(w, a, 'a1');
+      const a2 = await child(w, a, 'a2');
+      await until('a1 and a2 to work', async () => (await working(w, a1.id)) && working(w, a2.id));
+      await until('a to stop', async () => (await workers(w, a)).every((r) => !live(r)));
+      await finish(w, a1.id);
+      await finish(w, a2.id);
+      expect(await workers(w, a)).toHaveLength(1);
+      expect((await checkInvariants(w)).violations).toEqual([]);
+    });
+
+    test('splitting a running leaf with work done: its worker goes on beside its subtasks', async () => {
+      const w = await liveWorld(3);
+      const { root, kids } = await approvedTree(w, ['a']);
+      await approve(w, root);
+      const a = kid(kids, 'a');
+      await until('a to work', () => working(w, a));
+      // The worker's work so far: 30 new lines in its worktree.
+      const [run] = await workers(w, a);
+      const lines = Array.from({ length: 30 }, (_, i) => `line ${i}`).join('\n');
+      writeFileSync(join(run?.cwd ?? '', 'work.txt'), `${lines}\n`);
+
+      const a1 = await child(w, a, 'a1');
+      await until('a1 to work', () => working(w, a1.id));
+      await sleep(1500);
+      expect(await working(w, a)).toBe(true);
+      await finish(w, a);
+      await finish(w, a1.id);
+      expect(await workers(w, a)).toHaveLength(1);
       expect((await checkInvariants(w)).violations).toEqual([]);
     });
 
