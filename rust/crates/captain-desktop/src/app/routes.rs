@@ -6,6 +6,7 @@
 
 use crate::store::model::Data;
 use crate::t;
+use crate::views::library::{self, Shelf};
 
 /// The tabs of a task page (P owns the page, R/C/E fill the tabs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -45,7 +46,7 @@ pub enum Route {
     Home,
     /// The archive page (D).
     Archive,
-    /// Artifacts of every task (C).
+    /// What every task made: the library's 成品 shelf (C).
     Artifacts,
     Connectors,
     /// Only the Needs-you cards (H).
@@ -62,7 +63,7 @@ pub enum Route {
     Tree {
         id: String,
     },
-    /// The wiki list, or one page by slug (C).
+    /// The wiki list, or one page by slug: the library's 知识 shelf (C).
     Wiki {
         slug: Option<String>,
     },
@@ -117,7 +118,10 @@ impl Route {
         match self {
             Self::Home => {}
             Self::Archive => fixed(t!("归档", "Archive"), &mut out),
-            Self::Artifacts => fixed(t!("产出", "Artifacts"), &mut out),
+            Self::Artifacts => {
+                out.push((library::name().to_owned(), Shelf::Knowledge.route()));
+                fixed(Shelf::Outputs.label(), &mut out);
+            }
             Self::Connectors => fixed(t!("连接器", "Connectors"), &mut out),
             Self::NeedsYou => fixed(t!("等你处理", "Needs you"), &mut out),
             Self::NewTask => fixed(t!("新任务", "New task"), &mut out),
@@ -146,7 +150,11 @@ impl Route {
                 }
             }
             Self::Wiki { slug } => {
-                out.push(("Wiki".to_owned(), Self::Wiki { slug: None }));
+                out.push((library::name().to_owned(), Shelf::Knowledge.route()));
+                out.push((
+                    Shelf::Knowledge.label().to_owned(),
+                    Shelf::Knowledge.route(),
+                ));
                 // A link by id (task page, artifacts) has no title here: no ids on screen.
                 if let Some(s) = slug {
                     // A slug can be a whole question: keep the bar to one short line.
@@ -247,6 +255,29 @@ mod tests {
         assert_eq!(lost[1].0, "任务");
         assert_eq!(r.key(), "task-c-plan");
         assert_eq!(r.slot(), Route::task("c").slot());
+    }
+
+    #[test]
+    fn both_library_shelves_sit_under_one_crumb() {
+        let labels = |r: &Route| -> Vec<String> {
+            r.crumbs(&Data::default())
+                .into_iter()
+                .map(|c| c.0)
+                .collect()
+        };
+        assert_eq!(labels(&Route::Artifacts), ["主页", "资料", "成品"]);
+        assert_eq!(
+            labels(&Route::Wiki { slug: None }),
+            ["主页", "资料", "知识"]
+        );
+        let page = Route::Wiki {
+            slug: Some("缓存决定".into()),
+        };
+        assert_eq!(labels(&page), ["主页", "资料", "知识", "缓存决定"]);
+        assert_eq!(
+            Route::Artifacts.crumbs(&Data::default())[1].1,
+            Route::Wiki { slug: None }
+        );
     }
 
     #[test]

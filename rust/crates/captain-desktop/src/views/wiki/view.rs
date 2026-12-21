@@ -21,6 +21,7 @@ use super::model::{
 use crate::app::nav::{self, Moved};
 use crate::app::routes::Route;
 use crate::ui::tone::Tone;
+use crate::views::library::Shelf;
 use crate::{t, tf};
 use captain_client::CallOptions;
 
@@ -460,9 +461,12 @@ impl WikiView {
 
 impl Render for WikiView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        h_flex()
+        let shelves = crate::views::library::view::shelves(Shelf::Knowledge, cx);
+        let body = h_flex()
             .id("wiki")
-            .size_full()
+            .flex_1()
+            .min_h_0()
+            .w_full()
             .items_start()
             .child(self.list(cx))
             .child(
@@ -477,7 +481,8 @@ impl Render for WikiView {
                             .map(|e| div().p_2().text_color(Tone::Muted.hsla(cx)).child(e)),
                     )
                     .child(self.page_view(cx)),
-            )
+            );
+        v_flex().size_full().child(shelves).child(body)
     }
 }
 

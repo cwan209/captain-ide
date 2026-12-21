@@ -58,6 +58,13 @@ pub fn refresh_on(event: &str) -> bool {
     )
 }
 
+/// The library's 成品 shelf: what tasks made, without the wiki pages, which are on the 知识 shelf
+/// next to it (listing them twice is what made Wiki and 产出 look like one page twice).
+#[must_use]
+pub fn outputs_only(items: &[Artifact]) -> Vec<Artifact> {
+    items.iter().filter(|a| a.kind != "wiki").cloned().collect()
+}
+
 /// Where a row opens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Open {
