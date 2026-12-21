@@ -6,6 +6,7 @@
 use serde_json::{Value, json};
 
 use crate::store::model::{Ask, Data};
+use crate::tf;
 use crate::views::asks::wording::{TRUST_WS, person_text};
 
 /// The open trust card, while Captain waits on it.
@@ -15,10 +16,21 @@ pub fn trust_ask(d: &Data) -> Option<&Ask> {
         .find(|a| a.state == "open" && a.route_to == "user" && a.body.starts_with(TRUST_WS))
 }
 
-/// What the panel says in place of the conversation while the card is open.
+/// What the panel says above the conversation while the card is open. The Needs-you wording
+/// points at that card's 回答 (A); here the button and the input box are the ways to answer.
 #[must_use]
 pub fn trust_text(a: &Ask) -> String {
-    person_text(a).unwrap_or_else(|| a.body.clone())
+    let Some(rest) = a.body.strip_prefix(TRUST_WS) else {
+        return person_text(a).unwrap_or_else(|| a.body.clone());
+    };
+    let ws = rest
+        .split(", so Captain cannot start")
+        .next()
+        .unwrap_or(rest);
+    tf!(
+        "Claude 还没信任工作区 {ws}，Captain 起不来。点下面的按钮信任这个文件夹，或者在输入框里写「信任」回车；也可以自己在那里开一次 claude，选 Yes, I trust this folder。你已经发的话会在 Captain 起来后交给它。",
+        "Claude has not been trusted in the workspace {ws}, so Captain cannot start. Press the button below to trust this folder, or type trust in the box and press Enter; or open claude there once and choose \"Yes, I trust this folder\". What you already sent goes to Captain once it starts."
+    )
 }
 
 /// The daemon's yes words (`says_trust` in `captain/service/trust_ask.rs`).
@@ -77,7 +89,10 @@ mod tests {
         let d = with_card();
         let a = trust_ask(&d).unwrap();
         let text = trust_text(a);
-        assert!(text.contains("/w/repos") && text.contains("信任"), "{text}");
+        assert!(
+            text.contains("/w/repos") && text.contains("按钮") && !text.contains("（A）"),
+            "{text}"
+        );
         assert!(trust_ask(&Data::default()).is_none());
     }
 

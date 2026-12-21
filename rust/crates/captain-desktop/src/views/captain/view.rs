@@ -263,9 +263,11 @@ impl CaptainPanel {
             .id("captain-trust")
             .test_support()
             .aria_label(SharedString::from(text.clone()))
-            .flex_1()
+            .flex_none()
             .p_3()
             .gap_3()
+            .border_b_1()
+            .border_color(Tone::Border.hsla(cx))
             .child(div().text_sm().child(text))
             .child(
                 Button::new("captain-trust-yes")
@@ -406,8 +408,10 @@ impl Render for CaptainPanel {
         let held = trust::trust_ask(self.store.read(cx).data()).cloned();
         let heading = heading(t.state, held.is_some());
         let empty = empty_text(self.store.read(cx).data());
-        let body = if let Some(ask) = held {
-            Self::trust_view(&ask, cx)
+        // The card goes above the conversation, so what the person already sent stays in sight.
+        let card = held.map(|ask| Self::trust_view(&ask, cx));
+        let body = if card.is_some() {
+            self.chat_view(empty.clone(), cx)
         } else if self.terminal {
             self.pane.as_ref().map_or_else(
                 || {
@@ -484,6 +488,7 @@ impl Render for CaptainPanel {
                             })),
                     ),
             )
+            .children(card)
             .child(body)
             .children(notice)
             .child(
