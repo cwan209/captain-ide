@@ -152,7 +152,7 @@ fn a_draft_with_its_plan_written_offers_review_not_another_plan(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
-fn draft_without_a_plan_asks_captain_for_it(cx: &mut TestAppContext) {
+fn draft_without_a_plan_starts_its_leader_to_write_it(cx: &mut TestAppContext) {
     let mut data = support::sample();
     data.nodes.retain(|n| n.parent_id.is_none());
     for n in &mut data.nodes {
@@ -170,27 +170,24 @@ fn draft_without_a_plan_asks_captain_for_it(cx: &mut TestAppContext) {
     });
     app.window(cx, |w, cx| w.click("task-plan-ask", cx));
     let calls = app.calls(cx);
-    let ask = calls
+    let start = calls
         .iter()
-        .find(|c| c.method == "captain.send")
-        .expect("asked Captain");
-    let text = ask.params["text"].as_str().unwrap_or("");
-    assert!(
-        text.contains("重写登录流程") && text.contains("t_root"),
-        "{text}"
-    );
+        .find(|c| c.method == "run.start")
+        .expect("started the leader");
+    assert_eq!(start.params["taskId"], "t_root");
+    assert_eq!(start.params["role"], "leader");
     // Asked once (#638): no dead button, the column says who is writing it since when.
     app.window(cx, |w, _| {
         assert!(w.try_find("task-notice").is_some());
         assert!(w.try_find("task-plan-ask").is_none());
         let line = w.find("term-draft-line");
         let line = line.label().unwrap_or("");
-        assert!(line.contains("Captain"), "{line}");
+        assert!(line.contains("leader"), "{line}");
     });
     let asks = app
         .calls(cx)
         .iter()
-        .filter(|c| c.method == "captain.send")
+        .filter(|c| c.method == "run.start")
         .count();
     assert_eq!(asks, 1);
     // The success notice goes by itself (#631).
