@@ -21,7 +21,7 @@ use gpui_kit::{
 use serde_json::json;
 
 use super::detail::detail;
-use super::detail_view::detail_view;
+use super::detail_view::DetailPanel;
 use super::empty;
 use super::links::{Artifact, WikiPage, fetches, groups, parse, pr_fetch, pr_line};
 use super::links_view::{LinkEvent, LinksPanel};
@@ -101,6 +101,7 @@ pub struct TaskPage {
     /// The store has had the tree: a task just made may not be in it yet.
     seen: bool,
     focus: FocusHandle,
+    detail: Entity<DetailPanel>,
     links: Entity<LinksPanel>,
     pane: Option<Pane>,
     input: Entity<TermInput>,
@@ -129,6 +130,7 @@ impl TaskPage {
         let store = nav::store(cx);
         let root = store.read(cx).data().root_of(id).to_owned();
         let links = cx.new(|_| LinksPanel::default());
+        let detail = cx.new(|_| DetailPanel::default());
         let page = cx.weak_entity();
         let input = cx.new(|cx| {
             let on_send: OnSend = Box::new(move |text, _, cx| {
@@ -155,6 +157,7 @@ impl TaskPage {
             seen: false,
             tab,
             focus: cx.focus_handle(),
+            detail,
             links,
             pane: None,
             input,
@@ -209,6 +212,8 @@ impl TaskPage {
             return;
         }
         self.seen |= here;
+        let next = data.node(&self.opened).map(|n| detail(&data, n));
+        self.detail.update(cx, |p, cx| p.set(next, cx));
         self.follow_run(cx);
         let bump = data.bumps.get("task").copied().unwrap_or(0);
         if self.links_at != Some(bump) {
@@ -546,7 +551,6 @@ impl TaskPage {
         let data = self.store.read(cx).data().clone();
         let sel = self.selected(cx);
         let node = data.node(&sel);
-        let detail = node.map(|n| detail_view(&detail(&data, n), cx));
         let title = node.map_or_else(String::new, |n| terminal_title(&data, n));
         let queued = node
             .and_then(|n| data.run_of(n))
@@ -620,7 +624,7 @@ impl TaskPage {
                             .overflow_y_scroll()
                             .border_b_1()
                             .border_color(Tone::Border.hsla(cx))
-                            .children(detail)
+                            .child(self.detail.clone())
                             .test_support(),
                     )
                     .child(div().flex_1().min_h(px(120.)).child(self.links.clone())),
