@@ -68,7 +68,7 @@ impl PlanPage {
         let draft = cx.new(|cx| {
             InputState::new(window, cx).placeholder(t!(
                 "选中计划里的文字，写评论",
-                "Select text in the plan, then write a comment"
+                "Select plan text to comment"
             ))
         });
         // #658: Enter in the comment box did nothing; only the 发送 button sent.

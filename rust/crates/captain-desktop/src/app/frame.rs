@@ -37,6 +37,9 @@ impl Frame {
         let subs = vec![
             cx.observe(&store, |_, _, cx| cx.notify()),
             cx.observe_in(&nav, window, |this, _, window, cx| this.show(window, cx)),
+            cx.observe_global_in::<crate::ui::language::Switched>(window, |this, window, cx| {
+                this.rebuild(window, cx);
+            }),
         ];
         let sidebar = pages::sidebar(window, cx);
         let mut this = Self {
@@ -48,6 +51,15 @@ impl Frame {
         };
         this.show(window, cx);
         this
+    }
+
+    /// The language changed: placeholders, rendered plans and other text a view built once are in
+    /// the old one, so every view is built again. A task page's terminals attach again, as after
+    /// going back to it; switching language is rare enough for that.
+    fn rebuild(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sidebar = pages::sidebar(window, cx);
+        self.pages.clear();
+        self.show(window, cx);
     }
 
     /// Makes sure the current route's page view exists and is the newest.
