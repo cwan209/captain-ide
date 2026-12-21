@@ -36,6 +36,7 @@ mod find;
 mod links;
 mod menu;
 mod status;
+mod tab_keys;
 
 /// Parsing budget per turn: a flooding pane yields to typing in the others after this long.
 const PARSE_BUDGET: Duration = Duration::from_millis(6);
@@ -174,6 +175,7 @@ pub struct TermPane {
 
 impl TermPane {
     pub fn new(label: String, connect: Connect, cx: &mut Context<Self>) -> Self {
+        tab_keys::ensure(cx);
         let (events, rx) = async_channel::unbounded::<TermEvent>();
         let shared = Rc::new(RefCell::new(Shared {
             screen: Screen::new(80, 24, SCROLLBACK),
@@ -517,6 +519,7 @@ impl Render for TermPane {
             .relative()
             .size_full()
             .when(pointer, Styled::cursor_pointer)
+            .key_context(tab_keys::CONTEXT)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
             .on_scroll(cx.listener(Self::scroll))

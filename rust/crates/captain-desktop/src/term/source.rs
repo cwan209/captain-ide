@@ -32,8 +32,10 @@ pub enum Source {
         pty: Arc<Mutex<Pty>>,
     },
     /// No program: the owner feeds output with `TermPane::feed` (a recorded run's replay, tests).
-    /// Keys and resizes go nowhere.
-    Fed,
+    /// Keys go to `typed` when there is one (tests of what a key sends); resizes go nowhere.
+    Fed {
+        typed: Option<Arc<Mutex<Vec<u8>>>>,
+    },
 }
 
 impl Source {
@@ -112,7 +114,14 @@ impl Source {
     #[must_use]
     pub fn fed() -> (Self, Receiver<TermEvent>) {
         let (_tx, rx) = mpsc::channel();
-        (Self::Fed, rx)
+        (Self::Fed { typed: None }, rx)
+    }
+
+    /// As [`Self::fed`], keeping the bytes keys send in `typed`.
+    #[must_use]
+    pub fn fed_recording(typed: Arc<Mutex<Vec<u8>>>) -> (Self, Receiver<TermEvent>) {
+        let (_tx, rx) = mpsc::channel();
+        (Self::Fed { typed: Some(typed) }, rx)
     }
 
     /// How to find and attach this run again if the daemon drops it; `None` for other sources.
@@ -124,7 +133,7 @@ impl Source {
                 run_id: id.clone(),
                 take_over: hold.is_some(),
             }),
-            Self::Local { .. } | Self::Fed => None,
+            Self::Local { .. } | Self::Fed { .. } => None,
         }
     }
 
@@ -137,7 +146,7 @@ impl Source {
                 "local pid {}",
                 pty.lock().unwrap_or_else(PoisonError::into_inner).pid()
             ),
-            Self::Fed => "replay".to_owned(),
+            Self::Fed { .. } => "replay".to_owned(),
         }
     }
 
@@ -145,7 +154,7 @@ impl Source {
     pub fn run_id(&self) -> Option<&str> {
         match self {
             Self::Run { id, .. } => Some(id),
-            Self::Local { .. } | Self::Fed => None,
+            Self::Local { .. } | Self::Fed { .. } => None,
         }
     }
 
@@ -163,7 +172,13 @@ impl Source {
                     .unwrap_or_else(PoisonError::into_inner)
                     .write(bytes);
             }
-            Self::Fed => {}
+            Self::Fed { typed } => {
+                if let Some(t) = typed {
+                    t.lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .extend_from_slice(bytes);
+                }
+            }
         }
     }
 
@@ -193,7 +208,7 @@ impl Source {
                     .unwrap_or_else(PoisonError::into_inner)
                     .resize(cols, rows);
             }
-            Self::Fed => {}
+            Self::Fed { .. } => {}
         }
     }
 }
