@@ -1,0 +1,73 @@
+//! verdict.record.
+
+use super::{Flight, RecordParams, Verify};
+use captain_core::domains::verdicts::RecordVerdictParams;
+use captain_core::{RunRole, Verdict, VerdictStage};
+use captain_protocol::{CaptainError, ErrorCode};
+
+impl Verify {
+    /// verdict.record by the verifier itself (perm: own run).
+    pub fn record_from_verifier(
+        &self,
+        run_id: &str,
+        p: &RecordParams,
+    ) -> Result<Verdict, CaptainError> {
+        let run = self.store.query(|c| c.run_get(run_id))?.run;
+        if run.trial_id.is_some() && run.role == RunRole::Verifier {
+            let Some(trials) = self.trials.get() else {
+                return Err(CaptainError::new(
+                    ErrorCode::DaemonUnavailable,
+                    "trials are not running",
+                ));
+            };
+            let out = trials.record_verdict(&run, p).unwrap_or_else(|| {
+                Err(CaptainError::new(ErrorCode::Internal, "not a trial run"))
+            })?;
+            trials.after_verdict(&run.id);
+            return Ok(out);
+        }
+        let Some(task_id) = run
+            .task_id
+            .clone()
+            .filter(|_| run.role == RunRole::Verifier)
+        else {
+            return Err(CaptainError::new(
+                ErrorCode::Forbidden,
+                "verdict.record is for verifier runs",
+            ));
+        };
+        let open = {
+            let st = self.lock();
+            matches!(
+                st.in_flight.get(&task_id),
+                Some(Flight::Panel(f)) if f.runs.contains(&run.id)
+                    && !f.verdicts.contains_key(&run.id)
+                    && !f.silent.contains(&run.id)
+            )
+        };
+        if !open {
+            return Err(CaptainError::new(
+                ErrorCode::Conflict,
+                "this verification already has a verdict",
+            )
+            .with_hint("record one verdict per verification"));
+        }
+        self.record(&RecordVerdictParams {
+            run_id: self.worker_of(&task_id)?.map(|w| w.id),
+            task_id,
+            verifier_run_id: Some(run.id),
+            stage: VerdictStage::Verifier,
+            result: p.result,
+            passed: p.passed,
+            total: p.total,
+            summary: p.summary.clone(),
+        })
+    }
+
+    pub(super) fn record(&self, p: &RecordVerdictParams) -> Result<Verdict, CaptainError> {
+        Ok(self
+            .store
+            .command_as("system", |c, ctx| c.verdict_record(ctx, p))?
+            .verdict)
+    }
+}
