@@ -68,17 +68,23 @@ pub fn extend(ext: MarkdownExtensions, on_run: OnRun) -> MarkdownExtensions {
         Some(MarkdownNode::new(NAME, block).text(text))
     })
     .block_renderer(NAME, move |node, _, cx| match node.data::<Block>() {
-        Some(b) => render(b, &on_run, cx),
+        Some(b) => render(b, block_key(node), &on_run, cx),
         None => div().into_any_element(),
     })
 }
 
-fn render(b: &Block, on_run: &OnRun, cx: &App) -> AnyElement {
+/// Where the block starts in its message: ids must differ between blocks of one message, or a
+/// click on the second lands on the first (Mac mini check of #714).
+fn block_key(node: &MarkdownNode) -> usize {
+    node.source_range().map_or(0, |r| r.start)
+}
+
+fn render(b: &Block, key: usize, on_run: &OnRun, cx: &App) -> AnyElement {
     let cmd = command(&b.lang, &b.code).unwrap_or_default();
     let copy = b.code.clone();
     let on_run = Arc::clone(on_run);
     v_flex()
-        .id("run-block")
+        .id(SharedString::from(format!("run-block-{key}")))
         .test_support()
         .aria_label(SharedString::from(b.code.clone()))
         .my_1()
@@ -100,12 +106,21 @@ fn render(b: &Block, on_run: &OnRun, cx: &App) -> AnyElement {
                         .text_color(Tone::Muted.hsla(cx))
                         .child(b.lang.clone()),
                 )
-                .child(parts::quiet("run-block-copy", t!("复制", "Copy")).on_click(
-                    move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone())),
-                ))
                 .child(
-                    parts::secondary("run-block-run", t!("▶ 运行", "▶ Run"))
-                        .on_click(move |_, window, cx| on_run(cmd.clone(), window, cx)),
+                    parts::quiet(
+                        SharedString::from(format!("run-block-{key}-copy")),
+                        t!("复制", "Copy"),
+                    )
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
+                    }),
+                )
+                .child(
+                    parts::secondary(
+                        SharedString::from(format!("run-block-{key}-run")),
+                        t!("▶ 运行", "▶ Run"),
+                    )
+                    .on_click(move |_, window, cx| on_run(cmd.clone(), window, cx)),
                 ),
         )
         .child(
