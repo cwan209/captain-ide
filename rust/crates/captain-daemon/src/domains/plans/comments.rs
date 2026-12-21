@@ -12,7 +12,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use captain_adapters::Origin;
-use captain_core::{CommentField, CommentThread, Core, RunRole, TaskPhase};
+use captain_core::{
+    CommentField, CommentListParams, CommentThread, CommentThreadState, Core, RunRole, TaskPhase,
+};
 use captain_protocol::CaptainError;
 use tokio::sync::mpsc;
 
@@ -127,6 +129,31 @@ impl CommentRouting {
                 st.pending.remove("captain");
             }
         }
+    }
+
+    /// A plan approved with open threads hands them to its agents: each travels in its task's brief
+    /// (core `task_brief`, "## Open comments"). Drops what still waits for Captain on that tree and
+    /// returns a line telling Captain to leave them, or Captain and the leader both answer the
+    /// same comments (#663). Empty when nothing is open.
+    pub fn hand_over(&self, root_id: &str) -> String {
+        self.discard_for(root_id);
+        let open = self
+            .store
+            .query(|c| {
+                c.comment_list(&CommentListParams {
+                    root_id: Some(root_id.to_owned()),
+                    state: Some(CommentThreadState::Open),
+                    ..CommentListParams::default()
+                })
+            })
+            .map_or(0, |t| t.len());
+        if open == 0 {
+            return String::new();
+        }
+        format!(
+            " Its {open} open comment thread(s) now go to the agents that run their tasks, in each task's brief: \
+             do not reply to, resolve or act on them yourself, and stop any work you began on them."
+        )
     }
 
     /// Bus listener, under the store lock: only picks the person's comments out of the batch.
