@@ -141,22 +141,20 @@ pub fn daemon_verb(verb: &str, ctx: &mut Ctx<'_>) -> Result<i32, CaptainError> {
             })?;
             // "not loaded" is expected when nothing was installed. Between this bootout and the
             // bootstrap nothing serves the socket, and an open Captain.app runs `capi daemon start`,
-            // which loads this same (new) plist: [`launchd::bootstrap`] counts that as done, but
-            // only once the old job was seen gone.
+            // which loads this same (new) plist: [`launchd::bootstrap`] counts that as done once
+            // the job runs a daemon other than the one booted out here.
+            let old_pid = launchd::job_pid(&launchd::launchctl(&["print", &target]).1);
             let _ = launchd::launchctl(&["bootout", &target]);
-            let gone = launchd::wait_until_unloaded(&target, 50, Duration::from_millis(100));
+            let _ = launchd::wait_until_unloaded(&target, old_pid, 50, Duration::from_millis(100));
             let plist_s = plist.display().to_string();
-            let r = if gone {
-                launchd::bootstrap(
-                    &launchd::launchctl,
-                    &domain,
-                    &target,
-                    &plist_s,
-                    Duration::from_millis(500),
-                )
-            } else {
-                (false, format!("{target} is still loaded after bootout"))
-            };
+            let r = launchd::bootstrap(
+                &launchd::launchctl,
+                &domain,
+                &target,
+                &plist_s,
+                old_pid,
+                Duration::from_millis(500),
+            );
             say(
                 ctx.out,
                 &if r.0 {
@@ -172,7 +170,7 @@ pub fn daemon_verb(verb: &str, ctx: &mut Ctx<'_>) -> Result<i32, CaptainError> {
             let _ = launchd::launchctl(&["bootout", &target]);
             // The daemon is still shutting down (stopping agents, writing captain-resume.json);
             // callers delete its home next, so wait until the job is gone.
-            let _ = launchd::wait_until_unloaded(&target, 150, Duration::from_millis(100));
+            let _ = launchd::wait_until_unloaded(&target, None, 150, Duration::from_millis(100));
             let _ = std::fs::remove_file(&plist);
             say(ctx.out, &format!("removed {label}"));
             Ok(0)
@@ -194,6 +192,7 @@ pub fn daemon_verb(verb: &str, ctx: &mut Ctx<'_>) -> Result<i32, CaptainError> {
                     &domain,
                     &target,
                     &plist.display().to_string(),
+                    None,
                     Duration::from_millis(500),
                 );
             }
