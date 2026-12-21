@@ -11,6 +11,7 @@ pub mod replay;
 pub mod rows;
 pub mod sequence;
 pub mod shipped;
+pub mod side_width;
 pub mod verdicts;
 
 #[cfg(test)]
