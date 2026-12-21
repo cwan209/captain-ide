@@ -57,8 +57,12 @@ async function main(): Promise<number> {
         CAPTAIN_RUN_HOME: r.fakeHome,
         CAPTAIN_RUN_REPORT_DIR: r.reportDir,
         CAPTAIN_RUN_LABEL: r.label,
+        CAPTAIN_RUN_CLAUDE_JSON: r.claudeJson,
       };
       for (const [k, v] of Object.entries(vars)) out(`export ${k}=${q(v)}`);
+      // By reference, so the token never lands in a log or transcript that prints these lines.
+      if (r.claudeTokenFile !== undefined)
+        out(`export CLAUDE_CODE_OAUTH_TOKEN="$(cat ${q(r.claudeTokenFile)})"`);
       return 0;
     }
     case 'release': {

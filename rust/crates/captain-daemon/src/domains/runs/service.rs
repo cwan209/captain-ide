@@ -152,6 +152,15 @@ pub struct RunsOptions {
     pub safe_mode: bool,
 }
 
+impl RunsOptions {
+    /// Where the Claude Code that agents run keeps `.claude.json` (their env carries the same
+    /// `CLAUDE_CONFIG_DIR` and `HOME`).
+    #[must_use]
+    pub fn claude_config_home(&self) -> Option<PathBuf> {
+        supervisor::trust::claude_config_home(|k| self.host_env.get(k).map(String::as_str))
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Queued {
     text: String,
@@ -367,10 +376,10 @@ impl Runs {
             if let Some(every) = opts.keyframe_every {
                 so.keyframe_every = every;
             }
-            if let Some(home) = opts.host_env.get("HOME").filter(|h| !h.is_empty()) {
+            if let Some(home) = opts.claude_config_home() {
                 so.trust = Arc::new(supervisor::trust::ClaudeTrustGate {
                     grant: supervisor::trust::GrantOptions {
-                        home: PathBuf::from(home),
+                        home,
                         backup_dir: opts.backups_dir.clone(),
                     },
                     owned: supervisor::trust::OwnedDirs {

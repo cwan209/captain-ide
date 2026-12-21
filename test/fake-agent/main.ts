@@ -206,7 +206,12 @@ class FakeAgent {
   private configAtStart: string | null = null;
 
   private configPath(): string {
-    return join(process.env['HOME'] ?? tmpdir(), '.claude.json');
+    // As Claude Code: $CLAUDE_CONFIG_DIR moves it out of HOME.
+    const dir = process.env['CLAUDE_CONFIG_DIR'];
+    return join(
+      dir === undefined || dir === '' ? (process.env['HOME'] ?? tmpdir()) : dir,
+      '.claude.json',
+    );
   }
 
   /** Claude's trust check for a git worktree: its own entry; a trusted parent does not count. */

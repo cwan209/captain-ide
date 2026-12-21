@@ -1,7 +1,7 @@
 //! Starting a run: sandbox, trust, the start gate, the spawn.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use captain_adapters::claude_code::role_prompt::{TaskLanguage, task_language};
@@ -50,6 +50,12 @@ impl Runs {
             captain_home: self.opts.home.display().to_string(),
             socket_path: self.opts.socket_path.display().to_string(),
             user_home: sb.user_home.clone(),
+            claude_config_dir: self
+                .opts
+                .host_env
+                .get("CLAUDE_CONFIG_DIR")
+                .filter(|d| !d.is_empty())
+                .cloned(),
             git_common_dir,
             push_dirs: push_dir.map(|d| vec![d]),
             allowed_domains: sb.allowed_domains.clone(),
@@ -74,7 +80,7 @@ impl Runs {
     /// and not a directory Captain made itself, whose trust the daemon may write.
     pub async fn trust_blocked(&self, dir: &str) -> bool {
         use supervisor::trust::{GrantOptions, TrustState, claude_trust, grant_claude_trust};
-        let Some(home) = self.opts.host_env.get("HOME").map(PathBuf::from) else {
+        let Some(home) = self.opts.claude_config_home() else {
             return false;
         };
         let dir = dir.to_owned();
@@ -104,7 +110,7 @@ impl Runs {
     /// it, whoever owns the directory. True once Claude's config has it.
     pub async fn grant_person_trust(&self, dir: &str) -> bool {
         use supervisor::trust::{GrantOptions, TrustState, claude_trust, grant_claude_trust};
-        let Some(home) = self.opts.host_env.get("HOME").map(PathBuf::from) else {
+        let Some(home) = self.opts.claude_config_home() else {
             return false;
         };
         let dir = dir.to_owned();
@@ -466,7 +472,7 @@ impl Runs {
         if plan.preconditions.is_empty() {
             return;
         }
-        let (Some(w), Some(home)) = (&self.worktrees, self.opts.host_env.get("HOME")) else {
+        let (Some(w), Some(home)) = (&self.worktrees, self.opts.claude_config_home()) else {
             return;
         };
         let dirs = match w.tree_dirs(task_id) {
@@ -476,7 +482,6 @@ impl Runs {
                 return;
             }
         };
-        let home = PathBuf::from(home);
         let owned = self.owned_dirs();
         let backup_dir = self.opts.backups_dir.clone();
         let _ = tokio::task::spawn_blocking(move || {

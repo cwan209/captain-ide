@@ -95,6 +95,10 @@ impl Jail {
                     .get("HOME")
                     .map(|h| canonical(Path::new(h)))
                     .unwrap_or_default(),
+                claude_config_dir: host
+                    .get("CLAUDE_CONFIG_DIR")
+                    .filter(|d| !d.is_empty())
+                    .map(|d| canonical(Path::new(d))),
                 git_common_dir: p.git_common_dir.as_deref().map(|g| canonical(Path::new(g))),
                 push_dirs: None,
                 // Seatbelt here confines files only; network stays open (see seatbelt_profile).
