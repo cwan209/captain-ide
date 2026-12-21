@@ -2,7 +2,6 @@
 //! on the right (superseded banner, markdown body, links both ways). Clicking a page or a link
 //! navigates, so back/forward and the breadcrumb work as everywhere else.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::{h_flex, v_flex};
@@ -20,6 +19,7 @@ use super::model::{
 };
 use crate::app::nav::{self, Moved};
 use crate::app::routes::Route;
+use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 use captain_client::CallOptions;
@@ -269,23 +269,17 @@ impl WikiView {
             .gap_2()
             .when(!editing, |d| {
                 d.child(
-                    Button::new("wiki-edit")
-                        .ghost()
-                        .label(t!("编辑", "Edit"))
+                    parts::secondary("wiki-edit", t!("编辑", "Edit"), cx)
                         .on_click(cx.listener(|this, _, window, cx| this.start_edit(window, cx))),
                 )
             })
             .when(editing, |d| {
                 d.child(
-                    Button::new("wiki-save")
-                        .primary()
-                        .label(t!("保存", "Save"))
+                    parts::primary("wiki-save", t!("保存", "Save"))
                         .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
                 )
                 .child(
-                    Button::new("wiki-cancel")
-                        .ghost()
-                        .label(t!("取消", "Cancel"))
+                    parts::secondary("wiki-cancel", t!("取消", "Cancel"), cx)
                         .on_click(cx.listener(|this, _, _, cx| this.cancel_edit(cx))),
                 )
             })

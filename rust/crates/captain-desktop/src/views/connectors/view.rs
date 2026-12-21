@@ -6,7 +6,6 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use captain_client::CallOptions;
-use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -20,6 +19,7 @@ use super::{Act, Conn, Page, ROLES, Status, parse_list};
 use crate::app::nav;
 use crate::app::routes::Route;
 use crate::ui::menu::{Menu, MenuExt as _};
+use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::views::{Call, failed};
 use crate::{t, tf};
@@ -200,14 +200,19 @@ impl ConnectorsPage {
             let has = c.roles.iter().any(|r| r == role);
             let n = name.clone();
             roles = roles.child(
-                Button::new(SharedString::from(format!("role-{name}-{role}")))
-                    .compact()
-                    .label(role)
-                    .when(has, ButtonVariants::primary)
-                    .aria_selected(has)
-                    .on_click(cx.listener(move |p, _, _, cx| {
-                        p.act(Act::ToggleRole(n.clone(), role), cx);
-                    })),
+                {
+                    let id = SharedString::from(format!("role-{name}-{role}"));
+                    if has {
+                        parts::primary(id, role)
+                    } else {
+                        parts::secondary(id, role, cx)
+                    }
+                }
+                .compact()
+                .aria_selected(has)
+                .on_click(cx.listener(move |p, _, _, cx| {
+                    p.act(Act::ToggleRole(n.clone(), role), cx);
+                })),
             );
         }
         let sel = name.clone();
@@ -247,13 +252,16 @@ impl ConnectorsPage {
             )
             .child(roles)
             .child(
-                Button::new(SharedString::from(format!("login-{name}")))
-                    .label(if c.status() == Status::Connected {
+                parts::secondary(
+                    SharedString::from(format!("login-{name}")),
+                    if c.status() == Status::Connected {
                         t!("重新登录", "Sign in again")
                     } else {
                         t!("登录", "Sign in")
-                    })
-                    .on_click(cx.listener(move |p, _, _, cx| p.act(Act::Login(name.clone()), cx))),
+                    },
+                    cx,
+                )
+                .on_click(cx.listener(move |p, _, _, cx| p.act(Act::Login(name.clone()), cx))),
             )
             .captain_menu(Rc::new(Self::menu()), pick)
             .into_any_element()
@@ -279,8 +287,7 @@ impl ConnectorsPage {
                                 .child(Input::new(&self.tools).id("tools-input")),
                         )
                         .child(
-                            Button::new("tools-save")
-                                .label(t!("保存工具", "Save tools"))
+                            parts::secondary("tools-save", t!("保存工具", "Save tools"), cx)
                                 .on_click(cx.listener(move |p, _, _, cx| {
                                     let text = p.tools.read(cx).value().to_string();
                                     p.act(Act::SetTools(name.clone(), text), cx);
@@ -313,8 +320,7 @@ impl ConnectorsPage {
                                 .child(Input::new(&self.paste).id("paste-input")),
                         )
                         .child(
-                            Button::new("paste-done")
-                                .label(t!("完成登录", "Finish sign-in"))
+                            parts::secondary("paste-done", t!("完成登录", "Finish sign-in"), cx)
                                 .on_click(cx.listener(|p, _, _, cx| {
                                     let url = p.paste.read(cx).value().to_string();
                                     if !url.trim().is_empty() {
@@ -341,15 +347,15 @@ impl ConnectorsPage {
                     .child(Input::new(&self.add_url).id("add-url")),
             )
             .child(
-                Button::new("add")
-                    .label(t!("添加", "Add"))
-                    .on_click(cx.listener(|p, _, _, cx| {
+                parts::secondary("add", t!("添加", "Add"), cx).on_click(cx.listener(
+                    |p, _, _, cx| {
                         let name = p.add_name.read(cx).value().to_string();
                         let url = p.add_url.read(cx).value().to_string();
                         if !name.trim().is_empty() && !url.trim().is_empty() {
                             p.act(Act::Add { name, url }, cx);
                         }
-                    })),
+                    },
+                )),
             )
             .into_any_element()
     }

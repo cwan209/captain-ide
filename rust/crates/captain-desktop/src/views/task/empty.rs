@@ -3,7 +3,6 @@
 //! itself, Captain writes plans, so the button asks Captain to plan this tree.
 
 use gpui_kit::component::Disableable as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, TestSupportExt as _, div};
@@ -11,6 +10,7 @@ use serde_json::json;
 
 use super::menu::calls::Call;
 use crate::store::model::{Data, Node};
+use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::views::captain::trust::trust_ask;
 use crate::views::captain::view::captain_run;
@@ -100,13 +100,11 @@ pub fn view(
             )
             .child(
                 div().child(
-                    Button::new("task-plan-ask")
-                        .label(if asked {
+                    parts::primary("task-plan-ask", if asked {
                             t!("已请 Captain 做计划", "Asked Captain to plan")
                         } else {
                             t!("让 Captain 做计划", "Ask Captain to plan")
                         })
-                        .primary()
                         .disabled(asked)
                         .on_click(move |_, _, cx| on_plan(cx)),
                 ),

@@ -1,7 +1,6 @@
 //! The red "计划等你批准" bar across the top of the plan tab (TUI review card, #138): the only red
 //! on the page, because it is the one thing waiting on the person.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, SharedString, TestSupportExt as _, div};
@@ -10,7 +9,15 @@ use super::comments::Draft;
 use super::model::bar;
 use super::page::PlanPage;
 use crate::t;
+use crate::ui::parts;
 use crate::ui::tone::Tone;
+
+/// The page's approve key (`PlanPage::key`), shown on the approve button.
+const APPROVE_KEY: &str = if cfg!(target_os = "macos") {
+    "cmd-enter"
+} else {
+    "ctrl-enter"
+};
 
 impl PlanPage {
     pub(super) fn bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -49,17 +56,19 @@ impl PlanPage {
                             matches!(self.drafting, Draft::SendBack(_)).then(|| self.composer(cx)),
                         ),
                 )
-                .child(
-                    Button::new("plan-approve")
-                        .primary()
-                        .flex_none()
-                        .label(t!("批准并开始 ⌘↵", "Approve and start ⌘↵"))
+                .child(parts::with_keys(
+                    "plan-approve-keys",
+                    parts::primary("plan-approve", t!("批准并开始", "Approve and start"))
                         .on_click(cx.listener(move |p, _, _, cx| p.run(approve.clone(), cx))),
-                )
+                    t!(
+                        "批准这份计划，开始跑",
+                        "Approve this plan and start the run"
+                    ),
+                    parts::key(APPROVE_KEY),
+                ))
                 .children(b.can_send_back.then(|| {
-                    Button::new("plan-send-back")
+                    parts::secondary("plan-send-back", t!("要求修改", "Request changes"), cx)
                         .flex_none()
-                        .label(t!("要求修改", "Request changes"))
                         .on_click(cx.listener(move |p, _, window, cx| {
                             p.start(Draft::SendBack(ask.clone()), window, cx);
                         }))

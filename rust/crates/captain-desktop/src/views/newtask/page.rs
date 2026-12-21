@@ -16,6 +16,7 @@ use super::{Field, Flow, Form, Mode, RepoChoice, Repos, Step};
 use crate::app::nav;
 use crate::app::routes::Route;
 use crate::t;
+use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::views::{Call, failed};
 
@@ -217,8 +218,7 @@ impl NewTaskPage {
         cx: &mut Context<Self>,
         pick: impl Fn(&mut Self) + 'static,
     ) -> Button {
-        Button::new(id.into())
-            .label(label)
+        parts::secondary(id.into(), label, cx)
             .when(on, ButtonVariants::primary)
             .aria_selected(on)
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -476,15 +476,16 @@ impl Render for NewTaskPage {
                             .child(t!("新任务", "New task")),
                     )
                     .child(
-                        Button::new("new-task-submit")
-                            .primary()
-                            .label(if run {
+                        parts::primary(
+                            "new-task-submit",
+                            if run {
                                 t!("建好并开始", "Create and start")
                             } else {
                                 t!("建草稿", "Create draft")
-                            })
-                            .loading(busy)
-                            .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
+                            },
+                        )
+                        .loading(busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
                     ),
             )
             // Results sit under the button that caused them, not past the end of a long form.

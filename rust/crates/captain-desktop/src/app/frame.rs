@@ -2,7 +2,6 @@
 //! "等你处理 N"), the sidebar on the left and the current page. Page views are kept per slot so
 //! going back does not rebuild them (a task page keeps its terminals); the oldest go first.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -14,6 +13,7 @@ use super::nav::{self, Nav};
 use super::pages;
 use super::routes::Route;
 use crate::store::Store;
+use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
@@ -101,13 +101,13 @@ impl Frame {
             .h_full()
             .pr_3()
             .gap_2()
-            .child(
-                Button::new("home")
-                    .ghost()
-                    .label(t!("主页", "Home"))
-                    .tooltip(t!("主页 ⌘0", "Home ⌘0"))
+            .child(parts::with_keys(
+                "home-keys",
+                parts::quiet("home", t!("主页", "Home"))
                     .on_click(|_, _, cx| nav::go(Route::Home, cx)),
-            );
+                t!("回到主页", "Back to Home"),
+                parts::key(nav::KEYS[0]),
+            ));
         for (i, (label, to)) in crumbs.into_iter().enumerate().skip(1) {
             bar = bar.child(div().text_color(Tone::Muted.hsla(cx)).child("›"));
             let id = SharedString::from(format!("crumb-{i}"));
@@ -119,9 +119,7 @@ impl Frame {
                     .child(label)
                     .into_any_element()
             } else {
-                Button::new(id)
-                    .ghost()
-                    .label(label)
+                parts::quiet(id, label)
                     .on_click(move |_, _, cx| nav::go(to.clone(), cx))
                     .into_any_element()
             });

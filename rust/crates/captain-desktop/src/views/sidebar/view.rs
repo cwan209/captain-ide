@@ -3,6 +3,7 @@
 //! page; the triangle folds its tree. The selection follows the page shown, so going to a task
 //! from anywhere unfolds its tree here.
 
+use gpui_kit::component::Sizable as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -17,6 +18,7 @@ use crate::app::routes::Route;
 use crate::store::Store;
 use crate::t;
 use crate::ui::menu::MenuExt as _;
+use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::views::status::Status;
 use crate::views::task::menu::Item;
@@ -331,16 +333,14 @@ impl Render for Sidebar {
                     .text_xs()
                     .text_color(Tone::Muted.hsla(cx))
                     .child(div().flex_1().child(t!("任务", "Tasks")))
-                    .child(
-                        div()
-                            .id("sidebar-new")
-                            .test_support()
-                            .aria_label(t!("新任务", "New task"))
-                            .cursor_pointer()
-                            .hover(|s| s.text_color(Tone::Text.hsla(cx)))
-                            .on_click(|_, _, cx| nav::go(Route::NewTask, cx))
-                            .child(t!("+ 新任务", "+ New task")),
-                    ),
+                    .child(parts::with_keys(
+                        "sidebar-new-keys",
+                        parts::secondary("sidebar-new", t!("+ 新任务", "+ New task"), cx)
+                            .xsmall()
+                            .on_click(|_, _, cx| nav::go(Route::NewTask, cx)),
+                        t!("开一个新任务", "Start a new task"),
+                        parts::key(crate::app::shell::KEYS[0]),
+                    )),
             )
             .child(
                 v_flex()

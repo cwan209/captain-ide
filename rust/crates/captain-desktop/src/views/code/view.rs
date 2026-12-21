@@ -6,7 +6,6 @@
 
 use std::time::Instant;
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{Diff, DiffFile, DiffMode, DiffState};
 use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::component::{h_flex, v_flex};
@@ -20,6 +19,7 @@ use super::tree::language;
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
+use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::views::Call;
 use crate::{t, tf};
@@ -363,9 +363,7 @@ impl CodeView {
             .when(matches!(self.shown, Shown::Patch { .. }), |d| {
                 d.child(
                     h_flex().p_1().justify_end().child(
-                        Button::new("code-mode")
-                            .ghost()
-                            .label(label)
+                        parts::secondary("code-mode", label, cx)
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_mode(cx))),
                     ),
                 )

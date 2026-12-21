@@ -5,6 +5,7 @@
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use gpui_kit::component::Sizable as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -17,6 +18,7 @@ use crate::app::nav;
 use crate::app::routes::Route;
 use crate::store::Store;
 use crate::ui::menu::{Menu, MenuExt as _, Pick};
+use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::views::asks::view::Cards;
 use crate::views::captain::view::CaptainPanel;
@@ -180,18 +182,17 @@ impl Home {
                     .child(r.activity),
             )
             .child(
-                div()
-                    .id(SharedString::from(format!("home-tree-{id}")))
-                    .test_support()
-                    .aria_label(t!("看树图", "Tree view"))
-                    .text_sm()
-                    .text_color(Tone::Muted.hsla(cx))
-                    .hover(|s| s.text_color(Tone::Text.hsla(cx)))
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        nav::go(Route::Tree { id: tree.clone() }, cx);
-                    })
-                    .child(t!("树图", "Tree")),
+                parts::secondary(
+                    SharedString::from(format!("home-tree-{id}")),
+                    t!("树图", "Tree"),
+                    cx,
+                )
+                .xsmall()
+                .accessibility_label(t!("看树图", "Tree view"))
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    nav::go(Route::Tree { id: tree.clone() }, cx);
+                }),
             );
         match self.menu_for(&id, cx) {
             Some((items, pick)) => line.captain_menu(items, pick).into_any_element(),

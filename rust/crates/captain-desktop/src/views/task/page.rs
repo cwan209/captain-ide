@@ -10,7 +10,6 @@
 use std::rc::Rc;
 
 use captain_client::{CallOptions, ClientOptions, Env};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -39,6 +38,7 @@ use crate::term::input_box::{OnSend, TermInput};
 use crate::term::pane::{Connect, TermPane};
 use crate::term::source::Source;
 use crate::term::splits::TermSplits;
+use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::views::code::view::CodeView;
 use crate::views::plan::PlanPage;
@@ -572,22 +572,21 @@ impl TaskPage {
             .border_color(Tone::Border.hsla(cx))
             .children(TaskTab::ALL.map(|t| {
                 let id = sel.clone();
-                let b = Button::new(SharedString::from(format!("tab-{t:?}").to_lowercase()))
-                    .label(t.label())
-                    .on_click(move |_, _, cx| {
-                        nav::go(
-                            Route::Task {
-                                id: id.clone(),
-                                tab: t,
-                            },
-                            cx,
-                        );
-                    });
-                if t == self.tab {
-                    b.primary()
+                let id_ = SharedString::from(format!("tab-{t:?}").to_lowercase());
+                let b = if t == self.tab {
+                    parts::primary(id_, t.label())
                 } else {
-                    b.ghost()
-                }
+                    parts::quiet(id_, t.label())
+                };
+                b.on_click(move |_, _, cx| {
+                    nav::go(
+                        Route::Task {
+                            id: id.clone(),
+                            tab: t,
+                        },
+                        cx,
+                    );
+                })
             }))
             // The last call's outcome sits in the tab bar, so it never pushes the panes down
             // (a row that appears above them moved the tree under the pointer).
@@ -611,8 +610,7 @@ impl TaskPage {
                 let id = sel.clone();
                 // A plain button, not a ghost: `v` works only in the tree list, since in the
                 // terminal every key goes to the agent (#604).
-                Button::new("task-tree")
-                    .label(t!("看树图", "Tree view"))
+                parts::secondary("task-tree", t!("看树图", "Tree view"), cx)
                     .tooltip(t!(
                         "这棵任务树的方框图（在左边的树列表里按 v 也行）",
                         "Box diagram of this task tree (or press v in the tree list on the left)"
