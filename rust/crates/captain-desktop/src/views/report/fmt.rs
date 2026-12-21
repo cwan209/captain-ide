@@ -50,6 +50,20 @@ pub fn money(usd: f64, estimate: bool) -> String {
     }
 }
 
+/// A share of a run's cost, which can be a fraction of a cent: `~$0.004`, `~<$0.001`.
+#[must_use]
+pub fn small_money(usd: f64) -> String {
+    if usd <= 0.0 {
+        "$0".to_owned()
+    } else if usd < 0.0005 {
+        "~<$0.001".to_owned()
+    } else if usd < 0.01 {
+        format!("~${usd:.3}")
+    } else {
+        format!("~${usd:.2}")
+    }
+}
+
 /// Read → written tokens as one short figure; empty when the model was not called.
 #[must_use]
 pub fn tokens(t: &Tokens) -> String {

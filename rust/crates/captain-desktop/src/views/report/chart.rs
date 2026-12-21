@@ -12,6 +12,7 @@ use gpui_kit::{
     div, px, relative,
 };
 
+use super::costs_view::heading;
 use super::fmt::{dur, pct};
 use super::ledger::{Figure, Open, figures, rows, split, takeaway};
 use super::model::{Kind, Report};
@@ -347,12 +348,6 @@ impl RenderOnce for ReportChart {
             .collect();
         let hint_rows = hints(r);
         let table_rows = rows(r, &self.open);
-        let section = |text: &'static str| {
-            div()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(text)
-        };
         v_flex()
             .id("report")
             .size_full()
@@ -369,11 +364,12 @@ impl RenderOnce for ReportChart {
                 )
             })
             .child(share_bar(r, self.with_idle, &self.tab, cx))
+            .children(super::costs_view::costs(r, &self.open, &self.tab, cx))
             .when(!hint_rows.is_empty(), |d| {
                 d.child(
                     v_flex()
                         .gap_2()
-                        .child(section(t!("可以优化的地方", "Could be better")))
+                        .child(heading(t!("可以优化的地方", "Could be better")))
                         .children(
                             hint_rows
                                 .into_iter()
@@ -386,7 +382,7 @@ impl RenderOnce for ReportChart {
                 d.child(
                     v_flex()
                         .gap_2()
-                        .child(section(t!("按任务和运行", "By task and run")))
+                        .child(heading(t!("按任务和运行", "By task and run")))
                         .child(super::table::table(r, &table_rows, &self.tab, cx)),
                 )
             })
@@ -398,7 +394,7 @@ impl RenderOnce for ReportChart {
                     .child(
                         h_flex()
                             .justify_between()
-                            .child(section(t!("时间线", "Timeline")))
+                            .child(heading(t!("时间线", "Timeline")))
                             .child(muted(
                                 t!(
                                     "块 = 在干活 · 细线 = 等待 · 悬停看那一段",
