@@ -2,11 +2,12 @@
 //! (`views::task::menu`), run here.
 //! Daemon calls go in order and stop at the first failure; a form or a picker opens right here, as
 //! on the task page (#670: it only opened the page, so 加子任务… seemed to do nothing). The trial
-//! chooser and the browser open on the task's own page, which owns those.
+//! chooser opens on the task's own page. The sidebar is the only task tree beside a task's
+//! terminal (Luke 12/21), so every menu entry has to work from here, the browser too.
 
 use std::rc::Rc;
 
-use captain_client::CallOptions;
+use captain_client::{CallOptions, Env};
 use gpui_kit::{App, Entity, Window};
 
 use crate::app::nav;
@@ -14,6 +15,8 @@ use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
 use crate::t;
 use crate::views::failed;
+use crate::views::settings::browser::{self, Open};
+use crate::views::settings::{Settings, config_path};
 use crate::views::task::forms_view::{Send, open_child, open_edit, open_pick, open_rerun};
 use crate::views::task::menu::Item;
 use crate::views::task::menu::calls::{Action, Call, Form, action};
@@ -42,7 +45,18 @@ pub fn pick(
         Action::Form(Form::Child) => open_child(&n, send, window, cx),
         Action::Form(Form::Edit) => open_edit(&n, send, window, cx),
         Action::Pick(p) => open_pick(&data, &n, p, send, window, cx),
-        Action::OpenBrowser => nav::go(Route::task(id.to_owned()), cx),
+        Action::OpenBrowser => {
+            let settings = Settings::load(&config_path(&Env::from_process().captain_home()));
+            match browser::open(&settings, id, "") {
+                Open::Call(c) => run(
+                    say.clone(),
+                    store.clone(),
+                    vec![Call::new(c.method, c.params, "")],
+                    cx,
+                ),
+                Open::Headless(why) => say(why, false, cx),
+            }
+        }
         Action::OpenTrial => nav::go(
             Route::Task {
                 id: id.to_owned(),
