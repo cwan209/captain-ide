@@ -61,6 +61,26 @@ pub const DANGEROUS_BASH: &[&str] = &[
 /// Every role but Captain: Bash runs without asking, except [`DANGEROUS_BASH`].
 const OPEN_BASH_ALLOW: &[&str] = &["Bash", "Read", "Grep", "Glob"];
 
+/// The tools a worker starts with. Claude Code's default set also carries cron, artifacts,
+/// workflows, plugin and connector search and the like: about 27k tokens a session that a worker
+/// never uses (bench 12/21: 41.5k first-turn tokens, 14.7k with only the file tools). Subagents
+/// (`Task`) and background commands (`Monitor`, `TaskStop`) stay; `Skill` and `ToolSearch`, which bring
+/// the person's skills and MCP tools, are added by `agent_setup` when those are on.
+pub const WORKER_TOOLS: &[&str] = &[
+    "Bash",
+    "Read",
+    "Edit",
+    "Write",
+    "Glob",
+    "Grep",
+    "NotebookEdit",
+    "WebFetch",
+    "WebSearch",
+    "Task",
+    "Monitor",
+    "TaskStop",
+];
+
 /// A worker's worktree and branch are the task's: the daemon merges and attaches by that branch.
 /// A worker that followed Luke's global CLAUDE.md made a worktree of its own, out of the task's
 /// sight (Mac mini, PR 120 round 2), so workers and verifiers may not.
@@ -102,6 +122,9 @@ pub fn with_role_rules(role: RunRole, policy: Option<RunPolicy>) -> RunPolicy {
             deny.extend(p.deny_rules.take().unwrap_or_default());
             p.allow_rules = Some(allow);
             p.deny_rules = Some(deny);
+            if role == RunRole::Worker && p.allowed_tools.is_none() {
+                p.allowed_tools = Some(owned(WORKER_TOOLS));
+            }
             p.sandbox_escape = Some(role == RunRole::Worker);
             // A verifier never asks, whoever starts it: only the daemon's own passed dontAsk, so
             // one started with `capi run start --role verifier` fell to the workers' auto mode.
@@ -188,6 +211,7 @@ mod tests {
         assert!(deny.contains(&"Bash(git worktree *)".to_owned()));
         assert!(deny.contains(&"Bash(*--no-verify*)".to_owned()));
         assert_eq!(p.sandbox_escape, Some(true));
+        assert_eq!(p.allowed_tools.as_deref(), Some(&owned(WORKER_TOOLS)[..]));
         assert_eq!(
             p.permission_mode, None,
             "workers take agents.permissionMode"
