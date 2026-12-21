@@ -263,6 +263,10 @@ fn spend_moving_reads_the_daily_total_again() {
     assert!(s.reply(&show_req, ok(show("done"))).is_empty());
     let mut more = show("done");
     more["spentUsd"] = json!(0.5);
+    assert_eq!(s.reply(&show_req, ok(more.clone())), [Req::Presets]);
+    // A verdict landing moves no spend on the trial, but its verifier run cost something.
+    more["variants"][0]["verify"] =
+        json!({"commands": "pass", "verdict": "pass", "passed": 2, "total": 2});
     assert_eq!(s.reply(&show_req, ok(more)), [Req::Presets]);
 }
 
