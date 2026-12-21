@@ -24,7 +24,10 @@ fn answer(method: &str, state: &str) -> Value {
               {"variant": 1, "model": "haiku", "outcome": "finished", "costUsd": 0.1,
                "verify": {"verdict": "pass", "passed": 3, "total": 3}},
               {"variant": 2, "model": "sonnet", "effort": "medium", "outcome": "finished", "costUsd": 0.2,
-               "verify": {"verdict": "partial", "passed": 2, "total": 3}}]}),
+               "verify": {"verdict": "partial", "passed": 2, "total": 3, "summary": "misses the empty list"}}],
+            "baseline": {"branch": "captain/t_1", "sha": "0123456789ab",
+              "diff": {"files": 2, "insertions": 10, "deletions": 1},
+              "verdict": {"verdict": "pass", "passed": 3, "total": 3}}}),
         "trial.start" => {
             json!({"estimate": {"totalUsd": 0.4, "samples": 5}, "trial": {"id": "tr_2"}})
         }
@@ -94,8 +97,39 @@ fn shows_variants_with_the_suggestion(cx: &mut TestAppContext) {
         // The cheapest pass is suggested up top, with its own pick button.
         assert_eq!(window.find("trial-banner").label(), Some("☆ #1 haiku"));
         assert!(window.find("banner-pick").visible());
+        // The task's own work comes first as #0.
+        assert_eq!(
+            window.find("variant-0").label(),
+            Some("#0 原来的 ✓ 通过 3/3")
+        );
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn ticking_the_original_and_a_variant_diffs_against_the_original(cx: &mut TestAppContext) {
+    let (handle, _, log) = open(cx, "done");
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("diff-0", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("diff-2", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let diffs: Vec<_> = calls(cx, &log)
+        .into_iter()
+        .filter(|c| c.0 == "trial.diff")
+        .map(|c| c.1)
+        .collect();
+    assert_eq!(
+        diffs.first(),
+        Some(&json!({"trialId": "tr_1", "a": 2, "original": true}))
+    );
 }
 
 #[gpui_kit::test]
