@@ -993,7 +993,7 @@ impl Verify {
                 run_id: worker.as_ref().map(|w| w.id.clone()),
                 kind: Some(AskKind::VerifyFail),
                 route_to: Some(self.asks.route_for(&task.id)?),
-                request_id: None,
+                ..CreateAskParams::default()
             };
             self.store
                 .command_as("system", |c, ctx| c.ask_create(ctx, &p))?;
@@ -1107,7 +1107,7 @@ impl Verify {
             } else {
                 self.asks.route_for(&task.id)?
             }),
-            request_id: None,
+            ..CreateAskParams::default()
         };
         self.store
             .command_as("system", |c, ctx| c.ask_create(ctx, &p))?;

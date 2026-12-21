@@ -1,4 +1,5 @@
 use super::*;
+use semver::Version;
 
 fn rel(tag: &str, draft: bool, pre: bool) -> Release {
     Release {
@@ -95,6 +96,42 @@ fn a_prerelease_user_is_not_moved_back_to_the_last_stable() {
     );
 }
 
+/// By default `capi upgrade` follows main: the newest release of any kind, stable users included.
+#[test]
+fn the_default_follows_main_prereleases() {
+    let list = [
+        rel("v0.2.1-main.202612210600", false, true),
+        rel("v0.2.1-main.202612201800", false, true),
+        rel("v0.3.0", true, false),
+        rel("v0.2.0", false, false),
+        rel("nightly", false, true),
+    ];
+    assert_eq!(pick_newest(&list, None), Some("v0.2.1-main.202612210600"));
+    assert_eq!(
+        pick_newest(&list, Some(&v("v0.2.0"))),
+        Some("v0.2.1-main.202612210600")
+    );
+    assert_eq!(
+        pick_newest(&list, Some(&v("v0.2.1-main.202612201800"))),
+        Some("v0.2.1-main.202612210600")
+    );
+    assert_eq!(
+        pick_newest(&list, Some(&v("v0.2.1-main.202612210600"))),
+        None
+    );
+    // --stable keeps the old rule: a stable install stays on stable.
+    assert_eq!(pick_release(&list, Some(&v("v0.2.0"))), None);
+    // A stable release that follows main's prereleases wins over them.
+    let list = [
+        rel("v0.2.1", false, false),
+        rel("v0.2.1-main.202612210600", false, true),
+    ];
+    assert_eq!(
+        pick_newest(&list, Some(&v("v0.2.1-main.202612210600"))),
+        Some("v0.2.1")
+    );
+}
+
 #[test]
 fn a_stable_user_stays_on_stable_and_never_goes_back() {
     let list = [
@@ -173,6 +210,8 @@ fn options() {
             .allow_downgrade
     );
     assert!(SELF_UPDATE_USAGE.contains("--allow-downgrade"));
+    assert!(parse(&["--stable".into()]).unwrap().stable);
+    assert!(SELF_UPDATE_USAGE.contains("--stable"));
     assert_eq!(
         parse(&["--version".into()]).unwrap_err().code(),
         ErrorCode::Usage
@@ -436,7 +475,7 @@ fn bad_tags_are_refused_before_any_download() {
         serde_json::json!([{ "tag_name": "v9.0.0/../x", "draft": false, "prerelease": false }]);
     let fetch = Releases(
         [(
-            format!("https://api.github.com/repos/{REPO}/releases?per_page=20"),
+            format!("https://api.github.com/repos/{REPO}/releases?per_page=100"),
             list.to_string().into_bytes(),
         )]
         .into_iter()
@@ -471,7 +510,7 @@ fn a_release_whose_tarball_is_another_version_is_refused() {
     ]);
     let mut urls = release_urls("v0.4.0", bytes, sig);
     urls.push((
-        format!("https://api.github.com/repos/{REPO}/releases?per_page=20"),
+        format!("https://api.github.com/repos/{REPO}/releases?per_page=100"),
         list.to_string().into_bytes(),
     ));
     let fetch = Releases(urls.into_iter().collect());
@@ -497,7 +536,7 @@ fn the_latest_newer_release_is_installed_and_nothing_when_none_is_newer() {
     ]);
     let mut urls = release_urls("v0.3.0-pre.2", bytes, sig);
     urls.push((
-        format!("https://api.github.com/repos/{REPO}/releases?per_page=20"),
+        format!("https://api.github.com/repos/{REPO}/releases?per_page=100"),
         list.to_string().into_bytes(),
     ));
     let fetch = Releases(urls.into_iter().collect());
@@ -599,7 +638,7 @@ fn a_main_build_is_not_replaced_by_an_older_release() {
     let with = |status: &str| {
         let mut urls = release_urls("v0.2.0", bytes.clone(), sig.clone());
         urls.push((
-            format!("https://api.github.com/repos/{REPO}/releases?per_page=20"),
+            format!("https://api.github.com/repos/{REPO}/releases?per_page=100"),
             list.to_string().into_bytes(),
         ));
         urls.push((

@@ -262,6 +262,7 @@ impl Integration {
             String::new()
         };
         let cp = CreateAskParams {
+            options: Vec::new(),
             kind: Some(AskKind::Stuck),
             task_id: Some(p.task_id.clone()),
             route_to: Some(self.asks.route_for(&p.task_id)?),

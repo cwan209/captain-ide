@@ -161,6 +161,7 @@ async fn an_agent_cannot_word_its_own_allow_host_ask() {
     let w = world().await;
     let actor = w.agent.caller.actor.clone();
     let p = CreateAskParams {
+        options: Vec::new(),
         body: body(&w.root, "evil.example"),
         task_id: Some(w.root.clone()),
         run_id: None,

@@ -11,12 +11,15 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Entity, ScrollEvent, ScrollHandle, SharedString, Subscription, TestSupportExt as _,
-    Window, base::MarkdownExtensions, base::text::TextView, div, px,
+    Window, base::text::TextView, div, px,
 };
 use serde_json::json;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::chat::{self, Line, Who};
+use super::rich;
+use super::run_block::{self, OnRun, Run};
 use super::title::{State, empty_text, title};
 use super::trust;
 use crate::app::nav;
@@ -50,6 +53,9 @@ pub struct CaptainPanel {
     notice: Option<(String, bool)>,
     /// When the person last sent a message that Captain has not yet reported working on.
     sent_at: Option<Instant>,
+    /// The command the person last ran from a ▶ in the conversation.
+    run: Option<Run>,
+    on_run: OnRun,
     _subs: Vec<Subscription>,
 }
 
@@ -90,6 +96,10 @@ impl CaptainPanel {
                 }
             }),
         ];
+        let me = cx.weak_entity();
+        let on_run: OnRun = Arc::new(move |cmd, _, cx| {
+            let _ = me.update(cx, |this, cx| this.start_run(cmd, cx));
+        });
         let mut this = Self {
             store,
             pane: None,
@@ -103,6 +113,8 @@ impl CaptainPanel {
             pending: None,
             notice: None,
             sent_at: None,
+            run: None,
+            on_run,
             _subs: subs,
         };
         this.sync_pane(cx);
@@ -226,10 +238,15 @@ impl CaptainPanel {
                     div()
                         .text_sm()
                         .when(you, |d| d.text_color(Tone::Muted.hsla(cx)))
-                        // Chat is plain words, not HTML: `<n>` must show as written (#658).
+                        // Chat is words, not HTML: `<n>` shows as written (#658); `rich` lets a
+                        // few tags and callouts through.
                         .child(
                             TextView::new(md)
-                                .markdown_extensions(MarkdownExtensions::default().raw_html(false)),
+                                .markdown_extensions(run_block::extend(
+                                    rich::extensions(),
+                                    Arc::clone(&self.on_run),
+                                ))
+                                .image_source(rich::image_source),
                         ),
                 )
         });
@@ -314,6 +331,33 @@ impl CaptainPanel {
         });
     }
 
+    /// Runs a block's command in Captain's workspace; a new one replaces (and stops) the last.
+    fn start_run(&mut self, cmd: String, cx: &mut Context<Self>) {
+        let d = self.store.read(cx).data();
+        let dir = d
+            .runs
+            .values()
+            .find(|r| r.role == "captain" && r.ended_at.is_none() && !r.cwd.is_empty())
+            .map(|r| r.cwd.clone())
+            .or_else(|| std::env::var("HOME").ok())
+            .unwrap_or_default();
+        let real = self.store.read(cx).is_live();
+        self.run = Some(Run::start(cmd, &dir, real, cx));
+        cx.notify();
+    }
+
+    /// The pane of the command run from a ▶, with its close button.
+    fn run_view(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let me = cx.weak_entity();
+        let close = move |_: &mut Window, cx: &mut gpui_kit::App| {
+            let _ = me.update(cx, |this, cx| {
+                this.run = None;
+                cx.notify();
+            });
+        };
+        Some(self.run.as_ref()?.render(close, cx))
+    }
+
     /// The input box's message, whole, into Captain's terminal as the person's own words.
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().trim().to_owned();
@@ -362,7 +406,7 @@ impl CaptainPanel {
 /// A message's Markdown. Re-renders the panel as it finishes laying out, so following the
 /// newest message reaches the real end.
 fn markdown(text: &str, cx: &mut Context<CaptainPanel>) -> Entity<TextViewState> {
-    let md = cx.new(|cx| TextViewState::markdown(text, cx));
+    let md = cx.new(|cx| TextViewState::markdown(&rich::sanitize(text), cx));
     cx.observe(&md, |_, _, cx| cx.notify()).detach();
     md
 }
@@ -487,6 +531,7 @@ impl Render for CaptainPanel {
             )
             .children(card)
             .child(body)
+            .children(self.run_view(cx))
             .children(notice)
             .child(
                 div()

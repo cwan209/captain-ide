@@ -1,6 +1,6 @@
-//! Home: the Needs-you cards first (what waits on the person), then the table of main tasks.
-//! A click selects a row, a double click opens the task's page, a right click opens the same task
-//! menu as the sidebar's.
+//! Home: Captain's panel in the middle, and on the right the Needs-you cards (what waits on the
+//! person) above the list of main tasks. A click selects a task, a double click opens its page, a
+//! right click opens the same task menu as the sidebar's.
 
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -124,7 +124,7 @@ impl Home {
                 .gap_2()
                 .child(
                     div()
-                        .w(px(70.))
+                        .w(px(50.))
                         .h(px(4.))
                         .rounded_sm()
                         .bg(Tone::Border.hsla(cx))
@@ -138,49 +138,26 @@ impl Home {
                 )
                 .child(div().text_xs().child(format!("{done}/{total}")))
         });
-        let line = h_flex()
-            .id(SharedString::from(format!("home-task-{id}")))
-            .test_support()
-            .aria_label(SharedString::from(format!("{} · {}", r.title, r.status)))
-            .px_3()
-            .py_2()
+        let muted = Tone::Muted.hsla(cx);
+        let label = SharedString::from(format!("{} · {}", r.title, r.status));
+        // The right column is narrow, so a task takes two lines: what it is, then how it goes.
+        let facts = h_flex()
             .gap_3()
-            .rounded_md()
-            .cursor_pointer()
-            .hover(|s| s.bg(Tone::Selected.hsla(cx)))
-            .when(selected, |s| s.bg(Tone::Selected.hsla(cx)))
-            .on_click(cx.listener(move |this, ev: &gpui_kit::ClickEvent, _, cx| {
-                if ev.click_count() >= 2 {
-                    nav::go(Route::task(open.clone()), cx);
-                } else {
-                    this.selected = Some(open.clone());
-                    cx.notify();
-                }
-            }))
+            .text_xs()
+            .text_color(muted)
+            .child(div().flex_1().min_w_0().truncate().child(r.status))
+            .children(progress)
+            .when(!r.cost.is_empty(), |h| h.child(div().child(r.cost)))
+            .when(!r.activity.is_empty(), |h| h.child(div().child(r.activity)));
+        let top = h_flex()
+            .gap_2()
             .child(
                 div()
                     .w(px(16.))
                     .text_color(r.state.tone().hsla(cx))
                     .child(r.state.shape()),
             )
-            .child(div().flex_1().min_w(px(120.)).truncate().child(r.title))
-            .child(
-                div()
-                    .w(px(170.))
-                    .truncate()
-                    .text_sm()
-                    .text_color(Tone::Muted.hsla(cx))
-                    .child(r.status),
-            )
-            .child(div().w(px(110.)).children(progress))
-            .child(div().w(px(60.)).text_sm().child(r.cost))
-            .child(
-                div()
-                    .w(px(80.))
-                    .text_sm()
-                    .text_color(Tone::Muted.hsla(cx))
-                    .child(r.activity),
-            )
+            .child(div().flex_1().min_w_0().truncate().child(r.title))
             .child(
                 parts::secondary(
                     SharedString::from(format!("home-tree-{id}")),
@@ -194,12 +171,36 @@ impl Home {
                     nav::go(Route::Tree { id: tree.clone() }, cx);
                 }),
             );
+        let line = v_flex()
+            .id(SharedString::from(format!("home-task-{id}")))
+            .test_support()
+            .aria_label(label)
+            .px_2()
+            .py_1p5()
+            .gap_0p5()
+            .rounded_md()
+            .cursor_pointer()
+            .hover(|s| s.bg(Tone::Selected.hsla(cx)))
+            .when(selected, |s| s.bg(Tone::Selected.hsla(cx)))
+            .on_click(cx.listener(move |this, ev: &gpui_kit::ClickEvent, _, cx| {
+                if ev.click_count() >= 2 {
+                    nav::go(Route::task(open.clone()), cx);
+                } else {
+                    this.selected = Some(open.clone());
+                    cx.notify();
+                }
+            }))
+            .child(top)
+            .child(h_flex().pl(px(24.)).child(facts));
         match self.menu_for(&id, cx) {
             Some((items, pick)) => line.captain_menu(items, pick).into_any_element(),
             None => line.into_any_element(),
         }
     }
 }
+
+/// The right column: wide enough for a Needs-you card's buttons on one line.
+const SIDE_W: f32 = 420.;
 
 fn now_s() -> i64 {
     SystemTime::now()
@@ -216,20 +217,21 @@ impl Render for Home {
         let empty = rows.is_empty();
         let rows: Vec<AnyElement> = rows.into_iter().map(|r| self.row(r, cx)).collect();
         let wide = self.captain.read(cx).wide;
+        // Captain is what the person talks to, so it takes the middle and grows with the window.
         let captain = div()
             .h_full()
-            .border_l_1()
-            .border_color(Tone::Border.hsla(cx))
-            .when(wide, Styled::flex_1)
-            .when(!wide, |d| d.w(px(440.)))
-            .child(self.captain.clone());
-        let main = v_flex()
-            .id("home")
             .flex_1()
             .min_w_0()
+            .child(self.captain.clone());
+        let side = v_flex()
+            .id("home")
+            .w(px(SIDE_W))
+            .flex_none()
             .h_full()
-            .p_4()
+            .p_3()
             .gap_4()
+            .border_l_1()
+            .border_color(Tone::Border.hsla(cx))
             .overflow_y_scroll()
             .child(
                 v_flex()
@@ -261,7 +263,7 @@ impl Render for Home {
             );
         h_flex()
             .size_full()
-            .when(!wide, |h| h.child(main))
             .child(captain)
+            .when(!wide, |h| h.child(side))
     }
 }

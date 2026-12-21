@@ -60,7 +60,7 @@ mod tests {
     fn card(id: &str) -> Card {
         let b = |key, twice| Button {
             key,
-            label: "x",
+            label: "x".into(),
             act: Act::OpenTask("t".into()),
             twice,
         };
