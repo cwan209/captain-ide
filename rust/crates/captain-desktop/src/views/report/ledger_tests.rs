@@ -126,3 +126,17 @@ fn slowest_steps_skip_idle_and_mark_failures() {
     assert_eq!(s[1].cost, "<$0.01");
     assert_eq!(steps_caption(run, s.len()), "最久的 3 步 · 共 3 步");
 }
+
+#[test]
+fn a_run_without_a_reported_cost_says_so() {
+    let mut r = report();
+    if let Some(run) = r.runs.iter_mut().find(|x| x.run_id == "r_c") {
+        run.totals.cost_usd = 0.0;
+        run.totals.cost_is_estimate = true;
+        run.totals.tokens.input = 63_300;
+    }
+    let mut open = Open::default();
+    open.toggle("t:t_c", false);
+    let row = rows(&r, &open).into_iter().find(|x| x.key == "r:r_c");
+    assert_eq!(row.map(|x| x.cost), Some("未上报".to_owned()));
+}
