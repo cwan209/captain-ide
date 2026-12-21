@@ -94,6 +94,30 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, 
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 
+  // Luke 12/22: a PR review stopped for a card before every `gh pr view`.
+  test.skipIf(IMPL !== 'rust')(
+    'a read-only gh lookup needs no card; the same lookup with a write chained on does',
+    async () => {
+      const w = await world({ agents: { worker: 'ask-gh' } });
+      const { task } = await w.capJson<{ task: Task }>`task new ${'Review the PR'}`;
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      const ask = await openAsk(w, '--route-to user');
+      expect(ask.body).toContain('gh pr comment 12');
+      await w.capJson`ask decide ${ask.id} --decision deny`;
+      await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
+      const { items } = await w.capJson<{ items: Ask[] }>`ask list --task-id ${task.id}`;
+      expect(items).toHaveLength(1);
+      expect(
+        w
+          .agentLog()
+          .filter((e) => e.t === 'permission')
+          .map((e) => e['approved']),
+      ).toEqual([true, false]);
+      await w.cap`run stop ${run.id} --yes`;
+      expect((await checkInvariants(w)).violations).toEqual([]);
+    },
+  );
+
   // The frozen TS adapter still caps Bash at 4000 characters; only Rust shows the whole command.
   test.skipIf(IMPL !== 'rust')(
     'a long command is shown whole, so a harmless start cannot hide its end (§22.9)',
