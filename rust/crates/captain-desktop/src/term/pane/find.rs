@@ -8,6 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Entity, KeyDownEvent, Subscription, Window, div, px};
 
 use super::TermPane;
+use crate::t;
 use crate::term::search::Step;
 
 #[derive(Debug)]
@@ -21,7 +22,7 @@ pub struct FindBar {
 impl TermPane {
     pub(super) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.find.is_none() {
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder("查找"));
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("查找", "Find")));
             let sub =
                 cx.subscribe_in(
                     &input,
@@ -80,7 +81,7 @@ impl TermPane {
             div()
                 .id("term-find")
                 .test_support()
-                .aria_label("查找")
+                .aria_label(t!("查找", "Find"))
                 .absolute()
                 .top(px(4.))
                 .right(px(8.))
@@ -101,7 +102,7 @@ impl TermPane {
                             .id("term-find-missing")
                             .test_support()
                             .text_xs()
-                            .child("没有找到"),
+                            .child(t!("没有找到", "Nothing found")),
                     )
                 })
                 .into_any_element(),

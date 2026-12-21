@@ -30,6 +30,7 @@ use super::reconnect;
 use super::search::Search;
 use super::source::Source;
 use crate::ui::menu::MenuExt as _;
+use crate::{t, tf};
 
 mod find;
 mod links;
@@ -665,14 +666,14 @@ impl EntityInputHandler for TermPane {
 #[must_use]
 pub fn ended_text(state: &str, exit_code: Option<i64>) -> String {
     let how = match state {
-        "exited" => "已结束".to_owned(),
-        "killed" => "已结束 · 被停止".to_owned(),
-        "interrupted" => "已结束 · 被中断".to_owned(),
-        other => format!("已结束（{other}）"),
+        "exited" => t!("已结束", "Ended").to_owned(),
+        "killed" => t!("已结束 · 被停止", "Ended · stopped").to_owned(),
+        "interrupted" => t!("已结束 · 被中断", "Ended · interrupted").to_owned(),
+        other => tf!("已结束（{other}）", "Ended ({other})"),
     };
     // A stopped run's code is whatever the agent returned on the way out (often 0): not news.
     match exit_code {
-        Some(c) if state != "killed" => format!("{how} · 退出码 {c}"),
+        Some(c) if state != "killed" => tf!("{how} · 退出码 {c}", "{how} · exit code {c}"),
         _ => how,
     }
 }

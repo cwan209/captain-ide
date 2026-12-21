@@ -1,7 +1,7 @@
 //! The Captain panel: the conversation with Captain (#601) or, one click away, its real terminal
 //! (its pty takes typing directly, no take-over); an input box under it for whole messages
 //! (Chinese always works there) and a title with its state, model, context and spend. Home shows
-//! it on the right; "放大" gives it the whole page.
+//! it on the right; t!("放大", "Enlarge") gives it the whole page.
 
 use captain_client::{CallOptions, ClientOptions, Env};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -24,6 +24,7 @@ use crate::term::pane::{Connect, TermPane};
 use crate::term::source::Source;
 use crate::ui::tone::Tone;
 use crate::views::failed;
+use crate::{t, tf};
 
 #[allow(missing_debug_implementations)] // holds entities
 pub struct CaptainPanel {
@@ -56,8 +57,10 @@ impl CaptainPanel {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let store = nav::store(cx);
         let input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("在这里输入，发给 Captain（中文也行）：回车发送")
+            InputState::new(window, cx).placeholder(t!(
+                "在这里输入，发给 Captain（中文也行）：回车发送",
+                "Type here to send to Captain; Enter sends"
+            ))
         });
         let subs = vec![
             cx.observe(&store, |this, _, cx| {
@@ -130,7 +133,7 @@ impl CaptainPanel {
     fn chat_view(&self, empty: String, cx: &Context<Self>) -> AnyElement {
         if self.chat.is_empty() {
             let text = if self.pane.is_some() {
-                "还没有对话。在下面说一句话；Captain 的全部输出在「终端」里。".to_owned()
+                t!("还没有对话。在下面说一句话；Captain 的全部输出在「终端」里。", "No conversation yet. Say something below; all of Captain's output is under “Terminal”.").to_owned()
             } else {
                 empty
             };
@@ -150,7 +153,12 @@ impl CaptainPanel {
             v_flex()
                 .id(SharedString::from(format!("captain-msg-{i}")))
                 .test_support()
-                .aria_label(SharedString::from(format!("{}：{}", l.who.label(), l.text)))
+                .aria_label(SharedString::from(tf!(
+                    "{}：{}",
+                    "{}: {}",
+                    l.who.label(),
+                    l.text
+                )))
                 .gap_1()
                 .child(
                     div()
@@ -221,7 +229,9 @@ impl CaptainPanel {
         cx.spawn(async move |this, cx| {
             let reply = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.notice = reply.err().map(|e| (failed("发给 Captain", &e), true));
+                this.notice = reply
+                    .err()
+                    .map(|e| (failed(t!("发给 Captain", "Send to Captain"), &e), true));
                 cx.notify();
             });
         })
@@ -229,13 +239,30 @@ impl CaptainPanel {
     }
 }
 
+/// The button switches to the other view, so it names that one.
+fn mode_label(terminal: bool) -> &'static str {
+    if terminal {
+        t!("对话", "Chat")
+    } else {
+        t!("终端", "Terminal")
+    }
+}
+
+fn wide_label(wide: bool) -> &'static str {
+    if wide {
+        t!("缩小", "Shrink")
+    } else {
+        t!("放大", "Enlarge")
+    }
+}
+
 impl Render for CaptainPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = title(self.store.read(cx).data().captain.as_ref());
         let state = match t.state {
-            State::Busy => "◐ 在忙",
-            State::Idle => "○ 空闲",
-            State::Off => "· 未启动",
+            State::Busy => t!("◐ 在忙", "◐ Busy"),
+            State::Idle => t!("○ 空闲", "○ Idle"),
+            State::Off => t!("· 未启动", "· Not started"),
         };
         let heading = format!("Captain {state}");
         let empty = empty_text(self.store.read(cx).data());
@@ -299,7 +326,7 @@ impl Render for CaptainPanel {
                     .child(
                         Button::new("captain-mode")
                             .ghost()
-                            .label(if self.terminal { "对话" } else { "终端" })
+                            .label(mode_label(self.terminal))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.terminal = !this.terminal;
                                 cx.notify();
@@ -308,7 +335,7 @@ impl Render for CaptainPanel {
                     .child(
                         Button::new("captain-wide")
                             .ghost()
-                            .label(if self.wide { "缩小" } else { "放大" })
+                            .label(wide_label(self.wide))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.wide = !this.wide;
                                 cx.notify();
@@ -321,7 +348,7 @@ impl Render for CaptainPanel {
                 div()
                     .id("captain-input")
                     .test_support()
-                    .aria_label("跟 Captain 说")
+                    .aria_label(t!("跟 Captain 说", "Talk to Captain"))
                     .p_2()
                     .child(Input::new(&self.input)),
             )

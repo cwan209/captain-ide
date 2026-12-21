@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use super::wording;
 use crate::store::model::{Ask, Data, Node};
 use crate::views::Call;
+use crate::{t, tf};
 
 /// The daemon ends a permission it can no longer decide in Captain with this line
 /// (protocol `ANSWER_IN_TERMINAL`).
@@ -67,17 +68,17 @@ impl Kind {
 
     /// The card's heading, before the task's name.
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Permission | Self::TerminalPermission => "要你允许",
-            Self::TerminalQuestion => "问题，去终端回答",
-            Self::PlanReview => "计划等你批准",
-            Self::VerifyFail => "验收没过",
-            Self::Void => "验收作废",
-            Self::Interrupted => "重启时中断",
-            Self::Note => "重启后接着跑了",
-            Self::Question => "问你",
-            Self::Handover => "worker 没交接",
+            Self::Permission | Self::TerminalPermission => t!("要你允许", "Needs your permission"),
+            Self::TerminalQuestion => t!("问题，去终端回答", "Question, answer in terminal"),
+            Self::PlanReview => t!("计划等你批准", "Plan awaits your approval"),
+            Self::VerifyFail => t!("验收没过", "Verification failed"),
+            Self::Void => t!("验收作废", "Verification void"),
+            Self::Interrupted => t!("重启时中断", "Interrupted by restart"),
+            Self::Note => t!("重启后接着跑了", "Resumed after restart"),
+            Self::Question => t!("问你", "Asks you"),
+            Self::Handover => t!("worker 没交接", "Worker didn't hand over"),
         }
     }
 }
@@ -185,18 +186,18 @@ pub fn submit(ask_id: &str, kind: TextKind, text: &str) -> Option<Send> {
             if !text.is_empty() {
                 params["message"] = json!(text);
             }
-            Some(send("拒绝", "ask.decide", params))
+            Some(send(t!("拒绝", "Deny"), "ask.decide", params))
         }
         TextKind::Answer if text.is_empty() => None,
         TextKind::Answer => Some(send(
-            "回答",
+            t!("回答", "Answer"),
             "ask.answer",
             json!({"id": ask_id, "text": text}),
         )),
     }
 }
 
-/// The nearest live leader on or above a node: where "转给负责人" sends a permission (#194).
+/// The nearest live leader on or above a node: where t!("转给负责人", "Pass to leader") sends a permission (#194).
 #[must_use]
 pub fn leader_for(d: &Data, n: &Node) -> Option<String> {
     let mut cur = Some(n);
@@ -220,7 +221,7 @@ pub fn verdict_text(n: &Node) -> Option<String> {
         _ => String::new(),
     };
     let stage = if v.stage == "commands" && v.result != "pass" {
-        " 检查"
+        t!(" 检查", " checks")
     } else {
         ""
     };
@@ -241,7 +242,13 @@ fn path(d: &Data, n: &Node) -> Vec<String> {
 fn body(a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<String> {
     if kind == Kind::TerminalQuestion {
         let mut lines = questions(&a.body);
-        lines.push("选项在它的终端里，点「去终端回答」去那里选。".to_owned());
+        lines.push(
+            t!(
+                "选项在它的终端里，点「去终端回答」去那里选。",
+                "The options are in its terminal; click “Answer in terminal” to choose there."
+            )
+            .to_owned(),
+        );
         return lines;
     }
     if kind == Kind::TerminalPermission {
@@ -282,12 +289,21 @@ fn questions(body: &str) -> Vec<String> {
 fn terminal_why(line: &str) -> String {
     let why = line.trim_end_matches(ANSWER_IN_TERMINAL).trim();
     let why = match why {
-        "Captain stopped waiting for a decision." => "等了太久没人处理，Captain 不再替你等了。",
-        "Claude Code asks in its own dialog." => "Claude Code 在它自己的对话框里问。",
+        "Captain stopped waiting for a decision." => t!(
+            "等了太久没人处理，Captain 不再替你等了。",
+            "Nobody answered for too long; Captain stopped waiting for you. "
+        ),
+        "Claude Code asks in its own dialog." => t!(
+            "Claude Code 在它自己的对话框里问。",
+            "Claude Code asks in its own dialog. "
+        ),
         "" => "",
         other => other,
     };
-    format!("{why}点「去终端回答」到它的终端里答。")
+    tf!(
+        "{why}点「去终端回答」到它的终端里答。",
+        "{why}Click “Answer in terminal” to answer there."
+    )
 }
 
 fn button(key: char, label: &'static str, act: Act) -> Button {
@@ -307,14 +323,14 @@ fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
             Act::Call(send(label, "ask.dismiss", json!({"id": a.id}))),
         )
     };
-    let answer = button('a', "回答", Act::Text(TextKind::Answer));
+    let answer = button('a', t!("回答", "Answer"), Act::Text(TextKind::Answer));
     let reverify = node.map(|n| Button {
         twice: true,
         ..button(
             't',
-            "重新验收",
+            t!("重新验收", "Verify again"),
             Act::Call(send(
-                format!("重新验收「{}」", n.title),
+                tf!("重新验收「{}」", "Verify “{}” again", n.title),
                 "task.verify",
                 json!({"id": n.id}),
             )),
@@ -327,22 +343,26 @@ fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
                     twice: true,
                     ..button(
                         'y',
-                        "允许",
+                        t!("允许", "Allow"),
                         Act::Call(send(
-                            "允许",
+                            t!("允许", "Allow"),
                             "ask.decide",
                             json!({"id": a.id, "decision": "allow"}),
                         )),
                     )
                 },
-                button('n', "拒绝并说明", Act::Text(TextKind::Deny)),
+                button(
+                    'n',
+                    t!("拒绝并说明", "Deny with reason"),
+                    Act::Text(TextKind::Deny),
+                ),
             ];
             if let Some(leader) = node.and_then(|n| leader_for(d, n)) {
                 out.push(button(
                     'r',
-                    "转给负责人",
+                    t!("转给负责人", "Pass to leader"),
                     Act::Call(send(
-                        "转给负责人",
+                        t!("转给负责人", "Pass to leader"),
                         "ask.route",
                         json!({"id": a.id, "routeTo": format!("leader:{leader}")}),
                     )),
@@ -353,7 +373,7 @@ fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
         Kind::TerminalPermission | Kind::TerminalQuestion => match (&a.run_id, &a.task_id) {
             (Some(run), Some(task)) => vec![button(
                 'y',
-                "去终端回答",
+                t!("去终端回答", "Answer in terminal"),
                 Act::TakeOver {
                     run: run.clone(),
                     task: task.clone(),
@@ -364,19 +384,23 @@ fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
         Kind::PlanReview => a
             .task_id
             .iter()
-            .map(|t| button('p', "去计划页", Act::OpenPlan(t.clone())))
+            .map(|t| button('p', t!("去计划页", "Open plan"), Act::OpenPlan(t.clone())))
             .collect(),
         Kind::VerifyFail | Kind::Void => reverify
             .into_iter()
-            .chain([answer, dismiss("不处理")])
+            .chain([answer, dismiss(t!("不处理", "Dismiss"))])
             .collect(),
         Kind::Interrupted => vec![
-            dismiss("知道了"),
-            button('a', "给它留话", Act::Text(TextKind::Answer)),
+            dismiss(t!("知道了", "Got it")),
+            button(
+                'a',
+                t!("给它留话", "Leave it a note"),
+                Act::Text(TextKind::Answer),
+            ),
         ],
-        Kind::Note => vec![dismiss("知道了")],
-        Kind::Handover => handover_buttons(a, node, dismiss("不处理")),
-        Kind::Question => vec![answer, dismiss("不处理")],
+        Kind::Note => vec![dismiss(t!("知道了", "Got it"))],
+        Kind::Handover => handover_buttons(a, node, dismiss(t!("不处理", "Dismiss"))),
+        Kind::Question => vec![answer, dismiss(t!("不处理", "Dismiss"))],
     }
 }
 
@@ -386,11 +410,11 @@ fn handover_buttons(a: &Ask, node: Option<&Node>, dismiss: Button) -> Vec<Button
     let verify = node.map(|n| {
         button(
             'v',
-            "交给验收",
+            t!("交给验收", "Hand to verify"),
             Act::Call(Send {
                 after: Some(Call::new("ask.dismiss", json!({"id": a.id}))),
                 ..send(
-                    format!("「{}」交给验收", n.title),
+                    tf!("「{}」交给验收", "Hand “{}” to verify", n.title),
                     "task.update",
                     json!({"id": n.id, "expectVersion": n.version,
                                "patch": {"intent": "verify"}}),
@@ -402,11 +426,11 @@ fn handover_buttons(a: &Ask, node: Option<&Node>, dismiss: Button) -> Vec<Button
         twice: true,
         ..button(
             's',
-            "停止",
+            t!("停止", "Stop"),
             Act::Call(Send {
                 // Two presses (or a click) are the person's confirmation, as with the task
                 // menu's stop: the daemon refuses an unconfirmed run.stop (#648).
-                label: "停止 worker".into(),
+                label: t!("停止 worker", "Stop worker").into(),
                 call: Call::new("run.stop", json!({"id": r})).confirmed(),
                 after: Some(Call::new("ask.dismiss", json!({"id": a.id}))),
             }),
@@ -414,7 +438,11 @@ fn handover_buttons(a: &Ask, node: Option<&Node>, dismiss: Button) -> Vec<Button
     });
     verify
         .into_iter()
-        .chain([button('a', "回复它", Act::Text(TextKind::Answer))])
+        .chain([button(
+            'a',
+            t!("回复它", "Reply"),
+            Act::Text(TextKind::Answer),
+        )])
         .chain(stop)
         .chain([dismiss])
         .collect()
