@@ -65,6 +65,20 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
         `${dir.path}\ncommand: '${ed.program}' ${dir.path} ${dir.path}/README.md\nnote: my editor can't jump to a line\n`,
       );
 
+      // --json: the same facts as one object, nothing launched with --print.
+      const asJson = await w.capArgv(
+        ['task', 'open', task.id, '--file', 'README.md', '--print', '--json'],
+        env,
+      );
+      expect(asJson.code).toBe(0);
+      expect(JSON.parse(asJson.stdout)).toMatchObject({
+        path: dir.path,
+        kind: 'worktree',
+        taskId: task.id,
+        opened: false,
+        command: [ed.program, dir.path, `${dir.path}/README.md`],
+      });
+
       const opened = await w.capArgv(['task', 'open', task.id, '--file', 'README.md'], env);
       expect(opened.code).toBe(0);
       expect(opened.stdout).toContain('opened in my editor');
@@ -75,7 +89,11 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
     test('usage errors and an unknown task', async () => {
       const w = await world();
       expect((await w.capArgv(['task', 'open'])).code).toBe(2);
-      expect((await w.capArgv(['task', 'open', 't_1', '--line', '3'])).code).toBe(2);
+      expect((await w.capArgv(['task', 'open', 't_1234', '--line', '3'])).code).toBe(2);
+      // Not an id at all: said plainly, not "invalid code.dir params".
+      const typo = await w.capArgv(['task', 'open', 'fix-login']);
+      expect(typo.code).toBe(2);
+      expect(typo.stderr).toContain('"fix-login" is not a task id');
       const missing = await w.capArgv(['task', 'open', 't_ffffffff', '--print']);
       expect(missing.code).toBe(3);
     });

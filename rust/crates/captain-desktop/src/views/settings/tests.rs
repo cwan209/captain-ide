@@ -104,3 +104,38 @@ fn browser_entry_opens_only_a_visible_chrome() {
             .is_ok()
     );
 }
+
+#[test]
+fn the_editor_row_says_what_applies() {
+    let s = parsed(r#"{"editor":"zed"}"#);
+    let env = captain_client::Env::from_pairs([
+        ("CAPTAIN_EDITOR", "/x/cursor"),
+        ("HOME", "/nonexistent"),
+    ]);
+    let r = s.with_editor_env(&env);
+    let row = r.get("editor").unwrap();
+    assert!(row.value.starts_with("/x/cursor"), "{}", row.value);
+    assert!(row.value.contains("CAPTAIN_EDITOR"));
+    assert!(!row.default);
+
+    // No variable: a set value stays as written.
+    let none =
+        captain_client::Env::from_pairs([("HOME", "/nonexistent"), ("PATH", "/nonexistent")]);
+    assert_eq!(
+        parsed(r#"{"editor":"zed"}"#)
+            .with_editor_env(&none)
+            .get("editor")
+            .unwrap()
+            .value,
+        "zed"
+    );
+    // Auto says what it found now (on Linux nothing; on macOS the `open` fallback).
+    let auto = parsed("{}").with_editor_env(&none);
+    let row = auto.get("editor").unwrap();
+    assert!(row.default);
+    assert!(
+        row.value.starts_with(t!("自动：", "auto: ")),
+        "{}",
+        row.value
+    );
+}
