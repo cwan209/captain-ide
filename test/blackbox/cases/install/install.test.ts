@@ -205,7 +205,8 @@ describe('capi self-update, doctor, uninstall on an installed build', () => {
       expect(same.status).toBe(0);
 
       const next = nextBuild('next');
-      const up = capi(home, ['self-update', '--from', next]);
+      // `upgrade` is the v2 name; the frozen TS CLI only knows `self-update`.
+      const up = capi(home, [rust ? 'upgrade' : 'self-update', '--from', next]);
       expect(up.stderr).toBe('');
       expect(up.status).toBe(0);
       expect(up.stdout).toMatch(/signature OK/);

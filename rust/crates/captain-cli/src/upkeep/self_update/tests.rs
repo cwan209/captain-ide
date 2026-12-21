@@ -588,3 +588,49 @@ fn hands_both_signatures_to_install_sh() {
     assert!(names.contains(&"captain.tar.gz.sig"), "{names:?}");
     assert!(names.contains(&"captain.tar.gz.sshsig"), "{names:?}");
 }
+
+/// A build from main carries no VERSION: the last release must not replace it when it is older.
+#[test]
+fn a_main_build_is_not_replaced_by_an_older_release() {
+    let fx = fixture(None);
+    let (bytes, sig) = fx.release("rel2", &[("VERSION", "v0.2.0\n")]);
+    let list = serde_json::json!([{ "tag_name": "v0.2.0", "draft": false, "prerelease": false }]);
+    let compare = format!("https://api.github.com/repos/{REPO}/compare/v0.2.0...old");
+    let with = |status: &str| {
+        let mut urls = release_urls("v0.2.0", bytes.clone(), sig.clone());
+        urls.push((
+            format!("https://api.github.com/repos/{REPO}/releases?per_page=20"),
+            list.to_string().into_bytes(),
+        ));
+        urls.push((
+            compare.clone(),
+            format!("{{\"status\":\"{status}\"}}").into_bytes(),
+        ));
+        Releases(urls.into_iter().collect())
+    };
+    // "old" is not hex: refused unless the person asks for it.
+    let e = fx.run(&with("ahead"), &[]).unwrap_err();
+    assert!(e.body.message.contains("not a commit"), "{e:?}");
+    assert!(!fx.ran_install_sh());
+
+    let l = install_layout(&fx.env);
+    std::fs::write(l.daemon_dir.join("old/BUILD_HASH"), "abc123").unwrap();
+    let compare = compare.replace("...old", "...abc123");
+    let with = |status: &str| {
+        let mut f = with(status);
+        let body = f.0.remove(&compare.replace("...abc123", "...old")).unwrap();
+        f.0.insert(compare.clone(), body);
+        f
+    };
+    assert_eq!(
+        fx.run(&with("ahead"), &[]).unwrap(),
+        Outcome::AlreadyCurrent("abc123".into())
+    );
+    assert!(!fx.ran_install_sh());
+    let out = fx.run(&with("behind"), &[]).unwrap();
+    assert!(
+        matches!(out, Outcome::Updated { ref to, .. } if to == "rel2"),
+        "{out:?}"
+    );
+    assert!(fx.ran_install_sh());
+}

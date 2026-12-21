@@ -1,4 +1,4 @@
-//! `capi self-update` (§7.8 更新): get the release tarball, check its signature against the key
+//! `capi upgrade` (alias `capi self-update`, §7.8 更新): get the release tarball, check its signature against the key
 //! built into this binary, then hand the checked tarball to the install.sh it carries, so an update
 //! and a fresh install run the same steps (unpack, codesign, switch `current`, re-register launchd).
 //!
@@ -24,7 +24,8 @@ use super::layout::{
     installed_build, platform, read_build_file, refuse_for_agents, release_pubkey, verify_tarball,
 };
 
-pub const SELF_UPDATE_USAGE: &str = "capi self-update [--from <tarball>] [--version <tag>] [--allow-downgrade] [--force] [--dry-run]";
+pub const SELF_UPDATE_USAGE: &str =
+    "capi upgrade [--from <tarball>] [--version <tag>] [--allow-downgrade] [--force] [--dry-run]";
 
 /// What install.sh reads besides `CAPTAIN_HOME`: where to put the shim, the workspace and daemon
 /// settings to keep, and the test-mode switches the black-box install case uses.
@@ -324,7 +325,7 @@ fn io_err(what: &Path, e: &std::io::Error) -> CaptainError {
 }
 
 pub fn run(opts: &Opts, d: &mut Deps<'_>) -> Result<Outcome, CaptainError> {
-    refuse_for_agents(d.env, "self-update")?;
+    refuse_for_agents(d.env, "upgrade")?;
     let layout = install_layout(d.env);
     let Some(installed) = installed_build(&layout) else {
         return Err(CaptainError::new(
@@ -401,6 +402,16 @@ fn update_in(
                 return Ok(Outcome::AlreadyCurrent(installed.hash.clone()));
             };
             check_tag(&tag)?;
+            if installed.version.is_none()
+                && source_build::relation(d.fetch, &tag, &installed.hash, opts.allow_downgrade)?
+                    == source_build::Relation::SameOrNewer
+            {
+                (d.say)(&format!(
+                    "build {} already holds release {tag}: nothing newer to install",
+                    installed.hash
+                ));
+                return Ok(Outcome::AlreadyCurrent(installed.hash.clone()));
+            }
             tag
         };
         let asset = asset_name();
@@ -589,5 +600,6 @@ fn update_in(
     })
 }
 
+mod source_build;
 #[cfg(test)]
 mod tests;

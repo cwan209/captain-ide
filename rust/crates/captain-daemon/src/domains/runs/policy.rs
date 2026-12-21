@@ -55,6 +55,7 @@ pub const DANGEROUS_BASH: &[&str] = &[
     "Bash(capi daemon *)",
     "Bash(capi uninstall*)",
     "Bash(capi self-update*)",
+    "Bash(capi upgrade*)",
 ];
 
 /// Every role but Captain: Bash runs without asking, except [`DANGEROUS_BASH`].
