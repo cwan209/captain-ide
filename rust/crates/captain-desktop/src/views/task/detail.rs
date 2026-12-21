@@ -275,11 +275,11 @@ pub fn line_chars(width: f32) -> usize {
     n
 }
 
-/// A brief or done-when that is worth folding: more than `lines` lines, or long enough to wrap
-/// past them at `chars` a line.
+/// A brief or done-when that is worth folding: at least two lines past `lines` (by hard lines,
+/// or by wrapping at `chars` a line); folding away one line only adds a click (Mac check 12/21).
 #[must_use]
 pub fn is_long(text: &str, lines: usize, chars: usize) -> bool {
-    text.lines().count() > lines || text.chars().count() > lines * chars
+    text.lines().count() > lines + 1 || text.chars().count() > (lines + 1) * chars
 }
 
 /// The first `lines` lines of `text`, cut to what fits in them, ending in `…`.

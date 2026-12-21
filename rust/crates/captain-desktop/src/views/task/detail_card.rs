@@ -22,7 +22,7 @@ pub fn pill(text: String, tone: Tone, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// The tiles side by side, each a bold value over a small grey label;
+/// The tiles side by side, each a plain value over a small grey label;
 /// lighter than the title and the verdict, which come first.
 pub fn tiles(tiles: &[Tile], cx: &App) -> Option<AnyElement> {
     if tiles.is_empty() {
@@ -40,11 +40,10 @@ pub fn tiles(tiles: &[Tile], cx: &App) -> Option<AnyElement> {
             .px_2()
             .py_1p5()
             .rounded_md()
-            .bg(Tone::Surface.hsla(cx))
+            .bg(Tone::Surface.hsla(cx).opacity(0.6))
             .child(
                 div()
                     .text_sm()
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .text_color(Tone::Text.hsla(cx))
                     .whitespace_nowrap()
                     .child(t.value.clone()),

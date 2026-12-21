@@ -133,8 +133,10 @@ fn long_texts_fold() {
     assert_eq!(line_chars(640.0), 44);
     assert_eq!(line_chars(100.0), 12);
     assert!(!is_long("做这个", 4, 18));
-    assert!(is_long("a\nb\nc\nd\ne", 4, 18));
-    assert!(is_long(&"字".repeat(80), 4, 18));
+    assert!(!is_long("a\nb\nc\nd\ne", 4, 18));
+    assert!(is_long("a\nb\nc\nd\ne\nf", 4, 18));
+    assert!(!is_long(&"字".repeat(90), 4, 18));
+    assert!(is_long(&"字".repeat(91), 4, 18));
     assert!(!is_long(&"字".repeat(80), 4, 44));
     assert_eq!(folded("a\nb\nc\nd\ne", 4, 18), "a\nb\nc\nd…");
     assert_eq!(folded(&"字".repeat(80), 4, 18).chars().count(), 73);

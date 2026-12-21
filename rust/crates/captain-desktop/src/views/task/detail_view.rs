@@ -453,11 +453,12 @@ impl Render for DetailPanel {
         let mut rows: Vec<AnyElement> = vec![
             h_flex()
                 .gap_1()
-                .child(
+                // The verdict badge under it carries its own mark: two ✓ stacked read twice.
+                .children(x.evidence.is_none().then(|| {
                     div()
                         .text_color(x.status.tone().hsla(cx))
-                        .child(x.status.shape()),
-                )
+                        .child(x.status.shape())
+                }))
                 .child(
                     self.with_menu(
                         div()
