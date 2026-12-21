@@ -101,9 +101,11 @@ fn keys() -> [(&'static str, &'static str, &'static str); 15] {
             t!("评测每日预算 $", "Eval daily budget $"),
             "30",
         ),
+        // Not a per-variant cap (that is the budget split across variants): the most an eval an
+        // agent (a leader) starts may cost before it becomes an ask for the person (TECH_DESIGN §21).
         (
             "trials.agentMaxBudgetUsd",
-            t!("单个评测 agent 上限 $", "Per eval agent cap $"),
+            t!("agent 不问你就能开的评测 $", "Agent evals unasked, max $"),
             "5",
         ),
         (
