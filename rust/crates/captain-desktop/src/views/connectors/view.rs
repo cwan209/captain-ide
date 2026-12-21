@@ -278,7 +278,7 @@ impl ConnectorsPage {
         // Opened, the list is many lines and the toggle belongs by its first one, not mid-block.
         h_flex()
             .w_full()
-            .when(open, |d| d.items_start())
+            .when(open, Styled::items_start)
             .gap_2()
             .child(text)
             .when(c.tools_long(), |d| {
