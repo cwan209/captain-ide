@@ -10,7 +10,13 @@ fn meta_lists_verdict_phase_run_and_where_it_works() {
     d.nodes[0].badges.total = 3;
     d.nodes[0].model = Some("opus".into());
     d.nodes[0].effort = Some("high".into());
-    assert_eq!(meta(&d, get(&d, "t_1")), "opus · high · 1/3 · 仓库 captain");
+    // Progress is a tile now, not part of the grey line.
+    assert_eq!(meta(&d, get(&d, "t_1")), "opus · high · 仓库 captain");
+    let t = &detail(&d, get(&d, "t_1")).tiles;
+    assert_eq!(
+        (t[0].value.as_str(), t[0].label.as_str()),
+        ("1/3", "子任务完成")
+    );
     d.nodes[3].verdict = Some(Verdict {
         stage: "commands".into(),
         result: "fail".into(),
@@ -23,10 +29,9 @@ fn meta_lists_verdict_phase_run_and_where_it_works() {
     let x = detail(&d, get(&d, "t_3"));
     assert_eq!(x.evidence, Some((Evidence::Bad, "FAIL 1/3 检查".into())));
     assert_eq!(x.judged_by.as_deref(), Some("检查命令"));
-    assert_eq!(
-        detail(&d, get(&d, "t_3")).run.as_deref(),
-        Some("执行者 · sonnet")
-    );
+    let run = &x.tiles[0];
+    assert_eq!(run.id, "detail-tile-run");
+    assert_eq!(run.label, "sonnet");
 }
 
 #[test]
@@ -104,15 +109,21 @@ fn deps_wave_run_cost_and_text() {
         titles(&detail(&d, get(&d, "t_3")).holds),
         [("t_2".to_owned(), "任务t_2".to_owned())]
     );
-    // The batch joins the meta line; the cost is said once, on its own line.
+    // The batch joins the meta line; the cost and the run are tiles, said once.
     assert_eq!(x.meta, "批次 2 · 关键");
+    let tile = |id: &str| {
+        x.tiles
+            .iter()
+            .find(|t| t.id == id)
+            .map(|t| (t.value.clone(), t.label.clone()))
+    };
     assert_eq!(
-        x.run.as_deref(),
-        Some("执行者 · opus · 你已接管：按键直接发给它")
+        tile("detail-tile-cost"),
+        Some(("$0.25".into(), "本节点 $0.050".into()))
     );
     assert_eq!(
-        x.cost.as_deref(),
-        Some("花费 $0.25（本节点 $0.050，其余是子任务）")
+        tile("detail-tile-run"),
+        Some(("你已接管".into(), "opus".into()))
     );
     assert_eq!(x.brief, "做这个");
     // The root has no batch even when the scheduler gave it one.

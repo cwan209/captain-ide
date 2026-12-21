@@ -19,6 +19,8 @@ pub mod verdicts;
 pub(crate) mod fixtures;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod detail_card;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod detail_view;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod empty;

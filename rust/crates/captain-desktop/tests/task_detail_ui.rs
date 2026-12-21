@@ -59,9 +59,10 @@ fn pass_and_cost_are_said_once(cx: &mut TestAppContext) {
         assert_eq!(w.find("detail-meta").label(), Some("大小 S"));
         assert_eq!(
             w.find("detail-evidence").label(),
-            Some("验收 PASS 6/6（验收者 opus 判定） ▾")
+            Some("PASS 6/6 验收者 opus 判定 ▾")
         );
-        assert_eq!(w.find("detail-cost").label(), Some("花费 $3.90"));
+        // Design A: the cost is a tile, once.
+        assert_eq!(w.find("detail-tile-cost").label(), Some("$3.90 花费"));
     });
 }
 
