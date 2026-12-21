@@ -9,6 +9,8 @@ import {
   newScenario,
   pickChildren,
   planMessage,
+  replyPattern,
+  type Answer,
 } from './scenario.ts';
 import type { Recorder, StepContext } from './steps.ts';
 
@@ -266,17 +268,19 @@ export async function runCliJourney(rec: Recorder, app: InstalledCli): Promise<v
       const reply = checkPrTurn(
         await askCaptain(app, ctx, prQuestion(marker), marker, CAPTAIN_PLAN_MS),
       );
-      if (!/merged/i.test(reply)) throw new Error(`Captain's reply does not say merged: ${reply}`);
+      // Captain answers in the person's reply language, so "merged" may come back as 已合并.
+      if (!/merged|已合并/i.test(reply)) {
+        throw new Error(`Captain's reply does not say merged: ${reply}`);
+      }
     },
   );
 
-  const screenHas = (token: string) => async () => {
+  // The agent's reply, not the brief: the brief's acceptance names the answer before it replies.
+  const screenHas = (a: Answer) => async () => {
     const text = ScreenSchema.parse(
       JSON.parse(await app.capi(['run', 'screen', runId, '--lines', '80', '--json'])),
     ).data.text;
-    return text.toLowerCase().includes(token.toLowerCase())
-      ? { done: text }
-      : { seen: text.slice(-1500) };
+    return replyPattern(a).test(text) ? { done: text } : { seen: text.slice(-1500) };
   };
 
   await rec.step(
@@ -291,9 +295,7 @@ export async function runCliJourney(rec: Recorder, app: InstalledCli): Promise<v
     async (ctx) => {
       runId = RunSchema.parse(JSON.parse(await capi(ctx, ['run', 'start', helloId, '--json']))).data
         .run.id;
-      ctx.note(
-        `$ capi run screen\n${await until('the answer', AGENT_REPLY_MS, screenHas(hello.want))}`,
-      );
+      ctx.note(`$ capi run screen\n${await until('the answer', AGENT_REPLY_MS, screenHas(hello))}`);
     },
   );
 
@@ -308,9 +310,7 @@ export async function runCliJourney(rec: Recorder, app: InstalledCli): Promise<v
     ['run-node'],
     async (ctx) => {
       await capi(ctx, ['run', 'send', runId, '--text', echoMessage(sc)]);
-      ctx.note(
-        `$ capi run screen\n${await until('the answer', AGENT_REPLY_MS, screenHas(echo.want))}`,
-      );
+      ctx.note(`$ capi run screen\n${await until('the answer', AGENT_REPLY_MS, screenHas(echo))}`);
     },
   );
 

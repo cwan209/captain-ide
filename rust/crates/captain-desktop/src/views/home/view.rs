@@ -74,7 +74,6 @@ impl Home {
         div().text_sm().text_color(Tone::Muted.hsla(cx)).child(text)
     }
 
-    /// Shows how a menu pick went, under the task table's heading.
     /// Shows how a menu pick went; a success goes after a while, as in the sidebar (it stayed up
     /// until Home was left and read as the task's state). A failure stays until the next pick.
     pub fn say(&mut self, text: String, failed: bool, cx: &mut Context<Self>) {
@@ -101,6 +100,9 @@ impl Home {
                 .id("home-notice")
                 .test_support()
                 .aria_label(SharedString::from(text.clone()))
+                .flex_1()
+                .min_w_0()
+                .truncate()
                 .text_sm()
                 .text_color(if err { Tone::Caution } else { Tone::Muted }.hsla(cx))
                 .child(text)
@@ -265,11 +267,17 @@ impl Render for Home {
                     .test_support()
                     .aria_label(t!("任务", "Tasks"))
                     .gap_1()
-                    .child(Self::heading(
-                        t!("任务（双击打开）", "Tasks (double-click to open)").to_owned(),
-                        cx,
-                    ))
-                    .children(self.notice(cx))
+                    // The notice sits beside the heading: a line of its own pushed the rows down
+                    // and back up when it went.
+                    .child(
+                        h_flex()
+                            .gap_3()
+                            .child(Self::heading(
+                                t!("任务（双击打开）", "Tasks (double-click to open)").to_owned(),
+                                cx,
+                            ))
+                            .children(self.notice(cx)),
+                    )
                     .children(rows)
                     .when(empty, |l| {
                         l.child(div().text_sm().text_color(Tone::Muted.hsla(cx)).child(t!(
