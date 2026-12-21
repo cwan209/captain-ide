@@ -24,6 +24,8 @@ use crate::{t, tf};
 
 /// Narrow enough for four cards beside a terminal-width pane; more wrap to the next row.
 pub(super) const CARD_MIN_W: f32 = 220.0;
+/// The action row's height with a pick button, so #0's row (no pick) lines up with the others.
+pub(super) const ACTIONS_H: f32 = 44.0;
 /// Wide enough for "Branch" and "Commit" in English without wrapping.
 const FACT_LABEL_W: f32 = 56.0;
 
@@ -255,6 +257,7 @@ impl TrialPage {
                 h_flex()
                     .gap_2()
                     .items_center()
+                    .min_h(px(ACTIONS_H))
                     .pt_3()
                     .border_t_1()
                     .border_color(Tone::Border.hsla(cx))

@@ -285,7 +285,7 @@ pub fn ui_menu(d: &Data, n: &Node) -> UiMenu {
         group = Some(e.item.group());
         m = m
             .item(e.item.id(), e.item.label(), Some(e.item.key()))
-            .disabled(e.disabled.is_some());
+            .disabled_because(e.disabled.map(str::to_owned));
         if let Some(c) = confirm(d, n, e.item) {
             m = m.confirm_with(c.text, c.button);
         }

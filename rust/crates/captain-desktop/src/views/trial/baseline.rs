@@ -7,7 +7,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, FontWeight, IntoElement, SharedString, TestSupportExt as _, div, px};
 
-use super::cards::{CARD_MIN_W, fact, muted, tone};
+use super::cards::{ACTIONS_H, CARD_MIN_W, fact, muted, tone};
 use super::labels::{Look, diff_label, verdict_label, whose_check};
 use super::model::{Baseline, Verify};
 use super::page::TrialPage;
@@ -102,6 +102,7 @@ impl TrialPage {
                 h_flex()
                     .gap_2()
                     .items_center()
+                    .min_h(px(ACTIONS_H))
                     .pt_3()
                     .border_t_1()
                     .border_color(Tone::Border.hsla(cx))

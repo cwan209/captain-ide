@@ -295,3 +295,15 @@ fn ticking_the_original_compares_a_variant_with_the_tasks_own_work() {
     assert_eq!(s.compared(), [0]);
     assert!(s.compare(0).is_empty() && s.diff.is_none());
 }
+
+#[test]
+fn the_started_note_goes_once_the_eval_ends() {
+    let mut s = opened();
+    let show_req = Req::Show {
+        trial: "tr_2".into(),
+    };
+    s.reply(&show_req, ok(show("running")));
+    s.notice = Some(Notice::Info("评测开始了".into()));
+    s.reply(&show_req, ok(show("done")));
+    assert_eq!(s.notice, None);
+}
