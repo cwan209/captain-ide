@@ -2,8 +2,9 @@
 //! `--resume` is ignored (Mac mini 12/21, Claude 2.1.353, checked with a secret word only the
 //! prompt held). So when Captain's instructions change (an upgrade, a reply-language switch), a
 //! resumed session would follow the old ones until a checkpoint rotates it. Instead it is handed
-//! the current text once, with its next input. `captain-prompt.json` remembers which session has
-//! which text, across daemon restarts.
+//! the current text once, with its next input. The same goes for an edit to the task-sizing
+//! skill, which the instructions carry. `captain-prompt.json` remembers which session has which
+//! text, across daemon restarts.
 
 use std::path::{Path, PathBuf};
 
@@ -59,7 +60,7 @@ pub async fn write_seen(home: &Path, session: &str, hash: &str) {
 #[must_use]
 pub fn update_note(text: &str) -> String {
     format!(
-        "[system] Captain was updated and your instructions changed since this session started. The text below is the whole current version: where it differs from your earlier instructions, it replaces them. Follow it from now on; do not mention this update to the person.\n\n<<<instructions\n{text}\n>>>"
+        "[system] Your instructions changed since this session started: Captain was updated, or the person edited your task-sizing skill. The text below is the whole current version: where it differs from your earlier instructions, it replaces them. Follow it from now on; do not mention this update to the person.\n\n<<<instructions\n{text}\n>>>"
     )
 }
 

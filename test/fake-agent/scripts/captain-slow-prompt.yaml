@@ -1,0 +1,6 @@
+# Captain whose input prompt appears seconds after SessionStart, as real Claude's does on a start
+# or a resume. Afterwards every message gets an echo.
+reply: 'Captain: {input}'
+steps:
+  - sleep: 4s
+  - stop: 'Hello, I am Captain.'

@@ -718,17 +718,11 @@ impl Supervisor {
                 };
                 // The Stop hook can land before the TUI has redrawn its prompt, so a send right
                 // after a turn ends waits briefly for the prompt instead of giving up at once.
-                let deadline = tokio::time::Instant::now() + self.opts.prompt_wait;
-                loop {
-                    let probe = lock(&m.view).screen.probe();
-                    if at_prompt(&probe) {
-                        break;
-                    }
-                    let gone = !self.get(run_id).is_some_and(|x| Arc::ptr_eq(&x, &m));
-                    if tokio::time::Instant::now() >= deadline || gone {
-                        return DeliverResult::NotAtPrompt;
-                    }
-                    tokio::time::sleep(Duration::from_millis(50)).await;
+                if !self
+                    .wait_for_prompt(run_id, at_prompt, self.opts.prompt_wait)
+                    .await
+                {
+                    return DeliverResult::NotAtPrompt;
                 }
                 if p.write(bytes.as_bytes()).is_ok() {
                     DeliverResult::Delivered
@@ -736,6 +730,31 @@ impl Supervisor {
                     DeliverResult::Failed
                 }
             }
+        }
+    }
+
+    /// True once the run's screen shows an empty input prompt, false at `within` or when the run
+    /// is gone.
+    pub async fn wait_for_prompt(
+        &self,
+        run_id: &str,
+        at_prompt: &(dyn Fn(&ScreenProbe) -> bool + Sync),
+        within: Duration,
+    ) -> bool {
+        let Some(m) = self.get(run_id) else {
+            return false;
+        };
+        let deadline = tokio::time::Instant::now() + within;
+        loop {
+            let probe = lock(&m.view).screen.probe();
+            if at_prompt(&probe) {
+                return true;
+            }
+            let gone = !self.get(run_id).is_some_and(|x| Arc::ptr_eq(&x, &m));
+            if tokio::time::Instant::now() >= deadline || gone {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
 

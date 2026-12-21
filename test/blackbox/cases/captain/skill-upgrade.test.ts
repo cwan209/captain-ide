@@ -95,7 +95,10 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
           .map((e) => String(e['text']));
       await until('the first message', () => inputs().length >= 1);
       expect(readFileSync(skill, 'utf8')).toBe(after);
-      expect(inputs()[0]?.includes(NEWEST)).toBe(after === CURRENT);
+      // Captain's instructions carry the skill's text as it is after the upgrade.
+      const args = (w.agentLog().find((e) => e.t === 'start')?.['args'] ?? []) as string[];
+      const instructions = args[args.indexOf('--append-system-prompt') + 1] ?? '';
+      expect(instructions.includes(NEWEST)).toBe(after === CURRENT);
     });
   },
 );
