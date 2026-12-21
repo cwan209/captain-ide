@@ -22,6 +22,7 @@ const EARLIER_DEFAULTS: &[&str] = &[
     "a1cbaf24400df99fefca1af336c72eff059154ceeb41327ad1daf8648adbd282",
     "b5c1adf838fa63312bc054e0303cbdf4f10e83c1d071d7a9d711ec526284f8f9",
     "c0da9f3bafe96f83cb0d9b71c598893516c1827343455cc55d3ad67efe422b26",
+    "d7cd14070e77d88eedc0d83e187745e6e44d75a861c5bf377738ac89deb655f4",
     "db2c95e0fa673c81f4aa9aed1d147b5e0fef74157d21e2c211d3983fe95de0e3",
 ];
 
@@ -167,20 +168,43 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "mine");
     }
 
-    /// Today's default with the leader handing-over paragraph swapped back for Captain's own
-    /// planning steps (`testdata/task_sizing_complex_1221.md`, Luke 12/21).
-    fn old_with_own_plans() -> String {
+    /// Today's default with the sizing rules swapped back for the ones that called any spec with
+    /// several parts complex (`testdata/task_sizing_sizes_1221.md`; the 12/21 benchmark split a
+    /// two-minute task into five workers).
+    fn old_with_part_sizing() -> String {
         let start = TASK_SIZING_SKILL
-            .find("Do: create the top-level task without `--phase`")
+            .find("## Simple: one task, run it now")
             .unwrap();
         let end = TASK_SIZING_SKILL
-            .find("### When the person split it themselves")
+            .find("Do: create the top-level task without `--phase`")
             .unwrap();
         format!(
             "{}{}{}",
             &TASK_SIZING_SKILL[..start],
-            include_str!("testdata/task_sizing_complex_1221.md"),
+            include_str!("testdata/task_sizing_sizes_1221.md"),
             &TASK_SIZING_SKILL[end..]
+        )
+        .replace(
+            "- When unsure whether one session is enough, propose simple and say why it might not be; the\n  person can still say 先做计划.\n",
+            "- When unsure, choose complex.\n",
+        )
+    }
+
+    /// The default before that with the leader handing-over paragraph swapped back for Captain's
+    /// own planning steps (`testdata/task_sizing_complex_1221.md`, Luke 12/21).
+    fn old_with_own_plans() -> String {
+        let sizes = old_with_part_sizing();
+        let start = sizes
+            .find("Do: create the top-level task without `--phase`")
+            .unwrap();
+        let end = sizes
+            .find("### When the person split it themselves")
+            .unwrap();
+        format!(
+            "{}{}{}",
+            &sizes[..start],
+            include_str!("testdata/task_sizing_complex_1221.md"),
+            &sizes[end..]
         )
     }
 
@@ -193,6 +217,11 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let p = task_sizing_path(home.path());
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        // The default as shipped until 12/21 11:00 UTC, when any spec with several parts was complex.
+        assert_eq!(
+            sha256_hex(old_with_part_sizing().as_bytes()),
+            "d7cd14070e77d88eedc0d83e187745e6e44d75a861c5bf377738ac89deb655f4"
+        );
         // The default as shipped until 12/21 07:00 UTC, when Captain built complex plans itself
         // instead of handing them to the tree's leader.
         let own = old_with_own_plans();
