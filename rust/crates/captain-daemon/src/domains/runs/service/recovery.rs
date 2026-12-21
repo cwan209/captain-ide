@@ -2,7 +2,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use captain_core::{AskKind, Confidence, Run, RunRecord, RunRole, RunState};
+use captain_core::{
+    AskKind, AskListParams, AskState, Confidence, Run, RunRecord, RunRole, RunState,
+};
 use serde_json::Value;
 
 use super::super::reaper::stuck_runs;
@@ -188,6 +190,8 @@ impl Runs {
                     if run.role == RunRole::Leader {
                         self.reroute_leader(&run.id, &next.id);
                     }
+                    // The note from the restart before, about the run now resumed again (#677).
+                    self.close_resume_notes(&run, "a later restart resumed it again");
                     if !lossless {
                         ask(if was == RunState::Idle {
                             format!(
@@ -215,6 +219,32 @@ impl Runs {
             }
         }
         report
+    }
+
+    /// Open notes saying a step may not have finished when `run` was resumed: moot once it has
+    /// carried on (a turn ended) or was resumed again (#677: one more piled up every restart).
+    pub(super) fn close_resume_notes(&self, run: &Run, reason: &str) {
+        let Some(task_id) = run.task_id.clone() else {
+            return;
+        };
+        let mark = format!("was resumed as {}, but the step", run.id);
+        let open = self
+            .store
+            .query(|c| {
+                c.ask_list(&AskListParams {
+                    task_id: Some(task_id),
+                    state: Some(AskState::Open),
+                    limit: Some(200),
+                    ..AskListParams::default()
+                })
+            })
+            .map(|l| l.items)
+            .unwrap_or_default();
+        for a in open {
+            if a.kind == AskKind::Interrupted && a.body.contains(&mark) {
+                self.dismiss(&a.id, reason);
+            }
+        }
     }
 
     /// The session could not be resumed (gone, corrupt): start fresh from the brief, and say so.

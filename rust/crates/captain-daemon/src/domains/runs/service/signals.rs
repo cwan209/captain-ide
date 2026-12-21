@@ -97,6 +97,9 @@ impl Runs {
             } = event
             {
                 self.note_turn_end(&id, *background_work, &at);
+                if run.resumed_from.is_some() {
+                    self.close_resume_notes(&run, "the resumed run carried on");
+                }
                 self.queue_used(&id);
                 if let Some(me) = self.me() {
                     let id = id.clone();
