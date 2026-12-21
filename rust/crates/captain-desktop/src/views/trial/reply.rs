@@ -44,8 +44,8 @@ pub(super) fn apply(
                 let started = v.get("trial").is_some_and(|t| !t.is_null());
                 s.notice = Some(Notice::Info(if started {
                     t!(
-                        "试验开始了：每个变体一个 worktree，跑完在这里比较",
-                        "Trial started: one worktree per variant; compare them here when done"
+                        "评测开始了：每个变体一个 worktree，跑完在这里比较",
+                        "Eval started: one worktree per variant; compare them here when done"
                     )
                     .into()
                 } else {
@@ -65,7 +65,7 @@ pub(super) fn apply(
         Req::Pick { .. } | Req::Stop { .. } => match result {
             Ok(v) => {
                 s.notice = Some(Notice::Info(if matches!(req, Req::Stop { .. }) {
-                    t!("试验停了", "Trial stopped").into()
+                    t!("评测停了", "Eval stopped").into()
                 } else {
                     if let Req::Pick {
                         trial,

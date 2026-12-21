@@ -1,4 +1,4 @@
-//! The task page's 试验 tab (line E, TECH_DESIGN §21): a leaf's model trials side by side,
+//! The task page's 评测 tab (line E, TECH_DESIGN §21): a leaf's model trials side by side,
 //! Eval launches with their estimate, diffs between variants, pick, stats. Rules and data are
 //! platform-free (Linux CI tests them); `page`/`view` are the GPUI side.
 

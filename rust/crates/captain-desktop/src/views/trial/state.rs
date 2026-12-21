@@ -65,14 +65,14 @@ pub struct TrialState {
 
 fn not_leaf() -> &'static str {
     t!(
-        "只能对叶子任务跑试验：有子任务的任务组合太多（§21.4）",
-        "Trials only run on leaf tasks: tasks with subtasks have too many combinations (§21.4)"
+        "只能对叶子任务跑评测：有子任务的任务组合太多（§21.4）",
+        "Evals only run on leaf tasks: tasks with subtasks have too many combinations (§21.4)"
     )
 }
 fn no_presets() -> &'static str {
     t!(
-        "没有配置试验预设（config.json 的 trials.presets）",
-        "No trial presets configured (trials.presets in config.json)"
+        "没有配置评测预设（config.json 的 trials.presets）",
+        "No eval presets configured (trials.presets in config.json)"
     )
 }
 
@@ -299,7 +299,7 @@ impl TrialState {
         let t = self
             .shown
             .as_ref()
-            .ok_or(t!("还没有试验", "No trials yet"))?;
+            .ok_or(t!("还没有评测", "No evals yet"))?;
         if t.state == "running" {
             return Err(t!(
                 "还有变体在跑：跑完（或停掉）再选",
