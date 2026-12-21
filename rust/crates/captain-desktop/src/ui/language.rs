@@ -97,12 +97,10 @@ pub fn save(file: &Path, language: Language) {
 /// "3 个文件" / "3 files" / "1 file".
 #[must_use]
 pub fn files(n: u64) -> String {
-    if !english() {
-        format!("{n} 个文件")
-    } else if n == 1 {
-        format!("{n} file")
+    if n == 1 {
+        crate::tf!("{n} 个文件", "{n} file")
     } else {
-        format!("{n} files")
+        crate::tf!("{n} 个文件", "{n} files")
     }
 }
 
