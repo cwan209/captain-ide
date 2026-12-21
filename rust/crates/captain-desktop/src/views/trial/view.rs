@@ -50,7 +50,9 @@ impl TrialPage {
                 super::labels::usd(p.remaining_usd?)
             ))
         });
+        // Wraps rather than pushing the Eval buttons past a narrow window's edge.
         h_flex()
+            .flex_wrap()
             .gap_2()
             .items_center()
             .child(
