@@ -30,8 +30,32 @@ alacritty_terminal = "0.26.0"
 # GPUI only builds where the app runs (macOS), or on Linux when asked with
 # RUSTFLAGS="--cfg captain_desktop_linux": CI's Linux job compiles only the platform-free logic.
 # gpui-kit pins the gpui family (`links = "gpui"` allows one copy per build); bump both in one PR.
+# The tree-sitter grammars colour the code tab and the diffs (file text and both diff sides); one per
+# language `views::code::tree::language` names. Each is a C build, so the list stays at common ones.
 [target.'cfg(any(target_os = "macos", captain_desktop_linux))'.dependencies]
-gpui-kit = "=1.0.0"
+gpui-kit = { version = "=1.0.0", features = [
+    "tree-sitter-bash",
+    "tree-sitter-c",
+    "tree-sitter-cpp",
+    "tree-sitter-css",
+    "tree-sitter-go",
+    "tree-sitter-html",
+    "tree-sitter-java",
+    "tree-sitter-javascript",
+    "tree-sitter-kotlin",
+    "tree-sitter-lua",
+    "tree-sitter-make",
+    "tree-sitter-markdown",
+    "tree-sitter-python",
+    "tree-sitter-ruby",
+    "tree-sitter-rust",
+    "tree-sitter-sql",
+    "tree-sitter-swift",
+    "tree-sitter-toml",
+    "tree-sitter-tsx",
+    "tree-sitter-typescript",
+    "tree-sitter-yaml",
+] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # The Dock badge (`app::dock`): GPUI has no API for it. Same versions gpui's macOS platform uses.

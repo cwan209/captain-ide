@@ -115,7 +115,7 @@ pub fn language(path: &str) -> Option<&'static str> {
     if name == "Dockerfile" {
         return Some("dockerfile");
     }
-    if name == "Makefile" {
+    if name == "Makefile" || name == "GNUmakefile" {
         return Some("make");
     }
     let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
@@ -124,19 +124,22 @@ pub fn language(path: &str) -> Option<&'static str> {
         "ts" | "mts" | "cts" => "typescript",
         "tsx" => "tsx",
         "js" | "mjs" | "cjs" | "jsx" => "javascript",
-        "py" => "python",
+        "py" | "pyi" => "python",
         "go" => "go",
-        "json" => "json",
+        "json" | "jsonc" => "json",
         "toml" => "toml",
         "yaml" | "yml" => "yaml",
-        "md" | "markdown" => "markdown",
+        "md" | "markdown" | "mdx" => "markdown",
         "sh" | "bash" | "zsh" => "bash",
         "html" | "htm" => "html",
-        "css" => "css",
+        "css" | "scss" => "css",
         "sql" => "sql",
         "c" | "h" => "c",
-        "cc" | "cpp" | "hpp" => "cpp",
+        "cc" | "cpp" | "cxx" | "hpp" | "hxx" => "cpp",
         "java" => "java",
+        "kt" | "kts" => "kotlin",
+        "lua" => "lua",
+        "rb" => "ruby",
         "swift" => "swift",
         _ => return None,
     })

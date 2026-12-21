@@ -1,12 +1,14 @@
 //! The task page's code tab: the node's changed files on the left; on the right one file's diff
 //! (gpui-kit `Diff`, split or unified, its default red/green: Luke 12/20) or, for a task without a
-//! repository, the file's text. An unmerged subtask's row moves the page to that subtask.
+//! repository, the file's text in a read-only editor. Both colour code by language (tree-sitter,
+//! the theme's light or dark palette). An unmerged subtask's row moves the page to that subtask.
 //! The task page (line P) embeds this with [`CodeView::new`] and [`CodeView::set_task`].
 
 use std::time::Instant;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{Diff, DiffFile, DiffMode, DiffState};
+use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{Entity, SharedString, Subscription, TestSupportExt as _, div, px};
@@ -14,6 +16,7 @@ use serde_json::Value;
 
 use super::model::{Body, ReadResult, Row, diff_call, parse, read_call};
 use super::state::CodeState;
+use super::tree::language;
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
@@ -31,6 +34,8 @@ enum Shown {
     Text {
         path: String,
         body: Body,
+        /// Made at the first render, which has the window an editor needs.
+        editor: Option<Entity<EditorState>>,
     },
     Error(SharedString),
 }
@@ -126,6 +131,7 @@ impl CodeView {
                     Ok(r) => Shown::Text {
                         path,
                         body: r.body(),
+                        editor: None,
                     },
                     Err(e) => Shown::Error(e.body.message.into()),
                 };
@@ -288,6 +294,25 @@ impl CodeView {
             .children(rows)
     }
 
+    fn ensure_editor(&mut self, window: &mut gpui_kit::Window, cx: &mut Context<Self>) {
+        if let Shown::Text {
+            path,
+            body: Body::Text(text),
+            editor: editor @ None,
+        } = &mut self.shown
+        {
+            let lang = language(path).unwrap_or("text");
+            let text = text.clone();
+            *editor = Some(cx.new(|cx| {
+                EditorState::new(window, cx)
+                    .language(lang)
+                    .line_number(true)
+                    .soft_wrap(false)
+                    .default_value(text)
+            }));
+        }
+    }
+
     fn detail(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let body = match &self.shown {
             Shown::Nothing => div()
@@ -309,20 +334,22 @@ impl CodeView {
                 .child(n.clone())
                 .into_any_element(),
             Shown::Text {
-                body: Body::Text(t),
+                body: Body::Text(_),
+                editor,
                 ..
             } => div()
                 .id("code-text")
                 .test_support()
                 .aria_label("文件内容")
                 .size_full()
-                .overflow_scroll()
-                .p_3()
                 .font_family(crate::ui::mono(cx))
-                .whitespace_nowrap()
                 .text_sm()
-                .text_color(Tone::Text.hsla(cx))
-                .child(t.clone())
+                .children(editor.as_ref().map(|e| {
+                    Editor::new(e)
+                        .readonly(true)
+                        .bordered(false)
+                        .h(gpui_kit::relative(1.))
+                }))
                 .into_any_element(),
             Shown::Patch { state, .. } => div()
                 .id("code-diff")
@@ -365,7 +392,12 @@ impl CodeView {
 }
 
 impl Render for CodeView {
-    fn render(&mut self, _: &mut gpui_kit::Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(
+        &mut self,
+        window: &mut gpui_kit::Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        self.ensure_editor(window, cx);
         h_flex()
             .id("code")
             .size_full()
