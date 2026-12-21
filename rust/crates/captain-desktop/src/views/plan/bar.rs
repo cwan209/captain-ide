@@ -1,7 +1,7 @@
 //! The red "计划等你批准" bar across the top of the plan tab (TUI review card, #138): the only red
 //! on the page, because it is the one thing waiting on the person.
 
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, SharedString, TestSupportExt as _, div};
 
@@ -20,8 +20,32 @@ const APPROVE_KEY: &str = if cfg!(target_os = "macos") {
 };
 
 impl PlanPage {
+    /// A plan check still reading this tree: the daemon refuses approval until it reports (#806),
+    /// so the bar says so instead of offering a button that fails.
+    pub(super) fn checking(&self, cx: &Context<Self>) -> bool {
+        let d = self.store.read(cx).data();
+        d.runs.values().any(|r| {
+            r.purpose.as_deref() == Some("plan_check")
+                && r.ended_at.is_none()
+                && r.task_id
+                    .as_deref()
+                    .is_some_and(|t| d.root_of(t) == self.data.root_id)
+        })
+    }
+
     pub(super) fn bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let b = bar(&self.data)?;
+        let mut b = bar(&self.data)?;
+        let checking = self.checking(cx);
+        if checking {
+            b.lines.insert(
+                1,
+                t!(
+                    "计划检查进行中：检查报告后才能批准，它的意见会出现在评论里",
+                    "A plan check is still running: approve once it reports; its findings show as comments"
+                )
+                .to_owned(),
+            );
+        }
         let red = Tone::NeedsYou.hsla(cx);
         let approve = b.approve.clone();
         let ask = b.ask_id.clone();
@@ -59,6 +83,7 @@ impl PlanPage {
                 .child(parts::with_keys(
                     "plan-approve-keys",
                     parts::primary("plan-approve", t!("批准并开始", "Approve and start"))
+                        .disabled(checking)
                         .on_click(cx.listener(move |p, _, _, cx| p.run(approve.clone(), cx))),
                     t!(
                         "批准这份计划，开始跑",
