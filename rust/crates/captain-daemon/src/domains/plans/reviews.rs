@@ -27,7 +27,9 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::comments::CommentRouting;
-use super::{PLAN_REVIEW_SEND_BACK, is_live_node, top_of};
+use super::{PLAN_REVIEW_SEND_BACK, is_live_node, planner, top_of};
+use captain_adapters::Origin;
+
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::text::utf16_prefix;
@@ -110,7 +112,7 @@ impl PlanReviews {
                 .into_iter()
                 .find(|a| a.state == AskState::Open);
             let by_person = drafted_by_person(c, &tree.root.task.id)?;
-            if call.caller.actor == "captain" && !by_person && lacks_prose(c, &tree.root.task.id)? {
+            if call.caller.actor != "user" && !by_person && lacks_prose(c, &tree.root.task.id)? {
                 let id = short_id(&tree.root.task.id);
                 return Err(CaptainError::new(
                     ErrorCode::Validation,
@@ -171,12 +173,16 @@ impl PlanReviews {
         })
     }
 
-    /// The end of a Captain turn: a changed, unsubmitted Captain draft gets a reminder the first
-    /// time and its review the next. Returns the reminders to send.
-    fn file_missing(&self) -> Result<Vec<String>, CaptainError> {
+    /// The end of a planner's turn (Captain's, or with `leader` the run writing a draft tree's
+    /// plan): a changed, unsubmitted draft of its own gets a reminder the first time and its
+    /// review the next. Returns the reminders to send.
+    fn file_missing(&self, leader: Option<&str>) -> Result<Vec<String>, CaptainError> {
         let due: Vec<DraftTree> = self.store.query(|c| {
             let mut due = Vec::new();
             for tree in draft_roots(c)?.into_values() {
+                if planner(c, &tree.root.task.id)?.as_deref() != leader {
+                    continue;
+                }
                 // The net is for Captain's plans; a person's own draft is reviewed when they
                 // submit it.
                 if drafted_by_person(c, &tree.root.task.id)? {
@@ -424,14 +430,20 @@ impl PlanReviews {
                  to put it back in their Needs you. Do not approve it yourself.",
                 short_id(&root.task.id)
             ));
-            Ok(Some((root.task.id, text.join("\n"))))
+            let to = planner(c, &root.task.id)?;
+            Ok(Some((root.task.id, to, text.join("\n"))))
         })?;
-        let Some((root_id, text)) = text else {
+        let Some((root_id, to, text)) = text else {
             return Ok(());
         };
         self.comments.discard_for(&root_id);
-        if let Err(err) = self.rt.run_control().relay_to_captain(&text).await {
-            tracing::warn!(ask = ask_id, error = %err, "could not tell Captain about a sent-back plan");
+        let rc = self.rt.run_control();
+        let sent = match &to {
+            Some(run) => rc.send_to_run(run, &text, Origin::System).await.map(|_| ()),
+            None => rc.relay_to_captain(&text).await,
+        };
+        if let Err(err) = sent {
+            tracing::warn!(ask = ask_id, error = %err, "could not hand a sent-back plan to its planner");
         }
         Ok(())
     }
@@ -530,7 +542,10 @@ fn draft_roots(c: &Core) -> Result<HashMap<String, DraftTree>, CaptainError> {
         let Some(root) = nodes.get(&top) else {
             continue;
         };
-        if !is_live_node(root) || led.contains(&root.task.id) || out.contains_key(&top) {
+        // A leader on an approved tree approves Captain's drafts under it; a leader on a draft
+        // tree is writing its plan, which the person reviews like Captain's.
+        let leads_run = led.contains(&root.task.id) && root.task.phase == TaskPhase::Approved;
+        if !is_live_node(root) || leads_run || out.contains_key(&top) {
             continue;
         }
         if n.task.phase == TaskPhase::Draft && is_live_node(n) {
@@ -658,20 +673,31 @@ impl Domain for PlanReviews {
         });
         let me = Arc::clone(&self);
         let on_run = self.rt.bus.on(move |RunChanged(run): &RunChanged| {
-            if run.role == RunRole::Captain && run.state == RunState::Idle {
-                let me = Arc::clone(&me);
-                tokio::spawn(async move {
-                    let reminders = me.file_missing().unwrap_or_else(|err| {
-                        tracing::warn!(error = %err, "could not file plan reviews");
-                        Vec::new()
-                    });
-                    for text in reminders {
-                        if let Err(err) = me.rt.run_control().notify_captain(&text).await {
-                            tracing::warn!(error = %err, "could not remind Captain to submit a plan");
-                        }
-                    }
-                });
+            let leader = match run.role {
+                RunRole::Captain => None,
+                RunRole::Leader if run.task_id.is_some() => Some(run.id.clone()),
+                _ => return,
+            };
+            if run.state != RunState::Idle {
+                return;
             }
+            let me = Arc::clone(&me);
+            tokio::spawn(async move {
+                let reminders = me.file_missing(leader.as_deref()).unwrap_or_else(|err| {
+                    tracing::warn!(error = %err, "could not file plan reviews");
+                    Vec::new()
+                });
+                let rc = me.rt.run_control();
+                for text in reminders {
+                    let sent = match &leader {
+                        Some(run) => rc.send_to_run(run, &text, Origin::System).await.map(|_| ()),
+                        None => rc.notify_captain(&text).await,
+                    };
+                    if let Err(err) = sent {
+                        tracing::warn!(error = %err, "could not remind a planner to submit a plan");
+                    }
+                }
+            });
         });
         self.subs
             .lock()
