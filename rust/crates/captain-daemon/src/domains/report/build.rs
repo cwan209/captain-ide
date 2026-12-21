@@ -312,6 +312,7 @@ pub fn build_run(input: &RunInput, now: i64, max_segments: usize) -> (ReportRun,
     totals.cost_usd = run.cost_usd.unwrap_or(0.0);
     totals.cost_is_estimate = run.cost_is_estimate || run.cost_usd.is_none();
     let total_weight = totals.tokens.weight();
+    let (startup, rewarm) = super::startup::startup_of(&segs, &totals, run.cost_usd);
     let mut shown = segs.clone();
     let merged = merge_down(&mut shown, max_segments.max(10));
     let segments = shown
@@ -350,6 +351,8 @@ pub fn build_run(input: &RunInput, now: i64, max_segments: usize) -> (ReportRun,
         } else {
             Source::Events
         },
+        startup,
+        rewarm,
         totals,
         segments,
         segments_merged: merged,

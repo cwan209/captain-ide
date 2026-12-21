@@ -67,6 +67,31 @@ export const ReportTotalsSchema = z.object({
 });
 export type ReportTotals = z.infer<typeof ReportTotalsSchema>;
 
+/**
+ * A session's first model call (1.34.0): the prompt every session reads before it does anything
+ * (Claude Code's own prompt, tool definitions, skills, settings, the role prompt and the brief).
+ * `warm`: most of it was read from a cache another session wrote, so it cost little.
+ */
+export const ReportStartupSchema = z.object({
+  tokens: ReportTokensSchema,
+  /** Its share of the run's cost by token price weight: an estimate. */
+  costUsd: z.number().nonnegative().nullable(),
+  warm: z.boolean(),
+});
+export type ReportStartup = z.infer<typeof ReportStartupSchema>;
+
+/**
+ * Later model calls that wrote the session's context to the cache again because the cache had
+ * expired (a long wait between turns), instead of reading it (1.34.0).
+ */
+export const ReportRewarmSchema = z.object({
+  calls: z.int().positive(),
+  /** Tokens written again that a warm cache would have read. */
+  tokens: z.int().nonnegative(),
+  costUsd: z.number().nonnegative().nullable(),
+});
+export type ReportRewarm = z.infer<typeof ReportRewarmSchema>;
+
 export const ReportRunSchema = z.object({
   runId: RunIdSchema,
   taskId: TaskIdSchema.nullable(),
@@ -82,6 +107,9 @@ export const ReportRunSchema = z.object({
   segments: z.array(ReportSegmentSchema),
   /** Segments merged away by `maxSegmentsPerRun`. */
   segmentsMerged: z.int().nonnegative(),
+  /** Null when the run made no model call that the report could read. */
+  startup: ReportStartupSchema.nullable().optional(),
+  rewarm: ReportRewarmSchema.nullable().optional(),
 });
 export type ReportRun = z.infer<typeof ReportRunSchema>;
 
@@ -115,6 +143,20 @@ export const ReportHintSchema = z.object({
 });
 export type ReportHint = z.infer<typeof ReportHintSchema>;
 
+/** Runs of one role across the tree, plan checks apart (1.34.0). */
+export const ReportRoleSchema = z.object({
+  role: RoleSchema,
+  /** Plan-check runs: a leader-role run that read the plan before any work. */
+  planCheck: z.boolean(),
+  runs: z.int().nonnegative(),
+  tokens: ReportTokensSchema,
+  costUsd: z.number().nonnegative(),
+  costIsEstimate: z.boolean(),
+  startupUsd: z.number().nonnegative(),
+  rewarmUsd: z.number().nonnegative(),
+});
+export type ReportRole = z.infer<typeof ReportRoleSchema>;
+
 export const TaskReportSchema = z.object({
   rootId: TaskIdSchema,
   generatedAt: TimestampSchema,
@@ -122,5 +164,9 @@ export const TaskReportSchema = z.object({
   tasks: z.array(ReportTaskSchema),
   runs: z.array(ReportRunSchema),
   hints: z.array(ReportHintSchema),
+  /** The tree's plan checks: planning, kept out of `tasks` and `runs` (1.34.0). */
+  planning: ReportTotalsSchema.nullable().optional(),
+  /** Cost by role, plan checks included, largest first (1.34.0). */
+  byRole: z.array(ReportRoleSchema).optional(),
 });
 export type TaskReport = z.infer<typeof TaskReportSchema>;
