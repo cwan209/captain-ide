@@ -455,6 +455,15 @@ impl TrialState {
             .shown
             .as_ref()
             .is_some_and(|old| old.trial == t.trial && *old != t);
+        let ended = self
+            .shown
+            .as_ref()
+            .is_some_and(|old| old.trial == t.trial && old.state == "running")
+            && t.state != "running";
+        // "Eval started…" is stale once it has ended (Mac mini 12/21); errors stay.
+        if ended && matches!(self.notice, Some(Notice::Info(_))) {
+            self.notice = None;
+        }
         self.shown = Some(t);
         if moved {
             vec![Req::Presets]
