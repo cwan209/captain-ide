@@ -21,6 +21,10 @@ pub struct ChatRow {
     pub ok: Option<bool>,
 }
 
+/// Unanswered turns carried across a restart ([`Chat::waiting`]).
+#[derive(Debug, Default)]
+pub struct Waiting(Vec<Turn>);
+
 #[derive(Debug, Clone)]
 struct Turn {
     id: String,
@@ -150,6 +154,27 @@ impl Chat {
                 })
             })
             .collect()
+    }
+
+    /// Inputs written but not answered, kept whole (ids, wire text) so a restart that writes the
+    /// same prompt again answers them under their own turns: see [`Self::rewait`].
+    #[must_use]
+    pub fn waiting(&self) -> Waiting {
+        let mut turns: Vec<Turn> = Vec::new();
+        if let Some(c) = &self.current
+            && !self.current_is_pending()
+        {
+            turns.push(c.clone());
+        }
+        turns.extend(self.pending.iter().cloned());
+        Waiting(turns)
+    }
+
+    /// After a [`Self::reset`] for a restart that sends the same prompt (the trust card's yes,
+    /// #699): without its turn the prompt read as an unknown input and showed twice, the
+    /// task-sizing skill appended, as the person's words (Mac mini 12/21).
+    pub fn rewait(&mut self, w: Waiting) {
+        self.pending.extend(w.0);
     }
 
     /// Captain's process went away: nothing pending will be answered by it.
@@ -467,6 +492,22 @@ mod tests {
         let rows = c.on_event(&ended(Some("final")));
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].turn_id, turn);
+    }
+
+    #[test]
+    fn a_restart_with_the_same_prompt_answers_the_waiting_turn() {
+        let mut c = Chat::default();
+        let (turn, wire, _) = c.input(Origin::User, "你好", Some("[system] skill"));
+        let kept = c.waiting();
+        c.reset();
+        c.rewait(kept);
+        assert!(
+            c.on_event(&input(&format!("prime\n\n{wire}"), false))
+                .is_empty()
+        );
+        let rows = c.on_event(&ended(Some("hello")));
+        assert_eq!(rows[0].turn_id, turn);
+        assert_eq!(c.pending_turns(), 0);
     }
 
     #[test]
