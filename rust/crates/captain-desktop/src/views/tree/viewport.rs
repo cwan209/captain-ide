@@ -28,6 +28,9 @@ pub const MAX_SCALE: f32 = 2.0;
 /// Fitting never shrinks past readable titles: below this a wide tree is all shapes (Mac mini, 31
 /// nodes fitted to 25%), so a bigger tree fits what it can and is panned.
 pub const FIT_MIN_SCALE: f32 = 0.5;
+/// A small tree grows this far to fill the canvas (#658: three boxes in a corner at 100%, the
+/// rest empty) but no more: past it boxes only look bloated.
+pub const FIT_MAX_SCALE: f32 = 1.5;
 
 /// How much of a box to draw: text stops being readable below about half size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,12 +128,16 @@ impl Viewport {
         self.origin.1 = self.origin.1.clamp(lo.1, hi.1.max(lo.1));
     }
 
-    /// Scales so all of `content` fits (never above 1 nor below [`FIT_MIN_SCALE`]), top-left
-    /// aligned.
+    /// Scales so all of `content` fits (within [`FIT_MIN_SCALE`]..[`FIT_MAX_SCALE`]). A tree
+    /// that fits is centred; a bigger one starts at its top-left.
     pub fn fit(&mut self, content: (f32, f32)) {
         let s = (self.size.0 / content.0.max(1.0)).min(self.size.1 / content.1.max(1.0));
-        self.scale = s.clamp(FIT_MIN_SCALE, 1.0);
-        self.origin = (0.0, 0.0);
+        self.scale = s.clamp(FIT_MIN_SCALE, FIT_MAX_SCALE);
+        let v = self.visible();
+        self.origin = (
+            ((content.0 - v.w) / 2.0).min(0.0),
+            ((content.1 - v.h) / 2.0).min(0.0),
+        );
     }
 
     /// Scrolls the least that brings `r` (content) into view; its top-left wins when it can't fit.
@@ -237,7 +244,7 @@ mod tests {
     }
 
     #[test]
-    fn fit_shows_the_whole_tree_without_enlarging_a_small_one() {
+    fn fit_shows_the_whole_tree_and_centres_a_small_one() {
         let mut v = Viewport {
             size: (400.0, 300.0),
             ..Viewport::default()
@@ -248,8 +255,20 @@ mod tests {
         v.fit((1600.0, 600.0));
         assert!((v.scale - FIT_MIN_SCALE).abs() < f32::EPSILON);
         assert_eq!(v.detail(), Detail::Title);
+        assert_eq!(v.origin, (0.0, 0.0));
+        // Small: grows to fill, no more than FIT_MAX_SCALE, and sits in the middle.
         v.fit((100.0, 100.0));
-        assert!((v.scale - 1.0).abs() < f32::EPSILON);
+        assert!((v.scale - FIT_MAX_SCALE).abs() < f32::EPSILON);
         assert_eq!(v.detail(), Detail::Full);
+        let s = v.to_screen(Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 100.0,
+            h: 100.0,
+        });
+        assert!((s.x + s.w / 2.0 - 200.0).abs() < 0.01, "{s:?}");
+        assert!((s.y + s.h / 2.0 - 150.0).abs() < 0.01, "{s:?}");
+        v.fit((300.0, 100.0));
+        assert!((v.scale - 400.0 / 300.0).abs() < 0.001);
     }
 }
