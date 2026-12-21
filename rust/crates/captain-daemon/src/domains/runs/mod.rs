@@ -442,11 +442,17 @@ impl Domain for RunsDomain {
             } else {
                 Origin::Agent
             };
-            let outcome = me.runs.send_to_run(&p.id, &p.text, origin).await?;
+            // The person and Captain can write to a run that ended: its session is resumed.
+            let (outcome, run_id) = if matches!(call.caller.kind, Role::User | Role::Captain) {
+                me.runs.send_or_resume(&p.id, &p.text, origin).await?
+            } else {
+                let o = me.runs.send_to_run(&p.id, &p.text, origin).await?;
+                (o, p.id.clone())
+            };
             // Dogfood #302/#343: noted on the task, and a check of the task stops.
             if origin == Origin::User {
                 me.store_rt().bus.emit(&PersonTyped {
-                    run_id: p.id.clone(),
+                    run_id,
                     text: p.text.clone(),
                     sent: true,
                 });
@@ -570,6 +576,10 @@ impl RunControl for RunsDomain {
         origin: Origin,
     ) -> BoxFuture<'a, Result<SendOutcome, CaptainError>> {
         Box::pin(self.runs.send_to_run(run_id, text, origin))
+    }
+
+    fn is_follow_up(&self, run_id: &str) -> bool {
+        self.runs.is_follow_up(run_id)
     }
 
     fn is_awaiting_approval(&self, ask_id: &str) -> bool {

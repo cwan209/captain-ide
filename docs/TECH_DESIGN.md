@@ -1079,6 +1079,18 @@ daemon 是 pty 主端的持有者。daemon 进程一死，所有 pty 主端关�
   实现（#22）：上一个 epoch 没有记下正常退出就算一次崩溃，记在 `meta.crash_times`；安全模式下对账照做（杀残留进程），
   但不恢复，每个中断的 run 留一条 `interrupted` ask，`run.start` 被拒；`capi daemon restart` 正常重启后退出安全模式。
 
+#### 7.5.1 给已结束的 run 发消息（Luke 12/21，Rust daemon）
+
+任务完成后 worker 会被停掉，但会话还在盘上。用户或 Captain 对它 `run.send`，daemon 就 `--resume` 出新 run，把消息作为首条
+prompt。能做什么只由任务状态决定，不猜消息是提问还是派活：
+
+- 任务是 `done`/`cancelled`：只读会话（follow-up）。没有 Edit/Write，cwd 只读，`dontAsk`（不受 `agents.permissionMode` 影响），
+  不能出沙箱，daemon 拒绝它的所有写方法；任务状态不变。空闲 10 分钟后结束，下一条消息再恢复。
+- 任务是 `todo`（用户先重新打开）：正常权限，做完照常 `verify`。还开着的只读会话先结束。整棵树重开时由 leader 接消息，子任务都
+  已完成这件事不会马上触发重新验收。
+- `verify`、`blocked`、已归档：不恢复，返回 conflict。
+- 恢复不了：开新会话，首条消息是任务 brief、去哪里看之前做了什么、以及用户的消息，并要求它说明自己是新会话。不留 ask。
+
 ### 7.6 daemon 升级（agent 在跑时）
 
 现实约束：**替换 daemon 进程 = 关掉所有 pty 主端**。Node 没有可靠的跨进程交接 pty fd 的方式，

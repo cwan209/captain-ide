@@ -1,0 +1,248 @@
+//! The person writes to an agent whose run has ended (Luke 12/21: "Once a task is marked done, no
+//! way to send message to it"). Its session is on disk, so the message resumes it.
+//!
+//! The task's state alone decides what the session may do, so the person can tell beforehand:
+//! while the task is finished it only answers (a *follow-up*: read-only, and the task stays
+//! finished); once the task is back to todo it works again, and is verified again. Nothing guesses
+//! from the message's words whether it is a question or more work.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use captain_adapters::Origin;
+use captain_core::domains::runs::RunListParams;
+use captain_core::domains::tasks::SetLeaderParams;
+use captain_core::{Run, RunRole, RunState, Task, TaskIntent};
+use captain_protocol::{CaptainError, ErrorCode};
+
+use super::{Runs, conflict, lock, task_brief};
+use crate::run_control::{Resume, SendOutcome, StartRunRequest, StopOptions};
+
+/// An idle follow-up is ended after this long: the next message resumes it again.
+const FOLLOW_UP_IDLE_MS: i64 = 10 * 60_000;
+
+const fn finished(i: TaskIntent) -> bool {
+    matches!(i, TaskIntent::Done | TaskIntent::Cancelled)
+}
+
+/// Who a message is from, in the words the agent reads.
+const fn author(origin: Origin) -> &'static str {
+    match origin {
+        Origin::User => "The person",
+        _ => "Captain",
+    }
+}
+
+/// What the resumed session is told, with the message itself last.
+fn note(task: &Task, role: RunRole, origin: Origin, text: &str) -> String {
+    let who = author(origin);
+    let id = &task.id;
+    if finished(task.intent) {
+        let state = task.intent.as_str();
+        return format!(
+            "[captain] This task is {state}. {who} has a message about it, below. Answer it here, in the language it is written in. This session is read-only: you cannot change files, commit, push or change the task, and the task stays {state}. If the message asks for changes, do not try to make them: say briefly what you would do, and that sending it with the button \"重新打开并发送\" (Reopen and send) under this terminal lets you do it.\n\n{who} writes:\n{text}"
+        );
+    }
+    let job = if role == RunRole::Leader {
+        format!(
+            "You lead this task again. Add a subtask for each piece of work the message asks for (`capi task new <title> --parent {id} --phase draft …`, then `capi plan approve` each new one: this task is approved already); Captain starts them and has the task verified once they are done. If the message needs no work, answer it, then hand the task over as it is: `capi task set {id} --intent verify --expect-version <n>`."
+        )
+    } else {
+        format!(
+            "You are its worker again and may change files. Do what the message asks, commit it, then hand the task over to be verified: `capi task set {id} --intent verify --expect-version <n>` (`capi task get {id}` shows the version)."
+        )
+    };
+    format!(
+        "[captain] This task is open again (todo). If this session was read-only before, it no longer is. {job}\n\n{who} writes:\n{text}"
+    )
+}
+
+/// The first message of a new session, when the old one cannot be resumed.
+fn fresh_brief(task: &Task, note: &str) -> String {
+    let brief = task_brief(&task.title, &task.brief, &task.acceptance);
+    let id = &task.id;
+    format!(
+        "{brief}\n\n## Read this first\n\nThe session that worked on this task could not be resumed, so you are a new one and its conversation is not in your context. Say so in one line when you answer. The brief above is what it was given; do not simply start on it. See what was done first: `capi task history {id}`, and the git log and files in this directory.\n\n{note}"
+    )
+}
+
+impl Runs {
+    /// A session that only answers about a finished task.
+    #[must_use]
+    pub fn is_follow_up(&self, run_id: &str) -> bool {
+        lock(&self.st).follow_ups.contains(run_id)
+    }
+
+    /// `run.send` from the person or Captain. Beside the outcome: the run whose history says so.
+    pub async fn send_or_resume(
+        self: &Arc<Self>,
+        r: &str,
+        text: &str,
+        origin: Origin,
+    ) -> Result<(SendOutcome, String), CaptainError> {
+        let run = self.get(r)?;
+        let Some(task) = self.answers_for(&run)? else {
+            return Ok((self.send_to_run(&run.id, text, origin).await?, run.id));
+        };
+        // One at a time: two quick messages must not resume one session twice.
+        let _one = self.reviving.lock().await;
+        let same_role: Vec<Run> = self
+            .list(&RunListParams {
+                task_id: Some(task.id.clone()),
+                limit: Some(200),
+                ..RunListParams::default()
+            })?
+            .items
+            .into_iter()
+            .filter(|r| r.role == run.role && r.trial_id.is_none())
+            .collect();
+        // An older message box may still name the run this one was resumed from.
+        let mut last = run.clone();
+        while let Some(next) = same_role
+            .iter()
+            .find(|r| r.resumed_from.as_deref() == Some(last.id.as_str()))
+        {
+            last = next.clone();
+        }
+        let up = |r: &Run| r.state.is_live() || r.state == RunState::Queued;
+        if up(&last) {
+            // Right access for the task's state: the message goes to the running session. Else it
+            // is a worker being stopped because the task just finished, or a read-only session of
+            // a task that was reopened: it is resumed with the other access.
+            if self.is_follow_up(&last.id) == finished(task.intent) {
+                return Ok((self.send_to_run(&last.id, text, origin).await?, last.id));
+            }
+            let opts = StopOptions {
+                finished: true,
+                ..StopOptions::default()
+            };
+            last = self.stop_run(&last.id, opts).await?;
+        }
+        if let Some(busy) = same_role.iter().find(|r| r.id != last.id && up(r)) {
+            return Err(conflict(format!(
+                "run {} has ended and {} already has a {} running ({})",
+                run.id,
+                task.id,
+                busy.role.as_str(),
+                busy.id
+            ))
+            .with_hint(format!("send it to {}", busy.id)));
+        }
+        self.revive(&last, &task, text, origin).await?;
+        // The note of what the person said stays on the run they wrote to: said to the new one,
+        // it would read as the person directing a session at work, which is never reminded to
+        // hand its task over.
+        Ok((SendOutcome::Queued, run.id))
+    }
+
+    /// The task of a run that may be written to after it ended, if this message may do that.
+    fn answers_for(&self, run: &Run) -> Result<Option<Task>, CaptainError> {
+        if !matches!(run.role, RunRole::Worker | RunRole::Leader) || run.trial_id.is_some() {
+            return Ok(None);
+        }
+        let Some(id) = &run.task_id else {
+            return Ok(None);
+        };
+        let task = self.store.query(|c| c.task_get(id))?.task.task;
+        // A blocked task is paused by the person, one in verify is being judged: neither starts
+        // an agent behind their back.
+        let open = task.archived_at.is_none()
+            && (finished(task.intent) || task.intent == TaskIntent::Todo);
+        Ok(open.then_some(task))
+    }
+
+    async fn revive(
+        self: &Arc<Self>,
+        prev: &Run,
+        task: &Task,
+        text: &str,
+        origin: Origin,
+    ) -> Result<(), CaptainError> {
+        if self.opts.safe_mode {
+            return Err(CaptainError::new(
+                ErrorCode::DaemonUnavailable,
+                "daemon is in safe mode after repeated crashes: it starts no runs",
+            )
+            .with_hint("read its log in ~/.captain/logs, then `capi daemon restart`"));
+        }
+        let note = note(task, prev.role, origin, text);
+        let brief = fresh_brief(task, &note);
+        let resumable = prev.session_ref.is_some()
+            && Path::new(&prev.cwd).is_dir()
+            && self
+                .adapters
+                .get(&prev.adapter)
+                .is_some_and(|a| a.capabilities().resume);
+        let mut req = StartRunRequest::new(&task.id, prev.role, brief.clone(), prev.model.clone());
+        req.effort.clone_from(&prev.effort);
+        req.follow_up = finished(task.intent);
+        req.resume = resumable.then(|| Resume {
+            from: prev.id.clone(),
+            note: Some(note),
+        });
+        let next = self.start_run(req, "system").await?;
+        tracing::info!(
+            from = prev.id,
+            to = next.id,
+            resumable,
+            "ended run written to"
+        );
+        self.lead(&next);
+        if resumable {
+            lock(&self.st).written_to.insert(next.id.clone());
+            if next.state == RunState::Exited {
+                self.resume_failed(next, brief).await;
+            } else {
+                let deadline = self.rt.clock.now_ms() + self.opts.resume_grace_ms;
+                lock(&self.st)
+                    .resuming
+                    .insert(next.id.clone(), (deadline, brief));
+            }
+        }
+        Ok(())
+    }
+
+    /// Records a leader's new run on its task at once, so the task page shows its terminal.
+    pub(super) fn lead(&self, run: &Run) {
+        let (RunRole::Leader, Some(task)) = (run.role, &run.task_id) else {
+            return;
+        };
+        let p = SetLeaderParams {
+            id: task.clone(),
+            run_id: run.id.clone(),
+        };
+        if let Err(err) = self
+            .store
+            .command_as("system", |c, ctx| c.task_set_leader(ctx, &p))
+        {
+            tracing::warn!(task, error = %err, "could not record a resumed leader");
+        }
+    }
+
+    /// Ends follow-ups nobody wrote to for a while: an idle Claude still holds memory.
+    pub(super) fn end_idle_follow_ups(&self) {
+        let ids: Vec<String> = lock(&self.st).follow_ups.iter().cloned().collect();
+        let now = self.rt.clock.now_ms();
+        for id in ids {
+            let Ok(run) = self.get(&id) else { continue };
+            let since = run
+                .last_signal_at
+                .as_deref()
+                .and_then(crate::clock::ms_from_iso)
+                .unwrap_or(now);
+            if run.state != RunState::Idle || run.taken_over || now - since < FOLLOW_UP_IDLE_MS {
+                continue;
+            }
+            let Some(me) = self.me() else { return };
+            tokio::spawn(async move {
+                let opts = StopOptions {
+                    finished: true,
+                    ..StopOptions::default()
+                };
+                if let Err(err) = me.stop_run(&id, opts).await {
+                    tracing::warn!(run = id, error = %err, "could not end an idle follow-up");
+                }
+            });
+        }
+    }
+}

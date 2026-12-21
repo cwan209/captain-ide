@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use captain_core::{
-    AskKind, AskListParams, AskState, Confidence, Run, RunRecord, RunRole, RunState,
+    AskKind, AskListParams, AskState, Confidence, Run, RunRecord, RunRole, RunState, TaskIntent,
 };
 use serde_json::Value;
 
@@ -28,6 +28,7 @@ impl Runs {
     /// One reaper round (§6.3): `working` silent too long, or `starting` too long → `stuck`
     /// (guessed) and a `stuck` ask. A later hook signal moves the run on again.
     pub fn reap(&self) -> Vec<String> {
+        self.end_idle_follow_ups();
         let limits = self.opts.reaper;
         let active = self
             .store
@@ -129,7 +130,12 @@ impl Runs {
                 .as_ref()
                 .and_then(|t| self.store.query(|c| c.task_get(t)).ok())
                 .map(|g| g.task.task);
-            if task.as_ref().is_some_and(|t| t.archived_at.is_some()) {
+            // Nor does a finished task's agent start again: a session that was answering about it
+            // resumes with the person's next message.
+            if task.as_ref().is_some_and(|t| {
+                t.archived_at.is_some()
+                    || matches!(t.intent, TaskIntent::Done | TaskIntent::Cancelled)
+            }) {
                 continue;
             }
             // A trial variant is not resumed: its turn was cut, so its numbers would not compare
@@ -184,6 +190,7 @@ impl Runs {
                 interactive: false,
                 headless: run.trial_id.is_some(),
                 trial: run_trial(run.trial_id.as_ref(), run.variant),
+                follow_up: false,
             };
             match self.start_run(req, "system").await {
                 Ok(next) => {
@@ -277,8 +284,13 @@ impl Runs {
             interactive: false,
             headless: run.trial_id.is_some(),
             trial: run_trial(run.trial_id.as_ref(), run.variant),
+            follow_up: self.is_follow_up(&run.id),
         };
+        // The person just wrote to it and is looking at its terminal, where the new session says
+        // it is new: no card in Needs you.
+        let written_to = lock(&self.st).written_to.remove(&run.id);
         match Box::pin(self.start_run(req, "system")).await {
+            Ok(fresh) if written_to => self.lead(&fresh),
             Ok(fresh) => self.ask(
                 &fresh.id,
                 run.task_id.clone(),

@@ -1,0 +1,17 @@
+# Every message: writes down what it was told ($FAKE_AGENT_LOG_DIR/../told/<task id>) and whether the
+# daemon let it log on its task, then ends the turn. A session answering about a finished task may not.
+steps:
+  - repeat:
+      steps:
+        - branch:
+            cases: []
+            default:
+              - sh: |
+                  J="node $FAKE_AGENT_DIR/jget.ts"
+                  TASK=$(capi whoami --json | $J data.taskId)
+                  mkdir -p "$FAKE_AGENT_LOG_DIR/../told"
+                  OUT="$FAKE_AGENT_LOG_DIR/../told/$TASK"
+                  if capi task log "$TASK" --kind note --text "from the agent" --json > /dev/null 2>&1
+                  then W=allowed; else W=refused; fi
+                  printf 'write %s\n%s\n=====\n' "$W" "$FAKE_AGENT_INPUT" >> "$OUT"
+              - stop: 'Answered.'
