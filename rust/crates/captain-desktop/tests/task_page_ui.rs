@@ -353,3 +353,72 @@ fn the_detail_title_carries_the_task_menu(cx: &mut TestAppContext) {
     assert_eq!(app.route(cx), Route::task("t_b"));
     support::assert_browser_opened(&app, "task-notice", "t_b", cx);
 }
+
+/// The sample with `t_b` in `intent`, its worker's run `r_1` in `state`.
+fn with_worker(intent: &str, state: &str) -> captain_desktop::store::model::Data {
+    let mut data = support::sample();
+    if let Some(n) = data.nodes.iter_mut().find(|n| n.id == "t_b") {
+        n.current_run_id = Some("r_1".into());
+        n.intent = intent.into();
+        n.phase = "approved".into();
+    }
+    data.runs.insert(
+        "r_1".into(),
+        Run {
+            id: "r_1".into(),
+            task_id: Some("t_b".into()),
+            role: "worker".into(),
+            state: state.into(),
+            ..Run::default()
+        },
+    );
+    data
+}
+
+#[gpui_kit::test]
+fn a_finished_task_takes_a_question_or_is_reopened_with_one(cx: &mut TestAppContext) {
+    let app = support::open(cx, with_worker("done", "exited"));
+    app.go(cx, Route::task("t_b"));
+    let write = |cx: &mut TestAppContext, text: &str| {
+        app.window(cx, |w, cx| {
+            w.click("term-input", cx);
+            w.input(text, cx);
+        });
+    };
+    app.window(cx, |w, _| {
+        let line = w.find("talk-line");
+        assert!(line.label().unwrap_or("").contains("提问"));
+    });
+    // Enter asks: one message, the task is left alone.
+    write(cx, "清了多少？");
+    app.window(cx, |w, cx| w.press("enter", cx));
+    let sent = app.calls(cx);
+    let msg = sent.iter().find(|c| c.method == "run.send").expect("sent");
+    assert_eq!(
+        (msg.params["id"].as_str(), msg.params["text"].as_str()),
+        (Some("r_1"), Some("清了多少？"))
+    );
+    assert!(!sent.iter().any(|c| c.method == "task.update"));
+
+    // Nothing written: nothing is reopened.
+    app.window(cx, |w, cx| w.click("talk-reopen", cx));
+    assert!(!app.calls(cx).iter().any(|c| c.method == "task.update"));
+    write(cx, "也清掉 npm");
+    app.window(cx, |w, cx| w.click("talk-reopen", cx));
+    let calls = app.calls(cx);
+    let at = |m: &str| calls.iter().rposition(|c| c.method == m).expect(m);
+    assert!(at("task.update") < at("run.send"), "reopened first");
+    assert_eq!(calls[at("run.send")].params["text"], "也清掉 npm");
+}
+
+#[gpui_kit::test]
+fn a_stopped_worker_can_go_on_and_a_paused_task_has_no_box(cx: &mut TestAppContext) {
+    let app = support::open(cx, with_worker("todo", "killed"));
+    app.go(cx, Route::task("t_b"));
+    app.window(cx, |w, _| {
+        assert!(w.try_find("term-input").is_some());
+        assert!(w.try_find("talk-reopen").is_none());
+    });
+    app.set_data(cx, with_worker("blocked", "killed"));
+    app.window(cx, |w, _| assert!(w.try_find("term-input").is_none()));
+}

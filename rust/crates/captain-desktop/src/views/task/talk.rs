@@ -1,0 +1,146 @@
+//! Writing to a task's agent from the box under its terminal, also after its run ended (Luke
+//! 12/21: "Once a task is marked done, no way to send message to it"). The daemon resumes the
+//! session on `run.send`; what it may do there depends only on the task's state
+//! (`captain-daemon` `runs/service/follow_up.rs`), so the page says which of the two it will be.
+
+use serde_json::json;
+
+use super::menu::calls::Call;
+use crate::store::model::{Node, Run};
+use crate::t;
+
+/// What a message from the box does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Talk {
+    /// To the running agent.
+    Live,
+    /// The task is finished: a question. The answer changes nothing and the task stays finished;
+    /// a second button reopens it instead.
+    Ask,
+    /// Its run ended with the task still to do: the session goes on where it stopped.
+    Continue,
+}
+
+/// `None`: nobody would get the message, so there is no box.
+#[must_use]
+pub fn talk(n: &Node, r: &Run, ended: bool) -> Option<Talk> {
+    let agent = matches!(r.role.as_str(), "worker" | "leader")
+        && [&n.current_run_id, &n.leader_run_id].contains(&&Some(r.id.clone()));
+    let open = n.archived_at.is_none() && n.phase == "approved";
+    if agent && open && finished(n) {
+        Some(Talk::Ask)
+    } else if !ended {
+        Some(Talk::Live)
+    } else if agent && open && n.intent == "todo" {
+        Some(Talk::Continue)
+    } else {
+        None
+    }
+}
+
+fn finished(n: &Node) -> bool {
+    matches!(n.intent.as_str(), "done" | "cancelled")
+}
+
+/// What the line over the box says; a live run needs none.
+#[must_use]
+pub fn line(talk: Talk) -> Option<&'static str> {
+    match talk {
+        Talk::Live => None,
+        Talk::Ask => Some(t!(
+            "回车只是提问：它接着原来的对话回答，不改文件，任务状态不变。要它再改，点右边。",
+            "Enter only asks: it answers with its earlier conversation, changes no files, and the task stays as it is. To have it change something, use the button."
+        )),
+        Talk::Continue => Some(t!(
+            "这次运行停了。发消息会接着原来的对话继续做。",
+            "This run stopped. A message picks its conversation up again and the work goes on."
+        )),
+    }
+}
+
+/// The calls that send `text`; `reopen` puts a finished task back in todo first, so its agent can
+/// work and the result is verified again.
+#[must_use]
+pub fn calls(talk: Talk, n: &Node, run: &str, text: &str, reopen: bool) -> Vec<Call> {
+    let ok = match (talk, reopen) {
+        (Talk::Live, _) => "",
+        (_, true) => t!(
+            "已重新打开并发送，它做完会重新验收",
+            "Reopened and sent; the task is verified again when it's done"
+        ),
+        _ => t!(
+            "已发送，正在恢复它的会话…",
+            "Sent; its session is being resumed…"
+        ),
+    };
+    let mut out = Vec::new();
+    if reopen {
+        out.push(Call::new(
+            "task.update",
+            json!({"id": n.id, "expectVersion": n.version, "patch": {"intent": "todo"}}),
+            "",
+        ));
+    }
+    out.push(Call::new("run.send", json!({"id": run, "text": text}), ok));
+    out
+}
+
+/// What the terminal's title adds about a session answering about a finished task: that it can
+/// only answer, and that it is a new one when the old could not be resumed.
+#[must_use]
+pub fn title_note(n: &Node, r: &Run) -> Option<&'static str> {
+    if !finished(n) || !matches!(r.role.as_str(), "worker" | "leader") {
+        return None;
+    }
+    Some(if r.resumed_from.is_some() {
+        t!("只读，在回答你", "read-only, answering you")
+    } else {
+        t!(
+            "只读，新会话（原来的对话恢复不了）",
+            "read-only, new session (the earlier conversation could not be resumed)"
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::fixtures::{node, with_run};
+    use super::*;
+    use crate::store::model::Data;
+
+    fn of(intent: &str, role: &str, ended: bool) -> Option<Talk> {
+        let mut d = Data {
+            nodes: vec![node("t_1", None)],
+            ..Data::default()
+        };
+        with_run(&mut d, "t_1", "r_1", "sonnet");
+        let mut r = d.runs.get("r_1").cloned().unwrap_or_default();
+        r.role = role.into();
+        d.nodes[0].intent = intent.into();
+        talk(&d.nodes[0], &r, ended)
+    }
+
+    #[test]
+    fn the_tasks_state_says_what_a_message_does() {
+        for i in ["done", "cancelled"] {
+            assert_eq!(of(i, "worker", true), Some(Talk::Ask));
+            assert_eq!(of(i, "leader", false), Some(Talk::Ask));
+        }
+        assert_eq!(of("todo", "worker", true), Some(Talk::Continue));
+        assert_eq!(of("todo", "worker", false), Some(Talk::Live));
+        // Paused, being judged, or a run nobody can write to once it ended.
+        assert_eq!(of("blocked", "worker", true), None);
+        assert_eq!(of("verify", "worker", true), None);
+        assert_eq!(of("done", "verifier", true), None);
+    }
+
+    #[test]
+    fn reopening_comes_before_the_message() {
+        let n = node("t_1", None);
+        let c = calls(Talk::Ask, &n, "r_1", "hi", true);
+        let methods: Vec<_> = c.iter().map(|c| c.method).collect();
+        assert_eq!(methods, ["task.update", "run.send"]);
+        assert_eq!(c[0].params["patch"]["intent"], "todo");
+        assert_eq!(calls(Talk::Ask, &n, "r_1", "hi", false).len(), 1);
+    }
+}

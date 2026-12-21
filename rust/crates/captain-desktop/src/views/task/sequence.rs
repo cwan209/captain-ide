@@ -74,6 +74,7 @@ impl Sequence {
 fn failure(call: &Call, msg: &str) -> String {
     let what = match call.method {
         "run.stop" => t!("停不下运行", "Couldn't stop the run"),
+        "run.send" => t!("消息没发出去", "Couldn't send the message"),
         "run.start" => t!("启动不了", "Couldn't start"),
         "task.update" => t!("改不了", "Couldn't change"),
         "task.delete" => t!("删不了", "Couldn't delete"),
