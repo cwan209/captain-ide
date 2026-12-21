@@ -1,11 +1,11 @@
 //! What the plan page shows, decided without GPUI so it is tested on Linux: the red approve bar,
-//! the comment column, and the plan tree rows. The GPUI view only lays these out.
+//! and the comment column (the task table is `table/`). The GPUI view only lays these out.
 
 use std::ops::Range;
 
 use super::actions::{Action, approve, can_send_back};
 use super::anchor::{spans, thread_range};
-use super::data::{PlanData, Thread, plan_facts};
+use super::data::{PlanData, Thread};
 use crate::{t, tf};
 
 /// The bar across the top while the tree waits for the person (TUI review card, #138).
@@ -19,12 +19,12 @@ pub struct Bar {
     pub can_send_back: bool,
 }
 
-fn note_author(author: &str) -> &'static str {
-    match author {
-        "captain" => "Captain",
-        "user" => t!("你", "You"),
-        a if a.starts_with("run:") => "agent",
-        _ => t!("备注", "Note"),
+/// Who submitted the plan, in the words the comment threads use (a leader reads 负责人 in both).
+fn note_author(d: &PlanData, author: &str) -> String {
+    if author == "captain" || author == "user" || author.starts_with("run:") {
+        d.author(author)
+    } else {
+        t!("备注", "Note").to_owned()
     }
 }
 
@@ -50,8 +50,8 @@ pub fn bar(d: &PlanData) -> Option<Bar> {
     }];
     if s.options > 0 {
         lines.push(tf!(
-            "有 {} 个拆分方案没选：在计划树里右键方案选一个",
-            "{} split options not picked: right-click an option in the plan tree to pick one",
+            "有 {} 个拆分方案没选：在任务表里右键方案选一个",
+            "{} split options not picked: right-click an option in the task table to pick one",
             s.options
         ));
     } else if !s.missing.is_empty() {
@@ -69,7 +69,7 @@ pub fn bar(d: &PlanData) -> Option<Bar> {
     // plan.submit's note follows a "---" line in the ask body.
     let note = ask.body.split("\n---\n").nth(1).map_or("", str::trim);
     if !note.is_empty() {
-        lines.push(tf!("{}：{note}", "{}: {note}", note_author(&ask.author)));
+        lines.push(tf!("{}：{note}", "{}: {note}", note_author(d, &ask.author)));
     }
     // Captain often answers the comments by editing the tree without submitting again: the note
     // above then describes a plan that has since moved (dogfood #604).
@@ -119,17 +119,40 @@ pub fn cards(d: &PlanData) -> Vec<Card> {
             .map_or("", |n| n.title.as_str())
             .to_owned()
     };
+    // A subtask's text lives in the task table now, not in the page's PLAN.md: its threads are
+    // named by row instead of being called orphans.
+    let numbers: Vec<(String, String)> = super::table::rows::rows(d)
+        .into_iter()
+        .map(|r| (r.id, r.number))
+        .collect();
+    let row_of = |t: &Thread| {
+        numbers
+            .iter()
+            .find(|(id, _)| *id == t.task_id)
+            .map(|(_, n)| n.clone())
+    };
     let mut out: Vec<Card> = d
         .threads
         .iter()
         .map(|t| {
             let range = thread_range(&all, doc, t);
+            let quote = if t.quote.is_empty() {
+                title(t)
+            } else {
+                as_read(&t.quote)
+            };
+            // The daemon marks a thread whose words are gone from the field itself.
+            let row = (range.is_none() && t.state != "orphaned")
+                .then(|| row_of(t))
+                .flatten();
             Card {
                 id: t.id.clone(),
-                quote: if t.quote.is_empty() {
-                    title(t)
-                } else {
-                    as_read(&t.quote)
+                quote: match &row {
+                    Some(n) if t.quote.is_empty() => {
+                        tf!("任务表 {n}「{}」", "Task table {n} “{}”", title(t))
+                    }
+                    Some(n) => tf!("任务表 {n} · {quote}", "Task table {n} · {quote}"),
+                    None => quote,
                 },
                 comments: t
                     .comments
@@ -137,7 +160,7 @@ pub fn cards(d: &PlanData) -> Vec<Card> {
                     .map(|c| (d.author(&c.author), c.body.clone()))
                     .collect(),
                 resolved: t.resolved(),
-                orphaned: range.is_none() && !t.resolved(),
+                orphaned: range.is_none() && row.is_none() && !t.resolved(),
                 range,
             }
         })
@@ -155,51 +178,6 @@ pub fn cards(d: &PlanData) -> Vec<Card> {
 /// A quote as the page reads it: it is PLAN.md source, so `load` showed its backticks (#658).
 fn as_read(quote: &str) -> String {
     quote.replace("**", "").replace('`', "")
-}
-
-/// One row of the plan tree beside the document.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Row {
-    pub id: String,
-    pub title: String,
-    pub depth: usize,
-    /// `sonnet · high · 大小 M · 批次 2 · 关键`: plan-time facts only, never run state (#162).
-    pub facts: String,
-    pub open_comments: usize,
-    pub draft: bool,
-    pub option: bool,
-    /// Set on the first row of each batch among siblings: "批次 2".
-    pub batch: Option<String>,
-}
-
-#[must_use]
-pub fn rows(d: &PlanData) -> Vec<Row> {
-    let mut last_batch: Vec<Option<u32>> = Vec::new();
-    d.ordered()
-        .into_iter()
-        .map(|n| {
-            let depth = d.depth(&n.id);
-            last_batch.truncate(depth + 1);
-            last_batch.resize(depth + 1, None);
-            let batch = match (n.wave, &n.parent_id) {
-                (Some(w), Some(_)) if last_batch[depth] != Some(w) => {
-                    last_batch[depth] = Some(w);
-                    Some(tf!("批次 {}", "batch {}", w + 1))
-                }
-                _ => None,
-            };
-            Row {
-                id: n.id.clone(),
-                title: n.title.clone(),
-                depth,
-                facts: plan_facts(n, &d.inherited(&n.id), d.default_model.as_deref()),
-                open_comments: d.open_on(&n.id),
-                draft: n.phase == "draft",
-                option: n.is_option,
-                batch,
-            }
-        })
-        .collect()
 }
 
 #[cfg(test)]

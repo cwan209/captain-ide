@@ -5,13 +5,18 @@
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod chart;
 pub mod fmt;
+pub mod ledger;
 pub mod model;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod page;
 pub mod summary;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod table;
 pub mod timeline;
 
 #[cfg(test)]
 mod layout_tests;
+#[cfg(test)]
+mod ledger_tests;
 #[cfg(test)]
 mod tests;

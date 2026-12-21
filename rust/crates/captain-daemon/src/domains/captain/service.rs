@@ -19,16 +19,18 @@ use captain_core::{
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::Serialize;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 
 mod answers;
+mod digest_note;
+mod structure;
 mod trust_ask;
 
 use super::chat::{Chat, ChatRow, Pending, wire_text};
 use super::checkpoint::{build_digest, prime_text, write_checkpoint_files};
 use super::news::{quiet_tree, routine_end, task_news};
-use super::skills::{ensure_task_sizing_skill, task_sizing_pointer};
+use super::prompt_rev::{captain_prompt, prompt_hash, read_seen, update_note, write_seen};
+use super::skills::{ensure_task_sizing_skill, task_sizing_block};
 use crate::bus::Subscription;
 use crate::clock::ms_from_iso;
 use crate::config::DaemonConfig;
@@ -91,8 +93,11 @@ pub fn drafts_dir(home: &Path) -> PathBuf {
 }
 
 /// Plan prose holds code fences and `$`, which dontAsk refuses in any Bash command line (Mac mini
-/// 12/17), so Captain may use the Write tool in its drafts directory only.
+/// 12/17), so Captain may use the Write tool in its drafts directory only. The allow rules are
+/// enough under dontAsk; under auto, edits in the workspace need no approval, so a hook refuses
+/// every write outside the drafts.
 fn with_drafts(mut p: RunPolicy, dir: &Path) -> RunPolicy {
+    p.writes_only_in = Some(dir.display().to_string());
     if let Some(t) = p.allowed_tools.as_mut() {
         t.push("Write".to_owned());
     }
@@ -190,8 +195,8 @@ struct State {
     run_id: Option<String>,
     mode: Mode,
     chat: Chat,
-    /// `<session>|<hash>`: the task-sizing skill text that Captain session has been given.
-    skill_seen: String,
+    /// `<session>|<hash>`: the task list digest that Captain session was given last.
+    digest_seen: String,
     /// Agent and system input that arrived while the person had Captain in a terminal.
     backlog: Vec<Pending>,
     /// Between stopping one Captain process and starting the next (dock ⇄ terminal).
@@ -204,6 +209,9 @@ struct State {
     session_up: bool,
     /// The first message the current run was launched with, to retry it on a fresh session.
     launch_brief: String,
+    /// `(session, hash, note)`: a resumed session whose instructions are older than the current
+    /// ones; its next input carries the note (`prompt_rev`).
+    prompt_pending: Option<(String, String, String)>,
     /// A session `--resume` could not open; the next launch starts fresh instead.
     bad_session: Option<String>,
     /// A Captain run that wrote a rotating checkpoint: replaced once its current turn ends.
@@ -271,13 +279,14 @@ impl Captain {
                 run_id: None,
                 mode: Mode::Off,
                 chat: Chat::default(),
-                skill_seen: String::new(),
+                digest_seen: String::new(),
                 backlog: Vec::new(),
                 switching: false,
                 switched_out: HashSet::new(),
                 shutting_down: false,
                 session_up: false,
                 launch_brief: String::new(),
+                prompt_pending: None,
                 bad_session: None,
                 rotate_after: None,
                 nudged: None,
@@ -855,14 +864,28 @@ impl Captain {
             }
             live = None;
         }
-        let skill = if p.origin == Origin::User {
-            self.skill_update(live.as_ref().and_then(|r| r.session_ref.as_deref()))
-                .await
+        let digest = if p.origin == Origin::User {
+            self.digest_update(live.as_ref().and_then(|r| r.session_ref.as_deref()))
         } else {
             None
         };
+        let live_session = live.as_ref().and_then(|r| r.session_ref.clone());
+        // The person may have edited the task-sizing skill since this session got its
+        // instructions; new work they bring should meet the current text.
+        if p.origin == Origin::User
+            && let Some(s) = &live_session
+        {
+            let now = captain_prompt(&self.policy().await);
+            self.track_prompt(s, &now, true).await;
+        }
+        let prompt = self
+            .lock()
+            .prompt_pending
+            .clone()
+            .filter(|(s, _, _)| Some(s) == live_session.as_ref());
         let extra: Vec<&str> = [
-            skill.as_ref().map(|(_, note)| note.as_str()),
+            prompt.as_ref().map(|(_, _, note)| note.as_str()),
+            digest.as_ref().map(|(_, note)| note.as_str()),
             if p.origin == Origin::User {
                 language_nudge(&p.text)
             } else {
@@ -884,17 +907,16 @@ impl Captain {
                 .runs
                 .send_to_run(&live.id, &wire, adapter_origin(p.origin))
                 .await?;
-            if let Some((hash, _)) = &skill {
-                self.lock().skill_seen =
-                    format!("{}|{hash}", live.session_ref.as_deref().unwrap_or(""));
+            if let Some((session, hash, _)) = &prompt {
+                write_seen(&self.opts.home, session, hash).await;
+                self.lock().prompt_pending = None;
             }
+            self.digest_given(digest.as_ref(), live.session_ref.as_deref());
             return Ok((turn_id, live.id, outcome));
         }
         // Not running: this message starts it (or resumes its session) as the first input.
         let run = self.launch(&wire, self.opts.terminal_default).await?;
-        if let Some((hash, _)) = &skill {
-            self.lock().skill_seen = format!("{}|{hash}", run.session_ref.as_deref().unwrap_or(""));
-        }
+        self.digest_given(digest.as_ref(), run.session_ref.as_deref());
         self.record_logged(&run.id, &row);
         let outcome = if run.state == RunState::Queued {
             SendOutcome::Queued
@@ -904,28 +926,25 @@ impl Captain {
         Ok((turn_id, run.id, outcome))
     }
 
-    /// The task-sizing skill, when this Captain run has not seen its current text. Asking Captain
-    /// to re-read the file was not enough (Mac mini 12/16: Haiku read it once and missed an edit).
-    async fn skill_update(&self, session: Option<&str>) -> Option<(String, String)> {
-        let path = ensure_task_sizing_skill(&self.opts.home).await;
-        let text = tokio::fs::read_to_string(&path).await.ok()?;
-        let hash = super::checkpoint::hex_prefix(&Sha256::digest(text.as_bytes()), 8);
-        if let Some(s) = session
-            && self.lock().skill_seen == format!("{s}|{hash}")
-        {
-            return None;
+    /// A fresh session starts with the current instructions; a resumed one keeps those it started
+    /// with, so it is handed the current text with its next input when they differ.
+    async fn track_prompt(&self, session: &str, text: &str, resumed: bool) {
+        let hash = prompt_hash(text);
+        if !resumed {
+            write_seen(&self.opts.home, session, &hash).await;
+            self.lock().prompt_pending = None;
+            return;
         }
-        Some((
-            hash,
-            format!(
-                "[system] Your task-sizing skill ({}) as it is now; follow this version for the request above:\n\n{}",
-                path.display(),
-                text.trim()
-            ),
-        ))
+        let up_to_date =
+            read_seen(&self.opts.home).await == Some((session.to_owned(), hash.clone()));
+        self.lock().prompt_pending =
+            (!up_to_date).then(|| (session.to_owned(), hash, update_note(text)));
     }
 
-    /// Captain's policy, pointing it at the task-sizing skill in its home and its drafts directory.
+    /// Captain's policy: the task-sizing skill's current text and its drafts directory. The skill
+    /// rides in the instructions, not in each first message: 6 KB in front of the person's words
+    /// made Claude Code take the whole message as a paste (Mac mini 12/21), and `prompt_rev` hands
+    /// a session an edited skill once, across daemon restarts.
     async fn policy(&self) -> RunPolicy {
         let path = ensure_task_sizing_skill(&self.opts.home).await;
         let drafts = drafts_dir(&self.opts.home);
@@ -937,7 +956,7 @@ impl Captain {
         });
         p.append_prompt = Some(format!(
             "{}\n\n{}",
-            task_sizing_pointer(&path),
+            task_sizing_block(&path).await,
             drafts_pointer(&drafts)
         ));
         p
@@ -976,6 +995,8 @@ impl Captain {
         } else {
             format!("{prime}\n\n{brief}")
         };
+        let policy = self.policy().await;
+        let instructions = captain_prompt(&policy);
         let req = StartRunRequest {
             task_id: None,
             role: RunRole::Captain,
@@ -986,7 +1007,7 @@ impl Captain {
                 .map_or_else(|| self.opts.model.clone(), |r| r.model.clone()),
             effort: None,
             cwd: Some(self.opts.workspace.clone()),
-            policy: Some(self.policy().await),
+            policy: Some(policy),
             adapter: None,
             resume: resumable.as_ref().map(|r| Resume {
                 from: r.id.clone(),
@@ -1007,6 +1028,10 @@ impl Captain {
             };
             st.session_up = false;
             brief.clone_into(&mut st.launch_brief);
+        }
+        if let Some(session) = run.session_ref.as_deref() {
+            self.track_prompt(session, &instructions, resumable.is_some())
+                .await;
         }
         // A resume that fails at once can end before run_id was set.
         if let Ok(now) = self.runs.get(&run.id)
@@ -1309,9 +1334,11 @@ impl Captain {
                     Some(i @ ("verify" | "blocked" | "done")) => {
                         self.task_news(&e.entity_id, i, actor)
                     }
-                    _ => None,
+                    _ => self.structure_news(kind, &e.entity_id, j, actor),
                 }
             }
+            "task.created" | "task.deleted" | "task.archived" | "task.unarchived"
+            | "task.moved" => self.structure_news(kind, &e.entity_id, j, actor),
             "ask.created" => self.ask_news(&e.entity_id),
             "trial.done" => self.trial_news(&e.entity_id, j),
             _ => None,
@@ -1371,7 +1398,7 @@ impl Captain {
             return None;
         }
         Some(format!(
-            "Trial {trial} on task {} is done: compare with `capi trial show {trial}`.",
+            "Eval {trial} on task {} is done: compare with `capi eval show {trial}`.",
             self.task_ref(&task.task.id, &task.task.title)
         ))
     }
@@ -1517,6 +1544,7 @@ mod tests {
                 .unwrap_or_default()
                 .contains(&"Write(//h/captain/drafts/**)".to_owned())
         );
+        assert_eq!(p.writes_only_in.as_deref(), Some("/h/captain/drafts"));
     }
 
     #[test]

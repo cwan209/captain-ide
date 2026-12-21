@@ -70,8 +70,8 @@ subtasks merge into their parent. When a tree with a GitHub remote passes, you g
 | ![Split diff of a finished task](docs/images/desktop-05-diff.png) | ![Task tree diagram](docs/images/desktop-06-tree.png) |
 
 A task page has five tabs: 工作 (work: tree and terminals), 计划 (plan), 代码 (code), 报告
-(report: time, tokens and cost per step) and 试验 (trials: rerun a task with other models and pick
-the best result).
+(report: time, tokens and cost per step) and 评测 (evals: rerun a task with other models, compare them with the original work and pick
+the best; `capi eval`).
 
 ![Report: where the time and money went](docs/images/desktop-07-report.png)
 

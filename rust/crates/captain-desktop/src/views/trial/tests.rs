@@ -1,7 +1,8 @@
 use serde_json::json;
 
 use super::labels::{
-    Look, best, cost_label, diff_label, duration, model_effort, outcome_label, verdict_label,
+    Look, best, cost_label, diff_label, duration, model_effort, outcome_label,
+    variant_verdict_label, verdict_label,
 };
 use super::model::{Presets, Stats, TrialView, list_items, parse};
 
@@ -33,6 +34,25 @@ fn reads_show_and_suggests_the_cheapest_pass() {
     assert_eq!(diff_label(t.variants[0].diff.as_ref()), "3 个文件 +40 −2");
     assert_eq!(duration(t.variants[0].duration_sec), "14m");
     assert_eq!(duration(Some(3900.0)), "1h05");
+}
+
+#[test]
+fn a_variant_failed_for_changing_nothing_says_so() {
+    let v: super::model::Variant = parse(&json!({
+        "variant": 2, "model": "sonnet", "outcome": "finished",
+        "verify": {"commands": "none", "verdict": "fail"},
+        "diff": {"files": 0, "insertions": 0, "deletions": 0}
+    }))
+    .unwrap_or_default();
+    assert_eq!(variant_verdict_label(&v), ("没改动".into(), Look::Caution));
+    // A verifier's fail keeps its counts, even on an empty diff.
+    let judged: super::model::Variant = parse(&json!({
+        "variant": 3, "model": "sonnet", "outcome": "finished",
+        "verify": {"verdict": "fail", "passed": 0, "total": 3},
+        "diff": {"files": 0, "insertions": 0, "deletions": 0}
+    }))
+    .unwrap_or_default();
+    assert_eq!(variant_verdict_label(&judged).0, "不过 0/3");
 }
 
 #[test]
@@ -92,4 +112,36 @@ fn list_and_stats() {
         "samples": 3, "passRate": 0.67, "avgCostUsd": 0.5, "avgDurationSec": 600, "lowSample": true}]}))
     .unwrap_or_default();
     assert!(s.groups[0].low_sample);
+}
+
+#[test]
+fn a_summary_is_one_plain_line() {
+    use super::labels::summary_line;
+    assert_eq!(summary_line("  \n"), None);
+    assert_eq!(summary_line("all 8 pass").as_deref(), Some("all 8 pass"));
+    assert_eq!(
+        summary_line("\u{1b}[31mFAIL\u{1b}[0m test_empty\nmore output").as_deref(),
+        Some("FAIL test_empty…")
+    );
+    let long = "x".repeat(200);
+    assert_eq!(summary_line(&long).map(|s| s.chars().count()), Some(121));
+}
+
+#[test]
+fn the_original_says_whose_check_it_is() {
+    use super::labels::whose_check;
+    use super::model::{BaseVerdict, Baseline};
+    let b = Baseline {
+        verdict: Some(BaseVerdict {
+            verdict: "pass".into(),
+            passed: Some(9),
+            total: Some(9),
+        }),
+        ..Baseline::default()
+    };
+    assert_eq!(whose_check(&b, Some(9)), "任务自己上次的验收");
+    assert_eq!(
+        whose_check(&b, Some(8)),
+        "任务自己上次的验收，按 9 项算；这次评测按 8 项"
+    );
 }

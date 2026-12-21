@@ -122,6 +122,8 @@ pub struct RunPolicy {
     /// The person's MCP tools go through `capi hook PreToolUse --user-mcp`: lookups run, writes
     /// are refused. For roles that never ask, where Claude would refuse every one of them.
     pub gate_user_mcp: Option<bool>,
+    /// The only directory Write and Edit may change (`capi hook PreToolUse --writes-only`).
+    pub writes_only_in: Option<String>,
     pub max_budget_usd: Option<f64>,
     pub max_turns: Option<u32>,
 }
@@ -134,6 +136,9 @@ pub struct SandboxSpec {
     /// The daemon socket: the one Unix socket an agent may connect to.
     pub socket_path: String,
     pub user_home: String,
+    /// `$CLAUDE_CONFIG_DIR` when set: Claude's config moved out of `user_home`, as unwritable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_config_dir: Option<String>,
     /// The repository's common git directory: writable, its hooks and config not.
     pub git_common_dir: Option<String>,
     /// Git directories of local origins the run pushes to.

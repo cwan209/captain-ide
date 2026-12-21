@@ -6,7 +6,7 @@ use captain_protocol::{Api, CaptainError, ErrorCode};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::data::{PlanData, PlanDoc, PlanNode, ReviewAsk, RunInfo, Thread};
+use super::data::{Dep, PlanData, PlanDoc, PlanNode, ReviewAsk, RunInfo, Thread};
 
 /// One read: which part of [`PlanData`] it fills, and the call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +60,8 @@ fn fill(d: &mut PlanData, part: Part, v: Value) -> Result<(), CaptainError> {
     #[derive(serde::Deserialize)]
     struct Tree {
         nodes: Vec<PlanNode>,
+        #[serde(default)]
+        deps: Vec<Dep>,
     }
     #[derive(serde::Deserialize)]
     struct Threads {
@@ -80,8 +82,16 @@ fn fill(d: &mut PlanData, part: Part, v: Value) -> Result<(), CaptainError> {
     }
     match part {
         Part::Status => d.default_model = parse::<Status>("system.status", v)?.default_model,
-        Part::Tree => d.nodes = parse::<Tree>("task.tree", v)?.nodes,
-        Part::Doc => d.doc = Some(parse::<PlanDoc>("plan.get", v)?),
+        Part::Tree => {
+            let t = parse::<Tree>("task.tree", v)?;
+            d.nodes = t.nodes;
+            d.deps = t.deps;
+        }
+        Part::Doc => {
+            let mut doc = parse::<PlanDoc>("plan.get", v)?;
+            super::table::rows::prose_only(&mut doc, &d.root_id);
+            d.doc = Some(doc);
+        }
         Part::Threads => d.threads = parse::<Threads>("comment.list", v)?.threads,
         Part::Asks => d.all_reviews = parse::<Asks>("ask.list", v)?.items,
         Part::Runs => {

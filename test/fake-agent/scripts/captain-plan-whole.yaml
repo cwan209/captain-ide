@@ -1,0 +1,11 @@
+# Captain keeps a small draft whole (no subtasks), writes its prose and submits it: no plan check can
+# run on it, and the person must be able to see that (Mac mini 12/21).
+reply: 'Captain: {input}'
+steps:
+  - sh: |
+      set -e
+      J="node $FAKE_AGENT_DIR/jget.ts"
+      ROOT=$(capi task new "Typo" --brief "fix the README typo" --acceptance "typo gone" --json | $J data.task.id)
+      capi plan prose "$ROOT" --prose "One small change, kept whole." --expect-version 0 --json
+      capi plan submit "$ROOT" --json
+  - stop: 'Submitted.'

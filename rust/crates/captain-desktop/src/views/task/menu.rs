@@ -23,6 +23,8 @@ pub enum Item {
     Child,
     Eval,
     Browser,
+    /// The task's code in the person's editor or IDE (Luke 12/21).
+    Editor,
     Edit,
     Move,
     Dep,
@@ -35,7 +37,7 @@ pub enum Item {
     Delete,
 }
 
-const ALL: [Item; 17] = [
+const ALL: [Item; 18] = [
     Item::Start,
     Item::Stop,
     Item::Rerun,
@@ -43,6 +45,7 @@ const ALL: [Item; 17] = [
     Item::Child,
     Item::Eval,
     Item::Browser,
+    Item::Editor,
     Item::Edit,
     Item::Move,
     Item::Dep,
@@ -64,8 +67,9 @@ impl Item {
             Self::Rerun => t!("换模型重跑…", "Rerun with another model…"),
             Self::Verify => t!("验收（跑 verifier）", "Verify (run verifier)"),
             Self::Child => t!("加子任务…", "Add subtask…"),
-            Self::Eval => t!("Eval（模型试验）…", "Eval (model trial)…"),
+            Self::Eval => t!("评测模型…", "Eval models…"),
             Self::Browser => t!("打开浏览器", "Open browser"),
+            Self::Editor => t!("在编辑器中打开代码", "Open code in editor"),
             Self::Edit => t!(
                 "编辑标题、brief、验收、模型…",
                 "Edit title, brief, acceptance, model…"
@@ -94,8 +98,10 @@ impl Item {
             Self::Rerun => 'r',
             Self::Verify => 'v',
             Self::Child => 'n',
-            Self::Eval => 't',
+            // 评 (píng): e, v, a and l, the letters of Eval, are Edit, Verify, Archive and Dep.
+            Self::Eval => 'p',
             Self::Browser => 'w',
+            Self::Editor => 'i',
             Self::Edit => 'e',
             Self::Move => 'm',
             Self::Dep => 'l',
@@ -120,6 +126,7 @@ impl Item {
             Self::Child => "child",
             Self::Eval => "eval",
             Self::Browser => "browser",
+            Self::Editor => "editor",
             Self::Edit => "edit",
             Self::Move => "move",
             Self::Dep => "dep",
@@ -143,7 +150,13 @@ impl Item {
     #[must_use]
     pub const fn group(self) -> u8 {
         match self {
-            Self::Start | Self::Stop | Self::Rerun | Self::Verify | Self::Eval | Self::Browser => 0,
+            Self::Start
+            | Self::Stop
+            | Self::Rerun
+            | Self::Verify
+            | Self::Eval
+            | Self::Browser
+            | Self::Editor => 0,
             Self::Child | Self::Edit | Self::Move | Self::Dep => 1,
             Self::Done | Self::Blocked | Self::Cancel | Self::Reopen => 2,
             Self::Archive | Self::ArchiveForce | Self::Delete => 3,
@@ -238,7 +251,13 @@ pub fn entries(d: &Data, n: &Node) -> Vec<Entry> {
     } else if !closed(n) {
         items.push(Item::Start);
     }
-    items.extend([Item::Rerun, Item::Verify, Item::Eval, Item::Browser]);
+    items.extend([
+        Item::Rerun,
+        Item::Verify,
+        Item::Eval,
+        Item::Browser,
+        Item::Editor,
+    ]);
     items.extend([Item::Child, Item::Edit, Item::Move, Item::Dep]);
     if closed(n) {
         items.push(Item::Reopen);
@@ -262,7 +281,7 @@ pub fn entries(d: &Data, n: &Node) -> Vec<Entry> {
         .map(|item| Entry {
             item,
             disabled: (item == Item::Eval && parent).then_some(t!(
-                "Eval 只对叶子任务：有子任务的任务组合太多",
+                "评测只对叶子任务：有子任务的任务组合太多",
                 "Eval is for leaf tasks only: a task with subtasks has too many combinations"
             )),
         })

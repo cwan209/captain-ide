@@ -3,7 +3,7 @@
 import { shortId, type Ask, type Run, type Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -39,11 +39,15 @@ describe.skipIf(!realDaemonAvailable())('leader', { timeout: 120_000 }, () => {
     const got = (await w.capJson<{ task: Task & { leaderRunId: string } }>`task get ${root.id}`)
       .task;
     expect(got.leaderRunId).toMatch(/^r_/);
-    // Locked (Luke 12/16): read tools only, and dontAsk refuses instead of asking.
+    // Locked (Luke 12/16): read tools only. TS refuses in dontAsk; Rust runs every role in auto
+    // mode (Luke 12/21), where the tool list and deny rules still hold.
     const start = w.agentLog().find((e) => e.t === 'start' && e['runId'] === got.leaderRunId);
     const args = (start?.['args'] ?? []) as string[];
-    expect(args[args.indexOf('--tools') + 1]).toBe('Bash,Read,Grep,Glob');
-    expect(args[args.indexOf('--permission-mode') + 1]).toBe('dontAsk');
+    // Rust adds the tools that load the person's skills and MCP tools (Luke 12/21, #701).
+    expect(args[args.indexOf('--tools') + 1]).toBe(
+      IMPL === 'rust' ? 'Bash,Read,Grep,Glob,Skill,ToolSearch' : 'Bash,Read,Grep,Glob',
+    );
+    expect(args[args.indexOf('--permission-mode') + 1]).toBe(IMPL === 'rust' ? 'auto' : 'dontAsk');
     // Its Bash is open except the dangerous list; its read-only worktree is the sandbox's job.
     expect(args.indexOf('Bash(git push *--force*)')).toBeGreaterThan(
       args.indexOf('--disallowedTools'),

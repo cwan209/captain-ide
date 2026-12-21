@@ -3,7 +3,7 @@
 //! frames around worker messages and every tool call; those stay in the terminal view.
 
 use crate::store::model::Data;
-use crate::t;
+use crate::{t, tf};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -55,21 +55,40 @@ pub fn lines(history: &Value) -> Vec<Line> {
             let who = match (i.origin.as_str(), i.kind.as_str()) {
                 // Only the person's own words: workers and the daemon write to Captain too.
                 ("user", "user_text") => Who::You,
+                // Its prompt has Captain answer a status notice it need not act on with a bare
+                // "ok" (to end the turn); that says nothing to the person (Mac mini 12/21).
+                (o, "assistant_text") if o != "user" && is_bare_ok(&i.body) => return None,
                 // Captain's answers, also to a worker's news: that is what it tells the person.
                 (_, "assistant_text") => Who::Captain,
                 _ => return None,
             };
-            let text = i.body.trim().to_owned();
+            let text = answer_line(i.body.trim());
             (!text.is_empty()).then_some(Line { who, text })
         })
         .collect()
 }
 
-/// Marks the newest message while Captain works on an answer (Luke 12/21: "等回复的时候给 Captain
-/// 加一个思考的 emoji", on the newest message, not the title).
-pub const THINKING: &str = "🤔";
+fn is_bare_ok(body: &str) -> bool {
+    let t = body.trim().trim_end_matches(['.', '。', '!', '！']);
+    t.eq_ignore_ascii_case("ok") || t == "好" // lang: as-is
+}
 
-/// Whether Captain is working on an answer. A terminal Captain says so itself (OSC 7501
+/// The daemon hands the person's click on a Captain ask to Captain as "Answer to your question
+/// a_…:\n<answer>" (English, for Claude). In the chat it reads as the person's own short reply
+/// (Mac mini 12/21: an English id line in a Chinese chat).
+fn answer_line(body: &str) -> String {
+    let answer = body
+        .strip_prefix("Answer to your question ")
+        .and_then(|rest| rest.split_once(":\n"))
+        .filter(|(id, _)| id.starts_with("a_") && !id.contains(char::is_whitespace))
+        .map(|(_, answer)| answer.trim());
+    match answer {
+        Some(a) => tf!("回答你的问题：{}", "Answer to your question: {}", a),
+        None => body.to_owned(),
+    }
+}
+
+/// Whether Captain is working on an answer, shown as its empty bubble with a spinner (Luke 12/21). A terminal Captain says so itself (OSC 7501
 /// `working`, protocol 1.27.0); a headless one has queued or running turns. `just_sent` covers
 /// the moment between the person's Enter and Claude's first report (a stale `done` from the last
 /// turn is still there then). A Captain blocked on the
@@ -122,6 +141,10 @@ mod tests {
             item("user", "tool_call", "Bash: capi task list"),
             item("agent", "user_text", "Another Claude session sent a message: [agent] Run r_1 ended"),
             item("agent", "assistant_text", "好的，我去看一下 worker 的结果。"),
+            item("user", "user_text", "Answer to your question a_01a2:\nPython"),
+            item("agent", "assistant_text", "ok"),
+            item("system", "assistant_text", " OK. "),
+            item("user", "assistant_text", "ok"),
         ]});
         let got: Vec<(Who, String)> = lines(&page).into_iter().map(|l| (l.who, l.text)).collect();
         assert_eq!(
@@ -130,6 +153,8 @@ mod tests {
                 (Who::You, "你好".to_owned()),
                 (Who::Captain, "我是 Captain，负责拆任务。".to_owned()),
                 (Who::Captain, "好的，我去看一下 worker 的结果。".to_owned()),
+                (Who::You, "回答你的问题：Python".to_owned()),
+                (Who::Captain, "ok".to_owned()),
             ]
         );
         assert!(lines(&json!({"oops": 1})).is_empty());

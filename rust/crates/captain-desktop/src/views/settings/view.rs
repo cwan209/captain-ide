@@ -14,8 +14,10 @@ use crate::ui::tone::Tone;
 use crate::{t, tf};
 
 pub fn page(_route: &Route, _window: &mut Window, cx: &mut App) -> AnyView {
-    let path = config_path(&Env::from_process().captain_home());
-    cx.new(|_| SettingsPage::new(Settings::load(&path))).into()
+    let env = Env::from_process();
+    let path = config_path(&env.captain_home());
+    cx.new(|_| SettingsPage::new(Settings::load(&path).with_editor_env(&env)))
+        .into()
 }
 
 #[derive(Debug)]
@@ -41,7 +43,8 @@ impl SettingsPage {
             .child(
                 parts::secondary("settings-reload", t!("重新读取", "Reload"), cx)
                     .on_click(cx.listener(|p, _, _, cx| {
-                        p.settings = Settings::load(&p.settings.path);
+                        p.settings = Settings::load(&p.settings.path)
+                            .with_editor_env(&Env::from_process());
                         p.notice = None;
                         cx.notify();
                     })),

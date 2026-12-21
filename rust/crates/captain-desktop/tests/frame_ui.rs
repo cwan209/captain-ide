@@ -164,3 +164,23 @@ fn search_box_opens_a_task_and_new_task_has_a_key(cx: &mut TestAppContext) {
     });
     assert_eq!(app.route(cx), Route::Settings);
 }
+
+#[gpui_kit::test]
+fn the_sidebar_edge_drags_to_resize_within_bounds(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    let width = |app: &support::TestApp, cx: &mut TestAppContext| {
+        app.window(cx, |w, _| f32::from(w.find("sidebar").bounds().size.width))
+    };
+    assert!((width(&app, cx) - 240.).abs() < 1.);
+    let edge = app.window(cx, |w, _| w.find("sidebar-edge").bounds().center());
+    app.window(cx, |w, cx| {
+        w.drag(edge, gpui_kit::point(px(340.), edge.y), cx);
+    });
+    assert!((width(&app, cx) - 340.).abs() < 2., "{}", width(&app, cx));
+    // Far past the limit: held at the most the page can spare.
+    let edge = app.window(cx, |w, _| w.find("sidebar-edge").bounds().center());
+    app.window(cx, |w, cx| {
+        w.drag(edge, gpui_kit::point(px(1200.), edge.y), cx);
+    });
+    assert!((width(&app, cx) - 520.).abs() < 1., "{}", width(&app, cx));
+}

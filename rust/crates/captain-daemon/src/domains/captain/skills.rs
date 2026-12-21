@@ -1,7 +1,7 @@
 //! How Captain sizes new work, as a skill file the person edits (Luke 12/16: "write it as a skill,
 //! do it with a prompt"), not rules in code. The daemon writes this default once and never
-//! overwrites a file the person changed; Captain reads the file each time new work arrives, so an
-//! edit applies at once. A file still byte-for-byte an earlier default is nobody's edit, so it is
+//! overwrites a file the person changed. Captain's instructions carry the file's text, and a
+//! session is handed an edited version with the person's next message (`prompt_rev`). A file still byte-for-byte an earlier default is nobody's edit, so it is
 //! brought up to date: otherwise a rule added later (the person's run-or-plan word, 12/19) never
 //! reaches an install made before it.
 
@@ -13,13 +13,16 @@ pub const TASK_SIZING_SKILL: &str = include_str!("task_sizing.md");
 /// `packages/daemon/src/domains/captain/skills.ts`). Add the current one here when you change it.
 const EARLIER_DEFAULTS: &[&str] = &[
     "2b079d0bda414bcb67ba95f0abc442d970b7d659f5b2b719d7e9d38a40cb59e7",
+    "3b0275e4818b2fa88f23a854ddc928aa6ea1c2f8f2d36a3bbfae20bfcf7a4bed",
     "321428e5d8bcb0b762ba547d3631d792f52a281864f01d5e7adc6718146855c2",
     "55b357a14390ece821654e6a19ecd13b833e12b813ebe7708bc2e9b671c82c43",
+    "7a96cb0be2f80da13a1d876e1bd9b712313a4141ec7ae6a8784ecd9cb98b9fbd",
     "82a4c98f213ed7388b2c546b6a6f3c1957c1eb1ed232f042bac09dfd97233e43",
     "908f408e0db4a7a24fab45d8a2581406be4c95f5bf71b47c96191fcd4095788a",
     "a1cbaf24400df99fefca1af336c72eff059154ceeb41327ad1daf8648adbd282",
     "b5c1adf838fa63312bc054e0303cbdf4f10e83c1d071d7a9d711ec526284f8f9",
     "c0da9f3bafe96f83cb0d9b71c598893516c1827343455cc55d3ad67efe422b26",
+    "d7cd14070e77d88eedc0d83e187745e6e44d75a861c5bf377738ac89deb655f4",
     "db2c95e0fa673c81f4aa9aed1d147b5e0fef74157d21e2c211d3983fe95de0e3",
 ];
 
@@ -102,13 +105,20 @@ fn replace(path: &Path, text: &str) -> std::io::Result<()> {
     })
 }
 
-/// The line in Captain's system prompt that points at the skill.
-#[must_use]
-pub fn task_sizing_pointer(path: &Path) -> String {
-    format!(
-        "Before you create tasks for new work, read the skill file {} with the Read tool and follow it. The person edits that file; read it fresh each time.",
-        path.display()
-    )
+/// The skill as Captain's instructions carry it: its whole text, so no first message has to.
+/// Unreadable, it is still named, for Captain to read itself.
+pub async fn task_sizing_block(path: &Path) -> String {
+    match tokio::fs::read_to_string(path).await {
+        Ok(text) => format!(
+            "Your task-sizing skill, from {}, follows. Follow it before you create tasks for new work. The person edits that file; when they do, you are handed the new text with their next message.\n\n<<<skill\n{}\n>>>",
+            path.display(),
+            text.trim()
+        ),
+        Err(_) => format!(
+            "Before you create tasks for new work, read the skill file {} with the Read tool and follow it.",
+            path.display()
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -158,6 +168,46 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "mine");
     }
 
+    /// Today's default with the sizing rules swapped back for the ones that called any spec with
+    /// several parts complex (`testdata/task_sizing_sizes_1221.md`; the 12/21 benchmark split a
+    /// two-minute task into five workers).
+    fn old_with_part_sizing() -> String {
+        let start = TASK_SIZING_SKILL
+            .find("## Simple: one task, run it now")
+            .unwrap();
+        let end = TASK_SIZING_SKILL
+            .find("Do: create the top-level task without `--phase`")
+            .unwrap();
+        format!(
+            "{}{}{}",
+            &TASK_SIZING_SKILL[..start],
+            include_str!("testdata/task_sizing_sizes_1221.md"),
+            &TASK_SIZING_SKILL[end..]
+        )
+        .replace(
+            "- When unsure whether one session is enough, propose simple and say why it might not be; the\n  person can still say 先做计划.\n",
+            "- When unsure, choose complex.\n",
+        )
+    }
+
+    /// The default before that with the leader handing-over paragraph swapped back for Captain's
+    /// own planning steps (`testdata/task_sizing_complex_1221.md`, Luke 12/21).
+    fn old_with_own_plans() -> String {
+        let sizes = old_with_part_sizing();
+        let start = sizes
+            .find("Do: create the top-level task without `--phase`")
+            .unwrap();
+        let end = sizes
+            .find("### When the person split it themselves")
+            .unwrap();
+        format!(
+            "{}{}{}",
+            &sizes[..start],
+            include_str!("testdata/task_sizing_complex_1221.md"),
+            &sizes[end..]
+        )
+    }
+
     #[tokio::test]
     async fn an_untouched_earlier_default_is_brought_up_to_date() {
         assert!(
@@ -167,10 +217,39 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let p = task_sizing_path(home.path());
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        // The default as shipped until 12/20, before acceptance criteria went one per line.
+        // The default as shipped until 12/21 11:00 UTC, when any spec with several parts was complex.
+        assert_eq!(
+            sha256_hex(old_with_part_sizing().as_bytes()),
+            "d7cd14070e77d88eedc0d83e187745e6e44d75a861c5bf377738ac89deb655f4"
+        );
+        // The default as shipped until 12/21 07:00 UTC, when Captain built complex plans itself
+        // instead of handing them to the tree's leader.
+        let own = old_with_own_plans();
+        assert_eq!(
+            sha256_hex(own.as_bytes()),
+            "3b0275e4818b2fa88f23a854ddc928aa6ea1c2f8f2d36a3bbfae20bfcf7a4bed"
+        );
+        // Before that, Captain did not talk new work through first.
+        let talk = own.find("## Talk it through first").unwrap();
+        let talk_end = talk + own[talk..].find("## The person's").unwrap();
+        let no_talk = format!("{}{}", &own[..talk], &own[talk_end..])
+            .replace("started now),\n  with no talk first.", "started now).")
+            .replace(
+                "\"write the plan\": the complex",
+                "\"plan it\": the complex",
+            )
+            .replace(
+                " If the scope is still unclear, talk it through\n  first as above.",
+                "",
+            );
+        assert_eq!(
+            sha256_hex(no_talk.as_bytes()),
+            "7a96cb0be2f80da13a1d876e1bd9b712313a4141ec7ae6a8784ecd9cb98b9fbd"
+        );
+        // Before that, acceptance criteria were not one per line.
         let one_per_line = "  Several criteria are a numbered list, one per line (\"1. …\", a line break, \"2. …\"), never\n  several on one line.\n";
-        assert!(TASK_SIZING_SKILL.contains(one_per_line));
-        let joined = TASK_SIZING_SKILL.replace(one_per_line, "");
+        assert!(no_talk.contains(one_per_line));
+        let joined = no_talk.replace(one_per_line, "");
         assert_eq!(
             sha256_hex(joined.as_bytes()),
             "2b079d0bda414bcb67ba95f0abc442d970b7d659f5b2b719d7e9d38a40cb59e7"

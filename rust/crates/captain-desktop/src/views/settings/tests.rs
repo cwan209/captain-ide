@@ -20,7 +20,9 @@ fn missing_keys_show_the_defaults() {
         s.get("git.pullRequest").map(|r| r.value.as_str()),
         Some("draft")
     );
-    assert!(!s.browser_headed());
+    // On by default (Luke 12/20: a real Chrome window).
+    assert!(s.browser_headed());
+    assert!(!parsed(r#"{"browser": {"headed": false}}"#).browser_headed());
 }
 
 #[test]
@@ -81,8 +83,14 @@ fn ensure_file_writes_an_empty_object_once() {
 }
 
 #[test]
+fn only_the_waiting_line_stays_up() {
+    assert!(super::browser::is_pending(super::browser::opening()));
+    assert!(!super::browser::is_pending(super::browser::opened()));
+}
+
+#[test]
 fn browser_entry_opens_only_a_visible_chrome() {
-    let Open::Headless(why) = open(&parsed("{}"), ID, "") else {
+    let Open::Headless(why) = open(&parsed(r#"{"browser": {"headed": false}}"#), ID, "") else {
         panic!("headless must not start an invisible Chrome");
     };
     assert!(why.contains("browser.headed"));
@@ -94,5 +102,40 @@ fn browser_entry_opens_only_a_visible_chrome() {
         Api::get()
             .and_then(|a| a.check_params(c.method, &c.params))
             .is_ok()
+    );
+}
+
+#[test]
+fn the_editor_row_says_what_applies() {
+    let s = parsed(r#"{"editor":"zed"}"#);
+    let env = captain_client::Env::from_pairs([
+        ("CAPTAIN_EDITOR", "/x/cursor"),
+        ("HOME", "/nonexistent"),
+    ]);
+    let r = s.with_editor_env(&env);
+    let row = r.get("editor").unwrap();
+    assert!(row.value.starts_with("/x/cursor"), "{}", row.value);
+    assert!(row.value.contains("CAPTAIN_EDITOR"));
+    assert!(!row.default);
+
+    // No variable: a set value stays as written.
+    let none =
+        captain_client::Env::from_pairs([("HOME", "/nonexistent"), ("PATH", "/nonexistent")]);
+    assert_eq!(
+        parsed(r#"{"editor":"zed"}"#)
+            .with_editor_env(&none)
+            .get("editor")
+            .unwrap()
+            .value,
+        "zed"
+    );
+    // Auto says what it found now (on Linux nothing; on macOS the `open` fallback).
+    let auto = parsed("{}").with_editor_env(&none);
+    let row = auto.get("editor").unwrap();
+    assert!(row.default);
+    assert!(
+        row.value.starts_with(t!("自动：", "auto: ")),
+        "{}",
+        row.value
     );
 }

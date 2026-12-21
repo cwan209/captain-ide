@@ -37,7 +37,7 @@ async function devServer(): Promise<{ server: Server; url: string }> {
 }
 
 test.describe('browser panel (M4.5)', () => {
-  test.use({ worldOptions: { env: { CAPTAIN_CHROME: CHROME } } });
+  test.use({ worldOptions: { env: { CAPTAIN_CHROME: CHROME, CAPTAIN_BROWSER_HEADED: '0' } } });
 
   test('open a page from the task, type into it, hand back and take over again', async ({
     app,

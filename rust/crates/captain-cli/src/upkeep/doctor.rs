@@ -391,16 +391,21 @@ pub fn run_checks(d: &Deps<'_>) -> Vec<Check> {
     });
 
     // 7. Global Claude hooks that also run inside agents, and ~/.claude.json for worktree trust.
+    // Claude Code moves both into $CLAUDE_CONFIG_DIR when it is set.
+    let claude_dir = d.env.get("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty());
+    let claude_json = claude_dir
+        .map_or_else(|| home.clone(), PathBuf::from)
+        .join(".claude.json");
     checks.push(claude_hooks_check(&global_claude_hooks(
-        &home.join(".claude"),
+        &claude_dir.map_or_else(|| home.join(".claude"), PathBuf::from),
     )));
-    checks.push(claude_trust_file(&home.join(".claude.json")));
+    checks.push(claude_trust_file(&claude_json));
 
     // 8. Workspace and the data directory.
     let ws = plist_env_value(&plist, "CAPTAIN_WORKSPACE");
     let ws = ws.as_deref().or_else(|| d.env.get("CAPTAIN_WORKSPACE"));
     checks.push(workspace_check(ws));
-    checks.extend(workspace_trust_check(&home.join(".claude.json"), ws));
+    checks.extend(workspace_trust_check(&claude_json, ws));
     if let Some(c) = home_check(&l.home) {
         checks.push(c);
     }

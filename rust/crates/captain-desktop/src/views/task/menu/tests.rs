@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use super::calls::{Action, action};
 use super::*;
 use crate::views::task::fixtures::{get, tree, with_run};
 
@@ -72,8 +73,8 @@ fn eval_is_greyed_on_a_parent_and_its_key_does_nothing() {
     let parent = entries(&d, get(&d, "t_1"));
     let eval = parent.iter().find(|e| e.item == Item::Eval);
     assert!(eval.is_some_and(|e| e.disabled.is_some()));
-    assert_eq!(by_key(&d, get(&d, "t_1"), 't'), None);
-    assert_eq!(by_key(&d, get(&d, "t_3"), 't'), Some(Item::Eval));
+    assert_eq!(by_key(&d, get(&d, "t_1"), 'p'), None);
+    assert_eq!(by_key(&d, get(&d, "t_3"), 'p'), Some(Item::Eval));
 }
 
 #[test]
@@ -92,4 +93,16 @@ fn browser_entry_is_on_w_and_left_for_drafts() {
     d.nodes[3].phase = "draft".into();
     assert!(items(&d, "t_3").contains(&Item::Browser));
     assert_eq!(Item::from_id("browser"), Some(Item::Browser));
+}
+
+#[test]
+fn editor_entry_is_on_i_for_every_task_drafts_included() {
+    let mut d = tree();
+    assert_eq!(by_key(&d, get(&d, "t_1"), 'i'), Some(Item::Editor));
+    d.nodes[3].phase = "draft".into();
+    d.nodes[1].intent = "done".into();
+    assert!(items(&d, "t_3").contains(&Item::Editor));
+    assert!(items(&d, "t_2").contains(&Item::Editor));
+    assert_eq!(Item::from_id("editor"), Some(Item::Editor));
+    assert_eq!(action(&d, get(&d, "t_3"), Item::Editor), Action::OpenEditor);
 }

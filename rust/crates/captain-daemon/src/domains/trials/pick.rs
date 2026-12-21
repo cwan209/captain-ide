@@ -52,7 +52,7 @@ pub async fn apply(
             trial.id, trial.state
         ))
         .with_hint(format!(
-            "capi wait --any {}:done, or capi trial stop {}",
+            "capi wait --any {}:done, or capi eval stop {}",
             trial.id, trial.id
         )));
     }

@@ -5,6 +5,7 @@
 //! panels want plain channels, so an async runtime would cost start-up time for nothing.
 
 pub mod control;
+pub mod editor;
 pub mod env;
 pub mod terminal;
 

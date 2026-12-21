@@ -1,0 +1,262 @@
+//! The row's right-click menu and its two drags: ⠿ moves a row above the one it is dropped on,
+//! ⇢ makes the row wait for the one it is dropped on.
+
+use std::rc::Rc;
+
+use gpui_kit::component::h_flex;
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Context, SharedString, TestSupportExt as _, Window, div, px};
+
+use super::super::actions::{check, pick};
+use super::super::data::PlanNode;
+use super::super::edits::{Setting, delete, set};
+use super::ops::{Edit, wait_for};
+use super::rows::{TaskRow, children};
+use super::shape::{indent, merge, outdent, place_before, shift};
+use super::view::{NUMBER_W, TableEvent, Target, TaskTable};
+use crate::ui::menu::{Menu, MenuExt, Pick};
+use crate::ui::tone::Tone;
+use crate::{t, tf};
+
+/// A row being dragged by ⠿.
+#[derive(Debug, Clone)]
+pub struct RowDrag {
+    id: String,
+    label: SharedString,
+}
+
+/// A row's ⇢ being dragged to the task it should wait for.
+#[derive(Debug, Clone)]
+pub struct WaitDrag {
+    id: String,
+    label: SharedString,
+}
+
+fn chip(label: &SharedString, cx: &App) -> impl IntoElement {
+    div()
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .border_1()
+        .border_color(Tone::Border.hsla(cx))
+        .bg(Tone::Surface.hsla(cx))
+        .text_sm()
+        .child(label.clone())
+}
+
+impl Render for RowDrag {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        chip(&self.label, cx)
+    }
+}
+
+impl Render for WaitDrag {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        chip(&self.label, cx)
+    }
+}
+
+impl TaskTable {
+    pub(super) fn number(r: &TaskRow, cx: &mut Context<Self>) -> impl IntoElement {
+        let drag = RowDrag {
+            id: r.id.clone(),
+            label: SharedString::from(format!("{} {}", r.number, r.title)),
+        };
+        h_flex()
+            .w(px(NUMBER_W))
+            .flex_none()
+            .gap_1()
+            .text_color(Tone::Muted.hsla(cx))
+            .child(
+                div()
+                    .id(SharedString::from(format!("table-grip-{}", r.id)))
+                    .test_support()
+                    .aria_label(t!("拖动换位置", "Drag to move"))
+                    .cursor_grab()
+                    .child("⠿")
+                    .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone())),
+            )
+            .child(r.number.clone())
+    }
+
+    pub(super) fn wait_handle(r: &TaskRow, cx: &mut Context<Self>) -> impl IntoElement {
+        let drag = WaitDrag {
+            id: r.id.clone(),
+            label: SharedString::from(tf!("「{}」等…", "“{}” waits for…", r.title)),
+        };
+        div()
+            .id(SharedString::from(format!("table-waitdrag-{}", r.id)))
+            .test_support()
+            .aria_label(t!("拖到另一行：等它做完", "Drag onto a row: wait for it"))
+            .cursor_grab()
+            .text_xs()
+            .text_color(Tone::Muted.hsla(cx))
+            .child(t!("⇢ 拖到要等的行", "⇢ drag to a row"))
+            .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone()))
+    }
+
+    /// Both drags land on whole rows.
+    pub(super) fn dragging<E: InteractiveElement>(
+        row: E,
+        r: &TaskRow,
+        cx: &mut Context<Self>,
+    ) -> E {
+        let (onto, onto2) = (r.id.clone(), r.id.clone());
+        row.drag_over::<RowDrag>(|s, _, _, cx| s.bg(Tone::Selected.hsla(cx)))
+            .drag_over::<WaitDrag>(|s, _, _, cx| s.bg(Tone::Selected.hsla(cx)))
+            .on_drop(cx.listener(move |t, d: &RowDrag, _, cx| {
+                let ev = t.dropped(&d.id, &onto, place_before);
+                cx.emit(ev);
+            }))
+            .on_drop(cx.listener(move |t, d: &WaitDrag, _, cx| {
+                let ev = t.dropped(&d.id, &onto2, wait_for);
+                cx.emit(ev);
+            }))
+    }
+
+    fn dropped(
+        &self,
+        moving: &str,
+        onto: &str,
+        f: impl Fn(
+            &super::super::data::PlanData,
+            &PlanNode,
+            &PlanNode,
+        ) -> Result<super::super::actions::Action, String>,
+    ) -> TableEvent {
+        match (self.data.node(moving), self.data.node(onto)) {
+            (Some(m), Some(o)) => match f(&self.data, m, o) {
+                Ok(a) => TableEvent::Edit(a.into()),
+                Err(why) => TableEvent::Notice(why, true),
+            },
+            _ => TableEvent::Notice(t!("任务已经不在了", "That task is gone").into(), true),
+        }
+    }
+
+    pub(super) fn with_menu<E: MenuExt + IntoElement + 'static>(
+        &self,
+        row: E,
+        r: &TaskRow,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let Some(n) = self.data.node(&r.id).cloned() else {
+            return row.into_any_element();
+        };
+        let next = self.next_sibling(&n);
+        let merged = next.as_ref().map(|b| merge(&self.data, &n, b));
+        let mut menu = Menu::new()
+            .item(
+                "comment",
+                t!("评论这个任务", "Comment on this task"),
+                Some('c'),
+            )
+            .item(
+                "after",
+                t!("在下面加一个任务", "Add a task below"),
+                Some('a'),
+            )
+            .item("child", t!("加子任务", "Add a subtask"), Some('s'))
+            .separator()
+            .item(
+                "merge",
+                t!("和下一个合并", "Merge with the next"),
+                Some('m'),
+            );
+        menu = match &merged {
+            Some(Ok(e)) => menu.confirm(e.ask.clone().unwrap_or_default()),
+            _ => menu.disabled(true),
+        };
+        let menu = menu
+            .item("up", t!("上移", "Move up"), Some('u'))
+            .item("down", t!("下移", "Move down"), Some('j'))
+            .item(
+                "in",
+                t!("放进上一个任务里（降一级）", "Into the task above (indent)"),
+                Some('i'),
+            )
+            .item(
+                "out",
+                t!("移出来（升一级）", "Out of its parent (outdent)"),
+                Some('o'),
+            )
+            .separator()
+            .item("model-haiku", t!("模型 haiku", "Model haiku"), Some('1'))
+            .item("model-sonnet", t!("模型 sonnet", "Model sonnet"), Some('2'))
+            .item("model-opus", t!("模型 opus", "Model opus"), Some('3'))
+            .item("model-default", t!("模型 默认", "Model default"), Some('0'))
+            .separator()
+            .item("check", t!("检查这个拆分", "Check this split"), Some('k'))
+            .item("pick", t!("选这个方案", "Pick this option"), Some('p'))
+            .disabled(!n.is_option)
+            .item("delete", t!("删除", "Delete"), Some('d'))
+            .confirm(tf!("确定要删除「{}」吗？", "Delete “{}”?", n.title));
+        let this = cx.entity().downgrade();
+        let pick_it: Pick = Rc::new(move |which, window: &mut Window, cx: &mut App| {
+            let (n, merged) = (n.clone(), merged.clone());
+            let _ = this.update(cx, |t, cx| t.picked(which, &n, merged, window, cx));
+        });
+        row.captain_menu(Rc::new(menu), pick_it).into_any_element()
+    }
+
+    fn next_sibling(&self, n: &PlanNode) -> Option<PlanNode> {
+        let kids = children(&self.data, n.parent_id.as_deref()?);
+        let i = kids.iter().position(|k| k.id == n.id)?;
+        kids.get(i + 1).map(|k| (*k).clone())
+    }
+
+    fn picked(
+        &mut self,
+        which: &str,
+        n: &PlanNode,
+        merged: Option<Result<Edit, String>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu_row = None;
+        cx.notify();
+        let d = &self.data;
+        let edit: Result<Edit, String> = match which {
+            "comment" => return cx.emit(TableEvent::Comment(n.id.clone())),
+            "after" => return self.start(Target::After(n.id.clone()), "", window, cx),
+            "child" => return self.start(Target::Child(n.id.clone()), "", window, cx),
+            "merge" => merged.unwrap_or_else(|| {
+                Err(t!("下面没有同级任务", "No task below at this level").into())
+            }),
+            "up" => shift(d, n, true).map(Into::into),
+            "down" => shift(d, n, false).map(Into::into),
+            "in" => indent(d, n).map(Into::into),
+            "out" => outdent(d, n).map(Into::into),
+            "model-haiku" => Ok(set(n, Setting::Model, Some("haiku")).into()),
+            "model-sonnet" => Ok(set(n, Setting::Model, Some("sonnet")).into()),
+            "model-opus" => Ok(set(n, Setting::Model, Some("opus")).into()),
+            "model-default" => Ok(set(n, Setting::Model, None).into()),
+            "check" => Ok(check(self.split_of(n)).into()),
+            "pick" => pick(n).map(Into::into).ok_or_else(String::new),
+            // The menu already asked again.
+            _ => {
+                let mut a = delete(n);
+                a.call.confirmed = true;
+                a.confirm = false;
+                Ok(a.into())
+            }
+        };
+        cx.emit(match edit {
+            Ok(mut e) => {
+                // Asked in the menu already.
+                e.ask = None;
+                TableEvent::Edit(e)
+            }
+            Err(why) if why.is_empty() => return,
+            Err(why) => TableEvent::Notice(why, true),
+        });
+    }
+
+    /// K (#109) checks the split under a task, or its parent's split for a leaf, as the TUI does.
+    fn split_of<'a>(&'a self, n: &'a PlanNode) -> &'a PlanNode {
+        let leaf = children(&self.data, &n.id).is_empty();
+        match n.parent_id.as_deref().and_then(|p| self.data.node(p)) {
+            Some(up) if leaf => up,
+            _ => n,
+        }
+    }
+}

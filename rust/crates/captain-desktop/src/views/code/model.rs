@@ -91,6 +91,9 @@ pub struct Overlap {
 pub struct DiffResult {
     pub task_id: String,
     pub view: DiffView,
+    /// What the files were compared from and to: a patch kept for a file is stale once these move.
+    pub base: Option<String>,
+    pub head: Option<String>,
     pub files: Vec<ChangedFile>,
     pub pending: Vec<Pending>,
     pub overlaps: Vec<Overlap>,

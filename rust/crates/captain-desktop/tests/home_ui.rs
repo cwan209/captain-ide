@@ -91,6 +91,7 @@ fn captain_panel_titles_its_state_and_widens_to_the_page(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn a_task_row_right_click_opens_the_sidebars_task_menu(cx: &mut TestAppContext) {
     let app = support::open(cx, support::sample());
+    let at = app.window(cx, |w, _| w.find("home-task-t_root").bounds().origin);
     app.window(cx, |w, cx| w.right_click("home-task-t_root", cx));
     app.window(cx, |w, cx| support::click_label(w, "标为卡住", cx));
     let calls = app.calls(cx);
@@ -98,10 +99,33 @@ fn a_task_row_right_click_opens_the_sidebars_task_menu(cx: &mut TestAppContext) 
     assert_eq!(last.method, "task.update");
     assert_eq!(last.params["id"], "t_root");
     app.window(cx, |w, _| assert!(w.try_find("home-notice").is_some()));
-    // A form opens on the task's page, which owns it.
+    // The browser opens from Home; it used to only go to the task page.
+    app.window(cx, |w, cx| w.right_click("home-task-t_root", cx));
+    app.window(cx, |w, cx| support::click_label(w, "打开浏览器", cx));
+    assert_eq!(app.route(cx), Route::Home);
+    support::assert_browser_opened(&app, "home-notice", "t_root", cx);
+    // The notice sits beside the heading: the rows don't jump down when it comes.
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("home-task-t_root").bounds().origin, at);
+    });
+    // It goes after a while: left up until Home was left, it read as the task's state.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(7));
+    cx.run_until_parked();
+    app.window(cx, |w, _| assert!(w.try_find("home-notice").is_none()));
+    // A form opens right here (#670: it only went to the task page, which looked like nothing).
     app.window(cx, |w, cx| w.right_click("home-task-t_root", cx));
     app.window(cx, |w, cx| support::click_label(w, "加子任务…", cx));
-    assert_eq!(app.route(cx), Route::task("t_root"));
+    assert_eq!(app.route(cx), Route::Home);
+    app.window(cx, |w, cx| {
+        w.click("form-title", cx);
+        w.input("写文档", cx);
+        w.click("form-ok", cx);
+    });
+    let calls = app.calls(cx);
+    let last = calls.last().expect("a call");
+    assert_eq!(last.method, "task.create");
+    assert_eq!(last.params["parentId"], "t_root");
 }
 
 #[gpui_kit::test]
@@ -141,26 +165,30 @@ fn captain_panel_shows_the_conversation_and_the_terminal_on_request(cx: &mut Tes
         assert!(w.try_find("captain-msg-2").is_none());
         assert!(w.try_find("captain-thinking").is_none());
     });
-    // Captain works on an answer: 🤔 on the newest message, gone when its turn is done.
+    // Captain works on an answer: an empty Captain bubble below the newest message, on
+    // Captain's side, gone when its turn is done.
     captain_status(cx, &app.store, "working");
     cx.run_until_parked();
     app.window(cx, |w, _| {
         assert_eq!(w.find("captain-thinking").label(), Some("Captain 在想"));
         let mark = w.find("captain-thinking").bounds();
-        assert!(w.find("captain-msg-1").bounds().contains(&mark.center()));
+        let newest = w.find("captain-msg-1").bounds();
+        assert!(mark.origin.y >= newest.origin.y + newest.size.height);
     });
     captain_status(cx, &app.store, "done");
     cx.run_until_parked();
     app.window(cx, |w, _| assert!(w.try_find("captain-thinking").is_none()));
-    // Enter: the person's words show at once, with 🤔, before the history has them.
+    // Enter: the person's words show at once on the right, Captain's empty bubble under them.
     app.window(cx, |w, cx| w.click("captain-input", cx));
     app.window(cx, |w, cx| w.input("再说一句", cx));
     app.window(cx, |w, cx| w.press("enter", cx));
     cx.run_until_parked();
     app.window(cx, |w, _| {
         assert_eq!(w.find("captain-msg-2").label(), Some("你：再说一句"));
+        let mine = w.find("captain-msg-2").bounds();
         let mark = w.find("captain-thinking").bounds();
-        assert!(w.find("captain-msg-2").bounds().contains(&mark.center()));
+        assert!(!mine.contains(&mark.center()));
+        assert!(mark.origin.y >= mine.origin.y + mine.size.height);
     });
     app.window(cx, |w, cx| w.click("captain-mode", cx));
     app.window(cx, |w, _| assert!(w.try_find("captain-chat").is_none()));

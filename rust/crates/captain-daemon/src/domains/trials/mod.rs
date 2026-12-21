@@ -5,6 +5,7 @@
 //! and records it, `budget` holds the caps and presets. Picking a variant, cleanup, guards and
 //! stats are `pick`, `cleanup` and `stats` (line D2).
 
+pub mod baseline;
 pub mod budget;
 pub mod carry_on;
 pub mod cleanup;
@@ -40,6 +41,14 @@ use crate::store::Store;
 #[must_use]
 pub fn variant_branch(task_id: &str, k: i64) -> String {
     format!("captain/{task_id}-try-{k}")
+}
+
+/// The highest `k` among these variant branches; 0 when there are none.
+pub fn last_try_number<'a>(branches: impl Iterator<Item = &'a String>) -> i64 {
+    branches
+        .filter_map(|b| b.rsplit_once("-try-")?.1.parse::<i64>().ok())
+        .max()
+        .unwrap_or(0)
 }
 
 /// Variant `k`'s worktree: a direct child of the worktrees directory, like a task's.
@@ -216,8 +225,9 @@ impl Domain for Trials {
             async move { me.start_trial(p, &call).await }
         })?;
         let me = Arc::clone(&self);
-        reg.sync("trial.show", move |p: TrialRef, _: &Call| {
-            me.show(&p.trial_id)
+        reg.method("trial.show", move |p: TrialRef, _: Call| {
+            let me = Arc::clone(&me);
+            async move { me.show_with_baseline(&p.trial_id).await }
         })?;
         let me = Arc::clone(&self);
         reg.sync("trial.list", move |p: ListParams, _: &Call| me.list(&p))?;

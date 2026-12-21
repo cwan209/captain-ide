@@ -162,31 +162,26 @@ fn cards_follow_the_document_with_orphans_last() {
     assert_eq!(cards(&d)[1].quote, "复用现有 load / save");
 }
 
+/// Mac mini check: the bar signed a leader's note "agent" while its comments said 负责人.
 #[test]
-fn rows_are_in_batch_order_with_one_heading_per_batch() {
+fn a_leaders_note_is_signed_as_in_its_comments() {
     let mut d = data();
-    d.threads = vec![thread(
-        "ct_1",
-        Field::Brief,
-        Some(Anchor { start: 2, end: 4 }),
-        "open",
-    )];
-    let r = rows(&d);
-    let got: Vec<(&str, usize, Option<&str>)> = r
-        .iter()
-        .map(|r| (r.title.as_str(), r.depth, r.batch.as_deref()))
-        .collect();
-    assert_eq!(
-        got,
-        [
-            ("登录改版", 0, None),
-            ("后端", 1, Some("批次 1")),
-            ("接口", 2, Some("批次 1")),
-            ("前端", 1, None),
-            ("整合", 1, Some("批次 2")),
-        ]
+    d.runs.insert(
+        "r_1".into(),
+        crate::views::plan::data::RunInfo {
+            id: "r_1".into(),
+            role: "leader".into(),
+            purpose: None,
+        },
     );
-    assert_eq!(r[1].facts, "sonnet · 批次 1");
-    assert_eq!(r[1].open_comments, 1);
-    assert!(r[1].draft && !r[1].option);
+    d.reviews = vec![ReviewAsk {
+        id: "a_1".into(),
+        task_id: Some("t_r".into()),
+        kind: "plan_review".into(),
+        author: "run:r_1".into(),
+        body: "请审核\n---\n拆成三步".into(),
+        created_at: String::new(),
+    }];
+    let lines = bar(&d).unwrap_or_else(|| unreachable!()).lines;
+    assert!(lines.iter().any(|l| l == "负责人：拆成三步"), "{lines:?}");
 }

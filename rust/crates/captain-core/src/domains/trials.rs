@@ -802,13 +802,26 @@ impl Core {
         )
     }
 
-    /// What trials created at or after `since` have cost: the daily cap (§21.4).
+    /// What trials created at or after `since` have cost, their verifiers too: the daily cap (§21.4).
     pub fn trial_spent_since(&self, since: &str) -> Result<f64> {
         let v = scalar(
             &self.conn,
-            "SELECT coalesce(sum(v.cost_usd), 0) FROM trial_variants v JOIN trials t ON t.id = v.trial_id
-             WHERE t.created_at >= ?1",
+            "SELECT (SELECT coalesce(sum(v.cost_usd), 0) FROM trial_variants v
+                     JOIN trials t ON t.id = v.trial_id WHERE t.created_at >= ?1)
+                  + (SELECT coalesce(sum(r.cost_usd), 0) FROM runs r
+                     JOIN trials t ON t.id = r.trial_id
+                     WHERE r.role = 'verifier' AND t.created_at >= ?1)",
             &[&since],
+        )?;
+        Ok(v.as_f64().unwrap_or(0.0))
+    }
+
+    /// What a trial's verifier runs cost: part of its spend, though no variant's.
+    pub fn trial_verifier_cost(&self, trial_id: &str) -> Result<f64> {
+        let v = scalar(
+            &self.conn,
+            "SELECT coalesce(sum(cost_usd), 0) FROM runs WHERE trial_id = ?1 AND role = 'verifier'",
+            &[&trial_id],
         )?;
         Ok(v.as_f64().unwrap_or(0.0))
     }

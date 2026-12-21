@@ -18,6 +18,11 @@ pub const ENV_ALLOWLIST: [&str; 9] = [
     "HOME", "USER", "LOGNAME", "SHELL", "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR",
 ];
 
+/// Copied for Claude itself only, not for the verify shell: where Claude keeps its config
+/// (`.claude.json`, so workspace trust, and `~/.claude`), and a sign-in that does not live there. A
+/// test install sets both so its agents never read or write the person's own Claude config.
+pub const CLAUDE_ENV: [&str; 2] = ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"];
+
 /// Unix socket paths are limited to 104 bytes on macOS (108 on Linux).
 pub const MAX_SOCKET_PATH: usize = 103;
 
@@ -31,7 +36,7 @@ fn dirname(path: &str) -> &str {
 #[must_use]
 pub fn build_env(spec: &SpawnSpec, kind: LaunchKind) -> BTreeMap<String, String> {
     let mut env = BTreeMap::new();
-    for key in ENV_ALLOWLIST {
+    for &key in ENV_ALLOWLIST.iter().chain(&CLAUDE_ENV) {
         if let Some(v) = spec.host_env.get(key).filter(|v| !v.is_empty()) {
             env.insert(key.to_owned(), v.clone());
         }
@@ -262,6 +267,7 @@ pub fn plan(spec: &SpawnSpec) -> Result<LaunchPlan, PlanError> {
         sandbox.as_ref(),
         claude_ai_connectors(spec),
         (p.gate_user_mcp == Some(true)).then_some(own.as_slice()),
+        p.writes_only_in.as_deref(),
     );
     let mut setup_files = vec![SetupFile {
         path: settings_path,

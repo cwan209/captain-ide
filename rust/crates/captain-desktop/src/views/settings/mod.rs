@@ -42,7 +42,7 @@ pub struct Settings {
 /// `(key, label, default)`, in page order. Defaults mirror the daemon's
 /// (`workspace_config.rs`, `browser/mod.rs`, `runs/agent_setup.rs`, `trials/budget.rs`).
 /// A function, not a const: the labels follow the app's language.
-fn keys() -> [(&'static str, &'static str, &'static str); 14] {
+fn keys() -> [(&'static str, &'static str, &'static str); 15] {
     [
         (
             "agents.permissionMode",
@@ -84,7 +84,7 @@ fn keys() -> [(&'static str, &'static str, &'static str); 14] {
         (
             "browser.headed",
             t!("浏览器显示窗口", "Show browser window"),
-            t!("否（后台跑）", "No (runs in background)"),
+            t!("是（显示窗口）", "Yes (shows a window)"),
         ),
         (
             "browser.maxRunning",
@@ -98,13 +98,23 @@ fn keys() -> [(&'static str, &'static str, &'static str); 14] {
         ),
         (
             "trials.dailyBudgetUsd",
-            t!("试验每日预算 $", "Trial daily budget $"),
+            t!("评测每日预算 $", "Eval daily budget $"),
             "30",
         ),
+        // Not a per-variant cap (that is the budget split across variants): the most an eval an
+        // agent (a leader) starts may cost before it becomes an ask for the person (TECH_DESIGN §21).
         (
             "trials.agentMaxBudgetUsd",
-            t!("单个试验 agent 上限 $", "Per trial agent cap $"),
+            t!("agent 不问你就能开的评测 $", "Agent evals unasked, max $"),
             "5",
+        ),
+        (
+            "editor",
+            t!("打开代码用的编辑器", "Editor for task code"),
+            t!(
+                "自动（Cursor、Zed、VS Code、JetBrains… 找到的第一个）",
+                "auto (first found: Cursor, Zed, VS Code, JetBrains…)"
+            ),
         ),
         (
             "terminal.keyframeEveryMin",
@@ -120,9 +130,10 @@ fn keys() -> [(&'static str, &'static str, &'static str); 14] {
 }
 
 /// Sections the page shows (or names, for `mcp`); any other top-level key goes to `other`.
-const KNOWN: [&str; 9] = [
+const KNOWN: [&str; 10] = [
     "agents",
     "browser",
+    "editor",
     "git",
     "mcp",
     "replyStyle",
@@ -235,11 +246,41 @@ impl Settings {
         self.rows.iter().find(|r| r.key == key)
     }
 
+    /// The editor row as it applies (Mac mini 12/21: `CAPTAIN_EDITOR` won while the page showed
+    /// config.json): the variable when it is set, else for "auto" the editor found now.
+    #[must_use]
+    pub fn with_editor_env(mut self, env: &captain_client::Env) -> Self {
+        let from_var = env
+            .get("CAPTAIN_EDITOR")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let Some(r) = self.rows.iter_mut().find(|r| r.key == "editor") else {
+            return self;
+        };
+        if let Some(v) = from_var {
+            r.value = tf!(
+                "{v}（来自环境变量 CAPTAIN_EDITOR，优先于 config.json）",
+                "{v} (from CAPTAIN_EDITOR, which wins over config.json)"
+            );
+            r.default = false;
+        } else if r.default {
+            r.value = captain_client::editor::for_env(env).map_or_else(
+                || t!("自动：没找到编辑器", "auto: no editor found").to_owned(),
+                |ed| {
+                    let name = crate::views::task::editor::shown_name(&ed.label);
+                    tf!("自动：现在会用 {name}", "auto: {name} for now")
+                },
+            );
+        }
+        self
+    }
+
     /// Whether the daemon starts Chrome with a window (`browser.headed`).
     #[must_use]
     pub fn browser_headed(&self) -> bool {
         self.get("browser.headed")
-            .is_some_and(|r| !r.default && r.value == t!("是", "Yes"))
+            .is_none_or(|r| r.default || r.value == t!("是", "Yes"))
     }
 }
 

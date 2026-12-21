@@ -17,11 +17,15 @@ impl Worktrees {
     /// The admin name of a picked variant's worktree, now the task's: `<task>-try-<k>`.
     pub(super) fn picked_admin_name(&self, task_id: &str) -> Option<String> {
         let trials = self.store().query(|c| c.trials_of_task(task_id)).ok()?;
-        trials
+        // The directory's own name: a later trial numbers its worktrees past earlier ones.
+        let t = trials
             .iter()
-            .find(|t| t.trial.state == captain_core::TrialState::Picked)
-            .and_then(|t| t.trial.picked_variant)
-            .map(|k| format!("{task_id}-try-{k}"))
+            .find(|t| t.trial.state == captain_core::TrialState::Picked)?;
+        let k = t.trial.picked_variant?;
+        let row = t.variants.iter().find(|v| v.variant == k)?;
+        Path::new(&row.worktree_path)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
     }
 
     /// The repository of the trial variant whose worktree `name` (`<task>-try-<k>`) is at `path`:
@@ -243,9 +247,12 @@ impl Worktrees {
         Ok(())
     }
 
-    /// Where every variant of a trial on `task_id` starts: the task worktree's HEAD when it has one
-    /// (its earlier commits are the task's work), else where its worktree would be cut. A task
-    /// worktree with uncommitted files is refused: the variants would silently start without them.
+    /// Where every variant of a trial on `task_id` starts: where the task itself started, so each
+    /// variant does the whole task (§21.2). A task worktree with no commits of its own starts them
+    /// at its HEAD (it may have taken in its parent's work since); one that holds the task's own
+    /// commits, or a task whose work already merged, starts them at its recorded base: from HEAD
+    /// they would find the task done, change nothing and pass. A task worktree with uncommitted
+    /// files is refused: the variants would silently start without them.
     pub async fn trial_base(&self, task_id: &str) -> Result<(String, String), CaptainError> {
         if self.is_plain(task_id)? {
             return Err(validation(format!(
@@ -263,8 +270,20 @@ impl Worktrees {
                     ),
                 ));
             }
-            let head = self.g(Path::new(&rec.path), &["rev-parse", "HEAD"]).await?;
+            let cwd = Path::new(&rec.path);
+            let head = self.g(cwd, &["rev-parse", "HEAD"]).await?;
+            let range = format!("{}..HEAD", rec.base_sha);
+            let own = self
+                .g(cwd, &["rev-list", "--count", "--no-merges", &range])
+                .await?;
+            if own.trim() != "0" || rec.merged_sha.is_some() {
+                return Ok((rec.repo, rec.base_sha));
+            }
             return Ok((rec.repo, head.trim().to_owned()));
+        }
+        if let Some(rec) = self.record_of(task_id)?.filter(|r| r.merged_sha.is_some()) {
+            // Merged and cleaned up: the parent's branch now holds the task's work.
+            return Ok((rec.repo, rec.base_sha));
         }
         let repo = self.repo_for(Some(task_id)).await?;
         let sha = self.cut_point(&repo, task_id).await?;
@@ -322,9 +341,13 @@ impl Worktrees {
         let numstat = self.raw(dir, &["diff", "--numstat", base]).await;
         for line in numstat.stdout.lines() {
             let mut parts = line.split('\t');
-            let (Some(a), Some(d)) = (parts.next(), parts.next()) else {
+            let (Some(a), Some(d), Some(path)) = (parts.next(), parts.next(), parts.next()) else {
                 continue;
             };
+            // A cache an agent committed is not its work (a variant read as "8 files +0 −0").
+            if super::is_build_junk(path) {
+                continue;
+            }
             files += 1;
             // Binary files show `-`.
             ins += a.parse::<i64>().unwrap_or(0);
@@ -333,12 +356,58 @@ impl Worktrees {
         let untracked = self
             .raw(dir, &["ls-files", "--others", "--exclude-standard"])
             .await;
-        for f in untracked.stdout.lines().filter(|l| !l.is_empty()) {
+        for f in untracked
+            .stdout
+            .lines()
+            .filter(|l| !l.is_empty() && !super::is_build_junk(l))
+        {
             files += 1;
             if let Ok(text) = std::fs::read_to_string(dir.join(f)) {
                 ins += i64::try_from(text.lines().count()).unwrap_or(0);
             }
         }
         (files, ins, del)
+    }
+
+    /// Commits what a finished variant left uncommitted (new files too, ignored ones and caches
+    /// not) onto its branch, so comparing two variants' branches sees all of their work (12/21:
+    /// two variants that differed only in untracked files compared as identical). Plumbing, not
+    /// `git commit`: the person's hooks must not run on a variant. `true` when it committed.
+    pub async fn commit_leftovers(&self, dir: &Path) -> Result<bool, CaptainError> {
+        self.g(dir, &["add", "-A"]).await?;
+        let junk = self
+            .g(dir, &["diff", "--cached", "--name-only"])
+            .await?
+            .lines()
+            .filter(|l| super::is_build_junk(l))
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        for chunk in junk.chunks(100) {
+            let mut args = vec!["reset", "-q", "--"];
+            args.extend(chunk.iter().map(String::as_str));
+            self.g(dir, &args).await?;
+        }
+        let tree = self.g(dir, &["write-tree"]).await?;
+        let head_tree = self.g(dir, &["rev-parse", "HEAD^{tree}"]).await?;
+        if tree.trim() == head_tree.trim() {
+            return Ok(false);
+        }
+        let msg = "Uncommitted work at the end of the eval run (committed by Captain)";
+        let args = ["commit-tree", tree.trim(), "-p", "HEAD", "-m", msg];
+        let sha = if let Ok(s) = self.g(dir, &args).await {
+            s
+        } else {
+            // No identity configured for the person: the commit still needs one.
+            let mut named = vec![
+                "-c",
+                "user.name=Captain",
+                "-c",
+                "user.email=captain@localhost",
+            ];
+            named.extend(args);
+            self.g(dir, &named).await?
+        };
+        self.g(dir, &["update-ref", "HEAD", sha.trim()]).await?;
+        Ok(true)
     }
 }

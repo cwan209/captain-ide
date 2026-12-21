@@ -113,7 +113,12 @@ describe.skipIf(!realDaemonAvailable())('captain plans', { timeout: 90_000 }, ()
         .filter((e) => e.t === 'input')
         .map((e) => String(e['text']));
     await until('the first message', async () => Promise.resolve(inputs().length >= 1));
-    expect(inputs()[0]).toContain('name: task-sizing');
+    // The skill rides in the instructions, not in front of the person's first words: 6 KB more
+    // made Claude Code take the whole message as a paste (Mac mini 12/21).
+    const start = w.agentLog().find((e) => e.t === 'start');
+    const args = (start?.['args'] ?? []) as string[];
+    expect(args[args.indexOf('--append-system-prompt') + 1]).toContain('name: task-sizing');
+    expect(inputs()[0]).not.toContain('task-sizing');
 
     await w.capJson`captain send ${'second'}`;
     await until('the second message', async () => Promise.resolve(inputs().length >= 2));
@@ -124,6 +129,10 @@ describe.skipIf(!realDaemonAvailable())('captain plans', { timeout: 90_000 }, ()
     await until('the third message', async () => Promise.resolve(inputs().length >= 3));
     expect(inputs()[2]).toContain('Anything about README is complex.');
     expect(inputs()[2]).toContain('third');
+
+    await w.capJson`captain send ${'fourth'}`;
+    await until('the fourth message', async () => Promise.resolve(inputs().length >= 4));
+    expect(inputs()[3]).not.toContain('task-sizing');
   });
 
   test('a task with a worker running refuses a second one', async () => {

@@ -1,5 +1,5 @@
 //! The plan tab (TUI plan tab, mockup screen 3): PLAN.md rendered with open comments highlighted,
-//! the review bar, the comment column and the plan tree. This file holds the state and the
+//! the review bar, the comment column and the task table. This file holds the state and the
 //! document; `bar.rs` and `comments.rs` draw the rest. All decisions live in the platform-free modules beside it.
 
 use std::ops::Range;
@@ -12,8 +12,8 @@ use gpui_kit::component::text::{RangeHighlight, TextViewState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Context, Entity, FocusHandle, KeyDownEvent, SharedString, Subscription, TestSupportExt as _,
-    Window, div,
+    Context, Entity, FocusHandle, KeyDownEvent, MouseButton, Pixels, Point, ScrollHandle,
+    SharedString, Subscription, TestSupportExt as _, Window, div,
 };
 
 use super::actions::{Action, refusal};
@@ -22,11 +22,18 @@ use super::comments::Draft;
 use super::data::{Field, PlanData};
 use super::fetch::{apply, reads};
 use super::labels::{Shown, shown_plain};
+use super::popover::Pop;
+use super::table::ops::Edit;
+use super::table::{TableEvent, TaskTable};
 use crate::app::nav;
 use crate::store::Store;
-use crate::t;
+use crate::ui::diagram::with_diagrams;
 use crate::ui::menu::{Menu, MenuExt as _};
 use crate::ui::tone::Tone;
+use crate::{t, tf};
+
+/// How long a notice that something worked stays up.
+const NOTICE_FADES: std::time::Duration = std::time::Duration::from_secs(6);
 
 pub struct PlanPage {
     pub(super) task: String,
@@ -42,14 +49,29 @@ pub struct PlanPage {
     pub(super) pending: Option<Range<usize>>,
     pub(super) draft: Entity<InputState>,
     pub(super) drafting: Draft,
+    /// The comment popover, when open, and where the click that opened it was.
+    pub(super) pop: Option<Pop>,
+    pub(super) pop_at: Option<Point<Pixels>>,
+    pub(super) pop_input: Entity<InputState>,
+    /// The thread's list, and how many comments it showed: a new one scrolls it to the bottom.
+    pub(super) pop_scroll: ScrollHandle,
+    pub(super) pop_seen: usize,
+    /// Where the left button went down in the document: a press that barely moved is a click.
+    pub(super) down_at: Option<Point<Pixels>>,
     /// The last notice: (text, is an error).
     pub(super) notice: Option<(String, bool)>,
+    /// Bumped by every notice, so a fading one only clears itself if nothing replaced it.
+    said: u64,
     pub(super) source: bool,
     /// Lets ⌘↵ reach the page while nothing inside it has focus.
-    focus: FocusHandle,
-    store: Entity<Store>,
+    pub(super) focus: FocusHandle,
+    pub(super) store: Entity<Store>,
+    /// The subtasks, edited in place under the plan prose.
+    pub(super) table: Entity<TaskTable>,
     _store: Subscription,
     _enter: Subscription,
+    _pop_enter: Subscription,
+    _table: Subscription,
 }
 
 impl std::fmt::Debug for PlanPage {
@@ -81,6 +103,34 @@ impl PlanPage {
                 p.submit(window, cx);
             }
         });
+        let pop_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!(
+                "写评论或回复，Enter 发送，Esc 关掉",
+                "Write a comment or reply; Enter sends, Esc closes"
+            ))
+        });
+        let pop_enter = cx.subscribe_in(&pop_input, window, |p, _, ev: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter {
+                secondary: false, ..
+            } = ev
+            {
+                p.submit(window, cx);
+            }
+        });
+        let table = cx.new(|cx| TaskTable::new(window, cx));
+        let on_table = cx.subscribe_in(
+            &table,
+            window,
+            |p, _, ev: &TableEvent, window, cx| match ev {
+                TableEvent::Edit(e) => {
+                    // The last edit's notice must not stand for this one while it runs.
+                    p.notice = None;
+                    p.run_edit(e.clone(), cx);
+                }
+                TableEvent::Notice(text, bad) => p.say((text.clone(), *bad), cx),
+                TableEvent::Comment(id) => p.start(Draft::Node(id.clone()), window, cx),
+            },
+        );
         let mut page = Self {
             task: task.into(),
             data: PlanData::default(),
@@ -92,12 +142,22 @@ impl PlanPage {
             pending: None,
             draft,
             drafting: Draft::Comment,
+            pop: None,
+            pop_at: None,
+            pop_input,
+            pop_scroll: ScrollHandle::new(),
+            pop_seen: 0,
+            down_at: None,
             notice: None,
+            said: 0,
             source: false,
             focus: cx.focus_handle(),
             store,
+            table,
             _store: sub,
             _enter: enter,
+            _pop_enter: pop_enter,
+            _table: on_table,
         };
         page.sync(cx);
         page
@@ -159,6 +219,8 @@ impl PlanPage {
     }
 
     fn landed(&mut self, cx: &mut Context<Self>) {
+        let data = self.data.clone();
+        self.table.update(cx, |t, cx| t.set(data, cx));
         let md = self.data.doc.as_ref().map_or("", |d| d.markdown.as_str());
         if md != self.shown {
             self.shown = md.to_owned();
@@ -178,8 +240,14 @@ impl PlanPage {
             let text = self.labels.text.clone();
             self.doc.update(cx, |s, cx| s.set_text(&text, cx));
             self.pending = None;
+            // The words a new comment was about may have moved; a thread finds its words again.
+            if matches!(self.pop, Some(Pop::New(_))) {
+                self.pop = None;
+                self.drafting = Draft::Comment;
+            }
         }
         self.highlights_stale = true;
+        self.follow_thread();
         cx.notify();
     }
 
@@ -213,6 +281,28 @@ impl PlanPage {
         self.highlights_stale = done.is_err();
     }
 
+    /// Shows a notice. One that says something worked fades after a few seconds, so it never
+    /// reads as the outcome of a later step (Mac mini 12/21); a refusal stays until replaced.
+    pub(super) fn say(&mut self, notice: (String, bool), cx: &mut Context<Self>) {
+        self.said += 1;
+        let (said, bad) = (self.said, notice.1);
+        self.notice = Some(notice);
+        cx.notify();
+        if bad {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(NOTICE_FADES).await;
+            let _ = this.update(cx, |p, cx| {
+                if p.said == said {
+                    p.notice = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Sends an action; the notice says how it went. The store's events bring the new state.
     pub(super) fn run(&mut self, a: Action, cx: &mut Context<Self>) {
         let opts = CallOptions {
@@ -226,11 +316,69 @@ impl PlanPage {
         cx.spawn(async move |this, cx| {
             let r = reply.await;
             let _ = this.update(cx, |p, cx| {
-                p.notice = Some(match &r {
-                    Ok(_) => (a.ok.clone(), false),
-                    Err(e) => (refusal(&a, e), true),
-                });
+                p.say(
+                    match &r {
+                        Ok(_) => (a.ok.clone(), false),
+                        Err(e) => (refusal(&a, e), true),
+                    },
+                    cx,
+                );
                 // A fake or slow store may not bump: read again so the page shows the result.
+                p.seen = None;
+                p.sync(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Sends a task table edit's calls one after another, stopping at the first refusal. A refusal
+    /// after the first step says the edit stopped halfway, so the person knows to look.
+    fn run_edit(&mut self, e: Edit, cx: &mut Context<Self>) {
+        let store = self.store.clone();
+        cx.spawn(async move |this, cx| {
+            let mut steps = e.steps.clone();
+            let mut outcome = None;
+            let mut i = 0;
+            while let Some(a) = steps.get(i).cloned() {
+                let total = steps.len();
+                let opts = CallOptions {
+                    confirmed: a.call.confirmed,
+                    ..CallOptions::default()
+                };
+                let reply = cx.update(|cx| {
+                    store
+                        .read(cx)
+                        .call(a.call.method, &a.call.params, &opts, cx)
+                });
+                let answer = reply.await;
+                // The new task's id, once it exists, carries the waits it takes over.
+                if let (Ok(v), "task.create") = (&answer, a.call.method)
+                    && let Some(id) = v["task"]["id"].as_str()
+                {
+                    steps.extend(e.wires.calls(id));
+                }
+                if let Err(err) = answer {
+                    let why = refusal(&a, &err);
+                    outcome = Some((
+                        if i == 0 {
+                            why
+                        } else {
+                            tf!(
+                                "做到第 {} 步（共 {total} 步）停了：{why}",
+                                "Stopped at step {} of {total}: {why}",
+                                i + 1
+                            )
+                        },
+                        true,
+                    ));
+                    break;
+                }
+                i += 1;
+            }
+            let ok = e.steps.last().map(|a| a.ok.clone()).unwrap_or_default();
+            let _ = this.update(cx, |p, cx| {
+                p.say(outcome.unwrap_or((ok, false)), cx);
                 p.seen = None;
                 p.sync(cx);
                 cx.notify();
@@ -278,15 +426,17 @@ impl PlanPage {
         } else {
             TextView::new(&self.doc)
                 // Task text is plain words, not HTML: `<name>` must show as written.
-                .markdown_extensions(MarkdownExtensions::default().raw_html(false))
+                .markdown_extensions(with_diagrams(MarkdownExtensions::default().raw_html(false)))
                 .selectable(true)
-                .on_selection_change(move |sel, _, cx| {
+                .on_selection_change(move |sel, window, cx| {
                     let range = sel
                         .and_then(|s| s.source_range.clone())
                         .filter(|r| !r.is_empty());
-                    if range.is_some() {
-                        let _ = this.update(cx, |p, _| {
-                            p.pending = range.map(|r| p.labels.range_to_source(&r));
+                    let at = sel.and_then(|s| s.position);
+                    if let Some(r) = range {
+                        let _ = this.update(cx, |p, cx| {
+                            let r = p.labels.range_to_source(&r);
+                            p.open_new(r, at, window, cx);
                         });
                     }
                 })
@@ -302,13 +452,30 @@ impl PlanPage {
             .h_full()
             .overflow_y_scroll()
             .p_5()
-            .child(body)
+            .child(
+                v_flex()
+                    .gap_6()
+                    .child(
+                        // Selecting and clicking highlights is for the prose; the table has its own
+                        // clicks.
+                        div()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|p, ev: &gpui_kit::MouseDownEvent, _, _| {
+                                    p.down_at = Some(ev.position);
+                                }),
+                            )
+                            .on_mouse_up(MouseButton::Left, cx.listener(Self::doc_up))
+                            .child(body),
+                    )
+                    .child(self.table.clone()),
+            )
             .captain_menu(
                 std::rc::Rc::new(menu),
                 std::rc::Rc::new(move |id, window, cx| {
                     let _ = pick_this.update(cx, |p, cx| {
                         if id == "comment" {
-                            p.start(Draft::Comment, window, cx);
+                            p.comment_selection(window, cx);
                         } else {
                             p.source = !p.source;
                             p.highlights_stale = true;
@@ -328,7 +495,7 @@ impl Render for PlanPage {
             .test_support()
             .track_focus(&self.focus)
             .on_mouse_down(
-                gpui_kit::MouseButton::Left,
+                MouseButton::Left,
                 cx.listener(|p, _, window, cx| {
                     // A click on plain text focuses nothing; keep ⌘↵ working anyway.
                     if !p.focus.contains_focused(window, cx) {
@@ -347,5 +514,6 @@ impl Render for PlanPage {
                     .child(self.document(cx))
                     .child(self.column(cx)),
             )
+            .children(self.popover(cx))
     }
 }

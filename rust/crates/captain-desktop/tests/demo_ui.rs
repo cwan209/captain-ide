@@ -56,9 +56,14 @@ fn selecting_plan_text_comments_and_highlights_it(cx: &mut TestAppContext) {
         window.pointer_move(to, Some(MouseButton::Left), cx);
         window.pointer_up(to, MouseButton::Left, cx);
         assert_eq!(text.read(cx).selected_source_range(), Some(quote.clone()));
-        window.click("plan-draft", cx);
+    })
+    .unwrap();
+    // The selection is reported after the frame; the comment box then opens at the words.
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("plan-pop-input", cx);
         window.input("为什么是 3 次？", cx);
-        window.click("plan-submit", cx);
+        window.click("plan-pop-send", cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -80,9 +85,23 @@ fn commenting_without_a_selection_says_what_to_do(cx: &mut TestAppContext) {
     let (handle, _) = open(cx);
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("plan-draft", cx);
-        window.input("x", cx);
-        window.click("plan-submit", cx);
+        // On the prose at the top: the task table below has its own menu.
+        window.click_with_options(
+            "plan-doc",
+            gpui_kit::test::ClickOptions::new()
+                .with_offset(gpui_kit::point(gpui_kit::px(40.), gpui_kit::px(40.)))
+                .with_button(MouseButton::Right),
+            cx,
+        );
+    })
+    .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.press("c", cx);
+    })
+    .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
         let notice = window
             .find("plan-notice")
             .label()
@@ -94,7 +113,7 @@ fn commenting_without_a_selection_says_what_to_do(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_plan_tab_shows_the_review_bar_and_tree(cx: &mut TestAppContext) {
+fn the_plan_tab_shows_the_review_bar_and_task_table(cx: &mut TestAppContext) {
     let (handle, _) = open(cx);
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
@@ -104,7 +123,7 @@ fn the_plan_tab_shows_the_review_bar_and_tree(cx: &mut TestAppContext) {
             .unwrap_or_default()
             .to_owned();
         assert!(bar.starts_with("计划等你批准 · 3 个子任务"), "{bar}");
-        assert!(window.find_by_label("client 层加指数退避").visible());
+        assert!(window.find_by_label("1 client 层加指数退避").visible());
     })
     .unwrap();
 }

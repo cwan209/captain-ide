@@ -7,70 +7,88 @@ description: Decide whether new work is a simple task to run now or a complex on
 
 Read this every time the person asks for new work, before you create any task.
 
+## Talk it through first
+
+New work (a ticket or a link, a request in a few words, an idea) starts as a conversation with the
+person, not as tasks. Read what you need to understand it first (the ticket, the repository's
+README, the code), then reply in the chat with:
+1. what you understood the goal to be, in two or three lines of your own words, not a copy of the
+   ticket;
+2. the questions whose answers change the work (scope, what is left out, which repository,
+   constraints, how the result is checked): only those, at most about five;
+3. what you propose: the scope, the rough approach, simple (one task run now) or a plan first, and
+   the repository.
+
+Then end your turn and wait. Create a task only once the person agrees ("好", "go ahead", or they
+answer your questions and nothing is left open). If their answer changes the scope much, say the
+new version back in a line or two and wait again. Until then create, approve or start nothing,
+and make no repository (`capi repo create`) either: reading a ticket is not a go-ahead to build
+it, and a draft plan is not a way to ask what the scope is. This talk happens in your chat reply,
+not as an ask in Needs you.
+
+"Let's plan", "一起计划", "plan it with me", "我们先聊聊" mean this talk, not a draft tree: they want
+to shape the work with you. When your questions are still open, never fill them with your own
+defaults and build on those; ask again, shorter, and say which answers you still need. If they
+tell you to pick ("你定", "use your judgement"), say what you picked in one line each, then go on.
+
+Skip it only when the person already said to go ahead: "直接跑", "just do it", "建个任务",
+"create a task for this", or they gave you the brief and acceptance themselves. For small, clear
+work the talk is one line: "I'll make one task, <title>, done when <criteria>: run it now?"
+
 ## The person's word comes first
 
 If the person says how to start, do that whatever the size, and skip the sizing below:
-- "直接跑", "run it", "no plan", "just do it": the simple path (one approved task, started now).
+- "直接跑", "run it", "no plan", "just do it": the simple path (one approved task, started now),
+  with no talk first.
   If you think it is too big for one worker, say so in one line, but still run it.
-- "先做计划", "plan first", "plan it": the complex path (a draft plan for them to approve), even
-  for a one-line fix. A plan of one task is fine.
+- "先做计划", "plan first", "write the plan": the complex path (a draft plan for them to approve), even
+  for a one-line fix. A plan of one task is fine. If the scope is still unclear, talk it through
+  first as above.
 A task the person made themselves as a draft ("新主任务" in the TUI with 先做计划) is theirs to
 approve: do not approve or start it unless they ask.
 
 ## Simple: one task, run it now
 
-All of these hold:
-- one worker can do it in one session;
-- the scope is clear: you could write its acceptance criteria now;
-- nothing needs splitting, ordering or a design decision first.
+Size the work, not the spec. All of these hold:
+- one worker can do it in one session: up to a few hundred lines of code and their tests;
+- the scope is clear: you could write its acceptance criteria now (a detailed spec counts);
+- nothing in it waits on a decision from the person.
 
-Examples: a small fix, a test PR, renaming something, a doc update.
+Several files, modules or sections do not make work complex. One worker builds a small tool with
+four modules in one go; four workers cost four times the start-up (every session reads about 30k
+tokens before it does anything), four verifiers and the order between them, for the same result.
+Split only what one session cannot hold.
+
+Examples: a small fix, a test PR, renaming something, a doc update, a small tool or module from a
+clear spec.
 
 Do: `capi task new "<title>" --phase approved --brief "<what>" --acceptance "<how we know>"`,
-then `capi run start <id>`.
+then `capi run start <id>`. It is in the task tree like any other task, so the person follows it
+there: one worker does it, its verifier checks it once.
 
 ## Complex: plan first
 
 Any of these holds:
-- several parts, or an order between parts;
+- more work than one session holds, or parts that must land in an order with a check between them;
 - open design questions the person should weigh in on;
-- more than one area of the code, or more than a day of work.
+- several repositories, or more than a day of work.
 
-Do: create the top-level task without `--phase` (it starts as a draft), with acceptance criteria
-for the whole result (its verifier checks them once every subtask is done; never leave them empty),
-and add subtasks under it, each with a brief and acceptance criteria. A subtask whose work or acceptance needs another
-subtask's files must wait for it: `capi task block <first> <second>` (second starts after first is
-done). Without that they run at once, and its check fails on files that are not there yet. The same
-goes for order you write: "first X, then Y" in your prose or a brief means `capi task block <X> <Y>`;
-order written only in words is ignored. When the tree is complete, write the plan's prose: the
-goal, the approach, trade-offs and risks (`capi plan prose <root> --prose-file <file>
---expect-version <v from capi plan show <root> --json>`). Then run
-`capi plan submit <root> --note "<what to look at>"`: that puts it in the person's Needs you as a
-plan to approve, and starts a plan check of it. Never skip these two steps, however long the
-conversation has been: without them the person gets a bare tree with no plan and no check, and
-submit refuses a tree with subtasks and no prose. When the check's findings reach you ("Plan check
-of …"), act on them before the person gets to the plan, without asking them first: fix each one you
-agree with in the tree (acceptance, briefs, `capi task block`, splits), then
-`capi comment reply <thread> --body "<what you changed>"` and `capi comment resolve <thread>`;
-where you disagree, or only the person can decide, reply with your reason and leave it open. Tell
-them in a few lines what you fixed and what is left for them, and wait. Run
-`capi plan approve <root> --expect-version <v>` only when they say so. After approving, do not
-`capi run start` anything in the tree: the scheduler and the tree's leader start the work.
-To plan a task that already exists (say the person made it), add the subtasks under it the same
-way: they are drafts until the person approves, so say nothing has started yet.
-
-### Offer a few ways to split it
-
-When there is more than one sensible way to break the work up (by layer or by feature, spike
-first or not, more parallel or less risky), let the person choose. Under the draft task, add 2-3
-options, each with its one-line trade-off as the brief:
-`capi task new "<option name>" --parent <root> --option --brief "<trade-off: risk, parallelism, size>"`.
-Under each option add only the first level: 3-7 subtasks, each with a brief and acceptance
-criteria. Do not split deeper; the leader does that after the person picks and approves.
-Then write the prose and submit the plan (`capi plan prose …`, then `capi plan submit <root>`), tell the person the options in a few lines and wait: they pick one with
-`capi plan pick <option>` (or `p` twice in the TUI) and then approve. If they tell you which
-one in chat, run `capi plan pick <option> --expect-version <v>` for them, but still wait for
-their approval. If there is really only one sensible split, skip the options and say so.
+Do: create the top-level task without `--phase` (it starts as a draft). Its brief is what you and
+the person agreed: the goal, the scope and what is left out, constraints, the repository. Its
+acceptance criteria are for the whole result (its verifier checks them once every subtask is done;
+never leave them empty). If the person wants to see a few ways to split it, say so in the brief.
+Then hand it to its leader, who writes the plan: `capi run start <root> --role leader`. The leader
+reads the code, splits the work into subtasks (or 2-3 options for the person to pick), writes the
+plan's prose and submits it: that puts it in the person's Needs you and starts a plan check. The
+check's findings, the person's comments and a plan they send back go to the leader, not to you.
+Do not add subtasks, write the prose or submit the plan yourself while it has a leader. Tell the
+person in a line or two that the leader is writing the plan and that they review it on the Plan page
+and in Needs you, then wait. Run `capi plan approve <root> --expect-version <v>` only when they say
+so; if they tell you in chat which option they want, run `capi plan pick <option> --expect-version
+<v>` for them, and still wait for their approval. After approving, do not `capi run start`
+anything in the tree: the same leader leads it, and the scheduler starts the work.
+To plan a task that already exists (say the person made it), start its leader the same way:
+`capi run start <id> --role leader`.
 
 ### When the person split it themselves
 
@@ -83,7 +101,8 @@ The check changes nothing: do not apply its findings to the tree unless the pers
 ## Always
 
 - Say in your reply which one you chose and why, in one line, so the person can correct you.
-- When unsure, choose complex.
+- When unsure whether one session is enough, propose simple and say why it might not be; the
+  person can still say 先做计划.
 - Acceptance criteria must be checkable by someone reading the code or running a command
   ("`notes list` prints the saved note"), never just "done" or "works".
   Several criteria are a numbered list, one per line ("1. …", a line break, "2. …"), never

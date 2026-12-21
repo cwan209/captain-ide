@@ -24,6 +24,12 @@ const MARKS: &[(&str, &str)] = &[
     ("yellow", "#fde68a"),
 ];
 
+/// Whether the message shows an image, which lays out again once it has loaded.
+#[must_use]
+pub fn has_image(text: &str) -> bool {
+    text.contains("![")
+}
+
 /// The message with every `<` that does not open an allowed tag or an autolink escaped, and
 /// `<mark>` colours mapped to [`MARKS`]. Code (fenced or in backticks) is left alone: tags are
 /// not read there.
@@ -31,7 +37,8 @@ const MARKS: &[(&str, &str)] = &[
 pub fn sanitize(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut fence: Option<String> = None;
-    for line in text.split_inclusive('\n') {
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    for (ix, &line) in lines.iter().enumerate() {
         let trimmed = line.trim_start();
         let marker: String = trimmed
             .chars()
@@ -62,9 +69,23 @@ pub fn sanitize(text: &str) -> String {
             }
             None => {}
         }
-        sanitize_line(line, &mut out);
+        // A chat keeps the line breaks as typed: Markdown would join two lines into one.
+        let next_has_text = lines.get(ix + 1).is_some_and(|n| !n.trim().is_empty());
+        match line.strip_suffix('\n') {
+            Some(body) if next_has_text && !body.trim().is_empty() && !is_callout_marker(body) => {
+                sanitize_line(body.trim_end(), &mut out);
+                out.push_str("  \n");
+            }
+            _ => sanitize_line(line, &mut out),
+        }
     }
     out
+}
+
+/// `> [!tip]` must stay alone on its line to open a callout.
+fn is_callout_marker(line: &str) -> bool {
+    let t = line.trim();
+    t.starts_with('>') && t[1..].trim_start().starts_with("[!") && t.ends_with(']')
 }
 
 fn sanitize_line(line: &str, out: &mut String) {
@@ -258,11 +279,17 @@ mod tests {
     }
 
     #[test]
+    fn line_breaks_stay_but_callout_markers_stay_alone() {
+        assert_eq!(sanitize("一\n二\n\n三"), "一  \n二\n\n三");
+        assert_eq!(sanitize("> [!tip]\n> 好"), "> [!tip]\n> 好");
+    }
+
+    #[test]
     fn code_is_left_as_written() {
         assert_eq!(sanitize("run `a <b> c` now"), "run `a <b> c` now");
         assert_eq!(sanitize("``x`<y>`` <q>"), "``x`<y>`` <q>");
-        let fenced = "```html\n<div>\n```\n<div>";
-        assert_eq!(sanitize(fenced), "```html\n<div>\n```\n\\<div>");
+        let fenced = "```html\n<div>\n```\n\n<div>";
+        assert_eq!(sanitize(fenced), "```html\n<div>\n```\n\n\\<div>");
         assert_eq!(sanitize("a ` <x>"), "a ` \\<x>");
     }
 

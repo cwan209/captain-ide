@@ -1,4 +1,4 @@
-//! Drawing the 试验 tab: header with the trial switcher and Eval, the launch card, the variants
+//! Drawing the 评测 tab: header with the trial switcher and Eval, the launch card, the variants
 //! side by side, the pick box and the diff. Only a passed verdict is green; partial, failed and
 //! over-cap read as caution; nothing here is the needs-you red.
 
@@ -12,41 +12,12 @@ use gpui_kit::{
     px,
 };
 
-use super::labels::{
-    Look, best, cost_label, diff_label, duration, model_effort, outcome_label, state_label,
-    verdict_label,
-};
+use super::labels::state_label;
 use super::launch::Spec;
-use super::model::{TrialView, Variant};
 use super::page::TrialPage;
 use super::state::{Launch, Notice};
 use crate::ui::tone::Tone;
 use crate::{t, tf};
-
-// Narrow enough that the row's buttons fit beside a terminal-width pane; when they don't, the
-// row wraps them under the numbers instead of clipping them.
-const MODEL_W: f32 = 120.0;
-const COST_W: f32 = 130.0;
-const DIFF_W: f32 = 120.0;
-
-fn tone(l: Look) -> Tone {
-    match l {
-        Look::Success => Tone::Success,
-        Look::Caution => Tone::Caution,
-        Look::Plain => Tone::Text,
-        Look::Dim => Tone::Muted,
-    }
-}
-
-fn cell(text: impl Into<SharedString>, look: Look, w: f32, cx: &App) -> impl IntoElement {
-    div()
-        .w(px(w))
-        .flex_none()
-        .truncate()
-        .text_sm()
-        .text_color(tone(look).hsla(cx))
-        .child(text.into())
-}
 
 fn muted(text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
     div()
@@ -73,19 +44,21 @@ impl TrialPage {
         };
         let spend = s.presets.as_ref().and_then(|p| {
             Some(tf!(
-                "24 小时内试验花了 {}，还剩 {}",
-                "Trials spent {} in 24 hours, {} left",
+                "24 小时内评测花了 {}，还剩 {}",
+                "Evals spent {} in 24 hours, {} left",
                 super::labels::usd(p.spent_today_usd?),
                 super::labels::usd(p.remaining_usd?)
             ))
         });
+        // Wraps rather than pushing the Eval buttons past a narrow window's edge.
         h_flex()
+            .flex_wrap()
             .gap_2()
             .items_center()
             .child(
                 div()
                     .text_lg()
-                    .child(tf!("试验 · {}", "Trial · {}", self.title)),
+                    .child(tf!("评测 · {}", "Eval · {}", self.title)),
             )
             .child(
                 Button::new("trial-prev")
@@ -209,7 +182,7 @@ impl TrialPage {
             .p_3()
             .rounded_md()
             .bg(Tone::Surface.hsla(cx))
-            .child(div().child(tf!("开始试验：{what}", "Start trial: {what}")))
+            .child(div().child(tf!("开始评测：{what}", "Start eval: {what}")))
             .child(muted(est, cx))
             .children(l.refused.clone().map(|r| {
                 div()
@@ -244,133 +217,6 @@ impl TrialPage {
             )
     }
 
-    fn variant_row(&self, t: &TrialView, v: &Variant, cx: &mut Context<Self>) -> impl IntoElement {
-        let n = v.variant;
-        let picked = t.picked_variant == Some(n);
-        let suggested = t.picked_variant.is_none() && best(t) == Some(n);
-        let (outcome, ol) = outcome_label(v);
-        let (verdict, vl) = verdict_label(v.verify.as_ref());
-        let (cost, cl) = cost_label(v);
-        let marked = self.state.marked == Some(n);
-        let mark = if picked {
-            "★"
-        } else if suggested {
-            "☆"
-        } else {
-            ""
-        };
-        h_flex()
-            .id(SharedString::from(format!("variant-{n}")))
-            .test_support()
-            .aria_label(SharedString::from(format!(
-                "#{n} {} {outcome} {verdict} {cost}",
-                model_effort(v)
-            )))
-            .flex_wrap()
-            .gap_x_2()
-            .py_1()
-            .items_center()
-            .when(marked, |d| d.bg(Tone::Selected.hsla(cx)))
-            .child(cell(format!("{mark}#{n}"), Look::Plain, 44.0, cx))
-            .child(cell(model_effort(v), Look::Plain, MODEL_W, cx))
-            .child(cell(outcome, ol, 96.0, cx))
-            .child(cell(verdict, vl, 96.0, cx))
-            .child(cell(cost, cl, COST_W, cx))
-            .child(cell(duration(v.duration_sec), Look::Dim, 56.0, cx))
-            .child(cell(
-                v.turns.map_or("—".into(), |x| tf!("{x} 轮", "{x} turns")),
-                Look::Dim,
-                56.0,
-                cx,
-            ))
-            .child(cell(diff_label(v.diff.as_ref()), Look::Dim, DIFF_W, cx))
-            .child(
-                Button::new(SharedString::from(format!("diff-{n}")))
-                    .label(t!("看改动", "View changes"))
-                    .ghost()
-                    .compact()
-                    .on_click(cx.listener(move |p, _, _, cx| p.act(cx, |s| s.diff_base(n)))),
-            )
-            .child(
-                Button::new(SharedString::from(format!("mark-{n}")))
-                    .label(if marked {
-                        t!("取消对比", "Cancel compare")
-                    } else {
-                        t!("对比…", "Compare…")
-                    })
-                    .ghost()
-                    .compact()
-                    .on_click(cx.listener(move |p, _, _, cx| p.act(cx, |s| s.mark(n)))),
-            )
-            .when(t.picked_variant.is_none() && t.state != "running", |row| {
-                row.child(
-                    Button::new(SharedString::from(format!("pick-{n}")))
-                        .label(t!("选这个", "Pick this"))
-                        .compact()
-                        .disabled(self.state.busy.is_some())
-                        .on_click(cx.listener(move |p, _, w, cx| p.start_pick(n, w, cx))),
-                )
-            })
-    }
-
-    fn table(&self, t: &TrialView, cx: &mut Context<Self>) -> impl IntoElement {
-        let head = h_flex()
-            .gap_2()
-            .child(cell("", Look::Dim, 44.0, cx))
-            .child(cell(t!("模型", "Model"), Look::Dim, MODEL_W, cx))
-            .child(cell(t!("结果", "Result"), Look::Dim, 96.0, cx))
-            .child(cell(t!("验收", "Verifier"), Look::Dim, 96.0, cx))
-            .child(cell(t!("花费", "Cost"), Look::Dim, COST_W, cx))
-            .child(cell(t!("时间", "Time"), Look::Dim, 56.0, cx))
-            .child(cell(t!("轮数", "Turns"), Look::Dim, 56.0, cx))
-            .child(cell(t!("改动", "Changes"), Look::Dim, DIFF_W, cx));
-        let rows: Vec<_> = t
-            .variants
-            .iter()
-            .map(|v| self.variant_row(t, v, cx).into_any_element())
-            .collect();
-        let summary = tf!(
-            "预算 {} · 已花 {} · 验收：{}",
-            "Budget {} · spent {} · acceptance: {}",
-            super::labels::usd(t.budget_usd),
-            super::labels::usd(t.spent_usd),
-            t.verifier
-        );
-        v_flex()
-            .gap_1()
-            .child(muted(summary, cx))
-            .children(t.picked_variant.map(|p| {
-                muted(
-                    tf!(
-                        "已选 #{p}：{}",
-                        "Picked #{p}: {}",
-                        t.pick_reason.clone().unwrap_or_default()
-                    ),
-                    cx,
-                )
-            }))
-            .child(head)
-            .children(rows)
-            .when(t.state == "running", |d| {
-                d.child(
-                    h_flex().child(
-                        Button::new("trial-stop")
-                            .label(if self.state.stop_armed() {
-                                t!("再按一次确认停止", "Press again to confirm stop")
-                            } else {
-                                t!("停止试验", "Stop trial")
-                            })
-                            .ghost()
-                            .disabled(self.state.busy.is_some())
-                            .on_click(cx.listener(|p, _, _, cx| {
-                                let reqs = p.state.stop();
-                                p.send(reqs, cx);
-                            })),
-                    ),
-                )
-            })
-    }
-
     fn pick_box(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let n = self.picking?;
         Some(
@@ -403,23 +249,23 @@ impl Render for TrialPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let s = &self.state;
         let body: AnyElement = if let Some(e) = &s.failed {
-            muted(tf!("读不了试验：{e}", "Cannot read the trial: {e}"), cx).into_any_element()
+            muted(tf!("读不了评测：{e}", "Cannot read the eval: {e}"), cx).into_any_element()
         } else if !s.leaf {
             muted(
                 t!(
-                    "只能对叶子任务跑试验：在树里选一个没有子任务的任务。",
-                    "Trials only run on leaf tasks: pick a task without subtasks in the tree."
+                    "只能对叶子任务跑评测：在树里选一个没有子任务的任务。",
+                    "Evals only run on leaf tasks: pick a task without subtasks in the tree."
                 ),
                 cx,
             )
             .into_any_element()
         } else if let Some(t) = s.shown.clone() {
-            self.table(&t, cx).into_any_element()
+            self.cards(&t, cx).into_any_element()
         } else if s.list.is_empty() && s.busy.is_some() {
             div().into_any_element()
         } else if s.list.is_empty() && s.task.is_some() {
             muted(
-                t!("这个任务还没跑过试验。同一个任务交给几个模型 / effort 各跑一遍，按同一套验收比较，再选一个。", "This task has no trials yet. Run the same task with several models / efforts, compare them against the same acceptance, then pick one."),
+                t!("这个任务还没跑过评测。同一个任务交给几个模型 / effort 各跑一遍，按同一套验收比较，再选一个。", "This task has no evals yet. Run the same task with several models / efforts, compare them against the same acceptance, then pick one."),
                 cx,
             )
             .into_any_element()

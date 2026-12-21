@@ -8,15 +8,18 @@ windows
 record start demo.mp4 fps=30
 wait 800
 screenshot real-01-plan.png
-# Right-click a tree node and set its model by the menu key.
-click id:plan-node-t_00000000000000000000000000000004 right
+# The task table sits under the plan prose: scroll the document to it.
+scroll 300 400 0 -400
+wait 300
+# Right-click a task row and set its model by the menu key.
+click id:table-row-t_00000000000000000000000000000004 right
 wait 500
 screenshot real-02-node-menu.png
 key 2
 wait 400
 find label:"模型 → sonnet"
-# Comment on a whole node: the fake store keeps it and the page lists it back as a card.
-click id:plan-node-t_00000000000000000000000000000003 right
+# Comment on a whole task: the fake store keeps it and the page lists it back as a card.
+click id:table-row-t_00000000000000000000000000000003 right
 wait 300
 key c
 click id:plan-draft
@@ -24,18 +27,15 @@ type delay=70 能不能和第 1 步合并？
 wait 300
 click id:plan-submit
 wait 600
-find label:"只重试幂等调用：能不能和第 1 步合并？"
+find label:"任务表 2「只重试幂等调用」：能不能和第 1 步合并？"
 # ⌘↵ right after sending a comment approves, as the bar's button says (#591).
 key cmd-enter
 wait 600
 find label:"已批准，开始按计划跑"
-# Drag a node onto another to move it.
-# The tree sits below the comments: scroll the right column first.
-scroll 863 500 0 -400
-wait 300
-drag id:plan-node-t_00000000000000000000000000000004 to id:plan-node-t_00000000000000000000000000000002 duration=900
+# Drag a row's ⇢ onto another row: it now waits for that one.
+drag id:table-waitdrag-t_00000000000000000000000000000004 to id:table-row-t_00000000000000000000000000000002 duration=900
 wait 600
-find label:"已把「重试日志接进 capi doctor」移到「client 层加指数退避」下面"
+find label:"「重试日志接进 capi doctor」现在等「client 层加指数退避」做完"
 screenshot real-03-edited.png
 click id:tab-diff
 wait 1500

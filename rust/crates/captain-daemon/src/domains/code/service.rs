@@ -17,6 +17,9 @@ use crate::domains::git::worktrees::IntegrationMode;
 use crate::domains::git::{GitOptions, Worktrees, git, git_ok, git_ok_untrimmed};
 use crate::store::Store;
 
+mod dir;
+pub use dir::{DirOut, DirParams};
+
 pub const CODE_DEFAULT_MAX_BYTES: usize = 1024 * 1024;
 /// Every diff: git's own output only, never a driver from the repository (§22.5).
 const DIFF: [&str; 5] = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M"];
@@ -579,6 +582,10 @@ impl Code {
             }
         };
         let mut pending = Vec::new();
+        // One file's patch needs only the whole branch: the subtasks' own diffs (pending,
+        // overlaps, who changed what) cost a full diff each, ~25 git runs per call on a
+        // five-subtask tree, and the desktop asks this for every file it fetches ahead.
+        let children = if path.is_some() { &[][..] } else { children };
         for child in children {
             let task = self.store.query(|c| c.task_get(&child.task_id))?.task.task;
             if let (Some(sha), false) = (&child.merged_sha, direct) {
@@ -1244,6 +1251,11 @@ impl Domain for Code {
         reg.method("code.search", move |p: SearchParams, _: Call| {
             let me = Arc::clone(&me);
             async move { me.search(&p).await }
+        })?;
+        let me = Arc::clone(&self);
+        reg.method("code.dir", move |p: DirParams, _: Call| {
+            let me = Arc::clone(&me);
+            async move { me.dir(&p).await }
         })
     }
 
@@ -1581,6 +1593,9 @@ mod tests {
             .ok("code.diff", json!({"taskId": root, "path": "shared.txt"}))
             .await;
         assert!(one["patch"].as_str().unwrap().contains("+a"));
+        // With a path only that patch is worked out: no subtask diffs.
+        assert_eq!(one["pending"], json!([]), "{one}");
+        assert_eq!(one["overlaps"], json!([]), "{one}");
         assert_eq!(
             err(&h, "code.diff", json!({"taskId": root, "path": "nope.txt"})).await,
             ErrorCode::NotFound

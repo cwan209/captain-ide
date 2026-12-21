@@ -2,18 +2,24 @@
 //! them, and plan checks.
 
 pub mod check;
+pub mod check_text;
 pub mod comments;
+pub mod reshape;
 pub mod reviews;
 
 #[cfg(test)]
 mod comments_tests;
+#[cfg(test)]
+mod planner_tests;
 
 use std::collections::{HashMap, HashSet};
 
-use captain_core::{TaskIntent, TaskNode};
+use captain_core::{Core, RunRole, TaskIntent, TaskNode, TaskPhase};
+use captain_protocol::CaptainError;
 
 pub use check::PlanCheck;
 pub use comments::CommentRouting;
+pub use reshape::Reshape;
 pub use reviews::PlanReviews;
 
 /// The card text that names a review's "send back" action; the TUI matches it.
@@ -37,4 +43,29 @@ pub(crate) fn top_of(nodes: &HashMap<String, TaskNode>, n: &TaskNode) -> Option<
         cur = nodes.get(parent);
     }
     None
+}
+
+/// The live leader run writing the plan of the draft tree that holds `task_id` (Luke 12/21: a
+/// draft tree's plan is written by its leader, not Captain). Reviews sent back, plan check
+/// findings and the person's comments on that tree go to it; `None` leaves them with Captain.
+pub(crate) fn planner(c: &Core, task_id: &str) -> Result<Option<String>, CaptainError> {
+    let nodes = c.task_nodes()?;
+    let Some(root) = nodes
+        .get(task_id)
+        .and_then(|n| top_of(&nodes, n))
+        .and_then(|id| nodes.get(&id))
+    else {
+        return Ok(None);
+    };
+    if root.task.phase != TaskPhase::Draft || !is_live_node(root) {
+        return Ok(None);
+    }
+    Ok(c.runs_active()?
+        .into_iter()
+        .find(|r| {
+            r.run.role == RunRole::Leader
+                && r.run.state.is_live()
+                && r.run.task_id.as_deref() == Some(root.task.id.as_str())
+        })
+        .map(|r| r.run.id))
 }

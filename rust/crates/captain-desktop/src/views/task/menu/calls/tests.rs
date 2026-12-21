@@ -121,7 +121,14 @@ fn the_ui_menu_has_separators_ids_and_confirms() {
     assert_eq!(Item::from_id("archive-force"), Some(Item::ArchiveForce));
     assert_eq!(Item::from_id("nope"), None);
     // Eval on a parent is greyed: its key picks nothing.
-    assert!(ui_menu(&d, get(&d, "t_1")).by_key("t").is_none());
+    let m = ui_menu(&d, get(&d, "t_1"));
+    assert!(m.by_key("p").is_none());
+    // ...and says why under its label (Mac mini 12/21: the reason was dropped).
+    let eval = m.items().find(|i| i.id == "eval");
+    assert!(
+        eval.and_then(|i| i.why_disabled.as_deref())
+            .is_some_and(|w| w.starts_with("评测只对叶子任务"))
+    );
 }
 
 #[test]

@@ -9,6 +9,7 @@ use serde_json::Value;
 use crate::views::Call;
 
 use super::model::{DiffResult, DiffView, Row, TreeResult, parse, rows, tree_call};
+use super::patches::Patches;
 
 /// A diff is a few git calls: while agents work, ask again at most this often.
 pub const STALE: Duration = Duration::from_secs(3);
@@ -20,6 +21,8 @@ pub struct CodeState {
     failed: HashMap<String, String>,
     /// A no-repo node's files (code.tree): it has no diff.
     plain: HashMap<String, TreeResult>,
+    /// One-file patches already fetched, and those to fetch ahead.
+    pub patches: Patches,
 }
 
 impl CodeState {
@@ -41,6 +44,9 @@ impl CodeState {
             Ok(d) => {
                 self.failed.remove(task_id);
                 let plain = d.view == DiffView::None;
+                if !plain {
+                    self.patches.plan(&d);
+                }
                 self.diffs.insert(task_id.to_owned(), d);
                 plain.then(|| tree_call(task_id))
             }

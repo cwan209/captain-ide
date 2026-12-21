@@ -1,0 +1,261 @@
+//! The task table as a GPUI view: a header, one row per task and a box that adds a task. Cells
+//! edit in place: click a title or a done-when line to type over it (Enter keeps it, Esc drops it),
+//! click size, model or effort to step through the choices. What each edit sends is decided in
+//! `ops.rs`/`shape.rs`; the page that owns the table sends it (`TableEvent::Edit`).
+
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    Context, Entity, EventEmitter, KeyDownEvent, MouseButton, Pixels, Subscription,
+    TestSupportExt as _, Window, div, px,
+};
+
+use super::super::data::PlanData;
+use super::super::edits::split;
+use super::ops::{Edit, add_after, add_line, add_top, edit_line, rename};
+use super::rows::{TaskRow, rows};
+use crate::t;
+use crate::ui::tone::Tone;
+
+pub(super) const NUMBER_W: f32 = 56.;
+pub(super) const TITLE_W: f32 = 220.;
+pub(super) const SIZE_W: f32 = 44.;
+pub(super) const MODEL_W: f32 = 120.;
+pub(super) const WAITS_W: f32 = 120.;
+pub(super) const TALK_W: f32 = 40.;
+
+/// What the one in-place editor is typing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    Title(String),
+    Line(String, usize),
+    NewLine(String),
+    /// A new task right after this one.
+    After(String),
+    /// A new subtask under this one.
+    Child(String),
+}
+
+/// What the table asks of the page around it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TableEvent {
+    Edit(Edit),
+    /// A notice for the page's notice line: (text, is an error).
+    Notice(String, bool),
+    /// The person wants to comment on this task.
+    Comment(String),
+}
+
+pub struct TaskTable {
+    pub(super) data: PlanData,
+    pub(super) rows: Vec<TaskRow>,
+    pub(super) editing: Option<Target>,
+    pub(super) editor: Entity<InputState>,
+    add: Entity<InputState>,
+    /// The row whose right-click menu is open, shaded so the menu reads as that row's (Mac mini
+    /// 12/21: a tall menu shifted to fit the window looked like it belonged to another row).
+    pub(in crate::views::plan) menu_row: Option<String>,
+    _subs: Vec<Subscription>,
+}
+
+impl EventEmitter<TableEvent> for TaskTable {}
+
+impl std::fmt::Debug for TaskTable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TaskTable")
+            .field("rows", &self.rows.len())
+            .field("editing", &self.editing)
+            .finish_non_exhaustive()
+    }
+}
+
+impl TaskTable {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let editor = cx.new(|cx| InputState::new(window, cx));
+        let add = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!(
+                "加一个任务：写标题，回车",
+                "Add a task: type a title, Enter"
+            ))
+        });
+        let subs = vec![
+            cx.subscribe_in(&editor, window, |t, _, ev: &InputEvent, window, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. }) {
+                    t.commit(window, cx);
+                }
+            }),
+            cx.subscribe_in(&add, window, |t, s, ev: &InputEvent, window, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. }) {
+                    let text = s.read(cx).value().to_string();
+                    if let Some(a) = add_top(&t.data, &text) {
+                        cx.emit(TableEvent::Edit(a.into()));
+                        s.update(cx, |s, cx| s.set_value("", window, cx));
+                    }
+                }
+            }),
+        ];
+        Self {
+            data: PlanData::default(),
+            rows: Vec::new(),
+            editing: None,
+            editor,
+            add,
+            menu_row: None,
+            _subs: subs,
+        }
+    }
+
+    /// The tree as last read. An edit in progress stays open unless its task is gone.
+    pub fn set(&mut self, data: PlanData, cx: &mut Context<Self>) {
+        self.rows = rows(&data);
+        self.data = data;
+        let gone = match &self.editing {
+            Some(
+                Target::Title(id)
+                | Target::Line(id, _)
+                | Target::NewLine(id)
+                | Target::After(id)
+                | Target::Child(id),
+            ) => self.data.node(id).is_none(),
+            None => false,
+        };
+        if gone {
+            self.editing = None;
+        }
+        cx.notify();
+    }
+
+    /// Open the editor on `target` with `text`. A different edit still open is kept first, as a
+    /// spreadsheet keeps a cell when another is clicked.
+    pub(super) fn start(
+        &mut self,
+        target: Target,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.editing.as_ref().is_some_and(|t| *t != target) {
+            self.commit(window, cx);
+        }
+        self.editing = Some(target);
+        self.editor.update(cx, |s, cx| {
+            s.set_value(text.to_owned(), window, cx);
+            s.focus(window, cx);
+            // Typing replaces the cell, as in a spreadsheet; an arrow key keeps it instead.
+            s.select_all(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(target) = self.editing.take() else {
+            return;
+        };
+        let text = self.editor.read(cx).value().to_string();
+        let node = |id: &str| self.data.node(id).cloned();
+        let edit = match &target {
+            Target::Title(id) => node(id).and_then(|n| rename(&n, &text)),
+            Target::Line(id, i) => node(id).and_then(|n| edit_line(&n, *i, &text)),
+            Target::NewLine(id) => node(id).and_then(|n| add_line(&n, &text)),
+            Target::After(id) => node(id).and_then(|n| add_after(&self.data, &n, &text)),
+            Target::Child(id) => node(id).and_then(|n| split(&n, &text)),
+        };
+        if let Some(a) = edit {
+            cx.emit(TableEvent::Edit(a.into()));
+        }
+        self.editor.update(cx, |s, cx| s.set_value("", window, cx));
+        cx.notify();
+    }
+
+    fn cancel(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if ev.keystroke.key == "escape" && self.editing.is_some() {
+            cx.stop_propagation();
+            self.editing = None;
+            cx.notify();
+        }
+    }
+
+    /// The editor, where a cell's text was.
+    pub(super) fn editor(&self) -> impl IntoElement {
+        Input::new(&self.editor).id("table-editor").small()
+    }
+
+    fn header(cx: &Context<Self>) -> impl IntoElement {
+        let cell = |w: f32, text: &'static str| div().w(px(w)).flex_none().child(text);
+        h_flex()
+            .w_full()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .text_xs()
+            .text_color(Tone::Muted.hsla(cx))
+            .border_b_1()
+            .border_color(Tone::Border.hsla(cx))
+            .child(cell(NUMBER_W, "#"))
+            .child(cell(
+                TITLE_W,
+                t!("任务 · 下面是验收条", "Task · done-when below"),
+            ))
+            .child(cell(SIZE_W, t!("大小", "Size")))
+            .child(cell(MODEL_W, t!("模型 · 强度", "Model · effort")))
+            .child(cell(WAITS_W, t!("等这些做完", "Waits for")))
+            .child(div().flex_1())
+            .child(cell(TALK_W, "💬"))
+    }
+}
+
+impl Render for TaskTable {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let muted = Tone::Muted.hsla(cx);
+        let rows: Vec<_> = self
+            .rows
+            .clone()
+            .into_iter()
+            .map(|r| self.row(&r, cx))
+            .collect();
+        v_flex()
+            .id("plan-table")
+            .test_support()
+            .aria_label(t!("任务表", "Task table"))
+            .on_key_down(cx.listener(Self::cancel))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|t, _, _, cx| {
+                    if t.menu_row.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            )
+            .w_full()
+            .gap_1()
+            .child(
+                h_flex()
+                    .gap_3()
+                    .items_baseline()
+                    .child(
+                        div()
+                            .text_base()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .child(t!("任务", "Tasks")),
+                    )
+                    .child(div().text_xs().text_color(muted).child(t!(
+                        "点格子直接改 · 拖 ⠿ 换位置 · 拖 ⇢ 到另一行：等它做完 · 右键更多",
+                        "Click a cell to edit · drag ⠿ to move · drag ⇢ onto a row: wait for it · right-click for more"
+                    ))),
+            )
+            .child(Self::header(cx))
+            .children(rows)
+            .child(
+                div()
+                    .pt_2()
+                    .w(px(NUMBER_W + TITLE_W + 200.))
+                    .child(Input::new(&self.add).id("table-add").small()),
+            )
+    }
+}
+
+pub(super) fn indent(depth: usize) -> Pixels {
+    px(14. * f32::from(u16::try_from(depth).unwrap_or(u16::MAX)))
+}

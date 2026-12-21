@@ -1,0 +1,252 @@
+//! What each row of the task table shows: the tree below the root in its stored order, numbered as
+//! PLAN.md numbers it (`1`, `1.2`), with plan-time facts only (#162).
+
+use super::super::data::{Inherited, PlanData, PlanDoc, PlanNode};
+use crate::{t, tf};
+
+/// One done-when line: `prefix` is the list marker it was written with (`- `, `1. `), kept when
+/// the line is edited so the field reads as the planner wrote it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Line {
+    pub prefix: String,
+    pub text: String,
+}
+
+/// A model or effort cell: `own` is false when it comes from an ancestor or the default.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Cell {
+    pub text: String,
+    pub own: bool,
+}
+
+/// Another row this one waits for, by number so the cell stays short.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct After {
+    pub id: String,
+    pub number: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskRow {
+    pub id: String,
+    pub parent_id: String,
+    pub number: String,
+    /// 0 for the root's children.
+    pub depth: usize,
+    pub title: String,
+    pub size: Option<String>,
+    pub model: Cell,
+    pub effort: Cell,
+    pub after: Vec<After>,
+    pub lines: Vec<Line>,
+    pub open_comments: usize,
+    pub draft: bool,
+    pub option: bool,
+    pub leaf: bool,
+    /// "批次 2 · 关键" when the daemon has placed it.
+    pub batch: Option<String>,
+}
+
+/// The rows under the root, depth-first in the order `task.tree` returns (sibling `ord`).
+#[must_use]
+pub fn rows(d: &PlanData) -> Vec<TaskRow> {
+    let mut numbers: Vec<(String, String)> = Vec::new();
+    let mut out = Vec::new();
+    walk(d, &d.root_id, "", 0, &mut numbers, &mut out);
+    // Numbers are known only after the walk: fill each row's `after` from them.
+    for r in &mut out {
+        r.after = d
+            .deps
+            .iter()
+            .filter(|x| x.blocked_id == r.id)
+            .filter_map(|x| {
+                let (_, number) = numbers.iter().find(|(id, _)| *id == x.blocker_id)?;
+                Some(After {
+                    id: x.blocker_id.clone(),
+                    number: number.clone(),
+                    title: d.node(&x.blocker_id).map(|n| n.title.clone())?,
+                })
+            })
+            .collect();
+    }
+    out
+}
+
+/// Live children of `parent`, in stored order.
+#[must_use]
+pub fn children<'a>(d: &'a PlanData, parent: &str) -> Vec<&'a PlanNode> {
+    d.live()
+        .filter(|n| n.parent_id.as_deref() == Some(parent))
+        .collect()
+}
+
+fn walk(
+    d: &PlanData,
+    parent: &str,
+    prefix: &str,
+    depth: usize,
+    numbers: &mut Vec<(String, String)>,
+    out: &mut Vec<TaskRow>,
+) {
+    // Bad data with a cycle must not hang a render.
+    if depth > 32 {
+        return;
+    }
+    for (i, n) in children(d, parent).into_iter().enumerate() {
+        let number = format!("{prefix}{}", i + 1);
+        numbers.push((n.id.clone(), number.clone()));
+        out.push(row(d, n, parent, &number, depth));
+        walk(d, &n.id, &format!("{number}."), depth + 1, numbers, out);
+    }
+}
+
+fn row(d: &PlanData, n: &PlanNode, parent: &str, number: &str, depth: usize) -> TaskRow {
+    let from = d.inherited(&n.id);
+    let (model, effort) = cells(n, &from, d.default_model.as_deref());
+    TaskRow {
+        id: n.id.clone(),
+        parent_id: parent.to_owned(),
+        number: number.to_owned(),
+        depth,
+        title: n.title.clone(),
+        size: n.size.clone(),
+        model,
+        effort,
+        after: Vec::new(),
+        lines: lines(&n.acceptance),
+        open_comments: d.open_on(&n.id),
+        draft: n.phase == "draft",
+        option: n.is_option,
+        leaf: children(d, &n.id).is_empty(),
+        batch: n.wave.map(|w| {
+            if n.on_critical_path {
+                tf!("批次 {} · 关键", "batch {} · critical", w + 1)
+            } else {
+                tf!("批次 {}", "batch {}", w + 1)
+            }
+        }),
+    }
+}
+
+fn cells(n: &PlanNode, from: &Inherited, default_model: Option<&str>) -> (Cell, Cell) {
+    let model = match (&n.model, &from.model, default_model) {
+        (Some(m), _, _) => Cell {
+            text: m.clone(),
+            own: true,
+        },
+        (None, Some(m), _) => Cell {
+            text: tf!("{m}（继承）", "{m} (inherited)"),
+            own: false,
+        },
+        (None, None, Some(m)) => Cell {
+            text: tf!("{m}（默认）", "{m} (default)"),
+            own: false,
+        },
+        _ => Cell {
+            text: t!("默认", "default").into(),
+            own: false,
+        },
+    };
+    let effort = match (&n.effort, &from.effort) {
+        (Some(e), _) => Cell {
+            text: e.clone(),
+            own: true,
+        },
+        (None, Some(e)) => Cell {
+            text: tf!("{e}（继承）", "{e} (inherited)"),
+            own: false,
+        },
+        _ => Cell {
+            text: t!("强度默认", "default effort").into(),
+            own: false,
+        },
+    };
+    (model, effort)
+}
+
+/// Cut PLAN.md before `## Tasks` (the last `## ` heading before the first subtask): the table shows the subtasks, so the page keeps the root's
+/// title, brief, done-when and the plan prose. Sections past the cut go with it.
+pub fn prose_only(doc: &mut PlanDoc, root: &str) {
+    let Some(first) = doc
+        .sections
+        .iter()
+        .filter(|s| s.task_id != root)
+        .map(|s| s.line)
+        .min()
+    else {
+        return;
+    };
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(doc.markdown.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
+    let Some(cut) = (0..first.min(starts.len()))
+        .rev()
+        // Core writes `## Tasks`; any level-2 heading right before the first subtask is that one.
+        .find(|&l| doc.markdown[starts[l]..].starts_with("## "))
+    else {
+        return;
+    };
+    let keep = doc.markdown[..starts[cut]].trim_end().len();
+    doc.markdown.truncate(keep);
+    doc.markdown.push('\n');
+    doc.sections.retain(|s| s.line < cut);
+}
+
+/// The acceptance field one line per check, blank lines dropped.
+#[must_use]
+pub fn lines(acceptance: &str) -> Vec<Line> {
+    acceptance
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| {
+            let lead = l.len() - l.trim_start().len();
+            let rest = &l[lead..];
+            let marker = ["- [ ] ", "- ", "* ", "• "]
+                .iter()
+                .find(|m| rest.starts_with(**m))
+                .map(|m| m.len())
+                .or_else(|| numbered(rest))
+                .unwrap_or(0);
+            Line {
+                prefix: l[..lead + marker].to_owned(),
+                text: rest[marker..].trim_end().to_owned(),
+            }
+        })
+        .collect()
+}
+
+/// `1. ` or `2) `: the marker's length.
+fn numbered(s: &str) -> Option<usize> {
+    let digits = s.chars().take_while(char::is_ascii_digit).count();
+    let rest = s.get(digits..)?;
+    (digits > 0 && (rest.starts_with(". ") || rest.starts_with(") "))).then_some(digits + 2)
+}
+
+/// The acceptance field from its lines, as the daemon stores it. Numbered lines are numbered
+/// again, so lines split off or merged in still count from 1.
+#[must_use]
+pub fn join(lines: &[Line]) -> String {
+    lines
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            let lead = l.prefix.len() - l.prefix.trim_start().len();
+            let prefix = match numbered(&l.prefix[lead..]) {
+                Some(len) => format!(
+                    "{}{}{}",
+                    &l.prefix[..lead],
+                    i + 1,
+                    &l.prefix[lead + len - 2..]
+                ),
+                None => l.prefix.clone(),
+            };
+            format!("{prefix}{}", l.text)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[cfg(test)]
+#[path = "rows_tests.rs"]
+mod tests;

@@ -1,0 +1,224 @@
+//! Edits that reshape the table: split a task in two, merge two, move up/down, in/out a level.
+//! Same rules as `ops.rs`: existing `task.*` calls only, sent in order.
+
+use serde_json::json;
+
+use super::super::actions::{Action, action};
+use super::super::data::{PlanData, PlanNode};
+use super::super::edits::delete;
+use super::ops::{Edit, Wires, acceptance, create, dep, next_sibling, update};
+use super::rows::{children, join, lines};
+use crate::{t, tf};
+
+/// Split `n` before done-when line `at`: that line and the ones after it go to a new task right
+/// after `n`, which keeps its size, model and effort. Its brief only points back at `n`: a copy of
+/// `n`'s whole brief told the agent to do `n`'s work too (Mac mini 12/21). It waits for what `n`
+/// waits for, and what waited for `n` waits for it too (sent once the new id is known).
+pub fn split(d: &PlanData, n: &PlanNode, at: usize) -> Result<Edit, String> {
+    let all = lines(&n.acceptance);
+    let parent = n.parent_id.as_deref().ok_or_else(|| {
+        t!("根任务不能拆成两个", "The root task can't be split in two").to_owned()
+    })?;
+    if at == 0 || at >= all.len() {
+        return Err(t!(
+            "拆分要两边都留至少一条验收条",
+            "A split needs at least one done-when line on each side"
+        )
+        .into());
+    }
+    let brief = tf!(
+        "从「{}」拆出来：只做这里列的验收条。",
+        "Split from \"{}\": do only the done-when lines listed here.",
+        n.title
+    );
+    let mut fields = json!({"brief": brief, "acceptance": join(&all[at..])});
+    for (key, v) in [
+        ("size", &n.size),
+        ("model", &n.model),
+        ("effort", &n.effort),
+    ] {
+        if let (Some(v), Some(f)) = (v, fields.as_object_mut()) {
+            f.insert(key.into(), json!(v));
+        }
+    }
+    let title = tf!("{}（二）", "{} (2)", n.title);
+    let mut add = create(parent, next_sibling(d, n), &fields, &title);
+    add.ok = tf!("已拆成两个任务", "Split into two tasks");
+    let mut keep = acceptance(n, &all[..at]);
+    keep.ok.clone_from(&add.ok);
+    Ok(Edit {
+        steps: vec![add, keep],
+        ask: None,
+        wires: Wires {
+            waits_for: d
+                .deps
+                .iter()
+                .filter(|x| x.blocked_id == n.id)
+                .map(|x| x.blocker_id.clone())
+                .collect(),
+            waited_by: d
+                .deps
+                .iter()
+                .filter(|x| x.blocker_id == n.id)
+                .map(|x| x.blocked_id.clone())
+                .collect(),
+        },
+    })
+}
+
+/// Fold `gone` into `keep`: its done-when lines and brief are appended, its children and waits
+/// move over, then it is deleted (a draft) or archived. Both must be siblings.
+pub fn merge(d: &PlanData, keep: &PlanNode, gone: &PlanNode) -> Result<Edit, String> {
+    if keep.id == gone.id || keep.parent_id != gone.parent_id || keep.parent_id.is_none() {
+        return Err(t!(
+            "只能合并同一层的两个任务",
+            "Only two tasks at the same level can merge"
+        )
+        .into());
+    }
+    let mut all = lines(&keep.acceptance);
+    all.extend(lines(&gone.acceptance));
+    let mut patch = json!({"acceptance": join(&all)});
+    let brief = gone.brief.trim();
+    if !brief.is_empty() && !keep.brief.contains(brief) {
+        patch["brief"] = json!(format!("{}\n\n{brief}", keep.brief.trim_end()));
+    }
+    let ok = tf!(
+        "已把「{}」并进「{}」",
+        "Merged “{}” into “{}”",
+        gone.title,
+        keep.title
+    );
+    let mut steps = vec![update(keep, t!("合并", "Merge").into(), ok.clone(), &patch)];
+    for c in children(d, &gone.id) {
+        steps.push(move_to(c, &keep.id, None));
+    }
+    for x in &d.deps {
+        let (first, waiting) = if x.blocked_id == gone.id {
+            (x.blocker_id.as_str(), keep.id.as_str())
+        } else if x.blocker_id == gone.id {
+            (keep.id.as_str(), x.blocked_id.as_str())
+        } else {
+            continue;
+        };
+        if first != waiting {
+            steps.push(dep("task.addDep", first, waiting));
+        }
+    }
+    let mut last = delete(gone);
+    last.call.confirmed = true;
+    last.ok.clone_from(&ok);
+    steps.push(last);
+    for s in &mut steps {
+        s.ok.clone_from(&ok);
+    }
+    Ok(Edit {
+        steps,
+        ask: Some(tf!(
+            "把「{}」并进「{}」？「{}」会被删除",
+            "Merge “{}” into “{}”? “{}” will be deleted",
+            gone.title,
+            keep.title,
+            gone.title
+        )),
+        wires: Wires::default(),
+    })
+}
+
+fn move_to(n: &PlanNode, parent: &str, before: Option<&PlanNode>) -> Action {
+    let mut params = json!({"id": n.id, "expectVersion": n.version, "newParentId": parent});
+    if let Some(b) = before {
+        params["before"] = json!(b.id);
+    }
+    action(
+        t!("移动", "Move"),
+        tf!("已移动「{}」", "Moved “{}”", n.title),
+        "task.move",
+        params,
+    )
+}
+
+/// One place up or down among its siblings.
+pub fn shift(d: &PlanData, n: &PlanNode, up: bool) -> Result<Action, String> {
+    let parent = n.parent_id.as_deref().ok_or_else(no_root_move)?;
+    let kids = children(d, parent);
+    let i = kids
+        .iter()
+        .position(|k| k.id == n.id)
+        .ok_or_else(no_root_move)?;
+    let edge = || -> String {
+        if up {
+            t!("已经在最上面了", "Already at the top").into()
+        } else {
+            t!("已经在最下面了", "Already at the bottom").into()
+        }
+    };
+    let before = if up {
+        Some(
+            *kids
+                .get(i.checked_sub(1).ok_or_else(edge)?)
+                .ok_or_else(edge)?,
+        )
+    } else {
+        kids.get(i + 1).ok_or_else(edge)?;
+        kids.get(i + 2).copied()
+    };
+    Ok(move_to(n, parent, before))
+}
+
+/// Make `n` the last child of the sibling above it.
+pub fn indent(d: &PlanData, n: &PlanNode) -> Result<Action, String> {
+    let parent = n.parent_id.as_deref().ok_or_else(no_root_move)?;
+    let kids = children(d, parent);
+    let i = kids
+        .iter()
+        .position(|k| k.id == n.id)
+        .ok_or_else(no_root_move)?;
+    let above = i
+        .checked_sub(1)
+        .and_then(|j| kids.get(j))
+        .ok_or_else(|| t!("上面没有任务可以放进去", "No task above to go under").to_owned())?;
+    Ok(move_to(n, &above.id, None))
+}
+
+/// Take `n` out of its parent: it goes right after the parent, one level up.
+pub fn outdent(d: &PlanData, n: &PlanNode) -> Result<Action, String> {
+    let parent = n
+        .parent_id
+        .as_deref()
+        .and_then(|p| d.node(p))
+        .ok_or_else(no_root_move)?;
+    let Some(grand) = parent.parent_id.as_deref() else {
+        return Err(t!("已经在最上一层了", "Already at the top level").into());
+    };
+    Ok(move_to(n, grand, next_sibling(d, parent)))
+}
+
+/// Dropping row `moving` on row `target` puts it right above `target`, at `target`'s level.
+pub fn place_before(d: &PlanData, moving: &PlanNode, target: &PlanNode) -> Result<Action, String> {
+    let parent = target.parent_id.as_deref().ok_or_else(no_root_move)?;
+    if moving.parent_id.is_none() {
+        return Err(no_root_move());
+    }
+    // `target` inside `moving` would make `moving` its own ancestor.
+    let mut cur = Some(target.id.as_str());
+    while let Some(c) = cur {
+        if c == moving.id {
+            return Err(tf!(
+                "不能把「{}」放进它自己下面",
+                "Can't put “{}” inside itself",
+                moving.title
+            ));
+        }
+        cur = d.node(c).and_then(|n| n.parent_id.as_deref());
+    }
+    Ok(move_to(moving, parent, Some(target)))
+}
+
+fn no_root_move() -> String {
+    t!("根任务不能移动", "The root task can't move").into()
+}
+
+#[cfg(test)]
+#[path = "shape_tests.rs"]
+mod tests;

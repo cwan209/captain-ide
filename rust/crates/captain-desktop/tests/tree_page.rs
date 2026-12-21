@@ -65,6 +65,19 @@ fn the_task_menu_runs_its_calls_and_says_what_happened(cx: &mut TestAppContext) 
     assert_eq!(calls.len(), 2, "{calls:?}");
     assert_eq!(calls[1].params["parentId"], "t_b");
     assert_eq!(calls[1].params["title"], "写文档");
+    // The browser says it opened, as elsewhere (it used to open silently here).
+    app.window(cx, |w, cx| w.right_click("node-t_b", cx));
+    app.window(cx, |w, cx| support::click_label(w, "打开浏览器", cx));
+    support::assert_browser_opened(&app, "tree-notice", "t_b", cx);
+    // It goes after a while, as on Home, and the diagram doesn't move when it does.
+    let at = app.window(cx, |w, _| w.find("node-t_b").bounds().origin);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(7));
+    cx.run_until_parked();
+    app.window(cx, |w, _| {
+        assert!(w.try_find("tree-notice").is_none());
+        assert_eq!(w.find("node-t_b").bounds().origin, at);
+    });
 }
 
 #[gpui_kit::test]

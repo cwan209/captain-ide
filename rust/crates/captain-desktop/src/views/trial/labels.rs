@@ -77,6 +77,20 @@ pub fn verdict_label(v: Option<&Verify>) -> (String, Look) {
     }
 }
 
+/// A variant's verdict: `没改动` when the daemon failed it for changing nothing (no verifier ran, so
+/// no counts), else [`verdict_label`].
+#[must_use]
+pub fn variant_verdict_label(v: &Variant) -> (String, Look) {
+    let failed_bare = v
+        .verify
+        .as_ref()
+        .is_some_and(|x| x.verdict.as_deref() == Some("fail") && x.total.is_none());
+    if failed_bare && v.diff.as_ref().is_some_and(|d| d.files == 0) {
+        return (t!("没改动", "No changes").into(), Look::Caution);
+    }
+    verdict_label(v.verify.as_ref())
+}
+
 /// `$0.42`; small amounts keep a third decimal (a haiku variant costs cents).
 #[must_use]
 pub fn usd(amount: f64) -> String {
@@ -153,4 +167,51 @@ pub fn best(t: &TrialView) -> Option<u32> {
                 .total_cmp(&b.cost_usd.unwrap_or(f64::MAX))
         })
         .map(|v| v.variant)
+}
+
+/// The longest verifier summary a card shows; the rest is cut with an ellipsis.
+const SUMMARY_CHARS: usize = 120;
+
+/// A verifier summary as one card line: terminal colour codes dropped, the first non-empty
+/// line, cut at [`SUMMARY_CHARS`]. Verifiers paste command output, colours included.
+#[must_use]
+pub fn summary_line(text: &str) -> Option<String> {
+    let mut plain = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                // A CSI sequence ends at its first letter.
+                for d in chars.by_ref() {
+                    if d.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        plain.push(c);
+    }
+    let line = plain.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let more = plain.trim().len() > line.len();
+    let mut out: String = line.chars().take(SUMMARY_CHARS).collect();
+    if more || line.chars().count() > SUMMARY_CHARS {
+        out.push('…');
+    }
+    Some(out)
+}
+
+/// The #0 verdict is the task's own last check, not this eval's verifier: say so, and say why
+/// the counts differ when they do (Mac mini 12/21: #0 9/9 beside variants at 8/8).
+#[must_use]
+pub fn whose_check(b: &super::model::Baseline, eval_total: Option<u32>) -> String {
+    let own = b.verdict.as_ref().and_then(|v| v.total);
+    match (own, eval_total) {
+        (Some(o), Some(e)) if o != e => tf!(
+            "任务自己上次的验收，按 {o} 项算；这次评测按 {e} 项",
+            "The task's own last check, {o} items; this eval counted {e}"
+        ),
+        _ => t!("任务自己上次的验收", "The task's own last check").into(),
+    }
 }

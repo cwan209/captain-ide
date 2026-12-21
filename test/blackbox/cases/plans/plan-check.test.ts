@@ -181,6 +181,68 @@ describe.skipIf(!realDaemonAvailable())('plan check on submit', { timeout: 120_0
     expect(asks.items.map((a) => a.kind)).toContain('plan_review');
   });
 
+  // Rust only (the TS daemon is frozen): before, only a daemon log line said it (Mac mini 12/21).
+  test.skipIf(IMPL !== 'rust')('a plan kept whole says on its task that no check ran', async () => {
+    const w = await world({
+      agents: { captain: 'captain-plan-whole' },
+      env: { CAPTAIN_PLAN_CHECK_ON_SUBMIT: '1' },
+    });
+    await w.capJson`captain send ${'fix the typo'}`;
+    const root = async () =>
+      (await w.capJson<{ nodes: { id: string; title: string }[] }>`task tree`).nodes.find(
+        (n) => n.title === 'Typo',
+      );
+    await until('the skipped check to be noted', async () => {
+      const r = await root();
+      return (
+        r !== undefined &&
+        (await notes(w, r.id)).some((n) =>
+          n.text.startsWith('plan submitted without a plan check:'),
+        )
+      );
+    });
+  });
+
+  // Rust only (the TS daemon is frozen). Mac mini 12/21: a plan the person sent back and its
+  // planner resubmitted went to them unchecked.
+  test.skipIf(IMPL !== 'rust')(
+    'a resubmit is checked again only after the person sent the plan back',
+    async () => {
+      const w = await world({
+        agents: { captain: 'captain-plan-resubmit', verifier: 'plan-check-order' },
+        env: { CAPTAIN_PLAN_CHECK_ON_SUBMIT: '1' },
+      });
+      await w.capJson`captain send ${'plan login'}`;
+      const root = async () =>
+        (await w.capJson<{ nodes: { id: string; title: string }[] }>`task tree`).nodes.find(
+          (n) => n.title === 'Login',
+        );
+      const noted = async (text: string) => {
+        const r = await root();
+        return r !== undefined && (await notes(w, r.id)).some((n) => n.text === text);
+      };
+      const checks = () =>
+        w
+          .agentLog()
+          .filter((e) => e.t === 'input')
+          .filter((e) => String(e['text']).startsWith('# Check the plan: Login')).length;
+      await until('Captain to resubmit after the check', () => noted('resubmitted after check'));
+      await new Promise((r) => setTimeout(r, 1_500));
+      // Its own fixes after a check are not checked again (#194: Haiku looped eight times).
+      expect(checks()).toBe(1);
+      const r = await root();
+      const asks = await w.capJson<{
+        items: { id: string; kind: string; state: string }[];
+      }>`ask list --task-id ${r?.id ?? ''}`;
+      const open = asks.items.find((a) => a.kind === 'plan_review' && a.state === 'open');
+      await w.capJson`ask answer ${open?.id ?? ''} --text ${'split the page into form and errors'}`;
+      await until('Captain to resubmit after the send-back', () =>
+        noted('resubmitted after send-back'),
+      );
+      await until('a second check', () => Promise.resolve(checks() === 2));
+    },
+  );
+
   test('a plan the person submits is not checked on its own', async () => {
     const w = await world({
       agents: { verifier: 'plan-check-order' },

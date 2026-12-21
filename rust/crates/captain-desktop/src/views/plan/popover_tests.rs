@@ -1,0 +1,335 @@
+//! The comment popover: it opens at the selected words, and clicking highlighted words opens their
+//! thread with the replies under the first comment.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use gpui_kit::component::text::CaretAffinity;
+use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{
+    AppContext as _, Entity, MouseButton, TestAppContext, WindowHandle, base::Root, point, px,
+};
+
+use super::data::{Anchor, Comment, Field, Thread};
+use super::page::PlanPage;
+use super::page_tests::{self, calls, open, plan};
+
+const MD_QUOTE: &str = "重试三次";
+
+fn comment(id: &str, author: &str, body: &str) -> Comment {
+    Comment {
+        id: id.into(),
+        author: author.into(),
+        body: body.into(),
+    }
+}
+
+/// The plan with one open thread on 重试三次: Luke's comment and Captain's answer.
+fn with_thread(
+    cx: &mut TestAppContext,
+) -> (
+    WindowHandle<Root>,
+    Entity<PlanPage>,
+    Entity<crate::store::Store>,
+) {
+    let (handle, page, store) = open(cx);
+    let mut d = plan();
+    d.threads = vec![Thread {
+        id: "th_1".into(),
+        task_id: "t_0001".into(),
+        field: Field::PlanProse,
+        quote: MD_QUOTE.into(),
+        anchor: Some(Anchor { start: 5, end: 9 }),
+        label: None,
+        state: "open".into(),
+        comments: vec![
+            comment("c_1", "user", "五次吧"),
+            comment("c_2", "captain", "改成五次了，失败时也会写日志"),
+        ],
+    }];
+    cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
+    cx.run_until_parked();
+    (handle, page, store)
+}
+
+/// Where the quoted words are on the page: (first character, last character).
+fn quote_points(
+    page: &Entity<PlanPage>,
+    window: &mut gpui_kit::Window,
+    cx: &mut gpui_kit::App,
+) -> (
+    gpui_kit::Point<gpui_kit::Pixels>,
+    gpui_kit::Point<gpui_kit::Pixels>,
+) {
+    window.render_frame(cx);
+    let md = page.read(cx).data.doc.as_ref().unwrap().markdown.clone();
+    let at = md.find(MD_QUOTE).unwrap();
+    let on_page = page
+        .read(cx)
+        .labels
+        .range_to_shown(&(at..at + MD_QUOTE.len()));
+    let text = page.read(cx).doc.clone();
+    let caret = |offset, affinity| {
+        text.read(cx)
+            .bounds_for_source_offset(offset, affinity)
+            .expect("the plan was painted")
+    };
+    let from = caret(on_page.start, CaretAffinity::Downstream);
+    let to = caret(on_page.end, CaretAffinity::Upstream);
+    (
+        point(from.origin.x + px(1.), from.center().y),
+        point(to.origin.x - px(1.), to.center().y),
+    )
+}
+
+#[gpui_kit::test]
+fn selecting_words_opens_the_box_under_them(cx: &mut TestAppContext) {
+    let (handle, page, store) = open(cx);
+    let sel = cx
+        .update_window(handle.into(), |_, window, cx| {
+            let (from, to) = quote_points(&page, window, cx);
+            window.pointer_down(from, MouseButton::Left, cx);
+            window.pointer_move(to, Some(MouseButton::Left), cx);
+            window.pointer_up(to, MouseButton::Left, cx);
+            window.render_frame(cx);
+            (from, to)
+        })
+        .unwrap();
+    // The view reports a selection after it paints; the popover shows on the next frame.
+    let (from, to) = sel;
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let pop = window.find("plan-pop").bounds();
+        assert!(
+            pop.top() >= to.y,
+            "the box {pop:?} sits under the words at {to:?}"
+        );
+        assert!(
+            (pop.left() - from.x).abs() < px(400.),
+            "the box {pop:?} is beside the words, not in the column"
+        );
+        // The box has focus: typing goes straight in.
+        window.input("五次吧", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let add = calls(cx, &store, "comment.add");
+    assert_eq!(add.len(), 1, "{add:?}");
+    assert_eq!(add[0].params["quote"], MD_QUOTE);
+    assert_eq!(add[0].params["body"], "五次吧");
+    assert_eq!(add[0].params["taskId"], "t_0001");
+    assert_eq!(add[0].params["field"], "plan_prose");
+    assert_eq!(add[0].params["prefix"], "先做后端，");
+    assert!(
+        cx.update(|cx| page.read(cx).pop.is_none()),
+        "sent: the box closes"
+    );
+}
+
+#[gpui_kit::test]
+fn clicking_highlighted_words_opens_the_thread_with_replies(cx: &mut TestAppContext) {
+    let (handle, page, store) = with_thread(cx);
+    cx.update_window(handle.into(), |_, window, cx| {
+        let (from, to) = quote_points(&page, window, cx);
+        let mid = point((from.x + to.x) / 2., from.y);
+        window.pointer_down(mid, MouseButton::Left, cx);
+        window.pointer_up(mid, MouseButton::Left, cx);
+        window.render_frame(cx);
+        assert!(window.find_by_label("你：五次吧").visible());
+        let mine = window.find_by_label("你：五次吧").bounds();
+        let answer = window.find_by_label("Captain：改成五次了，失败时也会写日志");
+        assert!(answer.visible());
+        assert!(
+            answer.bounds().top() > mine.top(),
+            "Captain's reply sits under mine"
+        );
+    })
+    .unwrap();
+    // The reply box takes focus once the click is done.
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.input("好，谢谢", cx);
+        window.click("plan-pop-send", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let reply = calls(cx, &store, "comment.reply");
+    assert_eq!(reply.len(), 1, "{reply:?}");
+    assert_eq!(reply[0].params["threadId"], "th_1");
+    assert_eq!(reply[0].params["body"], "好，谢谢");
+    assert!(
+        cx.update(|cx| page.read(cx).pop.is_some()),
+        "the thread stays open for the next answer"
+    );
+}
+
+#[gpui_kit::test]
+fn escape_closes_and_resolve_resolves(cx: &mut TestAppContext) {
+    let (handle, page, store) = with_thread(cx);
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("plan-card-th_1", cx);
+        window.render_frame(cx);
+        assert!(
+            window.find("plan-pop").visible(),
+            "a card opens its thread too"
+        );
+    })
+    .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.press("escape", cx);
+    })
+    .unwrap();
+    assert!(cx.update(|cx| page.read(cx).pop.is_none()));
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.click("plan-card-th_1", cx);
+        window.render_frame(cx);
+        window.click("plan-pop-resolve", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(calls(cx, &store, "comment.resolve").len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_drag_over_highlighted_words_comments_instead_of_opening_the_thread(cx: &mut TestAppContext) {
+    let (handle, page, _) = with_thread(cx);
+    cx.update_window(handle.into(), |_, window, cx| {
+        let (from, to) = quote_points(&page, window, cx);
+        window.pointer_down(from, MouseButton::Left, cx);
+        window.pointer_move(to, Some(MouseButton::Left), cx);
+        window.pointer_up(to, MouseButton::Left, cx);
+    })
+    .unwrap();
+    let pop = cx.update(|cx| page.read(cx).pop.clone());
+    assert!(matches!(pop, Some(super::popover::Pop::New(_))), "{pop:?}");
+}
+
+#[gpui_kit::test]
+fn clicking_highlighted_words_puts_the_cursor_in_the_reply_box(cx: &mut TestAppContext) {
+    let (handle, page, _) = with_thread(cx);
+    cx.update_window(handle.into(), |_, window, cx| {
+        let (from, to) = quote_points(&page, window, cx);
+        let mid = point((from.x + to.x) / 2., from.y);
+        window.pointer_down(mid, MouseButton::Left, cx);
+        window.pointer_up(mid, MouseButton::Left, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let input = page.read(cx).pop_input.clone();
+        assert!(
+            gpui_kit::Focusable::focus_handle(input.read(cx), cx).is_focused(window),
+            "typing goes into the reply box right away"
+        );
+    })
+    .unwrap();
+}
+
+/// Mac mini check of #728: near the window's bottom the box was pushed up over the words.
+#[gpui_kit::test]
+fn near_the_bottom_the_box_opens_above_the_words(cx: &mut TestAppContext) {
+    let (handle, page, _) = open(cx);
+    let lead = "前面的话。\n\n".repeat(11);
+    let prose = format!("{lead}先做后端，重试三次再报错");
+    let mut d = plan();
+    let doc = d.doc.as_mut().unwrap();
+    doc.markdown = doc.markdown.replace("先做后端，重试三次再报错", &prose);
+    doc.plan.as_mut().unwrap().prose.clone_from(&prose);
+    let extra = lead.lines().count();
+    doc.sections[2].line += extra;
+    let start = lead.encode_utf16().count() + 5;
+    d.threads = vec![Thread {
+        id: "th_1".into(),
+        task_id: "t_0001".into(),
+        field: Field::PlanProse,
+        quote: MD_QUOTE.into(),
+        anchor: Some(Anchor {
+            start,
+            end: start + 4,
+        }),
+        label: None,
+        state: "open".into(),
+        comments: (0..4)
+            .map(|i| {
+                comment(
+                    &format!("c_{i}"),
+                    "user",
+                    "这一段要再想想，失败时到底怎么办",
+                )
+            })
+            .collect(),
+    }];
+    cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        let (from, to) = quote_points(&page, window, cx);
+        let height = window.viewport_size().height;
+        assert!(
+            from.y > height * 0.6,
+            "the words sit low: {from:?} in {height:?}"
+        );
+        let mid = point((from.x + to.x) / 2., from.y);
+        window.pointer_down(mid, MouseButton::Left, cx);
+        window.pointer_up(mid, MouseButton::Left, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        let (from, _) = quote_points(&page, window, cx);
+        let pop = window.find("plan-pop").bounds();
+        assert!(
+            pop.bottom() <= from.y - px(4.),
+            "the box {pop:?} is above the words at {from:?}, not over them"
+        );
+    })
+    .unwrap();
+}
+
+/// Mac mini check: a long thread opened at its top, so the newest answer sat below the fold.
+#[gpui_kit::test]
+fn a_long_thread_shows_its_newest_comment(cx: &mut TestAppContext) {
+    let (handle, page, _) = with_thread(cx);
+    let threads = cx.update(|cx| page.read(cx).data.threads.clone());
+    let long = |n: usize| {
+        let mut d = page_tests::plan();
+        d.threads = threads.clone();
+        d.threads[0].comments = (0..n)
+            .map(|i| {
+                comment(
+                    &format!("c_{i}"),
+                    "captain",
+                    &format!("第 {i} 条：{}", "很长的解释。".repeat(8)),
+                )
+            })
+            .collect();
+        d
+    };
+    let d = long(8);
+    cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("plan-card-th_1", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let newest_in_view = |cx: &mut TestAppContext, i: usize| {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            let pop = window.find("plan-pop-thread").bounds();
+            let last = window
+                .find(gpui_kit::SharedString::from(format!(
+                    "plan-pop-comment-{i}"
+                )))
+                .bounds();
+            last.bottom() <= pop.bottom() + px(1.) && last.top() >= pop.top() - px(1.)
+        })
+        .unwrap()
+    };
+    assert!(newest_in_view(cx, 7), "opened at the newest comment");
+    // Captain answers while the thread is open: the list follows it.
+    let d = long(9);
+    cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
+    cx.run_until_parked();
+    assert!(newest_in_view(cx, 8), "the new answer is in view");
+}

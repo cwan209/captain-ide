@@ -9,7 +9,8 @@ use super::git::ship::ShipTrees;
 use super::git::worktrees::{IntegrationMode, WorktreeDeps, Worktrees};
 use super::limits::Limiter;
 use super::new_repo::NewRepos;
-use super::plans::{CommentRouting, PlanCheck, PlanReviews};
+use super::plans::reshape::Settings as ReshapeSettings;
+use super::plans::{CommentRouting, PlanCheck, PlanReviews, Reshape};
 use super::policies::{ReplyStylePolicy, TypedInputNotes};
 use super::report::Report;
 use super::scheduler::{
@@ -39,6 +40,7 @@ pub struct TaskDomains {
     pub comments: Arc<CommentRouting>,
     pub reviews: Arc<PlanReviews>,
     pub check: Arc<PlanCheck>,
+    pub reshape: Arc<Reshape>,
     pub verify: Arc<Verify>,
     pub scheduler: Arc<Scheduler>,
     pub finished: Arc<FinishedTasks>,
@@ -80,6 +82,12 @@ impl TaskDomains {
             Arc::clone(store),
             Arc::clone(&worktrees),
             Arc::clone(&reviews),
+        );
+        let reshape = Reshape::new(
+            Arc::clone(rt),
+            Arc::clone(store),
+            Arc::clone(&check),
+            ReshapeSettings::from_config(rt),
         );
         let verify = Verify::new(
             Arc::clone(rt),
@@ -127,6 +135,7 @@ impl TaskDomains {
             comments,
             reviews,
             check,
+            reshape,
             verify,
             scheduler,
             finished,
@@ -154,6 +163,7 @@ impl TaskDomains {
             Arc::clone(&self.comments) as Arc<dyn Domain>,
             Arc::clone(&self.reviews) as Arc<dyn Domain>,
             Arc::clone(&self.check) as Arc<dyn Domain>,
+            Arc::clone(&self.reshape) as Arc<dyn Domain>,
             Arc::clone(&self.verify) as Arc<dyn Domain>,
             Arc::clone(&self.scheduler) as Arc<dyn Domain>,
             Arc::clone(&self.finished) as Arc<dyn Domain>,
@@ -186,7 +196,7 @@ fn build_worktrees(rt: &Arc<Runtime>, store: &Arc<Store>) -> Arc<Worktrees> {
         worktrees_dir: rt.config.worktrees_dir.clone(),
         git_env: None,
         on_removed: crate::supervisor::trust::trust_revoker(
-            rt.config.var("HOME").map(std::path::PathBuf::from),
+            crate::supervisor::trust::claude_config_home(|k| rt.config.var(k)),
             rt.config.worktrees_dir.clone(),
             rt.config.backups_dir.clone(),
         ),

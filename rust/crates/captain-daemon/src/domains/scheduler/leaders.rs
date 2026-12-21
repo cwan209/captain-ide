@@ -16,6 +16,7 @@ use captain_core::{
 use captain_protocol::CaptainError;
 use serde_json::Value;
 
+use super::leader_guide::leader_brief;
 use super::stuck::{clear_start_failure, raise_start_failure, start_blocked};
 use crate::domains::text::utf16_prefix;
 use crate::domains::verify::Verify;
@@ -39,41 +40,6 @@ fn alive(r: &Run) -> bool {
 fn ended_for_restart(r: &Run) -> bool {
     r.state.is_terminal() && r.last_signal.as_deref() == Some(RESTARTED_AT_TRUST)
 }
-
-/// What a leader is for (§11). The brief says it because the role prompt is shared by every
-/// adapter and stays short; the commands here are the ones its permissions allow.
-const LEADER_GUIDE: &str = r#"## You lead this task
-
-Subtasks below run on their own: Captain starts each ready leaf as a worker. You do not implement.
-Your job:
-- Questions from workers come to you first. Answer with `capi ask answer <id> --text "…"`; if you
-  can't, hand it to the person with `capi ask route <id> --route-to user`.
-- Keep the subtree right: add work with `capi task new "<title>" --parent <id> --phase draft --brief … --acceptance …`,
-  writing several acceptance criteria as a numbered list, one per line ("1. …", a line break,
-  "2. …"), never several on one line; then approve that new subtask (its own id and version,
-  from the create's result, never this task's): `capi plan approve <subtask id> --expect-version <its version>`; change order with `capi task block` / `unblock`.
-- A done subtask whose branch conflicts with this task's branch is sent back to a worker, which
-  resolves it; you get an ask only if that fails twice. Then restart its worker with what to keep.
-- Captain tells you when a subtask changes state or a worker stops. A failed or stopped task is not
-  restarted on its own: decide whether to restart it (`capi run start <task>`), change it, or ask the person.
-- When every subtask is done, Captain hands this task to its verifier (or, if it says so, asks you to
-  set it to verify: `capi task set <id> --intent verify --expect-version <v>`, reading <v> with
-  `capi task get <id> --json` first).
-- A failed check of a task in your tree (a verify_fail ask) needs an action, not only an answer:
-  add a subtask that closes the gap (when it is done the task is verified again), or tell its
-  worker what to change (`capi run send`). Your answer to the ask starts one more check of a
-  task nobody works on; after a few failed checks the person decides.
-- Anything the person must decide or approve goes to them with
-  `capi ask create --task-id <id> --body "…"`: your terminal is not watched. (A turn you end on
-  a question is filed for them anyway.)
-- Write every message and answer in the language of this task's title and brief.
-- Do not poll: every change in your tree and every question for you comes to you as a message,
-  with the tree's state and your open asks. Act on it, then end your turn and wait for the next one.
-  Look things up only when a message leaves you unsure.
-- You can read files, git history and PRs, and run `capi` and other commands, but this directory
-  and its git history are read-only for you: you cannot edit or commit. When code must change,
-  add a subtask or send the work back to its worker. A command that fails on a read-only file
-  means exactly that; the `capi` commands above always work."#;
 
 #[derive(Debug, Default)]
 struct State {
@@ -672,7 +638,7 @@ impl Leaders {
         extra: Option<String>,
     ) -> Result<(), CaptainError> {
         let brief = self.store.query(|c| c.task_brief(&root.task.id))?.brief;
-        let mut brief = format!("{brief}\n\n{}", LEADER_GUIDE.replace("<id>", &root.task.id));
+        let mut brief = leader_brief(&brief, &root.task.id, false);
         if let Some(e) = extra {
             brief.push_str("\n\n");
             brief.push_str(&e);
@@ -730,19 +696,5 @@ impl Leaders {
             .into_iter()
             .find(|a| a.kind == AskKind::VerifyFail);
         Ok(ask.filter(|a| !below.iter().any(|n| n.task.updated_at > a.created_at)))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::LEADER_GUIDE;
-
-    #[test]
-    fn the_guide_asks_for_one_acceptance_criterion_per_line() {
-        assert!(
-            LEADER_GUIDE
-                .contains("writing several acceptance criteria as a numbered list, one per line")
-        );
-        assert!(LEADER_GUIDE.contains("never several on one line"));
     }
 }
