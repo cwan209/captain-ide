@@ -1,10 +1,10 @@
-//! The last step of [`layout`](super::layout::layout): turn the top-down picture the graph's
-//! way, frame groups, place edge labels, and move everything to start at the margin.
+//! The last step of [`layout`](super::layout::flat): turn the top-down picture the graph's
+//! way, place edge labels, and move everything to start at the margin.
 
-use super::layout::{MARGIN, PAD, Placed, Rect, TITLE};
+use super::layout::{MARGIN, Placed, Rect};
 use super::parse::{Dir, Graph};
 
-/// Turns top-down coordinates the graph's way, frames groups, places labels and moves the
+/// Turns top-down coordinates the graph's way, places labels and moves the
 /// whole picture to start at the margin.
 pub(super) fn finish(
     graph: &Graph,
@@ -37,7 +37,6 @@ pub(super) fn finish(
     };
     mirror(&mut out, graph.dir);
     out.labels = labels(&out.routes, label_sizes);
-    out.groups = frames(graph, &out.nodes);
     shift_to_margin(&mut out);
     out
 }
@@ -80,29 +79,6 @@ fn labels(routes: &[Vec<(f32, f32)>], sizes: &[Option<(f32, f32)>]) -> Vec<Optio
             })
         })
         .collect()
-}
-
-/// Children come after their parents in source order, so the last group is framed first.
-fn frames(graph: &Graph, nodes: &[Rect]) -> Vec<Rect> {
-    let mut groups = vec![Rect::default(); graph.groups.len()];
-    for gi in (0..graph.groups.len()).rev() {
-        let members = graph
-            .nodes
-            .iter()
-            .zip(nodes)
-            .filter(|(n, _)| n.group == Some(gi))
-            .map(|(_, r)| *r)
-            .chain(
-                graph
-                    .groups
-                    .iter()
-                    .zip(&groups)
-                    .filter(|(c, _)| c.parent == Some(gi))
-                    .map(|(_, r)| *r),
-            );
-        groups[gi] = frame(members);
-    }
-    groups
 }
 
 fn boxes(out: &Placed) -> impl Iterator<Item = &Rect> + Clone {
@@ -150,23 +126,4 @@ fn extent(rects: &[Rect], routes: &[Vec<(f32, f32)>]) -> (f32, f32) {
         .iter()
         .flatten()
         .fold((w, h), |(w, h), p| (w.max(p.0), h.max(p.1)))
-}
-
-fn frame(members: impl Iterator<Item = Rect>) -> Rect {
-    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-    for r in members {
-        x0 = x0.min(r.x);
-        y0 = y0.min(r.y);
-        x1 = x1.max(r.right());
-        y1 = y1.max(r.bottom());
-    }
-    if x0 > x1 {
-        return Rect::default();
-    }
-    Rect {
-        x: x0 - PAD,
-        y: y0 - PAD - TITLE,
-        w: x1 - x0 + 2. * PAD,
-        h: y1 - y0 + 2. * PAD + TITLE,
-    }
 }

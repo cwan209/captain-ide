@@ -1,12 +1,12 @@
-//! Where a flowchart's boxes, lines and group frames go: a small layered (Sugiyama-style) layout.
-//! Cycles are broken by turning back edges round, ranks are longest paths, long edges get bend
-//! points one per rank, a few barycentre sweeps cut crossings (members of a group stay side by
-//! side), and each rank is pulled towards its neighbours without overlapping. Everything is laid
-//! out top-down and turned for `LR`/`RL`/`BT` at the end. Sizes come from the caller, who knows
-//! the font.
+//! Where one level of a flowchart's boxes and lines go (groups are boxes here; `compound` lays
+//! out their insides): a small layered (Sugiyama-style) layout. Cycles are broken by turning
+//! back edges round, ranks are longest paths, long edges get bend points one per rank, a few
+//! barycentre sweeps cut crossings, and each rank is pulled towards its neighbours without
+//! overlapping. Everything is laid out top-down and turned for `LR`/`RL`/`BT` at the end. Sizes
+//! come from the caller, who knows the font.
 
 use super::finish::finish;
-use super::parse::Graph;
+use super::parse::{Graph, Shape};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
@@ -43,7 +43,7 @@ const RANK_GAP: f32 = 40.;
 const NODE_GAP: f32 = 22.;
 pub(super) const PAD: f32 = 12.;
 /// Room for a group's title above its members.
-pub const TITLE: f32 = 20.;
+pub(super) const TITLE: f32 = 20.;
 pub(super) const MARGIN: f32 = 4.;
 const SWEEPS: usize = 8;
 
@@ -55,13 +55,18 @@ struct V {
     w: f32,
     h: f32,
     rank: usize,
-    group: Option<usize>,
+    /// Diamonds, circles and hexagons: edges meet at the middle of a side, not spread along it.
+    pointy: bool,
 }
 
 /// `node_sizes` and `label_sizes` are (width, height) as drawn; `label_sizes` has one entry per
-/// edge.
+/// edge. The graph's groups are ignored.
 #[must_use]
-pub fn layout(g: &Graph, node_sizes: &[(f32, f32)], label_sizes: &[Option<(f32, f32)>]) -> Placed {
+pub(super) fn flat(
+    g: &Graph,
+    node_sizes: &[(f32, f32)],
+    label_sizes: &[Option<(f32, f32)>],
+) -> Placed {
     let sideways = g.dir.sideways();
     let turn = |(w, h): (f32, f32)| if sideways { (h, w) } else { (w, h) };
     let mut vs: Vec<V> = g
@@ -74,7 +79,7 @@ pub fn layout(g: &Graph, node_sizes: &[(f32, f32)], label_sizes: &[Option<(f32, 
                 w,
                 h,
                 rank: 0,
-                group: n.group,
+                pointy: matches!(n.shape, Shape::Diamond | Shape::Circle | Shape::Hexagon),
             }
         })
         .collect();
@@ -101,17 +106,10 @@ pub fn layout(g: &Graph, node_sizes: &[(f32, f32)], label_sizes: &[Option<(f32, 
     for (i, v) in vs.iter().enumerate() {
         layers[v.rank].push(i);
     }
-    let parents: Vec<Option<usize>> = g.groups.iter().map(|gr| gr.parent).collect();
-    order(&mut layers, &up, &down, &vs, &parents);
+    order(&mut layers, &up, &down, vs.len());
     let xs = across(&layers, &up, &down, &vs);
     // Gap below each rank: room for the labels of edges whose first segment starts there.
-    // Top-down, a group's title sits in the gap above its first rank.
-    let base = if g.groups.is_empty() || sideways {
-        RANK_GAP
-    } else {
-        RANK_GAP + PAD + TITLE
-    };
-    let mut gaps = vec![base; ranks];
+    let mut gaps = vec![RANK_GAP; ranks];
     for (i, c) in chains.iter().enumerate() {
         let Some(Some(size)) = label_sizes.get(i) else {
             continue;
@@ -140,7 +138,7 @@ pub fn layout(g: &Graph, node_sizes: &[(f32, f32)], label_sizes: &[Option<(f32, 
     let mut routes: Vec<Vec<(f32, f32)>> = chains
         .iter()
         .enumerate()
-        .map(|(i, c)| route(c, i, &chains, &rect, &xs))
+        .map(|(i, c)| route(c, i, &chains, &rect, &xs, &|v| vs[v].pointy))
         .collect();
     for (r, &b) in routes.iter_mut().zip(&flipped) {
         if b {
@@ -162,7 +160,7 @@ fn bend(vs: &mut Vec<V>, dag: &[(usize, usize)]) -> Vec<Vec<usize>> {
                     w: 0.,
                     h: 0.,
                     rank: r,
-                    group: None,
+                    pointy: true,
                 });
                 c.push(vs.len() - 1);
             }
@@ -232,34 +230,12 @@ fn rank(vs: &mut [V], dag: &[(usize, usize)]) {
     }
 }
 
-/// The groups a vertex is in, outermost first.
-fn chain_of(group: Option<usize>, parents: &[Option<usize>]) -> Vec<usize> {
-    let mut out = Vec::new();
-    let mut g = group;
-    while let Some(i) = g {
-        if out.contains(&i) {
-            break;
+fn order(layers: &mut [Vec<usize>], up: &[Vec<usize>], down: &[Vec<usize>], count: usize) {
+    let mut pos = vec![0.; count];
+    for l in layers.iter() {
+        for (i, &v) in l.iter().enumerate() {
+            pos[v] = f(i);
         }
-        out.push(i);
-        g = parents.get(i).copied().flatten();
-    }
-    out.reverse();
-    out
-}
-
-fn order(
-    layers: &mut [Vec<usize>],
-    up: &[Vec<usize>],
-    down: &[Vec<usize>],
-    vs: &[V],
-    parents: &[Option<usize>],
-) {
-    let groups: Vec<Vec<usize>> = vs.iter().map(|v| chain_of(v.group, parents)).collect();
-    let mut pos = vec![0.; vs.len()];
-    let none: Vec<Vec<usize>> = vec![Vec::new(); vs.len()];
-    // First pass keeps source order but pulls group members together.
-    for layer in layers.iter_mut() {
-        arrange(layer, &none, &groups, &mut pos);
     }
     let mut best = (crossings(layers, down, &pos), layers.to_vec());
     for sweep in 0..SWEEPS {
@@ -269,7 +245,7 @@ fn order(
             ((0..layers.len().saturating_sub(1)).rev().collect(), down)
         };
         for r in rs {
-            arrange(&mut layers[r], nbrs, &groups, &mut pos);
+            arrange(&mut layers[r], nbrs, &mut pos);
         }
         let c = crossings(layers, down, &pos);
         if c < best.0 {
@@ -280,9 +256,8 @@ fn order(
 }
 
 /// Sorts one rank by the mean position of each vertex's neighbours (its own position when it has
-/// none). A group's members sort by the group's mean, ties break by group, so members of a group
-/// never interleave with others.
-fn arrange(layer: &mut Vec<usize>, nbrs: &[Vec<usize>], groups: &[Vec<usize>], pos: &mut [f32]) {
+/// none).
+fn arrange(layer: &mut Vec<usize>, nbrs: &[Vec<usize>], pos: &mut [f32]) {
     let key = |v: usize| {
         let ns = &nbrs[v];
         if ns.is_empty() {
@@ -291,26 +266,7 @@ fn arrange(layer: &mut Vec<usize>, nbrs: &[Vec<usize>], groups: &[Vec<usize>], p
             ns.iter().map(|&u| pos[u]).sum::<f32>() / f(ns.len())
         }
     };
-    let keys: Vec<(usize, f32)> = layer.iter().map(|&v| (v, key(v))).collect();
-    let group_key = |v: usize, k: f32, depth: usize| -> [f32; 2] {
-        let Some(&gid) = groups[v].get(depth) else {
-            return [k, 0.];
-        };
-        let ks: Vec<f32> = keys
-            .iter()
-            .filter(|(u, _)| groups[*u].get(depth) == Some(&gid))
-            .map(|k| k.1)
-            .collect();
-        [ks.iter().sum::<f32>() / f(ks.len().max(1)), f(gid + 1)]
-    };
-    let mut sorted: Vec<(Vec<f32>, usize)> = keys
-        .iter()
-        .map(|&(v, k)| {
-            let mut ks: Vec<f32> = (0..3).flat_map(|d| group_key(v, k, d)).collect();
-            ks.push(k);
-            (ks, v)
-        })
-        .collect();
+    let mut sorted: Vec<(f32, usize)> = layer.iter().map(|&v| (key(v), v)).collect();
     sorted.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     *layer = sorted.into_iter().map(|(_, v)| v).collect();
     for (i, &v) in layer.iter().enumerate() {
@@ -339,14 +295,7 @@ fn crossings(layers: &[Vec<usize>], down: &[Vec<usize>], pos: &[f32]) -> usize {
 /// while keeping order and gaps (the mean of a left-packed and a right-packed placement keeps
 /// both's gaps).
 fn across(layers: &[Vec<usize>], up: &[Vec<usize>], down: &[Vec<usize>], vs: &[V]) -> Vec<f32> {
-    let sep = |a: usize, b: usize| {
-        let gap = if vs[a].group == vs[b].group {
-            NODE_GAP
-        } else {
-            NODE_GAP + 2. * PAD
-        };
-        vs[a].w / 2. + vs[b].w / 2. + gap
-    };
+    let sep = |a: usize, b: usize| vs[a].w / 2. + vs[b].w / 2. + NODE_GAP;
     let mut xs = vec![0.; vs.len()];
     for l in layers {
         let mut x = 0.;
@@ -395,6 +344,7 @@ fn route(
     chains: &[Vec<usize>],
     rect: &dyn Fn(usize) -> Rect,
     xs: &[f32],
+    pointy: &dyn Fn(usize) -> bool,
 ) -> Vec<(f32, f32)> {
     let first = rect(c[0]);
     if c.len() == 1 {
@@ -423,7 +373,11 @@ fn route(
         mine.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
         let k = mine.len();
         let at = mine.iter().position(|m| m.1 == i).unwrap_or(0);
-        let step = (rect(v).w / f(k + 1)).min(14.);
+        let step = if pointy(v) {
+            0.
+        } else {
+            (rect(v).w / f(k + 1)).min(14.)
+        };
         xs[v] + (f(at) - f(k - 1) / 2.) * step
     };
     let last = rect(c[c.len() - 1]);
@@ -432,7 +386,3 @@ fn route(
     pts.push((spread(c[c.len() - 1], true), last.y));
     pts
 }
-
-#[cfg(test)]
-#[path = "layout_tests.rs"]
-mod tests;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::diagram::layout::{Placed, Rect, TITLE};
 use crate::ui::diagram::parse::parse;
 
 fn place(src: &str) -> (Graph, Placed) {
@@ -141,4 +142,22 @@ fn the_screenshot_plan_lays_out_cleanly() {
     assert_no_overlap(&p);
     inside(&p);
     assert!(p.width > p.height);
+}
+
+#[test]
+fn frames_never_cover_boxes_outside_them() {
+    let (g, p) = place(
+        "flowchart TD\ncli --> any\nany --> b & c\nsubgraph node [每个节点]\nstore\nring\nserver\nend\nb --> store\nc --> ring\n",
+    );
+    let frame = p.groups[0];
+    for (n, r) in g.nodes.iter().zip(&p.nodes) {
+        assert_eq!(n.group == Some(0), overlaps(&frame, r), "{} {r:?}", n.id);
+    }
+    // Edges into the group end on the member, not on the frame.
+    let into = &p.routes[3];
+    let store = p.nodes[4];
+    let end = into[into.len() - 1];
+    assert!(end.0 >= store.x - 0.01 && end.0 <= store.right() + 0.01);
+    assert!(end.1 >= store.y - 0.01 && end.1 <= store.bottom() + 0.01);
+    inside(&p);
 }
