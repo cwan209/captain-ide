@@ -91,6 +91,7 @@ fn captain_panel_titles_its_state_and_widens_to_the_page(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn a_task_row_right_click_opens_the_sidebars_task_menu(cx: &mut TestAppContext) {
     let app = support::open(cx, support::sample());
+    let at = app.window(cx, |w, _| w.find("home-task-t_root").bounds().origin);
     app.window(cx, |w, cx| w.right_click("home-task-t_root", cx));
     app.window(cx, |w, cx| support::click_label(w, "标为卡住", cx));
     let calls = app.calls(cx);
@@ -103,6 +104,10 @@ fn a_task_row_right_click_opens_the_sidebars_task_menu(cx: &mut TestAppContext) 
     app.window(cx, |w, cx| support::click_label(w, "打开浏览器", cx));
     assert_eq!(app.route(cx), Route::Home);
     support::assert_browser_opened(&app, "home-notice", "t_root", cx);
+    // The notice sits beside the heading: the rows don't jump down when it comes.
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("home-task-t_root").bounds().origin, at);
+    });
     // It goes after a while: left up until Home was left, it read as the task's state.
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(7));
