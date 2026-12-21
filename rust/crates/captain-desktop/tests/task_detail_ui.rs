@@ -1,6 +1,5 @@
 //! Headless tests of the task page's detail panel (Luke 12/21): one summary line, a verdict line
-//! that says who judged and lists the verdicts on a click, task names that open their page, and
-//! a long brief folded behind 展开.
+//! that says who judged, and task names that open their page.
 #![cfg(any(target_os = "macos", captain_desktop_linux))]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
@@ -10,7 +9,6 @@ use captain_desktop::app::routes::{Route, TaskTab};
 use captain_desktop::store::model::{Dep, Run, Verdict};
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
-use serde_json::json;
 
 fn data() -> captain_desktop::store::model::Data {
     let mut d = support::sample();
@@ -50,44 +48,15 @@ fn pass_and_cost_are_said_once(cx: &mut TestAppContext) {
     let app = support::open(cx, data());
     app.go(cx, Route::task("t_b"));
     app.window(cx, |w, _| {
+        // The detail scrolls in its own area: a long brief no longer cuts it off.
+        assert!(w.try_find("task-detail-scroll").is_some());
         assert_eq!(w.find("detail-meta").label(), Some("大小 S"));
         assert_eq!(
             w.find("detail-evidence").label(),
-            Some("验收 PASS 6/6（验收者 opus 判定） ▾")
+            Some("验收 PASS 6/6（验收者 opus 判定）")
         );
         assert_eq!(w.find("detail-cost").label(), Some("花费 $3.90"));
     });
-}
-
-#[gpui_kit::test]
-fn the_verdict_line_lists_the_verdicts(cx: &mut TestAppContext) {
-    let app = support::open(cx, data());
-    cx.update(|cx| {
-        app.store.update(cx, |s, _| {
-            s.answer_with(|method, params| {
-                if method != "verdict.list" {
-                    return Ok(json!({}));
-                }
-                assert_eq!(params, &json!({"taskId": "t_b"}));
-                Ok(json!({"items": [{
-                    "id": "v_1", "taskId": "t_b", "runId": null, "verifierRunId": "r_v",
-                    "stage": "verifier", "result": "pass", "passed": 6, "total": 6,
-                    "summary": "all 6 criteria hold", "createdAt": "2026-12-21T06:00:00Z"
-                }]}))
-            });
-        });
-    });
-    app.go(cx, Route::task("t_b"));
-    app.window(cx, |w, _| assert!(w.try_find("detail-verdicts").is_none()));
-    app.window(cx, |w, cx| w.click("detail-evidence", cx));
-    app.window(cx, |w, _| {
-        let row = w.find("detail-verdict-0").label().unwrap_or("").to_owned();
-        assert!(row.starts_with("PASS 6/6 · 验收者 opus · "), "{row}");
-        assert!(row.ends_with("all 6 criteria hold"), "{row}");
-    });
-    // A second click folds it again.
-    app.window(cx, |w, cx| w.click("detail-evidence", cx));
-    app.window(cx, |w, _| assert!(w.try_find("detail-verdicts").is_none()));
 }
 
 #[gpui_kit::test]
@@ -105,20 +74,4 @@ fn a_task_it_waits_for_opens_on_a_click(cx: &mut TestAppContext) {
     // And back: t_a's panel names t_b as waiting on it.
     app.window(cx, |w, cx| w.click("detail-holds-t_b", cx));
     assert_eq!(app.route(cx), Route::task("t_b"));
-}
-
-#[gpui_kit::test]
-fn a_long_brief_folds(cx: &mut TestAppContext) {
-    let app = support::open(cx, data());
-    app.go(cx, Route::task("t_b"));
-    let folded = app.window(cx, |w, _| {
-        assert_eq!(w.find("detail-brief-toggle").label(), Some("展开 ▾"));
-        w.find("detail-brief").bounds().size.height
-    });
-    app.window(cx, |w, cx| w.click("detail-brief-toggle", cx));
-    let open = app.window(cx, |w, _| {
-        assert_eq!(w.find("detail-brief-toggle").label(), Some("收起 ▴"));
-        w.find("detail-brief").bounds().size.height
-    });
-    assert!(open > folded, "{open:?} > {folded:?}");
 }

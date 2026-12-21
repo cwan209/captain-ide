@@ -286,24 +286,5 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
     }
 }
 
-/// Characters a line of the 280 px column holds, roughly (CJK; Latin fits more).
-const LINE_CHARS: usize = 18;
-
-/// A brief or done-when that is worth folding: more than `lines` lines, or long enough to wrap
-/// past them.
-#[must_use]
-pub fn is_long(text: &str, lines: usize) -> bool {
-    text.lines().count() > lines || text.chars().count() > lines * LINE_CHARS
-}
-
-/// The first `lines` lines of `text`, cut to what fits in them, ending in `…`.
-#[must_use]
-pub fn folded(text: &str, lines: usize) -> String {
-    let head = text.lines().take(lines).collect::<Vec<_>>().join("\n");
-    let mut out: String = head.chars().take(lines * LINE_CHARS).collect();
-    out.push('…');
-    out
-}
-
 #[cfg(test)]
 mod tests;
