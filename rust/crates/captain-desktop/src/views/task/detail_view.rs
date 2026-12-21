@@ -1,4 +1,4 @@
-//! The selected node's detail under the tree list, drawn from [`super::detail::Detail`]. Only the
+//! The task's detail beside its terminal, drawn from [`super::detail::Detail`]. Only the
 //! status mark takes a status colour; text is body or muted grey.
 
 use gpui_kit::component::{h_flex, v_flex};

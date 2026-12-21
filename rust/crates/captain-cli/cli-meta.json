@@ -1,5 +1,5 @@
 {
-  "protocol": "1.29.0",
+  "protocol": "1.30.0",
   "methods": {
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
@@ -265,6 +265,14 @@
       "examples": [
         "capi code diff t_7f3a",
         "capi code diff t_9c1d src/cache.ts"
+      ],
+      "hidden": false
+    },
+    "code.dir": {
+      "summary": "The directory a task's code is in, for an editor: its live worktree, a no-repo tree's directory, else the repository checkout.",
+      "examples": [
+        "capi code dir t_9c1d",
+        "capi code dir"
       ],
       "hidden": false
     },

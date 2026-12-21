@@ -1,4 +1,5 @@
-//! Headless tests of Home (line H): the Needs-you cards come first, then one row per main task;
+//! Headless tests of Home (line H): Captain in the middle, the Needs-you cards and one row per main
+//! task on the right;
 //! a click selects a row, a double click opens its page. Real frame, fake store.
 #![cfg(any(target_os = "macos", captain_desktop_linux))]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -75,6 +76,11 @@ fn captain_panel_titles_its_state_and_widens_to_the_page(cx: &mut TestAppContext
             w.find("captain-title").label(),
             Some("Captain ○ 空闲 opus · ctx 12%")
         );
+        // Captain is in the middle; the cards and tasks are in the column to its right.
+        let captain = w.find("captain-input").bounds();
+        let tasks = w.find("home-tasks").bounds();
+        assert!(captain.right() <= tasks.left(), "{captain:?} vs {tasks:?}");
+        assert!(captain.size.width > tasks.size.width);
     });
     app.window(cx, |w, cx| w.click("captain-wide", cx));
     app.window(cx, |w, _| assert!(w.try_find("home-tasks").is_none()));
@@ -92,10 +98,19 @@ fn a_task_row_right_click_opens_the_sidebars_task_menu(cx: &mut TestAppContext) 
     assert_eq!(last.method, "task.update");
     assert_eq!(last.params["id"], "t_root");
     app.window(cx, |w, _| assert!(w.try_find("home-notice").is_some()));
-    // A form opens on the task's page, which owns it.
+    // A form opens right here (#670: it only went to the task page, which looked like nothing).
     app.window(cx, |w, cx| w.right_click("home-task-t_root", cx));
     app.window(cx, |w, cx| support::click_label(w, "加子任务…", cx));
-    assert_eq!(app.route(cx), Route::task("t_root"));
+    assert_eq!(app.route(cx), Route::Home);
+    app.window(cx, |w, cx| {
+        w.click("form-title", cx);
+        w.input("写文档", cx);
+        w.click("form-ok", cx);
+    });
+    let calls = app.calls(cx);
+    let last = calls.last().expect("a call");
+    assert_eq!(last.method, "task.create");
+    assert_eq!(last.params["parentId"], "t_root");
 }
 
 #[gpui_kit::test]
@@ -135,26 +150,30 @@ fn captain_panel_shows_the_conversation_and_the_terminal_on_request(cx: &mut Tes
         assert!(w.try_find("captain-msg-2").is_none());
         assert!(w.try_find("captain-thinking").is_none());
     });
-    // Captain works on an answer: 🤔 on the newest message, gone when its turn is done.
+    // Captain works on an answer: an empty Captain bubble below the newest message, on
+    // Captain's side, gone when its turn is done.
     captain_status(cx, &app.store, "working");
     cx.run_until_parked();
     app.window(cx, |w, _| {
         assert_eq!(w.find("captain-thinking").label(), Some("Captain 在想"));
         let mark = w.find("captain-thinking").bounds();
-        assert!(w.find("captain-msg-1").bounds().contains(&mark.center()));
+        let newest = w.find("captain-msg-1").bounds();
+        assert!(mark.origin.y >= newest.origin.y + newest.size.height);
     });
     captain_status(cx, &app.store, "done");
     cx.run_until_parked();
     app.window(cx, |w, _| assert!(w.try_find("captain-thinking").is_none()));
-    // Enter: the person's words show at once, with 🤔, before the history has them.
+    // Enter: the person's words show at once on the right, Captain's empty bubble under them.
     app.window(cx, |w, cx| w.click("captain-input", cx));
     app.window(cx, |w, cx| w.input("再说一句", cx));
     app.window(cx, |w, cx| w.press("enter", cx));
     cx.run_until_parked();
     app.window(cx, |w, _| {
         assert_eq!(w.find("captain-msg-2").label(), Some("你：再说一句"));
+        let mine = w.find("captain-msg-2").bounds();
         let mark = w.find("captain-thinking").bounds();
-        assert!(w.find("captain-msg-2").bounds().contains(&mark.center()));
+        assert!(!mine.contains(&mark.center()));
+        assert!(mark.origin.y >= mine.origin.y + mine.size.height);
     });
     app.window(cx, |w, cx| w.click("captain-mode", cx));
     app.window(cx, |w, _| assert!(w.try_find("captain-chat").is_none()));

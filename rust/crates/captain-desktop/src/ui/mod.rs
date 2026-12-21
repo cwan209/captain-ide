@@ -3,6 +3,7 @@
 //! code colours (`syntax`), right-click menus ([`menu`]) and buttons, cards, rows and empty states (`parts`).
 
 pub mod appearance;
+pub mod diagram;
 #[cfg(test)]
 mod lang_scan;
 pub mod language;

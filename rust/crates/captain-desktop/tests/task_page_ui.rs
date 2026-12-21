@@ -1,5 +1,5 @@
-//! Headless tests of the task page inside the real frame: tabs, tree, terminal column and the
-//! shared right-click menu, on a fake store.
+//! Headless tests of the task page inside the real frame: tabs, terminal column, and the
+//! sidebar as its only task tree, on a fake store.
 #![cfg(any(target_os = "macos", captain_desktop_linux))]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
@@ -17,12 +17,13 @@ fn open_task(cx: &mut TestAppContext, id: &str) -> support::TestApp {
 }
 
 #[gpui_kit::test]
-fn page_shows_tree_terminal_and_tabs(cx: &mut TestAppContext) {
+fn page_shows_terminal_and_tabs_and_no_second_tree(cx: &mut TestAppContext) {
     let app = open_task(cx, "t_b");
     app.window(cx, |w, _| {
         assert!(w.try_find("task-page").is_some());
-        assert!(w.try_find("task-row-t_root").is_some());
-        assert!(w.try_find("task-row-t_a").is_some());
+        // The tree is the sidebar's alone (Luke 12/21).
+        assert!(w.try_find("task-t_root").is_some());
+        assert!(w.try_find("task-row-t_root").is_none());
         // No run yet: the terminal column says how to start one.
         assert!(w.try_find("term-empty").is_some());
         assert!(
@@ -45,24 +46,6 @@ fn page_shows_tree_terminal_and_tabs(cx: &mut TestAppContext) {
         app.window(cx, |w, cx| w.click(tab, cx));
     }
     app.window(cx, |w, _| assert!(w.try_find("term-empty").is_some()));
-}
-
-#[gpui_kit::test]
-fn right_click_start_calls_run_start(cx: &mut TestAppContext) {
-    let app = open_task(cx, "t_b");
-    let before = app.window(cx, |w, _| w.find("task-row-t_b").bounds());
-    app.window(cx, |w, cx| w.right_click("task-row-t_b", cx));
-    app.window(cx, |w, cx| support::click_label(w, "启动运行", cx));
-    // The outcome shows in the tab bar; the tree row stays where the pointer was.
-    app.window(cx, |w, _| {
-        assert!(w.try_find("task-notice").is_some());
-        assert_eq!(w.find("task-row-t_b").bounds(), before);
-    });
-    let calls = app.calls(cx);
-    assert!(
-        calls.iter().any(|c| c.method == "run.start"),
-        "calls: {calls:?}"
-    );
 }
 
 #[gpui_kit::test]
@@ -112,20 +95,6 @@ fn tree_leaving_the_store_goes_home(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn archiving_the_tree_here_goes_to_the_archive(cx: &mut TestAppContext) {
-    let app = open_task(cx, "t_root");
-    app.window(cx, |w, cx| w.right_click("task-row-t_root", cx));
-    app.window(cx, |w, cx| support::click_label(w, "归档…", cx));
-    // It asks first; enter confirms.
-    app.window(cx, |w, cx| w.press("enter", cx));
-    assert!(app.calls(cx).iter().any(|c| c.method == "task.archive"));
-    let mut data = support::sample();
-    data.nodes.clear();
-    app.set_data(cx, data);
-    assert_eq!(app.route(cx), Route::Archive);
-}
-
-#[gpui_kit::test]
 fn a_queued_run_gets_its_terminal_once_it_has_started(cx: &mut TestAppContext) {
     let with_run = |state: &str| {
         let mut data = support::sample();
@@ -159,17 +128,45 @@ fn a_queued_run_gets_its_terminal_once_it_has_started(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn draft_asks_captain_for_its_plan(cx: &mut TestAppContext) {
+fn a_draft_with_its_plan_written_offers_review_not_another_plan(cx: &mut TestAppContext) {
     let mut data = support::sample();
     for n in &mut data.nodes {
         n.phase = "draft".into();
     }
     let app = support::open(cx, data);
-    app.go(cx, Route::task("t_b"));
+    app.go(cx, Route::task("t_root"));
+    // Subtasks exist: the plan is written, so asking for one again would be wrong (Luke 12/21).
+    app.window(cx, |w, _| {
+        assert!(w.try_find("term-draft").is_some());
+        assert!(w.try_find("task-plan-ask").is_none());
+        assert!(w.try_find("task-plan-review").is_some());
+    });
+    app.window(cx, |w, cx| w.click("task-plan-review", cx));
+    assert_eq!(
+        app.route(cx),
+        Route::Task {
+            id: "t_root".into(),
+            tab: TaskTab::Plan,
+        }
+    );
+}
+
+#[gpui_kit::test]
+fn draft_without_a_plan_asks_captain_for_it(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    data.nodes.retain(|n| n.parent_id.is_none());
+    for n in &mut data.nodes {
+        n.phase = "draft".into();
+        n.child_count = 0;
+    }
+    data.deps.clear();
+    let app = support::open(cx, data);
+    app.go(cx, Route::task("t_root"));
     // A plan-first draft says what comes first, with one primary button instead of "start a run".
     app.window(cx, |w, _| {
         assert!(w.try_find("term-draft").is_some());
         assert!(w.try_find("term-empty").is_none());
+        assert!(w.try_find("task-plan-review").is_none());
     });
     app.window(cx, |w, cx| w.click("task-plan-ask", cx));
     let calls = app.calls(cx);
@@ -182,9 +179,14 @@ fn draft_asks_captain_for_its_plan(cx: &mut TestAppContext) {
         text.contains("重写登录流程") && text.contains("t_root"),
         "{text}"
     );
-    app.window(cx, |w, _| assert!(w.try_find("task-notice").is_some()));
-    // Asked once: a second click sends nothing more (#638).
-    app.window(cx, |w, cx| w.click("task-plan-ask", cx));
+    // Asked once (#638): no dead button, the column says who is writing it since when.
+    app.window(cx, |w, _| {
+        assert!(w.try_find("task-notice").is_some());
+        assert!(w.try_find("task-plan-ask").is_none());
+        let line = w.find("term-draft-line");
+        let line = line.label().unwrap_or("");
+        assert!(line.contains("Captain"), "{line}");
+    });
     let asks = app
         .calls(cx)
         .iter()
@@ -199,27 +201,24 @@ fn draft_asks_captain_for_its_plan(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn coming_back_shows_the_task_not_the_child_seen_last(cx: &mut TestAppContext) {
+fn a_sidebar_click_shows_that_tasks_terminal(cx: &mut TestAppContext) {
     let app = open_task(cx, "t_root");
-    app.window(cx, |w, cx| w.click("task-row-t_a", cx));
     let title = |app: &support::TestApp, cx: &mut TestAppContext| {
         app.window(cx, |w, _| {
             w.find("term-title").label().unwrap_or("").to_owned()
         })
     };
+    assert!(title(&app, cx).starts_with("重写登录流程"));
+    app.window(cx, |w, cx| w.click("task-t_a", cx));
+    assert_eq!(app.route(cx), Route::task("t_a"));
     assert!(title(&app, cx).starts_with("加重试"));
-    // A tab change keeps the child.
+    // A tab change keeps the task.
     app.window(cx, |w, cx| w.click("tab-plan", cx));
     app.window(cx, |w, cx| w.click("tab-work", cx));
     assert!(title(&app, cx).starts_with("加重试"));
-    // Home, then the main task again (the sidebar's click): the main task, not the child.
-    app.go(cx, Route::Home);
-    app.go(cx, Route::task("t_root"));
-    assert!(
-        title(&app, cx).starts_with("重写登录流程"),
-        "{}",
-        title(&app, cx)
-    );
+    // The main task again: its own terminal.
+    app.window(cx, |w, cx| w.click("task-t_root", cx));
+    assert!(title(&app, cx).starts_with("重写登录流程"));
 }
 
 #[gpui_kit::test]
