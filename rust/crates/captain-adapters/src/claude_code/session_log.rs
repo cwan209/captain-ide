@@ -129,6 +129,11 @@ fn usage_tokens(usage: &Value) -> Option<StepTokens> {
         output: n("output_tokens"),
         cache_read: n("cache_read_input_tokens"),
         cache_write: n("cache_creation_input_tokens"),
+        cache_write_1h: usage
+            .get("cache_creation")
+            .and_then(|c| c.get("ephemeral_1h_input_tokens"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0),
     })
 }
 
@@ -140,6 +145,7 @@ fn merge_max(a: Option<StepTokens>, b: Option<StepTokens>) -> Option<StepTokens>
             output: a.output.max(b.output),
             cache_read: a.cache_read.max(b.cache_read),
             cache_write: a.cache_write.max(b.cache_write),
+            cache_write_1h: a.cache_write_1h.max(b.cache_write_1h),
         }),
         (a, b) => a.or(b),
     }

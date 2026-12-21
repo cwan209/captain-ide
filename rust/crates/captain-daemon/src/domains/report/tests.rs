@@ -63,6 +63,7 @@ fn step(kind: StepKind, a: i64, b: i64, label: &str, tokens: Option<(u64, u64)>)
             output: o,
             cache_read: 0,
             cache_write: 0,
+            cache_write_1h: 0,
         }),
         ok: (kind == StepKind::Tool).then_some(true),
         key: (kind == StepKind::Tool).then(|| label.to_owned()),
