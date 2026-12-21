@@ -270,3 +270,46 @@ fn captain_status(
         });
     });
 }
+
+#[gpui_kit::test]
+fn a_long_captain_message_gets_its_whole_height(cx: &mut TestAppContext) {
+    // #816: the bubble took the height of fewer, wider lines and cut the reply mid-line.
+    let app = support::open(cx, support::sample());
+    let long = "The check is done. **All fine, two small notes.** Nothing was pushed.\n\n\
+        Two items:\n\n\
+        1. `src/alpha/beta_test.go:81`: the case named \"top only\" never checks that `Low` \
+        stays at 200ms, so a change that wrote over `Low` would still pass.\n\
+        2. `src/alpha/gamma.go:54`: no test covers the new delay call in `ListEveryThing`, \
+        the path the load tool takes, so a wrong check would move its numbers silently.\n\n\
+        That is all for now; the full notes are in the task's report.";
+    let item = |body: &str| {
+        serde_json::json!({"id": "m_1", "runId": "r_1", "turnId": "t", "origin": "user",
+            "kind": "assistant_text", "body": body, "ok": null,
+            "createdAt": "2026-12-20T00:00:00Z"})
+    };
+    let page = serde_json::json!({"nextCursor": null, "items": [item(long), item("Noted.")]});
+    cx.update(|cx| {
+        app.store.update(cx, |s, cx| {
+            s.answer_with(move |m, _| {
+                Ok(if m == "captain.history" {
+                    page.clone()
+                } else {
+                    serde_json::json!({})
+                })
+            });
+            let mut d = s.data().clone();
+            d.bumps.insert("captain".into(), 1);
+            s.set_data(d, cx);
+        });
+    });
+    cx.run_until_parked();
+    app.window(cx, |w, _| {
+        let long = w.find("captain-msg-0").bounds();
+        let short = w.find("captain-msg-1").bounds();
+        // About 12 lines at this width; clipped it was about half that (196 px vs 376 px).
+        assert!(
+            long.size.height > short.size.height * 7.,
+            "long {long:?} short {short:?}"
+        );
+    });
+}
