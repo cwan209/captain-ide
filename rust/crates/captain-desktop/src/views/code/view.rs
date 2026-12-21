@@ -205,6 +205,15 @@ impl CodeView {
         self.state.rows(&self.task_id)
     }
 
+    /// The line above the file list: the load error, the no-repo note, or the diff's own note.
+    fn list_note(&self, plain: bool) -> Option<String> {
+        match self.state.error(&self.task_id) {
+            Some(e) => Some(e.to_owned()),
+            None if plain => Some(no_repo_note()),
+            None => self.state.diff(&self.task_id).and_then(|d| d.note.clone()),
+        }
+    }
+
     fn list(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let plain = self.state.is_plain(&self.task_id);
         let open = match &self.shown {
@@ -286,11 +295,7 @@ impl CodeView {
                     }
                 }))
         });
-        let note = match self.state.error(&self.task_id) {
-            Some(e) => Some(e.to_owned()),
-            None if plain => Some(no_repo_note()),
-            None => self.state.diff(&self.task_id).and_then(|d| d.note.clone()),
-        };
+        let note = self.list_note(plain);
         v_flex()
             .id("code-files")
             // Fixed: as a flex child it shrank to fit whatever diff was open.
