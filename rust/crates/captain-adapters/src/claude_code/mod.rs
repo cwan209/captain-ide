@@ -1,6 +1,7 @@
 //! The Claude Code adapter (TECH_DESIGN §8.2), ported from packages/adapters/src/claude-code.
 
 pub mod approval;
+pub mod context_log;
 pub mod launch;
 pub mod role_prompt;
 pub mod sandbox;
@@ -15,7 +16,7 @@ use serde_json::json;
 use crate::types::{
     Adapter, ApprovalDecision, Approvals, Capabilities, InboxFrame, InboxMessage, LaunchKind,
     LaunchPlan, MessageSource, PlanError, Priority, RawSignal, RunContext, ScreenProbe, SendAction,
-    SessionStep, SignalSource, SpawnSpec,
+    SessionContext, SessionStep, SignalSource, SpawnSpec,
 };
 
 /// Strip ESC and other C0/C1 controls: an embedded `ESC[201~` would end a bracketed paste early.
@@ -185,5 +186,9 @@ impl Adapter for ClaudeCode {
 
     fn session_steps(&self, log: &str) -> Vec<SessionStep> {
         session_log::steps(log)
+    }
+
+    fn session_context(&self, log: &str) -> Option<SessionContext> {
+        context_log::context(log)
     }
 }

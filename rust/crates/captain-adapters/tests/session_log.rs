@@ -15,6 +15,7 @@ fn tokens(input: u64, output: u64, cache_read: u64, cache_write: u64) -> StepTok
         output,
         cache_read,
         cache_write,
+        cache_write_1h: 0,
     }
 }
 
