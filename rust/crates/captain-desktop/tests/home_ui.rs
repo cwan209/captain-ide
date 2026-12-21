@@ -1,4 +1,5 @@
-//! Headless tests of Home (line H): the Needs-you cards come first, then one row per main task;
+//! Headless tests of Home (line H): Captain in the middle, the Needs-you cards and one row per main
+//! task on the right;
 //! a click selects a row, a double click opens its page. Real frame, fake store.
 #![cfg(any(target_os = "macos", captain_desktop_linux))]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -75,6 +76,11 @@ fn captain_panel_titles_its_state_and_widens_to_the_page(cx: &mut TestAppContext
             w.find("captain-title").label(),
             Some("Captain ○ 空闲 opus · ctx 12%")
         );
+        // Captain is in the middle; the cards and tasks are in the column to its right.
+        let captain = w.find("captain-input").bounds();
+        let tasks = w.find("home-tasks").bounds();
+        assert!(captain.right() <= tasks.left(), "{captain:?} vs {tasks:?}");
+        assert!(captain.size.width > tasks.size.width);
     });
     app.window(cx, |w, cx| w.click("captain-wide", cx));
     app.window(cx, |w, _| assert!(w.try_find("home-tasks").is_none()));
