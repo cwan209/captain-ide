@@ -58,12 +58,12 @@ impl LinksPanel {
             .test_support()
             .aria_label(SharedString::from(l.label.clone()))
             .text_sm()
-            .truncate()
-            .text_color(if clickable {
-                Tone::Text.hsla(cx)
-            } else {
-                Tone::Muted.hsla(cx)
-            })
+            .when(l.tone.is_none(), gpui_kit::Styled::truncate)
+            .text_color(
+                l.tone
+                    .unwrap_or(if clickable { Tone::Text } else { Tone::Muted })
+                    .hsla(cx),
+            )
             .when(clickable, |d| {
                 d.cursor_pointer().hover(gpui_kit::Styled::underline)
             })

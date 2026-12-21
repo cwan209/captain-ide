@@ -30,6 +30,7 @@ use super::menu::calls::{Action, Call, Form, action};
 use super::replay;
 use super::rows::terminal_title;
 use super::run::run;
+use super::shipped;
 use super::tree_list::{TreeEvent, TreeList};
 use crate::app::nav::{self, Moved};
 use crate::app::routes::{Route, TaskTab};
@@ -314,10 +315,30 @@ impl TaskPage {
         cx.spawn(async move |this, cx| {
             let made: Vec<Artifact> = made.await.map(|v| parse(&v)).unwrap_or_default();
             let used: Vec<WikiPage> = used.await.map(|v| parse(&v)).unwrap_or_default();
+            let (mut history, mut cursor) = (Vec::new(), None);
+            for _ in 0..shipped::MAX_PAGES {
+                let call = shipped::history_call(&root, cursor.as_deref());
+                let Ok(page) = this.update(cx, |this, cx| {
+                    let store = this.store.read(cx);
+                    store.call(call.method, &call.params, &CallOptions::default(), cx)
+                }) else {
+                    return;
+                };
+                let (items, next) = page
+                    .await
+                    .map(|v| shipped::read_page(&v))
+                    .unwrap_or_default();
+                history.extend(items);
+                cursor = next;
+                if cursor.is_none() {
+                    break;
+                }
+            }
             let _ = this.update(cx, |this, cx| {
                 let data = this.store.read(cx).data().clone();
                 let title = |id: &str| data.node(id).map(|n| n.title.clone());
                 let g = groups(&root, &made, &used, &title);
+                let g = shipped::merge(g, &shipped::read(&history));
                 let prs: Vec<String> = g
                     .iter()
                     .flat_map(|g| g.links.iter().filter_map(|l| l.pr.clone()))
