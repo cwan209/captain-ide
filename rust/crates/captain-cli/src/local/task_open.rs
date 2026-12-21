@@ -1,7 +1,8 @@
 //! `capi task open <task> [--file <path>] [--line <n>] [--print]`: a task's code in the person's
 //! editor or IDE (Luke 12/21). The daemon says where the code is (`code.dir`); the editor is chosen
 //! here (`captain_client::editor`: `CAPTAIN_EDITOR`, config.json `editor`, auto-detect, `open`).
-//! `--print` only prints the directory and the command, e.g. for an agent or a script.
+//! `--print` only prints the directory and the command, e.g. for an agent or a script; `--json`
+//! says the same as one object.
 
 use std::fmt::Write as _;
 
@@ -14,7 +15,7 @@ use serde_json::json;
 use crate::app::{Ctx, connect};
 use crate::args::{GlobalOpts, usage};
 
-pub const USAGE: &str = "capi task open <task> [--file <path>] [--line <n>] [--print]";
+pub const USAGE: &str = "capi task open <task> [--file <path>] [--line <n>] [--print] [--json]";
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Opts {
@@ -60,6 +61,13 @@ fn parse(args: &[String]) -> Result<Opts, CaptainError> {
     if o.task.is_empty() {
         return Err(usage(format!("which task?\nusage: {USAGE}")));
     }
+    // The daemon only says "invalid code.dir params" (Mac mini 12/21): name the mistake here.
+    if !is_task_ref(&o.task) {
+        return Err(usage(format!(
+            "\"{}\" is not a task id: they look like t_1a2b3c4d (capi task list shows them)",
+            o.task
+        )));
+    }
     if o.line.is_some() && o.file.is_none() {
         return Err(usage("--line goes with --file"));
     }
@@ -79,15 +87,26 @@ fn parse(args: &[String]) -> Result<Opts, CaptainError> {
     Ok(o)
 }
 
+/// `t_` and 4 to 32 hex digits: a full id, or the prefix or tail the daemon resolves.
+fn is_task_ref(s: &str) -> bool {
+    s.strip_prefix("t_").is_some_and(|h| {
+        (4..=32).contains(&h.len()) && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
 /// `code.dir`'s answer.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Dir {
     path: String,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    task_id: Option<String>,
     note: Option<String>,
 }
 
-pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, CaptainError> {
+pub fn run(args: &[String], ctx: &mut Ctx<'_>, g: &GlobalOpts) -> Result<i32, CaptainError> {
     let o = parse(args)?;
     let conn = connect(&ctx.env)?;
     let got = conn.call(
@@ -102,7 +121,11 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
         file: o.file.clone(),
         line: o.line,
     };
-    let lines = report(&ctx.env, &dir, &target, o.print)?;
+    let lines = if g.json {
+        report_json(&ctx.env, &dir, &target, o.print)?
+    } else {
+        report(&ctx.env, &dir, &target, o.print)?
+    };
     ctx.out
         .write_all(lines.as_bytes())
         .map_err(|e| CaptainError::new(ErrorCode::Internal, format!("stdout: {e}")))?;
@@ -127,13 +150,7 @@ fn report(env: &Env, dir: &Dir, t: &Target, print: bool) -> Result<String, Capta
         }
         return Ok(out);
     }
-    ed.launch(t).map_err(|e| {
-        CaptainError::new(
-            ErrorCode::Internal,
-            format!("could not start {}: {e}", ed.program.display()),
-        )
-        .with_hint("set \"editor\" in config.json to a command that exists, or use --print")
-    })?;
+    launch(&ed, t)?;
     if ed.label == "open" {
         out.push_str("opened with the system default app (Finder for a folder)");
     } else {
@@ -147,6 +164,43 @@ fn report(env: &Env, dir: &Dir, t: &Target, print: bool) -> Result<String, Capta
     }
     out.push('\n');
     Ok(out)
+}
+
+/// `--json`: what [`report`] says, as one object.
+fn report_json(env: &Env, dir: &Dir, t: &Target, print: bool) -> Result<String, CaptainError> {
+    let ed = editor::for_env(env);
+    if let (Some(ed), false) = (&ed, print) {
+        launch(ed, t)?;
+    }
+    let v = json!({
+        "path": dir.path,
+        "kind": dir.kind,
+        "taskId": dir.task_id,
+        "note": dir.note,
+        "editor": ed.as_ref().map(|e| json!({
+            "label": e.label,
+            "program": e.program.to_string_lossy(),
+            "detected": e.detected,
+        })),
+        "command": ed.as_ref().map(|e| {
+            std::iter::once(e.program.to_string_lossy().into_owned())
+                .chain(e.args(t))
+                .collect::<Vec<_>>()
+        }),
+        "opened": ed.is_some() && !print,
+        "lineDropped": t.line.is_some() && ed.as_ref().is_some_and(|e| !e.jumps_to_line()),
+    });
+    Ok(format!("{v}\n"))
+}
+
+fn launch(ed: &Editor, t: &Target) -> Result<(), CaptainError> {
+    ed.launch(t).map_err(|e| {
+        CaptainError::new(
+            ErrorCode::Internal,
+            format!("could not start {}: {e}", ed.program.display()),
+        )
+        .with_hint("set \"editor\" in config.json to a command that exists, or use --print")
+    })
 }
 
 /// For `--print`: the command as one line, arguments with spaces quoted.
@@ -169,9 +223,9 @@ mod tests {
     #[test]
     fn parses_task_file_line_and_print() {
         assert_eq!(
-            parse(&w("t_1 --file src/a.rs --line=12 --print")).unwrap(),
+            parse(&w("t_1234 --file src/a.rs --line=12 --print")).unwrap(),
             Opts {
-                task: "t_1".into(),
+                task: "t_1234".into(),
                 file: Some("src/a.rs".into()),
                 line: Some(12),
                 print: true,
@@ -180,12 +234,15 @@ mod tests {
         for bad in [
             "",
             "--print",
-            "t_1 t_2",
-            "t_1 --line 3",
-            "t_1 --file a --line 0",
-            "t_1 --x",
-            "t_1 --file ../../etc/passwd",
-            "t_1 --file /etc/passwd",
+            "t_1234 t_5678",
+            "abc",
+            "t_xyz1",
+            "t_12",
+            "t_1234 --line 3",
+            "t_1234 --file a --line 0",
+            "t_1234 --x",
+            "t_1234 --file ../../etc/passwd",
+            "t_1234 --file /etc/passwd",
         ] {
             let args: Vec<String> = bad
                 .split(' ')
@@ -204,6 +261,8 @@ mod tests {
         ]);
         let dir = Dir {
             path: "/w/t_1".into(),
+            kind: "worktree".into(),
+            task_id: Some("t_1".into()),
             note: Some("it has not run yet".into()),
         };
         let t = Target {
@@ -225,6 +284,8 @@ mod tests {
         ]);
         let dir = Dir {
             path: "/w".into(),
+            kind: "repo".into(),
+            task_id: None,
             note: None,
         };
         let t = Target {
@@ -250,6 +311,8 @@ mod tests {
         ]);
         let dir = Dir {
             path: "/w".into(),
+            kind: "repo".into(),
+            task_id: None,
             note: None,
         };
         let t = Target {
@@ -261,5 +324,29 @@ mod tests {
             report(&env, &dir, &t, false).unwrap(),
             "/w\nopened in true; true can't jump to a line\n"
         );
+    }
+
+    #[test]
+    fn json_print_is_one_object() {
+        let env = Env::from_pairs([("CAPTAIN_EDITOR", "/x/code"), ("HOME", "/nonexistent")]);
+        let dir = Dir {
+            path: "/w".into(),
+            kind: "worktree".into(),
+            task_id: Some("t_1234".into()),
+            note: None,
+        };
+        let t = Target {
+            dir: "/w".into(),
+            file: Some("a.rs".into()),
+            line: Some(3),
+        };
+        let v: serde_json::Value =
+            serde_json::from_str(&report_json(&env, &dir, &t, true).unwrap()).unwrap();
+        assert_eq!(v["path"], "/w");
+        assert_eq!(v["taskId"], "t_1234");
+        assert_eq!(v["editor"]["label"], "VS Code");
+        assert_eq!(v["command"], json!(["/x/code", "/w", "-g", "/w/a.rs:3"]));
+        assert_eq!(v["opened"], false);
+        assert_eq!(v["lineDropped"], false);
     }
 }

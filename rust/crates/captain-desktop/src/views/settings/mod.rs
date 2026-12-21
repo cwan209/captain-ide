@@ -246,6 +246,36 @@ impl Settings {
         self.rows.iter().find(|r| r.key == key)
     }
 
+    /// The editor row as it applies (Mac mini 12/21: `CAPTAIN_EDITOR` won while the page showed
+    /// config.json): the variable when it is set, else for "auto" the editor found now.
+    #[must_use]
+    pub fn with_editor_env(mut self, env: &captain_client::Env) -> Self {
+        let from_var = env
+            .get("CAPTAIN_EDITOR")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let Some(r) = self.rows.iter_mut().find(|r| r.key == "editor") else {
+            return self;
+        };
+        if let Some(v) = from_var {
+            r.value = tf!(
+                "{v}（来自环境变量 CAPTAIN_EDITOR，优先于 config.json）",
+                "{v} (from CAPTAIN_EDITOR, which wins over config.json)"
+            );
+            r.default = false;
+        } else if r.default {
+            r.value = captain_client::editor::for_env(env).map_or_else(
+                || t!("自动：没找到编辑器", "auto: no editor found").to_owned(),
+                |ed| {
+                    let name = crate::views::task::editor::shown_name(&ed.label);
+                    tf!("自动：现在会用 {name}", "auto: {name} for now")
+                },
+            );
+        }
+        self
+    }
+
     /// Whether the daemon starts Chrome with a window (`browser.headed`).
     #[must_use]
     pub fn browser_headed(&self) -> bool {
