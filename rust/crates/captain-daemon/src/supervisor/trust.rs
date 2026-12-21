@@ -1,7 +1,9 @@
 //! Claude Code's workspace trust (M0 spike §8, TECH_DESIGN §8.2), ported from runs/trust.ts.
 //! Reading: has the person accepted the trust dialog for a directory? Writing (Luke 12/14): only
 //! for directories Captain created itself (its worktrees), with a backup first and a careful
-//! write, because Claude rewrites `~/.claude.json` itself.
+//! write, because Claude rewrites `~/.claude.json` itself. Like Claude Code, the file lives in
+//! `$CLAUDE_CONFIG_DIR` when that is set: a test install points it at a throwaway directory so its
+//! trust entries never reach the person's own file.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -62,7 +64,18 @@ fn trust_keys(dir: &str) -> Vec<String> {
     out
 }
 
-/// Has the person accepted Claude's workspace trust dialog for `dir`?
+/// The directory holding Claude Code's `.claude.json`, as Claude Code picks it:
+/// `$CLAUDE_CONFIG_DIR` when set and not empty, else `$HOME`. `None` with neither.
+#[must_use]
+pub fn claude_config_home<'a>(var: impl Fn(&str) -> Option<&'a str>) -> Option<PathBuf> {
+    let set = |k: &str| var(k).filter(|v| !v.is_empty());
+    set("CLAUDE_CONFIG_DIR")
+        .or_else(|| set("HOME"))
+        .map(PathBuf::from)
+}
+
+/// Has the person accepted Claude's workspace trust dialog for `dir`? `home` is
+/// [`claude_config_home`].
 #[must_use]
 pub fn claude_trust(dir: &str, home: &Path) -> TrustState {
     let Some(config) = std::fs::read(home.join(FILE))
@@ -125,7 +138,7 @@ pub enum GrantResult {
 
 #[derive(Debug, Clone)]
 pub struct GrantOptions {
-    /// The person's home, where Claude keeps `.claude.json`.
+    /// Where Claude keeps `.claude.json`: [`claude_config_home`].
     pub home: PathBuf,
     /// Where the copy taken before each write goes (`~/.captain/backups`).
     pub backup_dir: PathBuf,
@@ -378,6 +391,20 @@ impl TrustGate for ClaudeTrustGate {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn config_home_is_claude_config_dir_else_home() {
+        fn env(
+            pairs: &'static [(&'static str, &'static str)],
+        ) -> impl Fn(&str) -> Option<&'static str> {
+            move |k| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| *v)
+        }
+        let both = env(&[("HOME", "/h"), ("CLAUDE_CONFIG_DIR", "/c")]);
+        assert_eq!(claude_config_home(both), Some(PathBuf::from("/c")));
+        let empty = env(&[("HOME", "/h"), ("CLAUDE_CONFIG_DIR", "")]);
+        assert_eq!(claude_config_home(empty), Some(PathBuf::from("/h")));
+        assert_eq!(claude_config_home(env(&[])), None);
+    }
 
     fn setup(config: &Value) -> (tempfile::TempDir, GrantOptions) {
         let dir = tempfile::tempdir().unwrap();

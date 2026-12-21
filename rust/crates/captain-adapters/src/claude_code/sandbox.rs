@@ -120,6 +120,7 @@ pub fn fs_rules(s: &SandboxSpec) -> FsRules {
         .iter()
         .map(|e| join(&s.captain_home, &[e]))
         .chain(HOME_WRITE_DENY.iter().map(|e| join(&s.user_home, &[e])))
+        .chain(s.claude_config_dir.iter().map(|d| join(d, &[])))
         .collect();
     let mut allow_write: Vec<String> = Vec::new();
     let read_only: Vec<String> = s.read_only_dirs.clone().unwrap_or_default();
@@ -287,6 +288,7 @@ mod tests {
             captain_home: "/Users/l/.captain".into(),
             socket_path: "/Users/l/.captain/captaind.sock".into(),
             user_home: "/Users/l".into(),
+            claude_config_dir: None,
             git_common_dir: Some("/Users/l/code/app/.git".into()),
             push_dirs: None,
             allowed_domains: Vec::new(),
@@ -297,6 +299,24 @@ mod tests {
             allow_local_binding: None,
             ssh_agent_socket: None,
         }
+    }
+
+    #[test]
+    fn a_moved_claude_config_is_not_writable() {
+        let mut s = spec();
+        assert!(
+            !fs_rules(&s)
+                .deny_write
+                .iter()
+                .any(|d| d == "/tmp/run/claude")
+        );
+        s.claude_config_dir = Some("/tmp/run/claude/".into());
+        assert!(
+            fs_rules(&s)
+                .deny_write
+                .iter()
+                .any(|d| d == "/tmp/run/claude")
+        );
     }
 
     /// The paths of the rule that starts with `head`, in order.

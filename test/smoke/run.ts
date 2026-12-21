@@ -34,6 +34,7 @@ import {
   acquireRun,
   collectGarbage,
   defaultRoot,
+  claudeTokenEnv,
   forgetTrust,
   grantTrust,
   type Run,
@@ -145,6 +146,12 @@ const daemonEnv = (): Record<string, string> => ({
 
 const ExecErrorSchema = z.object({ stdout: z.string().optional(), stderr: z.string().optional() });
 
+/**
+ * The Claude config the run's agents use: the run's own (foreground daemon with a token, see
+ * test/runs) or, under launchd, whose plist keeps no token, the person's ~/.claude.json.
+ */
+const claudeJson = (): string => (values.launchd ? join(realHome, '.claude.json') : R().claudeJson);
+
 const capiPath = (): string => join(R().fakeHome, '.local', 'bin', 'capi');
 async function capi(args: readonly string[]): Promise<string> {
   try {
@@ -178,7 +185,7 @@ async function prepare(): Promise<void> {
     'init',
   );
   // Captain works in this repo; a person would have accepted Claude's trust dialog for it.
-  log(`smoke: ${grantTrust(workspace)}`);
+  log(`smoke: ${grantTrust(workspace, claudeJson())}`);
 }
 
 /**
@@ -302,6 +309,11 @@ function startDaemon(): ChildProcess {
     ...cliEnv(daemonEnv()),
     HOME: realHome,
     CAPTAIN_CAP_PATH: join(cur, 'bin', 'capi'),
+    // The run's own Claude config, so agents leave the person's ~/.claude.json alone.
+    ...(R().env['CLAUDE_CONFIG_DIR'] === undefined
+      ? {}
+      : { CLAUDE_CONFIG_DIR: R().env['CLAUDE_CONFIG_DIR'] }),
+    ...claudeTokenEnv(R()),
   };
   const child = rust
     ? spawn(join(cur, 'bin', 'capi'), ['daemon', 'run'], {

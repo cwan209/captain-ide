@@ -233,9 +233,9 @@ impl Runs {
         }
         let start = lock(&self.st).requests.get(&run.id).cloned();
         let owned = self.owned_dirs().contains(Path::new(cwd));
-        let untrusted = match self.opts.host_env.get("HOME") {
+        let untrusted = match self.opts.claude_config_home() {
             Some(home) if owned => {
-                supervisor::trust::claude_trust(cwd, Path::new(home))
+                supervisor::trust::claude_trust(cwd, &home)
                     == supervisor::trust::TrustState::Untrusted
             }
             _ => false,

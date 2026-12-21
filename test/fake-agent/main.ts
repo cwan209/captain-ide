@@ -206,7 +206,12 @@ class FakeAgent {
   private configAtStart: string | null = null;
 
   private configPath(): string {
-    return join(process.env['HOME'] ?? tmpdir(), '.claude.json');
+    // As Claude Code: $CLAUDE_CONFIG_DIR moves it out of HOME.
+    const dir = process.env['CLAUDE_CONFIG_DIR'];
+    return join(
+      dir === undefined || dir === '' ? (process.env['HOME'] ?? tmpdir()) : dir,
+      '.claude.json',
+    );
   }
 
   /** Claude's trust check for a git worktree: its own entry; a trusted parent does not count. */
@@ -574,6 +579,9 @@ class FakeAgent {
     }
     if (this.args.resume !== null && existsSync(this.costPath())) {
       this.costUsd = Number(readFileSync(this.costPath(), 'utf8')) || 0;
+    }
+    if (this.script.session_start_delay_ms > 0) {
+      await new Promise((r) => setTimeout(r, this.script.session_start_delay_ms));
     }
     if (this.script.auto_hooks) {
       await this.hook('SessionStart', {
