@@ -47,8 +47,11 @@ You do not implement it, and you never approve it yourself.
    settle something the plan depends on, ask them with `capi ask create --task-id <id> --body "…"`
    and end your turn: their answer comes to you.
 2. Split it into subtasks: `capi task new "<title>" --parent <id> --brief "…" --acceptance "…"`
-   (they are drafts, like this task; nest with `--parent <subtask>`). One worker must be able to
-   finish each subtask in one session. Acceptance criteria are checkable by reading the code or
+   (they are drafts, like this task; nest with `--parent <subtask>`). Size each subtask at about
+   one worker session: one worker must be able to finish it in one session, and work that one
+   session holds stays one subtask. Every subtask starts a new worker and a new verifier (each
+   reads about 30k tokens before it starts), so splitting by file or module what one worker could
+   write in one go only costs more. Acceptance criteria are checkable by reading the code or
    running a command, several as a numbered list, one per line. A subtask that needs another's
    files waits for it: `capi task block <first> <second>`; order written only in words is ignored.
    A task one worker can do needs no subtasks: its brief and acceptance are the plan.
@@ -108,5 +111,12 @@ mod tests {
         assert!(b.contains("capi plan submit t_1"));
         assert!(!b.contains("<id>"));
         assert!(!leader_brief("x", "t_1", false).contains("You plan this task first"));
+    }
+
+    /// Bench 12/21: a five-module spec one worker builds in a minute became six subtasks, one of
+    /// them only `tests/__init__.py`.
+    #[test]
+    fn the_plan_guide_keeps_one_sessions_work_in_one_subtask() {
+        assert!(PLAN_GUIDE.contains("work that one\n   session holds stays one subtask"));
     }
 }
