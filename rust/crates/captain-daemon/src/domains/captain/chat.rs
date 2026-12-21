@@ -265,7 +265,8 @@ impl Chat {
                     }
                 }
             }
-            // dontAsk never shows a dialog; a refused call comes back as a failed tool_call.
+            // A permission prompt (auto after repeated blocks, a sandbox escape) reaches Needs you
+            // through the PermissionRequest hook; a refused call comes back as a failed tool_call.
             AgentEvent::NeedsApproval { .. }
             | AgentEvent::SessionStarted { .. }
             | AgentEvent::TurnStarted

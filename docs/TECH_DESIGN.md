@@ -2208,9 +2208,13 @@ Agent 相关的两项（12/15，Luke 定，`daemon/src/agentConfig.ts`）：
 - `agents.permissionMode`（12/20，Luke："所有任务都弄成 Auto Mode"；`"auto"` 默认 | `"acceptEdits"`）：worker 和
   trial 变体用 Claude 的 auto mode 启动：规则没覆盖的调用由 Claude 的分类器放行或拦下，拦下的回给 agent 自己换路，不进
   Needs you；连拦 3 次 / 共 20 次后 Claude 退回询问，才走 PermissionRequest → Needs you。deny 列表（DANGEROUS_BASH、
-  trial deny、STAY_ON_TASK_BRANCH）在分类器之前生效，沙箱照旧。Captain、leader、verifier、plan check 保持 `dontAsk`：
-  它们本来就从不问人，换成 auto 只会让分类器放行它们的锁拒掉的东西（比如没批准的 connector 工具）。`/auto-mode-setup`
-  在 agent 里关掉（它的对话框没人答，还会写 `~/.claude`）。
+  trial deny、STAY_ON_TASK_BRANCH）在分类器之前生效，沙箱照旧。12/21 起（Luke："所有的 agents 默认改为 auto
+  mode"）Captain、leader、verifier、plan check 也用 auto：它们的 `--tools` 列表、deny 规则、只读沙箱照旧；原来
+  dontAsk 直接拒掉的调用改由分类器判。两道锁保留：用户自己的 MCP 写操作仍由 `capi hook PreToolUse --user-mcp` 拒掉
+  （没人看着，发出去的邮件收不回）；auto 下工作目录里的编辑不过分类器，所以 Captain 的 Write/Edit 由
+  `capi hook PreToolUse --writes-only <drafts>` 限在 drafts 目录。没批准的 connector 工具仍由代理拒。`"acceptEdits"`
+  恢复旧的分法（worker 问人，这几个角色 dontAsk）。`/auto-mode-setup` 在 agent 里关掉（它的对话框没人答，还会写
+  `~/.claude`）。
 - `mcp.servers` + `mcp.roles`：按角色给 agent 配 MCP server（Claude 的 `mcpServers` 格式），每个 run 写一份 0600 的
   `runs/<id>/mcp.json` 用 `--mcp-config` 传入，工具免审批。密钥只写引用 `{{secret:name}}`，内容在
   `~/.captain/secrets/name`，每次 spawn 时读；沙箱和 Read/Edit 规则都挡住这个目录和 run 的 mcp.json。只读靠 token 的

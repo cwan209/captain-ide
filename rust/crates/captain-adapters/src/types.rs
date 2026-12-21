@@ -122,6 +122,8 @@ pub struct RunPolicy {
     /// The person's MCP tools go through `capi hook PreToolUse --user-mcp`: lookups run, writes
     /// are refused. For roles that never ask, where Claude would refuse every one of them.
     pub gate_user_mcp: Option<bool>,
+    /// The only directory Write and Edit may change (`capi hook PreToolUse --writes-only`).
+    pub writes_only_in: Option<String>,
     pub max_budget_usd: Option<f64>,
     pub max_turns: Option<u32>,
 }

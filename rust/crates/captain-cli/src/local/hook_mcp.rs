@@ -1,7 +1,7 @@
 //! `capi hook PreToolUse --user-mcp`: the person's own MCP tools in a role that never asks
-//! (Captain, leaders, verifiers run in dontAsk). Claude refuses there every call no rule allows,
-//! and no allow rule covers every server (`mcp__*` matches none, Claude 2.1.353), so this hook
-//! decides. A tool whose name reads as a lookup runs; anything else is refused with a way out,
+//! (Captain, leaders, verifiers). In dontAsk Claude refuses every call no rule allows (no rule
+//! covers every server: `mcp__*` matches none, Claude 2.1.353); in auto its classifier would judge
+//! writes with nobody watching. So this hook decides. A tool whose name reads as a lookup runs; anything else is refused with a way out,
 //! because a sent mail or a changed file cannot be taken back and nobody watches these roles.
 //! A name that reads as both, or as neither, counts as a write.
 
