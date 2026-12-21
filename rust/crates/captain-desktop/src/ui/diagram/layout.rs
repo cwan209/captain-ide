@@ -66,12 +66,16 @@ struct V {
 }
 
 /// `node_sizes` and `label_sizes` are (width, height) as drawn; `label_sizes` has one entry per
-/// edge. The graph's groups are ignored.
+/// edge. Nodes marked in `last` go on the last rank. The graph's groups are ignored.
+///
+/// When an edge between two boxes has a label, every edge spans two ranks and the label is a
+/// box of its own in the rank between, so labels are spread apart like boxes are.
 #[must_use]
 pub(super) fn flat(
     g: &Graph,
     node_sizes: &[(f32, f32)],
     label_sizes: &[Option<(f32, f32)>],
+    last: &[bool],
 ) -> Placed {
     let sideways = g.dir.sideways();
     let turn = |(w, h): (f32, f32)| if sideways { (h, w) } else { (w, h) };
@@ -111,7 +115,15 @@ pub(super) fn flat(
         .map(|(e, &b)| if b { (e.to, e.from) } else { (e.from, e.to) })
         .collect();
     rank(&mut vs, &dag);
-    let chains = bend(&mut vs, &dag);
+    let label_of = |i: usize| {
+        let e = &g.edges[i];
+        (e.from != e.to)
+            .then(|| label_sizes.get(i).copied().flatten().map(turn))
+            .flatten()
+    };
+    let spaced = (0..g.edges.len()).any(|i| label_of(i).is_some());
+    stretch(&mut vs, spaced, last);
+    let chains = bend(&mut vs, &dag, &label_of);
     let ranks = vs.iter().map(|v| v.rank).max().unwrap_or(0) + 1;
     let mut up = vec![Vec::new(); vs.len()];
     let mut down = vec![Vec::new(); vs.len()];
@@ -127,26 +139,13 @@ pub(super) fn flat(
     }
     order(&mut layers, &up, &down, vs.len());
     let xs = across(&layers, &up, &down, &vs);
-    // Gap below each rank: room for the labels of edges whose first segment starts there.
-    let mut gaps = vec![RANK_GAP; ranks];
-    for (i, c) in chains.iter().enumerate() {
-        let Some(Some(size)) = label_sizes.get(i) else {
-            continue;
-        };
-        let upper = if flipped[i] && c.len() > 1 {
-            c[c.len() - 2]
-        } else {
-            c[0]
-        };
-        let extent = turn(*size).1;
-        gaps[vs[upper].rank] = gaps[vs[upper].rank].max(extent + 2. * PAD);
-    }
+    let gap = if spaced { RANK_GAP / 2. } else { RANK_GAP };
     let mut mids = Vec::with_capacity(ranks);
     let mut y = 0.;
-    for (r, layer) in layers.iter().enumerate() {
+    for layer in &layers {
         let h = layer.iter().map(|&v| vs[v].h).fold(0., f32::max);
         mids.push(y + h / 2.);
-        y += h + gaps[r];
+        y += h + gap;
     }
     let rect = |v: usize| Rect {
         x: xs[v] - vs[v].w / 2.,
@@ -164,20 +163,55 @@ pub(super) fn flat(
             r.reverse();
         }
     }
-    finish(g, n, &rect, routes, label_sizes, sideways)
+    let placed: Vec<Option<Rect>> = chains
+        .iter()
+        .enumerate()
+        .map(|(i, c)| label_of(i).and(c.get(1)).map(|&v| rect(v)))
+        .collect();
+    finish(g, n, &rect, routes, &placed, label_sizes, sideways)
 }
 
-/// Chains top to bottom, with a bend point (a zero-size vertex) per rank crossed. A self-loop is
-/// a chain of one.
-fn bend(vs: &mut Vec<V>, dag: &[(usize, usize)]) -> Vec<Vec<usize>> {
+/// Leaves a rank free between every two for labels when there are any, and moves the nodes
+/// marked in `last` past every other.
+fn stretch(vs: &mut [V], spaced: bool, last: &[bool]) {
+    if spaced {
+        for v in vs.iter_mut() {
+            v.rank *= 2;
+        }
+    }
+    let pinned = |i: usize| last.get(i).copied().unwrap_or(false);
+    let top = (0..vs.len())
+        .filter(|&i| !pinned(i))
+        .map(|i| vs[i].rank + 1)
+        .max()
+        .unwrap_or(0);
+    for (i, v) in vs.iter_mut().enumerate() {
+        if pinned(i) {
+            v.rank = v.rank.max(top);
+        }
+    }
+}
+
+/// Chains top to bottom, with a bend point (a zero-size vertex) per rank crossed. A labelled
+/// edge's first bend point is its label, as big as the label. A self-loop is a chain of one.
+fn bend(
+    vs: &mut Vec<V>,
+    dag: &[(usize, usize)],
+    label_of: &dyn Fn(usize) -> Option<(f32, f32)>,
+) -> Vec<Vec<usize>> {
     let mut chains = Vec::with_capacity(dag.len());
-    for &(a, b) in dag {
+    for (i, &(a, b)) in dag.iter().enumerate() {
         let mut c = vec![a];
         if a != b {
             for r in vs[a].rank + 1..vs[b].rank {
+                let (w, h) = if r == vs[a].rank + 1 {
+                    label_of(i).unwrap_or((0., 0.))
+                } else {
+                    (0., 0.)
+                };
                 vs.push(V {
-                    w: 0.,
-                    h: 0.,
+                    w,
+                    h,
                     rank: r,
                     pointy: true,
                     reserve: 0.,
@@ -402,7 +436,10 @@ fn route(
     };
     let last = rect(c[c.len() - 1]);
     let mut pts = vec![(spread(c[0], false), first.bottom())];
-    pts.extend(c[1..c.len() - 1].iter().map(|&d| (xs[d], rect(d).y)));
+    pts.extend(c[1..c.len() - 1].iter().map(|&d| {
+        let r = rect(d);
+        (xs[d], r.y + r.h / 2.)
+    }));
     pts.push((spread(c[c.len() - 1], true), last.y));
     pts
 }
