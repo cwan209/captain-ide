@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::{Conn, ROLES, tool_list};
 use crate::views::{Call, failed};
+use crate::{t, tf};
 
 /// How often the list is read while a sign-in started here is pending: it finishes in the
 /// browser, and no event says so.
@@ -67,7 +68,7 @@ impl Page {
                 .iter()
                 .any(|c| c.name == p.name && c.state == "connected")
         {
-            self.notice = Some((format!("{} 已连接", p.name), false));
+            self.notice = Some((tf!("{} 已连接", "{} connected", p.name), false));
             self.pending = None;
         }
         self.items = items;
@@ -147,14 +148,27 @@ impl Page {
             Act::Complete(_) => {
                 self.pending = None;
                 let name = r.pointer("/connector/name").and_then(Value::as_str);
-                (format!("{} 已连接", name.unwrap_or("连接器")), None)
+                (
+                    tf!(
+                        "{} 已连接",
+                        "{} connected",
+                        name.unwrap_or(t!("连接器", "Connector"))
+                    ),
+                    None,
+                )
             }
             Act::SetTools(name, text) => {
                 let tools = tool_list(&text);
                 if tools.is_empty() {
-                    (format!("{name}：不允许任何工具"), None)
+                    (
+                        tf!("{name}：不允许任何工具", "{name}: no tools allowed"),
+                        None,
+                    )
                 } else {
-                    (format!("{name}：允许 {}", tools.join(", ")), None)
+                    (
+                        tf!("{name}：允许 {}", "{name}: allows {}", tools.join(", ")),
+                        None,
+                    )
                 }
             }
             Act::ToggleRole(name, _) => {
@@ -168,14 +182,21 @@ impl Page {
                             .join(", ")
                     })
                     .unwrap_or_default();
-                (format!("{name}：给 {roles}"), None)
+                (tf!("{name}：给 {roles}", "{name}: for {roles}"), None)
             }
             Act::Add { name, .. } => {
                 // So the next sign-in is for the one just added.
                 self.selected = Some(name.trim().to_owned());
-                (format!("已添加 {}，点“登录”", name.trim()), None)
+                (
+                    tf!(
+                        "已添加 {}，点“登录”",
+                        "Added {}; click “Sign in”",
+                        name.trim()
+                    ),
+                    None,
+                )
             }
-            Act::Remove(name) => (format!("已移除 {name}"), None),
+            Act::Remove(name) => (tf!("已移除 {name}", "Removed {name}"), None),
         };
         self.notice = Some((msg, false));
         open
@@ -184,11 +205,11 @@ impl Page {
 
 fn fail(act: &Act, e: &CaptainError) -> String {
     let label = match act {
-        Act::Login(_) => "登录",
-        Act::Complete(_) => "完成登录",
-        Act::SetTools(..) | Act::ToggleRole(..) => "保存",
-        Act::Add { .. } => "添加",
-        Act::Remove(_) => "移除",
+        Act::Login(_) => t!("登录", "Sign in"),
+        Act::Complete(_) => t!("完成登录", "Finish sign-in"),
+        Act::SetTools(..) | Act::ToggleRole(..) => t!("保存", "Save"),
+        Act::Add { .. } => t!("添加", "Add"),
+        Act::Remove(_) => t!("移除", "Remove"),
     };
     failed(label, e)
 }
