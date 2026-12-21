@@ -9,4 +9,6 @@ pub mod title;
 pub mod trust;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod bubbles;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod view;
