@@ -305,7 +305,7 @@ fn a_worker_that_set_its_task_blocked_reads_as_not_done_with_its_reason() {
     let body = "Worker r_0c4e22a8 on \"子任务\" (t_d7ff7fe2) set the task blocked: it could not finish it. Its last words:\n你拒绝了 go clean -modcache，缓存还在。\nDecide: tell the worker how to go on (`capi run send r_0c4e22a8 --text \"…\"`), set the task to verify if this is enough (`capi task set t_2 --intent verify`), or stop it.";
     let d = data(vec![ask("a_1", Some("t_2"), "stuck", body)]);
     let c = card(&d, &d.loose_asks[0]);
-    assert_eq!(c.kind, Kind::Handover);
+    assert_eq!((c.kind, c.kind.label()), (Kind::Blocked, "任务没完成"));
     let text = c.body.concat();
     assert!(text.contains("任务没完成"), "{text}");
     assert!(text.contains("你拒绝了 go clean -modcache"), "{text}");
