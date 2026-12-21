@@ -230,8 +230,8 @@ impl PlanPage {
                     )
                     .children((all.is_empty() && !boxed).then(|| {
                         div().text_xs().text_color(Tone::Muted.hsla(cx)).child(t!(
-                            "在计划里选中文字就能评论；Captain 的回复会接在你的评论下面",
-                            "Select words in the plan to comment; Captain's replies go under yours"
+                            "在计划里选中文字就能评论；写计划的 agent 的回复会接在你的评论下面",
+                            "Select words in the plan to comment; replies from the agent that wrote it go under yours"
                         ))
                     }))
                     .children(boxed.then(|| self.composer(cx)))
