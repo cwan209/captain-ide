@@ -15,7 +15,7 @@ import {
   newScenario,
   pickChildren,
   planMessage,
-  type Answer,
+  replyPattern,
   type Scenario,
 } from './scenario.ts';
 import type { InstalledTui } from './journey-tui.ts';
@@ -140,14 +140,6 @@ function doubleClick(tui: PtyProcess, text: string): void {
 
 /** What a run's own terminal shows (`capi run screen`), to tell whose pane the TUI shows. */
 const RunScreenSchema = envelope(z.object({ text: z.string() }).loose());
-
-/**
- * The agent's own reply in Claude Code: its answer bullet, then the words. The bare answer is not
- * enough: the task's acceptance ("The reply is exactly OTTER-7132") is on screen before it answers.
- */
-function replyPattern(a: Answer): RegExp {
-  return new RegExp(`⏺\\s*${answerPattern(a).source}`, 'i');
-}
 
 /**
  * Whether `re` shows in the agent pane: below the page, which takes the top 45 % of the window.
