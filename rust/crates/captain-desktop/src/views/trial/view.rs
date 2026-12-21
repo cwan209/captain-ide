@@ -3,7 +3,6 @@
 //! over-cap read as caution; nothing here is the needs-you red.
 
 use gpui_kit::base::Disableable as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -16,6 +15,7 @@ use super::labels::state_label;
 use super::launch::Spec;
 use super::page::TrialPage;
 use super::state::{Launch, Notice};
+use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
@@ -61,32 +61,29 @@ impl TrialPage {
                     .child(tf!("评测 · {}", "Eval · {}", self.title)),
             )
             .child(
-                Button::new("trial-prev")
-                    .label("‹")
-                    .ghost()
+                parts::secondary("trial-prev", "‹", cx)
                     .disabled(at.is_none_or(|i| i == 0))
                     .on_click(cx.listener(|p, _, _, cx| p.act(cx, |s| s.step(false)))),
             )
             .child(muted(which, cx))
             .child(
-                Button::new("trial-next")
-                    .label("›")
-                    .ghost()
+                parts::secondary("trial-next", "›", cx)
                     .disabled(at.is_none_or(|i| i + 1 >= s.list.len()))
                     .on_click(cx.listener(|p, _, _, cx| p.act(cx, |s| s.step(true)))),
             )
             .child(div().flex_1())
             .children(spend.map(|t| muted(t, cx)))
             .child(
-                Button::new("trial-eval")
-                    .label(t!("🧪 用默认预设跑", "🧪 Run with the default preset"))
-                    .disabled(!s.leaf)
-                    .on_click(cx.listener(|p, _, _, cx| p.act(cx, |s| s.eval(None)))),
+                parts::secondary(
+                    "trial-eval",
+                    t!("🧪 用默认预设跑", "🧪 Run with the default preset"),
+                    cx,
+                )
+                .disabled(!s.leaf)
+                .on_click(cx.listener(|p, _, _, cx| p.act(cx, |s| s.eval(None)))),
             )
             .child(
-                Button::new("trial-custom")
-                    .label(t!("自定义变体…", "Custom variants…"))
-                    .ghost()
+                parts::secondary("trial-custom", t!("自定义变体…", "Custom variants…"), cx)
                     .disabled(!s.leaf)
                     .on_click(cx.listener(|p, _, _, cx| {
                         p.custom = !p.custom;
@@ -116,9 +113,7 @@ impl TrialPage {
                         )
                     });
                     let name = n.clone();
-                    Button::new(SharedString::from(format!("preset-{n}")))
-                        .label(n)
-                        .ghost()
+                    parts::secondary(SharedString::from(format!("preset-{n}")), n, cx)
                         .tooltip(tip)
                         .on_click(cx.listener(move |p, _, _, cx| {
                             let name = name.clone();
@@ -135,9 +130,7 @@ impl TrialPage {
             .child(div().w(px(320.0)).child(Input::new(&self.variants)))
             .child(div().w(px(140.0)).child(Input::new(&self.budget)))
             .child(
-                Button::new("custom-estimate")
-                    .label(t!("估算", "Estimate"))
-                    .primary()
+                parts::primary("custom-estimate", t!("估算", "Estimate"))
                     .on_click(cx.listener(|p, _, _, cx| p.submit_custom(cx))),
             )
     }
@@ -197,22 +190,19 @@ impl TrialPage {
                 h_flex()
                     .gap_2()
                     .child(
-                        Button::new("trial-start")
-                            .label(t!("开始", "Start"))
-                            .primary()
+                        parts::primary("trial-start", t!("开始", "Start"))
                             .disabled(!ready || busy)
                             .on_click(cx.listener(|p, _, _, cx| {
                                 p.act(cx, super::state::TrialState::confirm_launch);
                             })),
                     )
                     .child(
-                        Button::new("trial-cancel")
-                            .label(t!("取消", "Cancel"))
-                            .ghost()
-                            .on_click(cx.listener(|p, _, _, cx| {
+                        parts::secondary("trial-cancel", t!("取消", "Cancel"), cx).on_click(
+                            cx.listener(|p, _, _, cx| {
                                 p.state.cancel_launch();
                                 cx.notify();
-                            })),
+                            }),
+                        ),
                     ),
             )
     }
@@ -225,20 +215,17 @@ impl TrialPage {
                 .child(div().child(tf!("选 #{n}，理由：", "Pick #{n}, reason:")))
                 .child(div().w(px(360.0)).child(Input::new(&self.reason)))
                 .child(
-                    Button::new("pick-confirm")
-                        .label(t!("确定选它", "Pick it"))
-                        .primary()
+                    parts::primary("pick-confirm", t!("确定选它", "Pick it"))
                         .disabled(self.state.busy.is_some())
                         .on_click(cx.listener(|p, _, w, cx| p.confirm_pick(w, cx))),
                 )
                 .child(
-                    Button::new("pick-cancel")
-                        .label(t!("取消", "Cancel"))
-                        .ghost()
-                        .on_click(cx.listener(|p, _, _, cx| {
+                    parts::secondary("pick-cancel", t!("取消", "Cancel"), cx).on_click(
+                        cx.listener(|p, _, _, cx| {
                             p.picking = None;
                             cx.notify();
-                        })),
+                        }),
+                    ),
                 )
                 .into_any_element(),
         )

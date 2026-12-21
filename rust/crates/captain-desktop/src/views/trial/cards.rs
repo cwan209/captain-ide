@@ -5,7 +5,6 @@
 //! verdict is green; caution for the rest; never the needs-you red.
 
 use gpui_kit::base::Disableable as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -19,6 +18,7 @@ use super::labels::{
 };
 use super::model::{TrialView, Variant};
 use super::page::TrialPage;
+use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
@@ -182,9 +182,7 @@ impl TrialPage {
                         )),
                 )
                 .child(
-                    Button::new("banner-pick")
-                        .label(tf!("选 #{n}", "Pick #{n}"))
-                        .primary()
+                    parts::primary("banner-pick", tf!("选 #{n}", "Pick #{n}"))
                         .disabled(self.state.busy.is_some())
                         .on_click(cx.listener(move |p, _, w, cx| p.start_pick(n, w, cx))),
                 )
@@ -271,12 +269,21 @@ impl TrialPage {
                     )
                     .child(div().flex_1())
                     .when(can_pick, |d| {
-                        let b = Button::new(SharedString::from(format!("pick-{n}")))
-                            .label(t!("选这个", "Pick this"))
-                            .compact()
-                            .disabled(self.state.busy.is_some())
-                            .on_click(cx.listener(move |p, _, w, cx| p.start_pick(n, w, cx)));
-                        d.child(if suggested { b.primary() } else { b.outline() })
+                        // The suggested variant's pick is the area's main action.
+                        let (id, label) = (
+                            SharedString::from(format!("pick-{n}")),
+                            t!("选这个", "Pick this"),
+                        );
+                        let b = if suggested {
+                            parts::primary(id, label)
+                        } else {
+                            parts::secondary(id, label, cx)
+                        };
+                        d.child(
+                            b.compact()
+                                .disabled(self.state.busy.is_some())
+                                .on_click(cx.listener(move |p, _, w, cx| p.start_pick(n, w, cx))),
+                        )
                     }),
             )
     }
@@ -338,18 +345,20 @@ impl TrialPage {
             .when(t.state == "running", |d| {
                 d.child(
                     h_flex().child(
-                        Button::new("trial-stop")
-                            .label(if self.state.stop_armed() {
+                        parts::secondary(
+                            "trial-stop",
+                            if self.state.stop_armed() {
                                 t!("再按一次确认停止", "Press again to confirm stop")
                             } else {
                                 t!("停止评测", "Stop eval")
-                            })
-                            .ghost()
-                            .disabled(self.state.busy.is_some())
-                            .on_click(cx.listener(|p, _, _, cx| {
-                                let reqs = p.state.stop();
-                                p.send(reqs, cx);
-                            })),
+                            },
+                            cx,
+                        )
+                        .disabled(self.state.busy.is_some())
+                        .on_click(cx.listener(|p, _, _, cx| {
+                            let reqs = p.state.stop();
+                            p.send(reqs, cx);
+                        })),
                     ),
                 )
             })

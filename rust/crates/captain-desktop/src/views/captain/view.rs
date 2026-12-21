@@ -4,7 +4,6 @@
 //! it on the right; t!("放大", "Enlarge") gives it the whole page.
 
 use captain_client::{CallOptions, ClientOptions, Env};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::{h_flex, v_flex};
@@ -29,6 +28,7 @@ use crate::store::model::Data;
 use crate::t;
 use crate::term::pane::{Connect, TermPane};
 use crate::term::source::Source;
+use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::views::failed;
 
@@ -244,26 +244,27 @@ impl CaptainPanel {
             .border_color(Tone::Border.hsla(cx))
             .child(div().text_sm().child(text))
             .child(
-                Button::new("captain-trust-yes")
-                    .primary()
-                    .label(t!("信任这个文件夹", "Trust this folder"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let (method, params) = trust::answer(&ask);
-                        let task =
-                            this.store
-                                .read(cx)
-                                .call(method, &params, &CallOptions::default(), cx);
-                        cx.spawn(async move |this, cx| {
-                            let reply = task.await;
-                            let _ = this.update(cx, |this, cx| {
-                                this.notice = reply.err().map(|e| {
-                                    (failed(t!("信任工作区", "Trust the workspace"), &e), true)
-                                });
-                                cx.notify();
+                parts::primary(
+                    "captain-trust-yes",
+                    t!("信任这个文件夹", "Trust this folder"),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let (method, params) = trust::answer(&ask);
+                    let task =
+                        this.store
+                            .read(cx)
+                            .call(method, &params, &CallOptions::default(), cx);
+                    cx.spawn(async move |this, cx| {
+                        let reply = task.await;
+                        let _ = this.update(cx, |this, cx| {
+                            this.notice = reply.err().map(|e| {
+                                (failed(t!("信任工作区", "Trust the workspace"), &e), true)
                             });
-                        })
-                        .detach();
-                    })),
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                })),
             )
             .into_any_element()
     }
@@ -483,22 +484,20 @@ impl Render for CaptainPanel {
                             .child(t.detail),
                     )
                     .child(
-                        Button::new("captain-mode")
-                            .ghost()
-                            .label(mode_label(self.terminal))
-                            .on_click(cx.listener(|this, _, _, cx| {
+                        parts::secondary("captain-mode", mode_label(self.terminal), cx).on_click(
+                            cx.listener(|this, _, _, cx| {
                                 this.terminal = !this.terminal;
                                 cx.notify();
-                            })),
+                            }),
+                        ),
                     )
                     .child(
-                        Button::new("captain-wide")
-                            .ghost()
-                            .label(wide_label(self.wide))
-                            .on_click(cx.listener(|this, _, _, cx| {
+                        parts::secondary("captain-wide", wide_label(self.wide), cx).on_click(
+                            cx.listener(|this, _, _, cx| {
                                 this.wide = !this.wide;
                                 cx.notify();
-                            })),
+                            }),
+                        ),
                     ),
             )
             .children(card)

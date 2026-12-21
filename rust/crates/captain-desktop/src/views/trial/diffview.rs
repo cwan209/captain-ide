@@ -1,13 +1,13 @@
 //! A variant diff drawn with gpui-kit's `Diff` (split or unified, its default red/green: the one
 //! colour exception Luke kept, as in the code tab). Files without a patch are listed by name.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{Diff, DiffFile, DiffMode, DiffState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, IntoElement, TestSupportExt as _, div, px};
 
 use super::page::TrialPage;
+use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
@@ -100,24 +100,25 @@ pub(super) fn render(page: &TrialPage, cx: &mut Context<TrialPage>) -> Option<An
         })
         .child(div().flex_1())
         .child(
-            Button::new("diff-mode")
-                .label(if split {
+            parts::secondary(
+                "diff-mode",
+                if split {
                     t!("统一视图", "Unified")
                 } else {
                     t!("并排视图", "Side by side")
-                })
-                .ghost()
-                .on_click(cx.listener(|p, _, _, cx| p.toggle_diff_mode(cx))),
+                },
+                cx,
+            )
+            .on_click(cx.listener(|p, _, _, cx| p.toggle_diff_mode(cx))),
         )
         .child(
-            Button::new("diff-close")
-                .label(t!("关闭", "Close"))
-                .ghost()
-                .on_click(cx.listener(|p, _, _, cx| {
+            parts::secondary("diff-close", t!("关闭", "Close"), cx).on_click(cx.listener(
+                |p, _, _, cx| {
                     p.state.close_diff();
                     p.sync_diff(cx);
                     cx.notify();
-                })),
+                },
+            )),
         );
     let read = d
         .files

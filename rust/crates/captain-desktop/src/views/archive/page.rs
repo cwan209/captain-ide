@@ -4,7 +4,6 @@
 //! cache leaves archived tasks out) and refetched when the store sees task events.
 
 use captain_client::CallOptions;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -18,6 +17,7 @@ use crate::app::nav;
 use crate::app::routes::Route;
 use crate::store::Changed;
 use crate::store::model::Node;
+use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::views::call::failed;
 use crate::{t, tf};
@@ -157,26 +157,30 @@ impl ArchivePage {
                     .gap_2()
                     .child(div().flex_1().child(e.root.title.clone()))
                     .child(
-                        Button::new(SharedString::from(format!("restore-{id}")))
-                            .ghost()
-                            .label(t!("恢复", "Restore"))
-                            .on_click(cx.listener(move |p, _, _, cx| {
-                                let act = p.state.restore(&rid);
-                                p.act(act, cx);
-                            })),
+                        parts::secondary(
+                            SharedString::from(format!("restore-{id}")),
+                            t!("恢复", "Restore"),
+                            cx,
+                        )
+                        .on_click(cx.listener(move |p, _, _, cx| {
+                            let act = p.state.restore(&rid);
+                            p.act(act, cx);
+                        })),
                     )
                     .child(
-                        Button::new(SharedString::from(format!("delete-{id}")))
-                            .ghost()
-                            .label(if armed.is_some() {
+                        parts::secondary(
+                            SharedString::from(format!("delete-{id}")),
+                            if armed.is_some() {
                                 t!("确认彻底删除", "Confirm delete for good")
                             } else {
                                 t!("删除", "Delete")
-                            })
-                            .on_click(cx.listener(move |p, _, _, cx| {
-                                let act = p.state.delete(&did);
-                                p.act(act, cx);
-                            })),
+                            },
+                            cx,
+                        )
+                        .on_click(cx.listener(move |p, _, _, cx| {
+                            let act = p.state.delete(&did);
+                            p.act(act, cx);
+                        })),
                     ),
             )
             .children(e.kids.iter().map(|(depth, k)| {
