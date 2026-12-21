@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use super::service::{DiffIn, TrialPicks};
 use super::{Trials, not_found};
 use crate::domains::code::service::CodeDiff;
+use crate::domains::git::worktrees::is_build_junk;
 use crate::domains::git::{Worktrees, branch_of, git_ok};
 use crate::store::Store;
 
@@ -154,7 +155,8 @@ pub fn numstat_size(numstat: &str) -> (i64, i64, i64) {
         .lines()
         .filter_map(|l| {
             let mut p = l.split('\t');
-            Some((p.next()?, p.next()?))
+            let (a, d, path) = (p.next()?, p.next()?, p.next()?);
+            (!is_build_junk(path)).then_some((a, d))
         })
         .fold((0, 0, 0), |(f, i, d), (a, b)| {
             (
@@ -175,6 +177,7 @@ mod tests {
             numstat_size("3\t1\ta.js\n-\t-\tlogo.png\n10\t0\tb.md\n"),
             (3, 13, 1)
         );
+        assert_eq!(numstat_size("-\t-\tpkg/__pycache__/m.pyc\n"), (0, 0, 0));
         assert_eq!(numstat_size(""), (0, 0, 0));
     }
 }

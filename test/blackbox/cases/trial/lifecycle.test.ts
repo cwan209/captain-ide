@@ -401,5 +401,30 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')(
       expect((await show(w, id2)).variants[0]?.branch).toBe(`captain/${task.id}-try-2`);
       expect((await checkInvariants(w)).violations).toEqual([]);
     });
+
+    test('work a variant left uncommitted is committed for it; caches are not counted', async () => {
+      const w = await world({
+        agents: {
+          worker_sonnet: 'trial-work',
+          worker_haiku: 'trial-leaves-untracked',
+          verifier: 'trial-verify-lingers',
+        },
+      });
+      const task = await leafTask(w);
+      const started =
+        await w.capJson<Started>`trial start ${task.id} --variants ${'sonnet,haiku'} --budget ${'2'}`;
+      const id = started.trial?.id ?? '';
+      await until('the trial to end', async () => (await show(w, id)).state === 'done', 90_000);
+      const two = (await show(w, id)).variants[1];
+      expect(two?.diff).toEqual({ files: 1, insertions: 1, deletions: 0 });
+      const dir = join(w.home, 'worktrees', `${task.id}-try-2`);
+      expect(git(dir, 'status', '--porcelain', '--untracked-files=no')).toBe('');
+      expect(git(dir, 'log', '-1', '--format=%s')).toContain('committed by Captain');
+      expect(git(dir, 'ls-files')).not.toContain('__pycache__');
+      const pair = await w.capJson<{
+        files: { path: string }[];
+      }>`trial diff ${id} --a ${'1'} --b ${'2'}`;
+      expect(pair.files.map((f) => f.path)).toContain('note.txt');
+    });
   },
 );
