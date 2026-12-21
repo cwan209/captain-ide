@@ -106,7 +106,12 @@ fn a_task_without_a_repository_lists_and_reads_its_files(cx: &mut TestAppContext
     with(cx, h, |w, _| {
         assert_eq!(w.find(("code-row", 0usize)).label(), Some("notes/todo.md"));
     });
+    let before = app.calls(cx).len();
     with(cx, h, |w, cx| w.click(("code-row", 0usize), cx));
-    assert_eq!(app.calls(cx).last().unwrap().method, "code.read");
+    let calls = app.calls(cx);
+    // A click also lists the files again: they change outside Captain without task events.
+    let methods: Vec<&str> = calls[before..].iter().map(|c| c.method.as_str()).collect();
+    assert!(methods.contains(&"code.read"), "{methods:?}");
+    assert!(methods.contains(&"code.tree"), "{methods:?}");
     with(cx, h, |w, _| assert!(w.try_find("code-text").is_some()));
 }
