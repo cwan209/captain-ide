@@ -1,71 +1,27 @@
-//! The workspace tab's compact tree list: one row per task, in tree order, with the app-wide
-//! status shape (`views::status`, shared with the sidebar, home and tree diagram) instead of the
-//! TUI's emoji.
-
-use std::collections::HashSet;
-use std::hash::BuildHasher;
+//! Short text about a task for its row in the sidebar (the only task tree beside its terminal,
+//! Luke 12/21) and the title bar over its terminal.
 
 use super::menu::is_live;
 use crate::store::model::{Data, Node, usd};
 use crate::t;
 use crate::views::status::Status;
 
-/// One line of the tree list.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Row {
-    pub id: String,
-    pub title: String,
-    pub depth: usize,
-    pub status: Status,
-    /// Has children; `folded` hides them.
-    pub parent: bool,
-    pub folded: bool,
-    /// How many tasks it waits on (the ⇠ mark).
-    pub waits: usize,
-    /// `2/5` of the subtree done, for a parent.
-    pub progress: Option<(u32, u32)>,
-    pub cost: Option<String>,
-}
-
-/// The tree under `root` (itself first), depth first in the daemon's order, skipping archived
-/// tasks and whatever sits under a folded one.
+/// The muted bits after a task's title in the sidebar: `⇠1` (waits on one task), `2/5` (of its
+/// subtree done) and its cost, each only when there is something to say.
 #[must_use]
-pub fn rows<S: BuildHasher>(d: &Data, root: &str, folded: &HashSet<String, S>) -> Vec<Row> {
+pub fn meta(d: &Data, n: &Node) -> Vec<String> {
     let mut out = Vec::new();
-    let mut stack: Vec<(usize, &Node)> = d.node(root).map(|r| (0, r)).into_iter().collect();
-    while let Some((depth, n)) = stack.pop() {
-        if n.archived_at.is_some() && n.id != root {
-            continue;
-        }
-        let kids: Vec<&Node> = d.children(&n.id).collect();
-        let fold = !kids.is_empty() && folded.contains(&n.id);
-        out.push(Row {
-            id: n.id.clone(),
-            title: n.title.clone(),
-            depth,
-            status: Status::of(d, n),
-            parent: !kids.is_empty(),
-            folded: fold,
-            waits: d.deps.iter().filter(|x| x.blocked_id == n.id).count(),
-            progress: (n.badges.total > 0).then_some((n.badges.done, n.badges.total)),
-            cost: (n.badges.cost_usd > 0.0)
-                .then(|| usd(n.badges.cost_usd, n.badges.cost_is_estimate)),
-        });
-        if !fold {
-            stack.extend(kids.into_iter().rev().map(|k| (depth + 1, k)));
-        }
+    let waits = d.deps.iter().filter(|x| x.blocked_id == n.id).count();
+    if waits > 0 {
+        out.push(format!("⇠{waits}"));
+    }
+    if n.badges.total > 0 {
+        out.push(format!("{}/{}", n.badges.done, n.badges.total));
+    }
+    if n.badges.cost_usd > 0.0 {
+        out.push(usd(n.badges.cost_usd, n.badges.cost_is_estimate));
     }
     out
-}
-
-/// The row `delta` steps from `sel` (arrow keys), clamped to the list.
-#[must_use]
-pub fn step(rows: &[Row], sel: &str, delta: isize) -> Option<String> {
-    let cur = rows.iter().position(|r| r.id == sel).unwrap_or(0);
-    let next = cur
-        .saturating_add_signed(delta)
-        .min(rows.len().saturating_sub(1));
-    rows.get(next).map(|r| r.id.clone())
 }
 
 /// The terminal's title bar: `任务名 · sonnet · 在跑 · ctx 42% · $0.25`. The run is the one the

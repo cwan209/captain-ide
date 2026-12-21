@@ -86,6 +86,7 @@ impl Browser {
             }
         }
         let p = CreateAskParams {
+            options: Vec::new(),
             body: body(root, &host),
             task_id: Some(root.to_owned()),
             run_id: call.caller.run.as_ref().map(|r| r.id.clone()),

@@ -65,11 +65,7 @@ pub fn lines(history: &Value) -> Vec<Line> {
         .collect()
 }
 
-/// Marks the newest message while Captain works on an answer (Luke 12/21: "等回复的时候给 Captain
-/// 加一个思考的 emoji", on the newest message, not the title).
-pub const THINKING: &str = "🤔";
-
-/// Whether Captain is working on an answer. A terminal Captain says so itself (OSC 7501
+/// Whether Captain is working on an answer, shown as its empty bubble with a spinner (Luke 12/21). A terminal Captain says so itself (OSC 7501
 /// `working`, protocol 1.27.0); a headless one has queued or running turns. `just_sent` covers
 /// the moment between the person's Enter and Claude's first report (a stale `done` from the last
 /// turn is still there then). A Captain blocked on the

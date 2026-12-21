@@ -1,11 +1,11 @@
-//! The task page (DESKTOP-PLAN mockup, screen 2): tabs on top; the 工作区 tab is the tree list with
-//! the selected node's detail on the left, its agent's terminal in the middle (title bar, input
-//! box under it) and the links column on the right. The other tabs belong to R/C/E: until they
+//! The task page (DESKTOP-PLAN mockup, screen 2): tabs on top; the 工作区 tab is the task's agent
+//! terminal (title bar, input box under it) with its detail and links on the right. The task tree
+//! is the sidebar's (Luke 12/21: the page's own tree list showed the same tree twice): a click
+//! there opens that task's page, and its right-click menu is the one every page shares. The other tabs belong to R/C/E: until they
 //! register a view in [`tab_view`], the tab says so.
 //!
-//! The page reads the store, never owns daemon state: tree, detail and links redraw from
-//! `store::Changed`; menu picks become calls ([`super::menu::calls`]) run in order through
-//! `Store::call` ([`super::sequence`]).
+//! The page reads the store, never owns daemon state: detail and links redraw from
+//! `store::Changed`; its own calls run in order through `Store::call` ([`super::sequence`]).
 
 use std::rc::Rc;
 use std::time::Instant;
@@ -15,23 +15,20 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, AnyView, App, Context, Entity, SharedString, Subscription, TestSupportExt as _,
-    Window, div, px,
+    AnyElement, AnyView, App, Context, Entity, FocusHandle, SharedString, Subscription,
+    TestSupportExt as _, Window, div, px,
 };
 use serde_json::json;
 
 use super::detail::detail;
 use super::detail_view::detail_view;
 use super::empty;
-use super::forms_view::{Send, open_child, open_edit, open_pick, open_rerun};
 use super::links::{Artifact, WikiPage, fetches, groups, parse, pr_fetch, pr_line};
 use super::links_view::{LinkEvent, LinksPanel};
-use super::menu::Item;
-use super::menu::calls::{Action, Call, Form, action};
+use super::menu::calls::Call;
 use super::replay;
 use super::rows::terminal_title;
 use super::run::run;
-use super::tree_list::{TreeEvent, TreeList};
 use crate::app::nav::{self, Moved};
 use crate::app::routes::{Route, TaskTab};
 use crate::store::{Changed, Store};
@@ -44,8 +41,6 @@ use crate::ui::tone::Tone;
 use crate::views::code::view::CodeView;
 use crate::views::plan::PlanPage;
 use crate::views::report::page::ReportTab;
-use crate::views::settings::browser::{self, Open};
-use crate::views::settings::{Settings, config_path};
 use crate::views::trial::page::TrialPage;
 
 /// The page for a `Route::Task` (registered in `app/pages.rs`).
@@ -98,16 +93,14 @@ struct Pane {
 pub struct TaskPage {
     store: Entity<Store>,
     root: String,
-    /// The task this page was opened for (its slot): coming back to it selects it again.
+    /// The task this page is for (its slot): the terminal, detail and tabs are its.
     opened: String,
     /// The person went to another page since; see [`Self::moved`].
     away: bool,
     tab: TaskTab,
-    /// The person archived this tree from here: once it leaves the store, go to the archive.
-    archived: bool,
     /// The store has had the tree: a task just made may not be in it yet.
     seen: bool,
-    tree: Entity<TreeList>,
+    focus: FocusHandle,
     links: Entity<LinksPanel>,
     pane: Option<Pane>,
     input: Entity<TermInput>,
@@ -134,13 +127,7 @@ impl std::fmt::Debug for TaskPage {
 impl TaskPage {
     fn new(id: &str, tab: TaskTab, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let store = nav::store(cx);
-        let data = Rc::new(store.read(cx).data().clone());
-        let root = data.root_of(id).to_owned();
-        let tree = cx.new(|cx| {
-            let mut t = TreeList::new(Rc::clone(&data), root.clone(), cx);
-            t.select(id, cx);
-            t
-        });
+        let root = store.read(cx).data().root_of(id).to_owned();
         let links = cx.new(|_| LinksPanel::default());
         let page = cx.weak_entity();
         let input = cx.new(|cx| {
@@ -151,21 +138,23 @@ impl TaskPage {
         });
         let subs = vec![
             cx.subscribe(&store, |this, _, _: &Changed, cx| this.data_changed(cx)),
-            cx.subscribe_in(&tree, window, Self::tree_event),
             cx.subscribe(&links, Self::link_event),
-            cx.subscribe(&nav::navigator(cx), |this, _, Moved(route), cx| {
-                this.moved(route, cx);
-            }),
+            cx.subscribe_in(
+                &nav::navigator(cx),
+                window,
+                |this, _, Moved(route), window, cx| {
+                    this.moved(route, window, cx);
+                },
+            ),
         ];
         let mut page = Self {
             store,
             root,
             opened: id.to_owned(),
             away: false,
-            archived: false,
             seen: false,
             tab,
-            tree,
+            focus: cx.focus_handle(),
             links,
             pane: None,
             input,
@@ -176,19 +165,30 @@ impl TaskPage {
             _subs: subs,
         };
         page.data_changed(cx);
+        page.focus_terminal(window, cx);
         page
     }
 
-    /// A tab change keeps the selection; coming back from another page (the sidebar, home, ⌘K)
-    /// shows the task the page is for, not the child looked at last time (#597). The frame keeps
-    /// this view per task, so without this the old selection would come back with it.
-    fn moved(&mut self, route: &Route, cx: &mut Context<Self>) {
+    /// Picking a task in the sidebar is picking its terminal: it gets the keyboard, as a
+    /// double-click in the page's old tree list did.
+    fn focus_terminal(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab != TaskTab::Work {
+            return;
+        }
+        if let Some(p) = self.pane.as_ref().filter(|p| !p.ended) {
+            let focus = p.first.read(cx).focus_handle().clone();
+            window.defer(cx, move |window, cx| window.focus(&focus, cx));
+        }
+    }
+
+    /// The tab follows the route; coming back from another page (the sidebar, home, ⌘K) hands the
+    /// keyboard to the terminal again.
+    fn moved(&mut self, route: &Route, window: &mut Window, cx: &mut Context<Self>) {
         match route {
             Route::Task { id, tab } if *id == self.opened => {
                 self.tab = *tab;
                 if std::mem::take(&mut self.away) {
-                    let id = id.clone();
-                    self.tree.update(cx, |t, cx| t.select(&id, cx));
+                    self.focus_terminal(window, cx);
                 }
                 cx.notify();
             }
@@ -196,8 +196,8 @@ impl TaskPage {
         }
     }
 
-    fn selected(&self, cx: &App) -> String {
-        self.tree.read(cx).selected().to_owned()
+    fn selected(&self, _: &App) -> String {
+        self.opened.clone()
     }
 
     fn data_changed(&mut self, cx: &mut Context<Self>) {
@@ -205,17 +205,10 @@ impl TaskPage {
         // `task.tree` leaves archived and deleted trees out: a page left on one would be empty.
         let here = data.node(&self.root).is_some();
         if self.seen && !here {
-            let to = if self.archived {
-                Route::Archive
-            } else {
-                Route::Home
-            };
-            cx.defer(move |cx| nav::go(to, cx));
+            cx.defer(|cx| nav::go(Route::Home, cx));
             return;
         }
         self.seen |= here;
-        self.tree
-            .update(cx, |t, cx| t.set_data(Rc::clone(&data), cx));
         self.follow_run(cx);
         let bump = data.bumps.get("task").copied().unwrap_or(0);
         if self.links_at != Some(bump) {
@@ -360,63 +353,6 @@ impl TaskPage {
         }
     }
 
-    fn tree_event(
-        &mut self,
-        _: &Entity<TreeList>,
-        ev: &TreeEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match ev {
-            TreeEvent::Select(_) => {
-                self.follow_run(cx);
-                cx.notify();
-            }
-            TreeEvent::Open(_) => {
-                if let Some(p) = &self.pane {
-                    let focus = p.first.read(cx).focus_handle().clone();
-                    focus.focus(window, cx);
-                }
-            }
-            TreeEvent::Diagram(id) => nav::go(Route::Tree { id: id.clone() }, cx),
-            TreeEvent::Menu(id, item) => {
-                let (id, item) = (id.clone(), *item);
-                self.menu_pick(&id, item, window, cx);
-            }
-        }
-    }
-
-    /// A menu entry picked on task `id` (its confirm question, if any, was already asked).
-    fn menu_pick(&mut self, id: &str, item: Item, window: &mut Window, cx: &mut Context<Self>) {
-        let data = self.store.read(cx).data().clone();
-        let Some(n) = data.node(id).cloned() else {
-            return;
-        };
-        let page = cx.entity().downgrade();
-        let send: Send = Rc::new(move |calls, _, cx| {
-            let _ = page.update(cx, |p, cx| p.run_calls(calls, cx));
-        });
-        if n.id == self.root && matches!(item, Item::Archive | Item::ArchiveForce) {
-            self.archived = true;
-        }
-        match action(&data, &n, item) {
-            Action::Calls(calls) => self.run_calls(calls, cx),
-            Action::Form(Form::Rerun) => open_rerun(&data, &n, send, window, cx),
-            Action::Form(Form::Child) => open_child(&n, send, window, cx),
-            Action::Form(Form::Edit) => open_edit(&n, send, window, cx),
-            Action::Pick(pick) => open_pick(&data, &n, pick, send, window, cx),
-            Action::OpenTrial => nav::go(
-                Route::Task {
-                    id: n.id.clone(),
-                    tab: TaskTab::Trial,
-                },
-                cx,
-            ),
-            Action::OpenBrowser => self.open_browser(&n.id, cx),
-            Action::Nothing => {}
-        }
-    }
-
     /// Sends `calls` one after another; the notice line says how it ended.
     pub fn run_calls(&mut self, calls: Vec<Call>, cx: &mut Context<Self>) {
         let task = run(&self.store, calls, cx);
@@ -485,19 +421,6 @@ impl TaskPage {
             vec![Call::new("run.send", json!({"id": run, "text": text}), "")],
             cx,
         );
-    }
-
-    /// The task tree's Chrome, or why it has no window.
-    fn open_browser(&mut self, id: &str, cx: &mut Context<Self>) {
-        let home = Env::from_process().captain_home();
-        let settings = Settings::load(&config_path(&home));
-        match browser::open(&settings, id, "") {
-            Open::Call(c) => self.run_calls(vec![Call::new(c.method, c.params, "")], cx),
-            Open::Headless(why) => {
-                self.notice = Some((why.into(), Tone::Muted));
-                cx.notify();
-            }
-        }
     }
 
     /// R's plan tab and E's report and trial tabs, pointed at the selected task.
@@ -610,14 +533,11 @@ impl TaskPage {
             )
             .child({
                 let id = sel.clone();
-                // A plain button, not a ghost: `v` works only in the tree list, since in the
-                // terminal every key goes to the agent (#604).
+                // A plain button, not a ghost: in the terminal every key goes to the agent, so
+                // this is the way to the diagram from here (#604).
                 Button::new("task-tree")
                     .label(t!("看树图", "Tree view"))
-                    .tooltip(t!(
-                        "这棵任务树的方框图（在左边的树列表里按 v 也行）",
-                        "Box diagram of this task tree (or press v in the tree list on the left)"
-                    ))
+                    .tooltip(t!("这棵任务树的方框图", "Box diagram of this task tree"))
                     .on_click(move |_, _, cx| nav::go(Route::Tree { id: id.clone() }, cx))
             })
     }
@@ -665,22 +585,8 @@ impl TaskPage {
             .size_full()
             .child(
                 v_flex()
-                    .w(px(300.))
-                    .h_full()
-                    .border_r_1()
-                    .border_color(Tone::Border.hsla(cx))
-                    .child(div().flex_1().min_h(px(120.)).child(self.tree.clone()))
-                    .child(
-                        div()
-                            .border_t_1()
-                            .border_color(Tone::Border.hsla(cx))
-                            .max_h(px(360.))
-                            .children(detail),
-                    ),
-            )
-            .child(
-                v_flex()
                     .flex_1()
+                    .min_w_0()
                     .h_full()
                     .child(
                         div()
@@ -699,12 +605,19 @@ impl TaskPage {
                     .when(live, |c| c.child(div().p_1().child(self.input.clone()))),
             )
             .child(
-                div()
-                    .w(px(260.))
+                v_flex()
+                    .w(px(280.))
                     .h_full()
                     .border_l_1()
                     .border_color(Tone::Border.hsla(cx))
-                    .child(self.links.clone()),
+                    .child(
+                        div()
+                            .border_b_1()
+                            .border_color(Tone::Border.hsla(cx))
+                            .max_h(px(360.))
+                            .children(detail),
+                    )
+                    .child(div().flex_1().min_h_0().child(self.links.clone())),
             )
     }
 }
@@ -728,8 +641,8 @@ impl Render for TaskPage {
 }
 
 impl gpui_kit::Focusable for TaskPage {
-    fn focus_handle(&self, cx: &App) -> gpui_kit::FocusHandle {
-        self.tree.read(cx).focus_handle(cx)
+    fn focus_handle(&self, _: &App) -> gpui_kit::FocusHandle {
+        self.focus.clone()
     }
 }
 

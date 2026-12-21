@@ -322,6 +322,7 @@ impl ShipTrees {
     fn ask(&self, task: &Task, text: &str) -> Result<(), CaptainError> {
         self.note(&task.id, text.to_owned())?;
         let p = CreateAskParams {
+            options: Vec::new(),
             kind: Some(AskKind::Event),
             route_to: Some("user".into()),
             task_id: Some(task.id.clone()),

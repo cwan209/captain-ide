@@ -211,51 +211,94 @@ impl ConnectorsPage {
             );
         }
         let sel = name.clone();
-        h_flex()
-            .id(SharedString::from(format!("conn-{name}")))
-            .test_support()
-            .aria_label(SharedString::from(name.clone()))
+        let login = Button::new(SharedString::from(format!("login-{name}")))
+            .label(if c.status() == Status::Connected {
+                t!("重新登录", "Sign in again")
+            } else {
+                t!("登录", "Sign in")
+            })
+            .on_click(cx.listener(move |p, _, _, cx| p.act(Act::Login(name.clone()), cx)));
+        // Wraps rather than overflows: at a narrow page the role chips and sign-in drop to their
+        // own line instead of running under the Captain panel.
+        let head = h_flex()
             .w_full()
-            .gap_3()
+            .flex_wrap()
+            .gap_x_3()
+            .gap_y_1()
+            .child(
+                div()
+                    .w(px(120.))
+                    .flex_none()
+                    .text_color(Tone::Text.hsla(cx))
+                    .child(c.name.clone()),
+            )
+            .child(
+                div()
+                    .id(SharedString::from(format!("status-{}", c.name)))
+                    .test_support()
+                    .aria_label(SharedString::from(c.status_text()))
+                    .flex_1()
+                    .min_w_0()
+                    .text_color(tone.hsla(cx))
+                    .child(c.status_text()),
+            )
+            .child(h_flex().flex_none().gap_3().child(roles).child(login));
+        v_flex()
+            .id(SharedString::from(format!("conn-{}", c.name)))
+            .test_support()
+            .aria_label(SharedString::from(c.name.clone()))
+            .w_full()
+            .gap_1()
             .px_3()
             .py_2()
             .border_b_1()
             .border_color(Tone::Border.hsla(cx))
             .when(on, |d| d.bg(Tone::Selected.hsla(cx)))
             .on_click(cx.listener(move |p, _, window, cx| p.select(&sel, window, cx)))
-            .child(
-                div()
-                    .w(px(120.))
-                    .text_color(Tone::Text.hsla(cx))
-                    .child(name.clone()),
-            )
-            .child(
-                div()
-                    .id(SharedString::from(format!("status-{name}")))
-                    .test_support()
-                    .aria_label(SharedString::from(c.status_text()))
-                    .w(px(220.))
-                    .text_color(tone.hsla(cx))
-                    .child(c.status_text()),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .text_sm()
-                    .text_color(Tone::Muted.hsla(cx))
-                    .child(c.tools_text()),
-            )
-            .child(roles)
-            .child(
-                Button::new(SharedString::from(format!("login-{name}")))
-                    .label(if c.status() == Status::Connected {
-                        t!("重新登录", "Sign in again")
-                    } else {
-                        t!("登录", "Sign in")
-                    })
-                    .on_click(cx.listener(move |p, _, _, cx| p.act(Act::Login(name.clone()), cx))),
-            )
+            .child(head)
+            .child(self.tools_line(c, cx))
             .captain_menu(Rc::new(Self::menu()), pick)
+            .into_any_element()
+    }
+
+    /// The allow-list under the row: one line with an ellipsis, and a toggle to show it all when
+    /// it is long (a Slack connector allows dozens of tools).
+    fn tools_line(&self, c: &Conn, cx: &mut Context<Self>) -> AnyElement {
+        let open = self.page.tools_open.as_deref() == Some(c.name.as_str());
+        let text = div()
+            .id(SharedString::from(format!("tools-{}", c.name)))
+            .test_support()
+            .flex_1()
+            .min_w_0()
+            .text_sm()
+            .text_color(Tone::Muted.hsla(cx))
+            .when(!open, Styled::truncate)
+            .child(c.tools_text());
+        let name = c.name.clone();
+        // Opened, the list is many lines and the toggle belongs by its first one, not mid-block.
+        h_flex()
+            .w_full()
+            .when(open, Styled::items_start)
+            .gap_2()
+            .child(text)
+            .when(c.tools_long(), |d| {
+                d.child(
+                    Button::new(SharedString::from(format!("tools-more-{}", c.name)))
+                        .compact()
+                        .ghost()
+                        .flex_none()
+                        .label(if open {
+                            t!("收起", "Less").to_owned()
+                        } else {
+                            tf!("全部 {} 个", "All {}", c.auto_approve.len())
+                        })
+                        .on_click(cx.listener(move |p, _, _, cx| {
+                            p.page.toggle_tools(&name);
+                            cx.stop_propagation();
+                            cx.notify();
+                        })),
+                )
+            })
             .into_any_element()
     }
 
@@ -380,6 +423,7 @@ impl Render for ConnectorsPage {
         });
         v_flex()
             .id("connectors")
+            .test_support()
             .size_full()
             .overflow_y_scroll()
             .p_6()
