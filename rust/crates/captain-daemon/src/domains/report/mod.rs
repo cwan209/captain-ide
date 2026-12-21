@@ -5,6 +5,7 @@
 pub mod build;
 pub mod hints;
 pub mod model;
+pub mod startup;
 #[cfg(test)]
 mod tests;
 
@@ -83,14 +84,24 @@ impl Report {
         let tasks = self.subtree(&p.id)?;
         let root_id = tasks.first().map(|t| t.task.id.clone()).unwrap_or_default();
         let mut inputs = Vec::new();
+        let mut checks = Vec::new();
         for t in &tasks {
             let asks = self.asks_of(&t.task.id)?;
             // A plan check reads the split before any work: it is planning, not execution, and a
             // task that has not started has no report yet (Luke 12/20).
-            let work = self
+            let (plan, work): (Vec<_>, Vec<_>) = self
                 .runs_of(&t.task.id)?
                 .into_iter()
-                .filter(|r| r.purpose != Some(captain_core::RunPurpose::PlanCheck));
+                .partition(|r| r.purpose == Some(captain_core::RunPurpose::PlanCheck));
+            // Still counted apart, in `planning` and the role table (1.34.0).
+            for run in plan {
+                let steps = self.steps_of(&run);
+                checks.push(RunInput {
+                    run,
+                    steps,
+                    asks: Vec::new(),
+                });
+            }
             for run in work {
                 let steps = self.steps_of(&run);
                 let mine = asks
@@ -125,10 +136,13 @@ impl Report {
             })
             .collect();
         let hints = hints(&views, report_tasks.first());
+        let checks: Vec<_> = checks.iter().map(|i| build_run(i, now, 0).0).collect();
         Ok(TaskReport {
             root_id,
             generated_at: crate::clock::iso_from_ms(now),
             tasks: report_tasks,
+            by_role: startup::by_role(&runs, &checks),
+            planning: startup::planning(&checks),
             runs,
             hints,
         })

@@ -157,6 +157,40 @@ pub struct ReportRun {
     pub totals: Totals,
     pub segments: Vec<Segment>,
     pub segments_merged: u64,
+    pub startup: Option<Startup>,
+    pub rewarm: Option<Rewarm>,
+}
+
+/// A session's first model call (1.34.0).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Startup {
+    pub tokens: Tokens,
+    pub cost_usd: Option<f64>,
+    pub warm: bool,
+}
+
+/// Calls that wrote an expired cache again (1.34.0).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Rewarm {
+    pub calls: u64,
+    pub tokens: u64,
+    pub cost_usd: Option<f64>,
+}
+
+/// One role's runs across the tree (1.34.0).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoleCost {
+    pub role: captain_core::RunRole,
+    pub plan_check: bool,
+    pub runs: u64,
+    pub tokens: Tokens,
+    pub cost_usd: f64,
+    pub cost_is_estimate: bool,
+    pub startup_usd: f64,
+    pub rewarm_usd: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -201,4 +235,6 @@ pub struct TaskReport {
     pub tasks: Vec<ReportTask>,
     pub runs: Vec<ReportRun>,
     pub hints: Vec<Hint>,
+    pub planning: Option<Totals>,
+    pub by_role: Vec<RoleCost>,
 }
