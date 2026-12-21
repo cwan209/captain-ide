@@ -4,6 +4,7 @@
 pub mod check;
 pub mod check_text;
 pub mod comments;
+pub mod reshape;
 pub mod reviews;
 
 #[cfg(test)]
