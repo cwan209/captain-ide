@@ -92,3 +92,12 @@ fn old_decision_bodies_lose_their_ids() {
     );
     assert_eq!(super::model::readable_body("plain\ntext"), "plain\ntext");
 }
+
+#[test]
+fn kinds_speak_english_when_asked() {
+    crate::ui::language::set_for_this_thread(Some(true));
+    assert_eq!(Kind::Spec.label(), "Spec");
+    crate::ui::language::set_for_this_thread(Some(false));
+    assert_eq!(Kind::Spec.label(), "规格");
+    crate::ui::language::set_for_this_thread(None);
+}

@@ -24,6 +24,7 @@ use super::viewport::Viewport;
 use crate::store::model::{Data, Node};
 use crate::ui::menu::{Menu, Pick};
 use crate::ui::tone::Tone;
+use crate::{t, tf};
 
 mod input;
 mod node;
@@ -292,9 +293,16 @@ impl TreeView {
     fn footer(&self, cx: &App) -> impl IntoElement {
         let pct = (self.view.scale * 100.).round();
         let text = SharedString::from(if self.list {
-            "V 回到方框图 · ↑↓ 选 · 回车打开".to_owned()
+            t!(
+                "V 回到方框图 · ↑↓ 选 · 回车打开",
+                "V back to box diagram · ↑↓ select · Enter opens"
+            )
+            .to_owned()
         } else {
-            format!("{pct}% · 滚轮平移 · ⌘滚轮缩放 · F 适配 · V 列表 · 双击打开")
+            tf!(
+                "{pct}% · 滚轮平移 · ⌘滚轮缩放 · F 适配 · V 列表 · 双击打开",
+                "{pct}% · wheel pans · ⌘wheel zooms · F fits · V list · double-click opens"
+            )
         });
         div()
             .id("tree-footer")
@@ -316,7 +324,7 @@ impl Render for TreeView {
                 .flex_1()
                 .p_4()
                 .text_color(Tone::Muted.hsla(cx))
-                .child("这里还没有任务")
+                .child(t!("这里还没有任务", "No tasks here yet"))
                 .into_any_element()
         } else if self.list {
             self.list(&it, cx).into_any_element()
