@@ -177,6 +177,24 @@ impl Chat {
         self.pending.extend(w.0);
     }
 
+    /// A message taken back before Captain got it: nothing will answer it.
+    pub fn take_back(&mut self, wire: &str) -> Option<String> {
+        let i = self.pending.iter().rposition(|t| t.wire == wire)?;
+        Some(self.pending.remove(i).id)
+    }
+
+    /// A message that goes to Captain a second time (pulled out of its queue with the one taken
+    /// back): already in the history, so its prompt records no second row.
+    pub fn send_again(&mut self, wire: &str) {
+        self.pending.push(Turn {
+            id: new_turn_id(),
+            origin: Origin::User,
+            wire: wire.to_owned(),
+            text: Some(wire.to_owned()),
+            texts: HashSet::new(),
+        });
+    }
+
     /// Captain's process went away: nothing pending will be answered by it.
     pub fn reset(&mut self) {
         self.pending.clear();

@@ -39,6 +39,8 @@ pub struct StartRunRequest {
     pub headless: bool,
     /// Set when the run is one variant of a model trial (§21).
     pub trial: Option<captain_core::domains::runs::RunTrial>,
+    /// Only answers about its finished task: read-only, whatever its role.
+    pub follow_up: bool,
 }
 
 impl StartRunRequest {
@@ -58,6 +60,7 @@ impl StartRunRequest {
             interactive: false,
             headless: false,
             trial: None,
+            follow_up: false,
         }
     }
 }
@@ -101,6 +104,12 @@ pub trait RunControl: Send + Sync {
     /// when delivered. Default: nothing to interrupt.
     fn interrupt_run<'a>(&'a self, _run_id: &'a str) -> BoxFuture<'a, Result<bool, CaptainError>> {
         Box::pin(async { Ok(false) })
+    }
+
+    /// A session that only answers about a finished task (`runs/service/follow_up.rs`): finishing
+    /// the task again does not end it, reopening it does. Default: none.
+    fn is_follow_up(&self, _run_id: &str) -> bool {
+        false
     }
 
     /// The person answered the trust card of a run held at the trust check: start it again (#342).

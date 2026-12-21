@@ -104,7 +104,21 @@ fn role_table(rows: &[RoleRow], cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn unused_table(rows: &[Unused], cx: &App) -> AnyElement {
+fn unused_row(u: &Unused, label: String, cx: &App) -> gpui_kit::Stateful<gpui_kit::Div> {
+    h_flex()
+        .id(SharedString::from(format!("unused:{}", u.name)))
+        .gap_3()
+        .child(cell(NAME_W, label).truncate())
+        .child(cell(NAME_W, u.what.clone()).text_color(Tone::Muted.hsla(cx)))
+        .child(cell(
+            NUM_W,
+            tf!("{}/{} 个会话", "{}/{} sessions", u.sessions, u.of),
+        ))
+        .child(cell(NUM_W, count(u.tokens)))
+        .child(cell(NUM_W, small_money(u.usd)))
+}
+
+fn unused_table(rows: &[Unused], open: &Open, tab: &Entity<ReportTab>, cx: &App) -> AnyElement {
     let head = h_flex()
         .gap_3()
         .text_color(Tone::Muted.hsla(cx))
@@ -117,16 +131,33 @@ fn unused_table(rows: &[Unused], cx: &App) -> AnyElement {
         .gap_1()
         .child(head)
         .children(rows.iter().map(|u| {
-            h_flex()
-                .gap_3()
-                .child(cell(NAME_W, u.name.clone()).truncate())
-                .child(cell(NAME_W, u.what.clone()).text_color(Tone::Muted.hsla(cx)))
-                .child(cell(
-                    NUM_W,
-                    tf!("{}/{} 个会话", "{}/{} sessions", u.sessions, u.of),
-                ))
-                .child(cell(NUM_W, count(u.tokens)))
-                .child(cell(NUM_W, small_money(u.usd)))
+            if u.tools.is_empty() {
+                return unused_row(u, u.name.clone(), cx).into_any_element();
+            }
+            let key = format!("unused:{}", u.name);
+            let is_open = open.is_open(&key, false);
+            let (tab, k) = (tab.clone(), key.clone());
+            let mark = if is_open { "▾" } else { "▸" };
+            let row = unused_row(u, format!("{mark} {}", u.name), cx)
+                .test_support()
+                .aria_label(SharedString::from(format!(
+                    "{mark} {} · {}",
+                    u.name, u.what
+                )))
+                .cursor_pointer()
+                .hover(|s| s.bg(Tone::Selected.hsla(cx)))
+                .on_click(move |_, _, cx| tab.update(cx, |t, cx| t.toggle(&k, false, cx)));
+            v_flex()
+                .child(row)
+                .when(is_open, |d| {
+                    d.child(
+                        v_flex()
+                            .pl_6()
+                            .gap_1()
+                            .children(u.tools.iter().map(|t| unused_row(t, t.name.clone(), cx))),
+                    )
+                })
+                .into_any_element()
         }))
         .into_any_element()
 }
@@ -238,7 +269,7 @@ pub fn costs(r: &Report, open: &Open, tab: &Entity<ReportTab>, cx: &App) -> Opti
                 ),
                 cx,
             ))
-            .child(unused_table(&waste, cx));
+            .child(unused_table(&waste, open, tab, cx));
     }
     if !run_contexts(r).is_empty() {
         col = col

@@ -116,6 +116,12 @@ export const ScriptSchema = z.strictObject({
   trust_lost_first_start: z.boolean().default(false),
   /** How long the session takes to come up before SessionStart, as a loaded machine's does. */
   session_start_delay_ms: z.number().nonnegative().default(0),
+  /**
+   * Interactive: read keys as Claude's input box does (2.1.354, Mac mini 12/22). Esc stops the
+   * turn and, with nothing put out yet, gives the message back in the box; Up pulls the queued
+   * messages back into it; Ctrl-U empties it. A `repeat` goes on after a stopped turn.
+   */
+  raw_keys: z.boolean().default(false),
   steps: z.array(StepSchema).default([]),
 });
 export type Script = z.infer<typeof ScriptSchema>;

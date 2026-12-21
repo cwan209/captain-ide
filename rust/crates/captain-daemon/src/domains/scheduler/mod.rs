@@ -169,11 +169,18 @@ impl Scheduler {
     pub fn pick(&self) -> Result<Vec<TaskNode>, CaptainError> {
         let failed = self.lock().failed.clone();
         self.store.query(|c| {
-            let workers = c
-                .runs_active()?
+            let active = c.runs_active()?;
+            let workers = active
                 .iter()
                 .filter(|r| r.run.role == RunRole::Worker && busy(r.run.state))
                 .count();
+            // One worker per task: a reopened task's last session may still be ending, or be the
+            // one the person's message resumed.
+            let taken: HashSet<&str> = active
+                .iter()
+                .filter(|r| r.run.role == RunRole::Worker && r.run.trial_id.is_none())
+                .filter_map(|r| r.run.task_id.as_deref())
+                .collect();
             let free = self.config.max_workers.saturating_sub(workers);
             if free == 0 {
                 return Ok(Vec::new());
@@ -185,6 +192,7 @@ impl Scheduler {
                     Some(run) => c.reopened_since_run(&n.task.id, run)?,
                 };
                 let eligible = n.ready
+                    && !taken.contains(n.task.id.as_str())
                     && (n.task.parent_id.is_some()
                         || (n.child_count == 0 && c.approved_from_draft(&n.task.id)?))
                     && fresh

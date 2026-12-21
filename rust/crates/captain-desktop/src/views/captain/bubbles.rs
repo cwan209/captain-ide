@@ -14,7 +14,7 @@ use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Entity, SharedString, TestSupportExt as _, base::text::TextView, div,
+    AnyElement, App, Entity, SharedString, TestSupportExt as _, base::text::TextView, div, relative,
 };
 
 use super::chat::{Line, Who};
@@ -122,6 +122,10 @@ fn message(
             Bubble::new()
                 .alignment(align(line.who))
                 .with_variant(variant)
+                // gpui-kit's TextView measures its height before the bubble's shrink-to-fit
+                // width is known: a long message got the height of fewer, wider lines and was
+                // clipped mid-line (#816). Only a message that cannot wrap may shrink.
+                .when(!fits_one_line(&line.text), |b| b.w(relative(0.8)))
                 .content(content)
                 .child(
                     TextView::new(md)
@@ -133,6 +137,18 @@ fn message(
                 ),
         )
         .into_any_element()
+}
+
+/// A message short enough to stay on one line at the narrowest panel, so a bubble sized to it
+/// measures right. Columns: a CJK character is two.
+fn fits_one_line(text: &str) -> bool {
+    const MAX_COLUMNS: usize = 24;
+    !text.contains('\n')
+        && text
+            .chars()
+            .map(|c| if c >= '\u{2E80}' { 2 } else { 1 })
+            .sum::<usize>()
+            <= MAX_COLUMNS
 }
 
 /// Captain's answer before it has any words: a spinner, how long it has worked and its last step.
@@ -181,4 +197,18 @@ fn placeholder(thinking: &Thinking, cx: &App) -> AnyElement {
                 ),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fits_one_line;
+
+    #[test]
+    fn only_short_single_lines_shrink_their_bubble() {
+        assert!(fits_one_line("Noted."));
+        assert!(fits_one_line("好的，我去看一下。"));
+        assert!(!fits_one_line("好的，我去看一下 worker 的结果再告诉你。"));
+        assert!(!fits_one_line("one\ntwo"));
+        assert!(!fits_one_line(&"word ".repeat(10)));
+    }
 }

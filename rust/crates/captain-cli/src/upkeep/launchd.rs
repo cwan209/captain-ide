@@ -226,19 +226,102 @@ pub fn launchctl(args: &[&str]) -> (bool, String) {
     }
 }
 
-/// Polls `launchctl print` until the job is gone (bootout returns before it is).
-pub fn wait_until_unloaded(target: &str, tries: u32, every: Duration) {
+/// Polls `launchctl print` until the job is gone (bootout returns before it is), or, given the
+/// booted-out daemon's pid, until another daemon runs in its place; false on timeout.
+#[must_use]
+pub fn wait_until_unloaded(
+    target: &str,
+    old_pid: Option<u32>,
+    tries: u32,
+    every: Duration,
+) -> bool {
     for _ in 0..tries {
-        if !launchctl(&["print", target]).0 {
-            return;
+        let (loaded, print) = launchctl(&["print", target]);
+        if !loaded || old_pid.is_some() && job_pid(&print).is_some_and(|p| Some(p) != old_pid) {
+            return true;
         }
         std::thread::sleep(every);
     }
+    false
+}
+
+/// The pid in `launchctl print`'s answer, `None` while the job runs no process.
+#[must_use]
+pub fn job_pid(print: &str) -> Option<u32> {
+    print.lines().find_map(|l| {
+        l.trim()
+            .strip_prefix("pid = ")
+            .and_then(|p| p.trim().parse().ok())
+    })
+}
+
+/// Loads the agent from `plist` (`RunAtLoad` starts the daemon). bootstrap fails with
+/// "5: Input/output error" while a bootout is still settling, so it is retried; and it fails too
+/// when someone else loaded the same plist meanwhile (Captain.app's `capi daemon start` during an
+/// upgrade's `daemon install`): that counts once the job runs a process other than `old_pid`, the
+/// daemon the caller booted out. `run` is `launchctl`; tests stand in.
+pub fn bootstrap(
+    run: &dyn Fn(&[&str]) -> (bool, String),
+    domain: &str,
+    target: &str,
+    plist: &str,
+    old_pid: Option<u32>,
+    every: Duration,
+) -> (bool, String) {
+    let mut r = run(&["bootstrap", domain, plist]);
+    for _ in 0..5 {
+        if r.0 {
+            return r;
+        }
+        let (loaded, print) = run(&["print", target]);
+        if loaded && job_pid(&print).is_some_and(|p| Some(p) != old_pid) {
+            return (true, format!("{target} was loaded meanwhile"));
+        }
+        std::thread::sleep(every);
+        r = run(&["bootstrap", domain, plist]);
+    }
+    r
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bootstrap_retries_and_accepts_a_concurrent_load() {
+        use std::cell::RefCell;
+        let calls = RefCell::new(Vec::<String>::new());
+        let zero = Duration::ZERO;
+        // Fails twice while the bootout settles, then loads.
+        let flaky = |a: &[&str]| {
+            calls.borrow_mut().push(a[0].to_owned());
+            let boots = calls.borrow().iter().filter(|c| *c == "bootstrap").count();
+            (
+                a[0] == "bootstrap" && boots == 3,
+                "5: Input/output error".to_owned(),
+            )
+        };
+        assert!(bootstrap(&flaky, "gui/501", "gui/501/x", "/p", None, zero).0);
+        // Someone else loaded it: bootstrap keeps failing, print finds a new daemon running.
+        let other = |a: &[&str]| {
+            (
+                a[0] == "print",
+                "\tstate = running\n\tpid = 42\n".to_owned(),
+            )
+        };
+        let r = bootstrap(&other, "gui/501", "gui/501/x", "/p", Some(7), zero);
+        assert!(r.0 && r.1.contains("meanwhile"), "{r:?}");
+        // Still the old daemon (bootout not done), or no process yet: not done.
+        assert!(!bootstrap(&other, "gui/501", "gui/501/x", "/p", Some(42), zero).0);
+        let idle = |a: &[&str]| (a[0] == "print", "\tstate = not running\n".to_owned());
+        assert!(!bootstrap(&idle, "gui/501", "gui/501/x", "/p", None, zero).0);
+        // Never loads: the last error comes back.
+        let never = |_: &[&str]| (false, "5: Input/output error".to_owned());
+        assert_eq!(
+            bootstrap(&never, "gui/501", "gui/501/x", "/p", None, zero),
+            (false, "5: Input/output error".to_owned())
+        );
+    }
 
     #[test]
     fn plist_round_trips_env_and_program() {

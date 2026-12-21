@@ -153,6 +153,49 @@ pub struct Unused {
     pub usd: f64,
     /// Fewest and most skills listed, for a skill list.
     pub skills: (usize, usize),
+    /// An MCP server's row holds its unused tools, behind an expand (Todo App v2, 12/21: one
+    /// row per MCP tool made the list far too long).
+    pub tools: Vec<Unused>,
+}
+
+/// `mcp__gmail__search` → `gmail`.
+fn mcp_server(name: &str) -> Option<&str> {
+    let rest = name.strip_prefix("mcp__")?;
+    rest.split_once("__").map(|(server, _)| server)
+}
+
+/// Each MCP server's unused tools folded into one row, the server's sums on it.
+fn by_server(rows: Vec<Unused>) -> Vec<Unused> {
+    let mut out = Vec::new();
+    let mut servers: BTreeMap<String, Unused> = BTreeMap::new();
+    for u in rows {
+        let Some(server) = mcp_server(&u.name).map(str::to_owned) else {
+            out.push(u);
+            continue;
+        };
+        let g = servers.entry(server.clone()).or_insert_with(|| Unused {
+            name: tf!("{server}（MCP）", "{server} (MCP)"),
+            what: String::new(),
+            sessions: 0,
+            of: 0,
+            tokens: 0,
+            usd: 0.0,
+            skills: (0, 0),
+            tools: Vec::new(),
+        });
+        g.sessions = g.sessions.max(u.sessions);
+        g.of = g.of.max(u.of);
+        g.tokens += u.tokens;
+        g.usd += u.usd;
+        g.tools.push(u);
+    }
+    for mut g in servers.into_values() {
+        let n = g.tools.len();
+        g.what = tf!("{n} 个工具没调用过", "{n} tools never called");
+        g.tools.sort_by(|a, b| b.usd.total_cmp(&a.usd));
+        out.push(g);
+    }
+    out
 }
 
 /// Tools never called and skill lists with no skill used, the costliest first.
@@ -172,6 +215,7 @@ pub fn unused(r: &Report) -> Vec<Unused> {
                     tokens: 0,
                     usd: 0.0,
                     skills: (n, n),
+                    tools: Vec::new(),
                 });
             e.of += 1;
             e.skills = (e.skills.0.min(n), e.skills.1.max(n));
@@ -182,7 +226,7 @@ pub fn unused(r: &Report) -> Vec<Unused> {
             }
         }
     }
-    let mut out: Vec<Unused> = by
+    let out: Vec<Unused> = by
         .into_iter()
         .filter(|(_, u)| u.sessions > 0)
         .map(|((kind, _), mut u)| {
@@ -194,6 +238,7 @@ pub fn unused(r: &Report) -> Vec<Unused> {
             u
         })
         .collect();
+    let mut out = by_server(out);
     out.sort_by(|a, b| b.usd.total_cmp(&a.usd));
     out
 }
@@ -360,6 +405,22 @@ mod tests {
         assert!(u[0].what.contains('2'), "{}", u[0].what);
         let (usd, share) = unused_total(&report()).unwrap();
         assert!((usd - 0.1).abs() < 1e-9 && (share - 0.05).abs() < 1e-9);
+    }
+
+    #[test]
+    fn unused_mcp_tools_fold_into_one_row_per_server() {
+        let part = |name: &str| json!({"kind": "tool", "name": name, "tokens": 500, "startUsd": 0.01, "carryUsd": 0.01, "used": false});
+        let r = Report::parse(&json!({"rootId": "t_1", "runs": [{"runId": "r", "totals": {"costUsd": 1.0},
+            "context": {"tokens": 2000, "parts": [part("mcp__gmail__search"), part("mcp__gmail__send"),
+                part("mcp__jira__get"), part("Artifact")]}}]}))
+        .unwrap();
+        let u = unused(&r);
+        let rows: Vec<(&str, usize)> = u.iter().map(|x| (x.name.as_str(), x.tools.len())).collect();
+        assert_eq!(rows[0].1, 2, "{rows:?}");
+        assert!(rows[0].0.starts_with("gmail"), "{rows:?}");
+        assert!((u[0].usd - 0.04).abs() < 1e-9 && u[0].tokens == 1000);
+        assert_eq!(u.len(), 3);
+        assert!(u.iter().any(|x| x.name == "Artifact" && x.tools.is_empty()));
     }
 
     #[test]

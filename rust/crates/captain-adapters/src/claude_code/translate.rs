@@ -172,7 +172,7 @@ impl Translator {
                 // A message delivered while the agent works joins the current turn.
                 let mid_turn = matches!(ctx.state, RunState::Working | RunState::WaitingPermission);
                 let input = AgentEvent::UserInput {
-                    text: o.str_or("prompt", "").to_owned(),
+                    text: super::recall::unwrap_paste(o.str_or("prompt", "")),
                     msg_id: None,
                     mid_turn,
                     origin: None,

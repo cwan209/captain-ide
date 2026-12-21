@@ -36,6 +36,30 @@ fn refuse_trial_writes(caller: &Caller, method: &str, mutates: bool) -> Result<(
     .with_hint("do the work in this directory, commit it, and end your turn"))
 }
 
+/// What a session answering about a finished task may still call: its own signals.
+const FOLLOW_UP_WRITES: [&str; 2] = ["run.signal", "run.heartbeat"];
+
+/// A follow-up only answers (`runs/service/follow_up.rs`): the task stays as the person left it.
+fn refuse_follow_up_writes(
+    rt: &Runtime,
+    caller: &Caller,
+    method: &str,
+    mutates: bool,
+) -> Result<(), CaptainError> {
+    let answering = |id: &str| rt.run_control().is_follow_up(id);
+    if !mutates
+        || FOLLOW_UP_WRITES.contains(&method)
+        || !caller.run.as_ref().is_some_and(|r| answering(&r.id))
+    {
+        return Ok(());
+    }
+    Err(CaptainError::new(
+        ErrorCode::Forbidden,
+        format!("{method}: this session only answers questions about a finished task"),
+    )
+    .with_hint("answer in the terminal; the person reopens the task if they want it changed"))
+}
+
 #[derive(Debug, Clone)]
 pub struct Dispatcher {
     rt: Arc<Runtime>,
@@ -113,6 +137,7 @@ impl Dispatcher {
             api.check_params(method, &params)?;
             authorize(caller, method, spec, &params, self.rt.scope().as_ref())?;
             refuse_trial_writes(caller, method, spec.mutates)?;
+            refuse_follow_up_writes(&self.rt, caller, method, spec.mutates)?;
             if opts.dry_run && spec.mutates && !captain_protocol::api::has_dry_run(method) {
                 return Err(CaptainError::new(
                     ErrorCode::Validation,
