@@ -2,6 +2,7 @@
 //! box under it, and a title with its state, model, context and today's spend.
 
 pub mod chat;
+pub mod rich;
 pub mod title;
 pub mod trust;
 

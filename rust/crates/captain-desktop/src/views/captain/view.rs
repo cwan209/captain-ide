@@ -11,12 +11,13 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Entity, ScrollEvent, ScrollHandle, SharedString, Subscription, TestSupportExt as _,
-    Window, base::MarkdownExtensions, base::text::TextView, div, px,
+    Window, base::text::TextView, div, px,
 };
 use serde_json::json;
 use std::time::{Duration, Instant};
 
 use super::chat::{self, Line, Who};
+use super::rich;
 use super::title::{State, empty_text, title};
 use super::trust;
 use crate::app::nav;
@@ -226,10 +227,12 @@ impl CaptainPanel {
                     div()
                         .text_sm()
                         .when(you, |d| d.text_color(Tone::Muted.hsla(cx)))
-                        // Chat is plain words, not HTML: `<n>` must show as written (#658).
+                        // Chat is words, not HTML: `<n>` shows as written (#658); `rich` lets a
+                        // few tags and callouts through.
                         .child(
                             TextView::new(md)
-                                .markdown_extensions(MarkdownExtensions::default().raw_html(false)),
+                                .markdown_extensions(rich::extensions())
+                                .image_source(rich::image_source),
                         ),
                 )
         });
@@ -362,7 +365,7 @@ impl CaptainPanel {
 /// A message's Markdown. Re-renders the panel as it finishes laying out, so following the
 /// newest message reaches the real end.
 fn markdown(text: &str, cx: &mut Context<CaptainPanel>) -> Entity<TextViewState> {
-    let md = cx.new(|cx| TextViewState::markdown(text, cx));
+    let md = cx.new(|cx| TextViewState::markdown(&rich::sanitize(text), cx));
     cx.observe(&md, |_, _, cx| cx.notify()).detach();
     md
 }
