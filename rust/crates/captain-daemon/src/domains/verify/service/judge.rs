@@ -1,0 +1,259 @@
+//! Turning a panel's verdicts into the task's next state.
+
+use super::{MAX_FAILED_CHECKS, Panel, Verify};
+use crate::run_control::{StopOptions, short_id};
+use captain_adapters::Origin;
+use captain_core::domains::runs::RunListParams;
+use captain_core::domains::tasks::{TaskPatch, UpdateParams};
+use captain_core::{
+    AskKind, CreateAskParams, Run, RunRole, Task, TaskIntent, Verdict, VerdictResult, VerdictStage,
+};
+use captain_protocol::CaptainError;
+use std::collections::HashSet;
+
+impl Verify {
+    /// A verifier changed the worktree it was judging: its verdict counts for nothing.
+    pub(super) fn void(&self, task_id: &str) -> Result<(), CaptainError> {
+        let id = short_id(task_id);
+        self.stuck(
+            task_id,
+            format!(
+                "The worktree of {id} changed while it was being verified (its HEAD or files differ from when the check started), so the verdict is void. The verifier or the worker changed it: look at `git status` and `git log` there, undo what should not be there, and verify again (`capi task verify {id}`)."
+            ),
+        )
+    }
+
+    pub(super) fn stuck(&self, task_id: &str, body: String) -> Result<(), CaptainError> {
+        let p = CreateAskParams {
+            body,
+            task_id: Some(task_id.to_owned()),
+            kind: Some(AskKind::Stuck),
+            route_to: Some("user".into()),
+            ..CreateAskParams::default()
+        };
+        self.store
+            .command_as("system", |c, ctx| c.ask_create(ctx, &p))?;
+        Ok(())
+    }
+
+    pub(super) async fn judged(&self, task_id: &str, flight: &Panel) -> Result<(), CaptainError> {
+        let task = self.store.query(|c| c.task_get(task_id))?.task.task;
+        let worker = self.worker_of(&task.id)?;
+        let verdicts: Vec<Verdict> = flight
+            .runs
+            .iter()
+            .filter_map(|r| flight.verdicts.get(r).cloned())
+            .collect();
+        if !flight.silent.is_empty() {
+            let mut silent: Vec<&String> = flight.silent.iter().collect();
+            silent.sort();
+            let quiet = silent
+                .iter()
+                .map(|r| short_id(r))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let first = silent.first().map(|r| short_id(r)).unwrap_or_default();
+            let others = if verdicts.is_empty() {
+                String::new()
+            } else {
+                format!("\nThe others said:\n{}", self.panel_lines(&verdicts))
+            };
+            return self.stuck(
+                task_id,
+                format!(
+                    "The verifier {quiet} stopped without a verdict. Look at its output (`capi run log {first}`) and verify again (`capi task verify {}`).{others}",
+                    short_id(task_id)
+                ),
+            );
+        }
+        let results: HashSet<VerdictResult> = verdicts.iter().map(|v| v.result).collect();
+        if results.len() > 1 {
+            // Cross-verify disagreed: say who judged what and leave the call to whoever answers
+            // for it.
+            let p = CreateAskParams {
+                body: format!(
+                    "Verifiers disagree on \"{}\":\n{}\nDecide: `capi task set {} --intent done`, or send it back to the worker.",
+                    task.title,
+                    self.panel_lines(&verdicts),
+                    short_id(task_id)
+                ),
+                task_id: Some(task.id.clone()),
+                run_id: worker.as_ref().map(|w| w.id.clone()),
+                kind: Some(AskKind::VerifyFail),
+                route_to: Some(self.asks.route_for(&task.id)?),
+                ..CreateAskParams::default()
+            };
+            self.store
+                .command_as("system", |c, ctx| c.ask_create(ctx, &p))?;
+            return Ok(());
+        }
+        let Some(first) = verdicts.first() else {
+            return Ok(());
+        };
+        if first.result != VerdictResult::Pass {
+            // Agreeing on a non-pass: report the lowest score, and every verifier's reasons.
+            let lowest = verdicts.iter().fold(first, |a, b| {
+                if b.passed.unwrap_or(0) < a.passed.unwrap_or(0) {
+                    b
+                } else {
+                    a
+                }
+            });
+            let combined = if verdicts.len() == 1 {
+                lowest.clone()
+            } else {
+                Verdict {
+                    summary: self.panel_lines(&verdicts),
+                    ..lowest.clone()
+                }
+            };
+            return self.failed(&task, &combined, worker.as_ref()).await;
+        }
+        // A person re-verifying a task that an earlier fail sent back to todo (TUI `t`) means it to
+        // finish on a pass too (Mac mini 12/17), unless subtasks under it are still open.
+        if task.intent == TaskIntent::Verify
+            || (task.intent == TaskIntent::Todo && !self.open_kids(&task.id)?)
+        {
+            self.set_intent(&task, TaskIntent::Done)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn set_intent(&self, task: &Task, intent: TaskIntent) -> Result<(), CaptainError> {
+        let p = UpdateParams {
+            id: task.id.clone(),
+            expect_version: task.version,
+            patch: TaskPatch {
+                intent: Some(intent),
+                ..TaskPatch::default()
+            },
+        };
+        // Its worker is stopped by the finished-tasks job, as for a task finished any other way.
+        self.store
+            .command_as("system", |c, ctx| c.task_update(ctx, &p))?;
+        Ok(())
+    }
+
+    /// One line per verifier: its model, result, score and summary.
+    pub(super) fn panel_lines(&self, verdicts: &[Verdict]) -> String {
+        verdicts
+            .iter()
+            .map(|v| {
+                let model = v
+                    .verifier_run_id
+                    .as_ref()
+                    .and_then(|r| self.store.query(|c| c.run_get(r)).ok())
+                    .map_or_else(|| "?".to_owned(), |r| r.run.model);
+                let score = match (v.passed, v.total) {
+                    (Some(p), Some(t)) => format!(" {p}/{t}"),
+                    _ => String::new(),
+                };
+                format!("- {model}: {}{score}: {}", v.result.as_str(), v.summary)
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    pub(super) async fn failed(
+        &self,
+        task: &Task,
+        verdict: &Verdict,
+        worker: Option<&Run>,
+    ) -> Result<(), CaptainError> {
+        let score = match (verdict.passed, verdict.total) {
+            (Some(p), Some(t)) => format!(" ({p}/{t})"),
+            _ => String::new(),
+        };
+        let head = format!(
+            "Verification of \"{}\" {}{score}",
+            task.title,
+            verdict.result.as_str()
+        );
+        // A tree whose fixes don't converge (each check finds something new, the leader adds a
+        // draft, round after round: Mac mini 12/17) goes to the person after a few rounds.
+        let rounds = self
+            .store
+            .query(|c| c.verdict_list(&task.id))?
+            .iter()
+            .filter(|v| v.stage == VerdictStage::Verifier && v.result != VerdictResult::Pass)
+            .count();
+        let too_many = rounds >= MAX_FAILED_CHECKS;
+        let p = CreateAskParams {
+            body: if too_many {
+                format!(
+                    "{head} (failed check {rounds}; fixes are not converging, so this comes to you):\n{}",
+                    verdict.summary
+                )
+            } else {
+                format!("{head}:\n{}", verdict.summary)
+            },
+            task_id: Some(task.id.clone()),
+            run_id: worker.map(|w| w.id.clone()),
+            kind: Some(AskKind::VerifyFail),
+            route_to: Some(if too_many {
+                "user".into()
+            } else {
+                self.asks.route_for(&task.id)?
+            }),
+            ..CreateAskParams::default()
+        };
+        self.store
+            .command_as("system", |c, ctx| c.ask_create(ctx, &p))?;
+        // Back to work: the worker fixes it and hands it over again, which verifies again. A done
+        // task that a person checks again (TUI `t`) and that no longer holds reopens too: left
+        // done, the failed check reached nobody who would act on it (Mac mini 12/17).
+        let now = self.store.query(|c| c.task_get(&task.id))?.task.task;
+        if matches!(now.intent, TaskIntent::Verify | TaskIntent::Done) {
+            self.set_intent(&now, TaskIntent::Todo)?;
+        }
+        if let Some(w) = worker.filter(|w| w.state.is_live()) {
+            let text = format!(
+                "[captain] {head}:\n{}\n\nFix this, then set the task to verify again.",
+                verdict.summary
+            );
+            if let Err(err) = self
+                .rt
+                .run_control()
+                .send_to_run(&w.id, &text, Origin::System)
+                .await
+            {
+                tracing::warn!(run = w.id, error = %err, "could not tell the worker");
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) async fn stop_quietly(&self, run_id: &str) {
+        match self.store.query(|c| c.run_get(run_id)) {
+            Ok(r) if r.run.state.is_live() => {
+                let opts = StopOptions {
+                    finished: true,
+                    ..StopOptions::default()
+                };
+                if let Err(err) = self.rt.run_control().stop_run(run_id, opts).await {
+                    tracing::warn!(run = run_id, error = %err, "could not stop a run after verification");
+                }
+            }
+            Ok(_) => {}
+            Err(err) => {
+                tracing::warn!(run = run_id, error = %err, "could not stop a run after verification");
+            }
+        }
+    }
+
+    /// The task's newest worker run.
+    pub(super) fn worker_of(&self, task_id: &str) -> Result<Option<Run>, CaptainError> {
+        Ok(self
+            .store
+            .query(|c| {
+                c.run_list(&RunListParams {
+                    task_id: Some(task_id.to_owned()),
+                    limit: Some(50),
+                    ..RunListParams::default()
+                })
+            })?
+            .items
+            .into_iter()
+            .find(|r| r.role == RunRole::Worker))
+    }
+}

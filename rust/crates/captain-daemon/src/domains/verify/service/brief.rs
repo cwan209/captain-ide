@@ -1,0 +1,80 @@
+//! What a verifier is told.
+
+use super::{Verify, person};
+use captain_core::Task;
+use captain_protocol::CaptainError;
+
+impl Verify {
+    pub(super) fn brief(
+        &self,
+        task: &Task,
+        base_sha: Option<&str>,
+        commands: &[String],
+    ) -> Result<String, CaptainError> {
+        let (person::Notes { evidence, person }, task_brief) = self
+            .store
+            .query(|c| Ok((person::notes(c, &task.id)?, c.task_brief(&task.id)?.brief)))?;
+        let check = [
+            "## How to check".to_owned(),
+            base_sha.map_or_else(
+                || "- What it produced: the files the evidence names; `ls -la` and read them.".to_owned(),
+                |b| format!("- What changed: `git status`, `git log --oneline {b}..HEAD`, `git diff {b}` (includes uncommitted work)."),
+            ),
+            if base_sha.is_none() {
+                "- There is no repository, so no build or test commands.".to_owned()
+            } else if commands.is_empty() {
+                // Dogfood #305: nobody ran the repository's own linters and the PR would fail them.
+                "- No verify commands are configured for this repository. If the worker's evidence names none of the repository's own checks (the linters, formatters and tests its config sets), run the ones that only read (e.g. a linter without --fix) and say in the summary what they report.".to_owned()
+            } else {
+                format!(
+                    "- These already passed here: {}.",
+                    commands.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(", ")
+                )
+            },
+            if evidence.is_empty() {
+                "- The worker logged no evidence.".to_owned()
+            } else {
+                format!("- The worker's evidence:\n{}", evidence.join("\n"))
+            },
+        ]
+        .join("\n");
+        let report = [
+            "## Report",
+            // Mac mini 12/17: a verifier judged a sentence of the brief ("exactly once") as a
+            // criterion and returned partial four times. Only the acceptance criteria count.
+            "Count the acceptance criteria: only the items the task lists as its acceptance criteria. The rest of the brief is context, not something to judge. For each, decide from what you read whether it holds. Then run exactly once:",
+            "`capi verdict record --result <pass|partial|fail> --passed <criteria met> --total <criteria> --summary \"<one line per criterion that does not hold, with why; or: all N criteria hold>\"`",
+            "pass = every criterion holds; partial = some do; fail = none do, or the work is missing.",
+            // Mac mini 12/17: each round a verifier found a new formatting nit, the leader added a
+            // draft to fix it, and the root never passed.
+            "Judge only what the criteria say. Style, formatting or wording a criterion does not ask for never lowers the result; mention it at the end of the summary as a note if it matters.",
+            "You may run the code to check it (it runs in a sandbox); do not change, create or commit any file in this directory: Captain compares it before and after, and a verifier that changed it has its verdict thrown away. A few dangerous commands (force pushes, merges, sudo…) are refused. If a command is refused or fails, judge from what you can read, and say so in the summary. A check this sandbox cannot run (no network to install a tool, a tool that is missing) is not the work's failure: never estimate its result by hand (counting line widths for a linter, say); name it in the summary as not run here and judge that criterion from the rest of what you read. Always record a verdict before you stop, even an uncertain one.",
+        ]
+        .join("\n\n");
+        Ok([
+            format!("# Verify: {}", task.title),
+            if base_sha.is_none() {
+                "Another agent did this task in this directory: a plain folder (no git) that the task tree shares, so earlier tasks’ files may be here too. Judge whether the work meets every acceptance criterion. Do not change any file.".to_owned()
+            } else {
+                "Another agent did this task in this directory (its git worktree, on the task's own branch). Judge whether the work meets every acceptance criterion. Do not change any file. Captain merges this branch (into its parent task's branch, or the default branch for a top-level task) only after you pass it, so the work is not there yet: a criterion that the work is committed, or lands on the default branch, holds when it is committed on this branch.".to_owned()
+            },
+            format!("## The task as the worker got it\n\n{task_brief}"),
+            // Dogfood #302: the person told the worker in its terminal to drop an example; the
+            // verifier never saw it and returned partial for the missing example.
+            if person.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "## What the person told the agents directly\n\nThe person typed this into an agent's terminal, or answered an agent's question, while the task or one of its subtasks was being worked on. Where it narrows or changes the brief or a criterion, judge against the person's words.\n{}",
+                    person.join("\n")
+                )
+            },
+            check,
+            report,
+        ]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n"))
+    }
+}
