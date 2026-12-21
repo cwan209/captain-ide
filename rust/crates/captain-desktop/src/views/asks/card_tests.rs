@@ -299,3 +299,21 @@ fn a_worker_that_did_not_hand_over_reads_in_chinese_with_its_last_words_and_thre
         "the daemon refuses an unconfirmed run.stop"
     );
 }
+
+#[test]
+fn a_question_with_options_gets_a_button_for_each_then_answer_and_dismiss() {
+    let mut a = ask("a_o", Some("t_2"), "question", "用哪个数据库？");
+    a.options = vec!["Postgres".into(), "SQLite".into()];
+    let d = data(vec![a]);
+    let c = card(&d, &d.loose_asks[0]);
+    assert_eq!(keys(&c), "12ax");
+    assert_eq!(c.buttons[1].label, "SQLite");
+    assert!(!c.buttons[1].twice);
+    let Act::Call(call) = &c.buttons[1].act else {
+        panic!("{:?}", c.buttons[1])
+    };
+    assert_eq!(
+        call.call,
+        Call::new("ask.answer", json!({"id": "a_o", "text": "SQLite"}))
+    );
+}

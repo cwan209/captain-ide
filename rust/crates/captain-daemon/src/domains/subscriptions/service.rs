@@ -245,6 +245,7 @@ fn todo(kind: &str) -> &'static str {
 
 fn event_ask(body: String, task_id: Option<String>) -> CreateAskParams {
     CreateAskParams {
+        options: Vec::new(),
         body,
         task_id,
         run_id: None,

@@ -109,6 +109,7 @@ impl LeaderQuestions {
             return Ok(());
         }
         let p = CreateAskParams {
+            options: Vec::new(),
             body: format!(
                 "The leader of \"{}\" ({}) is waiting on you:\n{}",
                 task.title,
