@@ -186,7 +186,12 @@ pub fn daemon_verb(verb: &str, ctx: &mut Ctx<'_>) -> Result<i32, CaptainError> {
             // load it. Load it rather than report "Could not find service", which makes
             // Captain.app run a daemon of its own, outside launchd and without its PATH and
             // settings, which an upgrade's daemon then finds in place and exits for.
-            if !r.0 && plist.exists() && !launchd::launchctl(&["print", &target]).0 {
+            // Loaded by the time kickstart failed (an install's bootstrap landed in between):
+            // RunAtLoad starts it, so that is a start too.
+            let unknown = !r.0 && r.1.contains("Could not find service") && plist.exists();
+            if unknown && launchd::launchctl(&["print", &target]).0 {
+                r = (true, format!("{label} was loaded meanwhile"));
+            } else if unknown {
                 r = launchd::bootstrap(
                     &launchd::launchctl,
                     &domain,
