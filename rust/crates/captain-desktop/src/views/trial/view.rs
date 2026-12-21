@@ -21,6 +21,7 @@ use super::model::{TrialView, Variant};
 use super::page::TrialPage;
 use super::state::{Launch, Notice};
 use crate::ui::tone::Tone;
+use crate::{t, tf};
 
 // Narrow enough that the row's buttons fit beside a terminal-width pane; when they don't, the
 // row wraps them under the numbers instead of clipping them.
@@ -61,8 +62,9 @@ impl TrialPage {
             .current()
             .and_then(|c| s.list.iter().position(|t| t.id == c.id));
         let which = match (at, s.current()) {
-            (Some(i), Some(c)) => format!(
+            (Some(i), Some(c)) => tf!(
                 "第 {}/{} 次 · {}",
+                "Try {}/{} · {}",
                 i + 1,
                 s.list.len(),
                 state_label(&c.state)
@@ -70,8 +72,9 @@ impl TrialPage {
             _ => String::new(),
         };
         let spend = s.presets.as_ref().and_then(|p| {
-            Some(format!(
+            Some(tf!(
                 "24 小时内试验花了 {}，还剩 {}",
+                "Trials spent {} in 24 hours, {} left",
                 super::labels::usd(p.spent_today_usd?),
                 super::labels::usd(p.remaining_usd?)
             ))
@@ -79,7 +82,11 @@ impl TrialPage {
         h_flex()
             .gap_2()
             .items_center()
-            .child(div().text_lg().child(format!("试验 · {}", self.title)))
+            .child(
+                div()
+                    .text_lg()
+                    .child(tf!("试验 · {}", "Trial · {}", self.title)),
+            )
             .child(
                 Button::new("trial-prev")
                     .label("‹")
@@ -99,13 +106,13 @@ impl TrialPage {
             .children(spend.map(|t| muted(t, cx)))
             .child(
                 Button::new("trial-eval")
-                    .label("🧪 用默认预设跑")
+                    .label(t!("🧪 用默认预设跑", "🧪 Run with the default preset"))
                     .disabled(!s.leaf)
                     .on_click(cx.listener(|p, _, _, cx| p.act(cx, |s| s.eval(None)))),
             )
             .child(
                 Button::new("trial-custom")
-                    .label("自定义变体…")
+                    .label(t!("自定义变体…", "Custom variants…"))
                     .ghost()
                     .disabled(!s.leaf)
                     .on_click(cx.listener(|p, _, _, cx| {
@@ -124,12 +131,13 @@ impl TrialPage {
         Some(
             h_flex()
                 .gap_1()
-                .child(muted("预设：", cx))
+                .child(muted(t!("预设：", "Presets: "), cx))
                 .children(names.into_iter().map(|n| {
                     let preset = p.presets.get(&n);
                     let tip = preset.map_or(String::new(), |x| {
-                        format!(
+                        tf!(
                             "{} · 预算 {}",
+                            "{} · budget {}",
                             x.variants.join(", "),
                             x.budget_usd.map_or("—".into(), super::labels::usd)
                         )
@@ -155,7 +163,7 @@ impl TrialPage {
             .child(div().w(px(140.0)).child(Input::new(&self.budget)))
             .child(
                 Button::new("custom-estimate")
-                    .label("估算")
+                    .label(t!("估算", "Estimate"))
                     .primary()
                     .on_click(cx.listener(|p, _, _, cx| p.submit_custom(cx))),
             )
@@ -163,28 +171,35 @@ impl TrialPage {
 
     fn launch_card(l: &Launch, busy: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let what = match &l.spec {
-            Spec::Preset(n) => format!("预设「{n}」"),
+            Spec::Preset(n) => tf!("预设「{n}」", "Preset “{n}”"),
             Spec::Custom {
                 variants, budget, ..
-            } => format!(
+            } => tf!(
                 "{}，预算 {}",
+                "{}, budget {}",
                 variants.join(", "),
                 super::labels::usd(*budget)
             ),
         };
         let est = l.estimate.as_ref().map_or_else(
-            || "估算中…".to_owned(),
+            || t!("估算中…", "Estimating…").to_owned(),
             |e| match e.total_usd {
-                Some(t) if e.samples == 0 => format!(
+                Some(t) if e.samples == 0 => tf!(
                     "预估至少 ~{}（还没有历史，按各模型的底价估）",
+                    "Estimate at least ~{} (no history yet, priced at each model's floor)",
                     super::labels::usd(t)
                 ),
-                Some(t) => format!(
+                Some(t) => tf!(
                     "预估 ~{}（参考 {} 次历史）",
+                    "Estimate ~{} (based on {} past runs)",
                     super::labels::usd(t),
                     e.samples
                 ),
-                None => "没有历史可参考，估不出花费".into(),
+                None => t!(
+                    "没有历史可参考，估不出花费",
+                    "No history to go by, cannot estimate the cost"
+                )
+                .into(),
             },
         );
         let ready = l.estimate.is_some() && l.refused.is_none();
@@ -194,7 +209,7 @@ impl TrialPage {
             .p_3()
             .rounded_md()
             .bg(Tone::Surface.hsla(cx))
-            .child(div().child(format!("开始试验：{what}")))
+            .child(div().child(tf!("开始试验：{what}", "Start trial: {what}")))
             .child(muted(est, cx))
             .children(l.refused.clone().map(|r| {
                 div()
@@ -210,19 +225,22 @@ impl TrialPage {
                     .gap_2()
                     .child(
                         Button::new("trial-start")
-                            .label("开始")
+                            .label(t!("开始", "Start"))
                             .primary()
                             .disabled(!ready || busy)
                             .on_click(cx.listener(|p, _, _, cx| {
                                 p.act(cx, super::state::TrialState::confirm_launch);
                             })),
                     )
-                    .child(Button::new("trial-cancel").label("取消").ghost().on_click(
-                        cx.listener(|p, _, _, cx| {
-                            p.state.cancel_launch();
-                            cx.notify();
-                        }),
-                    )),
+                    .child(
+                        Button::new("trial-cancel")
+                            .label(t!("取消", "Cancel"))
+                            .ghost()
+                            .on_click(cx.listener(|p, _, _, cx| {
+                                p.state.cancel_launch();
+                                cx.notify();
+                            })),
+                    ),
             )
     }
 
@@ -260,7 +278,7 @@ impl TrialPage {
             .child(cell(cost, cl, COST_W, cx))
             .child(cell(duration(v.duration_sec), Look::Dim, 56.0, cx))
             .child(cell(
-                v.turns.map_or("—".into(), |x| format!("{x} 轮")),
+                v.turns.map_or("—".into(), |x| tf!("{x} 轮", "{x} turns")),
                 Look::Dim,
                 56.0,
                 cx,
@@ -268,14 +286,18 @@ impl TrialPage {
             .child(cell(diff_label(v.diff.as_ref()), Look::Dim, DIFF_W, cx))
             .child(
                 Button::new(SharedString::from(format!("diff-{n}")))
-                    .label("看改动")
+                    .label(t!("看改动", "View changes"))
                     .ghost()
                     .compact()
                     .on_click(cx.listener(move |p, _, _, cx| p.act(cx, |s| s.diff_base(n)))),
             )
             .child(
                 Button::new(SharedString::from(format!("mark-{n}")))
-                    .label(if marked { "取消对比" } else { "对比…" })
+                    .label(if marked {
+                        t!("取消对比", "Cancel compare")
+                    } else {
+                        t!("对比…", "Compare…")
+                    })
                     .ghost()
                     .compact()
                     .on_click(cx.listener(move |p, _, _, cx| p.act(cx, |s| s.mark(n)))),
@@ -283,7 +305,7 @@ impl TrialPage {
             .when(t.picked_variant.is_none() && t.state != "running", |row| {
                 row.child(
                     Button::new(SharedString::from(format!("pick-{n}")))
-                        .label("选这个")
+                        .label(t!("选这个", "Pick this"))
                         .compact()
                         .disabled(self.state.busy.is_some())
                         .on_click(cx.listener(move |p, _, w, cx| p.start_pick(n, w, cx))),
@@ -295,20 +317,21 @@ impl TrialPage {
         let head = h_flex()
             .gap_2()
             .child(cell("", Look::Dim, 44.0, cx))
-            .child(cell("模型", Look::Dim, MODEL_W, cx))
-            .child(cell("结果", Look::Dim, 96.0, cx))
-            .child(cell("验收", Look::Dim, 96.0, cx))
-            .child(cell("花费", Look::Dim, COST_W, cx))
-            .child(cell("时间", Look::Dim, 56.0, cx))
-            .child(cell("轮数", Look::Dim, 56.0, cx))
-            .child(cell("改动", Look::Dim, DIFF_W, cx));
+            .child(cell(t!("模型", "Model"), Look::Dim, MODEL_W, cx))
+            .child(cell(t!("结果", "Result"), Look::Dim, 96.0, cx))
+            .child(cell(t!("验收", "Verifier"), Look::Dim, 96.0, cx))
+            .child(cell(t!("花费", "Cost"), Look::Dim, COST_W, cx))
+            .child(cell(t!("时间", "Time"), Look::Dim, 56.0, cx))
+            .child(cell(t!("轮数", "Turns"), Look::Dim, 56.0, cx))
+            .child(cell(t!("改动", "Changes"), Look::Dim, DIFF_W, cx));
         let rows: Vec<_> = t
             .variants
             .iter()
             .map(|v| self.variant_row(t, v, cx).into_any_element())
             .collect();
-        let summary = format!(
+        let summary = tf!(
             "预算 {} · 已花 {} · 验收：{}",
+            "Budget {} · spent {} · acceptance: {}",
             super::labels::usd(t.budget_usd),
             super::labels::usd(t.spent_usd),
             t.verifier
@@ -318,7 +341,11 @@ impl TrialPage {
             .child(muted(summary, cx))
             .children(t.picked_variant.map(|p| {
                 muted(
-                    format!("已选 #{p}：{}", t.pick_reason.clone().unwrap_or_default()),
+                    tf!(
+                        "已选 #{p}：{}",
+                        "Picked #{p}: {}",
+                        t.pick_reason.clone().unwrap_or_default()
+                    ),
                     cx,
                 )
             }))
@@ -329,9 +356,9 @@ impl TrialPage {
                     h_flex().child(
                         Button::new("trial-stop")
                             .label(if self.state.stop_armed() {
-                                "再按一次确认停止"
+                                t!("再按一次确认停止", "Press again to confirm stop")
                             } else {
-                                "停止试验"
+                                t!("停止试验", "Stop trial")
                             })
                             .ghost()
                             .disabled(self.state.busy.is_some())
@@ -349,18 +376,18 @@ impl TrialPage {
         Some(
             h_flex()
                 .gap_2()
-                .child(div().child(format!("选 #{n}，理由：")))
+                .child(div().child(tf!("选 #{n}，理由：", "Pick #{n}, reason:")))
                 .child(div().w(px(360.0)).child(Input::new(&self.reason)))
                 .child(
                     Button::new("pick-confirm")
-                        .label("确定选它")
+                        .label(t!("确定选它", "Pick it"))
                         .primary()
                         .disabled(self.state.busy.is_some())
                         .on_click(cx.listener(|p, _, w, cx| p.confirm_pick(w, cx))),
                 )
                 .child(
                     Button::new("pick-cancel")
-                        .label("取消")
+                        .label(t!("取消", "Cancel"))
                         .ghost()
                         .on_click(cx.listener(|p, _, _, cx| {
                             p.picking = None;
@@ -376,21 +403,28 @@ impl Render for TrialPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let s = &self.state;
         let body: AnyElement = if let Some(e) = &s.failed {
-            muted(format!("读不了试验：{e}"), cx).into_any_element()
+            muted(tf!("读不了试验：{e}", "Cannot read the trial: {e}"), cx).into_any_element()
         } else if !s.leaf {
-            muted("只能对叶子任务跑试验：在树里选一个没有子任务的任务。", cx).into_any_element()
+            muted(
+                t!(
+                    "只能对叶子任务跑试验：在树里选一个没有子任务的任务。",
+                    "Trials only run on leaf tasks: pick a task without subtasks in the tree."
+                ),
+                cx,
+            )
+            .into_any_element()
         } else if let Some(t) = s.shown.clone() {
             self.table(&t, cx).into_any_element()
         } else if s.list.is_empty() && s.busy.is_some() {
             div().into_any_element()
         } else if s.list.is_empty() && s.task.is_some() {
             muted(
-                "这个任务还没跑过试验。同一个任务交给几个模型 / effort 各跑一遍，按同一套验收比较，再选一个。",
+                t!("这个任务还没跑过试验。同一个任务交给几个模型 / effort 各跑一遍，按同一套验收比较，再选一个。", "This task has no trials yet. Run the same task with several models / efforts, compare them against the same acceptance, then pick one."),
                 cx,
             )
             .into_any_element()
         } else {
-            muted("读取中…", cx).into_any_element()
+            muted(t!("读取中…", "Loading…"), cx).into_any_element()
         };
         let notice = s.notice.clone().map(|n| {
             let (text, t) = match n {

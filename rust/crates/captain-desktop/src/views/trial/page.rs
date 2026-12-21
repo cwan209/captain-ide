@@ -9,6 +9,7 @@ use gpui_kit::{AppContext as _, Context, Entity, Subscription, Window};
 use super::req::Req;
 use super::state::{Notice, TrialState};
 use crate::store::Store;
+use crate::t;
 
 /// Task and run events seen by the store: trial events count as task events.
 pub(crate) fn moves(store: &Entity<Store>, cx: &gpui_kit::App) -> u64 {
@@ -62,9 +63,27 @@ impl TrialPage {
             title: String::new(),
             picking: None,
             custom: false,
-            reason: input("为什么选它（进任务日志）", window, cx),
-            variants: input("opus:high, sonnet:medium（最多 4 个）", window, cx),
-            budget: input("预算美元，比如 2", window, cx),
+            reason: input(
+                t!(
+                    "为什么选它（进任务日志）",
+                    "Why this one (goes to the task log)"
+                ),
+                window,
+                cx,
+            ),
+            variants: input(
+                t!(
+                    "opus:high, sonnet:medium（最多 4 个）",
+                    "opus:high, sonnet:medium (at most 4)"
+                ),
+                window,
+                cx,
+            ),
+            budget: input(
+                t!("预算美元，比如 2", "Budget in dollars, e.g. 2"),
+                window,
+                cx,
+            ),
             diff_ui: super::diffview::DiffUi::default(),
         }
     }
