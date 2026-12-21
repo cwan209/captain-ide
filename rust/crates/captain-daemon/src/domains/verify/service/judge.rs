@@ -225,7 +225,8 @@ impl Verify {
 
     pub(super) async fn stop_quietly(&self, run_id: &str) {
         match self.store.query(|c| c.run_get(run_id)) {
-            Ok(r) if r.run.state.is_live() => {
+            // A judging leader leads on; only verifier sessions end with their verdict.
+            Ok(r) if r.run.state.is_live() && r.run.role == RunRole::Verifier => {
                 let opts = StopOptions {
                     finished: true,
                     ..StopOptions::default()

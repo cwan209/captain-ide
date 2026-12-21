@@ -280,15 +280,20 @@ pub struct Harness {
 impl Harness {
     /// `repo`: the workspace is a git repository.
     pub async fn new(repo: bool) -> Self {
-        Self::build(repo, false).await
+        Self::build(repo, false, &[]).await
+    }
+
+    /// A git workspace and extra environment variables, such as a feature flag.
+    pub async fn with_vars(vars: &[(&str, &str)]) -> Self {
+        Self::build(true, false, vars).await
     }
 
     /// The workspace set inside Captain's home, a mistake the daemon must not build on.
     pub async fn workspace_in_home() -> Self {
-        Self::build(false, true).await
+        Self::build(false, true, &[]).await
     }
 
-    async fn build(repo: bool, in_home: bool) -> Self {
+    async fn build(repo: bool, in_home: bool, vars: &[(&str, &str)]) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let ws = if in_home {
             dir.path().join("home").join("ws")
@@ -301,7 +306,9 @@ impl Harness {
             std::fs::create_dir_all(&ws).unwrap();
         }
         let home = dir.path().join("home");
-        let rt = runtime_with(&home, &[("CAPTAIN_WORKSPACE", ws.to_str().unwrap())]);
+        let mut all = vec![("CAPTAIN_WORKSPACE", ws.to_str().unwrap())];
+        all.extend_from_slice(vars);
+        let rt = runtime_with(&home, &all);
         let store = store(&rt);
         rt.plug_scope(Arc::clone(&store) as _).unwrap();
         let runs = FakeRuns::new(&store);
