@@ -186,7 +186,7 @@ fn build_worktrees(rt: &Arc<Runtime>, store: &Arc<Store>) -> Arc<Worktrees> {
         worktrees_dir: rt.config.worktrees_dir.clone(),
         git_env: None,
         on_removed: crate::supervisor::trust::trust_revoker(
-            rt.config.var("HOME").map(std::path::PathBuf::from),
+            crate::supervisor::trust::claude_config_home(|k| rt.config.var(k)),
             rt.config.worktrees_dir.clone(),
             rt.config.backups_dir.clone(),
         ),

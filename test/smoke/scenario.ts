@@ -73,6 +73,12 @@ export const echoMessage = (s: Scenario) => s.echo.ask;
 export const answerPattern = (a: Answer) =>
   new RegExp(a.want.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
 
+/**
+ * The agent's own reply in Claude Code: its answer bullet, then the words. The bare answer is not
+ * enough: the task's acceptance ("answered part 1 with OTTER-7132") is on screen before it answers.
+ */
+export const replyPattern = (a: Answer) => new RegExp(`⏺\\s*${answerPattern(a).source}`, 'i');
+
 /** `capi … --json` wraps every answer in {ok, data}. */
 export const envelope = <T extends z.ZodType>(data: T) => z.object({ ok: z.literal(true), data });
 

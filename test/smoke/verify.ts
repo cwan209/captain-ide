@@ -73,13 +73,14 @@ export interface VerifyOutcome {
 }
 
 /**
- * Run a fresh `claude -p` in the report directory with only the Read tool. It runs with the real
- * HOME (Claude's login lives there) but without the person's settings, hooks or MCP servers.
+ * Run a fresh `claude -p` in the report directory with only the Read tool, without the person's
+ * settings, hooks or MCP servers. `env` is the run's own Claude config (CLAUDE_CONFIG_DIR and its
+ * token) when it has one, so the verifier's session stays out of the person's ~/.claude too.
  */
 export async function verify(
   reportDir: string,
   steps: readonly StepResult[],
-  opts: { claude: string; model: string; timeoutMs: number },
+  opts: { claude: string; model: string; timeoutMs: number; env?: Record<string, string> },
 ): Promise<VerifyOutcome> {
   const prompt = verifierPrompt(steps);
   const args = [
@@ -100,7 +101,11 @@ export async function verify(
   ];
   const out = await new Promise<{ code: number | null; stdout: string; stderr: string }>(
     (resolve) => {
-      const child = spawn(opts.claude, args, { cwd: reportDir, stdio: 'pipe' });
+      const child = spawn(opts.claude, args, {
+        cwd: reportDir,
+        stdio: 'pipe',
+        env: { ...process.env, ...opts.env },
+      });
       let stdout = '';
       let stderr = '';
       child.stdout.on('data', (d: Buffer) => (stdout += d.toString()));

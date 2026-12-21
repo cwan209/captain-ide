@@ -136,6 +136,9 @@ pub struct SandboxSpec {
     /// The daemon socket: the one Unix socket an agent may connect to.
     pub socket_path: String,
     pub user_home: String,
+    /// `$CLAUDE_CONFIG_DIR` when set: Claude's config moved out of `user_home`, as unwritable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_config_dir: Option<String>,
     /// The repository's common git directory: writable, its hooks and config not.
     pub git_common_dir: Option<String>,
     /// Git directories of local origins the run pushes to.
