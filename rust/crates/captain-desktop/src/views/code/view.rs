@@ -212,7 +212,7 @@ impl CodeView {
             _ => None,
         };
         let rows = self.rows().into_iter().enumerate().map(|(i, row)| {
-            let (label, meta, path, pending) = row_parts(row, plain);
+            let (label, meta, path, pending) = row_text(row, plain);
             let selected = path.is_some() && path == open;
             let label: SharedString = label.into();
             div()
@@ -393,9 +393,8 @@ fn no_repo_note() -> String {
     .to_owned()
 }
 
-/// A file row's label and counts, with the path it opens; a subtask not merged yet gives the task
-/// it goes to instead.
-fn row_parts(row: Row, plain: bool) -> (String, String, Option<String>, Option<String>) {
+/// A file row's label and grey line, the file it opens, or the subtask it goes to.
+fn row_text(row: Row, plain: bool) -> (String, String, Option<String>, Option<String>) {
     match row {
         Row::File {
             path,

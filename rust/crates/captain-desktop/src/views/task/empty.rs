@@ -14,6 +14,7 @@ use crate::store::model::{Data, Node};
 use crate::ui::tone::Tone;
 use crate::views::captain::trust::trust_ask;
 use crate::views::captain::view::captain_run;
+use crate::{t, tf};
 
 /// What the column says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,9 +41,11 @@ pub fn kind(data: &Data, node: Option<&Node>, queued: bool) -> Empty {
 /// Captain works through `capi`; the person reads only the title on the button.
 #[must_use]
 pub fn plan_request(data: &Data, root: &Node) -> Call {
-    let text = format!(
+    let text = tf!(
         "请给任务「{}」（{}）做计划：写进它的计划页，需要拆就拆成子任务，写好后交给我在「等你」里审。",
-        root.title, root.id
+        "Please plan task “{}” ({}): write it into its plan page, split it into subtasks if needed, and when done hand it to me for review in Needs you.",
+        root.title,
+        root.id
     );
     // Held at Claude's trust check, run.send to the held run was lost: captain.send keeps it.
     let live = captain_run(data).filter(|_| trust_ask(data).is_none());
@@ -50,12 +53,18 @@ pub fn plan_request(data: &Data, root: &Node) -> Call {
         Some(run) => Call::new(
             "run.send",
             json!({"id": run, "text": text}),
-            "已请 Captain 做计划：写好后在「计划」页和「等你」里审",
+            t!(
+                "已请 Captain 做计划：写好后在「计划」页和「等你」里审",
+                "Asked Captain to plan: review it on the Plan page and in Needs you when it's written"
+            ),
         ),
         None => Call::new(
             "captain.send",
             json!({"text": text}),
-            "已请 Captain 做计划（Captain 正在启动）：写好后在「计划」页和「等你」里审",
+            t!(
+                "已请 Captain 做计划（Captain 正在启动）：写好后在「计划」页和「等你」里审",
+                "Asked Captain to plan (Captain is starting): review it on the Plan page and in Needs you when it's written"
+            ),
         ),
     }
 }
@@ -76,7 +85,7 @@ pub fn view(
             .size_full()
             .p_4()
             .text_color(muted)
-            .child("排队中：agent 一启动，终端就接上")
+            .child(t!("排队中：agent 一启动，终端就接上", "Queued: the terminal attaches as soon as the agent starts"))
             .into_any_element(),
         Empty::Draft => v_flex()
             .id("term-draft")
@@ -87,15 +96,15 @@ pub fn view(
             .child(
                 div()
                     .text_color(muted)
-                    .child("这是草稿：先做计划，你在「计划」页批准后才会开始运行。"),
+                    .child(t!("这是草稿：先做计划，你在「计划」页批准后才会开始运行。", "This is a draft: it gets a plan first and only runs after you approve it on the Plan page.")),
             )
             .child(
                 div().child(
                     Button::new("task-plan-ask")
                         .label(if asked {
-                            "已请 Captain 做计划"
+                            t!("已请 Captain 做计划", "Asked Captain to plan")
                         } else {
-                            "让 Captain 做计划"
+                            t!("让 Captain 做计划", "Ask Captain to plan")
                         })
                         .primary()
                         .disabled(asked)
@@ -109,7 +118,7 @@ pub fn view(
             .size_full()
             .p_4()
             .text_color(muted)
-            .child("还没有运行：右键任务 → 启动运行")
+            .child(t!("还没有运行：右键任务 → 启动运行", "Not run yet: right-click the task → Start run"))
             .into_any_element(),
     }
 }
