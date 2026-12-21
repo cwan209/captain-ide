@@ -161,3 +161,27 @@ fn cards_follow_the_document_with_orphans_last() {
     d.threads[1].quote = "复用现有 `load` / **save**".into();
     assert_eq!(cards(&d)[1].quote, "复用现有 load / save");
 }
+
+/// Mac mini check: the bar signed a leader's note "agent" while its comments said 负责人.
+#[test]
+fn a_leaders_note_is_signed_as_in_its_comments() {
+    let mut d = data();
+    d.runs.insert(
+        "r_1".into(),
+        crate::views::plan::data::RunInfo {
+            id: "r_1".into(),
+            role: "leader".into(),
+            purpose: None,
+        },
+    );
+    d.reviews = vec![ReviewAsk {
+        id: "a_1".into(),
+        task_id: Some("t_r".into()),
+        kind: "plan_review".into(),
+        author: "run:r_1".into(),
+        body: "请审核\n---\n拆成三步".into(),
+        created_at: String::new(),
+    }];
+    let lines = bar(&d).unwrap_or_else(|| unreachable!()).lines;
+    assert!(lines.iter().any(|l| l == "负责人：拆成三步"), "{lines:?}");
+}

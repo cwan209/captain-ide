@@ -10,7 +10,7 @@ use gpui_kit::{
 
 use super::data::{Anchor, Comment, Field, Thread};
 use super::page::PlanPage;
-use super::page_tests::{calls, open, plan};
+use super::page_tests::{self, calls, open, plan};
 
 const MD_QUOTE: &str = "重试三次";
 
@@ -283,4 +283,53 @@ fn near_the_bottom_the_box_opens_above_the_words(cx: &mut TestAppContext) {
         );
     })
     .unwrap();
+}
+
+/// Mac mini check: a long thread opened at its top, so the newest answer sat below the fold.
+#[gpui_kit::test]
+fn a_long_thread_shows_its_newest_comment(cx: &mut TestAppContext) {
+    let (handle, page, _) = with_thread(cx);
+    let threads = cx.update(|cx| page.read(cx).data.threads.clone());
+    let long = |n: usize| {
+        let mut d = page_tests::plan();
+        d.threads = threads.clone();
+        d.threads[0].comments = (0..n)
+            .map(|i| {
+                comment(
+                    &format!("c_{i}"),
+                    "captain",
+                    &format!("第 {i} 条：{}", "很长的解释。".repeat(8)),
+                )
+            })
+            .collect();
+        d
+    };
+    let d = long(8);
+    cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("plan-card-th_1", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let newest_in_view = |cx: &mut TestAppContext, i: usize| {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            let pop = window.find("plan-pop-thread").bounds();
+            let last = window
+                .find(gpui_kit::SharedString::from(format!(
+                    "plan-pop-comment-{i}"
+                )))
+                .bounds();
+            last.bottom() <= pop.bottom() + px(1.) && last.top() >= pop.top() - px(1.)
+        })
+        .unwrap()
+    };
+    assert!(newest_in_view(cx, 7), "opened at the newest comment");
+    // Captain answers while the thread is open: the list follows it.
+    let d = long(9);
+    cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
+    cx.run_until_parked();
+    assert!(newest_in_view(cx, 8), "the new answer is in view");
 }
