@@ -63,7 +63,7 @@ impl CodeView {
             let n = task_events(store.read(cx));
             if n != this.seen {
                 this.seen = n;
-                this.refresh(cx);
+                this.refresh(false, cx);
             }
         })];
         let mut this = Self {
@@ -74,7 +74,7 @@ impl CodeView {
             seen: task_events(store.read(cx)),
             _subs: subs,
         };
-        this.refresh(cx);
+        this.refresh(false, cx);
         this
     }
 
@@ -83,7 +83,7 @@ impl CodeView {
         if self.task_id != task_id {
             task_id.clone_into(&mut self.task_id);
             self.shown = Shown::Nothing;
-            self.refresh(cx);
+            self.refresh(false, cx);
         }
     }
 
@@ -108,9 +108,11 @@ impl CodeView {
         .detach();
     }
 
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    /// `force`: the person clicked; files can change outside Captain (a commit, a file added
+    /// by hand) without any task event, so the list is asked again then (#684).
+    fn refresh(&mut self, force: bool, cx: &mut Context<Self>) {
         let now = Instant::now();
-        if !self.state.wants_diff(&self.task_id, now) {
+        if !force && !self.state.wants_diff(&self.task_id, now) {
             return;
         }
         self.state.asked(&self.task_id, now);
@@ -271,6 +273,7 @@ impl CodeView {
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(p) = path.clone() {
+                        this.refresh(true, cx);
                         this.open_file(p, cx);
                     } else if let Some(t) = pending.clone() {
                         nav::go(
