@@ -167,7 +167,11 @@ fn placeholder(thinking: &Thinking, cx: &App) -> AnyElement {
                         .aria_label(label.clone())
                         .text_xs()
                         .text_color(muted)
-                        .truncate()
+                        // The end is the file name, all that tells two steps apart in the
+                        // narrow panel (Mac mini 12/22).
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis_middle()
                         .child(label)
                 }))
                 .children(
