@@ -76,6 +76,12 @@ impl Conn {
             tf!("允许 {}", "Allows {}", self.auto_approve.join(", "))
         }
     }
+
+    /// More tools than one line of the row holds at a usual width, so the row offers 全部.
+    #[must_use]
+    pub fn tools_long(&self) -> bool {
+        self.auto_approve.len() > 3 || self.tools_text().chars().count() > 60
+    }
 }
 
 /// `connector.list`'s answer, checked against the protocol before it is trusted.
