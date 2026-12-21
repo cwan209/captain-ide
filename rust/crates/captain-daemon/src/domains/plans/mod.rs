@@ -5,6 +5,9 @@ pub mod check;
 pub mod comments;
 pub mod reviews;
 
+#[cfg(test)]
+mod comments_tests;
+
 use std::collections::{HashMap, HashSet};
 
 use captain_core::{TaskIntent, TaskNode};

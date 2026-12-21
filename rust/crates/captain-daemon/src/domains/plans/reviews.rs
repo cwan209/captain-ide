@@ -264,11 +264,12 @@ impl PlanReviews {
                 self.store
                     .command_as("system", |c, ctx| c.ask_answer(ctx, &ap))?;
                 // Without this Captain learns of the approval only by asking (Mac mini 12/17).
-                let text = format!(
+                let mut text = format!(
                     "The plan \"{}\" ({}) was approved. The scheduler and its leader start the work; do not start runs in it yourself. You hear from it again when the whole tree is done or blocked, a run fails, or a question is routed to you. No reply needed.",
                     task.task.title,
                     short_id(&task.task.id)
                 );
+                text.push_str(&self.comments.hand_over(&task.task.id));
                 if let Err(err) = self.rt.run_control().notify_captain(&text).await {
                     tracing::warn!(error = %err, "could not tell Captain a plan was approved");
                 }
