@@ -73,9 +73,13 @@ pub fn title(c: Option<&Captain>) -> Title {
 #[must_use]
 pub fn empty_text(d: &Data) -> String {
     if !d.connected {
-        return "没连上 Captain 后台（captaind）。它起来后这里会自动连上；一直连不上就在终端跑 \
-                `capi daemon status` 看看。"
-            .to_owned();
+        return t!(
+            "没连上 Captain 后台（captaind）。它起来后这里会自动连上；一直连不上就在终端跑 \
+             `capi daemon status` 看看。",
+            "Not connected to the Captain daemon (captaind). This connects by itself once it is \
+             up; if it never does, run `capi daemon status` in a terminal."
+        )
+        .to_owned();
     }
     let Some(c) = &d.captain else {
         return t!("正在读 Captain 的状态…", "Reading Captain's status…").to_owned();
@@ -86,9 +90,11 @@ pub fn empty_text(d: &Data) -> String {
             "Captain hasn't started. Say something below and it will start."
         )
         .to_owned(),
-        ("" | "off", Some(r)) => format!(
+        ("" | "off", Some(r)) => tf!(
             "Captain 上一次的会话已经结束（{}）。在下面说一句话会重新启动它；\
              一直起不来就看 ~/.captain/logs。",
+            "Captain's last session ended ({}). Say something below to start it again; if it \
+             never comes up, look in ~/.captain/logs.",
             ended(&r.state)
         ),
         ("headless", _) => t!(

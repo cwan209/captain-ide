@@ -141,8 +141,13 @@ impl Page {
                     url: url.clone(),
                     since: now,
                 });
-                let msg = "已在浏览器里打开登录页，登录完这里会自动变成已连接；\
-                           在别的设备登录的话，把登录后的地址粘贴回来";
+                let msg = t!(
+                    "已在浏览器里打开登录页，登录完这里会自动变成已连接；\
+                     在别的设备登录的话，把登录后的地址粘贴回来",
+                    "Opened the sign-in page in the browser; this turns connected by itself once \
+                     you sign in. If you sign in on another device, paste the address you land on \
+                     back here"
+                );
                 (msg.to_owned(), Some(url))
             }
             Act::Complete(_) => {

@@ -3,6 +3,11 @@
 //! `未连接：captaind is not running (ENOENT at …/captaind.sock)`).
 
 use crate::t;
+/// How the store's own start messages begin in Chinese (`store/live.rs`, `store/start.rs`):
+/// matched in either language, because the language may change while one is shown.
+const STARTING: &str = "正在启动"; // lang: as-is
+const CANNOT: &str = "无法"; // lang: as-is
+
 /// What the bar shows while offline, and the detail behind it (for the tooltip), if any.
 #[must_use]
 pub fn offline(error: Option<&str>) -> (String, Option<String>) {
@@ -12,9 +17,9 @@ pub fn offline(error: Option<&str>) -> (String, Option<String>) {
             None,
         );
     };
-    let short = if e.starts_with("正在启动") || e.starts_with("Starting captaind") {
+    let short = if e.starts_with(STARTING) || e.starts_with("Starting captaind") {
         return (e.to_owned(), None);
-    } else if e.starts_with("capi daemon") || e.starts_with("无法") || e.starts_with("Cannot") {
+    } else if e.starts_with("capi daemon") || e.starts_with(CANNOT) || e.starts_with("Cannot") {
         t!(
             "未连接：captaind 启动失败",
             "Offline: captaind failed to start"

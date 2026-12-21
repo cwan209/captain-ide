@@ -18,7 +18,7 @@ use crate::{t, tf};
 const GIVE_UP_AFTER: Duration = Duration::from_secs(300);
 
 /// What the client says when the daemon closed an attach without an `ended` frame.
-const LOST: &str = "captaind 断开了";
+const LOST: &str = "captaind 断开了"; // lang: as-is
 
 /// Where to attach again: the run, the connection options, and whether keys take it over.
 #[derive(Debug, Clone)]
