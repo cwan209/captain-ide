@@ -5,15 +5,18 @@
 //! verifier, who never saw the answer, returned partial.
 
 use captain_core::domains::tasks::{HistoryParams, TaskTreeParams};
-use captain_core::{AskKind, AskListParams, AskState, Core};
+use captain_core::{Ask, AskKind, AskListParams, AskState, Core};
 use captain_protocol::CaptainError;
 
 use crate::domains::policies::typed_input::TYPED_MARK;
+use crate::domains::text::clip;
 
 /// The task's own evidence lines, and the person's words to the agents of its tree.
 pub(super) struct Notes {
     pub evidence: Vec<String>,
     pub person: Vec<String>,
+    /// Commands the person refused to allow: they never ran.
+    pub refused: Vec<String>,
 }
 
 pub(super) fn notes(c: &Core, task_id: &str) -> Result<Notes, CaptainError> {
@@ -24,6 +27,7 @@ pub(super) fn notes(c: &Core, task_id: &str) -> Result<Notes, CaptainError> {
     })?;
     let mut evidence = Vec::new();
     let mut person = Vec::new();
+    let mut refused = Vec::new();
     for node in &tree.nodes {
         let t = &node.task;
         let own = t.id == task_id;
@@ -41,9 +45,15 @@ pub(super) fn notes(c: &Core, task_id: &str) -> Result<Notes, CaptainError> {
                 person.push(format!("- {on}{n}"));
             }
         }
-        person.extend(answers(c, &t.id)?.into_iter().map(|a| format!("- {on}{a}")));
+        let asks = answered(c, &t.id)?;
+        person.extend(answers(&asks).into_iter().map(|a| format!("- {on}{a}")));
+        refused.extend(refusals(&asks).into_iter().map(|r| format!("  - {on}{r}")));
     }
-    Ok(Notes { evidence, person })
+    Ok(Notes {
+        evidence,
+        person,
+        refused,
+    })
 }
 
 fn logged(c: &Core, task_id: &str) -> Result<Vec<String>, CaptainError> {
@@ -59,9 +69,9 @@ fn logged(c: &Core, task_id: &str) -> Result<Vec<String>, CaptainError> {
     .collect())
 }
 
-/// Questions an agent asked that the person answered in words, oldest first. A leader's answer
-/// is the agents deciding among themselves, not the person, so it does not count.
-fn answers(c: &Core, task_id: &str) -> Result<Vec<String>, CaptainError> {
+/// The task's asks the person answered, oldest first. A leader's answer is the agents deciding
+/// among themselves, not the person, so it does not count.
+fn answered(c: &Core, task_id: &str) -> Result<Vec<Ask>, CaptainError> {
     let page = c.ask_list(&AskListParams {
         state: Some(AskState::Answered),
         task_id: Some(task_id.to_owned()),
@@ -72,8 +82,14 @@ fn answers(c: &Core, task_id: &str) -> Result<Vec<String>, CaptainError> {
         .items
         .into_iter()
         .rev()
-        .filter(|a| matches!(a.kind, AskKind::Question | AskKind::Stuck))
         .filter(|a| a.closed_by.as_deref() == Some("user"))
+        .collect())
+}
+
+/// Questions an agent asked that the person answered in words.
+fn answers(asks: &[Ask]) -> Vec<String> {
+    asks.iter()
+        .filter(|a| matches!(a.kind, AskKind::Question | AskKind::Stuck))
         .filter_map(|a| {
             let answer = a
                 .answer
@@ -85,7 +101,24 @@ fn answers(c: &Core, task_id: &str) -> Result<Vec<String>, CaptainError> {
                 one_line(&a.body)
             ))
         })
-        .collect())
+        .collect()
+}
+
+/// Permission cards the person denied, with their reason if they gave one.
+fn refusals(asks: &[Ask]) -> Vec<String> {
+    asks.iter()
+        .filter(|a| a.kind == AskKind::Permission)
+        .filter_map(|a| {
+            let why = a.answer.as_deref()?.strip_prefix("deny")?;
+            let why = one_line(why.trim_start_matches(':'));
+            let what = clip(&one_line(&a.body), 300);
+            Some(if why.is_empty() {
+                what
+            } else {
+                format!("{what} (they said: {why})")
+            })
+        })
+        .collect()
 }
 
 fn one_line(s: &str) -> String {
@@ -194,5 +227,51 @@ mod tests {
         let b = brief(&h, &t);
         assert!(b.contains("is not the work's failure"), "{b}");
         assert!(b.contains("never estimate its result by hand"), "{b}");
+    }
+
+    /// Luke 12/21: "free disk space" passed though the sandbox had stopped every command, because
+    /// a criterion accepted "skipped, with the reason".
+    #[tokio::test]
+    async fn the_brief_never_passes_a_goal_whose_steps_did_not_run_and_lists_what_was_refused() {
+        let h = Harness::new(true).await;
+        let t = task(&h, None).await;
+        assert!(!brief(&h, &t).contains("The person refused"));
+        let run = h
+            .agent(captain_core::RunRole::Worker, Some(&t))
+            .run
+            .unwrap()
+            .id;
+        for (decision, body) in [
+            ("deny", "Bash: go clean -modcache"),
+            ("allow", "Bash: uv cache clean"),
+        ] {
+            let p = captain_core::CreateAskParams {
+                body: body.into(),
+                task_id: Some(t.clone()),
+                run_id: Some(run.clone()),
+                kind: Some(captain_core::AskKind::Permission),
+                route_to: Some("user".into()),
+                ..Default::default()
+            };
+            let ask = h
+                .store
+                .command_as("system", |c, ctx| c.ask_create(ctx, &p))
+                .unwrap()
+                .ask;
+            let d = serde_json::from_value(json!({"id": ask.id, "decision": decision})).unwrap();
+            h.store
+                .command_as("user", |c, ctx| c.ask_decide(ctx, &d))
+                .unwrap();
+        }
+        let b = brief(&h, &t);
+        assert!(
+            b.contains("the result is never pass, even if a criterion"),
+            "{b}"
+        );
+        assert!(
+            b.contains("refused these commands, so they never ran:\n  - Bash: go clean -modcache"),
+            "{b}"
+        );
+        assert!(!b.contains("uv cache clean"), "{b}");
     }
 }

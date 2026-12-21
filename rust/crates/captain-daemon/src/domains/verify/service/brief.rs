@@ -4,6 +4,9 @@ use super::{Verify, person};
 use captain_core::Task;
 use captain_protocol::CaptainError;
 
+/// The one judgement beyond the criteria: a task that did none of what it was for never passes.
+const GOAL_RULE: &str = "One check comes before the criteria: did the work do what the task is for, as its title and the goal of its brief say? When the steps that would have done it did not run (the sandbox blocked them, a permission was refused, a tool or service was missing, the worker skipped them), the goal is not reached and the result is never pass, even if a criterion or the brief accepts \"skipped\" or a report of what was blocked: record partial when a real part of the goal was reached, fail when none was, and start the summary with \"Goal not reached:\", naming each step that did not run and why. Only the person's own words, quoted in this brief, can drop a step. A task whose goal is to find something out reaches it by reporting what it found, and a step that had nothing to do (a cache already empty) did run. This is about steps that did not run, not about how well the goal was reached: that is what the criteria are for.";
+
 impl Verify {
     pub(super) fn brief(
         &self,
@@ -11,7 +14,14 @@ impl Verify {
         base_sha: Option<&str>,
         commands: &[String],
     ) -> Result<String, CaptainError> {
-        let (person::Notes { evidence, person }, task_brief) = self
+        let (
+            person::Notes {
+                evidence,
+                person,
+                refused,
+            },
+            task_brief,
+        ) = self
             .store
             .query(|c| Ok((person::notes(c, &task.id)?, c.task_brief(&task.id)?.brief)))?;
         let check = [
@@ -36,7 +46,15 @@ impl Verify {
             } else {
                 format!("- The worker's evidence:\n{}", evidence.join("\n"))
             },
+            if refused.is_empty() {
+                String::new()
+            } else {
+                format!("- The person refused these commands, so they never ran:\n{}", refused.join("\n"))
+            },
         ]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
         .join("\n");
         let report = [
             "## Report",
@@ -45,6 +63,9 @@ impl Verify {
             "Count the acceptance criteria: only the items the task lists as its acceptance criteria. The rest of the brief is context, not something to judge. For each, decide from what you read whether it holds. Then run exactly once:",
             "`capi verdict record --result <pass|partial|fail> --passed <criteria met> --total <criteria> --summary \"<one line per criterion that does not hold, with why; or: all N criteria hold>\"`",
             "pass = every criterion holds; partial = some do; fail = none do, or the work is missing.",
+            // Luke 12/21: "free disk space" passed with nothing freed. The sandbox had stopped every
+            // command, and the criteria accepted "skipped, with the reason".
+            GOAL_RULE,
             // Mac mini 12/17: each round a verifier found a new formatting nit, the leader added a
             // draft to fix it, and the root never passed.
             "Judge only what the criteria say. Style, formatting or wording a criterion does not ask for never lowers the result; mention it at the end of the summary as a note if it matters.",
