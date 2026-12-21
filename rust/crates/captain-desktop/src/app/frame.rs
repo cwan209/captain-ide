@@ -154,8 +154,9 @@ impl Frame {
             captain_client::env::COMPILED_BUILD_HASH,
             data.daemon_build.as_deref(),
         ) {
-            bar = bar.child(parts::quiet("outdated", note).on_click(|_, _, cx| {
-                if crate::store::start::reopen_after_quit().is_ok() {
+            bar = bar.child(parts::secondary("outdated", note, cx).on_click(|_, _, cx| {
+                let env = captain_client::Env::from_process();
+                if crate::store::start::reopen_after_quit(&env).is_ok() {
                     cx.quit();
                 }
             }));

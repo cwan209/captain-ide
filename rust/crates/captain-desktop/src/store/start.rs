@@ -120,19 +120,29 @@ pub fn own_bundle(exe: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// Opens the (replaced) bundle again once this process has quit: `open -n` now would bring this
-/// old instance forward. The caller quits right after.
-pub fn reopen_after_quit() -> Result<(), String> {
+/// Opens the (replaced) bundle again once this process has quit. `-n`: another old copy of the
+/// same bundle id may still run, and plain `open` would only bring that one forward. `open` passes
+/// no environment, so `CAPTAIN_HOME` goes along by `--env`, or a dev or demo home's app would come
+/// back on `~/.captain`. The caller quits right after.
+pub fn reopen_after_quit(env: &Env) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let app = own_bundle(&exe).ok_or_else(|| {
         t!("不是从 Captain.app 运行的", "Not running from Captain.app").to_owned()
     })?;
+    let home = env
+        .get("CAPTAIN_HOME")
+        .map(|h| format!("CAPTAIN_HOME={h}"))
+        .unwrap_or_default();
     Command::new("/bin/sh")
         .arg("-c")
-        .arg(r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec open "$2""#)
+        .arg(
+            r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done
+if [ -n "$3" ]; then exec open -n --env "$3" "$2"; else exec open -n "$2"; fi"#,
+        )
         .arg("reopen")
         .arg(std::process::id().to_string())
         .arg(&app)
+        .arg(home)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
