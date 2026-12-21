@@ -47,6 +47,10 @@ const OVER_BUDGET_SHARE: f64 = 0.98;
 /// How long a stopped variant gets to report its cost: 10 s in 100 ms steps.
 const WIND_DOWN_POLLS: u32 = 100;
 
+/// The verdict of a variant whose worker ended without changing anything since the trial's base.
+pub const NO_CHANGES: &str =
+    "the variant changed nothing: no commit or file differs from the trial's start";
+
 /// How a variant's work ended, from what was seen of its worker.
 #[must_use]
 pub fn classify(state: RunState, budget_hit: bool, cost: Option<f64>, cap: f64) -> TrialOutcome {
@@ -236,6 +240,19 @@ impl Trials {
                 .await;
         }
         let path = Path::new(&row.worktree_path);
+        let (files, _, _) = self.worktrees.diff_size(path, &full.trial.base_sha).await;
+        if files == 0 {
+            // Nothing to judge: a verifier shown a finished base would pass the empty work.
+            let judged = Judged {
+                result: VerdictResult::Fail,
+                passed: None,
+                total: None,
+                summary: NO_CHANGES.to_owned(),
+            };
+            return self
+                .end_variant(trial_id, k, outcome, TrialCommands::None, Some(judged))
+                .await;
+        }
         let repo = self.worktrees.repo_for(Some(&full.trial.task_id)).await?;
         let cfg = workspace_config::load(&self.rt.config.home);
         let commands = workspace_config::verify_commands_for(

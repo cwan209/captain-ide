@@ -77,6 +77,20 @@ pub fn verdict_label(v: Option<&Verify>) -> (String, Look) {
     }
 }
 
+/// A variant's verdict: `没改动` when the daemon failed it for changing nothing (no verifier ran, so
+/// no counts), else [`verdict_label`].
+#[must_use]
+pub fn variant_verdict_label(v: &Variant) -> (String, Look) {
+    let failed_bare = v
+        .verify
+        .as_ref()
+        .is_some_and(|x| x.verdict.as_deref() == Some("fail") && x.total.is_none());
+    if failed_bare && v.diff.as_ref().is_some_and(|d| d.files == 0) {
+        return (t!("没改动", "No changes").into(), Look::Caution);
+    }
+    verdict_label(v.verify.as_ref())
+}
+
 /// `$0.42`; small amounts keep a third decimal (a haiku variant costs cents).
 #[must_use]
 pub fn usd(amount: f64) -> String {
