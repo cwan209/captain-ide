@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::labels::usd;
 use super::model::{Estimate, Presets};
+use crate::{t, tf};
 
 /// §21.4: the daemon refuses more variants than this.
 pub const MAX_VARIANTS: usize = 4;
@@ -67,10 +68,18 @@ pub fn split_variants(s: &str) -> Result<Vec<String>, String> {
         .map(str::to_owned)
         .collect();
     if out.is_empty() {
-        return Err("至少写一个变体，比如 opus:high".into());
+        return Err(t!(
+            "至少写一个变体，比如 opus:high",
+            "Write at least one variant, e.g. opus:high"
+        )
+        .into());
     }
     if out.len() > MAX_VARIANTS {
-        return Err(format!("最多 {MAX_VARIANTS} 个变体，写了 {} 个", out.len()));
+        return Err(tf!(
+            "最多 {MAX_VARIANTS} 个变体，写了 {} 个",
+            "At most {MAX_VARIANTS} variants, you wrote {}",
+            out.len()
+        ));
     }
     let ok = |part: &str| {
         !part.is_empty()
@@ -82,7 +91,10 @@ pub fn split_variants(s: &str) -> Result<Vec<String>, String> {
         let mut parts = v.splitn(2, ':');
         !parts.all(ok)
     }) {
-        return Err(format!("看不懂「{bad}」：写成 模型 或 模型:effort"));
+        return Err(tf!(
+            "看不懂「{bad}」：写成 模型 或 模型:effort",
+            "Cannot read “{bad}”: write model or model:effort"
+        ));
     }
     Ok(out)
 }
@@ -94,14 +106,20 @@ pub fn refusal(spec: &Spec, presets: Option<&Presets>, e: &Estimate) -> Option<S
     if let (Some(b), Some(total)) = (budget, e.total_usd)
         && total > b
     {
-        return Some(format!("预估 ~{} 超过预算 {}，不跑", usd(total), usd(b)));
+        return Some(tf!(
+            "预估 ~{} 超过预算 {}，不跑",
+            "Estimate ~{} exceeds budget {}, not running",
+            usd(total),
+            usd(b)
+        ));
     }
     let remaining = presets.and_then(|p| p.remaining_usd)?;
     // The budget is what the trial may spend: that much has to be left.
     let need = budget.or(e.total_usd)?;
     (need > remaining).then(|| {
-        format!(
+        tf!(
             "24 小时内的试验额度只剩 {}，这次要 {}，不跑",
+            "Only {} left of the 24-hour trial allowance and this needs {}, not running",
             usd(remaining),
             usd(need)
         )
@@ -116,8 +134,15 @@ pub fn daemon_refusal(e: &CaptainError) -> String {
         let left = data
             .and_then(|d| d.get("remainingUsd"))
             .and_then(Value::as_f64)
-            .map_or(String::new(), |r| format!("（还剩 {}）", usd(r)));
-        return format!("24 小时内的试验额度用完了{left}，不跑");
+            .map_or(String::new(), |r| tf!("（还剩 {}）", " ({} left)", usd(r)));
+        return tf!(
+            "24 小时内的试验额度用完了{left}，不跑",
+            "The 24-hour trial allowance is used up{left}, not running"
+        );
     }
-    format!("daemon 不让跑：{}", e.body.message)
+    tf!(
+        "daemon 不让跑：{}",
+        "The daemon refused to run it: {}",
+        e.body.message
+    )
 }

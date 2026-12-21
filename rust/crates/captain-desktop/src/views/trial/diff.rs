@@ -1,6 +1,7 @@
 //! A variant's diff as the tab shows it: the file list from `trial.diff`, then each file's patch
 //! read one by one (the most [`DIFF_FILES`]), drawn with gpui-kit's diff view like the code tab.
 
+use crate::{t, tf};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -47,7 +48,10 @@ struct Answer {
 impl DiffView {
     #[must_use]
     pub fn title(a: u32, b: Option<u32>) -> String {
-        b.map_or_else(|| format!("#{a} 对比基线"), |b| format!("#{a} ↔ #{b}"))
+        b.map_or_else(
+            || tf!("#{a} 对比基线", "#{a} vs baseline"),
+            |b| format!("#{a} ↔ #{b}"),
+        )
     }
 
     /// The list answer; returns the paths whose patches to read next.
@@ -111,11 +115,11 @@ impl DiffView {
             .filter(|f| f.patch.is_none())
             .map(|f| {
                 let why = if f.binary {
-                    "二进制文件".to_owned()
+                    t!("二进制文件", "Binary file").to_owned()
                 } else if let Some(e) = &f.error {
-                    format!("读不了：{e}")
+                    tf!("读不了：{e}", "Cannot read: {e}")
                 } else {
-                    "文件太多，没读".to_owned()
+                    t!("文件太多，没读", "Too many files, not read").to_owned()
                 };
                 (f.path.clone(), why)
             })

@@ -9,6 +9,7 @@ use gpui_kit::{AnyElement, Context, Entity, IntoElement, TestSupportExt as _, di
 
 use super::page::TrialPage;
 use crate::ui::tone::Tone;
+use crate::{t, tf};
 
 /// Tall enough for a screenful of patch; the tab itself scrolls past it.
 const DIFF_H: f32 = 520.0;
@@ -51,8 +52,12 @@ impl TrialPage {
                 self.diff_ui.state = Some(cx.new(|cx| DiffState::new(files, cx).with_mode(mode)));
             }
             Err(e) => {
-                self.diff_ui.error =
-                    Some(format!("diff 读不懂：第 {} 行 {}", e.line(), e.message()));
+                self.diff_ui.error = Some(tf!(
+                    "diff 读不懂：第 {} 行 {}",
+                    "Could not read the diff: line {} {}",
+                    e.line(),
+                    e.message()
+                ));
             }
         }
     }
@@ -84,29 +89,29 @@ pub(super) fn render(page: &TrialPage, cx: &mut Context<TrialPage>) -> Option<An
     let split = ui.mode.unwrap_or(DiffMode::Split) == DiffMode::Split;
     let head = h_flex()
         .gap_2()
-        .child(div().text_lg().child(format!("改动 {}", d.title)))
+        .child(div().text_lg().child(tf!("改动 {}", "Changes {}", d.title)))
         .when(d.truncated, |h| {
             h.child(
                 div()
                     .text_sm()
                     .text_color(Tone::Caution.hsla(cx))
-                    .child("太长，已截断"),
+                    .child(t!("太长，已截断", "Too long, truncated")),
             )
         })
         .child(div().flex_1())
         .child(
             Button::new("diff-mode")
                 .label(if split {
-                    "统一视图"
+                    t!("统一视图", "Unified")
                 } else {
-                    "并排视图"
+                    t!("并排视图", "Side by side")
                 })
                 .ghost()
                 .on_click(cx.listener(|p, _, _, cx| p.toggle_diff_mode(cx))),
         )
         .child(
             Button::new("diff-close")
-                .label("关闭")
+                .label(t!("关闭", "Close"))
                 .ghost()
                 .on_click(cx.listener(|p, _, _, cx| {
                     p.state.close_diff();
@@ -120,9 +125,16 @@ pub(super) fn render(page: &TrialPage, cx: &mut Context<TrialPage>) -> Option<An
         .filter(|f| f.patch.is_some() || f.error.is_some())
         .count();
     let body = if !d.ready() {
-        muted(format!("读取中… {read}/{}", d.files.len().max(1)), cx)
+        muted(
+            tf!(
+                "读取中… {read}/{}",
+                "Loading… {read}/{}",
+                d.files.len().max(1)
+            ),
+            cx,
+        )
     } else if d.files.is_empty() {
-        muted("没有改动".into(), cx)
+        muted(t!("没有改动", "No changes").into(), cx)
     } else if let Some(e) = &ui.error {
         muted(e.clone(), cx)
     } else if let Some(state) = &ui.state {
@@ -146,7 +158,7 @@ pub(super) fn render(page: &TrialPage, cx: &mut Context<TrialPage>) -> Option<An
             .children(
                 unshown
                     .into_iter()
-                    .map(|(p, why)| muted(format!("{p}（{why}）"), cx)),
+                    .map(|(p, why)| muted(tf!("{p}（{why}）", "{p} ({why})"), cx)),
             )
             .into_any_element(),
     )
