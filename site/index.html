@@ -1,0 +1,559 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>capi: the Captain command line</title>
+    <meta
+      name="description"
+      content="capi drives Captain, a task-first agent IDE, from the command line. Every action in the app is a capi command, so scripts and agents can drive it too."
+    />
+    <style>
+      :root {
+        --bg: #0f1115;
+        --panel: #171a21;
+        --line: #262a33;
+        --text: #e6e8ec;
+        --muted: #9aa1ad;
+        --accent: #7cc4ff;
+        --ok: #7ad49a;
+        --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-behavior: smooth;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font:
+          16px/1.6 -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          'PingFang SC',
+          'Noto Sans',
+          sans-serif;
+      }
+      a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+      a:hover {
+        text-decoration: underline;
+      }
+      header.top {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        background: rgba(15, 17, 21, 0.9);
+        backdrop-filter: blur(6px);
+        border-bottom: 1px solid var(--line);
+      }
+      .wrap {
+        max-width: 960px;
+        margin: 0 auto;
+        padding: 0 24px;
+      }
+      nav {
+        display: flex;
+        align-items: center;
+        gap: 20px;
+        height: 52px;
+        font-size: 14px;
+      }
+      nav .brand {
+        font-family: var(--mono);
+        font-weight: 700;
+        color: var(--text);
+        margin-right: auto;
+      }
+      nav a:not(.brand) {
+        color: var(--muted);
+      }
+      .hero {
+        padding: 72px 0 40px;
+      }
+      .hero h1 {
+        font-size: 44px;
+        line-height: 1.15;
+        margin: 0 0 16px;
+        letter-spacing: -0.02em;
+      }
+      .hero h1 code {
+        color: var(--accent);
+      }
+      .hero p.lead {
+        font-size: 19px;
+        color: var(--muted);
+        max-width: 680px;
+        margin: 0 0 28px;
+      }
+      .buttons {
+        display: flex;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .btn {
+        display: inline-block;
+        padding: 10px 18px;
+        border-radius: 8px;
+        border: 1px solid var(--line);
+        color: var(--text);
+        font-size: 15px;
+      }
+      .btn.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #0b0d10;
+        font-weight: 600;
+      }
+      .btn:hover {
+        text-decoration: none;
+        filter: brightness(1.1);
+      }
+      section {
+        padding: 40px 0;
+        border-top: 1px solid var(--line);
+      }
+      h2 {
+        font-size: 26px;
+        margin: 0 0 8px;
+      }
+      h3 {
+        font-size: 17px;
+        margin: 24px 0 8px;
+      }
+      p.sub {
+        color: var(--muted);
+        margin: 0 0 20px;
+      }
+      code {
+        font-family: var(--mono);
+        font-size: 0.92em;
+      }
+      :not(pre) > code {
+        white-space: nowrap;
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        padding: 1px 5px;
+      }
+      pre {
+        position: relative;
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 16px 18px;
+        overflow-x: auto;
+        font-family: var(--mono);
+        font-size: 14px;
+        line-height: 1.55;
+        margin: 0 0 16px;
+      }
+      pre .c {
+        color: var(--muted);
+      }
+      pre .p {
+        color: var(--ok);
+        user-select: none;
+      }
+      .copy {
+        position: absolute;
+        top: 8px;
+        right: 8px;
+        background: var(--bg);
+        color: var(--muted);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        font-size: 12px;
+        padding: 3px 8px;
+        cursor: pointer;
+      }
+      .note {
+        border-left: 3px solid var(--accent);
+        background: var(--panel);
+        padding: 12px 16px;
+        border-radius: 0 8px 8px 0;
+        color: var(--muted);
+        font-size: 15px;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+        gap: 16px;
+      }
+      .card {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 16px 18px;
+      }
+      .card h3 {
+        margin: 0 0 6px;
+        font-family: var(--mono);
+        font-size: 15px;
+        color: var(--accent);
+      }
+      .card p {
+        margin: 0;
+        color: var(--muted);
+        font-size: 14.5px;
+      }
+      ol.steps {
+        padding-left: 22px;
+      }
+      ol.steps li {
+        margin-bottom: 18px;
+      }
+      ol.steps li > strong {
+        display: block;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 14.5px;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 7px 10px;
+        border-bottom: 1px solid var(--line);
+        vertical-align: top;
+      }
+      th {
+        color: var(--muted);
+        font-weight: 500;
+      }
+      figure {
+        margin: 24px 0 0;
+      }
+      figure img {
+        width: 100%;
+        border-radius: 10px;
+        border: 1px solid var(--line);
+        display: block;
+      }
+      figcaption {
+        color: var(--muted);
+        font-size: 14px;
+        margin-top: 8px;
+      }
+      footer {
+        border-top: 1px solid var(--line);
+        padding: 32px 0 48px;
+        color: var(--muted);
+        font-size: 14px;
+      }
+      @media (max-width: 640px) {
+        .hero h1 {
+          font-size: 32px;
+        }
+        nav a.hide-sm {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="top">
+      <div class="wrap">
+        <nav>
+          <a class="brand" href="#">capi</a>
+          <a href="#install">Install</a>
+          <a class="hide-sm" href="#flow">How it works</a>
+          <a href="#commands">Commands</a>
+          <a class="hide-sm" href="#agents">For agents</a>
+          <a href="https://github.com/cwan209/captain-ide">GitHub</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <div class="hero">
+        <h1><code>capi</code> drives Captain from your terminal.</h1>
+        <p class="lead">
+          Captain is a task-first agent IDE for one person. You say what you want, Captain splits it
+          into a task tree, you review the plan, and agents do each task in its own git worktree.
+          <code>capi</code> is its command line: every action in the app is a <code>capi</code>
+          command, so you, your scripts and your agents all drive the same thing.
+        </p>
+        <div class="buttons">
+          <a class="btn primary" href="#install">Install</a>
+          <a class="btn" href="https://github.com/cwan209/captain-ide">Source on GitHub</a>
+          <a class="btn" href="https://github.com/cwan209/captain-ide/releases/latest"
+            >Latest release</a
+          >
+        </div>
+      </div>
+
+      <section id="why">
+        <h2>What you get</h2>
+        <p class="sub">
+          A background daemon owns every agent, so closing a window never stops the work.
+          <code>capi</code> talks to that daemon.
+        </p>
+        <div class="grid">
+          <div class="card">
+            <h3>Task trees</h3>
+            <p>Work is a tree of tasks with briefs, acceptance criteria and dependencies.</p>
+          </div>
+          <div class="card">
+            <h3>A worktree per task</h3>
+            <p>
+              Each agent works on its own branch. Done subtasks merge into their parent; a passing
+              tree opens a draft PR.
+            </p>
+          </div>
+          <div class="card">
+            <h3>Plans you review</h3>
+            <p>
+              Comment on the plan, have a checker agent review the split, then approve it in one
+              step.
+            </p>
+          </div>
+          <div class="card">
+            <h3>Needs you</h3>
+            <p>Permission requests and questions from agents queue up in one place to answer.</p>
+          </div>
+          <div class="card">
+            <h3>Cost and time reports</h3>
+            <p>Where each task's time, tokens and money went, step by step.</p>
+          </div>
+          <div class="card">
+            <h3>Model trials</h3>
+            <p>Run one task with several models side by side and keep the best result.</p>
+          </div>
+        </div>
+        <figure>
+          <img
+            src="images/desktop-01-home.png"
+            alt="Captain.app home: tasks on the left, what needs you in the middle, Captain on the right"
+            loading="lazy"
+          />
+          <figcaption>
+            The same daemon behind Captain.app, the macOS desktop app. Agents are Claude Code; the
+            UI text is Chinese for now.
+          </figcaption>
+        </figure>
+      </section>
+
+      <section id="install">
+        <h2>Install</h2>
+        <p class="sub">
+          macOS (Apple Silicon or Intel) and Linux x64. You need
+          <a href="https://docs.claude.com/en/docs/claude-code">Claude Code</a> installed and signed
+          in.
+        </p>
+        <pre><button class="copy" type="button">copy</button><code><span class="p">$ </span>curl -fsSLO https://github.com/cwan209/captain-ide/releases/latest/download/install.sh
+<span class="p">$ </span>less install.sh &amp;&amp; sh install.sh --workspace ~/repos</code></pre>
+        <p>
+          The installer checks the release signature, then puts everything under
+          <code>~/.captain</code> and <code>~/.local/bin/capi</code>. No sudo, no Node.
+          <code>--workspace</code> is the folder that holds the repositories Captain works in.
+        </p>
+        <pre><button class="copy" type="button">copy</button><code><span class="p">$ </span>capi doctor        <span class="c"># check the install, with a fix for each problem</span>
+<span class="p">$ </span>capi status        <span class="c"># is the daemon up, which runs are live</span>
+<span class="p">$ </span>capi self-update   <span class="c"># move to the newest signed release</span></code></pre>
+        <p class="note">
+          The latest release installs the CLI and the daemon. The desktop app, Captain.app, is not
+          in a published release yet: build it from source as the
+          <a href="https://github.com/cwan209/captain-ide#install">README</a> describes.
+        </p>
+      </section>
+
+      <section id="flow">
+        <h2>How a task goes</h2>
+        <p class="sub">The same steps you would take in the app, from the shell.</p>
+        <ol class="steps">
+          <li>
+            <strong>Ask Captain.</strong> Captain is the coordinating agent. Tell it what you want;
+            for anything non-trivial it drafts a task tree.
+            <pre><code><span class="p">$ </span>capi captain send "Add CSV export to the report page"</code></pre>
+          </li>
+          <li>
+            <strong>Review the plan.</strong> Read the generated plan, comment on it, have a checker
+            agent look at the split, then approve.
+            <pre><code><span class="p">$ </span>capi plan show &lt;task&gt;
+<span class="p">$ </span>capi plan check &lt;task&gt;
+<span class="p">$ </span>capi plan approve &lt;task&gt; --expect-version &lt;n&gt;</code></pre>
+          </li>
+          <li>
+            <strong>Agents work.</strong> Each task gets a real Claude Code terminal in its own
+            worktree. Watch it, or step in.
+            <pre><code><span class="p">$ </span>capi task tree                 <span class="c"># the whole tree with state and badges</span>
+<span class="p">$ </span>capi run screen &lt;run&gt;          <span class="c"># an agent's screen as text</span>
+<span class="p">$ </span>capi run attach &lt;run&gt;          <span class="c"># its live terminal here (Ctrl+] detaches)</span></code></pre>
+          </li>
+          <li>
+            <strong>Answer what needs you.</strong> Questions and permission requests wait for you.
+            <pre><code><span class="p">$ </span>capi ask list
+<span class="p">$ </span>capi ask answer &lt;ask&gt; --text "Yes, keep the old format too"</code></pre>
+          </li>
+          <li>
+            <strong>Check the result.</strong> A verifier checks each task against its acceptance
+            criteria. Then see what changed and what it cost.
+            <pre><code><span class="p">$ </span>capi code diff &lt;task&gt;
+<span class="p">$ </span>capi task report &lt;task&gt;       <span class="c"># time, tokens and cost per step</span></code></pre>
+          </li>
+        </ol>
+        <p>
+          <code>capi &lt;noun&gt; &lt;verb&gt; --help</code> gives the exact arguments of any
+          command.
+        </p>
+      </section>
+
+      <section id="commands">
+        <h2>Commands</h2>
+        <p class="sub"><code>capi help</code> lists all of them. The main groups:</p>
+        <table>
+          <tr>
+            <th>group</th>
+            <th>what it covers</th>
+          </tr>
+          <tr>
+            <td><code>task</code></td>
+            <td>create, change, move, block, archive and delete tasks; tree, history, report</td>
+          </tr>
+          <tr>
+            <td><code>plan</code></td>
+            <td>show, check, submit and approve a plan; pick between plan options</td>
+          </tr>
+          <tr>
+            <td><code>run</code></td>
+            <td>start, stop, send to, take over and replay agent runs; run costs</td>
+          </tr>
+          <tr>
+            <td><code>ask</code></td>
+            <td>questions and permission requests: list, answer, decide, route</td>
+          </tr>
+          <tr>
+            <td><code>captain</code></td>
+            <td>talk to Captain, its status and history, checkpoints</td>
+          </tr>
+          <tr>
+            <td><code>code</code></td>
+            <td>a task's diff, files, search</td>
+          </tr>
+          <tr>
+            <td><code>comment</code></td>
+            <td>comment threads on quoted plan text</td>
+          </tr>
+          <tr>
+            <td><code>trial</code></td>
+            <td>run one task with several models, compare, pick, see stats</td>
+          </tr>
+          <tr>
+            <td><code>wiki</code></td>
+            <td>specs and decisions, linked to the tasks that use or made them</td>
+          </tr>
+          <tr>
+            <td><code>connector</code></td>
+            <td>
+              MCP servers such as Jira, Confluence and Slack; the daemon signs in, agents never see
+              a token
+            </td>
+          </tr>
+          <tr>
+            <td><code>browser</code></td>
+            <td>a shared Chrome for a task tree's agents, with host allowlists and take-over</td>
+          </tr>
+          <tr>
+            <td><code>source</code>, <code>watch</code></td>
+            <td>poll GitHub PRs and other sources; subscribe tasks to their events</td>
+          </tr>
+          <tr>
+            <td><code>repo</code>, <code>repos</code></td>
+            <td>the repositories in the workspace; make a new one</td>
+          </tr>
+          <tr>
+            <td><code>daemon</code>, <code>db</code>, <code>doctor</code></td>
+            <td>run and manage the daemon, back up the database, check the install</td>
+          </tr>
+        </table>
+      </section>
+
+      <section id="agents">
+        <h2>Made for scripts and agents</h2>
+        <p class="sub">
+          Captain's own agents use <code>capi</code> to do their work, so it is built to be called
+          by a program.
+        </p>
+        <div class="grid">
+          <div class="card">
+            <h3>--json</h3>
+            <p>
+              Every command answers <code>{ok, data}</code> or <code>{ok: false, error}</code>.
+              <code>--fields</code> trims the output.
+            </p>
+          </div>
+          <div class="card">
+            <h3>Exit codes</h3>
+            <p>
+              2 usage, 3 not found, 4 conflict, 5 forbidden, 6 daemon down, 7 invalid params, 8
+              timed out, 9 needs <code>--yes</code>.
+            </p>
+          </div>
+          <div class="card">
+            <h3>Safe writes</h3>
+            <p>
+              <code>task set</code> needs the version you read, <code>--dry-run</code> previews,
+              <code>--idempotency-key</code> makes retries safe.
+            </p>
+          </div>
+          <div class="card">
+            <h3>Roles</h3>
+            <p>
+              <code>capi whoami</code> says who is calling and what it may do. A worker can only
+              touch its own task.
+            </p>
+          </div>
+        </div>
+        <h3>Wait instead of polling</h3>
+        <pre><code><span class="p">$ </span>capi wait --any '&lt;json&gt;'      <span class="c"># returns when any condition holds, at most 90 s</span>
+<span class="p">$ </span>capi events tail --since &lt;seq&gt;  <span class="c"># every change, by sequence number</span></code></pre>
+        <h3>MCP server for other AI clients</h3>
+        <p>
+          Captain is also an MCP server. Issue a scoped token with
+          <code>capi token create</code>, then point a client at the daemon, or at
+          <code>capi mcp</code> over stdio. See
+          <a href="https://github.com/cwan209/captain-ide/blob/main/docs/MCP.md">docs/MCP.md</a>.
+        </p>
+      </section>
+
+      <section id="status">
+        <h2>Status</h2>
+        <p>
+          Early. A personal tool in daily use by its author. Agents are Claude Code. The main UI is
+          Captain.app on macOS; <code>capi</code> runs on macOS and Linux and is maintained along
+          with it. The older <code>capi tui</code> and <code>capi open</code> still ship but get no
+          new work.
+        </p>
+      </section>
+    </main>
+
+    <footer>
+      <div class="wrap">
+        <a href="https://github.com/cwan209/captain-ide">github.com/cwan209/captain-ide</a> ·
+        <a href="https://github.com/cwan209/captain-ide/blob/main/LICENSE">Apache License 2.0</a>
+      </div>
+    </footer>
+
+    <script>
+      for (const btn of document.querySelectorAll('.copy')) {
+        btn.addEventListener('click', async () => {
+          const text = btn.nextElementSibling.textContent.replace(/^\$ /gm, '');
+          try {
+            await navigator.clipboard.writeText(text);
+            btn.textContent = 'copied';
+          } catch {
+            btn.textContent = 'select and copy';
+          }
+          setTimeout(() => (btn.textContent = 'copy'), 1500);
+        });
+      }
+    </script>
+  </body>
+</html>
