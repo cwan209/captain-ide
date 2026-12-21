@@ -1,40 +1,103 @@
-//! The terminal column when there is no run to show: queued, a draft waiting for its plan, or a
-//! task nobody started. A draft gets one primary action (#589): nothing plans a 先做计划 task by
-//! itself, Captain writes plans, so the button asks Captain to plan this tree.
+//! The terminal column when there is no run to show: queued, a draft, or a task nobody started.
+//! A draft is in one of three states (#589, Luke 12/21): its plan is written (subtasks under it,
+//! or a review waiting) and the only thing left is to review and approve it; someone is writing
+//! it; or nobody has been asked yet. Only the last one offers to ask for a plan.
 
-use gpui_kit::component::Disableable as _;
+use std::time::Instant;
+
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, TestSupportExt as _, div};
+use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, div};
 use serde_json::json;
 
 use super::menu::calls::Call;
-use crate::store::model::{Data, Node};
+use crate::store::model::{Data, Node, ago};
 use crate::ui::tone::Tone;
 use crate::views::captain::trust::trust_ask;
 use crate::views::captain::view::captain_run;
 use crate::{t, tf};
 
 /// What the column says.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Empty {
     Queued,
-    /// The tree is still a draft: its plan comes first.
-    Draft,
+    Draft(Draft),
     Idle,
 }
 
+/// Where a draft tree's plan stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Draft {
+    /// Written: `subtasks` under the root, `review` when a plan review waits in Needs you.
+    Ready {
+        subtasks: usize,
+        review: bool,
+    },
+    /// Asked for from this page `secs` ago, nothing written yet.
+    Planning {
+        secs: u64,
+    },
+    NoPlan,
+}
+
+/// `asked` is when this page asked for the plan, if it did.
 #[must_use]
-pub fn kind(data: &Data, node: Option<&Node>, queued: bool) -> Empty {
-    let root = node.and_then(|n| data.node(data.root_of(&n.id)));
+pub fn kind(data: &Data, node: Option<&Node>, queued: bool, asked: Option<Instant>) -> Empty {
+    let Some(root) = node.and_then(|n| data.node(data.root_of(&n.id))) else {
+        return Empty::Idle;
+    };
     if queued {
         Empty::Queued
-    } else if root.is_some_and(|r| r.phase == "draft") || node.is_some_and(|n| n.phase == "draft") {
-        Empty::Draft
+    } else if root.phase == "draft" || node.is_some_and(|n| n.phase == "draft") {
+        Empty::Draft(draft(data, root, asked))
     } else {
         Empty::Idle
     }
+}
+
+fn draft(data: &Data, root: &Node, asked: Option<Instant>) -> Draft {
+    let subtasks = data.children(&root.id).count();
+    let review = data.asks().any(|a| {
+        a.kind == "plan_review"
+            && a.task_id
+                .as_deref()
+                .is_some_and(|t| data.root_of(t) == root.id)
+    });
+    if subtasks > 0 || review {
+        Draft::Ready { subtasks, review }
+    } else if let Some(at) = asked {
+        Draft::Planning {
+            secs: at.elapsed().as_secs(),
+        }
+    } else {
+        Draft::NoPlan
+    }
+}
+
+/// What a draft with its plan written says.
+fn ready_line(subtasks: usize, review: bool) -> String {
+    let what = if subtasks > 0 {
+        tf!(
+            "计划已写好：{} 个子任务。",
+            "The plan is written: {} subtasks. ",
+            subtasks
+        )
+    } else {
+        t!("计划已写好。", "The plan is written. ").to_string()
+    };
+    let next = if review {
+        t!(
+            "它在「等你」里等你审阅：看过、批准后才开始运行。",
+            "It waits for your review in Needs you: nothing runs until you approve it."
+        )
+    } else {
+        t!(
+            "到「计划」页看过、批准后才开始运行。",
+            "Review it on the Plan page; nothing runs until you approve it."
+        )
+    };
+    format!("{what}{next}")
 }
 
 /// The words to Captain, into its live terminal or starting it. They name the task's id because
@@ -69,12 +132,11 @@ pub fn plan_request(data: &Data, root: &Node) -> Call {
     }
 }
 
-/// The column's element; `on_plan` runs when the draft's button is pressed, which is off once
-/// `asked`.
+/// The column's element. `on_plan` asks for the plan, `on_review` opens the Plan tab.
 pub fn view(
     empty: Empty,
-    asked: bool,
     on_plan: impl Fn(&mut App) + 'static,
+    on_review: impl Fn(&mut App) + 'static,
     cx: &App,
 ) -> AnyElement {
     let muted = Tone::Muted.hsla(cx);
@@ -85,40 +147,71 @@ pub fn view(
             .size_full()
             .p_4()
             .text_color(muted)
-            .child(t!("排队中：agent 一启动，终端就接上", "Queued: the terminal attaches as soon as the agent starts"))
+            .child(t!(
+                "排队中：agent 一启动，终端就接上",
+                "Queued: the terminal attaches as soon as the agent starts"
+            ))
             .into_any_element(),
-        Empty::Draft => v_flex()
-            .id("term-draft")
-            .test_support()
-            .size_full()
-            .p_4()
-            .gap_3()
-            .child(
-                div()
-                    .text_color(muted)
-                    .child(t!("这是草稿：先做计划，你在「计划」页批准后才会开始运行。", "This is a draft: it gets a plan first and only runs after you approve it on the Plan page.")),
-            )
-            .child(
-                div().child(
-                    Button::new("task-plan-ask")
-                        .label(if asked {
-                            t!("已请 Captain 做计划", "Asked Captain to plan")
-                        } else {
-                            t!("让 Captain 做计划", "Ask Captain to plan")
-                        })
-                        .primary()
-                        .disabled(asked)
-                        .on_click(move |_, _, cx| on_plan(cx)),
+        Empty::Draft(state) => {
+            let (line, button) = match state {
+                Draft::Ready { subtasks, review } => (
+                    ready_line(subtasks, review),
+                    Some(
+                        Button::new("task-plan-review")
+                            .label(t!("审阅计划", "Review plan"))
+                            .primary()
+                            .on_click(move |_, _, cx| on_review(cx)),
+                    ),
                 ),
-            )
-            .into_any_element(),
+                Draft::Planning { secs } => (
+                    tf!(
+                        "Captain 正在写计划（{}请的）。写好后子任务会出现在侧栏，到「计划」页审阅、批准后才运行。",
+                        "Captain is writing the plan (asked {}). The subtasks show in the sidebar when it's done; review and approve it on the Plan page before anything runs.",
+                        ago(i64::try_from(secs).unwrap_or(i64::MAX))
+                    ),
+                    None,
+                ),
+                Draft::NoPlan => (
+                    t!(
+                        "这是草稿，还没有计划。先做计划，你在「计划」页批准后才会开始运行。",
+                        "This is a draft with no plan yet. It gets a plan first and only runs after you approve it on the Plan page."
+                    )
+                    .to_string(),
+                    Some(
+                        Button::new("task-plan-ask")
+                            .label(t!("让 Captain 做计划", "Ask Captain to plan"))
+                            .primary()
+                            .on_click(move |_, _, cx| on_plan(cx)),
+                    ),
+                ),
+            };
+            v_flex()
+                .id("term-draft")
+                .test_support()
+                .size_full()
+                .p_4()
+                .gap_3()
+                .child(
+                    div()
+                        .id("term-draft-line")
+                        .test_support()
+                        .aria_label(SharedString::from(line.clone()))
+                        .text_color(muted)
+                        .child(line),
+                )
+                .children(button.map(|b| div().child(b)))
+                .into_any_element()
+        }
         Empty::Idle => div()
             .id("term-empty")
             .test_support()
             .size_full()
             .p_4()
             .text_color(muted)
-            .child(t!("还没有运行：右键任务 → 启动运行", "Not run yet: right-click the task → Start run"))
+            .child(t!(
+                "还没有运行：右键任务 → 启动运行",
+                "Not run yet: right-click the task → Start run"
+            ))
             .into_any_element(),
     }
 }
@@ -160,6 +253,61 @@ mod tests {
                 .as_str()
                 .unwrap_or_default()
                 .contains("t_1")
+        );
+    }
+
+    fn draft_root() -> Data {
+        let mut d = Data::default();
+        d.nodes.push(Node {
+            id: "t_1".into(),
+            title: "KV 缓存".into(),
+            phase: "draft".into(),
+            ..Node::default()
+        });
+        d
+    }
+
+    #[test]
+    fn a_draft_says_where_its_plan_stands() {
+        let mut d = draft_root();
+        let root = d.node("t_1").cloned();
+        assert_eq!(
+            kind(&d, root.as_ref(), false, None),
+            Empty::Draft(Draft::NoPlan)
+        );
+        assert!(matches!(
+            kind(&d, root.as_ref(), false, Some(Instant::now())),
+            Empty::Draft(Draft::Planning { .. })
+        ));
+        // A review waiting counts as written, even for a one-step plan with no subtasks.
+        d.loose_asks.push(Ask {
+            id: "a_p".into(),
+            task_id: Some("t_1".into()),
+            kind: "plan_review".into(),
+            state: "open".into(),
+            ..Ask::default()
+        });
+        assert_eq!(
+            kind(&d, root.as_ref(), false, Some(Instant::now())),
+            Empty::Draft(Draft::Ready {
+                subtasks: 0,
+                review: true
+            })
+        );
+        d.loose_asks.clear();
+        d.nodes.push(Node {
+            id: "t_2".into(),
+            parent_id: Some("t_1".into()),
+            phase: "draft".into(),
+            ..Node::default()
+        });
+        let child = d.node("t_2").cloned();
+        assert_eq!(
+            kind(&d, child.as_ref(), false, None),
+            Empty::Draft(Draft::Ready {
+                subtasks: 1,
+                review: false
+            })
         );
     }
 }

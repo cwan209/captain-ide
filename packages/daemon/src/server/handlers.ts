@@ -104,6 +104,8 @@ export const PENDING: readonly MethodName[] = [
   'token.create',
   'token.list',
   'token.revoke',
+  // Open-in-editor (1.30) is Rust only.
+  'code.dir',
 ];
 
 export interface HandlerDeps {

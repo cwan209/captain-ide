@@ -12,7 +12,6 @@ crates/captain-daemon/src/domains/code/service.rs 1634
 crates/captain-daemon/src/domains/connectors/mod.rs 1123
 crates/captain-daemon/src/domains/connectors/tests.rs 1167
 crates/captain-daemon/src/domains/plans/check.rs 1300
-crates/captain-daemon/src/domains/plans/reviews.rs 1038
 crates/captain-daemon/src/domains/runs/service.rs 2397
 crates/captain-daemon/src/domains/subscriptions/service.rs 1248
 crates/captain-daemon/src/domains/verify/service.rs 1590

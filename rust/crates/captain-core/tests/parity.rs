@@ -296,6 +296,9 @@ fn replay(file: &Path) -> Vec<String> {
                             r.remove("agent_status");
                             r.remove("agent_status_kind");
                         }
+                        if k == "asks" {
+                            r.remove("options");
+                        }
                         Value::Object(r)
                     })
                     .collect();

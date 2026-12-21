@@ -1,4 +1,4 @@
-//! The task page (line P): tree list, terminal, links, and the task menu every page shares.
+//! The task page (line P): terminal, detail, links, and the task menu every page shares.
 //! The data modules are platform-free; the GPUI views build where `app` does.
 
 pub mod detail;
@@ -25,5 +25,3 @@ pub mod links_view;
 pub mod page;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod run;
-#[cfg(any(target_os = "macos", captain_desktop_linux))]
-pub mod tree_list;

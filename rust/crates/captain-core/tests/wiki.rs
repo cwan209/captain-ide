@@ -278,6 +278,7 @@ fn the_persons_answer_to_a_question_becomes_a_decision() {
     let tid = task(&mut c, "Cache layer", None);
     let ask = |c: &mut Core, body: &str| {
         let p = CreateAskParams {
+            options: Vec::new(),
             body: body.into(),
             task_id: Some(tid.clone()),
             run_id: None,

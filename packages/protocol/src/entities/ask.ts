@@ -28,6 +28,11 @@ export const AskSchema = z.object({
   closedBy: ActorSchema.nullable(),
   /** Why it was dismissed (`verified again`, `expired: …`, the reason given to ask.dismiss). */
   closeReason: z.string().nullable(),
+  /**
+   * 1.29.0: answers the asker suggests; clients show one button each, and a click answers with that
+   * text. Absent when there are none. The person may still answer in their own words.
+   */
+  options: z.array(z.string()).optional(),
 });
 export type Ask = z.infer<typeof AskSchema>;
 

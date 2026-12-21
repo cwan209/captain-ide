@@ -1,5 +1,5 @@
 {
-  "protocol": "1.28.0",
+  "protocol": "1.30.0",
   "methods": {
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
@@ -32,7 +32,8 @@
     "ask.create": {
       "summary": "Ask a question. A worker's question goes to its leader unless routed elsewhere.",
       "examples": [
-        "capi ask create \"Postgres or SQLite for the cache?\" --route-to user"
+        "capi ask create \"Postgres or SQLite for the cache?\" --route-to user",
+        "capi ask create \"Which database for the cache?\" --options Postgres --options SQLite"
       ],
       "hidden": false
     },
@@ -264,6 +265,14 @@
       "examples": [
         "capi code diff t_7f3a",
         "capi code diff t_9c1d src/cache.ts"
+      ],
+      "hidden": false
+    },
+    "code.dir": {
+      "summary": "The directory a task's code is in, for an editor: its live worktree, a no-repo tree's directory, else the repository checkout.",
+      "examples": [
+        "capi code dir t_9c1d",
+        "capi code dir"
       ],
       "hidden": false
     },
