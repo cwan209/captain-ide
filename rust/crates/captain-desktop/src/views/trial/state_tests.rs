@@ -149,8 +149,10 @@ fn parents_and_bad_typed_variants_are_refused() {
 #[test]
 fn diff_two_variants_file_by_file() {
     let mut s = opened();
-    assert!(s.mark(1).is_empty());
-    let list = s.mark(2);
+    // One ticked diffs it against its base; a second tick diffs the two.
+    assert_eq!(s.compare(1).len(), 1);
+    assert_eq!(s.compared(), [1]);
+    let list = s.compare(2);
     let want = Req::Diff {
         trial: "tr_2".into(),
         a: 1,
@@ -177,8 +179,16 @@ fn diff_two_variants_file_by_file() {
     assert_eq!(d.title, "#1 ↔ #2");
     assert_eq!(d.files[0].patch.as_deref(), Some("@@ -1 +1 @@\n-x\n+y\n"));
     assert_eq!(d.files[1].patch, None);
-    // Marking the same variant twice unmarks it.
-    assert!(s.mark(1).is_empty() && s.mark(1).is_empty() && s.marked.is_none());
+    assert_eq!(s.compared(), [1, 2]);
+    // Unticking one leaves the other against its base; unticking that closes the diff.
+    s.compare(1);
+    assert_eq!(s.compared(), [2]);
+    assert!(s.compare(2).is_empty() && s.diff.is_none());
+    // A third tick replaces the older of two.
+    s.compare(1);
+    s.compare(2);
+    s.compare(3);
+    assert_eq!(s.compared(), [2, 3]);
 }
 
 #[test]

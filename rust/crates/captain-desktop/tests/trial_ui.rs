@@ -89,8 +89,11 @@ fn shows_variants_with_the_suggestion(cx: &mut TestAppContext) {
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         let row = window.find("variant-1").label().map(str::to_owned);
-        assert_eq!(row.as_deref(), Some("#1 haiku 完成 通过 3/3 $0.10"));
+        assert_eq!(row.as_deref(), Some("#1 haiku ✓ 通过 3/3 $0.10"));
         assert!(window.find("variant-2").visible());
+        // The cheapest pass is suggested up top, with its own pick button.
+        assert_eq!(window.find("trial-banner").label(), Some("☆ #1 haiku"));
+        assert!(window.find("banner-pick").visible());
     })
     .unwrap();
 }
