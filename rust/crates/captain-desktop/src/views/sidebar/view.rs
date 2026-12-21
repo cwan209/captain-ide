@@ -21,6 +21,7 @@ use crate::t;
 use crate::ui::menu::MenuExt as _;
 use crate::ui::tone::Tone;
 use crate::views::library::{self, Shelf};
+use crate::views::settings::browser;
 use crate::views::status::Status;
 use crate::views::task::menu::Item;
 use crate::views::task::menu::calls::ui_menu;
@@ -89,7 +90,7 @@ impl Sidebar {
     pub fn say(&mut self, text: String, failed: bool, cx: &mut Context<Self>) {
         self.notice = Some((text.clone(), failed));
         cx.notify();
-        if failed {
+        if failed || browser::is_pending(&text) {
             return;
         }
         cx.spawn(async move |this, cx| {

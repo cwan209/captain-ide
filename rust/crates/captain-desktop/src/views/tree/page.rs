@@ -185,7 +185,12 @@ fn run_calls(page: &WeakEntity<TreePage>, calls: Vec<Call>, cx: &mut App) {
 fn open_browser(page: &WeakEntity<TreePage>, task: &str, cx: &mut App) {
     let home = Env::from_process().captain_home();
     match browser::open(&Settings::load(&config_path(&home)), task, "") {
-        browser::Open::Call(c) => run_calls(page, vec![Call::new(c.method, c.params, "")], cx),
+        browser::Open::Call(c) => {
+            let wait = (browser::opening().to_owned(), Tone::Muted);
+            let _ = page.update(cx, |p, cx| p.set_notice(wait, cx));
+            let call = Call::new(c.method, c.params, browser::opened());
+            run_calls(page, vec![call], cx);
+        }
         browser::Open::Headless(why) => {
             let _ = page.update(cx, |p, cx| p.set_notice((why, Tone::Muted), cx));
         }
