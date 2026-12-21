@@ -19,12 +19,12 @@ pub struct Bar {
     pub can_send_back: bool,
 }
 
-fn note_author(author: &str) -> &'static str {
-    match author {
-        "captain" => "Captain",
-        "user" => t!("你", "You"),
-        a if a.starts_with("run:") => "agent",
-        _ => t!("备注", "Note"),
+/// Who submitted the plan, in the words the comment threads use (a leader reads 负责人 in both).
+fn note_author(d: &PlanData, author: &str) -> String {
+    if author == "captain" || author == "user" || author.starts_with("run:") {
+        d.author(author)
+    } else {
+        t!("备注", "Note").to_owned()
     }
 }
 
@@ -69,7 +69,7 @@ pub fn bar(d: &PlanData) -> Option<Bar> {
     // plan.submit's note follows a "---" line in the ask body.
     let note = ask.body.split("\n---\n").nth(1).map_or("", str::trim);
     if !note.is_empty() {
-        lines.push(tf!("{}：{note}", "{}: {note}", note_author(&ask.author)));
+        lines.push(tf!("{}：{note}", "{}: {note}", note_author(d, &ask.author)));
     }
     // Captain often answers the comments by editing the tree without submitting again: the note
     // above then describes a plan that has since moved (dogfood #604).

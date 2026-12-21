@@ -10,8 +10,8 @@ use gpui_kit::component::text::CaretAffinity;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, Bounds, Context, KeyDownEvent, MouseUpEvent, Pixels, Point, SharedString,
-    TestSupportExt as _, Window, anchored, deferred, div, point, px,
+    Anchor, AnyElement, Bounds, Context, KeyDownEvent, MouseUpEvent, Pixels, Point, ScrollHandle,
+    SharedString, TestSupportExt as _, Window, anchored, deferred, div, point, px,
 };
 
 use super::actions::toggle_resolved;
@@ -89,6 +89,8 @@ impl PlanPage {
                 .update(cx, |s, cx| s.set_value("", window, cx));
         }
         self.pop = Some(pop);
+        self.pop_seen = 0;
+        self.follow_thread();
         self.pop_at = at;
         self.drafting = d;
         self.notice = None;
@@ -107,6 +109,24 @@ impl PlanPage {
                 .update(cx, |s, cx| s.set_value("", window, cx));
             window.focus(&self.focus, cx);
             cx.notify();
+        }
+    }
+
+    /// Keeps the newest comment in view: the answer to a reply lands under it (Mac mini check:
+    /// replies and answers fell below the box's fold).
+    pub(super) fn follow_thread(&mut self) {
+        let Some(Pop::Thread(id)) = &self.pop else {
+            return;
+        };
+        let n = self
+            .data
+            .threads
+            .iter()
+            .find(|t| &t.id == id)
+            .map_or(0, |t| t.comments.len());
+        if n != self.pop_seen {
+            self.pop_seen = n;
+            self.pop_scroll.scroll_to_bottom();
         }
     }
 
@@ -204,15 +224,25 @@ impl PlanPage {
             }))
             .on_mouse_down_out(cx.listener(|p, _, window, cx| p.close_pop(window, cx)))
             .child(
+                // Only the thread shrinks when the box is full; the quote, box and buttons keep
+                // their height (the quote was cut in half).
                 div()
+                    .flex_none()
                     .text_xs()
                     .text_color(Tone::Muted.hsla(cx))
                     .line_clamp(2)
                     .child(tf!("「{}」", "“{}”", quote.trim())),
             )
-            .children(card.as_ref().map(|c| Self::comments(c, cx)))
-            .child(Input::new(&self.pop_input).id("plan-pop-input"))
-            .child(self.pop_buttons(card.as_ref(), cx))
+            .children(
+                card.as_ref()
+                    .map(|c| Self::comments(c, &self.pop_scroll, cx)),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .child(Input::new(&self.pop_input).id("plan-pop-input")),
+            )
+            .child(div().flex_none().child(self.pop_buttons(card.as_ref(), cx)))
             .children(self.notice_line(cx));
         Some(
             deferred(
@@ -233,13 +263,15 @@ impl PlanPage {
     }
 
     /// The thread's comments, oldest first: the person's, then Captain's and the agents' replies.
-    fn comments(c: &Card, cx: &mut Context<Self>) -> impl IntoElement {
+    fn comments(c: &Card, scroll: &ScrollHandle, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = Tone::Muted.hsla(cx);
         v_flex()
             .id("plan-pop-thread")
+            .test_support()
             .flex_shrink(1.)
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(scroll)
             .gap_2()
             .when(c.resolved, |d| {
                 d.child(

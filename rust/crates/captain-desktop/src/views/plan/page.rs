@@ -12,8 +12,8 @@ use gpui_kit::component::text::{RangeHighlight, TextViewState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Context, Entity, FocusHandle, KeyDownEvent, MouseButton, Pixels, Point, SharedString,
-    Subscription, TestSupportExt as _, Window, div,
+    Context, Entity, FocusHandle, KeyDownEvent, MouseButton, Pixels, Point, ScrollHandle,
+    SharedString, Subscription, TestSupportExt as _, Window, div,
 };
 
 use super::actions::{Action, refusal};
@@ -50,6 +50,9 @@ pub struct PlanPage {
     pub(super) pop: Option<Pop>,
     pub(super) pop_at: Option<Point<Pixels>>,
     pub(super) pop_input: Entity<InputState>,
+    /// The thread's list, and how many comments it showed: a new one scrolls it to the bottom.
+    pub(super) pop_scroll: ScrollHandle,
+    pub(super) pop_seen: usize,
     /// Where the left button went down in the document: a press that barely moved is a click.
     pub(super) down_at: Option<Point<Pixels>>,
     /// The last notice: (text, is an error).
@@ -136,6 +139,8 @@ impl PlanPage {
             pop: None,
             pop_at: None,
             pop_input,
+            pop_scroll: ScrollHandle::new(),
+            pop_seen: 0,
             down_at: None,
             notice: None,
             source: false,
@@ -235,6 +240,7 @@ impl PlanPage {
             }
         }
         self.highlights_stale = true;
+        self.follow_thread();
         cx.notify();
     }
 
