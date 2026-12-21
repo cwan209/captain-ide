@@ -69,6 +69,8 @@ pub struct Link {
     pub note: Option<String>,
     /// A PR: its URL, for `source.pr`.
     pub pr: Option<String>,
+    /// A row that is a statement rather than a link (what shipping did) says it in this tone.
+    pub tone: Option<Tone>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,6 +129,7 @@ pub fn groups(
                             (d, f) => d.or(f),
                         },
                         pr: (a.kind == "pr" && is_url(&a.target)).then(|| a.target.clone()),
+                        tone: None,
                     }
                 })
                 .collect();
@@ -144,6 +147,7 @@ pub fn groups(
                                 t!("用到", "uses").to_owned()
                             }),
                             pr: None,
+                            tone: None,
                         }),
                 );
             }

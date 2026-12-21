@@ -12,8 +12,8 @@ use gpui_kit::component::text::{RangeHighlight, TextViewState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Context, Entity, FocusHandle, KeyDownEvent, SharedString, Subscription, TestSupportExt as _,
-    Window, div,
+    Context, Entity, FocusHandle, KeyDownEvent, MouseButton, Pixels, Point, SharedString,
+    Subscription, TestSupportExt as _, Window, div,
 };
 
 use super::actions::{Action, refusal};
@@ -22,6 +22,7 @@ use super::comments::Draft;
 use super::data::{Field, PlanData};
 use super::fetch::{apply, reads};
 use super::labels::{Shown, shown_plain};
+use super::popover::Pop;
 use crate::app::nav;
 use crate::store::Store;
 use crate::t;
@@ -42,14 +43,21 @@ pub struct PlanPage {
     pub(super) pending: Option<Range<usize>>,
     pub(super) draft: Entity<InputState>,
     pub(super) drafting: Draft,
+    /// The comment popover, when open, and where the click that opened it was.
+    pub(super) pop: Option<Pop>,
+    pub(super) pop_at: Option<Point<Pixels>>,
+    pub(super) pop_input: Entity<InputState>,
+    /// Where the left button went down in the document: a press that barely moved is a click.
+    pub(super) down_at: Option<Point<Pixels>>,
     /// The last notice: (text, is an error).
     pub(super) notice: Option<(String, bool)>,
     pub(super) source: bool,
     /// Lets ⌘↵ reach the page while nothing inside it has focus.
-    focus: FocusHandle,
+    pub(super) focus: FocusHandle,
     store: Entity<Store>,
     _store: Subscription,
     _enter: Subscription,
+    _pop_enter: Subscription,
 }
 
 impl std::fmt::Debug for PlanPage {
@@ -81,6 +89,20 @@ impl PlanPage {
                 p.submit(window, cx);
             }
         });
+        let pop_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!(
+                "写评论或回复，Enter 发送，Esc 关掉",
+                "Write a comment or reply; Enter sends, Esc closes"
+            ))
+        });
+        let pop_enter = cx.subscribe_in(&pop_input, window, |p, _, ev: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter {
+                secondary: false, ..
+            } = ev
+            {
+                p.submit(window, cx);
+            }
+        });
         let mut page = Self {
             task: task.into(),
             data: PlanData::default(),
@@ -92,12 +114,17 @@ impl PlanPage {
             pending: None,
             draft,
             drafting: Draft::Comment,
+            pop: None,
+            pop_at: None,
+            pop_input,
+            down_at: None,
             notice: None,
             source: false,
             focus: cx.focus_handle(),
             store,
             _store: sub,
             _enter: enter,
+            _pop_enter: pop_enter,
         };
         page.sync(cx);
         page
@@ -178,6 +205,11 @@ impl PlanPage {
             let text = self.labels.text.clone();
             self.doc.update(cx, |s, cx| s.set_text(&text, cx));
             self.pending = None;
+            // The words a new comment was about may have moved; a thread finds its words again.
+            if matches!(self.pop, Some(Pop::New(_))) {
+                self.pop = None;
+                self.drafting = Draft::Comment;
+            }
         }
         self.highlights_stale = true;
         cx.notify();
@@ -280,13 +312,15 @@ impl PlanPage {
                 // Task text is plain words, not HTML: `<name>` must show as written.
                 .markdown_extensions(MarkdownExtensions::default().raw_html(false))
                 .selectable(true)
-                .on_selection_change(move |sel, _, cx| {
+                .on_selection_change(move |sel, window, cx| {
                     let range = sel
                         .and_then(|s| s.source_range.clone())
                         .filter(|r| !r.is_empty());
-                    if range.is_some() {
-                        let _ = this.update(cx, |p, _| {
-                            p.pending = range.map(|r| p.labels.range_to_source(&r));
+                    let at = sel.and_then(|s| s.position);
+                    if let Some(r) = range {
+                        let _ = this.update(cx, |p, cx| {
+                            let r = p.labels.range_to_source(&r);
+                            p.open_new(r, at, window, cx);
                         });
                     }
                 })
@@ -302,13 +336,18 @@ impl PlanPage {
             .h_full()
             .overflow_y_scroll()
             .p_5()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|p, ev: &gpui_kit::MouseDownEvent, _, _| p.down_at = Some(ev.position)),
+            )
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::doc_up))
             .child(body)
             .captain_menu(
                 std::rc::Rc::new(menu),
                 std::rc::Rc::new(move |id, window, cx| {
                     let _ = pick_this.update(cx, |p, cx| {
                         if id == "comment" {
-                            p.start(Draft::Comment, window, cx);
+                            p.comment_selection(window, cx);
                         } else {
                             p.source = !p.source;
                             p.highlights_stale = true;
@@ -328,7 +367,7 @@ impl Render for PlanPage {
             .test_support()
             .track_focus(&self.focus)
             .on_mouse_down(
-                gpui_kit::MouseButton::Left,
+                MouseButton::Left,
                 cx.listener(|p, _, window, cx| {
                     // A click on plain text focuses nothing; keep ⌘↵ working anyway.
                     if !p.focus.contains_focused(window, cx) {
@@ -347,5 +386,6 @@ impl Render for PlanPage {
                     .child(self.document(cx))
                     .child(self.column(cx)),
             )
+            .children(self.popover(cx))
     }
 }
