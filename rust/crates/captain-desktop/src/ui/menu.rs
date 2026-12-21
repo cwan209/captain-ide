@@ -12,6 +12,8 @@ pub struct Item {
     /// Lower-case letter or digit; shown upper-case.
     pub key: Option<char>,
     pub disabled: bool,
+    /// Why a greyed item does nothing, shown under its label.
+    pub why_disabled: Option<String>,
     /// Asks "确定要…？" before the handler runs (delete, cancel, reset).
     pub confirm: Option<String>,
     /// The confirm dialog's OK button ("彻底删除"); the item's label when unset.
@@ -42,6 +44,7 @@ impl Menu {
             label: label.into(),
             key: key.map(|k| k.to_ascii_lowercase()),
             disabled: false,
+            why_disabled: None,
             confirm: None,
             confirm_button: None,
         }));
@@ -72,6 +75,16 @@ impl Menu {
     pub fn disabled(mut self, disabled: bool) -> Self {
         if let Some(Entry::Item(i)) = self.entries.last_mut() {
             i.disabled = disabled;
+        }
+        self
+    }
+
+    /// The last item shows greyed out, does nothing, and says why under its label.
+    #[must_use]
+    pub fn disabled_because(mut self, why: Option<String>) -> Self {
+        if let Some(Entry::Item(i)) = self.entries.last_mut() {
+            i.disabled = why.is_some();
+            i.why_disabled = why;
         }
         self
     }
@@ -125,7 +138,10 @@ mod attach {
     use gpui_kit::component::h_flex;
     use gpui_kit::component::menu::{ContextMenu, ContextMenuExt as _, PopupMenuItem};
     use gpui_kit::prelude::*;
-    use gpui_kit::{App, KeyDownEvent, SharedString, Window, div};
+    use gpui_kit::{App, KeyDownEvent, SharedString, Window, div, px};
+
+    /// A greyed item's reason wraps rather than widening the whole menu.
+    const WHY_MAX_W: f32 = 260.0;
 
     use super::{Entry, Item, Menu};
     use crate::ui::tone::Tone;
@@ -161,10 +177,17 @@ mod attach {
 
     fn row(item: &Item, cx: &App) -> impl IntoElement + use<> {
         let key = item.key.map(|k| k.to_ascii_uppercase().to_string());
+        let why = item.why_disabled.clone().map(|w| {
+            div()
+                .text_xs()
+                .max_w(px(WHY_MAX_W))
+                .text_color(Tone::Muted.hsla(cx))
+                .child(w)
+        });
         h_flex()
             .w_full()
             .gap_4()
-            .child(div().flex_1().child(item.label.clone()))
+            .child(div().flex_1().child(item.label.clone()).children(why))
             .children(key.map(|k| div().text_xs().text_color(Tone::Muted.hsla(cx)).child(k)))
     }
 
