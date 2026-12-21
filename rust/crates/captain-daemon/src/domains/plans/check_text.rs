@@ -106,7 +106,12 @@ pub(super) fn retry_note(n: u32, task_id: &str) -> String {
 }
 
 /// One node as the checker sees it: id, title, size, model, dependencies, brief, acceptance.
-fn node_block(n: &TaskNode, depth: usize, deps: &[TaskDep], title: &HashMap<&str, &str>) -> String {
+pub(super) fn node_block(
+    n: &TaskNode,
+    depth: usize,
+    deps: &[TaskDep],
+    title: &HashMap<&str, &str>,
+) -> String {
     let after: Vec<String> = deps
         .iter()
         .filter(|d| d.blocked_id == n.task.id)
@@ -154,7 +159,7 @@ fn node_block(n: &TaskNode, depth: usize, deps: &[TaskDep], title: &HashMap<&str
 }
 
 /// `s.replace(/\s+/g, ' ')`.
-fn squash_ws(s: &str) -> String {
+pub(super) fn squash_ws(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut in_ws = false;
     for ch in s.chars() {

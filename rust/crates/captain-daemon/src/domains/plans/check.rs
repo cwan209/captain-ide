@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 
 pub use super::check_text::checker_brief;
 use super::check_text::{checked_quote, count, findings_hint, open_findings, retry_note};
+use super::reshape::{RESHAPE_LABEL, ReshapeInput, what};
 use super::reviews::{PlanReviews, SubmitParams};
 use super::{is_live_node, planner};
 use crate::bus::Subscription;
@@ -111,6 +112,9 @@ struct Check {
     /// Stopping it at once lost the turn's cost (the result event never came, Mac mini 12/17) and
     /// refused the findings it still sent after `checked` in the same command.
     done: bool,
+    /// A reshape check (tree optimizer, shadow mode): suggestions for a tree that is running,
+    /// recorded on its nodes and told to nobody.
+    reshape: bool,
 }
 
 #[derive(Debug, Default)]
@@ -166,6 +170,17 @@ impl PlanCheck {
         id: &str,
         model: Option<String>,
         actor: &str,
+    ) -> Result<Started, CaptainError> {
+        self.check_as(id, model, actor, None).await
+    }
+
+    /// A plan check, or with `reshape` a reshape check of a running tree.
+    pub async fn check_as(
+        &self,
+        id: &str,
+        model: Option<String>,
+        actor: &str,
+        reshape: Option<&ReshapeInput>,
     ) -> Result<Started, CaptainError> {
         let (task, live, deps, parent, prose, earlier) = self.store.query(|c| {
             let task = c.task_get(id)?.task;
@@ -245,6 +260,7 @@ impl PlanCheck {
                 &earlier,
                 model,
                 actor,
+                reshape,
             )
             .await;
         self.lock().starting.remove(&task.task.id);
@@ -253,7 +269,11 @@ impl PlanCheck {
         self.lock().by_run.insert(run.id.clone(), check);
         self.note(
             &task.task.id,
-            &format!("plan check started ({used}, run {})", short_id(&run.id)),
+            &format!(
+                "{} started ({used}, run {})",
+                what(reshape.is_some()),
+                short_id(&run.id)
+            ),
         );
         Ok(Started {
             task_id: task.task.id,
@@ -272,11 +292,15 @@ impl PlanCheck {
         earlier: &[EarlierFinding],
         model: Option<String>,
         actor: &str,
+        reshape: Option<&ReshapeInput>,
     ) -> Result<(Run, Check), CaptainError> {
         let place = self.worktrees.place(&task.task.id).await?;
         let plain = matches!(place, TaskPlace::Plain { .. });
         let used = model.unwrap_or_else(|| verifier_model(&self.rt.config));
-        let brief = checker_brief(&task.task.id, live, deps, parent, plain, earlier, prose);
+        let brief = match reshape {
+            Some(r) => r.brief(&task.task.id, live, deps, plain, earlier, prose),
+            None => checker_brief(&task.task.id, live, deps, parent, plain, earlier, prose),
+        };
         let mut req = StartRunRequest::new(
             &task.task.id,
             RunRole::Verifier,
@@ -297,6 +321,7 @@ impl PlanCheck {
             brief,
             retried: false,
             done: false,
+            reshape: reshape.is_some(),
         };
         Ok((run, check))
     }
@@ -336,10 +361,10 @@ impl PlanCheck {
 
     /// plan.finding by the checker itself.
     pub fn finding(&self, run_id: &str, p: FindingParams) -> Result<Counted, CaptainError> {
-        let (check_task, nodes) = {
+        let (check_task, nodes, reshape) = {
             let st = self.lock();
             let check = check_of(&st, run_id)?;
-            (check.task_id.clone(), check.nodes.clone())
+            (check.task_id.clone(), check.nodes.clone(), check.reshape)
         };
         let task = self.store.query(|c| c.task_get(&p.task_id))?.task;
         let id = task.task.id.clone();
@@ -368,7 +393,11 @@ impl PlanCheck {
             prefix: None,
             suffix: None,
             body: p.body,
-            label: Some(p.kind),
+            label: Some(if reshape {
+                format!("{RESHAPE_LABEL}:{}", p.kind)
+            } else {
+                p.kind
+            }),
         };
         // A #161 comment thread authored by the checker run: not routed to agents (only the
         // user's are).
@@ -401,7 +430,11 @@ impl PlanCheck {
         };
         self.finish(
             &check,
-            &format!("plan check done: {}. {summary}", count(check.findings)),
+            &format!(
+                "{} done: {}. {summary}",
+                what(check.reshape),
+                count(check.findings)
+            ),
         );
         Ok(Counted {
             task_id: check.task_id,
@@ -475,6 +508,9 @@ impl PlanCheck {
     /// Record the outcome on the checked task, tell an agent that asked.
     fn finish(self: &Arc<Self>, check: &Check, text: &str) {
         self.note(&check.task_id, text);
+        if check.reshape {
+            return;
+        }
         // The dock drops ids from system lines: the title is what a person reads there.
         let title = self
             .store
