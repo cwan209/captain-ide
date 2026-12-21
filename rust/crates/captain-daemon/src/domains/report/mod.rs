@@ -3,6 +3,7 @@
 //! adapter, gives the model turns and tool calls inside it.
 
 pub mod build;
+pub mod context;
 pub mod hints;
 pub mod model;
 pub mod startup;
@@ -13,7 +14,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use captain_adapters::{Adapter, ClaudeCode, SessionStep};
+use captain_adapters::{Adapter, ClaudeCode, SessionContext, SessionStep};
 use captain_core::domains::asks::AskListParams;
 use captain_core::domains::runs::RunListParams;
 use captain_core::domains::tasks::TaskTreeParams;
@@ -39,6 +40,8 @@ pub struct ReportParams {
 
 /// Where an ended run's steps are kept, so the report outlives the agent's own log cleanup.
 const STEPS_FILE: &str = "steps.json";
+/// And the parts of its opening prompt (1.35.0).
+const CONTEXT_FILE: &str = "context.json";
 const PAGE: i64 = 200;
 
 pub struct Report {
@@ -76,6 +79,7 @@ impl Report {
         let run = run.clone();
         tokio::task::spawn_blocking(move || {
             let _ = me.steps_of(&run);
+            let _ = me.context_of(&run);
         });
     }
 
@@ -118,7 +122,16 @@ impl Report {
         }
         inputs.sort_by(|a, b| a.run.created_at.cmp(&b.run.created_at));
         let max = p.max_segments_per_run.unwrap_or(DEFAULT_MAX_SEGMENTS);
-        let built: Vec<_> = inputs.iter().map(|i| build_run(i, now, max)).collect();
+        let built: Vec<_> = inputs
+            .iter()
+            .map(|i| {
+                let (mut r, segs) = build_run(i, now, max);
+                r.context = self
+                    .context_of(&i.run)
+                    .map(|c| context::context_of(&c, &segs, &r.totals, i.run.cost_usd));
+                (r, segs)
+            })
+            .collect();
         let runs: Vec<_> = built.iter().map(|(r, _)| r.clone()).collect();
         let report_tasks = build_tasks(&tasks, &runs, now);
         let by_id: HashMap<&str, &Task> = tasks
@@ -224,13 +237,27 @@ impl Report {
     /// The run's session steps: kept ones for an ended run, else read from the agent's log (and
     /// kept once the run has ended).
     fn steps_of(&self, run: &Run) -> Option<Vec<SessionStep>> {
+        self.kept_or_read(run, STEPS_FILE, |a, log| Some(a.session_steps(log)))
+    }
+
+    /// The parts of the run's opening prompt, kept like its steps.
+    fn context_of(&self, run: &Run) -> Option<SessionContext> {
+        self.kept_or_read(run, CONTEXT_FILE, |a, log| a.session_context(log))
+    }
+
+    fn kept_or_read<T: serde::Serialize + serde::de::DeserializeOwned>(
+        &self,
+        run: &Run,
+        file: &str,
+        parse: impl Fn(&dyn Adapter, &str) -> Option<T>,
+    ) -> Option<T> {
         let dir = self.rt.config.runs_dir.join(&run.id);
-        let kept = dir.join(STEPS_FILE);
+        let kept = dir.join(file);
         if run.ended_at.is_some()
             && let Ok(text) = std::fs::read_to_string(&kept)
-            && let Ok(steps) = serde_json::from_str::<Vec<SessionStep>>(&text)
+            && let Ok(v) = serde_json::from_str::<T>(&text)
         {
-            return Some(steps);
+            return Some(v);
         }
         let adapter = self.adapters.get(&run.adapter)?;
         let session = run.session_ref.as_deref()?;
@@ -242,19 +269,19 @@ impl Report {
         }
         paths.extend(adapter.session_log_paths(self.rt.config.vars(), &run.cwd, session));
         let text = paths.iter().find_map(|p| std::fs::read_to_string(p).ok())?;
-        let steps = adapter.session_steps(&text);
+        let v = parse(adapter.as_ref(), &text)?;
         if run.ended_at.is_some() {
-            keep(&dir, &kept, &steps);
+            keep(&dir, &kept, &v);
         }
-        Some(steps)
+        Some(v)
     }
 }
 
-fn keep(dir: &Path, file: &PathBuf, steps: &[SessionStep]) {
+fn keep<T: serde::Serialize>(dir: &Path, file: &PathBuf, v: &T) {
     if !dir.is_dir() {
         return;
     }
-    let Ok(text) = serde_json::to_string(steps) else {
+    let Ok(text) = serde_json::to_string(v) else {
         return;
     };
     let tmp = file.with_extension("json.tmp");

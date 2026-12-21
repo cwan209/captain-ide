@@ -22,6 +22,9 @@ pub struct Tokens {
     pub output: u64,
     pub cache_read: u64,
     pub cache_write: u64,
+    /// Of `cache_write`, the one-hour cache (2x input): only for price weights, not on the wire.
+    #[serde(skip)]
+    pub cache_write_1h: u64,
 }
 
 impl Tokens {
@@ -30,6 +33,7 @@ impl Tokens {
         self.output += o.output;
         self.cache_read += o.cache_read;
         self.cache_write += o.cache_write;
+        self.cache_write_1h += o.cache_write_1h;
     }
 
     /// Price weight relative to plain input, the same for every Claude model so far: a run's
@@ -37,9 +41,11 @@ impl Tokens {
     #[must_use]
     #[allow(clippy::cast_precision_loss)]
     pub fn weight(&self) -> f64 {
+        let hour = self.cache_write_1h.min(self.cache_write);
         self.input as f64
             + self.output as f64 * 5.0
-            + self.cache_write as f64 * 1.25
+            + (self.cache_write - hour) as f64 * 1.25
+            + hour as f64 * 2.0
             + self.cache_read as f64 * 0.1
     }
 
@@ -56,6 +62,7 @@ impl From<StepTokens> for Tokens {
             output: t.output,
             cache_read: t.cache_read,
             cache_write: t.cache_write,
+            cache_write_1h: t.cache_write_1h,
         }
     }
 }
@@ -159,6 +166,30 @@ pub struct ReportRun {
     pub segments_merged: u64,
     pub startup: Option<Startup>,
     pub rewarm: Option<Rewarm>,
+    pub context: Option<RunContext>,
+}
+
+/// One part of a session's opening prompt (1.35.0).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunContextPart {
+    pub kind: captain_adapters::ContextKind,
+    pub name: String,
+    pub tokens: u64,
+    pub start_usd: Option<f64>,
+    pub carry_usd: Option<f64>,
+    pub used: Option<bool>,
+}
+
+/// What a session carried from its first request on (1.35.0).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunContext {
+    pub tokens: u64,
+    pub parts: Vec<RunContextPart>,
+    pub unused_usd: Option<f64>,
+    pub skills_listed: Vec<String>,
+    pub skills_used: Vec<String>,
 }
 
 /// A session's first model call (1.34.0).
