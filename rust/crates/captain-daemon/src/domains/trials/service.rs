@@ -40,7 +40,7 @@ struct PickOut {
     branch: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DiffIn {
     pub trial_id: String,
@@ -605,7 +605,7 @@ mod tests {
                 a: 1,
                 b: Some(2),
                 path: Some("v2.txt".into()),
-                max_bytes: None,
+                ..DiffIn::default()
             })
             .await
             .unwrap();
@@ -619,7 +619,7 @@ mod tests {
                 a: 2,
                 b: None,
                 path: None,
-                max_bytes: None,
+                ..DiffIn::default()
             })
             .await
             .unwrap();
@@ -668,7 +668,7 @@ mod tests {
                 a: 1,
                 b: Some(2),
                 path: None,
-                max_bytes: None,
+                ..DiffIn::default()
             })
             .await
             .unwrap();
@@ -693,7 +693,7 @@ mod tests {
             a: 2,
             b: None,
             path: None,
-            max_bytes: None,
+            ..DiffIn::default()
         };
         let e = f.picks.diff(gone).await.unwrap_err();
         assert_eq!(e.body.code, ErrorCode::NotFound);
