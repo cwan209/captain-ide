@@ -217,6 +217,45 @@ pub fn workspace_check(ws: Option<&str>) -> Check {
     }
 }
 
+/// Captain starts in the workspace, so Claude must trust it first. Untrusted, Captain stops at
+/// Claude's trust check and waits for the person, which on a first install reads as a hang
+/// (Luke 12/21). Claude also takes a trusted parent directory as trust for what is under it.
+#[must_use]
+pub fn workspace_trust_check(claude_json: &Path, ws: Option<&str>) -> Option<Check> {
+    let ws = ws.filter(|w| !w.is_empty() && Path::new(w).is_dir())?;
+    let projects = std::fs::read(claude_json)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v.get("projects").cloned());
+    let accepted = |dir: &Path| {
+        projects
+            .as_ref()
+            .and_then(|p| p.get(dir.to_string_lossy().as_ref()))
+            .and_then(|e| e.get("hasTrustDialogAccepted"))
+            == Some(&Value::Bool(true))
+    };
+    let real = std::fs::canonicalize(ws).unwrap_or_else(|_| PathBuf::from(ws));
+    let trusted = [Path::new(ws), real.as_path()]
+        .iter()
+        .any(|d| d.ancestors().any(accepted));
+    Some(if trusted {
+        Check::new(
+            "workspace-trust",
+            CheckStatus::Ok,
+            format!("Claude trusts {ws}"),
+        )
+    } else {
+        Check::new(
+            "workspace-trust",
+            CheckStatus::Warn,
+            format!("Claude has not been trusted in {ws}: Captain waits there until you trust it"),
+        )
+        .fix(format!(
+            "answer Captain's trust card in Needs you with 信任 (trust), or run claude in {ws} once and choose \"Yes, I trust this folder\""
+        ))
+    })
+}
+
 /// The data directory holds the DB and user.key: nobody else may read it.
 #[must_use]
 pub fn home_check(home: &Path) -> Option<Check> {
@@ -293,4 +332,60 @@ pub fn db_backup_check(backups: &Value, now_ms: i64) -> Option<Check> {
         ),
     );
     Some(if stale { c.fix("capi db backup") } else { c })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn trust(projects: &Value) -> (tempfile::TempDir, PathBuf, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = std::fs::canonicalize(dir.path()).unwrap().join("repos");
+        std::fs::create_dir_all(&ws).unwrap();
+        let file = dir.path().join(".claude.json");
+        std::fs::write(&file, serde_json::to_vec(projects).unwrap()).unwrap();
+        let ws = ws.display().to_string();
+        (dir, file, ws)
+    }
+
+    #[test]
+    fn an_untrusted_workspace_warns_with_both_ways_out() {
+        let (_d, file, ws) = trust(
+            &serde_json::json!({"projects": {"/elsewhere": {"hasTrustDialogAccepted": true}}}),
+        );
+        let c = workspace_trust_check(&file, Some(&ws)).unwrap();
+        assert_eq!(c.status, CheckStatus::Warn);
+        let fix = c.fix.unwrap();
+        assert!(fix.contains("信任") && fix.contains(&ws), "{fix}");
+        // No ~/.claude.json at all: Claude never ran, so nothing is trusted.
+        let c = workspace_trust_check(&file.with_file_name("none.json"), Some(&ws)).unwrap();
+        assert_eq!(c.status, CheckStatus::Warn);
+    }
+
+    #[test]
+    fn the_workspace_or_a_parent_trusted_is_ok() {
+        let (_d, file, ws) = trust(&serde_json::json!({}));
+        for key in [
+            ws.clone(),
+            Path::new(&ws).parent().unwrap().display().to_string(),
+        ] {
+            std::fs::write(
+                &file,
+                serde_json::to_vec(
+                    &serde_json::json!({"projects": {key.clone(): {"hasTrustDialogAccepted": true}}}),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let c = workspace_trust_check(&file, Some(&ws)).unwrap();
+            assert_eq!(c.status, CheckStatus::Ok, "{key}");
+        }
+    }
+
+    #[test]
+    fn no_workspace_no_check() {
+        let (_d, file, _) = trust(&serde_json::json!({}));
+        assert!(workspace_trust_check(&file, None).is_none());
+        assert!(workspace_trust_check(&file, Some("/no/such/dir")).is_none());
+    }
 }

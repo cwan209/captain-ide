@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use super::checks::{
     Check, CheckStatus, claude_hooks_check, claude_trust_file, db_backup_check,
-    global_claude_hooks, home_check, on_path, short, workspace_check,
+    global_claude_hooks, home_check, on_path, short, workspace_check, workspace_trust_check,
 };
 use super::desktop_app::{app_check, app_path};
 use super::launchd::{label_for, plist_env_value, plist_path, plist_program};
@@ -398,9 +398,9 @@ pub fn run_checks(d: &Deps<'_>) -> Vec<Check> {
 
     // 8. Workspace and the data directory.
     let ws = plist_env_value(&plist, "CAPTAIN_WORKSPACE");
-    checks.push(workspace_check(
-        ws.as_deref().or_else(|| d.env.get("CAPTAIN_WORKSPACE")),
-    ));
+    let ws = ws.as_deref().or_else(|| d.env.get("CAPTAIN_WORKSPACE"));
+    checks.push(workspace_check(ws));
+    checks.extend(workspace_trust_check(&home.join(".claude.json"), ws));
     if let Some(c) = home_check(&l.home) {
         checks.push(c);
     }
