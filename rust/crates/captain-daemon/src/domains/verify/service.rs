@@ -24,6 +24,7 @@ use serde_json::Value;
 mod answers;
 mod brief;
 mod judge;
+mod leader;
 mod person;
 mod record;
 mod recovery;
@@ -142,6 +143,9 @@ struct Panel {
     /// verifier can answer before its peer exists; judging then would count one verdict as the
     /// panel's.
     starting: bool,
+    /// A leader judging a subtask (Luke 12/21) that has started a turn since: its next idle is the
+    /// end of that turn, the one that should have recorded the verdict.
+    busy: HashSet<String>,
 }
 
 impl Panel {
@@ -182,6 +186,8 @@ pub struct Verify {
     worktrees: Arc<Worktrees>,
     asks: Arc<Asks>,
     auto: bool,
+    /// A tree's live, idle leader judges a finished subtask instead of a fresh verifier (opt-in).
+    leader_judges: bool,
     timeout: Duration,
     model: String,
     next_panel: AtomicU64,
@@ -199,6 +205,9 @@ impl Verify {
         asks: Arc<Asks>,
     ) -> Arc<Self> {
         let auto = rt.config.flag("CAPTAIN_AUTO_VERIFY");
+        // Off unless set to 1: on 12/21 a leader judged a leaf for $0.17 against a fresh
+        // verifier's $0.09-0.11, its context (77-119k) read again on every reply.
+        let leader_judges = rt.config.var("CAPTAIN_LEADER_VERIFIES_LEAVES") == Some("1");
         let timeout = Duration::from_secs_f64(rt.config.seconds("CAPTAIN_VERIFY_TIMEOUT_S", 600.0));
         let model = verifier_model(&rt.config);
         let saved = InFlightFile::new(&rt.config.home);
@@ -208,6 +217,7 @@ impl Verify {
             worktrees,
             asks,
             auto,
+            leader_judges,
             timeout,
             model,
             next_panel: AtomicU64::new(1),
@@ -349,7 +359,10 @@ impl Verify {
                 brief = format!("{brief}\n\n{lang}");
             }
         }
-        let runs = self.start_panel(&task.id, models, brief, false).await?;
+        let judge = self.leaf_judge(task)?;
+        let runs = self
+            .start_panel(&task.id, models, brief, false, judge)
+            .await?;
         Ok(VerifyOut {
             verdict: None,
             verifier_run_id: runs.first().cloned(),
@@ -390,6 +403,7 @@ impl Verify {
         models: Vec<String>,
         brief: String,
         retried: bool,
+        judge: Option<Run>,
     ) -> BoxFuture<'static, Result<Vec<String>, CaptainError>> {
         let me = Arc::clone(self);
         let task_id = task_id.to_owned();
@@ -421,10 +435,13 @@ impl Verify {
                     started: Instant::now(),
                     seq: me.log_head(),
                     starting: true,
+                    busy: HashSet::new(),
                 })),
             );
             let mut started = Vec::new();
-            for m in &models {
+            started.extend(me.seat_leader(&task_id, id, judge, &brief).await?);
+            let panel_models: &[String] = if started.is_empty() { &models } else { &[] };
+            for m in panel_models {
                 let mut req =
                     StartRunRequest::new(&task_id, RunRole::Verifier, brief.clone(), m.clone());
                 req.policy = Some(verifier_policy());
@@ -595,19 +612,28 @@ impl Verify {
             }
             return;
         }
-        if run.role != RunRole::Verifier || !ended {
-            return;
-        }
-        let Some(task_id) = &run.task_id else { return };
-        // A headless verifier goes idle after its one turn. Without a verdict by then it never
-        // will.
+        let judging = match run.role {
+            RunRole::Verifier if ended => run.task_id.clone(),
+            RunRole::Leader => self.judged_by(&run.id),
+            _ => None,
+        };
+        let Some(task_id) = &judging else { return };
+        // A headless verifier goes idle after its one turn, a judging leader after the turn the
+        // check started. Without a verdict by then it never will.
         let panel = {
             let mut st = self.lock();
             match st.in_flight.get_mut(task_id) {
+                Some(Flight::Panel(p)) if run.role == RunRole::Leader && !ended => {
+                    p.busy.insert(run.id.clone());
+                    None
+                }
                 Some(Flight::Panel(p))
                     if p.runs.contains(&run.id)
                         && !p.verdicts.contains_key(&run.id)
-                        && !p.silent.contains(&run.id) =>
+                        && !p.silent.contains(&run.id)
+                        && (run.role == RunRole::Verifier
+                            || p.busy.contains(&run.id)
+                            || run.state.is_terminal()) =>
                 {
                     p.silent.insert(run.id.clone());
                     Some(p.id)
@@ -673,7 +699,7 @@ impl Verify {
                 task = task_id,
                 "a verifier changed the worktree; undone, checking again"
             );
-            self.start_panel(task_id, flight.models, flight.brief, true)
+            self.start_panel(task_id, flight.models, flight.brief, true, None)
                 .await?;
             return Ok(());
         }
@@ -683,7 +709,7 @@ impl Verify {
                 task = task_id,
                 "verifier ended without a verdict; starting it again"
             );
-            self.start_panel(task_id, flight.models, flight.brief, true)
+            self.start_panel(task_id, flight.models, flight.brief, true, None)
                 .await?;
             return Ok(());
         }

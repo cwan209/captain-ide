@@ -80,6 +80,7 @@ impl Verify {
                     started: Instant::now(),
                     seq: i64::MAX,
                     starting: false,
+                    busy: HashSet::new(),
                 };
                 let out = self.judged(task_id, &panel).await;
                 self.saved.forget(task_id);

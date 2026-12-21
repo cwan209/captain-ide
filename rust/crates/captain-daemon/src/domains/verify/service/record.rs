@@ -6,7 +6,8 @@ use captain_core::{RunRole, Verdict, VerdictStage};
 use captain_protocol::{CaptainError, ErrorCode};
 
 impl Verify {
-    /// verdict.record by the verifier itself (perm: own run).
+    /// verdict.record by the verifier itself (perm: own run), or by a tree's leader on the subtask
+    /// Captain asked it to check (1.33.0).
     pub fn record_from_verifier(
         &self,
         run_id: &str,
@@ -31,15 +32,21 @@ impl Verify {
             .as_ref()
             .map(|t| self.store.query(|c| c.task_get(t)).map(|g| g.task.task.id))
             .transpose()?;
-        let Some(task_id) = run
-            .task_id
-            .clone()
-            .filter(|_| run.role == RunRole::Verifier)
-            .filter(|own| named.as_ref().is_none_or(|t| t == own))
-        else {
+        let judged = if run.role == RunRole::Leader {
+            self.judged_by(&run.id)
+        } else {
+            run.task_id
+                .clone()
+                .filter(|_| run.role == RunRole::Verifier)
+        };
+        let Some(task_id) = judged.filter(|t| named.as_ref().is_none_or(|n| n == t)) else {
             return Err(CaptainError::new(
                 ErrorCode::Forbidden,
-                "verdict.record is for verifier runs",
+                if run.role == RunRole::Leader {
+                    "verdict.record: Captain has not asked you to check that subtask"
+                } else {
+                    "verdict.record is for verifier runs"
+                },
             ));
         };
         let open = {

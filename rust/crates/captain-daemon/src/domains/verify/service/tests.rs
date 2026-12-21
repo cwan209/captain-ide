@@ -264,3 +264,88 @@ fn models_come_from_one_flag_or_the_other() {
     );
     assert!(verifier_models(Some("a"), Some(&list), "x").is_err());
 }
+
+/// A subtask of a tree whose leader is live and idle, with the flag on.
+async fn led_leaf(h: &Harness) -> (String, String, Caller) {
+    let root = task(h).await;
+    let leaf = h
+        .ok(
+            "task.create",
+            json!({"title": "leaf", "brief": "do it", "acceptance": "1. it works", "parentId": root}),
+        )
+        .await["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let caller = h.agent(RunRole::Leader, Some(&root));
+    let leader = caller.run.as_ref().unwrap().id.clone();
+    to_state(h, &leader, "idle").await;
+    (leaf, leader, caller)
+}
+
+async fn to_state(h: &Harness, run_id: &str, state: &str) {
+    let p = serde_json::from_value(json!({"id": run_id, "to": state, "confidence": "certain"}))
+        .unwrap();
+    let run = h
+        .store
+        .command_as("system", |c, ctx| c.run_transition(ctx, &p))
+        .unwrap()
+        .run
+        .run;
+    h.rt.bus.emit(&RunChanged(run));
+    settle().await;
+}
+
+#[tokio::test]
+async fn an_idle_leader_judges_its_leaf_and_keeps_running() {
+    let h = Harness::with_vars(&[("CAPTAIN_LEADER_VERIFIES_LEAVES", "1")]).await;
+    let (leaf, leader, caller) = led_leaf(&h).await;
+    let worker = h.agent(RunRole::Worker, Some(&leaf));
+    let v = h.ok("task.get", json!({"id": leaf})).await["task"]["version"].clone();
+    h.call_as(
+        &worker,
+        "task.update",
+        json!({"id": leaf, "expectVersion": v, "patch": {"intent": "verify"}}),
+        CallOptions::default(),
+    )
+    .await
+    .unwrap();
+    let out = h.ok("task.verify", json!({"id": leaf})).await;
+    assert_eq!(out["verifierRunId"], leader.as_str());
+    assert!(started(&h).is_empty());
+    assert!(h.runs.calls().iter().any(|c| matches!(c, RunCall::Send(to, text) if *to == leader && text.contains("capi verdict record --task-id"))));
+    to_state(&h, &leader, "working").await;
+    h.call_as(
+        &caller,
+        "verdict.record",
+        json!({"taskId": leaf, "result": "pass", "passed": 1, "total": 1, "summary": "holds"}),
+        CallOptions::default(),
+    )
+    .await
+    .unwrap();
+    settle().await;
+    to_state(&h, &leader, "idle").await;
+    until(|| intent(&h, &leaf) == TaskIntent::Done).await;
+    assert_eq!(intent(&h, &leaf), TaskIntent::Done);
+    assert!(!h.runs.calls().contains(&RunCall::Stop(leader)));
+}
+
+#[tokio::test]
+async fn a_leader_that_ends_its_turn_without_a_verdict_hands_back_to_a_verifier() {
+    let h = Harness::with_vars(&[("CAPTAIN_LEADER_VERIFIES_LEAVES", "1")]).await;
+    let (leaf, leader, _) = led_leaf(&h).await;
+    h.ok("task.verify", json!({"id": leaf})).await;
+    to_state(&h, &leader, "working").await;
+    to_state(&h, &leader, "idle").await;
+    until(|| started(&h).len() == 1).await;
+    assert_eq!(started(&h)[0].role, RunRole::Verifier);
+    assert!(!h.runs.calls().contains(&RunCall::Stop(leader)));
+}
+
+#[tokio::test]
+async fn without_the_flag_a_leaf_gets_its_own_verifier() {
+    let h = Harness::new(true).await;
+    let (leaf, ..) = led_leaf(&h).await;
+    h.ok("task.verify", json!({"id": leaf})).await;
+    assert_eq!(started(&h)[0].role, RunRole::Verifier);
+}
