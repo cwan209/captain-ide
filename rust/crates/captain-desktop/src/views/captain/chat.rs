@@ -6,6 +6,8 @@ use crate::store::model::Data;
 use crate::{t, tf};
 use serde::Deserialize;
 use serde_json::Value;
+use std::collections::HashSet;
+use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Who {
@@ -39,6 +41,8 @@ struct Item {
     origin: String,
     kind: String,
     body: String,
+    #[serde(default, rename = "turnId")]
+    turn_id: String,
 }
 
 /// The conversation in `captain.history`'s answer, oldest first, as the daemon sends a page
@@ -49,6 +53,14 @@ pub fn lines(history: &Value) -> Vec<Line> {
     let Ok(page) = Page::deserialize(history) else {
         return Vec::new();
     };
+    // Turns on a worker's or the daemon's news in which Captain told the person something with
+    // `capi captain say`: its closing reply there repeats it (Luke 12/22: "repeated").
+    let said: HashSet<String> = page
+        .items
+        .iter()
+        .filter(|i| i.origin == "captain_say")
+        .map(|i| i.turn_id.clone())
+        .collect();
     page.items
         .into_iter()
         .filter_map(|i| {
@@ -58,6 +70,7 @@ pub fn lines(history: &Value) -> Vec<Line> {
                 // Its prompt has Captain answer a status notice it need not act on with a bare
                 // "ok" (to end the turn); that says nothing to the person (Mac mini 12/21).
                 (o, "assistant_text") if o != "user" && is_bare_ok(&i.body) => return None,
+                ("agent" | "system", "assistant_text") if said.contains(&i.turn_id) => return None,
                 // Captain's answers, also to a worker's news: that is what it tells the person.
                 (_, "assistant_text") => Who::Captain,
                 _ => return None,
@@ -66,6 +79,45 @@ pub fn lines(history: &Value) -> Vec<Line> {
             (!text.is_empty()).then_some(Line { who, text })
         })
         .collect()
+}
+
+/// The last thing Captain did in the turn it is in: its newest tool call after the newest words of
+/// either side. `None` when it has done nothing since.
+#[must_use]
+pub fn last_step(history: &Value) -> Option<String> {
+    let page = Page::deserialize(history).ok()?;
+    let last = page.items.iter().rfind(|i| {
+        matches!(
+            i.kind.as_str(),
+            "user_text" | "assistant_text" | "tool_call"
+        )
+    })?;
+    let body = last.body.lines().next()?.trim();
+    (last.kind == "tool_call" && !body.is_empty()).then(|| body.to_owned())
+}
+
+/// What stands in Captain's empty bubble. A bare "Thinking…" for minutes read as stuck (Luke
+/// 12/22: "跑了几分钟像卡住了一样"), so it says how long, and after a while where to look.
+#[must_use]
+pub fn thinking_text(elapsed: Duration) -> String {
+    let s = elapsed.as_secs();
+    if s < 5 {
+        return t!("在想…", "Thinking…").to_owned();
+    }
+    let time = if s < 60 {
+        tf!("{} 秒", "{}s", s)
+    } else {
+        tf!("{} 分 {} 秒", "{}m {}s", s / 60, s % 60)
+    };
+    if s < 120 {
+        tf!("在想… {}", "Thinking… {}", time)
+    } else {
+        tf!(
+            "在想… {}，点「终端」看它在做什么",
+            "Thinking… {}. See what it is doing under “Terminal”",
+            time
+        )
+    }
 }
 
 fn is_bare_ok(body: &str) -> bool {
@@ -158,6 +210,56 @@ mod tests {
             ]
         );
         assert!(lines(&json!({"oops": 1})).is_empty());
+    }
+
+    #[test]
+    fn what_captain_said_in_a_news_turn_shows_once() {
+        let item = |turn: &str, origin: &str, body: &str| json!({"turnId": turn, "origin": origin, "kind": "assistant_text", "body": body});
+        let page = json!({"items": [
+            item("t1", "captain_say", "The review is done."),
+            item("t1", "agent", "The review is done, in more words."),
+            item("t2", "agent", "Nobody said this one yet."),
+            item("t3", "captain_say", "Started it."),
+            item("t3", "user", "An answer to the person stays."),
+        ]});
+        let got: Vec<String> = lines(&page).into_iter().map(|l| l.text).collect();
+        assert_eq!(
+            got,
+            [
+                "The review is done.",
+                "Nobody said this one yet.",
+                "Started it.",
+                "An answer to the person stays.",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_last_step_is_this_turns_newest_tool_call() {
+        let page = |rows: &[(&str, &str)]| {
+            let items: Vec<Value> = rows
+                .iter()
+                .map(|(kind, body)| json!({"origin": "user", "kind": kind, "body": body}))
+                .collect();
+            json!({ "items": items })
+        };
+        let ask = ("user_text", "disk is full");
+        let (a, b) = (("tool_call", "Bash: ls"), ("tool_call", "Read: a.md\nx"));
+        let step = |rows: &[(&str, &str)]| last_step(&page(rows));
+        assert_eq!(step(&[ask, a, b]), Some("Read: a.md".to_owned()));
+        assert_eq!(step(&[ask, a, ("event", "x")]), Some("Bash: ls".to_owned()));
+        assert_eq!(step(&[ask, a, ("assistant_text", "done")]), None);
+        assert_eq!(step(&[a, ask]), None);
+        assert_eq!(last_step(&json!({"oops": 1})), None);
+    }
+
+    #[test]
+    fn a_long_turn_says_how_long_and_where_to_look() {
+        let text = |s| thinking_text(Duration::from_secs(s));
+        assert_eq!(text(2), "在想…");
+        assert_eq!(text(42), "在想… 42 秒");
+        assert_eq!(text(75), "在想… 1 分 15 秒");
+        assert!(text(130).contains("「终端」"));
     }
 
     fn data(status: Option<&str>) -> Data {

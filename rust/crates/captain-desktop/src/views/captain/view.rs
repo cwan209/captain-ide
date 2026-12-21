@@ -16,7 +16,7 @@ use serde_json::json;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::bubbles;
+use super::bubbles::{self, Thinking};
 use super::chat::{self, Line, Who};
 use super::rich;
 use super::run_block::{OnRun, Run};
@@ -54,6 +54,10 @@ pub struct CaptainPanel {
     notice: Option<(String, bool)>,
     /// When the person last sent a message that Captain has not yet reported working on.
     sent_at: Option<Instant>,
+    /// Since when Captain has been working, as far as this panel saw it.
+    busy_since: Option<Instant>,
+    /// The last thing Captain did in the turn it is in.
+    step: Option<String>,
     /// The command the person last ran from a ▶ in the conversation.
     run: Option<Run>,
     on_run: OnRun,
@@ -114,6 +118,8 @@ impl CaptainPanel {
             pending: None,
             notice: None,
             sent_at: None,
+            busy_since: None,
+            step: None,
             run: None,
             on_run,
             _subs: subs,
@@ -149,6 +155,7 @@ impl CaptainPanel {
             let Ok(page) = task.await else { return };
             let _ = this.update(cx, |this, cx| {
                 let before = this.chat.len();
+                this.step = chat::last_step(&page);
                 let mut old = std::mem::take(&mut this.chat).into_iter();
                 let mut pending = this.pending.take();
                 // Unchanged messages keep their laid-out Markdown: new states start empty, and a
@@ -185,8 +192,37 @@ impl CaptainPanel {
         chat::thinking(self.store.read(cx).data(), just_sent)
     }
 
+    /// Starts and stops the clock in Captain's empty bubble; it ticks only while Captain works.
+    fn sync_clock(&mut self, cx: &mut Context<Self>) {
+        if !self.thinking(cx) {
+            self.busy_since = None;
+            return;
+        }
+        if self.busy_since.is_some() {
+            return;
+        }
+        let since = Instant::now();
+        self.busy_since = Some(since);
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let ticking = this.update(cx, |this, cx| {
+                    cx.notify();
+                    this.busy_since == Some(since)
+                });
+                if !matches!(ticking, Ok(true)) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
     fn chat_view(&self, empty: String, cx: &Context<Self>) -> AnyElement {
-        let thinking = self.thinking(cx);
+        let thinking = self.busy_since.map(|at| Thinking {
+            text: chat::thinking_text(at.elapsed()),
+            step: self.step.clone(),
+        });
         let shown: Vec<&(Line, Entity<TextViewState>)> =
             self.chat.iter().chain(self.pending.iter()).collect();
         if shown.is_empty() {
@@ -206,7 +242,7 @@ impl CaptainPanel {
                 .child(text)
                 .into_any_element();
         }
-        let bubbles = bubbles::conversation(&shown, thinking, &self.on_run, cx);
+        let bubbles = bubbles::conversation(&shown, thinking.as_ref(), &self.on_run, cx);
         v_flex()
             .id("captain-chat")
             .test_support()
@@ -414,6 +450,7 @@ fn heading(state: State, held: bool) -> String {
 
 impl Render for CaptainPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_clock(cx);
         if self.follow && !self.terminal {
             // Each frame, with this frame's layout: Markdown grows after it first lays out.
             self.scroll.scroll_to_bottom();
