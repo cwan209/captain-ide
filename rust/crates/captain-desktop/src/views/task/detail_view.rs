@@ -7,6 +7,7 @@ use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, div};
 
 use super::detail::{Detail, Evidence};
 use crate::ui::tone::Tone;
+use crate::{t, tf};
 
 fn line(id: &'static str, text: String, tone: Tone, cx: &App) -> AnyElement {
     div()
@@ -77,11 +78,15 @@ pub fn detail_view(x: &Detail, cx: &App) -> AnyElement {
         rows.push(line("detail-wave", w.clone(), Tone::Muted, cx));
     }
     if !x.waits.is_empty() {
-        let t = format!("⇠ 等 {}", x.waits.join("、"));
+        let t = tf!("⇠ 等 {}", "⇠ waits for {}", x.waits.join(t!("、", ", ")));
         rows.push(line("detail-waits", t, Tone::Muted, cx));
     }
     if !x.holds.is_empty() {
-        let t = format!("⇢ {} 在等它", x.holds.join("、"));
+        let t = tf!(
+            "⇢ {} 在等它",
+            "⇢ {} wait for it",
+            x.holds.join(t!("、", ", "))
+        );
         rows.push(line("detail-holds", t, Tone::Muted, cx));
     }
     if let Some((kind, text)) = &x.evidence {
@@ -91,7 +96,12 @@ pub fn detail_view(x: &Detail, cx: &App) -> AnyElement {
             Evidence::Bad => Tone::Caution,
             Evidence::Checking => Tone::Muted,
         };
-        rows.push(line("detail-evidence", format!("证据 {text}"), tone, cx));
+        rows.push(line(
+            "detail-evidence",
+            tf!("证据 {text}", "Evidence {text}"),
+            tone,
+            cx,
+        ));
     }
     if let Some(r) = &x.run {
         rows.push(line("detail-run", r.clone(), Tone::Muted, cx));
@@ -100,11 +110,25 @@ pub fn detail_view(x: &Detail, cx: &App) -> AnyElement {
         rows.push(line("detail-cost", c.clone(), Tone::Muted, cx));
     }
     if x.options > 0 {
-        let t = format!("{} 个拆法待选：在计划页选一个", x.options);
+        let t = tf!(
+            "{} 个拆法待选：在计划页选一个",
+            "{} splits to choose from: pick one on the plan page",
+            x.options
+        );
         rows.push(line("detail-options", t, Tone::Text, cx));
     }
-    rows.extend(section("detail-brief", "任务说明", &x.brief, cx));
-    rows.extend(section("detail-acceptance", "完成条件", &x.acceptance, cx));
+    rows.extend(section(
+        "detail-brief",
+        t!("任务说明", "Brief"),
+        &x.brief,
+        cx,
+    ));
+    rows.extend(section(
+        "detail-acceptance",
+        t!("完成条件", "Done when"),
+        &x.acceptance,
+        cx,
+    ));
     v_flex()
         .id("task-detail")
         .gap_1()

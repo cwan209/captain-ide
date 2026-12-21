@@ -11,6 +11,7 @@ pub mod page;
 #[cfg(test)]
 mod tests;
 
+use crate::{t, tf};
 use captain_protocol::{Api, CaptainError, ErrorCode};
 use serde::Deserialize;
 use serde_json::Value;
@@ -57,11 +58,11 @@ impl Conn {
     #[must_use]
     pub fn status_text(&self) -> String {
         match self.status() {
-            Status::Connected => "已连接".to_owned(),
-            Status::NeedsLogin => "要登录".to_owned(),
+            Status::Connected => t!("已连接", "Connected").to_owned(),
+            Status::NeedsLogin => t!("要登录", "Needs sign-in").to_owned(),
             Status::Error => match self.last_error.as_deref().filter(|e| !e.is_empty()) {
-                Some(e) => format!("出错：{e}"),
-                None => "出错，重新登录试试".to_owned(),
+                Some(e) => tf!("出错：{e}", "Error: {e}"),
+                None => t!("出错，重新登录试试", "Error; try signing in again").to_owned(),
             },
         }
     }
@@ -70,9 +71,9 @@ impl Conn {
     #[must_use]
     pub fn tools_text(&self) -> String {
         if self.auto_approve.is_empty() {
-            "不允许任何工具".to_owned()
+            t!("不允许任何工具", "No tools allowed").to_owned()
         } else {
-            format!("允许 {}", self.auto_approve.join(", "))
+            tf!("允许 {}", "Allows {}", self.auto_approve.join(", "))
         }
     }
 }

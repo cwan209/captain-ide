@@ -4,6 +4,7 @@
 use serde_json::Value;
 
 use crate::store::model::Node;
+use crate::{t, tf};
 
 /// An archived main task: the root and its subtree, depth-first.
 #[derive(Debug, Clone, PartialEq)]
@@ -124,9 +125,12 @@ pub fn summary(r: &Value) -> String {
     let n = |k: &str| r.get(k).and_then(Value::as_u64).unwrap_or(0);
     let len = |k: &str| r.get(k).and_then(Value::as_array).map_or(0, Vec::len);
     let warn: Vec<String> = [
-        ("dirtyWorktrees", "个工作区有未提交改动"),
-        ("unmergedBranches", "个分支未合并"),
-        ("openPrs", "个 PR 还开着"),
+        (
+            "dirtyWorktrees",
+            t!("个工作区有未提交改动", "worktrees with uncommitted changes"),
+        ),
+        ("unmergedBranches", t!("个分支未合并", "unmerged branches")),
+        ("openPrs", t!("个 PR 还开着", "open PRs")),
     ]
     .iter()
     .filter(|(k, _)| len(k) > 0)
@@ -136,17 +140,18 @@ pub fn summary(r: &Value) -> String {
         r.get("repo").and_then(Value::as_str),
         r.get("dir").and_then(Value::as_str),
     ) {
-        (Some(repo), _) => format!("（仓库 {repo}）"),
-        (None, Some(dir)) => format!("（无仓库，目录 {dir}）"),
+        (Some(repo), _) => tf!("（仓库 {repo}）", " (repo {repo})"),
+        (None, Some(dir)) => tf!("（无仓库，目录 {dir}）", " (no repo, folder {dir})"),
         _ => String::new(),
     };
     let warn = if warn.is_empty() {
         String::new()
     } else {
-        format!("；注意：{}", warn.join("，"))
+        tf!("；注意：{}", "; note: {}", warn.join(t!("，", ", ")))
     };
-    format!(
+    tf!(
         "会删掉 {} 个任务{place}、{} 个 run 和它们的日志{warn}",
+        "Deletes {} tasks{place}, {} runs and their logs{warn}",
         n("tasks"),
         n("runs")
     )

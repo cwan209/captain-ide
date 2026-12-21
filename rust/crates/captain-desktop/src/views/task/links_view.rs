@@ -11,6 +11,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{ClickEvent, Context, EventEmitter, SharedString, TestSupportExt as _, Window, div};
 
 use super::links::{Group, Link, Open};
+use crate::t;
 use crate::ui::tone::Tone;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,14 +101,14 @@ impl LinksPanel {
                     .gap_1()
                     .child(
                         Button::new(SharedString::from(format!("pr-open-{}", l.id)))
-                            .label("打开")
+                            .label(t!("打开", "Open"))
                             .ghost()
                             .xsmall()
                             .on_click(move |_, _, cx| cx.open_url(&open_url)),
                     )
                     .child(
                         Button::new(SharedString::from(format!("pr-refresh-{}", l.id)))
-                            .label("刷新状态")
+                            .label(t!("刷新状态", "Refresh status"))
                             .ghost()
                             .xsmall()
                             .on_click(cx.listener(move |_, _, _, cx| {
@@ -125,12 +126,10 @@ impl Render for LinksPanel {
         let groups = self.groups.clone();
         let mut col = v_flex().id("task-links").gap_3().p_2().size_full();
         if groups.is_empty() {
-            col = col.child(
-                div()
-                    .text_xs()
-                    .text_color(Tone::Muted.hsla(cx))
-                    .child("还没有 PR、计划、Wiki 或证据"),
-            );
+            col = col.child(div().text_xs().text_color(Tone::Muted.hsla(cx)).child(t!(
+                "还没有 PR、计划、Wiki 或证据",
+                "No PR, plan, wiki or evidence yet"
+            )));
         }
         for g in &groups {
             let links: Vec<_> = g.links.iter().map(|l| self.link(l, cx)).collect();

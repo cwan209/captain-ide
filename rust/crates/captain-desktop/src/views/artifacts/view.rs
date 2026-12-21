@@ -11,6 +11,7 @@ use super::model::{Artifact, Open, Row, calls, groups, parse_list, refresh_on};
 use crate::app::nav;
 use crate::app::routes::Route;
 use crate::store::Store;
+use crate::t;
 use crate::ui::tone::Tone;
 use crate::views::Call;
 use crate::views::wiki::model::{Item, list_items};
@@ -163,7 +164,11 @@ impl Render for ArtifactsView {
                     .map(|e| div().text_color(Tone::Muted.hsla(cx)).child(e)),
             )
             .when(empty, |d| {
-                d.child(div().text_color(Tone::Muted.hsla(cx)).child("还没有产出"))
+                d.child(
+                    div()
+                        .text_color(Tone::Muted.hsla(cx))
+                        .child(t!("还没有产出", "No outputs yet")),
+                )
             })
             .children(groups.into_iter().map(|(name, rows)| {
                 v_flex()
