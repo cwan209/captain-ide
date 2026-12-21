@@ -33,6 +33,14 @@ pub struct Line {
     pub turn: String,
 }
 
+impl Line {
+    /// A message just sent, found in the history: only there does it have its turn.
+    #[must_use]
+    pub fn same_words(&self, other: &Self) -> bool {
+        self.who == other.who && self.text == other.text
+    }
+}
+
 /// What became of the person's message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Sent {
