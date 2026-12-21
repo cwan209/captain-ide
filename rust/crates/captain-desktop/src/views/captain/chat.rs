@@ -2,6 +2,7 @@
 //! answered, from `captain.history`. Captain's terminal also shows its skill text, the English
 //! frames around worker messages and every tool call; those stay in the terminal view.
 
+use crate::store::model::Data;
 use crate::t;
 use serde::Deserialize;
 use serde_json::Value;
@@ -64,6 +65,44 @@ pub fn lines(history: &Value) -> Vec<Line> {
         .collect()
 }
 
+/// Marks the newest message while Captain works on an answer (Luke 12/21: "等回复的时候给 Captain
+/// 加一个思考的 emoji", on the newest message, not the title).
+pub const THINKING: &str = "🤔";
+
+/// Whether Captain is working on an answer. A terminal Captain says so itself (OSC 7501
+/// `working`, protocol 1.27.0); a headless one has queued or running turns. `just_sent` covers
+/// the moment between the person's Enter and Claude's first report (a stale `done` from the last
+/// turn is still there then). A Captain blocked on the
+/// person is not thinking: a card says what it waits for.
+#[must_use]
+pub fn thinking(d: &Data, just_sent: bool) -> bool {
+    let run = d
+        .runs
+        .values()
+        .find(|r| r.role == "captain" && r.ended_at.is_none());
+    match run.and_then(|r| r.agent_status.as_deref()) {
+        Some("working") => return true,
+        Some("blocked" | "error") => return false,
+        _ => {}
+    }
+    let headless_busy = d.captain.as_ref().is_some_and(|c| {
+        c.mode == "headless"
+            && (c.pending_turns > 0
+                || c.run
+                    .as_ref()
+                    .is_some_and(|r| matches!(r.state.as_str(), "working" | "starting")))
+    });
+    headless_busy || just_sent
+}
+
+/// Whether Captain reports working right now, which ends the `just_sent` stretch.
+#[must_use]
+pub fn reports_working(d: &Data) -> bool {
+    d.runs.values().any(|r| {
+        r.role == "captain" && r.ended_at.is_none() && r.agent_status.as_deref() == Some("working")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -94,5 +133,46 @@ mod tests {
             ]
         );
         assert!(lines(&json!({"oops": 1})).is_empty());
+    }
+
+    fn data(status: Option<&str>) -> Data {
+        let mut d = Data::default();
+        d.runs.insert(
+            "r_c".into(),
+            crate::store::model::Run {
+                id: "r_c".into(),
+                role: "captain".into(),
+                state: "running".into(),
+                agent_status: status.map(Into::into),
+                ..Default::default()
+            },
+        );
+        d
+    }
+
+    #[test]
+    fn captain_thinks_while_it_works_or_right_after_a_message() {
+        assert!(thinking(&data(Some("working")), false));
+        assert!(reports_working(&data(Some("working"))));
+        assert!(!thinking(&data(Some("done")), false));
+        assert!(!thinking(&data(Some("idle")), false));
+        assert!(!thinking(&data(None), false));
+        // Enter pressed; Claude still shows the last turn's `done`.
+        assert!(thinking(&data(Some("done")), true));
+        assert!(!reports_working(&data(Some("done"))));
+        // Waiting on the person is not thinking.
+        assert!(!thinking(&data(Some("blocked")), true));
+        // No live Captain yet: the first message starts one.
+        assert!(thinking(&Data::default(), true));
+        // A headless Captain with a queued turn.
+        let d = Data {
+            captain: Some(crate::store::model::Captain {
+                mode: "headless".into(),
+                pending_turns: 1,
+                ..Default::default()
+            }),
+            ..Data::default()
+        };
+        assert!(thinking(&d, false));
     }
 }

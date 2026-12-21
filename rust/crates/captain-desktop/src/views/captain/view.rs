@@ -14,6 +14,7 @@ use gpui_kit::{
     base::MarkdownExtensions, base::text::TextView, div,
 };
 use serde_json::json;
+use std::time::{Duration, Instant};
 
 use super::chat::{self, Line, Who};
 use super::title::{State, empty_text, title};
@@ -41,8 +42,14 @@ pub struct CaptainPanel {
     chat_at: Option<u64>,
     scroll: ScrollHandle,
     notice: Option<(String, bool)>,
+    /// When the person last sent a message that Captain has not yet reported working on.
+    sent_at: Option<Instant>,
     _subs: Vec<Subscription>,
 }
+
+/// How long a sent message shows 🤔 before Captain reports working: a Captain that never reports
+/// (no OSC 7501) must not think forever, and a new one takes a few seconds to start.
+const SENT_GRACE: Duration = Duration::from_secs(15);
 
 /// Captain's live run, if it has one.
 #[must_use]
@@ -63,7 +70,10 @@ impl CaptainPanel {
             ))
         });
         let subs = vec![
-            cx.observe(&store, |this, _, cx| {
+            cx.observe(&store, |this, store, cx| {
+                if chat::reports_working(store.read(cx).data()) {
+                    this.sent_at = None;
+                }
                 this.sync_pane(cx);
                 this.sync_chat(cx);
                 cx.notify();
@@ -84,6 +94,7 @@ impl CaptainPanel {
             chat_at: None,
             scroll: ScrollHandle::new(),
             notice: None,
+            sent_at: None,
             _subs: subs,
         };
         this.sync_pane(cx);
@@ -116,6 +127,7 @@ impl CaptainPanel {
             // A failed read keeps the last conversation: the terminal view has it all anyway.
             let Ok(page) = task.await else { return };
             let _ = this.update(cx, |this, cx| {
+                let before = this.chat.len();
                 this.chat = chat::lines(&page)
                     .into_iter()
                     .map(|l| {
@@ -123,6 +135,12 @@ impl CaptainPanel {
                         (l, md)
                     })
                     .collect();
+                // Captain answered even if it never reported working.
+                if this.chat.len() > before
+                    && this.chat.last().is_some_and(|(l, _)| l.who == Who::Captain)
+                {
+                    this.sent_at = None;
+                }
                 this.scroll.scroll_to_bottom();
                 cx.notify();
             });
@@ -130,7 +148,13 @@ impl CaptainPanel {
         .detach();
     }
 
+    fn thinking(&self, cx: &Context<Self>) -> bool {
+        let just_sent = self.sent_at.is_some_and(|at| at.elapsed() < SENT_GRACE);
+        chat::thinking(self.store.read(cx).data(), just_sent)
+    }
+
     fn chat_view(&self, empty: String, cx: &Context<Self>) -> AnyElement {
+        let thinking = self.thinking(cx);
         if self.chat.is_empty() {
             let text = if self.pane.is_some() {
                 t!("还没有对话。在下面说一句话；Captain 的全部输出在「终端」里。", "No conversation yet. Say something below; all of Captain's output is under “Terminal”.").to_owned()
@@ -148,8 +172,17 @@ impl CaptainPanel {
                 .child(text)
                 .into_any_element();
         }
+        let last = self.chat.len() - 1;
         let lines = self.chat.iter().enumerate().map(|(i, (l, md))| {
             let you = l.who == Who::You;
+            // On the newest message, as a reaction would be, not on a line of its own.
+            let mark = (thinking && i == last).then(|| {
+                div()
+                    .id("captain-thinking")
+                    .test_support()
+                    .aria_label(t!("Captain 在想", "Captain is thinking"))
+                    .child(chat::THINKING)
+            });
             v_flex()
                 .id(SharedString::from(format!("captain-msg-{i}")))
                 .test_support()
@@ -161,10 +194,12 @@ impl CaptainPanel {
                 )))
                 .gap_1()
                 .child(
-                    div()
+                    h_flex()
+                        .gap_1()
                         .text_xs()
                         .text_color(Tone::Muted.hsla(cx))
-                        .child(l.who.label()),
+                        .child(l.who.label())
+                        .children(mark),
                 )
                 .child(
                     div()
@@ -222,6 +257,13 @@ impl CaptainPanel {
             None => ("captain.send", json!({"text": text})),
         };
         self.input.update(cx, |s, cx| s.set_value("", window, cx));
+        self.sent_at = Some(Instant::now());
+        // Clears the 🤔 of a Captain that never reports working.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SENT_GRACE).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
         let task = self
             .store
             .read(cx)
@@ -229,6 +271,9 @@ impl CaptainPanel {
         cx.spawn(async move |this, cx| {
             let reply = task.await;
             let _ = this.update(cx, |this, cx| {
+                if reply.is_err() {
+                    this.sent_at = None;
+                }
                 this.notice = reply
                     .err()
                     .map(|e| (failed(t!("发给 Captain", "Send to Captain"), &e), true));
