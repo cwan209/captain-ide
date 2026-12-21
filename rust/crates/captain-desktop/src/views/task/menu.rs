@@ -79,8 +79,7 @@ impl Item {
     }
 
     /// The single key that picks the entry while the menu is open: lower case (`ui::menu` folds
-    /// case). Unique within a menu: Start and Stop never show together, nor do Done/Cancel/Blocked
-    /// and Reopen.
+    /// case). Unique within a menu: Start and Stop never show together, nor do Blocked and Reopen.
     #[must_use]
     pub const fn key(self) -> char {
         match self {
@@ -238,7 +237,10 @@ pub fn entries(d: &Data, n: &Node) -> Vec<Entry> {
         items.push(Item::Reopen);
     } else {
         items.push(Item::Done);
-        if n.intent != "blocked" {
+        // A blocked task is paused with its subtree (#663): reopening it (todo) resumes the tree.
+        if n.intent == "blocked" {
+            items.push(Item::Reopen);
+        } else {
             items.push(Item::Blocked);
         }
         items.push(Item::Cancel);
