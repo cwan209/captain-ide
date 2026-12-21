@@ -20,7 +20,9 @@ fn missing_keys_show_the_defaults() {
         s.get("git.pullRequest").map(|r| r.value.as_str()),
         Some("draft")
     );
-    assert!(!s.browser_headed());
+    // On by default (Luke 12/20: a real Chrome window).
+    assert!(s.browser_headed());
+    assert!(!parsed(r#"{"browser": {"headed": false}}"#).browser_headed());
 }
 
 #[test]
@@ -82,7 +84,7 @@ fn ensure_file_writes_an_empty_object_once() {
 
 #[test]
 fn browser_entry_opens_only_a_visible_chrome() {
-    let Open::Headless(why) = open(&parsed("{}"), ID, "") else {
+    let Open::Headless(why) = open(&parsed(r#"{"browser": {"headed": false}}"#), ID, "") else {
         panic!("headless must not start an invisible Chrome");
     };
     assert!(why.contains("browser.headed"));

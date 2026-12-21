@@ -130,3 +130,23 @@ pub fn sample() -> Data {
         ..Data::default()
     }
 }
+
+/// "打开浏览器" ran on `task`: with this machine's `browser.headed` on, `browser.open` went to the
+/// daemon; off (CI), the notice says how to turn it on. Either way the notice `notice_id` says so.
+pub fn assert_browser_opened(
+    app: &TestApp,
+    notice_id: &'static str,
+    task: &str,
+    cx: &mut TestAppContext,
+) {
+    let label = app.window(cx, |w, _| w.find(notice_id).label().map(str::to_owned));
+    let label = label.expect("a notice");
+    if label == "浏览器已打开" {
+        let calls = app.calls(cx);
+        let last = calls.last().expect("a call");
+        assert_eq!(last.method, "browser.open");
+        assert_eq!(last.params["taskId"], task);
+    } else {
+        assert!(label.contains("browser.headed"), "{label}");
+    }
+}
