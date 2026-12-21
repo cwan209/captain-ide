@@ -109,6 +109,16 @@ pub fn build_settings(
                 "timeout": HOOK_TIMEOUT_S,
             }],
         }));
+        // The same role's Bash runs `capi` with text in it: backticks and `$(` there are run by
+        // the shell, whatever an allow rule approved (#752).
+        pre.push(json!({
+            "matcher": "Bash",
+            "hooks": [{
+                "type": "command",
+                "command": format!("{cap} hook PreToolUse --plain-bash"),
+                "timeout": HOOK_TIMEOUT_S,
+            }],
+        }));
     }
     if !pre.is_empty() {
         hooks.insert("PreToolUse".into(), Value::Array(pre));
@@ -161,11 +171,16 @@ mod tests {
     fn writes_only_hook_covers_every_file_writing_tool() {
         let s = build_settings("/bin/capi", None, false, None, Some("/h/drafts"));
         let pre = s["hooks"]["PreToolUse"].as_array().unwrap();
-        assert_eq!(pre.len(), 1);
+        assert_eq!(pre.len(), 2);
         assert_eq!(pre[0]["matcher"], "Write|Edit|MultiEdit|NotebookEdit");
         assert_eq!(
             pre[0]["hooks"][0]["command"],
             "'/bin/capi' hook PreToolUse --writes-only '/h/drafts'"
+        );
+        assert_eq!(pre[1]["matcher"], "Bash");
+        assert_eq!(
+            pre[1]["hooks"][0]["command"],
+            "'/bin/capi' hook PreToolUse --plain-bash"
         );
     }
 }
