@@ -42,6 +42,9 @@ pub fn terminal_title(d: &Data, n: &Node) -> String {
             if r.taken_over && is_live(r) {
                 parts.push(t!("你已接管", "you took over").to_owned());
             }
+            if let Some(note) = is_live(r).then(|| super::talk::title_note(n, r)).flatten() {
+                parts.push(note.to_owned());
+            }
             if let Some(c) = r.ctx_pct {
                 parts.push(format!("ctx {c:.0}%"));
             }

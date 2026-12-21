@@ -32,6 +32,8 @@ use super::rows::terminal_title;
 use super::run::run;
 use super::shipped;
 use super::side_width;
+use super::talk::{self, Talk};
+use super::talk_view::{self, shell_in};
 use crate::app::nav::{self, Moved};
 use crate::app::routes::{Route, TaskTab};
 use crate::store::{Changed, Store};
@@ -151,7 +153,7 @@ impl TaskPage {
         });
         let input = cx.new(|cx| {
             let on_send: OnSend = Box::new(move |text, _, cx| {
-                let _ = page.update(cx, |p, cx| p.send_input(&text, cx));
+                let _ = page.update(cx, |p, cx| p.send_input(&text, false, cx));
             });
             TermInput::new(agent_hint(), on_send, window, cx)
         });
@@ -453,7 +455,7 @@ impl TaskPage {
     }
 
     /// How a pick on the detail title's menu went, on the notice line.
-    fn say(&mut self, text: String, failed: bool, cx: &mut Context<Self>) {
+    pub(super) fn say(&mut self, text: String, failed: bool, cx: &mut Context<Self>) {
         let tone = if failed { Tone::NeedsYou } else { Tone::Muted };
         self.notice = Some((text.into(), tone));
         cx.notify();
@@ -495,24 +497,27 @@ impl TaskPage {
         }
     }
 
-    fn send_input(&mut self, text: &str, cx: &mut Context<Self>) {
-        let Some(run) = self
-            .pane
-            .as_ref()
-            .filter(|p| !p.ended)
-            .map(|p| p.run.clone())
-        else {
-            self.notice = Some((
-                t!("没有正在运行的 agent，消息没发出去：右键任务 → 启动运行", "No agent is running, so the message wasn't sent: right-click the task → Start run").into(),
-                Tone::Muted,
-            ));
-            cx.notify();
+    /// What a message from the box does now ([`talk`]); `None` when nobody would get it.
+    fn talk(&self, cx: &App) -> Option<Talk> {
+        let pane = self.pane.as_ref()?;
+        let data = self.store.read(cx).data();
+        talk::talk(
+            data.node(&self.opened)?,
+            data.runs.get(&pane.run)?,
+            pane.ended,
+        )
+    }
+
+    pub(super) fn send_input(&mut self, text: &str, reopen: bool, cx: &mut Context<Self>) {
+        let (Some(talk), Some(pane)) = (self.talk(cx), &self.pane) else {
             return;
         };
-        self.run_calls(
-            vec![Call::new("run.send", json!({"id": run, "text": text}), "")],
-            cx,
-        );
+        let data = self.store.read(cx).data();
+        let Some(node) = data.node(&self.opened) else {
+            return;
+        };
+        let calls = talk::calls(talk, node, &pane.run, text, reopen);
+        self.run_calls(calls, cx);
     }
 
     /// R's plan tab and E's report and trial tabs, pointed at the selected task.
@@ -652,7 +657,6 @@ impl TaskPage {
         let queued = node
             .and_then(|n| data.run_of(n))
             .is_some_and(|r| r.state == QUEUED);
-        let live = self.pane.as_ref().is_some_and(|p| !p.ended);
         let asked = self
             .plan_asked
             .as_ref()
@@ -699,8 +703,10 @@ impl TaskPage {
             )
             .children(review_bar)
             .child(div().flex_1().child(term))
-            // Only a live run takes messages: no box under a replay or an empty column.
-            .when(live, |c| c.child(div().p_1().child(self.input.clone())));
+            .children(
+                self.talk(cx)
+                    .map(|t| talk_view::view(t, &self.input, &cx.entity(), cx)),
+            );
         let right = v_flex()
             .size_full()
             .border_l_1()
@@ -764,21 +770,4 @@ impl gpui_kit::Focusable for TaskPage {
     fn focus_handle(&self, _: &App) -> gpui_kit::FocusHandle {
         self.focus.clone()
     }
-}
-
-/// A login shell started in `dir` (the run's worktree). The directory is passed as an argument,
-/// never spliced into the script, so odd characters in a path can't run as commands.
-fn shell_in(dir: &str) -> Vec<String> {
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_owned());
-    if dir.is_empty() {
-        return vec![shell, "-l".into()];
-    }
-    vec![
-        "/bin/sh".into(),
-        "-c".into(),
-        "cd \"$1\" && exec \"$2\" -l".into(),
-        "sh".into(),
-        dir.to_owned(),
-        shell,
-    ]
 }

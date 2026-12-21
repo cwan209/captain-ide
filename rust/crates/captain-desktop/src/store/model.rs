@@ -120,6 +120,8 @@ pub struct Run {
     /// The process's exit code once it ended; none while it runs or when it was killed by a signal.
     pub exit_code: Option<i64>,
     pub taken_over: bool,
+    /// The run whose session this one carries on.
+    pub resumed_from: Option<String>,
     /// Where it works: a worktree, or a no-repo tree's plain directory.
     pub cwd: String,
     pub cost_usd: Option<f64>,

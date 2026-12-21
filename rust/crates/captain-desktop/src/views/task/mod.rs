@@ -13,6 +13,7 @@ pub mod rows;
 pub mod sequence;
 pub mod shipped;
 pub mod side_width;
+pub mod talk;
 pub mod verdicts;
 
 #[cfg(test)]
@@ -32,3 +33,5 @@ pub mod links_view;
 pub mod page;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod run;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod talk_view;

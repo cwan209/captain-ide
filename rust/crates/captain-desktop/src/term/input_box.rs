@@ -50,12 +50,9 @@ impl TermInput {
             window,
             move |_, input, ev: &InputEvent, window, cx| {
                 // Plain ⏎ sends; ⇧⏎ has already put its newline in the text.
-                if let InputEvent::PressEnter { shift: false, .. } = ev {
-                    let text = input.read(cx).value().trim().to_owned();
-                    if text.is_empty() {
-                        return;
-                    }
-                    input.update(cx, |s, cx| s.set_value("", window, cx));
+                if let InputEvent::PressEnter { shift: false, .. } = ev
+                    && let Some(text) = take(input, window, cx)
+                {
                     on_send(text, window, cx);
                 }
             },
@@ -66,6 +63,22 @@ impl TermInput {
             _sub: sub,
         }
     }
+}
+
+impl TermInput {
+    /// The trimmed message, clearing the box: for an owner's own send button. `None` when empty.
+    pub fn take(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<String> {
+        take(&self.input, window, cx)
+    }
+}
+
+fn take(input: &Entity<TextareaState>, window: &mut Window, cx: &mut App) -> Option<String> {
+    let text = input.read(cx).value().trim().to_owned();
+    if text.is_empty() {
+        return None;
+    }
+    input.update(cx, |s, cx| s.set_value("", window, cx));
+    Some(text)
 }
 
 impl Render for TermInput {
