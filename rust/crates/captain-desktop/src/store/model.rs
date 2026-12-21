@@ -222,7 +222,7 @@ impl Captain {
         }
         parts.insert(0, format!("captain {}", if busy { "🔄" } else { "💤" }));
         if let Some(spent) = self.trial_spent_usd.filter(|s| *s > 0.0) {
-            parts.push(tf!("实验 24h {}", "trials 24h {}", usd(spent, false)));
+            parts.push(tf!("评测 24h {}", "evals 24h {}", usd(spent, false)));
         }
         parts
     }
@@ -392,7 +392,7 @@ mod tests {
         // Trial spend over the last 24 hours (§21.6), only once something was spent.
         let mut spent = c.clone();
         spent.trial_spent_usd = Some(4.12);
-        assert!(spent.label(now - 180).ends_with(" · 实验 24h $4.12"));
+        assert!(spent.label(now - 180).ends_with(" · 评测 24h $4.12"));
         spent.trial_spent_usd = Some(0.0);
         assert!(!spent.label(now - 180).contains("实验"));
         // §8.3: Captain's cost shows in its status line, from captain.status's run.

@@ -130,7 +130,7 @@ fn an_estimate_over_budget_cannot_start() {
     e.body.data = Some(json!({"reason": "daily_budget"}));
     s.reply(&est[0], Err(e));
     let refused = s.launch.as_ref().and_then(|l| l.refused.clone());
-    assert_eq!(refused.as_deref(), Some("24 小时内的试验额度用完了，不跑"));
+    assert_eq!(refused.as_deref(), Some("24 小时内的评测额度用完了，不跑"));
 }
 
 #[test]

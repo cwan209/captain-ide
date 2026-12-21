@@ -98,12 +98,12 @@ fn keys() -> [(&'static str, &'static str, &'static str); 15] {
         ),
         (
             "trials.dailyBudgetUsd",
-            t!("试验每日预算 $", "Trial daily budget $"),
+            t!("评测每日预算 $", "Eval daily budget $"),
             "30",
         ),
         (
             "trials.agentMaxBudgetUsd",
-            t!("单个试验 agent 上限 $", "Per trial agent cap $"),
+            t!("单个评测 agent 上限 $", "Per eval agent cap $"),
             "5",
         ),
         (

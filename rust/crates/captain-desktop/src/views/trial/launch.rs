@@ -118,8 +118,8 @@ pub fn refusal(spec: &Spec, presets: Option<&Presets>, e: &Estimate) -> Option<S
     let need = budget.or(e.total_usd)?;
     (need > remaining).then(|| {
         tf!(
-            "24 小时内的试验额度只剩 {}，这次要 {}，不跑",
-            "Only {} left of the 24-hour trial allowance and this needs {}, not running",
+            "24 小时内的评测额度只剩 {}，这次要 {}，不跑",
+            "Only {} left of the 24-hour eval allowance and this needs {}, not running",
             usd(remaining),
             usd(need)
         )
@@ -136,8 +136,8 @@ pub fn daemon_refusal(e: &CaptainError) -> String {
             .and_then(Value::as_f64)
             .map_or(String::new(), |r| tf!("（还剩 {}）", " ({} left)", usd(r)));
         return tf!(
-            "24 小时内的试验额度用完了{left}，不跑",
-            "The 24-hour trial allowance is used up{left}, not running"
+            "24 小时内的评测额度用完了{left}，不跑",
+            "The 24-hour eval allowance is used up{left}, not running"
         );
     }
     tf!(

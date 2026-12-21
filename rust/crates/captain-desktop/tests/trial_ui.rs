@@ -1,4 +1,4 @@
-//! Headless UI test of the 试验 tab: real clicks through GPUI's test platform against canned
+//! Headless UI test of the 评测 tab: real clicks through GPUI's test platform against canned
 //! daemon answers, checked by the calls the tab makes.
 #![cfg(any(target_os = "macos", captain_desktop_linux))]
 #![allow(clippy::expect_used, clippy::unwrap_used)]

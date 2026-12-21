@@ -1,4 +1,4 @@
-//! The 试验 tab as a GPUI entity: holds [`TrialState`], sends the calls it returns through the
+//! The 评测 tab as a GPUI entity: holds [`TrialState`], sends the calls it returns through the
 //! app's [`Store`], and feeds each answer back. Trial events are task events: when the store has
 //! seen more of them, the tab reads its list again.
 
