@@ -27,7 +27,7 @@ mod trust_ask;
 
 use super::chat::{Chat, ChatRow, Pending, wire_text};
 use super::checkpoint::{build_digest, prime_text, write_checkpoint_files};
-use super::news::{quiet_tree, routine_end};
+use super::news::{quiet_tree, routine_end, task_news};
 use super::skills::{ensure_task_sizing_skill, task_sizing_pointer};
 use crate::bus::Subscription;
 use crate::clock::ms_from_iso;
@@ -1382,11 +1382,8 @@ impl Captain {
         if (task.task.parent_id.is_some() || intent == "verify") && self.quiet_tree(&task.task.id) {
             return None;
         }
-        Some(format!(
-            "Task {} is now {intent} (by {}).",
-            self.task_ref(&task.task.id, &task.task.title),
-            actor_label(actor)
-        ))
+        let what = self.task_ref(&task.task.id, &task.task.title);
+        Some(task_news(&what, intent, actor, &actor_label(actor)))
     }
 
     fn ask_news(&self, ask_id: &str) -> Option<String> {

@@ -171,10 +171,16 @@ impl Leaders {
                 {
                     continue;
                 }
+                // The person's 标为卡住 is a pause (#663): not a problem for the leader to solve.
+                let paused = if intent == "blocked" && actor == "user" {
+                    " The person paused it: leave it, and its subtasks, until they set it back to todo."
+                } else {
+                    ""
+                };
                 self.note(
                     &root.task.id,
                     format!(
-                        "Subtask {} \"{}\" is now {intent}.",
+                        "Subtask {} \"{}\" is now {intent}.{paused}",
                         short_id(&task.task.id),
                         task.task.title
                     ),
