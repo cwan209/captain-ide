@@ -105,6 +105,9 @@ fn a_task_it_waits_for_opens_on_a_click(cx: &mut TestAppContext) {
     // And back: t_a's panel names t_b as waiting on it.
     app.window(cx, |w, cx| w.click("detail-holds-t_b", cx));
     assert_eq!(app.route(cx), Route::task("t_b"));
+    // With one task named, a click anywhere on the row opens it (the 在等它 part missed before).
+    app.window(cx, |w, cx| w.click("detail-waits", cx));
+    assert_eq!(app.route(cx), Route::task("t_a"));
 }
 
 #[gpui_kit::test]

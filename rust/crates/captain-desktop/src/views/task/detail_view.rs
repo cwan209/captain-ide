@@ -138,11 +138,12 @@ fn line(id: &'static str, text: String, tone: Tone, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// Text that acts on a click: underlined on hover, as the links column's entries.
+/// Text that acts on a click: underlined on hover, as the links column's entries. A `link` is
+/// underlined all the time: a bare white name did not read as clickable (Mac mini check 12/21).
 fn clickable(
     id: impl Into<ElementId>,
     text: String,
-    tone: Tone,
+    (tone, link): (Tone, bool),
     cx: &App,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
@@ -151,6 +152,7 @@ fn clickable(
         .text_xs()
         .text_color(tone.hsla(cx))
         .cursor_pointer()
+        .when(link, gpui_kit::Styled::underline)
         .hover(gpui_kit::Styled::underline)
         .on_click(on_click)
         .test_support()
@@ -159,7 +161,16 @@ fn clickable(
         .into_any_element()
 }
 
-/// `⇠ 等 [A]、[B]` with each task a link to its page.
+fn open_task(id: &str, cx: &mut App) {
+    let to = Route::Task {
+        id: id.to_owned(),
+        tab: TaskTab::Work,
+    };
+    nav::go(to, cx);
+}
+
+/// `⇠ 等 [A]、[B]` with each task a link to its page. With one task the whole row opens it: a
+/// click on 在等它 or the gap missed before.
 fn task_refs(
     id: &'static str,
     head: String,
@@ -167,8 +178,13 @@ fn task_refs(
     refs: &[TaskRef],
     cx: &App,
 ) -> AnyElement {
+    let only = (refs.len() == 1).then(|| refs[0].id.clone());
     let mut row = h_flex()
         .id(id)
+        .when_some(only, |row, to| {
+            row.cursor_pointer()
+                .on_click(move |_: &ClickEvent, _, cx| open_task(&to, cx))
+        })
         .test_support()
         .aria_label(SharedString::from(format!(
             "{head}{}{tail}",
@@ -192,16 +208,12 @@ fn task_refs(
         row = row.child(clickable(
             SharedString::from(format!("{id}-{}", r.id)),
             format!("{}{sep}", r.title),
-            Tone::Text,
+            (Tone::Text, true),
             cx,
             move |_: &ClickEvent, _, cx| {
-                nav::go(
-                    Route::Task {
-                        id: to.clone(),
-                        tab: TaskTab::Work,
-                    },
-                    cx,
-                );
+                // The row may open a task too: this click is the name's alone.
+                cx.stop_propagation();
+                open_task(&to, cx);
             },
         ));
     }
@@ -246,7 +258,7 @@ impl DetailPanel {
             clickable(
                 SharedString::from(format!("{id}-toggle")),
                 label.to_owned(),
-                Tone::Muted,
+                (Tone::Muted, false),
                 cx,
                 cx.listener(move |this, _: &ClickEvent, _, cx| {
                     if brief {
@@ -298,7 +310,7 @@ impl DetailPanel {
         let head = clickable(
             "detail-evidence",
             tf!("验收 {text}{by} {mark}", "Verified {text}{by} {mark}"),
-            tone,
+            (tone, false),
             cx,
             cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_verdicts(cx)),
         );
@@ -407,7 +419,12 @@ impl Render for DetailPanel {
             rows.push(task_refs(
                 "detail-holds",
                 "⇢ ".into(),
-                t!(" 在等它", " wait for it").into(),
+                if x.holds.len() == 1 {
+                    t!(" 在等它", " waits for it")
+                } else {
+                    t!(" 在等它", " wait for it")
+                }
+                .into(),
                 &x.holds,
                 cx,
             ));
