@@ -20,8 +20,8 @@ use captain_core::{
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
 
-use super::is_live_node;
 use super::reviews::{PlanReviews, SubmitParams};
+use super::{is_live_node, planner};
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::git::Worktrees;
@@ -304,7 +304,7 @@ impl PlanCheck {
     /// dependency). A check already running on that tree is enough, and so is one earlier submit
     /// check of it; a failure to start is logged, never the submit's problem.
     pub async fn after_submit(&self, root_id: &str, actor: &str) {
-        if !self.on_submit || actor != "captain" {
+        if !self.on_submit || actor == "user" {
             return;
         }
         {
@@ -469,13 +469,20 @@ impl PlanCheck {
             .map(|t| t.task.task.title)
             .unwrap_or_default();
         let head = format!("Plan check of \"{title}\" ({}): {text}", check.task_id);
-        let from_run = check.requester.starts_with("run:");
-        let own = !from_run && self.captain_draft(&check.task_id);
+        let from_run = check.requester.strip_prefix("run:");
+        // The draft's leader writes its plan (Luke 12/21): it acts on the findings as Captain
+        // does on its own drafts.
+        let planner = self
+            .store
+            .query(|c| planner(c, &check.task_id))
+            .unwrap_or_default();
+        let by_planner = from_run.is_some() && from_run == planner.as_deref();
+        let own = (from_run.is_none() || by_planner) && self.captain_draft(&check.task_id);
         let hint = findings_hint(&check.task_id);
         let rc = Arc::clone(&self.rt);
         if check.requester == "captain" || own {
             let message = if own {
-                let who = if check.requester == "captain" {
+                let who = if check.requester == "captain" || by_planner {
                     ""
                 } else {
                     "The person ran this check on your draft. "
@@ -485,8 +492,16 @@ impl PlanCheck {
                 format!("{head}\n{hint} Nothing in the tree was changed.")
             };
             tokio::spawn(async move {
-                if let Err(err) = rc.run_control().notify_captain(&message).await {
-                    tracing::warn!(error = %err, "could not tell Captain a plan check ended");
+                let sent = match &planner {
+                    Some(run) => rc
+                        .run_control()
+                        .send_to_run(run, &format!("[captain] {message}"), Origin::System)
+                        .await
+                        .map(|_| ()),
+                    None => rc.run_control().notify_captain(&message).await,
+                };
+                if let Err(err) = sent {
+                    tracing::warn!(error = %err, "could not tell the planner a plan check ended");
                 }
             });
             return;
