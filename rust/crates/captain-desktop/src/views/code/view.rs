@@ -270,11 +270,7 @@ impl CodeView {
                     }
                 }))
         });
-        let note = match self.state.error(&self.task_id) {
-            Some(e) => Some(e.to_owned()),
-            None if plain => Some("这个任务不用仓库，没有 diff：下面是它目录里的文件".to_owned()),
-            None => self.state.diff(&self.task_id).and_then(|d| d.note.clone()),
-        };
+        let note = self.note(plain);
         v_flex()
             .id("code-files")
             // Fixed: as a flex child it shrank to fit whatever diff was open.
@@ -292,6 +288,15 @@ impl CodeView {
                     .child(n)
             }))
             .children(rows)
+    }
+
+    /// The line above the file list: an error, a plain task's note, or the diff's own.
+    fn note(&self, plain: bool) -> Option<String> {
+        match self.state.error(&self.task_id) {
+            Some(e) => Some(e.to_owned()),
+            None if plain => Some("这个任务不用仓库，没有 diff：下面是它目录里的文件".to_owned()),
+            None => self.state.diff(&self.task_id).and_then(|d| d.note.clone()),
+        }
     }
 
     fn ensure_editor(&mut self, window: &mut gpui_kit::Window, cx: &mut Context<Self>) {
