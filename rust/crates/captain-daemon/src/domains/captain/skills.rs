@@ -15,6 +15,7 @@ const EARLIER_DEFAULTS: &[&str] = &[
     "2b079d0bda414bcb67ba95f0abc442d970b7d659f5b2b719d7e9d38a40cb59e7",
     "321428e5d8bcb0b762ba547d3631d792f52a281864f01d5e7adc6718146855c2",
     "55b357a14390ece821654e6a19ecd13b833e12b813ebe7708bc2e9b671c82c43",
+    "7a96cb0be2f80da13a1d876e1bd9b712313a4141ec7ae6a8784ecd9cb98b9fbd",
     "82a4c98f213ed7388b2c546b6a6f3c1957c1eb1ed232f042bac09dfd97233e43",
     "908f408e0db4a7a24fab45d8a2581406be4c95f5bf71b47c96191fcd4095788a",
     "a1cbaf24400df99fefca1af336c72eff059154ceeb41327ad1daf8648adbd282",
@@ -167,10 +168,31 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let p = task_sizing_path(home.path());
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        // The default as shipped until 12/20, before acceptance criteria went one per line.
+        // The default as shipped until 12/21, before Captain talked new work through first.
+        let talk = TASK_SIZING_SKILL.find("## Talk it through first").unwrap();
+        let talk_end = talk + TASK_SIZING_SKILL[talk..].find("## The person's").unwrap();
+        let no_talk = format!(
+            "{}{}",
+            &TASK_SIZING_SKILL[..talk],
+            &TASK_SIZING_SKILL[talk_end..]
+        )
+        .replace("started now),\n  with no talk first.", "started now).")
+        .replace(
+            "\"write the plan\": the complex",
+            "\"plan it\": the complex",
+        )
+        .replace(
+            " If the scope is still unclear, talk it through\n  first as above.",
+            "",
+        );
+        assert_eq!(
+            sha256_hex(no_talk.as_bytes()),
+            "7a96cb0be2f80da13a1d876e1bd9b712313a4141ec7ae6a8784ecd9cb98b9fbd"
+        );
+        // Before that, acceptance criteria were not one per line.
         let one_per_line = "  Several criteria are a numbered list, one per line (\"1. …\", a line break, \"2. …\"), never\n  several on one line.\n";
-        assert!(TASK_SIZING_SKILL.contains(one_per_line));
-        let joined = TASK_SIZING_SKILL.replace(one_per_line, "");
+        assert!(no_talk.contains(one_per_line));
+        let joined = no_talk.replace(one_per_line, "");
         assert_eq!(
             sha256_hex(joined.as_bytes()),
             "2b079d0bda414bcb67ba95f0abc442d970b7d659f5b2b719d7e9d38a40cb59e7"
