@@ -341,9 +341,13 @@ impl Worktrees {
         let numstat = self.raw(dir, &["diff", "--numstat", base]).await;
         for line in numstat.stdout.lines() {
             let mut parts = line.split('\t');
-            let (Some(a), Some(d)) = (parts.next(), parts.next()) else {
+            let (Some(a), Some(d), Some(path)) = (parts.next(), parts.next(), parts.next()) else {
                 continue;
             };
+            // A cache an agent committed is not its work (a variant read as "8 files +0 −0").
+            if super::is_build_junk(path) {
+                continue;
+            }
             files += 1;
             // Binary files show `-`.
             ins += a.parse::<i64>().unwrap_or(0);
@@ -352,12 +356,58 @@ impl Worktrees {
         let untracked = self
             .raw(dir, &["ls-files", "--others", "--exclude-standard"])
             .await;
-        for f in untracked.stdout.lines().filter(|l| !l.is_empty()) {
+        for f in untracked
+            .stdout
+            .lines()
+            .filter(|l| !l.is_empty() && !super::is_build_junk(l))
+        {
             files += 1;
             if let Ok(text) = std::fs::read_to_string(dir.join(f)) {
                 ins += i64::try_from(text.lines().count()).unwrap_or(0);
             }
         }
         (files, ins, del)
+    }
+
+    /// Commits what a finished variant left uncommitted (new files too, ignored ones and caches
+    /// not) onto its branch, so comparing two variants' branches sees all of their work (12/21:
+    /// two variants that differed only in untracked files compared as identical). Plumbing, not
+    /// `git commit`: the person's hooks must not run on a variant. `true` when it committed.
+    pub async fn commit_leftovers(&self, dir: &Path) -> Result<bool, CaptainError> {
+        self.g(dir, &["add", "-A"]).await?;
+        let junk = self
+            .g(dir, &["diff", "--cached", "--name-only"])
+            .await?
+            .lines()
+            .filter(|l| super::is_build_junk(l))
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        for chunk in junk.chunks(100) {
+            let mut args = vec!["reset", "-q", "--"];
+            args.extend(chunk.iter().map(String::as_str));
+            self.g(dir, &args).await?;
+        }
+        let tree = self.g(dir, &["write-tree"]).await?;
+        let head_tree = self.g(dir, &["rev-parse", "HEAD^{tree}"]).await?;
+        if tree.trim() == head_tree.trim() {
+            return Ok(false);
+        }
+        let msg = "Uncommitted work at the end of the eval run (committed by Captain)";
+        let args = ["commit-tree", tree.trim(), "-p", "HEAD", "-m", msg];
+        let sha = if let Ok(s) = self.g(dir, &args).await {
+            s
+        } else {
+            // No identity configured for the person: the commit still needs one.
+            let mut named = vec![
+                "-c",
+                "user.name=Captain",
+                "-c",
+                "user.email=captain@localhost",
+            ];
+            named.extend(args);
+            self.g(dir, &named).await?
+        };
+        self.g(dir, &["update-ref", "HEAD", sha.trim()]).await?;
+        Ok(true)
     }
 }

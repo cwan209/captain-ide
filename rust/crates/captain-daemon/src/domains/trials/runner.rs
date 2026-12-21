@@ -240,6 +240,9 @@ impl Trials {
                 .await;
         }
         let path = Path::new(&row.worktree_path);
+        if let Err(e) = self.worktrees.commit_leftovers(path).await {
+            tracing::warn!(trial = trial_id, variant = k, error = %e, "could not commit a variant's leftover work");
+        }
         let (files, _, _) = self.worktrees.diff_size(path, &full.trial.base_sha).await;
         if files == 0 {
             // Nothing to judge: a verifier shown a finished base would pass the empty work.
