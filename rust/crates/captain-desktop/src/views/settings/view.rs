@@ -1,5 +1,5 @@
 //! The settings page: the config file's keys as read-only rows (a default drawn quieter) and a
-//! button that opens the file in the editor. Re-read on each visit and on "重新读取": the daemon
+//! button that opens the file in the editor. Re-read on each visit and on t!("重新读取", "Reload"): the daemon
 //! reads the file at each use, so what is shown is what applies.
 
 use captain_client::Env;
@@ -11,6 +11,7 @@ use gpui_kit::{AnyView, App, Context, SharedString, TestSupportExt as _, Window,
 use super::{Settings, config_path, open_in_editor};
 use crate::app::routes::Route;
 use crate::ui::tone::Tone;
+use crate::{t, tf};
 
 pub fn page(_route: &Route, _window: &mut Window, cx: &mut App) -> AnyView {
     let path = config_path(&Env::from_process().captain_home());
@@ -39,7 +40,7 @@ impl SettingsPage {
             .gap_2()
             .child(
                 Button::new("settings-reload")
-                    .label("重新读取")
+                    .label(t!("重新读取", "Reload"))
                     .on_click(cx.listener(|p, _, _, cx| {
                         p.settings = Settings::load(&p.settings.path);
                         p.notice = None;
@@ -49,13 +50,13 @@ impl SettingsPage {
             .child(
                 Button::new("settings-open")
                     .primary()
-                    .label("在编辑器里打开")
+                    .label(t!("在编辑器里打开", "Open in editor"))
                     .on_click(cx.listener(|p, _, _, cx| {
                         p.notice = Some(if open_in_editor(&p.settings.path) {
-                            "已在编辑器里打开；保存后回来点“重新读取”。改动不用重启就生效。"
+                            t!("已在编辑器里打开；保存后回来点“重新读取”。改动不用重启就生效。", "Opened in the editor; save, then come back and click “Reload”. Changes apply without a restart.")
                                 .to_owned()
                         } else {
-                            format!("没能打开编辑器，文件在 {}", p.settings.path.display())
+                            tf!("没能打开编辑器，文件在 {}", "Couldn't open an editor; the file is at {}", p.settings.path.display())
                         });
                         cx.notify();
                     })),
@@ -71,7 +72,7 @@ impl Render for SettingsPage {
         for r in &s.rows {
             let tone = if r.default { Tone::Muted } else { Tone::Text };
             let value = if r.default {
-                format!("{}（默认）", r.value)
+                tf!("{}（默认）", "{} (default)", r.value)
             } else {
                 r.value.clone()
             };
@@ -109,15 +110,11 @@ impl Render for SettingsPage {
             notes = notes.child(div().text_color(Tone::NeedsYou.hsla(cx)).child(p.clone()));
         }
         if !s.other.is_empty() {
-            notes = notes.child(
-                div()
-                    .text_sm()
-                    .text_color(Tone::Muted.hsla(cx))
-                    .child(format!(
-                        "文件里还有：{}（这里不显示内容）",
-                        s.other.join(", ")
-                    )),
-            );
+            notes = notes.child(div().text_sm().text_color(Tone::Muted.hsla(cx)).child(tf!(
+                "文件里还有：{}（这里不显示内容）",
+                "The file also has: {} (contents not shown here)",
+                s.other.join(", ")
+            )));
         }
         if let Some(n) = &self.notice {
             notes = notes.child(
@@ -141,16 +138,14 @@ impl Render for SettingsPage {
                         div()
                             .text_xl()
                             .text_color(Tone::Text.hsla(cx))
-                            .child("设置"),
+                            .child(t!("设置", "Settings")),
                     )
                     .child(Self::buttons(cx)),
             )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(Tone::Muted.hsla(cx))
-                    .child(format!("设置就是这个文件：{path}。这里只读，改文件即可。")),
-            )
+            .child(div().text_sm().text_color(Tone::Muted.hsla(cx)).child(tf!(
+                "设置就是这个文件：{path}。这里只读，改文件即可。",
+                "Settings are this file: {path}. Read-only here; edit the file."
+            )))
             .child(rows)
             .child(notes)
     }
