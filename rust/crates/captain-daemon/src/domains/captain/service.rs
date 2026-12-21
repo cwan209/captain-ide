@@ -23,6 +23,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 
 mod answers;
+mod structure;
 mod trust_ask;
 
 use super::chat::{Chat, ChatRow, Pending, wire_text};
@@ -1312,9 +1313,11 @@ impl Captain {
                     Some(i @ ("verify" | "blocked" | "done")) => {
                         self.task_news(&e.entity_id, i, actor)
                     }
-                    _ => None,
+                    _ => self.structure_news(kind, &e.entity_id, j, actor),
                 }
             }
+            "task.created" | "task.deleted" | "task.archived" | "task.unarchived"
+            | "task.moved" => self.structure_news(kind, &e.entity_id, j, actor),
             "ask.created" => self.ask_news(&e.entity_id),
             "trial.done" => self.trial_news(&e.entity_id, j),
             _ => None,
