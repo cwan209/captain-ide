@@ -1,0 +1,20 @@
+# Captain whose input box takes keys, for taking messages back: `ponder` is a long turn with nothing
+# put out yet, `dig` a long turn after some output, anything else is answered at once.
+raw_keys: true
+prompt: "\r\e[2K> "
+steps:
+  - repeat:
+      steps:
+        - branch:
+            cases:
+              - contains: ponder
+                steps:
+                  - sleep: 20s
+                  - stop: 'Pondered.'
+              - contains: dig
+                steps:
+                  - print: 'Digging…'
+                  - sleep: 20s
+                  - stop: 'Dug.'
+            default:
+              - stop: 'Answered.'

@@ -1,5 +1,5 @@
 {
-  "protocol": "1.35.0",
+  "protocol": "1.37.0",
   "methods": {
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
@@ -228,6 +228,13 @@
       "summary": "Captain's raw stream events from its run logs, newest last (the dock's escape hatch).",
       "examples": [
         "capi captain raw --limit 200 --json"
+      ],
+      "hidden": false
+    },
+    "captain.recall": {
+      "summary": "Take back the person's newest message Captain has not answered. Its text comes back to edit and resend.",
+      "examples": [
+        "capi captain recall --json"
       ],
       "hidden": false
     },

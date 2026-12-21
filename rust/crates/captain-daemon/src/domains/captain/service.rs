@@ -23,6 +23,7 @@ use tokio::sync::mpsc;
 
 mod answers;
 mod digest_note;
+mod recall;
 mod structure;
 mod trust_ask;
 
@@ -218,6 +219,9 @@ struct State {
     rotate_after: Option<String>,
     /// `run|checkpoint` already reminded, so one reminder per session and checkpoint.
     nudged: Option<String>,
+    /// `(turn, note)`: what the daemon last added under a message of the person's. Taken back,
+    /// the message takes the note with it, so the next one carries it again.
+    last_note: Option<(String, String)>,
 }
 
 enum Inbound {
@@ -290,6 +294,7 @@ impl Captain {
                 bad_session: None,
                 rotate_after: None,
                 nudged: None,
+                last_note: None,
             }),
             serial: tokio::sync::Mutex::new(()),
             me: me.clone(),
@@ -901,6 +906,7 @@ impl Captain {
             &p.text,
             (!extra.is_empty()).then_some(extra.as_str()),
         );
+        self.lock().last_note = (!extra.is_empty()).then(|| (turn_id.clone(), extra));
         if let Some(live) = live {
             self.record_logged(&live.id, &row);
             let outcome = self

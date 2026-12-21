@@ -1,0 +1,275 @@
+//! Taking back a message the person sent (measured on the Mac mini 12/22, Claude Code 2.1.354).
+//!
+//! Typed while Claude works, a message waits in Claude's own queue for a few seconds: Up pulls it
+//! back into the input box and Claude never sees it, while Esc would stop the turn *and* hand the
+//! queued message over at once. Once Claude works on it, Esc stops the turn; with no output yet
+//! Claude drops the message from the conversation and puts its text back in the box, otherwise the
+//! message stays read. The screen looks the same for a message pulled back and for the same
+//! message found in the input history, so only the transcript says where a message is:
+//! `queue-operation` lines `enqueue`, `popAll` (pulled back) and `remove` (taken mid-turn), or a
+//! `user` line (taken between turns; `dequeue` names no message).
+
+use std::sync::LazyLock;
+
+use regex::Regex;
+use serde_json::Value;
+
+use super::screen;
+use crate::types::{InputState, RecallKeys, ScreenProbe};
+
+/// Ctrl-U takes one line each; Esc and Ctrl-C would stop a working turn.
+const CLEAR: &str = "\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}\u{15}";
+
+pub(super) const KEYS: RecallKeys = RecallKeys {
+    pull_queue: "\u{1b}[A",
+    stop_turn: "\u{1b}",
+    clear_box: CLEAR,
+};
+
+/// Claude wraps typed text of four lines or about 1 KB as `<pasted_content id="…">`.
+static PASTE_TAG: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(r#"(?:<pasted_content id="[^"]*">\n?|\n?</pasted_content id="[^"]*">)"#).ok()
+});
+
+/// The text as the person wrote it.
+#[must_use]
+pub fn unwrap_paste(text: &str) -> String {
+    PASTE_TAG.as_ref().map_or_else(
+        || text.to_owned(),
+        |re| re.replace_all(text, "").into_owned(),
+    )
+}
+
+/// Whitespace may differ between what was sent and what Claude logged (line ends of a paste).
+fn flat(text: &str) -> String {
+    unwrap_paste(text)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn str_at<'a>(v: &'a Value, path: &str) -> Option<&'a str> {
+    v.pointer(path).and_then(Value::as_str)
+}
+
+/// The text of a prompt the person gave: not a tool result, a relayed message or Claude's notes.
+fn human_prompt(rec: &Value) -> Option<String> {
+    let human = |origin: &str| str_at(rec, origin).is_none_or(|k| k == "human");
+    match str_at(rec, "/type")? {
+        "user" if human("/origin/kind") => match rec.pointer("/message/content")? {
+            Value::String(s) => Some(s.clone()),
+            Value::Array(items) => Some(
+                items
+                    .iter()
+                    .filter(|i| str_at(i, "/type") == Some("text"))
+                    .filter_map(|i| str_at(i, "/text"))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+            _ => None,
+        },
+        "attachment"
+            if str_at(rec, "/attachment/type") == Some("queued_command")
+                && human("/attachment/origin/kind") =>
+        {
+            str_at(rec, "/attachment/prompt").map(str::to_owned)
+        }
+        _ => None,
+    }
+}
+
+fn records(log: &str) -> impl Iterator<Item = Value> + '_ {
+    log.lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|r| r.get("isSidechain").and_then(Value::as_bool) != Some(true))
+}
+
+/// Where the newest message holding `text` is, from the session's transcript (or its tail).
+#[must_use]
+pub fn input_state(log: &str, text: &str) -> InputState {
+    let want = flat(text);
+    if want.is_empty() {
+        return InputState::Unknown;
+    }
+    let mut waiting = 0_usize;
+    let mut state = InputState::Unknown;
+    let mut answered_any = false;
+    for r in records(log) {
+        let ours = |t: &str| flat(t).contains(&want);
+        if str_at(&r, "/type") == Some("queue-operation") {
+            let same = str_at(&r, "/content").is_some_and(ours);
+            match str_at(&r, "/operation") {
+                Some("enqueue") if same => waiting += 1,
+                Some("popAll" | "remove") if same => waiting = waiting.saturating_sub(1),
+                _ => {}
+            }
+            continue;
+        }
+        if let Some(p) = human_prompt(&r) {
+            if p.starts_with("[Request interrupted by user") {
+                if matches!(state, InputState::Working { .. }) {
+                    state = InputState::Done;
+                }
+            } else if ours(&p) {
+                if str_at(&r, "/promptSource") == Some("queued") {
+                    waiting = waiting.saturating_sub(1);
+                }
+                state = InputState::Working {
+                    first: !answered_any,
+                };
+            }
+        } else if str_at(&r, "/message/stop_reason").is_some_and(|s| s != "tool_use") {
+            answered_any = true;
+            if matches!(state, InputState::Working { .. }) {
+                state = InputState::Done;
+            }
+        }
+    }
+    if waiting > 0 {
+        InputState::Queued
+    } else {
+        state
+    }
+}
+
+/// The messages pulled back out of the queue in this stretch of transcript, in order.
+#[must_use]
+pub fn pulled_back(log: &str) -> Vec<String> {
+    records(log)
+        .filter(|r| str_at(r, "/operation") == Some("popAll"))
+        .filter_map(|r| str_at(&r, "/content").map(unwrap_paste))
+        .collect()
+}
+
+/// Whether two texts are the same message, whatever Claude did to its line ends.
+#[must_use]
+pub fn same_message(a: &str, b: &str) -> bool {
+    let (a, b) = (flat(a), flat(b));
+    !b.is_empty() && a.contains(&b)
+}
+
+/// The input box holds text: below the box's top rule comes the prompt marker, and the cursor is
+/// not right after it (a suggestion drawn after an empty prompt leaves it there).
+#[must_use]
+pub fn box_has_text(s: &ScreenProbe) -> bool {
+    if screen::is_at_input_prompt(s) {
+        return false;
+    }
+    let Some(above) = s.lines.get(..s.cursor.row) else {
+        return false;
+    };
+    let Some(rule) = above.iter().rposition(|l| screen::is_rule(l)) else {
+        return false;
+    };
+    s.lines
+        .get(rule + 1)
+        .is_some_and(|l| l.starts_with(['>', '❯']))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::types::Cursor;
+    use serde_json::json;
+
+    fn log(lines: &[Value]) -> String {
+        lines
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+    fn queue(op: &str, text: &str) -> Value {
+        json!({"type": "queue-operation", "operation": op, "content": text})
+    }
+    fn typed(text: &str) -> Value {
+        json!({"type": "user", "origin": {"kind": "human"}, "promptSource": "typed",
+               "message": {"role": "user", "content": text}})
+    }
+    fn reply(stop: &str) -> Value {
+        json!({"type": "assistant", "message": {"stop_reason": stop, "content": []}})
+    }
+
+    #[test]
+    fn a_message_is_queued_until_it_is_pulled_back_or_taken() {
+        let mut l = vec![typed("one"), reply("tool_use"), queue("enqueue", "two")];
+        assert_eq!(input_state(&log(&l), "two"), InputState::Queued);
+        assert_eq!(
+            input_state(&log(&l), "one"),
+            InputState::Working { first: true }
+        );
+        let mut back = l.clone();
+        back.push(queue("popAll", "two"));
+        assert_eq!(input_state(&log(&back), "two"), InputState::Unknown);
+        assert_eq!(pulled_back(&log(&back)), ["two"]);
+        l.push(queue("remove", "two"));
+        l.push(
+            json!({"type": "attachment", "attachment": {"type": "queued_command",
+            "prompt": "two", "origin": {"kind": "human"}}}),
+        );
+        assert_eq!(
+            input_state(&log(&l), "two"),
+            InputState::Working { first: true }
+        );
+        l.push(reply("end_turn"));
+        assert_eq!(input_state(&log(&l), "two"), InputState::Done);
+    }
+
+    #[test]
+    fn a_message_taken_after_the_turn_is_worked_on() {
+        let l = [
+            typed("one"),
+            queue("enqueue", "two"),
+            reply("end_turn"),
+            json!({"type": "queue-operation", "operation": "dequeue"}),
+            json!({"type": "user", "origin": {"kind": "human"}, "promptSource": "queued",
+                   "message": {"role": "user", "content": "two"}}),
+        ];
+        assert_eq!(
+            input_state(&log(&l), "two"),
+            InputState::Working { first: false }
+        );
+    }
+
+    #[test]
+    fn wrapped_pastes_relayed_messages_and_interrupts() {
+        let wrapped =
+            "<pasted_content id=\"25fe\">\nFirst line.\nSecond.\n</pasted_content id=\"25fe\">";
+        assert_eq!(unwrap_paste(wrapped), "First line.\nSecond.");
+        let l = log(&[queue("enqueue", wrapped)]);
+        assert_eq!(
+            input_state(&l, "First line.\r\nSecond."),
+            InputState::Queued
+        );
+        let peer = json!({"type": "user", "origin": {"kind": "peer"}, "isMeta": true,
+                          "message": {"content": "hello"}});
+        assert_eq!(input_state(&log(&[peer]), "hello"), InputState::Unknown);
+        let stopped = json!({"type": "user", "message": {"content": [
+            {"type": "text", "text": "[Request interrupted by user for tool use]"}]}});
+        assert_eq!(
+            input_state(&log(&[typed("hello"), stopped]), "hello"),
+            InputState::Done
+        );
+    }
+
+    #[test]
+    fn the_box_holds_text_only_past_its_marker() {
+        let rule = "─".repeat(40);
+        let at = |lines: &[&str], row: usize, col: usize| ScreenProbe {
+            lines: lines.iter().map(|s| (*s).to_owned()).collect(),
+            cursor: Cursor { row, col },
+            cols: 80,
+            rows: 24,
+        };
+        let r = rule.as_str();
+        assert!(box_has_text(&at(&["x", r, "❯ take me back", r], 2, 14)));
+        assert!(box_has_text(&at(
+            &[r, "❯ [Pasted text #1]", "  two", r],
+            2,
+            5
+        )));
+        assert!(!box_has_text(&at(&[r, "❯ a suggestion", r], 1, 2)));
+        assert!(!box_has_text(&at(&["working…"], 0, 3)));
+    }
+}

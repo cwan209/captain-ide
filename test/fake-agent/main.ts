@@ -23,6 +23,8 @@ import { durationMs, parseScript, type Script, type Step } from './script.ts';
 
 const CTRL_X = String.fromCharCode(0x18);
 const ESC = '\u001b';
+const UP = '\u001b[A';
+const CTRL_U = '\u0015';
 /** Claude Code closes its LSP plugin recommendation on its own after this long. */
 const LSP_DIALOG_MS = 30_000;
 
@@ -72,6 +74,8 @@ class FakeAgent {
   /** The input that opened the current turn, until a `branch` has matched on it. */
   private openInput: Input | null = null;
   private interruptRequested = false;
+  /** `raw_keys`: the message of the running turn, until the turn has put anything out. */
+  private unanswered: string | null = null;
   private costUsd = 0;
   private readonly args: ClaudeArgs;
   private readonly script: Script;
@@ -136,6 +140,8 @@ class FakeAgent {
   /** Assistant text: the TUI prints it, headless streams it as an assistant message. */
   say(text: string, stopReason: 'end_turn' | null = null): void {
     this.out(`${text}\n`);
+    this.unanswered = null;
+    if (this.script.raw_keys) this.out(this.script.prompt);
     this.claudeLog({
       type: 'assistant',
       message: {
@@ -338,12 +344,38 @@ class FakeAgent {
     // once (~1 ms), not when the queued message is used (Mac mini r4, #651).
     if (this.inTurn && !this.headless && input.via !== 'socket' && this.script.auto_hooks) {
       input.submitted = true;
+      this.claudeLog({ type: 'queue-operation', operation: 'enqueue', content: input.text });
       void this.hook('UserPromptSubmit', { prompt: input.text, permission_mode: 'default' });
     }
     this.inputs.push(input);
     const w = this.waiter;
     this.waiter = null;
     w?.();
+  }
+
+  /** `raw_keys`: a key that acts on the input box; false for text. */
+  private boxKey(chunk: string): boolean {
+    if (chunk.startsWith(CTRL_U)) {
+      this.out(this.script.prompt);
+      return true;
+    }
+    if (chunk === UP) {
+      const back = this.inputs.filter((i) => i.submitted === true);
+      this.inputs.splice(0, Infinity, ...this.inputs.filter((i) => i.submitted !== true));
+      for (const i of back)
+        this.claudeLog({ type: 'queue-operation', operation: 'popAll', content: i.text });
+      this.log({ t: 'pulled_back', texts: back.map((i) => i.text) });
+      if (back.length > 0) this.fillBox(back.map((i) => i.text).join('\n'));
+      return true;
+    }
+    if (chunk !== ESC || !this.inTurn) return false;
+    this.log({ t: 'interrupt', inTurn: true });
+    this.interruptRequested = true;
+    return true;
+  }
+
+  private fillBox(text: string): void {
+    this.out(`\r\u001b[2K${'─'.repeat(40)}\n> ${text}`);
   }
 
   private drainStdin(): void {
@@ -376,11 +408,13 @@ class FakeAgent {
 
   listen(): void {
     process.stdin.setEncoding('utf8');
+    if (this.script.raw_keys && process.stdin.isTTY) process.stdin.setRawMode(true);
     process.stdin.on('data', (chunk: string) => {
       // ctrl+x <key> answers Claude's own inline prompts (the sandbox's network prompt); it has no
       // newline, so it is logged and taken out here rather than typed into the next line.
       // A lone Esc is a key, not text: it closes the LSP suggestion, or (none open) is logged,
       // since in Claude it would interrupt the turn.
+      if (this.script.raw_keys && this.boxKey(chunk)) return;
       if (chunk === ESC) {
         const close = this.escWaiter;
         this.escWaiter = null;
@@ -508,7 +542,13 @@ class FakeAgent {
           this.transcriptPath(),
           `${JSON.stringify({ type: 'user', text: next.text })}\n`,
         );
-        this.claudeLog({ type: 'user', message: { role: 'user', content: next.text } });
+        this.claudeLog({
+          type: 'user',
+          ...(next.submitted === true ? { promptSource: 'queued' } : {}),
+          message: { role: 'user', content: next.text },
+        });
+        this.unanswered = next.text;
+        if (this.script.raw_keys) this.out(this.script.prompt);
         if (this.headless) this.openInput = next;
         // `sh` steps can act on what they were sent (captain-exec.yaml runs it).
         process.env['FAKE_AGENT_INPUT'] = next.text;
@@ -639,6 +679,15 @@ class FakeAgent {
     this.interruptRequested = false;
     this.inTurn = false;
     this.openInput = null;
+    if (this.script.raw_keys && !this.headless) {
+      // Nothing is logged for a message given back: the next prompt just takes its place.
+      if (this.unanswered !== null) this.fillBox(this.unanswered);
+      else
+        this.claudeLog({
+          type: 'user',
+          message: { role: 'user', content: '[Request interrupted by user]' },
+        });
+    }
     await this.hook('Interrupt', {});
     this.emit({
       type: 'result',
@@ -701,6 +750,7 @@ class FakeAgent {
     run?: string,
     response?: unknown,
   ): Promise<number> {
+    this.unanswered = null;
     // One id for both hooks, as Claude sends it.
     const toolUseId = `toolu_${randomUUID()}`;
     this.claudeLog({
@@ -828,7 +878,11 @@ class FakeAgent {
       await this.steps(hit?.steps ?? step.branch.default ?? []);
     } else if ('repeat' in step) {
       for (let i = 0; step.repeat.times === undefined || i < step.repeat.times; i++)
-        await this.steps(step.repeat.steps);
+        try {
+          await this.steps(step.repeat.steps);
+        } catch (e) {
+          if (!(e instanceof TurnInterrupted) || !this.script.raw_keys) throw e;
+        }
     } else if ('permission' in step) {
       const { tool, input } = step.permission;
       // Real Claude 2.1.347 (Mac mini, 12/15, §8.2): the dialog shows at once, while the

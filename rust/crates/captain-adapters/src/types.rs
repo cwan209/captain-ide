@@ -599,6 +599,29 @@ impl std::fmt::Display for PlanError {
 
 impl std::error::Error for PlanError {}
 
+/// Where a message the person sent is, as the agent's own log has it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputState {
+    /// Not in the log (yet).
+    Unknown,
+    /// In the agent's own queue: it has not read it.
+    Queued,
+    /// The agent is on it. `first`: nothing in this session was answered before it.
+    Working { first: bool },
+    /// Its turn is over.
+    Done,
+}
+
+/// Keys that take back a message in the agent's terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecallKeys {
+    /// Queued messages back into the input box, all of the person's at once.
+    pub pull_queue: &'static str,
+    /// Stop the turn; with no output yet, its message goes back into the box unread.
+    pub stop_turn: &'static str,
+    pub clear_box: &'static str,
+}
+
 /// One agent kind. Implementations hold per-run translation state, so they are shared, not copied.
 pub trait Adapter: Send + Sync {
     fn id(&self) -> &'static str;
@@ -624,6 +647,22 @@ pub trait Adapter: Send + Sync {
     /// plugin suggestion), when `screen` shows one. Sent only while the pop-up is still drawn.
     fn dismiss_popup(&self, _screen: &ScreenProbe) -> Option<&'static str> {
         None
+    }
+    /// How a message is taken back in this agent's terminal; `None`: it cannot be.
+    fn recall_keys(&self) -> Option<RecallKeys> {
+        None
+    }
+    /// Where the newest message with this text is, from the session log (or its tail).
+    fn input_state(&self, _log: &str, _text: &str) -> InputState {
+        InputState::Unknown
+    }
+    /// Messages pulled back out of the queue in this stretch of the session log.
+    fn pulled_back(&self, _log: &str) -> Vec<String> {
+        Vec::new()
+    }
+    /// The input box holds text (not a hint).
+    fn box_has_text(&self, _screen: &ScreenProbe) -> bool {
+        false
     }
     /// What the waiting approval hook prints to hand the agent a decision.
     fn approval_reply(&self, decision: &ApprovalDecision) -> Option<String>;
