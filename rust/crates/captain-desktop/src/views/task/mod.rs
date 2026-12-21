@@ -9,6 +9,7 @@ pub mod pick;
 pub mod replay;
 pub mod rows;
 pub mod sequence;
+pub mod verdicts;
 
 #[cfg(test)]
 pub(crate) mod fixtures;

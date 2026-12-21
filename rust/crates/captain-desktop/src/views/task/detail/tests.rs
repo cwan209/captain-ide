@@ -18,7 +18,11 @@ fn meta_lists_verdict_phase_run_and_where_it_works() {
         total: Some(3),
     });
     with_run(&mut d, "t_3", "r_1", "sonnet");
-    assert_eq!(meta(&d, get(&d, "t_3")), "FAIL 1/3 检查");
+    // The verdict has its own line: the meta line does not repeat it.
+    assert_eq!(meta(&d, get(&d, "t_3")), "");
+    let x = detail(&d, get(&d, "t_3"));
+    assert_eq!(x.evidence, Some((Evidence::Bad, "FAIL 1/3 检查".into())));
+    assert_eq!(x.judged_by.as_deref(), Some("检查命令"));
     assert_eq!(
         detail(&d, get(&d, "t_3")).run.as_deref(),
         Some("执行者 · sonnet")
@@ -45,6 +49,14 @@ fn a_running_check_hides_the_old_verdict() {
     assert_eq!(x.evidence, Some((Evidence::Checking, "验收中…".into())));
     // The status says 验收中; the meta line adds no second word for it.
     assert!(!meta(&d, get(&d, "t_3")).contains('中'));
+    assert!(x.judged_by.is_none());
+    // Once it ended, the verdict line names it.
+    if let Some(r) = d.runs.get_mut("r_v") {
+        r.state = "exited".into();
+        r.ended_at = Some("2026-12-21T06:00:00Z".into());
+    }
+    let x = detail(&d, get(&d, "t_3"));
+    assert_eq!(x.judged_by.as_deref(), Some("验收者 haiku"));
 }
 
 #[test]
@@ -81,10 +93,19 @@ fn deps_wave_run_cost_and_text() {
         r.taken_over = true;
     }
     let x = detail(&d, get(&d, "t_2"));
-    assert_eq!(x.waits, ["任务t_3"]);
+    let titles = |r: &[TaskRef]| {
+        r.iter()
+            .map(|r| (r.id.clone(), r.title.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(titles(&x.waits), [("t_3".to_owned(), "任务t_3".to_owned())]);
     assert!(x.holds.is_empty());
-    assert_eq!(detail(&d, get(&d, "t_3")).holds, ["任务t_2"]);
-    assert_eq!(x.wave.as_deref(), Some("批次 2 · 关键"));
+    assert_eq!(
+        titles(&detail(&d, get(&d, "t_3")).holds),
+        [("t_2".to_owned(), "任务t_2".to_owned())]
+    );
+    // The batch joins the meta line; the cost is said once, on its own line.
+    assert_eq!(x.meta, "批次 2 · 关键");
     assert_eq!(
         x.run.as_deref(),
         Some("执行者 · opus · 你已接管：按键直接发给它")
@@ -94,7 +115,16 @@ fn deps_wave_run_cost_and_text() {
         Some("花费 $0.25（本节点 $0.050，其余是子任务）")
     );
     assert_eq!(x.brief, "做这个");
-    // The root has no wave line even when the scheduler gave it one.
+    // The root has no batch even when the scheduler gave it one.
     d.nodes[0].wave = Some(0);
-    assert!(detail(&d, get(&d, "t_1")).wave.is_none());
+    assert!(!detail(&d, get(&d, "t_1")).meta.contains("批次"));
+}
+
+#[test]
+fn long_texts_fold() {
+    assert!(!is_long("做这个", 4));
+    assert!(is_long("a\nb\nc\nd\ne", 4));
+    assert!(is_long(&"字".repeat(80), 4));
+    assert_eq!(folded("a\nb\nc\nd\ne", 4), "a\nb\nc\nd…");
+    assert_eq!(folded(&"字".repeat(80), 4).chars().count(), 73);
 }
