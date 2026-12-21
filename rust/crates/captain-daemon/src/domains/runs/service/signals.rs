@@ -359,14 +359,14 @@ impl Runs {
     /// Probe the screen of runs that have not started a session yet: that is where dialogs appear.
     pub fn on_screen_changed(&self, run_id: &str) {
         self.note_output(run_id);
-        if !lock(&self.st).probing.insert(run_id.to_owned()) {
-            return;
-        }
         let starting = self
             .get(run_id)
             .is_ok_and(|r| r.state == RunState::Starting);
         if !starting {
-            lock(&self.st).probing.remove(run_id);
+            self.watch_popups(run_id);
+            return;
+        }
+        if !lock(&self.st).probing.insert(run_id.to_owned()) {
             return;
         }
         let Some(me) = self.me() else { return };

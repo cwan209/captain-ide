@@ -22,6 +22,9 @@ import { commandsFor, loadSettings, runHook, type Settings } from './hooks.ts';
 import { durationMs, parseScript, type Script, type Step } from './script.ts';
 
 const CTRL_X = String.fromCharCode(0x18);
+const ESC = '\u001b';
+/** Claude Code closes its LSP plugin recommendation on its own after this long. */
+const LSP_DIALOG_MS = 30_000;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PASTE_START = '\u001b[200~';
@@ -53,6 +56,8 @@ class FakeAgent {
   private readonly inputs: Input[] = [];
   private waiter: (() => void) | null = null;
   private stdinBuf = '';
+  /** Set while the LSP suggestion is open: Esc closes it. */
+  private escWaiter: (() => void) | null = null;
   /** Inside a bracketed paste, and what it has brought so far: newlines in it are content. */
   private pasting = false;
   private pasted: string | null = null;
@@ -369,6 +374,15 @@ class FakeAgent {
     process.stdin.on('data', (chunk: string) => {
       // ctrl+x <key> answers Claude's own inline prompts (the sandbox's network prompt); it has no
       // newline, so it is logged and taken out here rather than typed into the next line.
+      // A lone Esc is a key, not text: it closes the LSP suggestion, or (none open) is logged,
+      // since in Claude it would interrupt the turn.
+      if (chunk === ESC) {
+        const close = this.escWaiter;
+        this.escWaiter = null;
+        if (close) close();
+        else this.log({ t: 'keys', text: 'esc' });
+        return;
+      }
       const [head = '', ...keyed] = chunk.split(CTRL_X);
       this.stdinBuf += head;
       for (const part of keyed) {
@@ -874,6 +888,32 @@ class FakeAgent {
         this.out("Claude Code didn't start because this folder isn't trusted.\n");
         await this.shutdown(1, 'other');
       }
+    } else if ('lsp_dialog' in step) {
+      // Claude Code 2.1.x after an edit, when a language server is installed but not its plugin
+      // (#684): it holds the prompt until answered, Esc = "Not now", or closes itself.
+      this.out(
+        'LSP plugin recommendation\nInstall rust-analyzer-lsp@claude-plugins-official?\n' +
+          '❯ 1. Yes, install\n  2. Not now\n  3. Never for this plugin\n' +
+          '  4. Disable all LSP recommendations\n',
+      );
+      // Claude reads keys raw; a cooked pty would hold a lone Esc until a newline.
+      const raw = process.stdin.isTTY;
+      if (raw) process.stdin.setRawMode(true);
+      let timer: NodeJS.Timeout | undefined;
+      const answer = await new Promise<'esc' | 'timeout'>((res) => {
+        this.escWaiter = () => {
+          res('esc');
+        };
+        timer = setTimeout(() => {
+          res('timeout');
+        }, LSP_DIALOG_MS);
+      });
+      clearTimeout(timer);
+      if (raw) process.stdin.setRawMode(false);
+      this.escWaiter = null;
+      // Claude redraws without it: up over its six lines, then clear to the end of the screen.
+      this.out('\u001b[6A\u001b[J');
+      this.log({ t: 'lsp_dialog', answer });
     } else if ('spawn_detached' in step) {
       const child = spawn('sh', ['-c', step.spawn_detached], { detached: true, stdio: 'ignore' });
       child.unref();
