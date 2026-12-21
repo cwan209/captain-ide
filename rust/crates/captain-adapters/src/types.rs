@@ -516,6 +516,57 @@ pub struct StepTokens {
     pub output: u64,
     pub cache_read: u64,
     pub cache_write: u64,
+    /// Of `cache_write`, written to the one-hour cache, which costs 2x input against 1.25x for
+    /// five minutes; Claude Code wrote only that in the 12/21 benchmark.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cache_write_1h: u64,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+/// What one part of a session's opening prompt is (`task.report` 1.35.0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContextKind {
+    /// One tool's definition; `name` is the tool.
+    Tool,
+    /// The agent's own system prompt.
+    System,
+    /// Captain's role prompt.
+    Role,
+    /// Something the agent adds before the first turn: the skill list, sandbox rules, hook text.
+    Attachment,
+    /// The task's brief: the first prompt.
+    Brief,
+    /// Reminders and context the agent adds that are none of the above.
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextPart {
+    pub kind: ContextKind,
+    pub name: String,
+    /// Estimated from its text, scaled so the parts add up to the exact total.
+    pub tokens: u64,
+}
+
+/// A session's opening prompt, split into parts, and what the session then used of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SessionContext {
+    /// Exact: everything the first request read.
+    pub tokens: u64,
+    /// In the order the cache sees them: tools, system prompt, messages.
+    pub parts: Vec<ContextPart>,
+    /// Tool name → calls in the whole session (sub-agents' calls not counted).
+    pub tools_called: BTreeMap<String, u64>,
+    pub skills_listed: Vec<String>,
+    /// Skill name → times it was loaded.
+    pub skills_used: BTreeMap<String, u64>,
 }
 
 /// One step of a session, read back from the agent's own session log after the fact. Times are
@@ -591,6 +642,10 @@ pub trait Adapter: Send + Sync {
     /// The steps of one session log. Never fails: a line it can't read is skipped.
     fn session_steps(&self, _log: &str) -> Vec<SessionStep> {
         Vec::new()
+    }
+    /// The parts of the session's opening prompt, when its log records them.
+    fn session_context(&self, _log: &str) -> Option<SessionContext> {
+        None
     }
 }
 
