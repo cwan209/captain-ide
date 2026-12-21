@@ -123,6 +123,36 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       expect(next.sessionRef).not.toBe(run.sessionRef);
       expect((await node(w, task.id)).intent).toBe('done');
       expect((await w.capJson<{ items: Ask[] }>`ask list --state open`).items).toEqual([]);
+
+      // The old run's id still leads to the new conversation, while it is up and once it ended.
+      await w.capJson`wait --any ${next.id}:idle --timeout 30s`;
+      await w.capJson`run send ${run.id} --text ${'哪几个目录？'}`;
+      await until('the second answer', () => heard(w, task.id, 3));
+      expect((await newest(w, task.id)).id).toBe(next.id);
+      await w.capJson`wait --any ${next.id}:idle --timeout 30s`;
+      await w.cap`run stop ${next.id} --yes`;
+      await w.capJson`run send ${run.id} --text ${'还有吗？'}`;
+      await until('the third answer', () => heard(w, task.id, 4));
+      expect((await newest(w, task.id)).sessionRef).toBe(next.sessionRef);
+    });
+
+    test('reopened long before the message: it reaches the worker the scheduler started', async () => {
+      const w = await world({ agents: { worker: 'writes-back' }, env: { CAPTAIN_SCHEDULER: '1' } });
+      const { root, kids } = await approvedTree(w, ['a', 'b']);
+      await approve(w, root);
+      const a = kids['a']?.id ?? '';
+      await until('a to idle', async () => (await workers(w, a))[0]?.state === 'idle');
+      const first = await newest(w, a);
+      await setIntent(w, a, 'done');
+      await until('a to stop', async () => !live(await newest(w, a)));
+      await setIntent(w, a, 'todo');
+      await until('a second worker', async () => (await workers(w, a)).length === 2);
+
+      await w.capJson`run send ${first.id} --text ${'add a flag too'}`;
+      await until('the work', () =>
+        Promise.resolve(told(w, a).some((s) => s.includes('add a flag too'))),
+      );
+      expect(await workers(w, a)).toHaveLength(2);
     });
 
     test('a finished tree’s leader answers and is not stopped; reopened, it is not verified at once', async () => {

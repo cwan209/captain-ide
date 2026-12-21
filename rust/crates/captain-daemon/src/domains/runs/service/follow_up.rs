@@ -40,7 +40,7 @@ fn note(task: &Task, role: RunRole, origin: Origin, text: &str) -> String {
     if finished(task.intent) {
         let state = task.intent.as_str();
         return format!(
-            "[captain] This task is {state}. {who} has a message about it, below. Answer it here, in the language it is written in. This session is read-only: you cannot change files, commit, push or change the task, and the task stays {state}. If the message asks for changes, do not try to make them: say briefly what you would do, and that sending it with the button \"重新打开并发送\" (Reopen and send) under this terminal lets you do it.\n\n{who} writes:\n{text}"
+            "[captain] This task is {state}. {who} has a message about it, below. Answer it here, in the language it is written in. This session is read-only: you cannot change files (the sandbox stops scripts too), commit, push or change the task, and the task stays {state}. If the message asks for changes, do not try to make them: say briefly what you would do, and that sending it with the button \"重新打开并发送\" (Reopen and send) under this terminal lets you do it.\n\n{who} writes:\n{text}"
         );
     }
     let job = if role == RunRole::Leader {
@@ -96,15 +96,15 @@ impl Runs {
             .into_iter()
             .filter(|r| r.role == run.role && r.trial_id.is_none())
             .collect();
-        // An older message box may still name the run this one was resumed from.
-        let mut last = run.clone();
-        while let Some(next) = same_role
-            .iter()
-            .find(|r| r.resumed_from.as_deref() == Some(last.id.as_str()))
-        {
-            last = next.clone();
-        }
+        // An older message box may name a run that others followed: resumed ones, a new session
+        // where the old one was gone, or a worker the scheduler started after a reopen. The
+        // message goes to the agent the task has now, else to the newest one that ended.
         let up = |r: &Run| r.state.is_live() || r.state == RunState::Queued;
+        let mut last = same_role
+            .iter()
+            .max_by(|a, b| (up(a), &a.created_at).cmp(&(up(b), &b.created_at)))
+            .cloned()
+            .unwrap_or_else(|| run.clone());
         if up(&last) {
             // Right access for the task's state: the message goes to the running session. Else it
             // is a worker being stopped because the task just finished, or a read-only session of
