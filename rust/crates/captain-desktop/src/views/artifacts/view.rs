@@ -1,4 +1,4 @@
-//! The artifacts list: every task's (route `Artifacts`) or one task's and its subtasks' (embedded
+//! The artifacts list: every task's (route `Artifacts`, the library's 成品 shelf) or one task's and its subtasks' (embedded
 //! in the task page's link column). Rows open where the artifact lives: a wiki page in the app, a
 //! PR or report in the browser; a local path is shown as text.
 
@@ -7,13 +7,14 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, App, SharedString, Subscription, TestSupportExt as _, Window, div};
 use serde_json::{Value, json};
 
-use super::model::{Artifact, Open, Row, calls, groups, parse_list, refresh_on};
+use super::model::{Artifact, Open, Row, calls, groups, outputs_only, parse_list, refresh_on};
 use crate::app::nav;
 use crate::app::routes::Route;
 use crate::store::Store;
 use crate::t;
 use crate::ui::tone::Tone;
 use crate::views::Call;
+use crate::views::library::Shelf;
 use crate::views::wiki::model::{Item, list_items};
 use captain_client::CallOptions;
 
@@ -146,15 +147,23 @@ impl Render for ArtifactsView {
         let store = nav::store(cx);
         let used: Vec<_> = self.used.iter().map(|i| i.page.clone()).collect();
         let me = self.task_id.clone().unwrap_or_default();
+        let library = self.task_id.is_none();
         let groups = {
             let data = store.read(cx).data();
             let title_of = |id: &str| data.node(id).map(|n| n.title.clone());
-            groups(&me, &self.items, &used, &title_of)
+            let items = if library {
+                outputs_only(&self.items)
+            } else {
+                self.items.clone()
+            };
+            groups(&me, &items, &used, &title_of)
         };
         let empty = groups.is_empty();
-        v_flex()
+        let list = v_flex()
             .id("artifacts")
-            .size_full()
+            .flex_1()
+            .min_h_0()
+            .w_full()
             .p_4()
             .gap_3()
             .overflow_y_scroll()
@@ -179,6 +188,13 @@ impl Render for ArtifactsView {
                             .enumerate()
                             .map(|(i, r)| Self::row(name, i, r, cx)),
                     )
-            }))
+            }));
+        // Embedded in a task page it is that task's list; on its own it is a library shelf.
+        v_flex()
+            .size_full()
+            .when(library, |d| {
+                d.child(crate::views::library::view::shelves(Shelf::Outputs, cx))
+            })
+            .child(list)
     }
 }

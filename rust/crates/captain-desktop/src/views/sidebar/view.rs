@@ -1,5 +1,5 @@
 //! The sidebar's GPUI view: Home, Needs you with its red count, the main tasks (the current one
-//! unfolded, #418), t!("+ 新任务", "+ New task"), and Wiki / 连接器 / 归档 at the bottom. A click on a task opens its
+//! unfolded, #418), t!("+ 新任务", "+ New task"), and 资料 / 连接器 / 归档 at the bottom. A click on a task opens its
 //! page; the triangle folds its tree. The selection follows the page shown, so going to a task
 //! from anywhere unfolds its tree here.
 
@@ -18,6 +18,7 @@ use crate::store::Store;
 use crate::t;
 use crate::ui::menu::MenuExt as _;
 use crate::ui::tone::Tone;
+use crate::views::library::{self, Shelf};
 use crate::views::status::Status;
 use crate::views::task::menu::Item;
 use crate::views::task::menu::calls::ui_menu;
@@ -153,18 +154,10 @@ impl Sidebar {
             .border_color(Tone::Border.hsla(cx))
             .pt_1()
             .child(Self::entry(
-                "sidebar-wiki",
-                "Wiki",
-                matches!(route, Route::Wiki { .. }),
-                Route::Wiki { slug: None },
-                0,
-                cx,
-            ))
-            .child(Self::entry(
-                "sidebar-artifacts",
-                t!("产出", "Artifacts"),
-                *route == Route::Artifacts,
-                Route::Artifacts,
+                "sidebar-library",
+                library::name(),
+                Shelf::of(route).is_some(),
+                Shelf::Knowledge.route(),
                 0,
                 cx,
             ))
