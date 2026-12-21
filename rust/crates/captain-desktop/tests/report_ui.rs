@@ -1,4 +1,5 @@
-//! Headless UI test of the 报告 tab: `task.report` read through a fake store and drawn as lanes.
+//! Headless UI test of the 报告 tab: `task.report` read through a fake store and drawn as the
+//! ledger (takeaway, task/run table with foldable steps) and lanes.
 #![cfg(any(target_os = "macos", captain_desktop_linux))]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
@@ -12,9 +13,10 @@ use serde_json::json;
 fn report() -> serde_json::Value {
     json!({"rootId": "t_a", "generatedAt": "2026-12-19T07:50:00.000Z",
       "tasks": [{"id": "t_a", "depth": 0, "title": "暗色模式",
-                 "subtree": {"llmMs": 60_000, "toolMs": 60_000, "costUsd": 0.2, "runs": 1}}],
+                 "subtree": {"wallMs": 120_000, "llmMs": 60_000, "toolMs": 60_000, "costUsd": 0.2, "runs": 1}}],
       "runs": [{"runId": "r_1", "taskId": "t_a", "role": "worker", "model": "sonnet",
-        "state": "exited", "createdAt": "2026-12-19T07:40:00.000Z", "endedAt": "2026-12-19T07:42:00.000Z",
+        "state": "exited", "totals": {"llmMs": 60_000, "toolMs": 60_000, "costUsd": 0.2},
+        "createdAt": "2026-12-19T07:40:00.000Z", "endedAt": "2026-12-19T07:42:00.000Z",
         "segments": [
           {"kind": "llm", "start": "2026-12-19T07:40:00.000Z", "end": "2026-12-19T07:41:00.000Z", "ms": 60_000, "label": "→ Read"},
           {"kind": "tool", "start": "2026-12-19T07:41:00.000Z", "end": "2026-12-19T07:42:00.000Z", "ms": 60_000, "label": "pnpm test", "tool": "Bash", "ok": false}]}],
@@ -55,6 +57,33 @@ fn draws_a_lane_per_run_with_hoverable_stretches(cx: &mut TestAppContext) {
             window.find("bar-0-1").label(),
             Some("🔧 脚本·工具 · 1m00s · Bash pnpm test · ✗ 这一步失败了")
         );
+    })
+    .unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        assert_eq!(
+            window.find("report-takeaway").label(),
+            Some("2m00s 跑完，花了 $0.20。干活的 2m00s 里，50% 是模型在想，50% 是在跑命令。")
+        );
+        // The root is open, its run is not: no steps yet.
+        assert_eq!(
+            window.find("row-t:t_a").label(),
+            Some("暗色模式 1 个运行 2m00s $0.20 1 失败")
+        );
+        assert!(window.try_find("steps-r_1").is_none());
+        window.click("row-r:r_1", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("steps-r_1").is_some());
+        window.click("row-t:t_a", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("row-r:r_1").is_none());
     })
     .unwrap();
     cx.update(|cx| assert_eq!(store.read(cx).fake_calls().len(), 1));

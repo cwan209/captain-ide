@@ -11,6 +11,7 @@ use serde_json::json;
 
 use super::chart::ReportChart;
 use super::fmt::epoch_ms;
+use super::ledger::Open;
 use super::model::Report;
 use super::timeline::layout;
 use crate::store::Store;
@@ -31,6 +32,10 @@ pub struct ReportTab {
     /// A read is out, or one is waiting for [`EVERY`] to pass.
     busy: bool,
     due: bool,
+    /// Rows of the ledger the person unfolded; reset when the page shows another task.
+    open: Open,
+    /// The time split counts idle too (off: working time only).
+    with_idle: bool,
 }
 
 impl std::fmt::Debug for ReportTab {
@@ -59,6 +64,8 @@ impl ReportTab {
             last: None,
             busy: false,
             due: false,
+            open: Open::default(),
+            with_idle: false,
         }
     }
 
@@ -74,9 +81,21 @@ impl ReportTab {
         }
         self.task = Some(task.to_owned());
         self.report = None;
+        self.open = Open::default();
         self.last = None;
         self.due = false;
         self.read(cx);
+    }
+
+    /// Folds or unfolds a table row; `by_default` is whether it starts open.
+    pub fn toggle(&mut self, key: &str, by_default: bool, cx: &mut Context<Self>) {
+        self.open.toggle(key, by_default);
+        cx.notify();
+    }
+
+    pub fn set_with_idle(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.with_idle = on;
+        cx.notify();
     }
 
     /// The task's state moved.
@@ -158,7 +177,14 @@ impl Render for ReportTab {
             Some(Ok(r)) => {
                 // A live run's lane runs to the report's time, else to now.
                 let now = epoch_ms(&r.generated_at).unwrap_or_else(now_ms);
-                ReportChart::new(r.clone(), layout(r, now)).into_any_element()
+                ReportChart::new(
+                    r.clone(),
+                    layout(r, now),
+                    cx.entity(),
+                    self.open.clone(),
+                    self.with_idle,
+                )
+                .into_any_element()
             }
         }
     }
