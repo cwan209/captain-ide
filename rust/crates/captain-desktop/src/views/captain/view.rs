@@ -674,6 +674,29 @@ impl CaptainPanel {
                             ),
                     )
     }
+
+    /// How the last send, open or restart went.
+    fn notice_line(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
+        self.notice.clone().map(|(text, failed)| {
+            let tone = if failed { Tone::Caution } else { Tone::Muted };
+            parts::closable(
+                "captain-notice",
+                div()
+                    .id("captain-notice")
+                    .test_support()
+                    .aria_label(SharedString::from(text.clone()))
+                    .text_sm()
+                    .text_color(tone.hsla(cx))
+                    .child(text),
+                failed,
+                cx.listener(|this, _, _, cx| {
+                    this.notice = None;
+                    cx.notify();
+                }),
+                cx,
+            )
+        })
+    }
 }
 
 impl Render for CaptainPanel {
@@ -717,25 +740,6 @@ impl Render for CaptainPanel {
         } else {
             self.chat_view(empty, cx)
         };
-        let notice = self.notice.clone().map(|(text, failed)| {
-            let tone = if failed { Tone::Caution } else { Tone::Muted };
-            parts::closable(
-                "captain-notice",
-                div()
-                    .id("captain-notice")
-                    .test_support()
-                    .aria_label(SharedString::from(text.clone()))
-                    .text_sm()
-                    .text_color(tone.hsla(cx))
-                    .child(text),
-                failed,
-                cx.listener(|this, _, _, cx| {
-                    this.notice = None;
-                    cx.notify();
-                }),
-                cx,
-            )
-        });
         v_flex()
             .id("captain-panel")
             .size_full()
@@ -785,7 +789,7 @@ impl Render for CaptainPanel {
             .children(card)
             .child(body)
             .children(self.run_view(cx))
-            .children(notice)
+            .children(self.notice_line(cx))
             .child(self.input_view(cx))
     }
 }
