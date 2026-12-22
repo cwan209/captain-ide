@@ -60,6 +60,18 @@ fn handing_over_a_secret_still_asks() {
         "read-password",
         "getAccessToken",
         "list_credentials",
+        "get_connection_string",
+        "getConnectionString",
+        "get_database_url",
+        "browser_cookie_get",
+        "browser_cookie_list",
+        "browser_localstorage_get",
+        "getLocalStorage",
+        "browser_get_storage_state",
+        "list_api_keys",
+        "getAPIKeysPage",
+        "get_env_vars",
+        "prepare_query_tuning",
     ] {
         assert!(!mcp_reads(tool, None), "{tool}");
     }
@@ -254,7 +266,7 @@ fn a_read_word_counts_only_where_the_verb_goes() {
         "notion-memory-search",
         "pull_request_read",
         "channels_list",
-        "getAPIKeysPage",
+        "getHTMLPage",
         "JiraGetIssue",
         "get_issue_by_id_or_key",
     ] {

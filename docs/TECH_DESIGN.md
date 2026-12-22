@@ -2285,7 +2285,7 @@ connector 以人的身份登录，所以它的工具默认**每次都要审批**
 `capi hook PreToolUse`（worker 带 `--mcp-reads`，不问人的角色带 `--user-mcp`）、daemon 对 PermissionRequest 的回答、connector 代理。
 WebSearch、普通 http(s) 地址的 WebFetch、名字读得出是查询的 MCP 工具（`get_…`、`search…`）直接放行；跑 SQL 的工具看语句本身，
 只有一条且只含已知只读词和函数的才算读。查询动词要在动词的位置上（开头，或紧跟产品名），参数里选了别的动作、带请求体或带看不懂的语句也不算读。分不清的按写处理：worker 走原来的分类器或卡片，其他角色拒绝。名字里带
-secret / password / token 的工具也不算普通读取。hook 看不到 MCP 的 `readOnlyHint`，所以按名字判断：一个名字叫 `get_x`
+secret / password / token、连接串、cookie、浏览器存储、API key 或环境变量的工具也不算普通读取。hook 看不到 MCP 的 `readOnlyHint`，所以按名字判断：一个名字叫 `get_x`
 却会改东西的工具会被放行。leader 和 verifier 因此有了 WebFetch、WebSearch；Captain 没有，查资料是任务的事。
 Claude 仍然发来 PermissionRequest 的，由 daemon 再判一次（`claude_code/read_only.rs`、`shell_read.rs`）：读文件，以及沙箱外每个词都认识的
 只读命令（`df`、`du`、`ls`、`ps`、`docker ps`、`kubectl get`、对外网的 `curl` GET、`gh pr view`…，可以用 `&&`、`;` 和过滤管道连起来）。
