@@ -211,6 +211,8 @@ impl TaskPage {
             Route::Task { id, tab } if *id == self.opened => {
                 self.tab = *tab;
                 if std::mem::take(&mut self.away) {
+                    // Its tree may have been archived while another page was up.
+                    self.data_changed(cx);
                     self.focus_terminal(window, cx);
                 }
                 cx.notify();
@@ -228,7 +230,11 @@ impl TaskPage {
         // `task.tree` leaves archived and deleted trees out: a page left on one would be empty.
         let here = data.node(&self.root).is_some();
         if self.seen && !here {
-            cx.defer(|cx| nav::go(Route::Home, cx));
+            // The frame keeps pages it left. One of those must not take the person away from the
+            // page they are on.
+            if !self.away {
+                cx.defer(|cx| nav::go(Route::Home, cx));
+            }
             return;
         }
         self.seen |= here;
