@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use super::model::{Act, Archive, entries};
 use crate::app::nav;
 use crate::app::routes::Route;
+use crate::app::strip;
 use crate::store::Changed;
 use crate::store::model::Node;
 use crate::ui::tone::Tone;
@@ -58,7 +59,7 @@ impl ArchivePage {
         // Archived elsewhere (sidebar, Captain, the tree menu): keep the list current.
         let follow = cx.subscribe(&store, |p, store, _: &Changed, cx| {
             if store.read(cx).data().connected {
-                p.state.notice.take_if(|(text, _)| was_offline(text));
+                p.state.notice.take_if(|text| was_offline(text));
             }
             Self::load(cx);
         });
@@ -88,7 +89,7 @@ impl ArchivePage {
                 match res {
                     Ok(v) => p.state.set(entries(&parse(&v))),
                     Err(e) => {
-                        p.state.notice = Some((failed(t!("读归档", "Loading archive"), &e), true));
+                        p.state.notice = Some(failed(t!("读归档", "Loading archive"), &e));
                     }
                 }
                 cx.notify();
@@ -153,11 +154,15 @@ impl ArchivePage {
                         p.state.armed_with(id, &v);
                         p.asked.clone_from(&p.state.armed);
                     }
-                    (_, Ok(_)) => p.state.notice = Some((ok, false)),
-                    (Act::Restore(_), Err(e)) => {
-                        p.state.notice = Some((failed(t!("恢复", "Restore"), &e), true));
+                    (Act::Restore(id), Ok(_)) => {
+                        let id = id.clone();
+                        strip::done(ok, move |cx| archive_again(&id, cx), cx);
                     }
-                    (_, Err(e)) => p.state.notice = Some((failed(t!("删除", "Delete"), &e), true)),
+                    (_, Ok(_)) => strip::say(ok, cx),
+                    (Act::Restore(_), Err(e)) => {
+                        p.state.notice = Some(failed(t!("恢复", "Restore"), &e));
+                    }
+                    (_, Err(e)) => p.state.notice = Some(failed(t!("删除", "Delete"), &e)),
                 }
                 if reload {
                     Self::load(cx);
@@ -299,6 +304,21 @@ impl ArchivePage {
     }
 }
 
+/// 撤销 after a restore, with what the sidebar's archive sends. The page follows the store's event.
+fn archive_again(id: &str, cx: &mut App) {
+    let params = json!({"id": id, "stopRuns": true});
+    let store = nav::store(cx);
+    let sent = store
+        .read(cx)
+        .call("task.archive", &params, &CallOptions::default(), cx);
+    cx.spawn(async move |cx| {
+        if let Err(e) = sent.await {
+            cx.update(|cx| strip::failed(failed(t!("归档", "Archive"), &e), cx));
+        }
+    })
+    .detach();
+}
+
 fn parse(v: &Value) -> Vec<Node> {
     #[derive(Deserialize, Default)]
     #[serde(default)]
@@ -321,7 +341,7 @@ impl Render for ArchivePage {
                 .text_color(Tone::Muted.hsla(cx))
                 .child(t!("没有归档的任务", "No archived tasks"))
         });
-        let notice = self.state.notice.clone().map(|(text, error)| {
+        let notice = self.state.notice.clone().map(|text| {
             parts::closable(
                 "archive-notice",
                 div()
@@ -329,9 +349,9 @@ impl Render for ArchivePage {
                     .test_support()
                     .aria_label(SharedString::from(text.clone()))
                     .text_sm()
-                    .text_color(if error { Tone::Caution } else { Tone::Muted }.hsla(cx))
+                    .text_color(Tone::Caution.hsla(cx))
                     .child(text),
-                error,
+                true,
                 cx.listener(|this, _, _, cx| {
                     this.state.notice = None;
                     cx.notify();

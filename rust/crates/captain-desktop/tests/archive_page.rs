@@ -104,10 +104,7 @@ fn restore_and_two_step_delete(cx: &mut TestAppContext) {
         "never forced unasked"
     );
     app.window(cx, |w, _| {
-        assert_eq!(
-            w.find("archive-notice").label(),
-            Some("已彻底删除「旧任务」")
-        );
+        assert_eq!(w.find("strip-words").label(), Some("已彻底删除「旧任务」"));
     });
     app.window(cx, |w, cx| w.click("restore-t_old", cx));
     let restored: Vec<_> = app
@@ -116,6 +113,16 @@ fn restore_and_two_step_delete(cx: &mut TestAppContext) {
         .filter(|c| c.method == "task.unarchive")
         .collect();
     assert_eq!(restored[0].params["id"], "t_old");
+    // One press takes the restore back.
+    app.window(cx, |w, cx| {
+        assert_eq!(w.find("strip").label(), Some("已恢复「旧任务」"));
+        w.click("strip-undo", cx);
+    });
+    let last = app
+        .calls(cx)
+        .into_iter()
+        .rfind(|c| c.method == "task.archive");
+    assert_eq!(last.unwrap().params["id"], "t_old");
 }
 
 /// Y27: the confirm button once took the delete button's place, so a double click deleted for good.
@@ -190,9 +197,6 @@ fn a_delete_names_the_uncommitted_files_before_they_go(cx: &mut TestAppContext) 
     assert_eq!(last.params, json!({"id": "t_old", "force": true}));
     assert!(last.confirmed);
     app.window(cx, |w, _| {
-        assert_eq!(
-            w.find("archive-notice").label(),
-            Some("已彻底删除「旧任务」")
-        );
+        assert_eq!(w.find("strip-words").label(), Some("已彻底删除「旧任务」"));
     });
 }

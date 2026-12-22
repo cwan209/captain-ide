@@ -92,8 +92,8 @@ pub struct Archive {
     pub selected: Option<String>,
     /// Armed for deletion: root id and what the dry run said would go.
     pub armed: Option<(String, String)>,
-    /// The last result, and whether it was an error.
-    pub notice: Option<(String, bool)>,
+    /// Why the last thing asked for did not happen.
+    pub notice: Option<String>,
 }
 
 impl Archive {
