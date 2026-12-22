@@ -8,8 +8,8 @@ use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Div, Entity, FocusHandle, Focusable, KeyDownEvent, SharedString, Stateful,
-    Subscription, TestSupportExt as _, Window, div, px,
+    AnyElement, App, ClickEvent, Div, Entity, FocusHandle, Focusable, KeyDownEvent, SharedString,
+    Stateful, Subscription, TestSupportExt as _, Window, div, px,
 };
 
 use super::card::{self, Act, Card, Kind, Send, TextKind};
@@ -44,7 +44,7 @@ pub struct Cards {
     focus: FocusHandle,
     /// The card the keys act on; the first one when `None` or gone.
     current: Option<String>,
-    /// A `twice` key pressed once, on this card.
+    /// A key that needs two presses, pressed once on this card.
     armed: Option<(String, char)>,
     _subs: Vec<Subscription>,
 }
@@ -118,7 +118,13 @@ impl Cards {
             self.armed.as_ref(),
             &ev.keystroke.key,
         ) {
-            Press::Ignore => return,
+            Press::Ignore => {
+                if self.armed.take().is_some() {
+                    self.notice = None;
+                    cx.notify();
+                }
+                return;
+            }
             Press::Next(id) => {
                 self.current = Some(id);
                 self.armed = None;
@@ -249,9 +255,8 @@ impl Cards {
     fn button(c: &Card, i: usize, b: &card::Button, cx: &mut Context<Self>) -> Stateful<Div> {
         let id = &c.ask_id;
         let (card, act) = (c.clone(), b.act.clone());
-        // A `twice` key says so.
         let key = b.key.to_ascii_uppercase();
-        let (tip, cap) = if b.twice {
+        let (tip, cap) = if b.twice() {
             (
                 t!(
                     "这张卡片选中时，连按两次",
@@ -272,7 +277,12 @@ impl Cards {
                 b.label.clone(),
                 cx,
             )
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                // The second half of a double click: the card it was meant for may be gone and the
+                // next one's button under the pointer.
+                if ev.click_count() > 1 {
+                    return;
+                }
                 this.act(&card, &act, window, cx);
             })),
             tip,
