@@ -429,7 +429,7 @@ impl Leaders {
 
     fn blocked(&self, root: &TaskNode) -> Result<bool, CaptainError> {
         if self.lock().failed.get(&root.task.id) == Some(&root.task.version)
-            || self.rt.run_control().starts_held()
+            || self.rt.run_control().start_waits(Some(&root.task.id))
         {
             return Ok(true);
         }

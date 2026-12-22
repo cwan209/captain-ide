@@ -41,6 +41,7 @@ impl Verify {
                     before: Some(before.clone()),
                     since: Some(since),
                     seq: Some(seq),
+                    by: None,
                     worded: Some(worded),
                 },
             );

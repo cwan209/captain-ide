@@ -151,6 +151,18 @@ impl TrialPage {
         if t.state == "running" {
             return None;
         }
+        if t.baseline.is_some() {
+            return Some(
+                muted(
+                    t!(
+                        "这个任务已有自己的改动，所以这次评测只用来比较，不能选。想用某个变体的改动，就新建一个任务，让它合并那个变体的分支。",
+                        "This task has its own work, so this eval only compares: nothing can be picked. To use a variant's changes, start a new task and have it merge that variant's branch."
+                    ),
+                    cx,
+                )
+                .into_any_element(),
+            );
+        }
         let n = best(t)?;
         let v = t.variants.iter().find(|v| v.variant == n)?;
         let model = model_effort(v);
@@ -193,7 +205,7 @@ impl TrialPage {
     fn card(&self, t: &TrialView, v: &Variant, cx: &mut Context<Self>) -> impl IntoElement {
         let n = v.variant;
         let picked = t.picked_variant == Some(n);
-        let suggested = t.picked_variant.is_none() && t.state != "running" && best(t) == Some(n);
+        let suggested = t.pickable() && best(t) == Some(n);
         let ticked = self.state.compared().contains(&n);
         let (verdict, vl) = verdict(v);
         let (cost, cl) = cost_label(v);
@@ -209,7 +221,7 @@ impl TrialPage {
         } else {
             ""
         };
-        let can_pick = t.picked_variant.is_none() && t.state != "running";
+        let can_pick = t.pickable();
         let border = if picked || suggested {
             Tone::Text
         } else {

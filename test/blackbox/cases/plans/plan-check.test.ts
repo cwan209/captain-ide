@@ -284,4 +284,28 @@ describe.skipIf(!realDaemonAvailable())('plan check on submit', { timeout: 120_0
     const runs = await w.capJson<{ items: Run[] }>`run list --task-id ${root.id}`;
     expect(runs.items).toEqual([]);
   });
+
+  // P6 (12/22): the plan went from "being checked" to "waits for your approval" with no check done.
+  test.skipIf(IMPL !== 'rust').each(['stop', 'kill9'] as const)(
+    'a check cut off by a daemon %s is started again',
+    async (how) => {
+      const w = await world({ agents: { verifier: 'slow-task' } });
+      const { root } = await split(w);
+      const first = await w.capJson<{ runId: string }>`plan check ${root.id}`;
+      await w.capJson`wait --any ${first.runId}:working --timeout 30s`;
+
+      await w.daemon[how]();
+      await w.daemon.start();
+
+      const checkers = async (): Promise<Run[]> =>
+        (await w.capJson<{ items: Run[] }>`run list --task-id ${root.id}`).items;
+      await until('a second checker', async () => (await checkers()).length > 1);
+      const next = (await checkers()).find((r) => r.id !== first.runId);
+      expect(next).toMatchObject({ purpose: 'plan_check', role: 'verifier', resumedFrom: null });
+      expect((await notes(w, root.id)).map((n) => n.text)).toContain(
+        'plan check cut off by a daemon restart; starting it again',
+      );
+      await w.cap`run stop ${next?.id ?? ''} --yes --force`;
+    },
+  );
 });

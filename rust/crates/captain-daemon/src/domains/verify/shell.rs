@@ -185,6 +185,7 @@ pub async fn shell_command(
         stdin: None,
         timeout,
         tail: OUTPUT_TAIL,
+        ..Spec::default()
     })
     .await;
     // A silent failure (`test -f x`) would otherwise reach the person as an empty body.

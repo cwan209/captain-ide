@@ -180,6 +180,9 @@ impl Runs {
         actor: &str,
         restart: Option<Restart>,
     ) -> Result<Run, CaptainError> {
+        if req.role != RunRole::Captain {
+            lock(&self.start_again).started(std::time::Instant::now());
+        }
         let p = {
             let _on = req.task_id.clone().map(|t| Preparing::new(self, t));
             self.prepare(req, actor, restart).await?
