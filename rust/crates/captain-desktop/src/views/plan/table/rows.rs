@@ -158,7 +158,8 @@ fn cells(n: &PlanNode, from: &Inherited, default_model: Option<&str>) -> (Cell, 
             own: false,
         },
         _ => Cell {
-            text: t!("强度默认", "default effort").into(),
+            // Under the header "模型 · 思考力度"; the full words do not fit the column.
+            text: t!("默认", "default").into(),
             own: false,
         },
     };

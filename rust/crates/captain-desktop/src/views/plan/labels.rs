@@ -160,7 +160,7 @@ fn facts(line: &str) -> Option<String> {
                 "draft" => Some("草稿".to_owned()),             // lang: as-is
                 _ => word("size ", "大小 ") // lang: as-is
                     .or_else(|| word("model ", "模型 ")) // lang: as-is
-                    .or_else(|| word("effort ", "强度 ")) // lang: as-is
+                    .or_else(|| word("effort ", "思考力度 ")) // lang: as-is
                     .or_else(|| word("batch ", "批次 ")) // lang: as-is
                     .or_else(|| word("after: ", "排在这些之后：")), // lang: as-is
             }
