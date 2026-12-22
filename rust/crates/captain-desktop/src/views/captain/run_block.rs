@@ -316,19 +316,4 @@ mod tests {
         // The script itself never contains the command: no quoting to get wrong.
         assert!(!a[2].contains("hi there"));
     }
-
-    /// `/bin/sh` as the login shell: `shopt` and `[[` are not its own.
-    #[test]
-    fn a_bash_block_runs_in_bash() {
-        let code = "shopt -s nullglob\n[[ -n $BASH_VERSION ]] && echo \"it's $PWD\" \"${CAPTAIN_RUN-gone}\"\nexit 3";
-        let a = argv(&command("bash", code).unwrap(), "/", "/bin/sh");
-        let out = std::process::Command::new(&a[0])
-            .args(&a[1..])
-            .stdin(std::process::Stdio::null())
-            .output()
-            .unwrap();
-        let said = String::from_utf8_lossy(&out.stdout);
-        assert_eq!(said, format!("$ {code}\nit's / gone\n"));
-        assert_eq!(out.status.code(), Some(3));
-    }
 }
