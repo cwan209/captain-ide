@@ -75,6 +75,20 @@ describe.skipIf(!realDaemonAvailable())('workspace of repositories', { timeout: 
     expect(report.violations).toEqual([]);
   });
 
+  test.skipIf(process.env['CAPTAIN_BLACKBOX_IMPL'] !== 'rust')(
+    'a repository in a folder is listed by the name a task takes',
+    async () => {
+      const ws = workspace();
+      execFileSync('mkdir', ['-p', join(ws, 'acme')]);
+      git(ws, 'clone', '-q', join(ws, 'alpha'), join(ws, 'acme', 'api'));
+      const w = await world({ env: { CAPTAIN_WORKSPACE: ws } });
+      const { repos } = await w.capJson<{ repos: string[] }>`repos`;
+      expect(repos).toEqual(['acme/api', 'alpha', 'beta']);
+      const { task } = await w.capJson<{ task: Task }>`task new ${'Nested'} --repo acme/api`;
+      expect(task.repo).toBe('acme/api');
+    },
+  );
+
   test('each repository runs its own verify commands', async () => {
     const ws = workspace();
     const w = await world({

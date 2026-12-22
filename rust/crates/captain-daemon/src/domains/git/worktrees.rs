@@ -632,6 +632,7 @@ pub use merge::CatchUp;
 mod pin;
 mod prepare;
 mod repos;
+mod scan;
 mod state;
 
 pub use artifacts::ARTIFACTS;
