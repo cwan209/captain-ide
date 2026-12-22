@@ -178,6 +178,8 @@ impl PlanPage {
         if self.pop.take().is_some() {
             self.highlights_stale = true;
             self.drafting = Draft::Comment;
+            // What went wrong was about this box; the next one showed it as its own.
+            self.notice.take_if(|(_, bad)| *bad);
             self.pop_input
                 .update(cx, |s, cx| s.set_value("", window, cx));
             window.focus(&self.focus, cx);

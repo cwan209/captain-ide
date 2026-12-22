@@ -178,6 +178,7 @@ impl PlanPage {
                     return;
                 }
                 self.close_pop(window, cx);
+                self.notice.take_if(|(_, bad)| *bad);
                 // One box serves both: its placeholder still said to select text and comment
                 // while the person was sending the plan back (Mac mini 12/21).
                 let placeholder = match &d {

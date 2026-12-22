@@ -455,3 +455,16 @@ fn the_mouse_does_not_approve_over_a_half_written_comment(cx: &mut TestAppContex
     p.window(cx, |w, cx| w.click("plan-approve", cx));
     assert_eq!(p.approved(cx), 0);
 }
+
+#[gpui_kit::test]
+fn what_was_wrong_with_one_box_does_not_show_in_the_next(cx: &mut TestAppContext) {
+    let p = Page::new(cx);
+    p.open_comment(cx);
+    p.window(cx, |w, cx| w.input("五次吧", cx));
+    p.window(cx, |w, cx| w.click("plan-approve", cx));
+    assert!(p.notice(cx).contains("没有批准"), "{}", p.notice(cx));
+    p.window(cx, |w, cx| p.view.update(cx, |v, cx| v.close_pop(w, cx)));
+    assert_eq!(p.notice(cx), "");
+    p.window(cx, |w, cx| w.click("table-talk-t_0002", cx));
+    assert_eq!(p.notice(cx), "");
+}
