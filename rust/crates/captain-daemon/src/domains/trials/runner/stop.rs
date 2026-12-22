@@ -6,6 +6,8 @@ use super::{
     VariantEndParams, WIND_DOWN_POLLS, json, short_id,
 };
 
+use captain_core::domains::runs::{RunListParams, UsageParams};
+
 /// 20 s: a verifier's last words after its verdict take a few seconds.
 const SETTLE_POLLS: u32 = 200;
 
@@ -72,6 +74,48 @@ impl Trials {
             .await
         {
             tracing::warn!(run_id, error = %e, "could not stop a trial run");
+        }
+    }
+
+    /// Runs of the variant that never said what they cost, its verifier too: an estimate goes on
+    /// the run, so the trial, the daily cap and the task all count it. A bill that still comes
+    /// replaces it.
+    pub(super) fn estimate_unbilled(&self, full: &TrialFull, variant: i64) {
+        let Some(report) = self.report.get() else {
+            return;
+        };
+        let p = RunListParams {
+            task_id: Some(full.trial.task_id.clone()),
+            limit: Some(200),
+            ..RunListParams::default()
+        };
+        let runs = match self.store.query(|c| c.run_list(&p)) {
+            Ok(r) => r.items,
+            Err(e) => {
+                tracing::warn!(trial = full.trial.id, error = %e, "could not list a variant's runs");
+                return;
+            }
+        };
+        for run in runs.iter().filter(|r| {
+            r.cost_usd.is_none()
+                && r.variant == Some(variant)
+                && r.trial_id.as_ref() == Some(&full.trial.id)
+        }) {
+            let Some(usd) = report.unbilled(run) else {
+                continue;
+            };
+            let p = UsageParams {
+                id: run.id.clone(),
+                cost_usd: Some(Some(usd)),
+                cost_is_estimate: Some(true),
+                ..UsageParams::default()
+            };
+            if let Err(e) = self
+                .store
+                .command_as("system", |c, ctx| c.run_usage(ctx, &p))
+            {
+                tracing::warn!(run = run.id, error = %e, "could not note what a cut run spent");
+            }
         }
     }
 
