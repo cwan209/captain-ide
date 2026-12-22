@@ -128,12 +128,15 @@ impl Dispatcher {
             )
             .with_hint("read its log in ~/.captain/logs, then `capi daemon restart`"));
         }
-        let params = if params.is_null() {
+        let mut params = if params.is_null() {
             Value::Object(Map::new())
         } else {
             params
         };
         if let Some(spec) = spec {
+            // As zod did in TS: what the method does not declare is dropped, so the permission
+            // check and the handler read the same call.
+            strip_unknown(&spec.params, &spec.params, &mut params);
             api.check_params(method, &params)?;
             authorize(caller, method, spec, &params, self.rt.scope().as_ref())?;
             refuse_trial_writes(caller, method, spec.mutates)?;
@@ -187,8 +190,8 @@ impl Dispatcher {
     }
 }
 
-/// Drop object keys the schema does not list, as zod's default `strip` does when TS parses a
-/// handler's result. Follows `properties`, `additionalProperties` schemas, `items`, local `$ref`s
+/// Drop object keys the schema does not list, as zod's default `strip` does when TS parses a call's
+/// params or a handler's result. Follows `properties`, `additionalProperties` schemas, `items`, local `$ref`s
 /// and, for unions, the first branch the value fits (type, required keys, `const` discriminators).
 pub(crate) fn strip_unknown(root: &Value, schema: &Value, value: &mut Value) {
     let schema = resolve(root, schema);
