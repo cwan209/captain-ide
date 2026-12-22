@@ -81,10 +81,13 @@ mod screens {
         run.line(&mut cx, "frame 2");
         run.expect_label(&mut cx, "id:plan-notice", "评论已加");
         run.shot(&mut cx, "03-plan-commented");
-        // A click on the highlighted words opens their thread right there.
+        // A click on the highlighted words opens their thread right there. The line about the sent
+        // comment pushed them down.
+        let (from, to) = selection_points(&mut cx, &app);
         let mid = (f32::midpoint(from.0, to.0), from.1);
         run.line(&mut cx, &format!("click {} {}", mid.0, mid.1));
         run.line(&mut cx, "frame 2");
+        run.line(&mut cx, "find id:plan-pop-send");
         run.shot(&mut cx, "03b-plan-thread");
         run.line(&mut cx, "key escape");
         // The task table sits under the decisions.
@@ -95,9 +98,10 @@ mod screens {
             &mut cx,
             "click id:table-fold-t_00000000000000000000000000000004",
         );
+        run.line(&mut cx, "scroll 300 400 0 -300");
         run.shot(&mut cx, "03d-plan-task-code");
         // The other choice of a decision shows its own code.
-        run.line(&mut cx, "scroll 300 400 0 500");
+        run.line(&mut cx, "scroll 300 400 0 800");
         run.line(&mut cx, "click id:plan-swap-1");
         run.shot(&mut cx, "03e-plan-other-choice");
 
