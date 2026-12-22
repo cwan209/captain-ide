@@ -32,6 +32,7 @@ import { homedir, userInfo } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
+import { forgetTranscripts } from './transcripts.ts';
 
 export const MAX_SLOTS = 6;
 /** Web ports start here (§13); each slot owns ten, the daemon uses two (shell + confirm page). */
@@ -87,7 +88,7 @@ export interface Run {
   claudeJson: string;
   /** The file holding the token for `CLAUDE_CODE_OAUTH_TOKEN`, when the run has its own config. */
   claudeTokenFile: string | undefined;
-  /** Kill what was registered, remove the run's files (reports stay), clear trust, free the slot. */
+  /** Kill what was registered, remove the run's files (reports stay) and Claude traces, free the slot. */
   release: () => Promise<void>;
   /** Kill this process group when the run is released (e.g. a daemon started detached). */
   ownProcess: (pid: number) => void;
@@ -425,7 +426,7 @@ export async function acquireRun(opts: RunOptions): Promise<Run> {
       rmSync(side, { recursive: true, force: true });
       // Agents killed late can still write their session stats to ~/.claude.json, re-adding an
       // entry: the caller sweeps again later if it waits; this is the first sweep.
-      log(`runs: ${forgetTrust(home)}; ${forgetTrust(side)}`);
+      log(`runs: ${forgetTrust(home)}; ${forgetTrust(side)}; ${forgetTranscripts(home)}`);
       unlock();
     };
     log(`runs: run ${id} (${opts.kind}) slot ${String(slot)} port ${String(port)} home ${home}`);
@@ -479,7 +480,7 @@ export function listRuns(root = defaultRoot()): RunListing[] {
 
 /**
  * Clean up after runs that died without releasing: their stale locks, their homes and side
- * directories, their launchd agents and trust entries. Live runs are left alone.
+ * directories, their launchd agents, trust entries and transcripts. Live runs are left alone.
  */
 export async function collectGarbage(
   root = defaultRoot(),
@@ -504,6 +505,6 @@ export async function collectGarbage(
     if (name === id) log(`runs: ${id}: ${await stopRunDaemon(home)}`);
     await bootout(launchdLabel(home));
     rmSync(join(r, name), { recursive: true, force: true });
-    log(`runs: removed ${name}; ${forgetTrust(join(r, name))}`);
+    log(`runs: removed ${name}; ${forgetTrust(join(r, name))}; ${forgetTranscripts(home)}`);
   }
 }

@@ -22,6 +22,7 @@ import {
   type Exclusive,
   stopRunDaemon,
 } from './runs.ts';
+import { forgetTranscripts } from './transcripts.ts';
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -77,6 +78,7 @@ async function main(): Promise<number> {
         `runs: released ${arg} (launchd label ${launchdLabel(join(root, arg))} is the caller's to boot out)`,
       );
       err(`runs: ${forgetTrust(join(root, arg))}; ${forgetTrust(join(root, `${arg}.x`))}`);
+      err(`runs: ${forgetTranscripts(join(root, arg))}`);
       return 0;
     }
     case 'list':
