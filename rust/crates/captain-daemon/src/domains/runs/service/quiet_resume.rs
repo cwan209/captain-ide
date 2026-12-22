@@ -35,8 +35,7 @@ impl Runs {
     /// same work over again, also when the verdict had just made it done, and that was checked
     /// again (12/22).
     pub(super) fn handed_over(run: &Run, task: Option<&Task>) -> bool {
-        run.role == RunRole::Worker
-            && task.is_some_and(|t| matches!(t.intent, TaskIntent::Verify | TaskIntent::Done))
+        run.role == RunRole::Worker && task.is_some_and(|t| t.intent == TaskIntent::Verify)
     }
 
     /// A leader whose last turn saw everything there is. When that turn ended must be known.

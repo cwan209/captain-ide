@@ -120,6 +120,10 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       const verifiers = (await runs(w)).filter((r) => r.role === 'verifier');
       expect(verifiers.filter((r) => r.resumedFrom === null)).toHaveLength(1);
       expect(verifiers.filter((r) => r.resumedFrom !== null)).toEqual([]);
+      // The worker had handed over: resumed or not, it is not left running on a done task.
+      await until('its worker to end', async () =>
+        (await runs(w)).every((r) => r.role !== 'worker' || r.endedAt !== null),
+      );
       expect((await w.capJson<{ items: Ask[] }>`ask list`).items).toEqual([]);
       await stopAll(w);
       expect((await checkInvariants(w)).violations).toEqual([]);
