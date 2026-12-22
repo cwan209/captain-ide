@@ -17,7 +17,7 @@ fn rewords(after: Option<&Value>) -> bool {
 }
 
 /// Whether `task_id`'s criteria or brief changed after event `worded`.
-pub(super) fn reworded_since(c: &Core, task_id: &str, worded: i64) -> Result<bool, CaptainError> {
+pub(crate) fn reworded_since(c: &Core, task_id: &str, worded: i64) -> Result<bool, CaptainError> {
     let events = c.read_events(&ReadEventsParams {
         since: worded,
         limit: Some(10_000),

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  LaunchAgent for scripts/mac/watch.ts on the Mac mini. Replace HOME_DIR and NODE_BIN, copy to
+  ~/Library/LaunchAgents/dev.captain.mac-check-watch.plist, then
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.captain.mac-check-watch.plist
+  Stop it with launchctl bootout gui/$(id -u)/dev.captain.mac-check-watch (a running check ends too);
+  delete the file as well and it does not come back at the next login.
+  It runs the script from main in a clone of its own, so a merged change to it takes effect on the
+  next run.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>dev.captain.mac-check-watch</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>-c</string>
+    <string>cd HOME_DIR/repos/captain-mac-watch &amp;&amp; git fetch -q origin main &amp;&amp; git checkout -q --detach origin/main &amp;&amp; exec NODE_BIN scripts/mac/watch.ts</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>HOME_DIR/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>StartInterval</key><integer>300</integer>
+  <key>StandardOutPath</key><string>HOME_DIR/Library/Logs/captain-mac-check-watch.log</string>
+  <key>StandardErrorPath</key><string>HOME_DIR/Library/Logs/captain-mac-check-watch.log</string>
+</dict>
+</plist>

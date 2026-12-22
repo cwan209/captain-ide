@@ -3,6 +3,9 @@
 //! a git that is stopped, or fails, in between leaves a checkout that is neither the old commit nor
 //! the new one, and the next card blamed the person for "uncommitted changes".
 //!
+//! The files are swapped in by [`Swap`], so that nothing saved meanwhile is replaced (G36); git
+//! writes them itself only where that cannot be done.
+//!
 //! What was about to happen is on disk while it happens, so the next daemon can put it right too.
 //! Only what git wrote is undone: a file is touched when it holds the new commit's version (or the
 //! beginning of it), and never when the person has changed it since. Git's lock is never removed
@@ -11,7 +14,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -19,6 +22,7 @@ use sha2::{Digest as _, Sha256};
 
 use super::cmd::{GitOptions, GitPin, git, git_ok, git_ok_untrimmed};
 use super::leftover;
+use super::swap::{Swap, prune, through_a_link};
 use super::worktrees::Worktrees;
 use crate::domains::proc::Output;
 
@@ -30,6 +34,9 @@ struct Moving {
     sha: String,
     /// Files the new commit adds that were there before, so not git's.
     there: Vec<String>,
+    /// The files are not git's work but [`Swap`]'s, whose own note is in this directory.
+    #[serde(default)]
+    stage: Option<PathBuf>,
 }
 
 /// Why a checkout is still not as it was.
@@ -89,36 +96,48 @@ impl Worktrees {
         let opts = self.git_options(repo);
         let file = self.moving_file(repo);
         let added = changes(repo, prev, sha, &opts).await?;
+        let there: Vec<String> = added
+            .iter()
+            .filter(|(f, s)| **s == 'A' && std::fs::symlink_metadata(repo.join(f)).is_ok())
+            .map(|(f, _)| f.clone())
+            .collect();
+        let stage = file.with_extension("files");
+        // With something in the way git refuses, and names it.
+        let swaps = there.is_empty() && can_swap(repo, prev, sha, &stage, &opts).await;
         let moving = Moving {
             repo: repo.to_path_buf(),
             prev: prev.to_owned(),
             sha: sha.to_owned(),
-            there: added
-                .into_iter()
-                .filter(|(f, s)| *s == 'A' && std::fs::symlink_metadata(repo.join(f)).is_ok())
-                .map(|(f, _)| f)
-                .collect(),
+            there,
+            stage: swaps.then(|| stage.clone()),
         };
         write(&file, &moving).map_err(why)?;
-        let args = [
-            "merge",
-            "--ff-only",
-            // Checked before this too; it holds for a file made since.
-            "--no-overwrite-ignore",
-            "--quiet",
-            sha,
-        ];
         let with_pid = GitOptions {
             pid_file: Some(file.with_extension("pid")),
-            ..opts
+            ..opts.clone()
         };
-        let out = Box::pin(git(repo, &args, &with_pid)).await;
-        if out.code == 0 {
+        let out = if swaps {
+            swap_in(repo, &moving, &stage, added.into_iter(), &with_pid).await
+        } else {
+            let args = [
+                "merge",
+                "--ff-only",
+                // Checked before this too; it holds for a file made since.
+                "--no-overwrite-ignore",
+                "--quiet",
+                sha,
+            ];
+            Ok(with_pid.run(repo, &args).await)
+        };
+        if out.as_ref().is_ok_and(|o| o.code == 0) {
+            if swaps {
+                settle(repo, &stage, &opts).await;
+            }
             forget(&file);
         } else {
             self.put_right(repo).await?;
         }
-        Ok(out)
+        out
     }
 
     /// Undoes what an unfinished fast-forward left in `repo`'s checkout; nothing to do when there
@@ -148,10 +167,16 @@ impl Worktrees {
             .map_err(why)?;
         // It got there after all, or the person has moved on since: nothing of ours is left to undo.
         if head != m.prev {
+            if let Some(stage) = &m.stage {
+                settle(repo, stage, &opts).await;
+            }
             forget(&file);
             return Ok(());
         }
-        let out = undo(repo, &m, &opts).await;
+        let out = match &m.stage {
+            Some(stage) => swap_back(repo, &m, stage, &opts).await,
+            None => undo(repo, &m, &opts).await,
+        };
         if matches!(out, Ok(()) | Err(Left::Changed(_))) {
             tracing::info!(repo = %repo.display(), prev = m.prev, sha = m.sha, ?out, "undid an unfinished fast-forward");
             forget(&file);
@@ -176,12 +201,182 @@ fn write(file: &Path, m: &Moving) -> std::io::Result<()> {
 }
 
 fn forget(file: &Path) {
+    clear(&file.with_extension("files"));
     for f in [file.to_path_buf(), file.with_extension("pid")] {
         if let Err(e) = std::fs::remove_file(&f)
             && e.kind() != std::io::ErrorKind::NotFound
         {
             tracing::warn!(file = %f.display(), error = %e, "could not remove a note");
         }
+    }
+}
+
+fn clear(stage: &Path) {
+    if let Err(e) = std::fs::remove_dir_all(stage)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(dir = %stage.display(), error = %e, "could not remove staged files");
+    }
+}
+
+/// Whether [`Swap`] can bring `repo` from `prev` to `sha`. Not with a submodule among the changes,
+/// nor with files the index hides from git (a sparse checkout, `--skip-worktree`,
+/// `--assume-unchanged`): git has rules of its own for those.
+async fn can_swap(repo: &Path, prev: &str, sha: &str, stage: &Path, opts: &GitOptions) -> bool {
+    clear(stage);
+    if !matches!(opts.pin, Some(GitPin::At { .. }))
+        || std::fs::create_dir_all(Swap::new_files(stage)).is_err()
+        || !Swap::possible(repo, stage)
+    {
+        return false;
+    }
+    // Not a fast-forward: git refuses, and says so.
+    let ahead = ["merge-base", "--is-ancestor", prev, sha];
+    if opts.run(repo, &ahead).await.code != 0 {
+        return false;
+    }
+    let raw = ["diff", "--raw", "--no-renames", "-z", prev, sha];
+    let raw = opts.run(repo, &raw).await;
+    let submodule = |r: &str| r.starts_with(':') && r.split([':', ' ']).any(|m| m == "160000");
+    if raw.code != 0 || raw.stdout.split('\0').any(submodule) {
+        return false;
+    }
+    let flags = opts.run(repo, &["ls-files", "-v", "-z"]).await;
+    flags.code == 0
+        && !flags
+            .stdout
+            .split('\0')
+            .any(|f| f.starts_with(|c: char| c == 'S' || c.is_ascii_lowercase()))
+}
+
+/// The fast-forward with [`Swap`]: the files, then the index, then the branch, as git does it.
+async fn swap_in(
+    repo: &Path,
+    m: &Moving,
+    stage: &Path,
+    files: impl Iterator<Item = (String, char)>,
+    opts: &GitOptions,
+) -> Result<Output, Left> {
+    let head = ["symbolic-ref", "--quiet", "HEAD"];
+    let on = opts.run(repo, &head).await;
+    let mut swap = Swap::look(repo, stage, files);
+    // As before a landing, staged changes included.
+    let clean = ["status", "--porcelain", "--untracked-files=no"];
+    let slow = GitOptions {
+        timeout: Some(COMPARE_TIMEOUT),
+        ..opts.clone()
+    };
+    let clean = slow.run(repo, &clean).await;
+    if clean.code != 0 {
+        return Ok(clean);
+    }
+    let changed = "files were changed while Captain was merging";
+    if !clean.stdout.is_empty() {
+        return Ok(stopped(changed));
+    }
+    // Only the slow part, and nowhere near the checkout: git's own rules for filters, line ends
+    // and modes, in a work tree that has none of the files yet.
+    let aside = GitOptions {
+        pin: opts.pin.clone().map(|p| match p {
+            GitPin::At {
+                git_dir,
+                common_dir,
+                ..
+            } => GitPin::At {
+                git_dir,
+                work_tree: Some(Swap::new_files(stage)),
+                common_dir,
+            },
+            refused @ GitPin::Refused(_) => refused,
+        }),
+        index: Some(stage.join("index")),
+        ..opts.clone()
+    };
+    let steps: [&[&str]; 2] = [
+        &["read-tree", &m.prev],
+        &["read-tree", "-m", "-u", &m.prev, &m.sha],
+    ];
+    for args in steps {
+        let out = aside.run(&Swap::new_files(stage), args).await;
+        if out.code != 0 {
+            return Ok(out);
+        }
+    }
+    if !swap.staged() {
+        return Ok(stopped(changed));
+    }
+    swap.save().map_err(why)?;
+    if let Some(f) = swap.put_in().await.map_err(why)? {
+        let why = format!("{f} was changed while Captain was merging");
+        return Ok(stopped(&why));
+    }
+    let index = ["read-tree", "-i", "-m", &m.prev, &m.sha];
+    let out = opts.run(repo, &index).await;
+    if out.code != 0 {
+        return Ok(out);
+    }
+    // Not `git merge`: it can write files once more, and has nothing left to do but this.
+    if on.code != 0 || opts.run(repo, &head).await.stdout != on.stdout {
+        return Ok(stopped("the branch was switched while Captain was merging"));
+    }
+    let args = [
+        "update-ref",
+        "-m",
+        "merge: Fast-forward",
+        on.stdout.trim(),
+        &m.sha,
+        &m.prev,
+    ];
+    Ok(opts.run(repo, &args).await)
+}
+
+/// The swap is over. Git must know the files in the checkout for unchanged, or commands that do not
+/// look for themselves fail (`reset --keep`, which the landing's note gives for undoing it: "not
+/// uptodate"). Only after the stage is gone: a file's change time moves when its other link goes.
+async fn settle(repo: &Path, stage: &Path, opts: &GitOptions) {
+    clear(stage);
+    let slow = GitOptions {
+        timeout: Some(COMPARE_TIMEOUT),
+        ..opts.clone()
+    };
+    let args = ["update-index", "-q", "--refresh"];
+    let _ = slow.run(repo, &args).await;
+}
+
+fn stopped(why: &str) -> Output {
+    Output {
+        code: 1,
+        stdout: String::new(),
+        stderr: why.to_owned(),
+        timed_out: false,
+    }
+}
+
+/// Undoes [`swap_in`].
+async fn swap_back(repo: &Path, m: &Moving, stage: &Path, opts: &GitOptions) -> Result<(), Left> {
+    // Without its note no file was moved yet.
+    let Some(swap) = Swap::saved(stage) else {
+        return Ok(());
+    };
+    let theirs = swap.take_back().await.map_err(why)?;
+    let staged = ["diff", "--cached", "--quiet", &m.prev];
+    if opts.run(repo, &staged).await.code != 0 {
+        // Refused when the index is the old commit's but for what the person staged: then it stays.
+        let back = ["read-tree", "-i", "-m", &m.sha, &m.prev];
+        let out = opts.run(repo, &back).await;
+        tracing::info!(code = out.code, stderr = out.stderr, "index put back");
+    }
+    settle(repo, stage, opts).await;
+    if theirs.is_empty() {
+        Ok(())
+    } else {
+        Err(Left::Changed(theirs))
+    }
+}
+
+impl GitOptions {
+    async fn run(&self, cwd: &Path, args: &[&str]) -> Output {
+        Box::pin(git(cwd, args, self)).await
     }
 }
 
@@ -362,16 +557,6 @@ async fn begun(repo: &Path, f: &str, tmp: &Path, new: &GitOptions) -> bool {
         && std::fs::read(tmp.join("new").join(f)).is_ok_and(|full| full.starts_with(&have))
 }
 
-/// Git writes no file through a link; one that is found there is not git's.
-fn through_a_link(repo: &Path, f: &str) -> bool {
-    let mut at = repo.to_path_buf();
-    let parts: Vec<Component<'_>> = Path::new(f).components().collect();
-    parts.iter().take(parts.len().saturating_sub(1)).any(|c| {
-        at.push(c);
-        std::fs::symlink_metadata(&at).is_ok_and(|m| m.is_symlink())
-    })
-}
-
 /// Removes a file and the directories that are empty without it, as git does.
 fn take_away(repo: &Path, f: &str) -> std::io::Result<()> {
     let path = repo.join(f);
@@ -380,13 +565,7 @@ fn take_away(repo: &Path, f: &str) -> std::io::Result<()> {
     } else {
         std::fs::remove_file(&path)?;
     }
-    let mut dir = path.parent();
-    while let Some(d) = dir.filter(|d| *d != repo) {
-        if std::fs::remove_dir(d).is_err() {
-            break;
-        }
-        dir = d.parent();
-    }
+    prune(repo, &path);
     Ok(())
 }
 

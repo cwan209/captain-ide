@@ -2,42 +2,14 @@
 // moved and the trial not knowing. Picking again was refused, and a card offered to delete the code
 // that had passed. The kill is staged: the daemon is down, git is put where the pick had got to.
 // Rust only: the TS daemon is frozen.
-import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ask, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { doneTrial, git } from './done-trial.ts';
 
 afterEach(closeAllWorlds);
-
-/** Git with no GIT_* from the caller: a hook's GIT_DIR must never point this at the real repo. */
-function git(cwd: string, ...args: string[]): string {
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')),
-  ) as Record<string, string>;
-  return execFileSync('git', args, { cwd, stdio: 'pipe', env }).toString().trim();
-}
-
-async function doneTrial(w: World): Promise<{ task: Task; id: string }> {
-  writeFileSync(
-    join(w.home, 'config.json'),
-    JSON.stringify({ verify: { commands: ['test -f work.txt'] } }),
-  );
-  const { task } = await w.capJson<{
-    task: Task;
-  }>`task new ${'Add a greeting'} --brief ${'write work.txt'} --acceptance ${'work.txt exists'} --phase approved`;
-  const started = await w.capJson<{
-    trial: { id: string } | null;
-  }>`trial start ${task.id} --variants ${'sonnet:medium,haiku:high'} --budget ${'2'} --verifier ${'opus'}`;
-  const id = started.trial?.id ?? '';
-  const end = Date.now() + 120_000;
-  while ((await w.capJson<{ state: string }>`trial show ${id}`).state !== 'done') {
-    if (Date.now() > end) throw new Error(`trial ${id} never finished`);
-    await new Promise((r) => setTimeout(r, 250));
-  }
-  return { task, id };
-}
 
 /** What the daemon notes before a pick's first change. */
 function inFlight(w: World, taskId: string, trialId: string, variant: number, reason: string) {

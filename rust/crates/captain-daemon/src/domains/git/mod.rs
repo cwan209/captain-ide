@@ -11,12 +11,13 @@ pub mod outputs;
 pub mod repo_guard;
 pub mod send_back;
 pub mod ship;
+mod swap;
 pub mod worktrees;
 
 pub use cmd::{
     GhOptions, GitError, GitOptions, GitPin, git, git_ok, git_ok_untrimmed, run_gh, safe_args,
 };
 pub use worktrees::{
-    IntegrationMode, MergeProblem, NOT_CHINESE_REPO, RepoOf, SubtreeWorktrees, TaskPlace,
-    Worktrees, branch_of, branch_target,
+    IntegrationMode, MergeProblem, NOT_CHINESE_REPO, RepoOf, StillShips, SubtreeWorktrees,
+    TaskPlace, Worktrees, branch_of, branch_target,
 };

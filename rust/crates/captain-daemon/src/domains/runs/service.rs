@@ -31,6 +31,7 @@ pub mod early_exit;
 mod failed_turn;
 mod follow_up;
 mod lifecycle;
+mod limit;
 mod network;
 mod never_started;
 mod popups;
@@ -291,6 +292,8 @@ pub struct Runs {
     gate: Arc<Semaphore>,
     /// Never held over a store call: it is asked under the store lock too.
     start_again: Mutex<StartAgain>,
+    /// The same holds for this one.
+    limit: Mutex<limit::LimitState>,
     /// Held while a message resumes an ended run.
     reviving: tokio::sync::Mutex<()>,
     /// The connectors' proxy servers, once the connectors domain plugs them in.
@@ -447,6 +450,7 @@ impl Runs {
                 opts,
                 st: Mutex::new(State::default()),
                 gate: Arc::new(Semaphore::new(1)),
+                limit: Mutex::default(),
                 start_again: Mutex::new(StartAgain::new(start_again)),
                 reviving: tokio::sync::Mutex::new(()),
                 mcp_proxy: std::sync::OnceLock::new(),

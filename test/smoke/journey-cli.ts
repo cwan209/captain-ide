@@ -110,9 +110,9 @@ function checkPrTurn(turn: readonly { kind: string; body: string }[]): string {
 }
 
 /**
- * The quick tier: the same journeys as the browser run, through `capi` only. No browser, no
- * screenshots; the verifier judges each step from the command output. Fast and cheap enough to run
- * after every fix; the browser run stays the full check before a merge or nightly.
+ * The journeys through `capi` only: no window, no screenshots; the verifier judges each step from
+ * the command output. Alone it is fast and cheap enough to run after every fix; nightly it follows
+ * the desktop app's journey on the same install.
  */
 export async function runCliJourney(rec: Recorder, app: InstalledCli): Promise<void> {
   const sc = newScenario();
@@ -149,34 +149,16 @@ export async function runCliJourney(rec: Recorder, app: InstalledCli): Promise<v
       id: 'captain-plan',
       journey: 'Captain plans the task into a tree',
       title: '`capi captain send`: ask Captain to plan the task into three subtasks',
-      expect: `Captain's history shows the request, the commands Captain ran, and a reply from Captain containing PLAN-DONE-${nonce}; afterwards \`capi captain status\` shows Captain idle with 0 pending turns.`,
+      expect: `The evidence shows the request, the commands Captain ran, and a reply from Captain containing PLAN-DONE-${nonce}; afterwards \`capi captain status\` shows Captain idle with 0 pending turns.`,
       textOnly,
     },
     ['create-task'],
     async (ctx) => {
-      await capi(ctx, ['captain', 'send', planMessage(sc, parentId, app.workerModel)]);
-      let history = '';
-      try {
-        await until('a Captain reply with PLAN-DONE', CAPTAIN_PLAN_MS, async () => {
-          history = await app.capi(['captain', 'history', '--limit', '50', '--json']);
-          const items = HistorySchema.parse(JSON.parse(history)).data.items;
-          const replied = items.some(
-            (i) => i.kind !== 'user_text' && i.body.includes(`PLAN-DONE-${nonce}`),
-          );
-          return replied ? { done: true } : { seen: history.slice(-1500) };
-        });
-        await until('Captain idle with no pending turns', 60_000, async () => {
-          const st = CaptainStatusSchema.parse(
-            JSON.parse(await app.capi(['captain', 'status', '--json'])),
-          ).data;
-          return st.run?.state === 'idle' && st.pendingTurns === 0
-            ? { done: true }
-            : { seen: JSON.stringify(st) };
-        });
-      } finally {
-        ctx.note(`$ capi captain history\n${await app.capi(['captain', 'history']).catch(String)}`);
-        ctx.note(`$ capi captain status\n${await app.capi(['captain', 'status']).catch(String)}`);
-      }
+      // Only this turn as evidence: Captain's whole history also holds the desktop journey's and is
+      // cut in the middle, which hid the reply from the verifier (run 5jmw4h).
+      const ask = planMessage(sc, parentId, app.workerModel);
+      await askCaptain(app, ctx, ask, `PLAN-DONE-${nonce}`, CAPTAIN_PLAN_MS);
+      await capi(ctx, ['captain', 'status']);
     },
   );
 

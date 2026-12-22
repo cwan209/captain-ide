@@ -125,7 +125,7 @@ impl PlanReviews {
                     format!("the plan {id} has subtasks but no prose: write it before you submit"),
                 )
                 .with_hint(format!(
-                    "capi plan prose {id} --prose-file <file> --expect-version <v from capi plan show {id} --json> (goal, approach, trade-offs, risks), then submit again"
+                    "capi plan write {id} --parts-file <JSON file> --expect-version <v from capi plan show {id} --json, 0 at first> (goal, decisions, risks), then submit again"
                 )));
             }
             Ok((tree, open, by_person))
@@ -674,7 +674,7 @@ fn lacks_prose(c: &Core, root_id: &str) -> Result<bool, CaptainError> {
 fn reminder(root: &TaskNode) -> String {
     let id = short_id(&root.task.id);
     format!(
-        "[plan not submitted] Your draft plan \"{}\" ({id}) changed in your last turn, but you did not submit it: the person has not been asked to review it and no plan check ran. If the tree is complete, write its prose unless it has some (`capi plan prose {id} --prose-file <file> --expect-version <v from capi plan show {id} --json>`: goal, approach, trade-offs, risks), then run `capi plan submit {id} --note \"<what to look at>\"` and act on the plan check as usual. If you are still building it or waiting for the person, reply \"ok\": it goes to their Needs you as it is when your next turn ends.",
+        "[plan not submitted] Your draft plan \"{}\" ({id}) changed in your last turn, but you did not submit it: the person has not been asked to review it and no plan check ran. If the tree is complete, write its prose unless it has some (`capi plan write {id} --parts-file <JSON file> --expect-version <v from capi plan show {id} --json, 0 at first>`: goal, decisions, risks), then run `capi plan submit {id} --note \"<what to look at>\"` and act on the plan check as usual. If you are still building it or waiting for the person, reply \"ok\": it goes to their Needs you as it is when your next turn ends.",
         root.task.title
     )
 }

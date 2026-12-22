@@ -127,6 +127,12 @@ impl Runs {
             {
                 self.agent_works(&run);
             }
+            if matches!(
+                event,
+                AgentEvent::ToolCall { .. } | AgentEvent::TurnEnded { .. }
+            ) {
+                self.limit_is_over_for(&run);
+            }
             if moved.is_none() {
                 self.touch(&id, Some(signal), None);
             }
@@ -155,6 +161,7 @@ impl Runs {
                         self.changed(&r.run);
                     }
                 }
+                AgentEvent::LimitUsedUp { resets_at } => self.on_limit_reset_known(*resets_at),
                 AgentEvent::SessionStarted { session_ref, .. } => {
                     self.started(&id, true);
                     if run.session_ref.as_deref() != Some(session_ref.as_str()) {

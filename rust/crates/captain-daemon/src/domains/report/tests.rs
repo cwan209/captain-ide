@@ -2,7 +2,9 @@ use captain_adapters::{SessionStep, StepKind, StepTokens};
 use captain_core::{Ask, Run, Task};
 use serde_json::json;
 
-use super::build::{RunInput, Seg, TaskInput, build_run, build_tasks, merge_down, split_time};
+use super::build::{
+    RunInput, Seg, TaskInput, build_run, build_tasks, merge_down, segments_per_run, split_time,
+};
 use super::hints::{Lang, RunView, hints};
 use super::model::{SegmentKind, Source};
 use crate::clock::ms_from_iso;
@@ -180,11 +182,47 @@ fn many_short_neighbours_merge_but_long_ones_and_waits_stay() {
     segs.push(seg(SegmentKind::WaitPerson, 50, 51));
     segs.push(seg(SegmentKind::Tool, 51, 400));
     let merged = merge_down(&mut segs, 10);
-    assert!(segs.len() <= 10, "{}", segs.len());
+    assert_eq!(segs.len(), 10);
     assert_eq!(merged + segs.len() as u64, 52);
-    assert_eq!(segs[0].label, "50 次Read（合并）");
+    assert!(segs[0].label.ends_with(" 次Read（合并）"));
     assert!(segs.iter().any(|s| s.kind == SegmentKind::WaitPerson));
     assert_eq!(segs.last().map(Seg::ms), Some(349_000));
+}
+
+/// 12/22: turns and calls alternate, so nothing merged and 6000 steps came back as 12000 segments.
+#[test]
+fn a_long_run_of_turns_and_calls_keeps_to_the_cap() {
+    let mut segs = Vec::new();
+    for i in 0..6000 {
+        segs.push(seg(SegmentKind::Llm, i * 10, i * 10 + 4));
+        segs.push(seg(SegmentKind::Tool, i * 10 + 4, i * 10 + 10));
+    }
+    // One long step, one failure and one wait, in the middle of it.
+    let far = 60_000;
+    segs[6001] = seg(SegmentKind::Tool, 30_004, 30_010);
+    segs[6001].ok = Some(false);
+    segs[8000] = seg(SegmentKind::WaitPerson, 40_000, 40_004);
+    segs.push(seg(SegmentKind::Tool, far, far + 900));
+    let merged = merge_down(&mut segs, 400);
+    assert_eq!(segs.len(), 400);
+    assert_eq!(merged, 12_001 - 400);
+    assert_eq!(segs.iter().map(|s| s.merged).sum::<u64>(), 12_001);
+    assert_eq!(segs.last().map(Seg::ms), Some(900_000));
+    assert!(segs.windows(2).all(|w| w[0].end <= w[1].start));
+    let alone = |f: fn(&Seg) -> bool| segs.iter().any(|s| s.merged == 1 && f(s));
+    assert!(alone(|s| s.ok == Some(false)));
+    assert!(alone(|s| s.kind == SegmentKind::WaitPerson));
+    assert_eq!(segs[0].kind, SegmentKind::Tool);
+    assert!(segs[0].label.ends_with("次模型回复和工具调用（合并）"));
+    // Spread over the run, not one lump and the rest in detail.
+    assert!(segs.iter().all(|s| s.merged < 200));
+}
+
+#[test]
+fn a_report_of_many_runs_shows_less_of_each() {
+    assert_eq!(segments_per_run(400, 1), 400);
+    assert_eq!(segments_per_run(400, 200), 100);
+    assert_eq!(segments_per_run(5000, 0), 5000);
 }
 
 #[test]
@@ -409,6 +447,10 @@ fn fixed_segment_labels_read_in_english() {
     assert_eq!(label("启动 agent"), "Starting the agent");
     assert_eq!(label("等人：要合并吗？"), "Waiting on a person: 要合并吗？");
     assert_eq!(label("3 次模型回复（合并）"), "3 × model turns (merged)");
+    assert_eq!(
+        label("9 次模型回复和工具调用（合并）"),
+        "9 × model turns and tool calls (merged)"
+    );
     assert_eq!(label("4 次Bash（合并）"), "4 × Bash (merged)");
     assert_eq!(label("cargo test"), "cargo test");
 }

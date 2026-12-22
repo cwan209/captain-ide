@@ -39,6 +39,10 @@ impl Verify {
         run_id: &str,
     ) -> Result<(), CaptainError> {
         self.stop_quietly(run_id).await;
+        if self.archived(task_id).await? {
+            self.drop_archived(&[task_id.to_owned()]);
+            return Ok(());
+        }
         let _acting = self.acting.read().await;
         // Those who deliver a task that becomes done are about to stop too.
         if self.stopping() {
@@ -59,6 +63,13 @@ impl Verify {
         // A new panel started in its place has its own entry; that one stays.
         self.over(task_id, panel, out.is_err());
         out
+    }
+
+    /// Whether the task is archived, once an archive under way is through.
+    pub(super) async fn archived(&self, task_id: &str) -> Result<bool, CaptainError> {
+        self.rt.archiving.over(task_id).await;
+        let task = self.store.query(|c| c.task_get(task_id))?.task.task;
+        Ok(task.archived_at.is_some())
     }
 
     pub(super) fn stopping(&self) -> bool {

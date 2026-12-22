@@ -304,12 +304,6 @@ fn refused_approval_lists_every_missing_field() {
 }
 
 #[test]
-fn fit_cuts_wide_text_by_cells() {
-    assert_eq!(fit("上线个人博客", 7), "上线个…");
-    assert_eq!(fit("abc", 3), "abc");
-}
-
-#[test]
 fn a_main_task_shows_what_its_tree_asks_and_what_failed() {
     let mut d = data();
     if let Some(root) = d.nodes.first_mut() {

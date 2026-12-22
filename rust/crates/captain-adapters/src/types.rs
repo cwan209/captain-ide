@@ -483,6 +483,11 @@ pub enum AgentEvent {
         message: String,
         retryable: bool,
     },
+    /// The account has used up a limit, which resets at this time (ms since 1970).
+    #[serde(rename_all = "camelCase")]
+    LimitUsedUp {
+        resets_at: i64,
+    },
     Interrupted,
     SessionEnded {
         #[serde(skip_serializing_if = "Option::is_none")]

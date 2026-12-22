@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { AskSchema } from '../entities/ask.ts';
 import { CommentFieldSchema } from '../entities/comment.ts';
-import { PlanSchema } from '../entities/plan.ts';
+import { PlanPartsSchema, PlanSchema } from '../entities/plan.ts';
 import { TaskSchema } from '../entities/task.ts';
 import { IdRefSchema, RunIdSchema, TaskIdSchema } from '../ids.ts';
 import { READ_ANY } from '../permissions.ts';
@@ -94,6 +94,26 @@ export const planMethods = defineMethods('plan', {
       positional: ['id'],
       fileArgs: ['prose'],
       examples: ['capi plan prose t_7f3a --prose-file plan.md --expect-version 0'],
+    },
+  }),
+  setParts: method({
+    summary:
+      'Write the plan in parts: goal, decisions (each with its reason and the alternative), risks. Replaces the prose, which is made from them. Tasks stay in the tree and questions are asks.',
+    params: z.object({
+      id: IdRefSchema,
+      /** JSON. */
+      parts: PlanPartsSchema,
+      /** The plan's version (CAS); 0 when the task has no plan yet. */
+      expectVersion: z.int().nonnegative(),
+    }),
+    result: z.object({ plan: PlanSchema }),
+    mutates: true,
+    perm: { user: 'any', captain: 'any', leader: 'subtree' },
+    cli: {
+      path: ['plan', 'write'],
+      positional: ['id'],
+      fileArgs: ['parts'],
+      examples: ['capi plan write t_7f3a --parts-file plan.json --expect-version 0'],
     },
   }),
   approve: method({

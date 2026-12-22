@@ -1,0 +1,252 @@
+//! The report's one list (Luke 12/22): a row per run, and more than one way to look at its bars.
+//! 时间线 puts every stretch at its real time, 时长 pushes the stretches together so rows compare by
+//! length. A bar knows its place in each, so the view can slide it from one to the next.
+//! Platform-free: nothing draws it yet.
+
+use std::collections::HashMap;
+
+use super::ledger::active_ms;
+use super::model::{Kind, Report, Run, Totals};
+use super::timeline::{Lane, layout};
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum View {
+    #[default]
+    Line,
+    Time,
+}
+
+impl View {
+    pub const ALL: [Self; 2] = [Self::Line, Self::Time];
+
+    #[must_use]
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|v| *v == self).unwrap_or(0)
+    }
+}
+
+/// What the bars show: the view, and whether 时长 counts idle time.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct Mode {
+    pub view: View,
+    pub idle: bool,
+}
+
+/// What a bar stands for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum What {
+    /// The run from start to end: a thin line under its stretches.
+    Life,
+    /// A stretch: its kind (`None`: one this build does not know) and its index in `segments`.
+    Stretch(Option<Kind>, usize),
+    /// Time of one kind, for a run whose stretches nobody recorded.
+    Sum(Kind, u64),
+}
+
+/// Left edge and width, as shares of the row (0..=1).
+type Span = (f64, f64);
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bar {
+    pub what: What,
+    pub failed: bool,
+    line: Option<Span>,
+    time: Option<Span>,
+    /// As `time`, with idle counted.
+    time_idle: Option<Span>,
+}
+
+/// Where a bar is drawn.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Place {
+    pub left: f64,
+    pub width: f64,
+    pub alpha: f64,
+    /// 1 = the full height of the row, 0 = the thin line of a wait.
+    pub tall: f64,
+}
+
+impl Bar {
+    fn new(what: What) -> Self {
+        Self {
+            what,
+            failed: false,
+            line: None,
+            time: None,
+            time_idle: None,
+        }
+    }
+
+    #[must_use]
+    pub fn place(&self, m: Mode) -> Place {
+        let span = match (m.view, m.idle) {
+            (View::Line, _) => self.line,
+            (View::Time, false) => self.time,
+            (View::Time, true) => self.time_idle,
+        };
+        let wait = matches!(self.what, What::Life | What::Stretch(Some(Kind::Idle), _));
+        // A bar with no place in this view shrinks where it would have stood.
+        let (left, width) = span.unwrap_or_else(|| {
+            let at = self.time.or(self.time_idle).or(self.line);
+            (at.map_or(0.0, |s| s.0), 0.0)
+        });
+        Place {
+            left,
+            width,
+            alpha: if span.is_some() { 1.0 } else { 0.0 },
+            tall: if wait && (m.view == View::Line || span.is_none()) {
+                0.0
+            } else {
+                1.0
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Item {
+    /// Index into the report's `runs`; `None` is the tree's plan checks, which have no run.
+    pub run: Option<usize>,
+    pub title: String,
+    pub depth: usize,
+    pub live: bool,
+    pub bars: Vec<Bar>,
+    pub active_ms: u64,
+    pub idle_ms: u64,
+}
+
+impl Item {
+    #[must_use]
+    pub fn ms(&self, m: Mode) -> u64 {
+        let idle = m.idle && m.view == View::Time;
+        self.active_ms + if idle { self.idle_ms } else { 0 }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct List {
+    pub items: Vec<Item>,
+    /// The first start and the last end, in epoch milliseconds.
+    pub from_ms: i64,
+    pub to_ms: i64,
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn share(part: u64, whole: u64) -> f64 {
+    part as f64 / whole.max(1) as f64
+}
+
+/// The stretches of a run in order, each where it is on the axis and pushed against the last.
+fn stretches(run: &Run, lane: &Lane, longest: u64, longest_idle: u64) -> Vec<Bar> {
+    let placed: HashMap<usize, Span> = lane
+        .bars
+        .iter()
+        .map(|x| (x.segment, (x.from, x.to - x.from)))
+        .collect();
+    let mut life = Bar::new(What::Life);
+    life.line = Some((lane.from, lane.to - lane.from));
+    let mut out = vec![life];
+    let (mut at, mut at_idle) = (0u64, 0u64);
+    for (i, s) in run.segments.iter().enumerate() {
+        let kind = Kind::parse(&s.kind);
+        let mut b = Bar::new(What::Stretch(kind, i));
+        b.failed = s.ok == Some(false);
+        b.line = placed.get(&i).copied();
+        if kind != Some(Kind::Idle) {
+            b.time = Some((share(at, longest), share(s.ms, longest)));
+            at += s.ms;
+        }
+        b.time_idle = Some((share(at_idle, longest_idle), share(s.ms, longest_idle)));
+        at_idle += s.ms;
+        out.push(b);
+    }
+    if run.segments.is_empty() {
+        out.extend(sums(&run.totals, longest, longest_idle));
+    }
+    out
+}
+
+fn sums(t: &Totals, longest: u64, longest_idle: u64) -> Vec<Bar> {
+    let (mut at, mut at_idle) = (0u64, 0u64);
+    Kind::ALL
+        .into_iter()
+        .zip(t.by_kind())
+        .filter(|(_, ms)| *ms > 0)
+        .map(|(kind, ms)| {
+            let mut b = Bar::new(What::Sum(kind, ms));
+            if kind != Kind::Idle {
+                b.time = Some((share(at, longest), share(ms, longest)));
+                at += ms;
+            }
+            b.time_idle = Some((share(at_idle, longest_idle), share(ms, longest_idle)));
+            at_idle += ms;
+            b
+        })
+        .collect()
+}
+
+/// How long a row's bar gets: its stretches, or its totals when nobody recorded any.
+fn lengths(x: &Run) -> (u64, u64) {
+    if x.segments.is_empty() {
+        return (active_ms(&x.totals), x.totals.agent_ms());
+    }
+    let all = x.segments.iter().map(|s| s.ms).sum();
+    let idle: u64 = x
+        .segments
+        .iter()
+        .filter(|s| s.kind == "idle")
+        .map(|s| s.ms)
+        .sum();
+    (all - idle, all)
+}
+
+/// The rows: runs in tree order, then the plan checks. `now_ms` ends a live run's line.
+#[must_use]
+pub fn build(r: &Report, now_ms: i64) -> List {
+    let line = layout(r, now_ms);
+    let checks = r.planning.as_ref().filter(|p| p.cost_usd > 0.0);
+    let all: Vec<(u64, u64)> = r
+        .runs
+        .iter()
+        .map(lengths)
+        .chain(checks.map(|p| (active_ms(p), p.agent_ms())))
+        .collect();
+    let longest = all.iter().map(|x| x.0).max().unwrap_or(0);
+    let longest_idle = all.iter().map(|x| x.1).max().unwrap_or(0);
+    let mut items: Vec<Item> = line
+        .lanes
+        .iter()
+        .filter_map(|lane| {
+            let i = r.runs.iter().position(|x| x.run_id == lane.run_id)?;
+            let run = r.runs.get(i)?;
+            let (active, whole) = lengths(run);
+            let bars = stretches(run, lane, longest, longest_idle);
+            Some(Item {
+                run: Some(i),
+                title: lane.task_title.clone(),
+                depth: lane.depth,
+                live: lane.live,
+                bars,
+                active_ms: active,
+                idle_ms: whole - active,
+            })
+        })
+        .collect();
+    if let Some(p) = checks {
+        let bars = sums(p, longest, longest_idle);
+        items.push(Item {
+            run: None,
+            title: String::new(),
+            depth: 0,
+            live: false,
+            bars,
+            active_ms: active_ms(p),
+            idle_ms: p.idle_ms,
+        });
+    }
+    List {
+        items,
+        from_ms: line.start_ms,
+        to_ms: line.start_ms + i64::try_from(line.span_ms).unwrap_or(0),
+    }
+}

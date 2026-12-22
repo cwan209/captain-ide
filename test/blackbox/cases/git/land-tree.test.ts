@@ -103,6 +103,35 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
         encoding: 'utf8',
       });
       expect(log.split('\n').filter((l) => l === `work on ${first.id}`)).toHaveLength(2);
+      // Real Claude, 12/22: the second task's file counted as the first one's, and failed it.
+      const { files: shown } = await w.capJson<{
+        files: { path: string }[];
+      }>`code diff ${first.id}`;
+      expect(shown.map((f) => f.path)).toEqual([`${first.id}.txt`]);
+      const brief = w
+        .agentLog()
+        .filter((e) => e.t === 'input' && String(e['text']).includes('What changed:'))
+        .map((e) => String(e['text']))
+        .at(-1);
+      const range = /What changed:.*`git diff (\w+)`/.exec(brief ?? '')?.[1] ?? 'no range';
+      const judged = execFileSync('git', ['diff', '--name-only', range, `captain/${first.id}`], {
+        cwd: w.repo,
+        encoding: 'utf8',
+      });
+      expect(judged.trim()).toBe(`${first.id}.txt`);
+      expect(brief).toContain('came from other tasks');
+      expect((await w.capJson<{ items: Ask[] }>`ask list --state open`).items).toEqual([]);
+    });
+
+    // Exploratory G37 (12/22): git takes the short name for the tag, and every landing failed.
+    test('a tag named main does not stop landings', async () => {
+      const w = await world(opts);
+      execFileSync('git', ['tag', 'main', 'refs/heads/main'], { cwd: w.repo });
+      const task = await finish(w, 'Tagged');
+      await until('the landing note', async () => (await landings(w, task.id)).length === 1);
+      const landed = sha(w.repo, `refs/heads/captain/${task.id}`);
+      expect(sha(w.repo, 'refs/heads/main')).toBe(landed);
+      expect(sha(w.remote, 'refs/heads/main')).toBe(landed);
       expect((await w.capJson<{ items: Ask[] }>`ask list --state open`).items).toEqual([]);
     });
 

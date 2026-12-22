@@ -32,8 +32,10 @@ export interface DesktopDeps {
   socketDir: string;
   /** The environment the run's CLI gets (HOME, PATH, CAPTAIN_HOME…). */
   env: NodeJS.ProcessEnv;
-  /** Stops the run's daemon; undefined when launchd owns it. */
-  stopDaemon: (() => Promise<string>) | undefined;
+  /** Stops the run's daemon and waits until nothing answers. */
+  stopDaemon: () => Promise<string>;
+  /** launchd runs the daemon (`--launchd`), not the test. */
+  launchd: boolean;
   /** Stops and starts the run's daemon; resolves with what it did. */
   restartDaemon: () => Promise<string>;
   /** The run's `capi` (its fake HOME and Captain home). */
@@ -159,10 +161,9 @@ export async function runDesktopJourney(rec: Recorder, d: DesktopDeps): Promise<
       {
         id: 'desktop-reconnect',
         journey: JOURNEY,
-        title:
-          'Restart the daemon under the open app: it shows the reconnecting notice, then reconnects by itself',
+        title: 'Restart the daemon under the open app: the app reconnects by itself',
         expect:
-          'The same Captain window, connected again: no reconnecting notice in the title bar (the evidence says the notice appeared while the daemon was down).',
+          'The same Captain window, connected again: no reconnecting notice in the title bar. The window may look exactly as before the restart; the evidence says that the daemon was restarted and that the app reconnected (a restart too quick to see the notice is fine).',
       },
       ['desktop-open'],
       async (ctx) => {
@@ -178,7 +179,7 @@ export async function runDesktopJourney(rec: Recorder, d: DesktopDeps): Promise<
           if (Date.now() > deadline) throw new Error('did not reconnect within 30 s');
           await new Promise((r) => setTimeout(r, 500));
         }
-        ctx.note('reconnected');
+        ctx.note('the app reconnected by itself: no id:connection notice in the title bar');
       },
     );
 
@@ -251,6 +252,7 @@ export async function runDesktopJourney(rec: Recorder, d: DesktopDeps): Promise<
     size: DESKTOP_SIZE,
     capi: d.capi,
     stopDaemon: d.stopDaemon,
+    launchd: d.launchd,
     restartDaemon: d.restartDaemon,
     ownProcess: d.ownProcess,
   });

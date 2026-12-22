@@ -12,6 +12,7 @@ use super::rows::{
 use crate::domains::asks::dismiss_open_asks;
 use crate::domains::cleanup::{CleanupItem, CleanupItemKind, CleanupJob, CleanupState, insert_job};
 use crate::domains::runs::{runs_of_tasks, select_runs, write_run_obj};
+use crate::domains::trials::retire_trials;
 use crate::domains::worktrees::worktrees_of;
 use crate::error::{ErrorExt, OrInternal, conflict, forbidden, validation};
 use crate::json;
@@ -1303,6 +1304,7 @@ impl Core {
             )?;
 
             let retired_costs = retire_costs(conn, &runs_json, &tasks_json, root.parent_id.as_deref())?;
+            let retired_trials = retire_trials(conn, &tasks_json)?;
 
             execute(conn, "DELETE FROM asks WHERE id IN (SELECT value FROM json_each(?1))", &[&asks_json])?;
             execute(
@@ -1405,6 +1407,9 @@ impl Core {
             if !retired_costs.is_empty() {
                 tombstone.insert("costTaskId".into(), json!(root.parent_id));
                 tombstone.insert("retiredCosts".into(), serde_json::Value::Array(retired_costs));
+            }
+            if !retired_trials.is_empty() {
+                tombstone.insert("retiredTrials".into(), serde_json::Value::Array(retired_trials));
             }
             tx.emit("task.deleted", "task", &root.id, tombstone)?;
             Ok(result)

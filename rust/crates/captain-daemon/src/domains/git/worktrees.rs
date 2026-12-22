@@ -635,6 +635,7 @@ fn percent_decode(s: &str) -> String {
 }
 
 mod artifacts;
+mod aside;
 mod cleanup;
 mod exclude;
 mod language;
@@ -642,7 +643,10 @@ mod left_out;
 mod made_here;
 mod making;
 mod merge;
+mod own_work;
+pub(super) use aside::untracked_added;
 pub use merge::CatchUp;
+pub use own_work::OwnWork;
 mod pin;
 mod pr_units;
 mod prepare;
@@ -652,6 +656,7 @@ pub use restack::Restacked;
 mod saved;
 mod scan;
 mod state;
+mod still_ships;
 mod stray;
 mod submodules;
 
@@ -662,6 +667,7 @@ pub use pin::filter_overrides;
 pub use prepare::{SetupOf, SetupPlan};
 pub use repos::RepoOf;
 pub use state::is_build_junk;
+pub use still_ships::StillShips;
 pub use stray::OnBranch;
 pub use submodules::UnpushedLink;
 pub use undo::{Kept, Undo};

@@ -1,5 +1,9 @@
 //! Plan prose and the generated PLAN.md (§5.2, design/DECISIONS.md §3).
 
+mod parts;
+
+pub use parts::{PlanDecision, PlanParts, PlanRisk, PlanSnippet, SetPartsParams};
+
 use std::collections::HashMap;
 
 use captain_protocol::IdKind;
@@ -11,20 +15,21 @@ use crate::domains::tasks::{TaskTreeParams, load_task};
 use crate::error::{ErrorExt, OrInternal, conflict, internal, not_found};
 use crate::model::{CommentField, Plan, PlanSection, TaskDep, TaskNode, TaskPhase};
 use crate::sql::{execute, object, query_one, resolve_id};
-use crate::tx::Ctx;
+use crate::tx::{Ctx, Tx};
 use crate::{CommandOutput, Core, Result};
 
 /// A task's plan prose, with when its plan was approved: taken from the event that turned the
 /// task approved, so approval keeps one record instead of two that could disagree.
 pub(crate) fn find_plan(conn: &Connection, task_id: &str) -> Result<Option<Plan>> {
-    let Some((prose, version)) = query_one(
+    let Some((prose, version, parts)) = query_one(
         conn,
-        "SELECT prose, version FROM plans WHERE task_id = ?1",
+        "SELECT prose, version, parts FROM plans WHERE task_id = ?1",
         &[&task_id],
         |r| {
             Ok((
                 r.get::<_, String>(0).or_internal()?,
                 r.get::<_, i64>(1).or_internal()?,
+                r.get::<_, Option<String>>(2).or_internal()?,
             ))
         },
     )?
@@ -49,6 +54,9 @@ pub(crate) fn find_plan(conn: &Connection, task_id: &str) -> Result<Option<Plan>
     Ok(Some(Plan {
         root_task_id: task_id.to_owned(),
         prose,
+        parts: parts
+            .map(|p| serde_json::from_str(&p).or_internal())
+            .transpose()?,
         version,
         approved_at,
         approved_by,
@@ -264,6 +272,45 @@ pub fn plan_markdown(
     (format!("{}\n", o.lines.join("\n")), o.sections)
 }
 
+/// Both ways to write a plan: CAS on the plan's own version, and one event that replays to the row.
+fn write_plan(
+    tx: &mut Tx<'_>,
+    id: &str,
+    expect_version: i64,
+    prose: &str,
+    parts: Option<&PlanParts>,
+) -> Result<PlanResult> {
+    let task = load_task(tx.conn, &resolve_id(tx.conn, IdKind::Task, id)?)?;
+    let version = find_plan(tx.conn, &task.id)?.map_or(0, |x| x.version);
+    if version != expect_version {
+        return Err(conflict(format!(
+            "plan of {} is at version {version}, not {expect_version}",
+            task.id
+        ))
+        .hint("read it again (capi plan show --json) and retry")
+        .data(json!({ "currentVersion": version })));
+    }
+    let next = version + 1;
+    let now = tx.now().to_owned();
+    let mut payload = json!({ "prose": prose, "version": next, "updatedAt": now });
+    // Stored as text in the event too, so replay writes back the very same column.
+    let parts = parts.map(serde_json::to_string).transpose().or_internal()?;
+    if let (Some(parts), Some(p)) = (&parts, payload.as_object_mut()) {
+        p.insert("parts".into(), json!(parts));
+    }
+    execute(
+        tx.conn,
+        "INSERT INTO plans (task_id, prose, version, updated_at, parts) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(task_id) DO UPDATE SET prose = excluded.prose, version = excluded.version,
+           updated_at = excluded.updated_at, parts = excluded.parts",
+        &[&task.id, &prose, &next, &now, &parts],
+    )?;
+    let plan = find_plan(tx.conn, &task.id)?
+        .ok_or_else(|| internal("plan vanished in its own transaction"))?;
+    tx.emit("plan.prose_set", "task", &task.id, object(payload))?;
+    Ok(PlanResult { plan })
+}
+
 impl Core {
     /// Write a task's plan prose (CAS on the plan's own version, 0 before the first write). The
     /// task half of PLAN.md is the tree, so this never touches tasks.
@@ -273,34 +320,20 @@ impl Core {
         p: &SetProseParams,
     ) -> Result<CommandOutput<PlanResult>> {
         self.command("plan.setProse", ctx, p, |tx| {
-            let task = load_task(tx.conn, &resolve_id(tx.conn, IdKind::Task, &p.id)?)?;
-            let version = find_plan(tx.conn, &task.id)?.map_or(0, |x| x.version);
-            if version != p.expect_version {
-                return Err(conflict(format!(
-                    "plan of {} is at version {version}, not {}",
-                    task.id, p.expect_version
-                ))
-                .hint("read it again (capi plan show --json) and retry")
-                .data(json!({ "currentVersion": version })));
-            }
-            let next = version + 1;
-            execute(
-                tx.conn,
-                "INSERT INTO plans (task_id, prose, version, updated_at) VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT(task_id) DO UPDATE SET prose = excluded.prose, version = excluded.version,
-                   updated_at = excluded.updated_at",
-                &[&task.id, &p.prose, &next, &tx.now()],
-            )?;
-            let plan = find_plan(tx.conn, &task.id)?
-                .ok_or_else(|| internal("plan vanished in its own transaction"))?;
-            let now = tx.now().to_owned();
-            tx.emit(
-                "plan.prose_set",
-                "task",
-                &task.id,
-                object(json!({ "prose": p.prose, "version": next, "updatedAt": now })),
-            )?;
-            Ok(PlanResult { plan })
+            write_plan(tx, &p.id, p.expect_version, &p.prose, None)
+        })
+    }
+
+    /// Write a task's plan in parts (protocol 1.44). The prose is made from them, so PLAN.md, the
+    /// comments on it and readers that know only prose see the same words.
+    pub fn plan_set_parts(
+        &mut self,
+        ctx: &Ctx,
+        p: &SetPartsParams,
+    ) -> Result<CommandOutput<PlanResult>> {
+        self.command("plan.setParts", ctx, p, |tx| {
+            let parts = p.parts.tidied();
+            write_plan(tx, &p.id, p.expect_version, &parts.prose(), Some(&parts))
         })
     }
 

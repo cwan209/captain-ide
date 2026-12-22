@@ -484,7 +484,7 @@ fn statusline(o: &Obj<'_>) -> Option<Vec<AgentEvent>> {
             pct = Some(v.as_f64().filter(|n| (0.0..=100.0).contains(n))?);
         }
     }
-    Some(vec![AgentEvent::Usage {
+    let mut out = vec![AgentEvent::Usage {
         source: UsageSource::Statusline,
         estimate: true,
         cost_usd: cost,
@@ -493,5 +493,16 @@ fn statusline(o: &Obj<'_>) -> Option<Vec<AgentEvent>> {
         ctx_tokens: tokens,
         ctx_window: window,
         ctx_pct: pct,
-    }])
+    }];
+    // A shape this does not know costs only the reset time.
+    let resets_at =
+        o.0.get("rate_limits")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flat_map(|limits| limits.values())
+            .filter(|l| l["used_percentage"].as_f64().is_some_and(|p| p >= 100.0))
+            .filter_map(|l| l["resets_at"].as_i64()?.checked_mul(1000))
+            .max();
+    out.extend(resets_at.map(|resets_at| AgentEvent::LimitUsedUp { resets_at }));
+    Some(out)
 }
