@@ -7,6 +7,7 @@ use gpui_kit::{App, Entity, Task};
 use super::leftovers::{self, Left};
 use super::menu::calls::Call;
 use super::sequence::{Sequence, Step};
+use super::still_ships::{self, StillShips};
 use crate::store::Store;
 use crate::ui::tone::Tone;
 
@@ -18,6 +19,9 @@ pub enum Outcome {
     /// The daemon refused this call because it would lose uncommitted work: ask first
     /// (`leftovers_view::open`).
     Leftovers(Vec<Left>, Call),
+    /// It worked (the text says what), but this call left changes behind that ship anyway
+    /// (`still_ships_view::open`).
+    Ships(String, StillShips, Call),
     /// Nothing to say.
     Quiet,
 }
@@ -47,6 +51,11 @@ pub fn outcome(store: &Entity<Store>, calls: Vec<Call>, cx: &mut App) -> Task<Ou
                 Step::Done(text) => (text, Tone::Muted),
                 Step::Failed(text) => (text, Tone::NeedsYou),
             };
+            if tone == Tone::Muted
+                && let Some(s) = reply.ok().as_ref().and_then(still_ships::of)
+            {
+                return Outcome::Ships(text, s, call);
+            }
             return if text.is_empty() {
                 Outcome::Quiet
             } else {
@@ -61,6 +70,7 @@ pub fn run(store: &Entity<Store>, calls: Vec<Call>, cx: &mut App) -> Task<Option
     let task = outcome(store, calls, cx);
     cx.spawn(async move |_| match task.await {
         Outcome::Notice(text, tone) => Some((text, tone)),
+        Outcome::Ships(text, ..) => Some((text, Tone::Muted)),
         Outcome::Leftovers(_, call) => Some((leftovers::words(&call).title.into(), Tone::NeedsYou)),
         Outcome::Quiet => None,
     })

@@ -50,6 +50,24 @@ fn delete_previews_with_a_dry_run_unless_runs_must_stop_first() {
 }
 
 #[test]
+fn a_finished_subtasks_merged_changes_are_said_to_stay() {
+    let mut d = tree();
+    let says = |d: &Data, id: &str, item| {
+        confirm(d, get(d, id), item).is_some_and(|c| c.text.contains("不会撤掉"))
+    };
+    for n in &mut d.nodes {
+        n.intent = "todo".into();
+        n.verdict = None;
+    }
+    assert!(!says(&d, "t_3", Item::Delete) && !says(&d, "t_3", Item::Cancel));
+    for n in &mut d.nodes {
+        n.intent = "done".into();
+    }
+    assert!(says(&d, "t_3", Item::Delete) && says(&d, "t_3", Item::Cancel));
+    assert!(!says(&d, "t_1", Item::Delete), "it has no parent");
+}
+
+#[test]
 fn delete_stops_the_subtrees_runs_then_deletes() {
     let mut d = tree();
     with_run(&mut d, "t_4", "r_9", "haiku");
