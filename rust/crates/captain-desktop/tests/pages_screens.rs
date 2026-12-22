@@ -110,8 +110,8 @@ mod pages {
         run.shot(cx, "n-04-connector-sign-in");
     }
 
-    /// Line H: Home with a permission and a plan card, Y pressed once then twice, the sidebar's
-    /// task menu, and the Captain panel widened.
+    /// Line H: Home with a permission and a plan card, Y pressed once then twice, and the
+    /// sidebar's task menu.
     fn home(cx: &mut HeadlessAppContext, run: &mut Run) {
         cx.update(|cx| nav::store(cx).update(cx, |s, cx| s.set_data(home_data(), cx)));
         run.go(cx, Route::Home);
@@ -124,8 +124,6 @@ mod pages {
         run.line(cx, "click id:task-t_root right");
         run.shot(cx, "h-03-sidebar-menu");
         run.line(cx, "key escape");
-        run.line(cx, "click id:captain-wide");
-        run.shot(cx, "h-04-captain-wide");
         // A button's shortcut shows when the pointer rests on it (Luke 12/21).
         run.line(cx, "move id:sidebar-new");
         // The harness answers `wait` without running timers; the tooltip's delay needs the clock.

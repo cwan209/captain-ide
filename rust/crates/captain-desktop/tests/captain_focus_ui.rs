@@ -1,5 +1,6 @@
-//! Headless test of the Captain panel's keyboard focus when its terminal goes away while someone
-//! types in it: with the run, or under the trust card. What they type next must not be lost.
+//! Headless tests of the Captain panel between its terminal and its input box: the terminal has the
+//! panel to itself, and when it goes away while someone types in it (with the run, or under the
+//! trust card) what they type next is not lost.
 #![cfg(any(target_os = "macos", captain_desktop_linux))]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
@@ -9,13 +10,16 @@ use std::sync::{Arc, Mutex};
 
 use captain_desktop::app::{nav, shell};
 use captain_desktop::store::Store;
-use captain_desktop::store::model::{Ask, Data, Run};
+use captain_desktop::store::model::{Ask, Captain, Data, Run};
 use captain_desktop::term::pane::{Connect, TermPane};
 use captain_desktop::term::source::Source;
 use captain_desktop::views::captain::view::CaptainPanel;
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Context, TestAppContext, base::Root, px, size};
+use gpui_kit::{
+    App, Context, Entity, ExternalPaths, FileDropEvent, InputEvent as _, TestAppContext, Window,
+    WindowHandle, base::Root, px, size,
+};
 
 fn with_captain() -> Data {
     let mut d = support::sample();
@@ -28,62 +32,149 @@ fn with_captain() -> Data {
     d
 }
 
+struct Panel {
+    store: Entity<Store>,
+    win: WindowHandle<Root>,
+    /// The bytes the terminal got.
+    typed: Arc<Mutex<Vec<u8>>>,
+}
+
+impl Panel {
+    /// The Captain panel alone in a window, on the conversation, with a terminal behind it.
+    fn open(cx: &mut TestAppContext) -> Self {
+        cx.update(gpui_kit::init);
+        let store = cx.update(|cx| {
+            let s = nav::install(|_| Store::fake(with_captain()), cx).store;
+            shell::install(cx);
+            s
+        });
+        let typed = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&typed);
+        let win = cx.open_window(
+            size(px(900.), px(600.)),
+            |window, cx: &mut Context<Root>| {
+                let connect: Connect = Box::new(move |_, _| Ok(Source::fed_recording(sink)));
+                let pane = cx.new(|cx| TermPane::new("Captain".into(), connect, cx));
+                let panel = cx.new(|cx| {
+                    let mut p = CaptainPanel::new(window, cx);
+                    p.put_pane("r_cap".into(), pane, cx);
+                    p
+                });
+                Root::new(panel, window, cx)
+            },
+        );
+        Self { store, win, typed }
+    }
+
+    /// Runs `f` after a fresh frame, then lets effects settle.
+    fn step<R>(&self, cx: &mut TestAppContext, f: impl FnOnce(&mut Window, &mut App) -> R) -> R {
+        let out = cx
+            .update_window(self.win.into(), |_, w, cx| {
+                w.render_frame(cx);
+                f(w, cx)
+            })
+            .unwrap();
+        cx.run_until_parked();
+        out
+    }
+
+    fn change(&self, cx: &mut TestAppContext, f: impl FnOnce(&mut Data)) {
+        cx.update(|cx| {
+            self.store.update(cx, |s, cx| {
+                let mut d = s.data().clone();
+                f(&mut d);
+                s.set_data(d, cx);
+            });
+        });
+        cx.run_until_parked();
+    }
+
+    fn has_box(&self, cx: &mut TestAppContext) -> bool {
+        self.step(cx, |w, _| w.try_find("captain-input").is_some())
+    }
+
+    fn in_terminal(&self) -> String {
+        String::from_utf8(self.typed.lock().unwrap().clone()).unwrap()
+    }
+
+    /// What went to Captain from the input box.
+    fn sent(&self, cx: &mut TestAppContext) -> Vec<String> {
+        let calls = cx.update(|cx| self.store.read(cx).fake_calls());
+        let texts = calls.iter().filter_map(|c| c.params["text"].as_str());
+        texts.map(str::to_owned).collect()
+    }
+}
+
 /// Types "ls" in Captain's terminal, changes the data with `gone`, types "你好" and Enter without
 /// a click; gives what the terminal got and what was sent to Captain from the input box.
 fn type_across(cx: &mut TestAppContext, gone: impl FnOnce(&mut Data)) -> (String, Vec<String>) {
-    cx.update(gpui_kit::init);
-    let store = cx.update(|cx| {
-        let s = nav::install(|_| Store::fake(with_captain()), cx).store;
-        shell::install(cx);
-        s
-    });
-    let typed = Arc::new(Mutex::new(Vec::new()));
-    let sink = Arc::clone(&typed);
-    let win = cx.open_window(
-        size(px(900.), px(600.)),
-        |window, cx: &mut Context<Root>| {
-            let connect: Connect = Box::new(move |_, _| Ok(Source::fed_recording(sink)));
-            let pane = cx.new(|cx| TermPane::new("Captain".into(), connect, cx));
-            let panel = cx.new(|cx| {
-                let mut p = CaptainPanel::new(window, cx);
-                p.put_pane("r_cap".into(), pane, cx);
-                p
-            });
-            Root::new(panel, window, cx)
-        },
-    );
-    let step = |cx: &mut TestAppContext, f: &dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)| {
-        cx.update_window(win.into(), |_, w, cx| {
-            w.render_frame(cx);
-            f(w, cx);
-        })
-        .unwrap();
-        cx.run_until_parked();
-    };
+    let p = Panel::open(cx);
     // ⌘J: the terminal shows and has the keys.
-    step(cx, &|w, cx| w.press(shell::KEYS[4], cx));
-    step(cx, &|w, cx| {
-        w.press("l", cx);
-        w.press("s", cx);
+    p.step(cx, |w, cx| w.press(shell::KEYS[4], cx));
+    p.step(cx, |w, cx| w.press("l", cx));
+    p.step(cx, |w, cx| w.press("s", cx));
+    p.change(cx, gone);
+    p.step(cx, |w, cx| w.input("你好", cx));
+    p.step(cx, |w, cx| w.press("enter", cx));
+    (p.in_terminal(), p.sent(cx))
+}
+
+#[gpui_kit::test]
+fn the_terminal_hides_the_input_box_and_keeps_its_draft(cx: &mut TestAppContext) {
+    let p = Panel::open(cx);
+    assert!(p.has_box(cx));
+    p.step(cx, |w, cx| w.click("captain-input", cx));
+    p.step(cx, |w, cx| w.input("草稿", cx));
+    p.step(cx, |w, cx| w.press(shell::KEYS[4], cx));
+    assert!(!p.has_box(cx));
+    // The room is the terminal's: it reaches the panel's bottom edge.
+    p.step(cx, |w, _| {
+        assert_eq!(w.find("term-pane").bounds().bottom(), px(600.));
     });
-    cx.update(|cx| {
-        store.update(cx, |s, cx| {
-            let mut d = s.data().clone();
-            gone(&mut d);
-            s.set_data(d, cx);
+    p.step(cx, |w, cx| w.press("l", cx));
+    p.step(cx, |w, cx| w.press(shell::KEYS[4], cx));
+    assert!(p.has_box(cx));
+    p.step(cx, |w, cx| w.input("续", cx));
+    p.step(cx, |w, cx| w.press("enter", cx));
+    assert_eq!(p.in_terminal(), "l");
+    assert_eq!(p.sent(cx), ["草稿续"]);
+}
+
+#[gpui_kit::test]
+fn a_headless_captain_keeps_the_input_box(cx: &mut TestAppContext) {
+    let p = Panel::open(cx);
+    p.change(cx, |d| {
+        d.captain = Some(Captain {
+            mode: "headless".into(),
+            ..Captain::default()
         });
     });
-    cx.run_until_parked();
-    step(cx, &|w, cx| w.input("你好", cx));
-    step(cx, &|w, cx| w.press("enter", cx));
-    let calls = cx.update(|cx| store.read(cx).fake_calls());
-    let sent = calls
-        .iter()
-        .filter(|c| c.params["text"].is_string())
-        .map(|c| c.params["text"].as_str().unwrap().to_owned())
-        .collect();
-    let got = String::from_utf8(typed.lock().unwrap().clone()).unwrap();
-    (got, sent)
+    p.step(cx, |w, cx| w.press(shell::KEYS[4], cx));
+    assert!(p.has_box(cx));
+}
+
+#[gpui_kit::test]
+fn an_image_dropped_on_the_terminal_brings_the_input_box_back(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("drop.png");
+    image::RgbaImage::new(8, 8).save(&file).unwrap();
+    let p = Panel::open(cx);
+    // By the button: GPUI drops no file on anything right after a key press.
+    p.step(cx, |w, cx| w.click("captain-mode", cx));
+    assert!(!p.has_box(cx));
+    p.step(cx, |w, cx| {
+        let position = w.find("term-pane").bounds().center();
+        let entered = FileDropEvent::Entered {
+            position,
+            paths: ExternalPaths([file].into_iter().collect()),
+        };
+        w.dispatch_event(entered.to_platform_input(), cx);
+        w.render_frame(cx);
+        w.dispatch_event(FileDropEvent::Submit { position }.to_platform_input(), cx);
+    });
+    assert!(p.has_box(cx));
+    p.step(cx, |w, _| assert!(w.try_find("captain-image-0").is_some()));
 }
 
 #[gpui_kit::test]
