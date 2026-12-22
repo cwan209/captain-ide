@@ -1,5 +1,5 @@
 //! The conversation as chat bubbles (Luke 12/21: "说话要有泡泡、泡泡框组"): the person's on the
-//! right, Captain's on the left, a run of messages from one side under one name. While Captain
+//! right, Captain's on the left, a run of messages from one side beside one avatar. While Captain
 //! works, an empty Captain bubble with a spinner stands where its answer will come ("loading 时候
 //! 有一个空的 message，然后上面再转"), not a mark on the person's own message. Every message says
 //! when under its bubble, small and muted; hovering it gives the full date and time.
@@ -23,6 +23,7 @@ use gpui_kit::{
 };
 
 use super::attach::{self, Saved};
+use super::avatar::avatar;
 use super::chat::{self, Line, Who};
 use super::marks::THUMB;
 use super::quote::{self, OnQuote};
@@ -36,6 +37,10 @@ use crate::{t, tf};
 
 /// A click on a link in a message, with its destination.
 pub type OnLink = Arc<dyn Fn(&SharedString, &mut App) + Send + Sync>;
+
+/// The widest bubble, of the space beside the avatar: about as wide as the 80 % of the panel
+/// it had before there were avatars.
+const WIDEST: f32 = 0.85;
 
 /// What Captain's empty bubble says while it works.
 #[derive(Debug)]
@@ -174,7 +179,8 @@ pub fn conversation(
     }
     groups
         .into_iter()
-        .map(|(who, items)| group(who, items, cx))
+        .enumerate()
+        .map(|(n, (who, items))| group(n, who, items, cx))
         .collect()
 }
 
@@ -185,21 +191,20 @@ fn align(who: Who) -> MessageAlignment {
     }
 }
 
-/// One sender's run: their name once, then the bubbles close together.
-fn group(who: Who, items: Vec<AnyElement>, cx: &App) -> AnyElement {
-    let you = who == Who::You;
-    v_flex()
+/// One sender's run: their avatar once, at the first bubble, then the bubbles close together.
+fn group(n: usize, who: Who, items: Vec<AnyElement>, cx: &App) -> AnyElement {
+    h_flex()
         .w_full()
-        .gap_1()
-        .when(you, Styled::items_end)
+        .items_start()
+        .gap_2()
+        .when(who == Who::You, Styled::flex_row_reverse)
+        .child(avatar(who, n, cx))
         .child(
             div()
-                .px_1()
-                .text_xs()
-                .text_color(Tone::Muted.hsla(cx))
-                .child(who.label()),
+                .flex_1()
+                .min_w_0()
+                .child(BubbleGroup::new().w_full().gap_1().children(items)),
         )
-        .child(BubbleGroup::new().w_full().gap_1().children(items))
         .into_any_element()
 }
 
@@ -296,7 +301,8 @@ fn message(
                 // gpui-kit's TextView measures its height before the bubble's shrink-to-fit
                 // width is known: a long message got the height of fewer, wider lines and was
                 // clipped mid-line (#816). Only a message that cannot wrap may shrink.
-                .when(!fits_one_line(&words), |b| b.w(relative(0.8)))
+                .max_w(relative(WIDEST))
+                .when(!fits_one_line(&words), |b| b.w(relative(WIDEST)))
                 .content(content)
                 .when(!words.is_empty(), |b| {
                     b.child(
@@ -386,6 +392,7 @@ fn placeholder(thinking: &Thinking, cx: &App) -> AnyElement {
             Bubble::new()
                 .alignment(MessageAlignment::Start)
                 .with_variant(BubbleVariant::Outline)
+                .max_w(relative(WIDEST))
                 .child(
                     h_flex()
                         .gap_2()
