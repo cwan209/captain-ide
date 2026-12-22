@@ -11,9 +11,8 @@ use captain_core::Task;
 use captain_protocol::CaptainError;
 
 use super::ShipTrees;
-use super::landing::LANDED_NOTE;
 use crate::domains::git::cmd::{git, git_ok};
-use crate::domains::git::land::{git_in, kept, no_host};
+use crate::domains::git::land::{git_in, kept, landing_of, no_host};
 use crate::domains::git::send_back::logged;
 
 /// Commits named on the card.
@@ -56,7 +55,10 @@ impl ShipTrees {
         }
         own.extend(rec.merged_sha.as_deref());
         let notes = logged(&self.store, &task.id)?;
-        let landed: Vec<&str> = notes.iter().filter_map(|n| landed_sha(n)).collect();
+        let landed: Vec<&str> = notes
+            .iter()
+            .filter_map(|n| Some(landing_of(n)?.1))
+            .collect();
         let mine = |sha: &str| own.contains(sha) || landed.iter().any(|l| sha.starts_with(l));
 
         let dropped: Vec<&str> = new
@@ -129,14 +131,6 @@ impl ShipTrees {
         let same = Box::pin(git(repo, &["cherry", main, old], &opts)).await;
         same.code != 0 || same.stdout.lines().any(|l| !l.starts_with('-'))
     }
-}
-
-/// The commit a landing's note says the default branch moved to (`land.rs`), shortened.
-fn landed_sha(note: &str) -> Option<&str> {
-    note.strip_prefix(LANDED_NOTE)?
-        .split_once(" → ")?
-        .1
-        .get(..7)
 }
 
 #[cfg(test)]

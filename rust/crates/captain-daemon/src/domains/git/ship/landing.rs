@@ -22,7 +22,7 @@ use captain_protocol::CaptainError;
 use super::ShipTrees;
 use super::retry::RETRY;
 use crate::domains::git::cmd::git_ok;
-use crate::domains::git::land::{Landing, by_hand, kept, land, no_host, ready};
+use crate::domains::git::land::{LANDED_NOTE, Landing, by_hand, kept, land, no_host, ready};
 use crate::domains::git::send_back::{SendBack, logged};
 use crate::domains::git::worktrees::{CatchUp, lock_for};
 use crate::domains::verify::service::worker_jail;
@@ -35,8 +35,6 @@ use crate::run_control::short_id;
 const MAX_FIXES: usize = 3;
 /// Starts the note of each time; they are counted from the last landing on.
 const BACK_NOTE: &str = "landing:";
-/// Starts the note of a landing (`land.rs`).
-pub(super) const LANDED_NOTE: &str = "note: No PR host: merged ";
 /// Only commits made by hand can move the default branch during a turn.
 const TRIES: usize = 3;
 const STOP_WAIT: Duration = Duration::from_secs(15);

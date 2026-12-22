@@ -52,7 +52,8 @@ async fn changed_lines(sched: &Scheduler, wt: &Worktrees, task: &str) -> Option<
     if rec.removed_at.is_some() || !Path::new(&rec.path).exists() {
         return None;
     }
-    let (_, ins, del) = wt.diff_size(Path::new(&rec.path), &rec.base_sha).await;
+    let base = wt.own_base(&rec).await.ok()?;
+    let (_, ins, del) = wt.diff_size(Path::new(&rec.path), &base).await;
     Some(ins + del)
 }
 
