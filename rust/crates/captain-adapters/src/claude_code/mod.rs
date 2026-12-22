@@ -10,6 +10,7 @@ pub mod models;
 mod read_only;
 pub mod recall;
 pub mod role_prompt;
+mod same_file;
 pub mod sandbox;
 pub mod screen;
 pub mod session_log;
