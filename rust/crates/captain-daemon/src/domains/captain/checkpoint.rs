@@ -163,7 +163,7 @@ pub fn prime_text(checkpoint: Option<&Checkpoint>, last_from_person: Option<&str
             "The person last wrote to you {}.",
             last_from_person.map_or_else(|| "never".to_owned(), |t| format!("at {t}"))
         ),
-        "Do not ask again what an open ask already asks. Drop note items the person has not engaged with.".to_owned(),
+        "Do not ask again what an open ask already asks. Drop note items the person has not engaged with, but never the rules they gave you for how you work.".to_owned(),
         String::new(),
         cp.digest.clone(),
     ]
