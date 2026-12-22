@@ -99,6 +99,45 @@ async fn a_reset_while_the_commands_run_is_noticed_too() {
     assert!(!files_on_main(&s).contains("secret.txt"));
 }
 
+/// Exploratory G34: the changes are all still there, so there is nothing to ask.
+#[tokio::test]
+async fn a_new_message_or_a_rebase_of_the_same_changes_is_no_reason_to_stop() {
+    for main_goes_on_in_the_same_file in [false, true] {
+        let s = Setup::new();
+        let start = main_tip(&s);
+        commit_file(&s.ws, "mine.txt", "one\n");
+        let old = main_tip(&s);
+        let t = s.work("a", "a.txt", "a\n").await;
+        // As `git pull --rebase` does: a colleague's commit first, then the same change again.
+        sh_git(&s.ws, &["reset", "-q", "--hard", &start]);
+        commit_file(&s.ws, "colleague.txt", "c\n");
+        sh_git(&s.ws, &["cherry-pick", &old]);
+        sh_git(&s.ws, &["commit", "-q", "--amend", "-m", "better words"]);
+        if main_goes_on_in_the_same_file {
+            commit_file(&s.ws, "mine.txt", "two\n");
+        }
+        s.pass(&t).await;
+        assert!(s.asks().is_empty(), "{:?}", s.asks());
+        if main_goes_on_in_the_same_file {
+            // A conflict like any other: its worker gets it.
+            assert_eq!(s.started().len(), 1);
+        } else {
+            assert_eq!(s.on_main("a.txt"), "a");
+        }
+    }
+}
+
+/// The same change was made again and then reverted: the merge would bring it back.
+#[tokio::test]
+async fn a_change_that_main_reverted_since_does_not_come_back() {
+    let (s, t) = cut_from_a_bad_commit().await;
+    sh_git(&s.ws, &["commit", "-q", "--amend", "-m", "other words"]);
+    sh_git(&s.ws, &["revert", "--no-edit", "HEAD"]);
+    s.pass(&t).await;
+    assert!(s.asks()[0].contains("main was rewritten"), "{:?}", s.asks());
+    assert!(!files_on_main(&s).contains("secret.txt"));
+}
+
 /// Undoing a landing takes the task's own commits off main; it may land again.
 #[tokio::test]
 async fn a_task_whose_landing_was_undone_lands_again() {
