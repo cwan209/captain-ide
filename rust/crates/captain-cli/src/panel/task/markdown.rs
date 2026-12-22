@@ -250,6 +250,7 @@ fn shown(line: &str) -> &str {
     match line {
         "## Plan" => "## 计划",
         "## Tasks" => "## 任务",
+        "## Pull requests" => "## PR",
         "**Done when**" => "**完成条件**",
         "_No plan prose yet._" => "_还没有计划说明。_",
         _ => line,

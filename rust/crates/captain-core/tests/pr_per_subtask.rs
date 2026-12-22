@@ -52,7 +52,7 @@ fn off_the_wire_until_chosen_then_both_ways_and_in_the_plan() {
     let wire = serde_json::to_value(core.task_get(&root.id).unwrap().task).unwrap();
     assert!(wire.get("prPerSubtask").is_none(), "{wire}");
     let plan = |core: &Core| core.plan_get(&root.id).unwrap().markdown;
-    assert!(!plan(&core).contains("one draft PR per task"));
+    assert!(!plan(&core).contains("One draft PR per task"));
 
     // Its leader already runs in the root's worktree while it writes the plan.
     branch(&mut core, &root.id);
@@ -64,12 +64,14 @@ fn off_the_wire_until_chosen_then_both_ways_and_in_the_plan() {
         core.task_get(&root.id).unwrap().task.task.pr_per_subtask,
         Some(true)
     );
-    assert!(plan(&core).contains("The plan as a whole opens no PR."));
+    let md = plan(&core);
+    let says = md.find("The plan as a whole opens no PR.").unwrap();
+    assert!(says < md.find("## Tasks").unwrap(), "{md}");
     assert_eq!(
         set(&mut core, &root.id, false).unwrap().pr_per_subtask,
         Some(false)
     );
-    assert!(!plan(&core).contains("one draft PR per task"));
+    assert!(!plan(&core).contains("One draft PR per task"));
     let state = core.check_state().unwrap();
     assert!(state.replay.is_empty(), "{:?}", state.replay);
 }

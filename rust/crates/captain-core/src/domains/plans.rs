@@ -175,13 +175,16 @@ pub fn plan_markdown(
     if top.is_empty() {
         return (format!("{}\n", o.lines.join("\n")), o.sections);
     }
-    o.push(&["", "## Tasks"]);
+    // Before the tasks: the desktop's plan page shows those as a table and drops what follows here.
     if root.task.pr_per_subtask == Some(true) {
         o.push(&[
             "",
-            "_Pull requests: one draft PR per task below, each based on the task it comes after, or on the default branch. The plan as a whole opens no PR._",
+            "## Pull requests",
+            "",
+            "_One draft PR per task below, each based on the task it comes after, or on the default branch. The plan as a whole opens no PR._",
         ]);
     }
+    o.push(&["", "## Tasks"]);
 
     fn walk(
         o: &mut Out,
