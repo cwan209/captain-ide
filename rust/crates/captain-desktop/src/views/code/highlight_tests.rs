@@ -138,6 +138,15 @@ fn graphql_is_coloured() {
 }
 
 #[test]
+fn proto_field_labels_are_keywords() {
+    let got = coloured("proto", "message A {\n  optional string b = 1;\n}\n");
+    assert!(
+        got.contains(&"message") && got.contains(&"optional"),
+        "{got:?}"
+    );
+}
+
+#[test]
 fn a_diff_takes_its_language_from_our_list() {
     for (path, want) in [("infra/main.tf", "hcl"), ("Dockerfile.dev", "dockerfile")] {
         let patch = format!(
