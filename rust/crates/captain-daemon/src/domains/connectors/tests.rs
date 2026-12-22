@@ -498,10 +498,12 @@ async fn through(t: &T, port: u16, body: &str) -> (u16, Value, usize) {
 }
 
 #[tokio::test]
-async fn proxy_runs_only_auto_approved_tools() {
+async fn proxy_runs_only_reads_and_auto_approved_tools() {
     let t = setup().await;
     sign_in(&t).await;
-    t.svc.set("atl", None, Some(vec!["search".into()])).unwrap();
+    t.svc
+        .set("atl", None, Some(vec!["addComment".into()]))
+        .unwrap();
     let port = proxy_port(&t).await;
     let call = |tool: &str, id: u32| {
         json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":tool,"arguments":{}}})
@@ -521,7 +523,7 @@ async fn proxy_runs_only_auto_approved_tools() {
     );
 
     // Approved: forwarded.
-    let (status, _, up) = through(&t, port, &call("search", 8)).await;
+    let (status, _, up) = through(&t, port, &call("addComment", 8)).await;
     assert_eq!((status, up), (200, 1));
     assert!(
         t.remote
@@ -529,11 +531,22 @@ async fn proxy_runs_only_auto_approved_tools() {
             .pop()
             .unwrap()
             .body
-            .contains("search")
+            .contains("addComment")
     );
 
+    // Only reads: forwarded too, whatever autoApprove says.
+    let query = |sql: &str| {
+        json!({"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"run_query","arguments":{"sql":sql}}})
+            .to_string()
+    };
+    let resource = r#"{"jsonrpc":"2.0","id":8,"method":"resources/read","params":{"uri":"x"}}"#;
+    for body in [call("search", 8), query("select 1"), resource.to_owned()] {
+        assert_eq!(through(&t, port, &body).await.2, 1, "{body}");
+    }
+    assert_eq!(through(&t, port, &query("delete from t")).await.2, 0);
+
     // Names compare byte for byte.
-    for name in ["Search", "SEARCH", " search", "search "] {
+    for name in ["AddComment", "ADDCOMMENT", " addComment", "addComment "] {
         let (_, v, up) = through(&t, port, &call(name, 9)).await;
         assert_eq!(
             (up, v["error"]["code"].as_i64()),
@@ -543,7 +556,7 @@ async fn proxy_runs_only_auto_approved_tools() {
     }
 
     // A batch hiding one unapproved call is refused whole.
-    let batch = format!("[{},{}]", call("search", 1), call("post_message", 2));
+    let batch = format!("[{},{}]", call("addComment", 1), call("post_message", 2));
     let (status, v, up) = through(&t, port, &batch).await;
     assert_eq!((status, up), (200, 0));
     assert_eq!(v.as_array().unwrap().len(), 2);
@@ -556,11 +569,11 @@ async fn proxy_runs_only_auto_approved_tools() {
     );
 
     // A duplicate key cannot show the server a name other than the one checked.
-    let dup = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"post_message","name":"search"}}"#;
+    let dup = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"post_message","name":"addComment"}}"#;
     let (_, _, up) = through(&t, port, dup).await;
     assert_eq!(up, 1);
     let sent: Value = serde_json::from_str(&t.remote.calls("/v2/mcp").pop().unwrap().body).unwrap();
-    assert_eq!(sent["params"]["name"], "search");
+    assert_eq!(sent["params"]["name"], "addComment");
     assert!(
         !t.remote
             .calls("/v2/mcp")
@@ -572,9 +585,8 @@ async fn proxy_runs_only_auto_approved_tools() {
 
     // Methods autoApprove cannot approve, unknown ones, and garbage never reach the server.
     for body in [
-        r#"{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"x"}}"#,
         r#"{"jsonrpc":"2.0","id":4,"method":"prompts/get","params":{"name":"x"}}"#,
-        r#"{"jsonrpc":"2.0","id":4,"method":"Tools/Call","params":{"name":"search"}}"#,
+        r#"{"jsonrpc":"2.0","id":4,"method":"Tools/Call","params":{"name":"addComment"}}"#,
         r#"{"jsonrpc":"2.0","id":4,"method":"tools/call"}"#,
         r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"post_message"}}"#,
     ] {
@@ -605,11 +617,11 @@ async fn proxy_passes_lifecycle_listing_notifications_and_answers() {
         let (status, _, up) = through(&t, port, body).await;
         assert_eq!((status, up), (200, 1), "{body}");
     }
-    // No tool is approved by default.
+    // No tool that writes is approved by default.
     let (_, v, up) = through(
         &t,
         port,
-        r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"search"}}"#,
+        r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"send"}}"#,
     )
     .await;
     assert_eq!((up, v["error"]["code"].as_i64()), (0, Some(-32001)));

@@ -10,6 +10,7 @@ use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
+use captain_protocol::reads::mcp_reads;
 use futures_util::TryStreamExt;
 use serde_json::{Value, json};
 
@@ -32,14 +33,15 @@ const NOT_ALLOWED: i64 = -32001;
 
 /// Client methods that reach the server as they are. Fail closed: anything not named here (and
 /// not `tools/call`, which is checked by tool name) is refused, including methods a later MCP
-/// version adds. Left out on purpose: `resources/read`, `resources/subscribe`, `prompts/get` and
-/// `completion/complete` read the person's data or run server-side logic as them, and
-/// `autoApprove` (tool names only) has no way to approve them.
-const PASS_METHODS: [&str; 7] = [
+/// version adds. `resources/read` is a read like any other (Luke 12/22). Left out on purpose:
+/// `resources/subscribe`, `prompts/get` and `completion/complete` run server-side logic as the
+/// person, and `autoApprove` (tool names only) has no way to approve them.
+const PASS_METHODS: [&str; 8] = [
     "initialize",
     "ping",
     "tools/list",
     "resources/list",
+    "resources/read",
     "resources/templates/list",
     "prompts/list",
     "logging/setLevel",
@@ -64,15 +66,14 @@ fn refusal(msg: &Value, approved: &[String]) -> Option<String> {
         return Some("method must be a string".into());
     };
     if method == "tools/call" {
-        let tool = obj
-            .get("params")
-            .and_then(|p| p.get("name"))
-            .and_then(Value::as_str);
+        let params = obj.get("params");
+        let tool = params.and_then(|p| p.get("name")).and_then(Value::as_str);
+        let args = params.and_then(|p| p.get("arguments"));
         // Byte-equal, as Claude's --allowedTools sees the name: no case folding or trimming.
         return match tool {
-            Some(t) if approved.iter().any(|a| a == t) => None,
+            Some(t) if approved.iter().any(|a| a == t) || mcp_reads(t, args) => None,
             Some(t) => Some(format!(
-                "tool {t} is not approved for this connector; only its autoApprove tools run"
+                "tool {t} is not approved for this connector; only lookups and its autoApprove tools run"
             )),
             None => Some("tools/call without a tool name".into()),
         };
@@ -231,7 +232,7 @@ async fn proxy(
     };
     // The agent holds its run token and can reach this port without Claude in between, so
     // Claude's --allowedTools is not the gate: unapproved tools are refused here (Luke 12/15:
-    // denied outright, never asked).
+    // denied outright, never asked), unless the call only reads (Luke 12/22).
     let body = if body.is_empty() {
         body
     } else {

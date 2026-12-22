@@ -67,13 +67,17 @@ impl Conn {
         }
     }
 
-    /// What agents may call; anything else is refused by the daemon's proxy.
+    /// What agents may call; anything else is refused by the daemon's proxy. Lookups always run.
     #[must_use]
     pub fn tools_text(&self) -> String {
         if self.auto_approve.is_empty() {
-            t!("不允许任何工具", "No tools allowed").to_owned()
+            t!("只能读取", "Reads only").to_owned()
         } else {
-            tf!("允许 {}", "Allows {}", self.auto_approve.join(", "))
+            tf!(
+                "可以读取，另外允许 {}",
+                "Reads, and also {}",
+                self.auto_approve.join(", ")
+            )
         }
     }
 

@@ -38,12 +38,21 @@ pub fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+/// What `capi hook PreToolUse` decides about calls to the web and MCP servers.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct McpHook<'a> {
+    /// Refuse what does more than read, except through these servers, the run's own.
+    pub gate: Option<&'a [String]>,
+    /// Allow what only reads.
+    pub reads: bool,
+}
+
 #[must_use]
 pub fn build_settings(
     cap_path: &str,
     sandbox: Option<&SandboxSpec>,
     claude_ai_connectors: bool,
-    mcp_gate: Option<&[String]>,
+    mcp: McpHook<'_>,
     writes_only_in: Option<&str>,
 ) -> Value {
     let cap = shell_quote(cap_path);
@@ -83,17 +92,24 @@ pub fn build_settings(
             }],
         }));
     }
-    // `capi hook PreToolUse --user-mcp <own servers>`: lookups through the person's MCP tools run,
-    // writes are refused; the run's own servers are left to Claude's rules and the daemon's proxy.
-    if let Some(own) = mcp_gate {
+    // Lookups run; a gated role has the rest refused, except through the run's own servers, which
+    // are left to Claude's rules and the daemon's proxy.
+    let flags = match mcp.gate {
+        Some(own) => Some(format!("--user-mcp {}", shell_quote(&own.join(",")))),
+        None => mcp.reads.then(|| "--mcp-reads".to_owned()),
+    };
+    if let Some(flags) = flags {
+        // Not allow rules for the web tools: Claude merges those into the sandbox's hosts.
+        let matcher = if mcp.reads {
+            "^(mcp__.*|WebFetch|WebSearch)$"
+        } else {
+            "^mcp__"
+        };
         pre.push(json!({
-            "matcher": "^mcp__",
+            "matcher": matcher,
             "hooks": [{
                 "type": "command",
-                "command": format!(
-                    "{cap} hook PreToolUse --user-mcp {}",
-                    shell_quote(&own.join(","))
-                ),
+                "command": format!("{cap} hook PreToolUse {flags}"),
                 "timeout": HOOK_TIMEOUT_S,
             }],
         }));
@@ -154,22 +170,31 @@ mod tests {
     #[test]
     fn mcp_gate_hook_names_the_runs_own_servers() {
         let own = ["jira".to_owned(), "slack".to_owned()];
-        let s = build_settings("/bin/capi", None, false, Some(&own), None);
-        let pre = s["hooks"]["PreToolUse"].as_array().unwrap();
-        assert_eq!(pre.len(), 1);
-        assert_eq!(pre[0]["matcher"], "^mcp__");
-        assert_eq!(
-            pre[0]["hooks"][0]["command"],
-            "'/bin/capi' hook PreToolUse --user-mcp 'jira,slack'"
-        );
-
-        let s = build_settings("/bin/capi", None, false, None, None);
-        assert!(s["hooks"].get("PreToolUse").is_none());
+        let hook = |gate, reads| {
+            let mcp = McpHook { gate, reads };
+            let s = build_settings("/bin/capi", None, false, mcp, None);
+            let pre = &s["hooks"]["PreToolUse"];
+            [&pre[0]["matcher"], &pre[0]["hooks"][0]["command"]]
+                .map(|v| v.as_str().unwrap_or_default().to_owned())
+        };
+        let gated = "'/bin/capi' hook PreToolUse --user-mcp 'jira,slack'";
+        let reads = "'/bin/capi' hook PreToolUse --mcp-reads";
+        let web = "^(mcp__.*|WebFetch|WebSearch)$";
+        assert_eq!(hook(Some(&own[..]), false), ["^mcp__", gated]);
+        assert_eq!(hook(Some(&own[..]), true), [web, gated]);
+        assert_eq!(hook(None, true), [web, reads]);
+        assert_eq!(hook(None, false), ["", ""]);
     }
 
     #[test]
     fn writes_only_hook_covers_every_file_writing_tool() {
-        let s = build_settings("/bin/capi", None, false, None, Some("/h/drafts"));
+        let s = build_settings(
+            "/bin/capi",
+            None,
+            false,
+            McpHook::default(),
+            Some("/h/drafts"),
+        );
         let pre = s["hooks"]["PreToolUse"].as_array().unwrap();
         assert_eq!(pre.len(), 2);
         assert_eq!(pre[0]["matcher"], "Write|Edit|MultiEdit|NotebookEdit");
