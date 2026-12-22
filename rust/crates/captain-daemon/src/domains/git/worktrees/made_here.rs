@@ -71,9 +71,8 @@ fn creates(what: &str) -> bool {
     let (action, rest) = what.split_once(':').unwrap_or((what, ""));
     let rest = rest.trim();
     match action.split(' ').next().unwrap_or_default() {
-        "commit" => true,
+        "commit" | "am" => true,
         "cherry-pick" | "revert" => rest != "fast-forward",
-        "am" => true,
         "merge" | "pull" => rest.starts_with("Merge made by"),
         _ => false,
     }
