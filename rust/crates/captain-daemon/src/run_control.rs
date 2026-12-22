@@ -148,6 +148,12 @@ pub trait RunControl: Send + Sync {
         false
     }
 
+    /// Whether the run was told to stop and has not ended yet. Not under the store lock. Default:
+    /// never.
+    fn is_stopping(&self, _run_id: &str) -> bool {
+        false
+    }
+
     /// Whether starting another agent is pointless for now, and the person knows. Not under the
     /// store lock. Default: never.
     fn starts_held(&self) -> bool {

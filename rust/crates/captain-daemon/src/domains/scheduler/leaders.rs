@@ -655,6 +655,15 @@ impl Leaders {
 
     /// Whether the leader started; a failure is logged and filed as an ask.
     async fn start(&self, root: &TaskNode, extra: Option<String>) -> bool {
+        // Leaders of other trees may have started first, seconds each: the person may have
+        // cancelled, paused or archived this one meanwhile.
+        let now = self.store.query(|c| c.task_get(&root.task.id));
+        if now.is_ok_and(|n| {
+            n.task.task.intent != root.task.intent
+                || n.task.task.archived_at != root.task.archived_at
+        }) {
+            return false;
+        }
         let started = self.start_inner(root, extra).await;
         match started {
             Ok(()) => true,
