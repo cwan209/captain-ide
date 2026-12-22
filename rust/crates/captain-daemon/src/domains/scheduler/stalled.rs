@@ -8,10 +8,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use captain_core::domains::trials::TrialListParams;
+use captain_core::domains::trials::{TrialFull, TrialListParams};
 use captain_core::{
     Ask, AskKind, AskListParams, AskState, Core, ReadEventsParams, Run, RunRole, RunState,
-    TaskIntent, TaskNode, TaskPhase, TrialState,
+    TaskIntent, TaskNode, TaskPhase, TrialState, VerdictResult,
 };
 use captain_protocol::CaptainError;
 
@@ -30,6 +30,8 @@ pub(super) enum Why {
     NotHandedOver,
     /// A version was picked from its trial, which finishes the task, and it is not finished (D17).
     NotAdopted,
+    /// Its eval ended and holds it until someone picks (exploratory P67). `passed`: a result did.
+    NotPicked { trial: String, passed: bool },
     /// It may start, there is room, and nobody started it.
     NotStarted,
     /// Its agent ended and left it unfinished.
@@ -235,9 +237,21 @@ impl<'a> Look<'a> {
             || self.at_work_on(&t.id)
             || above.iter().any(|p| leader_at_work(p))
             || self.has_card(n, &above)
-            || self.c.trial_active_for_task(&t.id)?
         {
             return Ok(None);
+        }
+        if let Some(full) = self.holding_trial(&t.id)? {
+            // Not ready: a pick would not bring it on yet. A main task nobody planned is the
+            // person's to start.
+            let held = full.trial.state == TrialState::Done
+                && n.ready
+                && (t.parent_id.is_some() || self.c.approved_from_draft(&t.id)?);
+            let passed = full
+                .variants
+                .iter()
+                .any(|v| v.verdict == Some(VerdictResult::Pass));
+            let trial = full.trial.id;
+            return Ok(held.then_some((Why::NotPicked { trial, passed }, false)));
         }
         let kids: Vec<&TaskNode> = self
             .kids
@@ -263,6 +277,23 @@ impl<'a> Look<'a> {
             return Ok(ours.then_some((Why::NotHandedOver, false)));
         }
         self.leaf(n)
+    }
+
+    /// The trial that keeps the scheduler from the task (`trial_active_for_task`), unless a worker
+    /// was started on it since: then nobody waits for a pick.
+    fn holding_trial(&self, task: &str) -> Result<Option<TrialFull>, CaptainError> {
+        if !self.c.trial_active_for_task(task)? {
+            return Ok(None);
+        }
+        let trials = self.c.trials_of_task(task)?;
+        let of = |s: TrialState| trials.iter().find(|x| x.trial.state == s);
+        let Some(full) = of(TrialState::Running).or_else(|| of(TrialState::Done)) else {
+            return Ok(None);
+        };
+        let since = self
+            .last_worker(task)?
+            .is_some_and(|r| r.created_at > full.trial.created_at);
+        Ok((full.trial.state == TrialState::Running || !since).then(|| full.clone()))
     }
 
     /// A task without subtasks that is still to be done.
@@ -416,6 +447,10 @@ impl<'a> Look<'a> {
             see(Some(&r.created_at));
             see(r.ended_at.as_ref());
             see(r.last_signal_at.as_ref());
+        }
+        let trials = self.c.trials_of_task(&n.task.id)?;
+        for t in &trials {
+            see(t.trial.ended_at.as_ref());
         }
         for k in self.kids.get(&n.task.id).into_iter().flatten() {
             see(self.nodes.get(k).map(|k| &k.task.updated_at));
