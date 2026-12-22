@@ -285,7 +285,8 @@ impl Connectors {
     }
 
     /// The client the daemon uses for remote MCP servers. No overall timeout: MCP answers may be
-    /// event streams that stay open.
+    /// event streams that stay open. Like `capi upgrade` it trusts the system's certificates too
+    /// (reqwest's `rustls-tls-native-roots`), for networks that inspect HTTPS with their own root.
     pub fn default_http() -> Result<reqwest::Client, CaptainError> {
         reqwest::Client::builder()
             .connect_timeout(std::time::Duration::from_secs(30))
@@ -406,7 +407,13 @@ impl Connectors {
         let signed_in = s
             .as_ref()
             .is_some_and(|s| s.access_token.is_some() || s.refresh_token.is_some());
-        let state = if c.last_error.is_some() {
+        // Signed in, but no agent can reach it: the page must not say it is connected.
+        let last_error = if signed_in && (self.port)().is_none() {
+            Some("agents cannot use it: the daemon's local web port is not open (taken by another program, or CAPTAIN_WEB_PORT=off)".to_owned())
+        } else {
+            c.last_error.clone()
+        };
+        let state = if last_error.is_some() {
             "error"
         } else if signed_in {
             "connected"
@@ -420,7 +427,7 @@ impl Connectors {
             auto_approve: c.auto_approve.clone(),
             state,
             expires_at: s.and_then(|s| s.expires_at_ms).map(iso_from_ms),
-            last_error: c.last_error.clone(),
+            last_error,
         }
     }
 

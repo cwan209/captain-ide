@@ -5,6 +5,7 @@ pub mod cmd;
 pub mod integration;
 pub mod land;
 mod leftover;
+mod moved;
 pub mod outputs;
 pub mod repo_guard;
 pub mod send_back;

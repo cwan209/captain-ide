@@ -348,6 +348,52 @@ export async function stopRunDaemon(home: string, graceMs = 15_000): Promise<str
   return `daemon (pid ${String(pid)}) ignored SIGTERM for ${String(graceMs / 1000)} s: killed`;
 }
 
+/** Wait in line for an exclusive lock; returns the lock file, which the caller removes. */
+async function waitForLock(
+  slots: string,
+  ex: Exclusive,
+  info: LockInfo,
+  deadline: number,
+  log: (line: string) => void,
+): Promise<string> {
+  const path = join(slots, `${ex}.lock`);
+  const ticket = takeTicket(join(slots, `${ex}.queue`), info);
+  let waited = false;
+  try {
+    while (!(firstInLine(ticket) && tryLock(path, info))) {
+      if (Date.now() > deadline) throw new Error(`gave up waiting for the ${ex} lock`);
+      if (!waited) log(`runs: waiting for the ${ex} lock (${readLock(path)?.id ?? '?'})`);
+      waited = true;
+      await sleep(2000);
+    }
+  } finally {
+    rmSync(ticket, { force: true });
+  }
+  return path;
+}
+
+/**
+ * Take one more exclusive lock for a step of a run that already holds a slot. A second `acquireRun`
+ * would need a second slot, and with all six busy it would hold the lock while it waits for one
+ * (12/22). Returns what frees the lock.
+ */
+export async function lockForRun(
+  r: Pick<Run, 'id' | 'kind' | 'root'>,
+  ex: Exclusive,
+  opts: Pick<RunOptions, 'waitMs' | 'log'> = {},
+): Promise<() => void> {
+  const path = await waitForLock(
+    join(r.root, 'slots'),
+    ex,
+    { pid: process.pid, id: r.id, kind: r.kind, startedAt: new Date().toISOString() },
+    Date.now() + (opts.waitMs ?? 2 * 3600_000),
+    opts.log ?? (() => undefined),
+  );
+  return () => {
+    rmSync(path, { force: true });
+  };
+}
+
 /** Wait for a slot (and any exclusive locks), then lay out the run's directories. */
 export async function acquireRun(opts: RunOptions): Promise<Run> {
   const root = resolve(opts.root ?? defaultRoot());
@@ -373,19 +419,7 @@ export async function acquireRun(opts: RunOptions): Promise<Run> {
   try {
     // Exclusive locks first: a run waiting for the desktop should not sit on a slot meanwhile.
     for (const ex of opts.exclusive ?? []) {
-      const path = join(slots, `${ex}.lock`);
-      const ticket = takeTicket(join(slots, `${ex}.queue`), info());
-      try {
-        while (!(firstInLine(ticket) && tryLock(path, info()))) {
-          if (Date.now() > deadline) throw new Error(`gave up waiting for the ${ex} lock`);
-          if (!waited) log(`runs: waiting for the ${ex} lock (${readLock(path)?.id ?? '?'})`);
-          waited = true;
-          await sleep(2000);
-        }
-      } finally {
-        rmSync(ticket, { force: true });
-      }
-      held.push(path);
+      held.push(await waitForLock(slots, ex, info(), deadline, log));
     }
     let slot = 0;
     for (;;) {

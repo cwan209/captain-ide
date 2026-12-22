@@ -10,10 +10,12 @@ use serde_json::Value;
 
 use crate::args::{Files, GlobalOpts, extract_globals, parse_params, usage, validate_params};
 use crate::commands::{Command, CommandTable};
-use crate::help::{LocalCommandInfo, command_help, help_index, help_text, schema_of};
+use crate::help::{LocalCommandInfo, command_help, help_index, help_text, schema_of, starts_with};
 use crate::local::LOCAL_COMMANDS;
 use crate::meta::TEST_ONLY_METHODS;
-use crate::output::{exit_code_for_result, next_step, print_error, print_result};
+use crate::output::{
+    check_fields, exit_code_for_result, next_step, print_error, print_result, printable,
+};
 
 /// Everything a run of `capi` touches. Tests pass buffers and a fake environment.
 pub struct Ctx<'a> {
@@ -36,6 +38,11 @@ const BUILTIN: &[LocalCommandInfo] = &[
         path: &["help"],
         summary: "List commands (--json: with methods and permissions).",
         usage: "capi help [noun] [--json]",
+    },
+    LocalCommandInfo {
+        path: &["version"],
+        summary: "The release and build of this program.",
+        usage: "capi --version [--json]",
     },
     LocalCommandInfo {
         path: &["schema"],
@@ -106,12 +113,10 @@ fn run(ctx: &mut Ctx<'_>, globals: &GlobalOpts, words: &[String]) -> Result<i32,
     let first = words.first().map(String::as_str);
 
     if first.is_none() || first == Some("help") {
-        let sub = words.get(1..).unwrap_or_default();
-        if globals.json {
-            print_result(ctx.out, &help_index(&table, &local_infos()), true, None);
-        } else {
-            let _ = writeln!(ctx.out, "{}", help_text(&table, &local_infos(), sub));
-        }
+        return help(ctx, &table, globals, words.get(1..).unwrap_or_default());
+    }
+    if crate::version::asked(first) {
+        crate::version::print(ctx, globals.json);
         return Ok(0);
     }
     if first == Some("schema") {
@@ -211,6 +216,27 @@ fn run(ctx: &mut Ctx<'_>, globals: &GlobalOpts, words: &[String]) -> Result<i32,
     }
 }
 
+fn help(
+    ctx: &mut Ctx<'_>,
+    table: &CommandTable,
+    globals: &GlobalOpts,
+    words: &[String],
+) -> Result<i32, CaptainError> {
+    let local = local_infos();
+    if !words.is_empty()
+        && table.under(words).is_empty()
+        && !local.iter().any(|l| starts_with(l.path, words))
+    {
+        return unknown_command(ctx, table, globals, words);
+    }
+    if globals.json {
+        print_result(ctx.out, &help_index(table, &local), true, None);
+    } else {
+        let _ = writeln!(ctx.out, "{}", help_text(table, &local, words));
+    }
+    Ok(0)
+}
+
 fn unknown_command(
     ctx: &mut Ctx<'_>,
     table: &CommandTable,
@@ -265,6 +291,9 @@ fn call_method(
     let api = Api::get()?;
     let params = parse_params(cmd, rest, globals, ctx.files)?;
     validate_params(api, cmd, &params)?;
+    if let Some(note) = check_fields(cmd, globals.fields.as_deref().unwrap_or_default())? {
+        let _ = writeln!(ctx.err, "{note}");
+    }
 
     if globals.dry_run && !cmd.spec.mutates {
         return Err(usage(format!(
@@ -302,7 +331,10 @@ fn call_method(
         confirmed: cmd.spec.destructive && globals.yes,
     };
     let conn = connect(&ctx.env)?;
-    let result = conn.call(&cmd.method, &params, &opts)?;
+    let mut result = conn.call(&cmd.method, &params, &opts)?;
+    if !globals.json {
+        printable(&mut result);
+    }
     if cmd.method == "task.report"
         && !globals.json
         && globals.fields.is_none()

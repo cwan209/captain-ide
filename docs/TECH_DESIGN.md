@@ -1222,6 +1222,7 @@ curl -fsSL https://<发布地址>/install.sh | sh -s -- --no-desktop   # 不装 
     → 用 **CLI 里写死的同一把公钥**验签（单测保证和 install.sh 的 `PUBKEY` 一致）→ 解压 → 运行**包里自带的** `install.sh --from`，
     所以升级和全新安装走完全相同的步骤（codesign、spawn-helper 权限、切 `current`、重新注册 launchd）。build hash 没变就什么都不做。
     保留上一个 build 便于回滚，更早的删掉。`v0.1.0-pre.1` 包里没有 install.sh，不能被 self-update 装，只能用 install.sh 装一次。
+  - 下载时信任系统里装的根证书（和 `curl` 一样），公司网络用自己的证书检查 HTTPS 时也能用；装不装仍只看发布包的签名。下载失败时提示手动下载加 `--from`。
   - **不降级**（2026-12-19）：签名只覆盖 tarball 字节，tag 来自未签名的 release 列表，所以重放一个更老的已签名包也能过验签。
     release 包里现在带 `VERSION`（tag，`build-rust.ts --version`，release.ts 传入）和 `PLATFORM`（`darwin-arm64`），都在签名范围内；
     装好后留在 `daemon/<hash>/VERSION`。self-update 以包里的 `VERSION` 为准（semver 比较，`0.2.0-pre.3 < 0.2.0 < 0.3.0-pre.1`）：
@@ -1232,7 +1233,7 @@ curl -fsSL https://<发布地址>/install.sh | sh -s -- --no-desktop   # 不装 
   - **和 §7.6 的差距（如实）**：daemon 还没有 drain 模式。现在的做法是：有存活 run 时拒绝升级，`--force` 才继续；升级会重启 daemon，
     run 按崩溃恢复（§7.5）的路径用 `--resume` 接上，不是无损的 drain。drain 留到后面做。
   - `cap daemon install` 现在会保留旧 plist 里的 `CAPTAIN_WORKSPACE`，否则不带 `--workspace` 重跑 install.sh 或 self-update 会把 workspace 丢掉。
-  - `uninstall`：停 daemon、删 LaunchAgent、删 install.sh 写的 shim（按内容识别，同名的别人的 `cap`/`capi` 不碰）、删 `daemon/` 和
+  - `uninstall`：停 daemon（不管是 launchd、终端还是 Captain.app 启动的；没停下来就什么都不删）、删 LaunchAgent、删 install.sh 写的 shim（按内容识别，同名的别人的 `cap`/`capi` 不碰）、删 `daemon/` 和
     `runtime/`；数据目录（DB、run 日志、worktree、checkpoint）默认保留，`--purge` 才删，删之前列出会丢的 worktree。没有 `--yes` 只列清单不动手。
   - `doctor`：逐项检查并给出修复命令，`--json` 给 agent 用，有失败时退出码 1。检查项：安装/checkout、node-pty `spawn-helper` 执行位、
     原生模块 codesign（macOS）、用安装的 Node 真加载两个原生模块并开一个 pty、daemon 是否在跑（safe mode、build hash 不一致）、
@@ -2014,8 +2015,10 @@ CREATE TABLE watch_state (         -- 每个条目的上次快照
 **通用层负责的事**（每种数据源都自动获得）：
 - 调度：按 `interval_sec`，加 10% 抖动；单次超时；失败指数退避，进入 `error` 时只发一条 ask，不刷屏。
 - 只在有订阅或有 widget 用到时才轮询；没人用的源自动暂停。
-- 去重：同一个 `observationKey` 永远只发一次。比如同一个 sha 上 CI 反复失败只算一次。
+- 去重：同一个 `observationKey` 永远只发一次。比如同一个 sha 上 CI 重跑又失败只算一次；
+  失败后通过、再失败，是新的事（key 加 `#2`），会再发。
 - 首次是基线：新加的源或订阅，第一轮只记快照，不发事件。
+  已有的源后来多跟一个 PR：上次轮询之前写的评论和 review 只记不发，当前状态（CI、冲突）照发。
 - 离线回来只看净变化：中间状态不逐条重放。
 - 事件 actor 是 `source:<id>`，写进 events 表，`capi events tail --type 'pr.*'` 可查。
 
@@ -2309,6 +2312,8 @@ app 里做。
 一个 daemon 只管一个工作区（v1 决定，review 指出初稿这里自相矛盾）。daemon 通过 launchd 启动时没有用户
 shell 的 `PATH`，所以 `claude.bin` 必须是绝对路径；`capi daemon install` 用 `which claude` 填好，并把用户
 shell 的 `PATH` 记进 plist 的 `EnvironmentVariables`（agent 要用 git、gh、node 等）。
+由 Claude 会话执行安装时，该会话自己加的目录（`~/.claude/` 下两层及更深，如 `rm-guard/<hash>`；`~/.claude/local` 除外）不记进去；
+每次安装或升级都重写这一项，所以旧 plist 里已有的也会被清掉。
 
 ## 16. 里程碑（先做最小能用的）
 
@@ -3092,6 +3097,7 @@ capi trial stats --size M --since 30d --json   # 历史汇总：按 模型 × ef
     （DB 和每个 run 的 mcp.json 里有明文 run token，拿到 Captain 的就能冒充 Captain；Rust v2 起）；禁止编辑 `config.json`、`connectors.json`；
   - 禁止写：`~/.captain` 下除 `worktrees/` 以外的东西（`captain.db`、`runs/`、`config.json` 等）、`~/Library/LaunchAgents`、
     `~/.claude`、`~/.claude.json`、shell 的 rc 文件、`~/.gitconfig`、`~/.ssh`，仓库的 `.git/hooks` 和 `.git/config`；
+  - Write/Edit 不在沙箱里跑，由 PreToolUse hook（`--keep-out`）挡：解析真实路径后，`~/.captain` 下除自己的工作目录外都拒绝，包括别的任务的 worktree（12/22）。
   - 写权限只给该 run 的 cwd（worktree）、临时目录和仓库的公共 `.git`（worktree 的 commit 写在这里）；
   - 只允许连接 daemon socket 这一个 Unix socket；看不到别的进程（`ps`、读别人的环境变量都被拒）；
   - 网络只放行白名单域名（默认 GitHub 和常用包仓库，`CAPTAIN_SANDBOX_DOMAINS` 追加）。
@@ -3188,7 +3194,7 @@ renderer 要渲染大量不可信内容（PR 评论、markdown、agent 输出、
   在**另一个端口**（另一个 origin）上提供的确认页，由 daemon 自己渲染要确认的内容，页面里没有任何不可信文本可执行；
   原页面的脚本碰不到它。设置密钥在浏览器版里不提供，只能用 `capi secret set`。
 - **实现现状（M2）**：`packages/daemon/src/server/web/`。默认端口 4797（`~/.captain`）/ 4798（其他 home），确认页在
-  端口 +1；`CAPTAIN_WEB_PORT=off` 关掉，端口被占只记警告、不影响 daemon。WebSocket 上跑的是和 Unix socket 完全一样的帧
+  端口 +1；`CAPTAIN_WEB_PORT=off` 关掉，端口被占不影响 daemon：它出一张 Needs you 卡片，在后台一直重试，端口空出来就接上（12/22，这期间启动的 agent 没有 connector）。WebSocket 上跑的是和 Unix socket 完全一样的帧
   （`handleConnection` 抽象成 `FrameStream`），cookie 校验通过即视为 `user`。非 GET/HEAD 一律 405（没有需要 Origin 校验的
   POST）。确认流程：页面同步 `window.open` 一个空白页（保住用户手势），调 `web.confirmStart`（带上**这次调用的确切参数**）
   拿到确认页 URL，再轮询 `web.confirmStatus`；确认页无脚本、`frame-ancestors 'none'`，显示方法名、daemon 自己的方法说明和

@@ -24,6 +24,8 @@ impl Runs {
 
     /// Daemon shutdown: every run goes, but as a crash would take it (§7.5, #246).
     pub async fn stop_for_shutdown(&self) {
+        // First, so that a run let out of the start queue now is not missed below.
+        self.sup.close();
         lock(&self.st).shutdown_stops.extend(self.sup.active());
         self.sup.stop_all().await;
     }
@@ -526,6 +528,10 @@ impl Runs {
     /// waits for the next normal start.
     /// Captain's run is the Captain domain's to resume.
     pub async fn reconcile(&self) -> Value {
+        // An upgrade or a new PATH may be what fixes it.
+        if !self.opts.safe_mode {
+            self.close_early_exit("Captain restarted: trying again");
+        }
         let spooled = super::spool::take_spool(&self.opts.spool_dir);
         let replayed = spooled.len();
         for l in spooled {

@@ -660,10 +660,11 @@ pub use pin::filter_overrides;
 pub use prepare::{SetupOf, SetupPlan};
 pub use repos::RepoOf;
 pub use state::is_build_junk;
+pub use submodules::UnpushedLink;
 pub use undo::{Kept, Undo};
 
 #[cfg(test)]
 #[allow(clippy::many_single_char_names)]
-mod tests;
+pub(super) mod tests;
 mod trials;
 mod undo;

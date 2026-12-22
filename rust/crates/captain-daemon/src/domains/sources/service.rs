@@ -17,9 +17,11 @@ use futures_util::future::Shared;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::GhOutput;
 use super::github_pr::{self, Config, PrItem};
+use super::known::Before;
 use super::pr_status::{PrResult, Sighting, pr_key_of, pr_result};
+use super::{GhOutput, Polled};
+use crate::clock::ms_from_iso;
 use crate::domain::{BoxFuture, Call};
 use crate::domains::git::cmd::{GhOptions, run_gh};
 use crate::domains::subscriptions::pr_links::prs_in;
@@ -99,6 +101,40 @@ pub struct PrParams {
 fn invalid_config(kind: &str, why: &str) -> CaptainError {
     CaptainError::new(ErrorCode::Validation, format!("invalid {kind} config"))
         .with_data(serde_json::json!([{ "message": why }]))
+}
+
+/// What the polled items say that differs from their snapshots.
+fn changes_since(
+    polled: &[Polled],
+    prev: &BTreeMap<String, ItemState>,
+    last_polled_at: Option<&str>,
+) -> Result<Vec<ObservedChange>, CaptainError> {
+    let mut changes: Vec<ObservedChange> = Vec::new();
+    let polled_at = last_polled_at.and_then(ms_from_iso);
+    for p in polled {
+        let before = prev.get(&p.key);
+        if let Some(b) = before
+            && p.version.is_some()
+            && b.version == p.version
+        {
+            continue;
+        }
+        let item: PrItem = serde_json::from_value(p.item.clone())
+            .map_err(|e| CaptainError::new(ErrorCode::Internal, e.to_string()))?;
+        let known = Before {
+            reported: before.map(|b| b.seen_keys.clone()).unwrap_or_default(),
+            ..Before::new(before.map(|b| &b.snapshot), polled_at)
+        };
+        for change in github_pr::diff(&known, &item) {
+            changes.push(ObservedChange {
+                item_key: p.key.clone(),
+                old: change.old,
+                change: serde_json::to_value(change)
+                    .map_err(|e| CaptainError::new(ErrorCode::Internal, e.to_string()))?,
+            });
+        }
+    }
+    Ok(changes)
 }
 
 fn with_item_key(change: &Value, item_key: &str) -> Value {
@@ -249,25 +285,7 @@ impl Sources {
             );
         }
         let polled = answer.items;
-        let mut changes: Vec<ObservedChange> = Vec::new();
-        for p in &polled {
-            let before = prev.get(&p.key);
-            if let Some(b) = before
-                && p.version.is_some()
-                && b.version == p.version
-            {
-                continue;
-            }
-            let item: PrItem = serde_json::from_value(p.item.clone())
-                .map_err(|e| CaptainError::new(ErrorCode::Internal, e.to_string()))?;
-            for change in github_pr::diff(before.is_some(), &item) {
-                changes.push(ObservedChange {
-                    item_key: p.key.clone(),
-                    change: serde_json::to_value(change)
-                        .map_err(|e| CaptainError::new(ErrorCode::Internal, e.to_string()))?,
-                });
-            }
-        }
+        let changes = changes_since(&polled, &prev, source.last_polled_at.as_deref())?;
         if dry_run {
             let baseline = source.last_polled_at.is_none();
             let fresh = if baseline {
@@ -277,9 +295,10 @@ impl Sources {
                     .iter()
                     .filter(|c| {
                         let key = c.change.get("observationKey").and_then(Value::as_str);
-                        !prev.get(&c.item_key).is_some_and(|s| {
-                            key.is_some_and(|k| s.seen_keys.iter().any(|x| x == k))
-                        })
+                        !c.old
+                            && !prev.get(&c.item_key).is_some_and(|s| {
+                                key.is_some_and(|k| s.seen_keys.iter().any(|x| x == k))
+                            })
                     })
                     .map(|c| with_item_key(&c.change, &c.item_key))
                     .collect()

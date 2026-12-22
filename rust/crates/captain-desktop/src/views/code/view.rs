@@ -7,16 +7,18 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui_kit::component::diff::{Diff, DiffMode, DiffSide, DiffState};
+use gpui_kit::component::diff::{Diff, DiffAnnotation, DiffMode, DiffSide, DiffState};
 use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, SharedString, Subscription, TestSupportExt as _, div, px};
+use gpui_kit::{AnyElement, App, Entity, SharedString, Subscription, TestSupportExt as _, div, px};
 use serde_json::Value;
 
 use super::editor_line::{line_in_view, new_line_for_old};
 use super::grammars;
 use super::model::{Body, ReadResult, Row, diff_call, parse, read_call};
+use super::notes::Notes;
+use super::review::{counts, gone};
 use super::state::{CodeState, STALE};
 use super::tree::language;
 use crate::app::nav;
@@ -52,6 +54,8 @@ enum Shown {
         /// Made at the first render, which has the window an editor needs.
         editor: Option<Entity<EditorState>>,
     },
+    /// A file with comments that the diff does not list any more.
+    Gone(String),
     Error(SharedString),
 }
 
@@ -71,6 +75,9 @@ pub struct CodeView {
     prefetching: bool,
     /// The list will be asked for again shortly.
     later: bool,
+    notes: Entity<Notes>,
+    /// Where the comments go in the shown diff, and what that was worked out from.
+    marks: (u64, Option<Arc<str>>, Vec<DiffAnnotation>),
     _subs: Vec<Subscription>,
 }
 
@@ -87,19 +94,25 @@ fn task_events(store: &Store) -> u64 {
 impl CodeView {
     pub fn new(task_id: impl Into<String>, cx: &mut Context<Self>) -> Self {
         let store = nav::store(cx);
-        let subs = vec![cx.observe(&store, |this, store, cx| {
-            let n = task_events(store.read(cx));
-            if n != this.seen {
-                this.seen = n;
-                // Clicked while the daemon was down: the file is still the one wanted.
-                if let (Shown::Error(_), Some(path)) = (&this.shown, this.selected.clone()) {
-                    this.open_file(path, cx);
+        let task_id = task_id.into();
+        let notes = cx.new(|cx| Notes::new(&task_id, cx));
+        let subs = vec![
+            cx.observe(&store, |this, store, cx| {
+                let n = task_events(store.read(cx));
+                if n != this.seen {
+                    this.seen = n;
+                    // Clicked while the daemon was down: the file is still the one wanted.
+                    if let (Shown::Error(_), Some(path)) = (&this.shown, this.selected.clone()) {
+                        this.open_file(path, cx);
+                    }
+                    this.refresh(false, cx);
+                    this.notes.update(cx, Notes::fetch);
                 }
-                this.refresh(false, cx);
-            }
-        })];
+            }),
+            cx.observe(&notes, |_, _, cx| cx.notify()),
+        ];
         let mut this = Self {
-            task_id: task_id.into(),
+            task_id,
             state: CodeState::default(),
             shown: Shown::Nothing,
             mode: DiffMode::Split,
@@ -108,6 +121,8 @@ impl CodeView {
             built: Vec::new(),
             prefetching: false,
             later: false,
+            notes,
+            marks: (0, None, Vec::new()),
             _subs: subs,
         };
         this.refresh(false, cx);
@@ -120,6 +135,7 @@ impl CodeView {
             task_id.clone_into(&mut self.task_id);
             self.shown = Shown::Nothing;
             self.selected = None;
+            self.notes.update(cx, |n, cx| n.set_task(task_id, cx));
             self.refresh(false, cx);
         }
     }
@@ -176,9 +192,24 @@ impl CodeView {
         });
     }
 
+    /// A comment half written on another file is kept as one not sent, where the bar counts it.
+    fn select(&mut self, path: &str, cx: &mut Context<Self>) {
+        if self.selected.as_deref() != Some(path) {
+            self.selected = Some(path.to_owned());
+            self.notes.update(cx, |n, cx| {
+                n.put_away(cx);
+            });
+        }
+    }
+
+    #[must_use]
+    pub const fn notes(&self) -> &Entity<Notes> {
+        &self.notes
+    }
+
     fn open_file(&mut self, path: String, cx: &mut Context<Self>) {
         let task = self.task_id.clone();
-        self.selected = Some(path.clone());
+        self.select(&path, cx);
         if self.state.is_plain(&task) {
             Self::send(&read_call(&task, &path), cx, move |this, reply, _| {
                 if this.selected.as_deref() != Some(path.as_str()) {
@@ -303,8 +334,35 @@ impl CodeView {
     fn list(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let plain = self.state.is_plain(&self.task_id);
         let open = self.selected.clone();
-        let rows = self.rows().into_iter().enumerate().map(|(i, row)| {
-            let (label, meta, path, pending) = row_text(row, plain);
+        let notes = self.notes.read(cx);
+        let (threads, drafts) = (notes.threads(), notes.drafts(cx));
+        let counts = counts(threads, drafts);
+        let all = self.rows();
+        let listed: Vec<&str> = all
+            .iter()
+            .filter_map(|r| match r {
+                Row::File { path, .. } => Some(path.as_str()),
+                Row::Pending { .. } => None,
+            })
+            .collect();
+        let lost = if plain || self.state.diff(&self.task_id).is_none() {
+            Vec::new()
+        } else {
+            gone(threads, drafts, &listed)
+        };
+        let lost: Vec<AnyElement> = lost
+            .into_iter()
+            .enumerate()
+            .map(|(i, path)| {
+                let n = counts.get(&path).copied().unwrap_or(0);
+                self.gone_row(i, path, n, cx).into_any_element()
+            })
+            .collect();
+        let rows = all.into_iter().enumerate().map(|(i, row)| {
+            let (label, mut meta, path, pending) = row_text(row, plain);
+            if let Some(n) = path.as_ref().and_then(|p| counts.get(p)) {
+                meta = tf!("{meta} · {n} 条评论", "{meta} · comments: {n}");
+            }
             let selected = path.is_some() && path == open;
             let label: SharedString = label.into();
             div()
@@ -360,6 +418,56 @@ impl CodeView {
                     .child(n)
             }))
             .children(rows)
+            .children(lost)
+    }
+
+    /// A file whose comments outlived it in the diff.
+    fn gone_row(
+        &self,
+        i: usize,
+        path: String,
+        n: usize,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let selected = self.selected.as_deref() == Some(path.as_str());
+        let label: SharedString = path.clone().into();
+        div()
+            .id(("code-gone", i))
+            .test_support()
+            .aria_label(label.clone())
+            .px_3()
+            .py_1()
+            .cursor_pointer()
+            .when(selected, |d| d.bg(Tone::Selected.hsla(cx)))
+            .hover(|d| d.bg(Tone::Selected.hsla(cx)))
+            .child(
+                div()
+                    .font_family(crate::ui::mono(cx))
+                    .text_color(Tone::Muted.hsla(cx))
+                    .child(label),
+            )
+            .child(div().text_xs().text_color(Tone::Muted.hsla(cx)).child(tf!(
+                "已经不在 diff 里 · {n} 条评论",
+                "No longer in the diff · comments: {n}"
+            )))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.select(&path, cx);
+                this.shown = Shown::Gone(path.clone());
+                cx.notify();
+            }))
+    }
+
+    /// The comments on the shown diff, placed again only when they or the diff changed.
+    fn place_notes(&mut self, cx: &mut Context<Self>) {
+        let Shown::Patch { path, text, .. } = &self.shown else {
+            return;
+        };
+        let notes = self.notes.read(cx);
+        let v = notes.version();
+        let same = self.marks.1.as_ref().is_some_and(|t| Arc::ptr_eq(t, text));
+        if !same || self.marks.0 != v {
+            self.marks = (v, Some(text.clone()), notes.marks(path, text, cx));
+        }
     }
 
     fn ensure_editor(&mut self, window: &mut gpui_kit::Window, cx: &mut Context<Self>) {
@@ -382,17 +490,23 @@ impl CodeView {
         }
     }
 
-    /// Above an open diff: side by side or unified.
+    /// Above an open diff: the comments not sent yet, and side by side or unified.
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity().downgrade();
-        h_flex().p_1().justify_end().child(diff_mode::switch(
-            ["code-split", "code-unified"],
-            self.mode,
-            cx,
-            move |mode, cx| {
-                let _ = view.update(cx, |this, cx| this.set_mode(mode, cx));
-            },
-        ))
+        h_flex()
+            .p_1()
+            .pl_3()
+            .gap_2()
+            .justify_between()
+            .child(self.notes.clone())
+            .child(diff_mode::switch(
+                ["code-split", "code-unified"],
+                self.mode,
+                cx,
+                move |mode, cx| {
+                    let _ = view.update(cx, |this, cx| this.set_mode(mode, cx));
+                },
+            ))
     }
 
     fn detail(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -438,7 +552,15 @@ impl CodeView {
                         .h(gpui_kit::relative(1.))
                 }))
                 .into_any_element(),
-            Shown::Patch { state, .. } => div()
+            Shown::Gone(path) => v_flex()
+                .id("code-gone-notes")
+                .size_full()
+                .p_3()
+                .gap_3()
+                .overflow_y_scroll()
+                .children(self.notes.update(cx, |n, cx| n.cards_of(path, cx)))
+                .into_any_element(),
+            Shown::Patch { state, text, .. } => div()
                 .id("code-diff")
                 .test_support()
                 .aria_label("diff")
@@ -449,7 +571,22 @@ impl CodeView {
                     Diff::new(state)
                         .line_number(true)
                         .sticky_header(true)
-                        .soft_wrap(true),
+                        .soft_wrap(true)
+                        .annotations(self.marks.2.iter().cloned())
+                        .render_annotation({
+                            let notes = self.notes.clone();
+                            move |a, _, cx| {
+                                let id = a.id().to_string();
+                                let placed = a.position().is_some();
+                                notes.update(cx, |n, cx| n.card(&id, placed, cx))
+                            }
+                        })
+                        .on_add_annotation({
+                            let (notes, text) = (self.notes.clone(), text.clone());
+                            move |range, window, cx| {
+                                notes.update(cx, |n, cx| n.comment_on(range, &text, window, cx));
+                            }
+                        }),
                 )
                 .into_any_element(),
         };
@@ -459,9 +596,10 @@ impl CodeView {
             // view switch out of sight.
             .min_w_0()
             .h_full()
-            .when(matches!(self.shown, Shown::Patch { .. }), |d| {
-                d.child(self.header(cx))
-            })
+            .when(
+                matches!(self.shown, Shown::Patch { .. } | Shown::Gone(_)),
+                |d| d.child(self.header(cx)),
+            )
             .child(body)
     }
 }
@@ -473,6 +611,7 @@ impl Render for CodeView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         self.ensure_editor(window, cx);
+        self.place_notes(cx);
         h_flex()
             .id("code")
             .size_full()

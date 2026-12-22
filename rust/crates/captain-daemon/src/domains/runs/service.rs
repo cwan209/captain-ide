@@ -26,6 +26,7 @@ use crate::supervisor::{self, ExitInfo, Supervisor, SupervisorHooks};
 use super::{agent_setup, spool};
 
 mod approvals;
+pub mod early_exit;
 mod failed_turn;
 mod follow_up;
 mod lifecycle;
@@ -34,6 +35,7 @@ mod never_started;
 mod popups;
 pub use failed_turn::{asks_for_model, not_started_on};
 pub use network::host_of as network_host;
+pub use records::overtaken;
 mod program_status;
 mod quiet_resume;
 mod recall;

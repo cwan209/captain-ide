@@ -6,12 +6,9 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui_kit::component::bubble::{Bubble, BubbleContent, BubbleGroup, BubbleVariant};
 use gpui_kit::component::message::MessageAlignment;
-use gpui_kit::component::shimmer::ShimmerText;
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
@@ -31,6 +28,7 @@ use super::recall::Recall;
 use super::rich;
 use super::run_block::{self, OnRun};
 use crate::ui::diagram::with_diagrams;
+use crate::ui::motion;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
@@ -414,12 +412,11 @@ fn placeholder(thinking: &Thinking, cx: &App) -> AnyElement {
                 .child(
                     h_flex()
                         .gap_2()
-                        .child(Spinner::new().small().color(muted))
-                        .child(
-                            ShimmerText::new(SharedString::from(thinking.text.clone()))
-                                .id("captain-thinking-text")
-                                .duration(Duration::from_millis(1600)),
-                        ),
+                        .child(motion::spinner(px(14.), muted))
+                        .child(motion::thinking_text(
+                            SharedString::from(thinking.text.clone()),
+                            Tone::Background.hsla(cx),
+                        )),
                 )
                 .children(thinking.step.clone().map(|step| {
                     let label = SharedString::from(tf!("刚才：{}", "Just now: {}", step));

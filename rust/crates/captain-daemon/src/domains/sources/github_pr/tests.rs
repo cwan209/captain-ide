@@ -1,6 +1,7 @@
 #![allow(clippy::needless_pass_by_value)]
 
 use super::*;
+use crate::clock::ms_from_iso;
 
 #[allow(clippy::needless_pass_by_value)]
 fn pr(extra: Value) -> Value {
@@ -229,7 +230,7 @@ fn diff_reports_each_fact_once_per_sha_or_comment() {
         ]},
         "comments": {"nodes": [{"databaseId": 9, "url": "c", "body": "lgtm", "authorAssociation": "NONE", "author": {"login": "luke"}}]},
     })));
-    let c = diff(false, &p);
+    let c = diff(&Before::default(), &p);
     assert_eq!(
         kinds(&c),
         [
@@ -281,14 +282,14 @@ fn approval_merge_and_close() {
         ]}}),
     ));
     assert_eq!(
-        kinds(&diff(true, &p)),
+        kinds(&diff(&followed(), &p)),
         [("pr.approved", "approved@3"), ("pr.merged", "merged")]
     );
     let p = item(pr(
         json!({"state": "CLOSED", "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "SUCCESS"}}}]}}),
     ));
     assert_eq!(
-        kinds(&diff(true, &p)),
+        kinds(&diff(&followed(), &p)),
         [
             ("pr.ci_passed", "ci_passed@abcdef1234"),
             ("pr.closed", "closed")
@@ -314,7 +315,7 @@ fn a_review_that_is_only_comments_on_the_code_is_news() {
         review(6, "luke", "COMMENTED", reply),
         review(7, "luke", "PENDING", line),
     ]}})));
-    let news = diff(true, &p);
+    let news = diff(&followed(), &p);
     let keys: Vec<&str> = news.iter().map(|c| c.observation_key.as_str()).collect();
     assert_eq!(keys, ["review@1", "review@3", "review@4", "review@5"]);
     let v = serde_json::to_value(&p.comments[0]).unwrap();
@@ -322,4 +323,61 @@ fn a_review_that_is_only_comments_on_the_code_is_news() {
         v["inline"],
         json!([{"path": "a.ts", "line": 3, "body": "leaks", "reply": false}])
     );
+}
+
+fn followed() -> Before {
+    Before {
+        seen: true,
+        ..Before::default()
+    }
+}
+
+#[test]
+fn what_was_written_before_a_pr_was_followed_is_history() {
+    let mut p = item(pr(json!({
+        "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE"}}}]},
+        "comments": {"nodes": [{"databaseId": 9, "url": "c", "body": "why?", "createdAt": "2026-01-01T00:00:00Z",
+            "authorAssociation": "NONE", "author": {"login": "bob"}}]},
+        "reviews": {"nodes": [{"databaseId": 8, "url": "r", "body": "see line 3", "state": "COMMENTED",
+            "submittedAt": "2026-01-01T09:00:00Z", "authorAssociation": "NONE", "author": {"login": "eve"}}]},
+    })));
+    let at: Vec<_> = p.comments.iter().map(|c| c.at.clone()).collect();
+    assert_eq!(
+        at,
+        [
+            Some("2026-01-01T00:00:00Z".into()),
+            Some("2026-01-01T09:00:00Z".into())
+        ]
+    );
+    let mut set = |at: &str| {
+        for c in &mut p.comments {
+            c.at = Some(at.into());
+        }
+        p.clone()
+    };
+    let last_poll = ms_from_iso("2026-01-02T00:00:00Z");
+    let written = |before: &Before, p: &PrItem| -> Vec<bool> {
+        diff(before, p)
+            .iter()
+            .filter(|c| c.kind == "pr.commented")
+            .map(|c| c.old)
+            .collect()
+    };
+    let new = Before::new(None, last_poll);
+    let old = set("2026-01-01T00:00:00Z");
+    assert!(written(&new, &old).iter().all(|o| *o));
+    assert!(
+        diff(&new, &old)
+            .iter()
+            .any(|c| c.kind == "pr.ci_failed" && !c.old)
+    );
+    let late = set("2026-01-02T00:00:01Z");
+    assert!(written(&new, &late).iter().all(|o| !o));
+    // A followed PR: written during an outage, so before the last poll, and still news.
+    let seen = Before { seen: true, ..new };
+    assert!(written(&seen, &old).iter().all(|o| !o));
+    // Unless the last snapshot had it.
+    let snapshot = serde_json::to_value(&old).unwrap();
+    let shown = Before::new(Some(&snapshot), last_poll);
+    assert!(written(&shown, &old).iter().all(|o| *o));
 }

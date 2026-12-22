@@ -7,6 +7,8 @@ use captain_protocol::CaptainError;
 use crate::run_control::{SendOutcome, StopOptions};
 use crate::supervisor::{self, DeliverResult, ExitInfo};
 
+use super::early_exit::ENDED_AT_START;
+
 /// How long a message queued during a start waits for Claude's input prompt to appear.
 const PROMPT_AFTER_START: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -20,7 +22,8 @@ impl Runs {
 
     pub fn on_exited(&self, run_id: &str, info: ExitInfo) {
         // Died before start_run recorded the spawn: queued → exited is not a legal step.
-        let queued_row = self.get(run_id).is_ok_and(|r| r.state == RunState::Queued);
+        let was = self.get(run_id).ok().map(|r| r.state);
+        let queued_row = was == Some(RunState::Queued);
         {
             let mut st = lock(&self.st);
             if st.plans.contains_key(run_id) && queued_row {
@@ -106,8 +109,12 @@ impl Runs {
         } else {
             RunState::Exited
         };
+        // Before its first turn, and nothing starts it again.
+        let at_start =
+            was == Some(RunState::Starting) && !info.stopped_by_us && !finished && !replaced;
         // The reason stays on the run row and in run.ended (12/17: "killed (exit 143)", no why).
         let signal = match &retry {
+            None if at_start => ENDED_AT_START,
             None => "process:exit",
             Some(r) if r.new_model => RESTARTED_ON_MODEL,
             Some(_) => RESTARTED_AT_TRUST,
@@ -121,6 +128,9 @@ impl Runs {
         );
         let Some(me) = self.me() else { return };
         let Ok(run) = self.get(run_id) else { return };
+        if at_start {
+            self.on_early_exit(&run, info);
+        }
         if let Some(start) = retry {
             tokio::spawn(async move { me.restart_after_trust(run, start, waiting).await });
         } else if let Some((_, brief)) = failed_resume {

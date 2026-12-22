@@ -65,13 +65,20 @@ pub(super) fn plan() -> PlanData {
 pub(super) fn open(
     cx: &mut TestAppContext,
 ) -> (WindowHandle<Root>, Entity<PlanPage>, Entity<Store>) {
+    open_at("t_0001", cx)
+}
+
+pub(super) fn open_at(
+    task: &'static str,
+    cx: &mut TestAppContext,
+) -> (WindowHandle<Root>, Entity<PlanPage>, Entity<Store>) {
     cx.update(gpui_kit::init);
     let shell = cx.update(|cx| nav::install(|_| Store::fake(Data::default()), cx));
     let mut page = None;
     let handle = cx.open_window(
         size(px(1200.), px(800.)),
         |window, cx: &mut Context<Root>| {
-            let view = cx.new(|cx| PlanPage::new("t_0001", window, cx));
+            let view = cx.new(|cx| PlanPage::new(task, window, cx));
             page = Some(view.clone());
             Root::new(view, window, cx)
         },

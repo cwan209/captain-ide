@@ -9,9 +9,10 @@ use std::path::{Path, PathBuf};
 use image::RgbaImage;
 
 /// A pixel counts as different past this channel distance (anti-aliasing noise stays under).
-const CHANNEL_TOLERANCE: u8 = 48;
-/// Share of pixels allowed to differ: a moved or missing element changes far more.
-const MAX_DIFF_RATIO: f64 = 0.002;
+const CHANNEL_TOLERANCE: u8 = 16;
+/// Pixels allowed to differ. One Mac renders both sides (scripts/mac/check.ts), so this is slack for
+/// noise only: at 0.2 % of the picture a whole new button and a renamed tab passed (12/22).
+const MAX_DIFF_PIXELS: usize = 60;
 
 /// An empty scratch directory for one harness's screenshots.
 pub fn scratch(name: &str) -> PathBuf {
@@ -74,8 +75,5 @@ fn differ(expected: &RgbaImage, actual: &RgbaImage) -> Option<String> {
                 .any(|(x, y)| x.abs_diff(y) > CHANNEL_TOLERANCE)
         })
         .count();
-    let total = f64::from(expected.width()) * f64::from(expected.height());
-    #[allow(clippy::cast_precision_loss)]
-    let ratio = differing as f64 / total;
-    (ratio > MAX_DIFF_RATIO).then(|| format!("{differing} pixels differ ({:.3}%)", ratio * 100.))
+    (differing > MAX_DIFF_PIXELS).then(|| format!("{differing} pixels differ"))
 }

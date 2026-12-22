@@ -172,7 +172,7 @@ fn report_json(env: &Env, dir: &Dir, t: &Target, print: bool) -> Result<String, 
     if let (Some(ed), false) = (&ed, print) {
         launch(ed, t)?;
     }
-    let v = json!({
+    let mut v = json!({
         "path": dir.path,
         "kind": dir.kind,
         "taskId": dir.task_id,
@@ -190,6 +190,13 @@ fn report_json(env: &Env, dir: &Dir, t: &Target, print: bool) -> Result<String, 
         "opened": ed.is_some() && !print,
         "lineDropped": t.line.is_some() && ed.as_ref().is_some_and(|e| !e.jumps_to_line()),
     });
+    // The usual envelope. The same fields stay beside it: until v0.3.2 they were all there was, and
+    // scripts read them there.
+    let data = v.clone();
+    if let Some(m) = v.as_object_mut() {
+        m.insert("ok".into(), json!(true));
+        m.insert("data".into(), data);
+    }
     Ok(format!("{v}\n"))
 }
 
@@ -342,6 +349,9 @@ mod tests {
         };
         let v: serde_json::Value =
             serde_json::from_str(&report_json(&env, &dir, &t, true).unwrap()).unwrap();
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["data"]["path"], "/w");
+        // Where scripts written before the envelope read it.
         assert_eq!(v["path"], "/w");
         assert_eq!(v["taskId"], "t_1234");
         assert_eq!(v["editor"]["label"], "VS Code");

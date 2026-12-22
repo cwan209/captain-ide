@@ -7,6 +7,7 @@ use serde_json::{Map, Value, json};
 
 use crate::commands::Command;
 use crate::fields::{FieldInfo, ValueKind, describe_field, kebab, object_shape};
+use crate::file_args::{Given, read_file_arg};
 
 /// Flags every command understands; they are not method params.
 #[derive(Debug, Clone, Default)]
@@ -231,6 +232,7 @@ pub fn parse_params(
         None => Map::new(),
     };
     let mut positional: Vec<String> = Vec::new();
+    let mut given = Given::default();
     let mut i = 0;
     while i < words.len() {
         let tok = &words[i];
@@ -255,6 +257,7 @@ pub fn parse_params(
             negated = true;
         }
         let flag = flag.ok_or_else(|| unknown_flag(cmd, &spec, raw_name))?;
+        given.note(flag)?;
 
         let value = flag_value(
             flag,
@@ -588,17 +591,6 @@ pub fn parse_duration(raw: &str, flag: &str) -> Result<u64, CaptainError> {
     let n: f64 = num.parse().map_err(|_| bad())?;
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     Ok((n * unit_ms).round() as u64)
-}
-
-fn read_file_arg(files: &dyn Files, path: &str, flag: &str) -> Result<String, CaptainError> {
-    let r = if path == "-" {
-        files.read_stdin()
-    } else {
-        files.read_file(path)
-    };
-    r.map_err(|_| {
-        usage(format!("{flag}: cannot read {path}")).with_hint("use - to read from stdin")
-    })
 }
 
 fn get_in<'a>(obj: &'a Map<String, Value>, path: &[String]) -> Option<&'a Value> {

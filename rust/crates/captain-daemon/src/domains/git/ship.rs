@@ -39,6 +39,7 @@ mod landing;
 mod open_pr;
 mod rewritten;
 mod stack;
+mod submodules;
 mod unfinished;
 mod units;
 

@@ -136,6 +136,37 @@ pub fn plist_path(env: &Env, label: &str) -> PathBuf {
         .join(format!("{label}.plist"))
 }
 
+/// The installing shell's PATH as the daemon records it, without the folders a Claude Code session
+/// put there for itself. When an agent runs the install its PATH starts with, for example,
+/// `~/.claude/rm-guard/<hash>`: kept, every agent of the daemon would run another session's
+/// commands, and lose them when that folder goes.
+///
+/// Such folders are per session or per version, so they sit at least two levels below the config
+/// folder. A folder right below it (`~/.claude/bin`) is one a person's shell can add, and
+/// `~/.claude/local` is where Claude Code itself may be installed.
+#[must_use]
+pub fn daemon_path(env: &Env) -> String {
+    let default = env.get("HOME").map(|h| Path::new(h).join(".claude"));
+    let moved = env
+        .get("CLAUDE_CONFIG_DIR")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from);
+    let configs: Vec<PathBuf> = default.into_iter().chain(moved).collect();
+    let of_a_session = |dir: &str| {
+        configs.iter().any(|c| {
+            Path::new(dir)
+                .strip_prefix(c)
+                .is_ok_and(|below| below.components().count() >= 2 && !below.starts_with("local"))
+        })
+    };
+    env.get("PATH")
+        .unwrap_or("/usr/bin:/bin")
+        .split(':')
+        .filter(|dir| !of_a_session(dir))
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
 /// Variables the installed daemon needs from the installer (§7.8), and daemon settings an install
 /// beside the real one keeps across launchd restarts. Only those set are written.
 const PLIST_ENV_KEYS: [&str; 7] = [
@@ -351,6 +382,25 @@ mod tests {
         );
         assert_eq!(plist_env_value(&p, "NOPE"), None);
         assert!(p.contains("<key>SuccessfulExit</key>\n      <false/>"));
+    }
+
+    #[test]
+    fn the_daemon_path_leaves_out_folders_of_a_claude_session() {
+        let path = |pairs: &[(&str, &str)]| daemon_path(&Env::from_pairs(pairs.iter().copied()));
+        let own = "/u/.local/bin:/u/.claude/local:/u/.claude/local/node_modules/.bin:/u/.claude/bin:/u/.claude-x/a/b:/opt/homebrew/bin:/usr/bin";
+        assert_eq!(path(&[("HOME", "/u"), ("PATH", own)]), own);
+        let session = format!(
+            "/u/.claude/rm-guard/e8ca4d0b:{own}:/u/.claude/plugins/cache/p/1.0/bin:/alt/rm-guard/1/"
+        );
+        assert_eq!(
+            path(&[
+                ("HOME", "/u"),
+                ("CLAUDE_CONFIG_DIR", "/alt"),
+                ("PATH", &session)
+            ]),
+            own
+        );
+        assert_eq!(path(&[("HOME", "/u")]), "/usr/bin:/bin");
     }
 
     #[test]

@@ -10,6 +10,7 @@ use std::collections::{BTreeSet, HashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use super::known::Before;
 use super::{Change, GhOutput, Polled};
 
 /// The source's `config`.
@@ -66,6 +67,9 @@ pub struct PrComment {
     pub trusted: bool,
     pub url: String,
     pub body: String,
+    /// When others could see it: a review may have been written long before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
     /// Reviews only: `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`…
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
@@ -143,9 +147,9 @@ const PR_FIELDS: &str = "
   author { login }
   repository { nameWithOwner }
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
-  comments(last: 20) { nodes { databaseId url body authorAssociation author { login } } }
+  comments(last: 20) { nodes { databaseId url body createdAt authorAssociation author { login } } }
   reviews(last: 20) { nodes { databaseId url body state authorAssociation author { login }
-    comments(first: 10) { nodes { path line body replyTo { id } } } } }";
+    submittedAt comments(first: 10) { nodes { path line body replyTo { id } } } } }";
 
 /// The exact query shape the source sends (the fake gh in test/fake-gh parses it).
 #[must_use]
@@ -177,7 +181,7 @@ pub fn build_query(refs: &[String], mine: bool) -> String {
 // GraphQL nodes are read leniently, as the TS zod schemas did with `.catch`: a missing or odd
 // field gets its default instead of dropping the PR.
 
-fn str_or(v: &Value, key: &str, default: &str) -> String {
+pub(super) fn str_or(v: &Value, key: &str, default: &str) -> String {
     v.get(key)
         .and_then(Value::as_str)
         .unwrap_or(default)
@@ -245,6 +249,9 @@ fn to_item(node: &Value, viewer: &str, trusted_logins: &HashSet<&str>) -> Option
                 association,
                 url: str_or(c, "url", ""),
                 body: str_or(c, "body", ""),
+                at: ["submittedAt", "createdAt"]
+                    .iter()
+                    .find_map(|k| c.get(*k)?.as_str().map(str::to_owned)),
                 state: if kind == "review" {
                     state.map(str::to_owned)
                 } else {
@@ -417,46 +424,50 @@ fn short(sha: &str) -> &str {
     sha.get(..7).unwrap_or(sha)
 }
 
-/// Changes for one item, given whether it was in the previous snapshot. One list of facts in
-/// TS order; splitting it would only scatter the order.
+/// Changes for one item. One list of facts in TS order; splitting it would only scatter the order.
 #[must_use]
 #[allow(clippy::too_many_lines)]
-pub fn diff(seen_before: bool, next: &PrItem) -> Vec<Change> {
+pub fn diff(before: &Before, next: &PrItem) -> Vec<Change> {
+    let old = |c: &PrComment| before.is_history(c);
     let at = next.key();
     let mut changes = Vec::new();
-    let mut add = |kind: &str, key: String, summary: String, extra: Map<String, Value>| {
-        let mut data = Map::new();
-        data.insert("repo".into(), next.repo.clone().into());
-        data.insert("number".into(), next.number.into());
-        data.insert("url".into(), next.url.clone().into());
-        data.insert("sha".into(), next.head_sha.clone().into());
-        // headRef lets a `captain/<task>` branch's PR attach to its task (#105).
-        data.insert("headRef".into(), next.head_ref.clone().into());
-        data.insert("trusted".into(), true.into());
-        data.extend(extra);
-        changes.push(Change {
-            kind: kind.to_owned(),
-            observation_key: key,
-            summary: format!("PR {at}: {summary}"),
-            data,
-        });
-    };
+    let mut add =
+        |kind: &str, key: String, summary: String, old: bool, extra: Map<String, Value>| {
+            let mut data = Map::new();
+            data.insert("repo".into(), next.repo.clone().into());
+            data.insert("number".into(), next.number.into());
+            data.insert("url".into(), next.url.clone().into());
+            data.insert("sha".into(), next.head_sha.clone().into());
+            // headRef lets a `captain/<task>` branch's PR attach to its task (#105).
+            data.insert("headRef".into(), next.head_ref.clone().into());
+            data.insert("trusted".into(), true.into());
+            data.extend(extra);
+            changes.push(Change {
+                kind: kind.to_owned(),
+                observation_key: key,
+                summary: format!("PR {at}: {summary}"),
+                data,
+                old,
+            });
+        };
     let none = Map::new;
-    if !seen_before && next.state == "OPEN" {
-        add("pr.opened", "opened".into(), "opened".into(), none());
+    if !before.seen && next.state == "OPEN" {
+        add("pr.opened", "opened".into(), "opened".into(), false, none());
     }
     let sha = &next.head_sha;
     match next.checks.as_deref() {
         Some("FAILURE" | "ERROR") => add(
             "pr.ci_failed",
-            format!("ci_failed@{sha}"),
+            before.ci_key("ci_failed", sha),
             format!("CI failed on {}", short(sha)),
+            false,
             none(),
         ),
         Some("SUCCESS") => add(
             "pr.ci_passed",
-            format!("ci_passed@{sha}"),
+            before.ci_key("ci_passed", sha),
             format!("CI passed on {}", short(sha)),
+            false,
             none(),
         ),
         _ => {}
@@ -466,6 +477,7 @@ pub fn diff(seen_before: bool, next: &PrItem) -> Vec<Change> {
             "pr.conflict",
             format!("conflict@{sha}"),
             "conflicts with its base".into(),
+            false,
             none(),
         );
     }
@@ -489,6 +501,7 @@ pub fn diff(seen_before: bool, next: &PrItem) -> Vec<Change> {
                 "pr.changes_requested",
                 format!("changes_requested@{}", last.map_or(sha, |l| &l.id)),
                 format!("changes requested{}", by(last)),
+                last.is_some_and(old),
                 extra,
             );
         }
@@ -499,6 +512,7 @@ pub fn diff(seen_before: bool, next: &PrItem) -> Vec<Change> {
                 "pr.approved",
                 format!("approved@{}", last.map_or(sha, |l| &l.id)),
                 format!("approved{}", by(last)),
+                last.is_some_and(old),
                 none(),
             );
         }
@@ -519,15 +533,18 @@ pub fn diff(seen_before: bool, next: &PrItem) -> Vec<Change> {
             "pr.commented",
             format!("{}@{}", c.kind, c.id),
             format!("new {} by @{}", c.kind, c.author),
+            // Shown by the last poll and still not reported: an older Captain chose not to.
+            old(c) || before.comments.contains(&(c.kind.clone(), c.id.clone())),
             extra,
         );
     }
     match next.state.as_str() {
-        "MERGED" => add("pr.merged", "merged".into(), "merged".into(), none()),
+        "MERGED" => add("pr.merged", "merged".into(), "merged".into(), false, none()),
         "CLOSED" => add(
             "pr.closed",
             "closed".into(),
             "closed without merging".into(),
+            false,
             none(),
         ),
         _ => {}
