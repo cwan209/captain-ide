@@ -754,6 +754,7 @@ worker 的问题默认先给该父任务的 leader（设计稿里的"Answer goes
 否则 `user`。被路由到的 agent（leader 或 Captain）立刻收到一条消息，用 `capi ask answer` 回答或 `capi ask route --route-to user`
 升级（`routed_to_me` 权限：只有被路由到的那一方能答、能转）。回答以消息送回提问的 run。leader run 结束时，路由给它的
 未答 ask 自动转给用户。permission ask 只能由用户 `ask.decide`。
+写明 `leader:<run>` 时，只认这个问题所在任务或其祖先任务上还活着的 leader（人和 Captain 可以指任何活着的 leader）；别的一律改给人。
 回答 `question` 时自动生成一条 wiki 决定记录（§5.6）。
 `plan_review`（12/17，M4 评审之前的最小版）：daemon 的 `PlanReviews`（domains/plans/reviews.ts）给“等批”的树开一条
 `plan_review` ask（给用户），一棵树只有一条。“等批”的树 = 活的顶层树里有活的草稿节点（草稿根，或 Captain 把已批准任务拆成的草稿子任务，#120），
@@ -2112,6 +2113,8 @@ capi watch list --task t_9c1d --json
 - github-pr 一次 GraphQL（`gh api graphql --input -`）：viewer 的开放 PR + 配置里的 PR + 之前见过且仍开放的 PR（合并后还能报
   `pr.merged`）。变化 key：`ci_failed@sha`、`commented` 按评论 id、`approved`/`changes_requested` 按 review id。摘要只用模板，
   不带标题和评论正文；评论正文只在给人的 ask 里出现，放在围栏里。`data.self` 标记 gh 用户自己（及用同一登录的 agent）的评论。
+- 部分失败：GitHub 对某个 PR 报错时，`gh` 退出码是 1，但其余数据照样在 stdout 里，要照常处理。`NOT_FOUND`（仓库或 PR 没了）
+  就不再跟；其他错误（SSO 过期、超时）保留它上次的快照和已发过的 key，恢复后不重报。只有什么都没拿到时，这次轮询才算失败。
 - 首次启动自动加 `gh-mine` + 全局订阅（`ci_failed`、`changes_requested`、`approved`、`commented`（非 self）、`conflict` →
   `ask_user`），`~/.captain/sources.seeded` 记录已做过，删掉的不会再加回来；`CAPTAIN_GITHUB_WATCH=0` 关闭。只有默认的 `~/.captain` 默认开：gh 登录是整台机器的（钥匙串），测试用的 CAPTAIN_HOME 会把真人的 PR 列进 Needs you（#182），所以其他 home 要 `CAPTAIN_GITHUB_WATCH=1` 才开。比上面列的多了评论和冲突，
   因为旧 PR Watcher 也报这些。**启用后要关掉旧的 PR Watcher**，否则同一件事会报两遍。
@@ -2286,7 +2289,7 @@ secret / password / token 的工具也不算普通读取。hook 看不到 MCP �
 Claude 仍然发来 PermissionRequest 的，由 daemon 再判一次（`claude_code/read_only.rs`、`shell_read.rs`）：读文件，以及沙箱外每个词都认识的
 只读命令（`df`、`du`、`ls`、`ps`、`docker ps`、`kubectl get`、对外网的 `curl` GET、`gh pr view`…，可以用 `&&`、`;` 和过滤管道连起来）。
 重定向、命令替换、没列出的参数一律照旧弹卡。沙箱外打印文件（`cat`）和 `git` 也照旧弹卡：前者只可能多读到 Captain 自己的密钥，
-后者会执行目录配置里写的程序。放密钥、密码的文件不算普通读取，但这只影响已经弹出来的请求：agent 用 Read 读 `~/.ssh` 本来就不问，不为此加卡（Luke 12/22："不加"）。
+后者会执行目录配置里写的程序。放密钥、密码的文件不算普通读取，但这只影响已经弹出来的请求：agent 用 Read 读 `~/.ssh` 本来就不问，不为此加卡（Luke 12/22："不加"）。Captain 自己的文件另外再按解析后的真实路径查一次，碰到就照常弹卡。
 同名时 config.json 的条目优先。这偏离了 §2「配置文件，不做设置 UI」：OAuth 必须走浏览器，Luke 12/15 选了在
 app 里做。
 
@@ -2945,7 +2948,8 @@ brief 相同。全部给出结论后：结论都一样就照单个 verifier 处�
 - **同一起点**：所有变体从同一个 `base_sha` 各开一个 worktree 和分支 `captain/<task>/try-<k>`（§19.3）。
 - **headless 执行**：trial 的变体默认用 `claude -p` 跑（`LaunchPlan.kind='headless'`），这样成本是准确值，还能用
   `--max-budget-usd`、`--max-turns` 封顶（§8.3）。Luke 想看过程，就打开原始事件视图；中途有问题的变体生成 ask，标明属于哪个 trial。
-- **不碰外部世界**：变体不能 push、不能开 PR（pre-push hook 拒绝 `try-*` 分支，`gh pr create` 被策略拦下），订阅不投递给它们。
+- **不碰外部世界**：变体不能 push、不能开 PR（pre-push hook 拒绝 `try-*` 分支，`gh pr create` 被策略拦下），订阅不投递给它们；
+  也没有连接器和 config.json 里的 MCP server，连接器代理不认它们的 run token。
   只有选中的那个结果才走正常的 PR 流程。
 - **同一把尺子**：每个变体结束后走完整的 `task.verify`：先跑 `verify.commands`（lint、类型、测试），再用**同一个** verifier
   模型验收。verifier 看到的是匿名的改动（不告诉它是哪个模型做的）。

@@ -422,7 +422,7 @@ impl Runs {
         serde_json::from_str(&text).ok()
     }
 
-    pub(super) fn had_background_work(&self, run_id: &str) -> bool {
+    pub fn had_background_work(&self, run_id: &str) -> bool {
         self.last_turn(run_id)
             .and_then(|v| v.get("backgroundWork").and_then(Value::as_bool))
             .unwrap_or(false)

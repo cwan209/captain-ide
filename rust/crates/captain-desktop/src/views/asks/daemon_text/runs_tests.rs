@@ -100,12 +100,85 @@ fn the_cards_read_well() {
 }
 
 #[test]
+fn a_turn_that_failed_reads_well() {
+    let run = Some("r_01a2");
+    reads_well(vec![
+        (
+            ask(
+                "stuck",
+                run,
+                "Claude cannot use the model \"gpt-9\" for \"Say hi\": there is no such model, or your account may not use it. Answer with a model's name: Captain sets it on the task and starts it again.\nClaude says: There's an issue with the selected model (gpt-9).",
+            ),
+            "gpt-9",
+            Next::Choose,
+        ),
+        (
+            ask(
+                "stuck",
+                run,
+                "Claude cannot use the model \"gpt-9\" to verify \"Say hi\": there is no such model, or your account may not use it. Stop this run and verify the task again with another model.\nClaude says: x",
+            ),
+            "gpt-9",
+            Next::OpenTask,
+        ),
+        (
+            ask(
+                "stuck",
+                run,
+                "Claude stopped with an error on \"Say hi\" and waits. Once the cause is gone, send it a message and it goes on.\nClaude says: API Error: Rate limit reached",
+            ),
+            "API Error: Rate limit reached",
+            Next::OpenTask,
+        ),
+        (
+            ask(
+                "stuck",
+                None,
+                "The task could not start again on the model \"opus\": no slot. Start it by hand.",
+            ),
+            "no slot",
+            Next::Start { leader: false },
+        ),
+    ]);
+}
+
+#[test]
+fn a_refused_model_offers_the_models_as_buttons() {
+    use crate::views::asks::card::{Act, card};
+    let mut a = ask(
+        "stuck",
+        Some("r_1"),
+        "Claude cannot use the model \"gpt-9\" for \"Say hi\": x\nClaude says: y",
+    );
+    a.options = vec!["sonnet".into(), "opus".into()];
+    let c = card(&crate::store::model::Data::default(), &a);
+    let keys: String = c.buttons.iter().map(|b| b.key).collect();
+    assert_eq!(keys, "12ax");
+    let Act::Call(s) = &c.buttons[0].act else {
+        panic!("{:?}", c.buttons[0])
+    };
+    assert_eq!(s.call.method, "ask.answer");
+    assert_eq!(s.call.params["text"], "sonnet");
+}
+
+#[test]
 fn the_daemon_still_writes_every_marker() {
     daemon_writes(&[
         ("scheduler/leader_questions.rs", &[" is waiting on you:"]),
         (
             "runs/service/recovery.rs",
             &[SILENT_RUN, NOT_STARTED, FRESH, FRESH_FAILED],
+        ),
+        (
+            "runs/service/failed_turn.rs",
+            &[
+                "Claude cannot use the model \\\"",
+                "Claude stopped with an error on \\\"",
+                "The task could not start again on the model \\\"",
+                "Claude says: ",
+                "to verify ",
+                " Start it by hand.",
+            ],
         ),
         ("runs/service/signals.rs", &[TRUST_FAILED, TRUST_FAILED_END]),
         ("runs/service.rs", &[UNDELIVERED]),

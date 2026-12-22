@@ -243,6 +243,22 @@ fn todo(kind: &str) -> &'static str {
     }
 }
 
+/// A comment's text; for a review also its comments on the code, one `path:line: text` each.
+fn comment_text(c: &Value) -> String {
+    let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
+    let inline = c.get("inline").and_then(Value::as_array);
+    let on_code = inline.into_iter().flatten().map(|i| {
+        let line = i.get("line").and_then(Value::as_u64);
+        let line = line.map_or_else(String::new, |n| format!(":{n}"));
+        format!("{}{line}: {}", text(i, "path"), text(i, "body"))
+    });
+    std::iter::once(text(c, "body"))
+        .chain(on_code)
+        .filter(|t| !t.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn event_ask(body: String, task_id: Option<String>) -> CreateAskParams {
     CreateAskParams {
         options: Vec::new(),
@@ -647,13 +663,10 @@ impl Subscriptions {
             .ok()?
             .snapshot;
         let id = o.change.data.get("commentId")?;
-        snap.get("comments")?
-            .as_array()?
-            .iter()
-            .find(|c| c.get("id") == Some(id))?
-            .get("body")?
-            .as_str()
-            .map(str::to_owned)
+        let comments = snap.get("comments")?.as_array()?;
+        Some(comment_text(
+            comments.iter().find(|c| c.get("id") == Some(id))?,
+        ))
     }
 
     fn run(&self, id: &str) -> Option<Run> {

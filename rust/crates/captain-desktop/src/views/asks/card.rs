@@ -578,6 +578,14 @@ fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) -> Vec<Butt
         )
     };
     match said.next {
+        Next::Choose => option_buttons(a)
+            .chain([button(
+                'a',
+                t!("自己写…", "Write your own…"),
+                Act::Text(TextKind::Answer),
+            )])
+            .chain([dismiss])
+            .collect(),
         Next::Decide => buttons(d, a, Kind::Permission, node),
         Next::Terminal => buttons(d, a, Kind::TerminalPermission, node),
         Next::YesNo => vec![

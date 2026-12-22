@@ -47,6 +47,7 @@ use crate::ui::tone::Tone;
 use crate::views::asks::view::Cards;
 use crate::views::code::view::CodeView;
 use crate::views::plan::PlanPage;
+use crate::views::problem::was_offline;
 use crate::views::report::page::ReportTab;
 use crate::views::sidebar::menu::Say;
 use crate::views::trial::page::TrialPage;
@@ -256,6 +257,9 @@ impl TaskPage {
         self.seen |= here;
         let next = data.node(&self.opened).map(|n| detail(&data, n));
         self.detail.update(cx, |p, cx| p.set(next, cx));
+        if data.connected {
+            self.notice.take_if(|(text, _)| was_offline(text));
+        }
         self.terminal_again(cx);
         self.follow_run(cx);
         let bump = data.news("task");

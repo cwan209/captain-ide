@@ -25,6 +25,8 @@ pub enum Next {
     Verify,
     /// Deliver the finished work again: the answer [`work::RETRY`].
     Deliver,
+    /// One of the answers the ask offers, or one typed.
+    Choose,
     OpenTask,
     /// The daemon waits for "yes"; anything else declines.
     YesNo,

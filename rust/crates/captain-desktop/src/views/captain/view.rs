@@ -38,6 +38,7 @@ use crate::term::source::Source;
 use crate::ui::tone::Tone;
 use crate::ui::{open_path, parts};
 use crate::views::failed;
+use crate::views::problem::was_offline;
 
 mod history;
 mod marks;
@@ -127,6 +128,9 @@ impl CaptainPanel {
         });
         let subs = vec![
             cx.observe_in(&store, window, |this, store, window, cx| {
+                if store.read(cx).data().connected {
+                    this.notice.take_if(|(text, _)| was_offline(text));
+                }
                 let rests = chat::rests(store.read(cx).data());
                 this.desk
                     .observe(rests, Instant::now(), bubbles::now_secs());

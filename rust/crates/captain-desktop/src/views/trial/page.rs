@@ -10,17 +10,20 @@ use super::req::Req;
 use super::state::{Notice, TrialState};
 use crate::store::Store;
 use crate::t;
+use crate::views::problem::was_offline;
 
 /// Task and run events seen by the store: trial events count as task events.
 pub(crate) fn moves(store: &Entity<Store>, cx: &gpui_kit::App) -> u64 {
-    let b = &store.read(cx).data().bumps;
-    ["task", "run"].iter().filter_map(|k| b.get(*k)).sum()
+    let d = store.read(cx).data();
+    d.news("task") + d.news("run")
 }
 
 pub struct TrialPage {
     pub(super) state: TrialState,
     store: Entity<Store>,
     seen: u64,
+    /// `connects` when the tab last read everything it needs.
+    connects: u64,
     _watch: Subscription,
     pub(super) title: String,
     /// The variant whose pick reason is being typed.
@@ -58,6 +61,7 @@ impl TrialPage {
         Self {
             state: TrialState::default(),
             seen: moves(&store, cx),
+            connects: store.read(cx).data().connects,
             store,
             _watch: watch,
             title: String::new(),
@@ -106,7 +110,17 @@ impl TrialPage {
 
     /// The store saw the task's trials move.
     pub fn changed(&mut self, cx: &mut Context<Self>) {
-        let reqs = self.state.changed();
+        let connects = self.store.read(cx).data().connects;
+        let again = std::mem::replace(&mut self.connects, connects) != connects;
+        let reqs = match self.state.task.clone() {
+            // The presets are read once, when the tab opens: offline that failed.
+            Some(task) if again => {
+                let said = &mut self.state.notice;
+                said.take_if(|n| matches!(n, Notice::Error(text) if was_offline(text)));
+                self.state.open(&task, self.state.leaf)
+            }
+            _ => self.state.changed(),
+        };
         self.send(reqs, cx);
     }
 

@@ -5,11 +5,13 @@
 
 mod support;
 
-use captain_desktop::app::routes::Route;
+use std::time::Duration;
+
+use captain_desktop::app::routes::{Route, TaskTab};
 use captain_desktop::store::model::{Data, Run};
 use captain_protocol::{CaptainError, ErrorCode};
 use gpui_kit::TestAppContext;
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use serde_json::{Value, json};
 
 type Reply = Result<Value, CaptainError>;
@@ -94,4 +96,80 @@ fn a_finished_run_opened_offline_shows_once_connected(cx: &mut TestAppContext) {
     let reads = replay_reads(&app, cx);
     restart(&app, cx, recorded);
     assert_eq!(replay_reads(&app, cx), reads);
+}
+
+/// Every page opened while the daemon is away makes its reads again once it is back. What a page
+/// asks is taken from its first try, so a read added later is covered too.
+#[gpui_kit::test]
+fn every_page_opened_offline_reads_again(cx: &mut TestAppContext) {
+    let app = support::open(cx, with_finished_run());
+    answer(&app, cx, down);
+    let tab = |tab| Route::Task {
+        id: "t_b".into(),
+        tab,
+    };
+    let wiki = Route::Wiki {
+        slug: Some("w_1".into()),
+    };
+    for (route, reads) in [
+        (tab(TaskTab::Work), &["artifact.list", "task.history"][..]),
+        (tab(TaskTab::Plan), &["plan.get", "comment.list"]),
+        (tab(TaskTab::Report), &["task.report"]),
+        (tab(TaskTab::Trial), &["trial.list", "trial.presets"]),
+        (tab(TaskTab::Code), &["code.diff"]),
+        (wiki, &["wiki.list", "wiki.show"]),
+        (Route::Artifacts, &["artifact.list"]),
+        (Route::Connectors, &["connector.list"]),
+        (Route::Archive, &["task.tree"]),
+    ] {
+        app.go(cx, route.clone());
+        app.window(cx, |_, _| ());
+        let first = app.calls(cx).len();
+        for read in reads {
+            let asked = app.calls(cx).iter().any(|c| c.method == *read);
+            assert!(asked, "{route:?} asks {read}");
+        }
+        restart(&app, cx, down);
+        // The report and the code list wait a moment between two reads.
+        cx.executor().advance_clock(Duration::from_secs(10));
+        cx.run_until_parked();
+        for read in reads {
+            let again = app.calls(cx)[first..].iter().any(|c| c.method == *read);
+            assert!(again, "{route:?} asks {read} again");
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn an_error_from_offline_goes_once_connected(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    answer(&app, cx, down);
+    app.go(cx, Route::Archive);
+    app.window(cx, |w, _| assert!(w.try_find("archive-notice").is_some()));
+    restart(&app, cx, |_, _| Ok(json!({"nodes": [], "deps": []})));
+    app.window(cx, |w, _| assert!(w.try_find("archive-notice").is_none()));
+    answer(&app, cx, down);
+    app.go(cx, Route::Connectors);
+    let shown = "读连接器失败：没连上 Captain 后台，连上后再试";
+    app.window(cx, |w, _| assert!(w.try_find_by_label(shown).is_some()));
+    restart(&app, cx, |_, _| Ok(json!({"items": []})));
+    app.window(cx, |w, _| assert!(w.try_find_by_label(shown).is_none()));
+}
+
+/// Y17: "not connected" stayed on the page until it was closed by hand.
+#[gpui_kit::test]
+fn a_send_refused_offline_stops_saying_so_once_connected(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    answer(&app, cx, down);
+    app.window(cx, |w, cx| {
+        w.click("captain-input", cx);
+        w.input("你好", cx);
+        w.press("enter", cx);
+    });
+    app.window(cx, |w, _| {
+        let said = w.find("captain-notice").label().map(str::to_owned);
+        assert!(said.unwrap().contains("没连上 Captain 后台"));
+    });
+    restart(&app, cx, |_, _| Ok(json!({})));
+    app.window(cx, |w, _| assert!(w.try_find("captain-notice").is_none()));
 }
