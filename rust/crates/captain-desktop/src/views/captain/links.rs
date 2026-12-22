@@ -113,8 +113,7 @@ impl Links {
 
     /// Asks the daemon for the tasks' pull requests again if there may be new ones.
     pub fn read_prs(&mut self, store: &Entity<Store>, cx: &mut Context<CaptainPanel>) {
-        let bumps = &store.read(cx).data().bumps;
-        let at = bumps.get("artifact").copied().unwrap_or(0);
+        let at = store.read(cx).data().news("artifact");
         if self.prs_at == Some(at) {
             return;
         }

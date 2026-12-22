@@ -81,7 +81,7 @@ type Built = ((String, String), Arc<str>, Entity<DiffState>);
 const BUILT_MAX: usize = 12;
 
 fn task_events(store: &Store) -> u64 {
-    store.data().bumps.get("task").copied().unwrap_or(0)
+    store.data().news("task")
 }
 
 impl CodeView {
@@ -91,6 +91,10 @@ impl CodeView {
             let n = task_events(store.read(cx));
             if n != this.seen {
                 this.seen = n;
+                // Clicked while the daemon was down: the file is still the one wanted.
+                if let (Shown::Error(_), Some(path)) = (&this.shown, this.selected.clone()) {
+                    this.open_file(path, cx);
+                }
                 this.refresh(false, cx);
             }
         })];
