@@ -6,6 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::chat::Item;
+use super::marks::{given, is_thumb};
 
 /// How the daemon's own upkeep messages to Captain begin (`Captain::nudge_check`,
 /// `Captain::rotate`, and up to v0.3.0, so in older histories, the reply style check). Nothing in
@@ -27,6 +28,8 @@ pub struct Quiet {
     said: HashSet<String>,
     /// Turns during which the person wrote: Captain may answer them in that turn's reply.
     person_wrote: HashSet<String>,
+    /// Turns of the person's thumbs-ups: a bare "ok" back says nothing.
+    thumbed: HashSet<String>,
 }
 
 impl Quiet {
@@ -40,7 +43,12 @@ impl Quiet {
                 ("captain_say", _) => {
                     q.said.insert(i.turn_id.clone());
                 }
-                ("user", "user_text") => person_at = Some(at),
+                ("user", "user_text") => {
+                    person_at = Some(at);
+                    if is_thumb(&i.body) || given(&i.body).is_some() {
+                        q.thumbed.insert(i.turn_id.clone());
+                    }
+                }
                 (_, "user_text") => {
                     asked_at.insert(&i.turn_id, at);
                     q.asked
@@ -65,7 +73,12 @@ impl Quiet {
     pub fn shown<'a>(&self, i: &'a Item) -> Option<&'a str> {
         let body = i.body.trim();
         if !matches!(i.origin.as_str(), "agent" | "system") {
-            return Some(body);
+            let nothing = self.thumbed.contains(&i.turn_id) && (is_bare_ok(body) || is_thumb(body));
+            return (!nothing).then_some(body);
+        }
+        // Given while the person's own message waited, it is for that one.
+        if is_thumb(body) {
+            return self.person_wrote.contains(&i.turn_id).then_some(body);
         }
         // Its prompt has Captain end a turn it need not act on with "ok" (Mac mini 12/21).
         let (words, signed_off) = match body.rsplit_once('\n') {
@@ -205,5 +218,17 @@ mod tests {
         ]);
         assert_eq!(got, ["which port?"]);
         assert_eq!(read(&[row("t3", "user", "assistant_text", "ok")]), ["ok"]);
+    }
+
+    #[test]
+    fn a_thumb_back_shows_only_on_the_persons_own_words() {
+        let news = "Task t_1 \"x\" is now done (by run r_1).";
+        assert!(reply_to("agent", news, "👍").is_empty());
+        assert_eq!(reply_to("user", "以后都用中文", "👍").len(), 2);
+        let theirs = "> Captain: 开始吗？\n\n👍";
+        for nothing in ["👍", "ok", "好的。"] {
+            assert_eq!(reply_to("user", theirs, nothing), [theirs], "{nothing}");
+        }
+        assert_eq!(reply_to("user", theirs, "开始了。"), [theirs, "开始了。"]);
     }
 }

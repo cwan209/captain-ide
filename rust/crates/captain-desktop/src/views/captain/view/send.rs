@@ -6,7 +6,7 @@ use serde_json::json;
 use std::time::Instant;
 
 use super::super::chat::{Line, Sent, Who};
-use super::super::{picker, recall, trust};
+use super::super::{marks, picker, recall, trust};
 use super::history::markdown;
 use super::{CaptainPanel, SENT_GRACE, captain_run};
 use crate::t;
@@ -61,6 +61,9 @@ impl CaptainPanel {
 
     /// A message back in the box, its images too.
     fn put_back(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if marks::given(message).is_some() {
+            return; // a click, not words
+        }
         let message = self.quote.update(cx, |q, cx| q.put_back(message, cx));
         let text = self.tray.update(cx, |t, cx| t.put_back(message, cx));
         self.input.update(cx, |s, cx| {
@@ -93,6 +96,7 @@ impl CaptainPanel {
         let d = self.store.read(cx).data();
         let (method, params) = trust::route(d, captain_run(d), &text);
         self.sent_at = Some(Instant::now());
+        self.desk.sent();
         let line = Line {
             who: Who::You,
             text: text.clone(),

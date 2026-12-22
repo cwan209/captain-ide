@@ -75,6 +75,7 @@ impl CaptainPanel {
                     };
                     this.chat.push((l, md));
                 }
+                this.desk.read(page);
                 // Not in the history yet: still shown until it is.
                 this.pending = pending;
                 this.sync_links(cx);
