@@ -175,7 +175,7 @@ impl Cards {
                 cx.notify();
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(NOTICE_FOR).await;
-                    let _ = this.update(cx, |this, cx| this.clear_notice(cx));
+                    let _ = this.update(cx, Self::clear_notice);
                 })
                 .detach();
             }
@@ -286,7 +286,7 @@ impl Cards {
             // A sent note goes after a while; a failure stays until the next call.
             if reply.is_ok() {
                 cx.background_executor().timer(NOTICE_FOR).await;
-                let _ = this.update(cx, |this, cx| this.clear_notice(cx));
+                let _ = this.update(cx, Self::clear_notice);
             }
         })
         .detach();
