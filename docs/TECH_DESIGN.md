@@ -2167,7 +2167,9 @@ capi watch list --task t_9c1d --json
 
 ## 15. 配置
 
-`~/.captain/config.json`（zod 校验，报错具体到字段；daemon 监听文件变化热加载非结构性字段）：
+`~/.captain/config.json`（zod 校验，报错具体到字段；daemon 监听文件变化热加载非结构性字段）。整个文件不是合法 JSON，或
+`agents` 这段读不出来时，写日志，`capi doctor` 报错（只查 JSON 语法），`agents.permissionMode` 按更严的 `acceptEdits` 算：
+写错一个逗号不能让 agent 拿到比原来更宽的权限。
 
 ```json
 {

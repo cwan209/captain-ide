@@ -311,6 +311,32 @@ fn age(ms: i64) -> String {
     }
 }
 
+/// A `config.json` that is not a JSON object: every setting in it is ignored, which nothing else on
+/// screen says.
+pub(super) fn config_check(home: &Path) -> Option<Check> {
+    let path = home.join("config.json");
+    let why = match std::fs::read_to_string(&path) {
+        Ok(raw) => match serde_json::from_str::<Value>(&raw) {
+            Ok(Value::Object(_)) => return None,
+            Ok(_) => "not a JSON object".to_owned(),
+            Err(e) => e.to_string(),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => e.to_string(),
+    };
+    Some(
+        Check::new(
+            "config",
+            CheckStatus::Fail,
+            format!(
+                "all settings are ignored: {} is broken ({why})",
+                path.display()
+            ),
+        )
+        .fix("correct the file; agents ask before more calls until then"),
+    )
+}
+
 /// How old the newest daily DB backup is (§5.7), from `db.backups`: a schedule that stopped
 /// working warns.
 #[must_use]
@@ -381,6 +407,19 @@ mod tests {
         assert_eq!(status("2.1.346 (Claude Code)"), CheckStatus::Ok);
         assert_eq!(status("2.2.0"), CheckStatus::Ok);
         assert_eq!(status("dev build"), CheckStatus::Ok);
+    }
+
+    #[test]
+    fn a_config_that_is_not_json_is_a_problem() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(config_check(d.path()), None);
+        let write = |s: &str| std::fs::write(d.path().join("config.json"), s).unwrap();
+        write(r#"{"agents":{}}"#);
+        assert_eq!(config_check(d.path()), None);
+        for broken in [r#"{"agents":{},}"#, "[]"] {
+            write(broken);
+            assert_eq!(config_check(d.path()).unwrap().status, CheckStatus::Fail);
+        }
     }
 
     #[test]
