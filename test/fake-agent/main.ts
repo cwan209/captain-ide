@@ -365,6 +365,9 @@ class FakeAgent {
         permission_mode: 'default',
       });
     }
+    // A relayed one waits in the same queue; its hook fires only when it is read (2.1.356).
+    if (this.inTurn && !this.headless && input.via === 'socket')
+      this.claudeLog({ type: 'queue-operation', operation: 'enqueue', content: input.text });
     this.inputs.push(input);
     const w = this.waiter;
     this.waiter = null;

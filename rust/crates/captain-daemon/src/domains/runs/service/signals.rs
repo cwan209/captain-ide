@@ -226,10 +226,13 @@ impl Runs {
                     run = now;
                 }
             }
-            // A run launched with a brief starts working on it at once; a queued message typed
-            // then found no prompt and was lost (#173). Wait for the first turn to end instead.
+            // A run launched with a brief starts working on it at once. What waited for its start
+            // is typed once that turn is on and the prompt is free: the first turn of a resumed
+            // agent may take an hour, and the message may be there to stop it.
             let has_queued = lock(&self.st).queued.contains_key(&id);
-            if session_started || (run.state == RunState::Idle && has_queued) {
+            let turn_on =
+                run.state == RunState::Working && matches!(event, AgentEvent::UserInput { .. });
+            if session_started || (has_queued && (run.state == RunState::Idle || turn_on)) {
                 self.spawn_flush(&id);
             }
         }
@@ -306,7 +309,9 @@ impl Runs {
                 return false;
             };
             st.plans.remove(run_id);
-            (start, st.queued.remove(run_id).unwrap_or_default())
+            let queued = st.queued.remove(run_id).unwrap_or_default();
+            self.save_unread(&st, run_id);
+            (start, queued)
         };
         self.transition(
             run_id,
