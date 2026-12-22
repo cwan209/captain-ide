@@ -3,6 +3,8 @@
 //! banner, and editing a page's body with a version check.
 
 pub mod edit;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod kept;
 pub mod model;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod view;

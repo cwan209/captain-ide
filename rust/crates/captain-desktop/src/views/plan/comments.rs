@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use captain_client::CallOptions;
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::TextareaState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, SharedString, TestSupportExt as _, Window, div, px};
@@ -19,6 +19,7 @@ use super::popover::Pop;
 use crate::ui::menu::{Menu, MenuExt as _};
 use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::ui::typing::one_line_tall;
 use crate::{t, tf};
 
 /// What to say when there is nothing to comment on.
@@ -103,7 +104,7 @@ impl PlanPage {
     fn send_text(
         &mut self,
         a: Action,
-        input: &Entity<InputState>,
+        input: &Entity<TextareaState>,
         text: String,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -134,7 +135,7 @@ impl PlanPage {
     fn sent(
         &mut self,
         draft: &Draft,
-        input: &Entity<InputState>,
+        input: &Entity<TextareaState>,
         text: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -164,6 +165,9 @@ impl PlanPage {
             Draft::Comment => self.comment_selection(window, cx),
             Draft::Reply(id) => self.open_thread(id, None, window, cx),
             d => {
+                if !self.pop_gives_way(window, cx) {
+                    return;
+                }
                 self.close_pop(window, cx);
                 // One box serves both: its placeholder still said to select text and comment
                 // while the person was sending the plan back (Mac mini 12/21).
@@ -216,7 +220,12 @@ impl PlanPage {
         v_flex()
             .gap_2()
             .child(div().text_xs().text_color(muted).child(hint))
-            .child(Input::new(&self.draft).id("plan-draft"))
+            .child(
+                div()
+                    .id("plan-draft")
+                    .test_support()
+                    .child(one_line_tall(&self.draft)),
+            )
             .child(
                 h_flex()
                     .gap_2()

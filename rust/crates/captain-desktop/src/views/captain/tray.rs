@@ -157,6 +157,13 @@ impl Tray {
         Some(attach::message(text, &images))
     }
 
+    /// The message `text` would make now.
+    #[must_use]
+    pub fn message(&self, text: &str) -> String {
+        let images: Vec<Saved> = self.items.iter().map(|i| i.image.clone()).collect();
+        attach::message(text, &images)
+    }
+
     /// A message back in the box: its images return here, its words to the caller.
     pub fn put_back(&mut self, message: &str, cx: &mut Context<Self>) -> String {
         let (text, images) = attach::split(message, &self.dir);

@@ -544,3 +544,20 @@ fn a_message_that_was_not_sent_comes_back_into_the_box(cx: &mut TestAppContext) 
         "the box is empty after"
     );
 }
+
+#[gpui_kit::test]
+fn an_unsent_message_survives_the_page_being_built_again(cx: &mut TestAppContext) {
+    let app = support::open(cx, with_worker("done", "exited"));
+    app.go(cx, Route::task("t_b"));
+    app.window(cx, |w, cx| {
+        w.click("term-input", cx);
+        w.input("清了多少？", cx);
+    });
+    cx.update(|cx| cx.set_global(captain_desktop::ui::language::Switched));
+    cx.run_until_parked();
+    app.window(cx, |w, cx| w.click("term-input", cx));
+    app.window(cx, |w, cx| w.press("enter", cx));
+    let sent = app.calls(cx);
+    let msg = sent.iter().find(|c| c.method == "run.send").expect("sent");
+    assert_eq!(msg.params["text"], "清了多少？");
+}

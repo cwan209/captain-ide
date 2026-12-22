@@ -22,6 +22,9 @@ pub struct TermInput {
     /// A line under the box ("发送中…", an error), set by the owner.
     pub note: Option<SharedString>,
     _sub: Subscription,
+    /// Alive while the words are kept.
+    #[allow(dead_code)]
+    kept: Option<Subscription>,
 }
 
 impl std::fmt::Debug for TermInput {
@@ -62,11 +65,17 @@ impl TermInput {
             input,
             note: None,
             _sub: sub,
+            kept: None,
         }
     }
 }
 
 impl TermInput {
+    /// Keeps what is written here under `key` for the next box with that key (`ui::kept`).
+    pub fn keep(&mut self, key: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.kept = Some(crate::ui::kept::keep(key, &self.input, window, cx));
+    }
+
     /// The trimmed message, clearing the box: for an owner's own send button. `None` when empty.
     pub fn take(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<String> {
         take(&self.input, window, cx)

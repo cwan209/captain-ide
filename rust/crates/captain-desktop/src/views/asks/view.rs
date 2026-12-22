@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use captain_client::CallOptions;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -21,9 +21,10 @@ use super::texts::Texts;
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
+use crate::ui::kept;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
-use crate::ui::typing::sends;
+use crate::ui::typing::{one_line_tall, sends};
 use crate::views::captain::links;
 use crate::views::failed;
 use crate::{t, tf};
@@ -35,10 +36,10 @@ const NOTICE_FOR: std::time::Duration = std::time::Duration::from_secs(6);
 struct Typing {
     ask_id: String,
     kind: TextKind,
-    state: Entity<InputState>,
+    state: Entity<TextareaState>,
     /// Sent and not answered yet: the box stays until it went through.
     sending: bool,
-    _sub: Subscription,
+    _subs: [Subscription; 2],
 }
 
 #[allow(missing_debug_implementations)] // holds entities
@@ -64,6 +65,11 @@ pub struct Cards {
     unfolded: HashSet<String>,
     texts: Texts,
     _subs: Vec<Subscription>,
+}
+
+/// The name a card's written words are kept under.
+fn kept_as(ask_id: &str, kind: TextKind) -> String {
+    format!("ask {ask_id} {kind:?}")
 }
 
 impl Cards {
@@ -185,6 +191,11 @@ impl Cards {
     }
 
     fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // The box says Esc cancels; nothing listened (12/22).
+        if ev.keystroke.key == "escape" && self.typing_shown(cx).is_some() {
+            cx.stop_propagation();
+            return self.cancel(cx);
+        }
         let m = &ev.keystroke.modifiers;
         if m.control || m.alt || m.platform || m.function || self.typing_shown(cx).is_some() {
             return;
@@ -285,7 +296,7 @@ impl Cards {
                     // Refused or not connected: the words stay to be sent again (12/22).
                     t.sending = false;
                     if reply.is_ok() {
-                        this.typing = None;
+                        this.close_box(cx);
                     }
                 }
                 if reply.is_ok()
@@ -354,7 +365,13 @@ impl Cards {
             TextKind::Deny => t!("理由（可以不写）", "Reason (optional)"),
             TextKind::Answer => t!("你的回答", "Your answer"),
         };
-        let state = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
+        let state = cx.new(|cx| {
+            // A pasted list or code keeps its lines (12/22).
+            TextareaState::new(window, cx)
+                .auto_grow(1, 8)
+                .submit_on_enter(true)
+                .placeholder(hint)
+        });
         let sub = cx.subscribe_in(
             &state,
             window,
@@ -365,13 +382,14 @@ impl Cards {
                 }
             },
         );
+        let kept = kept::keep(kept_as(ask_id, kind), &state, window, cx);
         window.focus(&state.read(cx).focus_handle(cx), cx);
         self.typing = Some(Typing {
             ask_id: ask_id.to_owned(),
             kind,
             state,
             sending: false,
-            _sub: sub,
+            _subs: [sub, kept],
         });
         cx.notify();
     }
@@ -387,7 +405,7 @@ impl Cards {
                 let ask = t.ask_id.clone();
                 self.send(send, None, Some(ask), cx);
             }
-            None => self.typing = None,
+            None => self.close_box(cx),
         }
         cx.notify();
     }
@@ -410,8 +428,15 @@ impl Cards {
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
-        self.typing = None;
+        self.close_box(cx);
         cx.notify();
+    }
+
+    /// Closes the box with its words sent or dropped.
+    fn close_box(&mut self, cx: &mut Context<Self>) {
+        if let Some(t) = self.typing.take() {
+            kept::forget(&kept_as(&t.ask_id, t.kind), cx);
+        }
     }
 
     /// One of a card's buttons; its key shows on hover, not in the label (Luke 12/21). Not while
@@ -531,7 +556,7 @@ impl Cards {
                             "Write a reason or answer; Enter sends"
                         ))
                         .flex_1()
-                        .child(Input::new(&t.state)),
+                        .child(one_line_tall(&t.state)),
                 )
                 .child(
                     parts::secondary(

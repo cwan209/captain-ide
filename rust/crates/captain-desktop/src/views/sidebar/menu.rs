@@ -18,6 +18,7 @@ use crate::ui::tone::Tone;
 use crate::views::settings::browser::{self, Open};
 use crate::views::settings::{Settings, config_path};
 use crate::views::task::editor;
+use crate::views::task::form_state::{FormSend, Tell};
 use crate::views::task::forms_view::{Send, open_child, open_edit, open_pick, open_rerun};
 use crate::views::task::leftovers_view;
 use crate::views::task::menu::Item;
@@ -53,13 +54,17 @@ pub fn pick(
     };
     let (say2, store2) = (say.clone(), store.clone());
     let send: Send = Rc::new(move |calls, window, cx| {
-        run(say2.clone(), store2.clone(), calls, window, cx);
+        run(say2.clone(), store2.clone(), calls, None, window, cx);
+    });
+    let (say2, store2) = (say.clone(), store.clone());
+    let form: FormSend = Rc::new(move |calls, tell, window, cx| {
+        run(say2.clone(), store2.clone(), calls, Some(tell), window, cx);
     });
     match action(&data, &n, item) {
-        Action::Calls(calls) => run(say.clone(), store.clone(), calls, window, cx),
-        Action::Form(Form::Rerun) => open_rerun(&data, &n, send, window, cx),
-        Action::Form(Form::Child) => open_child(&n, send, window, cx),
-        Action::Form(Form::Edit) => open_edit(&n, send, window, cx),
+        Action::Calls(calls) => run(say.clone(), store.clone(), calls, None, window, cx),
+        Action::Form(Form::Rerun) => open_rerun(store, &n, form, window, cx),
+        Action::Form(Form::Child) => open_child(&n, form, window, cx),
+        Action::Form(Form::Edit) => open_edit(store, &n, form, window, cx),
         Action::Form(Form::Repo) => open_repo(&data, &n, send, window, cx),
         Action::Pick(p) => open_pick(&data, &n, p, send, window, cx),
         Action::OpenBrowser => {
@@ -68,7 +73,7 @@ pub fn pick(
                 Open::Call(c) => {
                     say(browser::opening().to_owned(), false, cx);
                     let call = Call::new(c.method, c.params, browser::opened());
-                    run(say.clone(), store.clone(), vec![call], window, cx);
+                    run(say.clone(), store.clone(), vec![call], None, window, cx);
                 }
                 Open::Headless(why) => say(why, false, cx),
             }
@@ -93,20 +98,42 @@ pub fn pick(
     }
 }
 
-fn run(say: Say, store: Entity<Store>, calls: Vec<Call>, window: &Window, cx: &mut App) {
+/// `tell`: the form that asked, still open until this worked.
+fn run(
+    say: Say,
+    store: Entity<Store>,
+    calls: Vec<Call>,
+    tell: Option<Tell>,
+    window: &Window,
+    cx: &mut App,
+) {
     let window = window.window_handle();
     let task = outcome(&store, calls, cx);
-    cx.spawn(async move |cx| match task.await {
-        Outcome::Notice(text, tone) => cx.update(|cx| say(text, tone == Tone::NeedsYou, cx)),
-        Outcome::Leftovers(left, call) => {
-            let _ = cx.update_window(window, |_, window, cx| {
-                let send: Send = Rc::new(move |calls, window, cx| {
-                    run(say.clone(), store.clone(), calls, window, cx);
-                });
-                leftovers_view::open(left, &call, send, window, cx);
-            });
+    cx.spawn(async move |cx| {
+        let outcome = task.await;
+        if let Some(tell) = tell {
+            let how = match &outcome {
+                Outcome::Notice(why, Tone::NeedsYou) => Err(why.clone()),
+                _ => Ok(()),
+            };
+            let failed = how.is_err();
+            let shown = cx.update_window(window, |_, window, cx| tell(how, window, cx));
+            if failed && shown.unwrap_or(false) {
+                return;
+            }
         }
-        Outcome::Quiet => {}
+        match outcome {
+            Outcome::Notice(text, tone) => cx.update(|cx| say(text, tone == Tone::NeedsYou, cx)),
+            Outcome::Leftovers(left, call) => {
+                let _ = cx.update_window(window, |_, window, cx| {
+                    let send: Send = Rc::new(move |calls, window, cx| {
+                        run(say.clone(), store.clone(), calls, None, window, cx);
+                    });
+                    leftovers_view::open(left, &call, send, window, cx);
+                });
+            }
+            Outcome::Quiet => {}
+        }
     })
     .detach();
 }

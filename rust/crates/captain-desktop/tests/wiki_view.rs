@@ -254,3 +254,37 @@ fn the_breadcrumb_names_the_page_by_its_title(cx: &mut TestAppContext) {
         assert_eq!(w.find("crumb-3").label(), Some("新决定"));
     });
 }
+
+/// Switching the language builds the page again; a half-edited page went with the old one (12/22).
+#[gpui_kit::test]
+fn an_unsaved_edit_survives_the_page_being_built_again(cx: &mut TestAppContext) {
+    let again = |cx: &mut TestAppContext| {
+        cx.update(|cx| cx.set_global(captain_desktop::ui::language::Switched));
+        cx.run_until_parked();
+    };
+    let app = open(cx, Some(W2));
+    app.window(cx, |w, cx| w.click("wiki-edit", cx));
+    app.window(cx, |w, cx| w.input("再加一句。", cx));
+    again(cx);
+    // Someone saved meanwhile: the first save must still be refused, not replace theirs.
+    cx.update(|cx| {
+        app.store
+            .update(cx, |s, _| s.answer_with(edit_answer(true)));
+    });
+    app.window(cx, |w, cx| w.click("wiki-save", cx));
+    let edit = app.calls(cx).into_iter().rfind(|c| c.method == "wiki.edit");
+    let edit = edit.expect("still editing").params;
+    assert_eq!(edit["expectVersion"], json!(1));
+    assert!(edit["body"].as_str().unwrap().contains("再加一句。"));
+    // Built again after that: their version and the warning are still there.
+    again(cx);
+    app.window(cx, |w, _| {
+        let notice = w.find("wiki-notice").label().unwrap_or("").to_owned();
+        assert!(notice.starts_with("别人刚改过这页"), "{notice}");
+        assert!(w.try_find("wiki-theirs").is_some());
+    });
+    // A cancelled edit does not come back.
+    app.window(cx, |w, cx| w.click("wiki-cancel", cx));
+    again(cx);
+    app.window(cx, |w, _| assert!(w.try_find("wiki-save").is_none()));
+}

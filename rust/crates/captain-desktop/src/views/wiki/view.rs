@@ -13,6 +13,7 @@ use gpui_kit::{
 use serde_json::{Value, json};
 
 use super::edit::{Draft, Saved};
+use super::kept::Kept;
 use super::model::{
     Item, Shown, Target, author_label, link_groups, list_call, list_items, search_items, shown,
     superseded_banner,
@@ -50,7 +51,13 @@ pub struct WikiView {
     notice: Option<SharedString>,
     /// After a crossed save: the newer version someone else saved, shown under the editor.
     theirs: Option<Entity<TextViewState>>,
+    /// Keeps the draft as it is typed, while editing.
+    typing: Option<Subscription>,
     _subs: Vec<Subscription>,
+}
+
+fn crossed_notice() -> SharedString {
+    t!("别人刚改过这页，他们的版本在下面。你的文字还在；再点保存会用你的文字替换他们的版本。", "Someone just changed this page; their version is below. Your text is still here; clicking Save again replaces their version with yours.").into()
 }
 
 impl WikiView {
@@ -94,8 +101,10 @@ impl WikiView {
             editing: None,
             notice: None,
             theirs: None,
+            typing: None,
             _subs: subs,
         };
+        this.resume(window, cx);
         this.load_list(cx);
         this.load_page(cx);
         this
@@ -126,9 +135,10 @@ impl WikiView {
         self.error = None;
         self.notice.take_if(|n| was_offline(n));
         self.load_list(cx);
-        if self.editing.is_none() {
+        if self.editing.is_none() || self.shown.is_none() {
             self.load_page(cx);
-        } else if self.theirs.is_some() {
+        }
+        if self.theirs.is_some() {
             // Already crossed: "their version" must be the latest, not the one from the first
             // conflict. Without a conflict the base stays, so a newer save still comes back as one.
             self.rebase(cx);
@@ -209,20 +219,64 @@ impl WikiView {
             return;
         };
         let draft = Draft::of(&s.page);
-        let body = draft.text.clone();
-        let text = cx.new(|cx| TextareaState::new(window, cx).default_value(body));
-        // Typing goes straight into the body.
-        text.update(cx, |s, cx| s.focus(window, cx));
-        self.editing = Some((draft, text));
         self.notice = None;
         self.theirs = None;
+        let text = self.edit(draft, window, cx);
+        // Typing goes straight into the body.
+        text.update(cx, |s, cx| s.focus(window, cx));
         cx.notify();
     }
 
-    fn cancel_edit(&mut self, cx: &mut Context<Self>) {
+    fn edit(
+        &mut self,
+        draft: Draft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TextareaState> {
+        let body = draft.text.clone();
+        let text = cx.new(|cx| TextareaState::new(window, cx).default_value(body));
+        self.typing = Some(cx.observe(&text, |this, _, cx| this.keep(cx)));
+        self.editing = Some((draft, text.clone()));
+        text
+    }
+
+    /// Opens the editor again on a draft whose page was built anew meanwhile.
+    fn resume(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Kept { draft, crossed }) = self.slug.as_deref().and_then(|s| Kept::of(s, cx))
+        else {
+            return;
+        };
+        self.edit(draft, window, cx);
+        if crossed {
+            // Saving now would replace their version: say so and show it, as before.
+            self.notice = Some(crossed_notice());
+            self.rebase(cx);
+        }
+    }
+
+    fn keep(&self, cx: &mut Context<Self>) {
+        let (Some(slug), Some((draft, text))) = (&self.slug, &self.editing) else {
+            return;
+        };
+        let mut draft = draft.clone();
+        draft.text = text.read(cx).value().to_string();
+        let crossed = self.theirs.is_some();
+        Kept { draft, crossed }.keep(slug, cx);
+    }
+
+    /// The editor closes: saved, cancelled or nothing changed.
+    fn close_editor(&mut self, cx: &mut Context<Self>) {
+        self.typing = None;
         self.editing = None;
-        self.notice = None;
         self.theirs = None;
+        if let Some(slug) = &self.slug {
+            Kept::forget(slug, cx);
+        }
+    }
+
+    fn cancel_edit(&mut self, cx: &mut Context<Self>) {
+        self.close_editor(cx);
+        self.notice = None;
         // The page may have moved on while editing (a conflict says it did).
         self.load_page(cx);
         cx.notify();
@@ -234,7 +288,7 @@ impl WikiView {
         };
         draft.text = text.read(cx).value().to_string();
         let Some(call) = draft.save_call() else {
-            self.editing = None;
+            self.close_editor(cx);
             self.notice = Some(t!("没有改动", "No changes").into());
             cx.notify();
             return;
@@ -245,16 +299,12 @@ impl WikiView {
             };
             match draft.on_save(reply) {
                 Saved::Ok => {
-                    this.editing = None;
-                    this.theirs = None;
+                    this.close_editor(cx);
                     this.notice = Some(t!("已保存", "Saved").into());
                     this.load_page(cx);
                 }
                 Saved::Conflict => {
-                    this.notice = Some(
-                        t!("别人刚改过这页，他们的版本在下面。你的文字还在；再点保存会用你的文字替换他们的版本。", "Someone just changed this page; their version is below. Your text is still here; clicking Save again replaces their version with yours.")
-                            .into(),
-                    );
+                    this.notice = Some(crossed_notice());
                     this.rebase(cx);
                 }
                 Saved::Refused(why) => {
@@ -275,6 +325,7 @@ impl WikiView {
                 draft.rebase(&s.page);
                 let body = super::model::readable_body(&s.page.body);
                 this.theirs = Some(cx.new(|cx| TextViewState::markdown(&body, cx)));
+                this.keep(cx);
             }
         });
     }
