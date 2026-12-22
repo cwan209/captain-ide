@@ -22,6 +22,7 @@ pub use unanswered::to_send_again;
 pub use work::{RETRY, command};
 
 use crate::store::model::Ask;
+use crate::views::problem;
 
 /// What a button on such a card does, besides leaving it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,6 +68,9 @@ fn between<'a>(s: &'a str, from: &str, to: &str) -> Option<&'a str> {
 
 /// A reason in one line: git and gh answer in several, with blank ones between.
 fn reason(s: &str) -> String {
+    if let Some(known) = problem::in_text(s) {
+        return known.trim_end_matches('.').to_owned();
+    }
     let lines: Vec<&str> = s.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     lines.join(" ").trim_end_matches('.').to_owned()
 }
