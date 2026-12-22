@@ -10,7 +10,7 @@ No worker runs, so both builds judge exactly the same files. Stops only the daem
 import argparse, collections, concurrent.futures as cf, json, os, pathlib, signal, subprocess, sys, time
 
 NAMES = "abcdefgh"
-EIGHT = {f"{c}.txt": f"This is file {c}. It holds one sentence.\n" for c in NAMES}
+EIGHT = {f"{c}.txt": f"This is file {c}.\n" for c in NAMES}
 PLANETS = {f"{p}.md": f"# {p.title()}\n\n{p.title()} is a planet of the Solar System that orbits the Sun.\n"
            for p in ("mercury", "venus", "earth", "mars", "jupiter")}
 # expect: "pass", or "miss" (anything but pass).
