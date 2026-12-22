@@ -4,6 +4,7 @@
 
 use serde_json::{Value, json};
 
+use super::daemon_text::{self, Next, Said};
 use super::wording;
 use crate::store::model::{Ask, Data, Node};
 use crate::views::Call;
@@ -143,6 +144,8 @@ pub struct Card {
     pub ask_id: String,
     pub task_id: Option<String>,
     pub kind: Kind,
+    /// The heading: the kind's, or what went wrong on one of the daemon's own cards.
+    pub label: &'static str,
     /// The task's name; an ask outside any task is Captain's.
     pub title: String,
     /// The main task and the parents above the task, outermost first (empty on a main task).
@@ -162,14 +165,20 @@ pub fn cards(d: &Data) -> Vec<Card> {
 pub fn card(d: &Data, a: &Ask) -> Card {
     let kind = Kind::of(d, a);
     let node = a.task_id.as_deref().and_then(|t| d.node(t));
+    let said = daemon_text::said(a);
+    let buttons = match &said {
+        Some(s) => said_buttons(d, a, s, node),
+        None => buttons(d, a, kind, node),
+    };
     Card {
         ask_id: a.id.clone(),
         task_id: a.task_id.clone(),
         kind,
+        label: said.as_ref().map_or_else(|| kind.label(), |s| s.label),
         title: node.map_or_else(|| "Captain".to_owned(), |n| n.title.clone()),
         path: node.map(|n| path(d, n)).unwrap_or_default(),
-        body: body(a, kind, node),
-        buttons: buttons(d, a, kind, node),
+        body: said.map_or_else(|| body(a, kind, node), |s| vec![s.text]),
+        buttons,
     }
 }
 
@@ -426,19 +435,110 @@ fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
     }
 }
 
+/// What the person can do about one of the daemon's own cards. A call that settles the matter
+/// closes the card with it.
+fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) -> Vec<Button> {
+    let close = Call::new("ask.dismiss", json!({"id": a.id}));
+    let dismiss = button(
+        'x',
+        t!("不处理", "Dismiss"),
+        Act::Call(send(
+            t!("不处理", "Dismiss"),
+            "ask.dismiss",
+            close.params.clone(),
+        )),
+    );
+    let open = node.map(|n| {
+        button(
+            'o',
+            t!("打开任务", "Open task"),
+            Act::OpenTask(n.id.clone()),
+        )
+    });
+    // Starts a paid run: a stray key must not.
+    let paid = |key, label: &'static str, method, params| Button {
+        twice: true,
+        ..button(
+            key,
+            label,
+            Act::Call(Send {
+                after: Some(close.clone()),
+                ..send(label, method, params)
+            }),
+        )
+    };
+    match said.next {
+        Next::Decide => buttons(d, a, Kind::Permission, node),
+        Next::Terminal => buttons(d, a, Kind::TerminalPermission, node),
+        Next::YesNo => vec![
+            Button {
+                twice: true,
+                ..answer_with(a, 'y', t!("允许", "Allow"), "yes")
+            },
+            answer_with(a, 'n', t!("不允许", "Don't allow"), "no"),
+        ],
+        Next::Start { leader } => {
+            let leads = a.run_id.as_ref().and_then(|r| d.runs.get(r));
+            let leader = leader || leads.is_some_and(|r| r.role == "leader");
+            let start = node.map(|n| {
+                let params = if leader {
+                    json!({"taskId": n.id, "role": "leader"})
+                } else {
+                    json!({"taskId": n.id})
+                };
+                paid('r', t!("重试", "Try again"), "run.start", params)
+            });
+            start.into_iter().chain(open).chain([dismiss]).collect()
+        }
+        Next::Verify => node
+            .map(|n| {
+                let params = json!({"id": n.id});
+                paid('t', t!("重新验收", "Verify again"), "task.verify", params)
+            })
+            .into_iter()
+            .chain(open)
+            .chain([dismiss])
+            .collect(),
+        Next::OpenTask => {
+            // Only an ask about a run has someone to read an answer.
+            let label = if a.kind == "question" {
+                t!("回答", "Answer")
+            } else {
+                t!("给它留话", "Leave it a note")
+            };
+            let answer = a
+                .run_id
+                .as_ref()
+                .map(|_| button('a', label, Act::Text(TextKind::Answer)));
+            let (first, second) = if a.kind == "question" {
+                (answer, open)
+            } else {
+                (open, answer)
+            };
+            first.into_iter().chain(second).chain([dismiss]).collect()
+        }
+    }
+}
+
+/// A button that answers the ask with `text`, as if typed.
+fn answer_with(a: &Ask, key: char, label: impl Into<String>, text: &str) -> Button {
+    let label = label.into();
+    button(
+        key,
+        label.clone(),
+        Act::Call(send(
+            tf!("回答「{}」", "Answer “{}”", label),
+            "ask.answer",
+            json!({"id": a.id, "text": text}),
+        )),
+    )
+}
+
 /// The answers the asker offered, keys 1–4: a click answers with that text, as if typed.
 fn option_buttons(a: &Ask) -> impl Iterator<Item = Button> + '_ {
-    ('1'..='4').zip(&a.options).map(|(key, o)| {
-        button(
-            key,
-            o.clone(),
-            Act::Call(send(
-                tf!("回答「{}」", "Answer “{}”", o),
-                "ask.answer",
-                json!({"id": a.id, "text": o}),
-            )),
-        )
-    })
+    ('1'..='4')
+        .zip(&a.options)
+        .map(|(key, o)| answer_with(a, key, o.clone(), o))
 }
 
 /// A worker that stopped without handing over: hand the task to the verifier, answer the worker,
