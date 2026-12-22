@@ -40,7 +40,7 @@ impl TrialPage {
         eval_total: Option<u32>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let ticked = self.state.compared().contains(&0);
+        let ticked = self.state.compare.ticks().contains(&0);
         let (verdict, vl) = verdict(b);
         let whose = whose_check(b, eval_total);
         let sha: String = b.sha.chars().take(7).collect();

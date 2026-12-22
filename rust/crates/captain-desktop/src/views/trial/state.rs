@@ -5,7 +5,7 @@
 use captain_protocol::CaptainError;
 use serde_json::Value;
 
-use super::diff::DiffView;
+use super::diff::{Compare, Mode};
 use super::labels::{best, model_effort};
 use super::launch::{Spec, daemon_refusal, refusal, split_variants};
 use super::model::{Estimate, Presets, Stats, TrialItem, TrialView, list_items, parse};
@@ -61,7 +61,7 @@ pub struct TrialState {
     pub presets: Option<Presets>,
     pub stats: Option<Stats>,
     pub launch: Option<Launch>,
-    pub diff: Option<DiffView>,
+    pub compare: Compare,
     stop_armed: bool,
     pub notice: Option<Notice>,
     /// The list could not be read.
@@ -154,7 +154,7 @@ impl TrialState {
             return Vec::new();
         };
         self.chosen = Some(id.clone());
-        self.diff = None;
+        self.compare = Compare::default();
         self.picking = None;
         self.stop_armed = false;
         vec![Req::Show { trial: id }]
@@ -235,73 +235,44 @@ impl TrialState {
         self.launch = None;
     }
 
-    /// One variant against its base.
-    pub fn diff_base(&mut self, variant: u32) -> Vec<Req> {
-        self.open_diff(variant, None)
-    }
-
-    /// The variants ticked for comparing: the open diff's one or two sides.
-    #[must_use]
-    pub fn compared(&self) -> Vec<u32> {
-        self.diff
-            .as_ref()
-            .map(|d| std::iter::once(d.a).chain(d.b).collect())
-            .unwrap_or_default()
-    }
-
-    /// Ticks or unticks a card for comparing: one variant ticked diffs it against its base, two
-    /// diff each other, a variant with #0 (the task's own work) diffs it against that work; a
-    /// third tick replaces the older of the two. #0 alone has nothing to diff yet.
+    /// Ticks or unticks a card for comparing. The first variant ticked is set beside the task's
+    /// own work when there is any: that is what it would replace.
     pub fn compare(&mut self, variant: u32) -> Vec<Req> {
-        let mut set = self.compared();
-        if let Some(at) = set.iter().position(|v| *v == variant) {
-            set.remove(at);
-        } else {
-            if set.len() == 2 {
-                set.remove(0);
-            }
-            set.push(variant);
+        let own = self.shown.as_ref().is_some_and(|t| t.baseline.is_some());
+        if own && variant != 0 && self.compare.ticks().is_empty() {
+            self.compare.tick(0);
         }
-        match set.as_slice() {
-            [0] => {
-                self.diff = Some(DiffView {
-                    a: 0,
-                    ..DiffView::default()
-                });
-                Vec::new()
-            }
-            [a] => self.open_diff(*a, None),
-            [0, b] | [b, 0] => self.open_diff(*b, Some(0)),
-            [a, b] => self.open_diff(*a, Some(*b)),
-            _ => {
-                self.diff = None;
-                Vec::new()
-            }
-        }
+        self.compare.tick(variant);
+        self.compare_reads()
     }
 
-    fn open_diff(&mut self, a: u32, b: Option<u32>) -> Vec<Req> {
+    pub fn compare_mode(&mut self, mode: Mode) -> Vec<Req> {
+        self.compare.set_mode(mode);
+        self.compare_reads()
+    }
+
+    /// Opens a file in the comparison.
+    pub fn compare_file(&mut self, path: &str) -> Vec<Req> {
+        self.compare.open(path);
+        self.compare_reads()
+    }
+
+    /// The reads the comparison on screen still needs.
+    pub(super) fn compare_reads(&mut self) -> Vec<Req> {
         let Some(t) = &self.shown else {
             return Vec::new();
         };
-        let trial = t.trial.clone();
-        self.diff = Some(DiffView {
-            title: DiffView::title(a, b),
-            a,
-            b,
-            pending: 1,
-            ..DiffView::default()
-        });
-        vec![Req::Diff {
-            trial,
-            a,
-            b,
-            path: None,
-        }]
-    }
-
-    pub fn close_diff(&mut self) {
-        self.diff = None;
+        let (trial, task) = (t.trial.clone(), t.task.clone());
+        self.compare
+            .wants()
+            .into_iter()
+            .map(|(of, path)| Req::Diff {
+                trial: trial.clone(),
+                task: task.clone(),
+                of,
+                path,
+            })
+            .collect()
     }
 
     /// The reason the pick box starts with: the suggestion's, else empty.
@@ -477,7 +448,7 @@ impl TrialState {
     }
 
     pub(super) fn after_write(&mut self) -> Vec<Req> {
-        self.diff = None;
+        self.compare = Compare::default();
         let mut out = vec![Req::Presets];
         out.extend(self.read_list());
         out
@@ -505,6 +476,10 @@ impl TrialState {
         }
         if self.picking.as_ref().is_some_and(|p| p.trial != t.trial) {
             self.picking = None;
+        }
+        // Variant numbers repeat in every trial: what was read for another one is not this one's.
+        if self.shown.as_ref().is_some_and(|old| old.trial != t.trial) {
+            self.compare = Compare::default();
         }
         self.shown = Some(t);
         if moved {
