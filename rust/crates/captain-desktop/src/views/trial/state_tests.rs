@@ -6,7 +6,7 @@ use super::req::Req;
 use super::state::{Notice, TrialState};
 
 #[allow(clippy::unnecessary_wraps)]
-fn ok(v: Value) -> Result<Value, CaptainError> {
+pub(super) fn ok(v: Value) -> Result<Value, CaptainError> {
     Ok(v)
 }
 
@@ -16,7 +16,7 @@ fn presets() -> Value {
            "presets": {"quick": {"variants": ["haiku", "sonnet"], "verifier": "commands", "budgetUsd": 1.0}}})
 }
 
-fn show(state: &str) -> Value {
+pub(super) fn show(state: &str) -> Value {
     json!({"trial": "tr_2", "task": "t_1", "state": state, "budgetUsd": 1.0, "spentUsd": 0.3,
            "verifier": "commands", "variants": [
              {"variant": 1, "model": "haiku", "outcome": "finished", "costUsd": 0.1,
@@ -26,7 +26,7 @@ fn show(state: &str) -> Value {
 }
 
 /// A leaf with two trials, the newest shown.
-fn opened() -> TrialState {
+pub(super) fn opened() -> TrialState {
     let mut s = TrialState::default();
     let reqs = s.open("t_1", true);
     assert_eq!(reqs, [Req::Presets, Req::List { task: "t_1".into() }]);
@@ -144,51 +144,6 @@ fn parents_and_bad_typed_variants_are_refused() {
     assert!(leaf.eval_custom("opus", None, 0.0).is_err());
     let r = leaf.eval_custom("opus:high", Some("claude".into()), 2.0);
     assert!(matches!(r.as_deref(), Ok([Req::Estimate { .. }])));
-}
-
-#[test]
-fn diff_two_variants_file_by_file() {
-    let mut s = opened();
-    // One ticked diffs it against its base; a second tick diffs the two.
-    assert_eq!(s.compare(1).len(), 1);
-    assert_eq!(s.compared(), [1]);
-    let list = s.compare(2);
-    let want = Req::Diff {
-        trial: "tr_2".into(),
-        a: 1,
-        b: Some(2),
-        path: None,
-    };
-    assert_eq!(list, std::slice::from_ref(&want));
-    assert_eq!(list[0].params(), json!({"trialId": "tr_2", "a": 1, "b": 2}));
-    let files = json!({"files": [
-        {"path": "a.rs", "status": "modified", "additions": 3, "deletions": 1},
-        {"path": "logo.png", "status": "added", "binary": true}]});
-    let parts = s.reply(&want, ok(files));
-    let part = Req::Diff {
-        trial: "tr_2".into(),
-        a: 1,
-        b: Some(2),
-        path: Some("a.rs".into()),
-    };
-    assert_eq!(parts, std::slice::from_ref(&part));
-    assert!(!s.diff.as_ref().is_some_and(super::diff::DiffView::ready));
-    s.reply(&part, ok(json!({"patch": "@@ -1 +1 @@\n-x\n+y\n"})));
-    let d = s.diff.clone().unwrap_or_default();
-    assert!(d.ready());
-    assert_eq!(d.title, "#1 ↔ #2");
-    assert_eq!(d.files[0].patch.as_deref(), Some("@@ -1 +1 @@\n-x\n+y\n"));
-    assert_eq!(d.files[1].patch, None);
-    assert_eq!(s.compared(), [1, 2]);
-    // Unticking one leaves the other against its base; unticking that closes the diff.
-    s.compare(1);
-    assert_eq!(s.compared(), [2]);
-    assert!(s.compare(2).is_empty() && s.diff.is_none());
-    // A third tick replaces the older of two.
-    s.compare(1);
-    s.compare(2);
-    s.compare(3);
-    assert_eq!(s.compared(), [2, 3]);
 }
 
 #[test]
@@ -339,32 +294,6 @@ fn spend_moving_reads_the_daily_total_again() {
     more["variants"][0]["verify"] =
         json!({"commands": "pass", "verdict": "pass", "passed": 2, "total": 2});
     assert_eq!(s.reply(&show_req, ok(more)), [Req::Presets]);
-}
-
-#[test]
-fn ticking_the_original_compares_a_variant_with_the_tasks_own_work() {
-    let mut s = opened();
-    // #0 alone: ticked, nothing to read yet.
-    assert!(s.compare(0).is_empty());
-    assert_eq!(s.compared(), [0]);
-    let reqs = s.compare(2);
-    assert_eq!(
-        reqs,
-        [Req::Diff {
-            trial: "tr_2".into(),
-            a: 2,
-            b: Some(0),
-            path: None,
-        }]
-    );
-    assert_eq!(s.compared(), [2, 0]);
-    assert_eq!(
-        s.diff.as_ref().map(|d| d.title.as_str()),
-        Some("#2 ↔ #0 原来的")
-    );
-    s.compare(2);
-    assert_eq!(s.compared(), [0]);
-    assert!(s.compare(0).is_empty() && s.diff.is_none());
 }
 
 #[test]
