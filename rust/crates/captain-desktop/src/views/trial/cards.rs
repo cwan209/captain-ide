@@ -209,7 +209,7 @@ impl TrialPage {
                         d.child(
                             b.compact()
                                 .disabled(self.state.busy.is_some())
-                                .on_click(cx.listener(move |p, _, w, cx| p.start_pick(n, w, cx))),
+                                .on_click(cx.listener(move |p, _, _, cx| p.pick(n, cx))),
                         )
                     }),
             )

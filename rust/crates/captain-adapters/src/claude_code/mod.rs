@@ -183,8 +183,8 @@ impl Adapter for ClaudeCode {
         recall::input_state(log, text)
     }
 
-    fn was_read(&self, log: &str, text: &str, since: &str) -> Option<bool> {
-        recall::was_read(log, text, since)
+    fn message_state(&self, log: &str, text: &str, since: &str) -> crate::types::InputState {
+        recall::message_state(log, text, since)
     }
 
     fn pulled_back(&self, log: &str) -> Vec<String> {
