@@ -11,20 +11,20 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use captain_core::domains::tasks::LogParams;
-use captain_core::domains::worktrees::MergedParams;
 use captain_core::{AskKind, CreateAskParams, Task, TaskIntent, TaskTreeParams, VerdictResult};
 use captain_protocol::CaptainError;
 use regex::Regex;
 
 use super::cmd::{GhOptions, GitOptions, git, run_gh};
 use super::integration::finished;
-use super::land::{Landing, has_no_origin, land};
-use super::worktrees::{Worktrees, branch_of};
+use super::land::has_no_origin;
+use super::worktrees::{Locks, Worktrees, branch_of};
 use crate::bus::Subscription;
 use crate::config::DaemonConfig;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::subscriptions::pr_links::record_pr;
 use crate::domains::subscriptions::service::Observed;
+use crate::domains::verify::in_flight::InFlightFile;
 use crate::domains::workspace_config::{self, PullRequestMode};
 use crate::events::Committed;
 use crate::run_control::short_id;
@@ -32,6 +32,7 @@ use crate::runtime::Runtime;
 use crate::store::Store;
 use units::Base;
 
+mod landing;
 mod open_pr;
 mod stack;
 mod units;
@@ -59,6 +60,10 @@ pub struct ShipTrees {
     store: Arc<Store>,
     worktrees: Arc<Worktrees>,
     in_flight: Mutex<HashSet<String>>,
+    /// One landing at a time per repository (`landing.rs`).
+    landing: Locks,
+    /// Landings under way, for the next daemon to finish.
+    saved: InFlightFile,
     sub: Mutex<Option<Subscription>>,
 }
 
@@ -84,11 +89,14 @@ pub fn auto_pr(config: &DaemonConfig) -> PullRequestMode {
 impl ShipTrees {
     #[must_use]
     pub fn new(rt: Arc<Runtime>, store: Arc<Store>, worktrees: Arc<Worktrees>) -> Arc<Self> {
+        let saved = InFlightFile::named(&rt.config.home, "landing-in-flight.json");
         Arc::new(Self {
             rt,
             store,
             worktrees,
             in_flight: Mutex::default(),
+            landing: Mutex::default(),
+            saved,
             sub: Mutex::new(None),
         })
     }
@@ -151,7 +159,7 @@ impl ShipTrees {
             return Ok(None);
         }
         if has_no_origin(&self.worktrees, repo_p).await {
-            self.landed(task, land(&self.worktrees, repo_p, &branch, base).await)?;
+            self.land_tree(task, repo_p, &branch, base).await?;
             return Ok(None);
         }
         if let Err(why) = self.push_branch(repo_p, &branch).await {
@@ -262,8 +270,7 @@ impl ShipTrees {
                     )?;
                     // A subtask lands with its whole tree.
                     if task.parent_id.is_none() {
-                        let landing = land(&self.worktrees, repo_p, branch, &base.branch).await;
-                        self.landed(task, landing)?;
+                        self.land_tree(task, repo_p, branch, &base.branch).await?;
                     }
                     return Ok(None);
                 }
@@ -335,23 +342,6 @@ impl ShipTrees {
             .filter(|s| !s.trim().is_empty())
             .collect::<Vec<_>>()
             .join("\n\n"))
-    }
-
-    fn landed(&self, task: &Task, landing: Landing) -> Result<(), CaptainError> {
-        match landing {
-            Landing::Merged(note, sha) => {
-                // The branch is on the default branch now, as a merge into a parent records
-                // (a trial re-pick checks this before it swaps the branch).
-                let p = MergedParams {
-                    task_id: task.id.clone(),
-                    merged_sha: sha,
-                };
-                self.store
-                    .command_as("system", |c, ctx| c.worktree_merged(ctx, &p))?;
-                self.note(&task.id, note)
-            }
-            Landing::Blocked(why) => self.ask(task, &why),
-        }
     }
 
     fn note(&self, id: &str, text: String) -> Result<(), CaptainError> {
@@ -434,6 +424,10 @@ impl Domain for ShipTrees {
         let me = Arc::clone(&self);
         let sub = self.rt.bus.on(move |c: &Committed| me.on_committed(c));
         *self.sub.lock().unwrap_or_else(PoisonError::into_inner) = Some(sub);
+        let pending = self.saved.load();
+        if !pending.is_empty() {
+            tokio::spawn(Arc::clone(&self).finish_landings(pending.into_keys().collect()));
+        }
         Box::pin(async { Ok(()) })
     }
 
