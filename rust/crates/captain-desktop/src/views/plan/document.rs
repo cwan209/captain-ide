@@ -127,8 +127,15 @@ impl Document {
                 .iter()
                 .map(|r| (*r == Row::Tasks).then(|| self.in_table.clone()))
                 .collect();
+            // The list holds on to the row at its top: rows that came in above it, or into a list
+            // drawn while empty, left the page at its end (Mac mini 12/23).
+            let top = self.list.logical_scroll_top();
+            let at_top = top.item_ix == 0 && top.offset_in_item <= px(0.);
             self.list
                 .splice_focusable(start..self.rows.len() - end, focus);
+            if at_top {
+                self.list.scroll_to(ListOffset::default());
+            }
         }
         self.rows = rows;
         for (at, row) in self.rows.iter().enumerate() {
