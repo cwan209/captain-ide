@@ -177,3 +177,112 @@ fn a_tasks_done_when_and_code_open_on_a_click(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(shows(cx), [true, true]);
 }
+
+/// Mac mini 12/23: a leader answers and settles in one go, and the answer went to the end of the
+/// page, folded to what the person had asked.
+#[gpui_kit::test]
+fn a_settled_comment_stays_at_its_words_with_its_answer(cx: &mut TestAppContext) {
+    let (handle, page, _) = open_demo(1200., 2400., cx);
+    cx.update(|cx| {
+        page.update(cx, |p, cx| {
+            let mut d = p.data.clone();
+            d.threads[0].state = "resolved".into();
+            p.show(d, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let card = "plan-card-ct_00000000000000000000000000000001";
+        let card = window.find(card).bounds();
+        assert!(card.top() >= window.find("plan-goal").bounds().bottom());
+        assert!(card.bottom() <= window.find("plan-decision-0").bounds().top());
+        let answer = "plan-answer-ct_00000000000000000000000000000001";
+        assert!(window.try_find(answer).is_some(), "how it ended");
+    })
+    .unwrap();
+}
+
+/// Mac mini 12/23: the card went back to how it was at once, and nothing showed what was picked.
+#[gpui_kit::test]
+fn a_pick_stays_until_the_plan_comes_back(cx: &mut TestAppContext) {
+    let (handle, page, _) = open_demo(1200., 2400., cx);
+    let ask = cx.update(|cx| page.read(cx).data.reviews[0].clone());
+    cx.update(|cx| {
+        page.update(cx, |p, cx| {
+            let choice = p.parts().unwrap().decisions[1].choice.clone();
+            p.swap(&choice, cx);
+            p.hand_over(cx);
+            assert_eq!(p.swapped(), 1);
+        });
+    });
+    cx.run_until_parked();
+    let show = |id: &str, cx: &mut TestAppContext| {
+        let mut ask = ask.clone();
+        ask.id = id.into();
+        cx.update(|cx| {
+            page.update(cx, |p, cx| {
+                let mut d = p.data.clone();
+                d.reviews = vec![ask];
+                p.show(d, cx);
+                p.swapped()
+            })
+        })
+    };
+    assert_eq!(show(&ask.id, cx), 1, "a late read of the old review");
+    assert_eq!(show("ask_next", cx), 0, "submitted again");
+    let _ = handle;
+}
+
+/// Mac mini 12/23: an open comment in the brief opened it, its button said it was closed, and a
+/// click on that did nothing.
+#[gpui_kit::test]
+fn a_brief_with_a_comment_can_be_closed(cx: &mut TestAppContext) {
+    let (handle, page, _) = open_demo(1200., 2400., cx);
+    let mut d = cx.update(|cx| page.read(cx).data.clone());
+    let doc = d.doc.as_mut().unwrap();
+    doc.markdown = doc.markdown.replacen('\n', "\n\n网断了要能重试\n", 1);
+    for s in doc.sections.iter_mut().filter(|s| s.line > 0) {
+        s.line += 2;
+    }
+    let root = d.root_id.clone();
+    doc.sections.push(super::data::Section {
+        task_id: root.clone(),
+        field: super::data::Field::Brief,
+        line: 2,
+        col: 0,
+    });
+    let node = d.nodes.iter_mut().find(|n| n.id == root).unwrap();
+    node.brief = "网断了要能重试".into();
+    let show = |d: &super::data::PlanData, cx: &mut TestAppContext| {
+        cx.update(|cx| page.update(cx, |p, cx| p.show(d.clone(), cx)));
+        cx.run_until_parked();
+    };
+    show(&d, cx);
+    let brief = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let p = page.read(cx);
+            let row = p
+                .doc
+                .rows
+                .iter()
+                .position(|r| *r == super::document::Row::Brief);
+            (p.brief_open(), p.doc.rows.len() - row.unwrap() - 1)
+        })
+    };
+    assert_eq!(brief(cx), (false, 0));
+    let t = &mut d.threads[0];
+    t.field = super::data::Field::Brief;
+    t.quote = "网断".into();
+    t.anchor = Some(super::data::Anchor { start: 0, end: 2 });
+    show(&d, cx);
+    let (open, rows) = brief(cx);
+    assert!(open && rows > 0, "{rows}");
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("plan-brief-toggle", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(brief(cx), (false, 0));
+}

@@ -25,7 +25,9 @@ use crate::ui::tone::Tone;
 use crate::ui::typing::sends;
 
 pub(super) const NUMBER_W: f32 = 56.;
+/// The box for a new title. The column itself takes the room the others leave, at least the least.
 pub(super) const TITLE_W: f32 = 220.;
+pub(super) const TITLE_MIN: f32 = 120.;
 pub(super) const SIZE_W: f32 = 44.;
 pub(super) const MODEL_W: f32 = 120.;
 pub(super) const WAITS_W: f32 = 120.;
@@ -283,18 +285,14 @@ impl TaskTable {
             .border_b_1()
             .border_color(Tone::Border.hsla(cx))
             .child(cell(NUMBER_W, "#"))
-            .child(cell(
-                TITLE_W,
-                if folds {
-                    t!("任务", "Task")
-                } else {
-                    t!("任务 · 下面是验收条", "Task · done-when below")
-                },
-            ))
+            .child(div().flex_1().min_w(px(TITLE_MIN)).child(if folds {
+                t!("任务", "Task")
+            } else {
+                t!("任务 · 下面是验收条", "Task · done-when below")
+            }))
             .child(cell(SIZE_W, t!("大小", "Size")))
             .child(cell(MODEL_W, t!("模型 · 思考力度", "Model · effort")))
             .child(cell(WAITS_W, t!("等这些做完", "Waits for")))
-            .child(div().flex_1())
             .child(cell(TALK_W, "💬"))
     }
 }

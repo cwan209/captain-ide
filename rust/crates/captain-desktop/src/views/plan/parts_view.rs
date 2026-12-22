@@ -59,17 +59,23 @@ impl PlanPage {
         }
         if self.doc.find(What::Brief).is_some() {
             rows.push(Row::Brief);
-            // A comment in there must not hide with it.
-            let mut open = self.talk.iter().filter(|c| !c.is_loose());
-            let talked = open.any(|c| {
-                let at = c.range.as_ref().map(|r| r.start);
-                at.is_some_and(|at| self.doc.in_brief(at))
-            });
-            if self.unfolded || talked {
+            if self.brief_open() {
                 rows.extend(self.doc.all(What::Brief).map(Row::Piece));
             }
         }
         rows
+    }
+
+    /// Whether the person's own words show. An open comment in there opens them, until the person
+    /// closes them.
+    pub(super) fn brief_open(&self) -> bool {
+        let mut open = self.talk.iter().filter(|c| !c.resolved);
+        self.unfolded
+            || !self.shut
+                && open.any(|c| {
+                    let at = c.range.as_ref().map(|r| r.start);
+                    at.is_some_and(|at| self.doc.in_brief(at))
+                })
     }
 
     /// One part's words, or nothing when the plan leaves it out.
@@ -229,7 +235,7 @@ impl PlanPage {
                     let label = if all {
                         t!("收起", "Show less").to_owned()
                     } else {
-                        tf!("再看 {more} 行", "{more} more lines")
+                        t!("看全部代码", "Show all the code").to_owned()
                     };
                     let id = SharedString::from(format!("plan-code-{i}-{other}"));
                     div().child(parts::quiet(id, label).xsmall().on_click(cx.listener(

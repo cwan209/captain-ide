@@ -453,6 +453,30 @@ impl PlanPage {
             ))
     }
 
+    /// A settled thread is short: what was asked, and how it ended. A click opens all of it.
+    fn settled(c: &Card, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let asked = c.comments.first().map(|(who, body)| {
+            let line = body.lines().next().unwrap_or_default();
+            div()
+                .text_xs()
+                .text_color(Tone::Muted.hsla(cx))
+                .truncate()
+                .child(tf!("{who}：{line}", "{who}: {line}"))
+        });
+        let ended = c.comments.iter().skip(1).last().map(|(who, body)| {
+            div()
+                .id(SharedString::from(format!("plan-answer-{}", c.id)))
+                .test_support()
+                .text_sm()
+                .line_clamp(3)
+                .child(crate::ui::marks::styled(
+                    &tf!("{who}：{body}", "{who}: {body}"),
+                    cx,
+                ))
+        });
+        v_flex().gap_1().children(asked).children(ended)
+    }
+
     fn card(&self, c: &Card, cx: &mut Context<Self>) -> AnyElement {
         let muted = Tone::Muted.hsla(cx);
         let thread = self.data.threads.iter().find(|t| t.id == c.id).cloned();
@@ -514,18 +538,7 @@ impl PlanPage {
                         c.quote
                     )),
             )
-            // A settled thread is one line; a click opens all of it at its words.
-            .when(c.resolved, |d| {
-                let first = c.comments.first();
-                d.children(first.map(|(who, body)| {
-                    let line = body.lines().next().unwrap_or_default();
-                    div()
-                        .text_xs()
-                        .text_color(muted)
-                        .truncate()
-                        .child(tf!("{who}：{line}", "{who}: {line}"))
-                }))
-            })
+            .children(c.resolved.then(|| Self::settled(c, cx)))
             .children(c.comments.iter().filter(|_| !c.resolved).enumerate().map(
                 |(i, (who, body))| {
                     // Replies sit under the first comment, as in the popover's thread.

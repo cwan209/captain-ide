@@ -122,15 +122,18 @@ pub struct Card {
     pub resolved: bool,
     /// Its text is gone from the plan: listed last, not highlighted.
     pub orphaned: bool,
+    /// On a subtask, whose words are in the task table.
+    pub in_table: bool,
     /// Where it sits in PLAN.md now, to highlight and to scroll to.
     pub range: Option<Range<usize>>,
 }
 
 impl Card {
-    /// Not under any words when comments sit there: settled, or its words are gone.
+    /// Its words are gone, so it can't sit under them. A settled one stays there: its writer answers
+    /// and settles it in one go, and the answer went to the end of the page (Mac mini 12/23).
     #[must_use]
     pub fn is_loose(&self) -> bool {
-        self.resolved || self.orphaned
+        self.range.is_none() && !self.in_table
     }
 }
 
@@ -189,6 +192,7 @@ pub fn cards(d: &PlanData) -> Vec<Card> {
                     .collect(),
                 resolved: t.resolved(),
                 orphaned: range.is_none() && row.is_none() && !t.resolved(),
+                in_table: row.is_some(),
                 range,
             }
         })

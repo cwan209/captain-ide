@@ -175,11 +175,12 @@ impl PlanPage {
 
     /// Opens and closes the task's own brief.
     fn fold_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        let label = super::fold::label(&self.data, self.unfolded);
+        let label = super::fold::label(&self.data, self.brief_open());
         div()
             .child(
                 parts::quiet("plan-brief-toggle", label).on_click(cx.listener(|p, _, _, cx| {
-                    p.unfolded = !p.unfolded;
+                    p.unfolded = !p.brief_open();
+                    p.shut = !p.unfolded;
                     p.landed(cx);
                 })),
             )

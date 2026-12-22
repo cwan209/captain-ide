@@ -11,7 +11,8 @@ use super::ops::{next_size, size, stop_waiting};
 use super::rows::TaskRow;
 use super::shape::split;
 use super::view::{
-    MODEL_W, NUMBER_W, SIZE_W, TALK_W, TITLE_W, TableEvent, Target, TaskTable, WAITS_W, indent,
+    MODEL_W, NUMBER_W, SIZE_W, TALK_W, TITLE_MIN, TITLE_W, TableEvent, Target, TaskTable, WAITS_W,
+    indent,
 };
 use crate::ui::tone::Tone;
 use crate::{t, tf};
@@ -65,7 +66,6 @@ impl TaskTable {
                     .child(Self::size(r, cx))
                     .child(Self::model(r, cx))
                     .child(Self::waits(r, cx))
-                    .child(div().flex_1())
                     .child(Self::talk(r, cx)),
             )
             .child(
@@ -131,9 +131,8 @@ impl TaskTable {
                 .into_any_element()
         };
         v_flex()
-            .w(px(TITLE_W))
-            .flex_none()
-            .min_w_0()
+            .flex_1()
+            .min_w(px(TITLE_MIN))
             .overflow_hidden()
             .pl(indent(r.depth))
             .child(h_flex().gap_1().items_start().child(shape).child(text))

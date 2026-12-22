@@ -73,12 +73,16 @@ pub struct PlanPage {
     pub(super) source: bool,
     /// The person opened the folded brief (`fold.rs`).
     pub(super) unfolded: bool,
+    /// The person closed the brief though an open comment is in it.
+    pub(super) shut: bool,
     /// What is folded now, in file offsets.
     pub(super) folded: Option<Range<usize>>,
     /// Decisions whose code shows in full, `true` for the other choice's.
     pub(super) all_code: HashSet<(usize, bool)>,
     /// Decisions the person wants the other way, by their words (`swaps.rs`).
     pub(super) swaps: Vec<String>,
+    /// The review the picks went out with: they stay on the page until the writer submits again.
+    pub(super) handed: Option<String>,
     /// The comments as last read, in the order of the text.
     pub(super) talk: Vec<Card>,
     /// Too narrow for a comment column beside the text.
@@ -190,9 +194,11 @@ impl PlanPage {
             commented: 0,
             source: false,
             unfolded: false,
+            shut: false,
             folded: None,
             all_code: HashSet::new(),
             swaps: Vec::new(),
+            handed: None,
             talk: Vec::new(),
             narrow: false,
             focus: cx.focus_handle(),
@@ -279,6 +285,12 @@ impl PlanPage {
         {
             self.drafting = Draft::Comment;
         }
+        if let (Some(old), Some(now)) = (&self.handed, self.data.review())
+            && *old != now.id
+        {
+            self.handed = None;
+            self.swaps.clear();
+        }
         let data = self.data.clone();
         self.table.update(cx, |t, cx| t.set(data, cx));
         self.talk = cards(&self.data);
@@ -334,7 +346,10 @@ impl PlanPage {
     /// Says how an action went and reads the page again.
     pub(super) fn ran(&mut self, a: &Action, r: &Reply, cx: &mut Context<Self>) {
         if a.call.method == "ask.answer" && r.is_ok() {
-            self.swaps.clear();
+            self.handed = a.call.params["id"].as_str().map(ToOwned::to_owned);
+            // Until the page reads again: that review can't be answered twice.
+            let gone = self.handed.clone();
+            self.data.reviews.retain(|r| Some(&r.id) != gone.as_ref());
         }
         self.say(
             match r {

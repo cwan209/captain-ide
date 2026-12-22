@@ -83,6 +83,10 @@ impl PlanPage {
         self.last_thread = Some(id.clone());
         if self.show_pop(Pop::Thread(id.clone()), Draft::Reply(id), at, window, cx) {
             // L23 (12/22): the box opened, and the person had to look for what it was about.
+            if self.shut && words.as_ref().is_some_and(|r| self.doc.in_brief(r.start)) {
+                self.shut = false;
+                self.lay_out(cx);
+            }
             match words {
                 Some(r) => self.doc.reveal(&r, cx),
                 None if in_table => self.doc.reveal_tasks(),
