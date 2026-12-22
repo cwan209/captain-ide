@@ -15,7 +15,7 @@ use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
-/// Longest quoted line, in characters: enough for Captain to know which message it is.
+/// Longest quoted line, in characters that show: enough for Captain to know which message it is.
 const MAX_CHARS: usize = 160;
 
 /// A quote this long says which message it is.
@@ -52,7 +52,7 @@ fn excerpt(text: &str) -> Option<String> {
     let mut start = String::new();
     let mut used = at;
     for line in lines.iter().skip(at).map(|l| clean(l)) {
-        if start.chars().count() >= ENOUGH_CHARS {
+        if plain(&start).chars().count() >= ENOUGH_CHARS {
             break;
         }
         if !start.is_empty() && !line.is_empty() {
@@ -87,7 +87,7 @@ fn clean(line: &str) -> String {
 
 /// Where to cut the line: after [`MAX_CHARS`], before the word or after the link that is there.
 fn cut_at(line: &str) -> usize {
-    let Some((end, _)) = line.char_indices().nth(MAX_CHARS) else {
+    let Some(end) = shown_end(line) else {
         return line.len();
     };
     let word = line[..end]
@@ -104,7 +104,23 @@ fn cut_at(line: &str) -> usize {
         .find("](")
         .filter(|mid| tail.find(']') == Some(*mid))
         .and_then(|mid| tail[mid..].find(')').map(|e| open + mid + e + 1));
-    close.filter(|c| *c >= end).unwrap_or(word)
+    // The word may be one of the link's.
+    close.filter(|c| *c > word).unwrap_or(word)
+}
+
+/// Where the characters after the first [`MAX_CHARS`] start, a link's address not counted: nobody
+/// sees it, and it is longer than most sentences.
+fn shown_end(line: &str) -> Option<usize> {
+    let (mut at, mut shown) = (0, 0);
+    while let Some(c) = line[at..].chars().next() {
+        if shown == MAX_CHARS {
+            return Some(at);
+        }
+        let to = line[at..].starts_with("](").then(|| line[at..].find(')'));
+        at += to.flatten().map_or(c.len_utf8(), |e| e + 1);
+        shown += 1;
+    }
+    None
 }
 
 /// The message with its quote on top.
@@ -272,6 +288,12 @@ mod tests {
         let link = "[Fix login](captain://task/t_1a2b3c4d)";
         let cut = |t: String| excerpt(&t).unwrap_or_default();
         assert_eq!(cut(format!("{x}{link} and more")), format!("{x}{link}…"));
+        // The address does not use up the line, and a title after it has a space of its own.
+        let pr = "[#12 Fix](https://github.com/o/r/pull/12 \"task t_1a2b3c4d\")";
+        let short = format!("{} {pr} then {link}.", "word ".repeat(20));
+        assert_eq!(cut(short.clone()), short);
+        let y = "y".repeat(MAX_CHARS - 9);
+        assert_eq!(cut(format!("{y}{pr}{x}")), format!("{y}{pr}…"));
         assert_eq!(cut(format!("{x}[1] {x}")), format!("{x}[1]…"));
         assert_eq!(cut(format!("{x} **bold** more")), format!("{x}…"));
         assert_eq!(

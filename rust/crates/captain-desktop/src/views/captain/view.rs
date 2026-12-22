@@ -22,6 +22,7 @@ use super::chat::{self, Line, Sent, Who};
 use super::follow;
 use super::links::{self, Links};
 use super::mode::{self, Switch};
+use super::picker::{self, Picker};
 use super::quote::{self, QuoteBar};
 use super::recall::{self, OnRecall};
 use super::refs::Known;
@@ -52,6 +53,8 @@ pub struct CaptainPanel {
     tray: Entity<Tray>,
     /// The message quoted above it.
     quote: Entity<QuoteBar>,
+    /// The list `@` opens above the box.
+    picker: Entity<Picker>,
     pub wide: bool,
     /// The real terminal instead of the conversation.
     terminal: bool,
@@ -142,12 +145,14 @@ impl CaptainPanel {
         let on_link: OnLink = Arc::new(move |url, cx| {
             let _ = me.update(cx, |_, cx| Self::open_link(url, cx));
         });
+        let picker = cx.new(|cx| Picker::new(store.clone(), input.clone(), cx));
         let mut this = Self {
             store,
             pane: None,
             input,
             tray,
             quote: cx.new(|_| QuoteBar::default()),
+            picker,
             wide: false,
             terminal: false,
             chat: Vec::new(),
@@ -282,8 +287,9 @@ impl CaptainPanel {
     /// message, or loaded after it, still links there.
     pub(super) fn sync_links(&mut self, cx: &mut Context<Self>) {
         let shown = || self.chat.iter().chain(&self.pending);
-        let texts = shown().map(|(l, _)| l.text.as_str());
-        if !self.links.sync(&self.store, texts, cx) {
+        let texts = || shown().map(|(l, _)| l.text.as_str());
+        self.links.read_files(texts(), cx);
+        if !self.links.sync(&self.store, texts(), cx) {
             return;
         }
         for (line, md) in shown() {
@@ -545,7 +551,7 @@ impl CaptainPanel {
         self.input.update(cx, |s, cx| {
             let value = recall::back_in_box(&text, &s.value());
             let end = value.len();
-            s.set_value(value, window, cx);
+            s.set_value(picker::content(&value), window, cx);
             // Setting it puts the cursor in front.
             s.set_selections(vec![(end..end, false)], cx);
             s.focus(window, cx);
@@ -667,8 +673,9 @@ impl CaptainPanel {
                         h_flex()
                             .gap_2()
                             .items_end()
-                            .child(div().flex_1().min_w_0().child(
-                                Textarea::new(&self.input).on_paste({
+                            .child(Picker::around(
+                                &self.picker,
+                                Textarea::new(&self.input).token(picker::token(&self.store)).on_paste({
                                     let tray = self.tray.clone();
                                     move |item, _, cx| tray.update(cx, |t, cx| t.paste(item, cx))
                                 }),

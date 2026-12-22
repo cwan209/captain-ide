@@ -30,6 +30,7 @@ use crate::store::Store;
 use crate::ui::diagram::with_diagrams;
 use crate::ui::menu::{Menu, MenuExt as _};
 use crate::ui::tone::Tone;
+use crate::views::asks::view::Cards;
 use crate::{t, tf};
 
 /// How long a notice that something worked stays up.
@@ -68,6 +69,8 @@ pub struct PlanPage {
     pub(super) store: Entity<Store>,
     /// The subtasks, edited in place under the plan prose.
     pub(super) table: Entity<TaskTable>,
+    /// The questions its writer still has for the person.
+    pub(super) asks: Entity<Cards>,
     _store: Subscription,
     _enter: Subscription,
     _pop_enter: Subscription,
@@ -131,8 +134,10 @@ impl PlanPage {
                 TableEvent::Comment(id) => p.start(Draft::Node(id.clone()), window, cx),
             },
         );
+        let task = task.into();
         let mut page = Self {
-            task: task.into(),
+            asks: cx.new(|cx| Cards::of_plan(task.clone(), cx)),
+            task,
             data: PlanData::default(),
             seen: None,
             doc: cx.new(|cx| TextViewState::markdown("", cx).hit_testable(true)),
@@ -511,6 +516,11 @@ impl Render for PlanPage {
             .on_key_down(cx.listener(Self::key))
             .size_full()
             .children(self.bar(cx))
+            .children(
+                (self.questions(cx) > 0)
+                    .then(|| Cards::section(&self.asks, cx))
+                    .flatten(),
+            )
             .child(
                 h_flex()
                     .flex_1()

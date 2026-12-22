@@ -12,6 +12,7 @@ pub const TASK_SIZING_SKILL: &str = include_str!("task_sizing.md");
 /// SHA-256 of every default this file shipped before, TS included (git history of
 /// `packages/daemon/src/domains/captain/skills.ts`). Add the current one here when you change it.
 const EARLIER_DEFAULTS: &[&str] = &[
+    "297c3e46d40b0031a2b5ad64eda9cbe632593455183d9062db6588a8cff6bfcc",
     "2b079d0bda414bcb67ba95f0abc442d970b7d659f5b2b719d7e9d38a40cb59e7",
     "321428e5d8bcb0b762ba547d3631d792f52a281864f01d5e7adc6718146855c2",
     "32391f485abee0b518a044d9af5f367e8e0388bf967ed8a8cfd6aa1ceafe3e03",
@@ -169,19 +170,26 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "mine");
     }
 
-    /// Today's default that still asked before look-only work and small clear orders (Luke
+    /// Today's default before a plan-first message from the New task page was a go-ahead (12/22:
+    /// Captain sometimes asked three questions first).
+    fn old_without_page_go() -> String {
+        let page = "  A message that starts with \"新任务，先做计划\" or \"New task, plan first\" comes from the New task page:\n  the person pressed the button, so that is the go-ahead. Create the draft and start its leader at\n  once, without the talk. Ask first only when you cannot tell which repository. Write the questions\n  you would have asked into the brief: the plan answers or raises them, and the person reviews it.\n";
+        assert!(TASK_SIZING_SKILL.contains(page));
+        TASK_SIZING_SKILL.replace(page, "")
+    }
+
+    /// That default when it still asked before look-only work and small clear orders (Luke
     /// 12/22: Captain dug through a full disk itself).
     fn old_without_look_tasks() -> String {
-        let start = TASK_SIZING_SKILL
+        let now = old_without_page_go();
+        let start = now
             .find("Skip it too for work that only finds something out")
             .unwrap();
-        let end = TASK_SIZING_SKILL
-            .find("## The person's word comes first")
-            .unwrap();
+        let end = now.find("## The person's word comes first").unwrap();
         format!(
             "{}{}",
-            &TASK_SIZING_SKILL[..start],
-            &TASK_SIZING_SKILL[end..]
+            &now[..start],
+            &now[end..]
         )
         .replace(
             "A small,\nclear order in a repository (\"fix the typo in the README title\") is a go-ahead too: make the task,\nstart it and say so in one line. When they only mention it, or it deletes or changes something\noutside a repository, the talk is one line: \"I'll make one task, <title>, done when <criteria>:\nrun it now?\"\n",
@@ -237,6 +245,10 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let p = task_sizing_path(home.path());
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        assert_eq!(
+            sha256_hex(old_without_page_go().as_bytes()),
+            "297c3e46d40b0031a2b5ad64eda9cbe632593455183d9062db6588a8cff6bfcc"
+        );
         // The default as shipped until 12/22, when finding something out was talked through first.
         assert_eq!(
             sha256_hex(old_without_look_tasks().as_bytes()),
