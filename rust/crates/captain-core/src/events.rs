@@ -191,8 +191,8 @@ impl Core {
     }
 
     /// Whether someone other than the daemon reopened a task (done or cancelled back to todo) or
-    /// resumed it or an ancestor (blocked back to todo: a paused tree, #663) after the run was
-    /// created. A task's agents start at most once (§13), so an ended run otherwise holds the task
+    /// resumed it or an ancestor (blocked back to todo: a paused tree, #663), or took either out of
+    /// the archive (its runs were stopped for that, D16), after the run was created. A task's agents start at most once (§13), so an ended run otherwise holds the task
     /// for good; a person reopening or resuming it is the person asking for the work again (#254).
     pub fn reopened_since_run(&self, task_id: &str, run_id: &str) -> Result<bool> {
         let v = crate::sql::scalar(
@@ -202,10 +202,24 @@ impl Core {
                  UNION SELECT t.parent_id FROM tasks t JOIN up ON t.id = up.id
                  WHERE t.parent_id IS NOT NULL)
              SELECT 1 FROM events WHERE entity = 'task' AND entity_id IN (SELECT id FROM up)
-               AND type = 'task.updated'
                AND actor <> 'system'
-               AND json_extract(payload, '$.before.intent') IN ('done', 'cancelled', 'blocked')
-               AND json_extract(payload, '$.after.intent') = 'todo'
+               AND (type = 'task.unarchived' OR
+                    (type = 'task.updated'
+                     AND json_extract(payload, '$.before.intent') IN ('done', 'cancelled', 'blocked')
+                     AND json_extract(payload, '$.after.intent') = 'todo'))
+               AND seq > coalesce((SELECT seq FROM events
+                                   WHERE entity = 'run' AND entity_id = ?2 AND type = 'run.created'), 0)
+             LIMIT 1",
+            &[&task_id, &run_id],
+        )?;
+        Ok(!v.is_null())
+    }
+
+    /// Whether the task was taken out of the archive after the run was created.
+    pub fn restored_since_run(&self, task_id: &str, run_id: &str) -> Result<bool> {
+        let v = crate::sql::scalar(
+            &self.conn,
+            "SELECT 1 FROM events WHERE entity = 'task' AND entity_id = ?1 AND type = 'task.unarchived'
                AND seq > coalesce((SELECT seq FROM events
                                    WHERE entity = 'run' AND entity_id = ?2 AND type = 'run.created'), 0)
              LIMIT 1",

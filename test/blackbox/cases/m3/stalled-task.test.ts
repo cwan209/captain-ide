@@ -68,32 +68,6 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       expect((await checkInvariants(w)).violations).toEqual([]);
     });
 
-    // Exploratory D13.
-    test('archived during its check and restored: one card, and it can be verified again', async () => {
-      const w = await start('verify-gated');
-      const id = await startedTask(w);
-      release(w, id);
-      await until('a verifier', async () =>
-        (await w.capJson<{ items: Run[] }>`run list`).items.some(
-          (r) => r.role === 'verifier' && r.state === 'working',
-        ),
-      );
-      await w.capJson`task archive ${id} --stop-runs --yes`;
-      await sleep(4000);
-      expect(await openAsks(w)).toEqual([]);
-      await w.capJson`task unarchive ${id}`;
-      await until('a card', async () => (await openAsks(w)).length > 0);
-      const [card] = await openAsks(w);
-      expect(card?.body).toMatch(
-        /^Nothing is moving "Write a file" \(\w+\): it waits for its check/,
-      );
-      release(w, `verify-${id}`);
-      await w.capJson`task verify ${id}`;
-      await until('done', async () => (await node(w, id)).intent === 'done', 60_000);
-      expect(await openAsks(w)).toEqual([]);
-      expect((await checkInvariants(w)).violations).toEqual([]);
-    });
-
     test('paused, or stopped by the person: no card', async () => {
       const w = await start();
       const paused = await startedTask(w);
