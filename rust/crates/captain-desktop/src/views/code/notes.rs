@@ -43,6 +43,8 @@ pub struct Notes {
     pub(super) busy: bool,
     /// The last thing that happened: (text, is an error).
     pub(super) notice: Option<(SharedString, bool)>,
+    /// The task was open when last looked at.
+    open: bool,
     /// Bumped by every change, so the diff finds the comments' lines only then.
     version: u64,
 }
@@ -94,6 +96,7 @@ impl Notes {
             sending: Vec::new(),
             busy: false,
             notice: None,
+            open: false,
             version: 0,
         };
         // Leaving the page is no reason to lose a comment half written.
@@ -131,12 +134,19 @@ impl Notes {
             task.clone_into(&mut self.task);
             self.threads.clear();
             self.notice = None;
+            self.open = false;
             self.fetch(cx);
             self.changed(cx);
         }
     }
 
     pub fn fetch(&mut self, cx: &mut Context<Self>) {
+        // "Sent, it is verified again when it's done" is old news once it is done.
+        let open = !self.finished(cx);
+        if std::mem::replace(&mut self.open, open) && !open {
+            self.notice.take_if(|(_, error)| !*error);
+            cx.notify();
+        }
         let task = self.task.clone();
         let call = Call::new("comment.list", json!({"taskId": task}));
         Self::send(&call, cx, move |this, reply, cx| {

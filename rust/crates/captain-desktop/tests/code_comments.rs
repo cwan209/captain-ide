@@ -288,3 +288,22 @@ fn a_diff_that_changes_leaves_the_comment_being_written_alone(cx: &mut TestAppCo
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0]["comments"][0]["body"], "half more more", "{sent:?}");
 }
+
+/// Mac mini 12/23: "the task is open again" was still there after the task was done again.
+#[gpui_kit::test]
+fn what_sending_did_is_not_said_any_more_once_the_task_is_done(cx: &mut TestAppContext) {
+    let p = open(cx, "done", json!([]));
+    p.comment_on(cx, 2);
+    p.typed(cx, "why");
+    p.click(cx, "code-note-send");
+    assert!(p.shows(cx, "code-notes-notice"));
+    for (n, intent, said) in [(1, "done", true), (2, "todo", true), (3, "done", false)] {
+        let mut d = support::sample();
+        for n in d.nodes.iter_mut().filter(|n| n.id == "t_a") {
+            intent.clone_into(&mut n.intent);
+        }
+        d.bumps.insert("task".into(), n);
+        p.app.set_data(cx, d);
+        assert_eq!(p.shows(cx, "code-notes-notice"), said, "{intent}");
+    }
+}
