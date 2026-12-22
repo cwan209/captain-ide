@@ -70,6 +70,8 @@ pub struct Known {
     /// Titles that name one task, longest first: "Fix login page" before "Fix login".
     titles: Vec<(Vec<char>, String)>,
     ids: Vec<String>,
+    /// Every task's title, by its full id.
+    names: HashMap<String, String>,
     /// Pull request addresses by `(owner/repo, number)`.
     prs: BTreeMap<(String, u64), String>,
     /// `ABC` → `https://site/browse/`.
@@ -86,6 +88,9 @@ impl Known {
         let mut by_title: HashMap<&str, Option<&str>> = HashMap::new();
         for (id, title) in tasks {
             known.ids.push(id.to_owned());
+            if !title.trim().is_empty() {
+                known.names.insert(id.to_owned(), title.trim().to_owned());
+            }
             by_title
                 .entry(title.trim())
                 .and_modify(|one| *one = None)
@@ -107,21 +112,29 @@ impl Known {
         self.states.insert(id.to_owned(), shape);
     }
 
-    /// `line` with each task link led by its task's state: `[✓ Fix login](captain://task/…)`.
+    /// `line` with each task link led by its task's state: `[✓ Fix login](captain://task/…)`. One
+    /// that shows a bare id, as Captain writes now and then, shows the title.
     #[must_use]
     pub fn with_states(&self, line: &str) -> String {
         let mut out = String::with_capacity(line.len());
         let mut done = 0;
         for l in links_in(line) {
-            let shape = task_id(l.url)
-                .and_then(|id| full_id(id, self.ids.iter().map(String::as_str)))
-                .and_then(|id| self.states.get(id));
-            if let Some(shape) = shape {
-                let text = l.range.start + 1;
-                out.push_str(&line[done..text]);
+            let id = task_id(l.url).and_then(|id| full_id(id, self.ids.iter().map(String::as_str)));
+            let Some(id) = id else {
+                continue;
+            };
+            let text = l.range.start + 1;
+            out.push_str(&line[done..text]);
+            done = text;
+            if let Some(shape) = self.states.get(id) {
                 out.push_str(shape);
                 out.push(' ');
-                done = text;
+            }
+            if is_task_id(l.label.trim_matches('`'))
+                && let Some(name) = self.names.get(id)
+            {
+                out.push_str(&link(name, l.url)[1..]);
+                done = l.range.end;
             }
         }
         out.push_str(&line[done..]);
