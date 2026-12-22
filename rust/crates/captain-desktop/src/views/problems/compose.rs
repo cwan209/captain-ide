@@ -231,6 +231,15 @@ impl Compose {
         }
     }
 
+    /// A quick drag out of the box is not followed there; where it was let go still counts.
+    fn release(&mut self, ev: &MouseUpEvent, cx: &mut Context<Self>) {
+        let p = self.spot(ev.position);
+        if let Some(d) = &mut self.drag {
+            d.1 = p;
+        }
+        self.end_drag(cx);
+    }
+
     /// The pointer in fractions of the picture.
     fn spot(&self, p: Point<Pixels>) -> (f32, f32) {
         let b = self.at.get();
@@ -310,11 +319,11 @@ impl Render for Compose {
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
+                cx.listener(|this, ev: &MouseUpEvent, _, cx| this.release(ev, cx)),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
+                cx.listener(|this, ev: &MouseUpEvent, _, cx| this.release(ev, cx)),
             )
             .child(small(
                 t!(
@@ -388,17 +397,21 @@ impl Render for Compose {
 }
 
 /// The largest the picture can show whole beside the box's other parts.
-#[allow(clippy::cast_precision_loss)] // pixels of a window
 fn fit(picture: &RgbaImage, window: &Window) -> (f32, f32) {
     let room = window.viewport_size();
+    let max_w = (f32::from(room.width) - 120.).clamp(200., MAX_W);
+    let max_h = (f32::from(room.height) - AROUND_H).max(150.);
+    fit_in(picture, (max_w, max_h))
+}
+
+/// The largest size of the picture's shape inside `room`.
+#[allow(clippy::cast_precision_loss)] // pixels of a window
+pub(super) fn fit_in(picture: &RgbaImage, room: (f32, f32)) -> (f32, f32) {
     let (w, h) = (
         picture.width().max(1) as f32,
         picture.height().max(1) as f32,
     );
-    let max_w = (f32::from(room.width) - 120.).clamp(200., MAX_W);
-    let max_h = (f32::from(room.height) - AROUND_H).max(150.);
-    let scale = (max_w / w).min(max_h / h);
-    // The sentence and the buttons need some width even beside a tall, narrow picture.
+    let scale = (room.0 / w).min(room.1 / h);
     ((w * scale).round(), (h * scale).round())
 }
 
@@ -408,7 +421,7 @@ fn fit(picture: &RgbaImage, window: &Window) -> (f32, f32) {
     clippy::cast_precision_loss,
     clippy::cast_sign_loss
 )] // positive, a few thousand pixels
-fn shrink(picture: &RgbaImage, shown: (f32, f32), scale: f32) -> Arc<RenderImage> {
+pub(super) fn shrink(picture: &RgbaImage, shown: (f32, f32), scale: f32) -> Arc<RenderImage> {
     let w = ((shown.0 * scale) as u32).clamp(1, picture.width().max(1));
     let h = ((shown.1 * scale) as u32).clamp(1, picture.height().max(1));
     let mut out = image::imageops::thumbnail(picture, w, h);

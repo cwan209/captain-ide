@@ -123,12 +123,21 @@ fn drag_then(cx: &mut TestAppContext, rest: fn(&support::TestApp, &mut TestAppCo
 }
 
 #[gpui_kit::test]
-fn a_drag_released_outside_the_box_is_saved_black(cx: &mut TestAppContext) {
-    drag_then(cx, |app, cx| {
-        app.window(cx, |w, cx| {
-            w.pointer_up(point(px(2.), px(400.)), MouseButton::Left, cx);
-        });
+fn a_quick_drag_out_of_the_box_covers_up_to_where_it_was_let_go(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = open(tmp.path(), cx);
+    app.window(cx, |w, cx| w.press(REPORT, cx));
+    let b = app.window(cx, |w, _| w.find("problem-picture").bounds());
+    app.window(cx, |w, cx| {
+        w.pointer_down(b.center(), MouseButton::Left, cx);
+        w.pointer_up(point(px(2.), px(2.)), MouseButton::Left, cx);
+        w.press("enter", cx);
     });
+    let list = kept(cx);
+    let files = cx.update(|cx| shelf::shelf(cx).read(cx).files.clone());
+    let saved = files.load_picture(&list[0].id).unwrap();
+    assert_eq!(saved.get_pixel(0, 0), &BLACK);
+    assert_ne!(saved.get_pixel(900, 700), &BLACK);
 }
 
 #[gpui_kit::test]

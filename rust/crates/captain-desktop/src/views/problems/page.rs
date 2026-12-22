@@ -2,13 +2,16 @@
 //! PDF and move off this Mac. The person looks before anything leaves: there is no send button
 //! that skips this page.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::SystemTime;
 
 use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, App, Context, Entity, ObjectFit, SharedString, Subscription, TestSupportExt as _,
-    Window, div, img, px,
+    AnyView, App, Context, Entity, ObjectFit, RenderImage, SharedString, Subscription,
+    TestSupportExt as _, Window, div, img, px,
 };
 
 use super::compose;
@@ -24,24 +27,94 @@ pub fn page(_: &mut Window, cx: &mut App) -> AnyView {
     cx.new(|cx| ProblemsPage::new(shelf, cx)).into()
 }
 
+/// How large a picture shows in the list.
+const THUMB: (f32, f32) = (200., 128.);
+
+/// A picture as it was written at that time: blacking out more writes the same file again.
+type Version = (String, SystemTime);
+
 #[allow(missing_debug_implementations)] // view state
 pub struct ProblemsPage {
     shelf: Entity<Shelf>,
     /// The report whose 删掉 was pressed once.
     armed: Option<String>,
     packing: bool,
+    /// macOS's `AirDrop` window is open: a second click must not open another.
+    airdropping: bool,
+    /// Small pictures, made here because gpui keeps showing the first one it read from a path.
+    thumbs: HashMap<Version, Option<Arc<RenderImage>>>,
     notice: Option<String>,
     _follow: Subscription,
 }
 
 impl ProblemsPage {
     fn new(shelf: Entity<Shelf>, cx: &mut Context<Self>) -> Self {
-        Self {
-            _follow: cx.observe(&shelf, |_, _, cx| cx.notify()),
+        cx.on_release(|this, cx| {
+            for old in std::mem::take(&mut this.thumbs).into_values().flatten() {
+                cx.drop_image(old, None);
+            }
+        })
+        .detach();
+        let mut page = Self {
+            _follow: cx.observe(&shelf, |this, _, cx| {
+                this.load_thumbs(cx);
+                cx.notify();
+            }),
             shelf,
             armed: None,
             packing: false,
+            airdropping: false,
+            thumbs: HashMap::new(),
             notice: None,
+        };
+        page.load_thumbs(cx);
+        page
+    }
+
+    fn version(&self, p: &Problem, cx: &App) -> Option<Version> {
+        let file = self.shelf.read(cx).files.picture(&p.id);
+        let at = std::fs::metadata(file).ok()?.modified().ok()?;
+        Some((p.id.clone(), at))
+    }
+
+    fn load_thumbs(&mut self, cx: &mut Context<Self>) {
+        let (list, files) = {
+            let s = self.shelf.read(cx);
+            (s.list.clone(), s.files.clone())
+        };
+        let now: Vec<Version> = list.iter().filter_map(|p| self.version(p, cx)).collect();
+        self.thumbs.retain(|v, old| {
+            let keep = now.contains(v);
+            if let Some(old) = old.take_if(|_| !keep) {
+                cx.drop_image(old, None);
+            }
+            keep
+        });
+        for v in now {
+            if self.thumbs.contains_key(&v) {
+                continue;
+            }
+            self.thumbs.insert(v.clone(), None);
+            let (files, id) = (files.clone(), v.0.clone());
+            let task = cx.background_spawn(async move {
+                let picture = files.load_picture(&id).ok()?;
+                // Twice the size, for a Retina screen.
+                Some(compose::shrink(
+                    &picture,
+                    compose::fit_in(&picture, THUMB),
+                    2.,
+                ))
+            });
+            cx.spawn(async move |this, cx| {
+                let small = task.await;
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(slot) = this.thumbs.get_mut(&v) {
+                        *slot = small;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
         }
     }
 
@@ -82,16 +155,19 @@ impl ProblemsPage {
     }
 
     fn airdrop(&mut self, file: PathBuf, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.airdropping, true) {
+            return;
+        }
         self.notice = None;
         let task = cx.background_spawn(async move { airdrop::open(&file) });
         cx.spawn(async move |this, cx| {
-            // Nothing to say when it closes: macOS does not tell a cancel from a transfer.
-            if let Err(e) = task.await {
-                let _ = this.update(cx, |this, cx| {
-                    this.notice = Some(e);
-                    cx.notify();
-                });
-            }
+            let done = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.airdropping = false;
+                // Nothing to say when it closes: macOS does not tell a cancel from a transfer.
+                this.notice = done.err();
+                cx.notify();
+            });
         })
         .detach();
         cx.notify();
@@ -117,7 +193,7 @@ impl ProblemsPage {
         &self,
         i: usize,
         p: &Problem,
-        picture: PathBuf,
+        picture: Option<Arc<RenderImage>>,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
         let armed = self.armed.as_deref() == Some(p.id.as_str());
@@ -132,11 +208,9 @@ impl ProblemsPage {
                 .gap_4()
                 .items_start()
                 .child(
-                    img(picture)
-                        .w(px(200.))
-                        .h(px(128.))
-                        .flex_none()
-                        .object_fit(ObjectFit::Contain),
+                    div().w(px(THUMB.0)).h(px(THUMB.1)).flex_none().children(
+                        picture.map(|p| img(p).size_full().object_fit(ObjectFit::Contain)),
+                    ),
                 )
                 .child(
                     v_flex()
@@ -191,7 +265,7 @@ impl ProblemsPage {
     }
 
     /// The finished PDF: look at it, then move it to a phone or anywhere else.
-    fn packed(file: &std::path::Path, cx: &mut Context<Self>) -> gpui_kit::Div {
+    fn packed(&self, file: &std::path::Path, cx: &mut Context<Self>) -> gpui_kit::Div {
         let name = file
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -223,6 +297,7 @@ impl ProblemsPage {
                 )
                 .child(
                     parts::primary("problems-airdrop", t!("AirDrop 到手机", "AirDrop to phone"))
+                        .disabled(self.airdropping)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.airdrop(drop.clone(), cx);
                         })),
@@ -233,9 +308,9 @@ impl ProblemsPage {
 
 impl Render for ProblemsPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (list, packed, files) = {
+        let (list, packed) = {
             let s = self.shelf.read(cx);
-            (s.list.clone(), s.packed.clone(), s.files.clone())
+            (s.list.clone(), s.packed.clone())
         };
         if list.is_empty() {
             return parts::empty(
@@ -251,7 +326,12 @@ impl Render for ProblemsPage {
         let rows: Vec<_> = list
             .iter()
             .enumerate()
-            .map(|(i, p)| self.row(i, p, files.picture(&p.id), cx))
+            .map(|(i, p)| {
+                let small = self
+                    .version(p, cx)
+                    .and_then(|v| self.thumbs.get(&v)?.clone());
+                self.row(i, p, small, cx)
+            })
             .collect();
         v_flex()
             .id("problems")
@@ -291,7 +371,7 @@ impl Render for ProblemsPage {
                     .text_color(Tone::Caution.hsla(cx))
                     .child(n)
             }))
-            .children(packed.map(|f| Self::packed(&f, cx)))
+            .children(packed.map(|f| self.packed(&f, cx)))
             .children(rows)
             .into_any_element()
     }

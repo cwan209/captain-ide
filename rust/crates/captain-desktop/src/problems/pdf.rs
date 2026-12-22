@@ -78,7 +78,8 @@ fn page(doc: &mut Document, font: &Font, n: usize, p: &Problem, png: &Path) -> R
     let shown_h = shown_w * ph as f32 / pw.max(1) as f32;
     let title = wrap(&format!("{n}. {}", p.text), TITLE, shown_w);
     let about = wrap(
-        &format!("{} · {} · {}", p.page, p.at, p.about),
+        // macOS's Chinese font has no "›" and would show an empty box.
+        &format!("{} · {} · {}", p.page.replace('›', ">"), p.at, p.about),
         SMALL,
         shown_w,
     );
