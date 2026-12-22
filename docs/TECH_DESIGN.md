@@ -2141,8 +2141,9 @@ capi watch list --task t_9c1d --json
   启动时补处理已记录但没路由的变化，再投递没发出去的消息，发出后删掉。run 正在排队、启动中或被人接管时，消息留在这里等，不进 run 的内存队列。
 
 **实现说明（M3 #105 第一部分，`subscriptions/prLinks.ts`）**：
-- PR 自动挂接：github-pr 的变化带上 `headRef`；head 分支是 `captain/<task>` 的 PR 自动挂到该任务；agent 一轮结束时的最后一条
-  消息里出现的 PR 链接，挂到这个 run 的任务。挂接 = 给任务加一条订阅（`itemKey` 等于这个 PR，`ci_failed/changes_requested/conflict/commented`
+- PR 自动挂接：github-pr 的变化带上 `headRef`；head 分支是 `captain/<task>` 的 PR 自动挂到该任务；agent 自己开的 PR
+  （`gh pr create` 或 GitHub MCP 的 `create_pull_request` 成功，输出里正好一个 PR 链接）挂到这个 run 的任务。
+  只在消息里提到的 PR 不算：它关闭或合并和这个任务无关（Rust，v0.3.2 之后；以前会挂上）。挂接 = 给任务加一条订阅（`itemKey` 等于这个 PR，`ci_failed/changes_requested/conflict/commented`
   → `wake_run` + `wake_leader`）+ 在任务历史记一条 note（TUI 的 Links 从这里读到）。不加新表：挂没挂看任务有没有这条订阅。
 - 挂在任务上的 PR，全局的"我的 PR"订阅不再给人发同一件事（任务自己处理）。
 - `pr.merged` → 任务改成 verify；`pr.closed`（未合并）→ blocked + 给人一条 ask。由代码执行，没用 `set_task` 动作（不改协议）。
