@@ -15,6 +15,7 @@ use super::nav::{self, Nav};
 use super::pages;
 use super::routes::Route;
 use super::sidebar_width;
+use super::strip::{self, Strip};
 use crate::store::Store;
 use crate::term::pane::tell_cmd;
 use crate::ui::parts;
@@ -30,6 +31,7 @@ pub struct Frame {
     store: Entity<Store>,
     nav: Entity<Nav>,
     sidebar: AnyView,
+    strip: Entity<Strip>,
     /// Most recent last.
     pages: Vec<(String, AnyView)>,
     sidebar_w: f32,
@@ -56,6 +58,7 @@ impl Frame {
             store,
             nav,
             sidebar,
+            strip: strip::strip(cx),
             pages: Vec::new(),
             sidebar_w: cx
                 .try_global::<sidebar_width::File>()
@@ -247,6 +250,7 @@ impl Render for Frame {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = self.pages.last().map(|(_, v)| v.clone());
         tell_cmd(v_flex().id("frame"))
+            .relative()
             .size_full()
             .bg(Tone::Background.hsla(cx))
             .text_color(Tone::Text.hsla(cx))
@@ -274,5 +278,6 @@ impl Render for Frame {
                     )
                     .child(div().id("page").flex_1().min_w_0().h_full().children(page)),
             )
+            .child(self.strip.clone())
     }
 }
