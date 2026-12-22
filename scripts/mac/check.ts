@@ -28,7 +28,7 @@ import {
 import { availableParallelism, homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { acquireRun } from '../../test/runs/runs.ts';
+import { acquireRun, lockForRun } from '../../test/runs/runs.ts';
 import { RELEASE_REPO } from '../release/ci-run.ts';
 import {
   BUILD_BYTES,
@@ -172,12 +172,10 @@ try {
     const t = Date.now();
     say(`${step.name}: ${step.cmd.join(' ')}`);
     // The driver opens a real window, which other tests on this Mac do too: one at a time.
-    const window =
-      step.stdin === undefined
-        ? undefined
-        : await acquireRun({ kind: 'mac-check-window', exclusive: ['desktop'], log: say });
+    const freeDesktop =
+      step.stdin === undefined ? undefined : await lockForRun(slot, 'desktop', { log: say });
     const cmd = step.cmd.map((c) => c.replace('{repo}', dir));
-    let why = await run({ ...step, cmd }, log, cwd).finally(() => window?.release());
+    let why = await run({ ...step, cmd }, log, cwd).finally(() => freeDesktop?.());
     if (step.stdin !== undefined && why === '')
       why = driverProblems(readFileSync(log, 'utf8')).join('; ');
     say(
