@@ -18,6 +18,8 @@ pub struct Launch {
     pub task: String,
     pub spec: Spec,
     pub estimate: Option<Estimate>,
+    /// The person has said go already: it starts as soon as the estimate allows it.
+    pub go: bool,
     /// Why it can't run (the daemon said so, or the estimate is over a limit).
     pub refused: Option<String>,
 }
@@ -47,12 +49,22 @@ enum Listing {
     OutDue,
 }
 
+/// What `trial.list` has said besides this task's trials.
+#[derive(Debug, Default)]
+struct Lists {
+    /// It has answered for this task: an empty list means there are none.
+    read: bool,
+    /// Every task's trials, read for a task with subtasks.
+    all: Vec<TrialItem>,
+}
+
 #[derive(Debug, Default)]
 pub struct TrialState {
     pub task: Option<String>,
     pub leaf: bool,
     /// The task's trials, oldest first (ids are uuidv7).
     pub list: Vec<TrialItem>,
+    lists: Lists,
     /// The trial the person moved to, when not the newest.
     chosen: Option<String>,
     pub shown: Option<TrialView>,
@@ -103,9 +115,7 @@ impl TrialState {
         if self.presets.is_none() {
             out.push(Req::Presets);
         }
-        if leaf {
-            out.extend(self.read_list());
-        }
+        out.extend(self.changed());
         out
     }
 
@@ -114,8 +124,24 @@ impl TrialState {
         if self.leaf {
             self.read_list()
         } else {
-            Vec::new()
+            vec![Req::All]
         }
+    }
+
+    #[must_use]
+    pub fn listed(&self) -> bool {
+        self.lists.read
+    }
+
+    pub(super) fn all_in(&mut self, items: Vec<TrialItem>) {
+        self.lists.all = items;
+    }
+
+    /// The state of `task`'s newest trial, if it has any.
+    #[must_use]
+    pub fn newest_of(&self, task: &str) -> Option<&str> {
+        let of = self.lists.all.iter().filter(|t| t.task_id == task);
+        of.max_by(|a, b| a.id.cmp(&b.id)).map(|t| t.state.as_str())
     }
 
     fn read_list(&mut self) -> Vec<Req> {
@@ -180,6 +206,25 @@ impl TrialState {
         }
     }
 
+    /// Starts an eval in one press, for a button that names what it may spend: the estimate still
+    /// comes first and can stop it. `None` is the default preset.
+    pub fn go(&mut self, spec: Option<Spec>) -> Vec<Req> {
+        let reqs = match spec {
+            Some(spec) if self.leaf => self.estimate(spec),
+            _ => self.eval(None),
+        };
+        if let Some(l) = &mut self.launch {
+            l.go = true;
+        }
+        reqs
+    }
+
+    /// None of the versions will do: the task starts the usual way.
+    pub fn start_task(&mut self) -> Vec<Req> {
+        let task = self.task.clone();
+        task.map(|task| Req::Work { task }).into_iter().collect()
+    }
+
     /// Eval with variants typed by hand.
     ///
     /// # Errors
@@ -212,6 +257,7 @@ impl TrialState {
             task: task.clone(),
             spec: spec.clone(),
             estimate: None,
+            go: false,
             refused: None,
         });
         vec![Req::Estimate { task, spec }]
@@ -381,6 +427,7 @@ impl TrialState {
         }
         let due = self.listing == Listing::OutDue;
         self.listing = Listing::Idle;
+        self.lists.read = true;
         self.failed = None;
         items.sort_by(|a, b| a.id.cmp(&b.id));
         self.list = items;
@@ -421,9 +468,9 @@ impl TrialState {
         Vec::new()
     }
 
-    pub(super) fn estimated(&mut self, result: Result<Value, CaptainError>) {
+    pub(super) fn estimated(&mut self, result: Result<Value, CaptainError>) -> Vec<Req> {
         let Some(l) = &self.launch else {
-            return;
+            return Vec::new();
         };
         let (estimate, refused) = match result {
             Ok(v) => {
@@ -435,9 +482,16 @@ impl TrialState {
             }
             Err(e) => (None, Some(daemon_refusal(&e))),
         };
-        if let Some(l) = &mut self.launch {
-            l.estimate = estimate;
-            l.refused = refused;
+        let Some(l) = &mut self.launch else {
+            return Vec::new();
+        };
+        l.estimate = estimate;
+        l.refused = refused;
+        // Refused, it stays on screen with the reason.
+        if std::mem::take(&mut l.go) {
+            self.confirm_launch()
+        } else {
+            Vec::new()
         }
     }
 
