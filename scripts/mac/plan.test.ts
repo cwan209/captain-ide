@@ -5,6 +5,7 @@ import {
   cleanEnv,
   diskProblem,
   driverProblems,
+  gateAction,
   macCheckPassed,
   pullHead,
   scopeOf,
@@ -55,6 +56,16 @@ describe('Mac mini check', () => {
     expect(macCheckPassed(with_('mac-mini', 'success'))).toBe(false);
     expect(macCheckPassed(with_('mac-mini-full', 'pending'))).toBe(false);
     expect(macCheckPassed({})).toBe(false);
+  });
+
+  it('runs the CI gate again only when it failed', () => {
+    const gate = (status: string, conclusion: string | null) => ({
+      check_runs: [{ id: 7, status, conclusion }],
+    });
+    expect(gateAction(gate('completed', 'failure'))).toEqual({ rerun: 7 });
+    expect(gateAction(gate('completed', 'success'))).toBe('none');
+    expect(gateAction(gate('in_progress', null))).toBe('wait');
+    expect(gateAction({ check_runs: [] })).toBe('none');
   });
 
   it('leaves room on the disk', () => {

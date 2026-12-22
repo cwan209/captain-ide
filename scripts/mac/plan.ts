@@ -114,10 +114,11 @@ export function cleanEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   );
 }
 
+const field = (o: unknown, key: string): unknown =>
+  typeof o === 'object' && o !== null ? (o as Record<string, unknown>)[key] : undefined;
+
 /** The head of an open PR (GitHub's `GET /repos/{repo}/pulls/{n}`, unparsed) from `repo` itself. */
 export function pullHead(pr: unknown, repo: string): string {
-  const field = (o: unknown, key: string): unknown =>
-    typeof o === 'object' && o !== null ? (o as Record<string, unknown>)[key] : undefined;
   const head = field(pr, 'head');
   const from = String(field(field(head, 'repo'), 'full_name'));
   // Its code would run on Luke's machine as Luke.
@@ -139,6 +140,20 @@ export function macCheckPassed(combined: unknown): boolean {
       return s?.context === STATUS.full && s.state === 'success';
     })
   );
+}
+
+/**
+ * What to do with CI's `checks` job once the Mac check passed (`GET …/check-runs?check_name=checks`).
+ * It fails while `mac-mini` is not green, so a failed one runs again. One still running may have read
+ * the status already: look again later. None yet, or a green one, needs nothing.
+ */
+export function gateAction(checkRuns: unknown): 'none' | 'wait' | { rerun: number } {
+  const list = field(checkRuns, 'check_runs');
+  const gate: unknown = Array.isArray(list) ? list[0] : undefined;
+  if (gate === undefined) return 'none';
+  if (field(gate, 'status') !== 'completed') return 'wait';
+  const id = field(gate, 'id');
+  return field(gate, 'conclusion') === 'failure' && typeof id === 'number' ? { rerun: id } : 'none';
 }
 
 const GB = 1e9;

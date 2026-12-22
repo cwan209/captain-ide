@@ -36,6 +36,7 @@ import {
   cleanEnv,
   diskProblem,
   driverProblems,
+  gateAction,
   pullHead,
   scopeOf,
   STATUS,
@@ -216,3 +217,27 @@ say(
   failed.length === 0 ? `PASS ${sha} (${report})` : `FAIL ${sha}: ${failed.join(', ')} (${report})`,
 );
 process.exitCode = failed.length === 0 ? 0 : 1;
+
+/** Run CI's `checks` again, which failed for want of this result. The slot is free by now. */
+async function rerunGate(): Promise<void> {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const action = gateAction(
+      gh(`repos/${RELEASE_REPO}/commits/${sha}/check-runs?check_name=checks`),
+    );
+    if (action === 'none') return;
+    if (action !== 'wait') {
+      try {
+        // Answers 201 with an empty object.
+        gh('-X', 'POST', `repos/${RELEASE_REPO}/actions/jobs/${String(action.rerun)}/rerun`);
+        say('CI runs `checks` again');
+        return;
+      } catch {
+        // GitHub refuses while another job of the same run is still going.
+        say('CI cannot run `checks` again yet');
+      }
+    }
+    await new Promise((r) => setTimeout(r, 30_000));
+  }
+  say('`checks` was not run again: re-run it on the PR');
+}
+if (failed.length === 0 && !values.full && !values.bless && !values['no-status']) await rerunGate();
