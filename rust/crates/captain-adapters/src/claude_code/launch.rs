@@ -225,7 +225,7 @@ pub fn plan(spec: &SpawnSpec) -> Result<LaunchPlan, PlanError> {
     } else if kind == LaunchKind::Pty {
         // Variadic flags swallow a trailing prompt unless `--` ends the options (spike §4).
         args.push("--".into());
-        args.push(first.clone());
+        args.push(super::input::as_message(&first));
     } else {
         stdin_lines = Some(vec![user_line(&first)]);
     }
@@ -300,8 +300,8 @@ pub fn plan(spec: &SpawnSpec) -> Result<LaunchPlan, PlanError> {
     })
 }
 
-/// One user message on a stream-json stdin.
+/// One user message on a stream-json stdin, where Claude runs `/clear` as well.
 #[must_use]
 pub fn user_line(text: &str) -> Value {
-    json!({ "type": "user", "message": { "role": "user", "content": text } })
+    json!({ "type": "user", "message": { "role": "user", "content": super::input::as_message(text) } })
 }

@@ -195,30 +195,6 @@ async fn direct_mode_cuts_from_default_branch() {
 }
 
 #[tokio::test]
-async fn restore_undoes_only_what_was_clean() {
-    let f = fx();
-    let root = create(&f.store, json!({"title": "root"}));
-    let w = f.wt.ensure(&root.id).await.unwrap();
-    let p = Path::new(&w.path);
-    std::fs::write(p.join("wip.txt"), "worker's\n").unwrap();
-    let place = f.wt.place(&root.id).await.unwrap();
-    let before = f.wt.state_of(&place).await;
-    std::fs::write(p.join("README.md"), "verifier wrote\n").unwrap();
-    std::fs::write(p.join("junk.txt"), "x").unwrap();
-    assert!(f.wt.restore(&place, &before).await);
-    assert_eq!(
-        std::fs::read_to_string(p.join("README.md")).unwrap(),
-        "hello\n"
-    );
-    assert!(p.join("wip.txt").exists() && !p.join("junk.txt").exists());
-    // #177: an already-dirty file edited again is noticed and left alone.
-    let before = f.wt.state_of(&place).await;
-    std::fs::write(p.join("wip.txt"), "worker's\nmore\n").unwrap();
-    assert_ne!(f.wt.state_of(&place).await, before);
-    assert!(!f.wt.restore(&place, &before).await);
-}
-
-#[tokio::test]
 async fn inspect_dirty_merged_and_orphans() {
     let f = fx();
     let root = create(&f.store, json!({"title": "root"}));

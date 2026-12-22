@@ -22,6 +22,8 @@ use crate::run_control::short_id;
 use crate::runtime::Runtime;
 use crate::store::Store;
 
+mod route;
+
 #[derive(Debug)]
 pub struct Asks {
     rt: Arc<Runtime>,
@@ -113,7 +115,7 @@ impl Asks {
         let run_task = call.caller.run.as_ref().and_then(|r| r.task_id.clone());
         let task_id = p.task_id.or(run_task);
         let route_to = match p.route_to {
-            Some(r) => r,
+            Some(r) => self.reachable(&call.caller, task_id.as_deref(), r)?,
             None => self.default_route(&call.caller, task_id.as_deref())?,
         };
         // The person already has the sandbox's own card for this host (#636): a second card
@@ -169,6 +171,12 @@ impl Asks {
                 "capi ask decide {} --decision allow (or deny)",
                 short_id(&before.id)
             )));
+        }
+        if before.state == AskState::Open
+            && before.kind == AskKind::Permission
+            && call.caller.actor != "user"
+        {
+            return Ok(self.store.command(call, |c, ctx| c.ask_advise(ctx, p))?.ask);
         }
         let for_model =
             before.state == AskState::Open && super::runs::service::asks_for_model(&before);
@@ -296,13 +304,21 @@ impl Asks {
             .as_ref()
             .map_or_else(String::new, |t| format!(" on task {}", short_id(t)));
         let id = short_id(&ask.id);
+        let (what, how) = if ask.kind == AskKind::Permission {
+            (
+                "Permission request",
+                "Only the person can allow or deny it. Say what you advise and why, and it goes back to them",
+            )
+        } else {
+            ("Question", "Answer")
+        };
         self.tell_run(
             target,
             [
-                format!("[Captain] Question {id} for you from {from}{task}:"),
+                format!("[Captain] {what} {id} for you from {from}{task}:"),
                 ask.body.clone(),
                 String::new(),
-                format!("Answer: capi ask answer {id} --text \"...\""),
+                format!("{how}: capi ask answer {id} --text \"...\""),
                 format!("Can't answer it: capi ask route {id} --route-to user"),
             ]
             .join("\n"),
@@ -438,7 +454,9 @@ impl Domain for Asks {
             Ok(serde_json::json!({ "ask": me.decide(call, &p)? }))
         })?;
         let me = Arc::clone(&self);
-        reg.sync("ask.route", move |p: RouteParams, call: &Call| {
+        reg.sync("ask.route", move |mut p: RouteParams, call: &Call| {
+            let task = me.store.query(|c| c.ask_get(&p.id))?.ask.task_id;
+            p.route_to = me.reachable(&call.caller, task.as_deref(), p.route_to)?;
             me.store.command(call, |c, ctx| c.ask_route(ctx, &p))
         })?;
         let me = Arc::clone(&self);
@@ -536,6 +554,48 @@ mod tests {
             matches!(sent.last(), Some(RunCall::Send(to, text)) if *to == worker.id && text.starts_with("Answer to your question")),
             "{sent:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn an_agents_answer_to_a_permission_is_advice_for_the_person() {
+        let rt = runtime();
+        let st = store(&rt);
+        let runs = FakeRuns::new(&st);
+        rt.plug_run_control(Arc::clone(&runs) as _).unwrap();
+        let asks = Asks::new(Arc::clone(&rt), Arc::clone(&st));
+        let root = create(&st, json!({"title": "root"}));
+        let leader = live_run(&st, Some(&root.id), RunRole::Leader);
+        let p = CreateAskParams {
+            body: "Bash: make deploy".into(),
+            task_id: Some(root.id.clone()),
+            kind: Some(AskKind::Permission),
+            route_to: Some(format!("leader:{}", leader.id)),
+            ..CreateAskParams::default()
+        };
+        let id = st
+            .command_as("system", |c, ctx| c.ask_create(ctx, &p))
+            .unwrap()
+            .ask
+            .id;
+        let caller = Caller {
+            token: None,
+            actor: format!("run:{}", leader.id),
+            kind: Role::Leader,
+            run: Some(CallerRun {
+                id: leader.id.clone(),
+                role: Role::Leader,
+                task_id: Some(root.id.clone()),
+                trial_id: None,
+            }),
+        };
+        let text = "allow".to_owned();
+        let ask = asks
+            .answer(&call(&rt, caller), &AnswerParams { id, text })
+            .unwrap();
+        assert_eq!((ask.state, ask.answer), (AskState::Open, None));
+        assert_eq!(ask.route_to, "user");
+        assert!(ask.body.starts_with("Bash: make deploy\n"), "{}", ask.body);
+        assert!(ask.body.ends_with(":\nallow"), "{}", ask.body);
     }
 
     #[tokio::test]

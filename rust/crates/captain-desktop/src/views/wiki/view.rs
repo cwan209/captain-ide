@@ -22,6 +22,7 @@ use crate::app::routes::Route;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::views::library::Shelf;
+use crate::views::problem::was_offline;
 use crate::{t, tf};
 use captain_client::CallOptions;
 
@@ -58,7 +59,16 @@ impl WikiView {
             InputState::new(window, cx)
                 .placeholder(t!("搜索 wiki（中文也行），回车", "Search the wiki, Enter"))
         });
+        let store = nav::store(cx);
+        let mut connects = store.read(cx).data().connects;
         let subs = vec![
+            // Read while the daemon was down, or changed since: once it is back, read again.
+            cx.observe(&store, move |this, store, cx| {
+                let now = store.read(cx).data().connects;
+                if std::mem::replace(&mut connects, now) != now {
+                    this.read_again(cx);
+                }
+            }),
             cx.subscribe(&search, |this, _, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::PressEnter { .. }) {
                     this.load_list(cx);
@@ -70,15 +80,7 @@ impl WikiView {
                 if let Route::Wiki { slug } = route
                     && *slug == this.slug
                 {
-                    this.load_list(cx);
-                    if this.editing.is_none() {
-                        this.load_page(cx);
-                    } else if this.theirs.is_some() {
-                        // Already crossed: "their version" must be the latest, not the one
-                        // from the first conflict. Without a conflict the base stays, so a
-                        // newer save still comes back as one.
-                        this.rebase(cx);
-                    }
+                    this.read_again(cx);
                 }
             }),
         ];
@@ -118,6 +120,19 @@ impl WikiView {
             .ok();
         })
         .detach();
+    }
+
+    fn read_again(&mut self, cx: &mut Context<Self>) {
+        self.error = None;
+        self.notice.take_if(|n| was_offline(n));
+        self.load_list(cx);
+        if self.editing.is_none() {
+            self.load_page(cx);
+        } else if self.theirs.is_some() {
+            // Already crossed: "their version" must be the latest, not the one from the first
+            // conflict. Without a conflict the base stays, so a newer save still comes back as one.
+            self.rebase(cx);
+        }
     }
 
     fn load_list(&mut self, cx: &mut Context<Self>) {

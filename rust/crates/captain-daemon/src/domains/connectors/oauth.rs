@@ -129,6 +129,48 @@ struct TokenResponse {
     refresh_token: Option<String>,
 }
 
+/// Why the token endpoint gave no token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TokenError {
+    /// The server refused what it was given: for a refresh, only a new sign-in helps.
+    Refused(OAuthError),
+    /// Anything else (network, a server fault): a later try may work.
+    Failed(OAuthError),
+}
+
+/// Refusals that pass by themselves, though they come as a client error or Slack's `ok: false`.
+const PASSING: [&str; 7] = [
+    "temporarily_unavailable",
+    "slow_down",
+    "ratelimited",
+    "service_unavailable",
+    "request_timeout",
+    "internal_error",
+    "fatal_error",
+];
+
+impl TokenError {
+    fn refused(what: OAuthError, code: Option<&str>) -> Self {
+        match code {
+            Some(c) if PASSING.contains(&c) => Self::Failed(what),
+            _ => Self::Refused(what),
+        }
+    }
+
+    #[must_use]
+    pub fn text(self) -> OAuthError {
+        match self {
+            Self::Refused(e) | Self::Failed(e) => e,
+        }
+    }
+}
+
+impl From<OAuthError> for TokenError {
+    fn from(e: OAuthError) -> Self {
+        Self::Failed(e)
+    }
+}
+
 /// The HTTP client for OAuth (discovery, registration, tokens). Only [`Remote::new`] makes one,
 /// so it never follows a redirect (a 30x could carry a code or refresh token to another host) and
 /// never waits forever.
@@ -248,7 +290,7 @@ impl Remote {
         secret: &ConnectorSecret,
         mut form: Vec<(&str, String)>,
         now_ms: i64,
-    ) -> Result<Tokens, OAuthError> {
+    ) -> Result<Tokens, TokenError> {
         form.push(("client_id", secret.client_id.clone()));
         if let Some(s) = &secret.client_secret {
             form.push(("client_secret", s.clone()));
@@ -258,14 +300,32 @@ impl Remote {
             .finish();
         // Checked again here: the secret file may predate the check, or be edited by hand.
         let url = endpoint(&secret.auth_server.token_endpoint, "token_endpoint")?;
-        let req = self
+        let res = self
             .http
             .post(url)
             .header("content-type", "application/x-www-form-urlencoded")
             .header("accept", "application/json")
-            .body(body);
-        let raw = self.json(req, "token request").await?;
-        token_from(&raw, now_ms)
+            .body(body)
+            .send()
+            .await
+            .map_err(|e| format!("token request: {e}"))?;
+        let status = res.status().as_u16();
+        if !res.status().is_success() && !matches!(status, 400 | 401) {
+            return Err(format!("token request: HTTP {status}").into());
+        }
+        let raw = capped(res, "token request").await?;
+        let raw = serde_json::from_slice::<Value>(&raw);
+        let code = raw.as_ref().ok().and_then(error_code);
+        if status >= 400 {
+            let why = code.map_or_else(String::new, |c| format!(" ({c})"));
+            let what = format!("token request: HTTP {status}{why}");
+            return Err(TokenError::refused(what, code));
+        }
+        if let Some(c) = code {
+            return Err(TokenError::refused(format!("token request: {c}"), code));
+        }
+        let raw = raw.map_err(|e| format!("token request: {e}"))?;
+        Ok(token_from(&raw, now_ms)?)
     }
 
     pub async fn exchange_code(
@@ -288,6 +348,7 @@ impl Remote {
             now_ms,
         )
         .await
+        .map_err(TokenError::text)
     }
 
     pub async fn refresh(
@@ -295,9 +356,9 @@ impl Remote {
         secret: &ConnectorSecret,
         resource: &str,
         now_ms: i64,
-    ) -> Result<Tokens, OAuthError> {
+    ) -> Result<Tokens, TokenError> {
         let Some(rt) = &secret.refresh_token else {
-            return Err("no refresh token; sign in again".into());
+            return Err(TokenError::Refused("no refresh token".into()));
         };
         self.token_request(
             secret,
@@ -331,17 +392,25 @@ async fn capped(mut res: reqwest::Response, what: &str) -> Result<Vec<u8>, OAuth
     Ok(out)
 }
 
-/// Slack answers 200 with `{ok:false,error}` on failure, and may nest a user token under
-/// `authed_user`.
+/// The OAuth error code of an answer without a token. Slack and GitHub send theirs with a 200.
+/// Only a code (it ends up on the connectors page), never free text from the server.
+fn error_code(raw: &Value) -> Option<&str> {
+    if raw.get("access_token").is_some() {
+        return None;
+    }
+    let code = raw.get("error").and_then(Value::as_str);
+    let is_code = |c: &&str| {
+        (1..=64).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+    };
+    match code.filter(is_code) {
+        None if raw.get("ok") == Some(&Value::Bool(false)) => Some("refused"),
+        c => c,
+    }
+}
+
+/// The tokens of a good answer. Slack may nest a user token under `authed_user`.
 fn token_from(raw: &Value, now_ms: i64) -> Result<Tokens, OAuthError> {
     let obj = raw.as_object();
-    if obj.and_then(|o| o.get("ok")) == Some(&Value::Bool(false)) {
-        let err = obj
-            .and_then(|o| o.get("error"))
-            .and_then(Value::as_str)
-            .unwrap_or("refused");
-        return Err(format!("token request: {err}"));
-    }
     let nested = obj.and_then(|o| {
         if o.get("access_token").is_none() {
             o.get("authed_user").filter(|v| v.is_object())
@@ -494,10 +563,21 @@ mod tests {
 
     #[test]
     fn slack_token_errors_and_nested_user_tokens() {
+        let code = |v: Value| error_code(&v).map(str::to_owned);
         assert_eq!(
-            token_from(&json!({"ok": false, "error": "invalid_code"}), 0),
-            Err("token request: invalid_code".into())
+            code(json!({"ok": false, "error": "invalid_code"})).as_deref(),
+            Some("invalid_code")
         );
+        assert_eq!(
+            code(json!({"error": "bad_refresh_token"})).as_deref(),
+            Some("bad_refresh_token")
+        );
+        // Free text from the server is not a code.
+        assert_eq!(
+            code(json!({"ok": false, "error": "Go to https://x"})).as_deref(),
+            Some("refused")
+        );
+        assert_eq!(code(json!({"ok": true, "access_token": "a"})), None);
         let t = token_from(
             &json!({"ok": true, "authed_user": {"access_token": "xoxp", "expires_in": 10}}),
             1000,

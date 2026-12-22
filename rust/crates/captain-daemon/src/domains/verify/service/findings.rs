@@ -4,6 +4,7 @@
 //! (`captain-desktop` `views/asks/verdict.rs`) reads the same lines.
 
 use captain_core::{Verdict, VerdictResult};
+use captain_protocol::{CaptainError, ErrorCode};
 
 /// The shape of a summary, as the brief asks for it.
 pub(super) const SHAPE: &str = "The person reads the summary on a small card, so keep this shape, one line each, in the language the acceptance criteria are written in (the words in brackets stay English):\n\n\
@@ -15,8 +16,8 @@ Details: <what shows it: commands, files, output; notes>\n\n\
 One `- [...]` line for every criterion; the paths, numbers and reasoning go under Details, once. Do not repeat the task's title or the score. When every criterion holds and there is nothing to remark, the whole summary is: all N criteria hold. Pass it in single quotes, with ’ for an apostrophe, so line breaks and backticks stay as they are.";
 
 /// How many criteria the acceptance text lists, when it is nothing but numbered or dashed
-/// items (and the lines that continue them). A verifier split three criteria into
-/// four or five (Mac mini 12/22), and the score on the card was out of the wrong total.
+/// items (and the lines that continue them), or a single sentence. A verifier split three criteria
+/// into four or five (Mac mini 12/22), and the score on the card was out of the wrong total.
 pub(super) fn listed(acceptance: &str) -> Option<usize> {
     let item = |l: &str| {
         let l = l.trim_start_matches(['-', '*', '•']);
@@ -30,12 +31,85 @@ pub(super) fn listed(acceptance: &str) -> Option<usize> {
         .collect();
     let top = lines.iter().filter(|l| !l.starts_with([' ', '\t']));
     let items = top.clone().filter(|l| item(l)).count();
-    // Prose, or a list under headings: the verifier reads those itself.
-    (items > 1 && items == top.count()).then_some(items)
+    match lines.as_slice() {
+        [only] => one_sentence(only).then_some(1),
+        // Prose, or a list under headings: the verifier reads those itself.
+        _ => (items > 1 && items == top.count()).then_some(items),
+    }
+}
+
+/// False when a line may hold several criteria ("1. builds 2. tests pass", "Builds. Tests pass.").
+fn one_sentence(line: &str) -> bool {
+    let line = line.trim();
+    let ends = ['.', '。', '!', '！', '?', '？', ';', '；'];
+    let body = line.trim_start_matches(|c: char| {
+        c.is_ascii_digit() || c.is_whitespace() || "-*•.)、".contains(c)
+    });
+    let body = body.trim_end_matches(ends);
+    let second = ["2.", "2)", "2、", "2）", "②"];
+    !body.is_empty()
+        && !body.contains(". ")
+        && !body.contains(&ends[1..])
+        && !second.iter().any(|m| body.contains(m))
+}
+
+/// The count as the brief states it, with the criteria themselves: next to the command that
+/// reports them, a sentence from elsewhere in the brief is not taken for one (Y16).
+pub(super) fn count(acceptance: &str, person_asked: bool) -> Option<String> {
+    let acceptance = acceptance.trim();
+    if acceptance.is_empty() {
+        return None;
+    }
+    let and = if person_asked {
+        ", besides what the person asked for"
+    } else {
+        ""
+    };
+    let quoted: Vec<String> = acceptance.lines().map(|l| format!("> {l}")).collect();
+    let all = format!("These are all of them{and}:\n\n{}", quoted.join("\n"));
+    let Some(n) = listed(acceptance) else {
+        return Some(all);
+    };
+    let (noun, plus) = (
+        if n == 1 { "criterion" } else { "criteria" },
+        if person_asked {
+            ", plus one for each thing the person asked for"
+        } else {
+            ""
+        },
+    );
+    Some(format!(
+        "The task lists {n} acceptance {noun}: --total is {n}{plus}. An item with several parts is one criterion and one line; it holds only when all its parts do. {all}"
+    ))
+}
+
+/// Refuses a verdict on more criteria than the task lists: whatever the verifier added is not
+/// one, and would reach the person as a card. A lower total is left alone, and so is any total
+/// once the person asked for something, or when the text does not say how many there are.
+pub(super) fn check_total(
+    acceptance: &str,
+    person_asked: bool,
+    total: Option<i64>,
+) -> Result<(), CaptainError> {
+    let (Some(n), Some(total), false) = (listed(acceptance), total, person_asked) else {
+        return Ok(());
+    };
+    if i64::try_from(n).is_ok_and(|n| total <= n) {
+        return Ok(());
+    }
+    Err(CaptainError::new(
+        ErrorCode::Validation,
+        format!(
+            "--total is {total}, but the task lists {n} acceptance {}:\n{}",
+            if n == 1 { "criterion" } else { "criteria" },
+            acceptance.trim()
+        ),
+    )
+    .with_hint("judge only these and record the verdict again: an instruction elsewhere in the brief is not a criterion, and an item with several parts is one"))
 }
 
 /// A criterion nobody could check is not a pass, and not the work's failure either.
-pub(super) const UNCHECKED: &str = "[unchecked] is only for a criterion that neither a check nor reading the work and its evidence can settle. It does not count as met, so the result is partial, and the person decides.";
+pub(super) const UNCHECKED: &str = "[unchecked] is only for a criterion that neither a check nor reading the work and its evidence can settle. It does not count as met, so the result is partial, and the person decides. It is never for an instruction of the brief.";
 
 /// When a failing check is not the work's failure (Luke 12/22: a repository-wide formatter check
 /// named five files the branch never touched). It must be shown, so a real failure stays one.
@@ -89,10 +163,35 @@ mod tests {
             Some(2)
         );
         assert_eq!(listed("1、能编译\n2、测试通过"), Some(2));
-        assert_eq!(listed("It builds and the tests pass."), None);
+        assert_eq!(listed("It builds and the tests pass."), Some(1));
+        assert_eq!(listed("a.txt 到 h.txt 都在"), Some(1));
+        assert_eq!(listed("1. it works"), Some(1));
+        assert_eq!(listed("It builds. The tests pass."), None);
+        assert_eq!(listed("文件都在；测试通过"), None);
+        assert_eq!(listed("1. builds 2. tests pass"), None);
+        assert_eq!(listed("- builds\n  - with no warning"), None);
         assert_eq!(listed("Backend:\n- builds\n- tests pass"), None);
         assert_eq!(listed("3 files changed\n- builds"), None);
         assert_eq!(listed(""), None);
+    }
+
+    #[test]
+    fn a_total_above_the_listed_criteria_is_refused() {
+        let one = "all eight files are there";
+        let err = check_total(one, false, Some(2)).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Validation);
+        assert!(err.body.message.contains(one), "{}", err.body.message);
+        for (acceptance, person_asked, total) in [
+            (one, false, Some(1)),
+            (one, false, None),
+            // What the person asked for later counts too, and nobody counted it.
+            (one, true, Some(2)),
+            // Several sentences: the verifier splits them itself.
+            ("It builds. The tests pass.", false, Some(3)),
+            ("1. a\n2. b", false, Some(1)),
+        ] {
+            assert!(check_total(acceptance, person_asked, total).is_ok());
+        }
     }
 
     #[test]

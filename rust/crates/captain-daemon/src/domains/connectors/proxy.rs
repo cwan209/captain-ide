@@ -282,7 +282,7 @@ async fn proxy(
     };
     // The server took a call: whatever stopped it before (e.g. a setting turned on since) is gone.
     if upstream.status().is_success() && stored.last_error.is_some() {
-        c.set_error(&name, None);
+        c.works(&name);
     }
     let status =
         StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);

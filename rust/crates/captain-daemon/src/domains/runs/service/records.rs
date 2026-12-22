@@ -6,7 +6,7 @@ use captain_core::domains::asks::{DismissParams, RerouteParams};
 use captain_core::domains::runs::RunPage;
 use captain_core::{
     Ask, AskKind, Confidence, CreateAskParams, CreateRunParams, Run, RunListParams, RunRecord,
-    RunState, TouchParams, TransitionParams, UpdateRunParams,
+    RunRole, RunState, TouchParams, TransitionParams, UpdateRunParams,
 };
 use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::Value;
@@ -41,7 +41,15 @@ impl Runs {
     ) -> Result<RunRecord, CaptainError> {
         let rec = self
             .store
-            .command_as(actor, |c, ctx| c.run_create(ctx, p))?
+            .command_as(actor, |c, ctx| {
+                // Under the lock that adds the row. Every start made its worktree before it got
+                // here, so an earlier check let starts 0.15 s apart all through (exploratory test
+                // N5, 12/22). A trial variant has a worktree of its own.
+                if let (RunRole::Worker, Some(task), None) = (p.role, &p.task_id, &p.trial) {
+                    c.check_no_worker(task, false)?;
+                }
+                c.run_create(ctx, p)
+            })?
             .run;
         self.changed(&rec);
         Ok(rec)

@@ -1,0 +1,425 @@
+//! The rule that no task stands still in silence: an approved, unfinished task has an agent at work,
+//! waits for one to be free, waits for another task, is being checked, or has a card in Needs you.
+//! This finds the tasks for which none of that holds. Many places move a task on, each for its own
+//! case, and most of the 12/22 exploratory finds (Y2, G8, X3) were a case none of them had.
+//!
+//! What a person decided is not a stall: a paused tree, a draft, a task they never started or
+//! stopped themselves, an agent they talk to in its terminal.
+
+use std::collections::{HashMap, HashSet};
+
+use captain_core::domains::trials::TrialListParams;
+use captain_core::{
+    Ask, AskKind, AskListParams, AskState, Core, ReadEventsParams, Run, RunRole, RunState,
+    TaskIntent, TaskNode, TaskPhase, TrialState,
+};
+use captain_protocol::CaptainError;
+
+use super::watchdog::is_ours;
+use crate::domains::policies::typed_input::TYPED_MARK;
+
+/// How `runs` marks a run that was queued when the daemon stopped (runs/service/recovery.rs).
+const NEVER_STARTED: &str = "reconciler:never_started";
+
+/// Why nothing moves a task.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Why {
+    /// It waits for a check that is not running.
+    NotChecked,
+    /// Every subtask is finished, and the task itself went to no check.
+    NotHandedOver,
+    /// A version was picked from its trial, which finishes the task, and it is not finished (D17).
+    NotAdopted,
+    /// It may start, there is room, and nobody started it.
+    NotStarted,
+    /// Its agent ended and left it unfinished.
+    Ended,
+    /// Its agent sits at its prompt, and so does everyone else in the tree.
+    Quiet(String),
+    /// Its agent waits for something only a person can give, and no card says so.
+    Waiting(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Still {
+    pub task: String,
+    pub root: String,
+    pub title: String,
+    pub why: Why,
+    /// Give it longer: an agent may be waiting on purpose, or the person judging it themselves.
+    pub slow: bool,
+    /// When anything last happened to it.
+    pub moved: String,
+}
+
+/// What the rule reads besides the database.
+pub(super) struct Outside<'a> {
+    /// Tasks the scheduler would start, had it room, and whether it has.
+    pub startable: HashSet<String>,
+    pub room: bool,
+    pub checking: &'a dyn Fn(&str) -> bool,
+    pub background: &'a dyn Fn(&str) -> bool,
+    /// Whether checks start by themselves.
+    pub auto_verify: bool,
+}
+
+struct Look<'a> {
+    c: &'a Core,
+    out: &'a Outside<'a>,
+    nodes: HashMap<String, TaskNode>,
+    kids: HashMap<String, Vec<String>>,
+    runs: HashMap<String, Vec<Run>>,
+    /// Open cards the person sees, without the watchdog's own.
+    cards: HashMap<String, Vec<Ask>>,
+}
+
+/// A card that asks nothing: its run went on after a restart (the desktop app hides it too).
+fn is_note(a: &Ask) -> bool {
+    a.kind == AskKind::Interrupted && a.body.contains(" was resumed as ")
+}
+
+fn at_work(r: &Run) -> bool {
+    r.taken_over
+        || matches!(
+            r.state,
+            RunState::Queued | RunState::Starting | RunState::Working
+        )
+}
+
+fn finished(n: &TaskNode) -> bool {
+    matches!(n.task.intent, TaskIntent::Done | TaskIntent::Cancelled)
+}
+
+/// Every task that stands still, in the order a person would read them.
+pub(super) fn still(c: &Core, out: &Outside<'_>) -> Result<Vec<Still>, CaptainError> {
+    let look = Look::new(c, out)?;
+    let mut found = Vec::new();
+    for n in look.nodes.values() {
+        if let Some((why, slow)) = look.why(n)? {
+            found.push(Still {
+                task: n.task.id.clone(),
+                root: look.root(n).task.id.clone(),
+                title: n.task.title.clone(),
+                why,
+                slow,
+                moved: look.moved(n)?,
+            });
+        }
+    }
+    let ord = |id: &str| look.nodes.get(id).map_or(0.0, |n| n.task.ord);
+    found.sort_by(|a, b| {
+        a.root
+            .cmp(&b.root)
+            .then_with(|| ord(&a.task).total_cmp(&ord(&b.task)))
+            .then_with(|| a.task.cmp(&b.task))
+    });
+    Ok(found)
+}
+
+impl<'a> Look<'a> {
+    fn new(c: &'a Core, out: &'a Outside<'a>) -> Result<Self, CaptainError> {
+        let nodes = c.task_nodes()?;
+        let mut kids: HashMap<String, Vec<String>> = HashMap::new();
+        for n in nodes.values() {
+            if let (Some(p), None) = (&n.task.parent_id, &n.task.archived_at) {
+                kids.entry(p.clone()).or_default().push(n.task.id.clone());
+            }
+        }
+        let mut runs: HashMap<String, Vec<Run>> = HashMap::new();
+        for r in c.runs_active()? {
+            if let Some(t) = r.run.task_id.clone() {
+                runs.entry(t).or_default().push(r.run);
+            }
+        }
+        let open = c.ask_list(&AskListParams {
+            state: Some(AskState::Open),
+            route_to: Some("user".into()),
+            limit: Some(1000),
+            ..AskListParams::default()
+        })?;
+        let mut cards: HashMap<String, Vec<Ask>> = HashMap::new();
+        for a in open.items {
+            if let Some(t) = a.task_id.clone().filter(|_| !is_ours(&a) && !is_note(&a)) {
+                cards.entry(t).or_default().push(a);
+            }
+        }
+        Ok(Self {
+            c,
+            out,
+            nodes,
+            kids,
+            runs,
+            cards,
+        })
+    }
+
+    /// Nearest first.
+    fn above(&self, n: &TaskNode) -> Vec<&TaskNode> {
+        let mut up = Vec::new();
+        let mut cur = n.task.parent_id.as_deref();
+        while let Some(p) = cur.and_then(|id| self.nodes.get(id)) {
+            if up.len() > self.nodes.len() {
+                break;
+            }
+            up.push(p);
+            cur = p.task.parent_id.as_deref();
+        }
+        up
+    }
+
+    fn root<'n>(&'n self, n: &'n TaskNode) -> &'n TaskNode {
+        self.above(n).last().copied().unwrap_or(n)
+    }
+
+    /// The task and everything under it.
+    fn tree(&self, id: &str) -> Vec<&TaskNode> {
+        let mut out = Vec::new();
+        let mut stack = vec![id];
+        let mut seen = HashSet::new();
+        while let Some(cur) = stack.pop() {
+            if let Some(n) = self.nodes.get(cur).filter(|_| seen.insert(cur)) {
+                out.push(n);
+                stack.extend(self.kids.get(cur).into_iter().flatten().map(String::as_str));
+            }
+        }
+        out
+    }
+
+    fn runs_of(&self, id: &str) -> &[Run] {
+        self.runs.get(id).map_or(&[], Vec::as_slice)
+    }
+
+    fn at_work_on(&self, id: &str) -> bool {
+        self.runs_of(id).iter().any(at_work) || (self.out.checking)(id)
+    }
+
+    /// A card about the task or its subtree, or a question an agent above asked: the person has
+    /// been told something, and answering comes first.
+    fn has_card(&self, n: &TaskNode, above: &[&TaskNode]) -> bool {
+        self.tree(&n.task.id)
+            .iter()
+            .any(|t| self.cards.contains_key(&t.task.id))
+            || above.iter().any(|p| {
+                self.cards
+                    .get(&p.task.id)
+                    .is_some_and(|cs| cs.iter().any(|a| a.run_id.is_some()))
+            })
+    }
+
+    fn why(&self, n: &TaskNode) -> Result<Option<(Why, bool)>, CaptainError> {
+        let t = &n.task;
+        if t.archived_at.is_some()
+            || t.phase != TaskPhase::Approved
+            || t.is_option
+            || !matches!(t.intent, TaskIntent::Todo | TaskIntent::Verify)
+        {
+            return Ok(None);
+        }
+        let above = self.above(n);
+        let on_hold = |p: &&TaskNode| {
+            p.task.archived_at.is_some()
+                || p.task.phase != TaskPhase::Approved
+                || p.task.intent == TaskIntent::Blocked
+                || finished(p)
+        };
+        let leader_at_work = |p: &TaskNode| {
+            self.runs_of(&p.task.id)
+                .iter()
+                .any(|r| r.role == RunRole::Leader && at_work(r))
+        };
+        if above.iter().any(on_hold)
+            || self.at_work_on(&t.id)
+            || above.iter().any(|p| leader_at_work(p))
+            || self.has_card(n, &above)
+            || self.c.trial_active_for_task(&t.id)?
+        {
+            return Ok(None);
+        }
+        let kids: Vec<&TaskNode> = self
+            .kids
+            .get(&t.id)
+            .into_iter()
+            .flatten()
+            .filter_map(|k| self.nodes.get(k))
+            .collect();
+        // It waits for them: each answers for itself, a draft for the person's approval.
+        if kids.iter().any(|k| !finished(k)) {
+            return Ok(None);
+        }
+        if t.intent == TaskIntent::Verify {
+            let by_person = self.last_set(&t.id)?.is_some_and(|(who, _)| who == "user");
+            return Ok(self.out.auto_verify.then_some((Why::NotChecked, by_person)));
+        }
+        if !kids.is_empty() {
+            // The person reopened it: they are about to say what is missing.
+            let by_person = self.last_set(&t.id)?.is_some_and(|(who, _)| who == "user")
+                && self.reopened(&t.id)?;
+            // Without automatic checks, verifying is theirs too.
+            let ours = self.out.auto_verify && !by_person;
+            return Ok(ours.then_some((Why::NotHandedOver, false)));
+        }
+        self.leaf(n)
+    }
+
+    /// A task without subtasks that is still to be done.
+    fn leaf(&self, n: &TaskNode) -> Result<Option<(Why, bool)>, CaptainError> {
+        let t = &n.task;
+        let subtask = t.parent_id.is_some();
+        // A leader that only planned it does not work on it (Y2).
+        if let Some(r) = self
+            .runs_of(&t.id)
+            .iter()
+            .find(|r| r.role == RunRole::Worker && r.trial_id.is_none())
+        {
+            if r.state != RunState::Idle {
+                return Ok(Some((Why::Waiting(r.id.clone()), false)));
+            }
+            // A main task's idle worker is a conversation, or worker_handover.rs has asked.
+            let quiet = subtask && !(self.out.background)(&r.id) && self.tree_is_quiet(n);
+            return Ok(quiet.then(|| (Why::Quiet(r.id.clone()), true)));
+        }
+        if self.out.startable.contains(&t.id) {
+            return Ok(self.out.room.then_some((Why::NotStarted, false)));
+        }
+        let Some(last) = self.last_worker(&t.id)? else {
+            let trials = self.c.trial_list(&TrialListParams {
+                task_id: Some(t.id.clone()),
+                ..TrialListParams::default()
+            })?;
+            let picked = trials
+                .first()
+                .is_some_and(|x| x.trial.state == TrialState::Picked);
+            if picked {
+                return Ok((!self.reopened(&t.id)?).then_some((Why::NotAdopted, false)));
+            }
+            // Not ready: it waits for another task. A main task nobody planned is the person's to
+            // start.
+            let waits = !n.ready && self.runs_of(&t.id).is_empty();
+            let starts_itself = subtask || self.c.approved_from_draft(&t.id)?;
+            return Ok((!waits && starts_itself).then_some((Why::NotStarted, false)));
+        };
+        if !n.ready && self.runs_of(&t.id).is_empty() {
+            return Ok(None);
+        }
+        // The daemon stopped between queueing it and starting it (D3).
+        if last.last_signal.as_deref() == Some(NEVER_STARTED) {
+            return Ok(Some((Why::NotStarted, false)));
+        }
+        // Stopped by someone, not ended by itself: on purpose, unless a leader stopped it and then
+        // did nothing more.
+        let led = self.above(n).iter().any(|p| {
+            self.runs_of(&p.task.id)
+                .iter()
+                .any(|r| r.role == RunRole::Leader)
+        });
+        let restarted = || self.c.reopened_since_run(&t.id, &last.id);
+        if last.state == RunState::Killed && !led && !restarted()? {
+            return Ok(None);
+        }
+        if !subtask {
+            let ended = last.ended_at.as_ref().unwrap_or(&last.created_at);
+            let set_since = self
+                .last_set(&t.id)?
+                .is_some_and(|(who, at)| who == "user" && at > *ended);
+            if set_since || self.person_spoke(&t.id, &last.id)? {
+                return Ok(None);
+            }
+        }
+        Ok(Some((Why::Ended, false)))
+    }
+
+    fn tree_is_quiet(&self, n: &TaskNode) -> bool {
+        self.tree(&self.root(n).task.id).iter().all(|t| {
+            let id = &t.task.id;
+            !self.at_work_on(id) && !self.cards.contains_key(id) && !self.out.startable.contains(id)
+        })
+    }
+
+    fn last_worker(&self, task: &str) -> Result<Option<Run>, CaptainError> {
+        let runs = self
+            .c
+            .run_list(&captain_core::domains::runs::RunListParams {
+                task_id: Some(task.to_owned()),
+                limit: Some(200),
+                ..Default::default()
+            })?
+            .items;
+        Ok(runs
+            .into_iter()
+            .filter(|r| r.role == RunRole::Worker && r.trial_id.is_none())
+            .max_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id))))
+    }
+
+    fn intents(&self, task: &str) -> Result<Vec<(String, String, String)>, CaptainError> {
+        let events = self.c.read_events(&ReadEventsParams {
+            limit: Some(10_000),
+            entity: Some("task".into()),
+            entity_id: Some(task.to_owned()),
+            ..ReadEventsParams::default()
+        })?;
+        Ok(events
+            .into_iter()
+            .filter(|e| e.kind == "task.updated")
+            .filter_map(|e| {
+                let side = |s: &str| {
+                    let v = e.payload.get(s)?.get("intent")?.as_str()?;
+                    Some(v.to_owned())
+                };
+                let (before, after) = (side("before")?, side("after")?);
+                (before != after).then(|| (e.actor.clone(), e.ts.clone(), before))
+            })
+            .collect())
+    }
+
+    /// Who last set the task's status, and when.
+    fn last_set(&self, task: &str) -> Result<Option<(String, String)>, CaptainError> {
+        Ok(self.intents(task)?.pop().map(|(who, at, _)| (who, at)))
+    }
+
+    /// Whether its last status change took it back from finished.
+    fn reopened(&self, task: &str) -> Result<bool, CaptainError> {
+        Ok(self
+            .intents(task)?
+            .pop()
+            .is_some_and(|(_, _, before)| matches!(before.as_str(), "done" | "cancelled")))
+    }
+
+    /// Whether the person said something to `run` in its terminal or by message.
+    fn person_spoke(&self, task: &str, run: &str) -> Result<bool, CaptainError> {
+        let mark = format!("{TYPED_MARK} worker {run} ");
+        let history = self
+            .c
+            .task_history(&captain_core::domains::tasks::HistoryParams {
+                id: task.to_owned(),
+                limit: Some(500),
+                cursor: None,
+            })?;
+        Ok(history
+            .items
+            .iter()
+            .any(|i| i.kind == "task.logged" && i.text.contains(&mark)))
+    }
+
+    fn moved(&self, n: &TaskNode) -> Result<String, CaptainError> {
+        let mut at = n.task.updated_at.clone();
+        let mut see = |s: Option<&String>| {
+            if let Some(s) = s.filter(|s| **s > at) {
+                at.clone_from(s);
+            }
+        };
+        let last = self.last_worker(&n.task.id)?;
+        for r in self.runs_of(&n.task.id).iter().chain(last.iter()) {
+            see(Some(&r.created_at));
+            see(r.ended_at.as_ref());
+            see(r.last_signal_at.as_ref());
+        }
+        for k in self.kids.get(&n.task.id).into_iter().flatten() {
+            see(self.nodes.get(k).map(|k| &k.task.updated_at));
+        }
+        Ok(at)
+    }
+}
+
+#[cfg(test)]
+#[path = "stalled_tests.rs"]
+mod tests;

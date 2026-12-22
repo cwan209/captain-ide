@@ -23,9 +23,11 @@ use serde_json::Value;
 
 pub mod answers;
 mod brief;
+mod changed;
 mod findings;
 mod judge;
 mod leader;
+mod left_out;
 mod not_checked;
 mod panel;
 mod person;
@@ -42,7 +44,7 @@ use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::asks::Asks;
 use crate::domains::git::Worktrees;
-use crate::domains::git::worktrees::TaskPlace;
+use crate::domains::git::worktrees::{TaskPlace, Undo};
 use crate::domains::tasks::input::check_models;
 use crate::domains::workspace_config;
 use crate::events::Committed;
@@ -125,6 +127,17 @@ pub struct VerifyOut {
     pub verifier_run_ids: Vec<String>,
 }
 
+impl VerifyOut {
+    /// Nothing was checked.
+    const fn none() -> Self {
+        Self {
+            verdict: None,
+            verifier_run_id: None,
+            verifier_run_ids: Vec::new(),
+        }
+    }
+}
+
 /// The verifiers of one verification and what each has said so far.
 #[derive(Debug, Clone)]
 struct Panel {
@@ -188,6 +201,10 @@ enum Seen {
     PersonAnswer(String),
     /// With the event that did it.
     HandedOver(String, i64),
+    /// These tasks were archived.
+    Archived(Vec<String>),
+    /// Taken out of the archive, at this event.
+    Restored(Vec<String>, i64),
     /// The task's status is no longer verify.
     Moved(String),
 }
@@ -319,6 +336,11 @@ impl Verify {
         let worker = self.worker_of(&task.id)?;
         let place = self.worktrees.place(&task.id).await?;
         self.merge_finished_kids(&task.id, &place).await;
+        if self.work_left_out(task).await? {
+            self.lock().in_flight.remove(&task.id);
+            self.saved.forget(&task.id);
+            return Ok(VerifyOut::none());
+        }
         let (base_sha, repo) = match &place {
             TaskPlace::Git { base_sha, repo, .. } => (Some(base_sha.clone()), Some(repo.clone())),
             TaskPlace::Plain { .. } => (None, None),
@@ -352,11 +374,7 @@ impl Verify {
         self.drop_withdrawn(&task.id)?;
         if !matches!(self.lock().in_flight.get(&task.id), Some(Flight::Commands(s)) if *s == since)
         {
-            return Ok(VerifyOut {
-                verdict: None,
-                verifier_run_id: None,
-                verifier_run_ids: Vec::new(),
-            });
+            return Ok(VerifyOut::none());
         }
         if !commands.is_empty() {
             let failed = results.iter().find(|r| !r.ok);
@@ -459,6 +477,18 @@ impl Verify {
                 "ask.answered" if actor == "user" => {
                     out.push(Seen::PersonAnswer(e.entity_id.clone()));
                 }
+                "task.archived" | "task.unarchived" => {
+                    let ids = j.get("payload").and_then(|p| p.get("ids"));
+                    let ids: Option<Vec<String>> =
+                        ids.and_then(|i| serde_json::from_value(i.clone()).ok());
+                    let Some(ids) = ids else { continue };
+                    if kind == "task.archived" {
+                        out.push(Seen::Archived(ids));
+                    } else if self.auto {
+                        let seq = i64::try_from(e.seq).unwrap_or(i64::MAX);
+                        out.push(Seen::Restored(ids, seq));
+                    }
+                }
                 "task.updated" => {
                     let intent = j
                         .get("payload")
@@ -493,6 +523,11 @@ impl Verify {
                 Seen::LeaderAnswer(id) => self.after_leader_answer(&id),
                 Seen::PersonAnswer(id) => self.after_person_answer(&id).await,
                 Seen::HandedOver(task, seq) => self.on_handover(task, seq),
+                Seen::Archived(tasks) => {
+                    self.drop_archived(&tasks);
+                    Ok(())
+                }
+                Seen::Restored(tasks, seq) => self.on_restored(tasks, seq),
                 Seen::Moved(task) => self.drop_withdrawn(&task).map(|_| ()),
             };
             if let Err(err) = res {
@@ -620,14 +655,19 @@ impl Verify {
             }
             // Undo it and check once more; a second offence, or a change that can't be undone
             // safely, goes to the person (#175).
-            let restored = !flight.retried && self.worktrees.restore(&place, &flight.before).await;
-            if !restored {
-                return self.void(task_id);
+            let undo = if flight.retried {
+                Undo::default()
+            } else {
+                self.undo(task_id, &place, &flight.before).await
+            };
+            if !undo.done {
+                return self.void(task_id, undo.kept.as_ref());
             }
-            tracing::warn!(
-                task = task_id,
-                "a verifier changed the worktree; undone, checking again"
-            );
+            if let Some(kept) = &undo.kept
+                && let Err(err) = self.tell_undone(task_id, kept)
+            {
+                tracing::error!(task = task_id, branch = kept.branch, error = %err, "could not tell of a change undone");
+            }
             self.start_panel(
                 task_id,
                 flight.models,
@@ -702,8 +742,13 @@ impl Domain for Verify {
             .on(move |RunChanged(run): &RunChanged| me.on_run_changed(run));
         self.lock().subs.extend([on_commit, on_run]);
         let pending = self.saved.load();
-        if !pending.is_empty() {
-            tokio::spawn(Arc::clone(&self).recover(pending));
+        let missed = self.missed_handovers(&pending);
+        if !pending.is_empty() || !missed.is_empty() {
+            let me = Arc::clone(&self);
+            tokio::spawn(async move {
+                Arc::clone(&me).recover(pending).await;
+                me.on_seen(missed).await;
+            });
         }
         Box::pin(async { Ok(()) })
     }

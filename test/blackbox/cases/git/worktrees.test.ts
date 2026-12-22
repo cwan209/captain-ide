@@ -1,7 +1,7 @@
 // Issue #58: one git worktree per task, used as the run's cwd; archive keeps uncommitted work.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
@@ -11,6 +11,8 @@ afterEach(closeAllWorlds);
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync('git', args, { cwd, stdio: 'pipe' }).toString().trim();
+
+const ME = ['-c', 'user.name=t', '-c', 'user.email=t@example.com'];
 
 describe.skipIf(!realDaemonAvailable())('git: a worktree per task', () => {
   test('two tasks at once edit the same file, each in its own worktree and branch', async () => {
@@ -86,6 +88,46 @@ describe.skipIf(!realDaemonAvailable())('git: a worktree per task', () => {
       await expect.poll(() => existsSync(scratch), { timeout: 20_000 }).toBe(true);
       expect(readFileSync(scratch, 'utf8')).toBe(text);
       expect(git(run.cwd, 'status', '--porcelain')).toContain('?? scratch.txt');
+      expect((await checkInvariants(w)).violations).toEqual([]);
+    },
+  );
+  // Exploratory G4 (12/22): a submodule's repository lives inside the task's worktree, so archiving
+  // deleted the only copy of a commit main already pointed at. Rust daemon only.
+  test.skipIf(IMPL !== 'rust')(
+    'archive and delete refuse to lose unpushed commits of a submodule',
+    async () => {
+      const w = await world({ agents: { worker: 'idle' } });
+      const local = ['-c', 'protocol.file.allow=always'];
+      const lib = join(dirname(w.home), 'lib-origin');
+      git(w.repo, 'clone', '-q', '--bare', w.repo, lib);
+      git(w.repo, ...local, 'submodule', 'add', '-q', lib, 'lib');
+      git(w.repo, ...ME, 'commit', '-q', '-m', 'add lib');
+      const { task } = await w.capJson<{ task: Task }>`task new ${'Bump lib'}`;
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      await w.capJson`wait --any ${run.id}:working,idle --timeout 60s`;
+      await w.cap`run stop ${run.id} --yes`;
+      await w.capJson`wait --any ${run.id}:killed,exited --timeout 30s`;
+      git(run.cwd, ...local, 'submodule', 'update', '-q', '--init');
+      const sub = join(run.cwd, 'lib');
+      git(sub, ...ME, 'commit', '-q', '--allow-empty', '-m', 'work in lib');
+      git(run.cwd, 'add', 'lib');
+      git(run.cwd, ...ME, 'commit', '-q', '-m', 'bump lib');
+      expect(git(run.cwd, 'status', '--porcelain')).toBe('');
+
+      for (const refused of [
+        await w.cap`task archive ${task.id}`,
+        await w.cap`task delete ${task.id} --yes`,
+      ]) {
+        expect(refused.code).toBe(5);
+        expect(refused.stdout + refused.stderr).toContain('not pushed');
+      }
+      expect(existsSync(sub)).toBe(true);
+
+      git(sub, 'push', '-q', 'origin', 'HEAD:refs/heads/work');
+      expect(await w.capJson`task archive ${task.id}`).toEqual({
+        archived: 1,
+        worktreesRemoved: 1,
+      });
       expect((await checkInvariants(w)).violations).toEqual([]);
     },
   );

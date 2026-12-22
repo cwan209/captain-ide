@@ -123,7 +123,7 @@ impl Runs {
         if adapter.capabilities().approvals != Approvals::Decide {
             return None;
         }
-        let why = if adapter.asks_only_to_read(event, payload) {
+        let why = if adapter.asks_only_to_read(event, payload, &self.opts.home) {
             "a read-only lookup"
         } else if let (Some(task), Some(call)) = (run.task_id, adapter.exact_call(event, payload))
             && lock(&self.st).allowed_calls.contains(&(task, call))
@@ -214,15 +214,19 @@ impl Runs {
         if decided.state != AskState::Answered {
             return None;
         }
+        // Only the person allows. `Asks::answer` keeps an agent's words out of the answer; this
+        // holds for whatever else may close an ask one day.
+        let person = decided.closed_by.as_deref() == Some("user");
         let answer = decided.answer?;
-        if answer == ALLOWED_FOR_TASK
+        if person
+            && answer == ALLOWED_FOR_TASK
             && let (Some(task), Some(call)) = (run.task_id, exact)
         {
             lock(&self.st).allowed_calls.insert((task, call));
         }
         let message = answer.strip_prefix("deny: ").map(str::to_owned);
         adapter.approval_reply(&ApprovalDecision {
-            allow: answer == "allow" || answer == ALLOWED_FOR_TASK,
+            allow: person && (answer == "allow" || answer == ALLOWED_FOR_TASK),
             message,
         })
     }

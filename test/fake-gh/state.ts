@@ -1,12 +1,20 @@
 // The fake GitHub's state file: what the test says GitHub currently shows.
 import { z } from 'zod';
 
+/** A comment on a line of the code, as part of a review. */
+const InlineSchema = z.object({
+  path: z.string(),
+  line: z.number().nullable().default(null),
+  body: z.string(),
+  reply: z.boolean().default(false),
+});
 export const CommentSchema = z.object({
   id: z.number(),
   author: z.string(),
   association: z.string().default('NONE'),
   body: z.string(),
   review: z.string().optional(),
+  inline: z.array(InlineSchema).default([]),
 });
 export const FakePrSchema = z.object({
   repo: z.string(),
@@ -15,6 +23,7 @@ export const FakePrSchema = z.object({
   state: z.enum(['OPEN', 'MERGED', 'CLOSED']).default('OPEN'),
   headSha: z.string().default('0000000aaaa'),
   headRef: z.string().default('feature'),
+  baseRef: z.string().default('main'),
   draft: z.boolean().default(false),
   title: z.string().optional(),
   checks: z.string().nullable().default(null),
@@ -23,4 +32,9 @@ export const FakePrSchema = z.object({
   comments: z.array(CommentSchema).default([]),
 });
 export type FakePr = z.input<typeof FakePrSchema>;
-export const StateSchema = z.object({ viewer: z.string(), prs: z.array(FakePrSchema) });
+export const StateSchema = z.object({
+  viewer: z.string(),
+  prs: z.array(FakePrSchema),
+  /** Repositories the login cannot see: deleted, or no access any more. */
+  gone: z.array(z.string()).default([]),
+});

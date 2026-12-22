@@ -126,6 +126,7 @@ impl H {
                     change: c.clone(),
                 })
                 .collect(),
+            keep: Vec::new(),
         };
         self.store
             .command_as(&format!("source:{}", self.source), |c, ctx| {

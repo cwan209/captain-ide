@@ -88,7 +88,7 @@ describe.skipIf(!realDaemonAvailable())('leader', { timeout: 120_000 }, () => {
     });
     const { task: root } = await w.capJson<{
       task: Task;
-    }>`task new ${'Report'} --phase draft --brief ${'b'} --acceptance ${'a'}`;
+    }>`task new ${'Report'} --phase draft --brief ${'b'} --acceptance ${'a\nb'}`;
     await w.capJson`task new ${'Part'} --parent ${root.id} --brief ${'b'} --acceptance ${'a'}`;
     await w.capJson`plan approve ${root.id} --expect-version 0`;
     let leader = '';
@@ -218,8 +218,8 @@ describe.skipIf(!realDaemonAvailable())('leader', { timeout: 120_000 }, () => {
     });
     const { task: root } = await w.capJson<{
       task: Task;
-    }>`task new ${'Parse dates'} --phase draft --brief ${'parse'} --acceptance ${'parses'}`;
-    await w.capJson`task new ${'Parser'} --parent ${root.id} --brief ${'write it'} --acceptance ${'works'}`;
+    }>`task new ${'Parse dates'} --phase draft --brief ${'parse'} --acceptance ${'parses\nhas tests'}`;
+    await w.capJson`task new ${'Parser'} --parent ${root.id} --brief ${'write it'} --acceptance ${'works\nis fast'}`;
     await w.capJson`plan approve ${root.id} --expect-version 0`;
     const rootNow = async () =>
       (await w.capJson<{ task: Task & { leaderRunId: string | null } }>`task get ${root.id}`).task;

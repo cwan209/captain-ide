@@ -125,6 +125,31 @@ impl Verify {
         Ok(())
     }
 
+    /// Its agents were stopped for the archive and its directory is gone: whatever part of the
+    /// check is still under way must not go on, or stand in the way of a new one.
+    pub(super) fn drop_archived(&self, tasks: &[String]) {
+        for id in tasks {
+            if self.lock().in_flight.remove(id).is_some() {
+                self.saved.forget(id);
+            }
+        }
+    }
+
+    /// Archiving stopped the check of a task that was being verified: it starts anew (D13).
+    pub(super) fn on_restored(
+        self: &Arc<Self>,
+        tasks: Vec<String>,
+        seq: i64,
+    ) -> Result<(), CaptainError> {
+        for id in tasks {
+            let task = self.store.query(|c| c.task_get(&id))?.task.task;
+            if task.intent == TaskIntent::Verify {
+                self.on_handover(id, seq)?;
+            }
+        }
+        Ok(())
+    }
+
     /// The check of a task handed over at event `since` passed: the task is done, unless its status
     /// changed since or work under it is still open.
     pub(super) fn pass(&self, task_id: &str, since: i64) -> Result<(), CaptainError> {
