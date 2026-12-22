@@ -94,8 +94,8 @@ pub fn words(call: &Call) -> Words {
         Words {
             title: t!("还有没提交的改动", "There are uncommitted changes"),
             text: t!(
-                "这些文件只在任务的工作目录里，没提交。删除任务后它们就没了，不能恢复。",
-                "These files exist only in the task's working folder and are not committed. Deleting the task loses them for good."
+                "这些改动没提交，别处没有。删除任务后它们就没了，不能恢复。",
+                "These changes are not committed and exist nowhere else. Deleting the task loses them for good."
             ),
             discard: t!("丢弃并删除", "Discard and delete"),
         }
