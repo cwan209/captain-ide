@@ -6,12 +6,13 @@
 
 use std::path::{Path, PathBuf};
 
-use captain_protocol::CaptainError;
+use captain_protocol::{CaptainError, ErrorCode};
 
 use super::cleanup::remove_all;
 use super::pin::pin_repo;
 use super::{Worktrees, clear_stale_dir, internal, mkdir_private};
 use crate::domains::git::cmd::{GitError, GitOptions, GitPin, git_ok};
+use crate::domains::git::land::git_in;
 use crate::domains::git::leftover;
 
 impl Worktrees {
@@ -64,6 +65,9 @@ impl Worktrees {
         if let Err(left) = self.clear_unfinished(repo, path).await {
             tracing::warn!(path = %path.display(), error = %left, "half-made worktree not removed yet");
         }
+        if args.first() == Some(&"-b") && self.branch_exists(repo, "captain").await {
+            return Err(CaptainError::new(ErrorCode::Conflict, taken(repo)));
+        }
         Err(refused(e, path))
     }
 
@@ -108,6 +112,15 @@ impl Worktrees {
         tracing::info!(path = %path.display(), "removed a worktree that was never finished");
         Ok(())
     }
+}
+
+/// Git keeps a branch as a file, so `captain` leaves no room for `captain/<task>`. Its own words
+/// for that say nothing about what to do (exploratory G38, 12/22).
+fn taken(repo: &Path) -> String {
+    format!(
+        "the repository has a branch named captain, and next to it git cannot make Captain's own branches (captain/<task>). Rename it: {} branch -m captain <new name>",
+        git_in(repo)
+    )
 }
 
 fn refused(e: GitError, path: &Path) -> CaptainError {
@@ -224,6 +237,21 @@ mod tests {
         let path = PathBuf::from(wt.path_for(&w.task));
         assert!(!path.exists());
         assert!(!w.repo.join(".git/worktrees").join(&w.task).exists());
+        w.starts().await;
+    }
+
+    #[tokio::test]
+    async fn a_branch_in_the_way_of_captains_own_is_named_with_what_to_do() {
+        let w = slow_repo();
+        sh_git(&w.repo, &["branch", "captain"]);
+        let e = w.worktrees("60").ensure(&w.task).await.unwrap_err();
+        assert_eq!(e.body.code, ErrorCode::Conflict);
+        let rename = format!(
+            "Rename it: git -C {} branch -m captain <new name>",
+            w.repo.display()
+        );
+        assert!(e.body.message.ends_with(&rename), "{}", e.body.message);
+        sh_git(&w.repo, &["branch", "-m", "captain", "mine"]);
         w.starts().await;
     }
 
