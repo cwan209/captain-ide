@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 
 use gpui_kit::component::text::CaretAffinity;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle, base::Root};
+use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle, base::Root, px};
 
 use super::data::{Anchor, Comment, Field, PlanData, Thread};
 use super::page::PlanPage;
@@ -149,4 +149,27 @@ fn an_edit_elsewhere_keeps_the_place(cx: &mut TestAppContext) {
     *prose = prose.replacen("先看现状", "先弄清现状", 1);
     cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
     assert!(on_screen(handle, &page, 40, cx));
+}
+
+/// Mac mini 12/23: a page wider than the comment column opened at its end, every time. It was drawn
+/// before anything was read, and what came in went above where it stood.
+#[gpui_kit::test]
+fn a_plan_opens_at_its_start(cx: &mut TestAppContext) {
+    let (handle, page, _) = open(cx);
+    let draw = |cx: &mut TestAppContext| {
+        cx.update_window(handle.into(), |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        cx.run_until_parked();
+    };
+    let top = |cx: &mut TestAppContext| cx.update(|cx| page.read(cx).doc.list.logical_scroll_top());
+    cx.update(|cx| {
+        page.update(cx, |p, _| {
+            p.doc.set_rows(Vec::new(), &[]);
+            p.shown.clear();
+        });
+    });
+    draw(cx);
+    cx.update(|cx| page.update(cx, |p, cx| p.show(long(80, &[]), cx)));
+    draw(cx);
+    assert_eq!((top(cx).item_ix, top(cx).offset_in_item), (0, px(0.)));
 }
