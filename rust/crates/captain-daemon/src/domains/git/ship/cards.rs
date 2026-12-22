@@ -11,7 +11,7 @@ use captain_core::domains::worktrees::MergedParams;
 use captain_core::{Ask, AskKind, AskListParams, AskState, TaskIntent};
 use captain_protocol::CaptainError;
 
-use super::ShipTrees;
+use super::{ShipTrees, submodules};
 use crate::domains::git::cmd::{git, git_ok};
 use crate::domains::git::land::NO_HOST;
 use crate::domains::git::worktrees::branch_of;
@@ -38,7 +38,7 @@ impl ShipTrees {
         });
     }
 
-    pub(super) async fn close_settled_cards(&self) -> Result<(), CaptainError> {
+    pub(super) async fn close_settled_cards(self: &Arc<Self>) -> Result<(), CaptainError> {
         let open = self.store.query(|c| {
             c.ask_list(&AskListParams {
                 state: Some(AskState::Open),
@@ -48,9 +48,18 @@ impl ShipTrees {
             })
         })?;
         let about_landing = |a: &Ask| a.kind == AskKind::Event && a.body.contains(NO_HOST);
-        for ask in open.items.into_iter().filter(about_landing) {
+        for ask in open.items {
+            let submodule = submodules::is_card(&ask);
+            if !submodule && !about_landing(&ask) {
+                continue;
+            }
+            let settled = if submodule {
+                self.submodule_settled(&ask).await
+            } else {
+                self.settled_since(&ask).await
+            };
             // One that cannot be looked at (its repository is gone) must not keep the others open.
-            match self.settled_since(&ask).await {
+            match settled {
                 Ok(Some(why)) => {
                     let p = DismissParams {
                         id: ask.id,
