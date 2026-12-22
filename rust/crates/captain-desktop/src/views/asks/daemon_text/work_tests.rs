@@ -109,9 +109,18 @@ fn the_cards_read_well() {
             ask(
                 "event",
                 None,
-                "Task t_1 \"Add login\" passed verification. There is no PR host, so Captain merges finished work into main itself, but /w/app has files that are not in git and that this work also adds: notes.txt, b.txt. Move them away first. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. Then run: git -C /w/app merge --no-edit captain/t_1",
+                "Task t_1 \"Add login\" passed verification. There is no PR host, so Captain merges finished work into main itself, but Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. /w/app has files that are not in git and that this work also adds: notes.txt, .env. Move them away first, or merging replaces them for good. Then run: git -C /w/app merge --no-edit captain/t_1",
             ),
-            "notes.txt, b.txt",
+            "notes.txt, .env",
+            Next::OpenTask,
+        ),
+        (
+            ask(
+                "event",
+                None,
+                "Task t_1 \"Add login\" passed verification. There is no PR host, so Captain merges finished work into main itself, but /w/app has uncommitted changes, which Captain never touches. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. /w/app has files that are not in git and that this work also adds: notes.txt, .env. Move them away first, or merging replaces them for good. Commit or stash your changes, then run: git -C /w/app merge --no-edit captain/t_1",
+            ),
+            "notes.txt, .env",
             Next::OpenTask,
         ),
         (

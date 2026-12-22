@@ -79,8 +79,12 @@ pub(super) async fn ready(
     base: &str,
 ) -> Result<(), String> {
     let opts = worktrees.git_options(repo);
-    let (start, kept) = (no_host(base), kept(branch, base));
+    let mine = untracked_in_the_way(repo, branch, base, &opts).await;
+    let (start, mut kept) = (no_host(base), kept(branch, base));
     let merge = by_hand(repo, branch);
+    if !mine.is_empty() {
+        let _ = write!(kept, " {}", also_adds(repo, &mine));
+    }
     let head = ["symbolic-ref", "--quiet", "--short", "HEAD"];
     let head = Box::pin(git(repo, &head, &opts)).await;
     let on = head.stdout.trim();
@@ -100,14 +104,61 @@ pub(super) async fn ready(
             repo.display()
         ));
     }
+    if !mine.is_empty() {
+        return Err(format!("{start} {kept} Then run: {merge}"));
+    }
     Ok(())
 }
 
+fn also_adds(repo: &Path, files: &[String]) -> String {
+    format!(
+        "{} has files that are not in git and that this work also adds: {}. Move them away first, or merging replaces them for good.",
+        repo.display(),
+        files.join(", ")
+    )
+}
+
+/// Files in `repo`'s checkout that git does not track and that `branch` adds, ignored ones (`.env`)
+/// too: by default git replaces those without a word, and their content is in no commit
+/// (exploratory G1, 12/22). `--no-overwrite-ignore` stops only a fast-forward, not the merge the
+/// person may have to make by hand, so the card names them.
+async fn untracked_in_the_way(
+    repo: &Path,
+    branch: &str,
+    base: &str,
+    opts: &GitOptions,
+) -> Vec<String> {
+    let range = format!("refs/heads/{base}...refs/heads/{branch}");
+    let added = [
+        "diff",
+        "--no-renames",
+        "--name-only",
+        "--diff-filter=A",
+        "-z",
+        &range,
+    ];
+    let added = Box::pin(git(repo, &added, opts)).await;
+    let mut found = Vec::new();
+    for f in added.stdout.split('\0').filter(|f| !f.is_empty()) {
+        // A link that points nowhere is a file here too.
+        if std::fs::symlink_metadata(repo.join(f)).is_err() {
+            continue;
+        }
+        let tracked = ["--literal-pathspecs", "ls-files", "-z", "--", f];
+        let tracked = Box::pin(git(repo, &tracked, opts)).await;
+        if tracked.code == 0 && tracked.stdout.is_empty() {
+            found.push(f.to_owned());
+        }
+    }
+    found
+}
+
 /// The files git names (one per line, after a tab) when it will not write over them.
-fn in_the_way(stderr: &str) -> Vec<&str> {
+fn in_the_way(stderr: &str) -> Vec<String> {
     stderr
         .lines()
         .filter_map(|l| l.strip_prefix('\t'))
+        .map(str::to_owned)
         .collect()
 }
 
@@ -136,6 +187,8 @@ pub async fn land(
     let merged = run(vec![
         "merge".into(),
         "--ff-only".into(),
+        // Checked in `ready` too; this holds for a file made since.
+        "--no-overwrite-ignore".into(),
         "--quiet".into(),
         sha.to_owned(),
     ])
@@ -158,11 +211,7 @@ pub async fn land(
                 merged.stderr.trim().trim_end_matches('.')
             )
         } else {
-            format!(
-                "{} has files that are not in git and that this work also adds: {}. Move them away first.",
-                repo.display(),
-                files.join(", ")
-            )
+            also_adds(repo, &files)
         };
         return Landing::Blocked(format!(
             "{} {why} {} Then run: {}",
@@ -305,7 +354,7 @@ mod tests {
         std::fs::write(ws.join("new.txt"), "mine\n").unwrap();
         let out = land_tip(&wt, &ws).await;
         assert!(
-            matches!(&out, Landing::Blocked(w) if w.contains("also adds: new.txt. Move")
+            matches!(&out, Landing::Blocked(w) if w.contains("also adds: new.txt. Move them")
                 && w.ends_with("merge --no-edit captain/t")),
             "{out:?}"
         );
@@ -313,6 +362,47 @@ mod tests {
             std::fs::read_to_string(ws.join("new.txt")).unwrap(),
             "mine\n"
         );
+    }
+
+    /// Exploratory G1 (12/22): the person's own `.env` was replaced and gone for good.
+    #[tokio::test]
+    async fn an_ignored_file_of_the_persons_is_never_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let (wt, ws) = setup(dir.path());
+        std::fs::create_dir(ws.join("cfg")).unwrap();
+        std::fs::write(ws.join("cfg/.env"), "from the task\n").unwrap();
+        sh_git(&ws, &["add", "-f", "cfg/.env"]);
+        sh_git(&ws, &["commit", "-qm", "env"]);
+        sh_git(&ws, &["checkout", "-q", "main"]);
+        commit_file(&ws, ".gitignore", ".env\n");
+        std::fs::create_dir_all(ws.join("cfg")).unwrap();
+        std::fs::write(ws.join("cfg/.env"), "mine\n").unwrap();
+        let mine = || std::fs::read_to_string(ws.join("cfg/.env")).unwrap();
+
+        // The branch lacks main's last commit: a merge by hand would replace the file.
+        let why = ready(&wt, &ws, "captain/t", "main").await.unwrap_err();
+        assert!(why.contains("also adds: cfg/.env. Move them"), "{why}");
+        std::fs::write(ws.join("README.md"), "edited\n").unwrap();
+        let why = ready(&wt, &ws, "captain/t", "main").await.unwrap_err();
+        assert!(
+            why.contains("uncommitted") && why.contains("cfg/.env"),
+            "{why}"
+        );
+        sh_git(&ws, &["checkout", "-q", "README.md"]);
+
+        sh_git(&ws, &["branch", "tmp", "captain/t"]);
+        sh_git(&ws, &["worktree", "add", "-q", "../w", "tmp"]);
+        let w = dir.path().join("w");
+        sh_git(&w, &["merge", "-q", "--no-edit", "main"]);
+        let sha = head_of(&ws, "tmp");
+        let out = land(&wt, &ws, "tmp", &sha, "main").await;
+        assert!(matches!(out, Landing::Blocked(_)), "{out:?}");
+        assert_eq!(mine(), "mine\n");
+        // Git itself refuses too, for a file made after the check.
+        let opts = wt.git_options(&ws);
+        let ff = ["merge", "--ff-only", "--no-overwrite-ignore", "tmp"];
+        assert_ne!(git(&ws, &ff, &opts).await.code, 0);
+        assert_eq!(mine(), "mine\n");
     }
 
     #[test]
