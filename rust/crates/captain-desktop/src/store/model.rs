@@ -331,6 +331,18 @@ impl Data {
         self.connects + self.bumps.get(kind).copied().unwrap_or(0)
     }
 
+    /// Keeps the ended runs of `tasks` that `before` had and this newer copy lacks: the store reads
+    /// only live and the newest runs, and an opened task's older ones were fetched for it. One that
+    /// was live has ended since: kept as it was, it would look at work for good.
+    pub fn keep_runs(&mut self, before: &Self, tasks: &HashMap<String, u64>) {
+        for (id, r) in &before.runs {
+            let opened = r.task_id.as_ref().is_some_and(|t| tasks.contains_key(t));
+            if opened && r.ended_at.is_some() {
+                self.runs.entry(id.clone()).or_insert_with(|| r.clone());
+            }
+        }
+    }
+
     pub fn top_level(&self) -> impl Iterator<Item = &Node> {
         self.nodes
             .iter()

@@ -3,16 +3,17 @@
 //! in `render` and `cx.observe(&store, …)` to re-render; tests build a [`Store::fake`] instead.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use captain_client::{CallOptions, Env};
 use captain_protocol::{CaptainError, ErrorCode};
 use gpui_kit::{App, AppContext as _, Context, EventEmitter, Task};
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use super::live::{Live, Reply};
-use super::model::Data;
+use super::live::{Live, RUNS_PAGE, Reply};
+use super::model::{Data, Run};
 use crate::t;
 
 /// Emitted after `data` changed (also notifies observers).
@@ -43,6 +44,8 @@ enum Backend {
 
 pub struct Store {
     data: Data,
+    /// Tasks whose own runs were read ([`Store::load_runs`]), and the count of run events then.
+    runs_read: HashMap<String, u64>,
     backend: Backend,
     _pump: Task<()>,
 }
@@ -71,6 +74,7 @@ impl Store {
         });
         Self {
             data: Data::default(),
+            runs_read: HashMap::new(),
             backend: Backend::Live(live),
             _pump: pump,
         }
@@ -82,6 +86,7 @@ impl Store {
     pub fn fake(data: Data) -> Self {
         Self {
             data,
+            runs_read: HashMap::new(),
             backend: Backend::Fake(Rc::default()),
             _pump: Task::ready(()),
         }
@@ -98,7 +103,43 @@ impl Store {
         &self.data
     }
 
-    pub fn set_data(&mut self, data: Data, cx: &mut Context<Self>) {
+    /// Reads the runs of `task` itself, for its page, when the newest runs may leave some out.
+    /// Again after each run event: an older run changes too.
+    pub fn load_runs(&mut self, task: &str, cx: &mut Context<Self>) {
+        #[derive(serde::Deserialize)]
+        struct Runs {
+            items: Vec<Run>,
+        }
+        let bump = self.data.news("run");
+        if self.data.runs.len() < RUNS_PAGE || self.runs_read.get(task) == Some(&bump) {
+            return;
+        }
+        self.runs_read.insert(task.to_owned(), bump);
+        let params = json!({"taskId": task, "limit": RUNS_PAGE});
+        let reply = self.call("run.list", &params, &CallOptions::default(), cx);
+        let task = task.to_owned();
+        cx.spawn(async move |this, cx| {
+            let runs = reply
+                .await
+                .ok()
+                .and_then(|v| serde_json::from_value::<Runs>(v).ok());
+            let _ = this.update(cx, |s, cx| {
+                let Some(runs) = runs else {
+                    // Read again at the next change.
+                    s.runs_read.remove(&task);
+                    return;
+                };
+                let mut data = s.data.clone();
+                data.runs
+                    .extend(runs.items.into_iter().map(|r| (r.id.clone(), r)));
+                s.set_data(data, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub fn set_data(&mut self, mut data: Data, cx: &mut Context<Self>) {
+        data.keep_runs(&self.data, &self.runs_read);
         if data != self.data {
             self.data = data;
             cx.emit(Changed);
