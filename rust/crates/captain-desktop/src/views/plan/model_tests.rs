@@ -132,7 +132,7 @@ fn the_bar_says_when_the_plan_changed_after_it_was_submitted() {
 }
 
 #[test]
-fn cards_follow_the_document_with_orphans_last() {
+fn cards_follow_the_document_with_settled_ones_last() {
     let mut d = data();
     d.threads = vec![
         thread("ct_gone", Field::Brief, None, "orphaned"),
@@ -152,12 +152,12 @@ fn cards_follow_the_document_with_orphans_last() {
     ];
     let c = cards(&d);
     let ids: Vec<&str> = c.iter().map(|c| c.id.as_str()).collect();
-    assert_eq!(ids, ["ct_node", "ct_brief", "ct_done", "ct_gone"]);
+    assert_eq!(ids, ["ct_node", "ct_brief", "ct_gone", "ct_done"]);
     assert_eq!(c[0].quote, "后端");
     assert_eq!(c[1].comments, [("你".to_owned(), "五次吧".to_owned())]);
     let md = d.doc.as_ref().map_or("", |x| x.markdown.as_str());
     assert_eq!(c[1].range.clone().map(|r| &md[r]), Some("三次"));
-    assert!(c[3].orphaned && !c[2].orphaned && c[2].resolved);
+    assert!(c[2].orphaned && !c[3].orphaned && c[3].resolved);
     d.threads[1].quote = "复用现有 `load` / **save**".into();
     assert_eq!(cards(&d)[1].quote, "复用现有 load / save");
 }
@@ -195,4 +195,14 @@ fn a_task_that_ran_without_a_plan_says_so() {
     assert_eq!(no_plan(&d), None, "it may still get a plan");
     d.nodes[0].phase = "approved".into();
     assert!(no_plan(&d).is_some_and(|l| l.contains("没有另外做计划")));
+}
+
+#[test]
+fn a_comment_on_a_deleted_task_waits_for_no_reply() {
+    let mut d = data();
+    d.threads = vec![thread("ct_node", Field::Node, None, "open")];
+    assert!(waits_for_reply(&d));
+    let task = d.threads[0].task_id.clone();
+    d.nodes.retain(|n| n.id != task);
+    assert!(!waits_for_reply(&d));
 }

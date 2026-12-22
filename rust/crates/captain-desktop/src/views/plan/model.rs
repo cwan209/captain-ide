@@ -124,8 +124,8 @@ pub struct Card {
     pub range: Option<Range<usize>>,
 }
 
-/// Every thread, in the order its text appears in PLAN.md; open before resolved at the same spot,
-/// orphans at the end (TUI: "找不到原文的评论").
+/// Every thread, open ones first: settled ones above them hid what is left to do (12/22). Then in
+/// the order the text appears in PLAN.md, orphans at the end (TUI: "找不到原文的评论").
 #[must_use]
 pub fn cards(d: &PlanData) -> Vec<Card> {
     let Some(doc) = &d.doc else {
@@ -185,12 +185,23 @@ pub fn cards(d: &PlanData) -> Vec<Card> {
         .collect();
     out.sort_by_key(|c| {
         (
+            c.resolved,
             c.range.is_none(),
             c.range.as_ref().map_or(0, |r| r.start),
-            c.resolved,
         )
     });
     out
+}
+
+/// Whether a comment of the person's is still to be answered. Nobody answers one on a task that was
+/// deleted since: the note about it never went away (12/22).
+#[must_use]
+pub fn waits_for_reply(d: &PlanData) -> bool {
+    d.threads.iter().any(|t| {
+        !t.resolved()
+            && d.node(&t.task_id).is_some()
+            && t.comments.last().is_some_and(|c| c.author == "user")
+    })
 }
 
 /// A quote as the page reads it: it is PLAN.md source, so `load` showed its backticks (#658).
