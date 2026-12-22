@@ -41,6 +41,10 @@ fn world() -> World {
     commit(&ws, "new");
     let sha = sh_git(&ws, &["rev-parse", "HEAD"]);
     sh_git(&ws, &["checkout", "-q", "main"]);
+    // Git's defaults. The cloud containers these tests also run in turn both off, which hides an
+    // index that is out of date.
+    sh_git(&ws, &["config", "core.trustctime", "true"]);
+    sh_git(&ws, &["config", "core.checkStat", "default"]);
     let w = World {
         prev: sh_git(&ws, &["rev-parse", "HEAD"]),
         home: dir.path().join("home"),
@@ -96,6 +100,24 @@ impl World {
         assert!(!self.ws.join(".git/index.lock").exists());
         assert!(self.ws.join("place").is_file());
         assert_eq!(self.wt("60").cut_off(), Vec::<PathBuf>::new());
+    }
+
+    /// The index has every file as it lies there now. `git status` would put that right by itself,
+    /// so this comes before it.
+    fn index_knows_the_files(&self) {
+        use std::os::unix::fs::MetadataExt as _;
+        let index = sh_git(&self.ws, &["ls-files", "--debug"]);
+        let mut lines = index.lines();
+        let mut seen = 0;
+        while let (Some(file), Some(ctime)) = (lines.next(), lines.next()) {
+            let m = std::fs::symlink_metadata(self.ws.join(file)).unwrap();
+            let now = format!("ctime: {}:{}", m.ctime(), m.ctime_nsec());
+            assert_eq!(ctime.trim(), now, "{file}");
+            // mtime, dev, uid, size
+            lines.nth(3);
+            seen += 1;
+        }
+        assert!(seen > FILES);
     }
 
     async fn halfway(&self) {
@@ -252,6 +274,7 @@ async fn files_are_swapped_in_and_nothing_is_left_over() {
     let wt = w.wt("60");
     let landing = w.land(&wt).await;
     assert!(matches!(landing, Landing::Merged(..)), "{landing:?}");
+    w.index_knows_the_files();
     w.filter_gone();
     assert_eq!(w.status(), "");
     assert_eq!(sh_git(&w.ws, &["rev-parse", "HEAD"]), w.sha);
@@ -319,6 +342,7 @@ async fn swapped_files_are_taken_back_when_the_branch_cannot_move() {
         "{out:?}"
     );
     std::fs::remove_file(&lock).unwrap();
+    w.index_knows_the_files();
     w.filter_gone();
     w.is_as_before();
 }
