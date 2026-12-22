@@ -23,7 +23,9 @@ use captain_core::{Ask, Run, Task};
 use captain_protocol::CaptainError;
 use serde::Deserialize;
 
-use self::build::{DEFAULT_MAX_SEGMENTS, RunInput, TaskInput, build_run, build_tasks};
+use self::build::{
+    DEFAULT_MAX_SEGMENTS, RunInput, TaskInput, build_run, build_tasks, segments_per_run,
+};
 use self::hints::{Lang, RunView, hints};
 use self::model::TaskReport;
 use crate::bus::Subscription;
@@ -123,7 +125,10 @@ impl Report {
             }
         }
         inputs.sort_by(|a, b| a.run.created_at.cmp(&b.run.created_at));
-        let max = p.max_segments_per_run.unwrap_or(DEFAULT_MAX_SEGMENTS);
+        let max = segments_per_run(
+            p.max_segments_per_run.unwrap_or(DEFAULT_MAX_SEGMENTS),
+            inputs.len(),
+        );
         let lang = Lang::parse(p.lang.as_deref());
         let built: Vec<_> = inputs
             .iter()

@@ -11,6 +11,16 @@ use crate::clock::{iso_from_ms, ms_from_iso};
 /// Default for `maxSegmentsPerRun`: a long worker makes thousands of calls.
 pub const DEFAULT_MAX_SEGMENTS: usize = 400;
 
+/// Segments in one report over all its runs, at about 250 bytes each: what a reply can carry with
+/// room to spare (12/22: 30 workers of 1300 steps made 19 MB).
+const MAX_SEGMENTS: usize = 20_000;
+
+/// Segments each of `runs` runs may show when up to `asked` are wanted.
+#[must_use]
+pub fn segments_per_run(asked: usize, runs: usize) -> usize {
+    asked.min(MAX_SEGMENTS / runs.max(1))
+}
+
 /// One run and what was read about it.
 #[derive(Debug, Clone)]
 pub struct RunInput {
@@ -40,8 +50,8 @@ pub struct Seg {
     pub ok: Option<bool>,
     pub key: Option<String>,
     pub merged: u64,
-    /// The longest of the segments merged into this one.
-    pub longest: u64,
+    /// Merged from more than one kind; `kind` is then the one that took longer.
+    pub mixed: bool,
 }
 
 impl Seg {
@@ -57,7 +67,7 @@ impl Seg {
             ok: None,
             key: None,
             merged: 1,
-            longest: 0,
+            mixed: false,
         }
     }
 
@@ -226,37 +236,66 @@ pub fn split_time(segs: &[Seg], start: i64, end: i64) -> Totals {
     t
 }
 
-/// Merge neighbours of one kind, shortest first, until at most `max` remain. Returns how many
-/// segments were merged away.
+/// Merge neighbours until at most `max` segments remain, those that cover the least time first.
+/// Returns how many segments were merged away. Waits on the person always stay.
 #[must_use]
 pub fn merge_down(segs: &mut Vec<Seg>, max: usize) -> u64 {
     let before = segs.len();
-    let mut threshold: u64 = 1000;
-    while segs.len() > max && threshold <= 6 * 3_600_000 {
-        let mut out: Vec<Seg> = Vec::with_capacity(segs.len());
-        for s in segs.drain(..) {
-            if let Some(last) = out.last_mut()
-                && last.kind == s.kind
-                && last.kind != SegmentKind::WaitPerson
-                && last.longest.max(last.ms() * u64::from(last.merged == 1)) < threshold
-                && s.ms() < threshold
-            {
-                absorb(last, &s);
-                continue;
+    while segs.len() > max {
+        let mut pairs: Vec<(i64, usize)> = segs
+            .windows(2)
+            .enumerate()
+            .filter_map(|(i, w)| Some((loss(&w[0], &w[1])?, i)))
+            .collect();
+        if pairs.is_empty() {
+            break;
+        }
+        pairs.sort_unstable();
+        // A part of them per round, so that a long step is not merged before the short ones are.
+        pairs.truncate(pairs.len().div_ceil(4).min(segs.len() - max));
+        let mut second = vec![false; segs.len()];
+        for (_, i) in pairs {
+            // Each segment is in one pair per round.
+            if !second[i] && !second.get(i + 2).copied().unwrap_or(false) {
+                second[i + 1] = true;
             }
-            out.push(s);
+        }
+        let mut out: Vec<Seg> = Vec::with_capacity(segs.len());
+        for (s, second) in segs.drain(..).zip(second) {
+            match out.last_mut() {
+                Some(last) if second => absorb(last, &s),
+                _ => out.push(s),
+            }
         }
         *segs = out;
-        threshold *= 2;
     }
     (before - segs.len()) as u64
 }
 
-fn absorb(into: &mut Seg, s: &Seg) {
-    if into.merged == 1 {
-        into.longest = into.ms();
+/// What merging two neighbours hides, in ms: the time they cover, more when they differ. A model
+/// turn goes with the tool call after it, since a long run has few neighbours of one kind; a failed
+/// step or an idle stretch only when little else is left. `None`: never merged.
+fn loss(a: &Seg, b: &Seg) -> Option<i64> {
+    if a.kind == SegmentKind::WaitPerson || b.kind == SegmentKind::WaitPerson {
+        return None;
     }
-    into.longest = into.longest.max(s.longest.max(s.ms()));
+    let idle = |s: &Seg| s.kind == SegmentKind::Idle;
+    let failed = |s: &Seg| s.ok == Some(false);
+    let apart = if idle(a) != idle(b) || failed(a) != failed(b) {
+        100
+    } else if a.mixed || b.mixed || a.kind != b.kind {
+        3
+    } else {
+        1
+    };
+    Some((a.end.max(b.end) - a.start).max(1) * apart)
+}
+
+fn absorb(into: &mut Seg, s: &Seg) {
+    into.mixed |= s.mixed || into.kind != s.kind;
+    if s.ms() > into.ms() {
+        into.kind = s.kind;
+    }
     into.end = into.end.max(s.end);
     into.merged += s.merged;
     if into.tool != s.tool {
@@ -279,6 +318,7 @@ fn absorb(into: &mut Seg, s: &Seg) {
     into.key = None;
     let what = into.tool.as_deref().map_or_else(
         || match into.kind {
+            _ if into.mixed => "模型回复和工具调用".to_owned(),
             SegmentKind::Llm => "模型回复".to_owned(),
             SegmentKind::Tool => "工具调用".to_owned(),
             SegmentKind::Subagent => "子 agent".to_owned(),
