@@ -1,0 +1,82 @@
+// Exploratory D8 (12/22): the disk with Captain's data was full for seconds, and nothing went on
+// afterwards, with no card. The free space is told to the daemon through a file here. Rust only.
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Ask, Run } from '@captain/protocol';
+import { afterEach, describe, expect, test } from 'vitest';
+import { IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { checkInvariants } from '../../invariants.ts';
+import { approve, approvedTree, node, release, sleep, until, working } from '../m3/live-tree.ts';
+
+afterEach(closeAllWorlds);
+
+const cards = async (w: World) =>
+  (await w.capJson<{ items: Ask[] }>`ask list --state open`).items.map((a) => a.body);
+const runs = async (w: World) => (await w.capJson<{ items: Run[] }>`run list --limit 200`).items;
+
+async function worldOnDisk(freeMb: number) {
+  const file = join(mkdtempSync(join(tmpdir(), 'disk-')), 'free');
+  const free = (mb: number) => {
+    writeFileSync(file, String(mb));
+  };
+  free(freeMb);
+  const w = await world({
+    agents: { worker: 'gated-commit', leader: 'idle', verifier: 'verify-pass' },
+    env: {
+      CAPTAIN_SCHEDULER: '1',
+      CAPTAIN_AUTO_VERIFY: '1',
+      CAPTAIN_DISK_WATCH: '1',
+      CAPTAIN_TEST_DISK_EVERY_MS: '200',
+      CAPTAIN_TEST_DISK_FREE_FILE: file,
+    },
+  });
+  return { w, free };
+}
+
+describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+  'the disk fills up',
+  { timeout: 120_000 },
+  () => {
+    test('almost full: one card and no new agent, and it goes on once there is room', async () => {
+      const { w, free } = await worldOnDisk(90);
+      const { root, kids } = await approvedTree(w, ['A', 'B']);
+      await until('a card', async () => (await cards(w)).length > 0);
+      await approve(w, root);
+      await sleep(2000);
+      expect(await cards(w)).toEqual([
+        expect.stringMatching(/^The disk with Captain's data is almost full \(90 MB free\)/),
+      ]);
+      expect(await runs(w)).toEqual([]);
+
+      free(9000);
+      for (const t of Object.values(kids)) {
+        await until('its worker', () => working(w, t.id));
+        release(w, t.id);
+      }
+      await until('done', async () => (await node(w, root.id)).intent === 'done', 60_000);
+      expect(await cards(w)).toEqual([]);
+    });
+
+    test('full, then room again: the daemon starts anew, says so once, and goes on', async () => {
+      const { w, free } = await worldOnDisk(9000);
+      const { root, kids } = await approvedTree(w, ['A', 'B']);
+      const ids = Object.values(kids).map((t) => t.id);
+      await approve(w, root);
+      for (const id of ids) await until('its worker', () => working(w, id));
+      const before = (await runs(w)).map((r) => r.id);
+      free(0);
+      await until('a card', async () => (await cards(w)).length > 0);
+      free(9000);
+      await until('new runs', async () =>
+        (await runs(w).catch(() => [])).some((r) => !before.includes(r.id)),
+      );
+      for (const id of ids) release(w, id);
+      await until('done', async () => (await node(w, root.id)).intent === 'done', 60_000);
+      expect(await cards(w)).toEqual([
+        expect.stringMatching(/^The disk with Captain's data ran full/),
+      ]);
+      expect((await checkInvariants(w)).violations).toEqual([]);
+    });
+  },
+);

@@ -8,6 +8,7 @@ pub mod cleanup;
 pub mod code;
 pub mod code_comments;
 pub mod connectors;
+pub mod disk;
 pub mod events;
 pub mod git;
 pub mod limits;

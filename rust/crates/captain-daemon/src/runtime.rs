@@ -14,6 +14,7 @@ use crate::bus::Bus;
 use crate::caller::{CallerRun, RunTokens, UserKey};
 use crate::clock::Clock;
 use crate::config::DaemonConfig;
+use crate::domains::disk::DiskState;
 use crate::events::{EventLog, MemoryEventLog};
 use crate::permissions::{ScopeLookup, TaskRef};
 use crate::run_control::{NoRuns, RunControl};
@@ -47,6 +48,7 @@ pub struct Runtime {
     /// Cancelled when the daemon starts to shut down; long-running domain tasks select on it.
     pub shutdown: CancellationToken,
     pub started_at: String,
+    pub disk: DiskState,
     phase: watch::Sender<Phase>,
     epoch: AtomicU64,
     events: OnceLock<Arc<dyn EventLog>>,
@@ -122,6 +124,7 @@ impl Runtime {
             user_key,
             shutdown: CancellationToken::new(),
             started_at,
+            disk: DiskState::default(),
             phase,
             epoch: AtomicU64::new(0),
             events: OnceLock::new(),

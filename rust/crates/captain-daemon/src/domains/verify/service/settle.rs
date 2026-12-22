@@ -27,7 +27,11 @@ impl Verify {
                     return;
                 }
                 tracing::error!(task = task_id, error = %err, "acting on a verdict failed");
-                me.not_checked(&task_id, Failed::ToFinish, &err);
+                // If that cannot be told either (the disk is full, say), the next daemon judges it
+                // on the saved panel.
+                if me.not_checked(&task_id, Failed::ToFinish, &err) {
+                    me.over(&task_id, panel, true);
+                }
             }
         });
     }
@@ -55,10 +59,10 @@ impl Verify {
                 _ => return Ok(()),
             }
         };
-        let out = self.act_on(task_id, flight).await;
+        self.act_on(task_id, flight).await?;
         // A new panel started in its place has its own entry; that one stays.
-        self.over(task_id, panel, out.is_err());
-        out
+        self.over(task_id, panel, false);
+        Ok(())
     }
 
     pub(super) fn stopping(&self) -> bool {
