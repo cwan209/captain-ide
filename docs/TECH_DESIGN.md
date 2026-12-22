@@ -3188,7 +3188,7 @@ renderer 要渲染大量不可信内容（PR 评论、markdown、agent 输出、
   在**另一个端口**（另一个 origin）上提供的确认页，由 daemon 自己渲染要确认的内容，页面里没有任何不可信文本可执行；
   原页面的脚本碰不到它。设置密钥在浏览器版里不提供，只能用 `capi secret set`。
 - **实现现状（M2）**：`packages/daemon/src/server/web/`。默认端口 4797（`~/.captain`）/ 4798（其他 home），确认页在
-  端口 +1；`CAPTAIN_WEB_PORT=off` 关掉，端口被占只记警告、不影响 daemon。WebSocket 上跑的是和 Unix socket 完全一样的帧
+  端口 +1；`CAPTAIN_WEB_PORT=off` 关掉，端口被占不影响 daemon：它出一张 Needs you 卡片，在后台一直重试，端口空出来就接上（12/22，这期间启动的 agent 没有 connector）。WebSocket 上跑的是和 Unix socket 完全一样的帧
   （`handleConnection` 抽象成 `FrameStream`），cookie 校验通过即视为 `user`。非 GET/HEAD 一律 405（没有需要 Origin 校验的
   POST）。确认流程：页面同步 `window.open` 一个空白页（保住用户手势），调 `web.confirmStart`（带上**这次调用的确切参数**）
   拿到确认页 URL，再轮询 `web.confirmStatus`；确认页无脚本、`frame-ancestors 'none'`，显示方法名、daemon 自己的方法说明和
