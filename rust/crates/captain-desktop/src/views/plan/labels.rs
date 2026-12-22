@@ -58,11 +58,18 @@ pub fn shown(md: &str) -> Shown {
 #[must_use]
 pub fn shown_plain(md: &str, plain: &[Range<usize>]) -> Shown {
     let mut out = Shown::default();
+    let blocks: Vec<Range<usize>> = plain.iter().flat_map(|r| blocks(md, r)).collect();
     let mut fenced = false;
     let mut src = 0;
     for raw in md.split_inclusive('\n') {
         let line = raw.trim_end_matches(['\n', '\r']);
-        if line.trim_start().starts_with("```") {
+        if blocks.iter().any(|b| b.contains(&src)) {
+            out.text.push_str(raw);
+            src += raw.len();
+            continue;
+        }
+        // A fence a task's own text leaves open is only ticks there, escaped below.
+        if line.trim_start().starts_with("```") && !plain.iter().any(|r| r.contains(&src)) {
             fenced = !fenced;
         }
         match (!fenced).then(|| swap(line)).flatten() {
@@ -119,6 +126,45 @@ pub fn shown_plain(md: &str, plain: &[Range<usize>]) -> Shown {
         src += raw.len();
     }
     out
+}
+
+/// The code blocks and tables of a task's own text (`field` of `md`): they are shown as such, not
+/// as rows of ticks and bars (exploratory test 12/22). Whole lines only, so nothing leaks into the
+/// text around: a fence that is never closed is no block.
+fn blocks(md: &str, field: &Range<usize>) -> Vec<Range<usize>> {
+    let mut lines = Vec::new();
+    let mut at = field.start;
+    for raw in md.get(field.clone()).unwrap_or("").split_inclusive('\n') {
+        lines.push((at, raw.trim()));
+        at += raw.len();
+    }
+    let end = |i: usize| lines.get(i).map_or(field.end, |(at, _)| *at);
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some((start, line)) = lines.get(i) {
+        let next = |from: usize, stop: &dyn Fn(&str) -> bool| {
+            (from..lines.len()).find(|n| lines.get(*n).is_some_and(|(_, l)| stop(l)))
+        };
+        let close = if line.starts_with("```") {
+            next(i + 1, &|l| l == "```").map(|n| n + 1)
+        } else if line.contains('|') && lines.get(i + 1).is_some_and(|(_, l)| is_rule(l)) {
+            Some(next(i + 2, &|l| !l.contains('|')).unwrap_or(lines.len()))
+        } else {
+            None
+        };
+        if let Some(n) = close {
+            out.push(*start..end(n));
+            i = n;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// The `|---|:-:|` line under a table's heads.
+fn is_rule(line: &str) -> bool {
+    line.contains('|') && line.contains("---") && line.chars().all(|c| "|-: ".contains(c))
 }
 
 /// Where a line's `- ` bullet is. A dash alone under a line would make that line a heading.
@@ -346,6 +392,21 @@ mod tests {
         assert_eq!(s.text, "x\\:\n- 跑 `a_b *c*`\n- \\`odd\\\n\\-\n");
         let at = md.find("c*").unwrap_or_default();
         assert_eq!(s.to_source(s.to_shown(at)), at);
+    }
+
+    #[test]
+    fn code_blocks_and_tables_in_plain_text_are_shown_as_such() {
+        let block = "| 名 | *n* |\n|---|:-:|\n| a_b | 2 |\n\n```sh\nrm *.log | wc\n```\n";
+        let md = format!("看 *这个*：\n\n{block}\n完 _x_\n");
+        let s = shown_plain(&md, std::slice::from_ref(&(0..md.len())));
+        assert!(s.text.contains(block), "{}", s.text);
+        assert!(s.text.ends_with("完 \\_x\\_\n"), "{}", s.text);
+        let at = md.find("_x_").unwrap_or_default();
+        assert_eq!(s.to_source(s.to_shown(at)), at);
+        // Never closed: ticks as written, and the page after it keeps its own look.
+        let md = "```\n*a*\n## Plan\n";
+        let s = shown_plain(md, std::slice::from_ref(&(0..7)));
+        assert_eq!(s.text, "\\`\\`\\`\\\n\\*a\\*\n## 计划\n");
     }
 
     #[test]

@@ -73,6 +73,10 @@ impl PlanPage {
                 .find(|t| t.id == id)
                 .and_then(|t| reply(t, &text))
                 .ok_or(t!("回复是空的", "The reply is empty")),
+            Draft::SendBack(ask) if !self.data.reviews.iter().any(|a| a.id == ask) => Err(t!(
+                "没发出：这份计划已经不在等你审阅",
+                "Not sent: this plan no longer waits for your review"
+            )),
             Draft::SendBack(ask) => self
                 .data
                 .reviews

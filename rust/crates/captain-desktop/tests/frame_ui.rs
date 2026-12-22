@@ -184,3 +184,29 @@ fn the_sidebar_edge_drags_to_resize_within_bounds(cx: &mut TestAppContext) {
     });
     assert!((width(&app, cx) - 520.).abs() < 1., "{}", width(&app, cx));
 }
+
+#[gpui_kit::test]
+fn a_long_title_leaves_the_bars_buttons_in_a_narrow_window(cx: &mut TestAppContext) {
+    let mut d = support::sample();
+    for n in &mut d.nodes {
+        n.title = "把优惠券规则搬进新的模块".repeat(5);
+    }
+    let app = support::open_wide(cx, d, 700.);
+    app.go(
+        cx,
+        Route::Task {
+            id: "t_a".into(),
+            tab: TaskTab::Work,
+        },
+    );
+    app.window(cx, |w, _| {
+        for id in ["needs-you", "task-tree"] {
+            let at = w.find(id).bounds();
+            assert!(f32::from(at.right()) <= 700., "{id}: {at:?}");
+        }
+        // The path still names the task, and is all there for a screen reader.
+        let crumb = w.find("crumb-2");
+        assert!(f32::from(crumb.bounds().size.width) > 40.);
+        assert!(crumb.label().is_some_and(|l| l.chars().count() == 60));
+    });
+}

@@ -228,6 +228,13 @@ impl PlanPage {
     }
 
     fn landed(&mut self, cx: &mut Context<Self>) {
+        // The plan was answered some other way: an empty 要求修改 box has nothing left to ask.
+        if let Draft::SendBack(ask) = &self.drafting
+            && !self.data.reviews.iter().any(|r| r.id == *ask)
+            && self.draft.read(cx).value().trim().is_empty()
+        {
+            self.drafting = Draft::Comment;
+        }
         let data = self.data.clone();
         self.table.update(cx, |t, cx| t.set(data, cx));
         let md = self.data.doc.as_ref().map_or("", |d| d.markdown.as_str());

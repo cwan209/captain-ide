@@ -101,7 +101,9 @@ pub fn bar(d: &PlanData) -> Option<Bar> {
 #[must_use]
 pub fn no_plan(d: &PlanData) -> Option<&'static str> {
     let root = d.root()?;
-    (root.phase != "draft" && d.nodes.len() == 1).then(|| {
+    // A plan may be one task: approved, it still has its text (exploratory test 12/22).
+    let written = d.doc.as_ref().is_some_and(|p| !p.prose().trim().is_empty());
+    (root.phase != "draft" && d.nodes.len() == 1 && !written).then(|| {
         t!(
             "这个任务是直接跑的，没有另外做计划。下面是它的说明和完成条件。",
             "This task ran straight away, with no plan of its own. Below are its brief and done-when."

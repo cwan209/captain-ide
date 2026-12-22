@@ -28,6 +28,10 @@ pub fn primary(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Butt
 /// (gpui-kit's outline button takes the card's own grey as its border and vanished on cards.)
 /// Built on gpui-kit's custom variant so disabled, hover and pressed still look like they should.
 pub fn secondary(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Button {
+    tinted(id, cx).label(label)
+}
+
+fn tinted(id: impl Into<ElementId>, cx: &App) -> Button {
     let text = Tone::Text.hsla(cx);
     // An outlined custom button fills with this at 20% and draws its border at 40%: a 15% face
     // and a 30% outline of the text colour, which shows on white, a grey card and near-black.
@@ -37,7 +41,19 @@ pub fn secondary(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &
         // Hover has to read on video and at a glance, not only to the pixel (Mac mini 12/21).
         .hover(text.opacity(0.32))
         .active(text.opacity(0.42));
-    Button::new(id).custom(face).outline().label(label)
+    Button::new(id).custom(face).outline()
+}
+
+/// [`secondary`] for a label that may be a whole sentence: it wraps and grows, where a button's own
+/// label stays on one line and ran out of the card (exploratory test 12/22).
+pub fn wrapping(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Button {
+    let label = label.into();
+    tinted(id, cx)
+        .accessibility_label(label.clone())
+        .w_full()
+        .h_auto()
+        .py_1()
+        .child(div().w_full().min_w_0().whitespace_normal().child(label))
 }
 
 /// One option of a pick-one row (model, repo, a connector's roles): the chosen one filled, the

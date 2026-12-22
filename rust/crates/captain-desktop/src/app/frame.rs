@@ -7,8 +7,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, SharedString,
-    Subscription, TestSupportExt as _, Window, div, px,
+    AnyView, App, Div, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    SharedString, Subscription, TestSupportExt as _, Window, div, px,
 };
 
 use super::nav::{self, Nav};
@@ -108,37 +108,8 @@ impl Frame {
         let waiting = data.asks().count();
         let offline =
             (!data.connected).then(|| crate::store::notice::offline(data.error.as_deref()));
-        let last = crumbs.len().saturating_sub(1);
-        let mut bar = h_flex()
-            .id("title-bar")
-            .w_full()
-            .h_full()
-            .pr_3()
-            .gap_2()
-            .child(parts::with_keys(
-                "home-keys",
-                parts::quiet("home", t!("主页", "Home"))
-                    .on_click(|_, _, cx| nav::go(Route::Home, cx)),
-                t!("回到主页", "Back to Home"),
-                parts::key(nav::KEYS[0]),
-            ));
-        for (i, (label, to)) in crumbs.into_iter().enumerate().skip(1) {
-            bar = bar.child(div().text_color(Tone::Muted.hsla(cx)).child("›"));
-            let id = SharedString::from(format!("crumb-{i}"));
-            bar = bar.child(if i == last {
-                div()
-                    .id(id)
-                    .test_support()
-                    .aria_label(SharedString::from(label.clone()))
-                    .child(label)
-                    .into_any_element()
-            } else {
-                parts::quiet(id, label)
-                    .on_click(move |_, _, cx| nav::go(to.clone(), cx))
-                    .into_any_element()
-            });
-        }
-        bar = bar.child(div().flex_1());
+        let mut bar = h_flex().id("title-bar").size_full().pr_3().gap_2();
+        bar = bar.child(path(crumbs, cx));
         if let Some((note, detail)) = offline {
             bar = bar.child(
                 div()
@@ -190,8 +161,58 @@ impl Frame {
         }
         // The app's own bar is the window's title bar: macOS keeps only its traffic lights,
         // drawn over the bar's left padding (`TitleBar::title_bar_options` in `app::main`).
-        TitleBar::new().child(bar)
+        // The kit's bar grows with its content; laid over a box of its own, ours has the
+        // window's width and no more.
+        let bar = bar.absolute().top_0().left_0();
+        TitleBar::new().child(div().relative().size_full().child(bar))
     }
+}
+
+/// The path to this page. It gives way, not what is right of it: a long title pushed 等你处理 out
+/// of a narrow window (exploratory test 12/22).
+fn path(crumbs: Vec<(String, Route)>, cx: &App) -> Div {
+    let last = crumbs.len().saturating_sub(1);
+    let mut path = h_flex()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .gap_2()
+        .child(parts::with_keys(
+            "home-keys",
+            parts::quiet("home", t!("主页", "Home")).on_click(|_, _, cx| nav::go(Route::Home, cx)),
+            t!("回到主页", "Back to Home"),
+            parts::key(nav::KEYS[0]),
+        ));
+    for (i, (label, to)) in crumbs.into_iter().enumerate().skip(1) {
+        path = path.child(div().text_color(Tone::Muted.hsla(cx)).child("›"));
+        let id = SharedString::from(format!("crumb-{i}"));
+        path = path.child(if i == last {
+            div()
+                .id(id)
+                .test_support()
+                .aria_label(SharedString::from(label.clone()))
+                .min_w_0()
+                .truncate()
+                .tooltip(parts::whole(label.clone()))
+                .child(label)
+                .into_any_element()
+        } else {
+            parts::quiet(id, short(&label))
+                .accessibility_label(label)
+                .on_click(move |_, _, cx| nav::go(to.clone(), cx))
+                .into_any_element()
+        });
+    }
+    path
+}
+
+/// A parent's title in the path: enough to know it by.
+fn short(title: &str) -> String {
+    const MAX: usize = 16;
+    if title.chars().count() <= MAX {
+        return title.to_owned();
+    }
+    format!("{}…", title.chars().take(MAX).collect::<String>())
 }
 
 impl Frame {
