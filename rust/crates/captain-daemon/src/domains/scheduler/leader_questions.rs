@@ -105,8 +105,11 @@ impl LeaderQuestions {
         if ask.kind != AskKind::Question {
             return Ok(());
         }
-        let run = self.store.query(|c| c.run_get(run_id))?.run;
-        if run.role != RunRole::Leader || !run.state.is_live() {
+        // Asked before a daemon restart, the question's leader goes on as a new run.
+        let Some(run) = self.store.query(|c| c.run_carrying_on(run_id))? else {
+            return Ok(());
+        };
+        if run.role != RunRole::Leader {
             return Ok(());
         }
         let text = format!(
