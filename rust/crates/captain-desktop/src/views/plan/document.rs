@@ -48,6 +48,8 @@ pub(super) enum Row {
     /// PLAN.md as it is in the file.
     Source,
     Tasks,
+    /// Comments with no words on the page to sit under.
+    Talk,
 }
 
 /// The text and the list it scrolls in.
@@ -160,6 +162,17 @@ impl Document {
     pub(super) fn all(&self, what: What) -> impl Iterator<Item = usize> {
         let mine = move |(i, p): (usize, &Piece)| (p.what == what).then_some(i);
         self.pieces.iter().enumerate().filter_map(mine)
+    }
+
+    /// The row that shows the file's offset.
+    pub(super) fn row_at(&self, at: usize) -> Option<usize> {
+        self.row_of(self.holding(at)?)
+    }
+
+    /// Whether the file's offset is in the person's own brief.
+    pub(super) fn in_brief(&self, at: usize) -> bool {
+        let piece = self.holding(at).and_then(|i| self.pieces.get(i));
+        piece.is_some_and(|p| p.what == What::Brief)
     }
 
     /// The row that shows piece `i`.

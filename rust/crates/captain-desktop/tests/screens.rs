@@ -91,6 +91,16 @@ mod screens {
         run.line(&mut cx, "scroll 300 400 0 -1600");
         run.shot(&mut cx, "03c-plan-table");
 
+        run.line(
+            &mut cx,
+            "click id:table-fold-t_00000000000000000000000000000004",
+        );
+        run.shot(&mut cx, "03d-plan-task-code");
+        // The other choice of a decision shows its own code.
+        run.line(&mut cx, "scroll 300 400 0 500");
+        run.line(&mut cx, "click id:plan-swap-1");
+        run.shot(&mut cx, "03e-plan-other-choice");
+
         run.line(&mut cx, "click id:tab-diff");
         run.line(&mut cx, "wait 300");
         run.shot(&mut cx, "04-diff-split");

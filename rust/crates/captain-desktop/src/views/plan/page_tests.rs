@@ -603,3 +603,33 @@ fn the_tasks_own_brief_is_folded_and_opens_on_a_click(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(text(cx).contains("旧文件照样能用"));
 }
+
+/// P9 (12/22): the comment column cut size, model and what a task waits for off the table.
+#[gpui_kit::test]
+fn a_narrow_window_with_open_comments_keeps_every_column(cx: &mut TestAppContext) {
+    let (handle, page, _) = open(cx);
+    let mut d = plan();
+    d.threads = vec![super::data::Thread {
+        id: "th_1".into(),
+        task_id: "t_0001".into(),
+        field: Field::PlanProse,
+        quote: "重试三次".into(),
+        anchor: Some(super::data::Anchor { start: 5, end: 9 }),
+        label: None,
+        state: "open".into(),
+        comments: Vec::new(),
+    }];
+    cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
+    cx.run_until_parked();
+    cx.simulate_window_resize(handle.into(), size(px(900.), px(700.)));
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.render_frame(cx);
+        assert!(window.try_find("plan-column").is_none());
+        assert!(window.try_find("plan-card-th_1").is_some());
+        let talk = window.find("table-talk-t_0002").bounds();
+        assert!(talk.right() <= px(900.), "{talk:?}");
+    })
+    .unwrap();
+}

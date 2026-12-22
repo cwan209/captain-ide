@@ -14,6 +14,7 @@ use gpui_kit::{
 
 use super::anchor::highlights;
 use super::document::Row;
+use super::model::Card;
 use super::page::PlanPage;
 use super::popover::Pop;
 use crate::t;
@@ -53,9 +54,22 @@ impl PlanPage {
     }
 
     fn rows(&self) -> Vec<Row> {
-        if let Some(parts) = self.parts().filter(|_| !self.source) {
-            return self.part_rows(parts);
+        let mut rows = match self.parts().filter(|_| !self.source) {
+            Some(parts) => self.part_rows(parts),
+            None => self.text_rows(),
+        };
+        if self.comments_inline() && self.talk.iter().any(Card::is_loose) {
+            rows.push(Row::Talk);
         }
+        rows
+    }
+
+    /// Whether comments sit under their words instead of in a column beside the text.
+    pub(super) fn comments_inline(&self) -> bool {
+        self.narrow || self.parts().is_some()
+    }
+
+    fn text_rows(&self) -> Vec<Row> {
         let no_plan = super::model::no_plan(&self.data).is_some();
         let mut rows = Vec::new();
         if no_plan {
@@ -126,6 +140,7 @@ impl PlanPage {
                 .text_sm()
                 .child(SharedString::from(self.shown.clone()))
                 .into_any_element(),
+            Row::Talk => super::parts_view::heading(t!("其他评论", "Other comments")),
             Row::Tasks => div()
                 .track_focus(&self.doc.in_table)
                 .pt_2()
@@ -139,7 +154,23 @@ impl PlanPage {
             .pb_4()
             .when(at + 1 == self.doc.rows.len(), Styled::pb_5)
             .child(body)
+            .children(self.comments_under(at, row, cx))
             .into_any_element()
+    }
+
+    /// The open comments on what a row shows, in the same place as the words.
+    fn comments_under(&self, at: usize, row: &Row, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.comments_inline() {
+            return None;
+        }
+        self.under(
+            |c| match (&c.range, row) {
+                _ if c.is_loose() => *row == Row::Talk,
+                (Some(r), _) => self.doc.row_at(r.start) == Some(at),
+                (None, _) => *row == Row::Tasks,
+            },
+            cx,
+        )
     }
 
     /// Opens and closes the task's own brief.

@@ -47,7 +47,7 @@ const CHILDREN: [Child; 3] = [
     (
         "t_00000000000000000000000000000004",
         "重试日志接进 capi doctor",
-        "每次重试记一行日志，doctor 能列出最近的重试。",
+        "每次重试记一行日志，doctor 能列出最近的重试。\n\n```diff\n+log.push(Retry { method, attempt, at });\n```",
         "capi doctor 显示最近 10 次重试。",
         Some("haiku"),
         "S",
@@ -269,7 +269,7 @@ fn doc() -> Value {
         lines.push(format!("{head}{title}"));
         lines.push(String::new());
         sections.push(section(id, "brief", lines.len(), 0));
-        lines.push(brief.into());
+        lines.extend(brief.lines().map(str::to_owned));
         lines.push(String::new());
         // "验收：" is three UTF-16 units.
         sections.push(section(id, "acceptance", lines.len(), 3));

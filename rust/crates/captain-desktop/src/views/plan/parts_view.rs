@@ -59,7 +59,13 @@ impl PlanPage {
         }
         if self.doc.find(What::Brief).is_some() {
             rows.push(Row::Brief);
-            if self.unfolded {
+            // A comment in there must not hide with it.
+            let mut open = self.talk.iter().filter(|c| !c.is_loose());
+            let talked = open.any(|c| {
+                let at = c.range.as_ref().map(|r| r.start);
+                at.is_some_and(|at| self.doc.in_brief(at))
+            });
+            if self.unfolded || talked {
                 rows.extend(self.doc.all(What::Brief).map(Row::Piece));
             }
         }

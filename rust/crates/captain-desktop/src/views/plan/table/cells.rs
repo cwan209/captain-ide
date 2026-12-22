@@ -1,6 +1,7 @@
 //! One row of the task table, cell by cell. Every cell that can change is clickable; its id is
 //! `table-<cell>-<task id>` so tests and driver scripts find it.
 
+use gpui_kit::base::text::TextView;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, MouseButton, SharedString, TestSupportExt as _, div, px};
@@ -12,8 +13,8 @@ use super::shape::split;
 use super::view::{
     MODEL_W, NUMBER_W, SIZE_W, TALK_W, TITLE_W, TableEvent, Target, TaskTable, WAITS_W, indent,
 };
-use crate::t;
 use crate::ui::tone::Tone;
+use crate::{t, tf};
 
 const MODELS: [&str; 3] = ["haiku", "sonnet", "opus"];
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
@@ -71,7 +72,8 @@ impl TaskTable {
                 div()
                     .w_full()
                     .pl(px(NUMBER_W) + indent(r.depth) + px(26.))
-                    .child(self.lines(r, cx)),
+                    .child(self.lines(r, cx))
+                    .children(self.code(r)),
             );
         let line = Self::dragging(line, r, cx);
         let line = self.with_menu(line, r, cx);
@@ -234,6 +236,12 @@ impl TaskTable {
     fn lines(&self, r: &TaskRow, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = Tone::Muted.hsla(cx);
         let mut col = v_flex().w_full().min_w_0().gap_0p5();
+        if self.folds() {
+            col = col.child(self.fold(r, cx));
+        }
+        if !self.shows_lines(&r.id) {
+            return col;
+        }
         for (i, l) in r.lines.iter().enumerate() {
             let (tid, text) = (r.id.clone(), l.text.clone());
             let body: AnyElement =
@@ -309,6 +317,42 @@ impl TaskTable {
                     })),
             )
         }
+    }
+
+    /// How many done-when lines there are; a click opens them, with the code of the task's brief.
+    fn fold(&self, r: &TaskRow, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let mark = if self.shows_lines(&r.id) {
+            "▾"
+        } else {
+            "▸"
+        };
+        let n = r.lines.len();
+        let tid = r.id.clone();
+        div()
+            .id(id("fold", &r.id))
+            .test_support()
+            .cursor_pointer()
+            .text_xs()
+            .text_color(Tone::Muted.hsla(cx))
+            .child(tf!("{mark} {n} 条完成条件", "{mark} done-when: {n}"))
+            .on_click(cx.listener(move |t, _, _, cx| {
+                if !t.open.remove(&tid) {
+                    t.open.insert(tid.clone());
+                }
+                cx.notify();
+            }))
+    }
+
+    /// The few lines of code that show what the task changes, from its brief.
+    fn code(&self, r: &TaskRow) -> Option<AnyElement> {
+        let brief = &self.data.node(&r.id)?.brief;
+        let code = super::rows::code_in(brief);
+        (self.folds() && self.shows_lines(&r.id) && !code.is_empty()).then(|| {
+            div()
+                .py_1()
+                .child(TextView::markdown(id("code", &r.id), code).selectable(true))
+                .into_any_element()
+        })
     }
 
     fn talk(r: &TaskRow, cx: &mut Context<Self>) -> impl IntoElement {

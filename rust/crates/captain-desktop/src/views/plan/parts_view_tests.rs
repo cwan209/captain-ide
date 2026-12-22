@@ -137,3 +137,43 @@ fn a_small_window_still_shows_the_plan(cx: &mut TestAppContext) {
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn comments_sit_under_their_words_with_no_column(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_demo(1200., 2400., cx);
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("plan-column").is_none());
+        let card = "plan-card-ct_00000000000000000000000000000001";
+        let card = window.find(card).bounds();
+        let goal = window.find("plan-goal").bounds();
+        let next = window.find("plan-decision-0").bounds();
+        assert!(card.top() >= goal.bottom() && card.bottom() <= next.top());
+        assert!(window.find("plan-strip").bounds().bottom() <= goal.top());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn a_tasks_done_when_and_code_open_on_a_click(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_demo(1200., 2400., cx);
+    let shows = |cx: &mut TestAppContext| {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let line = "table-line-t_00000000000000000000000000000004-0";
+            let texts = gpui_kit::base::test_support::texts(window);
+            [
+                window.try_find(line).is_some(),
+                texts.iter().any(|x| x.text().contains("log.push")),
+            ]
+        })
+        .unwrap()
+    };
+    assert_eq!(shows(cx), [false, false]);
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.click("table-fold-t_00000000000000000000000000000004", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(shows(cx), [true, true]);
+}

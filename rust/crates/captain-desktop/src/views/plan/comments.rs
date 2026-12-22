@@ -13,7 +13,7 @@ use gpui_kit::{AnyElement, Context, Entity, SharedString, TestSupportExt as _, W
 
 use super::actions::{Action, comment, comment_node, reply, send_back, toggle_resolved};
 use super::anchor::quote_at;
-use super::model::{Card, cards};
+use super::model::Card;
 use super::page::PlanPage;
 use super::popover::Pop;
 use crate::ui::menu::{Menu, MenuExt as _};
@@ -308,15 +308,14 @@ impl PlanPage {
 
     /// Something to act on in the comment column. An empty or a settled one took half of a narrow
     /// window from the plan (Mac mini 12/22, 900 px).
-    pub(super) fn has_talk(&self) -> bool {
-        cards(&self.data).iter().any(|c| !c.resolved)
+    fn has_talk(&self) -> bool {
+        self.talk.iter().any(|c| !c.resolved)
             || self.notice.is_some()
             || !matches!(self.drafting, Draft::Comment)
     }
 
-    pub(super) fn column(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let all = cards(&self.data);
-        let open = all.iter().filter(|c| !c.resolved).count();
+    /// The box and the notice as they show outside the popover and the bar: (box, notice).
+    fn loose_parts(&self) -> (bool, bool) {
         let boxed = match self.drafting {
             Draft::Comment | Draft::Reply(_) => false,
             Draft::SendBack(_) => super::model::bar(&self.data).is_none(),
@@ -324,6 +323,71 @@ impl PlanPage {
         };
         // The notice shows here only while no box carries it.
         let loose = !boxed && self.pop.is_none() && !matches!(self.drafting, Draft::SendBack(_));
+        (boxed, loose)
+    }
+
+    /// How many comments are open, and the way from one to the next.
+    fn count(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let open = self.talk.iter().filter(|c| !c.resolved).count();
+        h_flex()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .text_sm()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .child(tf!("评论 · {open} 条没解决", "Comments · {open} open")),
+            )
+            .children((open > 0).then(|| Self::steps(cx)))
+    }
+
+    /// Over the text while the comments sit under their words: a plan in parts, or a window with
+    /// no room for the column (P9, 12/22: at 900 px it cut the table's columns off).
+    pub(super) fn strip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.has_talk().then(|| {
+            let (boxed, loose) = self.loose_parts();
+            v_flex()
+                .id("plan-strip")
+                .test_support()
+                .flex_none()
+                .w_full()
+                .px_5()
+                .py_2()
+                .gap_2()
+                .border_b_1()
+                .border_color(Tone::Border.hsla(cx))
+                .child(self.count(cx))
+                .children(boxed.then(|| self.composer(cx)))
+                .children(loose.then(|| self.notice_line(cx)).flatten())
+                .into_any_element()
+        })
+    }
+
+    /// The comments that belong under a row, as cards.
+    pub(super) fn under(
+        &self,
+        fits: impl Fn(&Card) -> bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let mine: Vec<AnyElement> = self
+            .talk
+            .iter()
+            .filter(|c| fits(c))
+            .map(|c| self.card(c, cx))
+            .collect();
+        (!mine.is_empty()).then(|| {
+            v_flex()
+                .pt_2()
+                .gap_2()
+                .max_w(px(560.))
+                .children(mine)
+                .into_any_element()
+        })
+    }
+
+    pub(super) fn column(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let all = &self.talk;
+        let (boxed, loose) = self.loose_parts();
         // #658: the box sat under every card, below the fold once a plan had a few comments, and
         // the page did not scroll to it. It now stays at the top of the column; only the cards
         // under it scroll.
@@ -341,18 +405,7 @@ impl PlanPage {
                     .flex_none()
                     .p_4()
                     .gap_3()
-                    .child(
-                        h_flex()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .text_sm()
-                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                    .child(tf!("评论 · {open} 条没解决", "Comments · {open} open")),
-                            )
-                            .children((open > 0).then(|| Self::steps(cx))),
-                    )
+                    .child(self.count(cx))
                     .children((all.is_empty() && !boxed).then(|| {
                         div().text_xs().text_color(Tone::Muted.hsla(cx)).child(t!(
                             "在计划里选中文字就能评论；写计划的 agent 的回复会接在你的评论下面",

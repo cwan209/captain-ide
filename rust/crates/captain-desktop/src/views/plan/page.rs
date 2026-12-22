@@ -19,6 +19,7 @@ use super::comments::Draft;
 use super::data::PlanData;
 use super::document::Document;
 use super::fetch::{apply, reads};
+use super::model::{Card, cards};
 use super::popover::Pop;
 use super::table::{TableEvent, TaskTable};
 use crate::app::nav;
@@ -33,6 +34,7 @@ use crate::views::problem::was_offline;
 /// How long a notice that something worked stays up.
 const NOTICE_FADES: std::time::Duration = std::time::Duration::from_secs(6);
 
+#[allow(clippy::struct_excessive_bools)] // independent states of the page
 pub struct PlanPage {
     pub(super) task: String,
     pub(super) data: PlanData,
@@ -77,6 +79,10 @@ pub struct PlanPage {
     pub(super) all_code: HashSet<(usize, bool)>,
     /// Decisions the person wants the other way, by their words (`swaps.rs`).
     pub(super) swaps: Vec<String>,
+    /// The comments as last read, in the order of the text.
+    pub(super) talk: Vec<Card>,
+    /// Too narrow for a comment column beside the text.
+    pub(super) narrow: bool,
     /// Lets ⌘↵ reach the page while nothing inside it has focus.
     pub(super) focus: FocusHandle,
     pub(super) store: Entity<Store>,
@@ -187,6 +193,8 @@ impl PlanPage {
             folded: None,
             all_code: HashSet::new(),
             swaps: Vec::new(),
+            talk: Vec::new(),
+            narrow: false,
             focus: cx.focus_handle(),
             store,
             table,
@@ -273,7 +281,12 @@ impl PlanPage {
         }
         let data = self.data.clone();
         self.table.update(cx, |t, cx| t.set(data, cx));
+        self.talk = cards(&self.data);
         self.lay_out(cx);
+        if self.comments_inline() {
+            // A comment more or less changes the height of its row, also off screen.
+            self.doc.list.remeasure();
+        }
         self.highlights_stale = true;
         self.follow_thread();
         cx.notify();
@@ -348,6 +361,10 @@ impl Render for PlanPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.paint_highlights(cx);
         let narrow = window.viewport_size().width < gpui_kit::px(1080.);
+        if std::mem::replace(&mut self.narrow, narrow) != narrow {
+            self.lay_out(cx);
+        }
+        let inline = self.comments_inline();
         v_flex()
             .id("plan-page")
             .test_support()
@@ -369,13 +386,14 @@ impl Render for PlanPage {
                     .then(|| Cards::section(&self.asks, cx))
                     .flatten(),
             )
+            .children(inline.then(|| self.strip(cx)).flatten())
             .child(
                 h_flex()
                     .flex_1()
                     .min_h_0()
                     .items_start()
                     .child(self.document(cx))
-                    .children((!narrow || self.has_talk()).then(|| self.column(cx))),
+                    .children((!inline).then(|| self.column(cx))),
             )
             .children(self.popover(cx))
     }

@@ -126,6 +126,14 @@ pub struct Card {
     pub range: Option<Range<usize>>,
 }
 
+impl Card {
+    /// Not under any words when comments sit there: settled, or its words are gone.
+    #[must_use]
+    pub fn is_loose(&self) -> bool {
+        self.resolved || self.orphaned
+    }
+}
+
 /// Every thread, open ones first: settled ones above them hid what is left to do (12/22). Then in
 /// the order the text appears in PLAN.md, orphans at the end (TUI: "找不到原文的评论").
 #[must_use]
