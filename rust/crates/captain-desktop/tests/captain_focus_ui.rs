@@ -32,6 +32,17 @@ fn with_captain() -> Data {
     d
 }
 
+fn trust_ask() -> Ask {
+    Ask {
+            id: "a_trust".into(),
+            kind: "stuck".into(),
+            body: "Claude has not been trusted in the workspace /w/repos, so Captain cannot start. Answer `trust` to trust this folder for Claude, or open `claude` there once and choose \"Yes, I trust this folder\".".into(),
+            state: "open".into(),
+            route_to: "user".into(),
+            ..Ask::default()
+        }
+}
+
 struct Panel {
     store: Entity<Store>,
     win: WindowHandle<Root>,
@@ -140,6 +151,39 @@ fn the_terminal_hides_the_input_box_and_keeps_its_draft(cx: &mut TestAppContext)
     assert_eq!(p.sent(cx), ["草稿续"]);
 }
 
+/// Captain ends under the person's hands in the terminal and `typed` goes into the input box; then
+/// Captain is back, and so is its terminal.
+fn back_again(cx: &mut TestAppContext, typed: &str) -> Panel {
+    let p = Panel::open(cx);
+    p.step(cx, |w, cx| w.press(shell::KEYS[4], cx));
+    // Under the trust card and out again: a fake store cannot attach a new run's terminal.
+    p.change(cx, |d| d.loose_asks.push(trust_ask()));
+    assert!(p.has_box(cx));
+    if !typed.is_empty() {
+        p.step(cx, |w, cx| w.input(typed, cx));
+    }
+    p.change(cx, |d| d.loose_asks.retain(|a| a.id != "a_trust"));
+    p
+}
+
+#[gpui_kit::test]
+fn the_terminal_coming_back_takes_the_keys(cx: &mut TestAppContext) {
+    let p = back_again(cx, "");
+    assert!(!p.has_box(cx));
+    p.step(cx, |w, cx| w.press("l", cx));
+    assert_eq!(p.in_terminal(), "l");
+}
+
+#[gpui_kit::test]
+fn the_terminal_coming_back_does_not_cut_a_message_in_half(cx: &mut TestAppContext) {
+    let p = back_again(cx, "写了");
+    assert!(p.has_box(cx));
+    p.step(cx, |w, cx| w.input("一半", cx));
+    p.step(cx, |w, cx| w.press("enter", cx));
+    assert_eq!(p.sent(cx), ["写了一半"]);
+    assert_eq!(p.in_terminal(), "");
+}
+
 #[gpui_kit::test]
 fn a_headless_captain_keeps_the_input_box(cx: &mut TestAppContext) {
     let p = Panel::open(cx);
@@ -188,16 +232,7 @@ fn captain_ending_hands_the_keys_to_the_input_box(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_trust_card_hands_the_keys_to_the_input_box(cx: &mut TestAppContext) {
-    let (terminal, sent) = type_across(cx, |d| {
-        d.loose_asks.push(Ask {
-            id: "a_trust".into(),
-            kind: "stuck".into(),
-            body: "Claude has not been trusted in the workspace /w/repos, so Captain cannot start. Answer `trust` to trust this folder for Claude, or open `claude` there once and choose \"Yes, I trust this folder\".".into(),
-            state: "open".into(),
-            route_to: "user".into(),
-            ..Ask::default()
-        });
-    });
+    let (terminal, sent) = type_across(cx, |d| d.loose_asks.push(trust_ask()));
     assert_eq!(terminal, "ls");
     assert_eq!(sent, ["你好"]);
 }

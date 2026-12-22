@@ -106,17 +106,7 @@ impl CaptainPanel {
                 if chat::reports_working(store.read(cx).data()) {
                     this.sent_at = None;
                 }
-                let typing = this
-                    .pane
-                    .as_ref()
-                    .is_some_and(|(_, p)| p.read(cx).focus_handle().contains_focused(window, cx));
-                this.sync_pane(cx);
-                // The terminal being typed in may have gone with its run, or under the trust
-                // card: the keys follow what took its place instead of going nowhere.
-                let shown = this.shown_pane(cx);
-                if typing && !shown.is_some_and(|p| p.contains_focused(window, cx)) {
-                    this.focus(window, cx);
-                }
+                this.sync_terminal(window, cx);
                 this.sync_chat(cx);
                 cx.notify();
             }),
@@ -184,6 +174,25 @@ impl CaptainPanel {
         self.terminal = terminal;
         self.focus(window, cx);
         cx.notify();
+    }
+
+    /// Follows Captain's run and keeps the keys on what is on screen: the terminal being typed in
+    /// may go with its run or under the trust card, and the box being typed in goes when the
+    /// terminal comes back.
+    fn sync_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let in_pane = self
+            .pane
+            .as_ref()
+            .is_some_and(|(_, p)| p.read(cx).focus_handle().contains_focused(window, cx));
+        let in_box = self.input.read(cx).focus_handle(cx).is_focused(window);
+        self.sync_pane(cx);
+        let shown = self.shown_pane(cx);
+        if shown.is_some() && in_box && !self.input.read(cx).value().is_empty() {
+            // Half a message: its rest must not go to the terminal.
+            self.terminal = false;
+        } else if in_box || in_pane && !shown.is_some_and(|p| p.contains_focused(window, cx)) {
+            self.focus(window, cx);
+        }
     }
 
     /// The terminal when it is on screen and takes typing: not with no Captain running, nor a
