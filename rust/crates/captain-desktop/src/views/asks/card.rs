@@ -733,9 +733,9 @@ fn handover_buttons(a: &Ask, node: Option<&Node>, dismiss: Button) -> Vec<Button
                 after: Some(Call::new("ask.dismiss", json!({"id": a.id}))),
                 ..send(
                     tf!("「{}」交给验收", "Hand “{}” to verify", n.title),
-                    "task.update",
-                    json!({"id": n.id, "expectVersion": n.version,
-                               "patch": {"intent": "verify"}}),
+                    // Not a status change: one made by a person starts no check.
+                    "task.verify",
+                    json!({"id": n.id}),
                 )
             }),
         )
