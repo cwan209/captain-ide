@@ -1,18 +1,20 @@
-//! The sidebar's GPUI view: Home, Needs you with its red count, the main tasks (the current one
-//! unfolded, #418), t!("+ 新任务", "+ New task"), and 资料 / 连接器 / 归档 at the bottom. A click on a task opens its
-//! page; the triangle folds its tree. The selection follows the page shown, so going to a task
-//! from anywhere unfolds its tree here. It is the only task tree beside a task's terminal (Luke
-//! 12/21), so its rows carry the waits, progress and cost the page's own list had.
+//! The sidebar's GPUI view: Home, the main tasks (the current one
+//! unfolded, #418; drawn in `tasks`), and 资料 / 连接器 / 归档 / 设置 at the bottom. A click on a
+//! task opens its page; the triangle folds its tree. The selection follows the page shown, so
+//! going to a task from anywhere unfolds its tree here, and one pill slides to its row. It is the
+//! only task tree beside a task's terminal (Luke 12/21), so its rows carry the waits, progress
+//! and cost the page's own list had.
 
 use gpui_kit::component::Sizable as _;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Entity, Pixels, ScrollHandle, SharedString, Size, Subscription,
+    App, Entity, FontWeight, Pixels, ScrollHandle, SharedString, Size, Subscription,
     TestSupportExt as _, Window, canvas, div, px, size,
 };
 use std::collections::HashMap;
 
+use self::tasks::{Pill, Place};
 use super::rows::Rows;
 use super::unseen::Unseen;
 use crate::app::nav::{self, Nav};
@@ -29,6 +31,12 @@ mod tasks;
 
 /// How long a menu pick's outcome stays under the tasks.
 const NOTICE_FOR: std::time::Duration = std::time::Duration::from_secs(6);
+/// The app's bundled icons have none.
+const HOUSE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linejoin="round"><path d="M3 10.8 12 3l9 7.8V21h-6v-6H9v6H3z"/></svg>"##;
+/// What scrolls, from its top: Home, the 任务 heading, then the tasks.
+const HOME: f32 = 36.;
+const HEADING: f32 = 42.;
+const TASKS: f32 = HOME + HEADING;
 
 #[allow(missing_debug_implementations)] // holds entities
 pub struct Sidebar {
@@ -45,10 +53,11 @@ pub struct Sidebar {
     /// The row right-clicked last: its name would cover the menu's first entries.
     pressed: Option<String>,
     scroll: ScrollHandle,
-    /// The room the task list has, as last laid out.
+    /// The room the scrolled part has, as last laid out.
     room: Size<Pixels>,
     /// How far each tree on screen is open, 0 to 1, as last drawn.
     shares: HashMap<String, f32>,
+    pill: Pill,
     _subs: Vec<Subscription>,
 }
 
@@ -91,6 +100,7 @@ impl Sidebar {
             // A first guess, so that the first frame is nearly right.
             room: size(px(crate::app::sidebar_width::DEFAULT - 16.), px(600.)),
             shares: HashMap::new(),
+            pill: Pill::default(),
             _subs: subs,
         }
     }
@@ -149,81 +159,105 @@ impl Sidebar {
         }
     }
 
-    /// A row that goes to `to`; `count` is the red number of things waiting.
-    fn entry(
-        id: &'static str,
-        label: &'static str,
-        selected: bool,
-        to: Route,
-        count: usize,
-        cx: &App,
-    ) -> AnyElement {
-        let aria = if count > 0 {
-            format!("{label} {count}")
-        } else {
-            label.to_owned()
-        };
+    /// The row over the tasks. The pill marks it on its page.
+    fn home(cx: &App) -> impl IntoElement + use<> {
+        let label = t!("主页", "Home");
         h_flex()
-            .id(id)
+            .id("sidebar-home")
             .test_support()
-            .aria_label(SharedString::from(aria))
-            .px_3()
-            .py_1()
-            .gap_2()
+            .aria_label(label)
+            .h(px(HOME))
+            .px(px(10.))
+            .gap(px(9.))
             .rounded_md()
             .cursor_pointer()
-            .hover(|s| s.bg(Tone::Selected.hsla(cx)))
-            .when(selected, |r| r.bg(Tone::Selected.hsla(cx)))
-            .on_click(move |_, _, cx| nav::go(to.clone(), cx))
-            .child(div().flex_1().child(label))
-            .when(count > 0, |r| {
-                // The one red thing here: it waits on the person.
-                r.child(
-                    div()
-                        .text_color(Tone::NeedsYou.hsla(cx))
-                        .child(count.to_string()),
-                )
-            })
-            .into_any_element()
+            .text_size(px(14.))
+            .font_weight(FontWeight::MEDIUM)
+            .hover(|s| s.bg(Tone::Selected.hsla(cx).opacity(0.5)))
+            .on_click(|_, _, cx| nav::go(Route::Home, cx))
+            .child(Icon::default().data(HOUSE).size(px(14.)))
+            .child(label)
     }
 
-    /// The fixed pages under the task list.
+    fn heading(route: &Route, cx: &App) -> impl IntoElement {
+        h_flex()
+            .h(px(HEADING))
+            .pt_3()
+            .pl(px(10.))
+            .pr(px(2.))
+            .text_xs()
+            .text_color(Tone::Muted.hsla(cx))
+            .child(div().flex_1().child(t!("任务", "Tasks")))
+            .map(|h| {
+                let new = parts::secondary("sidebar-new", t!("+ 新任务", "+ New task"), cx)
+                    .xsmall()
+                    .on_click(|_, _, cx| nav::go(Route::NewTask, cx));
+                // On that page the tooltip lay over its box and said nothing new.
+                if *route == Route::NewTask {
+                    h.child(new)
+                } else {
+                    h.child(parts::with_keys(
+                        "sidebar-new-keys",
+                        new,
+                        t!("开一个新任务", "Start a new task"),
+                        parts::key(crate::app::shell::KEYS[0]),
+                    ))
+                }
+            })
+    }
+
+    /// The fixed pages under the task list, side by side; a second line only where they don't fit.
     fn pages(route: &Route, cx: &App) -> impl IntoElement {
-        v_flex()
+        let page = |id: &'static str, label: &'static str, chosen: bool, to: Route| {
+            h_flex()
+                .id(id)
+                .test_support()
+                .aria_label(label)
+                .flex_grow(1.)
+                .flex_shrink_0()
+                .justify_center()
+                .h(px(34.))
+                .px(px(5.))
+                .rounded_md()
+                .text_size(px(13.))
+                .cursor_pointer()
+                .hover(|s| s.bg(Tone::Selected.hsla(cx).opacity(0.5)))
+                .when(chosen, |r| {
+                    r.bg(Tone::Selected.hsla(cx))
+                        .font_weight(FontWeight::SEMIBOLD)
+                })
+                .on_click(move |_, _, cx| nav::go(to.clone(), cx))
+                .child(label)
+        };
+        h_flex()
+            .flex_none()
+            .flex_wrap()
             .border_t_1()
             .border_color(Tone::Border.hsla(cx))
             .pt_1()
-            .child(Self::entry(
+            .child(page(
                 "sidebar-library",
                 library::name(),
                 Shelf::of(route).is_some(),
                 Shelf::Knowledge.route(),
-                0,
-                cx,
             ))
-            .child(Self::entry(
+            .child(page(
                 "sidebar-connectors",
                 t!("连接器", "Connectors"),
                 *route == Route::Connectors,
                 Route::Connectors,
-                0,
-                cx,
             ))
-            .child(Self::entry(
+            .child(page(
                 "sidebar-archive",
                 t!("归档", "Archive"),
                 *route == Route::Archive,
                 Route::Archive,
-                0,
-                cx,
             ))
-            .child(Self::entry(
+            .child(page(
                 "sidebar-settings",
                 t!("设置", "Settings"),
                 *route == Route::Settings,
                 Route::Settings,
-                0,
-                cx,
             ))
     }
 
@@ -253,55 +287,18 @@ impl Sidebar {
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let route = self.nav.read(cx).current().clone();
-        let waiting = self.store.read(cx).data().asks().count();
-        let home = route == Route::Home;
         let tasks = self.tasks(&route, window, cx);
+        let chosen = match &route {
+            Route::Home => Some(("home".to_owned(), Place::new(0., HOME))),
+            _ => tasks.chosen,
+        };
+        let pill = self.pill.draw(chosen, window, cx);
         v_flex()
             .id("sidebar-list")
             .size_full()
             .p_2()
             .gap_1()
             .bg(Tone::Surface.hsla(cx))
-            .child(Self::entry(
-                "sidebar-home",
-                t!("主页", "Home"),
-                home,
-                Route::Home,
-                0,
-                cx,
-            ))
-            .child(Self::entry(
-                "sidebar-needs-you",
-                t!("等你处理", "Needs you"),
-                route == Route::NeedsYou,
-                Route::NeedsYou,
-                waiting,
-                cx,
-            ))
-            .child(
-                h_flex()
-                    .mt_3()
-                    .px_3()
-                    .text_xs()
-                    .text_color(Tone::Muted.hsla(cx))
-                    .child(div().flex_1().child(t!("任务", "Tasks")))
-                    .map(|h| {
-                        let new = parts::secondary("sidebar-new", t!("+ 新任务", "+ New task"), cx)
-                            .xsmall()
-                            .on_click(|_, _, cx| nav::go(Route::NewTask, cx));
-                        // On that page the tooltip lay over its box and said nothing new.
-                        if route == Route::NewTask {
-                            h.child(new)
-                        } else {
-                            h.child(parts::with_keys(
-                                "sidebar-new-keys",
-                                new,
-                                t!("开一个新任务", "Start a new task"),
-                                parts::key(crate::app::shell::KEYS[0]),
-                            ))
-                        }
-                    }),
-            )
             .child(
                 div()
                     .relative()
@@ -318,7 +315,10 @@ impl Render for Sidebar {
                                 div()
                                     .relative()
                                     .w_full()
-                                    .h(px(tasks.height))
+                                    .h(px(TASKS + tasks.height))
+                                    .children(pill)
+                                    .child(Self::home(cx))
+                                    .child(Self::heading(&route, cx))
                                     .children(tasks.rows),
                             ),
                     ),

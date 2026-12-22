@@ -36,6 +36,43 @@ fn place(app: &support::TestApp, cx: &mut TestAppContext, id: &'static str) -> (
 }
 
 #[gpui_kit::test]
+fn the_pill_slides_to_the_chosen_row_and_stays_on_it(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    data.nodes
+        .push(support::node("t_a1", Some("t_a"), "改重试次数", "todo"));
+    let app = support::open(cx, data);
+    let home = place(&app, cx, "sidebar-home");
+    assert_eq!(place(&app, cx, "sidebar-pill"), home);
+    app.go(cx, Route::task("t_b"));
+    // On its way: neither here nor there.
+    app.window(cx, |_, _| ());
+    for _ in 0..4 {
+        frame(&app, cx);
+    }
+    let (y, _) = place(&app, cx, "sidebar-pill");
+    let (to, _) = place(&app, cx, "task-t_b");
+    assert!(home.0 + 5. < y && y < to - 1., "{} {y} {to}", home.0);
+    settle(&app, cx);
+    let row = place(&app, cx, "task-t_b");
+    assert_eq!(place(&app, cx, "sidebar-pill"), row);
+    // A tree opening above moves the row down, and the pill with it at every step.
+    app.window(cx, |w, cx| w.click("fold-t_a", cx));
+    for _ in 0..90 {
+        frame(&app, cx);
+        let row = place(&app, cx, "task-t_b");
+        assert_eq!(place(&app, cx, "sidebar-pill"), row);
+    }
+    assert!(place(&app, cx, "task-t_b").0 > row.0 + 20.);
+    // The chosen row folded away: the pill goes to the task it is folded into.
+    app.window(cx, |w, cx| w.click("fold-t_root", cx));
+    settle(&app, cx);
+    let root = place(&app, cx, "task-t_root");
+    assert_eq!(place(&app, cx, "sidebar-pill"), root);
+    app.go(cx, Route::Archive);
+    app.window(cx, |w, _| assert!(w.try_find("sidebar-pill").is_none()));
+}
+
+#[gpui_kit::test]
 fn a_folded_tree_says_that_something_in_it_waits(cx: &mut TestAppContext) {
     let app = support::open(cx, support::sample());
     app.window(cx, |w, cx| w.click("fold-t_root", cx));
@@ -73,7 +110,8 @@ fn tasks_open_their_page_and_the_current_tree_unfolds(cx: &mut TestAppContext) {
         .push(support::node("t_o1", Some("t_other"), "改 README", "todo"));
     let app = support::open(cx, data);
     app.window(cx, |w, _| {
-        assert_eq!(w.find("sidebar-needs-you").label(), Some("等你处理 1"));
+        // The title bar has it on every page.
+        assert!(w.try_find("sidebar-needs-you").is_none());
         // The first main task is current before any pick: its subtasks show, the other's don't.
         assert_eq!(w.find("task-t_a").label(), Some("加重试 · 等你处理"));
         // Nothing to add: no muted waits/progress/cost after the title.
@@ -109,17 +147,11 @@ fn entries_go_to_their_pages(cx: &mut TestAppContext) {
         ("sidebar-connectors", Route::Connectors),
         ("sidebar-archive", Route::Archive),
         ("sidebar-settings", Route::Settings),
-        ("sidebar-needs-you", Route::NeedsYou),
+        ("sidebar-home", Route::Home),
     ] {
         app.window(cx, |w, cx| w.click(id, cx));
         assert_eq!(app.route(cx), to, "{id}");
     }
-    let mut d = support::sample();
-    d.loose_asks.clear();
-    app.set_data(cx, d);
-    app.window(cx, |w, _| {
-        assert_eq!(w.find("sidebar-needs-you").label(), Some("等你处理"));
-    });
 }
 
 #[gpui_kit::test]

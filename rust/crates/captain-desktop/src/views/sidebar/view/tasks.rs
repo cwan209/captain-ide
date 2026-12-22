@@ -1,8 +1,9 @@
 //! The sidebar's task rows, each placed by its own height: a main task has up to two lines of
 //! title and a bar with one part per subtask, a subtask one line. Opening a tree moves the edge
-//! its rows come out from under.
+//! its rows come out from under, and the pill under the chosen row slides from the last one.
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui_kit::component::{Icon, IconName, h_flex};
 use gpui_kit::prelude::*;
@@ -13,7 +14,7 @@ use gpui_kit::{
 
 use super::super::rollup::Rollup;
 use super::super::rows::{Line, Row};
-use super::Sidebar;
+use super::{Sidebar, TASKS};
 use crate::app::nav;
 use crate::app::routes::Route;
 use crate::store::model::{Data, Node};
@@ -26,6 +27,7 @@ use crate::views::status_mark::{StatusMark, steps};
 use crate::views::task::menu::Item;
 use crate::views::task::rows;
 
+const SLIDE: Duration = Duration::from_millis(320);
 const TITLE: f32 = 14.;
 const META: f32 = 12.;
 const LINE: f32 = 22.;
@@ -45,14 +47,63 @@ const DEEPEST: u8 = 6;
 
 /// Where a row is in what scrolls.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Place {
+pub(super) struct Place {
     y: f32,
     height: f32,
 }
 
 impl Place {
-    const fn new(y: f32, height: f32) -> Self {
+    pub(super) const fn new(y: f32, height: f32) -> Self {
         Self { y, height }
+    }
+
+    fn towards(self, to: Self, t: f32) -> Self {
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        Self::new(mix(self.y, to.y), mix(self.height, to.height))
+    }
+}
+
+/// The grey under the chosen row. It keeps to its row while trees open and close around it, and
+/// slides only when another one is chosen.
+#[derive(Debug, Default)]
+pub(super) struct Pill {
+    /// The chosen row, and where the pill was when that was chosen.
+    on: Option<(String, Place)>,
+    drawn: Option<Place>,
+}
+
+impl Pill {
+    pub(super) fn draw(
+        &mut self,
+        chosen: Option<(String, Place)>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let Some((key, place)) = chosen else {
+            *self = Self::default();
+            return None;
+        };
+        let from = match self.on.take() {
+            Some((was, from)) if was == key => from,
+            _ => self.drawn.unwrap_or(place),
+        };
+        let t = motion::once("sidebar-pill", &key, SLIDE, window, cx);
+        let at = from.towards(place, t);
+        self.on = Some((key, from));
+        self.drawn = Some(at);
+        Some(
+            div()
+                .id("sidebar-pill")
+                .test_support()
+                .absolute()
+                .left_0()
+                .w_full()
+                .top(px(at.y))
+                .h(px(at.height))
+                .rounded_md()
+                .bg(Tone::Selected.hsla(cx))
+                .into_any_element(),
+        )
     }
 }
 
@@ -60,6 +111,8 @@ pub(super) struct Tasks {
     /// The rows in view.
     pub(super) rows: Vec<AnyElement>,
     pub(super) height: f32,
+    /// The row of the task on the page, or of the closest one above it while that is folded away.
+    pub(super) chosen: Option<(String, Place)>,
 }
 
 /// A row to draw, by id: it is made after the store was read.
@@ -94,14 +147,22 @@ impl Sidebar {
             },
         );
         let height = lines.last().map_or(LINE, Line::bottom);
-        let current = match route {
+        let mut up = match route {
             Route::Task { id, .. } | Route::Tree { id } => Some(id.as_str()),
             _ => None,
         };
+        let mut chosen = None;
+        while let Some(id) = up {
+            if let Some(l) = lines.iter().find(|l| l.row.node.id == id) {
+                chosen = Some((format!("task-{id}"), Place::new(TASKS + l.y, l.shown)));
+                break;
+            }
+            up = d.node(id).and_then(|n| n.parent_id.as_deref());
+        }
         // The list may have become shorter than it is scrolled; GPUI sees to that after this.
         let view = f32::from(self.room.height);
         let top = -f32::from(self.scroll.offset().y);
-        let top = top.min(height - view).max(0.);
+        let top = top.min(TASKS + height - view).max(0.) - TASKS;
         let shown: Vec<Shown> = (lines.iter())
             .filter(|l| l.bottom() > top && l.y < top + view)
             .map(|l| Shown {
@@ -122,10 +183,14 @@ impl Sidebar {
             vec![none.into_any_element()]
         } else {
             let below = Rollup::new(d);
-            let row = |r: &Shown| self.task_row(r, &below, current, cx);
+            let row = |r: &Shown| self.task_row(r, &below, cx);
             shown.iter().filter_map(row).collect()
         };
-        Tasks { rows, height }
+        Tasks {
+            rows,
+            height,
+            chosen,
+        }
     }
 
     /// Moves every tree on screen towards open or shut. One that shuts keeps its rows until it is.
@@ -172,13 +237,7 @@ impl Sidebar {
         if title > room - 1. { 2. } else { 1. }
     }
 
-    fn task_row(
-        &self,
-        row: &Shown,
-        below: &Rollup,
-        current: Option<&str>,
-        cx: &Context<Self>,
-    ) -> Option<AnyElement> {
+    fn task_row(&self, row: &Shown, below: &Rollup, cx: &Context<Self>) -> Option<AnyElement> {
         let d = self.store.read(cx).data();
         let n = d.node(&row.id)?;
         let id = n.id.clone();
@@ -235,9 +294,6 @@ impl Sidebar {
             .line_height(px(LINE))
             .hover(|s| s.bg(Tone::Selected.hsla(cx).opacity(0.5)))
             .on_click(cx.listener(move |_, _, _, cx| nav::go(Route::task(open_id.clone()), cx)))
-            .when(current == Some(id.as_str()), |l| {
-                l.bg(Tone::Selected.hsla(cx))
-            })
             .child(head)
             .when(main && row.has_children, |l| {
                 let bar = SharedString::from(format!("bar-{id}"));
@@ -254,7 +310,7 @@ impl Sidebar {
                 .absolute()
                 .left_0()
                 .w_full()
-                .top(px(row.place.y))
+                .top(px(TASKS + row.place.y))
                 .h(px(row.visible))
                 .overflow_hidden()
                 .child(line)
