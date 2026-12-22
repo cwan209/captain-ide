@@ -4,6 +4,8 @@
 
 pub mod edit;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod fresh;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod kept;
 pub mod model;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]

@@ -60,6 +60,10 @@ fn offers(default: &str, bad: &str) -> Vec<String> {
 
 impl Runs {
     pub(super) fn on_failed_turn(&self, run: &Run, kind: ErrorKind, message: &str) {
+        if kind == ErrorKind::RateLimit {
+            self.on_limit(run, message);
+            return;
+        }
         // Captain's errors show in its chat, a trial's in its table; a budget stop is no surprise;
         // an answer about a finished task is read in the terminal it failed in.
         let Some(task_id) = run.task_id.as_deref().filter(|_| {

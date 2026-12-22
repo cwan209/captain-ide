@@ -184,7 +184,9 @@ mod tests {
     /// A repository whose checkout takes `FILES` * 0.4 s: a filter as slow as an LFS download.
     fn slow_repo() -> World {
         let dir = tempfile::tempdir().unwrap();
-        let repo = dir.path().join("ws");
+        // git names the real path, and a macOS temp dir lies behind a symlink.
+        let root = dir.path().canonicalize().unwrap();
+        let repo = root.join("ws");
         init_repo(&repo);
         std::fs::write(repo.join(".gitattributes"), "*.bin filter=slow\n").unwrap();
         for i in 0..FILES {
@@ -193,7 +195,7 @@ mod tests {
         sh_git(&repo, &["add", "-A"]);
         sh_git(&repo, &["commit", "-q", "-m", "files"]);
         sh_git(&repo, &["config", "filter.slow.smudge", "sleep 0.4; cat"]);
-        let rt = runtime_at(&dir.path().join("home"));
+        let rt = runtime_at(&root.join("home"));
         let st = store(&rt);
         let task = create(&st, json!({"title": "t"})).id;
         World {

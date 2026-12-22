@@ -12,7 +12,7 @@ use super::{TaskPlace, Worktrees};
 
 impl Worktrees {
     /// Record the commits on a task's own line of work: first-parent, without merges, from its
-    /// base. On a parent's branch that leaves its own commits, not the subtasks merged into it.
+    /// own base. On a parent's branch that leaves its own commits, not the subtasks merged into it.
     pub async fn scan_commits(
         &self,
         task_id: &str,
@@ -21,6 +21,7 @@ impl Worktrees {
         let Some(rec) = self.live_record(task_id).await? else {
             return Ok(0);
         };
+        let base = self.own_base(&rec).await?;
         let r = self
             .raw(
                 Path::new(&rec.path),
@@ -29,7 +30,7 @@ impl Worktrees {
                     "--reverse",
                     "--first-parent",
                     "--no-merges",
-                    &format!("{}..HEAD", rec.base_sha),
+                    &format!("{base}..HEAD"),
                 ],
             )
             .await;

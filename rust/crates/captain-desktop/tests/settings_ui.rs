@@ -28,10 +28,7 @@ fn shows_values_and_defaults_never_secrets(cx: &mut TestAppContext) {
         w.render_frame(cx);
         assert_eq!(w.find("setting-git.pullRequest").label(), Some("ready"));
         assert_eq!(w.find("setting-mcp.servers").label(), Some("db"));
-        assert_eq!(
-            w.find("setting-browser.headed").label(),
-            Some("是（显示窗口）（默认）")
-        );
+        assert_eq!(w.find("setting-browser.headed").label(), Some("是（默认）"));
         assert!(w.try_find_by_label("hunter2").is_none());
     })
     .unwrap();

@@ -2,6 +2,8 @@
 
 use super::{Verify, findings, person};
 use crate::domains::git::ship::auto_pr;
+use crate::domains::git::worktrees::OwnWork;
+use crate::domains::verify::uncommitted::sections;
 use crate::domains::workspace_config::PullRequestMode;
 use captain_core::Task;
 use captain_protocol::CaptainError;
@@ -28,11 +30,47 @@ fn pull_request(prs: &[String], opens_later: bool) -> String {
     String::new()
 }
 
+/// A reopened task whose branch got other tasks' work since: the diff above shows the rest.
+fn landed_before(own: &OwnWork) -> String {
+    if own.landed.is_empty() {
+        return String::new();
+    }
+    let diffs: Vec<String> = own
+        .landed
+        .iter()
+        .map(|(from, to)| format!("`git diff {from} {to}`"))
+        .collect();
+    format!(
+        "- That is only what is new since this work was last merged. What it had changed before, also part of the task: {}. Everything else on this branch came from other tasks, merged in since: do not judge this work by it.",
+        diffs.join(", ")
+    )
+}
+
 impl Verify {
+    /// The brief, with what Captain found in the worktree itself.
+    pub(super) async fn brief_at(
+        &self,
+        task: &Task,
+        own: Option<&OwnWork>,
+        path: &str,
+        commands: &[String],
+    ) -> Result<String, CaptainError> {
+        let brief = self.brief(task, own, commands)?;
+        let Some(own) = own else {
+            return Ok(brief);
+        };
+        let found = sections(&self.worktrees, &task.id, path, &own.base).await;
+        Ok(if found.is_empty() {
+            brief
+        } else {
+            format!("{brief}\n\n{found}")
+        })
+    }
+
     pub(super) fn brief(
         &self,
         task: &Task,
-        base_sha: Option<&str>,
+        own: Option<&OwnWork>,
         commands: &[String],
     ) -> Result<String, CaptainError> {
         let (
@@ -47,12 +85,14 @@ impl Verify {
         ) = self
             .store
             .query(|c| Ok((person::notes(c, &task.id)?, c.task_brief(&task.id)?.brief)))?;
+        let base_sha = own.map(|o| o.base.as_str());
         let check = [
             "## How to check".to_owned(),
             base_sha.map_or_else(
                 || "- What it produced: the files the evidence names; `ls -la` and read them.".to_owned(),
                 |b| format!("- What changed: `git status`, `git log --oneline {b}..HEAD`, `git diff {b}` (includes uncommitted work)."),
             ),
+            own.map_or_else(String::new, landed_before),
             if base_sha.is_none() {
                 "- There is no repository, so no build or test commands.".to_owned()
             } else if commands.is_empty() {

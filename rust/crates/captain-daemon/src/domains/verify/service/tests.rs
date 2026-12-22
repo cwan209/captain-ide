@@ -209,6 +209,33 @@ async fn a_fail_reopens_the_task_and_tells_the_worker() {
 }
 
 /// Exploratory Y16 12/22: the verifier added a sentence of the brief to the criteria.
+/// The desktop's 「交给验收」 on the card of a worker that set its task blocked.
+#[tokio::test]
+async fn a_blocked_task_the_person_has_checked_goes_on_from_the_verdict() {
+    for (verdict, then) in [("pass", TaskIntent::Done), ("fail", TaskIntent::Todo)] {
+        let h = Harness::new(true).await;
+        let id = task(&h).await;
+        let v = h.ok("task.get", json!({"id": id})).await["task"]["version"].clone();
+        h.ok(
+            "task.update",
+            json!({"id": id, "expectVersion": v, "patch": {"intent": "blocked"}}),
+        )
+        .await;
+        let out = h.ok("task.verify", json!({"id": id})).await;
+        let run = out["verifierRunId"].as_str().unwrap().to_owned();
+        let n = i64::from(verdict == "pass");
+        record(
+            &h,
+            &run,
+            &id,
+            json!({"result": verdict, "passed": n, "total": 1, "summary": "looked"}),
+        )
+        .await;
+        until(|| intent(&h, &id) != TaskIntent::Blocked).await;
+        assert_eq!(intent(&h, &id), then, "{verdict}");
+    }
+}
+
 #[tokio::test]
 async fn a_verdict_on_more_criteria_than_the_task_lists_is_refused_and_can_be_corrected() {
     let h = Harness::new(true).await;

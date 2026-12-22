@@ -347,8 +347,8 @@ fn a_worker_that_did_not_hand_over_reads_in_chinese_with_its_last_words_and_thre
     let Act::Call(verify) = &c.buttons[0].act else {
         panic!("{:?}", c.buttons[0].act)
     };
-    assert_eq!(verify.call.method, "task.update");
-    assert_eq!(verify.call.params["patch"]["intent"], "verify");
+    assert_eq!(verify.call.method, "task.verify");
+    assert_eq!(verify.call.params, json!({"id": "t_2"}));
     assert_eq!(verify.after.as_ref().map(|a| a.method), Some("ask.dismiss"));
     let Act::Call(stop) = &c.buttons[2].act else {
         panic!("{:?}", c.buttons[2].act)
@@ -511,4 +511,33 @@ fn an_agents_question_says_who_asks() {
         },
     );
     assert_eq!(labels(&d), ["负责人问你", "Captain 问你"]);
+}
+
+#[test]
+fn two_cards_go_somewhere_other_than_the_task() {
+    let d = Data::default();
+    let ask = |body: &str| Ask {
+        id: "a_1".into(),
+        kind: "stuck".into(),
+        body: body.into(),
+        ..Ask::default()
+    };
+    let c = card(
+        &d,
+        &ask("Sign in to the connector \"jira\" again. Its sign-in has expired."),
+    );
+    assert_eq!(c.buttons[0].act, Act::OpenConnectors);
+    assert!(!c.buttons[0].twice());
+    // Captain waits for this card to be closed, so "Dismiss" would say the opposite.
+    let c = card(
+        &d,
+        &ask(
+            "Claude ended right after it started on \"X\" (exit code 1), before it did anything.\nIt printed nothing.\nAgents on two tasks in a row ended like this. Captain starts no other agent until one works.",
+        ),
+    );
+    assert_eq!(c.buttons.len(), 1);
+    let Act::Call(send) = &c.buttons[0].act else {
+        panic!("no call")
+    };
+    assert_eq!(send.call.method, "ask.dismiss");
 }

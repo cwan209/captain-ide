@@ -64,3 +64,19 @@ fn a_bare_title_under_an_approved_plan_stays_a_draft() {
     // 接口 is still a draft under it: it can be approved from its row.
     assert!(starts_alone(&d, &d.nodes[2]));
 }
+
+#[test]
+fn deleting_a_draft_says_its_evals_go_too() {
+    let mut d = tree();
+    assert!(!delete_question(&d, &d.nodes[1]).contains("评测"));
+    // On the task under it.
+    let run = crate::views::plan::data::RunInfo {
+        task_id: Some(d.nodes[2].id.clone()),
+        trial_id: Some("tr_1".into()),
+        ..Default::default()
+    };
+    d.runs.insert("r_1".into(), run);
+    assert!(delete_question(&d, &d.nodes[1]).ends_with("吗？评测结果也会一起删掉，不能恢复。"));
+    assert!(delete_question(&d, &d.nodes[2]).contains("评测结果"));
+    assert!(!delete_question(&d, &d.nodes[3]).contains("评测"));
+}

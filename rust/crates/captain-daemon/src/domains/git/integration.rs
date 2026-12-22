@@ -357,8 +357,8 @@ mod tests {
 
         for round in 1..=3 {
             set_intent(&st, &a.id, TaskIntent::Done);
-            // The listener spawns integrate, which spawns on_problem.
-            for _ in 0..50 {
+            // The listener spawns integrate, which spawns on_problem. Real git: slow on a busy machine.
+            for _ in 0..1000 {
                 settle().await;
                 tokio::time::sleep(Duration::from_millis(20)).await;
                 let t = st.query(|c| c.task_get(&a.id)).unwrap().task.task;

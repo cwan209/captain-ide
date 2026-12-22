@@ -5,6 +5,9 @@
 
 mod support;
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use captain_desktop::app::routes::{Route, TaskTab};
 use captain_desktop::views::code::view::CodeView;
 use gpui_kit::test::TestWindowExt as _;
@@ -232,4 +235,100 @@ fn opening_the_code_tab_asks_for_the_list_again(cx: &mut TestAppContext) {
     cx.update(|cx| captain_desktop::app::nav::look(to(TaskTab::Code), cx));
     cx.run_until_parked();
     assert_eq!(list_asks(&app, cx), first + 2);
+}
+
+/// A window whose daemon answers with whatever diff the test sets.
+fn open_live(cx: &mut TestAppContext, first: Value) -> (Rc<RefCell<Value>>, WindowHandle<Root>) {
+    let (app, h) = open(cx, "worktree");
+    let now = Rc::new(RefCell::new(first));
+    let answer = now.clone();
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(move |method, params| {
+                let mut d = answer.borrow().clone();
+                if params["path"].is_null() {
+                    d["patch"] = Value::Null;
+                }
+                Ok(if method == "code.diff" { d } else { json!({}) })
+            });
+        });
+    });
+    (now, h)
+}
+
+/// What an event, or coming back to the tab, does.
+fn again(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        let view = cx.global::<Shown>().0.clone();
+        view.update(cx, |v, cx| v.refresh(true, cx));
+    });
+    cx.run_until_parked();
+}
+
+/// P51: the open diff used to stay as it was when it was clicked.
+#[gpui_kit::test]
+fn the_open_diff_follows_the_file(cx: &mut TestAppContext) {
+    let (now, h) = open_live(cx, diff("worktree", Some("src/a.rs")));
+    with(cx, h, |w, cx| w.click(("code-row", 0usize), cx));
+    assert_eq!(editor_target(cx).unwrap().1, Some(2));
+    // The same counts in the list, other text: only asking for the file again shows it.
+    let moved = PATCH.replace("@@ -1,2 +1,2 @@", "@@ -7,2 +7,2 @@");
+    now.borrow_mut()["patch"] = json!(moved);
+    again(cx);
+    assert_eq!(editor_target(cx).unwrap().1, Some(8));
+    // Out of the diff, then back in it.
+    now.borrow_mut()["files"] = json!([]);
+    again(cx);
+    with(cx, h, |w, _| assert!(w.try_find("code-diff").is_none()));
+    now.borrow_mut()["files"] = json!([file("src/a.rs")]);
+    again(cx);
+    with(cx, h, |w, _| assert!(w.try_find("code-diff").is_some()));
+}
+
+/// The person reads far down while the agent writes: the diff must not jump to its start.
+#[gpui_kit::test]
+fn a_diff_that_changes_keeps_its_place(cx: &mut TestAppContext) {
+    let long = |last: &str| {
+        let lines = "+line\n".repeat(399);
+        json!(format!(
+            "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -0,0 +1,400 @@\n{lines}+{last}\n"
+        ))
+    };
+    let mut d = diff("worktree", Some("src/a.rs"));
+    d["patch"] = long("a");
+    let (now, h) = open_live(cx, d);
+    with(cx, h, |w, cx| w.click(("code-row", 0usize), cx));
+    with(cx, h, |w, cx| {
+        let by = gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.)));
+        w.scroll("code-diff", by, cx);
+    });
+    with(cx, h, |_, _| ());
+    let before = editor_target(cx).unwrap().1.unwrap();
+    assert!(before > 20, "{before}");
+    now.borrow_mut()["patch"] = long("b");
+    again(cx);
+    with(cx, h, |_, _| ());
+    assert_eq!(editor_target(cx).unwrap().1, Some(before));
+}
+
+/// P53, P54: what the daemon leaves out is said, and a patch cut in the middle still shows.
+#[gpui_kit::test]
+fn a_cut_diff_shows_its_first_part_and_says_so(cx: &mut TestAppContext) {
+    let mut d = diff("worktree", Some("src/a.rs"));
+    with_cut(&mut d);
+    let (_now, h) = open_live(cx, d);
+    again(cx);
+    with(cx, h, |w, cx| {
+        assert!(w.try_find("code-cut").is_none());
+        w.click(("code-row", 0usize), cx);
+    });
+    with(cx, h, |w, _| {
+        assert!(w.try_find("code-diff").is_some());
+        assert!(w.try_find("code-cut").is_some());
+    });
+}
+
+fn with_cut(d: &mut Value) {
+    d["truncated"] = json!(true);
+    d["patch"] = json!(PATCH.replace("+1,2 @@", "+1,900 @@") + "+hal");
 }

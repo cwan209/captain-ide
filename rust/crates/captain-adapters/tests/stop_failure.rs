@@ -7,7 +7,7 @@ use captain_adapters::{
 };
 use serde_json::{Value, json};
 
-fn error_of(data: Value) -> (ErrorKind, String, bool) {
+fn events_of(name: &str, data: Value) -> Vec<AgentEvent> {
     let g: Value = serde_json::from_str(include_str!("golden/claude-code.json")).unwrap();
     let spec: SpawnSpec = serde_json::from_value(g["specs"]["plainWorker"].clone()).unwrap();
     let cc = ClaudeCode::new();
@@ -18,10 +18,14 @@ fn error_of(data: Value) -> (ErrorKind, String, bool) {
         plan: &plan,
     };
     let raw = RawSignal::Hook {
-        name: "StopFailure".into(),
+        name: name.into(),
         data,
     };
-    match cc.translate(&raw, &ctx).pop().unwrap() {
+    cc.translate(&raw, &ctx)
+}
+
+fn error_of(data: Value) -> (ErrorKind, String, bool) {
+    match events_of("StopFailure", data).pop().unwrap() {
         AgentEvent::Error {
             kind,
             message,
@@ -54,4 +58,29 @@ fn the_type_decides_and_the_shown_words_are_kept() {
     }
     let bare = error_of(json!({"error": "rate_limit", "error_details": "429 Too Many Requests"}));
     assert_eq!(bare.1, "429 Too Many Requests");
+}
+
+#[test]
+fn the_status_line_says_when_a_used_up_limit_resets() {
+    let resets = |limits: Value| {
+        events_of("statusline", json!({"rate_limits": limits}))
+            .into_iter()
+            .find_map(|e| match e {
+                AgentEvent::LimitUsedUp { resets_at } => Some(resets_at),
+                _ => None,
+            })
+    };
+    let limit = |pct: f64, at: i64| json!({"used_percentage": pct, "resets_at": at});
+    assert_eq!(
+        resets(json!({"five_hour": limit(100.0, 2000), "seven_day": limit(81.0, 9000)})),
+        Some(2_000_000)
+    );
+    // Both are used up: it goes on when the later one resets.
+    assert_eq!(
+        resets(json!({"five_hour": limit(100.0, 2000), "seven_day": limit(100.0, 9000)})),
+        Some(9_000_000)
+    );
+    assert_eq!(resets(json!({"five_hour": limit(99.0, 2000)})), None);
+    assert_eq!(resets(json!({"five_hour": {"used_percentage": 100}})), None);
+    assert_eq!(resets(json!("soon")), None);
 }

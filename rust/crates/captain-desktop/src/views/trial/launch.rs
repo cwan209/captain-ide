@@ -24,6 +24,16 @@ pub enum Spec {
 }
 
 impl Spec {
+    /// What `t` ran, once more.
+    #[must_use]
+    pub fn again(t: &super::model::TrialView) -> Self {
+        Self::Custom {
+            variants: t.variants.iter().map(super::labels::model_effort).collect(),
+            verifier: (!t.verifier.is_empty()).then(|| t.verifier.clone()),
+            budget: t.budget_usd,
+        }
+    }
+
     /// `trial.start`'s params. The estimate is the same call as a dry run (a call option, not a
     /// param): no worktree, no spend.
     #[must_use]

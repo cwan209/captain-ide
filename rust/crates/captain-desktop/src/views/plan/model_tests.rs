@@ -173,6 +173,7 @@ fn a_leaders_note_is_signed_as_in_its_comments() {
             id: "r_1".into(),
             role: "leader".into(),
             purpose: None,
+            ..Default::default()
         },
     );
     d.reviews = vec![ReviewAsk {
