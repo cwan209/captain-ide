@@ -48,6 +48,10 @@ fn is_task_id(s: &str) -> bool {
 /// The hex digits of a short id: the last ones of the full id, as the daemon prints it.
 const SHORT: usize = 8;
 
+/// Longer than any `owner/repo#12`. Without an end, each character of a long run of data would
+/// read the rest of it again (C23).
+const MAX_NAME: usize = 256;
+
 /// The full id `id` stands for, if exactly one task has it.
 #[must_use]
 pub fn full_id<'a>(id: &str, tasks: impl Iterator<Item = &'a str>) -> Option<&'a str> {
@@ -212,8 +216,12 @@ impl Known {
         // Ids, PRs and tickets are ASCII: bytes and characters count the same.
         let word: String = text[i..]
             .iter()
+            .take(MAX_NAME + 1)
             .take_while(|c| c.is_ascii_alphanumeric() || "_-./#".contains(**c))
             .collect();
+        if word.len() > MAX_NAME {
+            return None;
+        }
         let word = word.trim_end_matches(['.', '-', '/', '#']);
         let end = i + word.len();
         if word.is_empty() || !ends_word(text, end) {

@@ -20,6 +20,9 @@ const TAGS: &[&str] = &[
     "b", "del", "em", "i", "ins", "kbd", "mark", "q", "s", "strong", "sub", "sup", "u",
 ];
 
+/// Longer than any tag or address in one: each `<` of a long line must not read all of it (C23).
+const MAX_TAG: usize = 4096;
+
 /// `<mark color="…">` names, as highlighter tones readable on light and dark backgrounds.
 const MARKS: &[(&str, &str)] = &[
     ("blue", "#bfdbfe"),
@@ -126,7 +129,8 @@ fn sanitize_line(line: &str, known: &Known) -> String {
             rest = &rest[end..];
             continue;
         }
-        let end = rest.find('>').map(|e| e + 1);
+        let end = rest.bytes().take(MAX_TAG).position(|b| b == b'>');
+        let end = end.map(|e| e + 1);
         if let Some((tag, e)) = end.and_then(|e| allowed(&rest[..e]).map(|t| (t, e))) {
             out.push_str(&tag);
             rest = &rest[e..];
@@ -343,5 +347,33 @@ mod tests {
         assert_eq!(path("/tmp/a.png").as_deref(), Some("/tmp/a.png"));
         assert_eq!(path("file:///tmp/a.png").as_deref(), Some("/tmp/a.png"));
         assert_eq!(path("https://example.com/a.png"), None);
+    }
+
+    #[test]
+    fn a_line_of_a_hundred_thousand_characters_is_read_at_once() {
+        let mut known = Known::new([("t_0123456789abcdef", "修好登录页")].into_iter());
+        known.read_addresses("https://github.com/o/r/pull/12");
+        let began = std::time::Instant::now();
+        // Data, folders, names, addresses, open tags, underscores: each had its own way to be slow.
+        for unit in [
+            "字",
+            "aGk/",
+            "a/b/c-d",
+            "修好登录页",
+            "#12 ",
+            "a.rs ",
+            "https://a.b/c,",
+            "<a",
+            "x/__y__/",
+        ] {
+            let line = unit.repeat(100_000 / unit.chars().count());
+            let shown = super::sanitize(&line, &known);
+            assert!(shown.len() >= line.len(), "{unit}");
+            assert!(
+                began.elapsed().as_secs() < 20,
+                "{unit}: {:?}",
+                began.elapsed()
+            );
+        }
     }
 }
