@@ -162,6 +162,7 @@ impl H {
                 .map(|(k, c)| ObservedChange {
                     item_key: (*k).to_owned(),
                     change: c.clone(),
+                    old: false,
                 })
                 .collect(),
             keep: Vec::new(),
