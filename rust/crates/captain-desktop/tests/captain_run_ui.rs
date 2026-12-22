@@ -134,3 +134,38 @@ fn a_sequence_diagram_in_captains_answer_is_drawn(cx: &mut TestAppContext) {
         assert!(!texts.iter().any(|t| t.text().contains("->>")), "{texts:?}");
     });
 }
+
+/// Mac mini 12/22: in a narrow window the right side of a diagram was cut off.
+#[gpui_kit::test]
+fn a_diagram_shrinks_or_turns_to_fit_a_narrow_window(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    say(
+        cx,
+        &app,
+        &["```mermaid\nflowchart LR\na[Browser] --> b[server.js] --> c[pages.js]\n```"],
+    );
+    let drawn = |cx: &mut TestAppContext, width: f32| {
+        cx.simulate_window_resize(
+            app.handle.into(),
+            gpui_kit::size(gpui_kit::px(width), gpui_kit::px(820.)),
+        );
+        cx.run_until_parked();
+        app.window(cx, |w, _| {
+            let bubble = w.find("captain-msg-0").bounds();
+            let drawn = w.find("diagram-canvas").bounds();
+            assert!(
+                bubble.left() <= drawn.left() && drawn.right() <= bubble.right(),
+                "{width}: {drawn:?} in {bubble:?}"
+            );
+            assert!(
+                drawn.bottom() < bubble.bottom(),
+                "{width}: {drawn:?} in {bubble:?}"
+            );
+            drawn.size
+        })
+    };
+    let wide = drawn(cx, 1280.);
+    let narrow = drawn(cx, 880.);
+    assert!(wide.width > wide.height, "{wide:?}");
+    assert!(narrow.height > narrow.width, "{narrow:?}");
+}
