@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use super::attach;
 use super::bubbles::{self, OnLink, Thinking};
 use super::chat::{self, Line, Sent, Who};
+use super::follow;
 use super::links::{self, Links};
 use super::mode::{self, Switch};
 use super::quote::{self, QuoteBar};
@@ -372,7 +373,7 @@ impl CaptainPanel {
                 let dy = ev.delta.pixel_delta(px(20.)).y;
                 if dy > px(0.) {
                     this.follow = false;
-                } else if this.scroll.offset().y <= -this.scroll.max_offset().y + px(40.) {
+                } else if follow::at_end(&this.scroll) {
                     this.follow = true;
                 }
                 cx.notify();
@@ -679,10 +680,7 @@ impl CaptainPanel {
 impl Render for CaptainPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_clock(cx);
-        if self.follow && !self.terminal {
-            // Each frame, with this frame's layout: Markdown grows after it first lays out.
-            self.scroll.scroll_to_bottom();
-        }
+        follow::each_frame(&self.scroll, &mut self.follow, !self.terminal);
         let d = self.store.read(cx).data();
         let t = title(d.captain.as_ref(), chat::reports_working(d));
         let held = trust::trust_ask(self.store.read(cx).data()).cloned();
