@@ -12,6 +12,7 @@ pub mod home;
 pub mod library;
 pub mod newtask;
 pub mod plan;
+pub mod problem;
 pub mod report;
 pub mod settings;
 pub mod sidebar;
