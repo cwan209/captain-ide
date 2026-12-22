@@ -1080,6 +1080,7 @@ daemon 是 pty 主端的持有者。daemon 进程一死，所有 pty 主端关�
   只开 socket 供 `status` 和 UI 查看日志。迁移或对账阶段的崩溃同样计数。
   实现（#22）：上一个 epoch 没有记下正常退出就算一次崩溃，记在 `meta.crash_times`；安全模式下对账照做（杀残留进程），
   但不恢复，每个中断的 run 留一条 `interrupted` ask，`run.start` 被拒；`capi daemon restart` 正常重启后退出安全模式。
+  留下的 run 记在 `left-in-safe-mode.json`，退出安全模式的那次启动按 §7.5 恢复它们，并关掉那条 ask；它们的权限卡片在进安全模式时就关掉（进程已死，没人能接收答复）。
 
 #### 7.5.1 给已结束的 run 发消息（Luke 12/21，Rust daemon）
 

@@ -38,6 +38,7 @@ mod quiet_resume;
 mod recall;
 mod records;
 mod recovery;
+mod safe_mode;
 mod signals;
 mod start;
 
@@ -162,7 +163,8 @@ pub struct RunsOptions {
     pub keyframe_every: Option<Duration>,
     /// Test mode: the harness's fake agent (entry script, node binary) instead of claude.
     pub fake_agent: Option<(String, String)>,
-    /// Crash loop: nothing is resumed, each interrupted run gets an ask.
+    /// Crash loop: nothing is resumed; each interrupted run gets an ask and waits for the next
+    /// normal start.
     pub safe_mode: bool,
 }
 
