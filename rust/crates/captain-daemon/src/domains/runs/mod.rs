@@ -32,6 +32,7 @@ use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::limits::Limiter;
 use crate::domains::scheduler::SchedulerConfig;
 use crate::domains::scheduler::leader_guide::leader_brief;
+use crate::domains::tasks::input::{check_effort, check_model};
 use crate::run_control::{PersonTyped, RunControl, SendOutcome, StartRunRequest, StopOptions};
 use crate::runtime::{RunRegistry, Runtime};
 use crate::store::Store;
@@ -239,6 +240,8 @@ impl RunsDomain {
             ));
         }
         let task = self.store.query(|c| c.task_get(&p.task_id))?.task.task;
+        p.model.as_deref().map_or(Ok(()), check_model)?;
+        p.effort.as_deref().map_or(Ok(()), check_effort)?;
         let role = p.role.unwrap_or(RunRole::Worker);
         // One worker per task at a time (Mac mini 12/16: two workers edited one worktree). A
         // leader or verifier may join it.
