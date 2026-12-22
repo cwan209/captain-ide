@@ -107,6 +107,7 @@ impl Jail {
                     .map(|h| build_caches::writable(Path::new(&canonical(Path::new(h))))),
                 // Seatbelt here confines files only; network stays open (see seatbelt_profile).
                 allowed_domains: Vec::new(),
+                linked_dirs: None,
                 secret_files: None,
                 allow_escape: None,
                 auto_allow: None,

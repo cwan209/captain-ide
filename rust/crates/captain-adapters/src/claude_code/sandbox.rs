@@ -84,6 +84,9 @@ const HOME_WRITE_DENY: [&str; 13] = [
     ".ssh",
 ];
 
+/// Files that tell an agent working in a folder what to do or run.
+const LINKED_WRITE_DENY: [&str; 4] = [".claude", ".mcp.json", "CLAUDE.md", "CLAUDE.local.md"];
+
 /// Bash network for an ordinary coding agent: GitHub and the common package registries.
 pub const DEFAULT_ALLOWED_DOMAINS: [&str; 8] = [
     "github.com",
@@ -167,6 +170,10 @@ pub fn fs_rules(s: &SandboxSpec) -> FsRules {
         }
     }
     allow_write.extend(s.extra_write.iter().flatten().cloned());
+    for dir in s.linked_dirs.iter().flatten() {
+        allow_write.push(dir.clone());
+        deny_write.extend(LINKED_WRITE_DENY.map(|f| join(dir, &[f])));
+    }
     deny_write.extend(read_only.iter().cloned());
     FsRules {
         secrets,
@@ -313,6 +320,7 @@ mod tests {
             git_common_dir: Some("/Users/l/code/app/.git".into()),
             push_dirs: None,
             extra_write: None,
+            linked_dirs: None,
             allowed_domains: Vec::new(),
             secret_files: None,
             allow_escape: None,
@@ -449,6 +457,22 @@ mod tests {
         s.read_only_dirs = Some(vec!["/w".into()]);
         s.extra_write = Some(vec!["/Users/l/go/pkg/mod".into()]);
         assert_eq!(fs_rules(&s).allow_write, ["/Users/l/go/pkg/mod"]);
+    }
+
+    #[test]
+    fn a_linked_folder_is_writable_but_not_what_an_agent_there_obeys() {
+        let mut s = spec();
+        s.linked_dirs = Some(vec!["/ws/Artifacts/r-0a1b2c3d".into()]);
+        let r = fs_rules(&s);
+        assert!(
+            r.allow_write
+                .iter()
+                .any(|d| d == "/ws/Artifacts/r-0a1b2c3d")
+        );
+        for f in [".claude", ".mcp.json", "CLAUDE.md"] {
+            let f = format!("/ws/Artifacts/r-0a1b2c3d/{f}");
+            assert!(r.deny_write.contains(&f), "{f}");
+        }
     }
 
     #[test]

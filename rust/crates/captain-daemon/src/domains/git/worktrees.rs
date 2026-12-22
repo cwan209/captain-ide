@@ -640,6 +640,7 @@ mod cleanup;
 mod exclude;
 mod language;
 mod left_out;
+pub mod linked;
 mod made_here;
 mod making;
 mod merge;

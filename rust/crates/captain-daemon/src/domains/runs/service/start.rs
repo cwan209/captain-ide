@@ -16,6 +16,7 @@ use crate::domains::git::NOT_CHINESE_REPO;
 use crate::domains::git::land::{
     NO_ORIGIN_REPO, ORIGIN_PUSH_LEADER, ORIGIN_PUSH_WORKER, has_no_origin,
 };
+use crate::domains::git::worktrees::linked::LINKED_FOLDERS;
 use crate::run_control::{STOPPED_EARLY, StartRunRequest};
 use crate::supervisor::{self, StartResult};
 
@@ -108,6 +109,7 @@ impl Runs {
             extra_write: matches!(role, RunRole::Worker | RunRole::Verifier)
                 .then(|| build_caches::writable(Path::new(&sb.user_home))),
             allowed_domains: sb.allowed_domains.clone(),
+            linked_dirs: None,
             secret_files: None,
             allow_escape: None,
             auto_allow: None,
@@ -256,7 +258,12 @@ impl Runs {
         }
         let cwd = cwd.ok_or_else(|| validation("a run without a task needs a cwd"))?;
 
-        let sandbox = self.sandbox_for(&cwd, req.role, req.trial.is_some()).await;
+        let mut sandbox = self.sandbox_for(&cwd, req.role, req.trial.is_some()).await;
+        if let (Some(s), Some(t), RunRole::Worker, None) =
+            (&mut sandbox, &req.task_id, req.role, &req.trial)
+        {
+            s.linked_dirs = Some(self.open_linked(t, &req.brief).await).filter(|d| !d.is_empty());
+        }
         let token = run_token();
         let id = Id::new(IdKind::Run).as_str().to_owned();
         let run_dir = self.sup.run_dir(&id);
@@ -398,6 +405,10 @@ impl Runs {
         }
         if req.role == RunRole::Worker && req.trial.is_none() && spec.sandbox.is_some() {
             add_prompt(&mut spec.policy, build_caches::INSIDE_FIRST);
+            if let Some(dirs) = spec.sandbox.as_ref().and_then(|s| s.linked_dirs.clone()) {
+                let list = dirs.join("\n- ");
+                add_prompt(&mut spec.policy, &format!("{LINKED_FOLDERS}\n- {list}"));
+            }
         }
         let plan = match adapter.plan(&spec) {
             Ok(p) => p,

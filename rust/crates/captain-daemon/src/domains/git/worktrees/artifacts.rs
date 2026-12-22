@@ -11,7 +11,7 @@ use super::{Worktrees, exists};
 pub const ARTIFACTS: &str = "Artifacts";
 
 /// The end of a task id, unique enough among one person's trees and stable across renames.
-fn id_tail(id: &str) -> &str {
+pub(super) fn id_tail(id: &str) -> &str {
     id.get(id.len().saturating_sub(8)..).unwrap_or(id)
 }
 
