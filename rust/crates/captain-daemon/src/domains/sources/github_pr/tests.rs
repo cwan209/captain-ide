@@ -36,8 +36,10 @@ fn item(v: Value) -> PrItem {
     let polled = parse_response(
         &ok(json!({"viewer": {"login": "luke", "pullRequests": {"nodes": [v]}}})),
         &cfg(),
+        &[],
     )
-    .unwrap();
+    .unwrap()
+    .items;
     serde_json::from_value(polled[0].item.clone()).unwrap()
 }
 
@@ -121,37 +123,81 @@ fn odd_fields_fall_back_instead_of_dropping_the_pr() {
     let polled = parse_response(
         &ok(json!({"viewer": {"login": "luke", "pullRequests": {"nodes": [{"url": "x"}]}}})),
         &cfg(),
+        &[],
     )
-    .unwrap();
+    .unwrap()
+    .items;
     assert!(polled.is_empty());
 }
 
+const GONE: &str = "Could not resolve to a Repository with the name 'acme/old'.";
+
+/// What gh answers when part of the query failed: the rest of the data, the errors, exit code 1.
+fn partial(data: Value, errors: Value) -> GhOutput {
+    GhOutput {
+        code: 1,
+        stdout: json!({ "data": data, "errors": errors }).to_string(),
+        stderr: format!("gh: {GONE}\n"),
+    }
+}
+
 #[test]
-fn errors_fail_the_poll_only_when_nothing_came_back() {
-    let out = GhOutput {
-        code: 0,
-        stdout: json!({"data": {"viewer": {"login": "luke"}}, "errors": [{"message": "Could not resolve"}]}).to_string(),
-        stderr: String::new(),
-    };
-    assert_eq!(
-        parse_response(&out, &cfg()).unwrap_err(),
-        "GraphQL: Could not resolve"
+fn one_refused_pr_does_not_hide_the_others() {
+    let refs = ["acme/old#3", "sso/app#4", "acme/app#12", "acme/app#99"].map(str::to_owned);
+    let out = partial(
+        json!({
+            "viewer": {"login": "luke"},
+            "p0": null,
+            "p1": null,
+            "p2": {"pullRequest": pr(json!({}))},
+            "p3": {"pullRequest": null},
+        }),
+        json!([
+            {"type": "NOT_FOUND", "path": ["p0"], "message": GONE},
+            {"type": "FORBIDDEN", "path": ["p1"], "message": "Resource protected by organization SAML enforcement."},
+            {"type": "NOT_FOUND", "path": ["p3", "pullRequest"], "message": "Could not resolve to a PullRequest"},
+        ]),
     );
-    let out = GhOutput {
-        code: 0,
-        stdout: json!({"data": {"viewer": {"login": "luke"}, "p0": null, "p1": {"pullRequest": pr(json!({}))}}, "errors": [{"message": "p0"}]}).to_string(),
-        stderr: String::new(),
-    };
-    assert_eq!(parse_response(&out, &cfg()).unwrap().len(), 1);
-    let failed = GhOutput {
-        code: 4,
-        stdout: String::new(),
-        stderr: "  gh: not logged in \n".into(),
-    };
-    assert_eq!(
-        parse_response(&failed, &cfg()).unwrap_err(),
-        "gh api graphql failed (4): gh: not logged in"
+    let got = parse_response(&out, &cfg(), &refs).unwrap();
+    let keys: Vec<&str> = got.items.iter().map(|p| p.key.as_str()).collect();
+    assert_eq!(keys, ["acme/app#12"]);
+    // Gone is an answer; a refusal is not, so what was known about that PR has to stay.
+    assert_eq!(got.refused, ["sso/app#4"]);
+    assert_eq!(got.errors.len(), 3);
+    // The person's own list may be empty and still be an answer.
+    let mine = json!({"viewer": {"login": "luke", "pullRequests": {"nodes": []}}, "p0": null});
+    let out = partial(
+        mine,
+        json!([{"type": "NOT_FOUND", "path": ["p0"], "message": GONE}]),
     );
+    let got = parse_response(&out, &cfg(), &refs[..1]).unwrap();
+    assert!(got.items.is_empty() && got.refused.is_empty());
+}
+
+#[test]
+fn the_poll_fails_when_nothing_came_back() {
+    let refs = ["acme/old#3".to_owned()];
+    let none = json!({"viewer": {"login": "luke"}, "p0": null});
+    let out = partial(none, json!([{"message": GONE}]));
+    assert_eq!(
+        parse_response(&out, &cfg(), &refs).unwrap_err(),
+        format!("GraphQL: {GONE}")
+    );
+    for stdout in [
+        "",
+        "<html>502</html>",
+        r#"{"errors":[{"type":"RATE_LIMITED"}]}"#,
+    ] {
+        let failed = GhOutput {
+            code: 4,
+            stdout: stdout.into(),
+            stderr: "  gh: not logged in \n".into(),
+        };
+        assert_eq!(
+            parse_response(&failed, &cfg(), &refs).unwrap_err(),
+            "gh api graphql failed (4): gh: not logged in"
+        );
+    }
 }
 
 #[test]
@@ -159,8 +205,8 @@ fn named_pr_that_is_also_mine_appears_once() {
     let polled = parse_response(
         &ok(json!({"viewer": {"login": "luke", "pullRequests": {"nodes": [pr(json!({}))]}}, "p0": {"pullRequest": pr(json!({"title": "later"}))}})),
         &cfg(),
-    )
-    .unwrap();
+&[],    )
+    .unwrap().items;
     assert_eq!(polled.len(), 1);
     assert_eq!(polled[0].item["title"], "later");
 }
