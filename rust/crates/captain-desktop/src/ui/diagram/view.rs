@@ -1,4 +1,4 @@
-//! Draws a Mermaid flowchart in a Markdown document: ```` ```mermaid ```` code blocks become a
+//! Draws Mermaid diagrams in a Markdown document: ```` ```mermaid ```` code blocks become a
 //! custom block whose text is still the code (so the page's text and comment offsets don't move
 //! and select-all copies the source). A block that does not parse stays a code block.
 
@@ -15,18 +15,21 @@ use gpui_kit::{
 use super::compound::layout;
 use super::layout::{Placed, Rect};
 use super::parse::{Edge, Graph, Shape, Stroke, parse};
+use super::sequence_view;
 use crate::ui::tone::Tone;
 
 const NAME: &str = "mermaid";
-const FONT: f32 = 12.;
-const LINE: f32 = 16.;
-const LABEL_FONT: f32 = 11.;
+pub(super) const FONT: f32 = 12.;
+pub(super) const LINE: f32 = 16.;
+pub(super) const LABEL_FONT: f32 = 11.;
 const ARROW: f32 = 8.;
 
 /// Adds the diagram block to `ext`.
 #[must_use]
 pub fn with_diagrams(ext: MarkdownExtensions) -> MarkdownExtensions {
-    ext.block_parser(read).block_renderer(NAME, draw)
+    ext.block_parser(read)
+        .block_renderer(NAME, draw)
+        .block_renderer(sequence_view::NAME, sequence_view::draw)
 }
 
 fn read(node: &mdast::Node, cx: &MarkdownParseContext<'_>) -> Option<MarkdownNode> {
@@ -36,13 +39,15 @@ fn read(node: &mdast::Node, cx: &MarkdownParseContext<'_>) -> Option<MarkdownNod
     if !code.lang.as_deref()?.trim().eq_ignore_ascii_case(NAME) {
         return None;
     }
-    let graph = parse(&code.value).ok()?;
     let source = cx.node_source(node).unwrap_or(&code.value).to_owned();
-    Some(
-        MarkdownNode::new(NAME, graph)
-            .text(code.value.clone())
-            .markdown(source),
-    )
+    let node = match parse(&code.value) {
+        Ok(graph) => MarkdownNode::new(NAME, graph),
+        Err(_) => MarkdownNode::new(
+            sequence_view::NAME,
+            super::sequence::parse(&code.value).ok()?,
+        ),
+    };
+    Some(node.text(code.value.clone()).markdown(source))
 }
 
 fn draw(node: &MarkdownNode, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -65,10 +70,6 @@ fn draw(node: &MarkdownNode, window: &mut Window, cx: &mut App) -> AnyElement {
         })
         .collect();
     let placed = layout(graph, &sizes, &labels);
-    let id = SharedString::from(format!(
-        "diagram-{}",
-        node.source_range().map_or(0, |r| r.start)
-    ));
     let colours = Colours::of(cx);
     let frames = graph
         .groups
@@ -84,11 +85,25 @@ fn draw(node: &MarkdownNode, window: &mut Window, cx: &mut App) -> AnyElement {
         graph.edges.iter().zip(&placed.labels).filter_map(|(e, r)| {
             Some(tag(e.label.as_deref()?, (*r)?, &colours).into_any_element())
         });
-    let lines = lines(graph, &placed, &colours);
-    // Wheel scrolling stays vertical for the page; only a sideways swipe moves a wide diagram,
-    // and it does not also scroll the page.
+    let lines = lines(graph, &placed, &colours).into_any_element();
+    sheet(
+        node,
+        (placed.width, placed.height),
+        frames.chain([lines]).chain(boxes).chain(tags),
+    )
+}
+
+/// The diagram's own area, `size` large, in a box that scrolls sideways when it is too narrow.
+/// Wheel scrolling stays vertical for the page; only a sideways swipe moves a wide diagram, and
+/// it does not also scroll the page.
+pub(super) fn sheet(
+    node: &MarkdownNode,
+    size: (f32, f32),
+    parts: impl Iterator<Item = AnyElement>,
+) -> AnyElement {
+    let start = node.source_range().map_or(0, |r| r.start);
     div()
-        .id(id)
+        .id(SharedString::from(format!("diagram-{start}")))
         .test_support()
         .w_full()
         .flex()
@@ -108,27 +123,24 @@ fn draw(node: &MarkdownNode, window: &mut Window, cx: &mut App) -> AnyElement {
                 .relative()
                 .flex_none()
                 .mx_auto()
-                .w(px(placed.width))
-                .h(px(placed.height))
-                .children(frames)
-                .child(lines)
-                .children(boxes)
-                .children(tags),
+                .w(px(size.0))
+                .h(px(size.1))
+                .children(parts),
         )
         .into_any_element()
 }
 
 #[derive(Clone, Copy)]
-struct Colours {
-    text: Hsla,
-    muted: Hsla,
-    border: Hsla,
-    surface: Hsla,
-    background: Hsla,
+pub(super) struct Colours {
+    pub text: Hsla,
+    pub muted: Hsla,
+    pub border: Hsla,
+    pub surface: Hsla,
+    pub background: Hsla,
 }
 
 impl Colours {
-    fn of(cx: &App) -> Self {
+    pub fn of(cx: &App) -> Self {
         Self {
             text: Tone::Text.hsla(cx),
             muted: Tone::Muted.hsla(cx),
@@ -139,7 +151,7 @@ impl Colours {
     }
 }
 
-fn measure(text: &str, size: f32, window: &Window) -> f32 {
+pub(super) fn measure(text: &str, size: f32, window: &Window) -> f32 {
     let font = window.text_style().font();
     let run = TextRun {
         len: text.len(),
@@ -178,7 +190,7 @@ fn box_size(shape: Shape, label: &[String], window: &Window) -> (f32, f32) {
     }
 }
 
-fn place(r: Rect) -> gpui_kit::Div {
+pub(super) fn place(r: Rect) -> gpui_kit::Div {
     div()
         .absolute()
         .left(px(r.x))
@@ -315,7 +327,7 @@ fn polygon(shape: Shape, r: Rect) -> Option<Vec<(f32, f32)>> {
     }
 }
 
-fn paint_edge(
+pub(super) fn paint_edge(
     e: &Edge,
     pts: &[(f32, f32)],
     at: &dyn Fn((f32, f32)) -> Point<Pixels>,

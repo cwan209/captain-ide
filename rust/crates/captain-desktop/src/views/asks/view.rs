@@ -17,12 +17,14 @@ use gpui_kit::{
 use super::body;
 use super::card::{self, Act, Card, Kind, Send, TextKind};
 use super::keys::{self, Press};
+use super::texts::Texts;
 use super::verdict;
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::views::captain::links;
 use crate::views::failed;
 use crate::{t, tf};
 
@@ -52,6 +54,7 @@ pub struct Cards {
     armed: Option<(String, char)>,
     /// Cards whose folded text is shown.
     unfolded: HashSet<String>,
+    texts: Texts,
     _subs: Vec<Subscription>,
 }
 
@@ -68,6 +71,7 @@ impl Cards {
             current: None,
             armed: None,
             unfolded: HashSet::new(),
+            texts: Texts::default(),
             _subs: subs,
         }
     }
@@ -228,6 +232,20 @@ impl Cards {
         .detach();
     }
 
+    /// A link in a card's text; the notice line says how it went when nothing shows it.
+    pub(super) fn open_link(url: &str, cx: &mut Context<Self>) {
+        let opened = links::open(url, cx);
+        cx.spawn(async move |this, cx| {
+            if let Some((text, tone)) = opened.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.notice = Some((text, tone == Tone::NeedsYou));
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     fn open_input(
         &mut self,
         ask_id: &str,
@@ -332,6 +350,7 @@ impl Cards {
         c: &Card,
         current: bool,
         keys: bool,
+        texts: &mut Texts,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = c.ask_id.clone();
@@ -435,7 +454,7 @@ impl Cards {
                     .whitespace_normal()
                     .child(t)
             }))
-            .child(body::body(c, open, toggle, cx))
+            .child(body::body(c, open, toggle, texts, cx))
             .child(buttons)
             .children(typing)
             .into_any_element()
@@ -461,11 +480,14 @@ impl Render for Cards {
             .as_deref()
             .and_then(|c| cards.iter().position(|x| x.ask_id == c))
             .unwrap_or(0);
+        let mut texts = std::mem::take(&mut self.texts);
         let elements: Vec<AnyElement> = cards
             .iter()
             .enumerate()
-            .map(|(i, c)| self.card_element(c, i == at, keys, cx))
+            .map(|(i, c)| self.card_element(c, i == at, keys, &mut texts, cx))
             .collect();
+        texts.sweep();
+        self.texts = texts;
         v_flex()
             .id("asks")
             .track_focus(&self.focus)
