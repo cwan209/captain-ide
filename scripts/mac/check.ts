@@ -3,6 +3,7 @@
 // on that commit as a GitHub status, which a PR shows beside its checks:
 //
 //   node scripts/mac/check.ts 950             # a PR's head: the crates it can affect  → `mac-mini`
+//   node scripts/mac/check.ts 950 951 952     # several at once, merged onto main; a pass is for each
 //   node scripts/mac/check.ts <sha> --full    # every crate, what a release needs  → `mac-mini-full`
 //   node scripts/mac/check.ts 950 --bless     # render the screenshot baselines again; no status
 //
@@ -10,6 +11,9 @@
 // priority and on part of the cores, because Luke works on this machine. The checkout
 // (--dir, default ~/repos/captain-mac-check) stays; its build, up to 16 GB, is deleted when no other
 // check waits. A check does not start, or stops between steps, when the disk runs low.
+//
+// Several PRs save time when many wait. A PR that conflicts with those before it is left out, and a
+// red run says nothing about any one of them: they go back to pending, to be checked alone.
 //
 // It runs the commit's own code as this user, so it takes commits of this repository only, never a
 // fork's PR. It kills nothing but the commands it started.
@@ -57,9 +61,11 @@ const { values, positionals } = parseArgs({
     'no-status': { type: 'boolean', default: false },
   },
 });
-const target = positionals[0];
-if (target === undefined || positionals.length > 1)
-  throw new Error('usage: check.ts <PR number | full commit sha> [--full] [--bless] [--no-status]');
+if (positionals.length === 0 || (positionals.length > 1 && (values.full || values.bless)))
+  throw new Error(
+    'usage: check.ts <PR number | full commit sha> [--full] [--bless] [--no-status]\n' +
+      '       check.ts <PR number> <PR number>… [--no-status]',
+  );
 if (process.platform !== 'darwin') throw new Error('this is the macOS check: run it on a Mac');
 
 const dir = resolve(values.dir);
@@ -70,18 +76,28 @@ const gh = (...args: string[]): unknown =>
 const git = (...args: string[]) =>
   execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', env }).trim();
 
-const sha = /^\d{1,7}$/.test(target)
-  ? pullHead(gh(`repos/${RELEASE_REPO}/pulls/${target}`), RELEASE_REPO)
-  : target;
-if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`${sha}: expected a PR number or a full sha`);
+interface Target {
+  name: string;
+  sha: string;
+}
+const wanted = positionals.map((name): Target => {
+  const sha = /^\d{1,7}$/.test(name)
+    ? pullHead(gh(`repos/${RELEASE_REPO}/pulls/${name}`), RELEASE_REPO)
+    : name;
+  if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`${sha}: expected a PR number or a full sha`);
+  return { name, sha };
+});
+const batch = wanted.length > 1;
 
 const context = values.full ? STATUS.full : STATUS.scoped;
-function status(state: 'pending' | 'success' | 'failure' | 'error', description: string): void {
+type State = 'pending' | 'success' | 'failure' | 'error';
+function status(targets: Target[], state: State, description: string): void {
   if (values.bless || values['no-status']) return;
-  gh(
-    ...['-X', 'POST', `repos/${RELEASE_REPO}/statuses/${sha}`, '-f', `state=${state}`],
-    ...['-f', `context=${context}`, '-f', `description=${description.slice(0, 140)}`],
-  );
+  for (const { sha } of targets)
+    gh(
+      ...['-X', 'POST', `repos/${RELEASE_REPO}/statuses/${sha}`, '-f', `state=${state}`],
+      ...['-f', `context=${context}`, '-f', `description=${description.slice(0, 140)}`],
+    );
 }
 
 const build = join(dir, 'rust', 'target');
@@ -93,27 +109,45 @@ function needDisk(need: number): void {
   if (problem !== '') throw new Error(problem);
 }
 
-/** Check the commit out, refusing one GitHub has only from a fork. */
-function checkout(): void {
+/** Check out what to test, refusing a commit GitHub has only from a fork; what is in it. */
+function checkout(): Target[] {
   if (!existsSync(join(dir, '.git')))
     execFileSync('git', ['clone', '--quiet', `https://github.com/${RELEASE_REPO}.git`, dir], {
       env,
     });
   // Branches only: refs/pull/* would bring in forks' commits.
   git('fetch', '--quiet', '--prune', 'origin', '+refs/heads/*:refs/remotes/origin/*');
-  if (git('branch', '-r', '--contains', sha) === '')
-    throw new Error(`${sha} is on no branch of ${RELEASE_REPO}`);
-  try {
-    git('merge-base', '--is-ancestor', SAFE_SINCE, sha);
-  } catch {
-    throw new Error(`${sha} predates ${SAFE_SINCE} (#942): merge main into it first`);
+  for (const { sha } of wanted) {
+    if (git('branch', '-r', '--contains', sha) === '')
+      throw new Error(`${sha} is on no branch of ${RELEASE_REPO}`);
+    try {
+      git('merge-base', '--is-ancestor', SAFE_SINCE, sha);
+    } catch {
+      throw new Error(`${sha} predates ${SAFE_SINCE} (#942): merge main into it first`);
+    }
   }
-  git('checkout', '--quiet', '--force', '--detach', sha);
+  const [first] = wanted;
+  if (!batch && first !== undefined) {
+    git('checkout', '--quiet', '--force', '--detach', first.sha);
+    return wanted;
+  }
+  git('checkout', '--quiet', '--force', '--detach', 'origin/main');
+  const who = ['-c', 'user.name=mac-check', '-c', 'user.email=mac-check@localhost'];
+  return wanted.filter(({ name, sha }) => {
+    try {
+      git(...who, 'merge', '--quiet', '--no-ff', '-m', `check ${name}`, sha);
+      return true;
+    } catch {
+      git('reset', '--quiet', '--hard');
+      say(`${name}: conflicts with main or the PRs before it; left out`);
+      return false;
+    }
+  });
 }
 
 function scope(): Scope {
   if (values.full) return scopeOf('all');
-  const files = git('diff', '--name-only', `origin/main...${sha}`);
+  const files = git('diff', '--name-only', 'origin/main...HEAD');
   return scopeOf(
     execFileSync('python3', ['.github/scripts/rust-scope.py'], {
       cwd: dir,
@@ -154,14 +188,23 @@ function run(step: Step, log: string, cwd: string): Promise<string> {
 const slot = await acquireRun({ kind: 'mac-check', exclusive: ['mac-check'], log: say });
 const report = slot.reportDir;
 let failed: string[] = [];
+let tested = wanted;
 const started = Date.now();
 try {
-  status('pending', 'running on the Mac mini');
+  status(wanted, 'pending', 'running on the Mac mini');
   // A build left by the check before this one is already on the disk.
   needDisk(existsSync(build) ? 0 : BUILD_BYTES.check);
-  checkout();
+  tested = checkout();
+  status(
+    wanted.filter((t) => !tested.includes(t)),
+    'pending',
+    'conflicts with PRs it was to be checked with: run scripts/mac/check.ts on it alone',
+  );
+  if (tested.length === 0) throw new Error('nothing left to test');
   const what = scope();
-  say(`${sha}: ${what.label}; logs and screenshots in ${report}`);
+  say(
+    `${tested.map((t) => `${t.name} (${t.sha})`).join(', ')}: ${what.label}; logs and screenshots in ${report}`,
+  );
   const jobs = Math.max(2, Math.floor(availableParallelism() / 2));
   const steps = cargoSteps(what, { jobs, screens: join(report, 'screens'), bless: values.bless });
   for (const step of steps) {
@@ -197,13 +240,18 @@ try {
     say(`look at the images, then git apply ${join(report, 'baselines.patch')} in your branch`);
   }
   const took = `${String(Math.round((Date.now() - started) / 60_000))} min, ${what.label}`;
-  if (failed.length === 0) status('success', `passed on the Mac mini in ${took}`);
-  else status('failure', `failed: ${failed.join(', ')} (${took})`);
+  const names = tested.map((t) => `#${t.name}`).join(' ');
+  const onto = batch
+    ? `, merged onto main ${git('rev-parse', '--short', 'origin/main')}: ${names}`
+    : '';
+  if (failed.length === 0) status(tested, 'success', `passed on the Mac mini in ${took}${onto}`);
+  else if (batch) status(tested, 'pending', `check it alone: failed (${failed.join(', ')})${onto}`);
+  else status(tested, 'failure', `failed: ${failed.join(', ')} (${took})`);
 } catch (e) {
   failed = ['setup'];
   const why = e instanceof Error ? e.message : String(e);
   say(`error: ${why}`);
-  status('error', why.split('\n')[0] ?? 'could not run');
+  status(tested, 'error', why.split('\n')[0] ?? 'could not run');
 } finally {
   // The next check in line builds on this one's objects; with none, they only fill the disk.
   const queue = join(slot.root, 'slots', 'mac-check.queue');
@@ -213,13 +261,14 @@ try {
   }
   await slot.release();
 }
+const all = tested.map((t) => t.name).join(' ');
 say(
-  failed.length === 0 ? `PASS ${sha} (${report})` : `FAIL ${sha}: ${failed.join(', ')} (${report})`,
+  failed.length === 0 ? `PASS ${all} (${report})` : `FAIL ${all}: ${failed.join(', ')} (${report})`,
 );
 process.exitCode = failed.length === 0 ? 0 : 1;
 
 /** Run CI's `checks` again, which failed for want of this result. The slot is free by now. */
-async function rerunGate(): Promise<void> {
+async function rerunGate({ name, sha }: Target): Promise<void> {
   for (let attempt = 0; attempt < 20; attempt++) {
     const action = gateAction(
       gh(`repos/${RELEASE_REPO}/commits/${sha}/check-runs?check_name=checks`),
@@ -229,15 +278,16 @@ async function rerunGate(): Promise<void> {
       try {
         // Answers 201 with an empty object.
         gh('-X', 'POST', `repos/${RELEASE_REPO}/actions/jobs/${String(action.rerun)}/rerun`);
-        say('CI runs `checks` again');
+        say(`${name}: CI runs \`checks\` again`);
         return;
       } catch {
         // GitHub refuses while another job of the same run is still going.
-        say('CI cannot run `checks` again yet');
+        say(`${name}: CI cannot run \`checks\` again yet`);
       }
     }
     await new Promise((r) => setTimeout(r, 30_000));
   }
-  say('`checks` was not run again: re-run it on the PR');
+  say(`${name}: \`checks\` was not run again: re-run it on the PR`);
 }
-if (failed.length === 0 && !values.full && !values.bless && !values['no-status']) await rerunGate();
+if (failed.length === 0 && !values.full && !values.bless && !values['no-status'])
+  await Promise.all(tested.map(rerunGate));
