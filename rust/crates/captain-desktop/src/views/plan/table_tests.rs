@@ -404,3 +404,58 @@ fn a_task_added_to_a_running_plan_starts_when_the_person_says_so(cx: &mut TestAp
     assert_eq!(go.len(), 1, "{go:?}");
     assert_eq!(go[0].params["id"], "t_0003");
 }
+
+/// Answers a split's calls; `refused` is the one method the daemon says no to.
+fn refuse(cx: &mut TestAppContext, store: &Entity<Store>, refused: &'static [&'static str]) {
+    use captain_protocol::{CaptainError, ErrorCode};
+    cx.update(|cx| {
+        store.update(cx, |s, _| {
+            s.answer_with(move |m, _| {
+                if refused.contains(&m) {
+                    Err(CaptainError::new(ErrorCode::Conflict, "stale"))
+                } else if m == "task.create" {
+                    Ok(serde_json::json!({"task": {"id": "t_00ff"}}))
+                } else {
+                    Ok(serde_json::json!({}))
+                }
+            });
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn a_split_refused_halfway_takes_its_new_task_away(cx: &mut TestAppContext) {
+    let (h, page, store) = open_table(cx);
+    refuse(cx, &store, &["task.update"]);
+    act(cx, h, |w, cx| w.click("table-split-t_0002-1", cx));
+    assert_eq!(
+        methods(cx, &store),
+        ["task.create", "task.update", "task.delete"]
+    );
+    let del = calls(cx, &store, "task.delete");
+    assert!(del[0].params["id"] == "t_00ff" && del[0].confirmed);
+    assert!(notice(cx, &page).is_some_and(|n| n.starts_with("没有拆")));
+    // It can't be taken away either: the notice says what is left.
+    refuse(cx, &store, &["task.update", "task.delete"]);
+    act(cx, h, |w, cx| w.click("table-split-t_0002-1", cx));
+    assert!(notice(cx, &page).is_some_and(|n| n.contains("重复的验收条")));
+}
+
+#[gpui_kit::test]
+fn a_split_carries_the_waits_it_can(cx: &mut TestAppContext) {
+    let (h, page, store) = open_table(cx);
+    elsewhere(cx, &page, |d| {
+        d.nodes.push(node("t_0004", Some("t_0001"), "文档"));
+        for id in ["t_0003", "t_0004"] {
+            d.deps.push(super::data::Dep {
+                blocker_id: "t_0002".into(),
+                blocked_id: id.into(),
+            });
+        }
+    });
+    refuse(cx, &store, &["task.addDep"]);
+    act(cx, h, |w, cx| w.click("table-split-t_0002-1", cx));
+    assert_eq!(calls(cx, &store, "task.addDep").len(), 2);
+    assert!(calls(cx, &store, "task.delete").is_empty());
+    assert!(notice(cx, &page).is_some_and(|n| n.contains("等待关系没接到")));
+}

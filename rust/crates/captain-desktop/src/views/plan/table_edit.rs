@@ -1,17 +1,20 @@
 //! Sends what an edit of the task table asks for.
 
 use captain_client::CallOptions;
-use gpui_kit::{Context, Window};
+use gpui_kit::{AsyncWindowContext, Context, Entity, Window};
+use serde_json::{Value, json};
 
-use super::actions::refusal;
+use super::actions::{Action, action, refusal};
 use super::page::PlanPage;
 use super::table::Typed;
 use super::table::ops::Edit;
-use crate::tf;
+use crate::store::Store;
+use crate::{t, tf};
 
 impl PlanPage {
-    /// Sends a task table edit's calls one after another, stopping at the first refusal. A refusal
-    /// after the first step says the edit stopped halfway, so the person knows to look.
+    /// Sends a task table edit's calls one after another, stopping at the first refusal. A split
+    /// refused after its new task was made takes that task away again: left there, both tasks had
+    /// the same done-when lines (P10, 12/22).
     /// Words typed for an edit that was refused go back where they were typed (12/22).
     pub(super) fn run_edit(
         &mut self,
@@ -27,44 +30,45 @@ impl PlanPage {
         cx.spawn_in(window, async move |this, cx| {
             let mut steps = e.steps.clone();
             let mut outcome = None;
+            // The task a split made, until the task it was split from has given up its lines.
+            let mut made: Option<String> = None;
+            let mut waits_missed: Option<String> = None;
             let mut i = 0;
             while let Some(a) = steps.get(i).cloned() {
-                let total = steps.len();
-                let opts = CallOptions {
-                    confirmed: a.call.confirmed,
-                    ..CallOptions::default()
-                };
-                let Ok(reply) = cx.update(|_, cx| {
-                    store
-                        .read(cx)
-                        .call(a.call.method, &a.call.params, &opts, cx)
-                }) else {
-                    return;
-                };
-                let answer = reply.await;
-                // The new task's id, once it exists, carries the waits it takes over.
-                if let (Ok(v), "task.create") = (&answer, a.call.method)
-                    && let Some(id) = v["task"]["id"].as_str()
-                {
-                    steps.extend(e.wires.calls(id));
-                }
-                if let Err(err) = answer {
-                    let why = refusal(&a, &err);
-                    outcome = Some((
-                        if i == 0 {
-                            why
-                        } else {
-                            tf!(
-                                "做到第 {} 步（共 {total} 步）停了：{why}",
-                                "Stopped at step {} of {total}: {why}",
-                                i + 1
-                            )
-                        },
-                        true,
-                    ));
-                    break;
+                match send(&store, &a, cx).await {
+                    Ok(v) if a.call.method == "task.create" => {
+                        // The new task's id, once it exists, carries the waits it takes over.
+                        if let Some(id) = v["task"]["id"].as_str() {
+                            steps.extend(e.wires.calls(id));
+                            made = Some(id.to_owned());
+                        }
+                    }
+                    Ok(_) => {}
+                    // Everything else is in place: one wait refused must not keep the others out.
+                    Err(why) if i >= e.steps.len() => waits_missed = Some(why),
+                    Err(why) if i == 0 => {
+                        outcome = Some((why, true));
+                        break;
+                    }
+                    Err(why) => {
+                        let undone = match &made {
+                            Some(id) => send(&store, &undo(id), cx).await.is_ok(),
+                            None => false,
+                        };
+                        outcome = Some((stopped(&why, undone), true));
+                        break;
+                    }
                 }
                 i += 1;
+            }
+            if let (None, Some(why)) = (&outcome, waits_missed) {
+                outcome = Some((
+                    tf!(
+                        "已拆成两个任务，但有等待关系没接到新任务上：{why}",
+                        "Split into two tasks, but the new one did not get all the waits: {why}"
+                    ),
+                    true,
+                ));
             }
             let ok = e.steps.last().map(|a| a.ok.clone()).unwrap_or_default();
             let _ = this.update_in(cx, |p, window, cx| {
@@ -79,5 +83,51 @@ impl PlanPage {
             });
         })
         .detach();
+    }
+}
+
+/// One call; a refusal in words.
+async fn send(
+    store: &Entity<Store>,
+    a: &Action,
+    cx: &mut AsyncWindowContext,
+) -> Result<Value, String> {
+    let opts = CallOptions {
+        confirmed: a.call.confirmed,
+        ..CallOptions::default()
+    };
+    let reply = cx
+        .update(|_, cx| {
+            store
+                .read(cx)
+                .call(a.call.method, &a.call.params, &opts, cx)
+        })
+        .map_err(|e| e.to_string())?;
+    reply.await.map_err(|e| refusal(a, &e))
+}
+
+/// Takes the task a split just made away again.
+fn undo(id: &str) -> Action {
+    let mut a = action(
+        t!("撤掉新任务", "Remove the new task"),
+        "",
+        "task.delete",
+        json!({"id": id}),
+    );
+    a.call.confirmed = true;
+    a
+}
+
+fn stopped(why: &str, undone: bool) -> String {
+    if undone {
+        tf!(
+            "没有拆：{why}。两边都和原来一样",
+            "Not split: {why}. Everything is as it was"
+        )
+    } else {
+        tf!(
+            "拆到一半停了：{why}。新任务已经建好，和原任务有重复的验收条，请删掉一边",
+            "The split stopped halfway: {why}. The new task exists and repeats done-when lines of the old one; remove them from one of the two"
+        )
     }
 }
