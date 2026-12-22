@@ -39,6 +39,8 @@ use crate::ui::tone::Tone;
 use crate::ui::{open_path, parts};
 use crate::views::failed;
 
+mod notice;
+
 #[allow(missing_debug_implementations)] // holds entities
 pub struct CaptainPanel {
     store: Entity<Store>,
@@ -681,29 +683,6 @@ impl CaptainPanel {
                                     })),
                             ),
                     )
-    }
-
-    /// How the last send, open or restart went.
-    fn notice_line(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
-        self.notice.clone().map(|(text, failed)| {
-            let tone = if failed { Tone::Caution } else { Tone::Muted };
-            parts::closable(
-                "captain-notice",
-                div()
-                    .id("captain-notice")
-                    .test_support()
-                    .aria_label(SharedString::from(text.clone()))
-                    .text_sm()
-                    .text_color(tone.hsla(cx))
-                    .child(text),
-                failed,
-                cx.listener(|this, _, _, cx| {
-                    this.notice = None;
-                    cx.notify();
-                }),
-                cx,
-            )
-        })
     }
 }
 
