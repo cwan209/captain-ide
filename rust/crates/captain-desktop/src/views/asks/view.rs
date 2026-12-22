@@ -285,7 +285,8 @@ impl Cards {
         let Some(t) = self.typing.take() else {
             return;
         };
-        if let Some(send) = card::submit(&t.ask_id, t.kind, text) {
+        let send = card::submit(self.store.read(cx).data(), &t.ask_id, t.kind, text);
+        if let Some(send) = send {
             self.send(send, None, cx);
         }
         cx.notify();

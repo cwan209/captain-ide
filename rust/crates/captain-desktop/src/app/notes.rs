@@ -25,7 +25,8 @@ pub fn changes(before: &Data, after: &Data) -> Vec<Note> {
         return Vec::new();
     }
     let mut out = Vec::new();
-    let known: HashSet<&str> = before.asks().map(|a| a.id.as_str()).collect();
+    // All of them: one a failed check's card told already is no news once that card is answered.
+    let known: HashSet<&str> = before.all_asks().map(|a| a.id.as_str()).collect();
     for ask in after.asks().filter(|a| !known.contains(a.id.as_str())) {
         let task = ask.task_id.as_deref().and_then(|t| after.node(t));
         out.push(Note {
