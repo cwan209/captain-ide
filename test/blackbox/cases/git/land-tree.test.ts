@@ -106,6 +106,18 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       expect((await w.capJson<{ items: Ask[] }>`ask list --state open`).items).toEqual([]);
     });
 
+    // Exploratory G37 (12/22): git takes the short name for the tag, and every landing failed.
+    test('a tag named main does not stop landings', async () => {
+      const w = await world(opts);
+      execFileSync('git', ['tag', 'main', 'refs/heads/main'], { cwd: w.repo });
+      const task = await finish(w, 'Tagged');
+      await until('the landing note', async () => (await landings(w, task.id)).length === 1);
+      const landed = sha(w.repo, `refs/heads/captain/${task.id}`);
+      expect(sha(w.repo, 'refs/heads/main')).toBe(landed);
+      expect(sha(w.remote, 'refs/heads/main')).toBe(landed);
+      expect((await w.capJson<{ items: Ask[] }>`ask list --state open`).items).toEqual([]);
+    });
+
     // Exploratory X6 (12/22): of two main tasks running at once, the second to finish never landed,
     // also when it touched other files.
     test('main tasks that run at once all land', async () => {

@@ -116,9 +116,11 @@ pub(super) async fn ready(
     if !mine.is_empty() {
         let _ = write!(kept, " {}", also_adds(repo, &mine));
     }
-    let head = ["symbolic-ref", "--quiet", "--short", "HEAD"];
+    // Not `--short`: with a tag of the same name git prints `heads/main` (exploratory G37).
+    let head = ["symbolic-ref", "--quiet", "HEAD"];
     let head = Box::pin(git(repo, &head, &opts)).await;
     let on = head.stdout.trim();
+    let on = on.strip_prefix("refs/heads/").unwrap_or(on);
     if head.code != 0 || on != base {
         let on = if on.is_empty() { "a detached HEAD" } else { on };
         return Err(format!(
@@ -284,7 +286,11 @@ pub(super) async fn published(
     if worktrees.local_origin_dir(repo).await.is_some() {
         let push = Box::pin(git(
             repo,
-            &["push", "origin", &format!("{base}:{base}")],
+            &[
+                "push",
+                "origin",
+                &format!("refs/heads/{base}:refs/heads/{base}"),
+            ],
             &GitOptions {
                 network: true,
                 ..worktrees.git_options(repo)
@@ -357,6 +363,28 @@ mod tests {
         assert_eq!(head_of(&ws, "main"), head_of(&ws, "captain/t"));
         assert!(note.contains(&before), "{note}");
         assert!(ws.join("new.txt").exists());
+    }
+
+    /// Exploratory G37 (12/22): a short name means the tag to git, not the branch.
+    #[tokio::test]
+    async fn tags_named_like_the_branches_change_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (wt, ws) = setup(dir.path());
+        sh_git(&ws, &["checkout", "-q", "main"]);
+        let origin = dir.path().join("origin.git");
+        let at = origin.to_str().unwrap();
+        sh_git(dir.path(), &["init", "-q", "--bare", at]);
+        sh_git(&ws, &["remote", "add", "origin", at]);
+        sh_git(&ws, &["tag", "main"]);
+        sh_git(&ws, &["tag", "captain/t", "main"]);
+        let sha = head_of(&ws, "refs/heads/captain/t");
+        let out = land(&wt, &ws, "captain/t", &sha, "main").await;
+        assert!(
+            matches!(&out, Landing::Merged(n, _) if n.contains("Pushed main")),
+            "{out:?}"
+        );
+        assert_eq!(head_of(&ws, "refs/heads/main"), sha);
+        assert_eq!(head_of(&origin, "refs/heads/main"), sha);
     }
 
     #[tokio::test]

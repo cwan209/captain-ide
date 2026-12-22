@@ -292,6 +292,8 @@ impl ShipTrees {
 
 /// What the agent is told, and that fixing it is its job.
 fn agent_note(task: &Task, role: RunRole, base: &str, problem: &Problem) -> String {
+    // The full name: a tag called like the branch would be merged instead.
+    let at = format!("refs/heads/{base}");
     let (what, fix) = match problem {
         Problem::Conflicts(files) => (
             format!(
@@ -299,7 +301,7 @@ fn agent_note(task: &Task, role: RunRole, base: &str, problem: &Problem) -> Stri
                 files.join(", ")
             ),
             format!(
-                "Run `git merge {base}`, fix every conflicted file so both sides' work survives (see what landed with `git log HEAD..{base}` and `git diff HEAD...{base}`), remove the markers, `git add` the files and `git commit --no-edit`. Never `git merge --abort` and leave it."
+                "Run `git merge {at}`, fix every conflicted file so both sides' work survives (see what landed with `git log HEAD..{at}` and `git diff HEAD...{at}`), remove the markers, `git add` the files and `git commit --no-edit`. Never `git merge --abort` and leave it."
             ),
         ),
         Problem::Failed(r) => (
