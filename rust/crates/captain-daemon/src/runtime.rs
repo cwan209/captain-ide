@@ -10,6 +10,7 @@ use serde::Serialize;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
+use crate::archiving::Archiving;
 use crate::bus::Bus;
 use crate::caller::{CallerRun, RunTokens, UserKey};
 use crate::clock::Clock;
@@ -47,6 +48,7 @@ pub struct Runtime {
     /// Cancelled when the daemon starts to shut down; long-running domain tasks select on it.
     pub shutdown: CancellationToken,
     pub started_at: String,
+    pub archiving: Archiving,
     phase: watch::Sender<Phase>,
     epoch: AtomicU64,
     events: OnceLock<Arc<dyn EventLog>>,
@@ -122,6 +124,7 @@ impl Runtime {
             user_key,
             shutdown: CancellationToken::new(),
             started_at,
+            archiving: Archiving::default(),
             phase,
             epoch: AtomicU64::new(0),
             events: OnceLock::new(),

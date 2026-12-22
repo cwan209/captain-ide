@@ -27,6 +27,10 @@ impl Verify {
         let me = Arc::clone(self);
         let task_id = task_id.to_owned();
         Box::pin(async move {
+            if me.rt.archiving.over(&task_id).await && me.archived(&task_id).await? {
+                me.drop_archived(&[task_id]);
+                return Ok(Vec::new());
+            }
             let place = me.worktrees.place(&task_id).await?;
             me.merge_finished_kids(&task_id, &place).await;
             let before = me.worktrees.state_of(&place).await;
