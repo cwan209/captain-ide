@@ -11,6 +11,17 @@ import { VerifyStartedSchema } from './verdict.ts';
 
 const ExpectVersion = z.int().nonnegative();
 
+/**
+ * The task's changes are already merged into its parent's branch, so they ship with the parent
+ * although the task is cancelled or deleted (1.46.0). `undo` is the command that takes them out.
+ */
+const StillShipsSchema = z.object({
+  taskId: z.string(),
+  title: z.string(),
+  branch: z.string(),
+  undo: z.string(),
+});
+
 export const taskMethods = defineMethods('task', {
   create: method({
     summary: 'Create a task. Under a parent, a worker creates draft children only.',
@@ -130,7 +141,11 @@ export const taskMethods = defineMethods('task', {
   update: method({
     summary: 'Change task fields. Requires the version you read (CAS); conflict exits 4.',
     params: z.object({ id: IdRefSchema, expectVersion: ExpectVersion, patch: TaskPatchSchema }),
-    result: z.object({ task: TaskSchema }),
+    result: z.object({
+      task: TaskSchema,
+      /** Only when the patch cancels the task. Since 1.46.0. */
+      stillShips: StillShipsSchema.optional(),
+    }),
     mutates: true,
     perm: { user: 'any', captain: 'any', leader: 'subtree', worker: 'own_task', external: 'token' },
     cli: {
@@ -337,6 +352,7 @@ export const taskMethods = defineMethods('task', {
       repo: z.string().nullable().optional(),
       /** The plain directory of a tree without a repository (§15.2), else null. Since 1.17.0. */
       dir: z.string().nullable().optional(),
+      stillShips: StillShipsSchema.nullable().optional(),
     }),
     mutates: true,
     destructive: true,

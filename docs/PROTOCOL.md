@@ -9,6 +9,7 @@
 1.17.0（12/17）：`task.delete` 结果加可选 `repo`、`dir`（dry-run 显示树在哪个仓库或目录，#183）。
 1.26.0（12/20）：`attach` 加可选 `credit`，终端帧加 `credit`(8)：客户端按解析进度还额度，额度用完 daemon 不再排队输出，还额度后只发一个最新的 `snapshot`（桌面版慢面板只看最新画面）。
 1.42.0（12/22）：加 `comment.review`（在任务的 diff 上写评论），评论线程的 `field` 加 `code`，线程加可选 `code`（文件、新旧侧、行号，§5.5）。
+1.46.0（12/23）：`task.update`（取消时）和 `task.delete` 的结果加可选 `stillShips`：子任务的改动已经合进父任务的分支、仍会一起交付，以及撤掉它的命令。
 1.44.0（12/23）：加 `plan.setParts`（`capi plan write`，计划分成目标、决定、风险几部分交，可带代码片段，§5.5），`plan` 加可选 `parts`。
 
 ## 冻结的范围
