@@ -37,7 +37,7 @@ fn frame_home_and_sidebar_speak_english(cx: &mut TestAppContext) {
     app.window(cx, |w, _| {
         assert_eq!(
             w.find("connection").label(),
-            Some("Offline: captaind is not running")
+            Some("Offline: the Captain daemon is not running")
         );
     });
     set_for_this_thread(None);

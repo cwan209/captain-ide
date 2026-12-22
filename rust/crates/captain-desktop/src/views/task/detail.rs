@@ -110,7 +110,7 @@ fn verdict(d: &Data, n: &Node) -> Option<String> {
 fn wave(n: &Node) -> Option<String> {
     n.wave.filter(|_| n.parent_id.is_some()).map(|w| {
         let crit = if n.on_critical_path {
-            t!(" · 关键", " · critical")
+            t!(" · 关键路径", " · critical path")
         } else {
             ""
         };

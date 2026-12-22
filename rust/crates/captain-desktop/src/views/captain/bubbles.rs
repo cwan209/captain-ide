@@ -290,7 +290,7 @@ fn placeholder(thinking: &Thinking, cx: &App) -> AnyElement {
                         ),
                 )
                 .children(thinking.step.clone().map(|step| {
-                    let label = SharedString::from(tf!("刚做完：{}", "Just did: {}", step));
+                    let label = SharedString::from(tf!("刚才：{}", "Just now: {}", step));
                     div()
                         .id("captain-step")
                         .test_support()

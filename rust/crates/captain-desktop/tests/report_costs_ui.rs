@@ -52,7 +52,7 @@ fn shows_where_the_money_went_and_each_sessions_opening_prompt(cx: &mut TestAppC
         window.render_frame(cx);
         assert_eq!(
             window.find("report-money-0").label(),
-            Some("冷启动 ~$0.25 · 25%")
+            Some("启动会话 ~$0.25 · 25%")
         );
         // Three parts read 0.01 each again from the cache, split out of the work.
         assert_eq!(
