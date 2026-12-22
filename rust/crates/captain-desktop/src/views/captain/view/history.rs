@@ -66,6 +66,7 @@ impl CaptainPanel {
                     this.chat.push((l, md));
                 }
                 this.desk.read(page);
+                this.rows = None;
                 this.sync_links(cx);
                 // Captain answered even if it never reported working.
                 if this.chat.len() > before
