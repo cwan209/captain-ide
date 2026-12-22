@@ -341,6 +341,52 @@ fn button(key: char, label: impl Into<String>, act: Act) -> Button {
     }
 }
 
+/// Allow or deny a command. "Once" only stands beside the wider allow: alone it adds nothing.
+fn permission_buttons(d: &Data, a: &Ask, node: Option<&Node>) -> Vec<Button> {
+    let for_task = a.task_id.is_some() && a.body.starts_with(OUTSIDE_SANDBOX);
+    let mut out = vec![
+        allow_button(
+            'y',
+            if for_task {
+                t!("允许这一次", "Allow once")
+            } else {
+                t!("允许", "Allow")
+            },
+            json!({"id": a.id, "decision": "allow"}),
+        ),
+        button(
+            'n',
+            t!("拒绝并说明", "Deny with reason"),
+            Act::Text(TextKind::Deny),
+        ),
+    ];
+    if for_task {
+        out.insert(
+            1,
+            allow_button(
+                't',
+                t!(
+                    "这个任务里都允许这条命令",
+                    "Allow this command for the whole task"
+                ),
+                json!({"id": a.id, "decision": "allow", "scope": "task"}),
+            ),
+        );
+    }
+    if let Some(leader) = node.and_then(|n| leader_for(d, n)) {
+        out.push(button(
+            'r',
+            t!("转给负责人", "Pass to leader"),
+            Act::Call(send(
+                t!("转给负责人", "Pass to leader"),
+                "ask.route",
+                json!({"id": a.id, "routeTo": format!("leader:{leader}")}),
+            )),
+        ));
+    }
+    out
+}
+
 fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
     let dismiss = |label| {
         button(
@@ -349,7 +395,14 @@ fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
             Act::Call(send(label, "ask.dismiss", json!({"id": a.id}))),
         )
     };
-    let answer = button('a', t!("回答", "Answer"), Act::Text(TextKind::Answer));
+    // Beside offered answers, "Answer" read as one more of them (Mac mini 12/22).
+    let own = if a.options.is_empty() {
+        t!("回答", "Answer")
+    } else {
+        t!("自己写…", "Write your own…")
+    };
+    let answer = button('a', own, Act::Text(TextKind::Answer));
+
     let reverify = node.map(|n| {
         button(
             't',
@@ -362,42 +415,7 @@ fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
         )
     });
     match kind {
-        Kind::Permission => {
-            let mut out = vec![
-                allow_button(
-                    'y',
-                    t!("允许", "Allow"),
-                    json!({"id": a.id, "decision": "allow"}),
-                ),
-                button(
-                    'n',
-                    t!("拒绝并说明", "Deny with reason"),
-                    Act::Text(TextKind::Deny),
-                ),
-            ];
-            if a.task_id.is_some() && a.body.starts_with(OUTSIDE_SANDBOX) {
-                out.insert(
-                    1,
-                    allow_button(
-                        't',
-                        t!("本任务内都允许这条命令", "Allow this command for this task"),
-                        json!({"id": a.id, "decision": "allow", "scope": "task"}),
-                    ),
-                );
-            }
-            if let Some(leader) = node.and_then(|n| leader_for(d, n)) {
-                out.push(button(
-                    'r',
-                    t!("转给负责人", "Pass to leader"),
-                    Act::Call(send(
-                        t!("转给负责人", "Pass to leader"),
-                        "ask.route",
-                        json!({"id": a.id, "routeTo": format!("leader:{leader}")}),
-                    )),
-                ));
-            }
-            out
-        }
+        Kind::Permission => permission_buttons(d, a, node),
         Kind::TerminalPermission | Kind::TerminalQuestion => match (&a.run_id, &a.task_id) {
             (Some(run), Some(task)) => vec![button(
                 'y',

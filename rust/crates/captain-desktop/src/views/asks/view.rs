@@ -276,7 +276,16 @@ impl Cards {
         let id = &c.ask_id;
         let (card, act) = (c.clone(), b.act.clone());
         let key = b.key.to_ascii_uppercase();
-        let (tip, cap) = if b.twice() {
+        let closes = matches!(&b.act, Act::Call(s) if s.call.method == "ask.dismiss");
+        let (tip, cap) = if closes {
+            (
+                t!(
+                    "关掉这张卡片，不回答；选中时连按两次",
+                    "Closes this card without an answer; press twice while selected"
+                ),
+                format!("{key} {key}"),
+            )
+        } else if b.twice() {
             (
                 t!(
                     "这张卡片选中时，连按两次",
