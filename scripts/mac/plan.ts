@@ -125,3 +125,18 @@ export function pullHead(pr: unknown, repo: string): string {
     throw new Error(`the PR comes from ${from}, not ${repo}: never run a fork here`);
   return String(field(head, 'sha'));
 }
+
+/** Whether a commit's combined status (`GET /repos/{repo}/commits/{sha}/status`) has a green full check. */
+export function macCheckPassed(combined: unknown): boolean {
+  const list: unknown =
+    typeof combined === 'object' && combined !== null && 'statuses' in combined
+      ? combined.statuses
+      : undefined;
+  // The combined status holds the newest one per context.
+  return (
+    Array.isArray(list) &&
+    list.some((s: { context?: unknown; state?: unknown } | null) => {
+      return s?.context === STATUS.full && s.state === 'success';
+    })
+  );
+}
