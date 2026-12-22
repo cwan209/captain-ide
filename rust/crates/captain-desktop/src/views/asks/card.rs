@@ -126,6 +126,7 @@ pub enum Act {
     },
     OpenPlan(String),
     OpenTask(String),
+    OpenConnectors,
     Copy(String),
 }
 
@@ -143,7 +144,10 @@ impl Button {
     /// click is deliberate and goes at once.
     #[must_use]
     pub const fn twice(&self) -> bool {
-        !matches!(self.act, Act::OpenPlan(_) | Act::OpenTask(_) | Act::Copy(_))
+        !matches!(
+            self.act,
+            Act::OpenPlan(_) | Act::OpenTask(_) | Act::OpenConnectors | Act::Copy(_)
+        )
     }
 }
 
@@ -592,6 +596,20 @@ fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) -> Vec<Butt
             answer_with(a, 'y', t!("允许", "Allow"), "yes"),
             answer_with(a, 'n', t!("不允许", "Don't allow"), "no"),
         ],
+        Next::GoOn => [go_on(a)].into_iter().chain(open).collect(),
+        Next::SendAgain => daemon_text::to_send_again(&a.body)
+            .map(|m| button('c', t!("复制消息", "Copy messages"), Act::Copy(m)))
+            .into_iter()
+            .chain([dismiss])
+            .collect(),
+        Next::Connectors => vec![
+            button(
+                'o',
+                t!("去连接器页", "Open connectors"),
+                Act::OpenConnectors,
+            ),
+            dismiss,
+        ],
         Next::Start { leader } => {
             let leads = a.run_id.as_ref().and_then(|r| d.runs.get(r));
             let leader = leader || leads.is_some_and(|r| r.role == "leader");
@@ -625,30 +643,44 @@ fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) -> Vec<Butt
         .chain(open)
         .chain([dismiss])
         .collect(),
-        Next::OpenTask => {
-            // Only an ask about a run has someone to read an answer.
-            let label = if a.kind == "question" {
-                t!("回答", "Answer")
-            } else {
-                t!("给它留话", "Leave it a note")
-            };
-            let answer = a
-                .run_id
-                .as_ref()
-                .map(|_| button('a', label, Act::Text(TextKind::Answer)));
-            let (first, second) = if a.kind == "question" {
-                (answer, open)
-            } else {
-                (open, answer)
-            };
-            first
-                .into_iter()
-                .chain(second)
-                .chain(copy)
-                .chain([dismiss])
-                .collect()
-        }
+        Next::OpenTask => open_buttons(a, open, copy, dismiss),
     }
+}
+
+/// Captain waits for this card to be closed.
+fn go_on(a: &Ask) -> Button {
+    let label = t!("继续启动", "Go on");
+    let close = send(label, "ask.dismiss", json!({"id": a.id}));
+    button('g', label, Act::Call(close))
+}
+
+fn open_buttons(
+    a: &Ask,
+    open: Option<Button>,
+    copy: Option<Button>,
+    dismiss: Button,
+) -> Vec<Button> {
+    // Only an ask about a run has someone to read an answer.
+    let label = if a.kind == "question" {
+        t!("回答", "Answer")
+    } else {
+        t!("给它留话", "Leave it a note")
+    };
+    let answer = a
+        .run_id
+        .as_ref()
+        .map(|_| button('a', label, Act::Text(TextKind::Answer)));
+    let (first, second) = if a.kind == "question" {
+        (answer, open)
+    } else {
+        (open, answer)
+    };
+    first
+        .into_iter()
+        .chain(second)
+        .chain(copy)
+        .chain([dismiss])
+        .collect()
 }
 
 /// A failed check: take it as it is, say what to change, or check again.
