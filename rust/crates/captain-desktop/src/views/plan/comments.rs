@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use captain_client::CallOptions;
-use gpui_kit::component::input::{Textarea, TextareaState};
+use gpui_kit::component::input::TextareaState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, SharedString, TestSupportExt as _, Window, div, px};
@@ -19,6 +19,7 @@ use super::popover::Pop;
 use crate::ui::menu::{Menu, MenuExt as _};
 use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::ui::typing::one_line_tall;
 use crate::{t, tf};
 
 /// What to say when there is nothing to comment on.
@@ -223,7 +224,7 @@ impl PlanPage {
                 div()
                     .id("plan-draft")
                     .test_support()
-                    .child(Textarea::new(&self.draft)),
+                    .child(one_line_tall(&self.draft)),
             )
             .child(
                 h_flex()

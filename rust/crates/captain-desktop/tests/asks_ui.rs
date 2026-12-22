@@ -341,10 +341,18 @@ fn a_reason_that_was_not_sent_stays_in_its_box(cx: &mut TestAppContext) {
 fn an_answer_keeps_its_lines(cx: &mut TestAppContext) {
     let app = open(cx, support::sample());
     app.window(cx, |w, cx| w.click("ask-a_1-1", cx));
+    let tall = |cx: &mut TestAppContext| {
+        app.window(cx, |w, _| {
+            f32::from(w.find("ask-a_1-input").bounds().size.height)
+        })
+    };
+    // As tall as the one-line boxes beside it, until there is more than a line.
+    assert!((tall(cx) - 32.).abs() < 0.1, "{}", tall(cx));
     app.window(cx, |w, cx| {
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("a: 1\n  b: 2".into()));
-        w.press("ctrl-v", cx);
+        w.press("secondary-v", cx);
     });
+    assert!(tall(cx) > 50., "{}", tall(cx));
     app.window(cx, |w, cx| w.press("shift-enter", cx));
     assert!(app.calls(cx).is_empty());
     app.window(cx, |w, cx| w.input("c: 3", cx));

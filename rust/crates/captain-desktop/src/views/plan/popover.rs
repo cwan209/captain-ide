@@ -5,7 +5,6 @@
 
 use std::ops::Range;
 
-use gpui_kit::component::input::Textarea;
 use gpui_kit::component::text::CaretAffinity;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -21,6 +20,7 @@ use super::model::{Card, cards};
 use super::page::PlanPage;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::ui::typing::one_line_tall;
 use crate::{t, tf};
 
 /// What the popover shows.
@@ -303,7 +303,7 @@ impl PlanPage {
                     div()
                         .id("plan-pop-input")
                         .test_support()
-                        .child(Textarea::new(&self.pop_input)),
+                        .child(one_line_tall(&self.pop_input)),
                 ),
             )
             .child(div().flex_none().child(self.pop_buttons(card.as_ref(), cx)))

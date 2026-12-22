@@ -218,7 +218,7 @@ fn unsent_words_survive_the_pages_being_built_again(cx: &mut TestAppContext) {
     again(cx);
     assert_eq!(answer(cx), "", "nor cancelled ones");
     app.go(cx, Route::NewTask);
-    app.window(cx, |w, cx| w.press("ctrl-enter", cx));
+    app.window(cx, |w, cx| w.press("secondary-enter", cx));
     let sent = app.calls(cx);
     assert!(
         sent.iter()

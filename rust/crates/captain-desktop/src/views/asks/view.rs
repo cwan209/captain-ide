@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use captain_client::CallOptions;
-use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -24,7 +24,7 @@ use crate::store::Store;
 use crate::ui::kept;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
-use crate::ui::typing::sends;
+use crate::ui::typing::{one_line_tall, sends};
 use crate::views::captain::links;
 use crate::views::failed;
 use crate::{t, tf};
@@ -543,7 +543,7 @@ impl Cards {
                             "Write a reason or answer; Enter sends"
                         ))
                         .flex_1()
-                        .child(Textarea::new(&t.state)),
+                        .child(one_line_tall(&t.state)),
                 )
                 .child(
                     parts::secondary(
