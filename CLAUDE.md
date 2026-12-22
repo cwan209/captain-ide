@@ -47,21 +47,21 @@ Plan: `docs/proposals/V2-RUST.md` (approved 12/18). The TS packages above are fr
 | `captain-adapters` | protocol                                                                                                                   |
 | `captain-daemon`   | core, adapters, mux, protocol                                                                                              |
 | `captain-client`   | protocol                                                                                                                   |
-| `captain-cli`      | client, protocol, mux (TUI client); links the daemon, never calls it from CLI code                                         |
+| `captain-cli`      | client, protocol; links the daemon, never calls it from CLI code                                                           |
 | `captain-desktop`  | client, protocol, mux (`Screen` only), gpui-kit; GPUI code macOS-only (`--cfg captain_desktop_linux` to build it on Linux) |
 
 Rules that are checked (`pnpm verify:rust`, CI job `rust` on Linux, `mac-mini` on Luke's Mac):
 
-Only the CLI and the desktop app are maintained (Luke 12/20): the web UI, the TS daemon and the TUI get no end-to-end
-CI. On a PR, GitHub runs `checks` (TS), `rust` and, for captain-desktop, its UI tests, all on Linux.
+Only the CLI and the desktop app are maintained (Luke 12/20): the web UI and the TS daemon get no end-to-end CI,
+and the Rust TUI was removed (Luke 12/22). On a PR, GitHub runs `checks` (TS), `rust` and, for captain-desktop, its UI tests, all on Linux.
 macOS runs on Luke's Mac mini, never on GitHub (Luke 12/22): a PR that touches captain-desktop, a
 `target_os = "macos"` file, a Cargo manifest or the lockfile shows the status `mac-mini` as pending, and
-is merged only after `node scripts/mac/check.ts <PR>` there made it green; until then `checks` fails too.
+is merged only after `node scripts/mac/check.ts <PR>` there made it green: branch protection requires it.
 A LaunchAgent there (`scripts/mac/watch.ts`) checks our own open PRs by itself once their Linux checks are green.
 Before a merge, `gh api repos/cwan209/captain-ide/pulls/<PR> --jq .mergeable_state` must say `clean`: it
 counts check runs and commit statuses, and `mac-mini` is a status, so a list of check runs misses it. Screenshot baselines are the
-Mac mini's render (`--bless`). Pushes to main test nothing again: the Rust black-box suite (without the
-TUI cases) and `rust` run on main at most once an hour when it moved, and before every release; a red run
+Mac mini's render (`--bless`). Pushes to main test nothing again: the Rust black-box suite
+and `rust` run on main at most once an hour when it moved, and before every release; a red run
 opens an issue labelled `ci-hourly` with the commit range. So a PR that changes the daemon, mux or `capi` runs the
 black-box files it affects locally (`CAPTAIN_BLACKBOX_IMPL=rust CAPTAIN_BLACKBOX_REAL=1 pnpm
 test:blackbox <files>`) before merging, and whoever broke main fixes it first.
@@ -73,7 +73,7 @@ test:blackbox <files>`) before merging, and whoever broke main fixes it first.
   add. Keep PRs under ~400 changed lines and one concern each.
 - External data is parsed with serde and checked against the protocol snapshot (`captain_protocol::Api`),
   never trusted. Errors are `CaptainError` with the snapshot's codes.
-- The protocol is the frozen TS snapshot `packages/protocol/api/<PROTOCOL_VERSION>.json` (1.19.0 adds `trial.*`, 1.20.0 `task.report`, 1.22.0 `wiki.*`/`artifact.*`, 1.23.0 trial `capUsd`/`overCap`, 1.24.0 `repo.create`, 1.25.0 `token.*`, 1.26.0 terminal `credit`, 1.27.0 run `agentStatus`, 1.28.0 status `defaultModel`, 1.29.0 ask `options`, 1.30.0 `code.dir`, 1.31.0 leader `plan.submit`, 1.32.0 trial `baseline`/`original`, 1.33.0 leader `verdict.record --task-id`, 1.34.0 report `startup`/`rewarm`/`planning`/`byRole`, 1.35.0 report run `context`, 1.37.0 `captain.recall`, 1.38.0 report `lang`, 1.39.0 `ask.decide` `scope`, 1.40.0 `task.openPr`, 1.41.0 task `prPerSubtask`, 1.42.0 `comment.review`, 1.43.0 `task.tree` `maxText`, 1.44.0 `plan.setParts`, 1.46.0 `task.update`/`task.delete` `stillShips`); `captain-protocol` embeds it.
+- The protocol is the frozen TS snapshot `packages/protocol/api/<PROTOCOL_VERSION>.json` (1.19.0 adds `trial.*`, 1.20.0 `task.report`, 1.22.0 `wiki.*`/`artifact.*`, 1.23.0 trial `capUsd`/`overCap`, 1.24.0 `repo.create`, 1.25.0 `token.*`, 1.26.0 terminal `credit`, 1.27.0 run `agentStatus`, 1.28.0 status `defaultModel`, 1.29.0 ask `options`, 1.30.0 `code.dir`, 1.31.0 leader `plan.submit`, 1.32.0 trial `baseline`/`original`, 1.33.0 leader `verdict.record --task-id`, 1.34.0 report `startup`/`rewarm`/`planning`/`byRole`, 1.35.0 report run `context`, 1.37.0 `captain.recall`, 1.38.0 report `lang`, 1.39.0 `ask.decide` `scope`, 1.40.0 `task.openPr`, 1.41.0 task `prPerSubtask`, 1.42.0 `comment.review`, 1.43.0 `task.tree` `maxText`, 1.44.0 `plan.setParts`, 1.46.0 `task.update`/`task.delete` `stillShips`, 1.47.0 comment `prefix`/`suffix`); `captain-protocol` embeds it.
   Additions only, and through the L0 thread.
 - `core` commands stay synchronous, as in TS.
 - Tests that run `git` must remove every `GIT_*` variable from the child's env (git hooks export

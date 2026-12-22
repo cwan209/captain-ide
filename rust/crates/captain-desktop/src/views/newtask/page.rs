@@ -5,8 +5,8 @@ use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, App, Context, Entity, Focusable as _, Subscription, TestSupportExt as _, Window, div,
-    px,
+    AnyView, App, Context, Entity, ExternalPaths, Focusable as _, Global, Subscription,
+    TestSupportExt as _, Window, div, px,
 };
 
 use super::{empty_text, message};
@@ -18,15 +18,33 @@ use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::ui::typing::sends;
 use crate::views::captain::mode;
+use crate::views::captain::tray::{self, Tray};
 
 pub fn page(_route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
     cx.new(|cx| NewTaskPage::new(window, cx)).into()
+}
+
+/// The images waiting with the words. The page can be built anew while one is half written, as
+/// `kept` says, so they are not the page's own.
+struct Images(Entity<Tray>);
+
+impl Global for Images {}
+
+fn images(cx: &mut App) -> Entity<Tray> {
+    if let Some(kept) = cx.try_global::<Images>() {
+        return kept.0.clone();
+    }
+    let live = nav::store(cx).read(cx).is_live();
+    let tray = cx.new(|_| Tray::new(live));
+    cx.set_global(Images(tray.clone()));
+    tray
 }
 
 #[allow(missing_debug_implementations)] // holds GPUI entities
 pub struct NewTaskPage {
     description: Entity<TextareaState>,
     draft: Draft,
+    images: Entity<Tray>,
     /// 先做计划: nothing runs until the person approves.
     plan: bool,
     /// Submitted with nothing written.
@@ -81,6 +99,7 @@ impl NewTaskPage {
         Self {
             description,
             draft: Draft::new(Writing::NewTask),
+            images: images(cx),
             plan: true,
             empty: false,
             _subs: [sub, back, kept],
@@ -89,9 +108,15 @@ impl NewTaskPage {
 
     /// Hands the words to Captain and shows its chat, where the answer comes.
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(text) = message(&self.description.read(cx).value(), self.plan) else {
+        let words = self.description.read(cx).value().trim().to_owned();
+        if words.is_empty() {
             self.empty = true;
             cx.notify();
+            return;
+        }
+        // `None` while an image is still being copied; the tray says so.
+        let whole = self.images.update(cx, |t, cx| t.take(&words, cx));
+        let Some(text) = whole.and_then(|w| message(&w, self.plan)) else {
             return;
         };
         self.description
@@ -104,8 +129,13 @@ impl NewTaskPage {
 
 impl Render for NewTaskPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (paste, drop) = (self.images.clone(), self.images.clone());
         v_flex()
             .id("new-task")
+            .on_drag_move(tray::wake_mouse)
+            .on_drop(move |paths: &ExternalPaths, _, cx| {
+                drop.update(cx, |t, cx| t.add_files(paths.paths(), cx));
+            })
             .size_full()
             .overflow_y_scroll()
             .p_6()
@@ -122,7 +152,12 @@ impl Render for NewTaskPage {
                     .id("new-task-description")
                     .test_support()
                     .aria_label(t!("要做什么", "What to do"))
-                    .child(Textarea::new(&self.description)),
+                    .child(self.images.clone())
+                    .child(
+                        Textarea::new(&self.description).on_paste(move |item, _, cx| {
+                            paste.update(cx, |t, cx| t.paste(item, cx))
+                        }),
+                    ),
             )
             .when(self.empty, |c| {
                 c.child(

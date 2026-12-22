@@ -138,10 +138,10 @@ Slack has no dynamic client registration, so it needs a Slack app of your own:
 - `capi uninstall --yes` removes Captain and its app; add `--purge` to delete its data too.
 - Logs are in `~/.captain/logs/`. DB backups are in `~/.captain/backups/`.
 
-## Older UIs
+## Older UI
 
-`capi tui` (a terminal UI) and `capi open` (a browser UI) still ship, but they are no longer
-maintained: they get no new features and no fixes. Use Captain.app or `capi`.
+`capi open` (a browser UI) still ships, but it is no longer maintained: it gets no new features and
+no fixes. `capi tui`, the terminal UI, was removed. Use Captain.app or `capi`.
 
 ## Development
 

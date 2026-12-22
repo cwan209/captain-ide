@@ -10,7 +10,6 @@ pub mod help;
 pub mod local;
 pub mod meta;
 pub mod output;
-pub mod panel;
 pub mod report;
 pub mod text;
 pub mod upkeep;

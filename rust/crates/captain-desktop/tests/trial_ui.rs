@@ -3,6 +3,9 @@
 #![cfg(any(target_os = "macos", captain_desktop_linux))]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use std::time::Duration;
+
+use captain_desktop::app::strip;
 use captain_desktop::store::{Store, model::Data};
 use captain_desktop::views::trial::page::TrialPage;
 use gpui_kit::{
@@ -234,25 +237,64 @@ fn typed_models_show_their_estimate_first(cx: &mut TestAppContext) {
     assert!(sent[1].2 && !sent[1].3);
 }
 
+/// Past the time a pick or a stop waits for 撤销.
+fn undo_runs_out(cx: &mut TestAppContext) {
+    for _ in 0..70 {
+        cx.executor().advance_clock(Duration::from_millis(50));
+        cx.run_until_parked();
+    }
+}
+
+fn picks(cx: &mut TestAppContext, log: &Log) -> Vec<Call> {
+    let all = calls(cx, log).into_iter();
+    all.filter(|c| c.0 == "trial.pick").collect()
+}
+
 #[gpui_kit::test]
-fn pick_sends_the_reason(cx: &mut TestAppContext) {
+fn one_press_picks_once_undo_has_run_out(cx: &mut TestAppContext) {
     let (handle, page, log) = open(cx, "done");
+    click(handle, "pick-1", cx);
+    assert!(picks(cx, &log).is_empty(), "it can still be taken back");
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("pick-1", cx);
-        window.render_frame(cx);
-        window.click("pick-confirm", cx);
+        assert_eq!(window.find("trial-banner").label(), Some("★ 已选 #1 haiku"));
+        assert!(window.try_find("pick-2").is_none());
     })
     .unwrap();
-    cx.run_until_parked();
-    let pick = calls(cx, &log).into_iter().find(|c| c.0 == "trial.pick");
-    let pick = pick.expect("picked");
+    undo_runs_out(cx);
+    let sent = picks(cx, &log);
+    assert_eq!(sent.len(), 1);
     assert_eq!(
-        pick.1,
+        sent[0].1,
         json!({"trialId": "tr_1", "variant": 1, "reason": "验收全过里最便宜的"})
     );
-    assert!(pick.2);
-    cx.update(|cx| assert!(page.read(cx).state().notice.is_some()));
+    assert!(sent[0].2);
+    cx.update(|cx| assert_eq!(page.read(cx).state().busy, None));
+}
+
+#[gpui_kit::test]
+fn an_undone_pick_never_happened(cx: &mut TestAppContext) {
+    let (handle, _, log) = open(cx, "done");
+    click(handle, "pick-1", cx);
+    cx.update(strip::undo);
+    undo_runs_out(cx);
+    assert!(picks(cx, &log).is_empty());
+    click(handle, "pick-2", cx);
+    undo_runs_out(cx);
+    assert_eq!(picks(cx, &log)[0].1["variant"], 2);
+}
+
+#[gpui_kit::test]
+fn a_running_eval_stops_in_one_press(cx: &mut TestAppContext) {
+    let (handle, _, log) = open(cx, "running");
+    click(handle, "trial-stop", cx);
+    let stops = |cx: &mut TestAppContext| {
+        let sent = methods(cx, &log).into_iter();
+        sent.filter(|m| m == "trial.stop").count()
+    };
+    assert_eq!(stops(cx), 0);
+    undo_runs_out(cx);
+    assert_eq!(stops(cx), 1);
 }
 
 #[gpui_kit::test]
@@ -296,9 +338,9 @@ fn a_variant_diff_opens_in_the_diff_view(cx: &mut TestAppContext) {
     assert!(cx.update(|cx| page.read(cx).state().compare.ticks().is_empty()));
 }
 
-/// A pick the daemon refused opens its reason again, as written (12/22).
+/// A refusal comes after the press is long gone: the strip says it on any page.
 #[gpui_kit::test]
-fn a_reason_that_was_not_sent_is_kept(cx: &mut TestAppContext) {
+fn a_refused_pick_can_be_pressed_again(cx: &mut TestAppContext) {
     use captain_protocol::{CaptainError, ErrorCode};
     let (handle, _, store) = open(cx, "done");
     cx.update(|cx| {
@@ -309,30 +351,17 @@ fn a_reason_that_was_not_sent_is_kept(cx: &mut TestAppContext) {
             });
         });
     });
-    let click = |id: &'static str, cx: &mut TestAppContext| {
-        cx.update_window(handle.into(), |_, window, cx| {
-            window.render_frame(cx);
-            window.click(id, cx);
-        })
-        .unwrap();
-        cx.run_until_parked();
-    };
-    click("pick-1", cx);
-    click("pick-confirm", cx);
-    click("pick-confirm", cx);
-    let picks: Vec<_> = calls(cx, &store)
-        .into_iter()
-        .filter(|c| c.0 == "trial.pick")
-        .map(|c| c.1)
-        .collect();
-    assert_eq!(picks.len(), 2);
-    assert_eq!(picks[0], picks[1], "with the same reason");
+    for _ in 0..2 {
+        click(handle, "pick-1", cx);
+        undo_runs_out(cx);
+    }
+    assert_eq!(picks(cx, &store).len(), 2);
 }
 
-/// Exploratory P22: two evals of one task, the pick box open on one while the tab moves to the
-/// other. Nothing may be picked there but what is chosen there.
+/// Exploratory P22: two evals of one task, a pick made on one while the tab moves to the other.
+/// It goes to the eval it was made on, and one made on the other sends it at once.
 #[gpui_kit::test]
-fn moving_to_another_eval_closes_the_pick_box(cx: &mut TestAppContext) {
+fn a_pick_stays_with_its_eval_when_the_tab_moves(cx: &mut TestAppContext) {
     let (handle, page, log) = open(cx, "done");
     cx.update(|cx| {
         log.update(cx, |s, _| {
@@ -352,39 +381,23 @@ fn moving_to_another_eval_closes_the_pick_box(cx: &mut TestAppContext) {
         page.update(cx, |p, cx| p.open("t_1", true, "改 CSS", cx));
     });
     cx.run_until_parked();
-    cx.update_window(handle.into(), |_, window, cx| {
-        window.render_frame(cx);
-        window.click("pick-1", cx);
-        window.render_frame(cx);
-        assert!(window.find("pick-confirm").visible());
-        window.click("trial-prev", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    cx.update(|cx| assert_eq!(page.read(cx).state().picking, None));
-    cx.update_window(handle.into(), |_, window, cx| {
-        window.render_frame(cx);
-        window.click("pick-2", cx);
-        window.render_frame(cx);
-        window.click("pick-cancel", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    assert!(!methods(cx, &log).contains(&"trial.pick".to_owned()));
+    click(handle, "pick-1", cx);
+    click(handle, "trial-prev", cx);
+    click(handle, "pick-2", cx);
+    let sent = |cx: &mut TestAppContext| -> Vec<_> {
+        let all = picks(cx, &log).into_iter();
+        all.map(|c| (c.1["trialId"].clone(), c.1["variant"].clone()))
+            .collect()
+    };
+    assert_eq!(sent(cx), [(json!("tr_2"), json!(1))]);
+    undo_runs_out(cx);
+    assert_eq!(sent(cx)[1..], [(json!("tr_1"), json!(2))]);
 }
 
-/// Switching the language builds the page again; an open pick reason or form went with it (12/22).
+/// Switching the language builds the page again; the half-written form went with it (12/22).
 #[gpui_kit::test]
-fn open_boxes_survive_the_page_being_built_again(cx: &mut TestAppContext) {
+fn a_half_written_form_survives_the_page_being_built_again(cx: &mut TestAppContext) {
     let (handle, _, log) = open(cx, "done");
-    let act = |cx: &mut TestAppContext, id: &'static str| {
-        cx.update_window(handle.into(), |_, window, cx| {
-            window.render_frame(cx);
-            window.click(id, cx);
-        })
-        .unwrap();
-        cx.run_until_parked();
-    };
     let again = |cx: &mut TestAppContext| {
         let st = log.clone();
         let page = handle
@@ -397,23 +410,24 @@ fn open_boxes_survive_the_page_being_built_again(cx: &mut TestAppContext) {
         cx.update(|cx| page.update(cx, |p, cx| p.open("t_1", true, "改 CSS", cx)));
         cx.run_until_parked();
     };
-    act(cx, "trial-custom");
-    act(cx, "pick-2");
-    act(cx, "pick-reason");
-    cx.update_window(handle.into(), |_, window, cx| window.input("更好读", cx))
-        .unwrap();
-    cx.run_until_parked();
+    click(handle, "trial-custom", cx);
+    for (id, text) in [("eval-models", "opus:high"), ("eval-budget", "2")] {
+        click(handle, id, cx);
+        cx.update_window(handle.into(), |_, window, cx| window.input(text, cx))
+            .unwrap();
+        cx.run_until_parked();
+    }
     again(cx);
-    act(cx, "pick-confirm");
-    let pick = calls(cx, &log).into_iter().find(|c| c.0 == "trial.pick");
-    let params = pick.expect("the pick box is open again").1;
-    assert_eq!(params["reason"], "更好读");
-    assert_eq!(params["variant"], 2);
+    click(handle, "custom-estimate", cx);
+    let sent = starts(cx, &log);
+    assert_eq!(
+        sent[0].1,
+        json!({"taskId": "t_1", "variants": ["opus:high"], "budgetUsd": 2.0})
+    );
     again(cx);
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find("pick-confirm").is_none(), "picked already");
-        assert!(window.try_find("custom-estimate").is_some());
+        assert!(window.try_find("custom-estimate").is_none(), "sent already");
     })
     .unwrap();
 }

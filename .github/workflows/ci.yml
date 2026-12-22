@@ -24,17 +24,17 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # What runs where (Luke 12/20: PRs queued behind ~900 jobs an hour; only the CLI and the desktop app
-# are maintained, so the web UI e2e suites, the TS daemon's black-box run and the TUI cases stopped):
+# are maintained, so the web UI e2e suites and the TS daemon's black-box run stopped):
 # - PR: the required checks `checks` (TS lint/types/unit/protocol snapshots; skipped when the change
 #   cannot affect them) and `rust` (the gate over the Linux job). captain-desktop's UI tests are
 #   desktop.yml's, on Linux too.
 # - macOS: nowhere here. Luke 12/22: GitHub had no macOS runner for hours, so macOS builds and tests
 #   run on the Mac mini (scripts/mac/check.ts). A PR that needs it (captain-desktop, a
 #   `target_os = "macos"` file, a Cargo manifest or the lockfile) gets the commit status `mac-mini`,
-#   pending until that check reports; every other PR gets it green. Branch protection does not name
-#   that status, so `checks` fails until it is green, and check.ts runs `checks` again after a pass.
+#   pending until that check reports; every other PR gets it green. Branch protection requires that
+#   status, so a PR that only waits for the Mac shows as pending, and red means something failed.
 # - main (push or the cron), at most once an hour and only when main moved: the heavy set,
-#   blackbox-rust (without the TUI cases) and `rust`. A red run opens (or
+#   blackbox-rust and `rust`. A red run opens (or
 #   comments on) the issue labelled ci-hourly with the commit range since the last green heavy run;
 #   the next green one closes it. Otherwise a run on main is the `changes` job alone.
 # - workflow_dispatch / workflow_call (before a release): everything.
@@ -50,7 +50,6 @@ jobs:
     #   docs/ or design/ (.prettierignore, eslint.config.js). Unreadable file list: true.
     # - heavy: the hourly set (see the top of this file).
     # - rust: whether `rust` runs.
-    # - mac: whether the PR needs the check on the Mac mini.
     # - last_green: head of the last green heavy run, for the range a red run reports.
     runs-on: ubuntu-latest
     permissions:
@@ -63,7 +62,6 @@ jobs:
       heavy: ${{ steps.filter.outputs.heavy }}
       rust: ${{ steps.filter.outputs.rust }}
       last_green: ${{ steps.filter.outputs.last_green }}
-      mac: ${{ steps.filter.outputs.mac }}
     steps:
       - if: github.event_name == 'pull_request'
         uses: actions/checkout@v4
@@ -75,19 +73,26 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           SHA: ${{ github.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
           out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; echo "$1=$2"; }
-          # The PR's `mac-mini` status, unless the check on the Mac already reported on this commit. A
-          # fork's token cannot write one, and a fork is never checked there: not an error.
+          # The PR's `mac-mini` status, unless the check on the Mac already reported on this commit. It is
+          # required, so a PR left without one waits forever: fail instead, a re-run writes it. A fork's
+          # token cannot write one; whoever merges the fork's PR decides about it by hand.
           mac_status() {
-            [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD/status" --jq '[.statuses[] | select(.context == "mac-mini")] | length')" = 0 ] || return 0
-            gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD" -f context=mac-mini -f state="$1" -f description="$2" >/dev/null \
-              || echo "::warning::could not write the mac-mini status"
+            local reported
+            if reported=$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD/status" --jq '[.statuses[] | select(.context == "mac-mini")] | length'); then
+              [ "$reported" = 0 ] || return 0
+              if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD" -f context=mac-mini -f state="$1" -f description="$2" >/dev/null; then return 0; fi
+            fi
+            if [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then echo "::warning::a fork's PR gets no mac-mini status"; return 0; fi
+            echo "::error::could not write the mac-mini status: run this job again"
+            return 1
           }
           if [ "$EVENT" = pull_request ]; then
             out heavy false; out rust true
             if ! files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[].filename'); then
-              out ts true; out mac true; mac_status pending "run scripts/mac/check.ts $PR on the Mac mini before merging"; exit 0
+              out ts true; mac_status pending "run scripts/mac/check.ts $PR on the Mac mini before merging"; exit 0
             fi
             count=$(printf '%s\n' "$files" | grep -c . || true)
             other=$(printf '%s\n' "$files" | grep -vcE '^(rust|docs|design)/' || true)
@@ -103,7 +108,6 @@ jobs:
               esac
             done <<< "$files"
             [ "$count" -ge 3000 ] && mac=true
-            out mac "$mac"
             if [ "$mac" = true ]; then
               mac_status pending "run scripts/mac/check.ts $PR on the Mac mini before merging"
             else
@@ -201,30 +205,14 @@ jobs:
           fi
 
   checks:
-    # The required check: every static and unit job above passed or was skipped as unaffected, and so
-    # did the check on the Mac mini, if the PR needs it.
+    # The required check: every static and unit job above passed or was skipped as unaffected.
     needs: [changes, lint, static-unit, protocol-snapshots]
     if: always() && (github.event_name == 'pull_request' || needs.changes.outputs.ts == 'true')
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      statuses: read
     steps:
       - env:
           NEEDS: ${{ toJSON(needs) }}
         run: node -e "$GATE"
-      # Failing rather than waiting: a job that waits an hour for the Mac holds a runner.
-      - if: needs.changes.outputs.mac == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD/status" --jq '[.statuses[] | select(.context == "mac-mini") | .state][0] // "missing"')
-          echo "mac-mini: $state"
-          if [ "$state" != success ]; then
-            echo "::error::Nothing to fix here if mac-mini is pending: this PR waits for the check on the Mac mini, which runs this job again when it passes."
-            exit 1
-          fi
     env:
       GATE: |
         const needs = JSON.parse(process.env.NEEDS);
@@ -238,7 +226,7 @@ jobs:
   blackbox-rust-shard:
     # Milestone B (docs/proposals/V2-RUST.md §12.4): the whole black-box suite against the Rust daemon
     # (`capi daemon run`) with the Rust `capi`. This is the v2 spec; without it a Rust PR can regress
-    # the daemon with every other check green. Old TS-TUI cases skip themselves under the Rust CLI.
+    # the daemon with every other check green.
     # Hourly on main and before a release (see the top of this file).
     needs: changes
     if: needs.changes.outputs.heavy == 'true'
@@ -278,11 +266,7 @@ jobs:
           path: rust/target/release-tarball
           key: release-tarball-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
       - run: pnpm install --frozen-lockfile
-      # The TUI cases are left out (Luke 12/20: only the CLI and the desktop app are maintained); they
-      # still run by hand with `pnpm test:blackbox test/blackbox/cases/tui-v2`.
-      - run: >-
-          pnpm test:blackbox --shard=${{ matrix.shard }}/3
-          --exclude 'test/blackbox/cases/tui-v2/**' --exclude 'test/blackbox/cases/trial/tui.test.ts'
+      - run: pnpm test:blackbox --shard=${{ matrix.shard }}/3
       # Only the shard that ran install.test.ts has the build; a hit is never saved again.
       - if: always() && steps.release-tarball.outputs.cache-hit != 'true' && hashFiles('rust/target/release-tarball/x86_64-unknown-linux-gnu/release/capi') != ''
         uses: actions/cache/save@v4

@@ -1,5 +1,4 @@
-//! Asks the daemon writes for itself, said to the person (#303). Ported from the TUI's
-//! `panel/task/askview.rs` (the desktop does not link captain-cli); keep the two in step. Bodies
+//! Asks the daemon writes for itself, said to the person (#303). Bodies
 //! are English and carry run ids and `capi` commands: the agents and `capi ask list` read the same text, and it
 //! matches the TS daemon, so the daemon keeps it and the clients word it in Chinese, with what the
 //! person can do here. An ask this file does not know shows as written.
@@ -195,7 +194,7 @@ mod tests {
             "Run r_01a2 was working when Captain stopped; resuming it failed. Start it again.",
             "Run r_01a2 was working when Captain stopped and cannot be resumed. Start it again.",
             "Run r_01a2 was working when Captain stopped. Captain is in safe mode after repeated crashes and resumed nothing. Once the cause is fixed, restart it with `capi daemon restart`: the run then carries on.",
-            "Plan draft \"写示例\" waits for your review.\nApprove: capi plan approve t_1 --expect-version <v> (TUI: y). Send it back to Captain with a note: capi ask answer <this ask> --text \"...\" (TUI: n).\n---\n先看批次 2",
+            "Plan draft \"写示例\" waits for your review.\nApprove: capi plan approve t_1 --expect-version <v>. Send it back to Captain with a note: capi ask answer <this ask> --text \"...\".\n---\n先看批次 2",
         ] {
             let t = person_text(&ask(body)).unwrap_or_default();
             assert!(!t.is_empty(), "{body}");

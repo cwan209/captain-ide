@@ -163,16 +163,21 @@ export function gateAction(checkRuns: unknown): 'none' | 'wait' | { rerun: numbe
 
 const GB = 1e9;
 /** What must stay free on the Mac for its owner. */
-const RESERVE = 15 * GB;
+export const RESERVE = 15 * GB;
 /** The build of every crate with its tests came to 16 GB, a release build to 5.5 GB (12/22). */
 export const BUILD_BYTES = { check: 16 * GB, release: 6 * GB } as const;
 
+/** Free space a kept build must leave: enough for any other job here, the nightly's 23 GB above all. */
+export const KEPT_FREE = 25 * GB;
+/** Cargo never deletes what older commits left in a build: past this, start over. */
+const KEPT_MAX = 24 * GB;
+
 /**
- * Whether a check leaves its build for the next one in line: a cold build costs minutes, a full disk
- * stops everyone on this Mac. `free` is what is left with the build in place.
+ * Whether a check leaves its build of `size` bytes for the next one: a cold build costs minutes, a
+ * full disk stops everyone on this Mac. `free` is what is left with the build in place.
  */
-export function keepBuild(waiting: number, free: number): boolean {
-  return waiting > 0 && free >= 25 * GB;
+export function keepBuild(size: number, free: number): boolean {
+  return size <= KEPT_MAX && free >= KEPT_FREE;
 }
 
 /** Why a build may not start with `free` bytes left and `need` more to write, '' when it may. */

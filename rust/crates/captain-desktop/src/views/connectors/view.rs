@@ -46,8 +46,6 @@ pub struct ConnectorsPage {
     /// The connector whose allow-list the tools box holds, so a list read that picks the first
     /// connector fills it too, not only a click.
     tools_for: Option<String>,
-    /// Boxes whose words were taken, to be emptied when the page is drawn next.
-    taken: Vec<Entity<InputState>>,
     paste: Entity<InputState>,
     add_name: Entity<InputState>,
     add_url: Entity<InputState>,
@@ -121,7 +119,6 @@ impl ConnectorsPage {
             add_name,
             add_url,
             tools_for: None,
-            taken: Vec::new(),
             loaded: Instant::now(),
             _ticker: ticker,
             _back: back,
@@ -166,15 +163,8 @@ impl ConnectorsPage {
         cx.spawn(async move |this, cx| {
             let r = task.await;
             let _ = this.update(cx, |p, cx| {
-                match &done {
-                    Act::Add { .. } if r.is_ok() => {
-                        p.taken.extend([p.add_name.clone(), p.add_url.clone()]);
-                        // Emptied while drawing, the boxes do not say that they changed.
-                        kept::forget(ADD_NAME, cx);
-                        kept::forget(ADD_URL, cx);
-                    }
-                    Act::SetTools(name, _) if r.is_ok() => kept::forget(&tools_kept(name), cx),
-                    _ => {}
+                if let (Act::SetTools(name, _), Ok(_)) = (&done, &r) {
+                    kept::forget(&tools_kept(name), cx);
                 }
                 if let Some(url) = p.page.answer(r, Instant::now()) {
                     cx.open_url(&url);
@@ -228,6 +218,23 @@ impl ConnectorsPage {
             kept::forget(&tools_kept(name), cx);
         } else {
             kept::put(&tools_kept(name), text, cx);
+        }
+    }
+
+    /// Empties the add form once its connector is there, but not of something typed since.
+    fn clear_added(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((name, url)) = self.page.added.take() else {
+            return;
+        };
+        for (input, key, sent) in [
+            (&self.add_name, ADD_NAME, name),
+            (&self.add_url, ADD_URL, url),
+        ] {
+            if *input.read(cx).value() == *sent {
+                // Emptied while drawing, the box does not say that it changed.
+                kept::forget(key, cx);
+                input.update(cx, |s, cx| s.set_value("", window, cx));
+            }
         }
     }
 
@@ -466,9 +473,10 @@ impl ConnectorsPage {
                     |p, _, _, cx| {
                         let name = p.add_name.read(cx).value().to_string();
                         let url = p.add_url.read(cx).value().to_string();
-                        if !name.trim().is_empty() && !url.trim().is_empty() {
-                            p.act(Act::Add { name, url }, cx);
+                        if let Some(add) = p.page.add(name, url) {
+                            p.act(add, cx);
                         }
+                        cx.notify();
                     },
                 )),
             )
@@ -479,9 +487,7 @@ impl ConnectorsPage {
 impl Render for ConnectorsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.fill_tools(window, cx);
-        for input in std::mem::take(&mut self.taken) {
-            input.update(cx, |s, cx| s.set_value("", window, cx));
-        }
+        self.clear_added(window, cx);
         let items = self.page.items.clone();
         let mut list = v_flex().id("connector-list").w_full();
         if items.is_empty() {

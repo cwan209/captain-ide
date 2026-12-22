@@ -1094,3 +1094,16 @@ async fn methods_through_the_dispatcher_match_the_snapshot() {
         .unwrap();
     assert_eq!(removed, json!({"removed": true}));
 }
+
+#[tokio::test]
+async fn the_password_in_an_address_stays_in_the_daemon() {
+    let t = setup().await;
+    add(&t, "jira");
+    set_url(&t, "https://me:pw@127.0.0.1:1/sse?key=k1");
+    let e = t.svc.login("jira").await.unwrap_err().body.message;
+    let c = t.svc.list().remove(0);
+    assert_eq!(c.url, "https://•••@127.0.0.1:1/sse?•••");
+    for said in [e, c.last_error.unwrap()] {
+        assert!(!said.contains("pw@") && !said.contains("k1"), "{said}");
+    }
+}

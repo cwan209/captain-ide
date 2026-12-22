@@ -236,6 +236,8 @@ fn the_daemon_still_writes_every_marker() {
                 NOT_CHECKED,
                 NOT_HANDED_OVER,
                 NOT_ADOPTED,
+                NOT_PICKED,
+                NONE_PASSED,
                 NOT_STARTED,
                 ENDED,
                 QUIET,

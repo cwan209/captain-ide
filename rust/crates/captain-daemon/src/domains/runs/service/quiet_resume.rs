@@ -5,6 +5,7 @@
 //! the runs a stop kept from starting (`never_started.rs`).
 
 use captain_core::{AskKind, Run, RunRole, RunState, Task, TaskIntent};
+use captain_protocol::CaptainError;
 
 use super::start::Prepared;
 use super::{Runs, lock};
@@ -64,6 +65,27 @@ impl Runs {
         self.note_turn_end(run_id, false, checked);
     }
 
+    /// Launches a run that carries on an earlier one's session. Should that be gone, a fresh one
+    /// starts from `brief`.
+    pub(super) async fn launch_resumed(
+        &self,
+        p: Prepared,
+        brief: String,
+    ) -> Result<Run, CaptainError> {
+        let id = p.run.id.clone();
+        if p.run.resumed_from.is_some() {
+            let deadline = self.rt.clock.now_ms() + self.opts.resume_grace_ms;
+            lock(&self.st)
+                .resuming
+                .insert(id.clone(), (deadline, brief));
+        }
+        let launched = self.launch(p).await;
+        if launched.is_err() {
+            lock(&self.st).resuming.remove(&id);
+        }
+        launched
+    }
+
     /// Starts the processes of `runs`, one at a time, once the daemon serves: an agent's first
     /// `capi` command fails before that.
     pub(super) fn start_when_ready(&self, runs: Vec<Later>) {
@@ -94,14 +116,7 @@ impl Runs {
                     me.started(&run.id, false);
                     continue;
                 }
-                if run.resumed_from.is_some() {
-                    let deadline = me.rt.clock.now_ms() + me.opts.resume_grace_ms;
-                    lock(&me.st)
-                        .resuming
-                        .insert(run.id.clone(), (deadline, brief));
-                }
-                if let Err(e) = me.launch(prepared).await {
-                    lock(&me.st).resuming.remove(&run.id);
+                if let Err(e) = me.launch_resumed(prepared, brief).await {
                     // Nothing failed: the next daemon starts it, or it was stopped as it came up
                     // (its task was finished).
                     if me.rt.shutdown.is_cancelled() {

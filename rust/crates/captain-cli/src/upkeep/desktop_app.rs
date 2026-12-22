@@ -82,8 +82,7 @@ pub fn app_check(app: &Path, installed_hash: Option<&str>) -> Option<Check> {
     let fix = "reinstall: sh install.sh (it puts Captain.app in ~/Applications)";
     let shown = app.display();
     let Some(info) = read_app(app) else {
-        let msg =
-            format!("{shown} is not installed (the desktop app; capi and the TUI work without it)");
+        let msg = format!("{shown} is not installed (the desktop app; capi works without it)");
         return Some(Check::new("desktop-app", CheckStatus::Warn, msg).fix(fix));
     };
     if info.bundle_id.as_deref() != Some(BUNDLE_ID) {

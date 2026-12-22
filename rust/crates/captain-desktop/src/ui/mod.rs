@@ -1,6 +1,7 @@
 //! Shared pieces every page uses: light or dark ([`appearance`]), Chinese or English
 //! ([`language`]), colour meanings ([`tone`]), code and bullets in short texts ([`marks`]),
-//! code colours (`syntax`), things that keep moving (`motion`), right-click menus ([`menu`]) and buttons, cards, rows and empty states (`parts`).
+//! code colours (`syntax`), things that move (`motion`), the
+//! mark of a state (`status_ring`), progress bars (`progress`), right-click menus ([`menu`]) and buttons, cards, rows and empty states (`parts`).
 
 pub mod appearance;
 pub mod diagram;
@@ -28,6 +29,10 @@ pub mod open_path;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod parts;
 pub mod paths;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod progress;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod status_ring;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod syntax;
 pub mod tone;

@@ -63,7 +63,7 @@ fn draws_a_lane_per_run_with_hoverable_stretches(cx: &mut TestAppContext) {
     cx.update_window(window.into(), |_, window, cx| {
         assert_eq!(
             window.find("report-takeaway").label(),
-            Some("用了 2m00s，花了 $0.20。干活的 2m00s 里，50% 是模型在想，50% 是在跑命令。")
+            Some("用了 2m00s，花了 $0.20\n干活的 2m00s 里，50% 是模型在想，50% 是在跑命令。")
         );
         // The root is open, its run is not: no steps yet.
         assert_eq!(

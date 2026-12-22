@@ -12,7 +12,6 @@ pub mod hook_writes;
 pub mod mcp;
 pub mod open;
 pub mod task_open;
-pub mod tui;
 
 use captain_protocol::CaptainError;
 
@@ -61,22 +60,10 @@ pub const LOCAL_COMMANDS: &[LocalCommand] = &[
         run: open::run,
     },
     LocalCommand {
-        path: &["panel"],
-        summary: "A TUI pane program: the sidebar, Captain's terminal, or a task's agent terminal.",
-        usage: crate::panel::USAGE,
-        run: crate::panel::run,
-    },
-    LocalCommand {
         path: &["task", "open"],
         summary: "Open a task's code (its worktree, or a no-repo task's directory) in your editor or IDE.",
         usage: task_open::USAGE,
         run: task_open::run,
-    },
-    LocalCommand {
-        path: &["tui"],
-        summary: "Open the TUI: sidebar, Captain's terminal and a window per task, all real panes (^b d detaches).",
-        usage: tui::USAGE,
-        run: tui::run,
     },
     LocalCommand {
         path: &["upgrade"],

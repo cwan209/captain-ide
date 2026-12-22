@@ -1,0 +1,297 @@
+//! The messages a run has not read yet, kept in its directory so that the next daemon can give them
+//! to the run that carries on. They were in memory only, and Claude does not bring its own input
+//! queue back on `--resume` (2.1.356): a restart lost them, and nobody was told (12/22).
+//!
+//! A message Claude takes from its queue starts a turn that no hook announces, so its log says
+//! whether that turn is over. In doubt a message is given again: the agent has the conversation and sees that it did it.
+
+use std::path::PathBuf;
+
+use captain_adapters::claude_code::recall::same_message;
+use captain_adapters::{InputState, Origin};
+use captain_core::Run;
+use serde::{Deserialize, Serialize};
+
+use super::{Queued, Runs, State, lock};
+use crate::runtime::private_dir;
+
+const FILE: &str = "unread.json";
+const SUBMIT_POLL: std::time::Duration = std::time::Duration::from_millis(20);
+/// The hook comes within 100 ms; an agent without hooks must not hold the rest up for long.
+const SUBMIT_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+/// Claude logs that it took a queued message a moment after the turn it waited for.
+const TAKEN_LOG_LAG: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// A message handed to the agent, until it is known to have read it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Sent {
+    message: Queued,
+    at: String,
+    /// Sent while a turn ran. Else it starts one, and its prompt hook follows at once.
+    busy: bool,
+    stage: Stage,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Stage {
+    Sending,
+    Delivered,
+    /// Claude 2.1.353 fires the hook of what is typed mid-turn as it queues it, not as it reads it.
+    InQueue,
+    /// The turn it waited for ended, which is when Claude starts on its queue.
+    Used,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Kept {
+    sent: Vec<Sent>,
+    queued: Vec<Queued>,
+}
+
+impl State {
+    /// Forgets the messages `gone` picks.
+    fn drop_sent(&mut self, run_id: &str, gone: impl Fn(&Sent) -> bool) {
+        if let Some(v) = self.unread.get_mut(run_id) {
+            v.retain(|s| !gone(s));
+            if v.is_empty() {
+                self.unread.remove(run_id);
+            }
+        }
+    }
+}
+
+impl Runs {
+    fn unread_file(&self, run_id: &str) -> PathBuf {
+        self.sup.run_dir(run_id).join(FILE)
+    }
+
+    /// Written under the lock, so that an older state never replaces a newer one.
+    pub(super) fn save_unread(&self, st: &State, run_id: &str) {
+        // Its process went with this daemon: what it had not read is the next one's to give.
+        if st.left_for_next.contains(run_id) {
+            return;
+        }
+        let kept = Kept {
+            sent: st.unread.get(run_id).cloned().unwrap_or_default(),
+            queued: st.queued.get(run_id).cloned().unwrap_or_default(),
+        };
+        let file = self.unread_file(run_id);
+        if kept.sent.is_empty() && kept.queued.is_empty() {
+            let _ = std::fs::remove_file(&file);
+            return;
+        }
+        let tmp = file.with_extension("json.tmp");
+        let written = private_dir(&self.sup.run_dir(run_id))
+            .map_err(|e| e.to_string())
+            .and_then(|()| serde_json::to_vec(&kept).map_err(|e| e.to_string()))
+            .and_then(|b| std::fs::write(&tmp, b).map_err(|e| e.to_string()))
+            .and_then(|()| std::fs::rename(&tmp, &file).map_err(|e| e.to_string()));
+        if let Err(error) = written {
+            tracing::warn!(run_id, error, "unread messages not kept for a restart");
+        }
+    }
+
+    /// Whether the daemon's own stop ended this run, and not its work being done: the next daemon
+    /// resumes it, and gives it what is on disk from here on.
+    pub(super) fn leave_for_next(&self, run_id: &str) -> bool {
+        let mut st = lock(&self.st);
+        let left = st.shutdown_stops.remove(run_id) && !st.finishing.contains(run_id);
+        if left {
+            st.left_for_next.insert(run_id.to_owned());
+        }
+        left
+    }
+
+    pub(super) fn queue(&self, run_id: &str, messages: Vec<Queued>) {
+        if messages.is_empty() {
+            return;
+        }
+        let mut st = lock(&self.st);
+        st.queued
+            .entry(run_id.to_owned())
+            .or_default()
+            .extend(messages);
+        self.save_unread(&st, run_id);
+    }
+
+    /// The message is on its way to the agent; before it is sent, as the agent may be faster.
+    pub(super) fn sending(&self, st: &mut State, run_id: &str, m: &Queued, busy: bool) {
+        let sent = st.unread.entry(run_id.to_owned()).or_default();
+        if let Some(s) = sent.iter_mut().find(|s| s.message.msg_id == m.msg_id) {
+            s.busy = busy;
+            return;
+        }
+        sent.push(Sent {
+            message: m.clone(),
+            at: self.rt.clock.now_iso(),
+            busy,
+            stage: Stage::Sending,
+        });
+    }
+
+    /// `delivered`: the agent has it, and may read it later. Else it is no longer on its way.
+    pub(super) fn sent(&self, run_id: &str, msg_id: &str, delivered: bool) {
+        let mut st = lock(&self.st);
+        if delivered {
+            let v = st.unread.get_mut(run_id).into_iter().flatten();
+            for s in v.filter(|s| s.message.msg_id == msg_id && s.stage == Stage::Sending) {
+                s.stage = Stage::Delivered;
+            }
+        } else {
+            st.drop_sent(run_id, |s| s.message.msg_id == msg_id);
+        }
+        self.save_unread(&st, run_id);
+    }
+
+    /// Until the agent has submitted what was typed. Two messages it reads from its terminal at
+    /// once become one, without so much as a space between them (2.1.355, Mac mini 12/22).
+    pub(super) async fn until_submitted(&self, run_id: &str, msg_id: &str) {
+        let submitted = async {
+            while lock(&self.st).unread.get(run_id).is_some_and(|v| {
+                v.iter()
+                    .any(|s| s.message.msg_id == msg_id && s.stage == Stage::Delivered)
+            }) {
+                tokio::time::sleep(SUBMIT_POLL).await;
+            }
+        };
+        let _ = tokio::time::timeout(SUBMIT_WAIT, submitted).await;
+    }
+
+    /// The agent will not use this message: it is not lost words to pass on when the run ends.
+    pub fn forget_unread(&self, run_id: &str, text: &str) {
+        let mut st = lock(&self.st);
+        st.drop_sent(run_id, |s| {
+            same_message(&s.message.text, text) || same_message(text, &s.message.text)
+        });
+        self.save_unread(&st, run_id);
+    }
+
+    /// A prompt the agent submitted. Between turns it starts a turn: the messages in it reached the
+    /// agent. Mid-turn Claude only queued what was typed (Mac mini r4, #651); a relayed message
+    /// has its hook only when it is read (2.1.356).
+    pub(super) fn took_input(&self, run_id: &str, prompt: &str, mid_turn: bool) {
+        let mut st = lock(&self.st);
+        let Some(v) = st.unread.get_mut(run_id) else {
+            return;
+        };
+        for s in v.iter_mut() {
+            if same_message(prompt, &s.message.text) {
+                s.stage = Stage::InQueue;
+                s.busy |= mid_turn;
+            }
+        }
+        st.drop_sent(run_id, |s| {
+            s.stage == Stage::InQueue && (!mid_turn || s.message.origin != Origin::User)
+        });
+        self.save_unread(&st, run_id);
+    }
+
+    /// A turn ended: what was sent before it is read, and Claude starts on its queue. That gives
+    /// each message a turn of its own, so its log says which ones still wait.
+    pub(super) fn queue_used(&self, run_id: &str) {
+        {
+            let mut st = lock(&self.st);
+            if !st.unread.contains_key(run_id) {
+                return;
+            }
+            st.drop_sent(run_id, |s| s.stage != Stage::Sending && !s.busy);
+            for s in st.unread.get_mut(run_id).into_iter().flatten() {
+                if s.stage == Stage::InQueue {
+                    s.stage = Stage::Used;
+                }
+            }
+            self.save_unread(&st, run_id);
+        }
+        let Some(me) = self.me() else { return };
+        let id = run_id.to_owned();
+        tokio::spawn(async move {
+            tokio::time::sleep(TAKEN_LOG_LAG).await;
+            let Ok(run) = me.get(&id) else { return };
+            let (log, _) = me.log_tail(&run, None).await;
+            let mut st = lock(&me.st);
+            st.drop_sent(&id, |s| me.dealt_with(&run, &log, s, true));
+            // Behind another message in the queue: not read before a later turn's end.
+            for s in st.unread.get_mut(&id).into_iter().flatten() {
+                if s.stage == Stage::Used && me.state_of(&run, &log, s) == InputState::Queued {
+                    s.stage = Stage::InQueue;
+                }
+            }
+            me.save_unread(&st, &id);
+        });
+    }
+
+    fn state_of(&self, run: &Run, log: &str, s: &Sent) -> InputState {
+        self.adapter(&run.adapter).map_or(InputState::Unknown, |a| {
+            a.message_state(log, &s.message.text, &s.at)
+        })
+    }
+
+    /// Whether the agent needs a message no more, by its session log, else by what its hooks said.
+    /// `idle`: the run read as idle, so a turn on this message is one nobody knows of. In any other
+    /// state the run is resumed as cut off, and has the message in its conversation.
+    fn dealt_with(&self, run: &Run, log: &str, s: &Sent, idle: bool) -> bool {
+        // Unannounced, its turn never began, or was cut off as it did.
+        if s.stage == Stage::Sending || !s.busy {
+            return false;
+        }
+        match self.state_of(run, log, s) {
+            InputState::Unknown => s.stage == Stage::Used,
+            InputState::Queued => false,
+            InputState::Working { .. } => !idle,
+            InputState::Done => true,
+        }
+    }
+
+    /// What a run that ended had been given and not read, for the run started in its place.
+    pub(super) fn take_unread(&self, run_id: &str) -> Vec<Queued> {
+        lock(&self.st)
+            .unread
+            .remove(run_id)
+            .unwrap_or_default()
+            .into_iter()
+            // One not delivered yet is still in the hands of `deliver`.
+            .filter(|s| matches!(s.stage, Stage::Delivered | Stage::InQueue))
+            .map(|s| s.message)
+            .collect()
+    }
+
+    fn kept(&self, run_id: &str) -> Option<Kept> {
+        let text = std::fs::read(self.unread_file(run_id)).ok()?;
+        serde_json::from_slice(&text)
+            .inspect_err(|e| tracing::warn!(run_id, error = %e, "unread messages cannot be read"))
+            .ok()
+    }
+
+    /// The texts Captain's ended run may not have dealt with, oldest first.
+    pub fn maybe_unread(&self, run_id: &str) -> Vec<String> {
+        let kept = self.kept(run_id).unwrap_or_default();
+        let sent = kept.sent.into_iter().map(|s| s.message);
+        sent.chain(kept.queued).map(|m| m.text).collect()
+    }
+
+    /// What `run`, which an earlier daemon ran, had not read when that daemon stopped.
+    pub(super) async fn left_unread(&self, run: &Run, idle: bool) -> Vec<Queued> {
+        let Some(kept) = self.kept(&run.id) else {
+            return Vec::new();
+        };
+        let (log, _) = self.log_tail(run, None).await;
+        let left: Vec<Queued> = kept
+            .sent
+            .into_iter()
+            .filter(|s| !self.dealt_with(run, &log, s, idle))
+            .map(|s| s.message)
+            .chain(kept.queued)
+            .collect();
+        if !left.is_empty() {
+            tracing::info!(run_id = run.id, n = left.len(), "messages it had not read");
+        }
+        left
+    }
+
+    /// `messages` are with another run now, or with Captain.
+    pub(super) fn passed_on(&self, run_id: &str) {
+        let _ = std::fs::remove_file(self.unread_file(run_id));
+    }
+}

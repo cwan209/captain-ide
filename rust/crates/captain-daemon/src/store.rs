@@ -96,7 +96,8 @@ impl Store {
         f: impl FnOnce(&mut Core, &Ctx) -> Result<CommandOutput<R>, CaptainError>,
     ) -> Result<R, CaptainError> {
         let mut core = self.lock();
-        let out = f(core.as_mut().ok_or_else(closed)?, ctx)?;
+        let out = f(core.as_mut().ok_or_else(closed)?, ctx)
+            .inspect_err(|e| self.rt.disk.note_error(e))?;
         // Still under the lock: the bus then carries batches in seq order, which subscribers that
         // resume with sinceSeq rely on.
         if !ctx.dry_run {
