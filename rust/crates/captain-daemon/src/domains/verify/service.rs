@@ -611,19 +611,29 @@ impl Verify {
         let task_id = task_id.to_owned();
         let run_id = run_id.to_owned();
         tokio::spawn(async move {
-            if let Err(err) = me.settle_inner(&task_id, panel, &run_id).await {
-                tracing::error!(task = task_id, error = %err, "acting on a verdict failed");
-                me.not_checked(&task_id, Failed::ToFinish, &err);
+            match me.settle_inner(&task_id, panel, &run_id).await {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(err) => {
+                    tracing::error!(task = task_id, error = %err, "acting on a verdict failed");
+                    if !me.not_checked(&task_id, Failed::ToFinish, &err) {
+                        // The disk is full, say: the next daemon judges it on the saved panel.
+                        return;
+                    }
+                }
             }
+            // A new panel started in its place has its own entry; that one stays.
+            me.saved.done(&task_id, panel);
         });
     }
 
+    /// False: the panel has not answered yet, or was dealt with already.
     async fn settle_inner(
         self: &Arc<Self>,
         task_id: &str,
         panel: u64,
         run_id: &str,
-    ) -> Result<(), CaptainError> {
+    ) -> Result<bool, CaptainError> {
         self.stop_quietly(run_id).await;
         let flight = {
             let mut st = self.lock();
@@ -633,13 +643,11 @@ impl Verify {
                     st.in_flight.remove(task_id);
                     p
                 }
-                _ => return Ok(()),
+                _ => return Ok(false),
             }
         };
-        let out = self.act_on(task_id, flight).await;
-        // A new panel started in its place has its own entry; that one stays.
-        self.saved.done(task_id, panel);
-        out
+        self.act_on(task_id, flight).await?;
+        Ok(true)
     }
 
     /// The whole panel has answered: check the worktree, retry once if needed, else judge.

@@ -276,7 +276,7 @@ pub fn run_foreground(config: DaemonConfig) -> Result<i32, CaptainError> {
         .thread_name("captaind")
         .build()
         .map_err(|e| CaptainError::new(ErrorCode::Internal, format!("tokio runtime: {e}")))?;
-    runtime.block_on(async move {
+    let end = runtime.block_on(async move {
         let rt = Runtime::new(config, Clock::system())?;
         let shutdown = rt.shutdown.clone();
         tokio::spawn(async move {
@@ -287,7 +287,7 @@ pub fn run_foreground(config: DaemonConfig) -> Result<i32, CaptainError> {
         });
         let Some(bound) = Daemon::bind(&rt).await? else {
             tracing::info!("another daemon is running; exiting");
-            return Ok(0);
+            return Ok::<_, CaptainError>(End::Exit);
         };
         // The socket is ours: say which process serves it, so `capi daemon stop` can stop a
         // daemon that launchd does not manage (one run in the foreground).
@@ -311,8 +311,35 @@ pub fn run_foreground(config: DaemonConfig) -> Result<i32, CaptainError> {
         }
         outcome?;
         drop(pid_file);
-        Ok(0)
+        Ok(if rt.disk.restarts() {
+            End::StartAgain
+        } else {
+            End::Exit
+        })
+    })?;
+    drop(runtime);
+    Ok(match end {
+        End::Exit => 0,
+        End::StartAgain => start_again(),
     })
+}
+
+enum End {
+    Exit,
+    StartAgain,
+}
+
+/// Becomes a new daemon, in the same process, so also one that nothing watches over. Returns only
+/// when that failed, with the exit code that has launchd start one.
+fn start_again() -> i32 {
+    use std::os::unix::process::CommandExt as _;
+    let err = std::env::current_exe().map(|exe| {
+        std::process::Command::new(exe)
+            .args(std::env::args_os().skip(1))
+            .exec()
+    });
+    tracing::error!(?err, "could not start again");
+    75
 }
 
 /// `$CAPTAIN_HOME/captaind.pid`, removed when the daemon stops, unless a later daemon wrote its own.
@@ -437,6 +464,11 @@ pub fn assemble(rt: &Arc<Runtime>) -> Result<(Daemon, Arc<Store>), CaptainError>
         Arc::clone(rt),
         Arc::clone(&store),
         crate::domains::backup::BackupOptions::from_config(&rt.config),
+    ));
+    // Not in safe mode: it restarts the daemon, and that is for the person to do there.
+    daemon.add_background(crate::domains::disk::Disk::new(
+        Arc::clone(rt),
+        Arc::clone(&store),
     ));
     // Also in safe mode: the person can still read and edit tasks, answer asks and read code,
     // and the reply style policy keeps checking (as in TS).
