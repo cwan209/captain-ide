@@ -165,7 +165,8 @@ fn a_diagram_shrinks_or_turns_to_fit_a_narrow_window(cx: &mut TestAppContext) {
         })
     };
     let wide = drawn(cx, 1280.);
-    let narrow = drawn(cx, 880.);
+    // Below 1080 px the cards sit above the chat, so only a very narrow window squeezes it.
+    let narrow = drawn(cx, 480.);
     assert!(wide.width > wide.height, "{wide:?}");
     assert!(narrow.height > narrow.width, "{narrow:?}");
 }

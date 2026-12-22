@@ -11,7 +11,7 @@ use crate::views::Call;
 use crate::{t, tf};
 
 /// How the daemon marks a command that asks to leave the sandbox (`approval.rs`).
-const OUTSIDE_SANDBOX: &str = "⚠ OUTSIDE SANDBOX · ";
+pub(super) const OUTSIDE_SANDBOX: &str = "⚠ OUTSIDE SANDBOX · ";
 /// The daemon ends a permission it can no longer decide in Captain with this line
 /// (protocol `ANSWER_IN_TERMINAL`).
 pub const ANSWER_IN_TERMINAL: &str = "Answer it in the run's terminal.";
@@ -321,13 +321,13 @@ fn lead(r: &verdict::Report, a: &Ask, stopped: bool) -> Vec<String> {
     let todo = match (r.unsure, accepts(a)) {
         (true, true) => t!(
             "没有哪条没过，只是查不了。要不要就这样接受，由你定。",
-            "Nothing failed; it just couldn't be checked. Accept it as is, or say what to do."
+            "Nothing failed; it just couldn't be checked. Accept it as is, or say what to change."
         ),
         (false, true) => t!(
-            "可以就这样接受，也可以回答说要怎么改。",
-            "Accept it as is, or answer with what to change."
+            "可以就这样接受，也可以说要怎么改。",
+            "Accept it as is, or say what to change."
         ),
-        (_, false) => t!("回答说要怎么改。", "Answer with what to change."),
+        (_, false) => t!("说说要怎么改。", "Say what to change."),
     };
     let todo = if stopped {
         tf!(
@@ -476,7 +476,9 @@ fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
         )
     };
     // Beside offered answers, "Answer" read as one more of them (Mac mini 12/22).
-    let own = if a.options.is_empty() {
+    let own = if kind == Kind::VerifyFail {
+        t!("说要怎么改…", "Say what to change…")
+    } else if a.options.is_empty() {
         t!("回答", "Answer")
     } else {
         t!("自己写…", "Write your own…")

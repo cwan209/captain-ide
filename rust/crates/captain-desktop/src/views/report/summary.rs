@@ -28,11 +28,11 @@ pub fn shares(t: &Totals) -> Vec<Share> {
         .collect()
 }
 
-/// The headline: `墙钟 14m05s · agent 22m · 7 个运行 · 1.2M→35k tokens · ~$0.84`.
+/// The headline: `总时长 14m05s · agent 22m · 7 个运行 · 1.2M→35k tokens · ~$0.84`.
 #[must_use]
 pub fn headline(t: &Totals) -> Vec<String> {
     let mut out = vec![
-        tf!("墙钟 {}", "wall clock {}", dur(t.wall_ms)),
+        tf!("总时长 {}", "total time {}", dur(t.wall_ms)),
         format!("agent {}", dur(t.agent_ms())),
         tf!("{} 个运行", "{} runs", t.runs),
     ];

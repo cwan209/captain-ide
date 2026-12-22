@@ -67,7 +67,7 @@ fn figures_leave_idle_out_of_working_time() {
     let f = figures(&report());
     let vals: Vec<_> = f.iter().map(|x| x.value.as_str()).collect();
     assert_eq!(vals, ["4m52s", "3m50s", "~$0.11", "3.3M→35.6k"]);
-    assert_eq!(f[1].sub, "另有空闲 5m00s（多是等子任务）");
+    assert_eq!(f[1].sub, "各 agent 另有空闲共 5m00s（多是等子任务）");
     assert_eq!(f[0].sub, "3 个运行");
 }
 

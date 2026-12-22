@@ -46,7 +46,7 @@ describe.skipIf(IMPL === 'ts' || !realDaemonAvailable())(
       const [a, b, c] = [await sub('A'), await sub('B'), await sub('C')];
       await w.capJson`task block ${a.id} ${c.id}`;
       const plan = await w.capJson<{ markdown: string }>`plan show ${root.id}`;
-      expect(plan.markdown).toContain('one draft PR per task below');
+      expect(plan.markdown).toContain('One draft PR per task below');
 
       const { task: now } = await w.capJson<{ task: Task }>`task get ${root.id}`;
       await w.capJson`plan approve ${root.id} --expect-version ${now.version}`;
@@ -117,12 +117,11 @@ describe.skipIf(IMPL === 'ts' || !realDaemonAvailable())(
       });
       const numbers = new Map(creates.map((x, i) => [flag(x, '--head'), i + 1]));
       const n = (t: Task) => numbers.get(`captain/${t.id}`) ?? 0;
-      const shown = (state: 'OPEN' | 'MERGED') =>
-        w.github?.set([pr(a, n(a), state), pr(b, n(b), 'OPEN'), pr(c, n(c), 'OPEN')]);
       await w.capJson`source add gh-mine --kind github-pr`;
-      shown('OPEN');
+      w.github?.set([]);
       await w.capJson`source poll gh-mine`;
-      shown('MERGED');
+      // Merged before any poll saw it open (Mac mini 12/22): it is asked for by name.
+      w.github?.set([pr(a, n(a), 'MERGED'), pr(b, n(b), 'OPEN'), pr(c, n(c), 'OPEN')]);
       await w.capJson`source poll gh-mine`;
       await until('the stacked PR to follow', async () =>
         (await notes(w, c.id)).some((x) => x.includes('The PR below was merged')),

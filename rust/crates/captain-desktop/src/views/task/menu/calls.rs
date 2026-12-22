@@ -109,6 +109,12 @@ pub fn confirm(d: &Data, n: &Node, item: Item) -> Option<Confirm> {
     } else {
         String::new()
     };
+    // The store does not know archived subtasks, so `kids` leaves them out; a delete does not.
+    let archived = if kids > 0 || n.parent_id.is_none() {
+        t!("已归档的子任务也会一起删掉。", "Archived subtasks go too. ")
+    } else {
+        ""
+    };
     match item {
         Item::Stop => ask(
             tf!(
@@ -149,8 +155,8 @@ pub fn confirm(d: &Data, n: &Node, item: Item) -> Option<Confirm> {
         ),
         Item::Delete => Some(Confirm {
             text: tf!(
-                "彻底删除{what}{stops}？不能恢复。",
-                "Delete {what}{stops} for good? This cannot be undone."
+                "彻底删除{what}{stops}？{archived}不能恢复。",
+                "Delete {what}{stops} for good? {archived}This cannot be undone."
             ),
             button: t!("彻底删除", "Delete for good"),
             // With live runs the daemon refuses the dry run; the runs are stopped first anyway.

@@ -11,7 +11,9 @@ use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClickEvent, Div, ElementId, Keystroke, SharedString, Stateful, Window, div};
+use gpui_kit::{
+    AnyView, App, ClickEvent, Div, ElementId, Keystroke, SharedString, Stateful, Window, div,
+};
 
 use super::tone::Tone;
 use crate::t;
@@ -112,6 +114,12 @@ pub fn with_keys(
                 .key_binding(Some(keys.clone()))
                 .build(window, cx)
         })
+}
+
+/// The tooltip of a line that may be cut short: all of it.
+pub fn whole(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let text = text.into();
+    move |window, cx| Tooltip::new(text.clone()).build(window, cx)
 }
 
 /// A bordered block on the surface colour.

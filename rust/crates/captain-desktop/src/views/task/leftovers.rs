@@ -5,7 +5,7 @@
 
 use captain_protocol::CaptainError;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::menu::calls::Call;
 use crate::store::model::Data;
@@ -37,9 +37,22 @@ impl Left {
 /// What the daemon refused to throw away; `None` when `e` is some other failure.
 #[must_use]
 pub fn of(e: &CaptainError, d: &Data) -> Option<Vec<Left>> {
+    let mut left = parse(e.body.data.as_ref()?);
+    for l in &mut left {
+        if let Some(n) = d.node(&l.task_id) {
+            l.title.clone_from(&n.title);
+        }
+    }
+    (!left.is_empty()).then_some(left)
+}
+
+/// The `dirtyWorktrees` of a refusal or of a delete's dry run. The caller knows the titles; a task
+/// it does not find is an archived one, which the store leaves out.
+#[must_use]
+pub fn parse(v: &Value) -> Vec<Left> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
-    struct Refusal {
+    struct Lost {
         dirty_worktrees: Vec<Dirty>,
     }
     #[derive(Deserialize)]
@@ -48,21 +61,19 @@ pub fn of(e: &CaptainError, d: &Data) -> Option<Vec<Left>> {
         task_id: String,
         files: Vec<String>,
     }
-    let r = Refusal::deserialize(e.body.data.as_ref()?).ok()?;
-    let left: Vec<Left> = r
-        .dirty_worktrees
-        .into_iter()
-        .map(|w| Left {
-            title: d.node(&w.task_id).map_or_else(
-                // The store leaves archived tasks out.
-                || t!("已归档的子任务", "An archived subtask").to_owned(),
-                |n| n.title.clone(),
-            ),
-            task_id: w.task_id,
-            files: w.files,
-        })
-        .collect();
-    (!left.is_empty()).then_some(left)
+    Lost::deserialize(v).map_or_else(
+        |_| Vec::new(),
+        |l| {
+            l.dirty_worktrees
+                .into_iter()
+                .map(|w| Left {
+                    task_id: w.task_id,
+                    title: t!("已归档的子任务", "An archived subtask").to_owned(),
+                    files: w.files,
+                })
+                .collect()
+        },
+    )
 }
 
 /// The dialog's words for the refused `call`.

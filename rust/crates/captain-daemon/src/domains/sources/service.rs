@@ -9,6 +9,7 @@ use std::time::Duration;
 use captain_core::domains::sources::{
     ObserveParams, ObservedChange, ObservedItem, PollFailedParams, SourceRef,
 };
+use captain_core::domains::wiki::ArtifactListParams;
 use captain_core::{AddSourceParams, ItemState, SetSourceParams, Source, SourceState};
 use captain_protocol::{CaptainError, ErrorCode};
 use futures_util::FutureExt;
@@ -21,6 +22,7 @@ use super::github_pr::{self, Config, PrItem};
 use super::pr_status::{PrResult, Sighting, pr_key_of, pr_result};
 use crate::domain::{BoxFuture, Call};
 use crate::domains::git::cmd::{GhOptions, run_gh};
+use crate::domains::subscriptions::pr_links::prs_in;
 use crate::runtime::Runtime;
 use crate::store::Store;
 
@@ -220,13 +222,18 @@ impl Sources {
         source: Source,
         dry_run: bool,
     ) -> Result<PollOutcome, CaptainError> {
-        let cfg = Config::parse(&Value::Object(source.config.clone()))
+        let mut cfg = Config::parse(&Value::Object(source.config.clone()))
             .map_err(|e| invalid_config(source.kind.as_str(), &e))?;
         let prev: BTreeMap<String, ItemState> = self.store.query(|c| c.source_items(&source.id))?;
         let previous: Vec<(String, Value)> = prev
             .iter()
             .map(|(k, v)| (k.clone(), v.snapshot.clone()))
             .collect();
+        if cfg.mine {
+            let unseen = self.store.query(subtask_prs)?;
+            cfg.prs
+                .extend(unseen.into_iter().filter(|k| !prev.contains_key(k)));
+        }
         let (args, input) = github_pr::gh_request(&cfg, &previous);
         let out = tokio::time::timeout(self.poll_timeout, (self.gh)(args, input))
             .await
@@ -328,4 +335,30 @@ impl Sources {
             .command_as("system", |c, ctx| c.source_poll_failed(ctx, &p))?
             .source)
     }
+}
+
+/// PRs of trees with one PR per subtask, which are asked for by name until a poll has seen them: one
+/// merged before that is never in "my open PRs", and the PR stacked on it would stay behind (Mac
+/// mini 12/22).
+fn subtask_prs(c: &captain_core::Core) -> Result<Vec<String>, CaptainError> {
+    let prs = c.artifact_list(&ArtifactListParams {
+        kind: Some("pr".into()),
+        ..ArtifactListParams::default()
+    })?;
+    if prs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tasks = c.task_nodes()?;
+    let own = |task: &str| {
+        let parent = tasks.get(task).and_then(|t| t.task.parent_id.as_deref());
+        parent
+            .and_then(|p| tasks.get(p))
+            .is_some_and(|p| p.task.pr_per_subtask == Some(true))
+    };
+    Ok(prs
+        .iter()
+        .filter(|a| own(&a.task_id))
+        .flat_map(|a| prs_in(&a.ref_))
+        .map(|(key, _)| key)
+        .collect())
 }

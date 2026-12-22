@@ -12,6 +12,8 @@ pub const ACCEPT: &str = "Accept as is";
 /// Columns the lead and a criterion may take before they are cut (a CJK character is two).
 const LEAD: usize = 180;
 const CHECK: usize = 150;
+/// One that holds needs no more than its name; verifiers explain it at length all the same.
+const HOLDS: usize = 70;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Mark {
@@ -75,10 +77,42 @@ pub fn read(body: &str) -> Report {
         && count(Mark::Fail) == 0
         && !text.contains("Goal not reached")
         && score.is_some_and(|(p, n)| p + unchecked == n);
+    if score == Some((count(Mark::Pass), r.checks.len())) && !text.contains("Goal not reached") {
+        tally(&mut r);
+    }
     r.score = score
         .filter(|_| r.checks.is_empty())
         .map(|(p, n)| tf!("{n} 条完成条件里 {p} 条通过。", "{p} of {n} criteria hold."));
     r
+}
+
+/// Counts instead of the verifier's own sentence, when the lines account for the whole score: it
+/// gave the reason its line gives again, or said "no test passes" for one that failed (real
+/// Claude, Mac mini 12/22). The sentence stays with the evidence.
+fn tally(r: &mut Report) {
+    let count = |m| r.checks.iter().filter(|c| c.mark == m).count();
+    let (n, failed, unchecked) = (r.checks.len(), count(Mark::Fail), count(Mark::Unchecked));
+    let lead = match (failed, unchecked) {
+        (0, 0) => return,
+        (0, u) => tf!(
+            "{n} 条里有 {u} 条没查成。",
+            "{u} of {n} criteria could not be checked."
+        ),
+        (f, 0) => tf!("{n} 条里有 {f} 条没过。", "{f} of {n} criteria failed."),
+        (f, u) => tf!(
+            "{n} 条里有 {f} 条没过，{u} 条没查成。",
+            "{f} of {n} criteria failed, {u} could not be checked."
+        ),
+    };
+    let said = std::mem::replace(&mut r.lead, lead);
+    // A cut text is there whole already.
+    if !said.is_empty() && !r.details.contains(said.trim_end_matches('…')) {
+        r.details = if r.details.is_empty() {
+            said
+        } else {
+            format!("{said}\n\n{}", r.details)
+        };
+    }
 }
 
 /// `(2/3)`, the first in `s`.
@@ -126,7 +160,7 @@ fn structured(text: &str) -> Option<Report> {
     let lead = lead.join(" ").trim().to_owned();
     let (short, mut cut) = clip(&lead, LEAD);
     for c in &mut checks {
-        let (text, was_cut) = clip(&c.text, CHECK);
+        let (text, was_cut) = clip(&c.text, if c.mark == Mark::Pass { HOLDS } else { CHECK });
         c.text = text;
         cut |= was_cut;
     }

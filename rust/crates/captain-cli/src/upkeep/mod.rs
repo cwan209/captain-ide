@@ -44,22 +44,34 @@ pub fn probe_daemon(env: &Env) -> bool {
 }
 
 /// One call to the daemon this environment points at.
-pub fn call_daemon(env: &Env, method: &str) -> Result<Value, CaptainError> {
+pub fn call_daemon(env: &Env, method: &str, params: &Value) -> Result<Value, CaptainError> {
     let conn = Connection::connect(&ClientOptions::from_env(env)?)?;
-    conn.call(method, &json!({}), &CallOptions::default())
+    conn.call(method, params, &CallOptions::default())
 }
 
-/// Live runs, 0 when no daemon answers (an update then has nothing to interrupt).
+/// Runs an update would interrupt, 0 when no daemon answers (it then has nothing to interrupt).
+///
+/// Not `system.status`'s `liveRuns`: that counts Captain's own session, which stays open all day,
+/// so an update that waited for 0 was refused forever (Luke 12/22).
 #[must_use]
 pub fn live_runs(env: &Env) -> usize {
     if !probe_daemon(env) {
         return 0;
     }
-    call_daemon(env, "system.status")
-        .ok()
-        .and_then(|s| s.get("liveRuns").and_then(Value::as_u64))
-        .and_then(|n| usize::try_from(n).ok())
-        .unwrap_or(0)
+    call_daemon(env, "run.list", &json!({"live": true, "limit": 500}))
+        .map_or(0, |page| interrupted_by_update(&page))
+}
+
+/// Captain at its prompt loses nothing in a restart: the daemon resumes its session. Answering, it
+/// counts like any other run.
+fn interrupted_by_update(page: &Value) -> usize {
+    let idle_captain = |r: &Value| {
+        r.get("role").and_then(Value::as_str) == Some("captain")
+            && r.get("state").and_then(Value::as_str) == Some("idle")
+    };
+    page.get("items")
+        .and_then(Value::as_array)
+        .map_or(0, |runs| runs.iter().filter(|r| !idle_captain(r)).count())
 }
 
 pub const DAEMON_USAGE: &str =
@@ -374,5 +386,22 @@ mod tests {
         private_dir(&logs).unwrap();
         let mode = std::fs::metadata(&logs).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700);
+    }
+
+    #[test]
+    fn an_update_waits_for_agents_but_not_for_an_idle_captain() {
+        let count = |runs: Value| interrupted_by_update(&json!({ "items": runs }));
+        let run = |role: &str, state: &str| json!({"role": role, "state": state});
+        assert_eq!(count(json!([])), 0);
+        assert_eq!(count(json!([run("captain", "idle")])), 0);
+        assert_eq!(count(json!([run("captain", "working")])), 1);
+        assert_eq!(
+            count(json!([
+                run("captain", "idle"),
+                run("worker", "idle"),
+                run("leader", "working")
+            ])),
+            2
+        );
     }
 }

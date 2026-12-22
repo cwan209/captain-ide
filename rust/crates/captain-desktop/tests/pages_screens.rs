@@ -108,7 +108,7 @@ mod pages {
         run.go(cx, Route::Home);
         run.shot(cx, "h-01-home");
         run.line(cx, "key y");
-        run.label(cx, "id:asks-notice", "再按一次 Y 确认");
+        run.label(cx, "id:ask-a_1-again", "再按一次 Y 确认");
         run.shot(cx, "h-02-allow-armed");
         run.line(cx, "key y");
         run.label(cx, "id:asks-notice", "允许：已发出");

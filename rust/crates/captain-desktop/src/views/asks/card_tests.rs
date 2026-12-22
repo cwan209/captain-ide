@@ -159,8 +159,8 @@ fn each_kind_gets_its_buttons_and_daemon_text_reads_in_chinese() {
         ]
     );
     assert_eq!(cs[0].buttons[0].act, Act::OpenPlan("t_1".into()));
-    assert_eq!(cs[0].body, vec!["计划草稿「写示例」等你审。".to_owned()]);
-    assert_eq!(cs[1].body, ["tests failed", "回答说要怎么改。"]);
+    assert_eq!(cs[0].body, vec!["看过、批准后才开始运行。".to_owned()]);
+    assert_eq!(cs[1].body, ["tests failed", "说说要怎么改。"]);
     assert!(cs[1].buttons[1].twice());
     assert!(!cs[2].body[0].contains("r_1"), "{:?}", cs[2].body);
     assert_eq!((cs[3].title.as_str(), cs[3].path.len()), ("Captain", 0));
@@ -211,7 +211,10 @@ fn a_worker_that_stops_after_a_failed_check_shares_its_card() {
     let c = &cs[0];
     assert_eq!((c.kind, keys(c).as_str()), (Kind::VerifyFail, "atx"));
     assert!(c.body[1].starts_with("worker 也停下来了"), "{:?}", c.body);
-    assert_eq!(c.details, "worker 最后说：\n缺一个密钥。\n\nexit 1");
+    assert_eq!(
+        c.details,
+        "worker 最后说：\n缺一个密钥。\n\n页面打不开。\n\nexit 1"
+    );
     let close = Some(Call::new("ask.dismiss", json!({"id": "a_3"})));
     for b in &c.buttons[1..] {
         assert!(matches!(&b.act, Act::Call(s) if s.after == close), "{b:?}");
@@ -397,6 +400,11 @@ fn only_a_command_leaving_the_sandbox_can_be_allowed_for_the_task() {
         card(&d, a)
     };
     assert_eq!(keys(&of("a_1")), "ytn");
+    // Only Captain's mark is put in words: the purpose and the command stay as written.
+    assert_eq!(
+        of("a_1").body.concat(),
+        "⚠ 能改到任务文件夹以外的东西：Clear the cache\n\nuv cache clean"
+    );
     let Act::Call(send) = &of("a_1").buttons[1].act else {
         panic!("a call")
     };

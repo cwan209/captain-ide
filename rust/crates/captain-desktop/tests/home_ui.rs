@@ -59,7 +59,7 @@ fn captain_panel_titles_its_state_beside_the_cards(cx: &mut TestAppContext) {
     app.window(cx, |w, _| {
         assert_eq!(
             w.find("captain-title").label(),
-            Some("Captain ○ 空闲 opus · ctx 12%")
+            Some("Captain ○ 空闲 opus · 上下文 12%")
         );
         // Captain is in the middle; the cards are in the column to its right.
         let captain = w.find("captain-input").bounds();
@@ -534,4 +534,18 @@ fn a_name_in_a_captain_message_opens_what_it_names(cx: &mut TestAppContext) {
         cx.opened_url().as_deref(),
         Some("https://github.com/acme/site/pull/12")
     );
+}
+
+/// Mac mini 12/22: at 900 px the chat beside the cards was a strip a few words wide.
+#[gpui_kit::test]
+fn a_narrow_window_puts_the_cards_above_the_chat(cx: &mut TestAppContext) {
+    let app = support::open_wide(cx, support::sample(), 900.);
+    app.window(cx, |w, _| {
+        let cards = w.find("home-needs-you").bounds();
+        let chat = w.find("captain-title").bounds();
+        let input = w.find("captain-input").bounds();
+        assert!(chat.top() >= cards.bottom(), "{chat:?} vs {cards:?}");
+        assert!(chat.size.width >= gpui_kit::px(500.), "{:?}", chat.size);
+        assert!(input.bottom() <= gpui_kit::px(820.), "{input:?}");
+    });
 }

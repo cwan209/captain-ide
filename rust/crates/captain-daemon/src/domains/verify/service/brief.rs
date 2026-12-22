@@ -86,11 +86,20 @@ impl Verify {
         .collect::<Vec<_>>()
         .join("\n");
         let older = base_sha.map(findings::older_failures);
+        let count = findings::listed(&task.acceptance).map(|n| {
+            let total = if person.is_empty() {
+                format!("--total is {n}")
+            } else {
+                format!("--total is {n}, plus one for each thing the person asked for")
+            };
+            format!("The task lists {n} acceptance criteria: {total}. An item with several parts is one criterion and one line; it holds only when all its parts do.")
+        });
         let report = [
             "## Report",
             // Mac mini 12/17: a verifier judged a sentence of the brief ("exactly once") as a
             // criterion and returned partial four times. Only the acceptance criteria count.
-            "Count the acceptance criteria: only the items the task lists as its acceptance criteria, plus what the person asked for in their own words where this brief quotes them. The rest of the brief is context, not something to judge: instructions in it are not criteria and get no line and no place in the count. For each, decide from what you read whether it holds. Then run exactly once:",
+            "Count the acceptance criteria: only the items the task lists as its acceptance criteria, plus what the person asked for in their own words where this brief quotes them. The rest of the brief is context, not something to judge: instructions in it are not criteria and get no line and no place in the count. For each, decide from what you read whether it holds, then run the command below exactly once.",
+            count.as_deref().unwrap_or_default(),
             "`capi verdict record --result <pass|partial|fail> --passed <criteria met> --total <criteria> --summary '<summary>'`",
             findings::SHAPE,
             findings::UNCHECKED,

@@ -68,6 +68,31 @@ fn asks_win_then_options_then_verifiers_then_idle_leaves() {
 }
 
 #[test]
+fn a_parent_is_idle_once_nothing_below_it_works() {
+    let top = node("top", "running", 1);
+    let mut kid = node("kid", "running", 0);
+    kid.parent_id = Some("top".into());
+    let mut d = Data {
+        nodes: vec![top.clone(), kid],
+        ..Data::default()
+    };
+    d.runs.extend([
+        run("r_top", "top", "leader", "idle"),
+        run("r_kid", "kid", "worker", "working"),
+    ]);
+    assert_eq!(Status::of(&d, &top), Status::Running);
+    if let Some(r) = d.runs.get_mut("r_kid") {
+        r.state = "idle".into();
+    }
+    assert_eq!(Status::of(&d, &top), Status::Idle);
+    // The leader's own turn counts too.
+    if let Some(r) = d.runs.get_mut("r_top") {
+        r.agent_status = Some("working".into());
+    }
+    assert_eq!(Status::of(&d, &top), Status::Running);
+}
+
+#[test]
 fn an_agent_at_work_never_reads_idle_or_draft() {
     let draft = node("d", "draft", 0);
     let leaf = node("leaf", "running", 0);

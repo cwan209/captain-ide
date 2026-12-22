@@ -131,8 +131,16 @@ fn keys_answer_the_current_card_and_allow_needs_two_presses(cx: &mut TestAppCont
     app.window(cx, |w, cx| w.press("y", cx));
     assert!(app.calls(cx).is_empty());
     app.window(cx, |w, _| {
-        assert_eq!(w.find("asks-notice").label(), Some("再按一次 Y 确认"));
+        assert!(w.try_find("ask-a_1-again").is_none());
+        assert_eq!(w.find("ask-a_9-again").label(), Some("再按一次 Y 确认"));
     });
+    // Long after, the same key is a first press again (Mac mini 12/22).
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(7));
+    cx.run_until_parked();
+    app.window(cx, |w, _| assert!(w.try_find("ask-a_9-again").is_none()));
+    app.window(cx, |w, cx| w.press("y", cx));
+    assert!(app.calls(cx).is_empty());
     app.window(cx, |w, cx| w.press("y", cx));
     let calls = app.calls(cx);
     assert_eq!(
@@ -271,7 +279,7 @@ fn a_failed_check_reads_line_by_line_and_unfolds(cx: &mut TestAppContext) {
     app.window(cx, |w, _| {
         assert_eq!(
             w.find("ask-a_v-details").label(),
-            Some("retry.rs 里没有计数")
+            Some("重试没有上限。\n\nretry.rs 里没有计数")
         );
     });
     app.window(cx, |w, cx| w.click("ask-a_v-0", cx));

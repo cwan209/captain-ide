@@ -18,7 +18,6 @@ use super::body;
 use super::card::{self, Act, Card, Kind, Send, TextKind};
 use super::keys::{self, Press};
 use super::texts::Texts;
-use super::verdict;
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
@@ -56,6 +55,8 @@ pub struct Cards {
     current: Option<String>,
     /// A key that needs two presses, pressed once on this card.
     armed: Option<(String, char)>,
+    /// Counts the first presses, so an old one's timer leaves a newer one alone.
+    armings: usize,
     /// Cards whose folded text is shown.
     unfolded: HashSet<String>,
     texts: Texts,
@@ -86,6 +87,7 @@ impl Cards {
             focus: cx.focus_handle(),
             current: None,
             armed: None,
+            armings: 0,
             unfolded: HashSet::new(),
             texts: Texts::default(),
             _subs: subs,
@@ -183,7 +185,6 @@ impl Cards {
         ) {
             Press::Ignore => {
                 if self.armed.take().is_some() {
-                    self.notice = None;
                     cx.notify();
                 }
                 return;
@@ -192,17 +193,7 @@ impl Cards {
                 self.current = Some(id);
                 self.armed = None;
             }
-            Press::Arm { ask_id, key } => {
-                self.notice = Some((
-                    tf!(
-                        "再按一次 {} 确认",
-                        "Press {} again to confirm",
-                        key.to_ascii_uppercase()
-                    ),
-                    false,
-                ));
-                self.armed = Some((ask_id, key));
-            }
+            Press::Arm { ask_id, key } => self.arm(ask_id, key, cx),
             Press::Run { card, button } => {
                 self.armed = None;
                 if let Some(c) = cards.get(card)
@@ -214,6 +205,33 @@ impl Cards {
         }
         cx.stop_propagation();
         cx.notify();
+    }
+
+    /// The first of two presses. It lapses when the hint to press again goes: a key pressed much
+    /// later is a new first press, not the answer (Mac mini 12/22).
+    fn arm(&mut self, ask_id: String, key: char, cx: &mut Context<Self>) {
+        self.armed = Some((ask_id, key));
+        self.armings += 1;
+        let this_one = self.armings;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(NOTICE_FOR).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.armings == this_one && this.armed.take().is_some() {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// "Press Y again" when that is what card `id` waits for.
+    fn again(&self, id: &str) -> Option<String> {
+        let (_, key) = self.armed.as_ref().filter(|(a, _)| a == id)?;
+        Some(tf!(
+            "再按一次 {} 确认",
+            "Press {} again to confirm",
+            key.to_ascii_uppercase()
+        ))
     }
 
     fn send(&mut self, send: Send, then: Option<Route>, cx: &mut Context<Self>) {
@@ -394,7 +412,17 @@ impl Cards {
         for (i, b) in c.buttons.iter().enumerate() {
             buttons = buttons.child(Self::button(c, i, b, tips, cx));
         }
-        buttons
+        // Here and at the card's top: under all the cards it was off the screen when they were
+        // taller than the window (Mac mini 12/22).
+        buttons.children(self.again(&c.ask_id).map(|text| {
+            div()
+                .id(SharedString::from(format!("ask-{}-again", c.ask_id)))
+                .test_support()
+                .aria_label(SharedString::from(text.clone()))
+                .self_center()
+                .text_sm()
+                .child(text)
+        }))
     }
 
     fn card_element(
@@ -407,10 +435,9 @@ impl Cards {
     ) -> AnyElement {
         let id = c.ask_id.clone();
         let pick = id.clone();
-        // The whole title, on its own line unless it is a word or two beside the heading (Luke
-        // 12/22: a cut title said nothing about which task it was). The parents may be cut.
-        let beside = c.path.is_empty() && !verdict::clip(&c.title, 24).1;
-        let (beside, title) = if beside {
+        // The whole title, on its own line (Luke 12/22: a cut title said nothing about which task
+        // it was; beside the heading the key hint cut even a short one). The parents may be cut.
+        let (beside, title) = if c.task_id.is_none() {
             (c.title.clone(), None)
         } else {
             (c.path.join(" › "), Some(c.title.clone()))
@@ -491,7 +518,9 @@ impl Cards {
                             .text_color(Tone::Muted.hsla(cx))
                             .child(beside),
                     )
-                    .when(current && keys, |h| h.child(key_hint(&id, cx))),
+                    .when(current && keys, |h| {
+                        h.child(key_hint(&id, self.again(&id), cx))
+                    }),
             )
             .children(title.map(|t| {
                 div()
@@ -574,17 +603,23 @@ impl Focusable for Cards {
     }
 }
 
-/// Says the keys act on this card. It keeps its width; the path beside it gives way.
-fn key_hint(id: &str, cx: &mut Context<Cards>) -> impl IntoElement {
+/// Says the keys act on this card, or that one waits to be pressed `again`. It keeps its width; the
+/// path beside it gives way.
+fn key_hint(id: &str, again: Option<String>, cx: &mut Context<Cards>) -> impl IntoElement {
+    let armed = again.is_some();
+    let text = again.unwrap_or_else(|| {
+        t!(
+            "⌨ 按键作用在这张卡 · ] 换下一张",
+            "⌨ Keys act on this card · ] next card"
+        )
+        .to_owned()
+    });
     div()
         .id(SharedString::from(format!("ask-{id}-current")))
         .test_support()
         .aria_label(t!("按键作用在这张卡", "Keys act on this card"))
         .flex_none()
         .text_xs()
-        .text_color(Tone::Muted.hsla(cx))
-        .child(t!(
-            "⌨ 按键作用在这张卡 · ] 换下一张",
-            "⌨ Keys act on this card · ] next card"
-        ))
+        .text_color(if armed { Tone::Text } else { Tone::Muted }.hsla(cx))
+        .child(text)
 }

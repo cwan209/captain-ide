@@ -56,7 +56,7 @@ pub fn task_news(what: &str, intent: &str, actor: &str, by: &str) -> String {
     }
     if intent == "blocked" && actor.starts_with("run:") {
         return format!(
-            "Task {what} is now blocked (by {by}): it is not done. The person gets the worker's reason on a card in Needs you: do not ask them about it again."
+            "Task {what} is now blocked (by {by}): it is not done. The person gets the worker's reason on a card in Needs you: do not ask them about it again or retell it. If a permission was denied, they denied it themselves. No reply needed."
         );
     }
     format!("Task {what} is now {intent} (by {by}).")
@@ -97,6 +97,7 @@ mod tests {
         let agent = task_news("t_1 \"x\"", "blocked", "run:r_1", "run r_1");
         assert!(agent.contains("is now blocked (by run r_1): it is not done"));
         assert!(agent.contains("do not ask them about it again"));
+        assert!(agent.contains("they denied it themselves"), "{agent}");
         let done = task_news("t_1 \"x\"", "done", "run:r_1", "run r_1");
         assert_eq!(done, "Task t_1 \"x\" is now done (by run r_1).");
     }

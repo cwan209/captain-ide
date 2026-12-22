@@ -7,9 +7,14 @@
 use std::ops::Range;
 
 /// Whole lines `plan.get` writes, and what the page shows instead.
-const LABELS: [(&str, &str); 4] = [
-    ("## Plan", "## 计划"),                         // lang: as-is
-    ("## Tasks", "## 任务"),                        // lang: as-is
+const LABELS: [(&str, &str); 6] = [
+    ("## Plan", "## 计划"),        // lang: as-is
+    ("## Tasks", "## 任务"),       // lang: as-is
+    ("## Pull requests", "## PR"), // lang: as-is
+    (
+        "_One draft PR per task below, each based on the task it comes after, or on the default branch. The plan as a whole opens no PR._", // lang: as-is
+        "_下面每个任务各开一个草稿 PR：有先后的叠在前一个任务的 PR 上，其余对默认分支。整个计划自己不开 PR。_", // lang: as-is
+    ),
     ("**Done when**", "**完成条件**"),              // lang: as-is
     ("_No plan prose yet._", "_还没有计划说明。_"), // lang: as-is
 ];

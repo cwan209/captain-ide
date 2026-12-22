@@ -113,7 +113,7 @@ fn shares_and_headline() {
     assert_eq!(
         headline(t),
         [
-            "墙钟 6m00s",
+            "总时长 6m00s",
             "agent 2m00s",
             "2 个运行",
             "1.0k→2.0k tokens",
