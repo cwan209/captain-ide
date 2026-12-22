@@ -178,6 +178,16 @@ function firstInLine(ticket: string): boolean {
   return true;
 }
 
+/** How many live processes stand in line for an exclusive lock. */
+export function waitingFor(ex: Exclusive, root = defaultRoot()): number {
+  const queue = join(resolve(root), 'slots', `${ex}.queue`);
+  if (!existsSync(queue)) return 0;
+  return readdirSync(queue).filter((name) => {
+    const waiter = readLock(join(queue, name));
+    return waiter !== undefined && alive(waiter.pid);
+  }).length;
+}
+
 /** The label captain-cli's upkeep gives a Captain home that is not ~/.captain. */
 export function launchdLabel(home: string): string {
   const name =
