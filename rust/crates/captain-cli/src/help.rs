@@ -86,6 +86,11 @@ const fn perm_name(p: Perm) -> &'static str {
 }
 
 #[must_use]
+pub fn starts_with(path: &[&str], words: &[String]) -> bool {
+    words.len() <= path.len() && path.iter().zip(words).all(|(p, w)| p == w)
+}
+
+#[must_use]
 pub fn help_text(table: &CommandTable, local: &[LocalCommandInfo], words: &[String]) -> String {
     let cmds = table.under(words);
     let mut lines = vec![
@@ -110,14 +115,17 @@ pub fn help_text(table: &CommandTable, local: &[LocalCommandInfo], words: &[Stri
     }
     if words.is_empty() {
         lines.push(String::new());
-        for l in local {
-            lines.push(format!("  {}\n      {}", l.usage, l.summary));
-        }
+    }
+    // `capi help task` left out `capi task open`, and `capi help doctor` listed nothing.
+    for l in local.iter().filter(|l| starts_with(l.path, words)) {
+        lines.push(format!("  {}\n      {}", l.usage, l.summary));
+    }
+    if words.is_empty() {
         lines.extend(
             [
                 "",
                 "Global options: --json (envelope {ok,data}|{ok:false,error}), --help, --dry-run, --yes,",
-                "  --idempotency-key <k>, --fields a,b, --params <json>.",
+                "  --idempotency-key <k>, --fields a,b (of listed rows), --params <json>.",
                 "Exit codes: 0 ok, 2 usage, 3 not found, 4 conflict, 5 forbidden, 6 daemon unavailable,",
                 "  7 invalid params, 8 timed out (resume with the cursor), 9 needs --yes.",
             ]

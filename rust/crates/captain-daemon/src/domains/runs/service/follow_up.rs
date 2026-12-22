@@ -13,7 +13,7 @@ use captain_adapters::Origin;
 use captain_core::domains::runs::RunListParams;
 use captain_core::domains::tasks::SetLeaderParams;
 use captain_core::{Run, RunRole, RunState, Task, TaskIntent, TaskPhase};
-use captain_protocol::{CaptainError, ErrorCode};
+use captain_protocol::CaptainError;
 
 use super::{Runs, conflict, lock, task_brief};
 use crate::domains::git::worktrees::CatchUp;
@@ -215,11 +215,7 @@ impl Runs {
         origin: Origin,
     ) -> Result<(), CaptainError> {
         if self.opts.safe_mode {
-            return Err(CaptainError::new(
-                ErrorCode::DaemonUnavailable,
-                "daemon is in safe mode after repeated crashes: it starts no runs",
-            )
-            .with_hint("read its log in ~/.captain/logs, then `capi daemon restart`"));
+            return Err(crate::dispatch::safe_mode(&self.rt().config));
         }
         let mut note = note(task, prev.role, origin, text);
         if !finished(task.intent)

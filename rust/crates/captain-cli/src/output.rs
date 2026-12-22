@@ -1,11 +1,15 @@
 //! What `capi` prints (TECH_DESIGN §10.3): the JSON envelope for agents, a plain YAML-like form for
 //! people. Same shapes as the TS `capi` (`packages/cli/src/output.ts`).
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::io::Write;
 
 use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::{Map, Value, json};
+
+use crate::args::usage;
+use crate::commands::Command;
 
 pub fn print_result(out: &mut dyn Write, data: &Value, as_json: bool, fields: Option<&[String]>) {
     let shown = match fields {
@@ -34,7 +38,66 @@ pub fn print_error(out: &mut dyn Write, err: &mut dyn Write, e: &CaptainError, a
     for i in issues_of(e.body.data.as_ref()) {
         let _ = writeln!(text, "  - {i}");
     }
-    let _ = err.write_all(text.as_bytes());
+    let _ = err.write_all(clean(&text).as_bytes());
+}
+
+/// Text a task, an agent or a web page wrote can hold terminal codes, and printing them would run
+/// them: colours, a cleared screen, a changed window title (exploratory testing 12/22). They show
+/// as U+FFFD; `--json` output escapes them already.
+fn clean(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .chars()
+        .map(|c| match c {
+            '\n' | '\t' => c,
+            c if c.is_control() => char::REPLACEMENT_CHARACTER,
+            c => c,
+        })
+        .collect()
+}
+
+/// Makes every text in a result safe to print for a person.
+pub fn printable(v: &mut Value) {
+    match v {
+        Value::String(s) if s.chars().any(char::is_control) => *s = clean(s),
+        Value::Array(a) => a.iter_mut().for_each(printable),
+        Value::Object(m) => m.values_mut().for_each(printable),
+        _ => {}
+    }
+}
+
+/// Every property name anywhere in a schema.
+fn property_names<'a>(schema: &'a Value, out: &mut BTreeSet<&'a str>) {
+    match schema {
+        Value::Object(m) => {
+            if let Some(Value::Object(p)) = m.get("properties") {
+                out.extend(p.keys().map(String::as_str));
+            }
+            m.values().for_each(|v| property_names(v, out));
+        }
+        Value::Array(a) => a.iter().for_each(|v| property_names(v, out)),
+        _ => {}
+    }
+}
+
+/// Checks `--fields` against what the method can answer: a name it never has was ignored without a
+/// word. All wrong is an error; some wrong gets a note, so a script that has worked goes on.
+pub fn check_fields(cmd: &Command, fields: &[String]) -> Result<Option<String>, CaptainError> {
+    let mut known = BTreeSet::new();
+    property_names(&cmd.spec.result, &mut known);
+    let wrong: Vec<&str> = fields
+        .iter()
+        .map(String::as_str)
+        .filter(|f| !known.contains(f))
+        .collect();
+    if wrong.is_empty() || known.is_empty() {
+        return Ok(None);
+    }
+    let what = format!("{} has no field {}", cmd.method, wrong.join(", "));
+    if wrong.len() < fields.len() {
+        return Ok(Some(format!("note: {what}")));
+    }
+    let known: Vec<&str> = known.into_iter().collect();
+    Err(usage(what).with_hint(format!("fields: {}", known.join(", "))))
 }
 
 /// What to do next, for a result an agent tends to mishandle: on stderr, so `--json` output stays
@@ -212,6 +275,37 @@ mod tests {
             human(&v, ""),
             "task:\n  id: t_1\n  tags: (none)\n  note: \"a\\nb\"\n  n: 3\n  x: -\nitems:\n  - a: 1\n  - s"
         );
+    }
+
+    #[test]
+    fn terminal_codes_in_a_text_are_not_run() {
+        let mut v = json!({"items": [{"title": "\u{1b}[31mred\u{7}\u{9b}"}], "n": "a\r\nb\t中"});
+        printable(&mut v);
+        assert_eq!(
+            v,
+            json!({"items": [{"title": "\u{fffd}[31mred\u{fffd}\u{fffd}"}], "n": "a\nb\t中"})
+        );
+    }
+
+    #[test]
+    fn a_field_nothing_has_is_an_error() {
+        let api = captain_protocol::Api::get().unwrap();
+        let cmd = Command {
+            path: vec!["task".into(), "get".into()],
+            method: "task.get".into(),
+            spec: api.method("task.get").unwrap(),
+        };
+        let check =
+            |f: &[&str]| check_fields(&cmd, &f.iter().map(|s| (*s).into()).collect::<Vec<_>>());
+        assert_eq!(check(&["title", "id"]).unwrap(), None);
+        assert_eq!(check(&[]).unwrap(), None);
+        assert_eq!(
+            check(&["title", "nope"]).unwrap().unwrap(),
+            "note: task.get has no field nope"
+        );
+        let e = check(&["nope"]).unwrap_err();
+        assert_eq!(e.code(), ErrorCode::Usage);
+        assert!(e.body.hint.unwrap().contains("title"));
     }
 
     #[test]
