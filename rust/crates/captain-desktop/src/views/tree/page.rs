@@ -5,7 +5,6 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use captain_client::Env;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyView, App, Context, Entity, Focusable as _, SharedString, Subscription, TestSupportExt as _,
@@ -15,16 +14,13 @@ use gpui_kit::{
 use super::layout::Metrics;
 use super::view::{MenuHook, TreeEvent, TreeView};
 use crate::app::nav::{self, Moved};
-use crate::app::routes::{Route, TaskTab};
+use crate::app::routes::Route;
 use crate::store::Changed;
 use crate::ui::menu::Pick;
 use crate::ui::tone::Tone;
-use crate::views::settings::{Settings, browser, config_path};
-use crate::views::task::editor;
-use crate::views::task::forms_view::{Send, open_child, open_edit, open_pick, open_rerun};
-use crate::views::task::menu::Item;
-use crate::views::task::menu::calls::{self, Action, Call, Form};
-use crate::views::task::run;
+use crate::views::settings::browser;
+use crate::views::sidebar::menu::{self, Say};
+use crate::views::task::menu::{Item, calls};
 
 /// How long a success notice stays, as on Home.
 const NOTICE_FOR: std::time::Duration = std::time::Duration::from_secs(6);
@@ -148,9 +144,7 @@ impl TreePage {
     }
 }
 
-/// What a picked menu entry does, as on the task page: daemon calls go through line P's shared
-/// runner, forms and pickers open here as dialogs, the browser opens in place, the trial tab is the
-/// task page's.
+/// A picked menu entry does what it does in the sidebar; how it went shows on this page.
 fn run_item(
     page: &WeakEntity<TreePage>,
     task: &str,
@@ -158,65 +152,15 @@ fn run_item(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let store = nav::store(cx);
-    let data = store.read(cx).data().clone();
-    let (Some(n), Some(item)) = (data.node(task).cloned(), Item::from_id(item)) else {
+    let Some(item) = Item::from_id(item) else {
         return;
     };
-    let sender = page.clone();
-    let send: Send = Rc::new(move |calls, _, cx| run_calls(&sender, calls, cx));
-    match calls::action(&data, &n, item) {
-        Action::Calls(list) => run_calls(page, list, cx),
-        Action::OpenBrowser => open_browser(page, task, cx),
-        Action::OpenEditor => {
-            let opening = editor::open(&nav::store(cx), task, None, None, cx);
-            let page = page.clone();
-            cx.spawn(async move |cx| {
-                let notice = opening.await;
-                let _ = page.update(cx, |p, cx| p.set_notice(notice, cx));
-            })
-            .detach();
-        }
-        Action::Form(Form::Rerun) => open_rerun(&data, &n, send, window, cx),
-        Action::Form(Form::Child) => open_child(&n, send, window, cx),
-        Action::Form(Form::Edit) => open_edit(&n, send, window, cx),
-        Action::Pick(pick) => open_pick(&data, &n, pick, send, window, cx),
-        Action::OpenTrial => nav::go(
-            Route::Task {
-                id: task.to_owned(),
-                tab: TaskTab::Trial,
-            },
-            cx,
-        ),
-        Action::Nothing => {}
-    }
-}
-
-fn run_calls(page: &WeakEntity<TreePage>, calls: Vec<Call>, cx: &mut App) {
-    let task = run::run(&nav::store(cx), calls, cx);
     let page = page.clone();
-    cx.spawn(async move |cx| {
-        if let Some(notice) = task.await {
-            let _ = page.update(cx, |p, cx| p.set_notice(notice, cx));
-        }
-    })
-    .detach();
-}
-
-/// The tree's Chrome window, as the task page opens it; with Chrome headless, why not.
-fn open_browser(page: &WeakEntity<TreePage>, task: &str, cx: &mut App) {
-    let home = Env::from_process().captain_home();
-    match browser::open(&Settings::load(&config_path(&home)), task, "") {
-        browser::Open::Call(c) => {
-            let wait = (browser::opening().to_owned(), Tone::Muted);
-            let _ = page.update(cx, |p, cx| p.set_notice(wait, cx));
-            let call = Call::new(c.method, c.params, browser::opened());
-            run_calls(page, vec![call], cx);
-        }
-        browser::Open::Headless(why) => {
-            let _ = page.update(cx, |p, cx| p.set_notice((why, Tone::Muted), cx));
-        }
-    }
+    let say: Say = Rc::new(move |text, failed, cx| {
+        let tone = if failed { Tone::NeedsYou } else { Tone::Muted };
+        let _ = page.update(cx, |p, cx| p.set_notice((text, tone), cx));
+    });
+    menu::pick(&say, &nav::store(cx), task, item, window, cx);
 }
 
 impl Render for TreePage {

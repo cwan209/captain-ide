@@ -1,8 +1,8 @@
 //! A finished tree goes out as a pull request (§19.3, #105; Luke 12/17: "open it automatically").
 //! When a top-level task becomes done and its newest verdict is a pass, the daemon pushes the tree's
 //! integration branch `captain/<root>` to `origin` and opens a draft PR from it to the default
-//! branch, with the person's own git and gh logins. Leaders and workers cannot: a leader is locked
-//! read-only, and a worker's branch is only one part of the tree. Anything that fails becomes an ask.
+//! branch, with the person's own git and gh logins. A worker whose task calls for a PR asks for it
+//! earlier with `task.openPr` (`ship/open_pr.rs`). Anything that fails becomes an ask.
 //! With no PR host (no origin, or one on this disk), the tree lands on the default branch instead
 //! (`land.rs`, #347).
 
@@ -21,13 +21,16 @@ use super::integration::finished;
 use super::land::{Landing, has_no_origin, land};
 use super::worktrees::{Worktrees, branch_of};
 use crate::bus::Subscription;
-use crate::domain::{BoxFuture, Domain, Registry};
+use crate::config::DaemonConfig;
+use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::subscriptions::pr_links::record_pr;
 use crate::domains::workspace_config::{self, PullRequestMode};
 use crate::events::Committed;
 use crate::run_control::short_id;
 use crate::runtime::Runtime;
 use crate::store::Store;
+
+mod open_pr;
 
 static PR_URL: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+").ok());
@@ -37,6 +40,14 @@ fn pr_url(text: &str) -> Option<String> {
         .as_ref()
         .and_then(|r| r.find(text))
         .map(|m| m.as_str().to_owned())
+}
+
+struct NewPr<'a> {
+    branch: &'a str,
+    base: &'a str,
+    title: &'a str,
+    body: &'a str,
+    draft: bool,
 }
 
 pub struct ShipTrees {
@@ -53,6 +64,19 @@ impl std::fmt::Debug for ShipTrees {
     }
 }
 
+/// Whether a passed tree's PR opens by itself, and how: `CAPTAIN_AUTO_PR` (off in test mode unless
+/// =1), then config.json `git.pullRequest`.
+#[must_use]
+pub fn auto_pr(config: &DaemonConfig) -> PullRequestMode {
+    if !config.flag("CAPTAIN_AUTO_PR") {
+        return PullRequestMode::Off;
+    }
+    workspace_config::load(&config.home)
+        .git
+        .pull_request
+        .unwrap_or_default()
+}
+
 impl ShipTrees {
     #[must_use]
     pub fn new(rt: Arc<Runtime>, store: Arc<Store>, worktrees: Arc<Worktrees>) -> Arc<Self> {
@@ -65,19 +89,8 @@ impl ShipTrees {
         })
     }
 
-    /// `CAPTAIN_AUTO_PR` (off in test mode unless =1), then config.json `git.pullRequest`.
-    fn mode(&self) -> PullRequestMode {
-        if !self.rt.config.flag("CAPTAIN_AUTO_PR") {
-            return PullRequestMode::Off;
-        }
-        workspace_config::load(&self.rt.config.home)
-            .git
-            .pull_request
-            .unwrap_or_default()
-    }
-
     pub async fn ship(&self, root_id: &str) -> Result<Option<String>, CaptainError> {
-        let mode = self.mode();
+        let mode = auto_pr(&self.rt.config);
         if mode == PullRequestMode::Off {
             return Ok(None);
         }
@@ -119,17 +132,10 @@ impl ShipTrees {
         mode: PullRequestMode,
     ) -> Result<Option<String>, CaptainError> {
         let repo_p = Path::new(repo);
-        let opts = self.worktrees.git_options(repo_p);
         let branch = branch_of(&task.id);
         let default = self.worktrees.default_ref(repo_p).await;
         let base = default.strip_prefix("refs/heads/").unwrap_or(&default);
-        let ahead = Box::pin(git(
-            repo_p,
-            &["rev-list", "--count", &format!("{base}..{branch}")],
-            &opts,
-        ))
-        .await;
-        if ahead.code != 0 || ahead.stdout.trim() == "0" {
+        if !self.has_commits(repo_p, &branch, base).await {
             self.note(
                 &task.id,
                 format!("Nothing to open a PR for: {branch} has no commits beyond {base}."),
@@ -140,27 +146,71 @@ impl ShipTrees {
             self.landed(task, land(&self.worktrees, repo_p, &branch, base).await)?;
             return Ok(None);
         }
-        let push_opts = GitOptions {
-            network: true,
-            ..opts
-        };
-        let pushed = Box::pin(git(
-            repo_p,
-            &["push", "origin", &format!("{branch}:{branch}")],
-            &push_opts,
-        ))
-        .await;
-        if pushed.code != 0 {
-            self.ask(
-                task,
-                &format!(
-                    "Could not push {branch} to origin: {}",
-                    pushed.stderr.trim()
-                ),
-            )?;
+        if let Err(why) = self.push_branch(repo_p, &branch).await {
+            self.ask(task, &why)?;
             return Ok(None);
         }
         self.open_pr(task, repo_p, &branch, base, mode).await
+    }
+
+    async fn has_commits(&self, repo_p: &Path, branch: &str, base: &str) -> bool {
+        let range = format!("{base}..{branch}");
+        let ahead = Box::pin(git(
+            repo_p,
+            &["rev-list", "--count", &range],
+            &self.worktrees.git_options(repo_p),
+        ))
+        .await;
+        ahead.code == 0 && ahead.stdout.trim() != "0"
+    }
+
+    /// Never forced: commits on origin that the branch lacks make it fail, with git's reason.
+    async fn push_branch(&self, repo_p: &Path, branch: &str) -> Result<(), String> {
+        let opts = GitOptions {
+            network: true,
+            ..self.worktrees.git_options(repo_p)
+        };
+        let refspec = format!("{branch}:{branch}");
+        let pushed = Box::pin(git(repo_p, &["push", "origin", &refspec], &opts)).await;
+        if pushed.code == 0 {
+            return Ok(());
+        }
+        Err(format!(
+            "Could not push {branch} to origin: {}",
+            pushed.stderr.trim()
+        ))
+    }
+
+    /// The newest PR from `branch` in `state` (gh's `--state`).
+    async fn pr_of(&self, repo_p: &Path, branch: &str, state: &str) -> Option<String> {
+        let args = [
+            "pr", "list", "--head", branch, "--state", state, "--json", "url", "--limit", "1",
+        ];
+        let found = Box::pin(run_gh(&args, &self.gh(repo_p))).await;
+        (found.code == 0).then(|| pr_url(&found.stdout)).flatten()
+    }
+
+    fn gh<'a>(&self, repo_p: &'a Path) -> GhOptions<'a> {
+        GhOptions {
+            cwd: Some(repo_p),
+            git_pin: self.worktrees.git_options(repo_p).pin,
+            ..GhOptions::default()
+        }
+    }
+
+    async fn create_pr(&self, repo_p: &Path, pr: &NewPr<'_>) -> Result<String, String> {
+        let mut args = vec![
+            "pr", "create", "--head", pr.branch, "--base", pr.base, "--title", pr.title, "--body",
+            pr.body,
+        ];
+        if pr.draft {
+            args.push("--draft");
+        }
+        let created = Box::pin(run_gh(&args, &self.gh(repo_p))).await;
+        (created.code == 0)
+            .then(|| pr_url(&created.stdout))
+            .flatten()
+            .ok_or_else(|| created.stderr.trim().to_owned())
     }
 
     async fn open_pr(
@@ -171,21 +221,7 @@ impl ShipTrees {
         base: &str,
         mode: PullRequestMode,
     ) -> Result<Option<String>, CaptainError> {
-        let gh = GhOptions {
-            cwd: Some(repo_p),
-            git_pin: self.worktrees.git_options(repo_p).pin,
-            ..GhOptions::default()
-        };
-        let existing = Box::pin(run_gh(
-            &[
-                "pr", "list", "--head", branch, "--state", "all", "--json", "url", "--limit", "1",
-            ],
-            &gh,
-        ))
-        .await;
-        if existing.code == 0
-            && let Some(known) = pr_url(&existing.stdout)
-        {
+        if let Some(known) = self.pr_of(repo_p, branch, "all").await {
             self.note(
                 &task.id,
                 format!("Pushed {branch}; it already has a PR: {known}"),
@@ -194,52 +230,36 @@ impl ShipTrees {
             return Ok(Some(known));
         }
         let body = self.body(task)?;
-        let mut args = vec![
-            "pr",
-            "create",
-            "--head",
-            &branch,
-            "--base",
+        let new = NewPr {
+            branch,
             base,
-            "--title",
-            &task.title,
-            "--body",
-            &body,
-        ];
-        if mode == PullRequestMode::Draft {
-            args.push("--draft");
-        }
-        let created = Box::pin(run_gh(&args, &gh)).await;
-        let url = (created.code == 0)
-            .then(|| pr_url(&created.stdout))
-            .flatten();
-        let Some(url) = url else {
-            // An origin on this disk (a test setup, a bare repo) has no PRs: an ask about gh was
-            // noise (Mac mini 12/17), and stopping at the push left the default branch behind,
-            // so the next tree started from old code (#347). The tree lands locally instead.
-            if self.worktrees.local_origin_dir(repo_p).await.is_some() {
-                self.note(
-                    &task.id,
-                    format!("Pushed {branch} to origin, a local repository: no PR to open."),
+            title: &task.title,
+            body: &body,
+            draft: mode == PullRequestMode::Draft,
+        };
+        let url = match self.create_pr(repo_p, &new).await {
+            Ok(url) => url,
+            Err(why) => {
+                // An origin on this disk (a test setup, a bare repo) has no PRs: an ask about gh was
+                // noise (Mac mini 12/17), and stopping at the push left the default branch behind,
+                // so the next tree started from old code (#347). The tree lands locally instead.
+                if self.worktrees.local_origin_dir(repo_p).await.is_some() {
+                    self.note(
+                        &task.id,
+                        format!("Pushed {branch} to origin, a local repository: no PR to open."),
+                    )?;
+                    self.landed(task, land(&self.worktrees, repo_p, branch, base).await)?;
+                    return Ok(None);
+                }
+                self.ask(
+                    task,
+                    &format!("Pushed {branch}, but gh could not open a PR: {why}"),
                 )?;
-                self.landed(task, land(&self.worktrees, repo_p, branch, base).await)?;
                 return Ok(None);
             }
-            self.ask(
-                task,
-                &format!(
-                    "Pushed {branch}, but gh could not open a PR: {}",
-                    created.stderr.trim()
-                ),
-            )?;
-            return Ok(None);
         };
         // Same prefix as an attached PR, so the task's Links show it.
-        let draft = if mode == PullRequestMode::Draft {
-            ", draft"
-        } else {
-            ""
-        };
+        let draft = if new.draft { ", draft" } else { "" };
         self.note(
             &task.id,
             format!("PR attached (opened by Captain{draft}): {url}"),
@@ -249,12 +269,16 @@ impl ShipTrees {
         Ok(Some(url))
     }
 
+    /// The default PR text. A task still being worked on may carry an old failed verdict, which
+    /// says nothing about what the PR holds now.
     fn body(&self, task: &Task) -> Result<String, CaptainError> {
+        let passed = task.intent == TaskIntent::Done;
         let verdict = self
             .store
             .query(|c| c.verdict_list(&task.id))?
             .into_iter()
-            .next();
+            .next()
+            .filter(|_| passed);
         let tree = self.store.query(|c| {
             c.task_tree(&TaskTreeParams {
                 root_id: Some(task.id.clone()),
@@ -281,8 +305,13 @@ impl ShipTrees {
             },
             verdict.map_or_else(String::new, |v| format!("## Verification\n\n{}", v.summary)),
             format!(
-                "_Opened by Captain for task {} after its tree passed verification._",
-                short_id(&task.id)
+                "_Opened by Captain for task {} {}._",
+                short_id(&task.id),
+                if passed {
+                    "after its tree passed verification"
+                } else {
+                    "before its verification"
+                }
             ),
         ];
         Ok(parts
@@ -363,7 +392,12 @@ impl Domain for ShipTrees {
         "ship"
     }
 
-    fn register(self: Arc<Self>, _: &mut Registry) -> Result<(), CaptainError> {
+    fn register(self: Arc<Self>, reg: &mut Registry) -> Result<(), CaptainError> {
+        let me = Arc::clone(&self);
+        reg.method("task.openPr", move |p: open_pr::Params, _: Call| {
+            let me = Arc::clone(&me);
+            async move { me.open_for_worker(&p).await }
+        })?;
         Ok(())
     }
 

@@ -634,7 +634,8 @@ impl Captain {
         match self
             .deliver(Pending {
                 origin: Origin::System,
-                text: "Continue from the checkpoint above. Nothing new has arrived yet.".to_owned(),
+                // The desktop chat knows this by its first words (`HOUSEKEEPING` in its `quiet.rs`).
+                text: "Continue from the checkpoint above. Nothing new has arrived yet: unless another message came with this, answer with only \"ok\".".to_owned(),
             })
             .await
         {
@@ -729,8 +730,9 @@ impl Captain {
         };
         self.notify(
             Origin::System,
+            // The desktop chat knows this by its first words (`HOUSEKEEPING` in its `quiet.rs`).
             &format!(
-                "Checkpoint time ({why}). Run `capi captain checkpoint --note \"<what the next session must know that the task tree and asks don't say>\"`. After this turn a fresh session continues from it."
+                "Checkpoint time ({why}). Run `capi captain checkpoint --note \"<what the next session must know that the task tree and asks don't say>\"`. After this turn a fresh session continues from it. Answer whatever else came with this; otherwise answer with only \"ok\"."
             ),
         )
         .await;

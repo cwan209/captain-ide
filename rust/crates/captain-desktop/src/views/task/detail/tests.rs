@@ -109,7 +109,7 @@ fn deps_wave_run_cost_and_text() {
         [("t_2".to_owned(), "任务t_2".to_owned())]
     );
     // The batch joins the meta line; the cost is a tile, said once.
-    assert_eq!(x.meta, "批次 2 · 关键");
+    assert_eq!(x.meta, "批次 2 · 关键路径");
     let tile = |id: &str| {
         x.tiles
             .iter()
@@ -138,6 +138,10 @@ fn long_texts_fold() {
     assert!(!is_long(&"字".repeat(90), 4, 18));
     assert!(is_long(&"字".repeat(91), 4, 18));
     assert!(!is_long(&"字".repeat(80), 4, 44));
+    assert_eq!(
+        folded(&"saves both tags ".repeat(9), 4, 7),
+        "saves both tags saves both…"
+    );
     assert_eq!(folded("a\nb\nc\nd\ne", 4, 18), "a\nb\nc\nd…");
     assert_eq!(folded(&"字".repeat(80), 4, 18).chars().count(), 73);
 }

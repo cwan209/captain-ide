@@ -1,22 +1,35 @@
 //! Sends a menu action's calls through the store, one after another, for any page that shows the
-//! task menu (task page, tree diagram). The rules are [`super::sequence::Sequence`]'s.
+//! task menu. The rules are [`super::sequence::Sequence`]'s.
 
 use captain_client::CallOptions;
 use gpui_kit::{App, Entity, Task};
 
+use super::leftovers::{self, Left};
 use super::menu::calls::Call;
 use super::sequence::{Sequence, Step};
 use crate::store::Store;
 use crate::ui::tone::Tone;
 
-/// Resolves to the notice to show: the last success text in muted grey, or the failure as
-/// needs-you red; `None` when there is nothing to say.
-pub fn run(store: &Entity<Store>, calls: Vec<Call>, cx: &mut App) -> Task<Option<(String, Tone)>> {
+/// How the calls went.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome {
+    /// The last success text in muted grey, or the failure as needs-you red.
+    Notice(String, Tone),
+    /// The daemon refused this call because it would lose uncommitted work: ask first
+    /// (`leftovers_view::open`).
+    Leftovers(Vec<Left>, Call),
+    /// Nothing to say.
+    Quiet,
+}
+
+pub fn outcome(store: &Entity<Store>, calls: Vec<Call>, cx: &mut App) -> Task<Outcome> {
     let store = store.clone();
     cx.spawn(async move |cx| {
         let mut seq = Sequence::new(calls);
         loop {
-            let call = seq.next()?.clone();
+            let Some(call) = seq.next().cloned() else {
+                return Outcome::Quiet;
+            };
             let opts = CallOptions {
                 confirmed: call.confirmed,
                 dry_run: call.dry_run,
@@ -24,12 +37,31 @@ pub fn run(store: &Entity<Store>, calls: Vec<Call>, cx: &mut App) -> Task<Option
             };
             let task = store.update(cx, |s, cx| s.call(call.method, &call.params, &opts, cx));
             let reply = task.await;
+            if let Err(e) = &reply
+                && let Some(left) = store.update(cx, |s, _| leftovers::of(e, s.data()))
+            {
+                return Outcome::Leftovers(left, call);
+            }
             let (text, tone) = match seq.answer(reply.as_ref().map(|_| ())) {
                 Step::More => continue,
                 Step::Done(text) => (text, Tone::Muted),
                 Step::Failed(text) => (text, Tone::NeedsYou),
             };
-            return (!text.is_empty()).then_some((text, tone));
+            return if text.is_empty() {
+                Outcome::Quiet
+            } else {
+                Outcome::Notice(text, tone)
+            };
         }
+    })
+}
+
+/// [`outcome`] for calls that throw nothing away: the notice to show, if any.
+pub fn run(store: &Entity<Store>, calls: Vec<Call>, cx: &mut App) -> Task<Option<(String, Tone)>> {
+    let task = outcome(store, calls, cx);
+    cx.spawn(async move |_| match task.await {
+        Outcome::Notice(text, tone) => Some((text, tone)),
+        Outcome::Leftovers(_, call) => Some((leftovers::words(&call).title.into(), Tone::NeedsYou)),
+        Outcome::Quiet => None,
     })
 }

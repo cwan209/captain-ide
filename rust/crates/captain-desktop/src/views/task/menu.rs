@@ -33,11 +33,10 @@ pub enum Item {
     Cancel,
     Reopen,
     Archive,
-    ArchiveForce,
     Delete,
 }
 
-const ALL: [Item; 18] = [
+const ALL: [Item; 17] = [
     Item::Start,
     Item::Stop,
     Item::Rerun,
@@ -54,7 +53,6 @@ const ALL: [Item; 18] = [
     Item::Cancel,
     Item::Reopen,
     Item::Archive,
-    Item::ArchiveForce,
     Item::Delete,
 ];
 
@@ -81,10 +79,6 @@ impl Item {
             Self::Cancel => t!("取消任务", "Cancel task"),
             Self::Reopen => t!("重新打开", "Reopen"),
             Self::Archive => t!("归档…", "Archive…"),
-            Self::ArchiveForce => t!(
-                "归档，丢弃没提交的改动…",
-                "Archive, discarding uncommitted changes…"
-            ),
             Self::Delete => t!("删除…", "Delete…"),
         }
     }
@@ -110,7 +104,6 @@ impl Item {
             Self::Cancel => 'c',
             Self::Reopen => 'o',
             Self::Archive => 'a',
-            Self::ArchiveForce => 'f',
             Self::Delete => 'x',
         }
     }
@@ -135,7 +128,6 @@ impl Item {
             Self::Cancel => "cancel",
             Self::Reopen => "reopen",
             Self::Archive => "archive",
-            Self::ArchiveForce => "archive-force",
             Self::Delete => "delete",
         }
     }
@@ -159,14 +151,14 @@ impl Item {
             | Self::Editor => 0,
             Self::Child | Self::Edit | Self::Move | Self::Dep => 1,
             Self::Done | Self::Blocked | Self::Cancel | Self::Reopen => 2,
-            Self::Archive | Self::ArchiveForce | Self::Delete => 3,
+            Self::Archive | Self::Delete => 3,
         }
     }
 
     /// Drawn as a destructive entry; never preselected.
     #[must_use]
     pub const fn destructive(self) -> bool {
-        matches!(self, Self::Delete | Self::ArchiveForce)
+        matches!(self, Self::Delete)
     }
 
     /// What a draft can't do before its plan is approved (TUI `draft_hidden`).
@@ -271,7 +263,7 @@ pub fn entries(d: &Data, n: &Node) -> Vec<Entry> {
         }
         items.push(Item::Cancel);
     }
-    items.extend([Item::Archive, Item::ArchiveForce, Item::Delete]);
+    items.extend([Item::Archive, Item::Delete]);
     if n.phase == "draft" {
         items.retain(|i| !i.draft_hidden());
     }

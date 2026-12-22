@@ -892,7 +892,7 @@ CREATE TABLE branch_leases (       -- 任务分支的唯一持有者（§14.4、
 | 前提 | 子树里没有活跃 run（否则退出码 7 校验失败，加 `--stop-runs` 先停掉） | 同左；另外 UI 要求先归档再删除，CLI 要 `--yes` |
 | 界面 | 从首页、Needs you、任务树里消失；首页筛选“已归档”能看到并搜索 | 彻底消失 |
 | DB | 写 `archived_at`；子树里未回答的 ask 关掉（状态 `dismissed`）；订阅停用；分支租约释放 | 硬删除子树的所有行（见下） |
-| worktree | 删除（`git worktree remove`）。有未提交改动的拒绝并列出来，`--force` 才删 | 同左 |
+| worktree | 删除（`git worktree remove`）。未提交的改动存到 `refs/captain/saved/<task>`，恢复任务时放回 worktree，仍是未提交；分支在归档期间动过就改放到分支 `captain/<task>-saved-<sha>`。存不了的（worktree 里另有一个仓库、改过的 submodule）拒绝并列出来，`--force` 才丢（v2 12/22 改：原来一律拒绝） | 删除。有未提交改动的（包括归档时存下的）拒绝并列出来，`--force` 才删 |
 | 本地分支 `captain/<task>` | 保留（便宜，恢复后还要用） | 都保留；未合并的在摘要里列出。`--delete-branches` 才删（合并的、未合并的都删）。v2 12/19 改：原来合并的直接删，在 Luke 的真仓库里删分支失败留下了要处理的清理任务 |
 | run 日志、关键帧、settings 文件 | 保留（回放要用） | 删除 |
 | 浏览器 profile（§20.2） | 关掉浏览器，保留 profile | 删除 |
@@ -2676,6 +2676,10 @@ main ──●──────────────────────
   这是本地合并，不走 PR：子任务 PR 指向父分支那一步等 #105 再说。冲突就 `merge --abort`，父分支不动；然后（12/17 Luke：worker 遇到冲突要自己修，不是停下）把子任务从 done 退回 todo，记一条 `merge conflict:` 笔记，续上它上一个 worker 的会话（没有就新开一个），告诉它 `git merge <父分支>`、两边的改动都保留、提交、重跑检查、再交 verify；重新验证 PASS 后变 done，下一次合并就干净了。同一任务最多退回 `MAX_CONFLICT_FIXES`（2）次（数笔记，重启后也算），之后或非冲突的合并失败才发 `stuck` ask（leader 或人），同一对 HEAD 只报一次。给 worker 的消息里写明冲突归它解（角色提示里"冲突不要停"和"git merge 可以"由 #105 的 PR 154 改）。
 - `task_commits`：run 变 idle 或结束时扫它任务 worktree 的 `git rev-list --first-parent --no-merges <base_sha>..HEAD`；父任务因此只记自己的提交，不记合进来的子任务。
   `capi task commits <task>` 看分支、base、merged_sha 和提交。trailer（prepare-commit-msg）没做：要改仓库配置（worktreeConfig），先不动。
+- worker 自己开 PR（Luke 12/22，协议 1.40.0 `task.openPr`，`capi task pr`）：任务要求 PR 时，worker 让 daemon 推自己顶层任务的分支 `captain/<task>`
+  并开草稿 PR；再跑一次就把新提交推到同一个 PR。限制写在代码里：只有这个分支、对默认分支、不强推、子任务和试验变体不行；整树通过后自动开 PR 时沿用已有的那个。
+  不让 worker 直接用 `gh`：gh 是 Go 程序，在 macOS 上靠系统服务 trustd 验证书，沙箱挡住这个服务，所以报 TLS 错误；
+  放开它（`enableWeakerNetworkIsolation`）会给沙箱里所有命令多开一条外传通道，不开。
 - 顶层分支对 main 的 PR 由 leader 用 `gh pr create` 开（leader 锁死后仍放行）。`config.json` 里 `git.integration: "direct"` 退回 #58 的行为。
 
 **数据**

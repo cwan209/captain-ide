@@ -185,9 +185,9 @@ export async function runDesktopJourney(rec: Recorder, d: DesktopDeps): Promise<
     const newTask = {
       id: 'desktop-new-task',
       journey: JOURNEY,
-      title: 'Open New task (⌘N or the sidebar), fill it in, "直接跑", submit',
+      title: 'Open New task (⌘N or the sidebar), describe it, no plan, give it to Captain',
       expect:
-        'The app has left the New task form for the new task (its page, or a placeholder titled 任务), and the evidence shows `capi task tree` listing the title typed into the form.',
+        "The app is on Home, the Captain chat shows the description as the person's message, and the evidence shows `capi task tree` listing the title it names.",
     };
     const dr = driver;
     let taskTitle = '';
@@ -195,34 +195,32 @@ export async function runDesktopJourney(rec: Recorder, d: DesktopDeps): Promise<
       rec.skip(newTask, 'needs desktop-open');
     } else {
       await dr.send('key cmd-n');
-      if (!(await dr.waitFor('id:new-task-title', 3_000)) && (await dr.present('id:sidebar-new')))
+      if (
+        !(await dr.waitFor('id:new-task-description', 3_000)) &&
+        (await dr.present('id:sidebar-new'))
+      )
         await dr.send('click id:sidebar-new');
-      if (!(await dr.waitFor('id:new-task-title', 3_000))) {
+      if (!(await dr.waitFor('id:new-task-description', 3_000))) {
         rec.pending(newTask, 'neither ⌘N nor the sidebar opens the New task page yet (lines F/H)');
       } else {
         await rec.step(newTask, ['desktop-open'], async (ctx) => {
           const title = `Desktop smoke ${String(Date.now() % 100_000)}`;
           taskTitle = title;
-          await dr.must('click id:new-task-title');
-          await dr.must(`type ${title}`);
-          await dr.must('click id:mode-run');
-          if (await dr.present('id:repo-workspace')) await dr.must('click id:repo-workspace');
-          await dr.must('click id:new-task-brief');
-          await dr.must('type Reply with the single word done. Do not edit any file.');
-          await dr.must('click id:new-task-acceptance');
-          await dr.must('type The reply is the word done.');
+          await dr.must('click id:new-task-plan');
+          await dr.must('click id:new-task-description');
+          await dr.must(
+            `type One task titled "${title}": reply with the single word done, edit no file. Done when the reply is the word done.`,
+          );
           await dr.must('click id:new-task-submit');
-          // Leaving the form is the page's own success signal (it routes to the new task).
-          const deadline = Date.now() + 20_000;
-          while (await dr.present('id:new-task-title')) {
-            if (await dr.present('id:new-task-failure'))
-              throw new Error('the form shows new-task-failure');
-            if (Date.now() > deadline) throw new Error('still on the New task form after 20 s');
-            await new Promise((r) => setTimeout(r, 500));
+          // Captain makes the task in its own turn: a real model call, and maybe its first start.
+          const deadline = Date.now() + 180_000;
+          while (!(await d.capi(['task', 'tree'])).includes(title)) {
+            if (Date.now() > deadline)
+              throw new Error(`Captain made no task "${title}" within 180 s`);
+            await new Promise((r) => setTimeout(r, 2_000));
           }
           const tree = await d.capi(['task', 'tree']);
           ctx.note(`$ capi task tree\n${tree}`);
-          if (!tree.includes(title)) throw new Error(`capi task tree does not list "${title}"`);
         });
       }
     }

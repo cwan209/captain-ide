@@ -1,4 +1,4 @@
-// Issue #58: one git worktree per task, used as the run's cwd; archive refuses uncommitted work.
+// Issue #58: one git worktree per task, used as the run's cwd; archive keeps uncommitted work.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -41,18 +41,13 @@ describe.skipIf(!realDaemonAvailable())('git: a worktree per task', () => {
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 
-  test('archive refuses a worktree with uncommitted changes; --force removes it, the branch stays', async () => {
+  test('archive --force drops uncommitted changes with the worktree; the branch stays', async () => {
     const w = await world({ agents: { worker: 'edit-readme' } });
     const { task } = await w.capJson<{ task: Task }>`task new ${'A'}`;
     const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
     await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
     await w.cap`run stop ${run.id} --yes`;
     await w.capJson`wait --any ${run.id}:killed,exited --timeout 30s`;
-
-    const refused = await w.cap`task archive ${task.id}`;
-    expect(refused.code).toBe(5);
-    expect(refused.stdout + refused.stderr).toContain('uncommitted');
-    expect(existsSync(join(run.cwd, 'scratch.txt'))).toBe(true);
 
     const forced = await w.capJson<{
       archived: number;
@@ -63,6 +58,37 @@ describe.skipIf(!realDaemonAvailable())('git: a worktree per task', () => {
     expect(git(w.repo, 'show', `captain/${task.id}:README.md`)).toBe(task.id);
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
+  // Luke 12/22: the refusal ("1 worktree(s) have uncommitted changes … pass --force") left him
+  // stuck in the app. Rust daemon only: the TS packages are frozen.
+  test.skipIf(IMPL !== 'rust')(
+    'archive keeps uncommitted changes, unarchive brings them back, delete refuses to lose them',
+    async () => {
+      const w = await world({ agents: { worker: 'edit-readme' } });
+      const { task } = await w.capJson<{ task: Task }>`task new ${'A'}`;
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
+      await w.cap`run stop ${run.id} --yes`;
+      await w.capJson`wait --any ${run.id}:killed,exited --timeout 30s`;
+      const scratch = join(run.cwd, 'scratch.txt');
+      const text = readFileSync(scratch, 'utf8');
+
+      const archived = await w.capJson<{ archived: number }>`task archive ${task.id}`;
+      expect(archived.archived).toBe(1);
+      expect(existsSync(run.cwd)).toBe(false);
+      // Not on the branch: it would go out with the next push.
+      expect(git(w.repo, 'ls-tree', '--name-only', `captain/${task.id}`)).not.toContain('scratch');
+
+      const refused = await w.cap`task delete ${task.id} --yes`;
+      expect(refused.code).toBe(5);
+      expect(refused.stdout + refused.stderr).toContain('uncommitted');
+
+      await w.capJson`task unarchive ${task.id}`;
+      await expect.poll(() => existsSync(scratch), { timeout: 20_000 }).toBe(true);
+      expect(readFileSync(scratch, 'utf8')).toBe(text);
+      expect(git(run.cwd, 'status', '--porcelain')).toContain('?? scratch.txt');
+      expect((await checkInvariants(w)).violations).toEqual([]);
+    },
+  );
   // Rust daemon only: the TS packages are frozen.
   test.skipIf(IMPL !== 'rust')(
     'archive ignores untracked build caches like __pycache__ (#253)',

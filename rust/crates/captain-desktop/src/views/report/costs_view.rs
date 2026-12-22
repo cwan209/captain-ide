@@ -84,7 +84,7 @@ fn role_table(rows: &[RoleRow], cx: &App) -> AnyElement {
         .child(cell(NAME_W, t!("角色", "Role")).text_xs())
         .child(cell(NUM_W, t!("会话", "Sessions")).text_xs())
         .child(cell(NUM_W, t!("花费", "Cost")).text_xs())
-        .child(cell(NUM_W, t!("其中冷启动", "Cold starts")).text_xs())
+        .child(cell(NUM_W, t!("其中启动", "Starting")).text_xs())
         .child(cell(NUM_W, t!("其中缓存重写", "Rewrites")).text_xs());
     v_flex()
         .gap_1()
@@ -259,7 +259,7 @@ pub fn costs(r: &Report, open: &Open, tab: &Entity<ReportTab>, cx: &App) -> Opti
     }
     if let Some((usd, share)) = unused_total(r) {
         col = col
-            .child(heading(t!("带着但没用到的上下文", "Context carried and never used")))
+            .child(heading(t!("启动时带上、后来没用到的内容", "Loaded at the start, never used")))
             .child(muted(
                 tf!(
                     "{}（占总花费 {}）。没调用过的工具、一个 skill 都没用到的 skills 列表：每个会话启动时读一遍，之后每次请求再从缓存读一遍。各部分的 tokens 按文字长度估算，金额是从实际花费按价格比例分出来的，都是近似值。",

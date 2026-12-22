@@ -1,6 +1,8 @@
 //! The Needs-you cards as GPUI elements: each card's heading, task path, body and buttons, an
 //! input under a card for an answer or a reason to deny, and one line saying how the last call
-//! went. Home shows every card; a task page can show the ones of its tree (`only_root`).
+//! went. Home shows every card; a task page the ones of its task and those under it (`under`).
+
+use std::collections::HashSet;
 
 use captain_client::CallOptions;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -8,12 +10,14 @@ use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Div, Entity, FocusHandle, Focusable, KeyDownEvent, SharedString, Stateful,
-    Subscription, TestSupportExt as _, Window, div, px,
+    AnyElement, App, ClickEvent, Div, Entity, FocusHandle, Focusable, KeyDownEvent, SharedString,
+    Stateful, Subscription, TestSupportExt as _, Window, div, px, relative,
 };
 
+use super::body;
 use super::card::{self, Act, Card, Kind, Send, TextKind};
 use super::keys::{self, Press};
+use super::verdict;
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
@@ -36,31 +40,34 @@ struct Typing {
 #[allow(missing_debug_implementations)] // holds entities
 pub struct Cards {
     store: Entity<Store>,
-    /// Show only the asks of this main task's tree.
-    only_root: Option<String>,
+    /// Show only the asks of this task and the tasks under it, on that task's page.
+    under: Option<String>,
     typing: Option<Typing>,
     /// How the last call went: the text, and whether it failed.
     notice: Option<(String, bool)>,
     focus: FocusHandle,
     /// The card the keys act on; the first one when `None` or gone.
     current: Option<String>,
-    /// A `twice` key pressed once, on this card.
+    /// A key that needs two presses, pressed once on this card.
     armed: Option<(String, char)>,
+    /// Cards whose folded text is shown.
+    unfolded: HashSet<String>,
     _subs: Vec<Subscription>,
 }
 
 impl Cards {
-    pub fn new(only_root: Option<String>, cx: &mut Context<Self>) -> Self {
+    pub fn new(under: Option<String>, cx: &mut Context<Self>) -> Self {
         let store = nav::store(cx);
         let subs = vec![cx.observe(&store, |_, _, cx| cx.notify())];
         Self {
             store,
-            only_root,
+            under,
             typing: None,
             notice: None,
             focus: cx.focus_handle(),
             current: None,
             armed: None,
+            unfolded: HashSet::new(),
             _subs: subs,
         }
     }
@@ -70,12 +77,32 @@ impl Cards {
         let d = self.store.read(cx).data();
         card::cards(d)
             .into_iter()
-            .filter(|c| match (&self.only_root, &c.task_id) {
+            .filter(|c| match (&self.under, &c.task_id) {
                 (None, _) => true,
-                (Some(root), Some(t)) => d.root_of(t) == root,
+                // A plan waiting has its own bar on the task page.
+                (Some(top), Some(t)) => c.kind != Kind::PlanReview && d.is_under(t, top),
                 (Some(_), None) => false,
             })
             .collect()
+    }
+
+    /// The cards over a task's terminal, or nothing when it waits for nothing (Mac mini 12/22: a
+    /// task waiting for permission showed only Claude's own dialog, with no button of ours).
+    pub fn section(this: &Entity<Self>, cx: &App) -> Option<AnyElement> {
+        let me = this.read(cx);
+        let shows = me.notice.is_some() || !me.cards(cx).is_empty();
+        shows.then(|| {
+            div()
+                .id("task-asks")
+                .test_support()
+                .flex_none()
+                // The terminal under it stays readable when a card is long.
+                .max_h(relative(0.45))
+                .overflow_y_scroll()
+                .p_2()
+                .child(this.clone())
+                .into_any_element()
+        })
     }
 
     /// Runs what a button does.
@@ -118,7 +145,13 @@ impl Cards {
             self.armed.as_ref(),
             &ev.keystroke.key,
         ) {
-            Press::Ignore => return,
+            Press::Ignore => {
+                if self.armed.take().is_some() {
+                    self.notice = None;
+                    cx.notify();
+                }
+                return;
+            }
             Press::Next(id) => {
                 self.current = Some(id);
                 self.armed = None;
@@ -249,9 +282,17 @@ impl Cards {
     fn button(c: &Card, i: usize, b: &card::Button, cx: &mut Context<Self>) -> Stateful<Div> {
         let id = &c.ask_id;
         let (card, act) = (c.clone(), b.act.clone());
-        // A `twice` key says so.
         let key = b.key.to_ascii_uppercase();
-        let (tip, cap) = if b.twice {
+        let closes = matches!(&b.act, Act::Call(s) if s.call.method == "ask.dismiss");
+        let (tip, cap) = if closes {
+            (
+                t!(
+                    "关掉这张卡片，不回答；选中时连按两次",
+                    "Closes this card without an answer; press twice while selected"
+                ),
+                format!("{key} {key}"),
+            )
+        } else if b.twice() {
             (
                 t!(
                     "这张卡片选中时，连按两次",
@@ -272,7 +313,12 @@ impl Cards {
                 b.label.clone(),
                 cx,
             )
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+                // The second half of a double click: the card it was meant for may be gone and the
+                // next one's button under the pointer.
+                if ev.click_count() > 1 {
+                    return;
+                }
                 this.act(&card, &act, window, cx);
             })),
             tip,
@@ -283,18 +329,32 @@ impl Cards {
     /// `current` marks the card the keys act on, while the cards have the keys (`keys`).
     fn card_element(
         &self,
-        c: Card,
+        c: &Card,
         current: bool,
         keys: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = c.ask_id.clone();
         let pick = id.clone();
-        let mut path = c.path.clone();
-        path.push(c.title.clone());
+        // The whole title, on its own line unless it is a word or two beside the heading (Luke
+        // 12/22: a cut title said nothing about which task it was). The parents may be cut.
+        let beside = c.path.is_empty() && !verdict::clip(&c.title, 24).1;
+        let (beside, title) = if beside {
+            (c.title.clone(), None)
+        } else {
+            (c.path.join(" › "), Some(c.title.clone()))
+        };
+        let open = self.unfolded.contains(&id);
+        let toggled = id.clone();
+        let toggle = cx.listener(move |this, _: &ClickEvent, _, cx| {
+            if !this.unfolded.remove(&toggled) {
+                this.unfolded.insert(toggled.clone());
+            }
+            cx.notify();
+        });
         let mut buttons = h_flex().flex_wrap().gap_2().pt_1();
         for (i, b) in c.buttons.iter().enumerate() {
-            buttons = buttons.child(Self::button(&c, i, b, cx));
+            buttons = buttons.child(Self::button(c, i, b, cx));
         }
         let typing = self.typing.as_ref().filter(|t| t.ask_id == id).map(|t| {
             h_flex()
@@ -361,17 +421,21 @@ impl Cards {
                             .min_w_0()
                             .truncate()
                             .text_color(Tone::Muted.hsla(cx))
-                            .child(path.join(" › ")),
+                            .child(beside),
                     )
                     .when(current && keys, |h| h.child(key_hint(&id, cx))),
             )
-            .child(
-                v_flex()
-                    .id(SharedString::from(format!("ask-{id}-body")))
+            .children(title.map(|t| {
+                div()
+                    .id(SharedString::from(format!("ask-{id}-title")))
                     .test_support()
-                    .aria_label(SharedString::from(c.body.join("\n")))
-                    .children(c.body.into_iter().map(|l| div().text_sm().child(l))),
-            )
+                    .aria_label(SharedString::from(t.clone()))
+                    .text_sm()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .whitespace_normal()
+                    .child(t)
+            }))
+            .child(body::body(c, open, toggle, cx))
             .child(buttons)
             .children(typing)
             .into_any_element()
@@ -398,7 +462,7 @@ impl Render for Cards {
             .and_then(|c| cards.iter().position(|x| x.ask_id == c))
             .unwrap_or(0);
         let elements: Vec<AnyElement> = cards
-            .into_iter()
+            .iter()
             .enumerate()
             .map(|(i, c)| self.card_element(c, i == at, keys, cx))
             .collect();
@@ -410,7 +474,7 @@ impl Render for Cards {
             // Under the cards: a note appearing or going must not move the card under the pointer.
             .children(elements)
             .children(notice)
-            .when(empty, |l| {
+            .when(empty && self.under.is_none(), |l| {
                 l.child(
                     div()
                         .id("asks-empty")

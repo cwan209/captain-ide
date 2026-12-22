@@ -112,7 +112,11 @@ fn walk(d: &Dir, prefix: &str, depth: usize, open: &HashSet<String>, out: &mut V
 #[must_use]
 pub fn language(path: &str) -> Option<&'static str> {
     let name = path.rsplit('/').next().unwrap_or(path);
-    if name == "Dockerfile" {
+    // `Dockerfile.dev` and `Containerfile` are as common as the plain name.
+    if ["Dockerfile", "Containerfile"]
+        .iter()
+        .any(|n| name == *n || name.strip_prefix(n).is_some_and(|r| r.starts_with('.')))
+    {
         return Some("dockerfile");
     }
     if name == "Makefile" || name == "GNUmakefile" {
@@ -126,7 +130,12 @@ pub fn language(path: &str) -> Option<&'static str> {
         "js" | "mjs" | "cjs" | "jsx" => "javascript",
         "py" | "pyi" => "python",
         "go" => "go",
-        "json" | "jsonc" => "json",
+        "tf" | "tfvars" | "tofu" | "hcl" => "hcl",
+        "dockerfile" => "dockerfile",
+        "proto" => "proto",
+        "graphql" | "gql" => "graphql",
+        "xml" | "xsd" | "xsl" | "svg" | "plist" | "csproj" => "xml",
+        "json" | "jsonc" | "tfstate" | "ipynb" => "json",
         "toml" => "toml",
         "yaml" | "yml" => "yaml",
         "md" | "markdown" | "mdx" => "markdown",

@@ -9,9 +9,14 @@ use captain_desktop::app::routes::{Route, TaskTab};
 use captain_desktop::views::code::view::CodeView;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
-    AppContext as _, Context, TestAppContext, Window, WindowHandle, base::Root, px, size,
+    AppContext as _, Context, Entity, Global, TestAppContext, Window, WindowHandle, base::Root, px,
+    size,
 };
 use serde_json::{Value, json};
+
+/// The view under test, for asking it things no element shows.
+struct Shown(Entity<CodeView>);
+impl Global for Shown {}
 
 const PATCH: &str = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,2 @@\n keep\n-old\n+new\n";
 
@@ -54,6 +59,7 @@ fn open(cx: &mut TestAppContext, view: &'static str) -> (support::TestApp, Windo
         size(px(1000.), px(700.)),
         |window, cx: &mut Context<Root>| {
             let view = cx.new(|cx| CodeView::new("t_a", cx));
+            cx.set_global(Shown(view.clone()));
             Root::new(view, window, cx)
         },
     );
@@ -146,4 +152,36 @@ fn files_are_fetched_ahead_so_a_click_shows_the_diff_at_once(cx: &mut TestAppCon
     assert!(shown);
     cx.run_until_parked();
     with(cx, h, |w, _| assert!(w.try_find("code-diff").is_some()));
+}
+
+fn editor_target(cx: &mut TestAppContext) -> Option<(String, Option<u32>)> {
+    cx.update(|cx| cx.global::<Shown>().0.clone().read(cx).editor_target(cx))
+}
+
+#[gpui_kit::test]
+fn the_page_can_ask_which_file_to_open_in_the_editor(cx: &mut TestAppContext) {
+    let (_app, h) = open(cx, "tree");
+    assert_eq!(editor_target(cx), None);
+    with(cx, h, |w, cx| w.click(("code-row", 0usize), cx));
+    let (file, line) = editor_target(cx).unwrap();
+    assert_eq!(file, "src/a.rs");
+    assert!(line.is_some_and(|n| n >= 2), "{line:?}");
+    // The page has the one editor button; the diff keeps only its view switch.
+    with(cx, h, |w, _| assert!(w.try_find("code-editor").is_none()));
+}
+
+#[gpui_kit::test]
+fn both_diff_views_are_named_and_the_current_one_is_marked(cx: &mut TestAppContext) {
+    let (_app, h) = open(cx, "tree");
+    with(cx, h, |w, _| assert!(w.try_find("code-split").is_none()));
+    with(cx, h, |w, cx| w.click(("code-row", 0usize), cx));
+    with(cx, h, |w, _| {
+        assert_eq!(w.find("code-split").selected(), Some(true));
+        assert_eq!(w.find("code-unified").selected(), Some(false));
+    });
+    with(cx, h, |w, cx| w.click("code-unified", cx));
+    with(cx, h, |w, _| {
+        assert_eq!(w.find("code-split").selected(), Some(false));
+        assert_eq!(w.find("code-unified").selected(), Some(true));
+    });
 }
