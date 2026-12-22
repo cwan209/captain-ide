@@ -9,6 +9,7 @@ pub mod api;
 pub mod error;
 pub mod frame;
 pub mod id;
+pub mod reads;
 pub mod terminal;
 pub mod version;
 
