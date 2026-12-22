@@ -19,7 +19,8 @@ use crate::permissions::{ScopeLookup, TaskRef};
 use crate::runtime::Runtime;
 
 pub struct Store {
-    core: Mutex<Core>,
+    /// `None` once closed.
+    core: Mutex<Option<Core>>,
     rt: Arc<Runtime>,
 }
 
@@ -43,12 +44,19 @@ impl Store {
     #[must_use]
     pub fn new(core: Core, rt: Arc<Runtime>) -> Arc<Self> {
         Arc::new(Self {
-            core: Mutex::new(core),
+            core: Mutex::new(Some(core)),
             rt,
         })
     }
 
-    fn lock(&self) -> MutexGuard<'_, Core> {
+    /// Write everything into the database file and close it: the daemon's last step. Calls from
+    /// tasks that outlive the domains fail from here on instead of starting a new -wal.
+    pub fn close(&self) -> Result<(), CaptainError> {
+        let core = self.lock().take();
+        core.map_or(Ok(()), Core::close)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Option<Core>> {
         // A panic inside a core call left no half-written transaction (SQLite rolled it back).
         self.core.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -58,7 +66,7 @@ impl Store {
         &self,
         f: impl FnOnce(&Core) -> Result<R, CaptainError>,
     ) -> Result<R, CaptainError> {
-        f(&self.lock())
+        f(self.lock().as_ref().ok_or_else(closed)?)
     }
 
     /// A command on behalf of a caller: its actor, the request's dry run and idempotency key.
@@ -88,7 +96,7 @@ impl Store {
         f: impl FnOnce(&mut Core, &Ctx) -> Result<CommandOutput<R>, CaptainError>,
     ) -> Result<R, CaptainError> {
         let mut core = self.lock();
-        let out = f(&mut core, ctx)?;
+        let out = f(core.as_mut().ok_or_else(closed)?, ctx)?;
         // Still under the lock: the bus then carries batches in seq order, which subscribers that
         // resume with sinceSeq rely on.
         if !ctx.dry_run {
@@ -105,6 +113,10 @@ impl Store {
         let batch: Vec<PublishedEvent> = events.iter().filter_map(published).collect();
         self.rt.bus.emit(&Committed(batch.into()));
     }
+}
+
+fn closed() -> CaptainError {
+    CaptainError::new(ErrorCode::DaemonUnavailable, "the daemon is stopping")
 }
 
 fn published(e: &Event) -> Option<PublishedEvent> {
@@ -160,6 +172,16 @@ mod tests {
     use super::*;
     use crate::caller::Caller;
     use crate::domain::CallOptions;
+
+    #[test]
+    fn a_closed_store_refuses_calls() {
+        let store = Store::new(Core::open_in_memory().unwrap(), crate::testkit::runtime());
+        store.close().unwrap();
+        let e = store.query(Core::schema_version).unwrap_err();
+        assert_eq!(e.code(), ErrorCode::DaemonUnavailable);
+        // Closing twice is harmless.
+        store.close().unwrap();
+    }
 
     #[test]
     fn commands_publish_in_order_and_dry_runs_do_not() {

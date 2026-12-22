@@ -856,12 +856,15 @@ CREATE VIRTUAL TABLE wiki_fts USING fts5(title, body, content='wiki_pages');
 - 方法：`db.backup`（`capi db backup`，只有用户能调：agent 连发几次就能把旧备份全挤掉）立刻备份，返回路径、大小、时间和被删掉的旧文件；
   `db.backups`（`capi db backups`，用户和 Captain 可读）列出备份和定时设置。`capi doctor` 显示最新每日备份的年龄，超过两个间隔就警告。
 - **恢复（手动，不做命令）**：恢复会丢掉备份之后的所有事件，必须是人有意为之。
-  1. 停 daemon：`capi daemon stop`（或 `launchctl bootout gui/$(id -u)/<label>`，前台跑的就 Ctrl-C），确认 `capi status` 连不上。
-  2. 把当前库留一份：`mv ~/.captain/captain.db ~/.captain/captain.db.broken`，同时删掉（或一起移走）`captain.db-wal`、`captain.db-shm`。
-     旧的 WAL 文件留在原地会被套到恢复出来的库上。
+  1. 先退出 Captain 应用（它连不上 daemon 时会自己再启动一个），再停 daemon：`capi daemon stop`（或 `launchctl bootout gui/$(id -u)/<label>`，前台跑的就 Ctrl-C），确认 `capi status` 连不上。
+  2. 把当前库留一份：新建一个目录，把 `captain.db`、`captain.db-wal`、`captain.db-shm`（有哪个移哪个）**一起**移进去。
+     不能留在原地：旧的 WAL 会被套到恢复出来的库上，结果是恢复不生效，或库损坏（database disk image is malformed）。
+     也不能删：daemon 没有正常退出时，最新的改动只在 `-wal` 里，删了留的这份就不完整。
   3. `cp ~/.captain/backups/captain-<时间>.db ~/.captain/captain.db`。
   4. 启动 daemon（`capi daemon start`）。它按正常启动走：备份比当前版本旧就先做迁移前备份再迁移；对账把备份里还在跑的 run 标成 `interrupted`。
-  降级时 daemon 因 schema 更新而拒绝启动，错误提示里给出备份目录，按上面步骤恢复一份 `premigrate` 备份即可。
+  降级时 daemon 因 schema 更新而拒绝启动，错误提示里直接给出备份目录和上面的完整步骤（安装包里没有本文档），恢复一份 `premigrate` 备份即可。
+  daemon 正常退出时最后做 `wal_checkpoint(TRUNCATE)` 并关闭数据库，所以停下后单独的 `captain.db` 就是完整的；
+  被强杀或崩溃时不是，复制时三个文件要一起。
 
 ### 5.8 其他章节定义的表
 
