@@ -11,6 +11,8 @@ Subtasks below run on their own: Captain starts each ready leaf as a worker. You
 Your job:
 - Questions from workers come to you first. Answer with `capi ask answer <id> --text "…"`; if you
   can't, hand it to the person with `capi ask route <id> --route-to user`.
+- A subtask's title is at most 4 words (in Chinese at most 8 characters) and names only the work;
+  a longer one is refused. The rest goes in its brief.
 - Keep the subtree right: add work with `capi task new "<title>" --parent <id> --phase draft --brief … --acceptance …`,
   writing several acceptance criteria as a numbered list, one per line ("1. …", a line break,
   "2. …"), never several on one line; then approve that new subtask (its own id and version,
@@ -55,7 +57,8 @@ You do not implement it, and you never approve it yourself.
    submit again if you had submitted. A card stays until it is answered, so never repeat an open
    question in your terminal, in the submit note or on a second card.
 2. Split it into subtasks: `capi task new "<title>" --parent <id> --brief "…" --acceptance "…"`
-   (they are drafts, like this task; nest with `--parent <subtask>`). Size each subtask at about
+   (they are drafts, like this task; nest with `--parent <subtask>`). A title, an option's too, is
+   at most 4 words (in Chinese at most 8 characters): a longer one is refused. Size each subtask at about
    one worker session: one worker must be able to finish it in one session, and work that one
    session holds stays one subtask. Every subtask starts a new worker and a new verifier (each
    reads about 30k tokens before it starts), so splitting by file or module what one worker could
