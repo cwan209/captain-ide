@@ -53,7 +53,7 @@ pub fn has_dialog(screen: &ScreenProbe) -> bool {
     dialog_in(&screen.lines)
 }
 
-fn dialog_in(lines: &[String]) -> bool {
+pub(super) fn dialog_in(lines: &[String]) -> bool {
     let text = lines.join("\n");
     // A pattern that failed to compile counts as a dialog: lean towards "no".
     DIALOG.len() < 6 || DIALOG.iter().any(|re| re.is_match(&text))

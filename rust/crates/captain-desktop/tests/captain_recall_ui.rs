@@ -112,3 +112,58 @@ fn a_waiting_message_keeps_its_button_in_sight_and_its_lines(cx: &mut TestAppCon
         "第一行\n第二行\n第三行"
     );
 }
+
+#[gpui_kit::test]
+fn every_message_sent_while_captain_is_held_up_shows(cx: &mut TestAppContext) {
+    // A dialog in the terminal keeps them out of the history until it is closed.
+    let app = support::open(cx, support::sample());
+    let mut rows = vec![row("t_1", "user_text", "你好")];
+    history(cx, &app, &rows, 1);
+    app.window(cx, |w, cx| w.click("captain-input", cx));
+    for text in ["一", "二", "三"] {
+        app.window(cx, |w, cx| w.input(text, cx));
+        app.window(cx, |w, cx| w.press("enter", cx));
+        cx.run_until_parked();
+    }
+    let shown = |cx: &mut TestAppContext| -> Vec<String> {
+        app.window(cx, |w, _| {
+            (0..)
+                .map_while(|i| w.try_find(format!("captain-msg-{i}")))
+                .map(|e| e.label().unwrap_or_default().to_owned())
+                .collect()
+        })
+    };
+    let all = ["你：你好", "你：一", "你：二", "你：三"];
+    assert_eq!(shown(cx), all);
+    // The first ones arrive: each shows once, in its place.
+    rows.push(row("t_2", "user_text", "一"));
+    rows.push(row("t_3", "user_text", "二"));
+    history(cx, &app, &rows, 2);
+    assert_eq!(shown(cx), all);
+    // The newest is the one to take back.
+    app.window(cx, |w, cx| w.click("captain-recall", cx));
+    cx.run_until_parked();
+    assert_eq!(shown(cx), all[..3]);
+}
+
+#[gpui_kit::test]
+fn a_message_on_its_way_is_not_taken_for_an_older_one_with_its_words(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    let mut rows = vec![
+        row("t_1", "user_text", "你好"),
+        row("t_2", "user_text", "可以"),
+        row("t_2", "assistant_text", "开始了"),
+    ];
+    history(cx, &app, &rows, 1);
+    app.window(cx, |w, cx| w.click("captain-input", cx));
+    app.window(cx, |w, cx| w.input("可以", cx));
+    app.window(cx, |w, cx| w.press("enter", cx));
+    cx.run_until_parked();
+    // The oldest row left the page, so every message moved up by one.
+    rows.remove(0);
+    history(cx, &app, &rows, 2);
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("captain-msg-0").label(), Some("你：可以"));
+        assert_eq!(w.find("captain-msg-2").label(), Some("你：可以"));
+    });
+}

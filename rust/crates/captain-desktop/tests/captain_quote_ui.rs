@@ -122,3 +122,23 @@ fn a_message_taken_back_brings_its_quote(cx: &mut TestAppContext) {
     enter(&app, cx);
     assert_eq!(sent(&app, cx), [QUOTED, QUOTED]);
 }
+
+#[gpui_kit::test]
+fn a_message_taken_back_leaves_a_newer_quote_alone(cx: &mut TestAppContext) {
+    let app = open(cx);
+    click(&app, "captain-quote-1", cx);
+    app.window(cx, |w, cx| w.input("先做登录", cx));
+    enter(&app, cx);
+    click(&app, "captain-quote-0", cx);
+    click(&app, "captain-recall", cx);
+    app.window(cx, |w, _| {
+        assert_eq!(
+            w.find("captain-quoted").label(),
+            Some("引用 我: 进度怎么样")
+        );
+    });
+    enter(&app, cx);
+    // Neither quote is lost.
+    let last = sent(&app, cx).pop();
+    assert_eq!(last, Some(format!("> 我: 进度怎么样\n\n{QUOTED}")));
+}

@@ -7,6 +7,7 @@ struct Case {
     h: Harness,
     startable: Vec<String>,
     room: bool,
+    preparing: Option<String>,
     checking: bool,
 }
 
@@ -16,6 +17,7 @@ impl Case {
             h: Harness::new(true).await,
             startable: vec![],
             room: true,
+            preparing: None,
             checking: false,
         }
     }
@@ -72,6 +74,7 @@ impl Case {
         let out = Outside {
             startable: self.startable.iter().cloned().collect(),
             room: self.room,
+            preparing: &|id| self.preparing.as_deref() == Some(id),
             checking: &|_| self.checking,
             background: &|_| false,
             auto_verify: true,
@@ -100,6 +103,19 @@ async fn a_worker_that_ended_by_itself_leaves_its_task_standing() {
     assert_eq!(c.found(), vec![(t.clone(), Why::Ended)]);
     c.card(&t, "user");
     assert_eq!(c.found(), vec![], "the person has been told");
+}
+
+#[tokio::test]
+async fn a_task_whose_agent_is_being_started_is_not_a_stall() {
+    let mut c = Case::new().await;
+    let root = c.task(None, "approved").await;
+    let t = c.task(Some(&root), "approved").await;
+    c.startable = vec![t.clone()];
+    assert_eq!(c.found(), vec![(t.clone(), Why::NotStarted)]);
+    c.preparing = Some(t);
+    assert_eq!(c.found(), vec![]);
+    c.preparing = Some(root);
+    assert_eq!(c.found(), vec![], "its leader is started first");
 }
 
 #[tokio::test]

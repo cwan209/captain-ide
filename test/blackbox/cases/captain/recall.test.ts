@@ -83,7 +83,10 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
         await say(w, id, text);
         await until('idle', async () => (await run(w))?.state === 'idle');
         expect((await said(w, text))[0]?.body).toBe(text);
-        expect(w.agentLog().find((e) => e['text'] === `> ${text}`)?.['via']).toBe('paste');
+        const typed = w.agentLog().find((e) => String(e['text']).startsWith(`> ${text}`));
+        expect(typed?.['via']).toBe('paste');
+        // Without this line Haiku believed the command had run and "forgot" what it still knew.
+        expect(String(typed?.['text']).includes('No command ran')).toBe(!text.includes('/a.rs'));
       }
       await say(w, id, '/ponder this');
       expect(await w.capJson<Recalled>`captain recall`).toMatchObject({

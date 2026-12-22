@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 
 use super::checks::{
     Check, CheckStatus, claude_hooks_check, claude_trust_file, claude_version_check, config_check,
-    db_backup_check, global_claude_hooks, home_check, on_path, short, workspace_check,
-    workspace_trust_check,
+    connectors_check, db_backup_check, global_claude_hooks, home_check, on_path, short,
+    workspace_check, workspace_trust_check,
 };
 use super::desktop_app::{app_check, app_path};
 use super::launchd::{label_for, plist_env_value, plist_path, plist_program};
@@ -43,6 +43,7 @@ pub struct Deps<'a> {
     pub probe: &'a dyn Fn() -> bool,
     pub status: &'a dyn Fn() -> Result<Value, CaptainError>,
     pub backups: &'a dyn Fn() -> Result<Value, CaptainError>,
+    pub connectors: &'a dyn Fn() -> Result<Value, CaptainError>,
     /// Opens a pty running `/bin/sh -c 'echo PTY_OK'`; the error says why it could not.
     pub pty: &'a dyn Fn() -> Result<(), String>,
     pub now_ms: i64,
@@ -177,6 +178,7 @@ pub fn run_checks(d: &Deps<'_>) -> Vec<Check> {
                 {
                     checks.push(c);
                 }
+                checks.extend((d.connectors)().ok().and_then(|l| connectors_check(&l)));
             }
             Err(e) => checks.push(Check::new(
                 "daemon",
@@ -590,6 +592,7 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, g: &GlobalOpts) -> Result<i32, Ca
         probe: &|| probe_daemon(&env),
         status: &|| call_daemon(&env, "system.status", &json!({})),
         backups: &|| call_daemon(&env, "db.backups", &json!({})),
+        connectors: &|| call_daemon(&env, "connector.list", &json!({})),
         pty: &real_pty,
         now_ms,
     });
@@ -660,6 +663,7 @@ mod tests {
             probe: &|| false,
             status: &|| unreachable!(),
             backups: &|| unreachable!(),
+            connectors: &|| unreachable!(),
             pty: &|| Ok(()),
             now_ms: 0,
         });
@@ -710,6 +714,12 @@ mod tests {
                     "items": [{"kind": "daily", "at": "2026-12-18T00:00:00.000Z", "path": "/b/d.db"}]}),
                 )
             },
+            connectors: &|| {
+                Ok(
+                    json!({"items": [{"name": "jira", "state": "error", "lastError": "sign in again"},
+                    {"name": "slack", "state": "connected", "lastError": null}]}),
+                )
+            },
             pty: &|| Err("posix_spawnp failed".into()),
             now_ms: captain_daemon::clock::ms_from_iso("2026-12-18T05:00:00.000Z").unwrap(),
         });
@@ -722,6 +732,8 @@ mod tests {
         );
         assert_eq!(by("db-backup").status, CheckStatus::Warn);
         assert_eq!(by("db-backup").summary, "last DB backup 5h ago: /b/d.db");
+        assert_eq!(by("connectors").status, CheckStatus::Warn);
+        assert_eq!(by("connectors").summary, "jira: sign in again");
         assert_eq!(by("home").status, CheckStatus::Warn);
         assert_eq!(by("claude").status, CheckStatus::Fail);
     }
@@ -746,6 +758,7 @@ mod tests {
             probe: &|| false,
             status: &|| unreachable!(),
             backups: &|| unreachable!(),
+            connectors: &|| unreachable!(),
             pty: &|| Ok(()),
             now_ms: 0,
         });

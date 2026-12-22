@@ -385,6 +385,35 @@ pub fn db_backup_check(backups: &Value, now_ms: i64) -> Option<Check> {
     Some(if stale { c.fix("capi db backup") } else { c })
 }
 
+/// Connectors agents cannot use now, each with its reason (an expired sign-in says how to sign in
+/// again). `None` without connectors, or from a daemon that answers in another shape.
+#[must_use]
+pub fn connectors_check(list: &Value) -> Option<Check> {
+    let items = list.get("items")?.as_array()?;
+    let text = |c: &Value, key: &str| c.get(key).and_then(Value::as_str).map(str::to_owned);
+    let broken: Vec<String> = items
+        .iter()
+        .filter(|c| text(c, "state").as_deref() == Some("error"))
+        .filter_map(|c| {
+            let why = text(c, "lastError").unwrap_or_else(|| "error".into());
+            Some(format!("{}: {why}", text(c, "name")?))
+        })
+        .collect();
+    if items.is_empty() {
+        return None;
+    }
+    Some(if broken.is_empty() {
+        Check::new(
+            "connectors",
+            CheckStatus::Ok,
+            format!("no errors in {}", items.len()),
+        )
+    } else {
+        Check::new("connectors", CheckStatus::Warn, broken.join("; "))
+            .fix("see the Connectors page; an expired sign-in: capi connector login <name>")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

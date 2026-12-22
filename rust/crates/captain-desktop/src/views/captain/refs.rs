@@ -182,6 +182,16 @@ impl Known {
         }
     }
 
+    /// Whether a link to `url` that says `label` names the task by its title: words, whatever
+    /// marks they hold.
+    #[must_use]
+    pub fn is_title(&self, url: &str, label: &str) -> bool {
+        task_id(url)
+            .and_then(|id| full_id(id, self.ids.iter().map(String::as_str)))
+            .and_then(|id| self.names.get(id))
+            .is_some_and(|title| title == label.trim())
+    }
+
     /// Where `text`, whole, leads.
     #[must_use]
     pub fn exact(&self, text: &str) -> Option<String> {

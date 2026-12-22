@@ -34,9 +34,7 @@ impl CaptainPanel {
                 this.notice = match reply {
                     Ok(_) => {
                         this.sent_at = None;
-                        if this.pending.as_ref().is_some_and(|(p, _)| p.text == text) {
-                            this.pending = None;
-                        }
+                        this.drop_pending(&text);
                         this.put_back(&text, window, cx);
                         None
                     }
@@ -46,6 +44,13 @@ impl CaptainPanel {
             });
         })
         .detach();
+    }
+
+    /// The newest message on its way with these words is not going to arrive.
+    fn drop_pending(&mut self, text: &str) {
+        if let Some(at) = self.pending.iter().rposition(|(p, _)| p.text == text) {
+            self.pending.remove(at);
+        }
     }
 
     /// Images wait at the input box, so it comes back if the terminal hid it.
@@ -105,7 +110,7 @@ impl CaptainPanel {
             turn: String::new(),
         };
         let md = markdown(&line.text, &self.links.known, cx);
-        self.pending = Some((line, md));
+        self.pending.push((line, md));
         self.follow = true;
         // Clears the thinking bubble of a Captain that never reports working.
         cx.spawn(async move |this, cx| {
@@ -122,7 +127,7 @@ impl CaptainPanel {
             let _ = this.update_in(cx, |this, window, cx| {
                 if reply.is_err() {
                     this.sent_at = None;
-                    this.pending = None;
+                    this.drop_pending(&text);
                     // Not lost: an image is more work to find again than to resend.
                     this.put_back(&text, window, cx);
                 }
