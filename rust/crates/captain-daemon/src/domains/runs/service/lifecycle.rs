@@ -38,6 +38,7 @@ impl Runs {
             st.probing.remove(run_id);
             st.plans.remove(run_id);
             st.requests.remove(run_id);
+            st.stopping.remove(run_id);
             (
                 st.resuming.remove(run_id),
                 st.queued.remove(run_id).unwrap_or_default(),
@@ -240,6 +241,10 @@ impl Runs {
         SendOutcome::AskedUser
     }
 
+    pub fn is_stopping(&self, run_id: &str) -> bool {
+        lock(&self.st).stopping.contains(run_id)
+    }
+
     /// The run ended, or is being ended because its work is done, while the message waited for its
     /// prompt.
     fn ending(&self, run_id: &str) -> bool {
@@ -435,8 +440,12 @@ impl Runs {
         if run.state.is_terminal() {
             return Ok(run);
         }
-        if opts.finished {
-            lock(&self.st).finishing.insert(run.id.clone());
+        {
+            let mut st = lock(&self.st);
+            st.stopping.insert(run.id.clone());
+            if opts.finished {
+                st.finishing.insert(run.id.clone());
+            }
         }
         let adapter = self.adapter(&run.adapter)?;
         let exit_actions = self.plan_of(&run.id).map_or_else(Vec::new, |plan| {

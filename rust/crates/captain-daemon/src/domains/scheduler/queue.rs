@@ -49,7 +49,9 @@ impl Scheduler {
             let eligible = n.ready
                 && !taken.contains(n.task.id.as_str())
                 && (n.task.parent_id.is_some()
-                    || (n.child_count == 0 && c.approved_from_draft(&n.task.id)?))
+                    || (n.child_count == 0
+                        // One the person started counts once its agent ended before it worked.
+                        && (c.approved_from_draft(&n.task.id)? || unsplit::failed_start(c, &n)?.is_some())))
                 && unsplit::not_taken(c, &n)?
                 && failed.get(&n.task.id) != Some(&n.task.version)
                 && !start_blocked(c, &n.task.id, &n.task.updated_at)?
@@ -60,5 +62,13 @@ impl Scheduler {
             }
         }
         Ok(out)
+    }
+
+    /// Whether a picked task may still start, now that its turn has come.
+    pub(super) fn still_startable(&self, task: &TaskNode) -> Result<bool, CaptainError> {
+        self.store.query(|c| {
+            let ready = self.startable(c, &c.runs_active()?)?;
+            Ok(ready.iter().any(|n| n.task.id == task.task.id))
+        })
     }
 }

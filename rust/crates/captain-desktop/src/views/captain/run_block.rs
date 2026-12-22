@@ -1,6 +1,6 @@
 //! Shell code blocks in Captain's messages get a ▶ that runs them, as in Claude Code (Luke 12/21:
 //! "有一个命令，我可以点一个 play，它就可以在里面跑"). The command runs in a terminal pane under the
-//! conversation, in Captain's workspace, with the person's own shell: the click is their decision,
+//! conversation, in Captain's workspace, in the block's language: the click is their decision,
 //! so there is no confirm. The pane shows it running, then how it ended and its exit code.
 
 use std::sync::Arc;
@@ -27,7 +27,7 @@ const NAME: &str = "captain-run-block";
 const SHELLS: &[&str] = &["sh", "bash", "zsh", "shell", "console"];
 
 /// What the ▶ of one block does: the owner runs the command (see [`Run::start`]).
-pub type OnRun = Arc<dyn Fn(String, &mut Window, &mut App) + Send + Sync>;
+pub type OnRun = Arc<dyn Fn(Command, &mut Window, &mut App) + Send + Sync>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Block {
@@ -35,10 +35,18 @@ struct Block {
     code: String,
 }
 
+/// What a block runs, and in which shell.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Command {
+    pub text: String,
+    /// The shell the block is written for; `None` is the person's own.
+    pub shell: Option<&'static str>,
+}
+
 /// The command a fenced block runs. A `console` block is a transcript: when its lines carry a
 /// `$ ` prompt, only those lines are commands (the rest is their output), without the prompt.
 #[must_use]
-pub fn command(lang: &str, code: &str) -> Option<String> {
+pub fn command(lang: &str, code: &str) -> Option<Command> {
     let lang = lang.trim().to_ascii_lowercase();
     if !SHELLS.contains(&lang.as_str()) {
         return None;
@@ -49,8 +57,9 @@ pub fn command(lang: &str, code: &str) -> Option<String> {
     } else {
         code.to_owned()
     };
-    let cmd = cmd.trim().to_owned();
-    (!cmd.is_empty()).then_some(cmd)
+    let shell = ["sh", "bash", "zsh"].into_iter().find(|s| *s == lang);
+    let text = cmd.trim().to_owned();
+    (!text.is_empty()).then_some(Command { text, shell })
 }
 
 /// `ext` with shell blocks drawn with ▶ and a copy button.
@@ -136,25 +145,29 @@ fn render(b: &Block, key: usize, on_run: &OnRun, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// Runs `cmd` with the person's login shell (their PATH, as in their own terminal) in `dir`,
-/// echoing it first so the pane says what ran.
+/// Goes to the workspace, says what runs, and starts the person's login shell for its PATH, as in
+/// their own terminal. A block written for another shell replaces that one with its own: zsh ran
+/// the rest of a bash script after `read -p` and `shopt` had failed in it (C20, 12/22).
+const SCRIPT: &str = r#"cd "$1" 2>/dev/null || cd
+printf '$ %s\n' "$3"
+[ -n "$4" ] || exec "$2" -lic "$3"
+export CAPTAIN_RUN="$3"
+exec "$2" -lic "exec env -u CAPTAIN_RUN $4 -c \"\$CAPTAIN_RUN\"""#;
+
+/// The program that runs `cmd` in `dir` for a person whose login shell is `login`.
 #[must_use]
-pub fn argv(cmd: &str, dir: &str, shell: &str) -> Vec<String> {
-    vec![
-        "/bin/sh".into(),
-        "-c".into(),
-        "cd \"$1\" 2>/dev/null || cd; printf '$ %s\\n' \"$3\"; exec \"$2\" -lic \"$3\"".into(),
-        "sh".into(),
-        dir.to_owned(),
-        shell.to_owned(),
-        cmd.to_owned(),
-    ]
+pub fn argv(cmd: &Command, dir: &str, login: &str) -> Vec<String> {
+    let own = login.rsplit('/').next();
+    let other = cmd.shell.filter(|s| own != Some(*s)).unwrap_or_default();
+    ["/bin/sh", "-c", SCRIPT, "sh", dir, login, &cmd.text, other]
+        .map(str::to_owned)
+        .to_vec()
 }
 
 /// One command started from a block, and its pane.
 #[allow(missing_debug_implementations)] // holds entities
 pub struct Run {
-    pub cmd: String,
+    pub cmd: Command,
     pub pane: Entity<TermPane>,
     _sub: Subscription,
 }
@@ -168,7 +181,7 @@ impl Run {
     /// `cx` re-renders its owner when the command ends. Without `real` (a fake store: headless
     /// tests, whose scheduler refuses a pty's threads) nothing runs.
     pub fn start<V: 'static>(
-        cmd: String,
+        cmd: Command,
         dir: &str,
         real: bool,
         back: fn(&V, &mut Window, &mut Context<V>),
@@ -226,7 +239,7 @@ impl Run {
         cx: &App,
     ) -> AnyElement {
         let state = self.state(cx);
-        let first = self.cmd.lines().next().unwrap_or_default().to_owned();
+        let first = self.cmd.text.lines().next().unwrap_or_default().to_owned();
         v_flex()
             .id("captain-run")
             .test_support()
@@ -268,25 +281,39 @@ mod tests {
 
     #[test]
     fn only_shell_blocks_run_and_console_runs_its_prompted_lines() {
-        assert_eq!(command("bash", "ls -la\n").as_deref(), Some("ls -la"));
-        assert_eq!(command("ZSH", "a\nb").as_deref(), Some("a\nb"));
-        assert_eq!(command("rust", "fn main() {}"), None);
-        assert_eq!(command("", "ls"), None);
-        assert_eq!(command("sh", "  \n"), None);
+        let text = |lang, code| command(lang, code).map(|c| c.text);
+        assert_eq!(text("bash", "ls -la\n").as_deref(), Some("ls -la"));
+        assert_eq!(text("ZSH", "a\nb").as_deref(), Some("a\nb"));
+        assert_eq!(text("rust", "fn main() {}"), None);
+        assert_eq!(text("", "ls"), None);
+        assert_eq!(text("sh", "  \n"), None);
         assert_eq!(
-            command("console", "$ cargo test\nok\n$ git status\nclean").as_deref(),
+            text("console", "$ cargo test\nok\n$ git status\nclean").as_deref(),
             Some("cargo test\ngit status")
         );
-        assert_eq!(command("console", "make").as_deref(), Some("make"));
+        assert_eq!(text("console", "make").as_deref(), Some("make"));
     }
 
     #[test]
-    fn the_command_runs_in_the_workspace_with_the_login_shell() {
-        let a = argv("echo 'hi there'", "/w s", "/bin/zsh");
-        assert_eq!(a[4], "/w s");
-        assert_eq!(a[5], "/bin/zsh");
-        assert_eq!(a[6], "echo 'hi there'");
+    fn a_block_runs_in_the_shell_it_is_written_for() {
+        let other = |lang, login| argv(&command(lang, "x").unwrap(), "/w", login)[7].clone();
+        assert_eq!(other("bash", "/bin/zsh"), "bash");
+        assert_eq!(other("sh", "/bin/zsh"), "sh");
+        // Their own shell runs it directly, with their aliases and functions.
+        assert_eq!(other("zsh", "/bin/zsh"), "");
+        assert_eq!(other("console", "/bin/zsh"), "");
+        assert_eq!(other("shell", "/opt/homebrew/bin/fish"), "");
+    }
+
+    #[test]
+    fn the_command_runs_in_the_workspace_with_its_quotes_kept() {
+        let a = argv(
+            &command("sh", "echo 'hi there'").unwrap(),
+            "/w s",
+            "/bin/zsh",
+        );
+        assert_eq!(a[4..7], ["/w s", "/bin/zsh", "echo 'hi there'"]);
         // The script itself never contains the command: no quoting to get wrong.
-        assert!(!a[2].contains("echo"));
+        assert!(!a[2].contains("hi there"));
     }
 }

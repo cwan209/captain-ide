@@ -90,9 +90,13 @@ impl Setup {
         self.ship.current(t).unwrap().intent
     }
 
-    pub fn asks(&self) -> Vec<String> {
+    fn cards(&self) -> Vec<captain_core::Ask> {
         let asks = self.st.query(|c| c.ask_list(&AskListParams::default()));
-        asks.unwrap().items.into_iter().map(|a| a.body).collect()
+        asks.unwrap().items
+    }
+
+    pub fn asks(&self) -> Vec<String> {
+        self.cards().into_iter().map(|a| a.body).collect()
     }
 
     fn started(&self) -> Vec<StartRunRequest> {
@@ -201,6 +205,7 @@ async fn a_conflict_goes_back_to_a_worker_and_in_the_end_to_the_person() {
     assert_eq!(asks.len(), 1);
     assert!(asks[0].contains("conflicts in same.txt. An agent already tried to fix it 3 time(s)."));
     assert!(asks[0].contains("Nothing is lost"), "{}", asks[0]);
+    assert!(s.cards()[0].options.is_empty());
     assert_eq!(s.on_main("same.txt"), "a");
 }
 

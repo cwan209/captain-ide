@@ -82,7 +82,11 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
         ),
       );
       const starting = Promise.allSettled(tasks.map((id) => w.cap`run start ${id} --json`));
-      await seen(w, `SELECT 1 FROM runs WHERE state = 'queued' GROUP BY role HAVING count(*) >= 3`);
+      // All four asked for: one the daemon never heard of is nobody's to start after the restart.
+      await seen(
+        w,
+        `SELECT 1 FROM runs GROUP BY role HAVING count(*) = 4 AND sum(state = 'queued') >= 3`,
+      );
       await w.daemon[how]();
       await starting;
       await w.daemon.start();

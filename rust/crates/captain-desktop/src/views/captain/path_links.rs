@@ -22,7 +22,12 @@ impl<'a> Line<'a> {
     #[must_use]
     pub fn new(line: &str, known: &'a Known) -> Self {
         // An address may hold brackets and `=`, which end a path: `https://a.b/x?f=c/d.html`.
-        let addresses = line.match_indices("://").map(|(at, _)| {
+        let mut address = 0..0;
+        let addresses = line.match_indices("://").filter_map(|(at, _)| {
+            // Another one in the same address, or in a list of them without spaces.
+            if address.contains(&at) {
+                return None;
+            }
             let start = line[..at]
                 .char_indices()
                 .rfind(|(_, c)| c.is_whitespace())
@@ -30,7 +35,8 @@ impl<'a> Line<'a> {
             let end = line[at..]
                 .find(char::is_whitespace)
                 .map_or(line.len(), |e| at + e);
-            start..end
+            address = start..end;
+            Some(start..end)
         });
         let taken = line
             .match_indices("](")
@@ -74,11 +80,20 @@ impl<'a> Line<'a> {
     /// Prose between code spans and tags, starting at byte `at` of the line.
     pub fn prose(&self, at: usize, text: &str, out: &mut String) {
         let chars: Vec<char> = text.chars().collect();
-        let mut done = 0;
-        while let Some((r, dest)) = self.next(&chars, done) {
+        let bytes = |r: Range<usize>| chars[r].iter().map(|c| c.len_utf8()).sum::<usize>();
+        let (mut done, mut from) = (0, at);
+        // Each is looked for again only once passed: a line may name hundreds (C23).
+        let mut name = self.known.next(&chars, 0);
+        let mut path = paths::next_path(&chars, 0);
+        // Whichever starts first; a path is its own destination.
+        while let Some((r, dest)) = match (&name, &path) {
+            (Some(n), Some(p)) if p.0.start < n.0.start => Some((p.0.clone(), None)),
+            (Some(n), _) => Some((n.0.clone(), Some(n.1.clone()))),
+            (None, p) => p.as_ref().map(|p| (p.0.clone(), None)),
+        } {
             out.extend(&chars[done..r.start]);
             let shown: String = chars[r.clone()].iter().collect();
-            let from = at + chars[..r.start].iter().map(|c| c.len_utf8()).sum::<usize>();
+            from += bytes(done..r.start);
             // `[a.md]: …` defines a reference: its text is not prose.
             let there = dest.is_some() || self.known.is_file(&shown);
             if there && self.free(&(from..from + shown.len())) && !in_brackets(&chars, &r) {
@@ -86,19 +101,16 @@ impl<'a> Line<'a> {
             } else {
                 out.push_str(&shown);
             }
+            from += shown.len();
             done = r.end;
+            if name.as_ref().is_some_and(|n| n.0.start < done) {
+                name = self.known.next(&chars, done);
+            }
+            if path.as_ref().is_some_and(|p| p.0.start < done) {
+                path = paths::next_path(&chars, done);
+            }
         }
         out.extend(&chars[done..]);
-    }
-
-    /// The next name or path, whichever starts first; a path is its own destination.
-    fn next(&self, text: &[char], from: usize) -> Option<(Range<usize>, Option<String>)> {
-        let name = self.known.next(text, from).map(|(r, dest)| (r, Some(dest)));
-        let path = paths::next_path(text, from).map(|(r, _)| (r, None));
-        match (name, path) {
-            (Some(n), Some(p)) if p.0.start < n.0.start => Some(p),
-            (n, p) => n.or(p),
-        }
     }
 }
 

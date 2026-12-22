@@ -91,6 +91,15 @@ pub struct TrialView {
     pub baseline: Option<Baseline>,
 }
 
+impl TrialView {
+    /// Whether any variant can still be picked. Not when the task has its own work (`baseline`):
+    /// a pick would replace it, so the daemon refuses every one and the trial only compares.
+    #[must_use]
+    pub fn pickable(&self) -> bool {
+        self.picked_variant.is_none() && self.state != "running" && self.baseline.is_none()
+    }
+}
+
 /// A row of `trial.list`: enough to choose one and say when it ran.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]

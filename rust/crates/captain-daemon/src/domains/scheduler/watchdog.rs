@@ -126,14 +126,14 @@ impl Watchdog {
 
     fn look(&self) -> Result<Vec<Still>, CaptainError> {
         let rc = self.rt.run_control();
-        let waits = rc.starts_held() || self.scheduler.is_starting();
+        let waits = rc.start_waits(None) || self.scheduler.is_starting();
         self.store.query(|c| {
             let active = c.runs_active()?;
             let startable = self.scheduler.startable(c, &active)?;
             let outside = Outside {
                 startable: startable.into_iter().map(|n| n.task.id).collect(),
                 room: !waits && self.scheduler.free_slots(&active) > 0,
-                preparing: &|id| rc.is_preparing(id),
+                preparing: &|id| rc.is_preparing(id) || rc.start_waits(Some(id)),
                 checking: &|id| self.verify.is_checking(id),
                 background: &|id| rc.has_background_work(id),
                 auto_verify: self.verify.auto(),

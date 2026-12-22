@@ -11,6 +11,7 @@ use captain_core::{Core, ReadEventsParams, Task, TaskIntent};
 use captain_protocol::CaptainError;
 
 use super::not_checked::Failed;
+use super::reworded::reworded_since;
 use super::{Flight, Verify};
 
 /// Whether `task_id`'s status was set to anything but verify after event `since`.
@@ -80,7 +81,7 @@ impl Verify {
         )
     }
 
-    fn note(&self, task_id: &str, text: &str) -> Result<(), CaptainError> {
+    pub(super) fn note(&self, task_id: &str, text: &str) -> Result<(), CaptainError> {
         tracing::info!(task = task_id, text, "verification");
         let p = LogParams {
             id: task_id.to_owned(),
@@ -151,10 +152,21 @@ impl Verify {
     }
 
     /// The check of a task handed over at event `since` passed: the task is done, unless its status
-    /// changed since or work under it is still open.
-    pub(super) fn pass(&self, task_id: &str, since: i64) -> Result<(), CaptainError> {
+    /// changed since or work under it is still open. False if its text changed after event `worded`
+    /// instead, so that it has to be checked again.
+    pub(super) fn pass(
+        &self,
+        task_id: &str,
+        since: i64,
+        worded: i64,
+    ) -> Result<bool, CaptainError> {
+        let mut counts = true;
         self.move_to(task_id, |c, task| {
             if moved_since(c, &task.id, since)? {
+                return Ok(task.intent);
+            }
+            if reworded_since(c, &task.id, worded)? {
+                counts = false;
                 return Ok(task.intent);
             }
             Ok(match task.intent {
@@ -167,7 +179,7 @@ impl Verify {
                 other => other,
             })
         })?;
-        Ok(())
+        Ok(counts)
     }
 
     /// Sets the status `next` picks, deciding and writing in one step: nothing commits in between,

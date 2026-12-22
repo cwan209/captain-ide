@@ -48,6 +48,14 @@ fn planned_whole(c: &Core, n: &TaskNode) -> Result<Option<Vec<Run>>, CaptainErro
     ))
 }
 
+/// The run that ended before its first turn, if that is the last the task had.
+pub(super) fn failed_start(c: &Core, n: &TaskNode) -> Result<Option<Run>, CaptainError> {
+    let Some(run) = &n.current_run_id else {
+        return Ok(None);
+    };
+    Ok(Some(c.run_get(run)?.run).filter(|r| r.role == RunRole::Worker && never_worked(r)))
+}
+
 /// Whether the task's work may start: no run took it yet, or a person reopened it since (#254).
 /// A leader that only planned it did not take it, nor did a run that ended before its first turn.
 pub(super) fn not_taken(c: &Core, n: &TaskNode) -> Result<bool, CaptainError> {

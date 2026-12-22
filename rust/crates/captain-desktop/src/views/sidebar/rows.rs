@@ -2,7 +2,7 @@
 //! 12/20): the current main task shows its subtasks without being asked, moving to another main
 //! task folds everything else back up, and a tree folded by hand stays folded while current.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::store::model::{Data, Node};
 
@@ -28,9 +28,14 @@ impl Rows {
     #[must_use]
     pub fn rows<'a>(&self, d: &'a Data) -> Vec<Row<'a>> {
         let open = self.open(d);
+        // One pass over the tasks, not one for every row: this runs on every redraw.
+        let mut kids: Kids = HashMap::new();
+        for n in d.nodes.iter().filter(|n| n.archived_at.is_none()) {
+            kids.entry(n.parent_id.as_deref()).or_default().push(n);
+        }
         let mut out = Vec::new();
-        for n in d.top_level() {
-            walk(d, n, 0, &open, &mut out);
+        for n in kids.get(&None).into_iter().flatten() {
+            walk(&kids, n, 0, &open, &mut out);
         }
         out
     }
@@ -105,23 +110,27 @@ impl Rows {
     }
 }
 
+/// Unarchived tasks by parent, in the store's order.
+type Kids<'a> = HashMap<Option<&'a str>, Vec<&'a Node>>;
+
 fn walk<'a>(
-    d: &'a Data,
+    all: &Kids<'a>,
     n: &'a Node,
     depth: usize,
     open: &HashSet<String>,
     out: &mut Vec<Row<'a>>,
 ) {
     let is_open = open.contains(&n.id);
+    let kids = all.get(&Some(n.id.as_str())).map_or(&[][..], Vec::as_slice);
     out.push(Row {
         node: n,
         depth,
-        has_children: d.children(&n.id).next().is_some(),
+        has_children: !kids.is_empty(),
         open: is_open,
     });
     if is_open {
-        for c in d.children(&n.id) {
-            walk(d, c, depth + 1, open, out);
+        for c in kids {
+            walk(all, c, depth + 1, open, out);
         }
     }
 }

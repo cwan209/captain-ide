@@ -305,6 +305,38 @@ fn a_held_key_is_one_press(cx: &mut TestAppContext) {
     assert_eq!(app.calls(cx).len(), 1);
 }
 
+/// Seen in the real app 12/22: the command could not be copied, and once the person had cleared
+/// the way there was nothing to press.
+#[gpui_kit::test]
+fn work_that_did_not_land_is_copied_or_tried_again(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    data.loose_asks = vec![Ask {
+        id: "a_l".into(),
+        task_id: Some("t_root".into()),
+        kind: "event".into(),
+        body: "Task t_root \"重写登录流程\" passed verification. There is no PR host, so Captain merges finished work into main itself, but /w has uncommitted changes, which Captain never touches. Nothing is lost: the work is on the branch captain/t_root. New tasks start without it until it is in main. Commit or stash your changes, then run: git -C /w merge --no-edit captain/t_root".into(),
+        state: "open".into(),
+        ..Ask::default()
+    }];
+    let app = open(cx, data);
+    app.window(cx, |w, cx| w.click("ask-a_l-1", cx));
+    let copied = cx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(
+        copied.as_deref(),
+        Some("git -C /w merge --no-edit captain/t_root")
+    );
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("asks-notice").label(), Some("已复制"));
+    });
+    assert!(app.calls(cx).is_empty());
+    app.window(cx, |w, cx| w.click("ask-a_l-0", cx));
+    let calls = app.calls(cx);
+    assert_eq!(
+        (calls[0].method.as_str(), &calls[0].params),
+        ("ask.answer", &json!({"id": "a_l", "text": "Try again"}))
+    );
+}
+
 /// With the daemon gone the reason was lost: the box stays until it went through (12/22).
 #[gpui_kit::test]
 fn a_reason_that_was_not_sent_stays_in_its_box(cx: &mut TestAppContext) {

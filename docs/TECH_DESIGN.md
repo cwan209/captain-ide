@@ -863,7 +863,8 @@ CREATE VIRTUAL TABLE wiki_fts USING fts5(title, body, content='wiki_pages');
   之后每小时检查一次：最新一份比间隔（默认 1440 分钟，`CAPTAIN_DB_BACKUP_EVERY_MIN`）旧或没有就备份。不用 24 小时的定时器，
   因为笔记本睡眠会让它漂移，每天重启的 daemon 也永远等不到。`CAPTAIN_DB_BACKUP=0` 关掉定时（测试模式默认关，`=1` 打开）。
 - 迁移前备份 `captain-v<原 schema 版本>-premigrate-<时间>.db`（§7.2 第 1 步）：只在已有数据库（`user_version > 0`）
-  有待执行的迁移时做。此时没有别的事在跑，所以用同步的 `VACUUM INTO`，同样校验后 rename；只留最新 3 份。
+  有待执行的迁移时做。此时没有别的事在跑，所以用同步的 `VACUUM INTO`，同样校验后 rename；迁移成功后只留最新 3 份。迁移失败时不清理旧备份，
+  数据库没变就把刚做的这份删掉：launchd 会反复重启，否则几次失败就把更早的备份全挤掉。
 - 方法：`db.backup`（`capi db backup`，只有用户能调：agent 连发几次就能把旧备份全挤掉）立刻备份，返回路径、大小、时间和被删掉的旧文件；
   `db.backups`（`capi db backups`，用户和 Captain 可读）列出备份和定时设置。`capi doctor` 显示最新每日备份的年龄，超过两个间隔就警告。
 - **恢复（手动，不做命令）**：恢复会丢掉备份之后的所有事件，必须是人有意为之。
@@ -874,6 +875,8 @@ CREATE VIRTUAL TABLE wiki_fts USING fts5(title, body, content='wiki_pages');
   3. `cp ~/.captain/backups/captain-<时间>.db ~/.captain/captain.db`。
   4. 启动 daemon（`capi daemon start`）。它按正常启动走：备份比当前版本旧就先做迁移前备份再迁移；对账把备份里还在跑的 run 标成 `interrupted`。
   降级时 daemon 因 schema 更新而拒绝启动，错误提示里直接给出备份目录和上面的完整步骤（安装包里没有本文档），恢复一份 `premigrate` 备份即可。
+  `captain.db` 不见了或是空文件、而 `backups/` 里有备份时，daemon 也拒绝启动并给出同样的步骤：当成新安装启动的话，
+  一周的每日备份就会用空库挤掉所有好的备份。想从头开始就先把 `backups/` 移走。
   daemon 正常退出时最后做 `wal_checkpoint(TRUNCATE)` 并关闭数据库，所以停下后单独的 `captain.db` 就是完整的；
   被强杀或崩溃时不是，复制时三个文件要一起。
 
@@ -1223,6 +1226,8 @@ curl -fsSL https://<发布地址>/install.sh | sh -s -- --no-desktop   # 不装 
     → 用 **CLI 里写死的同一把公钥**验签（单测保证和 install.sh 的 `PUBKEY` 一致）→ 解压 → 运行**包里自带的** `install.sh --from`，
     所以升级和全新安装走完全相同的步骤（codesign、spawn-helper 权限、切 `current`、重新注册 launchd）。build hash 没变就什么都不做。
     保留上一个 build 便于回滚，更早的删掉。`v0.1.0-pre.1` 包里没有 install.sh，不能被 self-update 装，只能用 install.sh 装一次。
+  - 包里还有 `SCHEMA`（这个 build 能打开的最新数据库版本）。目标版本打不开现在的数据库时，动手前就拒绝，并给出先换回哪份备份的步骤；
+    v0.3.2 及更早的正式版没有这个文件，按版本号判断。直接运行旧版自带的 install.sh 不经过这个检查。
   - 下载时信任系统里装的根证书（和 `curl` 一样），公司网络用自己的证书检查 HTTPS 时也能用；装不装仍只看发布包的签名。下载失败时提示手动下载加 `--from`。
   - **不降级**（2026-12-19）：签名只覆盖 tarball 字节，tag 来自未签名的 release 列表，所以重放一个更老的已签名包也能过验签。
     release 包里现在带 `VERSION`（tag，`build-rust.ts --version`，release.ts 传入）和 `PLATFORM`（`darwin-arm64`），都在签名范围内；
@@ -1865,6 +1870,8 @@ Captain 不单独收提醒，而是在人的下一条消息下面附一行 `[sys
   12/16 真机验收后改：verifier 不再用 dontAsk（它连沙箱里的命令也拒，Haiku 被拒就不记结论退出）。现在 Bash 在沙箱里不问就跑、不许出沙箱重试
   （`sandboxEscape: false`），没有编辑工具；"不改代码"由 daemon 机械检查：开始前和结论后比对 worktree 的 HEAD + `git status --porcelain`，
   变了结论作废并发 `stuck`。一组 verifier 都没给结论时自动重来一次，第二次还没有才 `stuck`。顶层任务 PASS 也自动 done（Luke 12/16 定）。
+  验收中有人改了任务的完成条件或 brief（探索 V2，12/22）：停掉正在验收的 verifier，它的结论不算，按新内容重新验收一次；
+  还在跑 verify 命令时改的，命令跑完后 verifier 直接拿新内容。同时改了状态的，按状态走，不自动重验。
   第二轮真机验收后：verifier 回到 dontAsk（不问人），沙箱里的普通命令照跑；带 `$VAR`、`$?`、`$(…)`、循环的命令 Claude 不按沙箱放行，会被拒，brief 里写明不要用。
   leader 去掉沙箱自动放行（`sandboxAutoAllow: false`）：只有 allow 列表里的命令能跑（之前 dontAsk + 沙箱放行让 `capi … | python3` 也能跑）。
   子任务全部 done 且自动验收开着时，daemon 自己把顶层任务设成 verify 并起 verifier，leader 只收到通知（Haiku leader 曾因一条命令被拒，以为设不了 verify，树卡了 13 分钟）。
@@ -2163,7 +2170,9 @@ capi watch list --task t_9c1d --json
 
 ## 15. 配置
 
-`~/.captain/config.json`（zod 校验，报错具体到字段；daemon 监听文件变化热加载非结构性字段）：
+`~/.captain/config.json`（zod 校验，报错具体到字段；daemon 监听文件变化热加载非结构性字段）。整个文件不是合法 JSON，或
+`agents` 这段读不出来时，写日志，`capi doctor` 报错（只查 JSON 语法），`agents.permissionMode` 按更严的 `acceptEdits` 算：
+写错一个逗号不能让 agent 拿到比原来更宽的权限。
 
 ```json
 {

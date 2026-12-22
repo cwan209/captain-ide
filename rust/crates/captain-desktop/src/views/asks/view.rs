@@ -10,8 +10,8 @@ use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, Entity, FocusHandle, Focusable, KeyDownEvent, SharedString,
-    Stateful, Subscription, TestSupportExt as _, Window, div, px, relative,
+    AnyElement, App, ClickEvent, ClipboardItem, Div, Entity, FocusHandle, Focusable, KeyDownEvent,
+    SharedString, Stateful, Subscription, TestSupportExt as _, Window, div, px, relative,
 };
 
 use super::body;
@@ -177,6 +177,16 @@ impl Cards {
                 cx,
             ),
             Act::OpenTask(task) => nav::go(Route::task(task.clone()), cx),
+            Act::Copy(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                self.notice = Some((t!("已复制", "Copied").to_owned(), false));
+                cx.notify();
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(NOTICE_FOR).await;
+                    let _ = this.update(cx, Self::clear_notice);
+                })
+                .detach();
+            }
         }
     }
 
@@ -308,15 +318,18 @@ impl Cards {
             // A sent note goes after a while; a failure stays until the next call.
             if reply.is_ok() {
                 cx.background_executor().timer(NOTICE_FOR).await;
-                let _ = this.update(cx, |this, cx| {
-                    if this.notice.as_ref().is_some_and(|(_, err)| !err) {
-                        this.notice = None;
-                        cx.notify();
-                    }
-                });
+                let _ = this.update(cx, Self::clear_notice);
             }
         })
         .detach();
+    }
+
+    /// A failure stays.
+    fn clear_notice(&mut self, cx: &mut Context<Self>) {
+        if self.notice.as_ref().is_some_and(|(_, err)| !err) {
+            self.notice = None;
+            cx.notify();
+        }
     }
 
     /// A link in a card's text; the notice line says how it went when nothing shows it.

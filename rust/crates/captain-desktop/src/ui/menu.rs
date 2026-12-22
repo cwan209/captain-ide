@@ -127,7 +127,7 @@ impl Menu {
 }
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
-pub use attach::{MenuExt, Pick, choose};
+pub use attach::{Build, MenuExt, Pick, choose};
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod attach {
@@ -148,6 +148,9 @@ mod attach {
 
     /// What runs when an item is picked (after its confirmation, if it has one).
     pub type Pick = Rc<dyn Fn(&'static str, &mut Window, &mut App)>;
+
+    /// Makes the menu when it is opened or a key asks for it. An empty one does not open.
+    pub type Build = Rc<dyn Fn(&App) -> Rc<Menu>>;
 
     /// Picks an item, asking first if it wants that: what a click on its row does, and what a button
     /// for the same thing calls.
@@ -197,7 +200,13 @@ mod attach {
         /// Right-click opens `menu`; its one-key shortcuts work while it is open and while this
         /// element (or something in it other than a text box) has focus.
         fn captain_menu(self, menu: Rc<Menu>, pick: Pick) -> ContextMenu<Self> {
-            let (keys, keys_pick) = (Rc::clone(&menu), Rc::clone(&pick));
+            self.captain_menu_with(Rc::new(move |_| Rc::clone(&menu)), pick)
+        }
+
+        /// [`Self::captain_menu`] for a menu that takes work to make, or that many rows have: one
+        /// made for every row on every redraw took most of a key press with many tasks (12/22).
+        fn captain_menu_with(self, build: Build, pick: Pick) -> ContextMenu<Self> {
+            let (keys, keys_pick) = (Rc::clone(&build), Rc::clone(&pick));
             self.on_key_down(move |ev: &KeyDownEvent, window, cx| {
                 let m = &ev.keystroke.modifiers;
                 if m.control || m.alt || m.platform || m.function {
@@ -208,15 +217,15 @@ mod attach {
                 if crate::ui::typing::in_box(window) {
                     return;
                 }
-                if let Some(item) = keys.by_key(&ev.keystroke.key) {
+                if let Some(item) = keys(cx).by_key(&ev.keystroke.key) {
                     cx.stop_propagation();
                     // Closes the menu if it is open (the key came through its focus).
                     window.dispatch_action(Box::new(Cancel), cx);
                     choose(item, &keys_pick, window, cx);
                 }
             })
-            .context_menu(move |mut popup, _, _| {
-                for entry in &menu.entries {
+            .context_menu(move |mut popup, _, cx| {
+                for entry in &build(cx).entries {
                     popup = match entry {
                         Entry::Separator => popup.separator(),
                         Entry::Item(item) => {

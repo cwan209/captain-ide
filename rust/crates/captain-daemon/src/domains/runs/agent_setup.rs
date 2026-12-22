@@ -92,16 +92,21 @@ fn valid_name(n: &str) -> bool {
 }
 
 impl AgentConfig {
-    /// `config.json` in `home`; a missing file or a bad section is left out (and reported).
+    /// `config.json` in `home`; a missing file or a bad section is left out (and reported). When
+    /// `agents` cannot be read the mode is the stricter one: the person may have asked for it, and
+    /// a stray comma must not give agents more than that.
     #[must_use]
     pub fn load(home: &Path) -> Self {
         let mut out = Self::default();
-        let Ok(raw) = std::fs::read_to_string(home.join("config.json")) else {
-            return out;
+        let raw = match std::fs::read_to_string(home.join("config.json")) {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return out,
+            Err(e) => return out.unreadable(format!("config.json cannot be read: {e}")),
         };
-        let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(&raw) else {
-            // workspace_config reports a file that is not a JSON object.
-            return out;
+        let obj = match serde_json::from_str::<Value>(&raw) {
+            Ok(Value::Object(obj)) => obj,
+            Ok(_) => return out.unreadable("config.json: not a JSON object".into()),
+            Err(e) => return out.unreadable(format!("config.json is not JSON: {e}")),
         };
         if let Some(v) = obj.get("agents") {
             match serde_json::from_value::<AgentsSection>(v.clone()) {
@@ -110,9 +115,9 @@ impl AgentConfig {
                     out.user_mcp = a.user_mcp != Some(false);
                     out.mode = a.permission_mode.unwrap_or_default();
                 }
-                Err(e) => out
-                    .errors
-                    .push(format!("config.json: ignoring \"agents\": {e}")),
+                Err(e) => {
+                    out = out.unreadable(format!("config.json: ignoring \"agents\": {e}"));
+                }
             }
         }
         if let Some(v) = obj.get("mcp") {
@@ -124,6 +129,12 @@ impl AgentConfig {
             }
         }
         out
+    }
+
+    fn unreadable(mut self, error: String) -> Self {
+        self.mode = AgentMode::AcceptEdits;
+        self.errors.push(error);
+        self
     }
 
     fn checked(&mut self, m: McpSection) -> Option<McpSection> {
@@ -437,15 +448,17 @@ mod tests {
             Some(PermissionMode::DontAsk)
         );
 
-        // A typo drops the section (reported) and keeps the default.
-        std::fs::write(
-            home.path().join("config.json"),
+        // A typo is reported and never gives agents more than the file may have asked for.
+        for broken in [
             r#"{"agents":{"permissionMode":"yolo"}}"#,
-        )
-        .unwrap();
-        let cfg = AgentConfig::load(home.path());
-        assert_eq!(cfg.errors.len(), 1);
-        assert_eq!(run(&cfg, None), Some(PermissionMode::Auto));
+            r#"{"agents":{"permissionMode":"acceptEdits"},}"#,
+            "[]",
+        ] {
+            std::fs::write(home.path().join("config.json"), broken).unwrap();
+            let cfg = AgentConfig::load(home.path());
+            assert_eq!(cfg.errors.len(), 1, "{broken}");
+            assert_eq!(run(&cfg, None), Some(PermissionMode::AcceptEdits));
+        }
     }
 
     #[test]

@@ -73,15 +73,39 @@ pub fn next_path(text: &[char], from: usize) -> Option<(Range<usize>, PathRef)> 
             continue;
         }
         let run = run_around(text, i, |c| !is_delimiter(c))?;
-        let hit = run.clone().find_map(|at| path_at(text, at));
-        if let Some((range, Target::File(mut refs))) = hit
-            && range.start >= from
-        {
-            return Some((range, refs.swap_remove(0)));
-        }
         i = run.end;
+        if run.len() <= MAX_RUN
+            && let Some(found) = path_in(text, run)
+            && found.0.start >= from
+        {
+            return Some(found);
+        }
     }
     None
+}
+
+/// Characters without a delimiter that may still be a path: longer than any real one. What is
+/// longer is data somebody pasted.
+const MAX_RUN: usize = 4096;
+
+/// The path in a run without delimiters: all of it, or the first ASCII part that is one. Each
+/// reading is tried once: trying each character's froze the window on a long run (C23).
+fn path_in(text: &[char], run: Range<usize>) -> Option<(Range<usize>, PathRef)> {
+    let read = |r: Range<usize>| {
+        let r = trimmed(text, r);
+        let s: String = text[r.clone()].iter().collect();
+        Some((r, path(&s)?))
+    };
+    read(run.clone()).or_else(|| {
+        let mut at = run.start;
+        text[run]
+            .chunk_by(|a, b| a.is_ascii() == b.is_ascii())
+            .find_map(|part| {
+                let r = at..at + part.len();
+                at = r.end;
+                part[0].is_ascii().then(|| read(r))?
+            })
+    })
 }
 
 fn url_at(text: &[char], i: usize) -> Option<(Range<usize>, Target)> {

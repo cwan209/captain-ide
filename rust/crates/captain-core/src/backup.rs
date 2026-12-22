@@ -208,32 +208,32 @@ impl Drop for TempFile {
 }
 
 /// Copy taken just before migrations touch an existing database (§7.2 step 1). Nothing else runs
-/// yet, so a blocking `VACUUM INTO` is fine here (and gives a compact, consistent file).
+/// yet, so a blocking `VACUUM INTO` is fine here (and gives a compact, consistent file). Older
+/// copies stay until [`prune_premigrate`]: a migration that fails is retried at every start, and
+/// each retry would push out a copy the person may need.
 pub(crate) fn backup_before_migrate(
     conn: &Connection,
     dir: &Path,
     from_version: i64,
     now: &str,
-    keep: Option<usize>,
 ) -> Result<BackupInfo> {
     prepare_dir(dir)?;
     let name = format!("captain-v{from_version}-premigrate-{}.db", stamp(now)?);
     let tmp = TempFile(dir.join(format!(".{name}.tmp")));
     let target = tmp.0.to_string_lossy().into_owned();
     conn.execute("VACUUM INTO ?1", [&target]).or_internal()?;
-    let info = finish(
+    finish(
         &tmp.0,
         &dir.join(&name),
         BackupKind::Premigrate,
         now,
         Some(from_version),
-    )?;
-    let _ = prune_backups(
-        dir,
-        BackupKind::Premigrate,
-        keep.unwrap_or(DEFAULT_PREMIGRATE_KEEP),
-    );
-    Ok(info)
+    )
+}
+
+/// After a migration went through: all but the newest copies go.
+pub(crate) fn prune_premigrate(dir: &Path) {
+    let _ = prune_backups(dir, BackupKind::Premigrate, DEFAULT_PREMIGRATE_KEEP);
 }
 
 impl Core {

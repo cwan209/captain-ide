@@ -196,8 +196,10 @@ fn pick_needs_a_reason_and_a_finished_trial() {
     let mut s = opened();
     assert_eq!(s.suggested_reason(1), "验收全过里最便宜的");
     assert_eq!(s.suggested_reason(2), "");
-    assert!(s.pick(1, "  ").is_err());
-    let r = s.pick(1, " 最便宜 ");
+    assert!(s.pick("x").is_err(), "no variant chosen");
+    assert!(s.start_pick(1));
+    assert!(s.pick("  ").is_err());
+    let r = s.pick(" 最便宜 ");
     assert_eq!(
         r,
         Ok(Req::Pick {
@@ -212,7 +214,76 @@ fn pick_needs_a_reason_and_a_finished_trial() {
         },
         ok(show("running")),
     );
-    assert!(s.pick(1, "x").is_err());
+    assert!(s.pick("x").is_err());
+}
+
+#[test]
+fn the_pick_box_closes_when_the_tab_moves_to_another_trial() {
+    let mut s = opened();
+    assert!(s.start_pick(1));
+    let next = s.step(false);
+    assert_eq!(s.picking, None);
+    // tr_1 is not read yet: the cards on screen are still tr_2's.
+    assert!(!s.start_pick(1));
+    let mut other = show("done");
+    other["trial"] = json!("tr_1");
+    s.reply(&next[0], ok(other));
+    assert!(s.start_pick(1));
+    assert!(matches!(s.pick("x"), Ok(Req::Pick { trial, .. }) if trial == "tr_1"));
+}
+
+#[test]
+fn a_trial_started_elsewhere_closes_the_pick_box() {
+    let mut s = opened();
+    assert!(s.start_pick(1));
+    // The same trial read again keeps it open.
+    s.reply(
+        &Req::Show {
+            trial: "tr_2".into(),
+        },
+        ok(show("done")),
+    );
+    assert!(s.picking.is_some());
+    let list =
+        json!({"items": [{"id": "tr_3", "state": "running"}, {"id": "tr_2", "state": "done"}]});
+    let next = s.reply(&Req::List { task: "t_1".into() }, ok(list));
+    let mut new = show("running");
+    new["trial"] = json!("tr_3");
+    s.reply(&next[0], ok(new));
+    assert_eq!(s.picking, None);
+}
+
+#[test]
+fn a_failed_pick_opens_its_box_again_only_on_its_own_trial() {
+    let refused = || Err(CaptainError::new(ErrorCode::Conflict, "live run"));
+    let pick = Req::Pick {
+        trial: "tr_2".into(),
+        variant: 1,
+        reason: "cheapest".into(),
+    };
+    let mut s = opened();
+    s.reply(&pick, refused());
+    assert_eq!(s.picking.as_ref().map(|p| p.variant), Some(1));
+    let mut moved = opened();
+    moved.step(false);
+    moved.reply(&pick, refused());
+    assert_eq!(moved.picking, None);
+}
+
+#[test]
+fn a_pick_in_an_older_trial_stays_on_it() {
+    let mut s = opened();
+    let next = s.step(false);
+    let mut older = show("done");
+    older["trial"] = json!("tr_1");
+    s.reply(&next[0], ok(older));
+    let pick = Req::Pick {
+        trial: "tr_1".into(),
+        variant: 1,
+        reason: "cheapest".into(),
+    };
+    s.reply(&pick, ok(json!({"branch": "captain/t_1"})));
+    assert_eq!(s.current().map(|t| t.id.as_str()), Some("tr_1"));
 }
 
 #[test]

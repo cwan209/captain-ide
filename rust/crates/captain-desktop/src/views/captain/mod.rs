@@ -9,11 +9,11 @@ mod commands;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod draft;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
-mod follow;
-#[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod input_box;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod links;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod list;
 pub mod marks;
 pub mod mention;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]

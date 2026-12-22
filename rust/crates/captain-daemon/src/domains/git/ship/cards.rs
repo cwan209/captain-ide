@@ -13,10 +13,12 @@ use captain_protocol::CaptainError;
 
 use super::{ShipTrees, submodules};
 use crate::domains::git::cmd::{git, git_ok};
-use crate::domains::git::land::NO_HOST;
-use crate::domains::git::worktrees::branch_of;
+use crate::domains::git::land::{NO_HOST, RETRIED};
+use crate::domains::git::worktrees::{branch_of, lock_for};
 
 const EVERY: Duration = Duration::from_secs(5);
+/// Why a card about a half updated checkout is closed.
+const RETRYING: &str = "the checkout is in order again, so Captain tries again";
 
 impl ShipTrees {
     pub(super) fn watch_cards(self: &Arc<Self>) {
@@ -31,11 +33,27 @@ impl ShipTrees {
                     _ = tick.tick() => {}
                 }
                 let Some(me) = me.upgrade() else { break };
+                me.put_checkouts_right().await;
                 if let Err(e) = me.close_settled_cards().await {
                     tracing::warn!(error = %e, "could not look at the cards of unlanded work");
                 }
             }
         });
+    }
+
+    /// An unfinished landing left a checkout half updated: a daemon stop (the next landing there may
+    /// be days away), or something that has to go first, like a lock the person removes.
+    pub(super) async fn put_checkouts_right(&self) {
+        for repo in self.worktrees.cut_off() {
+            // A landing under way has its note there too.
+            let turn = lock_for(&self.landing, &repo.display().to_string());
+            let Ok(held) = turn.try_lock() else { continue };
+            let left = self.worktrees.put_right(&repo).await;
+            drop(held);
+            if let Err(left) = left {
+                tracing::debug!(repo = %repo.display(), ?left, "a checkout is still half updated");
+            }
+        }
     }
 
     pub(super) async fn close_settled_cards(self: &Arc<Self>) -> Result<(), CaptainError> {
@@ -61,12 +79,19 @@ impl ShipTrees {
             // One that cannot be looked at (its repository is gone) must not keep the others open.
             match settled {
                 Ok(Some(why)) => {
+                    let again = (why == RETRYING).then(|| ask.task_id.clone()).flatten();
                     let p = DismissParams {
                         id: ask.id,
                         reason: Some(why.into()),
                     };
                     self.store
                         .command_as("system", |c, ctx| c.ask_dismiss(ctx, &p))?;
+                    if let Some(id) = again {
+                        self.begun(&id);
+                        if let Err(e) = self.ship(&id).await {
+                            tracing::error!(task = id, error = %e, "shipping a finished tree failed");
+                        }
+                    }
                 }
                 Ok(None) => {}
                 Err(e) => {
@@ -95,7 +120,8 @@ impl ShipTrees {
         let (tip, main) = (format!("refs/heads/{branch}"), format!("refs/heads/{base}"));
         let inside = ["merge-base", "--is-ancestor", &tip, &main];
         if Box::pin(git(repo, &inside, &opts)).await.code != 0 {
-            return Ok(None);
+            let retried = ask.body.contains(RETRIED) && !self.worktrees.is_cut_off(repo);
+            return Ok(retried.then_some(RETRYING));
         }
         let p = MergedParams {
             task_id: id.clone(),

@@ -50,6 +50,7 @@ impl CaptainPanel {
     fn drop_pending(&mut self, text: &str) {
         if let Some(at) = self.pending.iter().rposition(|(p, _)| p.text == text) {
             self.pending.remove(at);
+            self.rows = None;
         }
     }
 
@@ -110,6 +111,7 @@ impl CaptainPanel {
         let text = self.quote.update(cx, |q, cx| q.take(&text, cx));
         self.input.update(cx, |s, cx| s.set_value("", window, cx));
         self.send_text(text, window, cx);
+        self.list.to_end(cx);
     }
 
     pub(super) fn send_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -127,7 +129,7 @@ impl CaptainPanel {
         };
         let md = markdown(&line.text, &self.links.known, cx);
         self.pending.push((line, md));
-        self.follow = true;
+        self.rows = None;
         // Clears the thinking bubble of a Captain that never reports working.
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SENT_GRACE).await;
