@@ -54,15 +54,9 @@ impl Status {
             return Self::Verifying;
         }
         match n.display_state.as_str() {
-            // A parent's leader idles while its children work, so only a leaf counts as idle.
-            // A message from Claude's queue starts a turn with the run still `idle`.
-            "running"
-                if n.child_count == 0
-                    && d.run_of(n)
-                        .is_some_and(|r| r.state == "idle" && !r.reports_working()) =>
-            {
-                Self::Idle
-            }
+            // A parent's leader idles while its children work, so a parent counts as idle only once
+            // nothing below it works either (it read "Running" for hours, Mac mini 12/22).
+            "running" if d.run_of(n).is_some_and(idle) && !busy_below(d, n) => Self::Idle,
             "running" => Self::Running,
             "draft" if d.run_of(n).is_some_and(|r| live(r) && r.at_work()) => Self::Planning,
             "draft" => Self::Draft,
@@ -129,6 +123,26 @@ impl Status {
             Self::Archived => t!("已归档", "Archived"),
         }
     }
+}
+
+/// A message from Claude's queue starts a turn with the run still `idle`.
+fn idle(r: &Run) -> bool {
+    r.state == "idle" && !r.reports_working()
+}
+
+/// Whether any run under this task works. Children the store has not read yet count as working.
+fn busy_below(d: &Data, n: &Node) -> bool {
+    if n.child_count == 0 {
+        return false;
+    }
+    d.children(&n.id).next().is_none()
+        || d.runs.values().any(|r| {
+            live(r)
+                && !idle(r)
+                && r.task_id
+                    .as_deref()
+                    .is_some_and(|t| t != n.id && d.is_under(t, &n.id))
+        })
 }
 
 /// The protocol's terminal run states (transitions.ts): an interrupted run has ended too.

@@ -298,7 +298,15 @@ impl Sidebar {
                         .w(px(14.))
                         .child(crate::views::status_mark::mark(status, cx)),
                 )
-                .child(div().flex_1().min_w_0().truncate().child(n.title.clone()));
+                .child(
+                    div()
+                        .id(SharedString::from(format!("title-{id}")))
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .tooltip(crate::ui::parts::whole(n.title.clone()))
+                        .child(n.title.clone()),
+                );
             let hovered = self.hovered.as_deref() == Some(id.as_str());
             let hover_id = id.clone();
             line = line

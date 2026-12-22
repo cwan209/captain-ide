@@ -121,7 +121,7 @@ pub struct Figure {
     pub sub: String,
 }
 
-/// 墙钟 · 干活时间 · 花费 · Tokens.
+/// 总时长 · 干活时间 · 花费 · Tokens.
 #[must_use]
 pub fn figures(r: &Report) -> Vec<Figure> {
     let Some(root) = r.root() else {
@@ -132,17 +132,21 @@ pub fn figures(r: &Report) -> Vec<Figure> {
         t!("没有空闲", "No idle time").to_owned()
     } else if waiting_for_subtasks_ms(r) * 2 >= t.idle_ms {
         tf!(
-            "另有空闲 {}（多是等子任务）",
-            "Plus {} idle (mostly waiting for subtasks)",
+            "各 agent 另有空闲共 {}（多是等子任务）",
+            "Plus {} idle, all agents added up (mostly waiting for subtasks)",
             dur(t.idle_ms)
         )
     } else {
-        tf!("另有空闲 {}", "Plus {} idle", dur(t.idle_ms))
+        tf!(
+            "各 agent 另有空闲共 {}",
+            "Plus {} idle, all agents added up",
+            dur(t.idle_ms)
+        )
     };
     let tk = tokens(&t.tokens);
     vec![
         Figure {
-            label: t!("墙钟", "Wall clock").into(),
+            label: t!("总时长", "Total time").into(),
             value: dur(t.wall_ms),
             sub: if live(r) {
                 t!("还在跑", "Still running").into()

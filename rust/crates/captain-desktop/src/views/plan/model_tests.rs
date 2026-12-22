@@ -185,3 +185,14 @@ fn a_leaders_note_is_signed_as_in_its_comments() {
     let lines = bar(&d).unwrap_or_else(|| unreachable!()).lines;
     assert!(lines.iter().any(|l| l == "负责人：拆成三步"), "{lines:?}");
 }
+
+#[test]
+fn a_task_that_ran_without_a_plan_says_so() {
+    let mut d = data();
+    assert_eq!(no_plan(&d), None, "it has subtasks");
+    d.nodes.truncate(1);
+    d.nodes[0].phase = "draft".into();
+    assert_eq!(no_plan(&d), None, "it may still get a plan");
+    d.nodes[0].phase = "approved".into();
+    assert!(no_plan(&d).is_some_and(|l| l.contains("没有另外做计划")));
+}

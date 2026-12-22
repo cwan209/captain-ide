@@ -11,7 +11,7 @@ use crate::views::Call;
 use crate::{t, tf};
 
 /// How the daemon marks a command that asks to leave the sandbox (`approval.rs`).
-const OUTSIDE_SANDBOX: &str = "⚠ OUTSIDE SANDBOX · ";
+pub(super) const OUTSIDE_SANDBOX: &str = "⚠ OUTSIDE SANDBOX · ";
 /// The daemon ends a permission it can no longer decide in Captain with this line
 /// (protocol `ANSWER_IN_TERMINAL`).
 pub const ANSWER_IN_TERMINAL: &str = "Answer it in the run's terminal.";

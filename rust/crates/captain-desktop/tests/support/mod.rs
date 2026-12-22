@@ -33,6 +33,12 @@ pub struct TestApp {
 
 /// Opens the frame at 1280×820 on a fake store holding `data`.
 pub fn open(cx: &mut TestAppContext, data: Data) -> TestApp {
+    open_wide(cx, data, 1280.)
+}
+
+/// As [`open`], in a window `width` wide.
+#[allow(dead_code)] // each test binary uses its own part of this module
+pub fn open_wide(cx: &mut TestAppContext, data: Data, width: f32) -> TestApp {
     cx.update(gpui_kit::init);
     let shell = cx.update(|cx| {
         let shell = nav::install(|_| Store::fake(data), cx);
@@ -41,7 +47,7 @@ pub fn open(cx: &mut TestAppContext, data: Data) -> TestApp {
     });
     let mut frame = None;
     let handle = cx.open_window(
-        size(px(1280.), px(820.)),
+        size(px(width), px(820.)),
         |window, cx: &mut Context<Root>| {
             let view = cx.new(|cx| Frame::new(window, cx));
             frame = Some(view.clone());

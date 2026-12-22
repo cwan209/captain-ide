@@ -15,7 +15,7 @@ pub enum State {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Title {
     pub state: State,
-    /// `opus · ctx 42% · $1.00 · 评测 24h $0.25`; only the eval spend while Captain is off.
+    /// `opus · 上下文 42% · $1.00 · 评测 24h $0.25`; only the eval spend while Captain is off.
     pub detail: String,
 }
 
@@ -61,7 +61,7 @@ pub fn title(c: Option<&Captain>, reports_working: bool) -> Title {
             parts.push(r.model.clone());
         }
         if let Some(p) = r.ctx_pct {
-            parts.push(format!("ctx {}%", p.round()));
+            parts.push(tf!("上下文 {}%", "context {}%", p.round()));
         }
     }
     if let Some((cost, est)) = c.cost() {
@@ -155,7 +155,7 @@ mod tests {
         let t = title(Some(&c), false);
         assert_eq!(
             (t.state, t.detail.as_str()),
-            (State::Idle, "opus · ctx 42% · $1.00 · 评测 24h $0.25")
+            (State::Idle, "opus · 上下文 42% · $1.00 · 评测 24h $0.25")
         );
         assert_eq!(title(Some(&c), true).state, State::Busy);
         // A resumed session's run counts only its own spend: all of Captain's runs are shown.

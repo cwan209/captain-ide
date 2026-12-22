@@ -240,8 +240,8 @@ impl Render for TrialPage {
         } else if !s.leaf {
             muted(
                 t!(
-                    "只能对叶子任务跑评测：在树里选一个没有子任务的任务。",
-                    "Evals only run on leaf tasks: pick a task without subtasks in the tree."
+                    "有子任务的任务不能跑评测：选一个没有子任务的。",
+                    "A task with subtasks cannot be evaluated: pick one without."
                 ),
                 cx,
             )
@@ -252,7 +252,7 @@ impl Render for TrialPage {
             div().into_any_element()
         } else if s.list.is_empty() && s.task.is_some() {
             muted(
-                t!("这个任务还没跑过评测。同一个任务交给几个模型或思考力度各跑一遍，按同一套验收比较，再选一个。", "This task has no evals yet. Run the same task with several models / efforts, compare them against the same acceptance, then pick one."),
+                t!("这个任务还没跑过评测。同一个任务交给几个模型或思考力度各跑一遍，按同一套完成条件比较，再选一个。点上面的按钮先估花费，你点「开始」才跑。", "This task has no evals yet. Run the same task with several models / efforts, compare them against the same done-when, then pick one. The buttons above estimate the cost first; nothing runs until you press Start."),
                 cx,
             )
             .into_any_element()

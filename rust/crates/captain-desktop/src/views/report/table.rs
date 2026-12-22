@@ -22,6 +22,8 @@ const BAR_W: f32 = 150.0;
 const COST_W: f32 = 130.0;
 const TOKENS_W: f32 = 110.0;
 const TOOLS_W: f32 = 120.0;
+/// The columns above, their gaps, and 180 for the task's name.
+const TABLE_W: f32 = 960.0;
 const STEPS: usize = 5;
 
 fn cell(w: f32) -> gpui_kit::Div {
@@ -260,14 +262,19 @@ pub fn table(r: &Report, rows: &[Row], tab: &Entity<ReportTab>, cx: &App) -> Any
         .rounded_lg()
         .border_1()
         .border_color(Tone::Border.hsla(cx))
-        .overflow_hidden()
-        .child(head(cx))
-        .children(rows.iter().flat_map(|row| {
-            let mut out = vec![row_el(row, tab, cx).into_any_element()];
-            if row.run && row.open {
-                out.extend(steps(r, row, cx));
-            }
-            out
-        }))
+        // The columns are fixed: a narrow window scrolls them instead of cutting the last ones off.
+        .overflow_x_scroll()
+        .child(
+            v_flex()
+                .min_w(px(TABLE_W))
+                .child(head(cx))
+                .children(rows.iter().flat_map(|row| {
+                    let mut out = vec![row_el(row, tab, cx).into_any_element()];
+                    if row.run && row.open {
+                        out.extend(steps(r, row, cx));
+                    }
+                    out
+                })),
+        )
         .into_any_element()
 }
