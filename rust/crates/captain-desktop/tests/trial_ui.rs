@@ -29,7 +29,7 @@ fn answer(method: &str, state: &str) -> Value {
             json!({"estimate": {"totalUsd": 0.4, "samples": 5}, "trial": {"id": "tr_2"}})
         }
         "trial.pick" => json!({"branch": "captain/t_1"}),
-        "trial.diff" => {
+        "trial.diff" | "code.diff" => {
             json!({"files": [{"path": "a.py", "status": "modified", "additions": 1, "deletions": 1}],
             "patch": "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n"})
         }
@@ -109,9 +109,11 @@ fn shows_variants_with_the_suggestion(cx: &mut TestAppContext) {
         let row = window.find("variant-1").label().map(str::to_owned);
         assert_eq!(row.as_deref(), Some("#1 haiku ✓ 通过 3/3 $0.10"));
         assert!(window.find("variant-2").visible());
-        // The cheapest pass is suggested up top, with its own pick button.
-        assert_eq!(window.find("trial-banner").label(), Some("☆ #1 haiku"));
-        assert!(window.find("banner-pick").visible());
+        // The cheapest pass is suggested up top.
+        assert_eq!(
+            window.find("trial-banner").label(),
+            Some("☆ 建议选 #1 haiku")
+        );
     })
     .unwrap();
 }
@@ -123,7 +125,7 @@ fn a_task_with_its_own_work_offers_no_pick(cx: &mut TestAppContext) {
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         assert!(window.find("variant-1").visible());
-        for id in ["pick-1", "pick-2", "banner-pick", "trial-banner"] {
+        for id in ["pick-1", "pick-2", "trial-none"] {
             assert!(window.try_find(id).is_none(), "{id}");
         }
         // The task's own work comes first as #0.
@@ -135,57 +137,101 @@ fn a_task_with_its_own_work_offers_no_pick(cx: &mut TestAppContext) {
     .unwrap();
 }
 
+/// One tick is enough: the variant is set beside the work the task already has.
 #[gpui_kit::test]
-fn ticking_the_original_and_a_variant_diffs_against_the_original(cx: &mut TestAppContext) {
+fn ticking_a_variant_sets_it_beside_the_original(cx: &mut TestAppContext) {
     let (handle, _, log) = open_with(cx, on_done_task);
-    cx.update_window(handle.into(), |_, window, cx| {
-        window.render_frame(cx);
-        window.click("diff-0", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         window.click("diff-2", cx);
     })
     .unwrap();
     cx.run_until_parked();
-    let diffs: Vec<_> = calls(cx, &log)
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let [left, right] = ["compare-0", "compare-2"].map(|id| window.find(id).bounds());
+        assert_eq!(left.origin.y, right.origin.y, "side by side");
+        assert!(left.right() < right.origin.x);
+        window.click("compare-between", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("compare-both").visible());
+        assert!(window.try_find("compare-2").is_none());
+    })
+    .unwrap();
+    let reads: Vec<_> = calls(cx, &log)
         .into_iter()
-        .filter(|c| c.0 == "trial.diff")
-        .map(|c| c.1)
+        .filter(|c| matches!(c.0.as_str(), "code.diff" | "trial.diff"))
+        .map(|c| (c.0, c.1))
         .collect();
     assert_eq!(
-        diffs.first(),
-        Some(&json!({"trialId": "tr_1", "a": 2, "original": true}))
+        reads,
+        [
+            ("code.diff".to_owned(), json!({"taskId": "t_1"})),
+            ("trial.diff".to_owned(), json!({"trialId": "tr_1", "a": 2})),
+            (
+                "trial.diff".to_owned(),
+                json!({"trialId": "tr_1", "a": 2, "original": true})
+            ),
+        ]
     );
 }
 
+fn starts(cx: &mut TestAppContext, log: &Log) -> Vec<Call> {
+    let all = calls(cx, log).into_iter();
+    all.filter(|c| c.0 == "trial.start").collect()
+}
+
+fn click(handle: WindowHandle<Root>, id: &'static str, cx: &mut TestAppContext) {
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click(id, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+/// The button of a task without evals says the budget, so one press estimates and starts.
 #[gpui_kit::test]
-fn eval_estimates_first_then_starts_on_go(cx: &mut TestAppContext) {
+fn a_task_without_evals_starts_one_in_one_press(cx: &mut TestAppContext) {
+    let (handle, _, log) = open_with(cx, |method| match method {
+        "trial.list" => json!({"items": []}),
+        _ => answer(method, "done"),
+    });
+    click(handle, "trial-eval", cx);
+    let sent = starts(cx, &log);
+    let kinds: Vec<_> = sent.iter().map(|c| (c.2, c.3)).collect();
+    assert_eq!(kinds, [(false, true), (true, false)], "estimate, then go");
+    assert_eq!(sent[1].1, json!({"taskId": "t_1", "preset": "quick"}));
+}
+
+/// Models typed by hand carry no figure of ours: their estimate waits for a go.
+#[gpui_kit::test]
+fn typed_models_show_their_estimate_first(cx: &mut TestAppContext) {
     let (handle, _, log) = open(cx, "done");
-    cx.update_window(handle.into(), |_, window, cx| {
-        window.render_frame(cx);
-        window.click("trial-eval", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    let last = calls(cx, &log).last().cloned().unwrap();
+    for (id, text) in [
+        ("trial-custom", ""),
+        ("eval-models", "opus:high"),
+        ("eval-budget", "2"),
+    ] {
+        click(handle, id, cx);
+        if !text.is_empty() {
+            cx.update_window(handle.into(), |_, window, cx| window.input(text, cx))
+                .unwrap();
+        }
+    }
+    click(handle, "custom-estimate", cx);
+    assert_eq!(starts(cx, &log).len(), 1);
+    click(handle, "trial-start", cx);
+    let sent = starts(cx, &log);
     assert_eq!(
-        (last.0.as_str(), last.2, last.3),
-        ("trial.start", false, true)
+        sent[1].1,
+        json!({"taskId": "t_1", "variants": ["opus:high"], "budgetUsd": 2.0})
     );
-    cx.update_window(handle.into(), |_, window, cx| {
-        window.render_frame(cx);
-        window.click("trial-start", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    let started = calls(cx, &log)
-        .iter()
-        .filter(|c| c.0 == "trial.start" && c.2 && !c.3)
-        .count();
-    assert_eq!(started, 1, "{:?}", methods(cx, &log));
+    assert!(sent[1].2 && !sent[1].3);
 }
 
 #[gpui_kit::test]
@@ -242,12 +288,12 @@ fn a_variant_diff_opens_in_the_diff_view(cx: &mut TestAppContext) {
     assert!(methods(cx, &log).contains(&"trial.diff".to_owned()));
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.find("trial-diff-view").visible());
+        assert!(window.find("compare-1").visible());
         window.click("diff-close", cx);
     })
     .unwrap();
     cx.run_until_parked();
-    assert!(cx.update(|cx| page.read(cx).state().diff.is_none()));
+    assert!(cx.update(|cx| page.read(cx).state().compare.ticks().is_empty()));
 }
 
 /// A pick the daemon refused opens its reason again, as written (12/22).

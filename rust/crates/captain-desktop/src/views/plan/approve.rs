@@ -71,6 +71,17 @@ impl PlanPage {
                 ),
             });
         }
+        let waiting = |d: &Draft| match d {
+            Draft::Node(id) => self.data.node(id).is_some(),
+            Draft::SendBack(id) => self.data.reviews.iter().any(|a| a.id == *id),
+            Draft::Comment | Draft::Reply(_) => false,
+        };
+        if self.put_by.iter().any(|(d, _)| waiting(d)) {
+            return Some(t!(
+                "没有批准：给另一个任务写的评论还没发出，点那个任务的 💬 能看到，先发出去或删掉",
+                "Not approved: a comment written for another task is not sent; that task's 💬 shows it. Send or delete it first"
+            ));
+        }
         if self.asks.read(cx).unsent(cx) {
             return Some(t!(
                 "没有批准：问题的回答还没发出，先发出去或取消",

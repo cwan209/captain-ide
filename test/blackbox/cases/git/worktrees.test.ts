@@ -60,6 +60,25 @@ describe.skipIf(!realDaemonAvailable())('git: a worktree per task', () => {
     expect(git(w.repo, 'show', `captain/${task.id}:README.md`)).toBe(task.id);
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
+
+  // Exploratory G38 (12/22): git's own "cannot lock ref" was all the person got.
+  test.skipIf(IMPL !== 'rust')(
+    'a branch named captain: the start says to rename it, and then works',
+    async () => {
+      const w = await world({ agents: { worker: 'edit-readme' } });
+      git(w.repo, 'branch', 'captain');
+      const { task } = await w.capJson<{ task: Task }>`task new ${'A'}`;
+      const refused = await w.cap`run start ${task.id}`;
+      expect(refused.code).not.toBe(0);
+      expect(refused.stdout + refused.stderr).toContain('branch -m captain <new name>');
+      git(w.repo, 'branch', '-m', 'captain', 'mine');
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
+      expect(git(run.cwd, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(`captain/${task.id}`);
+      await w.cap`run stop ${run.id} --yes`;
+    },
+  );
+
   // Luke 12/22: the refusal ("1 worktree(s) have uncommitted changes … pass --force") left him
   // stuck in the app. Rust daemon only: the TS packages are frozen.
   test.skipIf(IMPL !== 'rust')(

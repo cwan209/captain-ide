@@ -7,11 +7,16 @@ use gpui_kit::Context;
 
 use super::super::{replay, talk};
 use super::TaskPage;
+use crate::store::Store;
 use crate::term::pane::Connect;
 use crate::term::source::Source;
 
-/// Attaches to a live run's terminal.
-pub(super) fn attach(run: &str) -> Connect {
+/// Attaches to a live run's terminal. A fake store (tests) has no daemon behind it: attaching anyway
+/// reached whatever daemon runs on the machine, on a Mac the person's own.
+pub(super) fn attach(run: &str, store: &Store) -> Connect {
+    if !store.is_live() {
+        return Box::new(|_, _| Err("no daemon".into()));
+    }
     let id = run.to_owned();
     let opts = ClientOptions::from_env(&Env::from_process()).map_err(|e| e.to_string());
     Box::new(move |cols, rows| opts.and_then(|o| Source::attach(&o, &id, cols, rows)))
@@ -32,7 +37,7 @@ impl TaskPage {
         if p.unread {
             self.replay(cx);
         } else if p.first.read(cx).missed() {
-            let connect = attach(&p.run);
+            let connect = attach(&p.run, self.store.read(cx));
             p.first.update(cx, |t, cx| t.connect_again(connect, cx));
         }
     }

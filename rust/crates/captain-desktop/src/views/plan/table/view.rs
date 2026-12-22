@@ -15,6 +15,7 @@ use gpui_kit::{
 use super::super::data::PlanData;
 use super::super::edits::split;
 use super::ops::{Edit, add_after, add_line, add_top, edit_line, rename};
+use super::place::keep_place;
 use super::rows::{TaskRow, rows};
 use crate::t;
 use crate::ui::kept;
@@ -32,7 +33,9 @@ pub(super) const TALK_W: f32 = 40.;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     Title(String),
-    Line(String, usize),
+    /// A done-when line: where it is, and what it says, so it is found again when the list around
+    /// it changes.
+    Line(String, usize, String),
     NewLine(String),
     /// A new task right after this one.
     After(String),
@@ -41,10 +44,10 @@ pub enum Target {
 }
 
 impl Target {
-    fn task(&self) -> &str {
+    pub(super) fn task(&self) -> &str {
         match self {
             Self::Title(id)
-            | Self::Line(id, _)
+            | Self::Line(id, ..)
             | Self::NewLine(id)
             | Self::After(id)
             | Self::Child(id) => id,
@@ -141,13 +144,15 @@ impl TaskTable {
     /// The tree as last read. An edit in progress stays open unless its task is gone.
     pub fn set(&mut self, data: PlanData, cx: &mut Context<Self>) {
         self.rows = rows(&data);
-        self.data = data;
-        let gone = self
-            .editing
-            .as_ref()
-            .is_some_and(|t| self.data.node(t.task()).is_none());
-        if gone {
-            self.editing = None;
+        let was = std::mem::replace(&mut self.data, data);
+        if let Some(target) = self.editing.take() {
+            let text = self.editor.read(cx).value().to_string();
+            let written = text != self.before && !text.trim().is_empty();
+            let kept = keep_place(target, &was, &self.data, written.then_some(text.as_str()));
+            self.editing = kept.target;
+            if let Some(why) = kept.notice {
+                cx.emit(TableEvent::Notice(why, true));
+            }
         }
         cx.notify();
     }
@@ -189,8 +194,10 @@ impl TaskTable {
         let text = self.editor.read(cx).value().to_string();
         let node = |id: &str| self.data.node(id).cloned();
         let edit = match &target {
+            // Nothing typed: sending it would undo what the cell was changed to meanwhile.
+            _ if text == self.before => None,
             Target::Title(id) => node(id).and_then(|n| rename(&n, &text)),
-            Target::Line(id, i) => node(id).and_then(|n| edit_line(&n, *i, &text)),
+            Target::Line(id, i, _) => node(id).and_then(|n| edit_line(&n, *i, &text)),
             Target::NewLine(id) => node(id).and_then(|n| add_line(&n, &text)),
             Target::After(id) => node(id).and_then(|n| add_after(&self.data, &n, &text)),
             Target::Child(id) => node(id).and_then(|n| split(&n, &text)),

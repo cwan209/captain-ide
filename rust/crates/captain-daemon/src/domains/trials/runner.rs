@@ -654,6 +654,7 @@ impl Trials {
         row: &TrialVariantRow,
         live: Option<&Live>,
     ) -> VariantEndParams {
+        self.estimate_unbilled(full, row.variant);
         let run = row
             .run_id
             .as_ref()

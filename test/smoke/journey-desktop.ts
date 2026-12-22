@@ -161,10 +161,9 @@ export async function runDesktopJourney(rec: Recorder, d: DesktopDeps): Promise<
       {
         id: 'desktop-reconnect',
         journey: JOURNEY,
-        title:
-          'Restart the daemon under the open app: it shows the reconnecting notice, then reconnects by itself',
+        title: 'Restart the daemon under the open app: the app reconnects by itself',
         expect:
-          'The same Captain window, connected again: no reconnecting notice in the title bar (the evidence says the notice appeared while the daemon was down).',
+          'The same Captain window, connected again: no reconnecting notice in the title bar. The window may look exactly as before the restart; the evidence says that the daemon was restarted and that the app reconnected (a restart too quick to see the notice is fine).',
       },
       ['desktop-open'],
       async (ctx) => {
@@ -180,7 +179,7 @@ export async function runDesktopJourney(rec: Recorder, d: DesktopDeps): Promise<
           if (Date.now() > deadline) throw new Error('did not reconnect within 30 s');
           await new Promise((r) => setTimeout(r, 500));
         }
-        ctx.note('reconnected');
+        ctx.note('the app reconnected by itself: no id:connection notice in the title bar');
       },
     );
 

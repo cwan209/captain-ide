@@ -47,11 +47,14 @@ impl Worktrees {
         }
         let lock = lock_for(&self.merging, task_id);
         let _held = lock.lock().await;
+        let aside = self.copy_aside(task_id, cwd, &default).await?;
         let ff = ["merge", "--ff-only", "--quiet", &default];
         if self.raw(cwd, &ff).await.code == 0 {
+            self.keep_aside(task_id, base, aside)?;
             return Ok(Some(CatchUp::Merged(base.to_owned())));
         }
-        Ok(Some(match self.merge_one(cwd, base).await {
+        drop(aside);
+        Ok(Some(match self.merge_one(task_id, cwd, base).await? {
             None => CatchUp::Merged(base.to_owned()),
             Some((files, detail)) => {
                 tracing::info!(
@@ -129,7 +132,10 @@ impl Worktrees {
             }
             let failed = match stray {
                 Some(why) => Some((Vec::new(), why)),
-                None => self.merge_one(parent_path, &child.branch).await,
+                None => {
+                    self.merge_one(parent_id, parent_path, &child.branch)
+                        .await?
+                }
             };
             match failed {
                 None => {
@@ -206,7 +212,14 @@ impl Worktrees {
 
     /// One `git merge --no-ff`; `None` when it merged, else the conflicting files and git's output
     /// (the merge is aborted).
-    async fn merge_one(&self, cwd: &Path, branch: &str) -> Option<(Vec<String>, String)> {
+    async fn merge_one(
+        &self,
+        task_id: &str,
+        cwd: &Path,
+        branch: &str,
+    ) -> Result<Option<(Vec<String>, String)>, CaptainError> {
+        let from = format!("refs/heads/{branch}");
+        let aside = self.copy_aside(task_id, cwd, &from).await?;
         let mut args = self.ident(cwd).await;
         args.extend([
             "merge".into(),
@@ -218,12 +231,13 @@ impl Worktrees {
             "--log".into(),
             "-m".into(),
             format!("Merge {branch}"),
-            format!("refs/heads/{branch}"),
+            from,
         ]);
         let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
         let r = self.raw(cwd, &arg_refs).await;
         if r.code == 0 {
-            return None;
+            self.keep_aside(task_id, branch, aside)?;
+            return Ok(None);
         }
         let unmerged = self
             .raw(cwd, &["diff", "--name-only", "--diff-filter=U"])
@@ -240,9 +254,9 @@ impl Worktrees {
         if merging.code == 0 {
             self.raw(cwd, &["merge", "--abort"]).await;
         }
-        Some((
+        Ok(Some((
             conflicts,
             format!("{}{}", r.stdout, r.stderr).trim().to_owned(),
-        ))
+        )))
     }
 }

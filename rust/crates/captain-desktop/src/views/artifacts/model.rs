@@ -4,6 +4,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::ui::paths::Made;
 use crate::views::Call;
 use crate::views::wiki::model::Summary;
 use crate::{t, tf};
@@ -72,7 +73,7 @@ pub enum Open {
     /// A PR or a hosted report: the system browser.
     Url(String),
     /// A file on this machine, in the person's editor.
-    File(String),
+    File(Made),
     /// Plain text: shown, and copyable.
     Text(String),
 }
@@ -104,10 +105,8 @@ fn open_of(a: &Artifact) -> Open {
         Open::Wiki(r.clone())
     } else if r.starts_with("https://") || r.starts_with("http://") {
         Open::Url(r.clone())
-    } else if r.starts_with('/') {
-        Open::File(r.clone())
     } else {
-        Open::Text(r.clone())
+        Made::of(&a.kind, r, &a.task_id).map_or_else(|| Open::Text(r.clone()), Open::File)
     }
 }
 

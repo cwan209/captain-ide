@@ -25,8 +25,8 @@ node test/smoke/run.ts --release v0.2.0   # the real install.sh and signed tarba
 
 Options: `--impl` (`rust`, or `ts` for v1), `--launchd`, `--captain-model` (default `haiku`),
 `--worker-model` (`haiku`), `--verifier-model` (`haiku`), `--root` (`~/.captain-runs`), `--keep`
-(leave the install running to poke at it), `--no-verify`, `--report-issue` (open/comment/close the
-`smoke-test` GitHub issue).
+(leave the install running to poke at it), `--no-verify`, `--report-issue` (send the result
+to the `smoke-test` GitHub issue).
 
 ## What it covers
 
@@ -88,6 +88,8 @@ sh ~/repos/captain-smoke/test/smoke/schedule/install.sh --remove
 
 `nightly.sh` resets that checkout to `origin/main`, installs dependencies and runs both sets of
 journeys with the daemon under launchd (`--desktop --cli --launchd --report-issue`). It needs
-`cargo` (rustup's `~/.cargo/bin` is on its PATH) and 27 GB free, opens the app's window for a few
-minutes, and deletes its own builds at the end. A failure opens (or comments on) the `smoke-test` issue and shows a macOS
-notification; the next pass closes the issue.
+`cargo` (rustup's `~/.cargo/bin` is on its PATH) and 23 GB free, opens the app's window for a few
+minutes, and deletes its own builds at the end. It sends
+its result to the workflow `nightly-smoke.yml`, which keeps one `smoke-test` issue per red streak
+(the title says since when and which steps), mentions Luke in it every red night and closes it on the
+next pass. If no result arrives by 07:00 Melbourne time, the workflow reports that night as red too.

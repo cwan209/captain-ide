@@ -9,17 +9,26 @@ mod cards;
 pub mod diff;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod diffview;
+pub mod head;
 pub mod labels;
 pub mod launch;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod leaves;
 pub mod model;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod page;
 mod reply;
 pub mod req;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod start;
 pub mod state;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod view;
 
+#[cfg(test)]
+mod diff_tests;
+#[cfg(test)]
+mod head_tests;
 #[cfg(test)]
 mod launch_tests;
 #[cfg(test)]

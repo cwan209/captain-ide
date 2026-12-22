@@ -803,6 +803,7 @@ impl Core {
     }
 
     /// What trials created at or after `since` have cost, their verifiers too: the daily cap (§21.4).
+    /// Deleting a task does not refund its trials (exploratory P28): their tombstones count too.
     pub fn trial_spent_since(&self, since: &str) -> Result<f64> {
         let v = scalar(
             &self.conn,
@@ -810,7 +811,11 @@ impl Core {
                      JOIN trials t ON t.id = v.trial_id WHERE t.created_at >= ?1)
                   + (SELECT coalesce(sum(r.cost_usd), 0) FROM runs r
                      JOIN trials t ON t.id = r.trial_id
-                     WHERE r.role = 'verifier' AND t.created_at >= ?1)",
+                     WHERE r.role = 'verifier' AND t.created_at >= ?1)
+                  + (SELECT coalesce(sum(json_extract(c.value, '$.usd')), 0)
+                     FROM events e, json_each(e.payload, '$.retiredTrials') c
+                     WHERE e.type = 'task.deleted'
+                       AND json_extract(c.value, '$.createdAt') >= ?1)",
             &[&since],
         )?;
         Ok(v.as_f64().unwrap_or(0.0))
@@ -872,6 +877,27 @@ impl Core {
         )?;
         Ok(rows.into_iter().next().flatten())
     }
+}
+
+/// What the trials of tasks about to be deleted cost, for the tombstone the daily cap reads.
+pub(crate) fn retire_trials(conn: &Connection, tasks_json: &str) -> Result<Vec<Value>> {
+    query(
+        conn,
+        "SELECT * FROM (
+           SELECT t.created_at,
+             (SELECT coalesce(sum(v.cost_usd), 0) FROM trial_variants v WHERE v.trial_id = t.id)
+             + (SELECT coalesce(sum(r.cost_usd), 0) FROM runs r
+                WHERE r.trial_id = t.id AND r.role = 'verifier') AS usd
+           FROM trials t WHERE t.task_id IN (SELECT value FROM json_each(?1))
+         ) WHERE usd > 0 ORDER BY created_at",
+        &[&tasks_json],
+        |r| {
+            Ok(json!({
+                "createdAt": r.get::<_, String>(0).or_internal()?,
+                "usd": r.get::<_, f64>(1).or_internal()?,
+            }))
+        },
+    )
 }
 
 /// Replay of a `trial.*` event: overwrite the trial and its variants with the state it carries;

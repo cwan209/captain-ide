@@ -17,6 +17,7 @@ import { generateKeyPairSync, sign } from 'node:crypto';
 import {
   copyFileSync,
   createWriteStream,
+  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -38,7 +39,7 @@ import {
 } from '../runs/runs.ts';
 import { runCliJourney } from './journey-cli.ts';
 import { runDesktopJourney } from './journey-desktop.ts';
-import { reportIssue, writeReport } from './report.ts';
+import { redSteps, sendResult, writeReport } from './report.ts';
 import { Recorder } from './steps.ts';
 import { disagreements, verify, type VerifyOutcome } from './verify.ts';
 
@@ -487,6 +488,11 @@ async function smoke(startedAt: number): Promise<number> {
         try {
           // A foreground daemon is the test's own: stop it the way launchd would, then uninstall.
           if (daemon !== undefined) ctx.note(await stopDaemon(daemon));
+          // launchd's daemon logs into its home, which the uninstall deletes.
+          for (const log of values.launchd ? ['captaind.out.log', 'captaind.err.log'] : []) {
+            const from = join(captainHome, 'logs', log);
+            if (existsSync(from)) copyFileSync(from, join(reportDir, log));
+          }
           ctx.note(await capi(['uninstall', '--purge', '--yes']));
         } finally {
           await launchctl(['bootout', `gui/${String(userInfo().uid)}/${label}`]);
@@ -540,21 +546,17 @@ async function smoke(startedAt: number): Promise<number> {
   });
   log(md);
   if (!ok && isMac) {
-    // The issue is opened with the person's own gh login, and GitHub does not notify you of your
-    // own issues, so say it on the Mac too.
     await run('osascript', [
       '-e',
-      `display notification "${
-        rec.results
-          .filter((r) => r.status !== 'pass')
-          .map((r) => r.id)
-          .join(', ') || 'verifier disagreed'
-      }" with title "Captain smoke test failed"`,
-    ]).catch(() => undefined);
+      `display notification "${redSteps(rec.results)}" with title "Captain smoke test failed"`,
+    ]).catch((e: unknown) => {
+      log(`smoke: no notification: ${String(e)}`);
+    });
   }
   if (values['report-issue'])
-    await reportIssue({ ok, reportDir, markdown: md }).catch((e: unknown) =>
-      log(`smoke: could not report the issue: ${String(e)}`),
+    // A result that does not arrive is reported in the morning as a night without one.
+    await sendResult({ ok, reportDir, markdown: md, summary: redSteps(rec.results) }).catch(
+      (e: unknown) => log(`smoke: could not send the result to GitHub: ${String(e)}`),
     );
   return ok ? 0 : 1;
 }

@@ -77,7 +77,7 @@ fn caught_up(up: &CatchUp, role: RunRole) -> String {
                 format!(" (conflicts in {})", files.join(", "))
             };
             format!(
-                "[captain] Other work landed on {base} since this task was done, and it does not merge into this branch by itself{files}. {who} `git merge {base}`, keep both sides' work and commit: the branch cannot land otherwise."
+                "[captain] Other work landed on {base} since this task was done, and it does not merge into this branch by itself{files}. {who} `git merge refs/heads/{base}`, keep both sides' work and commit: the branch cannot land otherwise."
             )
         }
     }

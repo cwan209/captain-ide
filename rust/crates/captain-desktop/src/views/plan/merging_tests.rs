@@ -133,6 +133,7 @@ fn what_was_added_while_the_question_was_open_is_merged_too(cx: &mut TestAppCont
     s.tree
         .borrow_mut()
         .push(task(NEW, Some(GONE), "新子任务", "- c1"));
+    press(cx, s.handle, Some("tab"));
     press(cx, s.handle, Some("enter"));
     assert_eq!(
         field(&s.tree, KEEP, "acceptance").as_deref(),
@@ -150,6 +151,7 @@ fn what_is_added_during_the_merge_stops_the_delete(cx: &mut TestAppContext) {
     let s = asking(cx, |t| {
         t.borrow_mut()[2]["acceptance"] = json!("- b1\n- 新加的");
     });
+    press(cx, s.handle, Some("tab"));
     press(cx, s.handle, Some("enter"));
     assert_eq!(
         field(&s.tree, GONE, "acceptance").as_deref(),
@@ -160,6 +162,7 @@ fn what_is_added_during_the_merge_stops_the_delete(cx: &mut TestAppContext) {
     // Merging once more finishes it, without a second "b1".
     press(cx, s.handle, None);
     press(cx, s.handle, Some("m"));
+    press(cx, s.handle, Some("tab"));
     press(cx, s.handle, Some("enter"));
     assert_eq!(field(&s.tree, GONE, "title"), None);
     assert_eq!(

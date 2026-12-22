@@ -82,6 +82,7 @@ fn roles_toggle_and_remove_asks_first(cx: &mut TestAppContext) {
     );
     app.window(cx, |w, cx| w.right_click("conn-jira", cx));
     app.window(cx, |w, cx| w.press("d", cx));
+    app.window(cx, |w, cx| w.press("tab", cx));
     app.window(cx, |w, cx| w.press("enter", cx));
     let calls = app.calls(cx);
     let rm = calls

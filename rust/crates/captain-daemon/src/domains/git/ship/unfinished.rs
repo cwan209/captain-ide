@@ -236,7 +236,9 @@ impl ShipTrees {
     /// Whether merging `branch` would change nothing in `base`: the person squashed or copied it.
     async fn holds(&self, repo: &Path, branch: &str, base: &str) -> bool {
         let opts = self.worktrees.git_options(repo);
-        let merge = ["merge-tree", "--write-tree", base, branch];
+        let base = self.worktrees.branch_ref(repo, base).await;
+        let branch = format!("refs/heads/{branch}");
+        let merge = ["merge-tree", "--write-tree", &base, &branch];
         let merged = Box::pin(git(repo, &merge, &opts)).await;
         let tree = format!("{base}^{{tree}}");
         let now = Box::pin(git(repo, &["rev-parse", &tree], &opts)).await;

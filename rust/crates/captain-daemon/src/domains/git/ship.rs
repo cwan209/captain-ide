@@ -37,6 +37,8 @@ mod again;
 mod cards;
 mod landing;
 mod open_pr;
+#[cfg(test)]
+mod own_work_tests;
 mod retry;
 mod rewritten;
 mod stack;
@@ -202,7 +204,8 @@ impl ShipTrees {
     }
 
     async fn has_commits(&self, repo_p: &Path, branch: &str, base: &str) -> bool {
-        let range = format!("{base}..{branch}");
+        let base = self.worktrees.branch_ref(repo_p, base).await;
+        let range = format!("{base}..refs/heads/{branch}");
         let ahead = Box::pin(git(
             repo_p,
             &["rev-list", "--count", &range],
@@ -218,7 +221,7 @@ impl ShipTrees {
             network: true,
             ..self.worktrees.git_options(repo_p)
         };
-        let refspec = format!("{branch}:{branch}");
+        let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
         let pushed = Box::pin(git(repo_p, &["push", "origin", &refspec], &opts)).await;
         if pushed.code == 0 {
             return Ok(());

@@ -22,7 +22,7 @@ use captain_protocol::CaptainError;
 use super::ShipTrees;
 use super::retry::RETRY;
 use crate::domains::git::cmd::git_ok;
-use crate::domains::git::land::{Landing, by_hand, kept, land, no_host, ready};
+use crate::domains::git::land::{LANDED_NOTE, Landing, by_hand, kept, land, no_host, ready};
 use crate::domains::git::send_back::{SendBack, logged};
 use crate::domains::git::worktrees::{CatchUp, lock_for};
 use crate::domains::verify::service::worker_jail;
@@ -35,8 +35,6 @@ use crate::run_control::short_id;
 const MAX_FIXES: usize = 3;
 /// Starts the note of each time; they are counted from the last landing on.
 const BACK_NOTE: &str = "landing:";
-/// Starts the note of a landing (`land.rs`).
-pub(super) const LANDED_NOTE: &str = "note: No PR host: merged ";
 /// Only commits made by hand can move the default branch during a turn.
 const TRIES: usize = 3;
 const STOP_WAIT: Duration = Duration::from_secs(15);
@@ -292,6 +290,8 @@ impl ShipTrees {
 
 /// What the agent is told, and that fixing it is its job.
 fn agent_note(task: &Task, role: RunRole, base: &str, problem: &Problem) -> String {
+    // The full name: a tag called like the branch would be merged instead.
+    let at = format!("refs/heads/{base}");
     let (what, fix) = match problem {
         Problem::Conflicts(files) => (
             format!(
@@ -299,7 +299,7 @@ fn agent_note(task: &Task, role: RunRole, base: &str, problem: &Problem) -> Stri
                 files.join(", ")
             ),
             format!(
-                "Run `git merge {base}`, fix every conflicted file so both sides' work survives (see what landed with `git log HEAD..{base}` and `git diff HEAD...{base}`), remove the markers, `git add` the files and `git commit --no-edit`. Never `git merge --abort` and leave it."
+                "Run `git merge {at}`, fix every conflicted file so both sides' work survives (see what landed with `git log HEAD..{at}` and `git diff HEAD...{at}`), remove the markers, `git add` the files and `git commit --no-edit`. Never `git merge --abort` and leave it."
             ),
         ),
         Problem::Failed(r) => (

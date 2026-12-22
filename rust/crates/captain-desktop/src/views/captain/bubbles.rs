@@ -328,6 +328,9 @@ fn message(
     let (variant, content) = surface(line.who, cx);
     let on_link = Arc::clone(on_link);
     let (words, images) = attach::pictures(&line.text);
+    // A table asks for next to no width of its own: a bubble sized to the words around it broke
+    // every cell over several lines, with half the window empty beside it.
+    let content = content.when(has_table(&words), Styled::w_full);
     div()
         .id(SharedString::from(format!("captain-msg-{i}")))
         .test_support()
@@ -353,18 +356,23 @@ fn message(
                 .content(content)
                 .when(!words.is_empty(), |b| {
                     b.child(
-                        TextView::new(md)
-                            .style(text_style(cx))
-                            .markdown_extensions(with_diagrams(run_block::extend(
-                                rich::extensions(),
-                                Arc::clone(on_run),
-                            )))
-                            .image_source(rich::image_source)
-                            .on_link_click(move |url, ev, _, cx| {
-                                if !ev.is_right_click() {
-                                    on_link(url, cx);
-                                }
-                            }),
+                        div()
+                            .id(SharedString::from(format!("captain-words-{i}")))
+                            .test_support()
+                            .child(
+                                TextView::new(md)
+                                    .style(text_style(cx))
+                                    .markdown_extensions(with_diagrams(run_block::extend(
+                                        rich::extensions(),
+                                        Arc::clone(on_run),
+                                    )))
+                                    .image_source(rich::image_source)
+                                    .on_link_click(move |url, ev, _, cx| {
+                                        if !ev.is_right_click() {
+                                            on_link(url, cx);
+                                        }
+                                    }),
+                            ),
                     )
                 })
                 .children(
@@ -425,6 +433,17 @@ fn fits_one_line(text: &str) -> bool {
             <= MAX_COLUMNS
 }
 
+/// Whether a Markdown table is in `text`, told by the line under its header (`| --- | :-: |`).
+fn has_table(text: &str) -> bool {
+    text.lines().any(|line| {
+        line.contains('|')
+            && line.contains('-')
+            && line
+                .chars()
+                .all(|c| matches!(c, '|' | '-' | ':' | '>') || c.is_whitespace())
+    })
+}
+
 /// Captain's answer before it has any words: a spinner, how long it has worked and its last step.
 fn placeholder(thinking: &Thinking, cx: &App) -> AnyElement {
     let muted = Tone::Muted.hsla(cx);
@@ -475,7 +494,7 @@ fn placeholder(thinking: &Thinking, cx: &App) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
-    use super::fits_one_line;
+    use super::{fits_one_line, has_table};
 
     #[test]
     fn only_short_single_lines_shrink_their_bubble() {
@@ -484,5 +503,15 @@ mod tests {
         assert!(!fits_one_line("好的，我去看一下 worker 的结果再告诉你。"));
         assert!(!fits_one_line("one\ntwo"));
         assert!(!fits_one_line(&"word ".repeat(10)));
+    }
+
+    #[test]
+    fn a_table_is_told_by_the_line_under_its_header() {
+        assert!(has_table(
+            "Done:\n\n| Task | State |\n| --- | :-: |\n| a | b |"
+        ));
+        assert!(has_table("a | b\n--- | ---\n1 | 2"));
+        assert!(!has_table("a | b"));
+        assert!(!has_table("one\n\n---\n\n- two"));
     }
 }

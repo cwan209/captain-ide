@@ -446,6 +446,7 @@ fn a_running_task_has_a_stop_button_that_asks_first(cx: &mut TestAppContext) {
     };
     app.window(cx, |w, cx| w.click("task-stop", cx));
     assert_eq!(stops(cx), 0, "it asks first");
+    app.window(cx, |w, cx| w.press("tab", cx));
     app.window(cx, |w, cx| w.press("enter", cx));
     cx.run_until_parked();
     assert_eq!(stops(cx), 1);

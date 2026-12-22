@@ -6,20 +6,20 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use captain_core::domains::comments::{ReplyParams, ThreadIdParams};
-use captain_core::domains::plans::SetProseParams;
+use captain_core::domains::plans::{SetPartsParams, SetProseParams};
 use captain_core::domains::tasks::{
     AddDepParams, ApproveParams, DeleteParams, HistoryParams, LogParams, UpdateParams,
 };
 use captain_core::{
     AddCommentParams, AskListParams, AskState, CommentListParams, CreateAskParams, Task,
-    TaskCreateParams, TaskPhase,
+    TaskCreateParams, TaskIntent, TaskPhase,
 };
 use captain_protocol::{CaptainError, ErrorCode, Role};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use super::cleanup::{self, Cleanup};
-use super::git::{RepoOf, Worktrees, branch_target};
+use super::git::{RepoOf, StillShips, Worktrees, branch_target};
 use super::limits::Limiter;
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
@@ -80,6 +80,7 @@ pub struct DeleteOut {
     pub open_prs: Vec<String>,
     pub repo: Option<String>,
     pub dir: Option<String>,
+    pub still_ships: Option<StillShips>,
 }
 
 fn to_json<T: Serialize>(v: &T) -> Result<Value, CaptainError> {
@@ -316,12 +317,25 @@ impl Tasks {
         if p.patch.intent.is_some() {
             decided::refuse_while_stopping(&self.rt, &call.caller)?;
         }
+        let ships = if p.patch.intent == Some(TaskIntent::Cancelled) {
+            self.worktrees.still_ships(&p.id).await?
+        } else {
+            None
+        };
         let out = self.store.command(call, |c, ctx| {
             decided::refuse_undoing(c, &call.caller, &p.id, p.patch.intent)?;
             c.task_update(ctx, &p)
         })?;
         // `changed` is core's own; the protocol result is the task alone (TS strips it).
-        Ok(json!({ "task": out.task }))
+        let mut reply = json!({ "task": out.task });
+        if let Some(s) = ships {
+            if !call.opts.dry_run {
+                self.worktrees
+                    .note_still_ships(&out.task.title, "cancelled", &s);
+            }
+            reply["stillShips"] = to_json(&s)?;
+        }
+        Ok(reply)
     }
 
     pub fn commits(&self, id: &str) -> Result<Value, CaptainError> {
@@ -407,6 +421,8 @@ impl Tasks {
             None => self.worktrees.repo_of_tree(&p.id).await?,
         };
         let dir = self.worktrees.plain_path_of(&p.id)?;
+        let title = self.store.query(|c| c.task_get(&p.id))?.task.task.title;
+        let still_ships = self.worktrees.still_ships(&p.id).await?;
         // A tree without a repository keeps its work only in its directory (§15.2): files there
         // count like uncommitted work.
         if let Some(plain) = state
@@ -460,6 +476,9 @@ impl Tasks {
         let runs_dir = &self.rt.config.runs_dir;
         let bytes_freed = cleanup::bytes_of(&r.log_paths, runs_dir);
         if !dry {
+            if let Some(s) = &still_ships {
+                self.worktrees.note_still_ships(&title, "deleted", s);
+            }
             // Before the job: git refuses to delete a branch a worktree still has checked out.
             // Their rows are gone now, so these are found through the repository, not pinned by
             // row (`remove` does that).
@@ -499,6 +518,7 @@ impl Tasks {
             open_prs: Vec::new(),
             repo,
             dir,
+            still_ships,
         })
     }
 
@@ -698,6 +718,7 @@ impl Domain for Tasks {
             me.store.query(|c| c.plan_get(&p.id))
         })?;
         sync_cmd!(reg, self, "plan.setProse", SetProseParams, plan_set_prose);
+        sync_cmd!(reg, self, "plan.setParts", SetPartsParams, plan_set_parts);
         let me = Arc::clone(&self);
         reg.sync("plan.pick", move |p: ApproveParams, call: &Call| {
             me.refuse_own(call, &p.id, true)?;
