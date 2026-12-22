@@ -73,8 +73,8 @@ describe('Mac mini check', () => {
     expect(diskProblem(31e9, BUILD_BYTES.check)).toBe('');
     expect(diskProblem(20e9, BUILD_BYTES.check)).toMatch(/20\.0 GB free.*31\.0 GB needed/);
     expect(diskProblem(14e9, 0)).not.toBe('');
-    expect(keepBuild(1, 25e9)).toBe(true);
-    expect(keepBuild(1, 24e9)).toBe(false);
-    expect(keepBuild(0, 90e9)).toBe(false);
+    expect(keepBuild(16e9, 25e9)).toBe(true);
+    expect(keepBuild(16e9, 24e9)).toBe(false);
+    expect(keepBuild(25e9, 90e9)).toBe(false);
   });
 });
