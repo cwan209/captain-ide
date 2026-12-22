@@ -1,5 +1,5 @@
 # Captain v2 (docs/proposals/V2-RUST.md §12.1). Crate dependencies only point one way:
-# protocol <- core <- daemon, adapters <- daemon, mux <- daemon, protocol <- client <- cli; mux <- cli (the TUI client).
+# protocol <- core <- daemon, adapters <- daemon, mux <- daemon, protocol <- client <- cli.
 [workspace]
 resolver = "3"
 members = ["crates/*"]

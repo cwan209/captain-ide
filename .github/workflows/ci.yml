@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # What runs where (Luke 12/20: PRs queued behind ~900 jobs an hour; only the CLI and the desktop app
-# are maintained, so the web UI e2e suites, the TS daemon's black-box run and the TUI cases stopped):
+# are maintained, so the web UI e2e suites and the TS daemon's black-box run stopped):
 # - PR: the required checks `checks` (TS lint/types/unit/protocol snapshots; skipped when the change
 #   cannot affect them) and `rust` (the gate over the Linux job). captain-desktop's UI tests are
 #   desktop.yml's, on Linux too.
@@ -34,7 +34,7 @@ concurrency:
 #   pending until that check reports; every other PR gets it green. Branch protection does not name
 #   that status, so `checks` fails until it is green, and check.ts runs `checks` again after a pass.
 # - main (push or the cron), at most once an hour and only when main moved: the heavy set,
-#   blackbox-rust (without the TUI cases) and `rust`. A red run opens (or
+#   blackbox-rust and `rust`. A red run opens (or
 #   comments on) the issue labelled ci-hourly with the commit range since the last green heavy run;
 #   the next green one closes it. Otherwise a run on main is the `changes` job alone.
 # - workflow_dispatch / workflow_call (before a release): everything.
@@ -238,7 +238,7 @@ jobs:
   blackbox-rust-shard:
     # Milestone B (docs/proposals/V2-RUST.md §12.4): the whole black-box suite against the Rust daemon
     # (`capi daemon run`) with the Rust `capi`. This is the v2 spec; without it a Rust PR can regress
-    # the daemon with every other check green. Old TS-TUI cases skip themselves under the Rust CLI.
+    # the daemon with every other check green.
     # Hourly on main and before a release (see the top of this file).
     needs: changes
     if: needs.changes.outputs.heavy == 'true'
@@ -278,11 +278,7 @@ jobs:
           path: rust/target/release-tarball
           key: release-tarball-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/rust-toolchain.toml') }}
       - run: pnpm install --frozen-lockfile
-      # The TUI cases are left out (Luke 12/20: only the CLI and the desktop app are maintained); they
-      # still run by hand with `pnpm test:blackbox test/blackbox/cases/tui-v2`.
-      - run: >-
-          pnpm test:blackbox --shard=${{ matrix.shard }}/3
-          --exclude 'test/blackbox/cases/tui-v2/**' --exclude 'test/blackbox/cases/trial/tui.test.ts'
+      - run: pnpm test:blackbox --shard=${{ matrix.shard }}/3
       # Only the shard that ran install.test.ts has the build; a hit is never saved again.
       - if: always() && steps.release-tarball.outputs.cache-hit != 'true' && hashFiles('rust/target/release-tarball/x86_64-unknown-linux-gnu/release/capi') != ''
         uses: actions/cache/save@v4
