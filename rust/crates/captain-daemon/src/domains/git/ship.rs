@@ -37,6 +37,7 @@ mod again;
 mod cards;
 mod landing;
 mod open_pr;
+mod retry;
 mod rewritten;
 mod stack;
 mod unfinished;
@@ -397,8 +398,12 @@ impl ShipTrees {
 
     /// The card first: of the two, it is the one a stop in between must not lose.
     fn ask(&self, task: &Task, text: &str) -> Result<(), CaptainError> {
+        self.ask_offering(task, text, &[retry::RETRY])
+    }
+
+    fn ask_offering(&self, task: &Task, text: &str, options: &[&str]) -> Result<(), CaptainError> {
         let p = CreateAskParams {
-            options: Vec::new(),
+            options: options.iter().map(|&o| o.to_owned()).collect(),
             kind: Some(AskKind::Event),
             route_to: Some("user".into()),
             task_id: Some(task.id.clone()),
@@ -426,6 +431,7 @@ impl ShipTrees {
                 });
             }
         }
+        self.on_retry(batch);
         let done = finished(batch);
         if done.is_empty() {
             return;
