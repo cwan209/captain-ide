@@ -186,6 +186,9 @@ mod tests {
         std::os::unix::fs::symlink(home.join("user.key"), tree.join("k")).unwrap();
         std::os::unix::fs::symlink(home.join("runs"), tree.join("src/r")).unwrap();
         std::os::unix::fs::symlink(&home, tree.join("h")).unwrap();
+        std::fs::hard_link(home.join("user.key"), tree.join("one")).unwrap();
+        std::fs::hard_link(home.join("runs/r/mcp.json"), tree.join("two")).unwrap();
+        std::fs::hard_link(tree.join("7"), tree.join("eight")).unwrap();
         let cwd = tree.to_string_lossy().into_owned();
         let opens =
             |tool: &str, input: Value| opens_captain_files(tool, Some(&input), Some(&cwd), &home);
@@ -203,6 +206,10 @@ mod tests {
             assert!(!opens("Bash", json!({"command": c})), "{c}");
         }
         assert!(opens("Read", json!({"file_path": tree.join("k")})));
+        for name in ["one", "two"] {
+            assert!(opens("Read", json!({"file_path": name})), "{name}");
+        }
+        assert!(!opens("Read", json!({"file_path": "eight"})));
         assert!(!opens("Read", json!({"file_path": tree.join("src/a.rs")})));
         assert!(opens("Grep", json!({"pattern": "x", "path": "h"})));
         assert!(!opens("Grep", json!({"pattern": "x", "path": "src"})));
