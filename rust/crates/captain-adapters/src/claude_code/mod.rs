@@ -3,6 +3,7 @@
 pub mod approval;
 pub mod context_log;
 mod gh_read;
+mod input;
 pub mod launch;
 pub mod models;
 mod read_only;
@@ -38,18 +39,12 @@ pub fn strip_controls(text: &str) -> String {
 
 /// Typed as one paste, so newlines in the text don't submit early; `\r` then submits it.
 ///
-/// Claude runs input that starts with `!` as a shell command, outside any sandbox: a message that
-/// began with an image (`![…](…)`) was executed instead of read (Mac mini 12/22, 2.1.354). A line
-/// break in front keeps it a message; [`recall::unwrap_paste`] takes it off again.
+/// What Claude would run rather than read is guarded first (`input.rs`); [`recall::unwrap_paste`]
+/// takes the guard off again.
 #[must_use]
 pub fn bracketed_paste(text: &str) -> String {
-    let text = strip_controls(text);
-    let guard = if text.trim_start().starts_with('!') {
-        "\n"
-    } else {
-        ""
-    };
-    format!("\u{1b}[200~{guard}{text}\u{1b}[201~\r")
+    let text = input::typed(&strip_controls(text));
+    format!("\u{1b}[200~{text}\u{1b}[201~\r")
 }
 
 /// Claude frames an inbox message as a peer's and suggests replying with `SendMessage`, which no
