@@ -363,6 +363,52 @@ fn release_urls(tag: &str, bytes: Vec<u8>, sig: String) -> Vec<(String, Vec<u8>)
     ]
 }
 
+/// The start of a database file with this `user_version`.
+fn database(fx: &Fx, schema: i32) {
+    let mut header = b"SQLite format 3\0".to_vec();
+    header.resize(60, 0);
+    header.extend(schema.to_be_bytes());
+    std::fs::write(fx.home().join("captain.db"), header).unwrap();
+}
+
+#[test]
+fn a_build_that_cannot_open_the_database_is_refused_with_the_way_back() {
+    let fx = fixture(Some("v0.4.0"));
+    let back = |tarball: &Path| {
+        let from = tarball.to_str().unwrap();
+        fx.run(&no_network(), &["--from", from, "--allow-downgrade"])
+    };
+    let backups = fx.home().join("backups");
+    std::fs::create_dir_all(&backups).unwrap();
+    for name in [
+        "captain-v19-premigrate-20261201T000000Z.db",
+        "captain-v20-premigrate-20261210T000000Z.db",
+        "captain-v21-premigrate-20261220T000000Z.db",
+        "captain-20261221T000000Z.db",
+    ] {
+        std::fs::write(backups.join(name), b"").unwrap();
+    }
+    // Known by its version (from before the SCHEMA file), and by the file.
+    let released = fx.release_file("b031", &[("VERSION", "v0.3.1\n")]);
+    let marked = fx.release_file("b20", &[("VERSION", "v0.3.9\n"), ("SCHEMA", "20\n")]);
+    database(&fx, 22);
+    for tarball in [&released, &marked] {
+        let e = back(tarball).unwrap_err();
+        assert_eq!(e.code(), ErrorCode::Conflict);
+        assert!(e.body.message.contains("v22") && e.body.message.contains("v20"));
+        let hint = e.body.hint.unwrap();
+        assert!(hint.contains("captain-v20-premigrate"), "{hint}");
+        assert!(hint.contains("captain.db-wal"), "{hint}");
+    }
+    // The older database is in place, as the hint says.
+    database(&fx, 20);
+    assert!(matches!(back(&released).unwrap(), Outcome::Updated { .. }));
+    // Not a database, or a build nothing is known of: as before.
+    database(&fx, 22);
+    let unknown = fx.release_file("bpre", &[("VERSION", "v0.3.2-main.1\n")]);
+    back(&unknown).unwrap();
+}
+
 #[test]
 fn a_failed_download_says_how_to_upgrade_without_one() {
     let fx = fixture(Some("v0.3.0"));

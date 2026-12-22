@@ -169,7 +169,9 @@ impl FinishedTasks {
         for run in runs
             .items
             .into_iter()
-            .filter(|r| r.role == RunRole::Worker && r.state.is_live())
+            // Queued too: one resumed after a restart waits its turn, and would start for nothing.
+            .filter(|r| r.role == RunRole::Worker)
+            .filter(|r| r.state.is_live() || r.state == captain_core::RunState::Queued)
             // The person may have written to the task the moment it finished.
             .filter(|r| !self.rt.run_control().is_follow_up(&r.id))
         {

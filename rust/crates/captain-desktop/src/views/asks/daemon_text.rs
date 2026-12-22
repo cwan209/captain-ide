@@ -11,6 +11,8 @@ mod access;
 mod runs;
 mod work;
 
+pub use work::{RETRY, command};
+
 use crate::store::model::Ask;
 
 /// What a button on such a card does, besides leaving it.
@@ -21,6 +23,8 @@ pub enum Next {
         leader: bool,
     },
     Verify,
+    /// Deliver the finished work again: the answer [`work::RETRY`].
+    Deliver,
     /// One of the answers the ask offers, or one typed.
     Choose,
     OpenTask,

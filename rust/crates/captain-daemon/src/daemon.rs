@@ -292,7 +292,9 @@ pub fn run_foreground(config: DaemonConfig) -> Result<i32, CaptainError> {
         // The socket is ours: say which process serves it, so `capi daemon stop` can stop a
         // daemon that launchd does not manage (one run in the foreground).
         let pid_file = PidFile::write(&rt.config.home);
-        let (daemon, store) = assemble(&rt)?;
+        let start_failure = StartFailure(rt.config.home.join(StartFailure::NAME));
+        let (daemon, store) = assemble(&rt).inspect_err(|e| start_failure.write(e))?;
+        start_failure.clear();
         let epoch = i64::try_from(rt.epoch()).unwrap_or(i64::MAX);
         let outcome = daemon.serve_on(bound).await;
         match &outcome {
@@ -313,6 +315,27 @@ pub fn run_foreground(config: DaemonConfig) -> Result<i32, CaptainError> {
         drop(pid_file);
         Ok(0)
     })
+}
+
+/// `$CAPTAIN_HOME/captaind.start-error`: why this daemon could not start and what to do, for `capi`
+/// and the app to show (captain-client `start_failure`). Only the log had it, and they said "start
+/// the daemon", which failed the same way again.
+struct StartFailure(std::path::PathBuf);
+
+impl StartFailure {
+    const NAME: &str = "captaind.start-error";
+
+    fn write(&self, e: &CaptainError) {
+        let reason = e.body.message.replace('\n', " ");
+        let hint = e.body.hint.as_deref().unwrap_or_default();
+        if let Err(e) = std::fs::write(&self.0, format!("{reason}\n{hint}\n")) {
+            tracing::warn!(error = %e, path = %self.0.display(), "could not write start error");
+        }
+    }
+
+    fn clear(&self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 /// `$CAPTAIN_HOME/captaind.pid`, removed when the daemon stops, unless a later daemon wrote its own.
