@@ -333,3 +333,108 @@ fn a_long_thread_shows_its_newest_comment(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(newest_in_view(cx, 8), "the new answer is in view");
 }
+
+/// Clicking beside the box, another thread or 解决 dropped what was written (12/22).
+#[gpui_kit::test]
+fn unsent_words_stay_until_they_are_sent_or_cancelled(cx: &mut TestAppContext) {
+    let (handle, page, store) = with_thread(cx);
+    let act = |cx: &mut TestAppContext, f: &dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)| {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            f(window, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    let written = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let p = page.read(cx);
+            (p.pop.is_some(), p.pop_input.read(cx).value().to_string())
+        })
+    };
+    let kept = (true, "再想想".to_owned());
+    act(cx, &|w, cx| w.click("plan-card-th_1", cx));
+    act(cx, &|w, cx| w.input("再想想", cx));
+    act(cx, &|w, cx| {
+        let at = w.find("plan-column").bounds().bottom_right() - point(px(8.), px(8.));
+        w.pointer_down(at, MouseButton::Left, cx);
+        w.pointer_up(at, MouseButton::Left, cx);
+    });
+    assert_eq!(written(cx), kept, "a click beside it");
+    act(cx, &|w, cx| w.click("plan-pop-resolve", cx));
+    assert_eq!(written(cx), kept, "resolve");
+    assert!(calls(cx, &store, "comment.resolve").is_empty());
+    act(cx, &|w, cx| {
+        page.update(cx, |p, cx| {
+            p.start(super::comments::Draft::Node("t_0002".into()), w, cx);
+        });
+    });
+    assert_eq!(written(cx), kept, "another box");
+    act(cx, &|w, _| {
+        assert!(w.find("plan-notice").label().unwrap().contains("没发出"));
+    });
+    act(cx, &|w, cx| w.click("plan-pop-close", cx));
+    assert_eq!(written(cx), (false, String::new()), "cancelled");
+}
+
+/// The plan's writer changed it while the person wrote: the comment was dropped (12/22).
+#[gpui_kit::test]
+fn a_comment_being_written_follows_its_words(cx: &mut TestAppContext) {
+    let (handle, page, store) = open(cx);
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        page.update(cx, |p, cx| {
+            let at = p
+                .data
+                .doc
+                .as_ref()
+                .unwrap()
+                .markdown
+                .find(MD_QUOTE)
+                .unwrap();
+            p.open_new(at..at + MD_QUOTE.len(), None, window, cx);
+        });
+    })
+    .unwrap();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.input("五次吧", cx);
+    })
+    .unwrap();
+    let change = |cx: &mut TestAppContext, from: &str, to: &str| {
+        cx.update(|cx| {
+            page.update(cx, |p, cx| {
+                let mut d = p.data.clone();
+                let doc = d.doc.as_mut().unwrap();
+                assert!(doc.markdown.contains(from));
+                doc.markdown = doc.markdown.replacen(from, to, 1);
+                p.show(d, cx);
+            });
+        });
+        cx.run_until_parked();
+    };
+    let words = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let p = page.read(cx);
+            let Some(super::popover::Pop::New(r)) = p.pop.clone() else {
+                panic!("the box closed");
+            };
+            let md = &p.data.doc.as_ref().unwrap().markdown;
+            (md[r].to_owned(), p.pop_input.read(cx).value().to_string())
+        })
+    };
+    let kept = "五次吧".to_owned();
+    change(cx, MD_QUOTE, &format!("最后{MD_QUOTE}"));
+    assert_eq!(words(cx), (MD_QUOTE.to_owned(), kept.clone()));
+    change(cx, MD_QUOTE, "不重试");
+    assert_eq!(words(cx), (String::new(), kept.clone()));
+    // Sending needs words to be about; the box says so and keeps the text.
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(calls(cx, &store, "comment.add").is_empty());
+    assert_eq!(words(cx), (String::new(), kept));
+}

@@ -76,6 +76,8 @@ impl CaptainPanel {
             };
             self.chat.push((l, md));
         }
+        self.made.read(&joined);
+        self.sync_made(cx);
         self.desk.read(joined);
         self.rows = None;
         self.sync_links(cx);

@@ -386,6 +386,30 @@ fn an_ended_full_screen_shrinks_its_text_instead_of_losing_columns(cx: &mut Test
     });
 }
 
+/// Text a full-screen program scrolled away is not in the terminal: ⌘F says it can't look there.
+#[gpui_kit::test]
+fn cmd_f_on_a_full_screen_says_what_it_searches(cx: &mut TestAppContext) {
+    let (win, pane) = open(cx, "shell output\n");
+    let reach = |cx: &mut TestAppContext| {
+        cx.update_window(win.into(), |_, w, cx| {
+            w.render_frame(cx);
+            assert!(w.find("term-find").visible());
+            let note = w.try_find("term-find-reach");
+            note.and_then(|n| n.label().map(str::to_owned))
+        })
+        .unwrap()
+    };
+    cx.update_window(win.into(), |_, w, cx| w.press("cmd-f", cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(reach(cx), None, "the scrollback is searched too");
+    pane.update(cx, |p, cx| {
+        p.feed(TermEvent::Output(b"\x1b[?1049hanswer".to_vec()), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(reach(cx).as_deref(), Some("只搜眼前这一屏"));
+}
+
 /// The sizes a pane's connect was called with.
 type Asked = std::rc::Rc<std::cell::RefCell<Vec<(u16, u16)>>>;
 

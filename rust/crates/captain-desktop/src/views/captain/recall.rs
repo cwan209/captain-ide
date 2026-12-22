@@ -33,7 +33,11 @@ impl Recall {
     /// What goes under message `i`, if anything.
     pub fn under(&self, i: usize, line: &Line, cx: &App) -> Option<AnyElement> {
         if line.sent == Sent::Stopped {
-            let text = t!("已停下；Captain 读过这条", "Stopped; Captain had read this");
+            // What it had written by then never reaches the history.
+            let text = t!(
+                "已停下；Captain 读过这条，没写完的回答在「终端」里",
+                "Stopped; Captain had read this, its unfinished answer is under “Terminal”"
+            );
             return Some(
                 h_flex()
                     .w_full()

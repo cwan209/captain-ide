@@ -189,6 +189,12 @@ impl QuoteBar {
         message(self.quote.take().as_deref(), text)
     }
 
+    /// `text` with the quote on top, as it would be sent now.
+    #[must_use]
+    pub fn message(&self, text: &str) -> String {
+        message(self.quote.as_deref(), text)
+    }
+
     /// A message back in the box: its quote returns here, the rest to the caller. With another
     /// quote here already, which belongs to what was written since, it stays in the words.
     pub fn put_back<'a>(&mut self, message: &'a str, cx: &mut Context<Self>) -> &'a str {

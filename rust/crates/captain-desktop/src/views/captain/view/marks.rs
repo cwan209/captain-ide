@@ -4,7 +4,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use captain_client::CallOptions;
 use gpui_kit::{Context, Window};
+use serde_json::{Value, json};
 
 use super::super::bubbles::{Marks, OnMark};
 use super::super::chat::{self, Line};
@@ -26,6 +28,9 @@ impl CaptainPanel {
             marked.entry(*to).or_default().push(mark);
         }
         let working = chat::thinking(self.store.read(cx).data(), false);
+        let done = self
+            .made
+            .done(&lines, &on, &self.store.read(cx).data().nodes);
         let messages = shown
             .iter()
             .enumerate()
@@ -36,7 +41,10 @@ impl CaptainPanel {
                 .into_iter()
                 .filter(|m| has.contains(m))
                 .collect();
-            if given.is_empty() && self.desk.sees(line, working) {
+            // The strongest one alone: done and 👍 both say it was seen.
+            if done.contains(&i) {
+                given = vec![marks::DONE];
+            } else if given.is_empty() && self.desk.sees(line, working) {
                 given.push(marks::EYES);
             }
             (line.clone(), md.clone(), given)
@@ -47,6 +55,31 @@ impl CaptainPanel {
 
     pub(super) fn on_marks(&self, cx: &Context<Self>) -> Marks {
         Marks::new(Self::on_mark(cx), quote::on_quote(&self.quote, &self.input))
+    }
+
+    /// The task list leaves archived tasks out, and what they were for stays done.
+    pub(super) fn sync_made(&mut self, cx: &mut Context<Self>) {
+        let left = self.made.left(&self.store.read(cx).data().nodes);
+        for id in left {
+            let task = self.store.read(cx).call(
+                "task.get",
+                &json!({ "id": id }),
+                &CallOptions::default(),
+                cx,
+            );
+            cx.spawn(async move |this, cx| {
+                // One that was deleted has no state, and its message no ✅.
+                let Ok(reply) = task.await else { return };
+                let intent = reply.pointer("/task/intent").and_then(Value::as_str);
+                let intent = intent.map(str::to_owned);
+                let _ = this.update(cx, |this, cx| {
+                    this.made.told(id, intent);
+                    this.rows = None;
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
     }
 
     fn on_mark(cx: &Context<Self>) -> OnMark {

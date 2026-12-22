@@ -18,16 +18,18 @@ use std::time::{Duration, Instant};
 
 use super::bubbles::{self, OnLink, Shown, Thinking};
 use super::chat::{self, Line};
+use super::draft::{self, Draft};
 use super::input_box;
 use super::links::{self, Links};
 use super::list::{List, Row};
+use super::made::Made;
 use super::marks::Desk;
 use super::mode::{self, Switch};
 use super::pages::Pages;
 use super::picker::Picker;
 use super::quote::QuoteBar;
 use super::recall::{self, OnRecall};
-use super::run_block::{OnRun, Run};
+use super::run_block::{Command, OnRun, Run};
 use super::title::{State, empty_text, title};
 use super::tray::Tray;
 use super::trust;
@@ -57,6 +59,8 @@ pub struct CaptainPanel {
     tray: Entity<Tray>,
     /// The message quoted above it.
     quote: Entity<QuoteBar>,
+    /// What is written and not sent, kept across a restart.
+    draft: Draft,
     /// The list `@` opens above the box.
     picker: Entity<Picker>,
     /// The real terminal instead of the conversation.
@@ -92,8 +96,10 @@ pub struct CaptainPanel {
     on_recall: OnRecall,
     /// The message being taken back, until the daemon answers.
     recalling: Option<String>,
-    /// The person's messages Captain is on: 👁.
+    /// The person's messages Captain is on: 👀.
     desk: Desk,
+    /// The tasks those led to: ✅.
+    made: Made,
     on_link: OnLink,
     links: Links,
     /// The store's `connects` when the terminal was last looked at.
@@ -133,7 +139,7 @@ impl CaptainPanel {
                     "Message Captain, ⇧Enter: new line"
                 ))
         });
-        let subs = vec![
+        let mut subs = vec![
             cx.observe_in(&store, window, |this, store, window, cx| {
                 if store.read(cx).data().connected {
                     this.notice.take_if(|(text, _)| was_offline(text));
@@ -147,6 +153,7 @@ impl CaptainPanel {
                 this.sync_terminal(window, cx);
                 this.sync_chat(cx);
                 this.sync_links(cx);
+                this.sync_made(cx);
                 this.rows = None;
                 cx.notify();
             }),
@@ -172,12 +179,19 @@ impl CaptainPanel {
             let _ = me.update(cx, |_, cx| Self::open_link(url, cx));
         });
         let picker = cx.new(|cx| Picker::new(store.clone(), input.clone(), cx));
+        let quote = cx.new(|_| QuoteBar::default());
+        subs.extend([
+            cx.observe(&input, |this, _, cx| this.keep_draft(cx)),
+            cx.observe(&tray, |this, _, cx| this.keep_draft(cx)),
+            cx.observe(&quote, |this, _, cx| this.keep_draft(cx)),
+        ]);
         let mut this = Self {
             store,
             pane: None,
             input,
             tray,
-            quote: cx.new(|_| QuoteBar::default()),
+            quote,
+            draft: Draft::default(),
             picker,
             terminal: false,
             chat: Vec::new(),
@@ -198,10 +212,12 @@ impl CaptainPanel {
             on_recall,
             recalling: None,
             desk: Desk::default(),
+            made: Made::default(),
             on_link,
             links: Links::default(),
             _subs: subs,
         };
+        this.fill(&draft::load(cx), window, cx);
         this.sync_pane(cx);
         this.sync_chat(cx);
         // ⌘J or a new task on another page built this one.
@@ -442,7 +458,7 @@ impl CaptainPanel {
     }
 
     /// Runs a block's command in Captain's workspace; a new one replaces (and stops) the last.
-    fn start_run(&mut self, cmd: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn start_run(&mut self, cmd: Command, window: &mut Window, cx: &mut Context<Self>) {
         let d = self.store.read(cx).data();
         let dir = d
             .runs

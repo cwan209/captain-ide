@@ -20,6 +20,7 @@ use gpui_kit::{
     App, Context, Entity, ExternalPaths, FileDropEvent, InputEvent as _, TestAppContext, Window,
     WindowHandle, base::Root, px, size,
 };
+use serde_json::json;
 
 fn with_captain() -> Data {
     let mut d = support::sample();
@@ -244,4 +245,39 @@ fn other_news_leaves_the_keys_in_the_terminal(cx: &mut TestAppContext) {
     });
     assert_eq!(terminal, "ls你好\r");
     assert!(sent.is_empty());
+}
+
+/// Quitting the app, or switching its language, lost a half-written message (12/22).
+#[gpui_kit::test]
+fn a_draft_waits_for_the_next_start(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let file = home.path().join("desktop-chat-draft.json");
+    // Where the panel of a fake store keeps its images.
+    let images = std::env::temp_dir()
+        .join(format!("captain-desktop-{}", std::process::id()))
+        .join("captain/images");
+    let draft = |words: &str| {
+        format!(
+            "> Captain: 做完了\n\n{words}\n\n![a.png]({})",
+            images.join("a.png").display()
+        )
+    };
+    let tag = "看 [重写登录流程](captain://task/t_root) 这个";
+    std::fs::write(&file, json!({"text": draft(tag)}).to_string()).unwrap();
+    cx.update(|cx| captain_desktop::views::captain::draft::install(home.path(), cx));
+    let p = Panel::open(cx);
+    p.step(cx, |w, _| {
+        assert!(w.try_find("captain-image-0").is_some(), "its picture");
+    });
+    // To the terminal and back: the box has the keys, after the words. A click would hit the tag.
+    p.step(cx, |w, cx| w.press(shell::KEYS[4], cx));
+    p.step(cx, |w, cx| w.press(shell::KEYS[4], cx));
+    p.step(cx, |w, cx| w.input("，写完了", cx));
+    let whole = draft(&format!("{tag}，写完了"));
+    let kept = std::fs::read_to_string(&file).unwrap();
+    let kept: serde_json::Value = serde_json::from_str(&kept).unwrap();
+    assert_eq!(kept["text"], whole);
+    p.step(cx, |w, cx| w.press("enter", cx));
+    assert_eq!(p.sent(cx), [whole]);
+    assert!(!file.exists(), "sent: nothing is kept");
 }

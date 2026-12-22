@@ -24,7 +24,7 @@ use super::attach::{self, Saved};
 use super::avatar;
 use super::chat::{self, Line, Who};
 use super::list::Row;
-use super::marks::{DOWN, EYES, GIVEN, UNCLEAR};
+use super::marks::{DONE, DOWN, EYES, GIVEN, UNCLEAR};
 use super::pages;
 use super::quote::{self, OnQuote};
 use super::recall::Recall;
@@ -137,13 +137,16 @@ impl Marks {
 
 /// A mark of Captain's on the person's message `i`.
 fn theirs(i: usize, mark: &'static str, cx: &App) -> AnyElement {
-    let (id, says) = if mark == EYES {
-        (
+    let (id, says) = match mark {
+        EYES => (
             "captain-seen",
             t!("Captain 看到了", "Captain has seen this"),
-        )
-    } else {
-        ("captain-liked", t!("Captain 收到了", "Captain says OK"))
+        ),
+        DONE => (
+            "captain-done",
+            t!("你交代的事做完了", "The work you asked for is done"),
+        ),
+        _ => ("captain-liked", t!("Captain 收到了", "Captain says OK")),
     };
     pill(mark, true, cx)
         .id(SharedString::from(format!("{id}-{i}")))

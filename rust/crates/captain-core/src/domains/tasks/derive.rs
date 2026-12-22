@@ -94,14 +94,14 @@ impl<'a> Deriver<'a> {
         if !seen.insert(t.id.as_str()) {
             return true;
         }
-        // A cancelled blocker will never be done: its dependents go on without it (#670), as the
-        // batches already do.
+        // A cancelled or archived blocker will never be done: its dependents go on without it
+        // (#670, exploratory W2), as the batches already do.
         let waits = self.blockers.get(t.id.as_str()).is_some_and(|bs| {
             bs.iter().any(|b| {
-                !matches!(
-                    self.by_id.get(b).map(|x| x.intent),
-                    Some(TaskIntent::Done | TaskIntent::Cancelled)
-                )
+                !self.by_id.get(b).is_some_and(|x| {
+                    x.archived_at.is_some()
+                        || matches!(x.intent, TaskIntent::Done | TaskIntent::Cancelled)
+                })
             })
         });
         let parent = t
@@ -196,7 +196,8 @@ impl<'a> Deriver<'a> {
 /// bottom-up, so the whole tree costs O(tasks + deps).
 ///
 /// - ready: approved, not archived, intent todo, a leaf (no unarchived children), every blocker of
-///   it and of its ancestors done or cancelled, no ancestor cancelled or blocked, and no active run.
+///   it and of its ancestors done, cancelled or archived, no ancestor cancelled or blocked, and no
+///   active run.
 /// - badges count descendants (not the task itself), skipping archived ones unless the task is
 ///   archived too; asksForUser also counts the task's own asks.
 #[must_use]

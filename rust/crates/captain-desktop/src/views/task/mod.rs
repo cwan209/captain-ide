@@ -29,6 +29,8 @@ pub mod detail_view;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod empty;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod form_state;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod forms_view;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod leftovers_view;

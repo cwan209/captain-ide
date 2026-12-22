@@ -13,10 +13,12 @@ use serde::Deserialize as _;
 use serde_json::Value;
 
 use super::chat::{Line, Page, Sent, Who};
+use super::made;
 use crate::store::model::unix_seconds;
 
 pub const THUMB: &str = "👍";
 pub const EYES: &str = "👀";
+pub const DONE: &str = "✅";
 pub const DOWN: &str = "👎";
 pub const UNCLEAR: &str = "❓";
 
@@ -107,6 +109,8 @@ fn seen(history: &Value, rest: &Rest) -> HashSet<String> {
                     seen.insert(turn.to_owned());
                 }
             }
+            // A task Captain created for it: the answer is still to come.
+            "event" if made::created(&i.kind, &i.body).is_some() => {}
             // Answered, stopped or taken back. What came before it went into the same prompt or
             // was lost with an earlier session: nothing will answer it either.
             "assistant_text" | "event" => {
