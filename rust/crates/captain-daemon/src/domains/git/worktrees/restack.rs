@@ -96,13 +96,11 @@ impl Worktrees {
             self.g(repo, &["update-ref", full, new, old]).await?;
             return Ok(Restacked::Done);
         };
-        let r = self
-            .raw(
-                Path::new(&rec.path),
-                &["merge", "--ff-only", "--quiet", new],
-            )
-            .await;
+        let cwd = Path::new(&rec.path);
+        let aside = self.copy_aside(&unit.id, cwd, new).await?;
+        let r = self.raw(cwd, &["merge", "--ff-only", "--quiet", new]).await;
         Ok(if r.code == 0 {
+            self.keep_aside(&unit.id, "the default branch", aside)?;
             Restacked::Done
         } else {
             Restacked::Busy(r.stderr.trim().to_owned())
