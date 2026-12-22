@@ -6,7 +6,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClickEvent, SharedString, TestSupportExt as _, Window, div};
 
 use super::card::{Card, Kind};
+use super::texts::Texts;
 use super::verdict::{self, Check};
+use super::view::Cards;
 use crate::t;
 use crate::ui::tone::Tone;
 
@@ -15,7 +17,8 @@ pub fn body(
     c: &Card,
     open: bool,
     toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &App,
+    texts: &mut Texts,
+    cx: &mut Context<Cards>,
 ) -> AnyElement {
     let id = &c.ask_id;
     let whole = c.body.join("\n");
@@ -36,26 +39,42 @@ pub fn body(
         .chain(c.checks.iter().map(|k| k.text.as_str()))
         .collect();
     let label = SharedString::from(said.join("\n"));
-    let mut lines = lines.into_iter().enumerate().map(|(i, l)| {
-        div()
-            .text_sm()
-            .whitespace_normal()
-            // What to do about a failed check, under what failed.
-            .when(verdict && i > 0, |d| d.text_color(Tone::Muted.hsla(cx)))
-            .child(l)
-    });
+    // What a permission allows shows exactly as it runs.
+    let raw = matches!(c.kind, Kind::Permission | Kind::TerminalPermission);
+    let drawn: Vec<AnyElement> = lines
+        .into_iter()
+        .enumerate()
+        .map(|(i, l)| {
+            div()
+                .text_sm()
+                .whitespace_normal()
+                // What to do about a failed check, under what failed.
+                .when(verdict && i > 0, |d| d.text_color(Tone::Muted.hsla(cx)))
+                .map(|d| {
+                    if raw {
+                        d.child(l)
+                    } else {
+                        d.child(texts.markdown(&l, cx))
+                    }
+                })
+                .into_any_element()
+        })
+        .collect();
+    let mut lines = drawn.into_iter();
+    let checks: Vec<AnyElement> = c
+        .checks
+        .iter()
+        .enumerate()
+        .map(|(i, k)| check(id, i, k, texts, cx))
+        .collect();
+    let details = (open && !c.details.is_empty()).then(|| texts.markdown(&c.details, cx));
     v_flex()
         .id(SharedString::from(format!("ask-{id}-body")))
         .test_support()
         .aria_label(label)
         .gap_1()
         .children(lines.next())
-        .children(
-            c.checks
-                .iter()
-                .enumerate()
-                .map(|(i, k)| check(id, i, k, cx)),
-        )
+        .children(checks)
         .children(lines)
         .when(folds, |d| {
             let text = match (open, verdict) {
@@ -78,7 +97,7 @@ pub fn body(
                 ),
             )
         })
-        .when(open && !c.details.is_empty(), |d| {
+        .when_some(details, |d, details| {
             d.child(
                 v_flex()
                     .id(SharedString::from(format!("ask-{id}-details")))
@@ -90,18 +109,14 @@ pub fn body(
                     .border_color(Tone::Border.hsla(cx))
                     .text_xs()
                     .text_color(Tone::Muted.hsla(cx))
-                    .children(
-                        c.details
-                            .lines()
-                            .map(|l| div().whitespace_normal().child(l.to_owned())),
-                    ),
+                    .child(details),
             )
         })
         .into_any_element()
 }
 
 /// `✗ the criterion: why`, what holds in grey.
-fn check(id: &str, i: usize, k: &Check, cx: &App) -> impl IntoElement + use<> {
+fn check(id: &str, i: usize, k: &Check, texts: &mut Texts, cx: &mut Context<Cards>) -> AnyElement {
     let (sign, word) = k.mark.sign();
     let tone = match k.mark {
         verdict::Mark::Fail => Tone::NeedsYou,
@@ -133,6 +148,7 @@ fn check(id: &str, i: usize, k: &Check, cx: &App) -> impl IntoElement + use<> {
                 .min_w_0()
                 .whitespace_normal()
                 .text_color(text.hsla(cx))
-                .child(k.text.clone()),
+                .child(texts.markdown(&k.text, cx)),
         )
+        .into_any_element()
 }
