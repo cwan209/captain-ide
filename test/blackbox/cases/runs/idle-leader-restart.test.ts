@@ -3,7 +3,10 @@
 // start. An idle leader with nothing to act on now resumes without a message, after the daemon is
 // ready; one that was working, or has news, is still told. And an answer to a question it asked before
 // reaches the run that carries it on.
-import type { Ask, Run, Task } from '@captain/protocol';
+import type { Ask, CaptainMessage, Run, Task } from '@captain/protocol';
+import { rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
 import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
@@ -136,6 +139,55 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       for (const r of up) await w.capJson`wait --any ${r.id}:idle --timeout 60s`;
       await until('the message', () => Promise.resolve(inputs(w, 'how far are you?') === 1));
       expect(await freshStarts(w)).toEqual([]);
+    });
+
+    // Mac mini 12/22: a leader that could not reopen its session took the messages waiting for it along.
+    describe('the person writes to a leader that is not up yet', () => {
+      /** Two idle leaders after a restart; the one returned is still queued behind the other. */
+      async function restarted(w: World, before: (leader: Run) => void): Promise<Run> {
+        for (const t of ['One', 'Two']) await ledTree(w, t);
+        await quiet();
+        for (const l of await leaders(w)) before(l);
+        await w.daemon.stop();
+        await w.daemon.start();
+        const last = (await leaders(w)).find((r) => r.resumedFrom !== null && r.state === 'queued');
+        if (last === undefined) throw new Error('no queued leader');
+        return last;
+      }
+
+      test('its session is gone: the new conversation gets the message', async () => {
+        const w = await world({
+          agents: { leader: 'slow-start', worker: 'busy-long' },
+          env: { CAPTAIN_SCHEDULER: '1' },
+        });
+        const last = await restarted(w, (l) => {
+          rmSync(join(tmpdir(), 'fake-agent-transcripts', `${l.sessionRef ?? ''}.jsonl`));
+        });
+        await w.capJson`run send ${last.id} --text ${'use tabs, please'}`;
+        await until('the message', () => Promise.resolve(inputs(w, 'use tabs, please') === 1));
+        const log = w.agentLog();
+        const got = log.find(
+          (e) => e.t === 'input' && String(e['text']).includes('use tabs, please'),
+        );
+        const started = log.find((e) => e.t === 'start' && e.pid === got?.pid);
+        const fresh = (await leaders(w)).find((r) => r.id === started?.['runId']);
+        expect(fresh).toMatchObject({ taskId: last.taskId, resumedFrom: null });
+      });
+
+      test('it is stopped first: Captain gets the message', async () => {
+        const w = await world({
+          agents: { captain: 'captain', leader: 'slow-start', worker: 'busy-long' },
+          env: { CAPTAIN_SCHEDULER: '1' },
+        });
+        const last = await restarted(w, () => undefined);
+        await w.capJson`run send ${last.id} --text ${'use tabs, please'}`;
+        await w.capJson`run stop ${last.id} --yes`;
+        await until('Captain told', async () =>
+          (await w.capJson<{ items: CaptainMessage[] }>`captain history`).items.some((m) =>
+            m.body.includes('use tabs, please'),
+          ),
+        );
+      });
     });
 
     test('news the daemon had not passed on yet still wakes the leader', async () => {

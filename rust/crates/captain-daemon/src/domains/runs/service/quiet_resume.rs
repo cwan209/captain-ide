@@ -89,6 +89,7 @@ impl Runs {
                         None,
                     );
                     me.reroute_from_leader(&run.id);
+                    me.hand_back(&run.id, me.take_queued(&run.id));
                 }
             }
         });
