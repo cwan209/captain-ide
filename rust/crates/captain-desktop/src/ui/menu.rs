@@ -135,6 +135,7 @@ mod attach {
 
     use gpui_kit::base::actions::Cancel;
     use gpui_kit::component::WindowExt as _;
+    use gpui_kit::component::dialog::DialogFooter;
     use gpui_kit::component::h_flex;
     use gpui_kit::component::menu::{ContextMenu, ContextMenuExt as _, PopupMenuItem};
     use gpui_kit::prelude::*;
@@ -144,6 +145,7 @@ mod attach {
     const WHY_MAX_W: f32 = 260.0;
 
     use super::{Entry, Item, Menu};
+    use crate::ui::parts;
     use crate::ui::tone::Tone;
 
     /// What runs when an item is picked (after its confirmation, if it has one).
@@ -166,17 +168,36 @@ mod attach {
                 .clone()
                 .unwrap_or_else(|| item.label.clone()),
         );
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let pick = Rc::clone(&pick);
+        // The dialog runs its OK on Enter whichever button has the focus: with the ring on 取消,
+        // Enter deleted the task (exploratory test 12/22). So Enter asks where the focus is; it
+        // starts on 取消, and Tab moves it.
+        let ok_focus = cx.focus_handle();
+        window.open_alert_dialog(cx, move |alert, _, cx| {
+            let (clicked, entered) = (Rc::clone(&pick), Rc::clone(&pick));
+            let focus = ok_focus.clone();
             alert
-                .confirm()
-                .ok_text(ok.clone())
-                .cancel_text(crate::t!("取消", "Cancel"))
                 .title(SharedString::from(question.clone()))
                 .on_ok(move |_, window, cx| {
-                    pick(id, window, cx);
+                    if focus.is_focused(window) {
+                        entered(id, window, cx);
+                    }
                     true
                 })
+                .footer(
+                    DialogFooter::new()
+                        .child(
+                            parts::secondary("cancel", crate::t!("取消", "Cancel"), cx)
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        )
+                        .child(
+                            parts::primary("ok", ok.clone())
+                                .track_focus(&ok_focus)
+                                .on_click(move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    clicked(id, window, cx);
+                                }),
+                        ),
+                )
         });
     }
 
