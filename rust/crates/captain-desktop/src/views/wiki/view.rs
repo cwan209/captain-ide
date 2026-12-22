@@ -136,7 +136,7 @@ impl WikiView {
                 }
             }) {
                 Ok(items) => this.items = items,
-                Err(e) => this.error = Some(e.body.message.into()),
+                Err(e) => this.error = Some(crate::views::problem::reason(&e).into()),
             },
         );
     }
@@ -156,7 +156,7 @@ impl WikiView {
                     remember_title(&slug, &s.page.summary.title, cx);
                     this.shown = Some(s);
                 }
-                Err(e) => this.error = Some(e.body.message.into()),
+                Err(e) => this.error = Some(crate::views::problem::reason(&e).into()),
             },
         );
     }

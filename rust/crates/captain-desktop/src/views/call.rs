@@ -29,15 +29,13 @@ impl Call {
     }
 }
 
-/// A failed call in one line for the page: what was being done, the daemon's message and hint.
-/// The client's own English for a missing daemon is not for the person (TUI #264).
+/// A failed call in one line for the page: what was being done and why it did not work, in the
+/// person's words where there are any (TUI #264), else the daemon's message and hint.
 #[must_use]
 pub fn failed(label: &str, e: &captain_protocol::CaptainError) -> String {
-    if e.code() == captain_protocol::ErrorCode::DaemonUnavailable {
-        return tf!(
-            "{label}失败：没连上 Captain 后台，连上后再试",
-            "{label} failed: not connected to the Captain daemon; try again once connected"
-        );
+    // A reworded reason says what to do itself; the daemon's hint would add its English again.
+    if let Some(why) = super::problem::known(e) {
+        return tf!("{label}失败：{why}", "{label} failed: {why}");
     }
     // A hint that names a `capi` command or flag tells an agent what to type; on a page it only
     // buries what went wrong.

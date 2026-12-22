@@ -174,7 +174,7 @@ impl CodeView {
                         body: r.body(),
                         editor: None,
                     },
-                    Err(e) => Shown::Error(e.body.message.into()),
+                    Err(e) => Shown::Error(crate::views::problem::reason(&e).into()),
                 };
             });
             return;
@@ -203,7 +203,7 @@ impl CodeView {
                 }
                 match text {
                     Ok(t) => this.show_patch(&path, t, cx),
-                    Err(e) => this.shown = Shown::Error(e.body.message.into()),
+                    Err(e) => this.shown = Shown::Error(crate::views::problem::reason(&e).into()),
                 }
             },
         );

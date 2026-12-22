@@ -74,7 +74,7 @@ impl Draft {
                 Saved::Ok
             }
             Err(e) if e.code() == ErrorCode::Conflict => Saved::Conflict,
-            Err(e) => Saved::Refused(e.body.message),
+            Err(e) => Saved::Refused(crate::views::problem::reason(&e)),
         }
     }
 
