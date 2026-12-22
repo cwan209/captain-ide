@@ -1,6 +1,7 @@
 # 提案：Captain v2，整体换成 Rust，每个 pane 都是真 session
 
 > 状态：**Luke 12/18 已批准，按 §12 开工。** 2026-12-18。
+> **12/22 更新**：`capi tui` 和 `capi panel` 已删除，由桌面版 Captain.app 取代；本文相关部分是历史记录。
 > 起因：Luke 12/18 自己用 `capi tui` 一天后说"这样不行"。他要的效果像 herdr 和 cmux：里面起的 session 就是真 session，
 > 框框能像 tmux 一样分屏、拖动改大小，Captain 默认就是真终端。
 > 12/18 通话里定了：**自己做多路复用器**（不用 tmux）；**用 Rust**；**daemon 一起换**；**现有 TS 版不改，直接重写**（Q3）。

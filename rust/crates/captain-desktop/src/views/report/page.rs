@@ -1,17 +1,18 @@
 //! The 报告 tab as a GPUI entity: reads `task.report` for the task shown and draws it. A report
 //! reads agents' session logs, so it is not read on every event: at most every [`EVERY`] while
-//! the task's state moves, the last change of a burst always read in the end.
+//! the task's state moves, the last change of a burst always read in the end. While an agent works
+//! and the page is on screen it is also read every [`LIVE`]: a wait for the person is no event.
 
 use std::time::{Duration, Instant};
 
 use captain_client::CallOptions;
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, IntoElement, Render, Subscription, Window, div};
+use gpui_kit::{Context, Entity, IntoElement, Render, Subscription, Task, Window, div};
 use serde_json::json;
 
 use super::chart::ReportChart;
 use super::fmt::epoch_ms;
-use super::ledger::Open;
+use super::ledger::{Open, live};
 use super::model::Report;
 use super::timeline::layout;
 use crate::store::Store;
@@ -21,6 +22,8 @@ use crate::{t, tf};
 
 /// The shortest time between two reads while events arrive.
 const EVERY: Duration = Duration::from_secs(5);
+/// How often a report of a working agent is read while it is on screen.
+const LIVE: Duration = Duration::from_secs(10);
 
 pub struct ReportTab {
     store: Entity<Store>,
@@ -32,6 +35,8 @@ pub struct ReportTab {
     /// A read is out, or one is waiting for [`EVERY`] to pass.
     busy: bool,
     due: bool,
+    /// The timer for the next [`LIVE`] read, while one runs.
+    ticking: Option<Task<()>>,
     /// Rows of the ledger the person unfolded; reset when the page shows another task.
     open: Open,
     /// The time split counts idle too (off: working time only).
@@ -64,6 +69,7 @@ impl ReportTab {
             last: None,
             busy: false,
             due: false,
+            ticking: None,
             open: Open::default(),
             with_idle: false,
         }
@@ -122,6 +128,21 @@ impl ReportTab {
         .detach();
     }
 
+    /// Reads again in a while if the page is still drawn then: the timer is only started from a
+    /// draw, so a page nobody looks at stops by itself.
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        if self.ticking.is_some() {
+            return;
+        }
+        self.ticking = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(LIVE).await;
+            let _ = this.update(cx, |t, cx| {
+                t.ticking = None;
+                t.changed(cx);
+            });
+        }));
+    }
+
     fn read(&mut self, cx: &mut Context<Self>) {
         let Some(task) = self.task.clone() else {
             return;
@@ -169,6 +190,9 @@ fn now_ms() -> i64 {
 
 impl Render for ReportTab {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if matches!(&self.report, Some(Ok(r)) if live(r)) {
+            self.tick(cx);
+        }
         let note = |t: String| {
             div()
                 .p_4()

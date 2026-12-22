@@ -48,7 +48,8 @@ pub fn waiting_for_subtasks_ms(r: &Report) -> u64 {
         .sum()
 }
 
-fn live(r: &Report) -> bool {
+#[must_use]
+pub fn live(r: &Report) -> bool {
     r.runs.iter().any(|x| x.ended_at.is_none())
 }
 
@@ -64,7 +65,8 @@ fn kind_phrase(k: Kind) -> &'static str {
 }
 
 /// One sentence that answers "what happened": how long, how much, and what the working time
-/// went on. Empty when no run has done anything yet.
+/// went on. Empty when no run has done anything yet. It never says "finished": a stopped task has a
+/// report too.
 #[must_use]
 pub fn takeaway(r: &Report) -> String {
     let Some(root) = r.root() else {
@@ -84,7 +86,7 @@ pub fn takeaway(r: &Report) -> String {
         )
     } else {
         tf!(
-            "{} 跑完，花了 {cost}。",
+            "用了 {}，花了 {cost}。",
             "Took {}, cost {cost}. ",
             dur(t.wall_ms)
         )

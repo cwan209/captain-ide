@@ -1202,7 +1202,7 @@ curl -fsSL https://<发布地址>/install.sh | sh -s -- --no-desktop   # 不装 
   - 进 agent 的终端：`capi run attach <run>` 把 daemon 里的 pty 接到当前终端（raw 模式，纯 JS，不需要原生模块），
     `Ctrl+]` 脱离，agent 继续跑。Captain 用 §11 的终端退路（交互式会话），同样 attach 进去。
   - 代价：没有任务树图、diff 查看器、Dashboard；计划评审只能看生成的 `PLAN.md`。
-  - 全屏 TUI：`capi tui`（Luke 12/16 改主意，原先写的是 v1 不做）。Home + 任务页 + 嵌入 agent 的真终端，仿 herdr 的手感，键位照 tmux（前缀 `Ctrl+b`）。设计和分步见 docs/proposals/TUI.md。
+  - 全屏 TUI：`capi tui`（Luke 12/16 改主意，原先写的是 v1 不做）。Home + 任务页 + 嵌入 agent 的真终端，仿 herdr 的手感，键位照 tmux（前缀 `Ctrl+b`）。设计和分步见 docs/proposals/TUI.md。（12/22 已删除，见 §9.5。）
   - 前提：daemon 本身得能跑（官方 Node + 原生模块）。如果连这个都被拦，Captain 在那台电脑上就用不了，只能在 Mac mini 上跑。
 - 另外，公司是否允许在公司电脑上跑这类工具、让 agent 碰公司代码，是 Luke 要自己确认的事，文档不替他判断。
 - ad-hoc 签名每次构建都变，钥匙串访问控制和 macOS 隐私授权（如自动化权限）会在升级后重新询问（§22.9）。
@@ -1529,6 +1529,9 @@ Node 加我们的 JS），界面在 Luke 已有的浏览器里打开。
 - **不做**：监听非回环地址、远程访问、多人。这些属于 §24，到时要换成真正的登录和 TLS。
 
 ### 9.5 三个界面的分工（Luke 12/16 定方向，12/17 确认分工表、停掉 Electron、冒烟以 TUI 为主）
+
+> **12/22 更新**：Rust 版 `capi tui` 已删除（Luke 12/22「只删 TUI」），主界面是桌面版 Captain.app。
+> 本节和其他章节里关于 TUI 的描述是历史记录；网页版还在，不再加功能。
 
 12/16 起 `capi tui`（docs/proposals/TUI.md）是日常主界面，M3 里 Luke 定"网页版的树做简单版"。不写清楚分工，
 每个新功能都会在三个界面里各做一半。规则：

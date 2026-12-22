@@ -139,6 +139,7 @@ async fn a_change_that_main_reverted_since_does_not_come_back() {
 }
 
 /// Undoing a landing takes the task's own commits off main; it may land again.
+/// `--hard`, as `--keep` takes a file for changed when only its times differ from the index.
 #[tokio::test]
 async fn a_task_whose_landing_was_undone_lands_again() {
     let s = Setup::new();
@@ -148,13 +149,13 @@ async fn a_task_whose_landing_was_undone_lands_again() {
     for file in ["b.txt", "c.txt", "d.txt"] {
         s.pass(&t).await;
         assert_eq!(s.on_main("a.txt"), "a");
-        sh_git(&s.ws, &["reset", "-q", "--keep", &start]);
+        sh_git(&s.ws, &["reset", "-q", "--hard", &start]);
         set_intent(&s.st, &t.id, TaskIntent::Todo);
         commit_file(Path::new(&w.path), file, "more\n");
     }
     // Merged and undone by hand.
     sh_git(&s.ws, &["merge", "-q", &format!("captain/{}", t.id)]);
-    sh_git(&s.ws, &["reset", "-q", "--keep", &start]);
+    sh_git(&s.ws, &["reset", "-q", "--hard", &start]);
     commit_file(Path::new(&w.path), "e.txt", "more\n");
     s.pass(&t).await;
     assert!(s.asks().is_empty(), "{:?}", s.asks());

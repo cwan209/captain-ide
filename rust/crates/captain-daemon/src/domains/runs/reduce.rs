@@ -19,6 +19,7 @@ fn target_of(event: &AgentEvent) -> Option<RunState> {
         AgentEvent::SessionStarted { .. }
         // The process exit decides exited vs killed.
         | AgentEvent::SessionEnded { .. }
+        | AgentEvent::LimitUsedUp { .. }
         | AgentEvent::Usage { .. } => None,
         AgentEvent::TurnStarted
         | AgentEvent::UserInput { .. }

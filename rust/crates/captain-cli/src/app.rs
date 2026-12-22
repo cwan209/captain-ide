@@ -67,7 +67,8 @@ pub fn main(argv: &[String], ctx: &mut Ctx<'_>) -> i32 {
         }
     };
     let words = eval_is_trial(&words).unwrap_or(words);
-    match run(ctx, &globals, &words) {
+    let done = removed_command(&words).map_or_else(|| run(ctx, &globals, &words), Err);
+    match done {
         Ok(code) => code,
         Err(e) => {
             print_error(ctx.out, ctx.err, &e, globals.json);
@@ -99,6 +100,16 @@ fn eval_is_trial(words: &[String]) -> Option<Vec<String>> {
     let mut w = words.to_vec();
     "trial".clone_into(&mut w[at]);
     Some(w)
+}
+
+/// `capi tui` says where the terminal UI went: without this a person who
+/// still types it gets "unknown command" and a guess at a similar one.
+fn removed_command(words: &[String]) -> Option<CaptainError> {
+    (words.first().map(String::as_str) == Some("tui")).then(|| {
+        usage("capi tui was removed: Captain has no terminal UI any more").with_hint(
+            "open Captain.app; `capi help` lists the commands, `capi run attach <run>` puts an agent's terminal in this one",
+        )
+    })
 }
 
 enum Target<'a> {
@@ -388,10 +399,20 @@ fn report_text(env: &Env, r: &crate::report::Report) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::eval_is_trial;
+    use super::{eval_is_trial, removed_command};
 
     fn w(s: &str) -> Vec<String> {
         s.split(' ').map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn a_removed_command_says_what_to_use() {
+        let e = removed_command(&w("tui")).map(|e| e.body);
+        assert!(
+            e.is_some_and(|b| b.message.contains("removed")
+                && b.hint.is_some_and(|h| h.contains("Captain.app")))
+        );
+        assert!(removed_command(&w("task list")).is_none());
     }
 
     #[test]

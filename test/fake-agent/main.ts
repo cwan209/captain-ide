@@ -365,6 +365,9 @@ class FakeAgent {
         permission_mode: 'default',
       });
     }
+    // A relayed one waits in the same queue; its hook fires only when it is read (2.1.356).
+    if (this.inTurn && !this.headless && input.via === 'socket')
+      this.claudeLog({ type: 'queue-operation', operation: 'enqueue', content: input.text });
     this.inputs.push(input);
     const w = this.waiter;
     this.waiter = null;
@@ -401,7 +404,7 @@ class FakeAgent {
   }
 
   /** `raw_keys`: Claude's own word on whether it works (OSC 7501). */
-  private status(state: 'working' | 'idle'): void {
+  status(state: 'working' | 'idle' | 'clear'): void {
     if (this.script.raw_keys && !this.headless)
       this.out(`\u001b]7501;state=${state}:app=claude-code\u0007`);
   }
@@ -1129,6 +1132,8 @@ async function main(): Promise<void> {
   const onSignal = (sig: NodeJS.Signals): void => {
     agent.log({ t: 'signal', signal: sig });
     if (sig === 'SIGHUP' && parseScript(text, source).on_sighup === 'ignore') return;
+    // As 2.1.356 does: told to stop in the middle of a turn, it says that nothing is going on.
+    if (sig !== 'SIGHUP') agent.status('clear');
     void agent.shutdown(sig === 'SIGHUP' ? 129 : 143, 'other');
   };
   // A closed terminal (the daemon that owned the pty died) fails stdin with EIO and stdout with

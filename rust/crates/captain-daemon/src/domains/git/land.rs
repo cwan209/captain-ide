@@ -11,7 +11,7 @@ use std::path::Path;
 
 use super::cmd::{GitOptions, git};
 use super::fast_forward::Left;
-use super::worktrees::Worktrees;
+use super::worktrees::{Worktrees, untracked_added};
 
 /// What landing did.
 #[derive(Debug, PartialEq, Eq)]
@@ -110,7 +110,11 @@ pub(super) async fn ready(
         return Err(half_done(repo, branch, base, &left));
     }
     let opts = worktrees.git_options(repo);
-    let mine = untracked_in_the_way(repo, branch, base, &opts).await;
+    // Ignored files (`.env`) too: by default git replaces those without a word, and their content is
+    // in no commit (exploratory G1, 12/22). `--no-overwrite-ignore` stops only a fast-forward, not
+    // the merge the person may have to make by hand, so the card names them.
+    let range = format!("refs/heads/{base}...refs/heads/{branch}");
+    let mine = untracked_added(repo, &range, &opts).await;
     let (start, mut kept) = (no_host(base), kept(branch, base));
     let merge = by_hand(repo, branch);
     if !mine.is_empty() {
@@ -156,41 +160,6 @@ fn also_adds(repo: &Path, files: &[String]) -> String {
         repo.display(),
         files.join(", ")
     )
-}
-
-/// Files in `repo`'s checkout that git does not track and that `branch` adds, ignored ones (`.env`)
-/// too: by default git replaces those without a word, and their content is in no commit
-/// (exploratory G1, 12/22). `--no-overwrite-ignore` stops only a fast-forward, not the merge the
-/// person may have to make by hand, so the card names them.
-async fn untracked_in_the_way(
-    repo: &Path,
-    branch: &str,
-    base: &str,
-    opts: &GitOptions,
-) -> Vec<String> {
-    let range = format!("refs/heads/{base}...refs/heads/{branch}");
-    let added = [
-        "diff",
-        "--no-renames",
-        "--name-only",
-        "--diff-filter=A",
-        "-z",
-        &range,
-    ];
-    let added = Box::pin(git(repo, &added, opts)).await;
-    let mut found = Vec::new();
-    for f in added.stdout.split('\0').filter(|f| !f.is_empty()) {
-        // A link that points nowhere is a file here too.
-        if std::fs::symlink_metadata(repo.join(f)).is_err() {
-            continue;
-        }
-        let tracked = ["--literal-pathspecs", "ls-files", "-z", "--", f];
-        let tracked = Box::pin(git(repo, &tracked, opts)).await;
-        if tracked.code == 0 && tracked.stdout.is_empty() {
-            found.push(f.to_owned());
-        }
-    }
-    found
 }
 
 /// The files git names (one per line, after a tab) when it will not write over them.
@@ -308,6 +277,16 @@ pub(super) async fn published(
         }
     }
     note
+}
+
+/// Starts the history entry of a landing: `published`, as a task's log shows it.
+pub(super) const LANDED_NOTE: &str = "note: No PR host: merged ";
+
+/// The default branch before and after the landing a history entry tells of; the second shortened.
+pub(super) fn landing_of(note: &str) -> Option<(&str, &str)> {
+    let (_, after) = note.strip_prefix(LANDED_NOTE)?.split_once(" → ")?;
+    let (_, before) = after.split_once(" was ")?;
+    Some((before.split(';').next()?, after.get(..7)?))
 }
 
 fn short(sha: &str) -> &str {

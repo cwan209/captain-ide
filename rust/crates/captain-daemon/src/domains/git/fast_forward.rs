@@ -114,7 +114,7 @@ impl Worktrees {
         write(&file, &moving).map_err(why)?;
         let with_pid = GitOptions {
             pid_file: Some(file.with_extension("pid")),
-            ..opts
+            ..opts.clone()
         };
         let out = if swaps {
             swap_in(repo, &moving, &stage, added.into_iter(), &with_pid).await
@@ -130,6 +130,9 @@ impl Worktrees {
             Ok(with_pid.run(repo, &args).await)
         };
         if out.as_ref().is_ok_and(|o| o.code == 0) {
+            if swaps {
+                settle(repo, &stage, &opts).await;
+            }
             forget(&file);
         } else {
             self.put_right(repo).await?;
@@ -164,6 +167,9 @@ impl Worktrees {
             .map_err(why)?;
         // It got there after all, or the person has moved on since: nothing of ours is left to undo.
         if head != m.prev {
+            if let Some(stage) = &m.stage {
+                settle(repo, stage, &opts).await;
+            }
             forget(&file);
             return Ok(());
         }
@@ -321,15 +327,14 @@ async fn swap_in(
         &m.sha,
         &m.prev,
     ];
-    let moved = opts.run(repo, &args).await;
-    if moved.code == 0 {
-        refresh(repo, opts).await;
-    }
-    Ok(moved)
+    Ok(opts.run(repo, &args).await)
 }
 
-/// So that git need not read every swapped file to know that it is unchanged.
-async fn refresh(repo: &Path, opts: &GitOptions) {
+/// The swap is over. Git must know the files in the checkout for unchanged, or commands that do not
+/// look for themselves fail (`reset --keep`, which the landing's note gives for undoing it: "not
+/// uptodate"). Only after the stage is gone: a file's change time moves when its other link goes.
+async fn settle(repo: &Path, stage: &Path, opts: &GitOptions) {
+    clear(stage);
     let slow = GitOptions {
         timeout: Some(COMPARE_TIMEOUT),
         ..opts.clone()
@@ -361,7 +366,7 @@ async fn swap_back(repo: &Path, m: &Moving, stage: &Path, opts: &GitOptions) -> 
         let out = opts.run(repo, &back).await;
         tracing::info!(code = out.code, stderr = out.stderr, "index put back");
     }
-    refresh(repo, opts).await;
+    settle(repo, stage, opts).await;
     if theirs.is_empty() {
         Ok(())
     } else {

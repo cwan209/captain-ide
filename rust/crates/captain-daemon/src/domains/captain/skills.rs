@@ -26,6 +26,7 @@ const EARLIER_DEFAULTS: &[&str] = &[
     "c0da9f3bafe96f83cb0d9b71c598893516c1827343455cc55d3ad67efe422b26",
     "d7cd14070e77d88eedc0d83e187745e6e44d75a861c5bf377738ac89deb655f4",
     "db2c95e0fa673c81f4aa9aed1d147b5e0fef74157d21e2c211d3983fe95de0e3",
+    "486bdb64faaa3f1a2a214ae4b1d8534b5813c25024163e2373991116014f156c",
 ];
 
 fn sha256_hex(text: &[u8]) -> String {
@@ -170,12 +171,20 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "mine");
     }
 
+    /// The default as shipped until 12/22, when the terminal UI was removed.
+    fn old_naming_the_tui() -> String {
+        TASK_SIZING_SKILL.replace(
+            "themselves as a draft is",
+            "themselves as a draft (\"新主任务\" in the TUI with 先做计划) is",
+        )
+    }
+
     /// Today's default before a plan-first message from the New task page was a go-ahead (12/22:
     /// Captain sometimes asked three questions first).
     fn old_without_page_go() -> String {
         let page = "  A message that starts with \"新任务，先做计划\" or \"New task, plan first\" comes from the New task page:\n  the person pressed the button, so that is the go-ahead. Create the draft and start its leader at\n  once, without the talk. Ask first only when you cannot tell which repository. Write the questions\n  you would have asked into the brief: the plan answers or raises them, and the person reviews it.\n";
         assert!(TASK_SIZING_SKILL.contains(page));
-        TASK_SIZING_SKILL.replace(page, "")
+        old_naming_the_tui().replace(page, "")
     }
 
     /// That default when it still asked before look-only work and small clear orders (Luke
@@ -245,6 +254,10 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let p = task_sizing_path(home.path());
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        assert_eq!(
+            sha256_hex(old_naming_the_tui().as_bytes()),
+            "486bdb64faaa3f1a2a214ae4b1d8534b5813c25024163e2373991116014f156c"
+        );
         assert_eq!(
             sha256_hex(old_without_page_go().as_bytes()),
             "297c3e46d40b0031a2b5ad64eda9cbe632593455183d9062db6588a8cff6bfcc"

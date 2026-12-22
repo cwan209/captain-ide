@@ -9,8 +9,8 @@
 //
 // One check runs at a time (a run slot's `mac-check` lock, test/runs), first come first served, at low
 // priority and on part of the cores, because Luke works on this machine. The checkout
-// (--dir, default ~/repos/captain-mac-check) stays; its build, up to 16 GB, is deleted when no other
-// check waits or less than 25 GB are free. A check does not start, or stops between steps, when the disk runs low.
+// (--dir, default ~/repos/captain-mac-check) stays, and so does its build, 16 GB and growing, until
+// the disk runs short (kept-build.ts). A check does not start, or stops between steps, when it does.
 //
 // Several PRs save time when many wait. A PR that conflicts with those before it is left out, and a
 // red run says nothing about any one of them: they go back to pending, to be checked alone.
@@ -18,28 +18,20 @@
 // It runs the commit's own code as this user, so it takes commits of this repository only, never a
 // fork's PR. It kills nothing but the commands it started.
 import { execFileSync, spawn } from 'node:child_process';
-import {
-  closeSync,
-  existsSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  statfsSync,
-  writeFileSync,
-} from 'node:fs';
-import { availableParallelism, homedir } from 'node:os';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { acquireRun, lockForRun } from '../../test/runs/runs.ts';
 import { RELEASE_REPO } from '../release/ci-run.ts';
+import { buildBytes, CHECK_DIR, dropBuild, freeBytes } from './kept-build.ts';
 import {
   BUILD_BYTES,
   cargoSteps,
   cleanEnv,
   diskProblem,
   driverProblems,
+  failedTests,
   gateAction,
   keepBuild,
   pullHead,
@@ -56,7 +48,7 @@ const STEP_LIMIT_MS = 45 * 60_000;
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
-    dir: { type: 'string', default: join(homedir(), 'repos', 'captain-mac-check') },
+    dir: { type: 'string', default: CHECK_DIR },
     full: { type: 'boolean', default: false },
     bless: { type: 'boolean', default: false },
     'no-status': { type: 'boolean', default: false },
@@ -71,6 +63,7 @@ if (process.platform !== 'darwin') throw new Error('this is the macOS check: run
 
 const dir = resolve(values.dir);
 const say = (line: string) => process.stdout.write(`${new Date().toISOString()} ${line}\n`);
+const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
 const env = cleanEnv(process.env);
 const gh = (...args: string[]): unknown =>
   JSON.parse(execFileSync('gh', ['api', ...args], { encoding: 'utf8', env })) as unknown;
@@ -101,17 +94,24 @@ function status(targets: Target[], state: State, description: string): void {
     );
 }
 
-const build = join(dir, 'rust', 'target');
-
-function freeBytes(): number {
-  const fs = statfsSync(homedir());
-  return fs.bavail * fs.bsize;
-}
-
 /** Throws when the disk has no room for `need` more bytes. */
 function needDisk(need: number): void {
   const problem = diskProblem(freeBytes(), need);
   if (problem !== '') throw new Error(problem);
+}
+
+/** Room for the whole build, of which a kept one is already on the disk. */
+function needBuildRoom(): void {
+  const kept = buildBytes(dir);
+  const missing = Math.max(0, BUILD_BYTES.check - kept);
+  if (kept > 0 && diskProblem(freeBytes(), missing) !== '') {
+    dropBuild(dir);
+    say('deleted the kept build: the disk runs short');
+    needDisk(BUILD_BYTES.check);
+    return;
+  }
+  needDisk(missing);
+  say(kept > 0 ? `goes on from a kept build of ${gb(kept)}` : 'builds from nothing');
 }
 
 /** Check out what to test, refusing a commit GitHub has only from a fork; what is in it. */
@@ -193,12 +193,12 @@ function run(step: Step, log: string, cwd: string): Promise<string> {
 const slot = await acquireRun({ kind: 'mac-check', exclusive: ['mac-check'], log: say });
 const report = slot.reportDir;
 let failed: string[] = [];
+const broken: string[] = [];
 let tested = wanted;
 const started = Date.now();
 try {
   status(wanted, 'pending', 'running on the Mac mini');
-  // A build left by the check before this one is already on the disk.
-  needDisk(existsSync(build) ? 0 : BUILD_BYTES.check);
+  needBuildRoom();
   tested = checkout();
   status(
     wanted.filter((t) => !tested.includes(t)),
@@ -232,7 +232,9 @@ try {
     );
     if (why !== '') {
       failed.push(step.name);
-      process.stdout.write(`${readFileSync(log, 'utf8').split('\n').slice(-60).join('\n')}\n`);
+      const text = readFileSync(log, 'utf8');
+      broken.push(...failedTests(text));
+      process.stdout.write(`${text.split('\n').slice(-60).join('\n')}\n`);
     }
   }
   if (values.bless) {
@@ -249,19 +251,21 @@ try {
   const onto = batch
     ? `, merged onto main ${git('rev-parse', '--short', 'origin/main')}: ${names}`
     : '';
+  const red = failed.join(', ') + (broken.length === 0 ? '' : `: ${broken.join(', ')}`);
   if (failed.length === 0) status(tested, 'success', `passed on the Mac mini in ${took}${onto}`);
-  else if (batch) status(tested, 'pending', `check it alone: failed (${failed.join(', ')})${onto}`);
-  else status(tested, 'failure', `failed: ${failed.join(', ')} (${took})`);
+  else if (batch) status(tested, 'pending', `check it alone: failed (${red})${onto}`);
+  else status(tested, 'failure', `failed: ${red} (${took})`);
 } catch (e) {
   failed = ['setup'];
   const why = e instanceof Error ? e.message : String(e);
   say(`error: ${why}`);
   status(tested, 'error', why.split('\n')[0] ?? 'could not run');
 } finally {
-  const queue = join(slot.root, 'slots', 'mac-check.queue');
-  if (!keepBuild(existsSync(queue) ? readdirSync(queue).length : 0, freeBytes())) {
-    rmSync(build, { recursive: true, force: true });
-    say(`deleted the build in ${build}`);
+  const [size, free] = [buildBytes(dir), freeBytes()];
+  if (keepBuild(size, free)) say(`kept the build: ${gb(size)}, ${gb(free)} free`);
+  else {
+    dropBuild(dir);
+    say(`deleted the build: ${gb(size)}, ${gb(free)} free before`);
   }
   await slot.release();
 }

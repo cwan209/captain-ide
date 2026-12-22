@@ -352,6 +352,7 @@ impl Chat {
             | AgentEvent::TurnStarted
             | AgentEvent::Blocked { .. }
             | AgentEvent::SessionEnded { .. }
+            | AgentEvent::LimitUsedUp { .. }
             | AgentEvent::Usage { .. } => Vec::new(),
         }
     }

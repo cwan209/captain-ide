@@ -13,9 +13,6 @@ pub(super) fn apply(
     req: &Req,
     result: Result<Value, CaptainError>,
 ) -> Vec<Req> {
-    if matches!(req, Req::Start { .. } | Req::Pick { .. } | Req::Stop { .. }) {
-        s.busy = None;
-    }
     match req {
         Req::List { task } => match result {
             Ok(v) => s.set_list(task, TrialState::list_of(&v)),
@@ -35,10 +32,34 @@ pub(super) fn apply(
             }
             Vec::new()
         }
-        Req::Estimate { .. } => {
-            s.estimated(result);
+        Req::All => {
+            if let Ok(v) = result {
+                s.all_in(TrialState::list_of(&v));
+            }
             Vec::new()
         }
+        Req::Estimate { .. } => s.estimated(result),
+        Req::Start { .. } | Req::Pick { .. } | Req::Stop { .. } | Req::Work { .. } => {
+            wrote(s, req, result)
+        }
+        Req::Diff {
+            trial, of, path, ..
+        } => {
+            // An answer for a trial the tab has left.
+            if s.shown.as_ref().is_none_or(|t| t.trial != *trial) {
+                return Vec::new();
+            }
+            let result = result.as_ref().map_err(crate::views::problem::reason);
+            s.compare.answered(*of, path.as_deref(), result);
+            s.compare_reads()
+        }
+    }
+}
+
+/// The answer to something the person asked for: it says how it went.
+fn wrote(s: &mut TrialState, req: &Req, result: Result<Value, CaptainError>) -> Vec<Req> {
+    s.busy = None;
+    match req {
         Req::Start { .. } => match result {
             Ok(v) => {
                 let started = v.get("trial").is_some_and(|t| !t.is_null());
@@ -95,50 +116,23 @@ pub(super) fn apply(
                 Vec::new()
             }
         },
-        Req::Diff { a, b, path, .. } => diff(s, *a, *b, path.as_deref(), result),
-    }
-}
-
-fn diff(
-    state: &mut TrialState,
-    va: u32,
-    vb: Option<u32>,
-    path: Option<&str>,
-    result: Result<Value, CaptainError>,
-) -> Vec<Req> {
-    let trial = state.shown.as_ref().map(|t| t.trial.clone());
-    // An answer for a diff the person already closed or replaced.
-    let Some(d) = state.diff.as_mut().filter(|d| d.a == va && d.b == vb) else {
-        return Vec::new();
-    };
-    match (path, result) {
-        (Some(p), r) => {
-            d.part(p, r.as_ref().map_err(crate::views::problem::reason));
+        Req::Work { .. } => {
+            s.notice = Some(match result {
+                Ok(_) => Notice::Info(
+                    t!(
+                        "开工了，在「工作区」看它做",
+                        "Started: watch it in the Work tab"
+                    )
+                    .into(),
+                ),
+                Err(e) => Notice::Error(tf!(
+                    "没能开工：{}",
+                    "Could not start the task: {}",
+                    crate::views::problem::reason(&e)
+                )),
+            });
             Vec::new()
         }
-        (None, Ok(v)) => {
-            d.pending = 0;
-            let Some(trial) = trial else {
-                return Vec::new();
-            };
-            d.listed(&v)
-                .into_iter()
-                .map(|p| Req::Diff {
-                    trial: trial.clone(),
-                    a: va,
-                    b: vb,
-                    path: Some(p),
-                })
-                .collect()
-        }
-        (None, Err(e)) => {
-            state.diff = None;
-            state.notice = Some(Notice::Error(tf!(
-                "看不了 diff：{}",
-                "Cannot show the diff: {}",
-                crate::views::problem::reason(&e)
-            )));
-            Vec::new()
-        }
+        _ => Vec::new(),
     }
 }

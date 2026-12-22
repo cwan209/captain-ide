@@ -206,24 +206,23 @@ pub enum Target {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkRow {
     pub label: String,
-    /// 来源 / 用到 / 取代, and the direction as 引用了 / 被引用.
-    pub role: String,
+    /// What it is to this page.
+    pub role: &'static str,
     pub target: Target,
 }
 
-fn role_label(l: &Link) -> String {
-    let role = match l.role.as_str() {
-        "source" => t!("来源", "Source"),
-        "uses" => t!("用到", "Uses"),
-        "supersedes" => t!("取代", "Supersedes"),
+/// What the linked thing is to this page, as a phrase: the role and the direction as two words
+/// ("uses · cited by") did not say which of the two uses the other.
+fn role_label(l: &Link) -> &'static str {
+    match (l.role.as_str(), l.direction == "in") {
+        ("source", false) => t!("这页的来源", "Source of this page"),
+        ("source", true) => t!("来自这页", "Came from this page"),
+        ("uses", false) => t!("这页用到它", "Used by this page"),
+        ("uses", true) => t!("用到这页", "Uses this page"),
+        ("supersedes", false) => t!("被这页取代", "Replaced by this page"),
+        ("supersedes", true) => t!("取代了这页", "Replaces this page"),
         _ => t!("相关", "Related"),
-    };
-    let dir = if l.direction == "in" {
-        t!("被引用", "Cited by")
-    } else {
-        t!("引用了", "Cites")
-    };
-    format!("{role} · {dir}")
+    }
 }
 
 /// The page's links in groups: tasks, then wiki pages, then artifacts (both directions, §5.6).

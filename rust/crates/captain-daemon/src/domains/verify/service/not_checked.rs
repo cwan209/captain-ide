@@ -44,11 +44,14 @@ impl Verify {
         out
     }
 
-    /// Files the card, unless the task is being checked after all or no longer needs it.
-    pub(super) fn not_checked(&self, task_id: &str, failed: Failed, err: &CaptainError) {
-        if let Err(e) = self.file_not_checked(task_id, failed, err) {
-            tracing::error!(task = task_id, error = %e, "could not tell that a check failed");
-        }
+    /// Files the card, unless the task is being checked after all or no longer needs it. False
+    /// when it could not be filed.
+    pub(super) fn not_checked(&self, task_id: &str, failed: Failed, err: &CaptainError) -> bool {
+        self.file_not_checked(task_id, failed, err)
+            .inspect_err(|e| {
+                tracing::error!(task = task_id, error = %e, "could not tell that a check failed");
+            })
+            .is_ok()
     }
 
     fn file_not_checked(

@@ -1,6 +1,3 @@
-crates/captain-cli/src/panel/sidebar.rs 1042
-crates/captain-cli/src/panel/task/asks.rs 1069
-crates/captain-cli/src/panel/task/plan.rs 1417
 crates/captain-cli/src/report.rs 1237
 crates/captain-core/src/domains/runs.rs 955
 crates/captain-core/src/domains/tasks/commands.rs 1513

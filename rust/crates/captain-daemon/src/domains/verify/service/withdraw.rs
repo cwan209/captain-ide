@@ -174,8 +174,10 @@ impl Verify {
                 TaskIntent::Verify => TaskIntent::Done,
                 // A person re-verifying a task that an earlier fail sent back to todo (TUI `t`)
                 // means it to finish on a pass too (Mac mini 12/17), unless subtasks under it,
-                // drafts included, are still open.
-                TaskIntent::Todo if !open_kids(c, &task.id)? => TaskIntent::Done,
+                // drafts included, are still open. So does one who has a blocked task checked.
+                TaskIntent::Todo | TaskIntent::Blocked if !open_kids(c, &task.id)? => {
+                    TaskIntent::Done
+                }
                 other => other,
             })
         })?;

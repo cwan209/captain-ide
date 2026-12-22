@@ -24,6 +24,31 @@ pub struct PathRef {
     pub line: Option<u32>,
 }
 
+/// A file one of a task's artifacts names: by its full path, or by one that starts in the folder
+/// the task works in (`docs/report.md`, as `capi artifact add` shows it).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Made {
+    pub path: String,
+    pub task_id: String,
+}
+
+impl Made {
+    /// The file an artifact of `kind` names, if it names one. A plan or report is a file or an
+    /// address; evidence may also be words ("40 tests passed").
+    #[must_use]
+    pub fn of(kind: &str, reference: &str, task_id: &str) -> Option<Self> {
+        let file = match kind {
+            _ if reference.contains("://") => false,
+            "plan" | "report" => true,
+            _ => reference.starts_with(['/', '~']) || path(reference).is_some(),
+        };
+        file.then(|| Self {
+            path: reference.to_owned(),
+            task_id: task_id.to_owned(),
+        })
+    }
+}
+
 const SCHEMES: [&str; 3] = ["http://", "https://", "mailto:"];
 
 /// Only web and mail links open: an agent chooses the URI, and a custom scheme would run
