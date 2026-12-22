@@ -31,7 +31,8 @@ concurrency:
 # - macOS: nowhere here. Luke 12/22: GitHub had no macOS runner for hours, so macOS builds and tests
 #   run on the Mac mini (scripts/mac/check.ts). A PR that needs it (captain-desktop, a
 #   `target_os = "macos"` file, a Cargo manifest or the lockfile) gets the commit status `mac-mini`,
-#   pending until that check reports; every other PR gets it green.
+#   pending until that check reports; every other PR gets it green. Branch protection does not name
+#   that status, so `checks` fails until it is green, and check.ts runs `checks` again after a pass.
 # - main (push or the cron), at most once an hour and only when main moved: the heavy set,
 #   blackbox-rust (without the TUI cases) and `rust`. A red run opens (or
 #   comments on) the issue labelled ci-hourly with the commit range since the last green heavy run;
@@ -49,6 +50,7 @@ jobs:
     #   docs/ or design/ (.prettierignore, eslint.config.js). Unreadable file list: true.
     # - heavy: the hourly set (see the top of this file).
     # - rust: whether `rust` runs.
+    # - mac: whether the PR needs the check on the Mac mini.
     # - last_green: head of the last green heavy run, for the range a red run reports.
     runs-on: ubuntu-latest
     permissions:
@@ -61,6 +63,7 @@ jobs:
       heavy: ${{ steps.filter.outputs.heavy }}
       rust: ${{ steps.filter.outputs.rust }}
       last_green: ${{ steps.filter.outputs.last_green }}
+      mac: ${{ steps.filter.outputs.mac }}
     steps:
       - if: github.event_name == 'pull_request'
         uses: actions/checkout@v4
@@ -84,7 +87,7 @@ jobs:
           if [ "$EVENT" = pull_request ]; then
             out heavy false; out rust true
             if ! files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[].filename'); then
-              out ts true; mac_status pending "run scripts/mac/check.ts $PR on the Mac mini before merging"; exit 0
+              out ts true; out mac true; mac_status pending "run scripts/mac/check.ts $PR on the Mac mini before merging"; exit 0
             fi
             count=$(printf '%s\n' "$files" | grep -c . || true)
             other=$(printf '%s\n' "$files" | grep -vcE '^(rust|docs|design)/' || true)
@@ -100,6 +103,7 @@ jobs:
               esac
             done <<< "$files"
             [ "$count" -ge 3000 ] && mac=true
+            out mac "$mac"
             if [ "$mac" = true ]; then
               mac_status pending "run scripts/mac/check.ts $PR on the Mac mini before merging"
             else
@@ -197,14 +201,30 @@ jobs:
           fi
 
   checks:
-    # The required check: every static and unit job above passed or was skipped as unaffected.
+    # The required check: every static and unit job above passed or was skipped as unaffected, and so
+    # did the check on the Mac mini, if the PR needs it.
     needs: [changes, lint, static-unit, protocol-snapshots]
     if: always() && (github.event_name == 'pull_request' || needs.changes.outputs.ts == 'true')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      statuses: read
     steps:
       - env:
           NEEDS: ${{ toJSON(needs) }}
         run: node -e "$GATE"
+      # Failing rather than waiting: a job that waits an hour for the Mac holds a runner.
+      - if: needs.changes.outputs.mac == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD/status" --jq '[.statuses[] | select(.context == "mac-mini") | .state][0] // "missing"')
+          echo "mac-mini: $state"
+          if [ "$state" != success ]; then
+            echo "::error::Nothing to fix here if mac-mini is pending: this PR waits for the check on the Mac mini, which runs this job again when it passes."
+            exit 1
+          fi
     env:
       GATE: |
         const needs = JSON.parse(process.env.NEEDS);

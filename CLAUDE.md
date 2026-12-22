@@ -56,7 +56,9 @@ Only the CLI and the desktop app are maintained (Luke 12/20): the web UI, the TS
 CI. On a PR, GitHub runs `checks` (TS), `rust` and, for captain-desktop, its UI tests, all on Linux.
 macOS runs on Luke's Mac mini, never on GitHub (Luke 12/22): a PR that touches captain-desktop, a
 `target_os = "macos"` file, a Cargo manifest or the lockfile shows the status `mac-mini` as pending, and
-is merged only after `node scripts/mac/check.ts <PR>` there made it green. Screenshot baselines are the
+is merged only after `node scripts/mac/check.ts <PR>` there made it green; until then `checks` fails too.
+Before a merge, `gh api repos/cwan209/captain-ide/pulls/<PR> --jq .mergeable_state` must say `clean`: it
+counts check runs and commit statuses, and `mac-mini` is a status, so a list of check runs misses it. Screenshot baselines are the
 Mac mini's render (`--bless`). Pushes to main test nothing again: the Rust black-box suite (without the
 TUI cases) and `rust` run on main at most once an hour when it moved, and before every release; a red run
 opens an issue labelled `ci-hourly` with the commit range. So a PR that changes the daemon, mux or `capi` runs the
