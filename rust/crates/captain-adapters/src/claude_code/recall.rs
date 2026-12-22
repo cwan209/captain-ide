@@ -32,18 +32,15 @@ static PASTE_TAG: LazyLock<Option<Regex>> = LazyLock::new(|| {
     Regex::new(r#"(?:\s*<pasted_content id="[^"]*">\n?|\n?</pasted_content id="[^"]*">\s*)"#).ok()
 });
 
-/// The text as the person wrote it: without Claude's paste tags and without the line break
-/// [`super::bracketed_paste`] puts before a leading `!`.
+/// The text as the person wrote it: without Claude's paste tags and without what
+/// [`super::bracketed_paste`] puts in front of a message Claude would run as a command.
 #[must_use]
 pub fn unwrap_paste(text: &str) -> String {
     let text = PASTE_TAG.as_ref().map_or_else(
         || text.to_owned(),
         |re| re.replace_all(text, "").into_owned(),
     );
-    match text.strip_prefix('\n') {
-        Some(rest) if rest.trim_start().starts_with('!') => rest.to_owned(),
-        _ => text,
-    }
+    super::input::unguard(&text).to_owned()
 }
 
 /// Whitespace may differ between what was sent and what Claude logged (line ends of a paste).
@@ -180,18 +177,19 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn a_leading_bang_is_a_message_and_comes_back_as_written() {
-        for text in ["![image](/i/a.png)\n![image](/i/b.png)", "!ls", " !ls"] {
+    fn a_guarded_message_comes_back_as_written() {
+        for (text, guard) in [("!ls", "\n"), ("/clear", "> "), ("exit", "> "), ("hi!", "")] {
             let sent = crate::claude_code::bracketed_paste(text);
-            let typed = sent
-                .strip_prefix("\u{1b}[200~")
-                .and_then(|s| s.strip_suffix("\u{1b}[201~\r"))
-                .unwrap();
-            assert_eq!(typed, format!("\n{text}"));
-            assert_eq!(unwrap_paste(typed), text);
+            assert_eq!(sent, format!("\u{1b}[200~{guard}{text}\u{1b}[201~\r"));
+            assert_eq!(unwrap_paste(&format!("{guard}{text}")), text);
         }
-        assert!(crate::claude_code::bracketed_paste("hi!").contains("~hi!"));
-        assert_eq!(unwrap_paste("\nhi"), "\nhi");
+        let long = "/clear\na\nb\nc";
+        let logged =
+            format!("\n\n<pasted_content id=\"1\">\n> {long}\n</pasted_content id=\"1\">\n");
+        assert_eq!(unwrap_paste(&logged), long);
+        // A message in Claude's queue is found by the words the person sent.
+        let l = log(&[queue("enqueue", "> /clear")]);
+        assert_eq!(input_state(&l, "/clear"), InputState::Queued);
     }
 
     fn log(lines: &[Value]) -> String {
