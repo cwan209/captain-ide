@@ -18,6 +18,7 @@ use crate::domains::git::{GitOptions, Worktrees, git, git_ok, git_ok_untrimmed};
 use crate::store::Store;
 
 mod landed;
+mod working;
 
 mod dir;
 pub use dir::{DirOut, DirParams};
@@ -26,7 +27,6 @@ pub const CODE_DEFAULT_MAX_BYTES: usize = 1024 * 1024;
 /// Every diff: git's own output only, never a driver from the repository (§22.5).
 const DIFF: [&str; 5] = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M"];
 const TREE_LIMIT: usize = 20_000;
-const UNTRACKED_LIMIT: usize = 2_000;
 const SEARCH_TEXT_MAX: usize = 400;
 /// Files read per plain search, and the largest one: a scan, not an index.
 const PLAIN_SEARCH_FILES: usize = 5_000;
@@ -64,6 +64,9 @@ pub struct DiffFile {
     pub deletions: Option<u64>,
     pub binary: bool,
     pub tasks: Vec<String>,
+    /// Taken out of the index and still on disk: git's own diff calls it deleted.
+    #[serde(skip)]
+    off_index: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -216,6 +219,8 @@ struct Computed {
     /// None: the working tree.
     head: Option<String>,
     files: Vec<DiffFile>,
+    /// More files changed than are listed.
+    cut: bool,
     note: Option<String>,
 }
 
@@ -226,6 +231,7 @@ fn none(repo: &str, note: String) -> Computed {
         base: None,
         head: None,
         files: Vec::new(),
+        cut: false,
         note: Some(note),
     }
 }
@@ -311,7 +317,7 @@ impl Code {
                 .tree_diff(&repo, &task.id, &children, path.as_deref(), max)
                 .await;
         }
-        let c = self.compute(&repo, &task.id).await?;
+        let c = self.compute(&repo, &task.id, true).await?;
         let mut out = CodeDiff {
             task_id: task.id,
             view: c.view,
@@ -324,7 +330,7 @@ impl Code {
             pending: Vec::new(),
             overlaps: Vec::new(),
             patch: None,
-            truncated: false,
+            truncated: c.cut,
             note: c.note.clone(),
         };
         if let Some(path) = path
@@ -350,25 +356,20 @@ impl Code {
     ) -> Result<CodeDiff, CaptainError> {
         let path = path.map(clean_rel).transpose()?;
         let max = max_bytes.unwrap_or(CODE_DEFAULT_MAX_BYTES);
-        let (view, mut files) = match head {
+        let (view, (files, cut)) = match head {
             Some(h) => (
                 DiffView::Branch,
-                self.list_files(cwd, &[base, h], false).await?,
+                (self.list_files(cwd, &[base, h], false).await?, false),
             ),
-            None => (
-                DiffView::Worktree,
-                self.list_files(cwd, &[base], true).await?,
-            ),
+            None => (DiffView::Worktree, self.working_files(cwd, base).await?),
         };
-        if head.is_none() {
-            files.extend(self.untracked(cwd).await?);
-        }
         let c = Computed {
             view,
             cwd: cwd.to_owned(),
             base: Some(base.to_owned()),
             head: head.map(str::to_owned),
             files,
+            cut,
             note,
         };
         let mut out = CodeDiff {
@@ -387,6 +388,7 @@ impl Code {
             Some(path) => self.patch_of(&c, &path, max).await?,
             None => self.whole_patch(&c, max).await?,
         };
+        out.truncated |= cut;
         Ok(out)
     }
 
@@ -464,12 +466,20 @@ impl Code {
         }
     }
 
-    /// One task's own diff (no children): merged, live worktree, branch, or nothing.
-    async fn compute(&self, repo: &str, task_id: &str) -> Result<Computed, CaptainError> {
+    /// One task's own diff (no children): merged, live worktree, branch, or nothing. `whole`: a
+    /// task sent back after its merge shows all of its work, not only what its parent lacks.
+    async fn compute(
+        &self,
+        repo: &str,
+        task_id: &str,
+        whole: bool,
+    ) -> Result<Computed, CaptainError> {
         let Some(rec) = self.store.query(|c| c.worktree_for_task(task_id))? else {
             return Ok(none(repo, "no worktree yet: the task has not run".into()));
         };
-        if let Some(head) = &rec.merged_sha {
+        if let Some(head) = &rec.merged_sha
+            && !self.moved_on(repo, &rec, head).await?
+        {
             let base = self.merged_base(&rec, head)?;
             let files = self.list_files(repo, &[&base, head], false).await?;
             return Ok(Computed {
@@ -478,23 +488,24 @@ impl Code {
                 base: Some(base),
                 head: Some(head.clone()),
                 files,
+                cut: false,
                 note: None,
             });
         }
         let against = self.against(repo, task_id).await?;
         if self.live(Some(&rec)).await {
-            let base = self
-                .fork_point(&rec.path, &against, "HEAD", &rec.base_sha)
-                .await;
-            let mut files = self.list_files(&rec.path, &[&base], true).await?;
-            files.extend(self.untracked(&rec.path).await?);
+            let (base, note) = self
+                .branch_base(&rec.path, &rec, &against, "HEAD", whole)
+                .await?;
+            let (files, cut) = self.working_files(&rec.path, &base).await?;
             return Ok(Computed {
                 view: DiffView::Worktree,
                 cwd: rec.path.clone(),
                 base: Some(base),
                 head: None,
                 files,
-                note: None,
+                cut,
+                note,
             });
         }
         if self
@@ -505,7 +516,7 @@ impl Code {
             let head = self
                 .g(repo, &["rev-parse", &format!("refs/heads/{}", rec.branch)])
                 .await?;
-            let base = self.fork_point(repo, &against, &head, &rec.base_sha).await;
+            let (base, note) = self.branch_base(repo, &rec, &against, &head, whole).await?;
             let files = self.list_files(repo, &[&base, &head], false).await?;
             return Ok(Computed {
                 view: DiffView::Branch,
@@ -513,7 +524,8 @@ impl Code {
                 base: Some(base),
                 head: Some(head),
                 files,
-                note: None,
+                cut: false,
+                note,
             });
         }
         Ok(none(repo, format!("branch {} is gone", rec.branch)))
@@ -533,7 +545,9 @@ impl Code {
         let own = self.store.query(|c| c.worktree_for_task(task_id))?;
         let mut whole: Option<Computed> = None;
         if let Some(own) = &own {
-            if let (Some(head), false) = (&own.merged_sha, direct) {
+            if let (Some(head), false) = (&own.merged_sha, direct)
+                && !self.branch_moved_on(repo, own, head).await?
+            {
                 // Merged into its own parent: the branch now sits on the parent's, so a
                 // fork-point diff is empty. Its merge commit holds the whole subtree's work, as
                 // for a merged leaf.
@@ -544,6 +558,7 @@ impl Code {
                     files: self.list_files(repo, &[&base, head], false).await?,
                     base: Some(base),
                     head: Some(head.clone()),
+                    cut: false,
                     note: None,
                 });
             } else if self
@@ -555,14 +570,15 @@ impl Code {
                     .g(repo, &["rev-parse", &format!("refs/heads/{}", own.branch)])
                     .await?;
                 let against = self.against(repo, task_id).await?;
-                let base = self.fork_point(repo, &against, &head, &own.base_sha).await;
+                let (base, note) = self.branch_base(repo, own, &against, &head, true).await?;
                 whole = Some(Computed {
                     view: DiffView::Tree,
                     cwd: repo.to_owned(),
                     files: self.list_files(repo, &[&base, &head], false).await?,
                     base: Some(base),
                     head: Some(head),
-                    note: None,
+                    cut: false,
+                    note,
                 });
             }
         }
@@ -584,6 +600,7 @@ impl Code {
             }
         };
         let mut pending = Vec::new();
+        let mut cut = false;
         // One file's patch needs only the whole branch: the subtasks' own diffs (pending,
         // overlaps, who changed what) cost a full diff each, ~25 git runs per call on a
         // five-subtask tree, and the desktop asks this for every file it fetches ahead.
@@ -599,18 +616,21 @@ impl Code {
                     touch_b(&mut by_file, f, &task.id);
                     touch(&mut merged, f, &task.id);
                 }
-                continue;
+                if !self.moved_on(repo, child, sha).await? {
+                    continue;
+                }
             }
             if task.intent == TaskIntent::Cancelled {
                 continue;
             }
-            let c = self.compute(repo, &task.id).await?;
+            let c = self.compute(repo, &task.id, false).await?;
             if c.view == DiffView::None {
                 continue;
             }
             for f in &c.files {
                 touch_b(&mut by_file, &f.path, &task.id);
             }
+            cut |= c.cut;
             pending.push(Pending {
                 task_id: task.id,
                 title: task.title,
@@ -646,7 +666,7 @@ impl Code {
         } else if whole.is_none() {
             Some("this task has no branch yet".to_owned())
         } else {
-            None
+            whole.as_ref().and_then(|w| w.note.clone())
         };
         let mut out = CodeDiff {
             task_id: task_id.to_owned(),
@@ -657,7 +677,7 @@ impl Code {
             pending,
             overlaps,
             patch: None,
-            truncated: false,
+            truncated: cut,
             note,
         };
         if let (Some(path), Some(w)) = (path, &whole) {
@@ -707,52 +727,10 @@ impl Code {
                     status,
                     binary,
                     tasks: Vec::new(),
+                    off_index: false,
                 }
             })
             .collect())
-    }
-
-    /// Untracked files of a live worktree, counted as all-new lines.
-    async fn untracked(&self, cwd: &str) -> Result<Vec<DiffFile>, CaptainError> {
-        let out = self
-            .g(cwd, &["ls-files", "-z", "--others", "--exclude-standard"])
-            .await?;
-        let mut files = Vec::new();
-        for path in out.split('\0').take(UNTRACKED_LIMIT) {
-            if path.is_empty() {
-                continue;
-            }
-            let mut additions = None;
-            let mut binary = false;
-            // A link out of the worktree or a file gone meanwhile: listed, not counted.
-            if let Ok(real) = inside(Path::new(cwd), path)
-                && let Ok(meta) = std::fs::metadata(&real)
-                && meta.is_file()
-                && meta.len() <= CODE_DEFAULT_MAX_BYTES as u64
-                && let Ok(buf) = std::fs::read(&real)
-            {
-                binary = looks_binary(&buf);
-                if !binary {
-                    let text = String::from_utf8_lossy(&buf);
-                    additions = Some(if text.is_empty() {
-                        0
-                    } else {
-                        let lines = text.split('\n').count() as u64;
-                        lines - u64::from(text.ends_with('\n'))
-                    });
-                }
-            }
-            files.push(DiffFile {
-                path: path.to_owned(),
-                old_path: None,
-                status: FileStatus::Untracked,
-                additions,
-                deletions: (!binary).then_some(0),
-                binary,
-                tasks: Vec::new(),
-            });
-        }
-        Ok(files)
     }
 
     async fn patch_of(
@@ -761,17 +739,27 @@ impl Code {
         path: &str,
         max: usize,
     ) -> Result<(Option<String>, bool), CaptainError> {
-        let Some(f) = c
-            .files
-            .iter()
-            .find(|x| x.path == path || x.old_path.as_deref() == Some(path))
-        else {
+        // By its name now first: a new file can take the name another one was renamed from.
+        let named = |old: bool| {
+            c.files.iter().find(|x| {
+                let name = if old {
+                    x.old_path.as_deref()
+                } else {
+                    Some(x.path.as_str())
+                };
+                name == Some(path)
+            })
+        };
+        let Some(f) = named(false).or_else(|| named(true)) else {
             return Err(not_found(format!("{path} is not in this diff")));
         };
         if f.binary {
             return Ok((None, false));
         }
-        let text = if f.status == FileStatus::Untracked {
+        let text = if f.off_index {
+            self.off_index_diff(&c.cwd, c.base.as_deref().unwrap_or("HEAD"), &f.path, &[])
+                .await?
+        } else if f.status == FileStatus::Untracked {
             inside(Path::new(&c.cwd), &f.path)?;
             let safe = self.no_filters(&c.cwd).await;
             let mut args: Vec<&str> = safe.iter().map(String::as_str).collect();
