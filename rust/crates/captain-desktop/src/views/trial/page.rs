@@ -31,6 +31,8 @@ pub struct TrialPage {
     pub(super) reason: Entity<InputState>,
     pub(super) variants: Entity<InputState>,
     pub(super) budget: Entity<InputState>,
+    pub(super) resume: super::kept::Resume,
+    _typed: [Subscription; 3],
     pub(super) diff_ui: super::diffview::DiffUi,
 }
 
@@ -56,6 +58,29 @@ impl TrialPage {
                 page.changed(cx);
             }
         });
+        let reason = input(
+            t!(
+                "为什么选它（进任务日志）",
+                "Why this one (goes to the task log)"
+            ),
+            window,
+            cx,
+        );
+        let variants = input(
+            t!(
+                "opus:high, sonnet:medium（最多 4 个）",
+                "opus:high, sonnet:medium (at most 4)"
+            ),
+            window,
+            cx,
+        );
+        let budget = input(
+            t!("预算美元，比如 2", "Budget in dollars, e.g. 2"),
+            window,
+            cx,
+        );
+        let typed = [&reason, &variants, &budget]
+            .map(|i| cx.observe(i, |page: &mut Self, _, cx| page.keep_open(cx)));
         Self {
             state: TrialState::default(),
             seen: moves(&store, cx),
@@ -64,27 +89,11 @@ impl TrialPage {
             _watch: watch,
             title: String::new(),
             custom: false,
-            reason: input(
-                t!(
-                    "为什么选它（进任务日志）",
-                    "Why this one (goes to the task log)"
-                ),
-                window,
-                cx,
-            ),
-            variants: input(
-                t!(
-                    "opus:high, sonnet:medium（最多 4 个）",
-                    "opus:high, sonnet:medium (at most 4)"
-                ),
-                window,
-                cx,
-            ),
-            budget: input(
-                t!("预算美元，比如 2", "Budget in dollars, e.g. 2"),
-                window,
-                cx,
-            ),
+            reason,
+            variants,
+            budget,
+            resume: super::kept::Resume::default(),
+            _typed: typed,
             diff_ui: super::diffview::DiffUi::default(),
         }
     }

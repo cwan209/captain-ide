@@ -140,3 +140,40 @@ fn long_allow_list_folds_and_chips_stay_on_the_page(cx: &mut TestAppContext) {
         assert!(open > folded * 2., "all tools shown: {open} vs {folded}");
     });
 }
+
+/// Switching the language builds the page again; what was typed went with the old one (12/22).
+#[gpui_kit::test]
+fn half_written_boxes_survive_the_page_being_built_again(cx: &mut TestAppContext) {
+    let app = open(cx);
+    let again = |cx: &mut TestAppContext| {
+        cx.update(|cx| cx.set_global(captain_desktop::ui::language::Switched));
+        cx.run_until_parked();
+    };
+    let value = |cx: &mut TestAppContext, id: &'static str| {
+        app.window(cx, |w, _| w.find(id).value().unwrap_or("").to_owned())
+    };
+    for (id, text) in [
+        ("tools-input", ", create_issue"),
+        ("add-name", "wiki"),
+        ("add-url", "https://mcp.example.com/wiki"),
+    ] {
+        app.window(cx, |w, cx| w.click(id, cx));
+        app.window(cx, |w, cx| w.press("end", cx));
+        app.window(cx, |w, cx| w.input(text, cx));
+    }
+    again(cx);
+    assert_eq!(value(cx, "tools-input"), "search, create_issue");
+    assert_eq!(value(cx, "add-name"), "wiki");
+    // Only on its own connector.
+    app.window(cx, |w, cx| w.click("conn-slack", cx));
+    assert_eq!(value(cx, "tools-input"), "search");
+    app.window(cx, |w, cx| w.click("conn-jira", cx));
+    assert_eq!(value(cx, "tools-input"), "search, create_issue");
+    // Taken by the daemon: neither comes back.
+    app.window(cx, |w, cx| w.click("tools-save", cx));
+    app.window(cx, |w, cx| w.click("add", cx));
+    assert_eq!(value(cx, "add-url"), "");
+    again(cx);
+    assert_eq!(value(cx, "tools-input"), "search");
+    assert_eq!(value(cx, "add-name"), "");
+}

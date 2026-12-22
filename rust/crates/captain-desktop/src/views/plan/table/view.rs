@@ -55,6 +55,14 @@ impl Target {
     }
 }
 
+/// A cell being typed over, kept while the page is built again.
+#[derive(Debug, Clone)]
+struct Cell {
+    target: Target,
+    text: String,
+    before: String,
+}
+
 /// Words typed for an edit, to go back where they were typed if it is refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Typed {
@@ -82,6 +90,10 @@ pub struct TaskTable {
     pub(super) editor: Entity<InputState>,
     /// The cell's text when the editor opened on it.
     before: String,
+    /// An edit from before the page was built again, until its task is read.
+    resume: Option<Cell>,
+    /// What the cell being edited is kept under.
+    kept_as: String,
     add: Entity<InputState>,
     /// The row whose right-click menu is open, shaded so the menu reads as that row's (Mac mini
     /// 12/21: a tall menu shifted to fit the window looked like it belonged to another row).
@@ -116,6 +128,7 @@ impl TaskTable {
                     t.commit(window, cx);
                 }
             }),
+            cx.observe(&editor, |t, _, cx| t.keep_cell(cx)),
             cx.subscribe_in(&add, window, |t, s, ev: &InputEvent, window, cx| {
                 if sends(ev, s, window, cx) {
                     let text = s.read(cx).value().to_string();
@@ -128,12 +141,19 @@ impl TaskTable {
             }),
         ];
         let kept = kept::keep(format!("plan {plan} new task"), &add, window, cx);
+        let kept_as = format!("plan {plan} cell");
+        let resume = kept::get::<Cell>(&kept_as, cx);
+        if let Some(cell) = &resume {
+            editor.update(cx, |s, cx| s.set_value(cell.text.clone(), window, cx));
+        }
         Self {
             data: PlanData::default(),
             rows: Vec::new(),
             editing: None,
             editor,
             before: String::new(),
+            resume,
+            kept_as,
             add,
             menu_row: None,
             _subs: subs,
@@ -153,8 +173,48 @@ impl TaskTable {
             if let Some(why) = kept.notice {
                 cx.emit(TableEvent::Notice(why, true));
             }
+            self.keep_cell(cx);
         }
+        self.resume_cell(cx);
         cx.notify();
+    }
+
+    /// Keeps the cell being typed over, or drops what was kept once it is sent or closed.
+    fn keep_cell(&self, cx: &mut Context<Self>) {
+        // Not read yet: the editor already holds its words, but nothing is open.
+        if self.resume.is_some() {
+            return;
+        }
+        let text = self.editor.read(cx).value().to_string();
+        match &self.editing {
+            Some(target) if text != self.before => {
+                let cell = Cell {
+                    target: target.clone(),
+                    text,
+                    before: self.before.clone(),
+                };
+                kept::put(&self.kept_as, cell, cx);
+            }
+            _ => kept::forget(&self.kept_as, cx),
+        }
+    }
+
+    /// Opens the kept cell again, once its task is there.
+    fn resume_cell(&mut self, cx: &mut Context<Self>) {
+        let data = &self.data;
+        let Some(cell) = self
+            .resume
+            .take_if(|c| data.node(c.target.task()).is_some())
+        else {
+            return;
+        };
+        // The lines may have moved meanwhile: the words must not replace another one.
+        let kept = keep_place(cell.target, data, data, Some(&cell.text));
+        self.before = cell.before;
+        self.editing = kept.target;
+        if let Some(why) = kept.notice {
+            cx.emit(TableEvent::Notice(why, true));
+        }
     }
 
     /// Open the editor on `target` with `text`. A different edit still open is kept first, as a
@@ -169,6 +229,7 @@ impl TaskTable {
         if self.editing.as_ref().is_some_and(|t| *t != target) {
             self.commit(window, cx);
         }
+        self.resume = None;
         self.editing = Some(target);
         text.clone_into(&mut self.before);
         self.editor.update(cx, |s, cx| {
@@ -242,6 +303,7 @@ impl TaskTable {
         if ev.keystroke.key == "escape" && self.editing.is_some() {
             cx.stop_propagation();
             self.editing = None;
+            self.keep_cell(cx);
             cx.notify();
         }
     }

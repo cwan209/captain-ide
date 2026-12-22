@@ -18,6 +18,7 @@ use serde_json::json;
 use super::{Act, Conn, Page, ROLES, Status, parse_list};
 use crate::app::nav;
 use crate::app::routes::Route;
+use crate::ui::kept;
 use crate::ui::menu::{Menu, MenuExt as _};
 use crate::ui::parts;
 use crate::ui::tone::Tone;
@@ -29,6 +30,15 @@ pub fn page(_route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
     cx.new(|cx| ConnectorsPage::new(window, cx)).into()
 }
 
+/// What the add form's boxes are kept under.
+const ADD_NAME: &str = "connector name";
+const ADD_URL: &str = "connector url";
+
+/// What a connector's changed allow-list is kept under.
+fn tools_kept(name: &str) -> String {
+    format!("connector {name} tools")
+}
+
 #[allow(missing_debug_implementations)] // holds GPUI entities
 pub struct ConnectorsPage {
     pub page: Page,
@@ -36,6 +46,8 @@ pub struct ConnectorsPage {
     /// The connector whose allow-list the tools box holds, so a list read that picks the first
     /// connector fills it too, not only a click.
     tools_for: Option<String>,
+    /// Boxes whose words were taken, to be emptied when the page is drawn next.
+    taken: Vec<Entity<InputState>>,
     paste: Entity<InputState>,
     add_name: Entity<InputState>,
     add_url: Entity<InputState>,
@@ -44,6 +56,8 @@ pub struct ConnectorsPage {
     _ticker: Task<()>,
     /// Reads the list again after a reconnect.
     _back: Subscription,
+    /// Keep what is typed while the page is built again.
+    _kept: [Subscription; 3],
 }
 
 impl ConnectorsPage {
@@ -74,16 +88,28 @@ impl ConnectorsPage {
                 Self::reload(cx);
             }
         });
+        let tools = input(
+            t!(
+                "允许的工具，逗号或空格分开；留空 = 只能读取",
+                "Allowed tools, separated by commas or spaces; empty = reads only"
+            ),
+            window,
+            cx,
+        );
+        let add_name = input(t!("名字，如 jira", "Name, e.g. jira"), window, cx);
+        let add_url = input(
+            t!("https://…（MCP 服务器地址）", "https://… (MCP server URL)"),
+            window,
+            cx,
+        );
+        let kept = [
+            cx.observe(&tools, |p, _, cx| p.keep_tools(cx)),
+            kept::keep(ADD_NAME.to_owned(), &add_name, window, cx),
+            kept::keep(ADD_URL.to_owned(), &add_url, window, cx),
+        ];
         let page = Self {
             page: Page::default(),
-            tools: input(
-                t!(
-                    "允许的工具，逗号或空格分开；留空 = 只能读取",
-                    "Allowed tools, separated by commas or spaces; empty = reads only"
-                ),
-                window,
-                cx,
-            ),
+            tools,
             paste: input(
                 t!(
                     "在别的设备登录的话，把登录后浏览器地址栏的地址粘贴到这里",
@@ -92,16 +118,14 @@ impl ConnectorsPage {
                 window,
                 cx,
             ),
-            add_name: input(t!("名字，如 jira", "Name, e.g. jira"), window, cx),
-            add_url: input(
-                t!("https://…（MCP 服务器地址）", "https://… (MCP server URL)"),
-                window,
-                cx,
-            ),
+            add_name,
+            add_url,
             tools_for: None,
+            taken: Vec::new(),
             loaded: Instant::now(),
             _ticker: ticker,
             _back: back,
+            _kept: kept,
         };
         Self::reload(cx);
         page
@@ -131,6 +155,7 @@ impl ConnectorsPage {
 
     /// Runs an action: its call, then the answer, then a fresh list.
     pub fn act(&mut self, act: Act, cx: &mut Context<Self>) {
+        let done = act.clone();
         let call: Call = self.page.act(act);
         let opts = CallOptions {
             confirmed: call.confirmed,
@@ -141,6 +166,16 @@ impl ConnectorsPage {
         cx.spawn(async move |this, cx| {
             let r = task.await;
             let _ = this.update(cx, |p, cx| {
+                match &done {
+                    Act::Add { .. } if r.is_ok() => {
+                        p.taken.extend([p.add_name.clone(), p.add_url.clone()]);
+                        // Emptied while drawing, the boxes do not say that they changed.
+                        kept::forget(ADD_NAME, cx);
+                        kept::forget(ADD_URL, cx);
+                    }
+                    Act::SetTools(name, _) if r.is_ok() => kept::forget(&tools_kept(name), cx),
+                    _ => {}
+                }
                 if let Some(url) = p.page.answer(r, Instant::now()) {
                     cx.open_url(&url);
                 }
@@ -162,13 +197,38 @@ impl ConnectorsPage {
             return;
         }
         self.tools_for.clone_from(&self.page.selected);
-        let tools = self
-            .page
-            .current()
-            .map(|c| c.auto_approve.join(", "))
-            .unwrap_or_default();
+        let kept = self
+            .tools_for
+            .as_ref()
+            .and_then(|name| kept::get::<String>(&tools_kept(name), cx));
+        let tools = kept.unwrap_or_else(|| self.listed_tools());
         self.tools
             .update(cx, |s, cx| s.set_value(tools, window, cx));
+    }
+
+    /// The selected connector's allow-list as the box shows it.
+    fn listed_tools(&self) -> String {
+        self.page
+            .current()
+            .map(|c| c.auto_approve.join(", "))
+            .unwrap_or_default()
+    }
+
+    /// Keeps a changed allow-list that was not saved yet, for its own connector.
+    fn keep_tools(&self, cx: &mut Context<Self>) {
+        let Some(name) = self.tools_for.as_ref() else {
+            return;
+        };
+        // Another one is selected and the box not filled for it yet.
+        if self.page.selected.as_ref() != Some(name) {
+            return;
+        }
+        let text = self.tools.read(cx).value().to_string();
+        if text == self.listed_tools() {
+            kept::forget(&tools_kept(name), cx);
+        } else {
+            kept::put(&tools_kept(name), text, cx);
+        }
     }
 
     fn menu() -> Menu {
@@ -419,6 +479,9 @@ impl ConnectorsPage {
 impl Render for ConnectorsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.fill_tools(window, cx);
+        for input in std::mem::take(&mut self.taken) {
+            input.update(cx, |s, cx| s.set_value("", window, cx));
+        }
         let items = self.page.items.clone();
         let mut list = v_flex().id("connector-list").w_full();
         if items.is_empty() {

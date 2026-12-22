@@ -2,13 +2,14 @@
 //! frame drops the pages visited longest ago; both threw away what was half written (exploratory
 //! test 12/22). A box with a key gets its words back when it is built again. In memory only.
 
+use std::any::Any;
 use std::collections::HashMap;
 
 use gpui_kit::component::input::{InputState, TextareaState};
 use gpui_kit::{App, Context, Entity, Global, Subscription, Window};
 
 #[derive(Default)]
-struct Kept(HashMap<String, String>);
+struct Kept(HashMap<String, Box<dyn Any>>);
 
 impl Global for Kept {}
 
@@ -51,18 +52,30 @@ pub fn keep<T: TextBox>(
     window: &mut Window,
     cx: &mut App,
 ) -> Subscription {
-    if let Some(text) = cx.default_global::<Kept>().0.get(&key).cloned() {
+    if let Some(text) = get::<String>(&key, cx) {
         input.update(cx, |s, cx| s.fill(text, window, cx));
     }
     cx.observe(input, move |input, cx| {
         let now = input.read(cx).text();
-        let kept = &mut cx.default_global::<Kept>().0;
         if now.trim().is_empty() {
-            kept.remove(&key);
-        } else if kept.get(&key) != Some(&now) {
-            kept.insert(key.clone(), now);
+            forget(&key, cx);
+        } else {
+            put(&key, now, cx);
         }
     })
+}
+
+/// Keeps `value` under `key`, for a box that needs more than its text to open again: which cell it
+/// was, which variant.
+pub fn put<T: 'static>(key: &str, value: T, cx: &mut App) {
+    let kept = &mut cx.default_global::<Kept>().0;
+    kept.insert(key.to_owned(), Box::new(value));
+}
+
+/// What `put` kept.
+pub fn get<T: Clone + 'static>(key: &str, cx: &mut App) -> Option<T> {
+    let kept = &cx.default_global::<Kept>().0;
+    kept.get(key)?.downcast_ref::<T>().cloned()
 }
 
 /// The words under `key` were sent or dropped, and their box goes without being emptied.

@@ -343,3 +343,48 @@ fn moving_to_another_eval_closes_the_pick_box(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(!methods(cx, &log).contains(&"trial.pick".to_owned()));
 }
+
+/// Switching the language builds the page again; an open pick reason or form went with it (12/22).
+#[gpui_kit::test]
+fn open_boxes_survive_the_page_being_built_again(cx: &mut TestAppContext) {
+    let (handle, _, log) = open(cx, "done");
+    let act = |cx: &mut TestAppContext, id: &'static str| {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click(id, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    let again = |cx: &mut TestAppContext| {
+        let st = log.clone();
+        let page = handle
+            .update(cx, |root, window, cx| {
+                let view = cx.new(|cx| TrialPage::new(st, window, cx));
+                *root = Root::new(view.clone(), window, cx);
+                view
+            })
+            .unwrap();
+        cx.update(|cx| page.update(cx, |p, cx| p.open("t_1", true, "改 CSS", cx)));
+        cx.run_until_parked();
+    };
+    act(cx, "trial-custom");
+    act(cx, "pick-2");
+    act(cx, "pick-reason");
+    cx.update_window(handle.into(), |_, window, cx| window.input("更好读", cx))
+        .unwrap();
+    cx.run_until_parked();
+    again(cx);
+    act(cx, "pick-confirm");
+    let pick = calls(cx, &log).into_iter().find(|c| c.0 == "trial.pick");
+    let params = pick.expect("the pick box is open again").1;
+    assert_eq!(params["reason"], "更好读");
+    assert_eq!(params["variant"], 2);
+    again(cx);
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("pick-confirm").is_none(), "picked already");
+        assert!(window.try_find("custom-estimate").is_some());
+    })
+    .unwrap();
+}

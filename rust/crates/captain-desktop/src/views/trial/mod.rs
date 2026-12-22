@@ -9,6 +9,8 @@ mod cards;
 pub mod diff;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod diffview;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod kept;
 pub mod labels;
 pub mod launch;
 pub mod model;

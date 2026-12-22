@@ -218,7 +218,11 @@ impl TrialPage {
             h_flex()
                 .gap_2()
                 .child(div().child(tf!("选 #{n}，理由：", "Pick #{n}, reason:")))
-                .child(div().w(px(360.0)).child(Input::new(&self.reason)))
+                .child(
+                    div()
+                        .w(px(360.0))
+                        .child(Input::new(&self.reason).id("pick-reason")),
+                )
                 .child(
                     parts::primary("pick-confirm", t!("确定选它", "Pick it"))
                         .disabled(self.state.busy.is_some())
@@ -238,7 +242,8 @@ impl TrialPage {
 }
 
 impl Render for TrialPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.keep(window, cx);
         let s = &self.state;
         let body: AnyElement = if let Some(e) = &s.failed {
             muted(tf!("读不了评测：{e}", "Cannot read the eval: {e}"), cx).into_any_element()
