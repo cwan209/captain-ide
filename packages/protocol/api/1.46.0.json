@@ -1,5 +1,5 @@
 {
-  "version": "1.45.0",
+  "version": "1.46.0",
   "methods": {
     "system.whoami": {
       "mutates": false,
@@ -1639,6 +1639,30 @@
       "result": {
         "additionalProperties": false,
         "properties": {
+          "stillShips": {
+            "additionalProperties": false,
+            "properties": {
+              "branch": {
+                "type": "string"
+              },
+              "taskId": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "undo": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "taskId",
+              "title",
+              "branch",
+              "undo"
+            ],
+            "type": "object"
+          },
           "task": {
             "additionalProperties": false,
             "properties": {
@@ -4069,6 +4093,37 @@
             "minimum": 0,
             "type": "integer"
           },
+          "stillShips": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "taskId": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "undo": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "taskId",
+                  "title",
+                  "branch",
+                  "undo"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "tasks": {
             "maximum": 9007199254740991,
             "minimum": 0,
@@ -6031,10 +6086,6 @@
                   "minLength": 1,
                   "type": "string"
                 },
-                "prefix": {
-                  "maxLength": 4000,
-                  "type": "string"
-                },
                 "quote": {
                   "maxLength": 4000,
                   "type": "string"
@@ -6044,10 +6095,6 @@
                     "old",
                     "new"
                   ],
-                  "type": "string"
-                },
-                "suffix": {
-                  "maxLength": 4000,
                   "type": "string"
                 }
               },

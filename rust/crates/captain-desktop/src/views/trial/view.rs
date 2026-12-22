@@ -1,315 +1,267 @@
-//! Drawing the 评测 tab: header with the trial switcher and Eval, the launch card, the variants
-//! side by side, the pick box and the diff. Only a passed verdict is green; partial, failed and
-//! over-cap read as caution; nothing here is the needs-you red.
+//! Drawing the 评测 tab: the outcome and its actions first, then the versions side by side, the
+//! pick box and the comparison. Only a passed verdict is green; partial, failed and over-cap read
+//! as caution; nothing here is the needs-you red.
 
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, IntoElement, Render, SharedString, TestSupportExt as _, Window, div,
-    px,
+    AnyElement, App, Context, FontWeight, IntoElement, Render, SharedString, TestSupportExt as _,
+    Window, div, px,
 };
 
-use super::labels::state_label;
-use super::launch::Spec;
+use super::cards::muted;
+use super::head;
+use super::labels::usd;
+use super::model::TrialView;
 use super::page::TrialPage;
-use super::state::{Launch, Notice};
+use super::state::{Notice, TrialState};
 use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::views::status::Status;
 use crate::{t, tf};
 
-fn muted(text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
-    div()
-        .text_sm()
-        .text_color(Tone::Muted.hsla(cx))
-        .child(text.into())
-}
+/// Four cards and two diff columns read well at this width; a wider window keeps its margins.
+const PAGE_W: f32 = 1240.0;
 
 impl TrialPage {
-    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let s = &self.state;
-        let at = s
-            .current()
-            .and_then(|c| s.list.iter().position(|t| t.id == c.id));
-        let which = match (at, s.current()) {
-            (Some(i), Some(c)) => tf!(
-                "第 {}/{} 次 · {}",
-                "Try {}/{} · {}",
-                i + 1,
-                s.list.len(),
-                // "Pick one" is wrong when the task's own work stands in the way.
-                if c.state == "done" && s.shown.as_ref().is_some_and(|t| t.baseline.is_some()) {
-                    t!("跑完了", "Finished")
-                } else {
-                    state_label(&c.state)
-                }
-            ),
-            _ => String::new(),
-        };
-        let spend = s.presets.as_ref().and_then(|p| {
-            Some(tf!(
-                "24 小时内评测花了 {}，还剩 {}",
-                "Evals spent {} in 24 hours, {} left",
-                super::labels::usd(p.spent_today_usd?),
-                super::labels::usd(p.remaining_usd?)
-            ))
-        });
-        // Wraps rather than pushing the Eval buttons past a narrow window's edge.
-        h_flex()
-            .flex_wrap()
-            .gap_2()
-            .items_center()
-            .child(
-                div()
-                    .text_lg()
-                    .child(tf!("评测 · {}", "Eval · {}", self.title)),
-            )
-            .child(
-                parts::secondary("trial-prev", "‹", cx)
-                    .disabled(at.is_none_or(|i| i == 0))
-                    .on_click(cx.listener(|p, _, _, cx| p.act(cx, |s| s.step(false)))),
-            )
-            .child(muted(which, cx))
-            .child(
-                parts::secondary("trial-next", "›", cx)
-                    .disabled(at.is_none_or(|i| i + 1 >= s.list.len()))
-                    .on_click(cx.listener(|p, _, _, cx| p.act(cx, |s| s.step(true)))),
-            )
-            .child(div().flex_1())
-            .children(spend.map(|t| muted(t, cx)))
-            .child(
-                parts::secondary(
-                    "trial-eval",
-                    t!("🧪 用默认预设跑", "🧪 Run with the default preset"),
-                    cx,
-                )
-                .disabled(!s.leaf)
-                .on_click(cx.listener(|p, _, _, cx| p.act(cx, |s| s.eval(None)))),
-            )
-            .child(
-                parts::secondary("trial-custom", t!("自定义变体…", "Custom variants…"), cx)
-                    .disabled(!s.leaf)
-                    .on_click(cx.listener(|p, _, _, cx| {
-                        p.custom = !p.custom;
-                        cx.notify();
-                    })),
-            )
+    /// The task's state now, from the store: a pick does not always finish the task.
+    fn task_status(&self, cx: &App) -> Option<Status> {
+        let d = self.data(cx);
+        let n = d.node(self.state.task.as_deref()?)?;
+        Some(Status::of(d, n))
     }
 
-    fn presets_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let p = self.state.presets.as_ref()?;
-        let names = p.ordered();
-        if names.len() < 2 || !self.state.leaf {
-            return None;
-        }
-        Some(
+    /// ‹ 第 2/3 次 ›, only when the task was evaluated more than once.
+    fn stepper(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let s = &self.state;
+        let id = &s.current()?.id;
+        let at = s.list.iter().position(|t| t.id == *id)?;
+        let len = s.list.len();
+        (len > 1).then(|| {
             h_flex()
                 .gap_1()
-                .child(muted(t!("预设：", "Presets: "), cx))
-                .children(names.into_iter().map(|n| {
-                    let preset = p.presets.get(&n);
-                    let tip = preset.map_or(String::new(), |x| {
-                        tf!(
-                            "{} · 预算 {}",
-                            "{} · budget {}",
-                            x.variants.join(", "),
-                            x.budget_usd.map_or("—".into(), super::labels::usd)
-                        )
-                    });
-                    let name = n.clone();
-                    parts::secondary(SharedString::from(format!("preset-{n}")), n, cx)
-                        .tooltip(tip)
-                        .on_click(cx.listener(move |p, _, _, cx| {
-                            let name = name.clone();
-                            p.act(cx, |s| s.eval(Some(name)));
-                        }))
-                }))
-                .into_any_element(),
-        )
-    }
-
-    fn custom_form(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        h_flex()
-            .gap_2()
-            .child(div().w(px(320.0)).child(Input::new(&self.variants)))
-            .child(div().w(px(140.0)).child(Input::new(&self.budget)))
-            .child(
-                parts::primary("custom-estimate", t!("估算", "Estimate"))
-                    .on_click(cx.listener(|p, _, _, cx| p.submit_custom(cx))),
-            )
-    }
-
-    fn launch_card(l: &Launch, busy: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let what = match &l.spec {
-            Spec::Preset(n) => tf!("预设「{n}」", "Preset “{n}”"),
-            Spec::Custom {
-                variants, budget, ..
-            } => tf!(
-                "{}，预算 {}",
-                "{}, budget {}",
-                variants.join(", "),
-                super::labels::usd(*budget)
-            ),
-        };
-        let est = l.estimate.as_ref().map_or_else(
-            || t!("估算中…", "Estimating…").to_owned(),
-            |e| match e.total_usd {
-                Some(t) if e.samples == 0 => tf!(
-                    "预估至少 ~{}（还没有历史，按各模型的底价估）",
-                    "Estimate at least ~{} (no history yet, priced at each model's floor)",
-                    super::labels::usd(t)
-                ),
-                Some(t) => tf!(
-                    "预估 ~{}（参考 {} 次历史）",
-                    "Estimate ~{} (based on {} past runs)",
-                    super::labels::usd(t),
-                    e.samples
-                ),
-                None => t!(
-                    "没有历史可参考，估不出花费",
-                    "No history to go by, cannot estimate the cost"
+                .child(
+                    parts::secondary("trial-prev", "‹", cx)
+                        .disabled(at == 0)
+                        .on_click(cx.listener(|p, _, _, cx| p.act(cx, |s| s.step(false)))),
                 )
-                .into(),
-            },
+                .child(muted(tf!("第 {}/{} 次", "Eval {}/{}", at + 1, len), cx))
+                .child(
+                    parts::secondary("trial-next", "›", cx)
+                        .disabled(at + 1 >= len)
+                        .on_click(cx.listener(|p, _, _, cx| p.act(cx, |s| s.step(true)))),
+                )
+                .into_any_element()
+        })
+    }
+
+    fn head(&self, t: &TrialView, cx: &mut Context<Self>) -> impl IntoElement {
+        let h = head::of(t, self.task_status(cx));
+        // The check is paid from the budget too, but no version's own cap covers it.
+        let money = tf!(
+            "预算 {} · 已花 {}，验收也算在内",
+            "Budget {} · spent {}, checks included",
+            usd(t.budget_usd),
+            usd(t.spent_usd)
         );
-        let ready = l.estimate.is_some() && l.refused.is_none();
-        v_flex()
-            .id("trial-launch")
-            .gap_2()
-            .p_3()
-            .rounded_md()
-            .bg(Tone::Surface.hsla(cx))
-            .child(div().child(tf!("开始评测：{what}", "Start eval: {what}")))
-            .child(muted(est, cx))
-            .children(l.refused.clone().map(|r| {
-                div()
-                    .id("trial-refused")
-                    .test_support()
-                    .aria_label(SharedString::from(r.clone()))
-                    .text_sm()
-                    .text_color(Tone::Caution.hsla(cx))
-                    .child(r)
-            }))
+        let actions: Vec<AnyElement> = if t.state == "running" {
+            vec![self.stop_button(cx).into_any_element()]
+        } else {
+            vec![
+                self.again_button(t, cx).into_any_element(),
+                Self::choose_button(cx).into_any_element(),
+            ]
+        };
+        h_flex()
+            .flex_wrap()
+            .gap_3()
+            .items_center()
             .child(
-                h_flex()
-                    .gap_2()
+                v_flex()
+                    .id("trial-banner")
+                    .test_support()
+                    .aria_label(SharedString::from(h.title.clone()))
+                    .flex_1()
+                    .min_w(px(300.0))
+                    .gap_1()
                     .child(
-                        parts::primary("trial-start", t!("开始", "Start"))
-                            .disabled(!ready || busy)
-                            .on_click(cx.listener(|p, _, _, cx| {
-                                p.act(cx, super::state::TrialState::confirm_launch);
-                            })),
+                        div()
+                            .text_xl()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(h.title),
                     )
-                    .child(
-                        parts::secondary("trial-cancel", t!("取消", "Cancel"), cx).on_click(
-                            cx.listener(|p, _, _, cx| {
-                                p.state.cancel_launch();
-                                cx.notify();
-                            }),
-                        ),
-                    ),
+                    .child(muted(h.why, cx)),
             )
+            .child(muted(money, cx))
+            .children(self.stepper(cx))
+            .children(actions)
+    }
+
+    fn stop_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let label = if self.state.stop_armed() {
+            t!("再按一次确认停止", "Press again to confirm stop")
+        } else {
+            t!("停止评测", "Stop eval")
+        };
+        parts::secondary("trial-stop", label, cx)
+            .disabled(self.state.busy.is_some())
+            .on_click(cx.listener(|p, _, _, cx| {
+                let reqs = p.state.stop();
+                p.send(reqs, cx);
+            }))
+    }
+
+    /// None of the versions will do: the task starts the way it would have without an eval.
+    fn none_row(&self, t: &TrialView, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let waiting = matches!(
+            self.task_status(cx)?,
+            Status::Todo | Status::Blocked | Status::Draft
+        );
+        (waiting && t.pickable()).then(|| {
+            h_flex()
+                .gap_3()
+                .child(
+                    parts::secondary(
+                        "trial-none",
+                        t!("都不用，正常开工", "None of these: start the task"),
+                        cx,
+                    )
+                    .disabled(self.state.busy.is_some())
+                    .on_click(cx.listener(|p, _, _, cx| {
+                        p.act(cx, TrialState::start_task);
+                    })),
+                )
+                .child(muted(
+                    t!(
+                        "照平常那样开一个 agent 从头做，这几份留着可以看。",
+                        "An agent does the task from the start as usual; these stay here to look at."
+                    ),
+                    cx,
+                ))
+                .into_any_element()
+        })
     }
 
     fn pick_box(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let n = self.state.picking.as_ref()?.variant;
         Some(
-            h_flex()
-                .gap_2()
-                .child(div().child(tf!("选 #{n}，理由：", "Pick #{n}, reason:")))
-                .child(div().w(px(360.0)).child(Input::new(&self.reason)))
-                .child(
-                    parts::primary("pick-confirm", t!("确定选它", "Pick it"))
-                        .disabled(self.state.busy.is_some())
-                        .on_click(cx.listener(|p, _, _, cx| p.confirm_pick(cx))),
-                )
-                .child(
-                    parts::secondary("pick-cancel", t!("取消", "Cancel"), cx).on_click(
-                        cx.listener(|p, _, _, cx| {
-                            p.state.picking = None;
-                            cx.notify();
-                        }),
+            parts::card(cx)
+                .child(muted(
+                    t!(
+                        "选了就用这一份改动完成任务，照平常那样交付；其他几份的文件会清理。",
+                        "The task is finished with this version and delivered as usual; the other versions' files are cleaned up."
                     ),
+                    cx,
+                ))
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(div().child(tf!("选 #{n}，理由：", "Pick #{n}, reason:")))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(240.0))
+                                .child(Input::new(&self.reason)),
+                        )
+                        .child(
+                            parts::primary("pick-confirm", t!("确定选它", "Pick it"))
+                                .disabled(self.state.busy.is_some())
+                                .on_click(cx.listener(|p, _, _, cx| p.confirm_pick(cx))),
+                        )
+                        .child(
+                            parts::secondary("pick-cancel", t!("取消", "Cancel"), cx).on_click(
+                                cx.listener(|p, _, _, cx| {
+                                    p.state.picking = None;
+                                    cx.notify();
+                                }),
+                            ),
+                        ),
                 )
                 .into_any_element(),
         )
+    }
+
+    fn body(&self, cx: &mut Context<Self>) -> AnyElement {
+        let s = &self.state;
+        if let Some(e) = &s.failed {
+            return muted(tf!("读不了评测：{e}", "Cannot read the eval: {e}"), cx)
+                .into_any_element();
+        }
+        if let Some(t) = s.shown.clone() {
+            return v_flex()
+                .gap_4()
+                .child(self.head(&t, cx))
+                .when(self.custom, |d| d.child(self.choose(cx)))
+                .child(self.cards(&t, cx))
+                .children(self.none_row(&t, cx))
+                .children(self.pick_box(cx))
+                .children(super::diffview::render(self, cx))
+                .into_any_element();
+        }
+        if s.list.is_empty() && s.listed() {
+            return v_flex()
+                .gap_4()
+                .child(self.blank(cx))
+                .when(self.custom, |d| d.child(self.choose(cx)))
+                .into_any_element();
+        }
+        muted(t!("读取中…", "Loading…"), cx).into_any_element()
+    }
+
+    fn notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (text, tone) = match self.state.notice.clone()? {
+            Notice::Info(t) => (t, Tone::Muted),
+            Notice::Error(t) => (t, Tone::Caution),
+        };
+        let line = div()
+            .id("trial-notice")
+            .test_support()
+            .aria_label(SharedString::from(text.clone()))
+            .text_sm()
+            .text_color(tone.hsla(cx))
+            .child(text);
+        let close = cx.listener(|this, _, _, cx| {
+            this.state.notice = None;
+            cx.notify();
+        });
+        let failed = tone == Tone::Caution;
+        Some(parts::closable("trial-notice", line, failed, close, cx).into_any_element())
     }
 }
 
 impl Render for TrialPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let s = &self.state;
-        let body: AnyElement = if let Some(e) = &s.failed {
-            muted(tf!("读不了评测：{e}", "Cannot read the eval: {e}"), cx).into_any_element()
-        } else if !s.leaf {
-            muted(
-                t!(
-                    "有子任务的任务不能跑评测：选一个没有子任务的。",
-                    "A task with subtasks cannot be evaluated: pick one without."
-                ),
-                cx,
-            )
-            .into_any_element()
-        } else if let Some(t) = s.shown.clone() {
-            self.cards(&t, cx).into_any_element()
-        } else if s.list.is_empty() && s.busy.is_some() {
-            div().into_any_element()
-        } else if s.list.is_empty() && s.task.is_some() {
-            muted(
-                t!("这个任务还没跑过评测。同一个任务交给几个模型或思考力度各跑一遍，按同一套完成条件比较，再选一个。点上面的按钮先估花费，你点「开始」才跑。", "This task has no evals yet. Run the same task with several models / efforts, compare them against the same done-when, then pick one. The buttons above estimate the cost first; nothing runs until you press Start."),
-                cx,
-            )
-            .into_any_element()
-        } else {
-            muted(t!("读取中…", "Loading…"), cx).into_any_element()
-        };
-        let notice = s.notice.clone().map(|n| {
-            let (text, t) = match n {
-                Notice::Info(t) => (t, Tone::Muted),
-                Notice::Error(t) => (t, Tone::Caution),
-            };
-            parts::closable(
-                "trial-notice",
-                div()
-                    .id("trial-notice")
-                    .test_support()
-                    .aria_label(SharedString::from(text.clone()))
-                    .text_sm()
-                    .text_color(t.hsla(cx))
-                    .child(text),
-                t == Tone::Caution,
-                cx.listener(|this, _, _, cx| {
-                    this.state.notice = None;
-                    cx.notify();
-                }),
-                cx,
-            )
-        });
-        let launch = s.launch.clone();
-        let busy = s.busy;
-        v_flex()
-            .id("trial")
-            .size_full()
-            .p_4()
-            .gap_3()
-            .overflow_y_scroll()
-            .child(self.header(cx))
-            .children(self.presets_row(cx))
-            .when(self.custom, |d| d.child(self.custom_form(cx)))
-            .children(launch.map(|l| Self::launch_card(&l, busy.is_some(), cx).into_any_element()))
-            .children(busy.map(|b| {
-                div()
-                    .id("trial-busy")
-                    .test_support()
-                    .aria_label(SharedString::from(b))
-                    .text_sm()
-                    .text_color(Tone::Muted.hsla(cx))
-                    .child(format!("⏳ {b}"))
-            }))
-            .children(notice)
-            .child(body)
-            .children(self.pick_box(cx))
-            .children(super::diffview::render(self, cx))
+        let page = div().id("trial").size_full().p_6().overflow_y_scroll();
+        if !self.state.leaf {
+            let d = self.data(cx).clone();
+            return page.child(self.leaves(&d, cx));
+        }
+        // A launch that starts by itself has nothing to ask, unless it was refused.
+        let launch = self.state.launch.clone().filter(|l| !l.go);
+        let busy = self.state.busy;
+        page.child(
+            v_flex()
+                .w_full()
+                .max_w(px(PAGE_W))
+                .mx_auto()
+                .gap_4()
+                .children(self.notice(cx))
+                .children(busy.map(|b| {
+                    div()
+                        .id("trial-busy")
+                        .test_support()
+                        .aria_label(SharedString::from(b))
+                        .text_sm()
+                        .text_color(Tone::Muted.hsla(cx))
+                        .child(format!("⏳ {b}"))
+                }))
+                .children(
+                    launch.map(|l| Self::launch_card(&l, busy.is_some(), cx).into_any_element()),
+                )
+                .child(self.body(cx)),
+        )
     }
 }

@@ -13,7 +13,7 @@ const INSERTED: usize = 3;
 const MAX_BYTES: usize = 4000;
 
 /// The lines right before and after the commented ones, without blank lines. Both are empty on a
-/// comment from before protocol 1.45.
+/// comment from before protocol 1.47.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct Near {

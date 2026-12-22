@@ -18,6 +18,24 @@ pub enum Evidence {
     Checking,
     Pass,
     Bad,
+    /// An earlier round's verdict: the task was reopened since (Y25).
+    Old,
+}
+
+/// `evidence` as an earlier round's once the task was reopened after its verdict (Y25): a green
+/// 通过 must not read as this round's. A check running now keeps its own line.
+#[must_use]
+pub fn from_last_round(evidence: Option<(Evidence, String)>) -> Option<(Evidence, String)> {
+    evidence.map(|(kind, text)| match kind {
+        Evidence::Checking | Evidence::Old => (kind, text),
+        Evidence::Pass | Evidence::Bad => (
+            Evidence::Old,
+            tf!(
+                "上一轮：{text}（之后重新打开了）",
+                "Last round: {text} (reopened since)"
+            ),
+        ),
+    })
 }
 
 /// Another task named on the panel; a click opens its page.
