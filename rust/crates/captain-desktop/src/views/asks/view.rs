@@ -486,11 +486,13 @@ impl Cards {
                 key.to_string(),
             )
         };
-        let button = parts::secondary(
-            SharedString::from(format!("ask-{id}-{i}")),
-            b.label.clone(),
-            cx,
-        )
+        let name = SharedString::from(format!("ask-{id}-{i}"));
+        let long = columns(&b.label) > ONE_LINE;
+        let button = if long {
+            parts::wrapping(name, b.label.clone(), cx)
+        } else {
+            parts::secondary(name, b.label.clone(), cx)
+        }
         .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
             // The second half of a double click: the card it was meant for may be gone and the
             // next one's button under the pointer.
@@ -505,6 +507,7 @@ impl Cards {
         } else {
             div().id(keys).flex_none().child(button)
         }
+        .when(long, Styled::w_full)
     }
 
     /// `current` marks the card the keys act on, while the cards have the keys (`keys`).
@@ -638,6 +641,7 @@ impl Cards {
             .child(body::body(c, open, toggle, texts, cx))
             .child(buttons)
             .children(typing)
+            .children(body::evidence(c, open, texts, cx))
             .into_any_element()
     }
 }
@@ -705,6 +709,15 @@ impl Focusable for Cards {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
     }
+}
+
+/// A button label wider than this gets a row of its own and wraps: an offered answer can be a
+/// whole sentence. In Latin letters, so a card at its narrowest still holds a short one.
+const ONE_LINE: usize = 32;
+
+/// About how wide `s` is, in Latin letters: a Chinese one takes two.
+fn columns(s: &str) -> usize {
+    s.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum()
 }
 
 /// Says the keys act on this card, or that one waits to be pressed `again`. It keeps its width; the

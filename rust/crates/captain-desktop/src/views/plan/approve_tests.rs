@@ -264,6 +264,40 @@ fn cmd_enter_in_a_questions_answer_only_answers(cx: &mut TestAppContext) {
     assert_eq!(p.approved(cx), 0);
 }
 
+#[gpui_kit::test]
+fn a_double_click_approves_once(cx: &mut TestAppContext) {
+    let p = Page::new(cx);
+    p.window(cx, |w, cx| w.double_click("plan-approve", cx));
+    assert_eq!(p.approved(cx), 1);
+}
+
+/// The plan was approved elsewhere while the box for 要求修改 was open.
+#[gpui_kit::test]
+fn an_answered_plan_closes_the_empty_box_and_says_why_words_stay(cx: &mut TestAppContext) {
+    let p = Page::new(cx);
+    let answered = |p: &Page, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            p.view.update(cx, |v, cx| {
+                let mut d = v.data.clone();
+                d.reviews.clear();
+                v.show(d, cx);
+            });
+        });
+        cx.run_until_parked();
+    };
+    p.window(cx, |w, cx| w.click("plan-send-back", cx));
+    answered(&p, cx);
+    p.window(cx, |w, _| assert!(w.try_find("plan-draft").is_none()));
+
+    let p = Page::new(cx);
+    p.window(cx, |w, cx| w.click("plan-send-back", cx));
+    p.window(cx, |w, cx| w.input("先补测试", cx));
+    answered(&p, cx);
+    p.window(cx, |w, cx| w.click("plan-submit", cx));
+    assert!(p.notice(cx).starts_with("没发出"), "{}", p.notice(cx));
+    assert!(calls(cx, &p.store, "ask.answer").is_empty());
+}
+
 /// With the daemon gone, the words were lost (12/22): they leave a box once they went through.
 #[gpui_kit::test]
 fn words_that_were_not_sent_stay_in_the_box(cx: &mut TestAppContext) {

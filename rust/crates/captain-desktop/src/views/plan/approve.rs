@@ -31,6 +31,10 @@ impl PlanPage {
 
     /// The approve button. A mouse click is deliberate; Enter or Space on it is a key like ⌘↵.
     pub(super) fn approve_pressed(&mut self, a: Action, ev: &ClickEvent, cx: &mut Context<Self>) {
+        // The second half of a double click: it was refused, in red, after the first had approved.
+        if ev.click_count() > 1 {
+            return;
+        }
         if ev.is_keyboard() {
             self.approve_by_key(a, cx);
         } else {
