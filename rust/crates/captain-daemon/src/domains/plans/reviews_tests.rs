@@ -312,6 +312,56 @@ async fn the_net_files_a_review_when_captain_goes_idle() {
 }
 
 #[tokio::test]
+async fn the_net_waits_while_the_planner_has_a_question_open() {
+    let h = Harness::new(true).await;
+    let (captain, root) = captain_plan(&h).await;
+    let run = h
+        .store
+        .query(captain_core::Core::runs_active)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.run.role == RunRole::Captain)
+        .unwrap()
+        .run;
+    let idle = captain_core::Run {
+        state: RunState::Idle,
+        ..run
+    };
+    let turn_ends = async || {
+        h.rt.bus.emit(&RunChanged(idle.clone()));
+        settle().await;
+        let asks = h.ok("ask.list", json!({"taskId": root})).await;
+        let reviews = asks["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|a| a["kind"] == "plan_review")
+            .count();
+        let reminders = notified(&h)
+            .iter()
+            .filter(|t| t.starts_with("[plan not submitted]"))
+            .count();
+        (reminders, reviews)
+    };
+    assert_eq!(turn_ends().await, (1, 0));
+    let ask = h
+        .call_as(
+            &captain,
+            "ask.create",
+            json!({"body": "Which filter?", "taskId": root, "routeTo": "user"}),
+            CallOptions::default(),
+        )
+        .await
+        .unwrap()["ask"]["id"]
+        .clone();
+    assert_eq!(turn_ends().await, (1, 0), "waiting for the person");
+    h.ok("ask.answer", json!({"id": ask, "text": "a slider"}))
+        .await;
+    assert_eq!(turn_ends().await, (2, 0), "a reminder first again");
+    assert_eq!(turn_ends().await, (2, 1), "then the net");
+}
+
+#[tokio::test]
 async fn captain_submits_a_split_only_with_prose() {
     let h = Harness::new(true).await;
     let (captain, root) = captain_plan(&h).await;
