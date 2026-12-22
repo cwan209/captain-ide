@@ -33,8 +33,8 @@ pub(crate) const CONFLICT_NOTE: &str = "merge conflict:";
 
 pub struct Integration {
     rt: Arc<Runtime>,
-    store: Arc<Store>,
-    worktrees: Arc<Worktrees>,
+    pub(super) store: Arc<Store>,
+    pub(super) worktrees: Arc<Worktrees>,
     asks: Arc<Asks>,
     /// How long to wait for a finished task's worker to stop before resuming its session.
     pub stop_wait: Duration,
@@ -74,6 +74,16 @@ impl Integration {
     }
 
     fn on_committed(self: &Arc<Self>, batch: &Committed) {
+        for e in batch.0.iter() {
+            if e.json.get("type").and_then(|v| v.as_str()) == Some("task.moved") {
+                let (me, id) = (Arc::clone(self), e.entity_id.clone());
+                tokio::spawn(async move {
+                    if let Err(e) = me.moved(&id).await {
+                        tracing::warn!(task = id, error = %e, "could not bring a moved task's work along");
+                    }
+                });
+            }
+        }
         let done = finished(batch);
         if done.is_empty() {
             return;
