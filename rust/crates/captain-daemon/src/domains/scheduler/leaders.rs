@@ -22,6 +22,7 @@ use super::unsplit::left_before_split;
 use crate::domains::git::integration::CONFLICT_NOTE;
 use crate::domains::git::send_back::logged;
 use crate::domains::runs::ended_for_restart;
+use crate::domains::runs::service::early_exit::never_worked;
 use crate::domains::text::utf16_prefix;
 use crate::domains::verify::Verify;
 use crate::run_control::{StartRunRequest, StopOptions, short_id};
@@ -318,7 +319,8 @@ impl Leaders {
                 .await;
                 continue;
             }
-            let leader = leader.filter(|l| is_alive || !left_before_split(l, &below));
+            let leader =
+                leader.filter(|l| is_alive || !(left_before_split(l, &below) || never_worked(l)));
             let Some(leader) = leader else {
                 // Start only for a plan that is under way: approved and with work left.
                 if root.task.phase != TaskPhase::Approved || open.is_empty() {
@@ -433,7 +435,9 @@ impl Leaders {
     }
 
     fn blocked(&self, root: &TaskNode) -> Result<bool, CaptainError> {
-        if self.lock().failed.get(&root.task.id) == Some(&root.task.version) {
+        if self.lock().failed.get(&root.task.id) == Some(&root.task.version)
+            || self.rt.run_control().starts_held()
+        {
             return Ok(true);
         }
         self.store
