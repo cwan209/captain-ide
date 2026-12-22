@@ -99,6 +99,29 @@ fn the_verdict_line_lists_the_verdicts(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn what_it_was_reopened_for_is_under_done_when(cx: &mut TestAppContext) {
+    let app = support::open(cx, data());
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(|method, params| {
+                if method != "task.history" || params["id"] != "t_b" {
+                    return Ok(json!({}));
+                }
+                Ok(json!({"items": [
+                    {"type": "task.updated", "actor": "user", "text": "intent: done → todo"},
+                    {"type": "task.logged", "actor": "user",
+                     "text": "note: the person typed in the terminal of worker r_1 (message): 再加 --json"}
+                ], "nextCursor": null}))
+            });
+        });
+    });
+    app.go(cx, Route::task("t_b"));
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("detail-requests").label(), Some("· 再加 --json"));
+    });
+}
+
+#[gpui_kit::test]
 fn a_task_it_waits_for_opens_on_a_click(cx: &mut TestAppContext) {
     let app = support::open(cx, data());
     app.go(cx, Route::task("t_b"));

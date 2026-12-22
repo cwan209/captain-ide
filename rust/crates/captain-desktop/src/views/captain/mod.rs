@@ -3,6 +3,7 @@
 
 pub mod attach;
 pub mod chat;
+mod path_links;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod recall;
 pub mod rich;

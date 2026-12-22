@@ -170,7 +170,8 @@ impl Run {
         } else {
             Box::new(|_, _| Ok(Source::fed()))
         };
-        let pane = cx.new(|cx| TermPane::new(t!("命令", "Command").into(), connect, cx));
+        let pane =
+            cx.new(|cx| TermPane::new(t!("命令", "Command").into(), connect, cx).in_dir(dir));
         // Output notifies the pane only; its owner redraws when the command starts or ends.
         let mut seen: Option<Option<String>> = None;
         let sub = cx.observe(&pane, move |_, pane, cx| {

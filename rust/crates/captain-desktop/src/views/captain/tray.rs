@@ -18,9 +18,20 @@ use crate::{t, tf};
 
 struct Item {
     image: Saved,
+    thumbnail: PathBuf,
     /// Copied for this message, so taking it out deletes the copy. One that came back with a
     /// recalled message may still show in the conversation.
     fresh: bool,
+}
+
+impl Item {
+    fn new(image: Saved, fresh: bool) -> Self {
+        Self {
+            thumbnail: attach::thumbnail(&image),
+            image,
+            fresh,
+        }
+    }
 }
 
 #[allow(missing_debug_implementations)] // view state
@@ -65,7 +76,7 @@ impl Tray {
                 let _ = this.update(cx, |this, cx| {
                     this.saving -= 1;
                     match saved {
-                        Ok(image) => this.items.push(Item { image, fresh: true }),
+                        Ok(image) => this.items.push(Item::new(image, true)),
                         Err(e) => this.notice = Some(e),
                     }
                     cx.notify();
@@ -136,10 +147,7 @@ impl Tray {
     /// A message back in the box: its images return here, its words to the caller.
     pub fn put_back(&mut self, message: &str, cx: &mut Context<Self>) -> String {
         let (text, images) = attach::split(message, &self.dir);
-        let back = images.into_iter().map(|image| Item {
-            image,
-            fresh: false,
-        });
+        let back = images.into_iter().map(|image| Item::new(image, false));
         self.items.splice(0..0, back);
         cx.notify();
         text
@@ -149,7 +157,7 @@ impl Tray {
         if i < self.items.len() {
             let gone = self.items.remove(i);
             if gone.fresh {
-                cx.background_spawn(async move { std::fs::remove_file(gone.image.path) })
+                cx.background_spawn(async move { attach::delete(&gone.image) })
                     .detach();
             }
         }
@@ -176,12 +184,12 @@ impl Render for Tray {
                     .flex_none()
                     .size(px(64.))
                     .rounded_md()
-                    .overflow_hidden()
                     .border_1()
                     .border_color(Tone::Border.hsla(cx))
                     .child(
-                        img(item.image.path.clone())
+                        img(item.thumbnail.clone())
                             .size_full()
+                            .rounded_md()
                             .object_fit(ObjectFit::Cover),
                     )
                     .child(

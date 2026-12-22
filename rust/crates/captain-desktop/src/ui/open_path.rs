@@ -1,0 +1,115 @@
+//! Opens what a click on text means (`ui::paths`): an address in the browser, a file in the
+//! person's editor (`captain_client::editor`), at its line and in its project's window.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use captain_client::Env;
+use captain_client::editor::{self, Target as Code};
+use gpui_kit::{App, AppContext as _, Global, Task};
+
+use super::paths::{Found, PathRef, Target, resolve};
+use super::tone::Tone;
+use crate::app::nav;
+use crate::views::task::editor::{no_editor, shown_name};
+use crate::{t, tf};
+
+/// What starts the editor, replaced in tests: they must not open one on the machine they run on.
+#[allow(missing_debug_implementations)] // holds a closure
+pub struct OpenWith(pub Arc<OpenFn>);
+
+type OpenFn = dyn Fn(&Found) -> (String, Tone) + Send + Sync;
+
+impl Global for OpenWith {}
+
+/// Where Captain's relative paths may start: its workspace, the repositories tasks use, then the
+/// folders agents work in now.
+#[must_use]
+pub fn captain_roots(cx: &App) -> Vec<PathBuf> {
+    let store = nav::store(cx);
+    let d = store.read(cx).data();
+    let live = |captain: bool| {
+        let mut dirs: Vec<PathBuf> = d
+            .runs
+            .values()
+            .filter(|r| (r.role == "captain") == captain && r.ended_at.is_none())
+            .map(|r| PathBuf::from(&r.cwd))
+            .collect();
+        dirs.sort();
+        dirs
+    };
+    let repos = d.nodes.iter().filter_map(|n| n.repo.as_ref());
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for dir in live(true)
+        .into_iter()
+        .chain(repos.map(PathBuf::from))
+        .chain(live(false))
+    {
+        if dir.is_absolute() && !roots.contains(&dir) {
+            roots.push(dir);
+        }
+    }
+    roots
+}
+
+/// Opens it; resolves to the notice to show, none for an address (the browser comes up).
+pub fn open(target: Target, roots: Vec<PathBuf>, cx: &App) -> Task<Option<(String, Tone)>> {
+    let refs = match target {
+        Target::Url(url) => {
+            cx.open_url(&url);
+            return Task::ready(None);
+        }
+        Target::File(refs) => refs,
+    };
+    let with = cx
+        .try_global::<OpenWith>()
+        .map_or_else(|| Arc::new(in_editor) as _, |o| Arc::clone(&o.0));
+    cx.background_spawn(async move {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        Some(match resolve(&refs, &roots, home.as_deref()) {
+            Some(found) => with(&found),
+            None => (missing(&refs), Tone::NeedsYou),
+        })
+    })
+}
+
+fn missing(refs: &[PathRef]) -> String {
+    let path = refs.first().map_or("", |r| r.path.as_str());
+    tf!("找不到文件 {path}", "No such file: {path}")
+}
+
+fn in_editor(found: &Found) -> (String, Tone) {
+    let file = found.file.display();
+    let Some(ed) = editor::for_env(&Env::from_process()) else {
+        return (no_editor(&file.to_string()), Tone::NeedsYou);
+    };
+    let in_root = found.root.as_ref().and_then(|root| {
+        let rel = found.file.strip_prefix(root).ok()?;
+        Some(Code {
+            dir: root.clone(),
+            file: Some(rel.to_string_lossy().into_owned()),
+            line: found.line,
+        })
+    });
+    let started = match &in_root {
+        Some(code) => ed.launch(code),
+        None => ed.launch_file(&found.file, found.line),
+    };
+    let label = shown_name(&ed.label);
+    match started {
+        Ok(()) => {
+            let mut s = tf!("已在 {label} 打开 {file}", "Opened {file} in {label}");
+            if found.line.is_some() && !ed.jumps_to_line() {
+                s.push_str(t!("；它不支持跳到某一行", "; it can't jump to a line"));
+            }
+            (s, Tone::Muted)
+        }
+        Err(e) => (
+            tf!(
+                "{label} 启动不了（{e}）：在 config.json 里把 editor 设成装了的编辑器",
+                "Could not start {label} ({e}): set editor in config.json to one you have"
+            ),
+            Tone::NeedsYou,
+        ),
+    }
+}

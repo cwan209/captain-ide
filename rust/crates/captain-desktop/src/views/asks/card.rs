@@ -9,6 +9,8 @@ use crate::store::model::{Ask, Data, Node};
 use crate::views::Call;
 use crate::{t, tf};
 
+/// How the daemon marks a command that asks to leave the sandbox (`approval.rs`).
+const OUTSIDE_SANDBOX: &str = "⚠ OUTSIDE SANDBOX · ";
 /// The daemon ends a permission it can no longer decide in Captain with this line
 /// (protocol `ANSWER_IN_TERMINAL`).
 pub const ANSWER_IN_TERMINAL: &str = "Answer it in the run's terminal.";
@@ -168,6 +170,14 @@ pub fn card(d: &Data, a: &Ask) -> Card {
         path: node.map(|n| path(d, n)).unwrap_or_default(),
         body: body(a, kind, node),
         buttons: buttons(d, a, kind, node),
+    }
+}
+
+/// An allow, pressed twice: the command runs at once.
+fn allow_button(key: char, label: &'static str, params: serde_json::Value) -> Button {
+    Button {
+        twice: true,
+        ..button(key, label, Act::Call(send(label, "ask.decide", params)))
     }
 }
 
@@ -344,24 +354,27 @@ fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
     match kind {
         Kind::Permission => {
             let mut out = vec![
-                Button {
-                    twice: true,
-                    ..button(
-                        'y',
-                        t!("允许", "Allow"),
-                        Act::Call(send(
-                            t!("允许", "Allow"),
-                            "ask.decide",
-                            json!({"id": a.id, "decision": "allow"}),
-                        )),
-                    )
-                },
+                allow_button(
+                    'y',
+                    t!("允许", "Allow"),
+                    json!({"id": a.id, "decision": "allow"}),
+                ),
                 button(
                     'n',
                     t!("拒绝并说明", "Deny with reason"),
                     Act::Text(TextKind::Deny),
                 ),
             ];
+            if a.task_id.is_some() && a.body.starts_with(OUTSIDE_SANDBOX) {
+                out.insert(
+                    1,
+                    allow_button(
+                        't',
+                        t!("本任务内都允许这条命令", "Allow this command for this task"),
+                        json!({"id": a.id, "decision": "allow", "scope": "task"}),
+                    ),
+                );
+            }
             if let Some(leader) = node.and_then(|n| leader_for(d, n)) {
                 out.push(button(
                     'r',

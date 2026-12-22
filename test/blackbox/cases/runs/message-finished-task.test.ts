@@ -99,6 +99,12 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       expect(said).toContain('add a flag too');
       expect(said).toContain('--intent verify');
 
+      // The verifier reads both from the task's history: a question is not a new requirement.
+      const { items } = await w.capJson<{ items: { text: string }[] }>`task history ${a}`;
+      const notes = items.map((i) => i.text).filter((t) => t.includes('the person typed'));
+      expect(notes[0]).toContain('(question about the finished task): why?');
+      expect(notes[1]).toContain('(message): add a flag too');
+
       await sleep(2500);
       const runs = await workers(w, a);
       expect(runs).toHaveLength(3);

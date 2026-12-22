@@ -102,6 +102,9 @@ fn args_open_the_folder_then_the_file_at_its_line() {
         ed(Goto::LineFlag).args(&at),
         ["/w/t_1", "--line", "12", "/w/t_1/src/a.rs"]
     );
+    let file = Path::new("/x/a.rs");
+    assert_eq!(ed(Goto::Flag).file_args(file, Some(3)), ["-g", "/x/a.rs:3"]);
+    assert_eq!(ed(Goto::Open).file_args(file, Some(3)), ["-t", "/x/a.rs"]);
     assert_eq!(ed(Goto::None).args(&at), ["/w/t_1", "/w/t_1/src/a.rs"]);
     assert_eq!(ed(Goto::Open).args(&at), ["-t", "/w/t_1/src/a.rs"]);
     let no_line = target(Some("a b.rs"), None);

@@ -19,6 +19,7 @@ use gpui_kit::{
 use super::detail::{Detail, Evidence, TaskRef, folded, is_long, line_chars};
 use super::detail_card::{pill, tiles};
 use super::verdicts::{self, VerdictRow};
+use super::{requests, shipped};
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
@@ -49,6 +50,10 @@ pub struct DetailPanel {
     done_open: bool,
     /// Shown under the verdict line; `None` = folded.
     verdicts: Option<Verdicts>,
+    /// What the task was reopened for, and the history events it was read at.
+    requests: String,
+    requests_at: Option<u64>,
+    requests_open: bool,
     /// Where the title's right-click menu reports; no menu until the page sets it.
     say: Option<Say>,
     /// How many characters a line of the column holds, from its width ([`line_chars`]).
@@ -72,6 +77,9 @@ impl DetailPanel {
             brief_open: false,
             done_open: false,
             verdicts: None,
+            requests: String::new(),
+            requests_at: None,
+            requests_open: false,
             say: None,
             chars: line_chars(super::side_width::DEFAULT),
         }
@@ -123,6 +131,9 @@ impl DetailPanel {
             self.brief_open = false;
             self.done_open = false;
             self.verdicts = None;
+            self.requests.clear();
+            self.requests_at = None;
+            self.requests_open = false;
         }
         let refetch = same_task && new_verdict && self.verdicts.is_some();
         if self.detail != next {
@@ -132,6 +143,46 @@ impl DetailPanel {
         if refetch {
             self.fetch_verdicts(cx);
         }
+        let bumps = &self.store.read(cx).data().bumps;
+        let logged = bumps.get("task.logged").copied().unwrap_or(0);
+        if self.detail.is_some() && self.requests_at != Some(logged) {
+            self.requests_at = Some(logged);
+            self.fetch_requests(cx);
+        }
+    }
+
+    fn fetch_requests(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.detail.as_ref().map(|d| d.id.clone()) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let (mut history, mut cursor) = (Vec::new(), None);
+            for _ in 0..shipped::MAX_PAGES {
+                let call = shipped::history_call(&id, cursor.as_deref());
+                let Ok(page) = this.update(cx, |this, cx| {
+                    let store = this.store.read(cx);
+                    store.call(call.method, &call.params, &CallOptions::default(), cx)
+                }) else {
+                    return;
+                };
+                let Ok(page) = page.await else { return };
+                let (items, next) = shipped::read_page(&page);
+                history.extend(items);
+                cursor = next;
+                if cursor.is_none() {
+                    break;
+                }
+            }
+            let text = requests::text(&requests::requests(&history));
+            let _ = this.update(cx, |this, cx| {
+                let same = this.detail.as_ref().is_some_and(|d| d.id == id);
+                if same && this.requests != text {
+                    this.requests = text;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn toggle_verdicts(&mut self, cx: &mut Context<Self>) {
@@ -274,6 +325,32 @@ fn task_refs(
 }
 
 impl DetailPanel {
+    /// The brief, the done-when, and what it was reopened for.
+    fn sections(&self, x: &Detail, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let asked = t!(
+            "重新打开后的要求（也算完成条件）",
+            "Asked on reopening (counts too)"
+        );
+        [
+            (
+                "detail-brief",
+                t!("任务说明", "Brief"),
+                &x.brief,
+                self.brief_open,
+            ),
+            (
+                "detail-acceptance",
+                t!("完成条件", "Done when"),
+                &x.acceptance,
+                self.done_open,
+            ),
+            ("detail-requests", asked, &self.requests, self.requests_open),
+        ]
+        .into_iter()
+        .filter_map(|(id, head, body, open)| Self::section(self.chars, id, head, body, open, cx))
+        .collect()
+    }
+
     /// A heading and its text, folded to a few lines when long.
     fn section(
         chars: usize,
@@ -299,7 +376,6 @@ impl DetailPanel {
             } else {
                 body.to_owned()
             });
-        let brief = id == "detail-brief";
         let toggle = long.then(|| {
             let label = if open {
                 t!("收起 ▴", "Show less ▴")
@@ -312,11 +388,12 @@ impl DetailPanel {
                 (Tone::Muted, false),
                 cx,
                 cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    if brief {
-                        this.brief_open = !this.brief_open;
-                    } else {
-                        this.done_open = !this.done_open;
-                    }
+                    let open = match id {
+                        "detail-brief" => &mut this.brief_open,
+                        "detail-requests" => &mut this.requests_open,
+                        _ => &mut this.done_open,
+                    };
+                    *open = !*open;
                     cx.notify();
                 }),
             )
@@ -517,23 +594,7 @@ impl Render for DetailPanel {
             );
             rows.push(line("detail-options", t, Tone::Text, cx));
         }
-        let (brief_open, done_open) = (self.brief_open, self.done_open);
-        rows.extend(Self::section(
-            self.chars,
-            "detail-brief",
-            t!("任务说明", "Brief"),
-            &x.brief,
-            brief_open,
-            cx,
-        ));
-        rows.extend(Self::section(
-            self.chars,
-            "detail-acceptance",
-            t!("完成条件", "Done when"),
-            &x.acceptance,
-            done_open,
-            cx,
-        ));
+        rows.extend(self.sections(&x, cx));
         v_flex()
             .id("task-detail")
             .gap_2()

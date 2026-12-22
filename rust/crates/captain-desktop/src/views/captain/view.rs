@@ -9,14 +9,15 @@ use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Entity, ExternalPaths, ScrollEvent, ScrollHandle, SharedString, Subscription,
+    AnyElement, Entity, ExternalPaths, ScrollEvent, ScrollHandle, SharedString, Subscription, Task,
     TestSupportExt as _, Window, div, px,
 };
 use serde_json::json;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::bubbles::{self, Thinking};
+use super::attach;
+use super::bubbles::{self, OnLink, Thinking};
 use super::chat::{self, Line, Sent, Who};
 use super::recall::{self, OnRecall};
 use super::rich;
@@ -27,12 +28,12 @@ use super::trust;
 use crate::app::nav;
 use crate::store::Store;
 use crate::store::model::Data;
-use crate::t;
 use crate::term::pane::{Connect, TermPane};
 use crate::term::source::Source;
-use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::ui::{open_path, parts, paths};
 use crate::views::failed;
+use crate::{t, tf};
 
 #[allow(missing_debug_implementations)] // holds entities
 pub struct CaptainPanel {
@@ -71,6 +72,7 @@ pub struct CaptainPanel {
     on_recall: OnRecall,
     /// The message being taken back, until the daemon answers.
     recalling: Option<String>,
+    on_link: OnLink,
     _subs: Vec<Subscription>,
 }
 
@@ -124,6 +126,10 @@ impl CaptainPanel {
         });
         let live = store.read(cx).is_live();
         let tray = cx.new(|_| Tray::new(live));
+        let me = cx.weak_entity();
+        let on_link: OnLink = Arc::new(move |url, cx| {
+            let _ = me.update(cx, |_, cx| Self::open_link(url, cx));
+        });
         let mut this = Self {
             store,
             pane: None,
@@ -145,6 +151,7 @@ impl CaptainPanel {
             on_run,
             on_recall,
             recalling: None,
+            on_link,
             _subs: subs,
         };
         this.sync_pane(cx);
@@ -288,7 +295,14 @@ impl CaptainPanel {
                 busy: self.recalling.is_some(),
                 on: &self.on_recall,
             };
-            bubbles::conversation(&shown, thinking.as_ref(), &back, &self.on_run, cx)
+            bubbles::conversation(
+                &shown,
+                thinking.as_ref(),
+                &back,
+                &self.on_run,
+                &self.on_link,
+                cx,
+            )
         };
         v_flex()
             .id("captain-chat")
@@ -367,9 +381,47 @@ impl CaptainPanel {
             let connect: Connect = Box::new(move |cols, rows| {
                 opts.and_then(|o| Source::attach_direct(&o, &id, cols, rows))
             });
-            let pane = cx.new(|cx| TermPane::new("Captain".into(), connect, cx));
+            let pane = cx.new(|cx| {
+                TermPane::new("Captain".into(), connect, cx).with_roots(open_path::captain_roots)
+            });
             (run, pane)
         });
+    }
+
+    /// A clicked link: the web in the browser, a file in the editor. The notice line says how a
+    /// file went.
+    fn open_link(url: &str, cx: &mut Context<Self>) {
+        let opened = match paths::from_uri(url) {
+            Some(target) => open_path::open(target, open_path::captain_roots(cx), cx),
+            None => Task::ready(Some((
+                tf!(
+                    "只能打开网页和文件，这个不行：{url}",
+                    "Only web pages and files open, not {url}"
+                ),
+                Tone::NeedsYou,
+            ))),
+        };
+        cx.spawn(async move |this, cx| {
+            let Some((text, tone)) = opened.await else {
+                return;
+            };
+            let notice = Some((text, tone == Tone::NeedsYou));
+            let shown = this.update(cx, |this, cx| {
+                this.notice.clone_from(&notice);
+                cx.notify();
+            });
+            if shown.is_err() {
+                return;
+            }
+            cx.background_executor().timer(Duration::from_secs(5)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.notice == notice {
+                    this.notice = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Runs a block's command in Captain's workspace; a new one replaces (and stops) the last.
@@ -499,9 +551,10 @@ impl CaptainPanel {
     }
 }
 
-/// A message's Markdown. Re-renders the panel as it finishes laying out, so following the
-/// newest message reaches the real end.
+/// The Markdown of a message's words; the images it ends with are `bubbles`' own. Re-renders the
+/// panel as it finishes laying out, so following the newest message reaches the real end.
 fn markdown(text: &str, cx: &mut Context<CaptainPanel>) -> Entity<TextViewState> {
+    let text = &attach::pictures(text).0;
     let md = cx.new(|cx| TextViewState::markdown(&rich::sanitize(text), cx));
     cx.observe(&md, |_, _, cx| cx.notify()).detach();
     if rich::has_image(text) {

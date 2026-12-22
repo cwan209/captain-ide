@@ -6,7 +6,7 @@
 mod support;
 
 use gpui_kit::TestAppContext;
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
 
 #[gpui_kit::test]
 fn home_shows_the_cards_and_no_second_task_list(cx: &mut TestAppContext) {
@@ -314,4 +314,90 @@ fn captain_news_during_a_history_read_is_read_again(cx: &mut TestAppContext) {
             Some("Captain：在，刚看完。")
         );
     });
+}
+
+/// Clicks a bubble's text; the notice line after it, if any.
+fn click_message(
+    cx: &mut TestAppContext,
+    app: &support::TestApp,
+    id: &'static str,
+) -> Option<String> {
+    let cmd = gpui_kit::Modifiers {
+        platform: true,
+        ..Default::default()
+    };
+    app.window(cx, |w, cx| {
+        let b = w.find(id).bounds();
+        let at = gpui_kit::point(b.left() + gpui_kit::px(40.), b.center().y);
+        w.change_modifiers(cmd, cx);
+        w.pointer_move(at, None, cx);
+        w.pointer_down(at, gpui_kit::MouseButton::Left, cx);
+        w.pointer_up(at, gpui_kit::MouseButton::Left, cx);
+    });
+    app.window(cx, |w, _| {
+        w.try_find("captain-notice")
+            .and_then(|n| n.label().map(str::to_owned))
+    })
+}
+
+#[gpui_kit::test]
+fn a_path_in_a_captain_message_opens_in_the_editor(cx: &mut TestAppContext) {
+    use captain_desktop::store::model::Run;
+    use captain_desktop::ui::open_path::OpenWith;
+    use captain_desktop::ui::tone::Tone;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("src")).unwrap();
+    std::fs::write(dir.path().join("src/foo.rs"), "x").unwrap();
+    let mut data = support::sample();
+    let run = Run {
+        id: "r_cap".into(),
+        role: "captain".into(),
+        cwd: dir.path().to_string_lossy().into_owned(),
+        ..Run::default()
+    };
+    data.runs.insert(run.id.clone(), run);
+    let app = support::open(cx, data);
+    let item = |turn: &str, body: &str| {
+        serde_json::json!({"id": turn, "runId": "r_cap", "turnId": turn, "origin": "user",
+            "kind": "assistant_text", "body": body, "ok": null, "createdAt": "2026-12-22T00:00:00Z"})
+    };
+    let page = serde_json::json!({"nextCursor": null, "items": [
+        item("t1", "`src/foo.rs:81` has the bug"),
+        item("t2", "src/gone.rs is not there now"),
+        item("t3", "https://a.b/c is the pull request"),
+        item("t4", "[run this now](vscode://x) for a look"),
+    ]});
+    cx.update(|cx| {
+        cx.set_global(OpenWith(std::sync::Arc::new(|f| {
+            let name = f.file.file_name().unwrap().to_string_lossy();
+            (format!("opened {name} {:?}", f.line), Tone::Muted)
+        })));
+        app.store.update(cx, |s, cx| {
+            s.answer_with(move |m, _| {
+                Ok(if m == "captain.history" {
+                    page.clone()
+                } else {
+                    serde_json::json!({})
+                })
+            });
+            let mut d = s.data().clone();
+            d.bumps.insert("captain".into(), 1);
+            s.set_data(d, cx);
+        });
+    });
+    cx.run_until_parked();
+    let mut click = |id| click_message(cx, &app, id);
+    assert_eq!(
+        click("captain-msg-0").as_deref(),
+        Some("opened foo.rs Some(81)")
+    );
+    assert_eq!(
+        click("captain-msg-1").as_deref(),
+        Some("找不到文件 src/gone.rs")
+    );
+    let refused = click("captain-msg-3");
+    assert!(refused.unwrap().contains("vscode://x"));
+    assert_eq!(cx.opened_url(), None);
+    click_message(cx, &app, "captain-msg-2");
+    assert_eq!(cx.opened_url().as_deref(), Some("https://a.b/c"));
 }

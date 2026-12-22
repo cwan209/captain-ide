@@ -14,8 +14,12 @@ use gpui_kit::{
 };
 
 fn png() -> Vec<u8> {
+    sized(8, 8)
+}
+
+fn sized(w: u32, h: u32) -> Vec<u8> {
     let mut out = std::io::Cursor::new(Vec::new());
-    image::RgbaImage::from_pixel(8, 8, image::Rgba([0, 0, 255, 255]))
+    image::RgbaImage::from_pixel(w, h, image::Rgba([0, 0, 255, 255]))
         .write_to(&mut out, image::ImageFormat::Png)
         .unwrap();
     out.into_inner()
@@ -171,4 +175,52 @@ fn a_message_that_could_not_be_sent_comes_back_whole(cx: &mut TestAppContext) {
     let texts = sent(&app, cx);
     assert_eq!(texts.len(), 2);
     assert_eq!(texts[0], texts[1]);
+}
+
+#[gpui_kit::test]
+fn sent_images_show_whole_and_never_fill_the_window(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let tmp = tempfile::tempdir().unwrap();
+    let file = |name: &str, w, h| {
+        let p = tmp.path().join(name);
+        std::fs::write(&p, sized(w, h)).unwrap();
+        format!("![{name}]({})", p.display())
+    };
+    let body = format!(
+        "手机和桌面\n\n{}\n{}\n{}",
+        file("phone.png", 600, 2400),
+        file("wide.png", 3000, 1000),
+        file("icon.png", 32, 32)
+    );
+    let page = serde_json::json!({"nextCursor": null, "items": [
+        {"id": "m_1", "runId": "r_1", "turnId": "t", "origin": "user", "kind": "user_text",
+         "body": body, "ok": null, "createdAt": "2026-12-22T00:00:00Z"}]});
+    let app = support::open(cx, support::sample());
+    cx.update(|cx| {
+        app.store.update(cx, |s, cx| {
+            s.answer_with(move |m, _| {
+                Ok(if m == "captain.history" {
+                    page.clone()
+                } else {
+                    serde_json::json!({})
+                })
+            });
+            let mut d = s.data().clone();
+            d.bumps.insert("captain".into(), 1);
+            s.set_data(d, cx);
+        });
+    });
+    cx.run_until_parked();
+    app.window(cx, |w, _| {
+        let bubble = w.find("captain-msg-0").bounds();
+        // The wide one gives way to the bubble's width.
+        for (i, least, most) in [(0, 320., 320.), (1, 140., 160.), (2, 32., 32.)] {
+            let b = w
+                .find(gpui_kit::SharedString::from(format!("captain-pic-0-{i}")))
+                .bounds();
+            let height = f32::from(b.size.height) - 8.;
+            assert!((least - 1.0..=most + 1.0).contains(&height), "{b:?}");
+            assert!(b.right() <= bubble.right() && b.bottom() <= bubble.bottom());
+        }
+    });
 }

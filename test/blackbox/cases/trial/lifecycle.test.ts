@@ -402,6 +402,25 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')(
       expect((await checkInvariants(w)).violations).toEqual([]);
     });
 
+    test('a trial started while the finished task still stops its worker waits for it', async () => {
+      // The worker outlives its closed terminal, so stopping it takes a few seconds. CI 12/22: a
+      // trial started in that moment was refused over the live run.
+      const w = await world({ agents: { worker: 'survives-hup', worker_sonnet: 'trial-work' } });
+      const task = await leafTask(w);
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      await until(
+        'the worker to work',
+        async () => (await w.capJson<{ run: Run }>`run get ${run.id}`).run.state === 'working',
+      );
+      const { task: now } = await w.capJson<{ task: Task }>`task get ${task.id}`;
+      await w.capJson`task set ${task.id} --intent done --expect-version ${now.version}`;
+      const started =
+        await w.capJson<Started>`trial start ${task.id} --variants ${'sonnet'} --budget ${'1'}`;
+      expect(started.trial?.id).toBeTruthy();
+      const old = (await w.capJson<{ run: Run }>`run get ${run.id}`).run;
+      expect(['exited', 'stopped', 'failed', 'killed']).toContain(old.state);
+    });
+
     test('work a variant left uncommitted is committed for it; caches are not counted', async () => {
       const w = await world({
         agents: {

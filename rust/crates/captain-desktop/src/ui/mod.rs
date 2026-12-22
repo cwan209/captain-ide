@@ -9,7 +9,10 @@ mod lang_scan;
 pub mod language;
 pub mod menu;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod open_path;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod parts;
+pub mod paths;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod syntax;
 pub mod tone;
