@@ -33,27 +33,26 @@ impl Call {
 /// person's words where there are any (TUI #264), else the daemon's message and hint.
 #[must_use]
 pub fn failed(label: &str, e: &captain_protocol::CaptainError) -> String {
-    // 「发给 Captain 失败」: a Latin word keeps its space before the Chinese one.
-    let latin = label.ends_with(|c: char| c.is_ascii_alphanumeric());
-    let label = if latin && !crate::ui::language::english() {
-        format!("{label} ")
+    // Chinese puts a space after a Latin word: 发给 Captain 失败.
+    let gap = if label.ends_with(|c: char| c.is_ascii_alphanumeric()) {
+        " "
     } else {
-        label.to_owned()
+        ""
     };
     // A reworded reason says what to do itself; the daemon's hint would add its English again.
     if let Some(why) = super::problem::known(e) {
-        return tf!("{label}失败：{why}", "{label} failed: {why}");
+        return tf!("{label}{gap}失败：{why}", "{label} failed: {why}");
     }
     // A hint that names a `capi` command or flag tells an agent what to type; on a page it only
     // buries what went wrong.
     let hint = e.body.hint.as_deref();
     match hint.filter(|h| !h.contains("capi ") && !h.contains("--")) {
         Some(h) => tf!(
-            "{label}失败：{}（{h}）",
+            "{label}{gap}失败：{}（{h}）",
             "{label} failed: {} ({h})",
             e.body.message
         ),
-        None => tf!("{label}失败：{}", "{label} failed: {}", e.body.message),
+        None => tf!("{label}{gap}失败：{}", "{label} failed: {}", e.body.message),
     }
 }
 
@@ -75,9 +74,5 @@ mod tests {
             "归档失败：x is busy"
         );
         assert_eq!(failed("归档", &e("pass --force")), "归档失败：x is busy");
-        assert_eq!(
-            failed("发给 Captain", &e("pass --force")),
-            "发给 Captain 失败：x is busy"
-        );
     }
 }

@@ -29,6 +29,7 @@ mod judge;
 mod leader;
 mod left_out;
 mod not_checked;
+mod off_branch;
 mod panel;
 mod person;
 mod record;
@@ -335,6 +336,13 @@ impl Verify {
         self.supersede_fail_asks(&task.id)?;
         let worker = self.worker_of(&task.id)?;
         let place = self.worktrees.place(&task.id).await?;
+        if let Some(verdict) = self.off_branch(task, worker.as_ref()).await? {
+            return Ok(VerifyOut {
+                verdict: Some(verdict),
+                verifier_run_id: None,
+                verifier_run_ids: Vec::new(),
+            });
+        }
         self.merge_finished_kids(&task.id, &place).await;
         if self.work_left_out(task).await? {
             self.lock().in_flight.remove(&task.id);

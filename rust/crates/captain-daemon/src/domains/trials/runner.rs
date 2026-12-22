@@ -247,6 +247,14 @@ impl Trials {
                 .await;
         }
         let path = Path::new(&row.worktree_path);
+        let (task_id, base) = (&full.trial.task_id, &full.trial.base_sha);
+        if let Err(e) = self
+            .worktrees
+            .settle_variant(task_id, path, &row.branch, base)
+            .await
+        {
+            tracing::warn!(trial = trial_id, variant = k, error = %e, "a variant's commits may not be on its branch");
+        }
         if let Err(e) = self.worktrees.commit_leftovers(path).await {
             tracing::warn!(trial = trial_id, variant = k, error = %e, "could not commit a variant's leftover work");
         }

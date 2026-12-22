@@ -1,0 +1,9 @@
+# A trial variant's worker that commits on a detached HEAD, so its branch lacks the work.
+- sh: |
+    set -e
+    git checkout -q --detach
+    echo "$CAPTAIN_TASK_ID" > work.txt
+    git add -A
+    git -c user.name=fake -c user.email=fake@example.com commit -q -m "trial work on $CAPTAIN_TASK_ID"
+- spend: 0.2
+- stop: 'Committed.'

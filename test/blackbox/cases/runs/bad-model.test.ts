@@ -84,5 +84,28 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       await w.capJson`run stop ${second.runId ?? ''} --yes`;
       await until('the card to close', async () => (await open(w, task.id)).length === 0);
     });
+
+    // Exploratory test 12/22, Y10: the restart said the agent had been in the middle of a step.
+    test('a daemon restart leaves the same one card, and its answer still works', async () => {
+      const w = await world({ agents: { worker: 'knows-models' } });
+      const { task } = await w.capJson<{
+        task: Task;
+      }>`task new ${'Say hi'} --brief ${'b'} --model ${'gpt-9'}`;
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      const before = await card(w, task.id);
+      await w.daemon.kill9();
+      await w.daemon.start();
+      await until('the resumed run to fail', async () =>
+        (await open(w, task.id)).some((a) => a.id !== before.id && a.kind === 'stuck'),
+      );
+      const ask = await card(w, task.id);
+      expect(ask.body).toContain('"gpt-9"');
+      expect(ask.runId).not.toBe(run.id);
+      await w.capJson`ask answer ${ask.id} --text ${'sonnet'}`;
+      await until('the run on sonnet', async () =>
+        (await runs(w, task.id)).some((r) => r.model === 'sonnet' && r.state === 'idle'),
+      );
+      expect(await open(w, task.id)).toEqual([]);
+    });
   },
 );

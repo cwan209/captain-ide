@@ -1114,7 +1114,8 @@ prompt。能做什么只由任务状态决定，不猜消息是提问还是派�
 - 任务跑着时人改写了主分支（amend、reset），任务分支上还有主分支已经去掉的提交：不合并，出卡片列出这些提交，并给出只合入任务
   自己提交的命令。靠任务起点和主分支的 reflog 判断；任务自己合入后又被撤销的提交不算。
 - 重新打开时写的要求（用户写的，或 Captain 转达的）记在任务历史里。验收者把其中每条要求都算作一条完成条件，即使
-  acceptance 没写；对已完成任务的提问不算。
+  acceptance 没写；对已完成任务的提问不算。没做完时发给 agent 的消息也一样。acceptance 原文不改，桌面版在「完成条件」下面
+  列出这些消息。
 - `verify`、`blocked`、已归档：不恢复，返回 conflict。
 - 消息总是送到该任务同角色的当前 run（在跑的，否则最新结束的），所以写给旧 run 的消息不会丢，也不会另起第二个。
 - 恢复不了：开新会话，首条消息是任务 brief、去哪里看之前做了什么、以及用户的消息，并要求它说明自己是新会话。不留 ask。
@@ -2141,8 +2142,9 @@ capi watch list --task t_9c1d --json
   启动时补处理已记录但没路由的变化，再投递没发出去的消息，发出后删掉。run 正在排队、启动中或被人接管时，消息留在这里等，不进 run 的内存队列。
 
 **实现说明（M3 #105 第一部分，`subscriptions/prLinks.ts`）**：
-- PR 自动挂接：github-pr 的变化带上 `headRef`；head 分支是 `captain/<task>` 的 PR 自动挂到该任务；agent 一轮结束时的最后一条
-  消息里出现的 PR 链接，挂到这个 run 的任务。挂接 = 给任务加一条订阅（`itemKey` 等于这个 PR，`ci_failed/changes_requested/conflict/commented`
+- PR 自动挂接：github-pr 的变化带上 `headRef`；head 分支是 `captain/<task>` 的 PR 自动挂到该任务；agent 自己开的 PR
+  （`gh pr create` 或 GitHub MCP 的 `create_pull_request` 成功，输出里正好一个 PR 链接）挂到这个 run 的任务。
+  只在消息里提到的 PR 不算：它关闭或合并和这个任务无关（Rust，v0.3.2 之后；以前会挂上）。挂接 = 给任务加一条订阅（`itemKey` 等于这个 PR，`ci_failed/changes_requested/conflict/commented`
   → `wake_run` + `wake_leader`）+ 在任务历史记一条 note（TUI 的 Links 从这里读到）。不加新表：挂没挂看任务有没有这条订阅。
 - 挂在任务上的 PR，全局的"我的 PR"订阅不再给人发同一件事（任务自己处理）。
 - `pr.merged` → 任务改成 verify；`pr.closed`（未合并）→ blocked + 给人一条 ask。由代码执行，没用 `set_task` 动作（不改协议）。

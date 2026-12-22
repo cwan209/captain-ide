@@ -160,9 +160,21 @@ pub struct Run {
 }
 
 impl Run {
-    /// Starts `cmd` in `dir`. `cx` re-renders its owner when the command ends. Without `real`
-    /// (a fake store: headless tests, whose scheduler refuses a pty's threads) nothing runs.
-    pub fn start<V: 'static>(cmd: String, dir: &str, real: bool, cx: &mut Context<V>) -> Self {
+    /// Starts `cmd` in `dir` with the keyboard in its pane: it may ask for something, even a
+    /// password, and typing that into the chat box sent it to Captain (C21, 12/22). Once it has
+    /// ended, `back` takes the keyboard home, unless the person typed in the pane: what they are
+    /// still typing must not land in the chat halfway.
+    ///
+    /// `cx` re-renders its owner when the command ends. Without `real` (a fake store: headless
+    /// tests, whose scheduler refuses a pty's threads) nothing runs.
+    pub fn start<V: 'static>(
+        cmd: String,
+        dir: &str,
+        real: bool,
+        back: fn(&V, &mut Window, &mut Context<V>),
+        window: &mut Window,
+        cx: &mut Context<V>,
+    ) -> Self {
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_owned());
         let argv = argv(&cmd, dir, &shell);
         let connect: Connect = if real {
@@ -172,11 +184,19 @@ impl Run {
         };
         let pane =
             cx.new(|cx| TermPane::new(t!("命令", "Command").into(), connect, cx).in_dir(dir));
+        let focus = pane.read(cx).focus_handle().clone();
+        window.focus(&focus, cx);
         // Output notifies the pane only; its owner redraws when the command starts or ends.
         let mut seen: Option<Option<String>> = None;
-        let sub = cx.observe(&pane, move |_, pane, cx| {
-            let now = pane.read(cx).shared.borrow().status.clone();
+        let sub = cx.observe_in(&pane, window, move |owner, pane, window, cx| {
+            let (now, typed) = {
+                let sh = pane.read(cx).shared.borrow();
+                (sh.status.clone(), sh.typed)
+            };
             if seen.as_ref() != Some(&now) {
+                if now.is_some() && !typed && focus.is_focused(window) {
+                    back(owner, window, cx);
+                }
                 seen = Some(now);
                 cx.notify();
             }

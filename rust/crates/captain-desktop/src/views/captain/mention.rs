@@ -17,7 +17,7 @@ use crate::views::task::pr_track::pr_key;
 const MAX_TYPED: usize = 40;
 
 /// Rows in the list: what fits above the box without hiding the conversation.
-const MAX: usize = 7;
+pub const MAX: usize = 7;
 
 /// Something `@` can name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,7 +66,8 @@ pub fn query(text: &str, cursor: usize) -> Option<(Range<usize>, &str)> {
     (!in_word && name).then_some((at..cursor, typed))
 }
 
-/// The tasks and pull requests `typed` names, the best first; for a bare `@`, the latest ones.
+/// The tasks and pull requests `typed` names, the best first; for a bare `@`, all, the latest
+/// first.
 #[must_use]
 pub fn find(d: &Data, prs: &[Target], typed: &str) -> Vec<Target> {
     let want = typed.trim_start_matches('#').to_lowercase();
@@ -81,7 +82,7 @@ pub fn find(d: &Data, prs: &[Target], typed: &str) -> Vec<Target> {
         .filter_map(|t| rank(&t, &want).map(|r| (r, t)))
         .collect();
     found.sort_by(|(a, s), (b, t)| a.cmp(b).then_with(|| t.changed.cmp(&s.changed)));
-    found.into_iter().map(|(_, t)| t).take(MAX).collect()
+    found.into_iter().map(|(_, t)| t).collect()
 }
 
 fn rank(t: &Target, want: &str) -> Option<u8> {

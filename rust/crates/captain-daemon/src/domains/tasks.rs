@@ -445,6 +445,9 @@ impl Tasks {
             ),
             extra: Map::new(),
         };
+        if !dry && !all_branches {
+            self.worktrees.keep_subtree_commits(&state).await?;
+        }
         let r = self
             .store
             .command(call, |c, ctx| c.task_delete(ctx, &core_p))

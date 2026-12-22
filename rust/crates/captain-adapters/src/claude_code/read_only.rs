@@ -8,7 +8,7 @@ use captain_protocol::reads;
 use serde_json::Value;
 
 use super::sandbox::is_captain_secret;
-use super::shell_read;
+use super::{same_file, shell_read};
 
 /// Directories and files where programs keep keys, passwords and sign-ins.
 const SECRET_PLACES: &[&str] = &[
@@ -96,7 +96,7 @@ pub fn opens_captain_files(
         // A path that leads nowhere opens nothing.
         p.canonicalize().is_ok_and(|p| {
             // Grep prints from every file below.
-            is_captain_secret(&home, &p) || (tool == "Grep" && home.starts_with(&p))
+            is_captain_secret(&home, &p) || (tool == "Grep" && same_file::is_in(&home, &p))
         })
     })
 }

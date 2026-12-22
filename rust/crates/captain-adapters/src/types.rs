@@ -456,6 +456,10 @@ pub enum AgentEvent {
         ok: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         refs: Option<Vec<Ref>>,
+        /// The PR this call opened, as opposed to those its output mentions (`refs`). For the
+        /// daemon only: not part of the event's recorded shape.
+        #[serde(skip)]
+        opened_pr: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
     TurnEnded {
@@ -652,6 +656,15 @@ pub trait Adapter: Send + Sync {
     /// Keys that close a pop-up the agent opened on its own (no question for anyone, e.g. a
     /// plugin suggestion), when `screen` shows one. Sent only while the pop-up is still drawn.
     fn dismiss_popup(&self, _screen: &ScreenProbe) -> Option<&'static str> {
+        None
+    }
+    /// Keys that put text left unsent in the input box aside, when `screen` shows some and doing so
+    /// loses nothing.
+    fn draft_aside_keys(&self, _screen: &ScreenProbe) -> Option<&'static str> {
+        None
+    }
+    /// Keys that bring text set aside back into the box, when it is empty.
+    fn draft_back_keys(&self, _screen: &ScreenProbe) -> Option<&'static str> {
         None
     }
     /// How a message is taken back in this agent's terminal; `None`: it cannot be.

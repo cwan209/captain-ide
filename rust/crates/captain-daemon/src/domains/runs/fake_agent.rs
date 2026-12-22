@@ -101,6 +101,12 @@ impl Adapter for FakeAgent {
     fn dismiss_popup(&self, screen: &ScreenProbe) -> Option<&'static str> {
         self.inner.dismiss_popup(screen)
     }
+    fn draft_aside_keys(&self, screen: &ScreenProbe) -> Option<&'static str> {
+        self.inner.draft_aside_keys(screen)
+    }
+    fn draft_back_keys(&self, screen: &ScreenProbe) -> Option<&'static str> {
+        self.inner.draft_back_keys(screen)
+    }
     fn recall_keys(&self) -> Option<captain_adapters::RecallKeys> {
         self.inner.recall_keys()
     }
