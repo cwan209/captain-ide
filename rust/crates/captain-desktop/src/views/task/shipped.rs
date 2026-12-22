@@ -66,7 +66,34 @@ pub struct Shipped {
     /// The last outcome that was not a PR (a PR has its own row): what it says, its tone and
     /// the branch it was about.
     pub outcome: Option<(String, Tone, Option<String>)>,
+    /// The task was reopened after that outcome (Y25): it says what an earlier round did.
+    pub outcome_old: bool,
     pub prs: Vec<NotedPr>,
+}
+
+/// A reopening: the task left done or cancelled (`task.history` writes `intent: done → todo`).
+#[must_use]
+pub fn reopened(i: &Item) -> bool {
+    i.kind == "task.updated"
+        && i.text.split("; ").any(|f| {
+            f.strip_prefix("intent: done → ")
+                .or_else(|| f.strip_prefix("intent: cancelled → "))
+                .is_some_and(|to| !matches!(to, "done" | "cancelled"))
+        })
+}
+
+/// Whether the task was reopened after its newest verdict (Y25): the verdict is then an earlier
+/// round's, not this one's.
+#[must_use]
+pub fn verdict_is_old(items: &[Item]) -> bool {
+    let last = |f: &dyn Fn(&Item) -> bool| items.iter().rposition(f);
+    match (
+        last(&|i| i.kind == "task.verdict_recorded"),
+        last(&reopened),
+    ) {
+        (Some(v), Some(r)) => r > v,
+        _ => false,
+    }
 }
 
 /// The text after `note: `, as history shows a log entry.
@@ -176,9 +203,17 @@ fn outcome(note: &str) -> Option<(String, Tone, Option<String>)> {
 #[must_use]
 pub fn read(items: &[Item]) -> Shipped {
     let mut out = Shipped::default();
-    for note in items.iter().filter_map(note_text) {
+    for i in items {
+        // Compared with the newest outcome: a tree that lands again gets a second note.
+        if reopened(i) {
+            out.outcome_old = out.outcome.is_some();
+        }
+        let Some(note) = note_text(i) else {
+            continue;
+        };
         if let Some(o) = outcome(note) {
             out.outcome = Some(o);
+            out.outcome_old = false;
             continue;
         }
         let named = note.starts_with("PR attached (") || note.contains("it already has a PR:");
@@ -232,6 +267,17 @@ pub fn merge(mut groups: Vec<Group>, shipped: &Shipped) -> Vec<Group> {
     }
     let has_pr = groups.iter().any(|g| g.title == "PR");
     if let Some((text, tone, branch)) = shipped.outcome.clone().filter(|_| !has_pr) {
+        let (text, tone) = if shipped.outcome_old {
+            (
+                tf!(
+                    "上一轮：{text}（之后重新打开了）",
+                    "Last round: {text} (reopened since)"
+                ),
+                Tone::Muted,
+            )
+        } else {
+            (text, tone)
+        };
         groups.insert(
             0,
             Group {
