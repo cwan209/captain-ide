@@ -118,6 +118,30 @@ fn restore_and_two_step_delete(cx: &mut TestAppContext) {
     assert_eq!(restored[0].params["id"], "t_old");
 }
 
+/// Y27: the confirm button once took the delete button's place, so a double click deleted for good.
+#[gpui_kit::test]
+fn a_double_click_on_delete_only_asks(cx: &mut TestAppContext) {
+    let app = support::open_wide(cx, support::sample(), 700.);
+    cx.update(|cx| {
+        app.store
+            .update(cx, |s, _| s.answer_with(|m, p| Ok(daemon(m, p))));
+    });
+    app.go(cx, Route::Archive);
+    app.window(cx, |w, cx| w.double_click("delete-t_old", cx));
+    app.window(cx, |_, _| ());
+    settle(cx);
+    app.window(cx, |w, _| {
+        assert!(w.find("armed-t_old").visible(), "the question stays");
+        // Wherever the list moves to, a press on a row's own buttons cannot hit this one.
+        let confirm = w.find("delete-confirm").bounds();
+        assert!(confirm.right() < w.find("restore-t_old").bounds().left());
+    });
+    let deletes = app.calls(cx).into_iter();
+    let deletes: Vec<_> = deletes.filter(|c| c.method == "task.delete").collect();
+    assert_eq!(deletes.len(), 1);
+    assert!(deletes[0].dry_run && !deletes[0].confirmed);
+}
+
 #[gpui_kit::test]
 fn a_delete_names_the_uncommitted_files_before_they_go(cx: &mut TestAppContext) {
     let app = support::open(cx, support::sample());

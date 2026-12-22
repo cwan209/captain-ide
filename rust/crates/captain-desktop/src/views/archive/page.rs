@@ -10,8 +10,8 @@ use captain_client::CallOptions;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, App, Context, FontWeight, SharedString, Subscription, TestSupportExt as _, WeakEntity,
-    Window, div, px,
+    AnyView, App, ClickEvent, Context, FontWeight, SharedString, Subscription, TestSupportExt as _,
+    WeakEntity, Window, div, px,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -241,32 +241,39 @@ impl ArchivePage {
                             t!("删除", "Delete"),
                             cx,
                         )
-                        .on_click(cx.listener(move |p, _, window, cx| {
-                            if let Some(act) = p.state.ask(&did) {
-                                p.act(act, window, cx);
-                            }
-                            cx.notify();
-                        })),
+                        .on_click(cx.listener(
+                            move |p, ev: &ClickEvent, window, cx| {
+                                // The rest of a double click must not take the question back.
+                                if ev.click_count() > 1 {
+                                    return;
+                                }
+                                if let Some(act) = p.state.ask(&did) {
+                                    p.act(act, window, cx);
+                                }
+                                cx.notify();
+                            },
+                        )),
                     ),
             )
             .children(question)
     }
 
-    /// What a delete would take, under its own row; the way back comes first.
+    /// What a delete would take, under its own row; the way back comes first. Its buttons stay
+    /// left, clear of the rows' own: when a question above folds shut the list moves up, and the
+    /// second press on a row's delete must not land on this one (Y27).
     fn question(id: &str, sum: &str, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let text = tf!("{sum}。删了不能恢复。", "{sum}. This cannot be undone.");
-        let card = h_flex()
+        let card = v_flex()
             .id(SharedString::from(format!("armed-{id}")))
             .test_support()
             .aria_label(SharedString::from(text.clone()))
-            .flex_wrap()
             .w_full()
             .px_3()
             .py_2()
-            .gap_3()
+            .gap_2()
             .rounded_lg()
             .bg(Tone::Surface.hsla(cx))
-            .child(div().flex_1().min_w(px(260.)).child(text))
+            .child(text)
             .child(
                 h_flex()
                     .gap_2()
