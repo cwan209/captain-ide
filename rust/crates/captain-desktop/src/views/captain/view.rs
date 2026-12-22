@@ -282,8 +282,9 @@ impl CaptainPanel {
     /// message, or loaded after it, still links there.
     pub(super) fn sync_links(&mut self, cx: &mut Context<Self>) {
         let shown = || self.chat.iter().chain(&self.pending);
-        let texts = shown().map(|(l, _)| l.text.as_str());
-        if !self.links.sync(&self.store, texts, cx) {
+        let texts = || shown().map(|(l, _)| l.text.as_str());
+        self.links.read_files(texts(), cx);
+        if !self.links.sync(&self.store, texts(), cx) {
             return;
         }
         for (line, md) in shown() {

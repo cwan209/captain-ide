@@ -132,11 +132,13 @@ fn hover_group(i: usize) -> SharedString {
     SharedString::from(format!("captain-msg-group-{i}"))
 }
 
-/// The theme's quote line is its border colour, near black on a dark bubble (Mac mini 12/22).
+/// Links are blue: the theme gives them the text's colour. Its quote line is its border colour,
+/// near black on a dark bubble (Mac mini 12/22).
 fn text_style(cx: &App) -> TextViewStyle {
     RenderContext::from_app(cx)
         .style()
         .clone()
+        .with_link(Tone::Series(0).hsla(cx))
         .with_blockquote_style(StyleRefinement::default().border_color(Tone::Muted.hsla(cx)))
 }
 
