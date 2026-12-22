@@ -11,7 +11,8 @@ use gpui_kit::{
 use serde_json::json;
 
 use super::notes::{Notes, Writing, diff_side};
-use super::review::{Drafts, Spot, Thread, place};
+use super::place::place;
+use super::review::{Drafts, Spot, Thread};
 use crate::app::nav;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
@@ -42,18 +43,18 @@ impl Notes {
         let mut out = Vec::new();
         for t in &self.threads {
             if let Some(at) = t.code.as_ref().filter(|at| at.path == path) {
-                let line = place(diff, at, &t.quote);
+                let line = place(diff, at, &t.quote, &t.near);
                 out.push(mark(format!("{THREAD}{}", t.id), at, line));
             }
         }
         for d in self.drafts(cx).iter().filter(|d| d.at.path == path) {
-            let line = place(diff, &d.at, &d.quote);
+            let line = place(diff, &d.at, &d.quote, &d.near);
             out.push(mark(format!("{DRAFT}{}", d.id), &d.at, line));
         }
-        if let Some(Writing::New(at, quote)) = &self.writing
+        if let Some(Writing::New(at, quote, near)) = &self.writing
             && at.path == path
         {
-            out.push(mark(NEW.into(), at, place(diff, at, quote)));
+            out.push(mark(NEW.into(), at, place(diff, at, quote, near)));
         }
         out
     }

@@ -216,3 +216,24 @@ fn a_picture_that_cannot_be_taken_says_so(cx: &mut TestAppContext) {
         assert!(w.try_find("notification").is_some());
     });
 }
+
+#[gpui_kit::test]
+fn the_box_stays_in_a_window_made_smaller(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = open(tmp.path(), cx);
+    app.window(cx, |w, cx| w.click("report-problem", cx));
+    let tall = app.window(cx, |w, _| w.find("problem-picture").bounds().size.height);
+    for (width, height) in [(800., 560.), (1280., 820.)] {
+        cx.simulate_window_resize(app.handle.into(), gpui_kit::size(px(width), px(height)));
+        cx.run_until_parked();
+        app.window(cx, |w, _| {
+            let save = w.find("problem-save").bounds();
+            assert!(
+                save.bottom() <= px(height) && save.right() <= px(width),
+                "{save:?} outside {width}×{height}"
+            );
+        });
+    }
+    let again = app.window(cx, |w, _| w.find("problem-picture").bounds().size.height);
+    assert_eq!(again, tall);
+}

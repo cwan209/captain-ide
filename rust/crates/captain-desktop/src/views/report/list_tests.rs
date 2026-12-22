@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 
+use super::costs::Part;
 use super::list::{Bar, Item, List, Mode, Place, View, What, build};
 use super::model::{Kind, Report};
 
@@ -11,6 +12,11 @@ const TIME: Mode = Mode {
     view: View::Time,
     idle: false,
 };
+const COST: Mode = Mode {
+    view: View::Cost,
+    idle: false,
+};
+
 fn seg(kind: &str, from: u32, to: u32, label: &str) -> Value {
     let at = |m: u32| format!("2026-12-21T07:{m:02}:00.000Z");
     json!({"kind": kind, "start": at(from), "end": at(to), "ms": (to - from) * 60_000, "label": label,
@@ -90,6 +96,8 @@ fn a_stretch_knows_its_place_in_every_view() {
     near(tests.place(TIME), 2.0 / 6.0, 4.0 / 6.0);
     // With idle the leader's ten minutes are the longest.
     near(tests.place(Mode { idle: true, ..TIME }), 0.2, 0.4);
+    let gone = tests.place(COST);
+    assert!(gone.alpha <= 0.0 && gone.width <= 0.0);
 }
 
 #[test]
@@ -104,6 +112,28 @@ fn idle_is_a_thin_line_and_leaves_the_time_view_unless_counted() {
 }
 
 #[test]
+fn money_fills_a_row_up_to_what_the_run_cost() {
+    let l = list();
+    let parts: Vec<_> = l.items[1]
+        .bars
+        .iter()
+        .filter_map(|b| match b.what {
+            What::Money(p, _) => Some((p, b.place(COST))),
+            _ => None,
+        })
+        .collect();
+    let names: Vec<_> = parts.iter().map(|x| x.0).collect();
+    assert_eq!(names, [Part::Startup, Part::Rewarm, Part::Work]);
+    // The worker is the dearest run, so its parts fill the row.
+    near(parts[0].1, 0.0, 0.25);
+    near(parts[2].1, 0.375, 0.625);
+    let checks = bar(&l.items[3], |w| {
+        matches!(w, What::Money(Part::PlanCheck, _))
+    });
+    near(checks.place(COST), 0.0, 0.5);
+}
+
+#[test]
 fn a_run_without_steps_shows_its_sums() {
     let l = list();
     let sum = bar(&l.items[2], |w| matches!(w, What::Sum(Kind::Llm, 60_000)));
@@ -114,7 +144,26 @@ fn a_run_without_steps_shows_its_sums() {
 }
 
 #[test]
+fn a_bar_slides_between_two_places() {
+    let from = Place {
+        left: 0.0,
+        width: 0.2,
+        alpha: 1.0,
+        tall: 0.0,
+    };
+    let to = Place {
+        left: 0.5,
+        width: 0.4,
+        alpha: 0.0,
+        tall: 1.0,
+    };
+    assert_eq!(from.towards(to, 0.0), from);
+    near(from.towards(to, 0.5), 0.25, 0.3);
+    assert!((from.towards(to, 1.0).alpha).abs() < 1e-9);
+}
+
+#[test]
 fn an_empty_report_has_no_rows() {
     let l = build(&Report::default(), 0);
-    assert!(l.items.is_empty());
+    assert!(l.items.is_empty() && l.total.is_empty());
 }

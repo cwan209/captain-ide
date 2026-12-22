@@ -1,7 +1,8 @@
 //! The parts of the report around the timeline: where the time went by kind, the headline
 //! figures, a stretch's detail on hover, and the hints.
 
-use super::fmt::{dur, money, pct, tokens};
+use super::costs::unused_total;
+use super::fmt::{dur, money, pct, small_money, tokens};
 use super::model::{Kind, Report, Segment, Totals, local_label};
 use crate::{t, tf};
 
@@ -87,6 +88,8 @@ pub fn detail(s: &Segment) -> Vec<String> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HintRow {
+    /// 可以更快, 可以更省, or 留意 when nothing says what it would save.
+    pub lead: &'static str,
     /// `warn` hints get the caution look; the rest read as notes.
     pub warn: bool,
     pub text: String,
@@ -97,10 +100,14 @@ pub struct HintRow {
 /// How much of a title the daemon's messages keep (`report/hints.rs`, `short`).
 const NAMED: usize = 60;
 
+/// Context carried for nothing is worth a line from this share of the cost on.
+const WASTE: f64 = 0.05;
+
 #[must_use]
 pub fn hints(r: &Report) -> Vec<HintRow> {
     let root = r.root().map(|t| t.id.as_str());
-    r.hints
+    let mut out: Vec<HintRow> = r
+        .hints
         .iter()
         .map(|h| {
             let task = h
@@ -113,21 +120,41 @@ pub fn hints(r: &Report) -> Vec<HintRow> {
                     let start: String = t.title.chars().take(NAMED).collect();
                     start.is_empty() || !h.message.contains(&start)
                 })
-                .map(|t| tf!("［{}］", "[{}]", t.title))
+                .map(|t| tf!("［{}］", "[{}] ", t.title))
                 .unwrap_or_default();
-            let mut saving = Vec::new();
-            if let Some(ms) = h.saving_ms.filter(|m| *m > 0) {
-                saving.push(dur(ms));
-            }
-            if let Some(usd) = h.saving_usd.filter(|u| *u > 0.0) {
-                saving.push(money(usd, false));
-            }
+            let ms = h.saving_ms.filter(|m| *m > 0);
+            let usd = h.saving_usd.filter(|u| *u > 0.0);
+            let saving: Vec<String> = ms
+                .map(dur)
+                .into_iter()
+                .chain(usd.map(|u| money(u, false)))
+                .collect();
             HintRow {
+                lead: match (ms, usd) {
+                    (Some(_), _) => t!("可以更快：", "Could be faster: "),
+                    (None, Some(_)) => t!("可以更省：", "Could cost less: "),
+                    (None, None) => t!("留意：", "Worth knowing: "),
+                },
                 warn: h.severity == "warn",
                 text: format!("{task}{}", h.message),
                 saving: (!saving.is_empty())
                     .then(|| tf!("约可省 {}", "could save about {}", saving.join(" / "))),
             }
         })
-        .collect()
+        .collect();
+    if let Some((usd, share)) = unused_total(r).filter(|(_, share)| *share >= WASTE) {
+        out.push(HintRow {
+            lead: t!("可以更省：", "Could cost less: "),
+            warn: true,
+            text: tf!(
+                "启动时带上、后来没用到的内容花了 {}，占 {}。",
+                "What was loaded at the start and never used cost {}, {} of the total.",
+                small_money(usd),
+                super::costs::pct(share)
+            ),
+            saving: None,
+        });
+    }
+    out.sort_by_key(|h| !h.warn);
+    out
 }

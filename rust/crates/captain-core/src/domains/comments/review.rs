@@ -22,6 +22,11 @@ pub struct CodeCommentInput {
     pub at: CodeSpot,
     /// The commented lines as the diff shows them.
     pub quote: String,
+    /// The lines right before and after them, to tell repeats apart.
+    #[serde(default)]
+    pub prefix: String,
+    #[serde(default)]
+    pub suffix: String,
     pub body: String,
 }
 
@@ -78,8 +83,8 @@ impl Core {
                     field: CommentField::Code,
                     code: Some(c.at.clone()),
                     quote: c.quote.clone(),
-                    prefix: String::new(),
-                    suffix: String::new(),
+                    prefix: c.prefix.clone(),
+                    suffix: c.suffix.clone(),
                     state: CommentThreadState::Open,
                     label: None,
                     created_at: tx.now().to_owned(),

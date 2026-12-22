@@ -171,6 +171,18 @@ impl ConnectorsPage {
             .update(cx, |s, cx| s.set_value(tools, window, cx));
     }
 
+    /// Empties the add form once its connector is there, but not of something typed since.
+    fn clear_added(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((name, url)) = self.page.added.take() else {
+            return;
+        };
+        for (input, sent) in [(&self.add_name, name), (&self.add_url, url)] {
+            if *input.read(cx).value() == *sent {
+                input.update(cx, |s, cx| s.set_value("", window, cx));
+            }
+        }
+    }
+
     fn menu() -> Menu {
         Menu::new()
             .item("login", t!("登录", "Sign in"), Some('l'))
@@ -406,9 +418,10 @@ impl ConnectorsPage {
                     |p, _, _, cx| {
                         let name = p.add_name.read(cx).value().to_string();
                         let url = p.add_url.read(cx).value().to_string();
-                        if !name.trim().is_empty() && !url.trim().is_empty() {
-                            p.act(Act::Add { name, url }, cx);
+                        if let Some(add) = p.page.add(name, url) {
+                            p.act(add, cx);
                         }
+                        cx.notify();
                     },
                 )),
             )
@@ -419,6 +432,7 @@ impl ConnectorsPage {
 impl Render for ConnectorsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.fill_tools(window, cx);
+        self.clear_added(window, cx);
         let items = self.page.items.clone();
         let mut list = v_flex().id("connector-list").w_full();
         if items.is_empty() {
