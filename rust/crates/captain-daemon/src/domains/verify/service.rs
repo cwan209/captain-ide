@@ -23,6 +23,7 @@ use serde_json::Value;
 
 pub mod answers;
 mod brief;
+mod changed;
 mod findings;
 mod judge;
 mod leader;
@@ -42,7 +43,7 @@ use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::asks::Asks;
 use crate::domains::git::Worktrees;
-use crate::domains::git::worktrees::TaskPlace;
+use crate::domains::git::worktrees::{TaskPlace, Undo};
 use crate::domains::tasks::input::check_models;
 use crate::domains::workspace_config;
 use crate::events::Committed;
@@ -620,14 +621,19 @@ impl Verify {
             }
             // Undo it and check once more; a second offence, or a change that can't be undone
             // safely, goes to the person (#175).
-            let restored = !flight.retried && self.worktrees.restore(&place, &flight.before).await;
-            if !restored {
-                return self.void(task_id);
+            let undo = if flight.retried {
+                Undo::default()
+            } else {
+                self.undo(task_id, &place, &flight.before).await
+            };
+            if !undo.done {
+                return self.void(task_id, undo.kept.as_ref());
             }
-            tracing::warn!(
-                task = task_id,
-                "a verifier changed the worktree; undone, checking again"
-            );
+            if let Some(kept) = &undo.kept
+                && let Err(err) = self.tell_undone(task_id, kept)
+            {
+                tracing::error!(task = task_id, branch = kept.branch, error = %err, "could not tell of a change undone");
+            }
             self.start_panel(
                 task_id,
                 flight.models,

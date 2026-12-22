@@ -89,6 +89,32 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       await landsWhole(w, id, kid, 1);
     });
 
+    // Exploratory G2 (12/22): the daemon took a person's edits for the verifier's, reverted them and
+    // deleted their new files; only daemon.log said so.
+    test('what a person edits during the check is kept, and they are told', async () => {
+      const w = await start('commit-task');
+      const id = await running(w, 'Edited');
+      await checked(w, id);
+      const dir = join(w.home, 'worktrees', id);
+      writeFileSync(join(dir, 'README.md'), 'my edit\n');
+      writeFileSync(join(dir, 'person-notes.md'), 'my notes\n');
+      open(w, `verify-${id}`);
+      await until('it to land', () => Promise.resolve(onMain(w).includes(`${id}.txt`)));
+      // Checked and landed without what nobody had checked.
+      expect(await runs(w, id, 'verifier')).toHaveLength(2);
+      expect(onMain(w)).not.toContain('person-notes.md');
+      const { items } = await w.capJson<{ items: Ask[] }>`ask list --state open`;
+      expect(items).toEqual([expect.objectContaining({ kind: 'event', routeTo: 'user' })]);
+      const body = items[0]?.body ?? '';
+      expect(body).toMatch(/README\.md.*person-notes\.md/);
+      const branch = /captain\/\S+-saved-[0-9a-f]+/.exec(body)?.[0] ?? '';
+      const kept = (f: string) =>
+        execFileSync('git', ['show', `${branch}:${f}`], { cwd: w.repo, encoding: 'utf8' });
+      expect(kept('README.md')).toBe('my edit\n');
+      expect(kept('person-notes.md')).toBe('my notes\n');
+      expect((await checkInvariants(w)).violations).toEqual([]);
+    });
+
     test('set back to todo during the check: it stays todo and nothing lands', async () => {
       const w = await start('commit-task');
       const id = await running(w, 'Not yet');

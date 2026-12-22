@@ -21,7 +21,7 @@ use super::budget;
 use super::{ListParams, Live, Phase, Trials, not_found};
 use crate::clock::ms_from_iso;
 use crate::domain::Call;
-use crate::domains::git::worktrees::TaskPlace;
+use crate::domains::git::worktrees::{Kept, TaskPlace};
 use crate::domains::verify::service::worker_jail;
 use crate::domains::verify::service::{RecordParams, verifier_policy};
 use crate::domains::verify::shell::shell_command;
@@ -462,12 +462,18 @@ impl Trials {
                         base_sha: full.trial.base_sha.clone(),
                         repo: String::new(),
                     };
-                    let restored = me.worktrees.restore(&place, &before).await;
+                    // The variant's diff is what the person compares, so the change must go; it may
+                    // be their own, so it is kept.
+                    let undo = me
+                        .worktrees
+                        .undo(&place, &full.trial.task_id, &before)
+                        .await
+                        .unwrap_or_default();
                     tracing::warn!(
                         trial = trial_id,
                         variant = k,
-                        restored,
-                        "a trial verifier changed the variant's worktree; its verdict is void"
+                        restored = undo.done,
+                        "a variant's worktree changed while it was judged; its verdict is void"
                     );
                     return me
                         .end_variant_with(
@@ -476,10 +482,7 @@ impl Trials {
                             TrialOutcome::Finished,
                             commands,
                             None,
-                            Some(
-                                "the verifier changed the worktree; its verdict was thrown away"
-                                    .into(),
-                            ),
+                            Some(changed_while_judged(undo.kept.as_ref())),
                         )
                         .await;
                 }
@@ -676,6 +679,13 @@ pub fn verifier_brief(snapshot: &str, base_sha: &str, commands: &[String]) -> St
         "## Report\n\nCount the acceptance criteria: only the items the task lists as its acceptance criteria. The rest of the brief is context. For each, decide from what you read whether it holds. Then run exactly once:\n\n`capi verdict record --result <pass|partial|fail> --passed <criteria met> --total <criteria> --summary \"<one line per criterion that does not hold, with why; or: all N criteria hold>\"`\n\npass = every criterion holds; partial = some do; fail = none do, or the work is missing. Judge only what the criteria say. You may run the code to check it; do not change, create or commit any file in this directory: a verifier that changed it has its verdict thrown away. Always record a verdict before you stop.".to_owned(),
     ]
     .join("\n\n")
+}
+
+fn changed_while_judged(kept: Option<&Kept>) -> String {
+    let kept = kept.map_or_else(String::new, |k| {
+        format!("; what was undone is on branch {}", k.branch)
+    });
+    format!("the worktree changed while it was judged; the verdict was thrown away{kept}")
 }
 
 #[cfg(test)]
