@@ -34,6 +34,10 @@ pub struct Saved {
     /// Who asked for it, for a plan check (`plans/check/restart.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
+    /// The event log's head when the verifiers' brief was written: criteria changed after it need
+    /// another check. None before there is a brief, and in a file an older daemon wrote.
+    #[serde(default)]
+    pub worded: Option<i64>,
 }
 
 #[derive(Debug)]
@@ -164,6 +168,7 @@ mod tests {
                 before: Some("abc".into()),
                 since: Some(7),
                 by: None,
+                worded: Some(8),
             },
         );
         f.add_run("t1", 3, "r_1");
