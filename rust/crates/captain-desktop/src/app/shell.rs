@@ -1,13 +1,14 @@
 //! The app around the frame: native menus (the Edit menu makes ⌘C/⌘V/⌘Z work in every text
-//! field, as macOS users expect), ⌘N, ⌘K, ⌘J, ⇧⌘R, quit, the 显示 menu (dark, light or follow macOS), the
+//! field, as macOS users expect), ⌘N, ⌘K, ⌘J, ⇧⌘R, quit, the 显示 menu (text size; dark, light or follow macOS), the
 //! 语言 menu (Chinese, English or follow macOS), and the window keeping its place between runs.
 
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use gpui_kit::{App, KeyBinding, Menu, MenuItem, OsAction, Window, actions};
 
-use crate::t;
 use crate::ui::appearance::{self, Appearance};
 use crate::ui::language::{self, Language};
+use crate::ui::text_size;
+use crate::{t, tf};
 
 use super::nav::{self, GoBack, GoForward, GoHome};
 use super::routes::Route;
@@ -24,6 +25,9 @@ actions!(
         DarkMode,
         LightMode,
         SystemMode,
+        LargerText,
+        SmallerText,
+        NormalText,
         Chinese,
         English,
         SystemLanguage
@@ -42,6 +46,13 @@ pub const KEYS: [&str; 6] = [
     "ctrl-shift-r",
 ];
 
+/// Text size. The key that types `+` is `=` without Shift; the menu shows the last one bound. ⌘0 is
+/// Home here, so the normal size is ⌥⌘0.
+#[cfg(target_os = "macos")]
+pub const SIZE_KEYS: [&str; 4] = ["cmd-=", "cmd-+", "cmd--", "cmd-alt-0"];
+#[cfg(not(target_os = "macos"))]
+pub const SIZE_KEYS: [&str; 4] = ["ctrl-=", "ctrl-+", "ctrl--", "ctrl-alt-0"];
+
 /// Menus, app-level keys and their handlers. Call after `nav::install`.
 pub fn install(cx: &mut App) {
     cx.bind_keys([
@@ -51,6 +62,10 @@ pub fn install(cx: &mut App) {
         KeyBinding::new(KEYS[3], Settings, None),
         KeyBinding::new(KEYS[4], SwitchTerminal, None),
         KeyBinding::new(KEYS[5], ReportProblem, None),
+        KeyBinding::new(SIZE_KEYS[0], LargerText, None),
+        KeyBinding::new(SIZE_KEYS[1], LargerText, None),
+        KeyBinding::new(SIZE_KEYS[2], SmallerText, None),
+        KeyBinding::new(SIZE_KEYS[3], NormalText, None),
     ]);
     cx.on_action(|_: &NewTask, cx| nav::go(Route::NewTask, cx));
     cx.on_action(|_: &Settings, cx| nav::go(Route::Settings, cx));
@@ -59,6 +74,9 @@ pub fn install(cx: &mut App) {
     cx.on_action(|_: &DarkMode, cx| choose(Appearance::Dark, cx));
     cx.on_action(|_: &LightMode, cx| choose(Appearance::Light, cx));
     cx.on_action(|_: &SystemMode, cx| choose(Appearance::System, cx));
+    cx.on_action(|_: &LargerText, cx| resize(text_size::larger, cx));
+    cx.on_action(|_: &SmallerText, cx| resize(text_size::smaller, cx));
+    cx.on_action(|_: &NormalText, cx| resize(|_| text_size::NORMAL, cx));
     cx.on_action(|_: &Chinese, cx| speak(Language::Chinese, cx));
     cx.on_action(|_: &English, cx| speak(Language::English, cx));
     cx.on_action(|_: &SystemLanguage, cx| speak(Language::System, cx));
@@ -84,6 +102,12 @@ fn choose(a: Appearance, cx: &mut App) {
     set_menus(cx);
 }
 
+fn resize(step: fn(u16) -> u16, cx: &mut App) {
+    text_size::set(step(text_size::current(cx)), cx);
+    // The menu says the size.
+    set_menus(cx);
+}
+
 fn speak(l: Language, cx: &mut App) {
     language::set(l, cx);
     // The menus are in the language too, and the tick moves.
@@ -93,6 +117,7 @@ fn speak(l: Language, cx: &mut App) {
 fn set_menus(cx: &mut App) {
     let now = appearance::current(cx);
     let lang = language::current(cx);
+    let size = text_size::current(cx);
     cx.set_menus([
         Menu::new("Captain").items([
             MenuItem::action(t!("设置…", "Settings…"), Settings),
@@ -122,6 +147,16 @@ fn set_menus(cx: &mut App) {
                 t!("切换 Captain 对话 / 终端", "Switch Captain Chat / Terminal"),
                 SwitchTerminal,
             ),
+            MenuItem::separator(),
+            MenuItem::action(t!("放大文字", "Larger Text"), LargerText)
+                .disabled(text_size::larger(size) == size),
+            MenuItem::action(t!("缩小文字", "Smaller Text"), SmallerText)
+                .disabled(text_size::smaller(size) == size),
+            MenuItem::action(
+                tf!("默认大小（现在 {size}%）", "Default Size (now {size}%)"),
+                NormalText,
+            )
+            .disabled(size == text_size::NORMAL),
             MenuItem::separator(),
             MenuItem::action(t!("深色", "Dark"), DarkMode).checked(now == Appearance::Dark),
             MenuItem::action(t!("浅色", "Light"), LightMode).checked(now == Appearance::Light),
