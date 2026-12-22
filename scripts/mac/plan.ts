@@ -158,9 +158,17 @@ export function gateAction(checkRuns: unknown): 'none' | 'wait' | { rerun: numbe
 
 const GB = 1e9;
 /** What must stay free on the Mac for its owner. */
-const RESERVE = 10 * GB;
+const RESERVE = 15 * GB;
 /** The build of every crate with its tests came to 16 GB, a release build to 5.5 GB (12/22). */
 export const BUILD_BYTES = { check: 16 * GB, release: 6 * GB } as const;
+
+/**
+ * Whether a check leaves its build for the next one in line: a cold build costs minutes, a full disk
+ * stops everyone on this Mac. `free` is what is left with the build in place.
+ */
+export function keepBuild(waiting: number, free: number): boolean {
+  return waiting > 0 && free >= 25 * GB;
+}
 
 /** Why a build may not start with `free` bytes left and `need` more to write, '' when it may. */
 export function diskProblem(free: number, need: number): string {

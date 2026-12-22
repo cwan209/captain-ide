@@ -10,7 +10,7 @@
 // One check runs at a time (a run slot's `mac-check` lock, test/runs), first come first served, at low
 // priority and on part of the cores, because Luke works on this machine. The checkout
 // (--dir, default ~/repos/captain-mac-check) stays; its build, up to 16 GB, is deleted when no other
-// check waits. A check does not start, or stops between steps, when the disk runs low.
+// check waits or less than 25 GB are free. A check does not start, or stops between steps, when the disk runs low.
 //
 // Several PRs save time when many wait. A PR that conflicts with those before it is left out, and a
 // red run says nothing about any one of them: they go back to pending, to be checked alone.
@@ -41,6 +41,7 @@ import {
   diskProblem,
   driverProblems,
   gateAction,
+  keepBuild,
   pullHead,
   scopeOf,
   STATUS,
@@ -102,10 +103,14 @@ function status(targets: Target[], state: State, description: string): void {
 
 const build = join(dir, 'rust', 'target');
 
+function freeBytes(): number {
+  const fs = statfsSync(homedir());
+  return fs.bavail * fs.bsize;
+}
+
 /** Throws when the disk has no room for `need` more bytes. */
 function needDisk(need: number): void {
-  const fs = statfsSync(homedir());
-  const problem = diskProblem(fs.bavail * fs.bsize, need);
+  const problem = diskProblem(freeBytes(), need);
   if (problem !== '') throw new Error(problem);
 }
 
@@ -253,9 +258,8 @@ try {
   say(`error: ${why}`);
   status(tested, 'error', why.split('\n')[0] ?? 'could not run');
 } finally {
-  // The next check in line builds on this one's objects; with none, they only fill the disk.
   const queue = join(slot.root, 'slots', 'mac-check.queue');
-  if (!existsSync(queue) || readdirSync(queue).length === 0) {
+  if (!keepBuild(existsSync(queue) ? readdirSync(queue).length : 0, freeBytes())) {
     rmSync(build, { recursive: true, force: true });
     say(`deleted the build in ${build}`);
   }
