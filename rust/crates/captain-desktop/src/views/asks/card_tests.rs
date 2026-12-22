@@ -211,7 +211,10 @@ fn a_worker_that_stops_after_a_failed_check_shares_its_card() {
     let c = &cs[0];
     assert_eq!((c.kind, keys(c).as_str()), (Kind::VerifyFail, "atx"));
     assert!(c.body[1].starts_with("worker 也停下来了"), "{:?}", c.body);
-    assert_eq!(c.details, "worker 最后说：\n缺一个密钥。\n\nexit 1");
+    assert_eq!(
+        c.details,
+        "worker 最后说：\n缺一个密钥。\n\n页面打不开。\n\nexit 1"
+    );
     let close = Some(Call::new("ask.dismiss", json!({"id": "a_3"})));
     for b in &c.buttons[1..] {
         assert!(matches!(&b.act, Act::Call(s) if s.after == close), "{b:?}");
