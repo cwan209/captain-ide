@@ -374,6 +374,7 @@ impl Runs {
                     Request {
                         req: req.clone(),
                         tries,
+                        new_model: false,
                     },
                 );
             }

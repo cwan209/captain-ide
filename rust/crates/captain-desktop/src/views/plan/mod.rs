@@ -14,6 +14,10 @@ pub mod model;
 pub mod table;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod approve;
+#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
+mod approve_tests;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod bar;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod comments;

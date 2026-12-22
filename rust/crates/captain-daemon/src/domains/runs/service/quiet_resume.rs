@@ -8,7 +8,7 @@ use captain_core::{AskKind, Run, RunRole, RunState};
 use super::start::Prepared;
 use super::{Runs, lock};
 use crate::clock::{iso_from_ms, ms_from_iso};
-use crate::runtime::Phase;
+use crate::runtime::{Phase, private_dir};
 
 impl Runs {
     /// Between turns when the daemon stopped: `idle`, or resumed quietly and not up again yet. Only
@@ -40,7 +40,8 @@ impl Runs {
 
     /// The new run has seen what the old one had, up to now: the next restart looks from here.
     pub(super) fn note_quiet_resume(&self, run_id: &str, checked: &str) {
-        if let Err(e) = std::fs::create_dir_all(self.sup.run_dir(run_id)) {
+        // 0700 from the start: Claude refuses its inbox in a directory others can enter, and exits.
+        if let Err(e) = private_dir(&self.sup.run_dir(run_id)) {
             tracing::warn!(run_id, error = %e, "run directory not made");
         }
         self.note_turn_end(run_id, false, checked);

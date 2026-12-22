@@ -2,16 +2,16 @@
 // every 30 minutes by a LaunchAgent (nightly.plist). Each run takes one step (nightly-plan.ts):
 //
 //   - dispatch "Release build" on main with version v<next patch>-main.<time> when main moved and
-//     the last build is at least --every hours old (the build reruns the whole CI first, so a red
-//     main publishes nothing);
-//   - once that run is green, check out its exact commit in --checkout and let release.ts sign its
-//     tarballs (--from-run) and publish them as a prerelease;
+//     the last build is at least --every hours old (the build reruns the whole Linux CI first, so a
+//     red main publishes nothing);
+//   - once that run is green, check out its exact commit in --checkout and let release.ts test and
+//     build the macOS half here, add the run's Linux tarball, sign, and publish a prerelease;
 //   - delete main prereleases past the newest --keep (a rebuild of the commit gives one back).
 //
 //   node scripts/release/nightly.ts [--checkout ~/repos/captain-release] [--every 6] [--keep 10]
 //                                   [--dry-run]
 //
-// The key never leaves this machine; GitHub only builds. The checkout is a clone of its own that
+// The key never leaves this machine; GitHub only builds the Linux tarball. The checkout is a clone of its own that
 // nothing else edits: release.ts refuses a dirty tree.
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';

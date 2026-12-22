@@ -1,0 +1,81 @@
+//! The keys that approve the plan, and when they must not: typing "not yet, use pytest" and ⌘↵
+//! approved the plan and started it, with the words left in the box (exploratory test 12/22).
+
+use gpui_kit::{ClickEvent, Context, KeyDownEvent, Window};
+
+use super::actions::Action;
+use super::comments::Draft;
+use super::model::bar;
+use super::page::PlanPage;
+use crate::t;
+use crate::ui::typing::in_box;
+
+impl PlanPage {
+    /// ⌘↵ (Ctrl+↵ off macOS) approves while the review bar shows, as its button says. In a text
+    /// box it sends that box instead (the boxes' own Enter), and a held key repeats nothing: the
+    /// repeat of the ⌘↵ that sent a box would land here.
+    pub(super) fn key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let m = &ev.keystroke.modifiers;
+        if ev.keystroke.key != "enter" || !(m.platform || m.control) {
+            return;
+        }
+        let Some(b) = bar(&self.data) else {
+            return;
+        };
+        cx.stop_propagation();
+        if ev.is_held || in_box(window) || self.checking(cx) || self.reworking(cx) {
+            return;
+        }
+        self.approve_by_key(b.approve, cx);
+    }
+
+    /// The approve button. A mouse click is deliberate; Enter or Space on it is a key like ⌘↵.
+    pub(super) fn approve_pressed(&mut self, a: Action, ev: &ClickEvent, cx: &mut Context<Self>) {
+        if ev.is_keyboard() {
+            self.approve_by_key(a, cx);
+        } else {
+            self.run(a, cx);
+        }
+    }
+
+    fn approve_by_key(&mut self, a: Action, cx: &mut Context<Self>) {
+        match self.unsent(cx) {
+            Some(why) => self.say((why.to_owned(), true), cx),
+            None => self.run(a, cx),
+        }
+    }
+
+    /// Why no key approves now: text on this page that was not sent, and where it is.
+    fn unsent(&self, cx: &Context<Self>) -> Option<&'static str> {
+        let written = |s: &str| !s.trim().is_empty();
+        if self.pop.is_some() && written(&self.pop_input.read(cx).value()) {
+            return Some(t!(
+                "没有批准：评论框里还有没发出的话，先发出去或删掉",
+                "Not approved: the comment box holds unsent text; send or delete it first"
+            ));
+        }
+        if written(&self.draft.read(cx).value()) {
+            return Some(match self.drafting {
+                Draft::SendBack(_) | Draft::Node(_) => t!(
+                    "没有批准：框里还有没发出的话，先发出去或删掉",
+                    "Not approved: the box holds unsent text; send or delete it first"
+                ),
+                // Opening a comment put the box away with its words.
+                Draft::Comment | Draft::Reply(_) => t!(
+                    "没有批准：有一段话写了没发出，点「要求修改」能看到，先发出去或删掉",
+                    "Not approved: you wrote something and did not send it; “Request changes” shows it. Send or delete it first"
+                ),
+            });
+        }
+        if self.asks.read(cx).unsent(cx) {
+            return Some(t!(
+                "没有批准：问题的回答还没发出，先发出去或取消",
+                "Not approved: an answer to a question is not sent; send or cancel it first"
+            ));
+        }
+        self.table.read(cx).unsent(cx).then_some(t!(
+            "没有批准：任务表里有没存的字，先按回车存下或删掉",
+            "Not approved: the task table holds unsaved text; press Enter to keep it or delete it first"
+        ))
+    }
+}

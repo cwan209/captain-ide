@@ -13,8 +13,8 @@ use crate::supervisor::{self, DeliverResult, ExitInfo};
 const PROMPT_AFTER_START: std::time::Duration = std::time::Duration::from_secs(30);
 
 use super::{
-    NOT_DELIVERED, NeedsUser, Queued, RESTARTED_AT_TRUST, Runs, agent_state, conflict, lock,
-    uuid_v4,
+    NOT_DELIVERED, NeedsUser, Queued, RESTARTED_AT_TRUST, RESTARTED_ON_MODEL, Runs, agent_state,
+    conflict, lock, uuid_v4,
 };
 
 impl Runs {
@@ -101,10 +101,10 @@ impl Runs {
             RunState::Exited
         };
         // The reason stays on the run row and in run.ended (12/17: "killed (exit 143)", no why).
-        let signal = if retry.is_none() {
-            "process:exit"
-        } else {
-            RESTARTED_AT_TRUST
+        let signal = match &retry {
+            None => "process:exit",
+            Some(r) if r.new_model => RESTARTED_ON_MODEL,
+            Some(_) => RESTARTED_AT_TRUST,
         };
         self.transition(
             run_id,

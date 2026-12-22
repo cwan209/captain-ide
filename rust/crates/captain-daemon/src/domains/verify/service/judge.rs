@@ -120,14 +120,7 @@ impl Verify {
             };
             return self.failed(&task, &combined, worker.as_ref()).await;
         }
-        // A person re-verifying a task that an earlier fail sent back to todo (TUI `t`) means it to
-        // finish on a pass too (Mac mini 12/17), unless subtasks under it are still open.
-        if task.intent == TaskIntent::Verify
-            || (task.intent == TaskIntent::Todo && !self.open_kids(&task.id)?)
-        {
-            self.set_intent(&task, TaskIntent::Done)?;
-        }
-        Ok(())
+        self.pass(&task.id, flight.since)
     }
 
     pub(super) fn set_intent(&self, task: &Task, intent: TaskIntent) -> Result<(), CaptainError> {

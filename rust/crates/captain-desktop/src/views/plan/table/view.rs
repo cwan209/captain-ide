@@ -8,7 +8,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Context, Entity, EventEmitter, KeyDownEvent, MouseButton, Pixels, Subscription,
+    App, Context, Entity, EventEmitter, KeyDownEvent, MouseButton, Pixels, Subscription,
     TestSupportExt as _, Window, div, px,
 };
 
@@ -18,6 +18,7 @@ use super::ops::{Edit, add_after, add_line, add_top, edit_line, rename};
 use super::rows::{TaskRow, rows};
 use crate::t;
 use crate::ui::tone::Tone;
+use crate::ui::typing::sends;
 
 pub(super) const NUMBER_W: f32 = 56.;
 pub(super) const TITLE_W: f32 = 220.;
@@ -53,6 +54,8 @@ pub struct TaskTable {
     pub(super) rows: Vec<TaskRow>,
     pub(super) editing: Option<Target>,
     pub(super) editor: Entity<InputState>,
+    /// The cell's text when the editor opened on it.
+    before: String,
     add: Entity<InputState>,
     /// The row whose right-click menu is open, shaded so the menu reads as that row's (Mac mini
     /// 12/21: a tall menu shifted to fit the window looked like it belonged to another row).
@@ -81,13 +84,13 @@ impl TaskTable {
             ))
         });
         let subs = vec![
-            cx.subscribe_in(&editor, window, |t, _, ev: &InputEvent, window, cx| {
-                if matches!(ev, InputEvent::PressEnter { .. }) {
+            cx.subscribe_in(&editor, window, |t, input, ev: &InputEvent, window, cx| {
+                if sends(ev, input, window, cx) {
                     t.commit(window, cx);
                 }
             }),
             cx.subscribe_in(&add, window, |t, s, ev: &InputEvent, window, cx| {
-                if matches!(ev, InputEvent::PressEnter { .. }) {
+                if sends(ev, s, window, cx) {
                     let text = s.read(cx).value().to_string();
                     if let Some(a) = add_top(&t.data, &text) {
                         cx.emit(TableEvent::Edit(a.into()));
@@ -101,6 +104,7 @@ impl TaskTable {
             rows: Vec::new(),
             editing: None,
             editor,
+            before: String::new(),
             add,
             menu_row: None,
             _subs: subs,
@@ -140,6 +144,7 @@ impl TaskTable {
             self.commit(window, cx);
         }
         self.editing = Some(target);
+        text.clone_into(&mut self.before);
         self.editor.update(cx, |s, cx| {
             s.set_value(text.to_owned(), window, cx);
             s.focus(window, cx);
@@ -147,6 +152,13 @@ impl TaskTable {
             s.select_all(window, cx);
         });
         cx.notify();
+    }
+
+    /// A cell changed and not kept yet, or a new task's title not added yet.
+    pub(in crate::views::plan) fn unsent(&self, cx: &App) -> bool {
+        let changed =
+            self.editing.is_some() && self.editor.read(cx).value().as_ref() != self.before;
+        changed || !self.add.read(cx).value().trim().is_empty()
     }
 
     fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {

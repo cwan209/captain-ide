@@ -141,8 +141,8 @@ pub fn person_text(a: &Ask) -> Option<String> {
 fn interrupted(b: &str) -> &'static str {
     if b.contains("safe mode") {
         t!(
-            "Captain 后台连续崩溃，进了安全模式，这个任务的 agent 没有接着跑。查清崩溃原因后重启后台。",
-            "Captain's background service crashed repeatedly and is in safe mode, so this task's agent was not resumed. Find the cause of the crashes, then restart it."
+            "Captain 后台连续崩溃，进了安全模式，这个任务的 agent 没有接着跑。查清崩溃原因后重启后台，它会接着跑。",
+            "Captain's background service crashed repeatedly and is in safe mode, so this task's agent was not resumed. Find the cause of the crashes, then restart the service: the agent carries on then."
         )
     } else if b.contains("resuming it failed") || b.contains("cannot be resumed") {
         t!(
@@ -184,7 +184,7 @@ mod tests {
             "Run r_01a2 was idle with background work running when Captain stopped. Its session was resumed as r_01a3; the background processes are gone.",
             "Run r_01a2 was working when Captain stopped; resuming it failed. Start it again.",
             "Run r_01a2 was working when Captain stopped and cannot be resumed. Start it again.",
-            "Run r_01a2 was working when Captain stopped. Captain is in safe mode after repeated crashes and resumed nothing; restart it with `capi daemon restart` once the cause is fixed.",
+            "Run r_01a2 was working when Captain stopped. Captain is in safe mode after repeated crashes and resumed nothing. Once the cause is fixed, restart it with `capi daemon restart`: the run then carries on.",
             "Plan draft \"写示例\" waits for your review.\nApprove: capi plan approve t_1 --expect-version <v> (TUI: y). Send it back to Captain with a note: capi ask answer <this ask> --text \"...\" (TUI: n).\n---\n先看批次 2",
         ] {
             let t = person_text(&ask(body)).unwrap_or_default();

@@ -23,6 +23,7 @@ use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::ui::typing::sends;
 use crate::views::captain::links;
 use crate::views::failed;
 use crate::{t, tf};
@@ -176,6 +177,10 @@ impl Cards {
         if m.control || m.alt || m.platform || m.function || self.typing.is_some() {
             return;
         }
+        // Holding a letter down is one press: its repeat must not confirm the first.
+        if ev.is_held {
+            return;
+        }
         let cards = self.cards(cx);
         match keys::press(
             &cards,
@@ -308,12 +313,16 @@ impl Cards {
             TextKind::Answer => t!("你的回答", "Your answer"),
         };
         let state = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
-        let sub = cx.subscribe_in(&state, window, |this, state, ev: &InputEvent, _, cx| {
-            if let InputEvent::PressEnter { .. } = ev {
-                let text = state.read(cx).value().to_string();
-                this.submit(&text, cx);
-            }
-        });
+        let sub = cx.subscribe_in(
+            &state,
+            window,
+            |this, state, ev: &InputEvent, window, cx| {
+                if sends(ev, state, window, cx) {
+                    let text = state.read(cx).value().to_string();
+                    this.submit(&text, cx);
+                }
+            },
+        );
         window.focus(&state.read(cx).focus_handle(cx), cx);
         self.typing = Some(Typing {
             ask_id: ask_id.to_owned(),
@@ -334,6 +343,14 @@ impl Cards {
             self.send(send, None, cx);
         }
         cx.notify();
+    }
+
+    /// An answer or a reason is written under a card and not sent.
+    #[must_use]
+    pub fn unsent(&self, cx: &App) -> bool {
+        self.typing
+            .as_ref()
+            .is_some_and(|t| !t.state.read(cx).value().trim().is_empty())
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {

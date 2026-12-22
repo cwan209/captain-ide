@@ -23,6 +23,8 @@ pub mod paths;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod syntax;
 pub mod tone;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod typing;
 
 /// The monospace family for code and plain text files: the theme's, which gpui-kit checks is
 /// installed (its diff view uses it too). macOS has no font named "monospace": asking for that

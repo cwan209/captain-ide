@@ -1,0 +1,4 @@
+# A worker that runs only on models Claude knows; any other fails its turn (X5, 12/22).
+known_models: [haiku, sonnet, opus]
+steps:
+  - stop: 'Said hi.'

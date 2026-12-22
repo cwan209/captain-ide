@@ -2,11 +2,12 @@
 use super::*;
 use crate::caller::{Caller, CallerRun};
 use crate::domain::CallOptions;
+use crate::run_control::StartRunRequest;
 use crate::testkit::{Harness, RunCall, settle};
 use captain_core::TaskIntent;
 use serde_json::json;
 
-async fn task(h: &Harness) -> String {
+pub(super) async fn task(h: &Harness) -> String {
     h.ok(
         "task.create",
         json!({"title": "t", "brief": "do it", "acceptance": "1. it works"}),
@@ -17,7 +18,7 @@ async fn task(h: &Harness) -> String {
         .to_owned()
 }
 
-fn config(h: &Harness, cfg: &serde_json::Value) {
+pub(super) fn config(h: &Harness, cfg: &serde_json::Value) {
     std::fs::create_dir_all(&h.rt.config.home).unwrap();
     std::fs::write(h.rt.config.home.join("config.json"), cfg.to_string()).unwrap();
 }
@@ -56,7 +57,7 @@ async fn ended(h: &Harness, run_id: &str) {
     settle().await;
 }
 
-async fn record(h: &Harness, run_id: &str, task: &str, v: serde_json::Value) {
+pub(super) async fn record(h: &Harness, run_id: &str, task: &str, v: serde_json::Value) {
     h.call_as(
         &verifier(run_id, task),
         "verdict.record",
@@ -69,7 +70,7 @@ async fn record(h: &Harness, run_id: &str, task: &str, v: serde_json::Value) {
 }
 
 /// Spawned work here runs git: give it real time, not just yields.
-async fn until(mut cond: impl FnMut() -> bool) {
+pub(super) async fn until(mut cond: impl FnMut() -> bool) {
     for _ in 0..250 {
         if cond() {
             return;
@@ -79,7 +80,7 @@ async fn until(mut cond: impl FnMut() -> bool) {
     }
 }
 
-fn intent(h: &Harness, id: &str) -> TaskIntent {
+pub(super) fn intent(h: &Harness, id: &str) -> TaskIntent {
     h.store.query(|c| c.task_get(id)).unwrap().task.task.intent
 }
 

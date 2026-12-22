@@ -12,8 +12,8 @@ use gpui_kit::component::text::{RangeHighlight, TextViewState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Context, Entity, FocusHandle, KeyDownEvent, MouseButton, Pixels, Point, ScrollHandle,
-    SharedString, Subscription, TestSupportExt as _, Window, div,
+    Context, Entity, FocusHandle, MouseButton, Pixels, Point, ScrollHandle, SharedString,
+    Subscription, TestSupportExt as _, Window, div,
 };
 
 use super::actions::{Action, refusal};
@@ -30,6 +30,7 @@ use crate::store::Store;
 use crate::ui::diagram::with_diagrams;
 use crate::ui::menu::{Menu, MenuExt as _};
 use crate::ui::tone::Tone;
+use crate::ui::typing::sends;
 use crate::views::asks::view::Cards;
 use crate::{t, tf};
 
@@ -101,26 +102,23 @@ impl PlanPage {
             ))
         });
         // #658: Enter in the comment box did nothing; only the 发送 button sent.
-        let enter = cx.subscribe_in(&draft, window, |p, _, ev: &InputEvent, window, cx| {
-            // ⌘↵ stays the page's approve key.
-            if let InputEvent::PressEnter {
-                secondary: false, ..
-            } = ev
-            {
+        let enter = cx.subscribe_in(&draft, window, |p, input, ev: &InputEvent, window, cx| {
+            if sends(ev, input, window, cx) {
                 p.submit(window, cx);
             }
         });
         let pop_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(t!("写评论，回车发送", "Comment, Enter sends"))
         });
-        let pop_enter = cx.subscribe_in(&pop_input, window, |p, _, ev: &InputEvent, window, cx| {
-            if let InputEvent::PressEnter {
-                secondary: false, ..
-            } = ev
-            {
-                p.submit(window, cx);
-            }
-        });
+        let pop_enter = cx.subscribe_in(
+            &pop_input,
+            window,
+            |p, input, ev: &InputEvent, window, cx| {
+                if sends(ev, input, window, cx) {
+                    p.submit(window, cx);
+                }
+            },
+        );
         let table = cx.new(|cx| TaskTable::new(window, cx));
         let on_table = cx.subscribe_in(
             &table,
@@ -414,20 +412,6 @@ impl PlanPage {
             });
         })
         .detach();
-    }
-
-    /// ⌘↵ (Ctrl+↵ off macOS) approves while the review bar shows, as its button says.
-    fn key(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let m = &ev.keystroke.modifiers;
-        if ev.keystroke.key != "enter" || !(m.platform || m.control) {
-            return;
-        }
-        if let Some(b) = super::model::bar(&self.data) {
-            cx.stop_propagation();
-            if !self.checking(cx) && !self.reworking(cx) {
-                self.run(b.approve, cx);
-            }
-        }
     }
 
     /// Opens and closes the task's own brief; nothing while there is nothing to fold.

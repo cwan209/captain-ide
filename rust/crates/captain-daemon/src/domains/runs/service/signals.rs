@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use super::super::reduce::state_after;
 use super::RESTARTED_AT_TRUST;
+use super::failed_turn::not_started_on;
 use crate::run_control::AgentEventMsg;
 use crate::supervisor;
 
@@ -118,6 +119,9 @@ impl Runs {
             };
             let moved = state_after(run.state, event)
                 .and_then(|next| self.transition(&id, next, confidence, &signal, None));
+            if run.state == RunState::Errored && moved.is_some() {
+                self.close_failed_turn(&id);
+            }
             if moved.is_none() {
                 self.touch(&id, Some(signal), None);
             }
@@ -187,6 +191,9 @@ impl Runs {
                         let (r, hint) = (run.clone(), detail.clone());
                         tokio::spawn(async move { me.on_network_refused(&r, hint).await });
                     }
+                }
+                AgentEvent::Error { kind, message, .. } => {
+                    self.on_failed_turn(&run, *kind, message);
                 }
                 AgentEvent::Blocked { .. } => {
                     if let Some(me) = self.me() {
@@ -317,6 +324,7 @@ impl Runs {
 
     pub(super) async fn restart_after_trust(&self, run: Run, start: Request, queued: Vec<Queued>) {
         let carried = queued.len();
+        let new_model = start.new_model.then(|| start.req.model.clone());
         let restart = Restart {
             tries: start.tries + 1,
             of: run.id.clone(),
@@ -327,7 +335,8 @@ impl Runs {
                 tracing::info!(
                     from = run.id,
                     to = fresh.id,
-                    "run started again after the trust dialog"
+                    ?new_model,
+                    "run started again"
                 );
                 if run.role == RunRole::Leader {
                     self.reroute_leader(&run.id, &fresh.id);
@@ -342,16 +351,15 @@ impl Runs {
                 } else {
                     format!(" {carried} message(s) sent to it were not delivered.")
                 };
-                self.ask(
-                    &run.id,
-                    run.task_id.clone(),
-                    AskKind::Stuck,
-                    format!(
-                        "Run {} stopped at Claude's trust dialog, and starting it again failed: {}. Start it again.{lost}",
-                        run.id, e.body.message
+                let why = &e.body.message;
+                let body = new_model.map_or_else(
+                    || format!(
+                        "Run {} stopped at Claude's trust dialog, and starting it again failed: {why}. Start it again.{lost}",
+                        run.id
                     ),
-                    None,
+                    |m| format!("{}{lost}", not_started_on(&m, why)),
                 );
+                self.ask(&run.id, run.task_id.clone(), AskKind::Stuck, body, None);
             }
         }
     }

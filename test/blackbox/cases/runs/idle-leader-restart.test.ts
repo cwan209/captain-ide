@@ -34,6 +34,12 @@ const told = (w: World, run: string): boolean[] =>
     .filter((e) => e.t === 'start' && e['runId'] === run)
     .map((e) => (e['args'] as string[]).includes('--'));
 
+/** No session was given up for a fresh one: that loses the leader's conversation. */
+const freshStarts = async (w: World): Promise<Ask[]> =>
+  (await w.capJson<{ items: Ask[] }>`ask list`).items.filter((a) =>
+    a.body.includes('could not resume its session'),
+  );
+
 /** A tree whose leader has had its first turn and is idle, and its one subtask. */
 async function ledTree(w: World, title: string): Promise<{ child: Task; leader: string }> {
   const { task: root } = await w.capJson<{ task: Task }>`task new ${title} --phase draft`;
@@ -79,6 +85,7 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
         await w.capJson`wait --any ${run}:idle --timeout 30s`;
       }
       expect(told(w, run)).toEqual([false]);
+      expect(await freshStarts(w)).toEqual([]);
       expect(inputs(w, 'Captain restarted and your session was resumed')).toBe(before);
 
       // It still leads: a question for it reaches the resumed session.
@@ -106,6 +113,7 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       for (const r of [first, second]) {
         const next = await carriedOn(w, r?.id ?? '');
         await w.capJson`wait --any ${next?.id ?? ''}:idle --timeout 40s`;
+        expect((await leaders(w)).find((l) => l.id === next?.id)?.state).toBe('idle');
         expect(told(w, next?.id ?? '')).toEqual([false]);
       }
     });
@@ -127,6 +135,7 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       await w.capJson`run send ${last} --text ${'how far are you?'}`;
       for (const r of up) await w.capJson`wait --any ${r.id}:idle --timeout 60s`;
       await until('the message', () => Promise.resolve(inputs(w, 'how far are you?') === 1));
+      expect(await freshStarts(w)).toEqual([]);
     });
 
     test('news the daemon had not passed on yet still wakes the leader', async () => {

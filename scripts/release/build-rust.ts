@@ -29,6 +29,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
+import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
@@ -77,6 +78,12 @@ mkdirSync(join(stage, 'bin'), { recursive: true });
 // Its own target dir, so a release build never reuses objects compiled with another build hash
 // and the debug build the black-box suite uses stays untouched.
 const targetDir = join(root, 'rust', 'target', 'release-tarball');
+// The binaries are public and built on Luke's Mac: panic locations and the C parts' __FILE__ would
+// name the home directory, and with it the person. rustc takes the last prefix that matches.
+const mapped = [
+  [homedir(), '/build'],
+  [root, '/captain'],
+] as const;
 const desktop = plat.os === 'darwin' && !values['no-desktop'];
 const crates = ['-p', 'captain-cli', ...(desktop ? ['-p', 'captain-desktop'] : [])];
 execFileSync('cargo', ['build', '--release', '--locked', ...crates, '--target', target], {
@@ -87,8 +94,16 @@ execFileSync('cargo', ['build', '--release', '--locked', ...crates, '--target', 
     CAPTAIN_BUILD_HASH: hash,
     CARGO_TARGET_DIR: targetDir,
     CARGO_PROFILE_RELEASE_STRIP: 'symbols',
+    CARGO_ENCODED_RUSTFLAGS: mapped.map(([a, b]) => `--remap-path-prefix=${a}=${b}`).join('\x1f'),
+    CFLAGS: mapped.map(([a, b]) => `-ffile-prefix-map=${a}=${b}`).join(' '),
+    CXXFLAGS: mapped.map(([a, b]) => `-ffile-prefix-map=${a}=${b}`).join(' '),
   },
 });
+for (const crate of ['capi', ...(desktop ? ['captain-desktop'] : [])]) {
+  const built = readFileSync(join(targetDir, target, 'release', crate));
+  for (const [path] of mapped)
+    if (built.includes(path)) throw new Error(`${crate} contains the build path ${path}`);
+}
 const bin = join(stage, 'bin', 'capi');
 cpSync(join(targetDir, target, 'release', 'capi'), bin);
 chmodSync(bin, 0o755);
@@ -122,7 +137,13 @@ mkdirSync(outDir, { recursive: true });
 const tarball = join(outDir, `${name}.tar.gz`);
 execFileSync(
   'tar',
-  ['-czf', tarball, ...(process.platform === 'darwin' ? [] : ['--owner=0', '--group=0']), name],
+  // Nor does the archive name who built it. (bsdtar on macOS, GNU tar on Linux.)
+  [
+    ...(process.platform === 'darwin'
+      ? ['--uid', '0', '--gid', '0', '--uname', 'root', '--gname', 'wheel']
+      : ['--owner=0', '--group=0']),
+    ...['-czf', tarball, name],
+  ],
   { cwd: outDir, env: { ...process.env, COPYFILE_DISABLE: '1' } },
 );
 rmSync(stage, { recursive: true, force: true });

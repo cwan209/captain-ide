@@ -26,6 +26,10 @@ pub struct Saved {
     /// The worktree's state when they started (see `Worktrees::state_of`).
     #[serde(default)]
     pub before: Option<String>,
+    /// The event log's head when the task was handed over: a status change after it withdraws the
+    /// check. None in a file an older daemon wrote.
+    #[serde(default)]
+    pub since: Option<i64>,
 }
 
 #[derive(Debug)]
@@ -38,8 +42,14 @@ pub struct InFlightFile {
 impl InFlightFile {
     #[must_use]
     pub fn new(home: &Path) -> Self {
+        Self::named(home, "verify-in-flight.json")
+    }
+
+    /// The same for other work a restart must finish (`git/ship/landing.rs`).
+    #[must_use]
+    pub fn named(home: &Path, file: &str) -> Self {
         Self {
-            path: home.join("verify-in-flight.json"),
+            path: home.join(file),
             map: Mutex::new(HashMap::new()),
         }
     }
@@ -49,7 +59,7 @@ impl InFlightFile {
         let read = std::fs::read(&self.path).ok().and_then(|b| {
             serde_json::from_slice::<HashMap<String, Saved>>(&b)
                 .inspect_err(|e| {
-                    tracing::warn!(error = %e, "verify-in-flight.json unreadable; ignored");
+                    tracing::warn!(file = %self.path.display(), error = %e, "in-flight file unreadable; ignored");
                 })
                 .ok()
         });
@@ -67,8 +77,8 @@ impl InFlightFile {
             return;
         }
         if let Err(e) = write_private(&self.path, &map) {
-            // Verification still works; only a restart in the middle of it is not covered.
-            tracing::warn!(error = %e, "could not save verifications in flight");
+            // The work itself goes on; only a restart in the middle of it is not covered.
+            tracing::warn!(file = %self.path.display(), error = %e, "could not save work in flight");
         }
     }
 
@@ -143,6 +153,7 @@ mod tests {
                 models: vec!["haiku".into()],
                 runs: vec![],
                 before: Some("abc".into()),
+                since: Some(7),
             },
         );
         f.add_run("t1", 3, "r_1");

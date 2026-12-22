@@ -118,6 +118,17 @@ pub trait RunControl: Send + Sync {
         Box::pin(async { false })
     }
 
+    /// The person named another model on the card of a run whose model Claude refused: set it on the
+    /// task and start the run again. Default: no runs.
+    fn model_chosen<'a>(
+        &'a self,
+        _run_id: &'a str,
+        _model: &'a str,
+        _actor: &'a str,
+    ) -> BoxFuture<'a, Result<(), CaptainError>> {
+        Box::pin(async { Ok(()) })
+    }
+
     /// A permission ask whose hook still waits for the person's decision (TS
     /// `RunsService.isAwaitingApproval`).
     fn is_awaiting_approval(&self, ask_id: &str) -> bool;

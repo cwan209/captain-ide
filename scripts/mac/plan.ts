@@ -1,0 +1,142 @@
+// What the Mac mini check (check.ts) runs for a commit, apart from running it.
+
+/** The commit statuses check.ts writes; release.ts wants the full one on the commit it releases. */
+export const STATUS = { scoped: 'mac-mini', full: 'mac-mini-full' } as const;
+
+export interface Scope {
+  /** `-p <crate>` arguments for the crates other than captain-desktop; empty: none of them. */
+  others: string[];
+  desktop: boolean;
+  label: string;
+}
+
+export interface Step {
+  name: string;
+  /** `{repo}` stands for the checkout. */
+  cmd: string[];
+  env: Record<string, string>;
+  /** A file of the checkout to feed in: the gpui-kit driver's script. */
+  stdin?: string;
+}
+
+const DESKTOP = 'captain-desktop';
+
+/** From rust-scope.py's answer: `all`, or `-p <crate> -p <crate>`. */
+export function scopeOf(answer: string): Scope {
+  if (answer === 'all')
+    return { others: ['--workspace', '--exclude', DESKTOP], desktop: true, label: 'all crates' };
+  if (!/^-p captain-[a-z-]+( -p captain-[a-z-]+)*$/.test(answer))
+    throw new Error(`rust-scope.py said '${answer}'`);
+  const crates = answer.split(' ').filter((w) => w !== '-p');
+  return {
+    others: crates.filter((c) => c !== DESKTOP).flatMap((c) => ['-p', c]),
+    desktop: crates.includes(DESKTOP),
+    label: crates.map((c) => c.replace('captain-', '')).join(' '),
+  };
+}
+
+export function cargoSteps(
+  scope: Scope,
+  o: { jobs: number; screens: string; bless: boolean },
+): Step[] {
+  const base = { CARGO_BUILD_JOBS: String(o.jobs) };
+  const lint = ['--all-targets', '--locked', '--', '-D', 'warnings'];
+  const desktop = ['-p', DESKTOP, '--features', 'driver'];
+  const steps: Step[] = [];
+  if (o.bless) {
+    // Each harness compares only its own images, and the other tests have nothing to bless.
+    const tests = ['--test', 'screens', '--test', 'pages_screens'];
+    return [
+      {
+        name: 'bless',
+        cmd: ['cargo', 'test', ...desktop, '--locked', '--no-fail-fast', ...tests],
+        env: { ...base, CAPTAIN_DESKTOP_BLESS: '1', CAPTAIN_DESKTOP_SCREENS_OUT: o.screens },
+      },
+    ];
+  }
+  if (scope.others.length > 0)
+    steps.push(
+      { name: 'clippy', cmd: ['cargo', 'clippy', ...scope.others, ...lint], env: base },
+      {
+        name: 'test',
+        cmd: ['cargo', 'test', ...scope.others, '--locked', '--no-fail-fast'],
+        env: base,
+      },
+    );
+  if (scope.desktop)
+    steps.push(
+      { name: 'desktop-clippy', cmd: ['cargo', 'clippy', ...desktop, ...lint], env: base },
+      // Unit tests, headless UI tests, and the driver runs whose Metal screenshots must match
+      // tests/screens/macos/.
+      {
+        name: 'desktop-test',
+        cmd: ['cargo', 'test', ...desktop, '--locked', '--no-fail-fast'],
+        env: { ...base, CAPTAIN_DESKTOP_SCREENS_OUT: o.screens },
+      },
+      {
+        name: 'demo-build',
+        cmd: ['cargo', 'build', ...desktop, '--locked', '--bin', 'captain-desktop-demo'],
+        env: base,
+      },
+      // The real app in a real window, driven by the same commands.
+      {
+        name: 'demo-driver',
+        cmd: ['{repo}/rust/target/debug/captain-desktop-demo'],
+        env: { GPUI_KIT_DRIVER: 'stdin', GPUI_KIT_DRIVER_SIZE: '1024x640' },
+        stdin: 'rust/crates/captain-desktop/tests/e2e/demo.driver',
+      },
+    );
+  return steps;
+}
+
+/** Replies the demo's driver script must get, by what they prove. */
+const DRIVER_REPLIES = [
+  '模型 → sonnet',
+  '只重试幂等调用」：能不能和第 1 步合并？',
+  '现在等「client 层加指数退避」做完',
+  '已批准，开始按计划跑',
+];
+
+export function driverProblems(replies: string): string[] {
+  return [
+    ...DRIVER_REPLIES.filter((r) => !replies.includes(r)).map((r) => `missing reply: ${r}`),
+    ...(replies.includes('"ok":false') ? ['a driver step failed'] : []),
+  ];
+}
+
+/**
+ * The environment without what would point a test at the caller's world: git hooks export GIT_DIR
+ * (see rust/scripts/clean-git-env.sh), and a Captain agent's shell carries CAPTAIN_HOME.
+ */
+export function cleanEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(
+    Object.entries(env).filter(([k]) => !/^(GIT_|CAPTAIN_|RUSTFLAGS$|CARGO_TARGET_DIR$)/.test(k)),
+  );
+}
+
+/** The head of an open PR (GitHub's `GET /repos/{repo}/pulls/{n}`, unparsed) from `repo` itself. */
+export function pullHead(pr: unknown, repo: string): string {
+  const field = (o: unknown, key: string): unknown =>
+    typeof o === 'object' && o !== null ? (o as Record<string, unknown>)[key] : undefined;
+  const head = field(pr, 'head');
+  const from = String(field(field(head, 'repo'), 'full_name'));
+  // Its code would run on Luke's machine as Luke.
+  if (from !== repo)
+    throw new Error(`the PR comes from ${from}, not ${repo}: never run a fork here`);
+  return String(field(head, 'sha'));
+}
+
+/** Whether a commit's combined status (`GET /repos/{repo}/commits/{sha}/status`) has a green full check. */
+export function macCheckPassed(combined: unknown): boolean {
+  const list: unknown =
+    typeof combined === 'object' && combined !== null && 'statuses' in combined
+      ? combined.statuses
+      : undefined;
+  // The combined status holds the newest one per context.
+  return (
+    Array.isArray(list) &&
+    list.some((s: { context?: unknown; state?: unknown } | null) => {
+      return s?.context === STATUS.full && s.state === 'success';
+    })
+  );
+}

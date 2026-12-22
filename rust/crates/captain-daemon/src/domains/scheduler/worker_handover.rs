@@ -134,6 +134,10 @@ impl WorkerHandover {
         if task.intent != TaskIntent::Todo || task.archived_at.is_some() {
             return Ok(());
         }
+        // Its subtasks go on; the task is verified once they are done, so it has nothing to hand over.
+        if self.store.query(|c| c.open_work_under(&task.id))? {
+            return Ok(());
+        }
         // A main task's worker the person talks to in its terminal is a conversation: quiet turns
         // are normal there. One nobody spoke to just stopped (desktop dogfood #594: a 直接跑 task
         // sat idle for good), and so did one the person denied something (#251).

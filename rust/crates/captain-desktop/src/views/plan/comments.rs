@@ -91,6 +91,11 @@ impl PlanPage {
             Err(why) => self.notice = Some((why.to_owned(), true)),
             Ok(a) => {
                 self.run(a, cx);
+                if let Draft::SendBack(ask) = &self.drafting {
+                    // Answered: a second ⌘↵ before the page reads that must not approve the plan
+                    // just sent back. A refusal reads the page again.
+                    self.data.reviews.retain(|r| r.id != *ask);
+                }
                 input.update(cx, |s, cx| s.set_value("", window, cx));
                 if matches!(self.drafting, Draft::Reply(_)) {
                     // The thread stays open: Captain's answer lands under the reply.
@@ -174,8 +179,12 @@ impl PlanPage {
                     )
                     .children(matches!(self.drafting, Draft::SendBack(_)).then(|| {
                         parts::secondary("plan-cancel", t!("取消", "Cancel"), cx).on_click(
-                            cx.listener(|p, _, _, cx| {
+                            cx.listener(|p, _, window, cx| {
                                 p.drafting = Draft::Comment;
+                                // Dropped, as the popover's 取消 does: words left in a box that is
+                                // gone would hold back ⌘↵ with nothing to see.
+                                p.draft.update(cx, |s, cx| s.set_value("", window, cx));
+                                window.focus(&p.focus, cx);
                                 cx.notify();
                             }),
                         )

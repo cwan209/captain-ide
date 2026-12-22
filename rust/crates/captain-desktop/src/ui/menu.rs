@@ -205,7 +205,7 @@ mod attach {
                 }
                 // A letter typed into a text box inside this element is text, not a shortcut
                 // (Mac mini 12/21: `c` in a task title opened the comment box, `d` asked to delete).
-                if window.context_stack().iter().any(|c| c.contains("Input")) {
+                if crate::ui::typing::in_box(window) {
                     return;
                 }
                 if let Some(item) = keys.by_key(&ev.keystroke.key) {

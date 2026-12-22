@@ -1,0 +1,22 @@
+# A main task's worker that writes shared.txt, like other main tasks do: in a repository with no
+# PR host the second one to land conflicts with the default branch. Sent back for that, it merges
+# main, keeps both sides and hands over again, as a real worker is told to.
+- sh: |
+    set -e
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    G="git -c user.name=fake -c user.email=fake@example.com"
+    TASK=$(capi whoami --json | $J data.taskId)
+    if capi task history "$TASK" --json | grep -q 'landing: '; then
+      $G merge main >/dev/null 2>&1 || true
+      git show main:shared.txt > shared.txt
+      echo "$TASK" >> shared.txt
+      git add shared.txt
+      $G commit -q --no-edit
+    else
+      echo "$TASK" > shared.txt
+      git add -A
+      $G commit -q -m "work on $TASK"
+    fi
+    VERSION=$(capi task get "$TASK" --json | $J data.task.version)
+    capi task set "$TASK" --intent verify --expect-version "$VERSION" --json
+- stop: 'Handed over.'

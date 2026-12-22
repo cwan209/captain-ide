@@ -48,13 +48,13 @@ const LockSchema = z.object({
 });
 export type LockInfo = z.infer<typeof LockSchema>;
 
-export type Exclusive = 'desktop' | 'launchd';
+export type Exclusive = 'desktop' | 'launchd' | 'mac-check';
 
 export interface RunOptions {
   /** What runs, for `list` and the report: smoke, l1-r0, migration… */
   kind: string;
   root?: string;
-  /** Take this lock too (one such run at a time): a real window, or a launchd registration. */
+  /** Take this lock too (one such run at a time): a real window, a launchd registration, a CI check. */
   exclusive?: Exclusive[];
   /** The process that owns the slot; another process's (a shell's $$) when a script asks. */
   pid?: number;

@@ -1,0 +1,190 @@
+// The macOS half of CI, on Luke's Mac mini (Luke 12/22: GitHub had no macOS runner for hours, so it
+// runs only the Linux part). Tests one pushed commit in a checkout of its own and records the result
+// on that commit as a GitHub status, which a PR shows beside its checks:
+//
+//   node scripts/mac/check.ts 950             # a PR's head: the crates it can affect  → `mac-mini`
+//   node scripts/mac/check.ts <sha> --full    # every crate, what a release needs  → `mac-mini-full`
+//   node scripts/mac/check.ts 950 --bless     # render the screenshot baselines again; no status
+//
+// One check runs at a time (a run slot's `mac-check` lock, test/runs), first come first served, at low
+// priority and on part of the cores, because Luke works on this machine. The checkout and its build
+// (--dir, default ~/repos/captain-mac-check) stay between checks; the Mac's cleanup job deletes the build
+// once it sat idle for half an hour, and the next check compiles all of it again (11 minutes with --full).
+//
+// It runs the commit's own code as this user, so it takes commits of this repository only, never a
+// fork's PR. It kills nothing but the commands it started.
+import { execFileSync, spawn } from 'node:child_process';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { availableParallelism, homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { acquireRun } from '../../test/runs/runs.ts';
+import { RELEASE_REPO } from '../release/ci-run.ts';
+import {
+  cargoSteps,
+  cleanEnv,
+  driverProblems,
+  pullHead,
+  scopeOf,
+  STATUS,
+  type Scope,
+  type Step,
+} from './plan.ts';
+
+/** Before this commit the desktop tests opened real tabs in the browser of whoever ran them (#942). */
+const SAFE_SINCE = '951007f6';
+const STEP_LIMIT_MS = 45 * 60_000;
+
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    dir: { type: 'string', default: join(homedir(), 'repos', 'captain-mac-check') },
+    full: { type: 'boolean', default: false },
+    bless: { type: 'boolean', default: false },
+    'no-status': { type: 'boolean', default: false },
+  },
+});
+const target = positionals[0];
+if (target === undefined || positionals.length > 1)
+  throw new Error('usage: check.ts <PR number | full commit sha> [--full] [--bless] [--no-status]');
+if (process.platform !== 'darwin') throw new Error('this is the macOS check: run it on a Mac');
+
+const dir = resolve(values.dir);
+const say = (line: string) => process.stdout.write(`${new Date().toISOString()} ${line}\n`);
+const env = cleanEnv(process.env);
+const gh = (...args: string[]): unknown =>
+  JSON.parse(execFileSync('gh', ['api', ...args], { encoding: 'utf8', env })) as unknown;
+const git = (...args: string[]) =>
+  execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', env }).trim();
+
+const sha = /^\d{1,7}$/.test(target)
+  ? pullHead(gh(`repos/${RELEASE_REPO}/pulls/${target}`), RELEASE_REPO)
+  : target;
+if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`${sha}: expected a PR number or a full sha`);
+
+const context = values.full ? STATUS.full : STATUS.scoped;
+function status(state: 'pending' | 'success' | 'failure' | 'error', description: string): void {
+  if (values.bless || values['no-status']) return;
+  gh(
+    ...['-X', 'POST', `repos/${RELEASE_REPO}/statuses/${sha}`, '-f', `state=${state}`],
+    ...['-f', `context=${context}`, '-f', `description=${description.slice(0, 140)}`],
+  );
+}
+
+/** Check the commit out, refusing one GitHub has only from a fork. */
+function checkout(): void {
+  if (!existsSync(join(dir, '.git')))
+    execFileSync('git', ['clone', '--quiet', `https://github.com/${RELEASE_REPO}.git`, dir], {
+      env,
+    });
+  // Branches only: refs/pull/* would bring in forks' commits.
+  git('fetch', '--quiet', '--prune', 'origin', '+refs/heads/*:refs/remotes/origin/*');
+  if (git('branch', '-r', '--contains', sha) === '')
+    throw new Error(`${sha} is on no branch of ${RELEASE_REPO}`);
+  try {
+    git('merge-base', '--is-ancestor', SAFE_SINCE, sha);
+  } catch {
+    throw new Error(`${sha} predates ${SAFE_SINCE} (#942): merge main into it first`);
+  }
+  git('checkout', '--quiet', '--force', '--detach', sha);
+}
+
+function scope(): Scope {
+  if (values.full) return scopeOf('all');
+  const files = git('diff', '--name-only', `origin/main...${sha}`);
+  return scopeOf(
+    execFileSync('python3', ['.github/scripts/rust-scope.py'], {
+      cwd: dir,
+      env,
+      input: `${files}\n`,
+      encoding: 'utf8',
+    }).trim(),
+  );
+}
+
+/** Run one command with its output in `log`; how it ended, '' when well. */
+function run(step: Step, log: string, cwd: string): Promise<string> {
+  const out = openSync(log, 'w');
+  const stdin = step.stdin === undefined ? 'ignore' : openSync(join(dir, step.stdin), 'r');
+  // nice: the machine's owner comes first.
+  const child = spawn('nice', ['-n', '10', ...step.cmd], {
+    cwd,
+    env: { ...env, ...step.env },
+    stdio: [stdin, out, out],
+  });
+  return new Promise((done) => {
+    const limit = setTimeout(() => child.kill('SIGKILL'), STEP_LIMIT_MS);
+    const end = (why: string) => {
+      clearTimeout(limit);
+      closeSync(out);
+      if (typeof stdin === 'number') closeSync(stdin);
+      done(why);
+    };
+    child.once('error', (e) => {
+      end(e.message);
+    });
+    child.once('close', (code, signal) => {
+      end(code === 0 ? '' : `ended with ${signal ?? `code ${String(code)}`}`);
+    });
+  });
+}
+
+const slot = await acquireRun({ kind: 'mac-check', exclusive: ['mac-check'], log: say });
+const report = slot.reportDir;
+let failed: string[] = [];
+const started = Date.now();
+try {
+  status('pending', 'running on the Mac mini');
+  checkout();
+  const what = scope();
+  say(`${sha}: ${what.label}; logs and screenshots in ${report}`);
+  const jobs = Math.max(2, Math.floor(availableParallelism() / 2));
+  const steps = cargoSteps(what, { jobs, screens: join(report, 'screens'), bless: values.bless });
+  for (const step of steps) {
+    const log = join(report, `${step.name}.log`);
+    // The driver writes its screenshots and recording to the directory it runs in.
+    const cwd = step.stdin === undefined ? join(dir, 'rust') : join(report, 'real');
+    mkdirSync(cwd, { recursive: true });
+    const t = Date.now();
+    say(`${step.name}: ${step.cmd.join(' ')}`);
+    // The driver opens a real window, which other tests on this Mac do too: one at a time.
+    const window =
+      step.stdin === undefined
+        ? undefined
+        : await acquireRun({ kind: 'mac-check-window', exclusive: ['desktop'], log: say });
+    const cmd = step.cmd.map((c) => c.replace('{repo}', dir));
+    let why = await run({ ...step, cmd }, log, cwd).finally(() => window?.release());
+    if (step.stdin !== undefined && why === '')
+      why = driverProblems(readFileSync(log, 'utf8')).join('; ');
+    say(
+      `${step.name}: ${why === '' ? 'ok' : why} (${String(Math.round((Date.now() - t) / 1000))} s)`,
+    );
+    if (why !== '') {
+      failed.push(step.name);
+      process.stdout.write(`${readFileSync(log, 'utf8').split('\n').slice(-60).join('\n')}\n`);
+    }
+  }
+  if (values.bless) {
+    const patch = execFileSync(
+      'git',
+      ['-C', dir, 'diff', '--binary', '--', 'rust/crates/captain-desktop/tests/screens/macos'],
+      { env, maxBuffer: 256 * 1024 * 1024 },
+    );
+    writeFileSync(join(report, 'baselines.patch'), patch);
+    say(`look at the images, then git apply ${join(report, 'baselines.patch')} in your branch`);
+  }
+  const took = `${String(Math.round((Date.now() - started) / 60_000))} min, ${what.label}`;
+  if (failed.length === 0) status('success', `passed on the Mac mini in ${took}`);
+  else status('failure', `failed: ${failed.join(', ')} (${took})`);
+} catch (e) {
+  failed = ['setup'];
+  const why = e instanceof Error ? e.message : String(e);
+  say(`error: ${why}`);
+  status('error', why.split('\n')[0] ?? 'could not run');
+} finally {
+  await slot.release();
+}
+say(
+  failed.length === 0 ? `PASS ${sha} (${report})` : `FAIL ${sha}: ${failed.join(', ')} (${report})`,
+);
+process.exitCode = failed.length === 0 ? 0 : 1;
