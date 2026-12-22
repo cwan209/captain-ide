@@ -39,7 +39,7 @@ impl TreeView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let view = self.now(window, cx);
-        let (boxes, _) = self.boxes_now(p, window, cx);
+        let (boxes, seen) = self.boxes_now(p, window, cx);
         let area = self.area.get();
         let visible = Rect {
             x: 0.,
@@ -82,6 +82,26 @@ impl TreeView {
                 width: if hot { 2.2 } else { 1.5 } * view.scale.max(0.6),
             });
         }
+        let (mut frames, mut cards) = (Vec::new(), Vec::new());
+        for (i, item) in p.items.iter().enumerate() {
+            let r = view.on_screen(boxes[i]);
+            if !r.meets(&visible) && area.w > 0. {
+                continue;
+            }
+            // A task inside what the pointer is on belongs to it.
+            let faint = dim(i) && !(item.open && holds(p, i, &near));
+            let look = Look {
+                r,
+                scale: view.scale,
+                faint,
+                seen: seen[i],
+            };
+            if item.open {
+                frames.push(self.frame(item, &look, cx));
+            } else {
+                cards.push(self.card(item, &look, cx));
+            }
+        }
         self.drawn = p
             .items
             .iter()
@@ -98,7 +118,9 @@ impl TreeView {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::drag_start))
             .on_mouse_move(cx.listener(Self::drag_move))
             .on_click(cx.listener(Self::click_beside))
+            .children(frames)
             .child(self.lines(strokes, cx))
+            .children(cards)
             .children(dots)
     }
 
@@ -222,6 +244,28 @@ impl TreeView {
     }
 }
 
+/// How one box is drawn in this frame.
+pub(super) struct Look {
+    pub r: Rect,
+    pub scale: f32,
+    /// Not on the way to or from the task under the pointer.
+    pub faint: bool,
+    /// 0 to 1 while it appears.
+    pub seen: f32,
+}
+
+impl Look {
+    pub fn opacity(&self) -> f32 {
+        self.seen * if self.faint { 0.4 } else { 1. }
+    }
+
+    /// Text and room at the camera's scale. Half pixels only: GPUI keeps every size of a letter
+    /// it ever drew.
+    pub fn text(&self, size: f32) -> gpui_kit::Pixels {
+        px(((size * self.scale * 2.).round() / 2.).max(1.))
+    }
+}
+
 /// `l` between where its ends are now. Its lanes stand where they belong already: nobody sees them.
 fn on_screen(p: &Picture, l: &Line, boxes: &[Rect], view: &View, down: f32) -> Vec<Curve> {
     let ends = if p.items[l.to].parent == Some(l.from) {
@@ -248,6 +292,20 @@ fn through(p: &Picture, l: &Line) -> bool {
     } else {
         done(l.from)
     }
+}
+
+/// Something in `near` is inside the frame `i`.
+fn holds(p: &Picture, i: usize, near: &HashSet<usize>) -> bool {
+    near.iter().any(|&n| {
+        let mut at = p.items[n].parent;
+        while let Some(a) = at {
+            if a == i {
+                return true;
+            }
+            at = p.items[a].parent;
+        }
+        false
+    })
 }
 
 fn bounds(run: &[Curve]) -> Rect {
