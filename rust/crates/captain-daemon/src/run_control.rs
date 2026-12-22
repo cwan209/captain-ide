@@ -112,6 +112,12 @@ pub trait RunControl: Send + Sync {
         false
     }
 
+    /// Whether the run's last turn left background work running: idle, but not finished (§6.1).
+    /// Default: none.
+    fn has_background_work(&self, _run_id: &str) -> bool {
+        false
+    }
+
     /// The person answered the trust card of a run held at the trust check: start it again (#342).
     /// False when the run is not held there. Default: nothing held.
     fn start_again_after_trust<'a>(&'a self, _run_id: &'a str) -> BoxFuture<'a, bool> {

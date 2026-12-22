@@ -14,7 +14,7 @@ use super::plans::{CommentRouting, PlanCheck, PlanReviews, Reshape};
 use super::policies::{ReplyStylePolicy, TypedInputNotes};
 use super::report::Report;
 use super::scheduler::{
-    FinishedTasks, LeaderQuestions, Leaders, Scheduler, SchedulerConfig, WorkerHandover,
+    FinishedTasks, LeaderQuestions, Leaders, Scheduler, SchedulerConfig, Watchdog, WorkerHandover,
 };
 use super::system::AgentLimits;
 use super::tasks::Tasks;
@@ -43,6 +43,7 @@ pub struct TaskDomains {
     pub reshape: Arc<Reshape>,
     pub verify: Arc<Verify>,
     pub scheduler: Arc<Scheduler>,
+    pub watchdog: Arc<Watchdog>,
     pub finished: Arc<FinishedTasks>,
     pub leader_questions: Arc<LeaderQuestions>,
     pub worker_handover: Arc<WorkerHandover>,
@@ -107,6 +108,12 @@ impl TaskDomains {
             Some(Arc::clone(&worktrees)),
             SchedulerConfig::from(&rt.config),
         );
+        let watchdog = Watchdog::new(
+            Arc::clone(rt),
+            Arc::clone(store),
+            Arc::clone(&scheduler),
+            Arc::clone(&verify),
+        );
         let finished = FinishedTasks::new(Arc::clone(rt), Arc::clone(store));
         let leader_questions = LeaderQuestions::new(Arc::clone(rt), Arc::clone(store));
         let worker_handover = WorkerHandover::new(Arc::clone(rt), Arc::clone(store));
@@ -138,6 +145,7 @@ impl TaskDomains {
             reshape,
             verify,
             scheduler,
+            watchdog,
             finished,
             leader_questions,
             worker_handover,
@@ -166,6 +174,7 @@ impl TaskDomains {
             Arc::clone(&self.reshape) as Arc<dyn Domain>,
             Arc::clone(&self.verify) as Arc<dyn Domain>,
             Arc::clone(&self.scheduler) as Arc<dyn Domain>,
+            Arc::clone(&self.watchdog) as Arc<dyn Domain>,
             Arc::clone(&self.finished) as Arc<dyn Domain>,
             Arc::clone(&self.leader_questions) as Arc<dyn Domain>,
             Arc::clone(&self.worker_handover) as Arc<dyn Domain>,

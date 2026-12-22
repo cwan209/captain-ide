@@ -108,6 +108,8 @@ export interface World {
   readonly remote: string;
   /** Environment every capi call runs with (as the user unless overridden). */
   readonly env: Readonly<Record<string, string>>;
+  /** What the daemon was started with, so a check knows which features are on. */
+  readonly daemonEnv: Readonly<Record<string, string>>;
   /** `await w.cap\`task new ${title} --parent ${id}\``: literal text splits on spaces, values never do. */
   cap(strings: TemplateStringsArray, ...values: unknown[]): Promise<CapResult>;
   /** Same, with --json added; returns `data` or throws the CaptainError. */
@@ -253,6 +255,7 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
     repo,
     remote,
     env: baseEnv,
+    daemonEnv,
     capArgv,
     cap: (strings, ...values) => capArgv(tokens(strings, values)),
     async capJson<T>(strings: TemplateStringsArray, ...values: unknown[]): Promise<T> {

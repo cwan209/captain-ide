@@ -595,6 +595,10 @@ impl RunControl for RunsDomain {
         self.runs.is_follow_up(run_id)
     }
 
+    fn has_background_work(&self, run_id: &str) -> bool {
+        self.runs.had_background_work(run_id)
+    }
+
     fn is_awaiting_approval(&self, ask_id: &str) -> bool {
         self.runs.is_awaiting_approval(ask_id)
     }
