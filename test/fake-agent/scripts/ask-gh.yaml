@@ -1,0 +1,18 @@
+# Two requests to leave the sandbox: a GitHub lookup (allowed without a card), then a write.
+- permission:
+    tool: Bash
+    input:
+      {
+        command: 'gh pr view 12 --json title --comments',
+        description: Fetch PR metadata,
+        dangerouslyDisableSandbox: true,
+      }
+- permission:
+    tool: Bash
+    input:
+      {
+        command: 'gh pr view 12 && gh pr comment 12 --body hi',
+        description: Comment on the PR,
+        dangerouslyDisableSandbox: true,
+      }
+- stop: 'Done asking for permissions.'

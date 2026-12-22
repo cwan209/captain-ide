@@ -664,6 +664,11 @@ pub trait Adapter: Send + Sync {
     fn box_has_text(&self, _screen: &ScreenProbe) -> bool {
         false
     }
+    /// Whether hook `signal` asks permission for a lookup so plainly harmless that the daemon
+    /// allows it without asking the person.
+    fn asks_only_to_read(&self, _signal: &str, _payload: &Value) -> bool {
+        false
+    }
     /// What the waiting approval hook prints to hand the agent a decision.
     fn approval_reply(&self, decision: &ApprovalDecision) -> Option<String>;
     /// Drop per-run translation state once the run is over.
