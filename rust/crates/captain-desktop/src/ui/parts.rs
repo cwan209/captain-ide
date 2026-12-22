@@ -5,6 +5,7 @@
 //! otherwise), so how a button looks is decided in one place. Luke 12/21: buttons must not read as
 //! text, and a button's shortcut shows when the pointer rests on it, not in its label.
 
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::kbd::Kbd;
@@ -119,7 +120,11 @@ pub fn with_keys(
 /// The tooltip of a line that may be cut short: all of it.
 pub fn whole(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let text = text.into();
-    move |window, cx| Tooltip::new(text.clone()).build(window, cx)
+    move |window, cx| {
+        let text = text.clone();
+        Tooltip::element(move |_, _| div().id("whole-text").test_support().child(text.clone()))
+            .build(window, cx)
+    }
 }
 
 /// A bordered block on the surface colour.

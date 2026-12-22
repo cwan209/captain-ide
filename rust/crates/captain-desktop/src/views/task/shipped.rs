@@ -104,7 +104,7 @@ fn outcome(note: &str) -> Option<(String, Tone, Option<String>)> {
     if note.starts_with("There is no PR host, so Captain") {
         return Some((
             t!(
-                "没有 PR 托管，Captain 没能自己合入（详情见「等你」）",
+                "没有 PR 托管，Captain 没能自己合入（详情见「等你处理」）",
                 "No PR host, and Captain could not land it itself (see Needs you)"
             )
             .to_owned(),
@@ -127,7 +127,7 @@ fn outcome(note: &str) -> Option<(String, Tone, Option<String>)> {
         if let Some((branch, _)) = rest.split_once(", but gh could not open a PR:") {
             return Some((
                 t!(
-                    "已推送，但开 PR 失败（详情见「等你」）",
+                    "已推送，但开 PR 失败（详情见「等你处理」）",
                     "Pushed, but opening the PR failed (see Needs you)"
                 )
                 .to_owned(),
@@ -139,7 +139,11 @@ fn outcome(note: &str) -> Option<(String, Tone, Option<String>)> {
     if let Some(rest) = note.strip_prefix("Could not push ") {
         let branch = rest.split(' ').next().unwrap_or(rest);
         return Some((
-            t!("推送失败（详情见「等你」）", "Push failed (see Needs you)").to_owned(),
+            t!(
+                "推送失败（详情见「等你处理」）",
+                "Push failed (see Needs you)"
+            )
+            .to_owned(),
             Tone::NeedsYou,
             Some(branch.to_owned()),
         ));

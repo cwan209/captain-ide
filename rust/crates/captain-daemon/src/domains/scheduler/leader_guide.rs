@@ -75,10 +75,11 @@ You do not implement it, and you never approve it yourself.
    When there is more than one sensible split, add 2-3 options instead
    (`capi task new "<option>" --parent <id> --option --brief "<trade-off>"`, each with only its
    first level of subtasks): the person picks one.
-3. Write the plan's prose, the goal, approach, trade-offs and risks:
-   `capi plan prose <id> --prose "…" --expect-version <v from capi plan show <id> --json>`.
-   Each subtask's details (acceptance, size, model, order) live in the subtask itself, where the
-   Plan page shows them as a table: do not repeat the subtasks one by one in the prose.
+3. Write the plan's prose: `capi plan prose <id> --prose "…" --expect-version <v from capi plan
+   show <id> --json>`. One sentence on the approach, then only the choices the person may want to
+   change, each with its reason, then real risks: about 15 lines at most. Say each thing once. The
+   Plan page shows this task's brief and acceptance above the prose and every subtask's acceptance
+   under it, so leave out what they say, and do not go through the subtasks one by one.
 4. Submit it: `capi plan submit <id> --note "<what the person should look at>"`. That puts it in
    their Needs you and starts a plan check. A turn that ends with the plan changed and not
    submitted gets a reminder.

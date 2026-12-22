@@ -39,6 +39,12 @@ pub enum Draft {
         secs: Option<u64>,
         status: Option<String>,
     },
+    /// Written and handed in, and a plan check reads it.
+    Checking,
+    /// Its leader changes a plan that has `subtasks` already.
+    Changing {
+        subtasks: usize,
+    },
     NoPlan,
 }
 
@@ -70,7 +76,11 @@ fn draft(data: &Data, root: &Node, asked: Option<Instant>) -> Draft {
         .as_ref()
         .and_then(|id| data.runs.get(id))
         .filter(|r| r.ended_at.is_none());
-    if subtasks > 0 || review {
+    if data.plan_checking(&root.id) {
+        Draft::Checking
+    } else if subtasks > 0 && data.plan_in_work(&root.id) {
+        Draft::Changing { subtasks }
+    } else if subtasks > 0 || review {
         Draft::Ready { subtasks, review }
     } else if leader.is_some() || asked.is_some() {
         Draft::Planning {
@@ -93,7 +103,7 @@ fn planning_line(secs: Option<u64>, status: Option<&str>) -> String {
     });
     let doing = match status {
         Some("blocked") => t!(
-            "它在等你回答，看「等你」。",
+            "它在等你回答，看「等你处理」。",
             "It is waiting for your answer in Needs you. "
         ),
         Some("idle" | "done") => t!("它这一轮停下了。", "It has stopped for now. "),
@@ -106,6 +116,23 @@ fn planning_line(secs: Option<u64>, status: Option<&str>) -> String {
         since,
         doing
     )
+}
+
+/// What a draft says whose plan is there but not ready for the person: it said "written, approve
+/// it" right under "Writing plan" (Mac mini 12/22).
+fn moving_line(state: &Draft) -> Option<String> {
+    Some(match state {
+        Draft::Checking => t!(
+            "计划写好了，正在检查；检查完再请你批准。",
+            "The plan is written and being checked; you approve it after that."
+        )
+        .to_owned(),
+        Draft::Changing { subtasks } => tf!(
+            "负责人还在改计划，现在有 {subtasks} 个子任务；停下来后再请你批准。",
+            "The leader is still changing the plan ({subtasks} subtasks so far); you approve it once it stops."
+        ),
+        _ => return None,
+    })
 }
 
 /// What a draft with its plan written says.
@@ -121,7 +148,7 @@ fn ready_line(subtasks: usize, review: bool) -> String {
     };
     let next = if review {
         t!(
-            "它在「等你」里等你审阅：看过、批准后才开始运行。",
+            "它在「等你处理」里等你审阅：看过、批准后才开始运行。",
             "It waits for your review in Needs you: nothing runs until you approve it."
         )
     } else {
@@ -140,7 +167,7 @@ pub fn plan_request(root: &Node) -> Call {
         "run.start",
         json!({"taskId": root.id, "role": "leader"}),
         t!(
-            "负责人已开始写计划：写好后在「计划」页和「等你」里审",
+            "负责人已开始写计划：写好后在「计划」页和「等你处理」里审",
             "The leader is writing the plan: review it on the Plan page and in Needs you when it's done"
         ),
     )
@@ -153,10 +180,13 @@ pub fn review_bar(
     on_review: impl Fn(&mut App) + 'static,
     cx: &App,
 ) -> Option<AnyElement> {
-    let Empty::Draft(Draft::Ready { subtasks, review }) = empty else {
+    let Empty::Draft(state) = empty else {
         return None;
     };
-    let line = ready_line(*subtasks, *review);
+    let line = match state {
+        Draft::Ready { subtasks, review } => ready_line(*subtasks, *review),
+        other => moving_line(other)?,
+    };
     Some(
         h_flex()
             .id("term-draft-bar")
@@ -213,6 +243,9 @@ pub fn view(
                     ),
                 ),
                 Draft::Planning { secs, status } => (planning_line(secs, status.as_deref()), None),
+                Draft::Checking | Draft::Changing { .. } => {
+                    (moving_line(&state).unwrap_or_default(), None)
+                }
                 Draft::NoPlan => (
                     t!(
                         "这是草稿，还没有计划。先做计划，你在「计划」页批准后才会开始运行。",

@@ -501,6 +501,7 @@ fn the_plan_shows_its_open_questions_and_a_click_answers(cx: &mut TestAppContext
     };
     let led = Node {
         leader_run_id: Some("r_1".into()),
+        phase: "draft".into(),
         ..task("t_0001")
     };
     let leader = Run {
@@ -544,11 +545,60 @@ fn the_plan_shows_its_open_questions_and_a_click_answers(cx: &mut TestAppContext
             window.try_find("ask-a_0003").is_none(),
             "another task's question"
         );
+        // The button said "approve once it stops" and took the click (Mac mini 12/22).
+        window.click("plan-approve", cx);
         window.click("ask-a_0002-1", cx);
     })
     .unwrap();
     cx.run_until_parked();
+    assert!(calls(cx, &shell.store, "plan.approve").is_empty());
     let answers = calls(cx, &shell.store, "ask.answer");
     assert_eq!(answers.len(), 1);
     assert_eq!(answers[0].params["text"], "Four");
+
+    // Sent back: no review is open, and the page still says who has the plan.
+    let mut sent_back = plan();
+    sent_back.nodes[0].phase = "draft".into();
+    sent_back.reviews.clear();
+    cx.update(|cx| page.update(cx, |p, cx| p.show(sent_back, cx)));
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let bar = window.find("plan-bar");
+        let bar = bar.label().unwrap_or_default();
+        assert!(bar.contains("负责人正在写这份计划"), "{bar}");
+        assert!(window.try_find("plan-approve").is_none());
+    })
+    .unwrap();
+}
+
+/// One plan told the same thing four times over four screens (Mac mini 12/22).
+#[gpui_kit::test]
+fn the_tasks_own_brief_is_folded_and_opens_on_a_click(cx: &mut TestAppContext) {
+    let (handle, page, _) = open(cx);
+    let mut d = plan();
+    let brief = "加标签\n还要能搜\n旧文件照样能用\n写进 README\n\n";
+    if let Some(doc) = d.doc.as_mut() {
+        doc.markdown = MD.replacen("## Plan", &format!("{brief}## Plan"), 1);
+        for s in doc.sections.iter_mut().filter(|s| s.line > 0) {
+            s.line += 5;
+        }
+    }
+    cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
+    cx.run_until_parked();
+    let text = |cx: &mut TestAppContext| {
+        page.read_with(cx, |p, cx| {
+            p.doc.read(cx).rendered_text().as_str().to_string()
+        })
+    };
+    let folded = text(cx);
+    assert!(!folded.contains("旧文件照样能用"), "{folded}");
+    assert!(folded.contains("先做后端"), "{folded}");
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("plan-brief-toggle", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(text(cx).contains("旧文件照样能用"));
 }

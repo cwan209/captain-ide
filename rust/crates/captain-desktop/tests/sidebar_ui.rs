@@ -120,6 +120,43 @@ fn rows_carry_waits_progress_and_cost(cx: &mut TestAppContext) {
     });
 }
 
+/// The name's tooltip lay over the right-click menu's first entries (Mac mini 12/22).
+#[gpui_kit::test]
+fn a_right_click_takes_the_name_away_from_the_menu(cx: &mut TestAppContext) {
+    use gpui_kit::{MouseButton, MouseDownEvent, MouseMoveEvent, PlatformInput};
+    let app = support::open(cx, support::sample());
+    let settle = |cx: &mut TestAppContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+    };
+    app.window(cx, |w, cx| w.hover("task-t_root", cx));
+    settle(cx);
+    app.window(cx, |w, _| assert!(w.try_find("whole-text").is_some()));
+    app.window(cx, |w, cx| {
+        let position = w.mouse_position();
+        w.dispatch_event(
+            PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Right,
+                position,
+                click_count: 1,
+                ..Default::default()
+            }),
+            cx,
+        );
+        // The hand shakes before the menu is drawn: this started the tooltip again.
+        w.dispatch_event(
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position: position + gpui_kit::point(gpui_kit::px(1.), gpui_kit::px(0.)),
+                ..Default::default()
+            }),
+            cx,
+        );
+    });
+    settle(cx);
+    app.window(cx, |w, _| assert!(w.try_find("whole-text").is_none()));
+}
+
 #[gpui_kit::test]
 fn a_delete_that_would_lose_work_asks_first(cx: &mut TestAppContext) {
     use captain_desktop::app::routes::TaskTab;

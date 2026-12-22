@@ -21,6 +21,9 @@ use crate::{t, tf};
 
 const NAME_W: f32 = 220.0;
 const NUM_W: f32 = 110.0;
+/// The tables' columns and the gaps between them.
+const ROLES_W: f32 = NAME_W + 4.0 * NUM_W + 48.0;
+const UNUSED_W: f32 = 2.0 * NAME_W + 3.0 * NUM_W + 48.0;
 
 fn muted(text: impl Into<SharedString>, cx: &App) -> gpui_kit::Div {
     div()
@@ -31,6 +34,16 @@ fn muted(text: impl Into<SharedString>, cx: &App) -> gpui_kit::Div {
 
 fn cell(w: f32, text: impl Into<SharedString>) -> gpui_kit::Div {
     div().w(px(w)).flex_none().text_sm().child(text.into())
+}
+
+/// A table of fixed columns: a narrow window scrolls it instead of cutting the last ones off.
+fn sideways(id: &'static str, width: f32, table: AnyElement) -> AnyElement {
+    div()
+        .id(id)
+        .w_full()
+        .overflow_x_scroll()
+        .child(div().min_w(px(width)).child(table))
+        .into_any_element()
 }
 
 fn series(i: usize) -> Tone {
@@ -69,10 +82,12 @@ fn money_bar(slices: &[Slice], cx: &App) -> AnyElement {
                 .test_support()
                 .aria_label(SharedString::from(line.clone()))
                 .gap_2()
+                // The note goes under its line when the window has no room beside it.
+                .flex_wrap()
                 .items_center()
                 .child(div().size(px(10.0)).rounded_sm().bg(series(i).hsla(cx)))
                 .child(div().text_sm().child(line))
-                .child(muted(s.note.clone(), cx))
+                .child(muted(s.note.clone(), cx).max_w_full())
         }));
     v_flex().gap_2().child(bar).child(legend).into_any_element()
 }
@@ -255,7 +270,7 @@ pub fn costs(r: &Report, open: &Open, tab: &Entity<ReportTab>, cx: &App) -> Opti
         .child(heading(t!("钱花在哪", "Where the money went")))
         .child(money_bar(&slices, cx));
     if !roles.is_empty() {
-        col = col.child(role_table(&roles, cx));
+        col = col.child(sideways("report-roles", ROLES_W, role_table(&roles, cx)));
     }
     if let Some((usd, share)) = unused_total(r) {
         col = col
@@ -269,7 +284,11 @@ pub fn costs(r: &Report, open: &Open, tab: &Entity<ReportTab>, cx: &App) -> Opti
                 ),
                 cx,
             ))
-            .child(unused_table(&waste, open, tab, cx));
+            .child(sideways(
+                "report-unused",
+                UNUSED_W,
+                unused_table(&waste, open, tab, cx),
+            ));
     }
     if !run_contexts(r).is_empty() {
         col = col

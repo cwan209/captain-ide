@@ -64,6 +64,10 @@ pub struct PlanPage {
     /// Bumped by every notice, so a fading one only clears itself if nothing replaced it.
     said: u64,
     pub(super) source: bool,
+    /// The person opened the folded brief (`fold.rs`).
+    unfolded: bool,
+    /// What is folded now, in file offsets.
+    folded: Option<Range<usize>>,
     /// Lets ⌘↵ reach the page while nothing inside it has focus.
     pub(super) focus: FocusHandle,
     pub(super) store: Entity<Store>,
@@ -156,6 +160,8 @@ impl PlanPage {
             notice: None,
             said: 0,
             source: false,
+            unfolded: false,
+            folded: None,
             focus: cx.focus_handle(),
             store,
             table,
@@ -230,7 +236,11 @@ impl PlanPage {
         let data = self.data.clone();
         self.table.update(cx, |t, cx| t.set(data, cx));
         let md = self.data.doc.as_ref().map_or("", |d| d.markdown.as_str());
-        if md != self.shown {
+        let folded = (!self.unfolded)
+            .then(|| super::fold::region(&self.data))
+            .flatten();
+        if md != self.shown || folded != self.folded {
+            self.folded = folded;
             self.shown = md.to_owned();
             // Titles, briefs and acceptance are plain words; only the plan's prose is Markdown.
             let mut plain: Vec<Range<usize>> = self
@@ -245,7 +255,21 @@ impl PlanPage {
                 .collect();
             plain.sort_by_key(|r| r.start);
             self.labels = shown_plain(md, &plain);
-            let text = self.labels.text.clone();
+            if let Some(r) = &self.folded {
+                self.labels = std::mem::take(&mut self.labels).without(r);
+            }
+            let mut text = self.labels.text.clone();
+            // No plan to show: the note above says so, "no plan prose yet" said it was missing.
+            if super::model::no_plan(&self.data).is_some()
+                && self
+                    .data
+                    .doc
+                    .as_ref()
+                    .is_some_and(|d| d.prose().trim().is_empty())
+                && let Some(at) = text.rfind(super::labels::plan_heading())
+            {
+                text.truncate(at);
+            }
             self.doc.update(cx, |s, cx| s.set_text(&text, cx));
             self.pending = None;
             // The words a new comment was about may have moved; a thread finds its words again.
@@ -403,10 +427,26 @@ impl PlanPage {
         }
         if let Some(b) = super::model::bar(&self.data) {
             cx.stop_propagation();
-            if !self.checking(cx) {
+            if !self.checking(cx) && !self.reworking(cx) {
                 self.run(b.approve, cx);
             }
         }
+    }
+
+    /// Opens and closes the task's own brief; nothing while there is nothing to fold.
+    fn fold_button(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let shows = !self.source && (self.folded.is_some() || self.unfolded);
+        let label = super::fold::label(&self.data, self.unfolded);
+        shows.then(|| {
+            div().child(
+                crate::ui::parts::quiet("plan-brief-toggle", label).on_click(cx.listener(
+                    |p, _, _, cx| {
+                        p.unfolded = !p.unfolded;
+                        p.landed(cx);
+                    },
+                )),
+            )
+        })
     }
 
     fn document(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -470,6 +510,7 @@ impl PlanPage {
                             div().text_sm().text_color(Tone::Muted.hsla(cx)).child(line)
                         }),
                     )
+                    .children(self.fold_button(cx))
                     .child(
                         // Selecting and clicking highlights is for the prose; the table has its own
                         // clicks.
@@ -483,7 +524,12 @@ impl PlanPage {
                             .on_mouse_up(MouseButton::Left, cx.listener(Self::doc_up))
                             .child(body),
                     )
-                    .child(self.table.clone()),
+                    // Adding a row there would not plan a task that already ran.
+                    .children(
+                        super::model::no_plan(&self.data)
+                            .is_none()
+                            .then(|| self.table.clone()),
+                    ),
             )
             .captain_menu(
                 std::rc::Rc::new(menu),
@@ -503,8 +549,9 @@ impl PlanPage {
 }
 
 impl Render for PlanPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.paint_highlights(cx);
+        let narrow = window.viewport_size().width < gpui_kit::px(1080.);
         v_flex()
             .id("plan-page")
             .test_support()
@@ -532,7 +579,7 @@ impl Render for PlanPage {
                     .min_h_0()
                     .items_start()
                     .child(self.document(cx))
-                    .child(self.column(cx)),
+                    .children((!narrow || self.has_talk()).then(|| self.column(cx))),
             )
             .children(self.popover(cx))
     }

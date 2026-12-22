@@ -31,7 +31,7 @@ pub struct PlanNode {
 }
 
 impl PlanNode {
-    fn live(&self) -> bool {
+    pub(super) fn live(&self) -> bool {
         self.archived_at.is_none() && self.intent != "cancelled"
     }
 }

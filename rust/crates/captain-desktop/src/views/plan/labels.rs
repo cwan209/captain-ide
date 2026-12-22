@@ -19,6 +19,16 @@ const LABELS: [(&str, &str); 6] = [
     ("_No plan prose yet._", "_还没有计划说明。_"), // lang: as-is
 ];
 
+/// The heading over the plan's prose as the page shows it.
+#[must_use]
+pub fn plan_heading() -> &'static str {
+    if crate::ui::language::english() {
+        LABELS[0].0
+    } else {
+        LABELS[0].1
+    }
+}
+
 /// One swapped line: where it starts and how long it is, in the file and on the page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Swap {
@@ -166,6 +176,31 @@ impl Shown {
         map(&self.swaps, at, |s| {
             (s.src, s.src_len, s.shown, s.shown_len)
         })
+    }
+
+    /// The same page with `hide` (file offsets) left out; its bytes map to where it was.
+    #[must_use]
+    pub fn without(mut self, hide: &Range<usize>) -> Self {
+        let gone = self.range_to_shown(hide);
+        // A blank line stays, or the heading after it would join the line before.
+        self.text.replace_range(gone.clone(), "\n\n");
+        let cut = gone.len();
+        self.swaps
+            .retain(|s| s.src < hide.start || s.src >= hide.end);
+        for s in self.swaps.iter_mut().filter(|s| s.src >= hide.end) {
+            s.shown = s.shown + 2 - cut;
+        }
+        let at = self.swaps.partition_point(|s| s.src < hide.start);
+        self.swaps.insert(
+            at,
+            Swap {
+                src: hide.start,
+                src_len: hide.len(),
+                shown: gone.start,
+                shown_len: 2,
+            },
+        );
+        self
     }
 
     #[must_use]

@@ -225,8 +225,8 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
         Some((
             Evidence::Checking,
             t!(
-                "计划检查中：意见会作为评论出现在各节点上",
-                "Checking the plan: findings appear as comments on the nodes"
+                "计划检查中：意见会作为评论出现在「计划」页",
+                "Checking the plan: findings appear as comments on the Plan page"
             )
             .to_owned(),
         ))
@@ -304,6 +304,14 @@ pub fn folded(text: &str, lines: usize, chars: usize) -> String {
             .filter(|at| out.len() - at < 24)
     {
         out.truncate(at);
+    }
+    // Nor inside code: a lone tick stayed on the page ("2. 可以按 `…").
+    let last = out.lines().next_back().unwrap_or_default();
+    if last.matches('`').count() % 2 == 1
+        && let Some(at) = out.rfind('`')
+    {
+        out.truncate(at);
+        out.truncate(out.trim_end().len());
     }
     out.push('…');
     out

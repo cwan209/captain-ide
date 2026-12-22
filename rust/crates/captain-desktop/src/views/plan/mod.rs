@@ -8,6 +8,7 @@ pub mod anchor;
 pub mod data;
 pub mod edits;
 pub mod fetch;
+pub mod fold;
 pub mod labels;
 pub mod model;
 pub mod table;
