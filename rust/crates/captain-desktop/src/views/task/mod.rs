@@ -4,6 +4,7 @@
 pub mod detail;
 pub mod editor;
 pub mod forms;
+pub mod leftovers;
 pub mod links;
 pub mod menu;
 pub mod pick;
@@ -28,6 +29,8 @@ pub mod detail_view;
 pub mod empty;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod forms_view;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod leftovers_view;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod links_view;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
