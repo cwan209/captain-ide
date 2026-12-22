@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { DbBackup, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world } from '../../harness.ts';
+import { CLI_IMPL, closeAllWorlds, IMPL, realDaemonAvailable, world } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -76,6 +76,30 @@ describe.skipIf(!realDaemonAvailable())('db backup', () => {
     await expect(w.capJson`task get ${before.id}`).resolves.toBeDefined();
     await expect(w.capJson`task get ${after.id}`).rejects.toMatchObject({ code: 'not_found' });
   });
+
+  // Started empty instead, a week of daily backups would push out every good one.
+  test.skipIf(IMPL !== 'rust' || CLI_IMPL !== 'rust')(
+    'a lost database is refused, and capi says why and what to do',
+    async () => {
+      const w = await world();
+      const { backup } = await w.capJson<{ backup: DbBackup }>`db backup`;
+      await w.daemon.stop();
+      const db = join(w.home, 'captain.db');
+      rmSync(db);
+      expect((await w.cap`daemon run`).code).not.toBe(0);
+      expect(existsSync(db)).toBe(false);
+      for (const r of [await w.cap`status`, await w.cap`daemon status`, await w.cap`doctor`]) {
+        const said = r.stdout + r.stderr;
+        expect(said).toContain('is missing or empty');
+        expect(said).toContain(backup.path);
+      }
+
+      copyFileSync(backup.path, db);
+      await w.daemon.start();
+      expect((await w.cap`status`).code).toBe(0);
+      expect(existsSync(join(w.home, 'captaind.start-error'))).toBe(false);
+    },
+  );
 
   test('daily schedule: one soon after start, the next once a day has passed, oldest pruned', async () => {
     const w = await world({ env: { CAPTAIN_DB_BACKUP: '1', CAPTAIN_DB_BACKUP_KEEP: '2' } });

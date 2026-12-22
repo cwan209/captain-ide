@@ -184,6 +184,15 @@ pub fn run_checks(d: &Deps<'_>) -> Vec<Check> {
                 format!("answers but status failed: {e}"),
             )),
         }
+    } else if let Some((reason, hint)) = captain_client::start_failure(&l.home) {
+        checks.push(
+            Check::new(
+                "daemon",
+                CheckStatus::Fail,
+                format!("could not start: {reason}"),
+            )
+            .fix(hint),
+        );
     } else {
         let fix = if !d.macos {
             format!("run it in the foreground: {CLI_NAME} daemon run")

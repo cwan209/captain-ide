@@ -98,6 +98,10 @@ pub fn daemon_verb(verb: &str, ctx: &mut Ctx<'_>, g: &GlobalOpts) -> Result<i32,
                 sock.display()
             ),
         );
+        if !alive && let Some((reason, hint)) = captain_client::start_failure(&l.home) {
+            say(ctx.out, &format!("it could not start: {reason}"));
+            say(ctx.out, &hint);
+        }
         return Ok(if alive { 0 } else { 6 });
     }
     if verb == "logs" {
