@@ -24,6 +24,9 @@ use super::run_block::{self, OnRun};
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
+/// A click on a link in a message, with its destination.
+pub type OnLink = Arc<dyn Fn(&SharedString, &mut App) + Send + Sync>;
+
 /// What Captain's empty bubble says while it works.
 #[derive(Debug)]
 pub struct Thinking {
@@ -40,6 +43,7 @@ pub fn conversation(
     thinking: Option<&Thinking>,
     back: &Recall<'_>,
     on_run: &OnRun,
+    on_link: &OnLink,
     cx: &App,
 ) -> Vec<AnyElement> {
     let mut groups: Vec<(Who, Vec<AnyElement>)> = Vec::new();
@@ -47,7 +51,7 @@ pub fn conversation(
         let bubble = v_flex()
             .w_full()
             .gap_1()
-            .child(message(i, line, md, on_run, cx))
+            .child(message(i, line, md, on_run, on_link, cx))
             .children(back.under(i, line, cx))
             .into_any_element();
         match groups.last_mut() {
@@ -110,9 +114,11 @@ fn message(
     line: &Line,
     md: &Entity<TextViewState>,
     on_run: &OnRun,
+    on_link: &OnLink,
     cx: &App,
 ) -> AnyElement {
     let (variant, content) = surface(line.who, cx);
+    let on_link = Arc::clone(on_link);
     div()
         .id(SharedString::from(format!("captain-msg-{i}")))
         .test_support()
@@ -140,7 +146,12 @@ fn message(
                             rich::extensions(),
                             Arc::clone(on_run),
                         ))
-                        .image_source(rich::image_source),
+                        .image_source(rich::image_source)
+                        .on_link_click(move |url, ev, _, cx| {
+                            if !ev.is_right_click() {
+                                on_link(url, cx);
+                            }
+                        }),
                 ),
         )
         .into_any_element()
