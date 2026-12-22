@@ -12,7 +12,7 @@ use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
-/// The page's approve key (`PlanPage::key`), shown on the approve button.
+/// The page's approve key (`approve.rs`), shown on the approve button.
 const APPROVE_KEY: &str = if cfg!(target_os = "macos") {
     "cmd-enter"
 } else {
@@ -165,7 +165,9 @@ impl PlanPage {
                     "plan-approve-keys",
                     parts::primary("plan-approve", t!("批准并开始", "Approve and start"))
                         .disabled(wait)
-                        .on_click(cx.listener(move |p, _, _, cx| p.run(approve.clone(), cx))),
+                        .on_click(cx.listener(move |p, ev, _, cx| {
+                            p.approve_pressed(approve.clone(), ev, cx);
+                        })),
                     t!(
                         "批准这份计划，开始跑",
                         "Approve this plan and start the run"

@@ -15,6 +15,7 @@ use crate::app::routes::Route;
 use crate::t;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::ui::typing::sends;
 use crate::views::captain::mode;
 
 pub fn page(_route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
@@ -52,10 +53,10 @@ impl NewTaskPage {
         let sub = cx.subscribe_in(
             &description,
             window,
-            |this, _, ev: &InputEvent, window, cx| match ev {
+            |this, input, ev: &InputEvent, window, cx| match ev {
                 InputEvent::PressEnter {
                     secondary: true, ..
-                } => this.submit(window, cx),
+                } if sends(ev, input, window, cx) => this.submit(window, cx),
                 InputEvent::Change if this.empty => {
                     this.empty = false;
                     cx.notify();
