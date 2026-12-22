@@ -2,6 +2,8 @@
 //! changed files, a side-by-side diff, and a read-only file browser for a tree without a repository
 //! or for reading around a change.
 
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod grammars;
 pub mod model;
 pub mod patches;
 pub mod state;
