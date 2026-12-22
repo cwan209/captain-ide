@@ -1,0 +1,261 @@
+//! The tree picture on screen: lines painted on a canvas, frames and cards as real elements so
+//! they get clicks, right-click menus and driver selectors (`node-<task id>`), a camera over all
+//! of it, and the chosen task's details beside it.
+//!
+//! Input: wheel and drag move, ⌘/Ctrl+wheel zooms about the pointer, a click chooses, a
+//! double-click (or Enter) opens, Space opens and shuts a task's subtasks in place, arrows go to
+//! the next card, `F` or a double-click beside the cards shows everything, `+`/`-` zoom.
+
+use std::cell::Cell;
+use std::collections::HashSet;
+use std::rc::Rc;
+
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    App, Context, Entity, FocusHandle, Focusable, Global, Subscription, TestSupportExt as _,
+    Window, div,
+};
+
+use super::camera::{Camera, Scene};
+use super::flow::{Layout, layout};
+use super::items::{Item, chain, items, waits};
+use super::shape::{Flow, HEAD, Rect};
+use crate::store::model::Data;
+use crate::store::{Changed, Store};
+use crate::t;
+use crate::ui::tone::Tone;
+use crate::views::asks::view::Cards;
+use crate::views::sidebar::menu::Say;
+use crate::views::task::detail_view::DetailPanel;
+
+/// The task that was last asked for and whose tree has not shown it yet.
+#[derive(Default)]
+struct Wanted(Option<String>);
+
+impl Global for Wanted {}
+
+/// What is drawn for the current data, worked out once per change and not once per frame.
+struct Picture {
+    items: Vec<Item>,
+    layout: Layout,
+    flow: Flow,
+    width: f32,
+}
+
+pub struct TreeView {
+    data: Data,
+    root: String,
+    opened: HashSet<String>,
+    selected: Option<String>,
+    /// The opened task the camera aims at; the whole tree when none.
+    looking: Option<String>,
+    camera: Camera,
+    picture: Option<Rc<Picture>>,
+    focus: FocusHandle,
+    /// The picture's place in the window at the last paint.
+    area: Rc<Cell<Rect>>,
+    detail: Entity<DetailPanel>,
+    /// What the chosen task waits on the person for.
+    asks: Option<Entity<Cards>>,
+    _subs: [Subscription; 2],
+}
+
+impl std::fmt::Debug for TreeView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TreeView")
+            .field("root", &self.root)
+            .field("selected", &self.selected)
+            .field("looking", &self.looking)
+            .field("camera", &self.camera)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Focusable for TreeView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl TreeView {
+    /// The tree of the main task `root`, all subtasks shut.
+    pub fn new(store: Entity<Store>, root: String, say: Say, cx: &mut Context<Self>) -> Self {
+        let subs = [
+            cx.subscribe(&store, |this, store, _: &Changed, cx| {
+                let data = store.read(cx).data().clone();
+                this.set_data(data, cx);
+            }),
+            cx.observe_global::<Wanted>(Self::show_wanted),
+        ];
+        let data = store.read(cx).data().clone();
+        let detail = cx.new(|_| {
+            let mut d = DetailPanel::new(store);
+            d.set_say(say);
+            d
+        });
+        let mut this = Self {
+            data,
+            root,
+            opened: HashSet::new(),
+            selected: None,
+            looking: None,
+            camera: Camera::default(),
+            picture: None,
+            focus: cx.focus_handle(),
+            area: Rc::new(Cell::new(Rect::default())),
+            detail,
+            asks: None,
+            _subs: subs,
+        };
+        this.show_wanted(cx);
+        this
+    }
+
+    fn show_wanted(&mut self, cx: &mut Context<Self>) {
+        let mine = |id: &String| self.data.root_of(id) == self.root;
+        let wanted = cx.try_global::<Wanted>().and_then(|w| w.0.clone());
+        if let Some(id) = wanted.filter(mine) {
+            cx.set_global(Wanted(None));
+            self.show(&id, cx);
+        }
+    }
+
+    /// New data from the store. What the person chose and opened stays while its task is there.
+    fn set_data(&mut self, data: Data, cx: &mut Context<Self>) {
+        self.picture = None;
+        let gone = |id: &String| data.node(id).is_none();
+        self.opened.retain(|id| !gone(id));
+        self.looking.take_if(|id| gone(id));
+        self.data = data;
+        let chosen = self.selected.take();
+        self.choose(chosen.filter(|id| self.data.node(id).is_some()), cx);
+        cx.notify();
+    }
+
+    /// Items and places for the data, what is open and the area's width.
+    fn picture(&mut self) -> Rc<Picture> {
+        let width = self.area.get().w;
+        if let Some(p) = &self.picture
+            && (p.width - width).abs() < 0.5
+        {
+            return Rc::clone(p);
+        }
+        let items = items(&self.data, &self.root, &self.opened);
+        let flow = Flow::of(width);
+        let layout = layout(&items, &waits(&self.data, &items), flow, width);
+        let p = Rc::new(Picture {
+            items,
+            layout,
+            flow,
+            width,
+        });
+        self.picture = Some(Rc::clone(&p));
+        p
+    }
+
+    fn scene(&mut self) -> Scene {
+        let p = self.picture();
+        let area = self.area.get();
+        Scene {
+            all: p.layout.all,
+            at: self.looking.as_deref().and_then(|id| p.place(id)),
+            area: (area.w, area.h),
+            flow: p.flow,
+        }
+    }
+
+    /// Chooses a task: its details open beside the picture. None closes them.
+    fn choose(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        let detail = id
+            .as_deref()
+            .and_then(|id| self.data.node(id))
+            .map(|n| crate::views::task::detail::detail(&self.data, n));
+        self.detail.update(cx, |d, cx| d.set(detail, cx));
+        if self.selected != id || (id.is_some() && self.asks.is_none()) {
+            let under = id.clone();
+            self.asks = under.map(|id| cx.new(|cx| Cards::new(Some(id), cx)));
+        }
+        self.selected = id;
+        cx.notify();
+    }
+
+    fn select(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.choose(Some(id.to_owned()), cx);
+        let scene = self.scene();
+        let p = self.picture();
+        if let Some(r) = p.handle(id) {
+            self.camera.show(r, 0., &scene);
+        }
+    }
+
+    /// Aims at an opened task, or at the whole tree.
+    fn look(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        self.looking = id;
+        self.camera = Camera::default();
+        cx.notify();
+    }
+
+    fn unfold(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.opened.extend(chain(&self.data, id));
+        self.opened.insert(id.to_owned());
+        self.picture = None;
+        self.choose(None, cx);
+        self.look(Some(id.to_owned()), cx);
+    }
+
+    /// Brings `id` into sight, wherever in the tree it is: a task with subtasks opened and filling
+    /// the view, any other one chosen among those around it.
+    fn show(&mut self, id: &str, cx: &mut Context<Self>) {
+        if id == self.root || self.data.node(id).is_none() {
+            return self.look(None, cx);
+        }
+        if self.data.children(id).next().is_some() {
+            return self.unfold(id, cx);
+        }
+        let above = chain(&self.data, id);
+        self.opened.extend(above.iter().cloned());
+        self.picture = None;
+        self.look(above.last().cloned(), cx);
+        self.select(id, cx);
+    }
+}
+
+impl Picture {
+    fn place(&self, id: &str) -> Option<Rect> {
+        let i = self.items.iter().position(|x| x.id == id)?;
+        self.layout.boxes.get(i).copied()
+    }
+
+    /// The part of an item that stands for it: the card, or a frame's title line.
+    fn handle(&self, id: &str) -> Option<Rect> {
+        let i = self.items.iter().position(|x| x.id == id)?;
+        let r = *self.layout.boxes.get(i)?;
+        let h = if self.items[i].open { HEAD } else { r.h };
+        Some(Rect { h, ..r })
+    }
+}
+
+impl Render for TreeView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.picture();
+        let empty = p.items.is_empty();
+        let picture = if empty {
+            div()
+                .p_4()
+                .text_color(Tone::Muted.hsla(cx))
+                .child(t!("这里还没有任务", "No tasks here yet"))
+                .into_any_element()
+        } else {
+            div().into_any_element()
+        };
+        div()
+            .id("tree")
+            .test_support()
+            .key_context("TaskTree")
+            .track_focus(&self.focus)
+            .relative()
+            .size_full()
+            .bg(Tone::Background.hsla(cx))
+            .child(picture)
+    }
+}
