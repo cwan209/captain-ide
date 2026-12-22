@@ -47,11 +47,10 @@ use crate::views::asks::view::Cards;
 use crate::views::code::view::CodeView;
 use crate::views::plan::PlanPage;
 use crate::views::report::page::ReportTab;
-use crate::views::settings::browser;
 use crate::views::sidebar::menu::Say;
 use crate::views::trial::page::TrialPage;
 
-#[path = "tab_bar.rs"]
+mod notice;
 mod tab_bar;
 
 /// The page for a `Route::Task` (registered in `app/pages.rs`).
@@ -85,9 +84,6 @@ fn agent_hint() -> &'static str {
         "Type here to send to Claude (several lines are fine): Enter sends, ⇧Enter for a new line"
     )
 }
-
-/// How long a success notice stays in the tab bar.
-const NOTICE_FOR: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// The run state before the daemon has started the agent's process.
 const QUEUED: &str = "queued";
@@ -470,35 +466,6 @@ impl TaskPage {
                 this.notice = Some((text.into(), tone));
                 cx.notify();
                 this.fade_notice(cx);
-            });
-        })
-        .detach();
-    }
-
-    /// How a pick on the detail title's menu went, on the notice line.
-    pub(super) fn say(&mut self, text: String, failed: bool, cx: &mut Context<Self>) {
-        let tone = if failed { Tone::NeedsYou } else { Tone::Muted };
-        self.notice = Some((text.into(), tone));
-        cx.notify();
-        self.fade_notice(cx);
-    }
-
-    /// A success notice goes after a while: left up, it read as the task's state long after
-    /// the fact (#631). A failure stays until the next action.
-    fn fade_notice(&self, cx: &mut Context<Self>) {
-        let Some((text, Tone::Muted)) = self.notice.clone() else {
-            return;
-        };
-        if browser::is_pending(&text) {
-            return;
-        }
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(NOTICE_FOR).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.notice.as_ref().is_some_and(|(t, _)| *t == text) {
-                    this.notice = None;
-                    cx.notify();
-                }
             });
         })
         .detach();

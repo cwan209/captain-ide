@@ -86,6 +86,12 @@ pub struct Ask {
     pub options: Vec<String>,
 }
 
+/// What the daemon writes when a worker stopped twice without handing its task over (#623).
+pub const NO_HANDOVER: &str =
+    " ended its turn twice without handing the task over or asking anything.";
+/// The same when the worker set its task blocked itself.
+pub const WORKER_BLOCKED: &str = " set the task blocked: it could not finish it.";
+
 impl Ask {
     /// A run that was working when captaind stopped and carried on after the restart (#592): the
     /// daemon still opens an ask for it, but the person has nothing to do. A run that did not come
@@ -95,6 +101,13 @@ impl Ask {
         self.kind == "interrupted"
             && self.body.contains(" was resumed as ")
             && !self.body.contains("background processes are gone")
+    }
+
+    /// The daemon's ask about a worker that set its task blocked, or stopped twice without handing
+    /// it over (`scheduler/worker_handover.rs`).
+    #[must_use]
+    pub fn worker_stopped(&self) -> bool {
+        self.body.contains(WORKER_BLOCKED) || self.body.contains(NO_HANDOVER)
     }
 }
 
@@ -325,9 +338,30 @@ impl Data {
     }
 
     /// Every ask waiting on the person, tree by tree, then the ones outside any tree. Notes
-    /// ([`Ask::is_note`]) are left out: nothing waits on the person there.
+    /// ([`Ask::is_note`]) are left out: nothing waits on the person there. So is a stopped worker
+    /// whose task has a failed check open: that card says it too ([`Self::stopped_after`]).
     pub fn asks(&self) -> impl Iterator<Item = &Ask> {
-        self.all_asks().filter(|a| !a.is_note())
+        self.all_asks()
+            .filter(|a| !a.is_note() && !self.told_by_failed_check(a))
+    }
+
+    fn told_by_failed_check(&self, a: &Ask) -> bool {
+        a.worker_stopped()
+            && self
+                .all_asks()
+                .any(|f| f.kind == "verify_fail" && f.task_id == a.task_id)
+    }
+
+    /// The ask about the worker that stopped after the failed check `a`. One failed check gave two
+    /// red cards with seven buttons between them (Mac mini 12/22); its card carries both.
+    #[must_use]
+    pub fn stopped_after(&self, a: &Ask) -> Option<&Ask> {
+        (a.kind == "verify_fail" && a.task_id.is_some())
+            .then(|| {
+                self.all_asks()
+                    .find(|s| s.worker_stopped() && s.task_id == a.task_id)
+            })
+            .flatten()
     }
 
     /// The open asks that only tell the person something, in the same order as [`Self::asks`].
@@ -335,7 +369,8 @@ impl Data {
         self.all_asks().filter(|a| a.is_note())
     }
 
-    fn all_asks(&self) -> impl Iterator<Item = &Ask> {
+    /// Every open ask routed to the person, shown on a card of its own or not.
+    pub fn all_asks(&self) -> impl Iterator<Item = &Ask> {
         self.ask_trees
             .iter()
             .flat_map(|t| t.asks.iter())

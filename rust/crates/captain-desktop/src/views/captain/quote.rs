@@ -18,6 +18,12 @@ use crate::{t, tf};
 /// Longest quoted line, in characters: enough for Captain to know which message it is.
 const MAX_CHARS: usize = 160;
 
+/// A quote this long says which message it is.
+const ENOUGH_CHARS: usize = 24;
+
+/// How far back a cut goes to keep a word whole.
+const WORD_CHARS: usize = 20;
+
 /// Who said it, as Captain reads it: "You" there would be Captain itself. Every language's, for a
 /// message can come back to the box after a switch.
 const NAMES: [&str; 3] = ["Captain", "我", "Me"]; // lang: as-is
@@ -35,29 +41,32 @@ pub fn quote(line: &Line) -> Option<String> {
     excerpt(&line.text).map(|e| format!("> {name}: {e}"))
 }
 
-/// The first line that says something, its links whole.
+/// The first line that says something, its links whole; with the next ones when it is only a few
+/// words, for "Two things:" does not say which message it is.
 fn excerpt(text: &str) -> Option<String> {
     let (words, images) = attach::pictures(text);
     let said = |l: &&str| !l.is_empty() && !l.starts_with("```");
     let lines: Vec<&str> = words.lines().map(str::trim).filter(said).collect();
     // A reply's own quote is what it answers, not what it says.
     let at = lines.iter().position(|l| !l.starts_with('>')).unwrap_or(0);
-    let Some(own) = lines.get(at) else {
-        return images.first().map(|i| format!("🖼 {}", i.name));
-    };
-    let start = own.trim_start_matches(['#', '>', ' ']);
-    let start = ["- ", "* ", "+ "]
-        .iter()
-        .find_map(|b| start.strip_prefix(b))
-        .unwrap_or(start)
-        // A link to the image, not the image again.
-        .replace("![", "[");
+    let mut start = String::new();
+    let mut used = at;
+    for line in lines.iter().skip(at).map(|l| clean(l)) {
+        if start.chars().count() >= ENOUGH_CHARS {
+            break;
+        }
+        if !start.is_empty() && !line.is_empty() {
+            start.push(' ');
+        }
+        start.push_str(&line);
+        used += 1;
+    }
     if start.is_empty() {
-        return None;
+        return images.first().map(|i| format!("🖼 {}", i.name));
     }
     let end = cut_at(&start);
     let mut out = start[..end].trim_end().to_owned();
-    if end < start.len() || lines.len() > at + 1 || !images.is_empty() {
+    if end < start.len() || lines.len() > used || !images.is_empty() {
         for mark in ["`", "**"] {
             if out.matches(mark).count() % 2 == 1 {
                 out.push_str(mark);
@@ -68,20 +77,34 @@ fn excerpt(text: &str) -> Option<String> {
     Some(out)
 }
 
-/// Where to cut the line: after [`MAX_CHARS`], or after the link that is there.
+/// A line without the marks that make it a heading, a quote or a list item.
+fn clean(line: &str) -> String {
+    let line = line.trim_start_matches(['#', '>', ' ']);
+    let bullet = ["- ", "* ", "+ "].iter().find_map(|b| line.strip_prefix(b));
+    // A link to an image, not the image again.
+    bullet.unwrap_or(line).replace("![", "[")
+}
+
+/// Where to cut the line: after [`MAX_CHARS`], before the word or after the link that is there.
 fn cut_at(line: &str) -> usize {
     let Some((end, _)) = line.char_indices().nth(MAX_CHARS) else {
         return line.len();
     };
+    let word = line[..end]
+        .char_indices()
+        .rev()
+        .take(WORD_CHARS)
+        .find(|(_, c)| c.is_whitespace())
+        .map_or(end, |(i, _)| i);
     let Some(open) = line[..end].rfind('[') else {
-        return end;
+        return word;
     };
     let tail = &line[open..];
     let close = tail
         .find("](")
         .filter(|mid| tail.find(']') == Some(*mid))
         .and_then(|mid| tail[mid..].find(')').map(|e| open + mid + e + 1));
-    close.map_or(end, |c| c.max(end))
+    close.filter(|c| *c >= end).unwrap_or(word)
 }
 
 /// The message with its quote on top.
@@ -179,10 +202,6 @@ pub fn button(i: usize, line: &Line, group: SharedString, on: &OnQuote, cx: &App
                 cx,
             )
             .xsmall()
-            .tooltip(t!(
-                "引用这条，写在你的下一条消息上面",
-                "Quote this above your next message"
-            ))
             .on_click(move |_, window, cx| on(&line, window, cx)),
         )
         .into_any_element()
@@ -238,7 +257,7 @@ mod tests {
     fn a_quote_says_who_and_the_first_line_that_says_something() {
         let captain = |t: &str| of(Who::Captain, t).unwrap_or_default();
         assert_eq!(captain("Done."), "> Captain: Done.");
-        assert_eq!(captain("## Plan\n\n- a\n- b"), "> Captain: Plan…");
+        assert_eq!(captain("## Plan\n\n- a\n- b"), "> Captain: Plan a b");
         assert_eq!(captain("```sh\nls\n```"), "> Captain: ls");
         assert_eq!(of(Who::You, "你好").unwrap_or_default(), "> 我: 你好");
         // A reply that quotes is quoted by its own words.
@@ -253,8 +272,12 @@ mod tests {
         let link = "[Fix login](captain://task/t_1a2b3c4d)";
         let cut = |t: String| excerpt(&t).unwrap_or_default();
         assert_eq!(cut(format!("{x}{link} and more")), format!("{x}{link}…"));
-        assert_eq!(cut(format!("{x}[1] {x}")), format!("{x}[1] x…"));
-        assert_eq!(cut(format!("{x} **bold** more")), format!("{x} **bo**…"));
+        assert_eq!(cut(format!("{x}[1] {x}")), format!("{x}[1]…"));
+        assert_eq!(cut(format!("{x} **bold** more")), format!("{x}…"));
+        assert_eq!(
+            cut(format!("**{}bold** x", "word ".repeat(31))),
+            format!("**{}word**…", "word ".repeat(30))
+        );
         assert_eq!(cut("字".repeat(200)), format!("{}…", "字".repeat(160)));
     }
 

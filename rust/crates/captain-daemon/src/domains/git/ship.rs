@@ -29,8 +29,10 @@ use crate::events::Committed;
 use crate::run_control::short_id;
 use crate::runtime::Runtime;
 use crate::store::Store;
+use units::Base;
 
 mod open_pr;
+mod units;
 
 static PR_URL: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+").ok());
@@ -90,12 +92,17 @@ impl ShipTrees {
     }
 
     pub async fn ship(&self, root_id: &str) -> Result<Option<String>, CaptainError> {
-        let mode = auto_pr(&self.rt.config);
+        let mut mode = auto_pr(&self.rt.config);
+        let task = self.store.query(|c| c.task_get(root_id))?.task.task;
+        let unit = self.worktrees.is_pr_unit(&task)?;
+        // `off` stops the PR nobody asked for; a plan with one per subtask asked.
+        if unit && mode == PullRequestMode::Off && self.rt.config.flag("CAPTAIN_AUTO_PR") {
+            mode = PullRequestMode::Draft;
+        }
         if mode == PullRequestMode::Off {
             return Ok(None);
         }
-        let task = self.store.query(|c| c.task_get(root_id))?.task.task;
-        if task.parent_id.is_some() || task.intent != TaskIntent::Done {
+        if (task.parent_id.is_some() && !unit) || task.intent != TaskIntent::Done {
             return Ok(None);
         }
         let passed = self
@@ -117,7 +124,7 @@ impl ShipTrees {
         {
             return Ok(None);
         }
-        let out = self.push(&task, &rec.repo, mode).await;
+        let out = self.send(&task, &rec.repo, mode).await;
         self.in_flight
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -133,8 +140,7 @@ impl ShipTrees {
     ) -> Result<Option<String>, CaptainError> {
         let repo_p = Path::new(repo);
         let branch = branch_of(&task.id);
-        let default = self.worktrees.default_ref(repo_p).await;
-        let base = default.strip_prefix("refs/heads/").unwrap_or(&default);
+        let base = &self.worktrees.default_branch(repo_p).await;
         if !self.has_commits(repo_p, &branch, base).await {
             self.note(
                 &task.id,
@@ -150,7 +156,11 @@ impl ShipTrees {
             self.ask(task, &why)?;
             return Ok(None);
         }
-        self.open_pr(task, repo_p, &branch, base, mode).await
+        let base = Base {
+            branch: base.to_owned(),
+            ..Base::default()
+        };
+        self.open_pr(task, repo_p, &branch, &base, mode).await
     }
 
     async fn has_commits(&self, repo_p: &Path, branch: &str, base: &str) -> bool {
@@ -218,7 +228,7 @@ impl ShipTrees {
         task: &Task,
         repo_p: &Path,
         branch: &str,
-        base: &str,
+        base: &Base,
         mode: PullRequestMode,
     ) -> Result<Option<String>, CaptainError> {
         if let Some(known) = self.pr_of(repo_p, branch, "all").await {
@@ -229,10 +239,10 @@ impl ShipTrees {
             record_pr(&self.store, &task.id, &known);
             return Ok(Some(known));
         }
-        let body = self.body(task)?;
+        let body = format!("{}{}", base.note(), self.body(task)?);
         let new = NewPr {
             branch,
-            base,
+            base: &base.branch,
             title: &task.title,
             body: &body,
             draft: mode == PullRequestMode::Draft,
@@ -248,7 +258,11 @@ impl ShipTrees {
                         &task.id,
                         format!("Pushed {branch} to origin, a local repository: no PR to open."),
                     )?;
-                    self.landed(task, land(&self.worktrees, repo_p, branch, base).await)?;
+                    // A subtask lands with its whole tree.
+                    if task.parent_id.is_none() {
+                        let landing = land(&self.worktrees, repo_p, branch, &base.branch).await;
+                        self.landed(task, landing)?;
+                    }
                     return Ok(None);
                 }
                 self.ask(

@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, SharedString, TestSupportExt as _, div};
+use gpui_kit::{Context, SharedString, div};
 
 use super::TaskPage;
 use crate::app::nav;
@@ -51,17 +51,7 @@ impl TaskPage {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .children(self.notice.clone().map(|(text, tone)| {
-                        div()
-                            .id("task-notice")
-                            .test_support()
-                            .aria_label(text.clone())
-                            .px_2()
-                            .text_xs()
-                            .truncate()
-                            .text_color(tone.hsla(cx))
-                            .child(text)
-                    })),
+                    .children(self.notice_line(cx)),
             )
             .children(self.stop_button(&sel, cx))
             .child(

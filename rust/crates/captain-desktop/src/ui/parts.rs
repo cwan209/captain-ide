@@ -5,14 +5,16 @@
 //! otherwise), so how a button looks is decided in one place. Luke 12/21: buttons must not read as
 //! text, and a button's shortcut shows when the pointer rests on it, not in its label.
 
+use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Div, ElementId, Keystroke, SharedString, Stateful, div};
+use gpui_kit::{App, ClickEvent, Div, ElementId, Keystroke, SharedString, Stateful, Window, div};
 
 use super::tone::Tone;
+use crate::t;
 
 /// The one main action of an area (批准并开始, 发送): filled.
 pub fn primary(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
@@ -49,6 +51,31 @@ pub fn choice(
         secondary(id, label, cx)
     };
     b.aria_selected(on)
+}
+
+/// A page's outcome line. A failure stays until something replaces it, so it gets a ✕ (Luke
+/// 12/22: one sat in the sidebar with no way to close it); a success fades by itself and has none.
+pub fn closable(
+    id: &'static str,
+    line: impl IntoElement,
+    failed: bool,
+    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Div {
+    h_flex()
+        .w_full()
+        .items_start()
+        .gap_1()
+        .child(div().flex_1().min_w_0().child(line))
+        .when(failed, |d| {
+            d.child(
+                secondary(SharedString::from(format!("{id}-close")), "✕", cx)
+                    .xsmall()
+                    .flex_none()
+                    .tooltip(t!("关掉这条提示", "Dismiss"))
+                    .on_click(on_close),
+            )
+        })
 }
 
 /// Not an action but a place: a tab or a breadcrumb, where the row itself says "click me". Never

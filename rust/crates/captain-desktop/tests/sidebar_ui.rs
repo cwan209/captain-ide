@@ -182,3 +182,31 @@ fn a_delete_that_would_lose_work_asks_first(cx: &mut TestAppContext) {
         );
     });
 }
+
+#[gpui_kit::test]
+fn a_failure_can_be_closed_and_goes_with_its_task(cx: &mut TestAppContext) {
+    use captain_protocol::{CaptainError, ErrorCode};
+    let app = support::open(cx, support::sample());
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(|_, _| Err(CaptainError::new(ErrorCode::Conflict, "busy")));
+        });
+    });
+    let fail = |cx: &mut TestAppContext| {
+        app.window(cx, |w, cx| w.right_click("task-t_b", cx));
+        app.window(cx, |w, cx| support::click_label(w, "启动运行", cx));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(60));
+        cx.run_until_parked();
+        app.window(cx, |w, _| assert!(w.try_find("sidebar-notice").is_some()));
+    };
+    fail(cx);
+    app.window(cx, |w, cx| w.click("sidebar-notice-close", cx));
+    app.window(cx, |w, _| assert!(w.try_find("sidebar-notice").is_none()));
+    fail(cx);
+    // Archived or deleted, from here or anywhere else.
+    let mut data = support::sample();
+    data.nodes.retain(|n| n.id != "t_b");
+    app.set_data(cx, data);
+    app.window(cx, |w, _| assert!(w.try_find("sidebar-notice").is_none()));
+}

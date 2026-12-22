@@ -1,4 +1,4 @@
-//! Draws a Mermaid flowchart in a Markdown document: ```` ```mermaid ```` code blocks become a
+//! Draws Mermaid diagrams in a Markdown document: ```` ```mermaid ```` code blocks become a
 //! custom block whose text is still the code (so the page's text and comment offsets don't move
 //! and select-all copies the source). A block that does not parse stays a code block.
 
@@ -8,25 +8,29 @@ use gpui_kit::base::text::{
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Hsla, PathBuilder, Pixels, Point, SharedString, TestSupportExt as _, TextRun,
-    Window, canvas, div, point, px,
+    AnyElement, App, Hsla, PathBuilder, Pixels, Point, SharedString, TextRun, Window, canvas, div,
+    point, px,
 };
 
 use super::compound::layout;
+use super::fit::{Fit, Picture, scale, unit};
 use super::layout::{Placed, Rect};
-use super::parse::{Edge, Graph, Shape, Stroke, parse};
+use super::parse::{Dir, Edge, Graph, Shape, Stroke, parse};
+use super::sequence_view;
 use crate::ui::tone::Tone;
 
 const NAME: &str = "mermaid";
-const FONT: f32 = 12.;
-const LINE: f32 = 16.;
-const LABEL_FONT: f32 = 11.;
+pub(super) const FONT: f32 = 12.;
+pub(super) const LINE: f32 = 16.;
+pub(super) const LABEL_FONT: f32 = 11.;
 const ARROW: f32 = 8.;
 
 /// Adds the diagram block to `ext`.
 #[must_use]
 pub fn with_diagrams(ext: MarkdownExtensions) -> MarkdownExtensions {
-    ext.block_parser(read).block_renderer(NAME, draw)
+    ext.block_parser(read)
+        .block_renderer(NAME, draw)
+        .block_renderer(sequence_view::NAME, sequence_view::draw)
 }
 
 fn read(node: &mdast::Node, cx: &MarkdownParseContext<'_>) -> Option<MarkdownNode> {
@@ -36,19 +40,50 @@ fn read(node: &mdast::Node, cx: &MarkdownParseContext<'_>) -> Option<MarkdownNod
     if !code.lang.as_deref()?.trim().eq_ignore_ascii_case(NAME) {
         return None;
     }
-    let graph = parse(&code.value).ok()?;
     let source = cx.node_source(node).unwrap_or(&code.value).to_owned();
-    Some(
-        MarkdownNode::new(NAME, graph)
-            .text(code.value.clone())
-            .markdown(source),
-    )
+    let node = match parse(&code.value) {
+        Ok(graph) => MarkdownNode::new(NAME, graph),
+        Err(_) => MarkdownNode::new(
+            sequence_view::NAME,
+            super::sequence::parse(&code.value).ok()?,
+        ),
+    };
+    Some(node.text(code.value.clone()).markdown(source))
 }
 
 fn draw(node: &MarkdownNode, window: &mut Window, cx: &mut App) -> AnyElement {
     let Some(graph) = node.data::<Graph>() else {
         return div().into_any_element();
     };
+    let mut pictures = vec![picture(graph, window, cx)];
+    // A row of boxes that is too wide for a narrow panel still fits as a column.
+    let turned = match graph.dir {
+        Dir::Right => Some(Dir::Down),
+        Dir::Left => Some(Dir::Up),
+        Dir::Down | Dir::Up => None,
+    };
+    if let Some(dir) = turned {
+        let graph = Graph {
+            dir,
+            ..graph.clone()
+        };
+        pictures.push(picture(&graph, window, cx));
+    }
+    show(node, pictures, window, cx)
+}
+
+/// Puts a diagram in the document; its id tells it from the others there.
+pub(super) fn show(
+    node: &MarkdownNode,
+    pictures: Vec<Picture>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let start = node.source_range().map_or(0, |r| r.start);
+    Fit::new(format!("diagram-{start}"), pictures, window, cx).into_any_element()
+}
+
+fn picture(graph: &Graph, window: &Window, cx: &App) -> Picture {
     let sizes: Vec<(f32, f32)> = graph
         .nodes
         .iter()
@@ -65,10 +100,6 @@ fn draw(node: &MarkdownNode, window: &mut Window, cx: &mut App) -> AnyElement {
         })
         .collect();
     let placed = layout(graph, &sizes, &labels);
-    let id = SharedString::from(format!(
-        "diagram-{}",
-        node.source_range().map_or(0, |r| r.start)
-    ));
     let colours = Colours::of(cx);
     let frames = graph
         .groups
@@ -84,51 +115,25 @@ fn draw(node: &MarkdownNode, window: &mut Window, cx: &mut App) -> AnyElement {
         graph.edges.iter().zip(&placed.labels).filter_map(|(e, r)| {
             Some(tag(e.label.as_deref()?, (*r)?, &colours).into_any_element())
         });
-    let lines = lines(graph, &placed, &colours);
-    // Wheel scrolling stays vertical for the page; only a sideways swipe moves a wide diagram,
-    // and it does not also scroll the page.
-    div()
-        .id(id)
-        .test_support()
-        .w_full()
-        .flex()
-        .overflow_x_scroll()
-        .restrict_scroll_to_axis()
-        .on_scroll(|ev, _, cx| {
-            let d = ev.delta.pixel_delta(px(LINE));
-            if d.x.abs() > d.y.abs() {
-                cx.stop_propagation();
-            }
-        })
-        .py_2()
-        .child(
-            div()
-                .id("diagram-canvas")
-                .test_support()
-                .relative()
-                .flex_none()
-                .mx_auto()
-                .w(px(placed.width))
-                .h(px(placed.height))
-                .children(frames)
-                .child(lines)
-                .children(boxes)
-                .children(tags),
-        )
-        .into_any_element()
+    let lines = lines(graph, &placed, &colours).into_any_element();
+    Picture {
+        width: placed.width,
+        height: placed.height,
+        parts: frames.chain([lines]).chain(boxes).chain(tags).collect(),
+    }
 }
 
 #[derive(Clone, Copy)]
-struct Colours {
-    text: Hsla,
-    muted: Hsla,
-    border: Hsla,
-    surface: Hsla,
-    background: Hsla,
+pub(super) struct Colours {
+    pub text: Hsla,
+    pub muted: Hsla,
+    pub border: Hsla,
+    pub surface: Hsla,
+    pub background: Hsla,
 }
 
 impl Colours {
-    fn of(cx: &App) -> Self {
+    pub fn of(cx: &App) -> Self {
         Self {
             text: Tone::Text.hsla(cx),
             muted: Tone::Muted.hsla(cx),
@@ -139,7 +144,7 @@ impl Colours {
     }
 }
 
-fn measure(text: &str, size: f32, window: &Window) -> f32 {
+pub(super) fn measure(text: &str, size: f32, window: &Window) -> f32 {
     let font = window.text_style().font();
     let run = TextRun {
         len: text.len(),
@@ -178,13 +183,13 @@ fn box_size(shape: Shape, label: &[String], window: &Window) -> (f32, f32) {
     }
 }
 
-fn place(r: Rect) -> gpui_kit::Div {
+pub(super) fn place(r: Rect) -> gpui_kit::Div {
     div()
         .absolute()
-        .left(px(r.x))
-        .top(px(r.y))
-        .w(px(r.w))
-        .h(px(r.h))
+        .left(unit(r.x))
+        .top(unit(r.y))
+        .w(unit(r.w))
+        .h(unit(r.h))
 }
 
 fn frame(title: &str, r: Rect, c: &Colours) -> impl IntoElement {
@@ -196,7 +201,7 @@ fn frame(title: &str, r: Rect, c: &Colours) -> impl IntoElement {
         .bg(c.surface.opacity(0.35))
         .px_2()
         .pt_0p5()
-        .text_size(px(LABEL_FONT))
+        .text_size(unit(LABEL_FONT))
         .text_color(c.muted)
         .child(SharedString::from(title.to_owned()))
 }
@@ -206,8 +211,8 @@ fn node_box(shape: Shape, label: &[String], r: Rect, c: &Colours) -> impl IntoEl
         .size_full()
         .items_center()
         .justify_center()
-        .text_size(px(FONT))
-        .line_height(px(LINE))
+        .text_size(unit(FONT))
+        .line_height(unit(LINE))
         .text_color(c.text)
         .children(label.iter().map(|l| {
             div()
@@ -244,7 +249,7 @@ fn tag(text: &str, r: Rect, c: &Colours) -> impl IntoElement {
         .justify_center()
         .rounded(px(3.))
         .bg(c.background)
-        .text_size(px(LABEL_FONT))
+        .text_size(unit(LABEL_FONT))
         .text_color(c.muted)
         .whitespace_nowrap()
         .child(SharedString::from(text.to_owned()))
@@ -268,7 +273,8 @@ fn lines(graph: &Graph, placed: &Placed, c: &Colours) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, (), window, _| {
-            let at = |(x, y): (f32, f32)| bounds.origin + point(px(x), px(y));
+            let k = scale(window);
+            let at = |(x, y): (f32, f32)| bounds.origin + point(px(x * k), px(y * k));
             for (e, pts) in &edges {
                 paint_edge(e, pts, &at, c.muted, window);
             }
@@ -315,7 +321,7 @@ fn polygon(shape: Shape, r: Rect) -> Option<Vec<(f32, f32)>> {
     }
 }
 
-fn paint_edge(
+pub(super) fn paint_edge(
     e: &Edge,
     pts: &[(f32, f32)],
     at: &dyn Fn((f32, f32)) -> Point<Pixels>,

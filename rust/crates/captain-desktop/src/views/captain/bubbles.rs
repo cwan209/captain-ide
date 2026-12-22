@@ -16,7 +16,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Entity, ObjectFit, SharedString, TestSupportExt as _, base::text::TextView,
+    AnyElement, App, Entity, ObjectFit, SharedString, StyleRefinement, TestSupportExt as _,
+    base::text::{TextView, TextViewStyle, editor_host::RenderContext},
     div, img, px, relative,
 };
 
@@ -131,9 +132,17 @@ fn hover_group(i: usize) -> SharedString {
     SharedString::from(format!("captain-msg-group-{i}"))
 }
 
+/// The theme's quote line is its border colour, near black on a dark bubble (Mac mini 12/22).
+fn text_style(cx: &App) -> TextViewStyle {
+    RenderContext::from_app(cx)
+        .style()
+        .clone()
+        .with_blockquote_style(StyleRefinement::default().border_color(Tone::Muted.hsla(cx)))
+}
+
 /// Under a bubble: its time at the sender's edge, 引用 next to it.
 fn foot(who: Who, time: AnyElement, quote: AnyElement) -> AnyElement {
-    let row = h_flex().w_full().px_1().gap_2();
+    let row = h_flex().w_full().px_1().pt_1().gap_2();
     match who {
         Who::You => row.justify_end().child(quote).child(time),
         Who::Captain => row.child(time).child(quote),
@@ -196,6 +205,7 @@ fn message(
                 .when(!words.is_empty(), |b| {
                     b.child(
                         TextView::new(md)
+                            .style(text_style(cx))
                             .markdown_extensions(with_diagrams(run_block::extend(
                                 rich::extensions(),
                                 Arc::clone(on_run),

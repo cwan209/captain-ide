@@ -1,0 +1,329 @@
+//! Trees with one PR per subtask (`Task.pr_per_subtask`, protocol 1.41; Luke 12/22). Each direct
+//! subtask of the top-level task is a unit with its own PR, so its branch must hold its own work
+//! and nothing else: it starts from the default branch, or from the branch of the unit it waits for
+//! (a stacked PR), never from the parent's branch, which collects every finished subtask. Deeper
+//! subtasks still merge into their unit as in any tree. Finished units are merged into the
+//! top-level task's branch too, which is never pushed: the leader and the last check see the
+//! whole there.
+
+use std::path::Path;
+
+use captain_core::{Task, TaskIntent};
+use captain_protocol::{CaptainError, ErrorCode};
+
+use super::pin::refs;
+use super::{Worktrees, branch_of, internal};
+use crate::domains::git::land::has_no_origin;
+
+impl Worktrees {
+    /// `task` has its own PR because its tree opens one per subtask.
+    pub fn is_pr_unit(&self, task: &Task) -> Result<bool, CaptainError> {
+        let Some(parent) = &task.parent_id else {
+            return Ok(false);
+        };
+        let parent = self.task(parent)?;
+        Ok(parent.parent_id.is_none() && parent.pr_per_subtask == Some(true))
+    }
+
+    /// The units `unit` waits for that its PR stacks on, nearest first; one that another of them
+    /// already contains is left out.
+    pub async fn stacked_on(&self, repo: &Path, unit: &Task) -> Result<Vec<Task>, CaptainError> {
+        let mut found: Vec<Task> = Vec::new();
+        for id in self.store().query(|c| c.task_get(&unit.id))?.blockers {
+            // A task waiting for something inside another unit waits for that unit's branch.
+            let mut at = self.task(&id)?;
+            while at.parent_id.is_some() && at.parent_id != unit.parent_id {
+                at = self.task(at.parent_id.as_deref().unwrap_or_default())?;
+            }
+            if at.parent_id == unit.parent_id
+                && at.id != unit.id
+                && at.intent != TaskIntent::Cancelled
+                && !found.iter().any(|t| t.id == at.id)
+                && self.branch_exists(repo, &branch_of(&at.id)).await
+            {
+                found.push(at);
+            }
+        }
+        let mut out = Vec::new();
+        for t in &found {
+            let mut inside = false;
+            for other in found.iter().filter(|o| o.id != t.id) {
+                inside |= self
+                    .contains(repo, &branch_of(&other.id), &branch_of(&t.id))
+                    .await
+                    // Two branches at the same commit contain each other: keep the first.
+                    && (!self
+                        .contains(repo, &branch_of(&t.id), &branch_of(&other.id))
+                        .await
+                        || out.iter().any(|o: &Task| o.id == other.id));
+            }
+            if !inside {
+                out.push(t.clone());
+            }
+        }
+        Ok(out)
+    }
+
+    /// `branch` has every commit of `other`.
+    async fn contains(&self, repo: &Path, branch: &str, other: &str) -> bool {
+        let (b, o) = (
+            format!("refs/heads/{branch}"),
+            format!("refs/heads/{other}"),
+        );
+        self.raw(repo, &["merge-base", "--is-ancestor", &o, &b])
+            .await
+            .code
+            == 0
+    }
+
+    /// The commit a unit's branch starts at; `None` when `task` is cut like any other. A
+    /// repository with nowhere to open PRs lands the whole tree at once, so its subtasks build on
+    /// each other.
+    pub(super) async fn unit_cut(
+        &self,
+        repo: &Path,
+        task: &Task,
+    ) -> Result<Option<String>, CaptainError> {
+        if !self.is_pr_unit(task)? || has_no_origin(self, repo).await {
+            return Ok(None);
+        }
+        let mut on = self.stacked_on(repo, task).await?.into_iter();
+        let Some(first) = on.next() else {
+            return self.default_sha(repo).await.map(Some);
+        };
+        let start = format!("refs/heads/{}", branch_of(&first.id));
+        let mut sha = self.g(repo, &["rev-parse", &start]).await?;
+        for other in on {
+            sha = self
+                .merged_commit(repo, &sha, &branch_of(&other.id))
+                .await?;
+        }
+        Ok(Some(sha))
+    }
+
+    /// A merge of `branch` into `sha` that no branch points at yet, made without a working tree:
+    /// the unit's own worktree does not exist before its branch does.
+    async fn merged_commit(
+        &self,
+        repo: &Path,
+        sha: &str,
+        branch: &str,
+    ) -> Result<String, CaptainError> {
+        let other = format!("refs/heads/{branch}");
+        let merge = [
+            "merge-tree",
+            "--write-tree",
+            "--name-only",
+            "--no-messages",
+            sha,
+            &other,
+        ];
+        let r = self.raw(repo, &merge).await;
+        let mut lines = r.stdout.lines();
+        let tree = lines.next().unwrap_or_default();
+        match r.code {
+            0 => {}
+            1 => {
+                let files: Vec<&str> = lines.filter(|l| !l.is_empty()).collect();
+                return Err(CaptainError::new(
+                    ErrorCode::Conflict,
+                    format!(
+                        "this task waits for several subtasks whose branches conflict: {branch} does not merge ({})",
+                        files.join(", ")
+                    ),
+                )
+                .with_hint(
+                    "put those subtasks in order (`capi task block <first> <second>`), then reopen the second and tell its worker to merge the first one's branch",
+                ));
+            }
+            _ => {
+                return Err(internal(format!(
+                    "git merge-tree failed ({}): {}",
+                    r.code,
+                    r.stderr.trim()
+                )));
+            }
+        }
+        let message = format!("Merge {branch}");
+        let mut args = self.ident(repo).await;
+        args.extend(
+            ["commit-tree", tree, "-p", sha, "-p", &other, "-m", &message].map(str::to_owned),
+        );
+        self.g(repo, &refs(&args)).await
+    }
+
+    /// The default branch's plain name, as a PR's base.
+    pub async fn default_branch(&self, repo: &Path) -> String {
+        let full = self.default_ref(repo).await;
+        full.strip_prefix("refs/heads/").unwrap_or(&full).to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use captain_core::domains::tasks::AddDepParams;
+    use serde_json::json;
+
+    use super::*;
+    use crate::domains::git::worktrees::WorktreeDeps;
+    use crate::store::Store;
+    use crate::testkit::{commit_file, create, init_repo, runtime_at, set_intent, sh_git, store};
+
+    struct Tree {
+        _dir: tempfile::TempDir,
+        repo: PathBuf,
+        store: Arc<Store>,
+        worktrees: Arc<Worktrees>,
+        root: Task,
+    }
+
+    impl Tree {
+        fn new(origin: bool) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let repo = dir.path().join("ws");
+            init_repo(&repo);
+            if origin {
+                let url = "https://github.com/acme/app.git";
+                sh_git(&repo, &["remote", "add", "origin", url]);
+            }
+            let rt = runtime_at(&dir.path().join("home"));
+            let store = store(&rt);
+            let worktrees = Worktrees::new(WorktreeDeps {
+                store: Arc::clone(&store),
+                workspace: repo.clone(),
+                worktrees_dir: dir.path().join("home/worktrees"),
+                git_env: None,
+                on_removed: None,
+                integration: None,
+            });
+            let root = create(&store, json!({"title": "root", "prPerSubtask": true}));
+            Self {
+                _dir: dir,
+                repo,
+                store,
+                worktrees,
+                root,
+            }
+        }
+
+        fn task(&self, title: &str, parent: &Task, after: &[&Task]) -> Task {
+            let t = create(&self.store, json!({"title": title, "parentId": parent.id}));
+            for b in after {
+                let dep = AddDepParams {
+                    blocker_id: b.id.clone(),
+                    blocked_id: t.id.clone(),
+                };
+                self.store
+                    .command_as("user", |c, ctx| c.task_add_dep(ctx, &dep))
+                    .unwrap();
+            }
+            t
+        }
+
+        /// Runs the task: its worktree, one file, done. Returns the files it was cut with.
+        async fn work(&self, t: &Task, file: &str, text: &str) -> Vec<String> {
+            let w = self.worktrees.ensure(&t.id).await.unwrap();
+            let had = files(Path::new(&w.path));
+            assert_eq!(
+                sh_git(Path::new(&w.path), &["rev-parse", "HEAD"]),
+                w.base_sha
+            );
+            commit_file(Path::new(&w.path), file, text);
+            set_intent(&self.store, &t.id, TaskIntent::Done);
+            had
+        }
+
+        async fn below(&self, t: &Task) -> Vec<String> {
+            let on = self.worktrees.stacked_on(&self.repo, t).await.unwrap();
+            on.into_iter().map(|t| t.title).collect()
+        }
+    }
+
+    fn files(dir: &Path) -> Vec<String> {
+        sh_git(dir, &["ls-files", "*.txt"])
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_unit_starts_from_what_it_waits_for_and_nothing_else() {
+        let tree = Tree::new(true);
+        let a = tree.task("a", &tree.root, &[]);
+        let b = tree.task("b", &tree.root, &[]);
+        let c = tree.task("c", &tree.root, &[&a, &b]);
+        let d = tree.task("d", &tree.root, &[&a, &c]);
+        assert!(tree.work(&a, "a.txt", "a\n").await.is_empty());
+        // The leader's branch has a by now; b's PR must not.
+        assert!(
+            tree.worktrees
+                .integrate(&tree.root.id)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(tree.work(&b, "b.txt", "b\n").await.is_empty());
+        assert_eq!(tree.work(&c, "c.txt", "c\n").await, ["a.txt", "b.txt"]);
+        // c already contains a.
+        assert_eq!(tree.below(&d).await, ["c"]);
+        assert_eq!(
+            tree.work(&d, "d.txt", "d\n").await,
+            ["a.txt", "b.txt", "c.txt"]
+        );
+        // All of it still comes together on the top-level task's branch.
+        assert!(
+            tree.worktrees
+                .integrate(&tree.root.id)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let root = tree.worktrees.ensure(&tree.root.id).await.unwrap();
+        assert_eq!(files(Path::new(&root.path)).len(), 4);
+    }
+
+    #[tokio::test]
+    async fn work_inside_a_unit_builds_on_it_and_waits_for_the_other_unit() {
+        let tree = Tree::new(true);
+        let a = tree.task("a", &tree.root, &[]);
+        let inner = tree.task("inner", &a, &[]);
+        assert!(!tree.worktrees.is_pr_unit(&inner).unwrap());
+        assert!(!tree.worktrees.is_pr_unit(&tree.root).unwrap());
+        assert!(tree.work(&inner, "inner.txt", "i\n").await.is_empty());
+        tree.worktrees.integrate(&a.id).await.unwrap();
+        let b = tree.task("b", &tree.root, &[&inner]);
+        assert_eq!(tree.below(&b).await, ["a"]);
+        assert_eq!(tree.work(&b, "b.txt", "b\n").await, ["inner.txt"]);
+    }
+
+    #[tokio::test]
+    async fn conflicting_blockers_refuse_the_cut_and_leave_nothing_behind() {
+        let tree = Tree::new(true);
+        let a = tree.task("a", &tree.root, &[]);
+        let b = tree.task("b", &tree.root, &[]);
+        let c = tree.task("c", &tree.root, &[&a, &b]);
+        tree.work(&a, "same.txt", "a\n").await;
+        tree.work(&b, "same.txt", "b\n").await;
+        let e = tree.worktrees.ensure(&c.id).await.unwrap_err();
+        assert_eq!(e.code(), ErrorCode::Conflict);
+        assert!(e.to_string().contains("same.txt"), "{e}");
+        assert!(
+            !tree
+                .worktrees
+                .branch_exists(&tree.repo, &branch_of(&c.id))
+                .await
+        );
+    }
+
+    #[tokio::test]
+    async fn with_no_origin_subtasks_build_on_each_other_as_ever() {
+        let tree = Tree::new(false);
+        let a = tree.task("a", &tree.root, &[]);
+        let b = tree.task("b", &tree.root, &[]);
+        tree.work(&a, "a.txt", "a\n").await;
+        assert_eq!(tree.work(&b, "b.txt", "b\n").await, ["a.txt"]);
+    }
+}

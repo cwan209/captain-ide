@@ -14,6 +14,7 @@ use crate::store::Store;
 use crate::tf;
 use crate::ui::tone::Tone;
 use crate::ui::{open_path, paths};
+use crate::views::status::Status;
 use crate::views::task::links::{Artifact, parse};
 
 #[derive(Debug, Default)]
@@ -33,13 +34,15 @@ impl Links {
         chat: impl Iterator<Item = &'a str>,
         cx: &App,
     ) -> bool {
-        let nodes = &store.read(cx).data().nodes;
+        let data = store.read(cx).data();
+        let nodes = &data.nodes;
         let mut known = Known::new(nodes.iter().map(|n| (n.id.as_str(), n.title.as_str())));
         for url in &self.prs {
             known.read_addresses(url);
         }
         for n in nodes {
             known.read_addresses(&n.brief);
+            known.stands(&n.id, Status::of(data, n).shape());
         }
         for text in chat {
             known.read_addresses(text);

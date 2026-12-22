@@ -101,3 +101,23 @@ fn a_task_link_survives_any_title_and_gives_its_id_back() {
     assert_eq!(full_id("t_1a2b3c4d", [A, B].into_iter()), Some(A));
     assert_eq!(full_id("t_1a2b3c4d", [A, "t_ff1a2b3c4d"].into_iter()), None);
 }
+
+#[test]
+fn a_task_link_says_how_its_task_stands() {
+    let mut known = known();
+    known.stands(A, "✓");
+    let show = |text: &str| sanitize(text, &known);
+    assert_eq!(
+        show("Fix login and [the page](captain://task/t_1a2b3c4d), [other](https://a.b)"),
+        format!(
+            "[✓ Fix login](captain://task/{A}) and [✓ the page](captain://task/t_1a2b3c4d), [other](https://a.b)"
+        )
+    );
+    // Not known, or in a code block: as written.
+    for text in [
+        "[gone](captain://task/t_0000dead)",
+        "```\n[x](captain://task/t_1a2b3c4d)\n```",
+    ] {
+        assert_eq!(show(text), text);
+    }
+}

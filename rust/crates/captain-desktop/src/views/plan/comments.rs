@@ -188,18 +188,27 @@ impl PlanPage {
     pub(super) fn notice_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (text, error) = self.notice.as_ref()?;
         Some(
-            div()
-                .id("plan-notice")
-                .test_support()
-                .aria_label(SharedString::from(text.clone()))
-                .text_xs()
-                .text_color(if *error {
-                    Tone::NeedsYou.hsla(cx)
-                } else {
-                    Tone::Muted.hsla(cx)
-                })
-                .child(text.clone())
-                .into_any_element(),
+            parts::closable(
+                "plan-notice",
+                div()
+                    .id("plan-notice")
+                    .test_support()
+                    .aria_label(SharedString::from(text.clone()))
+                    .text_xs()
+                    .text_color(if *error {
+                        Tone::NeedsYou.hsla(cx)
+                    } else {
+                        Tone::Muted.hsla(cx)
+                    })
+                    .child(text.clone()),
+                *error,
+                cx.listener(|this, _, _, cx| {
+                    this.notice = None;
+                    cx.notify();
+                }),
+                cx,
+            )
+            .into_any_element(),
         )
     }
 

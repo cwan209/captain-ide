@@ -3,18 +3,26 @@
 //! `capi ask`; this is the mechanical net (#173): a leader turn that ends on a question, with no
 //! open ask of its own for the person, files its last message as a question to the person. The
 //! answer goes back to the leader like any answered ask.
+//!
+//! A leader writing a plan is told first to ask properly: one card per question, with answers to
+//! click, and only what it cannot settle itself (Luke 12/22: two questions stood only in the
+//! terminal, repeated turn after turn, beside a plan he could approve without seeing them). Its
+//! words are filed as they are only when its next turn leaves them unasked.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
-use captain_adapters::AgentEvent;
-use captain_core::{AskKind, AskListParams, AskState, CreateAskParams, RunRole, TaskIntent};
+use captain_adapters::{AgentEvent, Origin};
+use captain_core::{
+    Ask, AskKind, AskListParams, AskState, CreateAskParams, Run, RunRole, TaskIntent,
+};
 use captain_protocol::CaptainError;
 use regex::Regex;
 use serde_json::Value;
 
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
+use crate::domains::plans::planner;
 use crate::domains::text::clip;
 use crate::events::Committed;
 use crate::run_control::{AgentEventMsg, short_id};
@@ -28,6 +36,8 @@ struct State {
     /// same thing twice, and the copy stayed open after the person answered the first (Mac mini
     /// 12/17).
     routed: HashMap<String, HashSet<String>>,
+    /// What a planning leader asked in its terminal, by run, while it is told to ask on cards.
+    told: HashMap<String, String>,
     subs: Vec<Subscription>,
 }
 
@@ -52,11 +62,17 @@ impl LeaderQuestions {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn on_committed(&self, batch: &Committed) {
+    /// Bus listener, under the store lock: returns the asks the person closed without an answer.
+    fn on_committed(&self, batch: &Committed) -> Vec<String> {
+        let mut closed = Vec::new();
         for e in batch.0.iter() {
             let j = &e.json;
             let actor = j.get("actor").and_then(Value::as_str).unwrap_or_default();
-            if j.get("type").and_then(Value::as_str) != Some("ask.routed") {
+            let kind = j.get("type").and_then(Value::as_str);
+            if kind == Some("ask.dismissed") && actor == "user" {
+                closed.push(e.entity_id.clone());
+            }
+            if kind != Some("ask.routed") {
                 continue;
             }
             let Some(run_id) = actor.strip_prefix("run:") else {
@@ -76,16 +92,37 @@ impl LeaderQuestions {
                 .or_default()
                 .insert(e.entity_id.clone());
         }
+        closed
     }
 
-    pub fn on_turn_ended(&self, run_id: &str, text: &str) -> Result<(), CaptainError> {
-        let run = self.store.query(|c| c.run_get(run_id))?.run;
-        let Some(task_id) = run.task_id.as_deref() else {
+    /// A question the person closed unanswered: without a word the leader keeps waiting for it,
+    /// and asks again.
+    async fn on_closed(&self, ask_id: &str) -> Result<(), CaptainError> {
+        let ask = self.store.query(|c| c.ask_get(ask_id))?.ask;
+        let Some(run_id) = ask.author.strip_prefix("run:") else {
             return Ok(());
         };
-        if run.role != RunRole::Leader || !asks_the_person(text) {
+        if ask.kind != AskKind::Question {
             return Ok(());
         }
+        let run = self.store.query(|c| c.run_get(run_id))?.run;
+        if run.role != RunRole::Leader || !run.state.is_live() {
+            return Ok(());
+        }
+        let text = format!(
+            "[Captain] The person closed your question {} without an answer:\n{}\nSettle it yourself with the choice you think best, say in the plan or the task what you chose, and do not ask it again.",
+            short_id(&ask.id),
+            clip(ask.body.trim(), 400)
+        );
+        self.rt
+            .run_control()
+            .send_to_run(&run.id, &text, Origin::System)
+            .await
+            .map(|_| ())
+    }
+
+    /// The run's own asks still open with the person.
+    fn open_with_person(&self, run: &Run) -> Result<Vec<Ask>, CaptainError> {
         let author = format!("run:{}", run.id);
         let handed = self.lock().routed.get(&run.id).cloned().unwrap_or_default();
         let open = self.store.query(|c| {
@@ -95,13 +132,65 @@ impl LeaderQuestions {
                 ..AskListParams::default()
             })
         })?;
-        if open
+        Ok(open
             .items
-            .iter()
-            .any(|a| a.route_to == "user" && (a.author == author || handed.contains(&a.id)))
-        {
+            .into_iter()
+            .filter(|a| a.route_to == "user" && (a.author == author || handed.contains(&a.id)))
+            .collect())
+    }
+
+    pub async fn on_turn_ended(&self, run_id: &str, text: &str) -> Result<(), CaptainError> {
+        let run = self.store.query(|c| c.run_get(run_id))?.run;
+        let Some(task_id) = run.task_id.as_deref() else {
+            return Ok(());
+        };
+        if run.role != RunRole::Leader {
             return Ok(());
         }
+        let told = self.lock().told.remove(&run.id);
+        let (reviews, others): (Vec<Ask>, Vec<Ask>) = self
+            .open_with_person(&run)?
+            .into_iter()
+            .partition(|a| a.kind == AskKind::PlanReview);
+        if !others.is_empty() {
+            return Ok(());
+        }
+        // The plan it submitted is a card already, and says nothing about its other questions.
+        let asks = if reviews.is_empty() {
+            asks_the_person(text)
+        } else {
+            asks_beyond_approval(text)
+        };
+        if let Some(before) = told {
+            if settled(text) {
+                return Ok(());
+            }
+            return self.file(&run, task_id, if asks { text } else { &before });
+        }
+        if !asks {
+            return Ok(());
+        }
+        let planning =
+            self.store.query(|c| planner(c, task_id))?.as_deref() == Some(run.id.as_str());
+        if !planning {
+            return self.file(&run, task_id, text);
+        }
+        self.lock().told.insert(run.id.clone(), text.to_owned());
+        let sent = self
+            .rt
+            .run_control()
+            .send_to_run(&run.id, &ask_on_cards(task_id), Origin::System)
+            .await;
+        if let Err(err) = sent {
+            tracing::warn!(run = run.id, error = %err, "could not tell a leader to ask on cards");
+            self.lock().told.remove(&run.id);
+            return self.file(&run, task_id, text);
+        }
+        Ok(())
+    }
+
+    /// Files what the leader said as a question to the person.
+    fn file(&self, run: &Run, task_id: &str, text: &str) -> Result<(), CaptainError> {
         let task = self.store.query(|c| c.task_get(task_id))?.task.task;
         // A tree already finished has nothing to wait on; its last words are not a question
         // (#177).
@@ -124,7 +213,7 @@ impl LeaderQuestions {
         };
         let ask = self
             .store
-            .command_as(&author, |c, ctx| c.ask_create(ctx, &p))?;
+            .command_as(&format!("run:{}", run.id), |c, ctx| c.ask_create(ctx, &p))?;
         tracing::info!(
             run = run.id,
             ask = ask.ask.id,
@@ -132,6 +221,23 @@ impl LeaderQuestions {
         );
         Ok(())
     }
+}
+
+/// What a planning leader answers when it needs nothing from the person after all.
+const SETTLED: &str = "settled";
+
+fn settled(text: &str) -> bool {
+    text.lines().any(|l| {
+        l.trim_matches(|c: char| !c.is_alphanumeric())
+            .eq_ignore_ascii_case(SETTLED)
+    })
+}
+
+fn ask_on_cards(task_id: &str) -> String {
+    let id = short_id(task_id);
+    format!(
+        "[questions not asked] Your turn ended on a question to the person, but only in this terminal: they do not read it, and could approve the plan without seeing the question. Go through your questions. Settle yourself every one you can: choose, and write the choice and why in the plan's prose. For each one that changes the plan and only the person can answer, run `capi ask create \"<question>\" --task-id {id} --route-to user --options \"<answer 1>\" --options \"<answer 2>\"`: one question per command, in words that make sense without this terminal, with two to four short answers. Then end your turn without repeating them. If none is left, reply \"{SETTLED}\" on a line of its own."
+    )
 }
 
 // A request to the person, not a word that also turns up in status reports: bare 批准
@@ -239,6 +345,22 @@ pub fn asks_the_person(text: &str) -> bool {
     decision && !negated
 }
 
+/// Words about approving the plan, which its own review card asks already.
+static APPROVAL: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"(?i)approv|批准|审批|审阅").ok());
+
+/// [`asks_the_person`] while the leader's plan waits for review: a question of its own, not the
+/// approval again.
+#[must_use]
+pub fn asks_beyond_approval(text: &str) -> bool {
+    let trimmed = text.trim();
+    let last = paragraphs(trimmed).last().copied().unwrap_or_default();
+    let rest: String = sentences(last)
+        .filter(|s| !APPROVAL.as_ref().is_some_and(|r| r.is_match(s)))
+        .collect();
+    asks_the_person(&rest)
+}
+
 /// `text.split(/\n\s*\n/)`.
 fn paragraphs(text: &str) -> Vec<&str> {
     static SPLIT: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\n\s*\n").ok());
@@ -258,7 +380,16 @@ impl Domain for LeaderQuestions {
 
     fn start(self: Arc<Self>) -> BoxFuture<'static, Result<(), CaptainError>> {
         let me = Arc::clone(&self);
-        let on_commit = self.rt.bus.on(move |b: &Committed| me.on_committed(b));
+        let on_commit = self.rt.bus.on(move |b: &Committed| {
+            for id in me.on_committed(b) {
+                let me = Arc::clone(&me);
+                tokio::spawn(async move {
+                    if let Err(err) = me.on_closed(&id).await {
+                        tracing::warn!(ask = id, error = %err, "could not tell a leader its question was closed");
+                    }
+                });
+            }
+        });
         let me = Arc::clone(&self);
         let on_event = self.rt.bus.on(move |m: &AgentEventMsg| {
             let AgentEvent::TurnEnded {
@@ -271,7 +402,7 @@ impl Domain for LeaderQuestions {
             let me = Arc::clone(&me);
             let (run_id, text) = (m.run_id.clone(), text.clone());
             tokio::spawn(async move {
-                if let Err(err) = me.on_turn_ended(&run_id, &text) {
+                if let Err(err) = me.on_turn_ended(&run_id, &text).await {
                     tracing::warn!(run = run_id, error = %err, "could not check a leader turn for a question");
                 }
             });
@@ -287,54 +418,5 @@ impl Domain for LeaderQuestions {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn questions_and_requests_but_not_reports() {
-        assert!(asks_the_person("Done with step 1.\n\nShould I merge it?"));
-        assert!(asks_the_person("需要你确认一下方案"));
-        assert!(asks_the_person("Please approve the two drafts."));
-        assert!(!asks_the_person(
-            "Which one? I asked earlier.\n\nAll done now."
-        ));
-        assert!(!asks_the_person("新建并批准了两个子任务"));
-        assert!(!asks_the_person("交给你决定的事已经转交"));
-        assert!(!asks_the_person("不需要你处理"));
-        assert!(!asks_the_person("在需要你决定时转交给你"));
-        assert!(asks_the_person("现在需要你决定用哪个库"));
-        assert!(!asks_the_person(
-            "Nothing needs you; let me know if you want changes."
-        ));
-        assert!(!asks_the_person(
-            "I will ask if you need to decide, let me know"
-        ));
-    }
-
-    #[test]
-    fn a_relayed_status_or_an_offer_to_go_on_asks_nothing() {
-        // The lead passing on a worker's progress, ending on an offer (Mac mini 12/19).
-        assert!(!asks_the_person(
-            "worker 汇报：参数解析写完了，测试在跑。\n\n要我继续盯着吗？"
-        ));
-        assert!(!asks_the_person(
-            "Tests pass on the worker's branch. Shall I continue?"
-        ));
-        assert!(!asks_the_person("Step 2 is done. Anything else?"));
-        // The worker's own question, quoted: the lead answers those itself or routes them.
-        assert!(!asks_the_person(
-            "worker 说：「用 clap 还是手写解析？」我让它用 clap。"
-        ));
-        assert!(!asks_the_person(
-            "Worker update:\n> Should I add a CHANGELOG?\nTold it yes."
-        ));
-        // A real question to the person still counts, next to an offer too.
-        assert!(asks_the_person(
-            "要加一个子任务补 CHANGELOG，还是去掉这条要求？"
-        ));
-        assert!(asks_the_person(
-            "Should I merge it, or wait for review? Shall I continue?"
-        ));
-        assert!(asks_the_person("参数解析写完了。要不要也支持 --json？"));
-    }
-}
+#[path = "leader_questions_tests.rs"]
+mod tests;
