@@ -304,6 +304,16 @@ pub(super) async fn published(
     note
 }
 
+/// Starts the history entry of a landing: `published`, as a task's log shows it.
+pub(super) const LANDED_NOTE: &str = "note: No PR host: merged ";
+
+/// The default branch before and after the landing a history entry tells of; the second shortened.
+pub(super) fn landing_of(note: &str) -> Option<(&str, &str)> {
+    let (_, after) = note.strip_prefix(LANDED_NOTE)?.split_once(" → ")?;
+    let (_, before) = after.split_once(" was ")?;
+    Some((before.split(';').next()?, after.get(..7)?))
+}
+
 fn short(sha: &str) -> &str {
     sha.get(..7).unwrap_or(sha)
 }

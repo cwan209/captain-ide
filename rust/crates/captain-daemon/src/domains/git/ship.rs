@@ -37,6 +37,8 @@ mod again;
 mod cards;
 mod landing;
 mod open_pr;
+#[cfg(test)]
+mod own_work_tests;
 mod retry;
 mod rewritten;
 mod stack;
