@@ -127,10 +127,10 @@ describe.skipIf(IMPL === 'ts' || !realDaemonAvailable())(
       await until('the stacked PR to follow', async () =>
         (await notes(w, c.id)).some((x) => x.includes('The PR below was merged')),
       );
-      const edits = (w.github?.calls() ?? []).filter((x) => x[0] === 'pr' && x[1] === 'edit');
+      const edits = (w.github?.calls() ?? []).filter((x) => x[2] === 'PATCH');
       expect(edits).toHaveLength(1);
-      expect(edits[0]?.[2]).toMatch(new RegExp(`/pull/${n(c)}$`));
-      expect(flag(edits[0] ?? [], '--base')).toBe('main');
+      expect(edits[0]?.[3]).toBe(`repos/acme/app/pulls/${n(c)}`);
+      expect(flag(edits[0] ?? [], '-f')).toBe('base=main');
       git('fetch', '-q');
       expect(git('diff', '--name-only', 'origin/main', `origin/captain/${c.id}`).trim()).toBe(
         `${c.id}.txt`,

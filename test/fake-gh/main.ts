@@ -51,6 +51,8 @@ function main(): number {
   }
   if (args[0] === 'pr') return pr(args, stateFile, state);
   if (args[0] === 'repo' && args[1] === 'create') return repoCreate(args, stateFile, state.viewer);
+  // A PR's base changed: recorded in the calls, which is what the tests look at.
+  if (args[0] === 'api' && args[2] === 'PATCH' && args[4] === '-f') return 0;
   if (args[0] !== 'api' || args[1] !== 'graphql') {
     process.stderr.write(`fake gh: unsupported command: ${args.join(' ')}\n`);
     return 1;
@@ -115,8 +117,6 @@ function pr(
     process.stdout.write(`${url(number)}\n`);
     return 0;
   }
-  // `pr edit <url> --base <branch>`: recorded in the calls, which is what the tests look at.
-  if (args[1] === 'edit' && flag(args, '--base') !== undefined) return 0;
   process.stderr.write(`fake gh: unsupported command: ${args.join(' ')}\n`);
   return 1;
 }

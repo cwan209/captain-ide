@@ -104,7 +104,12 @@ impl ShipTrees {
             return self.ask(task, &why);
         }
         let base = self.base_of(task, repo_p).await?.branch;
-        let edit = ["pr", "edit", url, "--base", &base];
+        // Not `gh pr edit`: older versions also ask for Projects (classic), which GitHub removed,
+        // and fail after that whatever they were told to change.
+        let path = url.trim_start_matches("https://github.com/");
+        let path = format!("repos/{}", path.replace("/pull/", "/pulls/"));
+        let field = format!("base={base}");
+        let edit = ["api", "-X", "PATCH", &path, "-f", &field, "--silent"];
         let r = Box::pin(run_gh(&edit, &self.gh(repo_p))).await;
         if r.code != 0 {
             return self.ask(
