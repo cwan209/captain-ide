@@ -114,7 +114,14 @@ impl Integration {
     }
 
     async fn on_problem(&self, p: MergeProblem) {
-        if !p.conflicts.is_empty() {
+        // Its branch is its own PR (`pr_units.rs`): the usual fix, merging the parent's branch in,
+        // would put every other subtask's work into that PR. How to order them is a decision.
+        let unit = self
+            .store
+            .query(|c| c.task_get(&p.task_id))
+            .and_then(|t| self.worktrees.is_pr_unit(&t.task.task))
+            .unwrap_or(false);
+        if !p.conflicts.is_empty() && !unit {
             match self.send_back(&p).await {
                 Ok(true) => return,
                 Ok(false) => {}
@@ -123,7 +130,7 @@ impl Integration {
                 }
             }
         }
-        if let Err(e) = self.ask(&p) {
+        if let Err(e) = self.ask(&p, unit) {
             tracing::error!(task = p.task_id, error = %e, "could not report a merge problem");
         }
     }
@@ -245,7 +252,7 @@ impl Integration {
         Ok(run.filter(|r| !r.state.is_live()))
     }
 
-    fn ask(&self, p: &MergeProblem) -> Result<(), CaptainError> {
+    fn ask(&self, p: &MergeProblem, unit: bool) -> Result<(), CaptainError> {
         let task = self.store.query(|c| c.task_get(&p.task_id))?.task.task;
         let what = if p.conflicts.is_empty() {
             format!(
@@ -261,19 +268,30 @@ impl Integration {
         } else {
             String::new()
         };
-        let cp = CreateAskParams {
-            options: Vec::new(),
-            kind: Some(AskKind::Stuck),
-            task_id: Some(p.task_id.clone()),
-            route_to: Some(self.asks.route_for(&p.task_id)?),
-            body: format!(
+        let body = if unit {
+            format!(
+                "\"{}\" (branch {}) has its own PR, and it conflicts with another finished subtask of this plan: {what}. Whichever of the two PRs merges second will conflict on GitHub. Pick which goes first, record it (`capi task block <first> {short}`), reopen this one (`capi task set {short} --intent todo --expect-version <v>`) and tell its worker to merge the first one's branch into its own and resolve the conflict; its PR then contains both. Until then {}, where Captain collects the whole plan's work for the last check, lacks this subtask.",
+                task.title,
+                p.branch,
+                p.into,
+                short = short_id(&p.task_id)
+            )
+        } else {
+            format!(
                 "\"{}\" does not merge into {} (branch {}): {what}.{after} Tasks cut from {} now will not have this work. Restart its worker with what to keep (`capi run start {}` after reopening it), or resolve it by hand; it merges on the next finish.",
                 task.title,
                 p.into,
                 p.branch,
                 p.into,
                 short_id(&p.task_id)
-            ),
+            )
+        };
+        let cp = CreateAskParams {
+            options: Vec::new(),
+            kind: Some(AskKind::Stuck),
+            task_id: Some(p.task_id.clone()),
+            route_to: Some(self.asks.route_for(&p.task_id)?),
+            body,
             run_id: None,
             request_id: None,
         };

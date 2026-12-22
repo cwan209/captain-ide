@@ -25,14 +25,15 @@ pub(crate) const COLUMNS: &[&str] = &[
     "repo",
     "is_option",
     "no_repo",
+    "pr_per_subtask",
     "version",
     "created_at",
     "updated_at",
 ];
 
 const SELECT: &str = "SELECT id, parent_id, ord, title, brief, acceptance, phase, archived_at, intent, \
-    model, effort, size, leader_run_id, picked_run_id, repo, is_option, no_repo, version, created_at, \
-    updated_at FROM tasks";
+    model, effort, size, leader_run_id, picked_run_id, repo, is_option, no_repo, \
+    pr_per_subtask, version, created_at, updated_at FROM tasks";
 
 pub(crate) fn find_task(conn: &Connection, id: &str) -> Result<Option<Task>> {
     select_one(conn, &format!("{SELECT} WHERE id = ?1"), &[&id])
