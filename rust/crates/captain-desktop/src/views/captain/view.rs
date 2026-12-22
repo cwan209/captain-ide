@@ -9,8 +9,8 @@ use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Entity, ExternalPaths, ScrollEvent, ScrollHandle, SharedString, Subscription, Task,
-    TestSupportExt as _, Window, div, px,
+    AnyElement, Entity, ExternalPaths, Focusable as _, ScrollEvent, ScrollHandle, SharedString,
+    Subscription, Task, TestSupportExt as _, Window, div, px,
 };
 use serde_json::json;
 use std::sync::Arc;
@@ -19,13 +19,14 @@ use std::time::{Duration, Instant};
 use super::attach;
 use super::bubbles::{self, OnLink, Thinking};
 use super::chat::{self, Line, Sent, Who};
+use super::mode::{self, Switch};
 use super::recall::{self, OnRecall};
 use super::rich;
 use super::run_block::{OnRun, Run};
 use super::title::{State, empty_text, title};
 use super::tray::Tray;
 use super::trust;
-use crate::app::nav;
+use crate::app::{nav, shell};
 use crate::store::Store;
 use crate::store::model::Data;
 use crate::term::pane::{Connect, TermPane};
@@ -115,6 +116,7 @@ impl CaptainPanel {
                     this.send(window, cx);
                 }
             }),
+            cx.observe_global_in::<mode::Wanted>(window, Self::take_switch),
         ];
         let me = cx.weak_entity();
         let on_run: OnRun = Arc::new(move |cmd, _, cx| {
@@ -156,7 +158,30 @@ impl CaptainPanel {
         };
         this.sync_pane(cx);
         this.sync_chat(cx);
+        // ⌘J on another page built this one.
+        this.take_switch(window, cx);
         this
+    }
+
+    fn take_switch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match mode::take(cx) {
+            Some(Switch::Toggle) => self.show(!self.terminal, window, cx),
+            Some(Switch::Terminal) => self.show(true, window, cx),
+            None => {}
+        }
+    }
+
+    /// Shows the terminal or the conversation, ready to type in. With no terminal on screen (no
+    /// Captain running, or the trust card in its place) the input box gets the keys.
+    fn show(&mut self, terminal: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.terminal = terminal;
+        let held = trust::trust_ask(self.store.read(cx).data()).is_some();
+        let focus = match &self.pane {
+            Some((_, pane)) if terminal && !held => pane.read(cx).focus_handle().clone(),
+            _ => self.input.read(cx).focus_handle(cx),
+        };
+        window.focus(&focus, cx);
+        cx.notify();
     }
 
     /// Reads the conversation again when Captain's events moved since the last read.
@@ -576,15 +601,6 @@ fn markdown(text: &str, cx: &mut Context<CaptainPanel>) -> Entity<TextViewState>
     md
 }
 
-/// The button switches to the other view, so it names that one.
-fn mode_label(terminal: bool) -> &'static str {
-    if terminal {
-        t!("对话", "Chat")
-    } else {
-        t!("终端", "Terminal")
-    }
-}
-
 fn wide_label(wide: bool) -> &'static str {
     if wide {
         t!("缩小", "Shrink")
@@ -715,14 +731,16 @@ impl Render for CaptainPanel {
                             .text_color(Tone::Muted.hsla(cx))
                             .child(t.detail),
                     )
-                    .child(
-                        parts::secondary("captain-mode", mode_label(self.terminal), cx).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.terminal = !this.terminal;
-                                cx.notify();
+                    .child(parts::with_keys(
+                        "captain-mode-keys",
+                        parts::secondary("captain-mode", mode::label(self.terminal), cx).on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.show(!this.terminal, window, cx);
                             }),
                         ),
-                    )
+                        mode::tip(self.terminal),
+                        parts::key(shell::KEYS[4]),
+                    ))
                     .child(
                         parts::secondary("captain-wide", wide_label(self.wide), cx).on_click(
                             cx.listener(|this, _, _, cx| {

@@ -407,3 +407,55 @@ fn a_path_in_a_captain_message_opens_in_the_editor(cx: &mut TestAppContext) {
     click_message(cx, &app, "captain-msg-2");
     assert_eq!(cx.opened_url().as_deref(), Some("https://a.b/c"));
 }
+
+#[gpui_kit::test]
+fn the_switch_key_shows_the_terminal_and_back(cx: &mut TestAppContext) {
+    use captain_desktop::app::routes::Route;
+    use captain_desktop::app::shell::KEYS;
+    let app = support::open(cx, support::sample());
+    let mode = |cx: &mut TestAppContext| {
+        app.window(cx, |w, _| w.find("captain-mode").label().map(str::to_owned))
+    };
+    assert_eq!(mode(cx).as_deref(), Some("终端"));
+    app.window(cx, |w, cx| w.press(KEYS[4], cx));
+    assert_eq!(mode(cx).as_deref(), Some("对话"));
+    // Back in the chat the keys go to the input box: typing and Enter sends.
+    app.window(cx, |w, cx| w.press(KEYS[4], cx));
+    assert_eq!(mode(cx).as_deref(), Some("终端"));
+    app.window(cx, |w, cx| w.input("你好", cx));
+    app.window(cx, |w, cx| w.press("enter", cx));
+    let calls = app.calls(cx);
+    let sent = calls.iter().rfind(|c| c.method == "captain.send");
+    assert_eq!(sent.expect("a send").params["text"], "你好");
+    // From another page: Home, on the terminal; also when the panel already was on it.
+    for _ in 0..2 {
+        app.go(cx, Route::Settings);
+        app.window(cx, |w, cx| w.press(KEYS[4], cx));
+        assert_eq!(app.route(cx), Route::Home);
+        assert_eq!(mode(cx).as_deref(), Some("对话"));
+    }
+}
+
+#[gpui_kit::test]
+fn the_switch_key_builds_home_on_the_terminal(cx: &mut TestAppContext) {
+    use captain_desktop::app::routes::Route;
+    use captain_desktop::app::shell::KEYS;
+    let app = support::open(cx, support::sample());
+    // Enough other pages that the frame dropped Home's view.
+    for i in 0..9 {
+        let slug = Some(format!("p{i}"));
+        app.go(cx, Route::Wiki { slug });
+        app.go(
+            cx,
+            Route::Task {
+                id: format!("t_{i}"),
+                tab: captain_desktop::app::routes::TaskTab::default(),
+            },
+        );
+    }
+    app.window(cx, |w, cx| w.press(KEYS[4], cx));
+    assert_eq!(app.route(cx), Route::Home);
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("captain-mode").label(), Some("对话"));
+    });
+}
