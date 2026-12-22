@@ -114,3 +114,16 @@ fn an_unknown_reason_stays_as_the_daemon_wrote_it() {
     let e = CaptainError::new(ErrorCode::Internal, "disk full");
     assert_eq!(reason(&e), "Captain 内部出错：disk full");
 }
+
+#[test]
+fn a_git_failure_says_what_git_said_not_its_command() {
+    let of = |m: &str| reason(&CaptainError::new(ErrorCode::Internal, m));
+    let add = "git worktree add --quiet /h/worktrees/t_1 task/t_1 failed (128): Preparing worktree\nfatal: 'task/t_1' is already checked out at '/x'";
+    assert_eq!(
+        of(add),
+        "git 出错：'task/t_1' is already checked out at '/x'"
+    );
+    assert_eq!(of("git merge x failed (1): odd"), "git 出错：odd");
+    let none = "git merge x failed (1): ";
+    assert_eq!(of(none), format!("Captain 内部出错：{none}"));
+}

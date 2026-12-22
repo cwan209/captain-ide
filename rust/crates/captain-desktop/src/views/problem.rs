@@ -31,6 +31,9 @@ pub fn known(e: &CaptainError) -> Option<String> {
             )));
         }
         ErrorCode::Internal => {
+            if let Some(why) = git_says(m) {
+                return Some(tf!("git 出错：{why}", "git failed: {why}"));
+            }
             return Some(tf!(
                 "Captain 内部出错：{m}",
                 "Captain hit an internal error: {m}"
@@ -53,6 +56,22 @@ fn own(s: &str) -> String {
     s.to_owned()
 }
 
+/// What git itself said, out of "git worktree add --quiet /long/path … failed (128): fatal: …"
+/// (`domains/git/cmd.rs`): the command and its paths hid the reason on a one-line notice.
+fn git_says(m: &str) -> Option<&str> {
+    let (_, said) = m.strip_prefix("git ")?.split_once(" failed (")?;
+    let (_, said) = said.split_once("): ")?;
+    let why = said
+        .lines()
+        .find_map(|l| {
+            l.strip_prefix("fatal: ")
+                .or_else(|| l.strip_prefix("error: "))
+        })
+        .unwrap_or(said)
+        .trim();
+    (!why.is_empty()).then_some(why)
+}
+
 /// Refusals about a folder keep its path: which folder is the whole point.
 fn with_place(m: &str) -> Option<String> {
     let before = |end: &str| m.split_once(end).map(|(p, _)| p);
@@ -72,10 +91,11 @@ fn with_place(m: &str) -> Option<String> {
             "{p} has no commit on its default branch yet; commit something first"
         ));
     }
+    // The reason first: the path is long, and a notice may show only its first line.
     before(" exists but is not a worktree of this repository").map(|p| {
         tf!(
-            "{p} 已经存在，但不是这个仓库的工作目录",
-            "{p} already exists but does not belong to this repository"
+            "放代码的文件夹里有 Captain 不认识的文件，它不会覆盖；把这个文件夹挪走再试：{p}",
+            "its code folder holds files Captain does not know and will not overwrite; move this folder away and try again: {p}"
         )
     })
 }

@@ -56,7 +56,14 @@ impl TaskPage {
                     .aria_label(text.clone())
                     .px_2()
                     .text_xs()
-                    .truncate()
+                    // A failure is there to be read, and it can be closed.
+                    .map(|d| {
+                        if tone == Tone::NeedsYou {
+                            d.whitespace_normal().line_clamp(4)
+                        } else {
+                            d.truncate()
+                        }
+                    })
                     .text_color(tone.hsla(cx))
                     .tooltip(parts::whole(text.clone()))
                     .child(text),
