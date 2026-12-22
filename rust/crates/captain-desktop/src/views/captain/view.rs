@@ -9,19 +9,21 @@ use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Entity, ScrollEvent, ScrollHandle, SharedString, Subscription, Task,
+    AnyElement, Entity, ExternalPaths, ScrollEvent, ScrollHandle, SharedString, Subscription, Task,
     TestSupportExt as _, Window, div, px,
 };
 use serde_json::json;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use super::attach;
 use super::bubbles::{self, OnLink, Thinking};
 use super::chat::{self, Line, Sent, Who};
 use super::recall::{self, OnRecall};
 use super::rich;
 use super::run_block::{OnRun, Run};
 use super::title::{State, empty_text, title};
+use super::tray::Tray;
 use super::trust;
 use crate::app::nav;
 use crate::store::Store;
@@ -39,6 +41,8 @@ pub struct CaptainPanel {
     /// Captain's live run and its terminal, rebuilt when Captain restarts as a new run.
     pane: Option<(String, Entity<TermPane>)>,
     input: Entity<TextareaState>,
+    /// The images that go with the message being written.
+    tray: Entity<Tray>,
     pub wide: bool,
     /// The real terminal instead of the conversation.
     terminal: bool,
@@ -120,6 +124,8 @@ impl CaptainPanel {
         let on_recall: OnRecall = Arc::new(move |text, window, cx| {
             let _ = me.update(cx, |this, cx| this.recall(text, window, cx));
         });
+        let live = store.read(cx).is_live();
+        let tray = cx.new(|_| Tray::new(live));
         let me = cx.weak_entity();
         let on_link: OnLink = Arc::new(move |url, cx| {
             let _ = me.update(cx, |_, cx| Self::open_link(url, cx));
@@ -128,6 +134,7 @@ impl CaptainPanel {
             store,
             pane: None,
             input,
+            tray,
             wide: false,
             terminal: false,
             chat: Vec::new(),
@@ -468,14 +475,7 @@ impl CaptainPanel {
                         if this.pending.as_ref().is_some_and(|(p, _)| p.text == text) {
                             this.pending = None;
                         }
-                        this.input.update(cx, |s, cx| {
-                            let value = recall::back_in_box(&text, &s.value());
-                            let end = value.len();
-                            s.set_value(value, window, cx);
-                            // Setting it puts the cursor in front.
-                            s.set_selections(vec![(end..end, false)], cx);
-                            s.focus(window, cx);
-                        });
+                        this.put_back(&text, window, cx);
                         None
                     }
                     Err(e) => Some((failed(t!("撤回", "Take back"), &e), true)),
@@ -486,9 +486,25 @@ impl CaptainPanel {
         .detach();
     }
 
+    /// A message back in the box, its images too.
+    fn put_back(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.tray.update(cx, |t, cx| t.put_back(message, cx));
+        self.input.update(cx, |s, cx| {
+            let value = recall::back_in_box(&text, &s.value());
+            let end = value.len();
+            s.set_value(value, window, cx);
+            // Setting it puts the cursor in front.
+            s.set_selections(vec![(end..end, false)], cx);
+            s.focus(window, cx);
+        });
+    }
+
     /// The input box's message, whole, into Captain's terminal as the person's own words.
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().trim().to_owned();
+        let Some(text) = self.tray.update(cx, |t, cx| t.take(&text, cx)) else {
+            return;
+        };
         if text.is_empty() {
             return;
         }
@@ -516,12 +532,14 @@ impl CaptainPanel {
             .store
             .read(cx)
             .call(method, &params, &CallOptions::default(), cx);
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let reply = task.await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 if reply.is_err() {
                     this.sent_at = None;
                     this.pending = None;
+                    // Not lost: an image is more work to find again than to resend.
+                    this.put_back(&text, window, cx);
                 }
                 this.notice = reply
                     .err()
@@ -533,9 +551,10 @@ impl CaptainPanel {
     }
 }
 
-/// A message's Markdown. Re-renders the panel as it finishes laying out, so following the
-/// newest message reaches the real end.
+/// The Markdown of a message's words; the images it ends with are `bubbles`' own. Re-renders the
+/// panel as it finishes laying out, so following the newest message reaches the real end.
 fn markdown(text: &str, cx: &mut Context<CaptainPanel>) -> Entity<TextViewState> {
+    let text = &attach::pictures(text).0;
     let md = cx.new(|cx| TextViewState::markdown(&rich::sanitize(text), cx));
     cx.observe(&md, |_, _, cx| cx.notify()).detach();
     if rich::has_image(text) {
@@ -582,6 +601,39 @@ fn heading(state: State, held: bool) -> String {
         State::Off => t!("· 未启动", "· Not started"),
     };
     format!("Captain {state}")
+}
+
+impl CaptainPanel {
+    /// The images waiting to go, above the box and the button that adds more.
+    fn input_view(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        div()
+                    .id("captain-input")
+                    .test_support()
+                    .aria_label(t!("跟 Captain 说", "Talk to Captain"))
+                    .p_2()
+                    .child(self.tray.clone())
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_end()
+                            .child(div().flex_1().min_w_0().child(
+                                Textarea::new(&self.input).on_paste({
+                                    let tray = self.tray.clone();
+                                    move |item, _, cx| tray.update(cx, |t, cx| t.paste(item, cx))
+                                }),
+                            ))
+                            .child(
+                                parts::secondary("captain-image", t!("图片", "Image"), cx)
+                                    .tooltip(t!(
+                                        "加图片：也可以直接 ⌘V 粘贴截图，或把图片拖进来",
+                                        "Add images. You can also paste a screenshot with ⌘V or drop images here"
+                                    ))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.tray.update(cx, |_, cx| Tray::pick(cx));
+                                    })),
+                            ),
+                    )
+    }
 }
 
 impl Render for CaptainPanel {
@@ -639,6 +691,10 @@ impl Render for CaptainPanel {
             .id("captain-panel")
             .size_full()
             .bg(Tone::Surface.hsla(cx))
+            .drag_over::<ExternalPaths>(|s, _, _, cx| s.bg(Tone::Series(0).hsla(cx).opacity(0.12)))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                this.tray.update(cx, |t, cx| t.add_files(paths.paths(), cx));
+            }))
             .child(
                 h_flex()
                     .id("captain-title")
@@ -679,13 +735,6 @@ impl Render for CaptainPanel {
             .child(body)
             .children(self.run_view(cx))
             .children(notice)
-            .child(
-                div()
-                    .id("captain-input")
-                    .test_support()
-                    .aria_label(t!("跟 Captain 说", "Talk to Captain"))
-                    .p_2()
-                    .child(Textarea::new(&self.input)),
-            )
+            .child(self.input_view(cx))
     }
 }

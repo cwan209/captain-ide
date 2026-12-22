@@ -11,12 +11,15 @@ use gpui_kit::component::message::MessageAlignment;
 use gpui_kit::component::shimmer::ShimmerText;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::text::TextViewState;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Entity, SharedString, TestSupportExt as _, base::text::TextView, div, relative,
+    AnyElement, App, Entity, ObjectFit, SharedString, TestSupportExt as _, base::text::TextView,
+    div, img, px, relative,
 };
 
+use super::attach::{self, Saved};
 use super::chat::{Line, Who};
 use super::recall::Recall;
 use super::rich;
@@ -119,6 +122,7 @@ fn message(
 ) -> AnyElement {
     let (variant, content) = surface(line.who, cx);
     let on_link = Arc::clone(on_link);
+    let (words, images) = attach::pictures(&line.text);
     div()
         .id(SharedString::from(format!("captain-msg-{i}")))
         .test_support()
@@ -138,21 +142,64 @@ fn message(
                 // gpui-kit's TextView measures its height before the bubble's shrink-to-fit
                 // width is known: a long message got the height of fewer, wider lines and was
                 // clipped mid-line (#816). Only a message that cannot wrap may shrink.
-                .when(!fits_one_line(&line.text), |b| b.w(relative(0.8)))
+                .when(!fits_one_line(&words), |b| b.w(relative(0.8)))
                 .content(content)
-                .child(
-                    TextView::new(md)
-                        .markdown_extensions(run_block::extend(
-                            rich::extensions(),
-                            Arc::clone(on_run),
-                        ))
-                        .image_source(rich::image_source)
-                        .on_link_click(move |url, ev, _, cx| {
-                            if !ev.is_right_click() {
-                                on_link(url, cx);
-                            }
-                        }),
+                .when(!words.is_empty(), |b| {
+                    b.child(
+                        TextView::new(md)
+                            .markdown_extensions(run_block::extend(
+                                rich::extensions(),
+                                Arc::clone(on_run),
+                            ))
+                            .image_source(rich::image_source)
+                            .on_link_click(move |url, ev, _, cx| {
+                                if !ev.is_right_click() {
+                                    on_link(url, cx);
+                                }
+                            }),
+                    )
+                })
+                .children(
+                    images
+                        .into_iter()
+                        .enumerate()
+                        .map(|(n, image)| picture(&format!("captain-pic-{i}-{n}"), image)),
                 ),
+        )
+        .into_any_element()
+}
+
+/// An image at the end of a message, small enough to read on past it. A click opens it full size.
+fn picture(id: &str, image: Saved) -> AnyElement {
+    let shown = match attach::shown_size(&image.path) {
+        Some((w, h)) => img(image.path.clone())
+            .w(px(w))
+            .h(px(h))
+            .max_w_full()
+            .object_fit(ObjectFit::Contain)
+            .rounded_md()
+            .into_any_element(),
+        // The file is gone.
+        None => div().child(format!("🖼 {}", image.name)).into_any_element(),
+    };
+    div()
+        .id(SharedString::from(id.to_owned()))
+        .test_support()
+        .aria_label(SharedString::from(tf!("图片 {}", "Image {}", image.name)))
+        .max_w_full()
+        .flex()
+        .items_start()
+        .py_1()
+        .child(
+            div()
+                .id("open")
+                .max_w_full()
+                .cursor_pointer()
+                .tooltip(|window, cx| {
+                    Tooltip::new(t!("点开看原图", "Open full size")).build(window, cx)
+                })
+                .on_click(move |_, _, cx| cx.open_with_system(&image.path))
+                .child(shown),
         )
         .into_any_element()
 }
