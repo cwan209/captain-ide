@@ -7,7 +7,7 @@ use std::ops::Range;
 use captain_client::CallOptions;
 use gpui_kit::base::MarkdownExtensions;
 use gpui_kit::base::text::TextView;
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::component::text::{RangeHighlight, TextViewState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -51,12 +51,12 @@ pub struct PlanPage {
     highlights_stale: bool,
     /// The last selection, kept while the person clicks into the comment box.
     pub(super) pending: Option<Range<usize>>,
-    pub(super) draft: Entity<InputState>,
+    pub(super) draft: Entity<TextareaState>,
     pub(super) drafting: Draft,
     /// The comment popover, when open, and where the click that opened it was.
     pub(super) pop: Option<Pop>,
     pub(super) pop_at: Option<Point<Pixels>>,
-    pub(super) pop_input: Entity<InputState>,
+    pub(super) pop_input: Entity<TextareaState>,
     /// The thread's list, and how many comments it showed: a new one scrolls it to the bottom.
     pub(super) pop_scroll: ScrollHandle,
     pub(super) pop_seen: usize,
@@ -87,6 +87,13 @@ pub struct PlanPage {
     _kept: [Subscription; 2],
 }
 
+/// A box that grows with its text: a pasted list or code keeps its lines (12/22).
+fn several_lines(window: &mut Window, cx: &mut Context<TextareaState>) -> TextareaState {
+    TextareaState::new(window, cx)
+        .auto_grow(1, 8)
+        .submit_on_enter(true)
+}
+
 impl std::fmt::Debug for PlanPage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PlanPage")
@@ -101,7 +108,7 @@ impl PlanPage {
         let store = nav::store(cx);
         let sub = cx.observe(&store, |p, _, cx| p.sync(cx));
         let draft = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t!(
+            several_lines(window, cx).placeholder(t!(
                 "选中计划里的文字，写评论",
                 "Select plan text to comment"
             ))
@@ -113,7 +120,7 @@ impl PlanPage {
             }
         });
         let pop_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t!("写评论，回车发送", "Comment, Enter sends"))
+            several_lines(window, cx).placeholder(t!("写评论，回车发送", "Comment, Enter sends"))
         });
         let pop_enter = cx.subscribe_in(
             &pop_input,

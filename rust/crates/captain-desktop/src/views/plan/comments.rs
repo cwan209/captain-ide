@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use captain_client::CallOptions;
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, SharedString, TestSupportExt as _, Window, div, px};
@@ -103,7 +103,7 @@ impl PlanPage {
     fn send_text(
         &mut self,
         a: Action,
-        input: &Entity<InputState>,
+        input: &Entity<TextareaState>,
         text: String,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -134,7 +134,7 @@ impl PlanPage {
     fn sent(
         &mut self,
         draft: &Draft,
-        input: &Entity<InputState>,
+        input: &Entity<TextareaState>,
         text: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -219,7 +219,12 @@ impl PlanPage {
         v_flex()
             .gap_2()
             .child(div().text_xs().text_color(muted).child(hint))
-            .child(Input::new(&self.draft).id("plan-draft"))
+            .child(
+                div()
+                    .id("plan-draft")
+                    .test_support()
+                    .child(Textarea::new(&self.draft)),
+            )
             .child(
                 h_flex()
                     .gap_2()

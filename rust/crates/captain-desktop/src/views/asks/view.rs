@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use captain_client::CallOptions;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -36,7 +36,7 @@ const NOTICE_FOR: std::time::Duration = std::time::Duration::from_secs(6);
 struct Typing {
     ask_id: String,
     kind: TextKind,
-    state: Entity<InputState>,
+    state: Entity<TextareaState>,
     /// Sent and not answered yet: the box stays until it went through.
     sending: bool,
     _subs: [Subscription; 2],
@@ -352,7 +352,13 @@ impl Cards {
             TextKind::Deny => t!("理由（可以不写）", "Reason (optional)"),
             TextKind::Answer => t!("你的回答", "Your answer"),
         };
-        let state = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
+        let state = cx.new(|cx| {
+            // A pasted list or code keeps its lines (12/22).
+            TextareaState::new(window, cx)
+                .auto_grow(1, 8)
+                .submit_on_enter(true)
+                .placeholder(hint)
+        });
         let sub = cx.subscribe_in(
             &state,
             window,
@@ -537,7 +543,7 @@ impl Cards {
                             "Write a reason or answer; Enter sends"
                         ))
                         .flex_1()
-                        .child(Input::new(&t.state)),
+                        .child(Textarea::new(&t.state)),
                 )
                 .child(
                     parts::secondary(

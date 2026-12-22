@@ -167,13 +167,20 @@ fn commenting_with_nothing_selected_says_what_to_do(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn send_back_needs_a_note_and_goes_to_captain(cx: &mut TestAppContext) {
-    let (handle, _, store) = open(cx);
+    let (handle, page, store) = open(cx);
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         window.click("plan-send-back", cx);
         window.render_frame(cx);
         // Not the comment box's "select text to comment" (Mac mini 12/21).
-        assert_eq!(window.find("plan-draft").placeholder(), Some("要改什么？"));
+        let hint = page
+            .read(cx)
+            .draft
+            .read(cx)
+            .presentation()
+            .placeholder()
+            .to_string();
+        assert_eq!(hint, "要改什么？");
         window.input("先补回滚方案", cx);
         window.click("plan-submit", cx);
     })

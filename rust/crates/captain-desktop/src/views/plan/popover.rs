@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 
-use gpui_kit::component::input::Input;
+use gpui_kit::component::input::Textarea;
 use gpui_kit::component::text::CaretAffinity;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -299,9 +299,12 @@ impl PlanPage {
                     .map(|c| Self::comments(c, &self.pop_scroll, cx)),
             )
             .child(
-                div()
-                    .flex_none()
-                    .child(Input::new(&self.pop_input).id("plan-pop-input")),
+                div().flex_none().child(
+                    div()
+                        .id("plan-pop-input")
+                        .test_support()
+                        .child(Textarea::new(&self.pop_input)),
+                ),
             )
             .child(div().flex_none().child(self.pop_buttons(card.as_ref(), cx)))
             .children(self.notice_line(cx));

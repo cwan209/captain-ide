@@ -5,14 +5,18 @@ use gpui_kit::{App, Entity, EntityInputHandler, Window};
 
 /// `ev` is an Enter that sends the box: any Enter, but not ⌘↵ (Ctrl+↵) while an input method still
 /// composes. A plain Enter then goes to the input method, but ⌘↵ comes through, and the box would
-/// send the letters typed so far ("xianbie") instead of the words.
+/// send the letters typed so far ("xianbie") instead of the words. ⇧↵ is a new line, never a send.
 pub fn sends<I: EntityInputHandler>(
     ev: &InputEvent,
     input: &Entity<I>,
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    let InputEvent::PressEnter { secondary, .. } = ev else {
+    let InputEvent::PressEnter {
+        secondary,
+        shift: false,
+    } = ev
+    else {
         return false;
     };
     !(*secondary && input.update(cx, |i, cx| i.marked_text_range(window, cx).is_some()))

@@ -335,3 +335,20 @@ fn a_reason_that_was_not_sent_stays_in_its_box(cx: &mut TestAppContext) {
     assert_eq!(calls[1].params["message"], "别动生产库");
     app.window(cx, |w, _| assert!(w.try_find("ask-a_1-input").is_none()));
 }
+
+/// A pasted answer lost its line breaks (12/22). ⇧↵ is one too, and sends nothing.
+#[gpui_kit::test]
+fn an_answer_keeps_its_lines(cx: &mut TestAppContext) {
+    let app = open(cx, support::sample());
+    app.window(cx, |w, cx| w.click("ask-a_1-1", cx));
+    app.window(cx, |w, cx| {
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("a: 1\n  b: 2".into()));
+        w.press("ctrl-v", cx);
+    });
+    app.window(cx, |w, cx| w.press("shift-enter", cx));
+    assert!(app.calls(cx).is_empty());
+    app.window(cx, |w, cx| w.input("c: 3", cx));
+    app.window(cx, |w, cx| w.press("enter", cx));
+    let sent = app.calls(cx).pop().expect("sent");
+    assert_eq!(sent.params["message"], "a: 1\n  b: 2\nc: 3");
+}
