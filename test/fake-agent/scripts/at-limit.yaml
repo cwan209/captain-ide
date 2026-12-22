@@ -1,0 +1,16 @@
+# The first turn ends at the usage limit, as Claude reports it; told that it is over, the agent works.
+- emit:
+    hook: StopFailure
+    payload:
+      { error: rate_limit, last_assistant_message: "You've hit your session limit · resets 3pm" }
+- wait_input: { contains: 'usage limit', timeout: 120s }
+- sh: |
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    TASK=$(capi whoami --json | $J data.taskId)
+    echo done > "$TASK.txt"
+    git add -A
+    git -c user.name=fake -c user.email=fake@example.com commit -q -m "work on $TASK"
+    set -e
+    VERSION=$(capi task get "$TASK" --json | $J data.task.version)
+    capi task set "$TASK" --intent verify --expect-version "$VERSION" --json
+- stop: 'Committed and handed over.'
