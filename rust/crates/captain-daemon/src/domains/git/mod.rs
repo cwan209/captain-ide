@@ -6,6 +6,7 @@ pub mod integration;
 pub mod land;
 pub mod outputs;
 pub mod repo_guard;
+pub mod send_back;
 pub mod ship;
 pub mod worktrees;
 

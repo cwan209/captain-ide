@@ -10,16 +10,16 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use captain_core::domains::tasks::{HistoryParams, LogParams, TaskPatch, UpdateParams};
-use captain_core::{AskKind, CreateAskParams, Run, RunListParams, RunRole, Task, TaskIntent};
+use captain_core::{AskKind, CreateAskParams, Run, Task, TaskIntent};
 use captain_protocol::CaptainError;
 
+use super::send_back::{SendBack, logged};
 use super::worktrees::{MergeProblem, Worktrees};
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
 use crate::domains::asks::Asks;
 use crate::events::Committed;
-use crate::run_control::{Resume, RunChanged, StartRunRequest, short_id};
+use crate::run_control::{RunChanged, short_id};
 use crate::runtime::Runtime;
 use crate::store::Store;
 
@@ -145,62 +145,18 @@ impl Integration {
             return Ok(false);
         }
         let files = p.conflicts.join(", ");
-        let log = LogParams {
-            id: task.id.clone(),
-            kind: "note".into(),
-            text: format!(
-                "{CONFLICT_NOTE} {} does not merge into {} ({files}); sent back to a worker to resolve ({} of {MAX_CONFLICT_FIXES})",
-                p.branch,
-                p.into,
-                tries + 1
-            ),
+        let log = format!(
+            "{CONFLICT_NOTE} {} does not merge into {} ({files}); sent back to a worker to resolve ({} of {MAX_CONFLICT_FIXES})",
+            p.branch,
+            p.into,
+            tries + 1
+        );
+        let back = SendBack {
+            rt: &self.rt,
+            store: &self.store,
+            stop_wait: self.stop_wait,
         };
-        self.store
-            .command_as("system", |c, ctx| c.task_log(ctx, &log))?;
-        let reopen = UpdateParams {
-            id: task.id.clone(),
-            expect_version: task.version,
-            patch: TaskPatch {
-                intent: Some(TaskIntent::Todo),
-                ..TaskPatch::default()
-            },
-        };
-        self.store
-            .command_as("system", |c, ctx| c.task_update(ctx, &reopen))?;
-
-        let note = conflict_note(&task, p);
-        let prev = self.stopped_worker(&task.id).await?;
-        let (model, effort) = crate::domains::tasks::inherit::model_and_effort(&self.store, &task)?;
-        let model = model
-            .or_else(|| prev.as_ref().map(|r| r.model.clone()))
-            .unwrap_or_else(|| self.rt.config.default_model.clone());
-        let mut base = StartRunRequest::new(&task.id, RunRole::Worker, String::new(), model);
-        base.effort = effort;
-        let rc = self.rt.run_control();
-        let mut run = None;
-        if let Some(prev) = prev.filter(|r| r.session_ref.is_some()) {
-            // Its own session knows the work: resuming it costs less than a fresh read.
-            let mut req = base.clone();
-            req.brief.clone_from(&note);
-            req.resume = Some(Resume {
-                from: prev.id.clone(),
-                note: Some(note.clone()),
-            });
-            match rc.start_run(req, "system").await {
-                Ok(r) => run = Some(r),
-                Err(e) => {
-                    tracing::warn!(task = task.id, run = prev.id, error = %e, "could not resume the worker; starting a fresh one");
-                }
-            }
-        }
-        let run = if let Some(r) = run {
-            r
-        } else {
-            let brief = self.store.query(|c| c.task_brief(&task.id))?.brief;
-            let mut req = base;
-            req.brief = format!("{brief}\n\n{note}");
-            rc.start_run(req, "system").await?
-        };
+        let run = back.send(&task, log, &conflict_note(&task, p)).await?;
         tracing::info!(
             task = task.id,
             into = p.into,
@@ -211,45 +167,9 @@ impl Integration {
     }
 
     fn conflict_fixes(&self, task_id: &str) -> Result<usize, CaptainError> {
-        let page = self.store.query(|c| {
-            c.task_history(&HistoryParams {
-                id: task_id.to_owned(),
-                limit: Some(500),
-                cursor: None,
-            })
-        })?;
         let mark = format!("note: {CONFLICT_NOTE}");
-        Ok(page
-            .items
-            .iter()
-            .filter(|i| i.kind == "task.logged" && i.text.starts_with(&mark))
-            .count())
-    }
-
-    /// The task's newest worker, once it has stopped: finished tasks stop it when the task becomes
-    /// done, the same moment the merge is tried, and a session can't be reopened while live.
-    async fn stopped_worker(&self, task_id: &str) -> Result<Option<Run>, CaptainError> {
-        let newest = || -> Result<Option<Run>, CaptainError> {
-            Ok(self
-                .store
-                .query(|c| {
-                    c.run_list(&RunListParams {
-                        task_id: Some(task_id.to_owned()),
-                        limit: Some(50),
-                        ..RunListParams::default()
-                    })
-                })?
-                .items
-                .into_iter()
-                .find(|r| r.role == RunRole::Worker))
-        };
-        let end = tokio::time::Instant::now() + self.stop_wait;
-        let mut run = newest()?;
-        while run.as_ref().is_some_and(|r| r.state.is_live()) && tokio::time::Instant::now() < end {
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            run = newest()?;
-        }
-        Ok(run.filter(|r| !r.state.is_live()))
+        let logged = logged(&self.store, task_id)?;
+        Ok(logged.iter().filter(|t| t.starts_with(&mark)).count())
     }
 
     fn ask(&self, p: &MergeProblem, unit: bool) -> Result<(), CaptainError> {
@@ -377,7 +297,7 @@ mod tests {
     use std::path::Path;
 
     use captain_core::domains::runs::TransitionParams;
-    use captain_core::{AskListParams, Confidence, RunState};
+    use captain_core::{AskListParams, Confidence, RunRole, RunState};
     use serde_json::json;
 
     use super::*;
