@@ -29,8 +29,8 @@ use crate::store::model::Data;
 use crate::t;
 use crate::term::pane::{Connect, TermPane};
 use crate::term::source::Source;
-use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::ui::{open_path, parts};
 use crate::views::failed;
 
 #[allow(missing_debug_implementations)] // holds entities
@@ -361,7 +361,9 @@ impl CaptainPanel {
             let connect: Connect = Box::new(move |cols, rows| {
                 opts.and_then(|o| Source::attach_direct(&o, &id, cols, rows))
             });
-            let pane = cx.new(|cx| TermPane::new("Captain".into(), connect, cx));
+            let pane = cx.new(|cx| {
+                TermPane::new("Captain".into(), connect, cx).with_roots(open_path::captain_roots)
+            });
             (run, pane)
         });
     }
