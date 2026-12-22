@@ -349,7 +349,12 @@ jobs:
           echo "crates: $pkgs"
           echo "pkgs=$pkgs" >> "$GITHUB_OUTPUT"
       - run: cargo clippy ${{ steps.scope.outputs.pkgs }} --all-targets --locked -- -D warnings
+      # As on macOS, whose temp dir lies behind a symlink: a test that compares such a path with the one
+      # git reports passed here and failed on every Mac check (#970, #1091).
+      - run: mkdir /tmp/real && ln -s /tmp/real /tmp/link
       - run: cargo test ${{ steps.scope.outputs.pkgs }} --locked
+        env:
+          TMPDIR: /tmp/link
 
   rust-gate:
     # The required check `rust`: the `rust` job above passed.
