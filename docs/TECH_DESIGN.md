@@ -2948,7 +2948,8 @@ brief 相同。全部给出结论后：结论都一样就照单个 verifier 处�
 - **同一起点**：所有变体从同一个 `base_sha` 各开一个 worktree 和分支 `captain/<task>/try-<k>`（§19.3）。
 - **headless 执行**：trial 的变体默认用 `claude -p` 跑（`LaunchPlan.kind='headless'`），这样成本是准确值，还能用
   `--max-budget-usd`、`--max-turns` 封顶（§8.3）。Luke 想看过程，就打开原始事件视图；中途有问题的变体生成 ask，标明属于哪个 trial。
-- **不碰外部世界**：变体不能 push、不能开 PR（pre-push hook 拒绝 `try-*` 分支，`gh pr create` 被策略拦下），订阅不投递给它们。
+- **不碰外部世界**：变体不能 push、不能开 PR（pre-push hook 拒绝 `try-*` 分支，`gh pr create` 被策略拦下），订阅不投递给它们；
+  也没有连接器和 config.json 里的 MCP server，连接器代理不认它们的 run token。
   只有选中的那个结果才走正常的 PR 流程。
 - **同一把尺子**：每个变体结束后走完整的 `task.verify`：先跑 `verify.commands`（lint、类型、测试），再用**同一个** verifier
   模型验收。verifier 看到的是匿名的改动（不告诉它是哪个模型做的）。
