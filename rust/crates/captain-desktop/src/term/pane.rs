@@ -82,6 +82,8 @@ pub struct Shared {
     pub drawn: Option<(u16, u16)>,
     /// Nothing more comes: the status strip stays, so the screen leaves it room.
     ended: bool,
+    /// The person has typed into this pane.
+    pub typed: bool,
     /// ⌘F state; an empty query highlights nothing.
     pub search: Search,
     /// The link under the pointer while ⌘ is held.
@@ -131,6 +133,7 @@ impl Shared {
 
     /// Typed input: scrolls back to the live screen and starts the echo clock.
     fn send_typed(&mut self, bytes: &[u8]) {
+        self.typed = true;
         if self.screen.display_offset() > 0 {
             self.screen.scroll(Scroll::Bottom);
         }
@@ -201,6 +204,7 @@ impl TermPane {
             status: None,
             drawn: None,
             ended: false,
+            typed: false,
             search: Search::default(),
             link: None,
             clipboard: None,
