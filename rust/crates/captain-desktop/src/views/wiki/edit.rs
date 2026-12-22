@@ -55,6 +55,15 @@ impl Draft {
         })
     }
 
+    /// Puts `before` back after a save: refused like any save when someone has saved since.
+    #[must_use]
+    pub fn undo_call(&self, before: &str) -> Call {
+        Call::new(
+            "wiki.edit",
+            json!({"id": self.id, "expectVersion": self.version, "body": before}),
+        )
+    }
+
     pub fn on_save(&mut self, reply: Result<Value, CaptainError>) -> Saved {
         let page = reply.and_then(|v| {
             serde_json::from_value::<Shown>(v).map_err(|e| {
