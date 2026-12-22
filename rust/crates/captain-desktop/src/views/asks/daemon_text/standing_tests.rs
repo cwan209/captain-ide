@@ -34,6 +34,19 @@ fn a_task_that_stands_still_says_why_and_what_to_press() {
             Next::Verify,
         ),
         (
+            card(
+                NOT_PICKED,
+                " Pick one (`capi eval pick tr_1 --variant <n> --reason \"…\"`), or start an ordinary worker (`capi run start t_1`).",
+            ),
+            "",
+            Next::OpenTask,
+        ),
+        (
+            card(NONE_PASSED, " Pick one (`capi eval pick tr_1`)."),
+            "",
+            Next::OpenTask,
+        ),
+        (
             card(NOT_STARTED, " Start it (`capi run start t_1`)."),
             "",
             START,

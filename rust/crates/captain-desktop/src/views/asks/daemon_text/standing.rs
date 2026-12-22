@@ -15,6 +15,9 @@ const ENDED: &str = "its agent ended without handing it over.";
 const QUIET: &str = "its agent stopped without handing it over, and nobody took it up.";
 const WAITING: &str = "its agent waits for something in its terminal.";
 
+const NOT_PICKED: &str = "its eval has ended, and nobody picked a result.";
+const NONE_PASSED: &str = "its eval has ended, and no result passed its check.";
+
 const COULD_NOT: &str = "Captain could not ";
 const NOBODY_CHECKS: &str = " Nobody is checking the task now.";
 const COLLECT: &str = "Captain could not merge the finished subtasks of \"";
@@ -172,6 +175,18 @@ fn still(rest: &str) -> Option<Said> {
             "You picked a version from the eval, but the task is not finished. Click “Verify again”."
         );
         (text, Next::Verify)
+    } else if why.starts_with(NOT_PICKED) {
+        let text = t!(
+            "评测跑完了，还没有选结果。打开任务，选一个。",
+            "The eval is done, but no result was picked. Open the task and pick one."
+        );
+        (text, Next::OpenTask)
+    } else if why.starts_with(NONE_PASSED) {
+        let text = t!(
+            "评测跑完了，但没有一个结果通过验收。打开任务看看，可以挑一个接着改，也可以重新让 agent 做。",
+            "The eval is done, but no result passed its check. Open the task: pick one to build on, or have an agent do it again."
+        );
+        (text, Next::OpenTask)
     } else if why.starts_with(NOT_STARTED) {
         let text = t!(
             "任务可以开始了，但没有 agent 在做。",
