@@ -334,8 +334,9 @@ impl Worktrees {
         Ok(names
             .into_iter()
             .filter(|n| !self.is_plain_dir_of(n))
-            .map(|n| self.path_for(&n))
-            .filter(|p| !known.contains(p))
+            .map(|n| (self.path_for(&n), n))
+            .filter(|(p, n)| !known.contains(p) && !self.is_variants_work(n, Path::new(p)))
+            .map(|(p, _)| p)
             .filter(|p| !self.is_retried(Path::new(p)))
             .collect())
     }

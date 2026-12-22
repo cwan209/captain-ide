@@ -1,15 +1,18 @@
 //! Model trials (§21.2, §21.6): variant worktrees beside the tasks', and the pick that makes one
 //! of them a task's own.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use captain_core::RecordWorktreeParams;
+use captain_core::{RecordWorktreeParams, TrialState};
 use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::json;
 
 use super::pin::{check_registered, check_registered_as, pin_repo};
 use super::saved::Snapshot;
-use super::{EnsuredWorktree, Worktrees, branch_of, is_trial_branch, lock_for, validation};
+use super::{
+    EnsuredWorktree, Worktrees, branch_of, is_trial_branch, lock_for, same_path, validation,
+};
 
 fn cleaned_up(branch: &str) -> CaptainError {
     CaptainError::new(
@@ -19,18 +22,88 @@ fn cleaned_up(branch: &str) -> CaptainError {
 }
 
 impl Worktrees {
-    /// The admin name of a picked variant's worktree, now the task's: `<task>-try-<k>`.
-    pub(super) fn picked_admin_name(&self, task_id: &str) -> Option<String> {
+    /// The admin name (`<task>-try-<k>`) of the variant whose worktree a pick moved to `path`, the
+    /// task's own place. From git's registration, not from the trial's state: a pick cut between
+    /// the move and its record has moved it all the same.
+    pub(super) fn moved_variant_name(
+        &self,
+        task_id: &str,
+        repo: &Path,
+        path: &Path,
+    ) -> Option<OsString> {
         let trials = self.store().query(|c| c.trials_of_task(task_id)).ok()?;
-        // The directory's own name: a later trial numbers its worktrees past earlier ones.
-        let t = trials
+        trials
             .iter()
-            .find(|t| t.trial.state == captain_core::TrialState::Picked)?;
-        let k = t.trial.picked_variant?;
-        let row = t.variants.iter().find(|v| v.variant == k)?;
-        Path::new(&row.worktree_path)
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
+            .flat_map(|t| &t.variants)
+            // The directory's own name: a later trial numbers its worktrees past earlier ones.
+            .filter_map(|v| Path::new(&v.worktree_path).file_name())
+            .find(|n| check_registered_as(path, repo, n).is_ok())
+            .map(OsString::from)
+    }
+
+    /// The task's directory `path` came from a trial of the task `name`, also when the pick that
+    /// put it there never got recorded: work, not a leftover to offer for deletion.
+    pub(super) fn is_variants_work(&self, name: &str, path: &Path) -> bool {
+        let tried = self
+            .store()
+            .query(|c| c.trials_of_task(name))
+            .is_ok_and(|t| !t.is_empty());
+        tried
+            && self.repo_of_trials(name).is_some_and(|r| {
+                let repo = Path::new(&r);
+                check_registered(path, repo).is_ok()
+                    || self.moved_variant_name(name, repo, path).is_some()
+            })
+    }
+
+    /// The branch git has checked out in the worktree at `path`, asked of the repository: `path`
+    /// may not be recorded yet, and its own files are never trusted.
+    async fn branch_at(&self, repo: &Path, path: &Path) -> Option<String> {
+        let list = self.raw(repo, &["worktree", "list", "--porcelain"]).await;
+        list.stdout.split("\n\n").find_map(|w| {
+            let at = w.lines().next()?.strip_prefix("worktree ")?;
+            same_path(Path::new(at), path).then_some(())?;
+            let branch = w.lines().find_map(|l| l.strip_prefix("branch "))?;
+            branch.strip_prefix("refs/heads/").map(str::to_owned)
+        })
+    }
+
+    /// An earlier pick of this variant got as far as putting its work in the task's place, and was
+    /// cut before that was recorded.
+    pub async fn is_half_adopted(
+        &self,
+        task_id: &str,
+        from_branch: &str,
+    ) -> Result<bool, CaptainError> {
+        let repo = match self.record_of(task_id)? {
+            Some(r) => r.repo,
+            None => self.repo_for(Some(task_id)).await?,
+        };
+        let repo = Path::new(&repo);
+        let Some(here) = self
+            .branch_at(repo, Path::new(&self.path_for(task_id)))
+            .await
+        else {
+            return Ok(false);
+        };
+        if here == from_branch {
+            return Ok(true);
+        }
+        if here != branch_of(task_id) || self.branch_exists(repo, from_branch).await {
+            return Ok(false);
+        }
+        // Renamed already, or the variant's branch is just gone and this is the task's own work: a
+        // first pick moves the variant's directory, which git goes on calling by its first name.
+        // A re-pick makes it anew, and only a picked trial has one.
+        let place = PathBuf::from(self.path_for(task_id));
+        let moved = self.moved_variant_name(task_id, repo, &place);
+        let picked_before = self.store().query(|c| c.trials_of_task(task_id))?;
+        Ok(
+            moved.is_some_and(|n| from_branch.ends_with(&*n.to_string_lossy()))
+                || picked_before
+                    .iter()
+                    .any(|t| t.trial.state == TrialState::Picked),
+        )
     }
 
     /// The repository of the trial variant whose worktree `name` (`<task>-try-<k>`) is at `path`:
@@ -48,6 +121,11 @@ impl Worktrees {
         if !known {
             return None;
         }
+        self.repo_of_trials(task_id)
+    }
+
+    /// The repository the task's trials work in.
+    fn repo_of_trials(&self, task_id: &str) -> Option<String> {
         if let Ok(Some(rec)) = self.record_of(task_id) {
             return Some(rec.repo);
         }
@@ -133,12 +211,16 @@ impl Worktrees {
         let path = self.path_for(task_id);
         let branch = branch_of(task_id);
         let from_exists = self.branch_exists(repo_p, from_branch).await;
-        if !from_exists {
-            if self.branch_exists(repo_p, &branch).await && self.is_worktree(Path::new(&path)).await
-            {
-                // Done before: git went through, the caller's bookkeeping did not.
-                return self.record_adopted(task_id, &repo, &path, &branch, base_sha);
+        // Git went further before than what is recorded (a daemon killed in the middle of a pick,
+        // exploratory P29): go on from there. The place was empty of work when that pick began.
+        if self.is_half_adopted(task_id, from_branch).await? {
+            if from_exists {
+                self.g(repo_p, &["branch", "-m", from_branch, &branch])
+                    .await?;
             }
+            return self.record_adopted(task_id, &repo, &path, &branch, base_sha);
+        }
+        if !from_exists {
             return Err(cleaned_up(from_branch));
         }
         // The task's own place must be empty of work: nothing committed past the trial's base and
@@ -272,13 +354,15 @@ impl Worktrees {
                 .with_data(json!({ "dirtyFiles": dirty })));
             }
         }
-        if self.branch_exists(repo_p, to_branch).await {
+        let own = self.branch_exists(repo_p, &rec.branch).await;
+        // Without the task's branch, it already went back before a cut re-pick.
+        if own && self.branch_exists(repo_p, to_branch).await {
             return Err(CaptainError::new(
                 ErrorCode::Conflict,
                 format!("{to_branch} exists already; the earlier pick can't go back to it"),
             ));
         }
-        if self.branch_exists(repo_p, &rec.branch).await {
+        if own {
             self.g(repo_p, &["branch", "-m", &rec.branch, to_branch])
                 .await?;
         }

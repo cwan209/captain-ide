@@ -298,13 +298,13 @@ impl Worktrees {
             .filter(|r| Path::new(&r.path) == path)
         {
             let repo = Path::new(&rec.repo);
-            return match self.picked_admin_name(&task_id) {
-                // A picked trial variant moved here: git still knows it by its first name.
-                Some(alt) if pin_worktree(repo, path).is_err() => {
-                    pin_worktree_as(repo, path, std::ffi::OsStr::new(&alt))
+            return pin_worktree(repo, path).or_else(|e| {
+                // A trial variant moved here by a pick: git still knows it by its first name.
+                match self.moved_variant_name(&task_id, repo, path) {
+                    Some(name) => pin_worktree_as(repo, path, &name),
+                    None => Err(e),
                 }
-                _ => pin_worktree(repo, path),
-            };
+            });
         }
         // A trial variant's worktree (§21.2): recorded on its trial, not as a task's.
         if let Some(repo) = self.trial_variant_repo(&task_id, path) {

@@ -71,6 +71,15 @@ fn the_cards_read_well() {
         ),
         (
             ask(
+                "stuck",
+                None,
+                "Captain stopped while variant 2 of trial tr_1 was being picked, and could not finish it now: disk full. Nothing was deleted. Pick it again in the trial of task t_1.",
+            ),
+            "disk full",
+            Next::OpenTask,
+        ),
+        (
+            ask(
                 "event",
                 None,
                 "Task t_1 \"Add login\" passed verification. Could not push captain/t_1 to origin: remote: denied\n\nfatal: no access",

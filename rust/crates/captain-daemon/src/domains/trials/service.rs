@@ -5,22 +5,21 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use captain_core::domains::trials::{
-    PickParams, Trial, TrialFull, TrialListParams, TrialResultsParams,
-};
+use captain_core::domains::trials::{Trial, TrialFull, TrialListParams, TrialResultsParams};
 use captain_core::{Size, TrialOutcome, TrialState, VerdictResult};
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
 
-use super::carry_on::{carry_on, did_not_carry_on, refuse_moved_on, refuse_own_work};
 use super::cleanup::{self, Unpicked};
-use super::pick::{self, TrialPlace, VariantPlace};
+use super::pick::{TrialPlace, VariantPlace};
+use super::picking::SavedPick;
 use super::stats::{self, Sample, Stats};
 use crate::clock::{iso_from_ms, ms_from_iso, parse_duration};
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::code::Code;
 use crate::domains::code::service::CodeDiff;
 use crate::domains::git::{Worktrees, branch_of, git_ok};
+use crate::domains::verify::in_flight::InFlightFile;
 use crate::runtime::Runtime;
 use crate::store::Store;
 
@@ -35,9 +34,9 @@ struct PickIn {
 }
 
 #[derive(Debug, Serialize)]
-struct PickOut {
-    trial: Trial,
-    branch: String,
+pub(super) struct PickOut {
+    pub trial: Trial,
+    pub branch: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -63,7 +62,7 @@ fn not_found(msg: impl Into<String>) -> CaptainError {
     CaptainError::new(ErrorCode::NotFound, msg)
 }
 
-fn validation(msg: impl Into<String>) -> CaptainError {
+pub(super) fn validation(msg: impl Into<String>) -> CaptainError {
     CaptainError::new(ErrorCode::Validation, msg)
 }
 
@@ -87,7 +86,7 @@ fn since_iso(text: &str, now_ms: i64) -> Result<String, CaptainError> {
     )))
 }
 
-fn place_of(full: &TrialFull) -> TrialPlace {
+pub(super) fn place_of(full: &TrialFull) -> TrialPlace {
     TrialPlace {
         id: full.trial.id.clone(),
         task_id: full.trial.task_id.clone(),
@@ -125,7 +124,8 @@ pub struct TrialPicks {
     pub(super) worktrees: Arc<Worktrees>,
     pub(super) code: Arc<Code>,
     /// One pick at a time: two at once would race over the same task's worktree.
-    picking: tokio::sync::Mutex<()>,
+    pub(super) picking: tokio::sync::Mutex<()>,
+    pub(super) saved: InFlightFile<SavedPick>,
     timers: Mutex<Vec<tokio::task::JoinHandle<()>>>,
 }
 
@@ -143,12 +143,14 @@ impl TrialPicks {
         worktrees: Arc<Worktrees>,
         code: Arc<Code>,
     ) -> Arc<Self> {
+        let saved = InFlightFile::named(&rt.config.home, "pick-in-flight.json");
         Arc::new(Self {
             rt,
             store,
             worktrees,
             code,
             picking: tokio::sync::Mutex::new(()),
+            saved,
             timers: Mutex::new(Vec::new()),
         })
     }
@@ -159,41 +161,18 @@ impl TrialPicks {
         if p.reason.trim().is_empty() {
             return Err(validation("say why this variant (reason)"));
         }
-        if full.variant(p.variant).is_some_and(|v| v.run_id.is_none()) {
-            return Err(validation(format!("variant {} never ran", p.variant)));
-        }
-        let live = self.store.query(|c| {
-            c.run_list(&captain_core::domains::runs::RunListParams {
-                task_id: Some(full.trial.task_id.clone()),
-                live: Some(true),
-                ..Default::default()
-            })
-        })?;
-        if let Some(r) = live.items.first() {
-            return Err(CaptainError::new(
-                ErrorCode::Conflict,
-                format!(
-                    "task {} has a live run ({}); a pick would move its worktree under it",
-                    full.trial.task_id, r.id
-                ),
-            ));
-        }
-        refuse_moved_on(&self.store, &self.worktrees, &full).await?;
-        refuse_own_work(&self.store, &self.worktrees, &full, p.variant).await?;
+        self.check(&full, p.variant).await?;
+        let pick = SavedPick {
+            trial_id: full.trial.id.clone(),
+            variant: p.variant,
+            reason: p.reason,
+            actor: call.caller.actor.clone(),
+        };
         if call.opts.dry_run {
             // Checks only: nothing moves.
             let trial = self
                 .store
-                .command(call, |c, ctx| {
-                    c.trial_pick(
-                        ctx,
-                        &PickParams {
-                            trial_id: full.trial.id.clone(),
-                            variant: p.variant,
-                            reason: p.reason.clone(),
-                        },
-                    )
-                })?
+                .command(call, |c, ctx| c.trial_pick(ctx, &pick.params()))?
                 .trial
                 .trial;
             return Ok(PickOut {
@@ -201,34 +180,11 @@ impl TrialPicks {
                 branch: branch_of(&full.trial.task_id),
             });
         }
-        let place = place_of(&full);
-        let w = pick::apply(&self.worktrees, &place, p.variant).await?;
-        let out = self.store.command(call, |c, ctx| {
-            c.trial_pick(
-                ctx,
-                &PickParams {
-                    trial_id: full.trial.id.clone(),
-                    variant: p.variant,
-                    reason: p.reason.clone(),
-                },
-            )
-        })?;
-        pick::clear_others(&self.worktrees, &place, p.variant).await;
-        // The pick stands even if the task can't move on; the person is told, not only the log.
-        if let Err(e) = carry_on(&self.store, &self.worktrees, &full, p.variant).await {
-            tracing::warn!(trial = full.trial.id, error = %e, "the task did not carry on from its pick");
-            did_not_carry_on(
-                &self.store,
-                &full.trial.task_id,
-                &full.trial.id,
-                p.variant,
-                &e,
-            );
-        }
-        Ok(PickOut {
-            trial: out.trial.trial,
-            branch: w.branch,
-        })
+        // A pick refused on the way is over too: the person decides again, not the next daemon.
+        self.saved.set(&full.trial.task_id, pick.clone());
+        let out = self.go(&full, &pick, Some(call)).await;
+        self.saved.forget(&full.trial.task_id);
+        out
     }
 
     pub(super) async fn rev(&self, repo: &str, branch: &str) -> Option<String> {
@@ -455,6 +411,7 @@ impl Domain for TrialPicks {
 
     fn start(self: Arc<Self>) -> BoxFuture<'static, Result<(), CaptainError>> {
         Box::pin(async move {
+            self.finish_cut_off().await;
             self.start_sweeper();
             Ok(())
         })
