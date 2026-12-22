@@ -167,7 +167,10 @@ impl Runs {
             // Idle is lossless only if nothing ran on in the background (Mac mini, 12/15).
             let background = self.had_background_work(&run.id) || killed_children.contains(&run.id);
             let lossless = self.was_idle(&run.id, was) && !background;
-            let quiet = lossless && self.nothing_to_act_on(&run);
+            // Told to go on now, it would only run into the usage limit again.
+            let limited = self.is_limited();
+            let idle = lossless && self.nothing_to_act_on(&run);
+            let quiet = limited || idle;
             let brief = task
                 .as_ref()
                 .map(|t| task_brief(&t.title, &t.brief, &t.acceptance))
@@ -228,6 +231,9 @@ impl Runs {
                             .insert(next.id.clone(), (deadline, brief));
                     }
                     report.resumed.push(next.id.clone());
+                    if limited {
+                        self.limit_resumed(&run.id, &next.id, idle);
+                    }
                     if run.role == RunRole::Leader {
                         self.reroute_leader(&run.id, &next.id);
                     }
@@ -245,7 +251,7 @@ impl Runs {
                     // Its turn had already ended in an error: no step was cut. Resumed, it goes on,
                     // or fails again and says why on a card of its own.
                     let cut = was != RunState::Errored || background;
-                    if !lossless && cut {
+                    if !lossless && cut && !limited {
                         ask(if was == RunState::Idle {
                             format!(
                                 "Run {} was idle with background work running when the Captain daemon stopped. Its session was resumed as {}; the background processes are gone.",
@@ -535,6 +541,7 @@ impl Runs {
         if !self.opts.safe_mode {
             self.close_early_exits();
         }
+        self.load_limit();
         let spooled = super::spool::take_spool(&self.opts.spool_dir);
         let replayed = spooled.len();
         for l in spooled {
