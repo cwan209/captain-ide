@@ -52,6 +52,9 @@ export const commentMethods = defineMethods('comment', {
           CodeSpotSchema.extend({
             /** The commented lines as the diff shows them, so they are found again once they move. */
             quote: z.string().max(4000),
+            /** The lines right before and after them, to tell repeats apart. */
+            prefix: z.string().max(4000).optional(),
+            suffix: z.string().max(4000).optional(),
             body: Body,
           }),
         )
