@@ -131,6 +131,13 @@ impl Rest {
         }
     }
 
+    /// The person writes now. To a Captain at rest, however short, this is the next message.
+    fn sent(&mut self) {
+        if let Some((_, at)) = self.since {
+            self.until = at;
+        }
+    }
+
     /// Whether a message sent then can still be on Captain's desk.
     fn open(&self, at: i64) -> bool {
         at >= self.until
@@ -158,6 +165,12 @@ impl Desk {
         if self.rest.until != before {
             self.seen = seen(&self.history, &self.rest);
         }
+    }
+
+    /// Told when the person sends a message.
+    pub fn sent(&mut self) {
+        self.rest.sent();
+        self.seen = seen(&self.history, &self.rest);
     }
 
     #[must_use]
@@ -231,11 +244,18 @@ mod tests {
         rest.observe(true, at(5_000), 105);
         rest.observe(false, at(5_300), 105);
         assert!(rest.open(101), "only went on to the next message");
+        rest.sent();
+        assert!(rest.open(101), "sent while Captain works");
         rest.observe(true, at(9_000), 109);
         rest.observe(true, at(10_000), 110);
         rest.observe(false, at(12_000), 112);
         assert!(!rest.open(101));
         assert!(rest.open(111), "the one that woke it");
+        rest.observe(true, at(20_000), 120);
+        rest.sent();
+        rest.observe(false, at(20_200), 120);
+        assert!(!rest.open(111), "sent right after the answer");
+        assert!(rest.open(120));
     }
 
     fn seen_in(rows: &[(&str, &str, &str)]) -> Vec<String> {

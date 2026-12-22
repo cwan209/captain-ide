@@ -96,6 +96,7 @@ impl CaptainPanel {
         let d = self.store.read(cx).data();
         let (method, params) = trust::route(d, captain_run(d), &text);
         self.sent_at = Some(Instant::now());
+        self.desk.sent();
         let line = Line {
             who: Who::You,
             text: text.clone(),
