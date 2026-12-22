@@ -8,5 +8,5 @@
     i=0
     while [ ! -e "$GATE" ] && [ $i -lt 1200 ]; do sleep 0.1; i=$((i+1)); done
     [ -e "$GATE" ] || exit 1
-    capi verdict record --result pass --passed 2 --total 2 --summary "all 2 criteria hold" --json
+    capi verdict record --result pass --passed 1 --total 1 --summary "all criteria hold" --json
 - stop: 'Verdict recorded.'
