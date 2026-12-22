@@ -85,6 +85,8 @@ pub(crate) struct Live {
     pub budget_hit: bool,
     /// Idle with its own question open: shown as `asked`, not ended.
     pub asked: bool,
+    /// What Claude said when an error ended the worker's or the verifier's turn.
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -146,6 +148,11 @@ impl Trials {
             let Some(live) = st.variants.get_mut(&key) else {
                 return;
             };
+            if let AgentEvent::Error { kind, message, .. } = &m.event
+                && *kind != ErrorKind::Budget
+            {
+                live.error = Some(message.trim().chars().take(runner::MAX_SAID).collect());
+            }
             if !matches!(&live.phase, Phase::Working { run } if *run == m.run_id) {
                 return;
             }

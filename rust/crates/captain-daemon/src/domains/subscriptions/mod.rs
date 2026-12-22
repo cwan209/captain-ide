@@ -3,11 +3,13 @@
 
 pub mod coalesce;
 pub mod matching;
+pub mod outbox;
 pub mod pr_links;
 pub mod service;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -26,12 +28,16 @@ use crate::events::Committed;
 use crate::run_control::AgentEventMsg;
 use crate::runtime::Runtime;
 use pr_links::PrLinks;
-use service::{Observed, Subscriptions, TestParams};
+use service::{Fired, Observed, Subscriptions, TestParams};
 
 enum Msg {
-    Observed(Vec<Observed>),
+    /// The seq of the last change of one commit, and its changes.
+    Observed(i64, Vec<Observed>),
     Polled,
-    TurnEnded { run_id: String, text: String },
+    TurnEnded {
+        run_id: String,
+        text: String,
+    },
 }
 
 #[derive(Default)]
@@ -78,18 +84,37 @@ impl SubscriptionsDomain {
         })
     }
 
-    fn work(&self, msg: Msg) {
-        match msg {
-            Msg::Observed(obs) => {
-                for o in &obs {
-                    if let Err(err) = self.links.on_observed(o) {
-                        tracing::warn!(error = %err, "PR auto-attach failed");
-                    }
-                }
-                if let Err(err) = self.service.handle(&obs) {
-                    tracing::error!(error = %err, "subscription dispatch failed");
+    fn route(&self, seq: i64, obs: &[Observed], done: &HashSet<Fired>) {
+        if self.service.is_routed(seq) {
+            return;
+        }
+        for o in obs {
+            if let Err(err) = self.links.on_observed(o) {
+                tracing::warn!(error = %err, "PR auto-attach failed");
+            }
+        }
+        if let Err(err) = self.service.handle(obs, done) {
+            tracing::error!(error = %err, "subscription dispatch failed");
+        }
+        self.service.set_routed(seq);
+    }
+
+    /// What the last daemon left. Read by the worker before anything new, which the bus already
+    /// queues for it: a change is then in the one or the other, and in order.
+    fn catch_up(&self) {
+        match self.service.take_over() {
+            Ok(left) => {
+                for (seq, obs) in &left.batches {
+                    self.route(*seq, obs, &left.fired);
                 }
             }
+            Err(err) => tracing::error!(error = %err, "could not read undelivered source news"),
+        }
+    }
+
+    fn work(&self, msg: Msg) {
+        match msg {
+            Msg::Observed(seq, obs) => self.route(seq, &obs, &HashSet::new()),
             Msg::Polled => {
                 if let Err(err) = self.service.retire_finished() {
                     tracing::warn!(error = %err, "retiring stale PR asks failed");
@@ -133,17 +158,20 @@ impl Domain for SubscriptionsDomain {
         if let Err(err) = self.service.retire_finished() {
             tracing::warn!(error = %err, "retiring stale PR asks failed");
         }
+        if let Err(err) = self.service.begin() {
+            tracing::error!(error = %err, "could not read where source news left off");
+        }
         // Listeners run under the store lock: they only hand work to the worker.
         let (tx, mut rx) = mpsc::unbounded_channel::<Msg>();
         let bus = &self.rt.bus;
         let t = tx.clone();
         let on_events = bus.on(move |b: &Committed| {
-            let obs: Vec<Observed> =
+            let (seqs, obs): (Vec<u64>, Vec<Observed>) =
                 b.0.iter()
-                    .filter_map(|e| Observed::of_event(&e.json))
-                    .collect();
-            if !obs.is_empty() {
-                let _ = t.send(Msg::Observed(obs));
+                    .filter_map(|e| Some((e.seq, Observed::of_event(&e.json)?)))
+                    .unzip();
+            if let Some(seq) = seqs.last().and_then(|s| i64::try_from(*s).ok()) {
+                let _ = t.send(Msg::Observed(seq, obs));
             }
         });
         let t = tx.clone();
@@ -164,6 +192,7 @@ impl Domain for SubscriptionsDomain {
         });
         let me = Arc::clone(&self);
         let worker = tokio::spawn(async move {
+            me.catch_up();
             while let Some(msg) = rx.recv().await {
                 me.work(msg);
             }
@@ -172,9 +201,7 @@ impl Domain for SubscriptionsDomain {
         let escalator = tokio::spawn(async move {
             loop {
                 tokio::time::sleep(me.escalate_every).await;
-                if let Err(err) = me.service.escalate().await {
-                    tracing::warn!(error = %err, "escalation check failed");
-                }
+                me.service.escalate().await;
             }
         });
         let mut r = self.running.lock().unwrap_or_else(PoisonError::into_inner);

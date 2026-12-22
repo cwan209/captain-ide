@@ -10,7 +10,9 @@ use captain_adapters::claude_code::approval::OUTSIDE_SANDBOX_MARK;
 use captain_core::domains::asks::{
     AnswerParams, DecideParams, Decision, DismissParams, RouteParams, Scope,
 };
-use captain_core::{Ask, AskKind, AskListParams, AskState, CreateAskParams, Run, RunRole};
+use captain_core::{
+    Ask, AskKind, AskListParams, AskState, CreateAskParams, Run, RunRole, RunState,
+};
 use captain_protocol::{CaptainError, ErrorCode, Role};
 use serde::Deserialize;
 
@@ -172,6 +174,12 @@ impl Asks {
                 short_id(&before.id)
             )));
         }
+        if before.state == AskState::Open
+            && before.kind == AskKind::Permission
+            && call.caller.actor != "user"
+        {
+            return Ok(self.store.command(call, |c, ctx| c.ask_advise(ctx, p))?.ask);
+        }
         let for_model =
             before.state == AskState::Open && super::runs::service::asks_for_model(&before);
         if for_model {
@@ -271,6 +279,47 @@ impl Asks {
         Ok(decided)
     }
 
+    /// Closing a permission the agent waits on is a no: closed without one, the agent would wait
+    /// on with no card left to answer.
+    pub fn dismiss(&self, call: &Call, p: &DismissParams) -> Result<Ask, CaptainError> {
+        let ask = self.store.query(|c| c.ask_get(&p.id))?.ask;
+        if ask.kind == AskKind::Permission && ask.state == AskState::Open {
+            if self.rt.run_control().is_awaiting_approval(&ask.id)
+                || super::runs::service::network_host(&ask).is_some()
+            {
+                let deny = DecideParams {
+                    id: ask.id,
+                    decision: Decision::Deny,
+                    message: p.reason.clone(),
+                    scope: None,
+                };
+                return self.decide(call, &deny);
+            }
+            let run = ask
+                .run_id
+                .as_ref()
+                .map(|r| self.store.query(|c| c.run_get(r)));
+            if let Some(r) = run.transpose()?
+                && r.run.state == RunState::WaitingPermission
+            {
+                return Err(CaptainError::new(
+                    ErrorCode::Conflict,
+                    format!(
+                        "the agent still waits in its terminal for an answer to {}",
+                        short_id(&ask.id)
+                    ),
+                )
+                .with_hint(
+                    "answer the dialog in the run's terminal (take it over), or stop the run",
+                ));
+            }
+        }
+        Ok(self
+            .store
+            .command(call, |c, ctx| c.ask_dismiss(ctx, p))?
+            .ask)
+    }
+
     fn captain_run(&self) -> Result<Option<String>, CaptainError> {
         Ok(self
             .store
@@ -298,13 +347,21 @@ impl Asks {
             .as_ref()
             .map_or_else(String::new, |t| format!(" on task {}", short_id(t)));
         let id = short_id(&ask.id);
+        let (what, how) = if ask.kind == AskKind::Permission {
+            (
+                "Permission request",
+                "Only the person can allow or deny it. Say what you advise and why, and it goes back to them",
+            )
+        } else {
+            ("Question", "Answer")
+        };
         self.tell_run(
             target,
             [
-                format!("[Captain] Question {id} for you from {from}{task}:"),
+                format!("[Captain] {what} {id} for you from {from}{task}:"),
                 ask.body.clone(),
                 String::new(),
-                format!("Answer: capi ask answer {id} --text \"...\""),
+                format!("{how}: capi ask answer {id} --text \"...\""),
                 format!("Can't answer it: capi ask route {id} --route-to user"),
             ]
             .join("\n"),
@@ -447,7 +504,7 @@ impl Domain for Asks {
         })?;
         let me = Arc::clone(&self);
         reg.sync("ask.dismiss", move |p: DismissParams, call: &Call| {
-            me.store.command(call, |c, ctx| c.ask_dismiss(ctx, &p))
+            Ok(serde_json::json!({ "ask": me.dismiss(call, &p)? }))
         })
     }
 
@@ -540,6 +597,48 @@ mod tests {
             matches!(sent.last(), Some(RunCall::Send(to, text)) if *to == worker.id && text.starts_with("Answer to your question")),
             "{sent:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn an_agents_answer_to_a_permission_is_advice_for_the_person() {
+        let rt = runtime();
+        let st = store(&rt);
+        let runs = FakeRuns::new(&st);
+        rt.plug_run_control(Arc::clone(&runs) as _).unwrap();
+        let asks = Asks::new(Arc::clone(&rt), Arc::clone(&st));
+        let root = create(&st, json!({"title": "root"}));
+        let leader = live_run(&st, Some(&root.id), RunRole::Leader);
+        let p = CreateAskParams {
+            body: "Bash: make deploy".into(),
+            task_id: Some(root.id.clone()),
+            kind: Some(AskKind::Permission),
+            route_to: Some(format!("leader:{}", leader.id)),
+            ..CreateAskParams::default()
+        };
+        let id = st
+            .command_as("system", |c, ctx| c.ask_create(ctx, &p))
+            .unwrap()
+            .ask
+            .id;
+        let caller = Caller {
+            token: None,
+            actor: format!("run:{}", leader.id),
+            kind: Role::Leader,
+            run: Some(CallerRun {
+                id: leader.id.clone(),
+                role: Role::Leader,
+                task_id: Some(root.id.clone()),
+                trial_id: None,
+            }),
+        };
+        let text = "allow".to_owned();
+        let ask = asks
+            .answer(&call(&rt, caller), &AnswerParams { id, text })
+            .unwrap();
+        assert_eq!((ask.state, ask.answer), (AskState::Open, None));
+        assert_eq!(ask.route_to, "user");
+        assert!(ask.body.starts_with("Bash: make deploy\n"), "{}", ask.body);
+        assert!(ask.body.ends_with(":\nallow"), "{}", ask.body);
     }
 
     #[tokio::test]

@@ -217,7 +217,7 @@ impl TrialPage {
                 .child(
                     parts::primary("pick-confirm", t!("确定选它", "Pick it"))
                         .disabled(self.state.busy.is_some())
-                        .on_click(cx.listener(|p, _, w, cx| p.confirm_pick(w, cx))),
+                        .on_click(cx.listener(|p, _, _, cx| p.confirm_pick(cx))),
                 )
                 .child(
                     parts::secondary("pick-cancel", t!("取消", "Cancel"), cx).on_click(

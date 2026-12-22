@@ -26,7 +26,9 @@ pub struct Setup {
 impl Setup {
     pub fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let (ws, home) = (dir.path().join("ws"), dir.path().join("home"));
+        // macOS keeps its temp directory behind a symlink, and the daemon names the real path.
+        let root = dir.path().canonicalize().unwrap();
+        let (ws, home) = (root.join("ws"), root.join("home"));
         init_repo(&ws);
         let rt = runtime_with(&home, &[("CAPTAIN_AUTO_PR", "1"), ("CAPTAIN_SANDBOX", "0")]);
         let st = store(&rt);

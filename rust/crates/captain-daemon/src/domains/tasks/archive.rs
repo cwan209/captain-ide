@@ -12,9 +12,11 @@ use super::{ArchiveParams, Tasks};
 use crate::domain::Call;
 use crate::run_control::StopOptions;
 
+/// Rounds of stopping agents before an archive gives up on a tree that keeps starting new ones.
+const STOP_TRIES: u32 = 5;
+
 impl Tasks {
-    /// `--stop-runs`: stop every active run in the subtree before archiving it.
-    async fn stop_subtree_runs(&self, id: &str) -> Result<(), CaptainError> {
+    fn live_in_subtree(&self, id: &str) -> Result<Vec<String>, CaptainError> {
         let tree = self.store.query(|c| {
             c.task_tree(&TaskTreeParams {
                 root_id: Some(id.to_owned()),
@@ -24,25 +26,47 @@ impl Tasks {
         })?;
         let ids: std::collections::HashSet<String> =
             tree.nodes.into_iter().map(|n| n.task.id).collect();
-        for r in self.store.query(captain_core::Core::runs_active)? {
-            if r.run.task_id.as_ref().is_some_and(|t| ids.contains(t)) {
-                self.rt
-                    .run_control()
-                    .stop_run(&r.run.id, StopOptions::default())
-                    .await?;
-            }
-        }
-        Ok(())
+        let active = self.store.query(captain_core::Core::runs_active)?;
+        Ok(active
+            .into_iter()
+            .filter(|r| r.run.task_id.as_ref().is_some_and(|t| ids.contains(t)))
+            .map(|r| r.run.id)
+            .collect())
     }
 
-    /// Live runs block it (core checks). Uncommitted work is kept for the unarchive, unless
-    /// `--force` says to drop it; work that cannot be kept blocks it.
+    /// Live runs block it (core checks) unless `--stop-runs` stops them. Uncommitted work is kept
+    /// for the unarchive, unless `--force` says to drop it; work that cannot be kept blocks it.
     pub async fn archive(&self, p: ArchiveParams, call: &Call) -> Result<Value, CaptainError> {
         let dry = call.opts.dry_run;
-        let force = p.force == Some(true);
-        if p.stop_runs == Some(true) && !dry {
-            self.stop_subtree_runs(&p.id).await?;
+        if p.stop_runs != Some(true) || dry {
+            return self.archive_once(p, call).await;
         }
+        // What would refuse it refuses it now, while every agent still runs.
+        let state = self.worktrees.inspect(&p.id).await?;
+        if p.force != Some(true) {
+            self.worktrees.save_dirty(&state, true).await?;
+        }
+        // An agent the scheduler started meanwhile is one more to stop. Refused for it, the tree
+        // was left without its leader and never finished (D16).
+        let mut tries = STOP_TRIES;
+        loop {
+            for run in self.live_in_subtree(&p.id)? {
+                self.rt
+                    .run_control()
+                    .stop_run(&run, StopOptions::default())
+                    .await?;
+            }
+            tries -= 1;
+            match self.archive_once(p.clone(), call).await {
+                Err(_) if tries > 0 && !self.live_in_subtree(&p.id)?.is_empty() => {}
+                done => return done,
+            }
+        }
+    }
+
+    async fn archive_once(&self, p: ArchiveParams, call: &Call) -> Result<Value, CaptainError> {
+        let dry = call.opts.dry_run;
+        let force = p.force == Some(true);
         let state = self.worktrees.inspect(&p.id).await?;
         let saved = if force {
             Vec::new()

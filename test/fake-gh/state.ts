@@ -14,6 +14,8 @@ export const CommentSchema = z.object({
   association: z.string().default('NONE'),
   body: z.string(),
   review: z.string().optional(),
+  /** When it was written (ISO); left out, the answer has no date. */
+  at: z.string().optional(),
   inline: z.array(InlineSchema).default([]),
 });
 export const FakePrSchema = z.object({

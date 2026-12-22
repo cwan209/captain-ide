@@ -12,8 +12,9 @@ use captain_protocol::CaptainError;
 use serde_json::{Value, json};
 
 use super::checks::{
-    Check, CheckStatus, claude_hooks_check, claude_trust_file, db_backup_check,
-    global_claude_hooks, home_check, on_path, short, workspace_check, workspace_trust_check,
+    Check, CheckStatus, claude_hooks_check, claude_trust_file, claude_version_check,
+    db_backup_check, global_claude_hooks, home_check, on_path, short, workspace_check,
+    workspace_trust_check,
 };
 use super::desktop_app::{app_check, app_path};
 use super::launchd::{label_for, plist_env_value, plist_path, plist_program};
@@ -375,11 +376,7 @@ pub fn run_checks(d: &Deps<'_>) -> Vec<Check> {
             let c = claude.display().to_string();
             let v = (d.exec)(&c, &["--version"], Duration::from_secs(10));
             if v.code == 0 {
-                Check::new(
-                    "claude",
-                    CheckStatus::Ok,
-                    format!("{c} {}", v.stdout.trim().lines().next().unwrap_or("")),
-                )
+                claude_version_check(&c, v.stdout.trim().lines().next().unwrap_or(""))
             } else {
                 Check::new(
                     "claude",
@@ -620,7 +617,7 @@ mod tests {
         ExecResult {
             code: 0,
             stdout: if args == ["--version"] {
-                "2.1.0 (Claude Code)\n".into()
+                "2.1.353 (Claude Code)\n".into()
             } else {
                 String::new()
             },
@@ -672,7 +669,7 @@ mod tests {
             checks[2].fix.as_deref(),
             Some("run it in the foreground: capi daemon run")
         );
-        assert!(checks[4].summary.ends_with("2.1.0 (Claude Code)"));
+        assert!(checks[4].summary.ends_with("2.1.353 (Claude Code)"));
         let lines = render(&checks);
         assert_eq!(lines.last().unwrap(), "1 problem(s), 3 warning(s)");
     }

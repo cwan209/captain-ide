@@ -371,6 +371,26 @@ impl Core {
         })
     }
 
+    /// What an agent thinks of a permission the person handed it: the card goes back to the person
+    /// with the words under it, still open, because only the person can allow it (§5.4).
+    pub fn ask_advise(&mut self, ctx: &Ctx, p: &AnswerParams) -> Result<CommandOutput<AskResult>> {
+        self.command("ask.answer", ctx, p, |tx| {
+            let before = open_ask(tx.conn, &p.id)?;
+            let after = Ask {
+                route_to: "user".into(),
+                body: format!(
+                    "{}\n\nAdvice from {}:\n{}",
+                    before.body,
+                    tx.actor(),
+                    p.text.trim()
+                ),
+                ..before.clone()
+            };
+            write(tx, "ask.routed", &before, &after, Some("advice given"))?;
+            Ok(AskResult { ask: after })
+        })
+    }
+
     /// Hand an open ask to someone else (a leader escalating to the user, §5.4).
     pub fn ask_route(&mut self, ctx: &Ctx, p: &RouteParams) -> Result<CommandOutput<AskResult>> {
         self.command("ask.route", ctx, p, |tx| {

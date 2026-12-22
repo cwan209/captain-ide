@@ -68,6 +68,7 @@ mod pages {
         let window = open(&mut cx);
         run.session.add_window(window);
 
+        captain_desktop::problems::facts::pin("2026-12-22 09:41", "macOS 26.0");
         new_task(&mut cx, &mut run);
         connectors(&mut cx, &mut run);
         home(&mut cx, &mut run);

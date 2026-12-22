@@ -66,6 +66,7 @@ pub fn summarize_tool(name: &str, input: Option<&Value>, response: Option<&Value
     let mut subject = [
         "command",
         "file_path",
+        "notebook_path",
         "path",
         "pattern",
         "url",

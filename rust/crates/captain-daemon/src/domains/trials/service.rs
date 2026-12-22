@@ -12,7 +12,7 @@ use captain_core::{Size, TrialOutcome, TrialState, VerdictResult};
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
 
-use super::carry_on::{carry_on, did_not_carry_on, refuse_moved_on};
+use super::carry_on::{carry_on, did_not_carry_on, refuse_moved_on, refuse_own_work};
 use super::cleanup::{self, Unpicked};
 use super::pick::{self, TrialPlace, VariantPlace};
 use super::stats::{self, Sample, Stats};
@@ -178,6 +178,8 @@ impl TrialPicks {
                 ),
             ));
         }
+        refuse_moved_on(&self.store, &self.worktrees, &full).await?;
+        refuse_own_work(&self.store, &self.worktrees, &full, p.variant).await?;
         if call.opts.dry_run {
             // Checks only: nothing moves.
             let trial = self
@@ -199,8 +201,8 @@ impl TrialPicks {
                 branch: branch_of(&full.trial.task_id),
             });
         }
-        refuse_moved_on(&self.store, &self.worktrees, &full).await?;
-        let w = pick::apply(&self.worktrees, &place_of(&full), p.variant).await?;
+        let place = place_of(&full);
+        let w = pick::apply(&self.worktrees, &place, p.variant).await?;
         let out = self.store.command(call, |c, ctx| {
             c.trial_pick(
                 ctx,
@@ -211,6 +213,7 @@ impl TrialPicks {
                 },
             )
         })?;
+        pick::clear_others(&self.worktrees, &place, p.variant).await;
         // The pick stands even if the task can't move on; the person is told, not only the log.
         if let Err(e) = carry_on(&self.store, &self.worktrees, &full, p.variant).await {
             tracing::warn!(trial = full.trial.id, error = %e, "the task did not carry on from its pick");
@@ -470,6 +473,8 @@ impl Domain for TrialPicks {
 
 #[cfg(test)]
 mod tests {
+    mod keeps_work;
+
     use captain_core::domains::trials::{
         CreateTrialParams, NewTrialVariant, VariantEndParams, VariantRunParams,
     };

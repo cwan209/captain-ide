@@ -201,6 +201,10 @@ enum Seen {
     PersonAnswer(String),
     /// With the event that did it.
     HandedOver(String, i64),
+    /// These tasks were archived.
+    Archived(Vec<String>),
+    /// Taken out of the archive, at this event.
+    Restored(Vec<String>, i64),
     /// The task's status is no longer verify.
     Moved(String),
 }
@@ -473,6 +477,18 @@ impl Verify {
                 "ask.answered" if actor == "user" => {
                     out.push(Seen::PersonAnswer(e.entity_id.clone()));
                 }
+                "task.archived" | "task.unarchived" => {
+                    let ids = j.get("payload").and_then(|p| p.get("ids"));
+                    let ids: Option<Vec<String>> =
+                        ids.and_then(|i| serde_json::from_value(i.clone()).ok());
+                    let Some(ids) = ids else { continue };
+                    if kind == "task.archived" {
+                        out.push(Seen::Archived(ids));
+                    } else if self.auto {
+                        let seq = i64::try_from(e.seq).unwrap_or(i64::MAX);
+                        out.push(Seen::Restored(ids, seq));
+                    }
+                }
                 "task.updated" => {
                     let intent = j
                         .get("payload")
@@ -507,6 +523,11 @@ impl Verify {
                 Seen::LeaderAnswer(id) => self.after_leader_answer(&id),
                 Seen::PersonAnswer(id) => self.after_person_answer(&id).await,
                 Seen::HandedOver(task, seq) => self.on_handover(task, seq),
+                Seen::Archived(tasks) => {
+                    self.drop_archived(&tasks);
+                    Ok(())
+                }
+                Seen::Restored(tasks, seq) => self.on_restored(tasks, seq),
                 Seen::Moved(task) => self.drop_withdrawn(&task).map(|_| ()),
             };
             if let Err(err) = res {

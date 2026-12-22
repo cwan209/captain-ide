@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use super::role_prompt::{role_prompt, task_language};
-use super::settings::{McpHook, build_settings};
+use super::settings::{McpHook, Writes, build_settings};
 use crate::types::{
     AgentRole, AutoApprove, LaunchKind, LaunchPlan, PermissionMode, PlanError, Precondition,
     SetupFile, SpawnSpec,
@@ -270,7 +270,14 @@ pub fn plan(spec: &SpawnSpec) -> Result<LaunchPlan, PlanError> {
             gate: (p.gate_user_mcp == Some(true)).then_some(own.as_slice()),
             reads: p.allow_reads == Some(true),
         },
-        p.writes_only_in.as_deref(),
+        match (&p.writes_only_in, &sandbox) {
+            (Some(dir), _) => Writes::OnlyIn(dir),
+            (None, Some(s)) => Writes::KeepOut {
+                captain_home: &s.captain_home,
+                own: &spec.cwd,
+            },
+            (None, None) => Writes::Unchecked,
+        },
     );
     let mut setup_files = vec![SetupFile {
         path: settings_path,

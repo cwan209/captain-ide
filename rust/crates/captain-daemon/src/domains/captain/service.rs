@@ -27,6 +27,7 @@ mod recall;
 mod structure;
 mod style_note;
 mod trust_ask;
+mod unanswered;
 
 use super::chat::{Chat, ChatRow, Pending, wire_text};
 use super::checkpoint::{build_digest, prime_text, write_checkpoint_files};
@@ -1172,8 +1173,9 @@ impl Captain {
     // ---- lifecycle ---------------------------------------------------------------------------
 
     /// Startup (§7.2, after reconcile): resume Captain if the last daemon left it running, either
-    /// by crashing (its run is `interrupted`) or by shutting down (the state file names it). No
-    /// first message, so the resume costs no turn.
+    /// by crashing (its run is `interrupted`) or by shutting down (the state file names it). With
+    /// nothing left unanswered there is no first message, so the resume costs no turn; else it is
+    /// told what was cut off (`unanswered`).
     pub async fn recover(&self) -> Result<(), CaptainError> {
         let named = tokio::fs::read(&self.opts.state_file)
             .await
@@ -1184,23 +1186,38 @@ impl Captain {
         let Some(latest) = self.store.query(captain_core::Core::captain_latest_run)? else {
             return Ok(());
         };
-        if latest.session_ref.is_none() {
+        // Killed by the reconciler before it had a process: only a message makes it start again.
+        let never_ran = latest.last_signal.as_deref() == Some("reconciler:never_started");
+        if latest.state != RunState::Interrupted && Some(&latest.id) != named.as_ref() && !never_ran
+        {
             return Ok(());
         }
-        if latest.state != RunState::Interrupted && Some(&latest.id) != named.as_ref() {
+        let cut = self.unanswered(&latest)?;
+        if cut.is_none() && (latest.session_ref.is_none() || never_ran) {
             return Ok(());
         }
         // Nothing Claude kept to resume: the next message starts a fresh session instead.
-        if self
-            .store
-            .query(captain_core::Core::captain_resumable_run)?
-            .is_none()
+        if cut.is_none()
+            && self
+                .store
+                .query(captain_core::Core::captain_resumable_run)?
+                .is_none()
         {
             return Ok(());
         }
         let _g = self.serial.lock().await;
-        let run = self.launch("", self.opts.terminal_default).await?;
-        tracing::info!(from = latest.id, run = run.id, "captain resumed");
+        let told = cut.map(|text| self.lock().chat.input(Origin::System, &text, None));
+        let wire = told.as_ref().map_or("", |(_, wire, _)| wire.as_str());
+        let run = self.launch(wire, self.opts.terminal_default).await?;
+        if let Some((_, _, row)) = &told {
+            self.record_logged(&run.id, row);
+        }
+        tracing::info!(
+            from = latest.id,
+            run = run.id,
+            told = told.is_some(),
+            "captain resumed"
+        );
         if self.lock().run_id.as_deref() == Some(run.id.as_str()) {
             self.note(&run.id, "Resumed after the daemon restarted");
         }
@@ -1238,15 +1255,17 @@ impl Captain {
             if st.run_id.as_deref() != Some(run.id.as_str()) {
                 return;
             }
-            st.chat.reset();
+            let brief = st.launch_brief.clone();
             st.run_id = None;
             st.mode = Mode::Off;
             if run.resumed_from.is_some() && !st.session_up {
                 // `--resume` could not open the session ("No conversation found"). Never try it
                 // again; a message that was waiting on this start goes to a fresh session instead.
                 st.bad_session.clone_from(&run.session_ref);
-                (true, st.launch_brief.clone())
+                st.chat.reset_but(&brief);
+                (true, brief)
             } else {
+                st.chat.reset();
                 (false, String::new())
             }
         };

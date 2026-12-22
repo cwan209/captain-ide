@@ -3,6 +3,8 @@
 //! first half could otherwise hide an `rm` in the part left out. The text is agent-written: data,
 //! never markup.
 
+use std::fmt::Write as _;
+
 use serde_json::Value;
 
 use crate::text::{js_len, js_prefix};
@@ -44,6 +46,73 @@ fn cap(text: &str) -> String {
         "{}\n… ({rest} more characters not shown)",
         js_prefix(text, MAX_APPROVAL_CONTENT)
     )
+}
+
+/// Characters that change how a line looks without being seen: they reorder text, take no room or
+/// move the cursor. The card names them instead. Joiners inside emoji and words stay.
+fn visible(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let hidden = matches!(c,
+            '\u{061c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}'
+                | '\u{2028}' | '\u{2029}' | '\u{2060}'..='\u{206f}' | '\u{feff}'
+                | '\u{e0000}'..='\u{e007f}');
+        let line_end = c == '\r' && chars.peek() == Some(&'\n');
+        if hidden || (c.is_control() && !matches!(c, '\n' | '\t') && !line_end) {
+            let _ = write!(out, "<U+{:04X}>", u32::from(c));
+        } else if !line_end {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Room for a path in the first line; a longer one keeps its end, where the file name is.
+const MAX_PATH: usize = 120;
+
+/// The first line and what stands above the content for a tool that changes a file: which file, and
+/// what the content alone does not say.
+fn file_change(tool: &str, input: Option<&Value>) -> Option<(String, Vec<String>)> {
+    if !matches!(tool, "Write" | "Edit" | "MultiEdit" | "NotebookEdit") {
+        return None;
+    }
+    let inp = input?;
+    let path = s(inp, "file_path").or_else(|| s(inp, "notebook_path"))?;
+    let path = path.replace('\n', "<U+000A>");
+    let mut notes = Vec::new();
+    let count = path.chars().count();
+    let short = if count > MAX_PATH {
+        notes.push(format!("File: {path}"));
+        let start: String = path.chars().take(MAX_PATH / 3).collect();
+        let end: String = path.chars().skip(count - MAX_PATH * 2 / 3).collect();
+        format!("{start}…{end}")
+    } else {
+        path
+    };
+    let all = |e: &Value| e.get("replace_all") == Some(&Value::Bool(true));
+    if all(inp) {
+        notes.push("Replaces every match in the file.".to_owned());
+    }
+    for (i, _) in inp
+        .get("edits")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter(|(_, e)| all(e))
+    {
+        notes.push(format!("Edit {} replaces every match in the file.", i + 1));
+    }
+    if tool == "NotebookEdit" {
+        let cell = s(inp, "cell_id").unwrap_or("(not named)");
+        notes.push(match s(inp, "edit_mode") {
+            Some("delete") => format!("Deletes cell {cell}."),
+            Some("insert") => format!("Inserts a cell after cell {cell}."),
+            _ => format!("Replaces cell {cell}."),
+        });
+    }
+    Some((format!("{tool}: {short}"), notes))
 }
 
 /// The extra network hosts a sandboxed Bash command asks for (Claude 2.1.353 retries a blocked
@@ -138,6 +207,25 @@ fn purpose(input: Option<&Value>) -> Option<String> {
 /// leads with it and shows the command once, below (Luke 12/22: the card printed it twice).
 #[must_use]
 pub fn approval_body(tool: &str, input: Option<&Value>, summary: &str) -> String {
+    visible(&body(tool, input, summary))
+}
+
+fn body(tool: &str, input: Option<&Value>, summary: &str) -> String {
+    if let Some((first, mut parts)) = file_change(tool, input) {
+        let content = approval_content(tool, input);
+        let content = content.trim_end_matches('\n');
+        if !content.is_empty() {
+            if !parts.is_empty() {
+                parts.push(String::new());
+            }
+            parts.push(cap(content));
+        }
+        return if parts.is_empty() {
+            first
+        } else {
+            format!("{first}\n\n{}", parts.join("\n"))
+        };
+    }
     // A trailing newline would only show as an empty last line.
     let full = approval_content(tool, input);
     let full = full.trim_end_matches('\n');
@@ -238,6 +326,51 @@ mod tests {
         assert!(approval_body("Odd", Some(&input), "Odd: /a/b.md").contains("file_path"));
         input["limit"] = json!(5);
         assert!(approval_body("Read", Some(&input), "Read: /a/b.md").contains("limit"));
+    }
+
+    #[test]
+    fn a_file_change_says_which_file_and_what_happens_to_it() {
+        let card = |tool: &str, input: Value| approval_body(tool, Some(&input), tool);
+        assert_eq!(
+            card(
+                "NotebookEdit",
+                json!({ "notebook_path": "/a/n.ipynb", "cell_id": "c1", "edit_mode": "delete", "new_source": "" })
+            ),
+            "NotebookEdit: /a/n.ipynb\n\nDeletes cell c1."
+        );
+        assert_eq!(
+            card(
+                "Edit",
+                json!({ "file_path": "/a", "old_string": "x", "new_string": "y", "replace_all": true })
+            ),
+            "Edit: /a\n\nReplaces every match in the file.\n\n- x\n+ y"
+        );
+        let edits = json!([{ "old_string": "a", "new_string": "b" }, { "old_string": "c", "new_string": "d", "replace_all": true }]);
+        assert!(
+            card("MultiEdit", json!({ "file_path": "/a", "edits": edits }))
+                .contains("Edit 2 replaces every match")
+        );
+        let path = format!("/{}/prod.env", "deep/".repeat(60));
+        let body = card("Write", json!({ "file_path": path, "content": "x" }));
+        let first = body.lines().next().unwrap_or_default();
+        assert!(
+            first.ends_with("/prod.env") && first.chars().count() < 140,
+            "{first}"
+        );
+        assert!(body.contains(&format!("\nFile: {path}\n")), "{body}");
+        assert_eq!(
+            card("Write", json!({ "file_path": "/a", "content": "" })),
+            "Write: /a"
+        );
+    }
+
+    #[test]
+    fn hidden_characters_are_named() {
+        let input = json!({ "command": "echo a\u{202e}b\u{200b}\u{1b}[2K\rc\r\n\td 👩\u{200d}💻" });
+        assert_eq!(
+            approval_body("Bash", Some(&input), "Bash"),
+            "Bash\n\necho a<U+202E>b<U+200B><U+001B>[2K<U+000D>c\n\td 👩\u{200d}💻"
+        );
     }
 
     #[test]
