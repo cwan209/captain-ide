@@ -64,8 +64,8 @@ pub fn send_back(ask: &ReviewAsk, note: &str) -> Option<Action> {
         action(
             t!("要求修改", "Request changes"),
             t!(
-                "已打回，备注发给了 Captain",
-                "Sent back; your note went to Captain"
+                "已打回，备注交给了写计划的 agent",
+                "Sent back; your note went to the plan's writer"
             ),
             "ask.answer",
             json!({"id": ask.id, "text": note}),

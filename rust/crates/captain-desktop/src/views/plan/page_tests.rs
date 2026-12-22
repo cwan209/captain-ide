@@ -501,6 +501,7 @@ fn the_plan_shows_its_open_questions_and_a_click_answers(cx: &mut TestAppContext
     };
     let led = Node {
         leader_run_id: Some("r_1".into()),
+        phase: "draft".into(),
         ..task("t_0001")
     };
     let leader = Run {
@@ -544,11 +545,29 @@ fn the_plan_shows_its_open_questions_and_a_click_answers(cx: &mut TestAppContext
             window.try_find("ask-a_0003").is_none(),
             "another task's question"
         );
+        // The button said "approve once it stops" and took the click (Mac mini 12/22).
+        window.click("plan-approve", cx);
         window.click("ask-a_0002-1", cx);
     })
     .unwrap();
     cx.run_until_parked();
+    assert!(calls(cx, &shell.store, "plan.approve").is_empty());
     let answers = calls(cx, &shell.store, "ask.answer");
     assert_eq!(answers.len(), 1);
     assert_eq!(answers[0].params["text"], "Four");
+
+    // Sent back: no review is open, and the page still says who has the plan.
+    let mut sent_back = plan();
+    sent_back.nodes[0].phase = "draft".into();
+    sent_back.reviews.clear();
+    cx.update(|cx| page.update(cx, |p, cx| p.show(sent_back, cx)));
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let bar = window.find("plan-bar");
+        let bar = bar.label().unwrap_or_default();
+        assert!(bar.contains("负责人正在写这份计划"), "{bar}");
+        assert!(window.try_find("plan-approve").is_none());
+    })
+    .unwrap();
 }

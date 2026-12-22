@@ -117,7 +117,7 @@ impl PlanPage {
                 // while the person was sending the plan back (Mac mini 12/21).
                 let placeholder = match &d {
                     Draft::SendBack(_) => t!("要改什么？", "What should change?"),
-                    _ => t!("对整个节点的评论", "A comment on the whole node"),
+                    _ => t!("对整个任务的评论", "A comment on the whole task"),
                 };
                 self.drafting = d;
                 self.draft.update(cx, |s, cx| {
@@ -210,6 +210,14 @@ impl PlanPage {
             )
             .into_any_element(),
         )
+    }
+
+    /// Something to read or write in the comment column. An empty one took half of a narrow
+    /// window from the plan (Mac mini 12/22, 900 px).
+    pub(super) fn has_talk(&self) -> bool {
+        !self.data.threads.is_empty()
+            || self.notice.is_some()
+            || !matches!(self.drafting, Draft::Comment)
     }
 
     pub(super) fn column(&self, cx: &mut Context<Self>) -> impl IntoElement {

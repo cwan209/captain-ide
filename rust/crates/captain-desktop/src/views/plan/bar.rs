@@ -23,14 +23,7 @@ impl PlanPage {
     /// A plan check still reading this tree: the daemon refuses approval until it reports (#806),
     /// so the bar says so instead of offering a button that fails.
     pub(super) fn checking(&self, cx: &Context<Self>) -> bool {
-        let d = self.store.read(cx).data();
-        d.runs.values().any(|r| {
-            r.purpose.as_deref() == Some("plan_check")
-                && r.ended_at.is_none()
-                && r.task_id
-                    .as_deref()
-                    .is_some_and(|t| d.root_of(t) == self.data.root_id)
-        })
+        self.store.read(cx).data().plan_checking(&self.data.root_id)
     }
 
     /// Its writer is at work with a comment of the person's unanswered: about 20 seconds passed
@@ -54,8 +47,8 @@ impl PlanPage {
         if leader {
             return Some(
                 t!(
-                    "负责人正在处理你的评论，等它停下来再批准",
-                    "The leader is working on your comments; approve once it stops"
+                    "负责人正在处理你的评论",
+                    "The leader is working on your comments"
                 )
                 .to_owned(),
             );
@@ -79,12 +72,8 @@ impl PlanPage {
 
     /// Its leader is still changing the plan: right after an answer the bar offered the old plan for
     /// approval, with no word of the change under way (Mac mini 12/22).
-    fn reworking(&self, cx: &Context<Self>) -> bool {
-        let d = self.store.read(cx).data();
-        self.data.root().is_some_and(|r| r.phase == "draft")
-            && d.node(&self.data.root_id)
-                .and_then(|n| d.runs.get(n.leader_run_id.as_ref()?))
-                .is_some_and(|r| r.ended_at.is_none() && r.at_work())
+    pub(super) fn reworking(&self, cx: &Context<Self>) -> bool {
+        self.store.read(cx).data().plan_in_work(&self.data.root_id)
     }
 
     /// The questions shown under the bar: only while the plan is a draft. Once it runs, the task
@@ -99,8 +88,14 @@ impl PlanPage {
     }
 
     pub(super) fn bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let mut b = bar(&self.data)?;
         let checking = self.checking(cx);
+        let Some(mut b) = bar(&self.data) else {
+            // Sent back, or never handed in: without a word here the page looked abandoned while
+            // the leader worked on it (Mac mini 12/22).
+            return (self.reworking(cx) && !checking).then(|| in_work(cx));
+        };
+        // Approving now would start a plan its leader is about to replace.
+        let wait = checking || self.reworking(cx);
         if checking {
             // Nothing for the person to do yet, so nothing red asks them to.
             let head = t!(
@@ -121,32 +116,18 @@ impl PlanPage {
         if let Some(line) = answering.clone().filter(|_| !checking) {
             b.lines.insert(1, line);
         }
-        if answering.is_none() && self.reworking(cx) && !checking {
-            b.lines.insert(
-                1,
-                t!(
-                    "负责人还在改这份计划，等它停下来再批准",
-                    "The leader is still changing this plan; approve once it stops"
-                )
-                .to_owned(),
-            );
+        if self.reworking(cx) && !checking {
+            t!(
+                "负责人还在改这份计划，它停下来后就能批准",
+                "The leader is still changing this plan; you can approve once it stops"
+            )
+            .clone_into(&mut b.lines[0]);
         }
         let asked = self.questions(cx);
         if asked > 0 && !checking {
-            b.lines.insert(
-                1,
-                tf!(
-                    "还有 {asked} 个问题等你回答，就在下面；现在批准，就按计划现在写的开始",
-                    "Still waiting for your answer, below: {asked}. Approve now and it starts as the plan is written"
-                ),
-            );
+            b.lines.insert(1, asked_line(asked, wait));
         }
-        let red = if checking {
-            Tone::Muted
-        } else {
-            Tone::NeedsYou
-        }
-        .hsla(cx);
+        let red = if wait { Tone::Muted } else { Tone::NeedsYou }.hsla(cx);
         let approve = b.approve.clone();
         let ask = b.ask_id.clone();
         let mut lines = b.lines.iter();
@@ -183,7 +164,7 @@ impl PlanPage {
                 .child(parts::with_keys(
                     "plan-approve-keys",
                     parts::primary("plan-approve", t!("批准并开始", "Approve and start"))
-                        .disabled(checking)
+                        .disabled(wait)
                         .on_click(cx.listener(move |p, _, _, cx| p.run(approve.clone(), cx))),
                     t!(
                         "批准这份计划，开始跑",
@@ -201,4 +182,40 @@ impl PlanPage {
                 .into_any_element(),
         )
     }
+}
+
+fn asked_line(asked: usize, wait: bool) -> String {
+    if wait {
+        tf!(
+            "还有 {asked} 个问题等你回答，就在下面",
+            "Still waiting for your answer, below: {asked}"
+        )
+    } else {
+        tf!(
+            "还有 {asked} 个问题等你回答，就在下面；现在批准，就按计划现在写的开始",
+            "Still waiting for your answer, below: {asked}. Approve now and it starts as the plan is written"
+        )
+    }
+}
+
+/// The bar of a draft whose leader is at work and has handed nothing in yet.
+fn in_work(cx: &Context<PlanPage>) -> AnyElement {
+    let line = t!(
+        "负责人正在写这份计划，写好会交给你批准",
+        "The leader is working on this plan and will hand it to you for approval"
+    );
+    let tone = Tone::Muted.hsla(cx);
+    div()
+        .id("plan-bar")
+        .test_support()
+        .aria_label(line)
+        .w_full()
+        .px_5()
+        .py_3()
+        .bg(tone.opacity(0.08))
+        .border_b_1()
+        .border_color(tone)
+        .text_color(tone)
+        .child(line)
+        .into_any_element()
 }

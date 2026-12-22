@@ -19,6 +19,16 @@ const LABELS: [(&str, &str); 6] = [
     ("_No plan prose yet._", "_还没有计划说明。_"), // lang: as-is
 ];
 
+/// The heading over the plan's prose as the page shows it.
+#[must_use]
+pub fn plan_heading() -> &'static str {
+    if crate::ui::language::english() {
+        LABELS[0].0
+    } else {
+        LABELS[0].1
+    }
+}
+
 /// One swapped line: where it starts and how long it is, in the file and on the page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Swap {

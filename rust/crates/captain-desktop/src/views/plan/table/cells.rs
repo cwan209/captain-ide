@@ -245,7 +245,7 @@ impl TaskTable {
                     .flex_1()
                     .min_w_0()
                     .cursor_text()
-                    .child(l.text.clone())
+                    .child(crate::ui::marks::styled(&l.text, cx))
                     .on_click(cx.listener(move |t, _, window, cx| {
                         t.start(Target::Line(tid.clone(), i), &text, window, cx);
                     }))

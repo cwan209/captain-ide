@@ -342,7 +342,39 @@ impl Data {
     /// whose task has a failed check open: that card says it too ([`Self::stopped_after`]).
     pub fn asks(&self) -> impl Iterator<Item = &Ask> {
         self.all_asks()
-            .filter(|a| !a.is_note() && !self.told_by_failed_check(a))
+            .filter(|a| !a.is_note() && !self.told_by_failed_check(a) && !self.plan_not_ready(a))
+    }
+
+    /// A review of a plan that is still being checked or changed. Home asked for an approval that
+    /// the Plan page said was not needed yet (Mac mini 12/22); the card comes once it is.
+    fn plan_not_ready(&self, a: &Ask) -> bool {
+        a.kind == "plan_review"
+            && a.task_id.as_deref().is_some_and(|t| {
+                let root = self.root_of(t);
+                self.plan_checking(root) || self.plan_in_work(root)
+            })
+    }
+
+    /// A plan check still reads the tree under `root`; the daemon refuses approval until it
+    /// reports (#806).
+    #[must_use]
+    pub fn plan_checking(&self, root: &str) -> bool {
+        self.runs.values().any(|r| {
+            r.purpose.as_deref() == Some("plan_check")
+                && r.ended_at.is_none()
+                && r.task_id
+                    .as_deref()
+                    .is_some_and(|t| self.root_of(t) == root)
+        })
+    }
+
+    /// The leader of the draft `root` is in a turn: the plan may still change.
+    #[must_use]
+    pub fn plan_in_work(&self, root: &str) -> bool {
+        self.node(root)
+            .filter(|n| n.phase == "draft")
+            .and_then(|n| self.runs.get(n.leader_run_id.as_ref()?))
+            .is_some_and(|r| r.ended_at.is_none() && r.at_work())
     }
 
     fn told_by_failed_check(&self, a: &Ask) -> bool {
@@ -412,6 +444,40 @@ impl Data {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_plan_review_waits_until_the_plan_stands_still() {
+        let mut d = Data::default();
+        d.nodes.push(Node {
+            id: "t_1".into(),
+            phase: "draft".into(),
+            leader_run_id: Some("r_l".into()),
+            ..Node::default()
+        });
+        d.loose_asks.push(Ask {
+            task_id: Some("t_1".into()),
+            kind: "plan_review".into(),
+            ..Ask::default()
+        });
+        let run = |id: &str, role: &str, status: &str| Run {
+            id: id.into(),
+            task_id: Some("t_1".into()),
+            role: role.into(),
+            agent_status: Some(status.into()),
+            ..Run::default()
+        };
+        d.runs.insert("r_l".into(), run("r_l", "leader", "done"));
+        assert_eq!(d.asks().count(), 1);
+        let mut check = run("r_c", "verifier", "working");
+        check.purpose = Some("plan_check".into());
+        d.runs.insert("r_c".into(), check);
+        assert_eq!(d.asks().count(), 0, "a check reads it");
+        d.runs.remove("r_c");
+        d.runs.insert("r_l".into(), run("r_l", "leader", "working"));
+        assert_eq!(d.asks().count(), 0, "its leader changes it");
+        d.nodes[0].phase = "approved".into();
+        assert_eq!(d.asks().count(), 1, "only a draft's plan moves");
+    }
+
     #[test]
     fn run_reads_agent_status_and_done_counts_as_waiting() {
         let r: Run = serde_json::from_value(serde_json::json!({

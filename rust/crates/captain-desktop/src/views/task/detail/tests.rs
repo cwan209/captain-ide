@@ -148,3 +148,9 @@ fn long_texts_fold() {
     assert_eq!(folded("a\nb\nc\nd\ne", 4, 18), "a\nb\nc\nd…");
     assert_eq!(folded(&"字".repeat(80), 4, 18).chars().count(), 73);
 }
+
+#[test]
+fn a_fold_never_leaves_half_a_code_span() {
+    let text = "1. ok\n2. 可以按 `python3 -m notes search milk --tag home` 查";
+    assert_eq!(super::folded(text, 2, 12), "1. ok\n2. 可以按…");
+}

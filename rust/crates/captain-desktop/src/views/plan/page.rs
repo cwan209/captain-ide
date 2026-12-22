@@ -245,7 +245,18 @@ impl PlanPage {
                 .collect();
             plain.sort_by_key(|r| r.start);
             self.labels = shown_plain(md, &plain);
-            let text = self.labels.text.clone();
+            let mut text = self.labels.text.clone();
+            // No plan to show: the note above says so, "no plan prose yet" said it was missing.
+            if super::model::no_plan(&self.data).is_some()
+                && self
+                    .data
+                    .doc
+                    .as_ref()
+                    .is_some_and(|d| d.prose().trim().is_empty())
+                && let Some(at) = text.rfind(super::labels::plan_heading())
+            {
+                text.truncate(at);
+            }
             self.doc.update(cx, |s, cx| s.set_text(&text, cx));
             self.pending = None;
             // The words a new comment was about may have moved; a thread finds its words again.
@@ -403,7 +414,7 @@ impl PlanPage {
         }
         if let Some(b) = super::model::bar(&self.data) {
             cx.stop_propagation();
-            if !self.checking(cx) {
+            if !self.checking(cx) && !self.reworking(cx) {
                 self.run(b.approve, cx);
             }
         }
@@ -483,7 +494,12 @@ impl PlanPage {
                             .on_mouse_up(MouseButton::Left, cx.listener(Self::doc_up))
                             .child(body),
                     )
-                    .child(self.table.clone()),
+                    // Adding a row there would not plan a task that already ran.
+                    .children(
+                        super::model::no_plan(&self.data)
+                            .is_none()
+                            .then(|| self.table.clone()),
+                    ),
             )
             .captain_menu(
                 std::rc::Rc::new(menu),
@@ -503,8 +519,9 @@ impl PlanPage {
 }
 
 impl Render for PlanPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.paint_highlights(cx);
+        let narrow = window.viewport_size().width < gpui_kit::px(1080.);
         v_flex()
             .id("plan-page")
             .test_support()
@@ -532,7 +549,7 @@ impl Render for PlanPage {
                     .min_h_0()
                     .items_start()
                     .child(self.document(cx))
-                    .child(self.column(cx)),
+                    .children((!narrow || self.has_talk()).then(|| self.column(cx))),
             )
             .children(self.popover(cx))
     }
