@@ -95,6 +95,27 @@ fn tree_leaving_the_store_goes_home(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn archiving_a_task_left_behind_keeps_the_page_you_are_on(cx: &mut TestAppContext) {
+    let both = || {
+        let mut data = support::sample();
+        data.nodes
+            .push(support::node("t_other", None, "另一个任务", "running"));
+        data
+    };
+    let app = support::open(cx, both());
+    app.go(cx, Route::task("t_other"));
+    app.go(cx, Route::task("t_a"));
+    // The page of t_other is still kept by the frame when its task goes.
+    app.set_data(cx, support::sample());
+    assert_eq!(app.route(cx), Route::task("t_a"));
+    app.set_data(cx, support::sample());
+    assert_eq!(app.route(cx), Route::task("t_a"));
+    // Going back to it still ends at home: there is nothing to show.
+    app.go(cx, Route::task("t_other"));
+    assert_eq!(app.route(cx), Route::Home);
+}
+
+#[gpui_kit::test]
 fn a_queued_run_gets_its_terminal_once_it_has_started(cx: &mut TestAppContext) {
     let with_run = |state: &str| {
         let mut data = support::sample();

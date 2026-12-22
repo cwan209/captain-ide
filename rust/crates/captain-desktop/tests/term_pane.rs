@@ -8,8 +8,11 @@
 use captain_client::TermEvent;
 use captain_desktop::term::pane::{Connect, TermPane};
 use captain_desktop::term::source::Source;
+use captain_desktop::ui::open_path::OpenWith;
+use captain_desktop::ui::tone::Tone;
 use gpui_kit::{
-    AppContext as _, Context, Entity, Modifiers, MouseButton, TestAppContext, WindowHandle,
+    AppContext as _, Context, Entity, InputEvent as _, Modifiers, ModifiersChangedEvent,
+    MouseButton, TestAppContext, WindowHandle,
     base::Root,
     point, px, size,
     test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _},
@@ -75,7 +78,7 @@ fn cmd_click_opens_web_links_only(cx: &mut TestAppContext) {
     let (win, pane) = open(
         cx,
         "\x1b]8;;https://example.com/x\x1b\\WEB\x1b]8;;\x1b\\ \
-         \x1b]8;;file:///bin/sh\x1b\\FILE\x1b]8;;\x1b\\ end\n",
+         \x1b]8;;vscode://file/bin/sh\x1b\\FILE\x1b]8;;\x1b\\ end\n",
     );
     let cell = cx.update(|cx| pane.read(cx).shared.borrow().cell);
     let at = |col: f32| point(cell.width * (col + 0.5), cell.height * 0.5);
@@ -89,7 +92,7 @@ fn cmd_click_opens_web_links_only(cx: &mut TestAppContext) {
         w.pointer_up(at(5.0), MouseButton::Left, cx);
     })
     .unwrap();
-    assert_eq!(cx.opened_url(), None, "file: links never open");
+    assert_eq!(cx.opened_url(), None, "no other scheme opens");
     cx.update_window(win.into(), |_, w, cx| {
         w.pointer_move(at(1.0), None, cx);
     })
@@ -100,6 +103,125 @@ fn cmd_click_opens_web_links_only(cx: &mut TestAppContext) {
     })
     .unwrap();
     assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/x"));
+}
+
+/// The app's frame as far as this matters: something else to focus, and the terminal beside it.
+struct Beside {
+    other: gpui_kit::FocusHandle,
+    pane: Entity<TermPane>,
+}
+
+impl gpui_kit::Render for Beside {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::prelude::*;
+        captain_desktop::term::pane::tell_cmd(gpui_kit::div().id("frame"))
+            .size_full()
+            .child(gpui_kit::div().id("other").track_focus(&self.other))
+            .child(self.pane.clone())
+    }
+}
+
+#[gpui_kit::test]
+fn cmd_underlines_the_link_under_a_resting_pointer_with_the_focus_elsewhere(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let mut pane = None;
+    let win = cx.open_window(
+        size(px(800.), px(400.)),
+        |window, cx: &mut Context<Root>| {
+            let connect: Connect = Box::new(|_, _| Ok(Source::fed()));
+            let term = cx.new(|cx| TermPane::new("test".into(), connect, cx));
+            pane = Some(term.clone());
+            let other = cx.focus_handle();
+            window.focus(&other, cx);
+            Root::new(cx.new(|_| Beside { other, pane: term }), window, cx)
+        },
+    );
+    let pane = pane.unwrap();
+    cx.update_window(win.into(), |_, w, cx| w.render_frame(cx))
+        .unwrap();
+    let out = b"https://a.b/c\r\n".to_vec();
+    pane.update(cx, |p, cx| p.feed(TermEvent::Output(out), cx));
+    cx.run_until_parked();
+    let mut with = |platform: bool| {
+        cx.update_window(win.into(), |_, w, cx| {
+            let (at, cell) = {
+                let sh = pane.read(cx).shared.borrow();
+                (sh.origin, sh.cell)
+            };
+            w.pointer_move(at + point(cell.width * 3.5, cell.height * 0.5), None, cx);
+            // Not `change_modifiers`: it draws a frame itself, and the redraw is what is tested.
+            let ev = ModifiersChangedEvent {
+                modifiers: Modifiers {
+                    platform,
+                    ..Modifiers::default()
+                },
+                capslock: w.capslock(),
+            };
+            w.dispatch_event(ev.to_platform_input(), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| pane.read(cx).shared.borrow().link.is_some())
+    };
+    assert!(!with(false));
+    assert!(with(true), "⌘ down");
+    assert!(!with(false), "⌘ up");
+}
+
+#[gpui_kit::test]
+fn cmd_click_opens_a_plain_path_in_the_editor_while_the_program_has_the_mouse(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("src")).unwrap();
+    std::fs::write(dir.path().join("src/foo.rs"), "x").unwrap();
+    cx.update(|cx| {
+        cx.set_global(OpenWith(std::sync::Arc::new(|f| {
+            let name = f.file.file_name().unwrap().to_string_lossy();
+            (format!("opened {name} {:?}", f.line), Tone::Muted)
+        })));
+    });
+    // Mouse reporting on (1000 + SGR), as Claude Code's full-screen UI has it.
+    let out = "\x1b[?1000h\x1b[?1006hUpdate(src/foo.rs:81) src/gone.rs https://a.b/c\n";
+    let (win, pane) = open(cx, out);
+    let root = dir.path().to_owned();
+    cx.update_window(win.into(), |_, w, cx| {
+        let handle = pane.read(cx).focus_handle().clone();
+        w.focus(&handle, cx);
+        pane.update(cx, |p, _| p.set_roots(move |_| vec![root.clone()]));
+    })
+    .unwrap();
+    let cell = cx.update(|cx| pane.read(cx).shared.borrow().cell);
+    let at = |col: f32| point(cell.width * (col + 0.5), cell.height * 0.5);
+    let cmd = Modifiers {
+        platform: true,
+        ..Modifiers::default()
+    };
+    let mut click = |col: f32| {
+        cx.update_window(win.into(), |_, w, cx| {
+            w.change_modifiers(cmd, cx);
+            w.pointer_down(at(col), MouseButton::Left, cx);
+            w.pointer_up(at(col), MouseButton::Left, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(win.into(), |_, w, cx| {
+            w.render_frame(cx);
+            w.try_find("term-notice")
+                .and_then(|n| n.label().map(str::to_owned))
+        })
+        .unwrap()
+    };
+    assert_eq!(click(10.0).as_deref(), Some("opened foo.rs Some(81)"));
+    assert_eq!(click(25.0).as_deref(), Some("找不到文件 src/gone.rs"));
+    click(40.0);
+    assert_eq!(cx.opened_url().as_deref(), Some("https://a.b/c"));
 }
 
 #[gpui_kit::test]

@@ -1090,6 +1090,8 @@ prompt。能做什么只由任务状态决定，不猜消息是提问还是派�
   已完成这件事不会马上触发重新验收。
 - 重新打开的整棵树若靠快进合入主分支（没有 PR 托管），daemon 先把主分支合进它的分支，否则期间有别的任务合入后它再也合不进去；
   有冲突就撤销合并，让 agent 自己解决。
+- 重新打开时写的要求（用户写的，或 Captain 转达的）记在任务历史里。验收者把其中每条要求都算作一条完成条件，即使
+  acceptance 没写；对已完成任务的提问不算。
 - `verify`、`blocked`、已归档：不恢复，返回 conflict。
 - 消息总是送到该任务同角色的当前 run（在跑的，否则最新结束的），所以写给旧 run 的消息不会丢，也不会另起第二个。
 - 恢复不了：开新会话，首条消息是任务 brief、去哪里看之前做了什么、以及用户的消息，并要求它说明自己是新会话。不留 ask。
@@ -1778,9 +1780,10 @@ config.json 的 `replyStyle`（zod 校验，`forbid` 里写错的正则在解析
 - `enabled`：默认开；测试模式（`CAPTAIN_TEST=1`）默认关，免得别的黑盒用例多出提醒。
 
 不合格时：日志 `reply style not followed`（规则、是否提醒）；有任务的 run 再记一条 task note。提醒不阻断、不建 Needs-you ask：
-Captain 走 `captain.notify('system', …)`（dock 里是一条 `[system]` 消息，人看得到），其他角色走 `sendToRun`。
-提醒以 `Reply style check on your last reply` 开头，逐条写哪条规则没守、上一条回复怎样，要它以后照做、不要重发或改写那条回复，
-只回一个 "ok"（桌面聊天不显示）。回应提醒的那一轮（`user_input` 里带这个开头）不检查，加上冷却，不会循环。协议和数据库都没改。
+Captain 不单独收提醒，而是在人的下一条消息下面附一行 `[system] Reply style, …`（`captain/service/style_note.rs`，dock 不显示，
+要它照常回答那条消息）。12/22 前是单独一轮、只许回 "ok"：人排队的问题和它落进同一轮时，Captain 只回 "ok"，问题就丢了。
+其他角色走 `sendToRun`：以 `Reply style check on your last reply` 开头，逐条写哪条规则没守、上一条回复怎样，要它以后照做、
+不要重发或改写那条回复；同时来了别的消息就回答那条，否则只回 "ok"。回应提醒的那一轮（`user_input` 里带这个开头）不检查，加上冷却，不会循环。协议和数据库都没改。
 
 #194：检查对 Captain 生效时（`enabled` 且 `roles` 含 captain，`language` 不为 null），这个语言从 Captain 会话一开始就写进它的系统提示
 （`RunPolicy.replyLanguage`），不再等第一次提醒才改口；已在跑或被 `--resume` 的会话沿用旧提示，下一个新会话生效。
@@ -2206,6 +2209,8 @@ Luke：“一个 task 不一定是写代码的，它可以是任何事”（调�
     `capi task set <root> --repo … --expect-version N` 或 `--no-repo`，以及 `capi repos`。草稿可以先不定。
   - 把批准态的树改回 workspace（`repo: null` 或 `noRepo: false`）也要检查。
   - 新方法 `system.repos`（`capi repos`）列出 workspace 下的仓库，以及 workspace 本身是不是仓库。
+    12/22 改（Rust）：文件夹里的仓库也列出来，名字就是 `--repo` 收的相对路径（`<org>/<name>`），最多往下找 3 层；
+    不进仓库内部、隐藏目录、`node_modules`、`Artifacts/`。workspace 本身是仓库时只看第一层。
   - TUI 新建任务（`^b c`）：workspace 不是仓库时，第二步问“在哪个仓库”，列出仓库名，`-` 表示不用仓库。
   - `^b c` 建的是**草稿**（`phase: 'draft'`，12/17 M4 终验：以前建出来就是已批准的卡片，走不了计划审阅，只能退回
     `capi task new --phase draft`）。之后 `+` 加子任务或 `^b C` 让 Captain 拆，看过再批准；没有评审卡片时任务页 `y` 按两次批准，

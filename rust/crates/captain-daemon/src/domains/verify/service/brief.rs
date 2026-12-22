@@ -66,7 +66,7 @@ impl Verify {
             "## Report",
             // Mac mini 12/17: a verifier judged a sentence of the brief ("exactly once") as a
             // criterion and returned partial four times. Only the acceptance criteria count.
-            "Count the acceptance criteria: only the items the task lists as its acceptance criteria. The rest of the brief is context, not something to judge. For each, decide from what you read whether it holds. Then run exactly once:",
+            "Count the acceptance criteria: only the items the task lists as its acceptance criteria, plus what the person asked for in their own words where this brief quotes them. The rest of the brief is context, not something to judge. For each, decide from what you read whether it holds. Then run exactly once:",
             "`capi verdict record --result <pass|partial|fail> --passed <criteria met> --total <criteria> --summary \"<one line per criterion that does not hold, with why; or: all N criteria hold>\"`",
             "pass = every criterion holds; partial = some do; fail = none do, or the work is missing.",
             // Luke 12/21: "free disk space" passed with nothing freed. The sandbox had stopped every
@@ -74,7 +74,7 @@ impl Verify {
             GOAL_RULE,
             // Mac mini 12/17: each round a verifier found a new formatting nit, the leader added a
             // draft to fix it, and the root never passed.
-            "Judge only what the criteria say. Style, formatting or wording a criterion does not ask for never lowers the result; mention it at the end of the summary as a note if it matters.",
+            "Judge only what the criteria and the person's quoted requests say. Style, formatting or wording a criterion does not ask for never lowers the result; mention it at the end of the summary as a note if it matters.",
             "You may run the code to check it (it runs in a sandbox); do not change, create or commit any file in this directory: Captain compares it before and after, and a verifier that changed it has its verdict thrown away. A few dangerous commands (force pushes, merges, sudo…) are refused. If a command is refused or fails, judge from what you can read, and say so in the summary. A check this sandbox cannot run (no network to install a tool, a tool that is missing) is not the work's failure: never estimate its result by hand (counting line widths for a linter, say); name it in the summary as not run here and judge that criterion from the rest of what you read. Always record a verdict before you stop, even an uncertain one.",
         ]
         .join("\n\n");
@@ -92,7 +92,7 @@ impl Verify {
                 String::new()
             } else {
                 format!(
-                    "## What the person told the agents directly\n\nThe person typed this into an agent's terminal, or answered an agent's question, while the task or one of its subtasks was being worked on. Where it narrows or changes the brief or a criterion, judge against the person's words.\n{}",
+                    "## What the person told the agents directly\n\nThe person typed this into an agent's terminal, sent it a message (themselves or through Captain), or answered an agent's question, about the task or one of its subtasks. Where it narrows or changes the brief or a criterion, judge against the person's words. Each thing they ask the result to have or do counts as one more acceptance criterion, also when the list below the task does not name it: a request made after the task was first done is what this round is about. A later request replaces an earlier one it contradicts. Questions, answers to a \"may I\", and remarks on how to work are not criteria.\n{}",
                     person.join("\n")
                 )
             },

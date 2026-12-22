@@ -4,10 +4,15 @@ use std::path::{Path, PathBuf};
 
 use captain_core::Task;
 use captain_protocol::{CaptainError, ErrorCode};
+use futures_util::StreamExt as _;
 
 use super::super::repo_guard;
 use super::pin::check_registered;
+use super::scan::Scan;
 use super::{Repos, Worktrees, exists, same_path, validation};
+
+/// `git` runs at once while listing: a workspace can hold hundreds of repositories.
+const GIT_CHECKS: usize = 8;
 
 impl Worktrees {
     /// Captain's home (`worktrees_dir` is always `<home>/worktrees`).
@@ -145,25 +150,27 @@ impl Worktrees {
         }
     }
 
-    /// The workspace and the repositories directly under it (system.repos).
+    /// The workspace and the repositories in it, also in folders (system.repos).
     pub async fn repos(&self) -> Repos {
         let ws = &self.d.workspace;
-        let mut names: Vec<String> = std::fs::read_dir(ws)
-            .map(|rd| {
-                rd.filter_map(Result::ok)
-                    .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-                    .map(|e| e.file_name().to_string_lossy().into_owned())
-                    .filter(|n| !n.starts_with('.'))
-                    .collect()
-            })
-            .unwrap_or_default();
-        names.sort();
-        let mut repos = Vec::new();
-        for name in names {
-            if self.is_repo(&ws.join(&name)).await {
-                repos.push(name);
+        let (root, home) = (ws.clone(), self.captain_home().to_path_buf());
+        let names = tokio::task::spawn_blocking(move || {
+            let user_home = std::env::var_os("HOME").map(PathBuf::from);
+            Scan {
+                workspace: &root,
+                captain_home: &home,
+                user_home: user_home.as_deref(),
             }
-        }
+            .candidates()
+        })
+        .await
+        .unwrap_or_default();
+        let repos = futures_util::stream::iter(names)
+            .map(|name| async move { self.is_repo(&ws.join(&name)).await.then_some(name) })
+            .buffered(GIT_CHECKS)
+            .filter_map(std::future::ready)
+            .collect()
+            .await;
         Repos {
             workspace: ws.to_string_lossy().into_owned(),
             workspace_is_repo: self.is_repo(ws).await,
@@ -171,7 +178,8 @@ impl Worktrees {
         }
     }
 
-    async fn is_repo(&self, dir: &Path) -> bool {
+    /// The directory is a repository of its own, not one inside another's.
+    pub async fn is_repo(&self, dir: &Path) -> bool {
         if self.raw(dir, &["rev-parse", "--git-dir"]).await.code != 0 {
             return false;
         }

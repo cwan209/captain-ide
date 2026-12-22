@@ -68,7 +68,7 @@ pub fn person_text(a: &Ask) -> Option<String> {
             ));
         }
         return Some(tf!(
-            "worker 两次停下来，既没把任务交给验收，也没提问。它最后说：\n{last}\n\n             活干完了就「交给验收」（V）；缺什么就「回复它」（A）；不要它了就「停止」（S）。",
+            "worker 两次停下来，既没把任务交给验收，也没提问。它最后说：\n{last}\n\n活干完了就「交给验收」（V）；缺什么就「回复它」（A）；不要它了就「停止」（S）。",
             "The worker stopped twice without handing the task to verify or asking anything. Its last words:\n{last}\n\nIf the work is done, “Hand to verify” (V); if something is missing, “Reply” (A); if you don't want it, “Stop” (S)."
         ));
     }

@@ -174,18 +174,15 @@ impl ReplyStylePolicy {
         }
     }
 
-    /// The way the daemon talks to that run: Captain through its dock, as a system row.
+    /// Captain gets a note under the person's next message, never a turn that could swallow one.
     async fn remind(&self, run: &Run, violations: &[Violation]) {
-        let text = reply_style::reminder_text(violations);
         let rc = self.rt.run_control();
-        let sent = if run.role == RunRole::Captain {
-            rc.notify_captain(&text).await
-        } else {
-            rc.send_to_run(&run.id, &text, Origin::System)
-                .await
-                .map(|_| ())
-        };
-        if let Err(err) = sent {
+        if run.role == RunRole::Captain {
+            rc.style_note_captain(&run.id, &reply_style::note_text(violations));
+            return;
+        }
+        let text = reply_style::reminder_text(violations);
+        if let Err(err) = rc.send_to_run(&run.id, &text, Origin::System).await {
             tracing::warn!(run = run.id, error = %err, "reply style reminder not delivered");
         }
     }
@@ -283,7 +280,12 @@ mod tests {
         h.runs
             .calls()
             .into_iter()
-            .filter(|c| matches!(c, RunCall::Send(..) | RunCall::Notify(_)))
+            .filter(|c| {
+                matches!(
+                    c,
+                    RunCall::Send(..) | RunCall::Notify(_) | RunCall::StyleNote(_)
+                )
+            })
             .collect()
     }
 
@@ -362,13 +364,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn captain_hears_through_its_dock_and_other_roles_are_left_alone() {
+    async fn captain_gets_a_note_instead_of_a_turn_and_other_roles_are_left_alone() {
         let (h, t) = setup().await;
         let captain = h.agent(RunRole::Captain, None).run.unwrap().id;
         turn(&h, &captain, ENGLISH).await;
         let calls = sent(&h);
         assert!(
-            matches!(&calls[..], [RunCall::Notify(text)] if text.contains(REMINDER_MARK)),
+            matches!(&calls[..], [RunCall::StyleNote(text)] if !text.contains(REMINDER_MARK)),
             "{calls:?}"
         );
         let leader = h.agent(RunRole::Leader, Some(&t)).run.unwrap().id;

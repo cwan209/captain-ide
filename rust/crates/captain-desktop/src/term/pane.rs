@@ -19,7 +19,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Bounds, ClipboardItem, ElementInputHandler, EntityInputHandler, FocusHandle, Focusable,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    ScrollEvent, Size, Task, UTF16Selection, Window, canvas, div, point, px, size,
+    ScrollEvent, SharedString, Size, Task, UTF16Selection, Window, canvas, div, point, px, size,
 };
 
 use super::keys::{self, Key, KeyPress, Modes, Mods};
@@ -37,6 +37,8 @@ mod links;
 mod menu;
 mod status;
 mod tab_keys;
+
+pub use links::tell_cmd;
 
 /// Parsing budget per turn: a flooding pane yields to typing in the others after this long.
 const PARSE_BUDGET: Duration = Duration::from_millis(6);
@@ -167,6 +169,11 @@ pub struct TermPane {
     focus: FocusHandle,
     wheel_px: f32,
     selecting: bool,
+    /// The left button went down on a link: its drag and release are not the program's either.
+    on_link: bool,
+    roots: Option<links::Roots>,
+    /// How opening a clicked path went.
+    notice: Option<SharedString>,
     /// Focus at the last render: losing it hands an agent's run back (`holder.rs`).
     was_focused: bool,
     find: Option<find::FindBar>,
@@ -200,6 +207,9 @@ impl TermPane {
             focus: cx.focus_handle(),
             wheel_px: 0.0,
             selecting: false,
+            on_link: false,
+            roots: None,
+            notice: None,
             was_focused: false,
             find: None,
             _pump: pump,
@@ -333,7 +343,9 @@ impl TermPane {
 
     fn mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
+        self.on_link = false;
         if ev.modifiers.platform && self.click_link(ev.position, cx) {
+            self.on_link = true;
             return;
         }
         let mut sh = self.shared.borrow_mut();
@@ -356,7 +368,7 @@ impl TermPane {
         if self.hover_link(ev.position, ev.modifiers) {
             cx.notify();
         }
-        if ev.pressed_button != Some(MouseButton::Left) {
+        if ev.pressed_button != Some(MouseButton::Left) || self.on_link {
             return;
         }
         let mut sh = self.shared.borrow_mut();
@@ -373,6 +385,9 @@ impl TermPane {
     }
 
     fn mouse_up(&mut self, ev: &MouseUpEvent, _w: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.on_link) {
+            return;
+        }
         let mut sh = self.shared.borrow_mut();
         if self.selecting {
             self.selecting = false;
@@ -510,6 +525,7 @@ impl Render for TermPane {
         let find = self.render_find(cx);
         let status = self.render_status(cx);
         let diag = self.render_diag();
+        self.sync_link(window);
         let pointer = self.shared.borrow().link.is_some();
         let (menu, pick) = (self.menu(), Self::menu_pick(cx));
         div()
