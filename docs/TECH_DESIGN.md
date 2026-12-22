@@ -2544,7 +2544,8 @@ Captain 不回复）都在这条缝里。`node test/smoke/run.ts` 补这一层�
 - **两组路径，可以单跑也可以连着跑**：`--cli` 只走 `capi`，不开窗口、不截图，验收 agent 读命令输出，每次修完就跑；`--desktop`（默认）
   走桌面版，每步截图；每晚在同一次安装上两组都跑。报告里有每步用时、验收用时和总用时。
 - **定时**：`test/smoke/schedule/install.sh` 在 Mac mini 装一个每天跑的 LaunchAgent（`dev.captain.smoke`），对一个专用 checkout
-  重置到 origin/main 再跑；失败开/追加 GitHub issue（标签 `smoke-test`）并弹 macOS 通知，下次通过自动关闭。
+  重置到 origin/main 再跑，把结果交给 `nightly-smoke.yml`：失败时由它开/追加 GitHub issue（标签 `smoke-test`）并 @Luke，下次通过自动关闭；
+  早上 7 点还没收到结果也算失败。不从 Mac 直接开 issue：那是 Luke 自己的账号，GitHub 不会通知他。
 
 **没覆盖（缺口）**：任务树视图、计划评审和 Approve（这里的"plan"只是 Captain 用 CLI 建子任务）；leader / Scheduler
 自动跑树；connector（新 home 的 OAuth 需要人点）；真 Claude 下的权限 ask；checkout 模式下 install.sh 的 Node 下载。
