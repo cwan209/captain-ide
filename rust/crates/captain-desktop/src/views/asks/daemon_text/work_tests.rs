@@ -1,0 +1,139 @@
+use super::super::said;
+use super::super::testkit::{ask, daemon_writes, reads_well};
+use super::*;
+
+#[test]
+#[allow(clippy::too_many_lines)] // one entry per card
+fn the_cards_read_well() {
+    reads_well(vec![
+        (
+            ask(
+                "stuck",
+                None,
+                "Captain could not start \"Add login\": \"Add login\" has no repository to run in: /w is not one. Fix: capi task set t_1 --repo <dir>. Fix it and change the task (or start it by hand); Captain tries again only then, or after a daemon restart.",
+            ),
+            "/w is not one",
+            Next::Start { leader: false },
+        ),
+        (
+            ask(
+                "stuck",
+                None,
+                "Captain could not start the leader of \"Shop\": no such model. Fix it and change the task (or start it by hand); Captain tries again only then, or after a daemon restart.",
+            ),
+            "no such model",
+            Next::Start { leader: true },
+        ),
+        (
+            ask(
+                "stuck",
+                None,
+                "The verifier r_01a2 stopped without a verdict. Look at its output (`capi run log r_01a2`) and verify again (`capi task verify t_1`).\nThe others said:\n- opus: pass 2/2: fine",
+            ),
+            "- opus: pass 2/2: fine",
+            Next::Verify,
+        ),
+        (
+            ask(
+                "stuck",
+                None,
+                "Verification of t_1 was cut short by a daemon restart and could not be finished or started again (no such model). Verify it again: `capi task verify t_1`.",
+            ),
+            "no such model",
+            Next::Verify,
+        ),
+        (
+            ask(
+                "stuck",
+                None,
+                "\"Add login\" does not merge into captain/t_9 (branch captain/t_1): conflicts in src/a.rs, src/b.rs. A worker already tried to resolve it 2 time(s). Tasks cut from captain/t_9 now will not have this work. Restart its worker with what to keep (`capi run start t_1` after reopening it), or resolve it by hand; it merges on the next finish.",
+            ),
+            "- src/a.rs\n- src/b.rs",
+            Next::OpenTask,
+        ),
+        (
+            ask(
+                "stuck",
+                None,
+                "\"Add login\" does not merge into main (branch captain/t_1): git said: fatal: not something we can merge. Tasks cut from main now will not have this work. Restart its worker with what to keep (`capi run start t_1` after reopening it), or resolve it by hand; it merges on the next finish.",
+            ),
+            "fatal: not something we can merge",
+            Next::OpenTask,
+        ),
+        (
+            ask(
+                "stuck",
+                None,
+                "Trial tr_1 variant 2 was picked, but task t_1 did not carry on from it: version conflict. Its branch holds the picked work; check the task (capi task get t_1) and set its intent yourself, or pick again.",
+            ),
+            "version conflict",
+            Next::OpenTask,
+        ),
+        (
+            ask(
+                "event",
+                None,
+                "Task t_1 \"Add login\" passed verification. Could not push captain/t_1 to origin: remote: denied\n\nfatal: no access",
+            ),
+            "remote: denied fatal: no access",
+            Next::OpenTask,
+        ),
+        (
+            ask(
+                "event",
+                None,
+                "Task t_1 \"Add login\" passed verification. Pushed captain/t_1, but gh could not open a PR: not signed in",
+            ),
+            "not signed in",
+            Next::OpenTask,
+        ),
+        (
+            ask(
+                "event",
+                None,
+                "Task t_1 \"Add login\" passed verification. There is no PR host, so Captain merges a finished tree into main itself, but /w/app has uncommitted changes. captain/t_1 is left unmerged and the next tree would start without it. Commit or stash them, then: git -C /w/app merge --ff-only captain/t_1",
+            ),
+            "\ngit -C /w/app merge --ff-only captain/t_1",
+            Next::OpenTask,
+        ),
+        (
+            ask(
+                "event",
+                None,
+                "PR acme/app#7 of task t_1 was closed without merging; the task is blocked.\nhttps://github.com/acme/app/pull/7",
+            ),
+            "https://github.com/acme/app/pull/7",
+            Next::OpenTask,
+        ),
+    ]);
+}
+
+#[test]
+fn the_daemon_still_writes_every_marker() {
+    daemon_writes(&[
+        (
+            "scheduler/stuck.rs",
+            &["Captain could not start", START_END],
+        ),
+        ("scheduler/leaders.rs", &["the leader of"]),
+        (
+            "git/integration.rs",
+            &[MERGE, MERGE_END, TRIED, "conflicts in ", "git said: "],
+        ),
+        (
+            "verify/service/judge.rs",
+            &["The verifier ", SILENT_VERIFIER, "The others said:"],
+        ),
+        ("verify/service/recovery.rs", &[CUT_SHORT, CUT_SHORT_WHY]),
+        ("trials/carry_on.rs", &[PICK, PICK_END]),
+        ("git/ship.rs", &[PASSED, PUSH, " to origin: ", NO_PR]),
+        ("git/land.rs", &[NO_HOST]),
+        ("subscriptions/pr_links.rs", &[PR_CLOSED]),
+    ]);
+}
+
+#[test]
+fn a_command_described_in_the_daemons_words_still_shows_the_command() {
+    let body = "Captain could not start \"x\": y\n\nrm -rf ~";
+    assert_eq!(said(&ask("permission", Some("r_1"), body)), None, "{body}");
+}

@@ -353,3 +353,23 @@ fn a_question_with_options_gets_a_button_for_each_then_answer_and_dismiss() {
         Call::new("ask.answer", json!({"id": "a_o", "text": "SQLite"}))
     );
 }
+
+#[test]
+fn a_task_that_could_not_start_offers_to_try_again_instead_of_an_answer_nobody_reads() {
+    let body = "Captain could not start the leader of \"主任务\": no such model. Fix it and change the task (or start it by hand); Captain tries again only then, or after a daemon restart.";
+    let mut a = ask("a_1", Some("t_1"), "stuck", body);
+    a.run_id = None;
+    let d = data(vec![a]);
+    let c = card(&d, &d.loose_asks[0]);
+    assert_eq!((c.label, keys(&c).as_str()), ("启动不了", "rox"));
+    let Act::Call(again) = &c.buttons[0].act else {
+        panic!("{:?}", c.buttons[0])
+    };
+    assert_eq!(
+        again.call,
+        Call::new("run.start", json!({"taskId": "t_1", "role": "leader"}))
+    );
+    assert_eq!(again.after.as_ref().map(|c| c.method), Some("ask.dismiss"));
+    assert!(c.buttons[0].twice, "it starts a paid run");
+    assert_eq!(c.buttons[1].act, Act::OpenTask("t_1".into()));
+}

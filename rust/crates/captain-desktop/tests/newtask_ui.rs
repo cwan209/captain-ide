@@ -14,7 +14,7 @@ const ID: &str = "t_0123456789abcdef0123456789abcdef";
 fn answers(method: &str) -> Value {
     match method {
         "system.repos" => {
-            json!({"workspace": "/w", "workspaceIsRepo": false, "repos": ["api", "web"]})
+            json!({"workspace": "/w", "workspaceIsRepo": false, "repos": ["acme/api", "web"]})
         }
         "repo.create" => json!({"repo": "budget", "path": "/w/budget",
             "remote": {"state": "none", "url": null, "askId": null, "error": null}}),
@@ -87,7 +87,7 @@ fn run_now_needs_brief_and_acceptance_then_approves(cx: &mut TestAppContext) {
         w.click("mode-run", cx);
     });
     app.window(cx, |w, cx| {
-        w.click("repo-web", cx);
+        w.click("repo-acme/api", cx);
         w.click("model-sonnet", cx);
         w.click("new-task-submit", cx);
     });
@@ -111,7 +111,7 @@ fn run_now_needs_brief_and_acceptance_then_approves(cx: &mut TestAppContext) {
         .iter()
         .find(|c| c.method == "task.create")
         .expect("created");
-    assert_eq!(create.params["repo"], "web");
+    assert_eq!(create.params["repo"], "acme/api");
     assert_eq!(create.params["model"], "sonnet");
     assert_eq!(create.params["brief"], "加一段安装说明");
     let approve = calls

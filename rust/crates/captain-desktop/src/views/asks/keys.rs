@@ -68,6 +68,7 @@ mod tests {
             ask_id: id.into(),
             task_id: None,
             kind: Kind::Permission,
+            label: "",
             title: String::new(),
             path: vec![],
             body: vec![],

@@ -328,11 +328,7 @@ impl Cards {
         v_flex()
             .id(SharedString::from(format!("ask-{id}")))
             .test_support()
-            .aria_label(SharedString::from(format!(
-                "{} · {}",
-                c.kind.label(),
-                c.title
-            )))
+            .aria_label(SharedString::from(format!("{} · {}", c.label, c.title)))
             .p_3()
             .gap_1()
             .rounded_md()
@@ -357,7 +353,7 @@ impl Cards {
             .child(
                 h_flex()
                     .gap_2()
-                    .child(div().text_color(edge.hsla(cx)).child(c.kind.label()))
+                    .child(div().text_color(edge.hsla(cx)).child(c.label))
                     // #658: a long path pushed the key hint past the card's edge at 1440 px.
                     .child(
                         div()

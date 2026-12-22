@@ -1,0 +1,67 @@
+//! The cards the daemon writes about its own trouble (a task it could not start, a merge conflict,
+//! a refused host…), said to the person. The daemon's text is English, names runs and tasks by id
+//! and ends in `capi` commands, because agents and `capi ask list` read it too; on a card that
+//! left the person with nothing to press (12/22). Each shape here gets a heading, a sentence in
+//! the app's language and what a button can do about it. An ask no shape fits shows as written.
+//!
+//! The markers are the daemon's own words: the tests read its source, so rewording one
+//! there fails here instead of quietly bringing the raw English back.
+
+mod work;
+
+use crate::store::model::Ask;
+
+/// What a button on such a card does, besides leaving it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Next {
+    /// Start the task again, as its worker or its tree's leader.
+    Start {
+        leader: bool,
+    },
+    Verify,
+    OpenTask,
+    /// The daemon waits for "yes"; anything else declines.
+    YesNo,
+    /// An allow or a deny, which the card has anyway.
+    Decide,
+    /// Only the agent's terminal can answer it.
+    Terminal,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Said {
+    pub label: &'static str,
+    pub text: String,
+    pub next: Next,
+}
+
+/// `s` between `from` and `to`; to the end without `to`.
+fn between<'a>(s: &'a str, from: &str, to: &str) -> Option<&'a str> {
+    let rest = s.split_once(from)?.1;
+    Some(rest.split_once(to).map_or(rest, |(a, _)| a).trim())
+}
+
+/// A reason in one line: git and gh answer in several, with blank ones between.
+fn reason(s: &str) -> String {
+    let lines: Vec<&str> = s.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    lines.join(" ").trim_end_matches('.').to_owned()
+}
+
+/// The card's words, or `None` when the ask is not one of the daemon's shapes.
+#[must_use]
+pub fn said(a: &Ask) -> Option<Said> {
+    // A permission's first lines are the agent's: its words must never stand in for the command.
+    if a.kind == "permission" {
+        return None;
+    }
+    work::work(&a.body)
+}
+
+#[allow(clippy::unnecessary_wraps)] // every shape ends in it
+fn some(label: &'static str, text: String, next: Next) -> Option<Said> {
+    Some(Said { label, text, next })
+}
+
+#[cfg(test)]
+#[path = "daemon_text/kit_tests.rs"]
+mod testkit;

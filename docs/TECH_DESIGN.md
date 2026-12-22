@@ -2209,6 +2209,8 @@ Luke：“一个 task 不一定是写代码的，它可以是任何事”（调�
     `capi task set <root> --repo … --expect-version N` 或 `--no-repo`，以及 `capi repos`。草稿可以先不定。
   - 把批准态的树改回 workspace（`repo: null` 或 `noRepo: false`）也要检查。
   - 新方法 `system.repos`（`capi repos`）列出 workspace 下的仓库，以及 workspace 本身是不是仓库。
+    12/22 改（Rust）：文件夹里的仓库也列出来，名字就是 `--repo` 收的相对路径（`<org>/<name>`），最多往下找 3 层；
+    不进仓库内部、隐藏目录、`node_modules`、`Artifacts/`。workspace 本身是仓库时只看第一层。
   - TUI 新建任务（`^b c`）：workspace 不是仓库时，第二步问“在哪个仓库”，列出仓库名，`-` 表示不用仓库。
   - `^b c` 建的是**草稿**（`phase: 'draft'`，12/17 M4 终验：以前建出来就是已批准的卡片，走不了计划审阅，只能退回
     `capi task new --phase draft`）。之后 `+` 加子任务或 `^b C` 让 Captain 拆，看过再批准；没有评审卡片时任务页 `y` 按两次批准，
