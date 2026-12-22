@@ -2,7 +2,7 @@
 //! sweep that deletes unpicked branches 7 days after a pick (§21.3, §21.5, §21.6).
 
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use captain_core::domains::trials::{Trial, TrialFull, TrialListParams, TrialResultsParams};
@@ -19,6 +19,7 @@ use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::code::Code;
 use crate::domains::code::service::CodeDiff;
 use crate::domains::git::{Worktrees, branch_of, git_ok};
+use crate::domains::verify::Verify;
 use crate::domains::verify::in_flight::InFlightFile;
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -126,6 +127,7 @@ pub struct TrialPicks {
     /// One pick at a time: two at once would race over the same task's worktree.
     pub(super) picking: tokio::sync::Mutex<()>,
     pub(super) saved: InFlightFile<SavedPick>,
+    pub(super) verify: OnceLock<Arc<Verify>>,
     timers: Mutex<Vec<tokio::task::JoinHandle<()>>>,
 }
 
@@ -151,6 +153,7 @@ impl TrialPicks {
             code,
             picking: tokio::sync::Mutex::new(()),
             saved,
+            verify: OnceLock::new(),
             timers: Mutex::new(Vec::new()),
         })
     }
@@ -185,6 +188,11 @@ impl TrialPicks {
         let out = self.go(&full, &pick, Some(call)).await;
         self.saved.forget(&full.trial.task_id);
         out
+    }
+
+    /// Checks picked work again when the task changed under the trial.
+    pub fn plug_verify(&self, verify: Arc<Verify>) {
+        let _ = self.verify.set(verify);
     }
 
     pub(super) async fn rev(&self, repo: &str, branch: &str) -> Option<String> {
