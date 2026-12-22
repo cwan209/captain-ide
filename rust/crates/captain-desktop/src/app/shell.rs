@@ -1,5 +1,5 @@
 //! The app around the frame: native menus (the Edit menu makes ⌘C/⌘V/⌘Z work in every text
-//! field, as macOS users expect), ⌘N, ⌘K, quit, the 显示 menu (dark, light or follow macOS), the
+//! field, as macOS users expect), ⌘N, ⌘K, ⌘J, quit, the 显示 menu (dark, light or follow macOS), the
 //! 语言 menu (Chinese, English or follow macOS), and the window keeping its place between runs.
 
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
@@ -18,6 +18,7 @@ actions!(
         NewTask,
         Search,
         Settings,
+        SwitchTerminal,
         Quit,
         DarkMode,
         LightMode,
@@ -29,9 +30,9 @@ actions!(
 );
 
 #[cfg(target_os = "macos")]
-pub const KEYS: [&str; 4] = ["cmd-n", "cmd-k", "cmd-q", "cmd-,"];
+pub const KEYS: [&str; 5] = ["cmd-n", "cmd-k", "cmd-q", "cmd-,", "cmd-j"];
 #[cfg(not(target_os = "macos"))]
-pub const KEYS: [&str; 4] = ["ctrl-n", "ctrl-k", "ctrl-q", "ctrl-,"];
+pub const KEYS: [&str; 5] = ["ctrl-n", "ctrl-k", "ctrl-q", "ctrl-,", "ctrl-j"];
 
 /// Menus, app-level keys and their handlers. Call after `nav::install`.
 pub fn install(cx: &mut App) {
@@ -40,9 +41,11 @@ pub fn install(cx: &mut App) {
         KeyBinding::new(KEYS[1], Search, None),
         KeyBinding::new(KEYS[2], Quit, None),
         KeyBinding::new(KEYS[3], Settings, None),
+        KeyBinding::new(KEYS[4], SwitchTerminal, None),
     ]);
     cx.on_action(|_: &NewTask, cx| nav::go(Route::NewTask, cx));
     cx.on_action(|_: &Settings, cx| nav::go(Route::Settings, cx));
+    cx.on_action(|_: &SwitchTerminal, cx| crate::views::captain::mode::ask(cx));
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(|_: &DarkMode, cx| choose(Appearance::Dark, cx));
     cx.on_action(|_: &LightMode, cx| choose(Appearance::Light, cx));
@@ -101,6 +104,11 @@ fn set_menus(cx: &mut App) {
             MenuItem::action(t!("新任务…", "New Task…"), NewTask),
         ]),
         Menu::new(t!("显示", "View")).items([
+            MenuItem::action(
+                t!("切换 Captain 对话 / 终端", "Switch Captain Chat / Terminal"),
+                SwitchTerminal,
+            ),
+            MenuItem::separator(),
             MenuItem::action(t!("深色", "Dark"), DarkMode).checked(now == Appearance::Dark),
             MenuItem::action(t!("浅色", "Light"), LightMode).checked(now == Appearance::Light),
             MenuItem::action(t!("跟随系统", "Follow System"), SystemMode)
