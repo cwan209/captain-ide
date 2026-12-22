@@ -182,6 +182,7 @@ impl Runs {
             .cloned()
             .ok_or_else(|| validation(format!("unknown adapter {adapter_id}")))?;
 
+        let halted = self.halted_above(&req)?;
         let mut session_ref = uuid_v4();
         let mut cwd = req.cwd.clone();
         if let Some(resume) = &req.resume {
@@ -236,6 +237,7 @@ impl Runs {
                 trial: req.trial.clone(),
             },
             actor,
+            halted.as_ref(),
         )?;
         if req.follow_up {
             lock(&self.st).follow_ups.insert(id.clone());
@@ -416,6 +418,11 @@ impl Runs {
                 }
                 r
             }
+            // The row stays queued, for the next daemon.
+            Err(e) if self.rt.shutdown.is_cancelled() => {
+                self.started(&id, false);
+                return Err(e);
+            }
             Err(e) => {
                 self.started(&id, false);
                 // No process was ever created. queued → killed is the only way out of `queued`;
@@ -456,7 +463,7 @@ impl Runs {
                 return self.get(&id);
             }
         };
-        let started = self.store.command_as("system", |c, ctx| {
+        let started = match self.store.command_as("system", |c, ctx| {
             c.run_started(
                 ctx,
                 &StartedParams {
@@ -470,19 +477,9 @@ impl Runs {
                     session_ref: Some(session_ref),
                 },
             )
-        });
-        let started = match started {
+        }) {
             Ok(s) => s,
-            Err(e) => {
-                // Stopped while its process came up: the row says killed, so nobody else ends it.
-                let stop = supervisor::StopOptions {
-                    force: true,
-                    ..Default::default()
-                };
-                self.sup.stop(&id, stop).await;
-                let killed = self.get(&id)?.state.is_terminal();
-                return Err(if killed { self.stopped_early(&id) } else { e });
-            }
+            Err(e) => return Err(self.end_unwanted(&id, e).await),
         };
         self.changed(&started.run);
         let early = lock(&self.st).early_exits.remove(&id);
@@ -499,11 +496,42 @@ impl Runs {
         self.get(&id)
     }
 
+    /// The run was stopped while its process was being spawned: its row can't go on, so the
+    /// process must not either. It would work on unseen, its cost uncounted.
+    async fn end_unwanted(&self, id: &str, why: CaptainError) -> CaptainError {
+        let force = supervisor::StopOptions {
+            force: true,
+            ..supervisor::StopOptions::default()
+        };
+        self.sup.stop(id, force).await;
+        if self.get(id).is_ok_and(|r| r.state.is_terminal()) {
+            return self.stopped_early(id);
+        }
+        self.transition(
+            id,
+            RunState::Killed,
+            Confidence::Certain,
+            "spawn_failed",
+            None,
+        );
+        self.never_launched(id);
+        why
+    }
+
     fn stopped_early(&self, id: &str) -> CaptainError {
-        self.started(id, false);
-        lock(&self.st).plans.remove(id);
+        self.never_launched(id);
         conflict(format!("run {id} was stopped before it started"))
             .with_data(serde_json::json!({ STOPPED_EARLY: true }))
+    }
+
+    /// A run that gets no process: the next in the queue may go, and nothing of it is kept.
+    fn never_launched(&self, id: &str) {
+        self.started(id, false);
+        let mut st = lock(&self.st);
+        st.plans.remove(id);
+        st.requests.remove(id);
+        st.queued.remove(id);
+        st.early_exits.remove(id);
     }
 
     /// Wait for the previous start, then hold the gate until this run is done starting.

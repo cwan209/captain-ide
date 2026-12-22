@@ -23,6 +23,7 @@ use crate::domains::git::integration::CONFLICT_NOTE;
 use crate::domains::git::send_back::logged;
 use crate::domains::runs::ended_for_restart;
 use crate::domains::runs::service::early_exit::never_worked;
+use crate::domains::runs::service::overtaken;
 use crate::domains::text::utf16_prefix;
 use crate::domains::verify::Verify;
 use crate::run_control::{StartRunRequest, StopOptions, short_id};
@@ -657,6 +658,8 @@ impl Leaders {
         let started = self.start_inner(root, extra).await;
         match started {
             Ok(()) => true,
+            // The person finished or paused the task meanwhile.
+            Err(err) if overtaken(&err) => false,
             Err(err) => {
                 self.lock()
                     .failed
