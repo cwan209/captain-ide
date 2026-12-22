@@ -14,8 +14,8 @@ use gpui_kit::{
     TestSupportExt as _, Window, div, img, px,
 };
 
-use super::compose;
 use super::shelf::{self, Shelf};
+use super::{compose, send};
 use crate::problems::store::Problem;
 use crate::problems::{airdrop, facts, pdf};
 use crate::ui::parts;
@@ -228,7 +228,11 @@ impl ProblemsPage {
                             div()
                                 .text_xs()
                                 .text_color(Tone::Muted.hsla(cx))
-                                .child(format!("{} · {}", p.page, p.at)),
+                                .child(if p.sent {
+                                    tf!("{} · {} · 文字已发", "{} · {} · words sent", p.page, p.at)
+                                } else {
+                                    format!("{} · {}", p.page, p.at)
+                                }),
                         )
                         .child(
                             h_flex()
@@ -323,6 +327,10 @@ impl Render for ProblemsPage {
             )
             .into_any_element();
         }
+        let unsent = list
+            .iter()
+            .filter(|p| !p.sent && !p.text.is_empty())
+            .count();
         let rows: Vec<_> = list
             .iter()
             .enumerate()
@@ -347,6 +355,16 @@ impl Render for ProblemsPage {
                         "Problem reports ({})",
                         list.len()
                     )))
+                    .when(unsent > 0, |r| {
+                        r.child(
+                            parts::secondary(
+                                "problems-send",
+                                tf!("只发文字（{}）…", "Send words only ({})…", unsent),
+                                cx,
+                            )
+                            .on_click(|_, window, cx| send::open(window, cx)),
+                        )
+                    })
                     .when(packed.is_none(), |r| {
                         r.child(
                             parts::primary(
