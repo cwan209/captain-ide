@@ -18,6 +18,15 @@ const CURRENT = readFileSync(
   join(REPO_ROOT, 'rust/crates/captain-daemon/src/domains/captain/task_sizing.md'),
   'utf8',
 );
+/** Changed 12/22 (the terminal UI is gone); skills.rs swaps the old words back the same way. */
+const NAMING_TUI = (() => {
+  const now = 'A task the person made themselves as a draft is theirs to\n';
+  if (!CURRENT.includes(now)) throw new Error('task_sizing.md lost the own-draft rule');
+  return CURRENT.replace(
+    now,
+    'A task the person made themselves as a draft ("新主任务" in the TUI with 先做计划) is theirs to\n',
+  );
+})();
 /** Added 12/22 (a plan-first message from the New task page is a go-ahead); taken out first. */
 const PAGE_GO =
   / {2}A message that starts with "新任务，先做计划"[\s\S]*?and the person reviews it\.\n/;
@@ -37,10 +46,10 @@ const PART_SIZING = (() => {
     ),
     'utf8',
   );
-  const start = CURRENT.indexOf('## Simple: one task, run it now');
-  const end = CURRENT.indexOf('Do: create the top-level task without `--phase`', start);
+  const start = NAMING_TUI.indexOf('## Simple: one task, run it now');
+  const end = NAMING_TUI.indexOf('Do: create the top-level task without `--phase`', start);
   if (start < 0 || end < 0) throw new Error('task_sizing.md lost the sizing rules');
-  return `${CURRENT.slice(0, start)}${old}${CURRENT.slice(end)}`.replace(
+  return `${NAMING_TUI.slice(0, start)}${old}${NAMING_TUI.slice(end)}`.replace(
     '- When unsure whether one session is enough, propose simple and say why it might not be; the\n  person can still say 先做计划.\n',
     '- When unsure, choose complex.\n',
   );
