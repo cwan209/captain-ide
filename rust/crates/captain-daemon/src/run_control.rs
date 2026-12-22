@@ -80,6 +80,17 @@ pub enum SendOutcome {
     AskedUser,
 }
 
+/// Set in the data of the error a start ends with when the run was stopped, or its task archived,
+/// before its process was up.
+pub const STOPPED_EARLY: &str = "stoppedBeforeStart";
+
+/// Someone stopped the run on purpose: nothing went wrong, and there is nothing to tell.
+#[must_use]
+pub fn stopped_early(err: &CaptainError) -> bool {
+    let data = err.body.data.as_ref();
+    data.is_some_and(|d| d.get(STOPPED_EARLY).is_some())
+}
+
 pub trait RunControl: Send + Sync {
     fn start_run<'a>(
         &'a self,
