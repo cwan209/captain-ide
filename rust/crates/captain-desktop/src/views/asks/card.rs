@@ -553,15 +553,11 @@ fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
 /// closes the card with it.
 fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) -> Vec<Button> {
     let close = Call::new("ask.dismiss", json!({"id": a.id}));
-    let dismiss = button(
-        'x',
-        t!("不处理", "Dismiss"),
-        Act::Call(send(
-            t!("不处理", "Dismiss"),
-            "ask.dismiss",
-            close.params.clone(),
-        )),
-    );
+    let closing = |label: &'static str| {
+        let call = send(label, "ask.dismiss", close.params.clone());
+        button('x', label, Act::Call(call))
+    };
+    let dismiss = closing(t!("不处理", "Dismiss"));
     let open = node.map(|n| {
         button(
             'o',
@@ -597,6 +593,7 @@ fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) -> Vec<Butt
             answer_with(a, 'n', t!("不允许", "Don't allow"), "no"),
         ],
         Next::GoOn => [go_on(a)].into_iter().chain(open).collect(),
+        Next::Read => vec![closing(t!("知道了", "Got it"))],
         Next::SendAgain => daemon_text::to_send_again(&a.body)
             .map(|m| button('c', t!("复制消息", "Copy messages"), Act::Copy(m)))
             .into_iter()
