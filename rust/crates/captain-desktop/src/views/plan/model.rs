@@ -96,6 +96,19 @@ pub fn bar(d: &PlanData) -> Option<Bar> {
     })
 }
 
+/// A small task that ran straight away has no plan, only its own brief: the page says so, or it
+/// reads as a plan someone forgot to write (Mac mini 12/22).
+#[must_use]
+pub fn no_plan(d: &PlanData) -> Option<&'static str> {
+    let root = d.root()?;
+    (root.phase != "draft" && d.nodes.len() == 1).then(|| {
+        t!(
+            "这个任务是直接跑的，没有另外做计划。下面是它的说明和完成条件。",
+            "This task ran straight away, with no plan of its own. Below are its brief and done-when."
+        )
+    })
+}
+
 /// One thread in the comment column.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Card {

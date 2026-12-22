@@ -465,6 +465,11 @@ impl PlanPage {
             .child(
                 v_flex()
                     .gap_6()
+                    .children(
+                        super::model::no_plan(&self.data).map(|line| {
+                            div().text_sm().text_color(Tone::Muted.hsla(cx)).child(line)
+                        }),
+                    )
                     .child(
                         // Selecting and clicking highlights is for the prose; the table has its own
                         // clicks.
