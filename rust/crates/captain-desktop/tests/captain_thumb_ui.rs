@@ -13,9 +13,16 @@ use serde_json::{Value, json};
 
 const THUMB: &str = "> Captain: 要我现在开始吗？\n\n👍";
 
+/// Sent after the panel opened, whatever the clock says.
+const NOW: &str = "2099-01-01T00:00:00Z";
+
 fn row(turn: &str, kind: &str, body: &str) -> Value {
+    row_at(NOW, turn, kind, body)
+}
+
+fn row_at(at: &str, turn: &str, kind: &str, body: &str) -> Value {
     json!({"id": format!("m_{turn}_{kind}"), "runId": "r_1", "turnId": turn, "origin": "user",
-        "kind": kind, "body": body, "ok": null, "createdAt": "2026-12-22T00:00:00Z"})
+        "kind": kind, "body": body, "ok": null, "createdAt": at})
 }
 
 /// The conversation is `rows` from the `bump`th read on.
@@ -116,4 +123,21 @@ fn a_captain_that_stopped_sees_nothing(cx: &mut TestAppContext) {
     let app = support::open(cx, support::sample());
     history(cx, &app, &[row("t_1", "user_text", "在吗")], 1, "done");
     assert!(!has(&app, "captain-seen-0", cx));
+}
+
+#[gpui_kit::test]
+fn a_message_from_before_captain_rested_is_not_marked_seen(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    let old = "2026-12-01T00:00:00Z";
+    let mut rows = vec![
+        row_at(old, "t_1", "user_text", "列一下任务"),
+        row_at(old, "t_2", "user_text", "按时间排"),
+        row_at(old, "t_1", "assistant_text", "都在这里。"),
+    ];
+    history(cx, &app, &rows, 1, "done");
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    rows.push(row("t_3", "user_text", "谁在跑？"));
+    history(cx, &app, &rows, 2, "working");
+    assert!(!has(&app, "captain-seen-1", cx));
+    assert!(has(&app, "captain-seen-3", cx));
 }

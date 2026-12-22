@@ -94,6 +94,8 @@ impl Marks {
                     .test_support()
                     .aria_label(says)
                     .text_sm()
+                    // No taller than the time beside it, or the chat moves as 👁 comes and goes.
+                    .line_height(px(16.))
                     .child(mark)
                     .tooltip(move |window, cx| Tooltip::new(says).build(window, cx))
                     .into_any_element(),
@@ -120,6 +122,7 @@ impl Marks {
         };
         let button = parts::secondary(SharedString::from(format!("{id}-{i}")), THUMB, cx)
             .xsmall()
+            .when(thumbed, |b| b.bg(Tone::Series(0).hsla(cx).opacity(0.3)))
             .tooltip(tip)
             .on_click(move |_, window, cx| on(&line, window, cx));
         Some(
@@ -242,7 +245,8 @@ fn foot(who: Who, time: AnyElement, mark: Option<AnyElement>, quote: AnyElement)
     .into_any_element()
 }
 
-fn now_secs() -> i64 {
+#[must_use]
+pub fn now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))

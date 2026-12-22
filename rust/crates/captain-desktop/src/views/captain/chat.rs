@@ -115,7 +115,7 @@ pub(super) struct Item {
     pub(super) kind: String,
     pub(super) body: String,
     #[serde(rename = "createdAt", default)]
-    created_at: String,
+    pub(super) created_at: String,
     #[serde(default, rename = "turnId")]
     pub(super) turn_id: String,
 }
@@ -313,6 +313,15 @@ pub fn thinking(d: &Data, just_sent: bool) -> bool {
                     .is_some_and(|r| matches!(r.state.as_str(), "working" | "starting")))
     });
     headless_busy || just_sent
+}
+
+/// Whether Captain has nothing to do: not at work, and not held in the middle of it by a card.
+#[must_use]
+pub fn rests(d: &Data) -> bool {
+    let blocked = |r: &crate::store::model::Run| {
+        r.role == "captain" && r.ended_at.is_none() && r.agent_status.as_deref() == Some("blocked")
+    };
+    !thinking(d, false) && !d.runs.values().any(blocked)
 }
 
 /// Whether Captain reports working right now, which ends the `just_sent` stretch.

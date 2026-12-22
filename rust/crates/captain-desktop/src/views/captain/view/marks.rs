@@ -31,10 +31,7 @@ impl CaptainPanel {
             }
             if on.values().any(|to| *to == i) {
                 out.thumbs.insert(left.len());
-            } else if working
-                && message.0.who == chat::Who::You
-                && self.seen.contains(&message.0.turn)
-            {
+            } else if working && self.desk.sees(&message.0) {
                 out.seen.insert(left.len());
             }
             left.push(*message);

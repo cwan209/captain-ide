@@ -12,7 +12,6 @@ use gpui_kit::{
     AnyElement, Entity, ExternalPaths, FocusHandle, Focusable as _, ScrollEvent, ScrollHandle,
     SharedString, Subscription, TestSupportExt as _, Window, div, px,
 };
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -21,6 +20,7 @@ use super::chat::{self, Line};
 use super::follow;
 use super::input_box;
 use super::links::{self, Links};
+use super::marks::Desk;
 use super::mode::{self, Switch};
 use super::picker::Picker;
 use super::quote::QuoteBar;
@@ -84,8 +84,8 @@ pub struct CaptainPanel {
     on_recall: OnRecall,
     /// The message being taken back, until the daemon answers.
     recalling: Option<String>,
-    /// The turns of the person's messages Captain is on: 👁.
-    seen: HashSet<String>,
+    /// The person's messages Captain is on: 👁.
+    desk: Desk,
     on_link: OnLink,
     links: Links,
     _subs: Vec<Subscription>,
@@ -118,6 +118,9 @@ impl CaptainPanel {
         });
         let subs = vec![
             cx.observe_in(&store, window, |this, store, window, cx| {
+                let rests = chat::rests(store.read(cx).data());
+                this.desk
+                    .observe(rests, Instant::now(), bubbles::now_secs());
                 if chat::reports_working(store.read(cx).data()) {
                     this.sent_at = None;
                 }
@@ -170,7 +173,7 @@ impl CaptainPanel {
             on_run,
             on_recall,
             recalling: None,
-            seen: HashSet::new(),
+            desk: Desk::default(),
             on_link,
             links: Links::default(),
             _subs: subs,

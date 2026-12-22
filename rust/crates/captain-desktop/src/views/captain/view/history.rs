@@ -10,7 +10,7 @@ use std::time::Duration;
 use super::super::chat::{self, Who};
 use super::super::links::Links;
 use super::super::refs::Known;
-use super::super::{attach, marks, rich};
+use super::super::{attach, rich};
 use super::CaptainPanel;
 
 impl CaptainPanel {
@@ -58,7 +58,6 @@ impl CaptainPanel {
                 };
                 let before = this.chat.len();
                 this.step = chat::last_step(&page);
-                this.seen = marks::seen(&page);
                 let mut old = std::mem::take(&mut this.chat).into_iter();
                 let mut pending = this.pending.take();
                 // Unchanged messages keep their laid-out Markdown: new states start empty, and a
@@ -76,6 +75,7 @@ impl CaptainPanel {
                     };
                     this.chat.push((l, md));
                 }
+                this.desk.read(page);
                 // Not in the history yet: still shown until it is.
                 this.pending = pending;
                 this.sync_links(cx);
