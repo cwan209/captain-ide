@@ -37,16 +37,27 @@ impl PlanPage {
         let mut b = bar(&self.data)?;
         let checking = self.checking(cx);
         if checking {
+            // Nothing for the person to do yet, so nothing red asks them to.
+            let head = t!(
+                "计划还在检查，先不用你批准",
+                "The plan is being checked; no need to approve yet"
+            );
+            head.clone_into(&mut b.lines[0]);
             b.lines.insert(
                 1,
                 t!(
-                    "计划检查进行中：检查报告后才能批准，它的意见会出现在评论里",
-                    "A plan check is still running: approve once it reports; its findings show as comments"
+                    "检查完按钮就能点，意见会出现在评论里",
+                    "The button works once the check is done; its findings show as comments"
                 )
                 .to_owned(),
             );
         }
-        let red = Tone::NeedsYou.hsla(cx);
+        let red = if checking {
+            Tone::Muted
+        } else {
+            Tone::NeedsYou
+        }
+        .hsla(cx);
         let approve = b.approve.clone();
         let ask = b.ask_id.clone();
         let mut lines = b.lines.iter();

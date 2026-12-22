@@ -64,7 +64,11 @@ pub fn bar(d: &PlanData) -> Option<Bar> {
     }
     let open = d.open_threads();
     if open > 0 {
-        lines.push(tf!("{open} 条评论没解决", "{open} comments open"));
+        lines.push(if open == 1 {
+            t!("1 条评论没解决", "1 open comment").to_owned()
+        } else {
+            tf!("{open} 条评论没解决", "{open} open comments")
+        });
     }
     // plan.submit's note follows a "---" line in the ask body.
     let note = ask.body.split("\n---\n").nth(1).map_or("", str::trim);
@@ -80,7 +84,8 @@ pub fn bar(d: &PlanData) -> Option<Bar> {
         .count();
     if changed > 0 {
         lines.push(tf!(
-            "提交审核后又改过 {changed} 个任务：上面的说明是提交时写的", "{changed} tasks changed after it was submitted for review: the notes above are from submission"
+            "计划交上来以后又改过（{changed} 个任务），上面的说明可能对不上了",
+            "The plan changed after it was submitted (tasks changed: {changed}), so the note above may be out of date"
         ));
     }
     Some(Bar {

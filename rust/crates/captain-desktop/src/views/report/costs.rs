@@ -76,7 +76,7 @@ pub fn breakdown(r: &Report) -> Vec<Slice> {
         .map(|w| w.calls)
         .sum();
     let mut out = vec![Slice {
-        label: t!("冷启动", "Cold starts").into(),
+        label: t!("启动会话", "Starting sessions").into(),
         usd: startup,
         frac: frac(startup, whole),
         note: tf!(

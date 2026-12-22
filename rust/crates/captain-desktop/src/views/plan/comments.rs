@@ -327,7 +327,10 @@ impl PlanPage {
                             .border_l_2()
                             .border_color(Tone::Border.hsla(cx))
                     })
-                    .child(tf!("{who}：{body}", "{who}: {body}"))
+                    .child(crate::ui::marks::styled(
+                        &tf!("{who}：{body}", "{who}: {body}"),
+                        cx,
+                    ))
             }))
             .captain_menu(Rc::new(menu), pick)
             .into_any_element()
