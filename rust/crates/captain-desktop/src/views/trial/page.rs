@@ -2,6 +2,8 @@
 //! app's [`Store`], and feeds each answer back. Trial events are task events: when the store has
 //! seen more of them, the tab reads its list again.
 
+use std::time::Duration;
+
 use captain_client::CallOptions;
 use gpui_kit::component::input::InputState;
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription, Task, WeakEntity, Window};
@@ -34,6 +36,8 @@ pub struct TrialPage {
     /// The task whose half-written form was given back.
     pub(super) resumed: Option<String>,
     _typed: [Subscription; 2],
+    /// The race's clock is due to tick.
+    ticking: bool,
     pub(super) diff_ui: super::diffview::DiffUi,
 }
 
@@ -86,12 +90,18 @@ impl TrialPage {
             budget,
             resumed: None,
             _typed: typed,
+            ticking: false,
             diff_ui: super::diffview::DiffUi::default(),
         }
     }
 
     pub(super) fn data<'a>(&self, cx: &'a gpui_kit::App) -> &'a crate::store::model::Data {
         self.store.read(cx).data()
+    }
+
+    /// The task on the page, as the store has it.
+    pub(super) fn node<'a>(&self, cx: &'a gpui_kit::App) -> Option<&'a crate::store::model::Node> {
+        self.data(cx).node(self.state.task.as_deref()?)
     }
 
     #[must_use]
@@ -123,6 +133,28 @@ impl TrialPage {
             _ => self.state.changed(),
         };
         self.send(reqs, cx);
+    }
+
+    /// Keeps the clocks of a running eval going, a second at a time. Called as the page is drawn:
+    /// off screen nothing draws it, so nothing ticks.
+    pub(super) fn tick(&mut self, cx: &mut Context<Self>) {
+        let running = self
+            .state
+            .shown
+            .as_ref()
+            .is_some_and(|t| t.state == "running");
+        if self.ticking || !running {
+            return;
+        }
+        self.ticking = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let _ = this.update(cx, |page, cx| {
+                page.ticking = false;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(super) fn send(&mut self, reqs: Vec<Req>, cx: &mut Context<Self>) {

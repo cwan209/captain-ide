@@ -58,15 +58,12 @@ impl TrialPage {
                     id: n.id.clone(),
                     tab: TaskTab::Trial,
                 };
-                let mark = SharedString::from(format!("eval-leaf-mark-{}", n.id));
                 parts::row(SharedString::from(format!("eval-leaf-{}", n.id)), false, cx)
                     .py_2()
-                    .child(
-                        h_flex()
-                            .flex_none()
-                            .w(px(18.0))
-                            .child(StatusMark::new(mark, status)),
-                    )
+                    .child(h_flex().flex_none().w(px(18.0)).child(StatusMark::new(
+                        SharedString::from(format!("eval-leaf-mark-{}", n.id)),
+                        status,
+                    )))
                     .child(div().flex_1().min_w_0().truncate().child(n.title.clone()))
                     .child(muted(meta(self.state.newest_of(&n.id), status), cx))
                     .on_click(move |_, _, cx| nav::go(to.clone(), cx))

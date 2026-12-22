@@ -204,6 +204,7 @@ impl Render for TrialPage {
             let d = self.data(cx).clone();
             return page.child(self.leaves(&d, cx));
         }
+        self.tick(cx);
         // A launch that starts by itself has nothing to ask, unless it was refused.
         let launch = self.state.launch.clone().filter(|l| !l.go);
         let busy = self.state.busy;

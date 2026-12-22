@@ -285,3 +285,13 @@ fn a_long_title_leaves_the_bars_buttons_in_a_narrow_window(cx: &mut TestAppConte
         assert!(crumb.label().is_some_and(|l| l.chars().count() == 60));
     });
 }
+
+/// The bar zooms the window on a double click, which the test window refuses with a panic.
+#[gpui_kit::test]
+fn a_double_click_on_a_button_of_the_bar_does_not_zoom_the_window(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    app.go(cx, Route::task("t_a"));
+    app.window(cx, |w, cx| w.double_click("home", cx));
+    assert_eq!(app.route(cx), Route::Home);
+    app.window(cx, |w, cx| w.double_click("report-problem", cx));
+}

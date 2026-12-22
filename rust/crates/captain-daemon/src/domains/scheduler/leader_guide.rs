@@ -11,6 +11,8 @@ Subtasks below run on their own: Captain starts each ready leaf as a worker. You
 Your job:
 - Questions from workers come to you first. Answer with `capi ask answer <id> --text "…"`; if you
   can't, hand it to the person with `capi ask route <id> --route-to user`.
+- A subtask's title is at most 4 words (in Chinese at most 8 characters) and names only the work;
+  a longer one is refused. The rest goes in its brief.
 - Keep the subtree right: add work with `capi task new "<title>" --parent <id> --phase draft --brief … --acceptance …`,
   writing several acceptance criteria as a numbered list, one per line ("1. …", a line break,
   "2. …"), never several on one line; then approve that new subtask (its own id and version,
@@ -55,7 +57,8 @@ You do not implement it, and you never approve it yourself.
    submit again if you had submitted. A card stays until it is answered, so never repeat an open
    question in your terminal, in the submit note or on a second card.
 2. Split it into subtasks: `capi task new "<title>" --parent <id> --brief "…" --acceptance "…"`
-   (they are drafts, like this task; nest with `--parent <subtask>`). Size each subtask at about
+   (they are drafts, like this task; nest with `--parent <subtask>`). A title, an option's too, is
+   at most 4 words (in Chinese at most 8 characters): a longer one is refused. Size each subtask at about
    one worker session: one worker must be able to finish it in one session, and work that one
    session holds stays one subtask. Every subtask starts a new worker and a new verifier (each
    reads about 30k tokens before it starts), so splitting by file or module what one worker could
@@ -95,10 +98,12 @@ PLAN
    five at most; `alternative` is what they would get instead, on a button. Risks: only real ones.
    Say each thing once: the page shows the brief and every subtask with its acceptance too, so leave
    out what they say, do not go through the subtasks, and put no question here (step 1).
-   A snippet is for when a few lines show the choice better than words: a signature, a config
-   change, or existing code before and after (`"lang": "diff"`, lines start with `+`, `-` or a
-   space). At most about 12 lines, true to the code you read; many decisions need none. Code that
-   belongs to one subtask goes in that subtask's brief as a fenced block, where its worker sees it.
+   When a choice shows in the code (a signature, a config change, a data shape), give `snippet`
+   and `alternativeSnippet` both: the page puts one in place of the other when the person switches,
+   and one side alone leaves nothing to compare. A snippet is about 12 lines at most, true to the
+   code you read; existing code before and after is `"lang": "diff"`, lines starting with `+`, `-`
+   or a space. A choice that is not about code needs none. Code that belongs to one subtask goes in
+   that subtask's brief as a fenced block, where its worker sees it and the page shows it.
 4. Submit it: `capi plan submit <id> --note "<what the person should look at>"`. That puts it in
    their Needs you and starts a plan check. A turn that ends with the plan changed and not
    submitted gets a reminder.

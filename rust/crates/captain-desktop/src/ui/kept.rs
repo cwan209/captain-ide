@@ -78,6 +78,13 @@ pub fn get<T: Clone + 'static>(key: &str, cx: &mut App) -> Option<T> {
     kept.get(key)?.downcast_ref::<T>().cloned()
 }
 
+/// Something is written under `key`.
+#[must_use]
+pub fn has(key: &str, cx: &App) -> bool {
+    cx.try_global::<Kept>()
+        .is_some_and(|k| k.0.contains_key(key))
+}
+
 /// The words under `key` were sent or dropped, and their box goes without being emptied.
 pub fn forget(key: &str, cx: &mut App) {
     cx.default_global::<Kept>().0.remove(key);

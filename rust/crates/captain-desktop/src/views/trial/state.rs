@@ -9,6 +9,7 @@ use super::diff::{Compare, Mode};
 use super::labels::{best, cost_label, variant_verdict_label};
 use super::launch::{Spec, daemon_refusal, refusal, split_variants};
 use super::model::{Estimate, Presets, Stats, TrialItem, TrialView, list_items, parse};
+use super::race::RunTimes;
 use super::req::Req;
 use crate::{t, tf};
 
@@ -59,6 +60,8 @@ pub struct TrialState {
     /// The trial the person moved to, when not the newest.
     chosen: Option<String>,
     pub shown: Option<TrialView>,
+    /// When the shown trial's workers began, read while it runs.
+    pub runs: Vec<RunTimes>,
     /// A pick or a stop that waits for its 撤销 to run out, then for the daemon. It names its
     /// trial: variant numbers repeat in every trial of a task, so a number alone would be another
     /// trial's work once the tab moves (exploratory P22, 12/22: the wrong variant landed on main).
@@ -495,12 +498,32 @@ impl TrialState {
         if self.shown.as_ref().is_some_and(|old| old.trial != t.trial) {
             self.compare = Compare::default();
         }
-        self.shown = Some(t);
+        let mut out = Vec::new();
         if moved {
-            vec![Req::Presets]
-        } else {
-            Vec::new()
+            out.push(Req::Presets);
         }
+        if t.state == "running" && self.starts_missing(&t) {
+            out.push(Req::Runs {
+                task: t.task.clone(),
+            });
+        }
+        self.shown = Some(t);
+        out
+    }
+
+    /// A version is at work and when it began is not known yet.
+    fn starts_missing(&self, t: &TrialView) -> bool {
+        t.variants
+            .iter()
+            .filter(|v| v.duration_sec.is_none())
+            .any(|v| {
+                v.run.as_ref().is_some_and(|r| {
+                    !self
+                        .runs
+                        .iter()
+                        .any(|x| x.id == *r && x.started_at.is_some())
+                })
+            })
     }
 
     /// The picked variant shows as picked at once, before the list is read again.

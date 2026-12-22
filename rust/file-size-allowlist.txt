@@ -11,6 +11,4 @@ crates/captain-daemon/src/domains/connectors/tests.rs 1167
 crates/captain-daemon/src/domains/runs/service.rs 2397
 crates/captain-daemon/src/domains/subscriptions/service.rs 1248
 crates/captain-daemon/src/supervisor/mod.rs 1144
-crates/captain-mux/src/screen.rs 1146
-crates/captain-mux/src/server.rs 1965
-crates/captain-mux/tests/e2e.rs 1071
+crates/captain-mux/src/screen.rs 823

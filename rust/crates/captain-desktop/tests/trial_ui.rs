@@ -110,7 +110,7 @@ fn shows_variants_with_the_suggestion(cx: &mut TestAppContext) {
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         let row = window.find("variant-1").label().map(str::to_owned);
-        assert_eq!(row.as_deref(), Some("#1 haiku ✓ 通过 3/3 $0.10"));
+        assert_eq!(row.as_deref(), Some("#1 haiku 通过 3/3 花费 $0.10 用时 —"));
         assert!(window.find("variant-2").visible());
         // The cheapest pass is suggested up top.
         assert_eq!(
@@ -134,7 +134,7 @@ fn a_task_with_its_own_work_offers_no_pick(cx: &mut TestAppContext) {
         // The task's own work comes first as #0.
         assert_eq!(
             window.find("variant-0").label(),
-            Some("#0 原来的 ✓ 通过 3/3")
+            Some("#0 原来的 通过 3/3 ")
         );
     })
     .unwrap();
@@ -316,6 +316,41 @@ fn a_task_event_reads_the_list_again(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(lists(cx), 2);
+}
+
+/// The race: a version at work has a clock and nothing to compare or pick yet.
+#[gpui_kit::test]
+fn a_running_version_ticks_and_offers_no_choice(cx: &mut TestAppContext) {
+    let (handle, _, log) = open_with(cx, |method| match method {
+        "trial.list" => json!({"items": [{"id": "tr_1", "state": "running"}]}),
+        "trial.show" => {
+            json!({"trial": "tr_1", "task": "t_1", "state": "running", "budgetUsd": 1.0,
+            "spentUsd": 0.1, "verifier": "commands", "variants": [
+              {"variant": 1, "model": "haiku", "run": "r_1", "outcome": "running", "turns": 4},
+              {"variant": 2, "model": "sonnet", "run": "r_2", "outcome": "asked"}]})
+        }
+        "run.list" => json!({"items": [{"id": "r_1", "startedAt": "2026-12-20T00:00:00Z"},
+            {"id": "r_2", "startedAt": "2026-12-20T00:00:00Z"}]}),
+        _ => answer(method, "running"),
+    });
+    assert!(methods(cx, &log).contains(&"run.list".to_owned()));
+    let said = |cx: &mut TestAppContext| {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            for id in ["diff-1", "pick-1", "trial-none"] {
+                assert!(window.try_find(id).is_none(), "{id}");
+            }
+            assert!(window.find("answer-2").visible());
+            window.find("variant-1").label().map(str::to_owned)
+        })
+        .unwrap()
+        .unwrap_or_default()
+    };
+    let first = said(cx);
+    assert!(first.starts_with("#1 haiku 在做，第 4 轮"), "{first}");
+    // The label's clock is the real one.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert_ne!(said(cx), first);
 }
 
 #[gpui_kit::test]
