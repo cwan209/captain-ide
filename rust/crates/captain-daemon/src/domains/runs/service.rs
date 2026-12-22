@@ -30,6 +30,7 @@ mod failed_turn;
 mod follow_up;
 mod lifecycle;
 mod network;
+mod never_started;
 mod popups;
 pub use failed_turn::{asks_for_model, not_started_on};
 pub use network::host_of as network_host;

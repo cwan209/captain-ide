@@ -702,8 +702,13 @@ impl Domain for Verify {
             .on(move |RunChanged(run): &RunChanged| me.on_run_changed(run));
         self.lock().subs.extend([on_commit, on_run]);
         let pending = self.saved.load();
-        if !pending.is_empty() {
-            tokio::spawn(Arc::clone(&self).recover(pending));
+        let missed = self.missed_handovers(&pending);
+        if !pending.is_empty() || !missed.is_empty() {
+            let me = Arc::clone(&self);
+            tokio::spawn(async move {
+                Arc::clone(&me).recover(pending).await;
+                me.on_seen(missed).await;
+            });
         }
         Box::pin(async { Ok(()) })
     }
