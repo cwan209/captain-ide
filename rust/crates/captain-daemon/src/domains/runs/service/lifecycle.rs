@@ -89,7 +89,10 @@ impl Runs {
         // words would be lost (#651). A run started in its place gets them.
         let mut waiting = self.take_unread(run_id);
         waiting.extend(queued);
-        self.passed_on(run_id);
+        // Captain's domain reads it next (`captain/service/unanswered.rs`).
+        if self.get(run_id).is_ok_and(|r| r.role != RunRole::Captain) {
+            self.passed_on(run_id);
+        }
         if !replaced {
             // Whoever stopped the run knows what it was told; a crash is news to them.
             if info.stopped_by_us {
