@@ -281,7 +281,7 @@ impl TaskPage {
                         opts.and_then(|o| Source::attach(&o, &id, cols, rows))
                     })
                 };
-                let first = cx.new(|cx| TermPane::new(r.clone(), connect, cx));
+                let first = cx.new(|cx| TermPane::new(r.clone(), connect, cx).in_dir(&dir));
                 if ended {
                     Self::replay(&first, opts, r.clone(), state, cx);
                 }
@@ -290,7 +290,7 @@ impl TaskPage {
                         let argv = shell_in(&dir);
                         let connect: Connect =
                             Box::new(move |cols, rows| Source::local(&argv, cols, rows));
-                        Some(cx.new(|cx| TermPane::new("shell".into(), connect, cx)))
+                        Some(cx.new(|cx| TermPane::new("shell".into(), connect, cx).in_dir(&dir)))
                     }))
                 });
                 self.pane = Some(Pane {

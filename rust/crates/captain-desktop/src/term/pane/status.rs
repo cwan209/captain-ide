@@ -12,10 +12,17 @@ impl TermPane {
     /// A line along the bottom of the pane while there is something to say; neutral colours,
     /// because a lost connection or an ended run is information, not something the person owes.
     pub(super) fn render_status(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let text: SharedString = self.shared.borrow().status.clone()?.into();
+        // What a ⌘-click did goes over the status for a few seconds.
+        let (id, text) = match &self.notice {
+            Some(n) => ("term-notice", n.clone()),
+            None => (
+                "term-status",
+                SharedString::from(self.shared.borrow().status.clone()?),
+            ),
+        };
         Some(
             div()
-                .id("term-status")
+                .id(id)
                 .test_support()
                 .aria_label(text.clone())
                 .absolute()
