@@ -21,6 +21,7 @@ use super::bubbles::{self, OnLink, Thinking};
 use super::chat::{self, Line, Sent, Who};
 use super::links::{self, Links};
 use super::mode::{self, Switch};
+use super::picker::{self, Picker};
 use super::quote::{self, QuoteBar};
 use super::recall::{self, OnRecall};
 use super::refs::Known;
@@ -49,6 +50,8 @@ pub struct CaptainPanel {
     tray: Entity<Tray>,
     /// The message quoted above it.
     quote: Entity<QuoteBar>,
+    /// The list `@` opens above the box.
+    picker: Entity<Picker>,
     pub wide: bool,
     /// The real terminal instead of the conversation.
     terminal: bool,
@@ -139,12 +142,14 @@ impl CaptainPanel {
         let on_link: OnLink = Arc::new(move |url, cx| {
             let _ = me.update(cx, |_, cx| Self::open_link(url, cx));
         });
+        let picker = cx.new(|cx| Picker::new(store.clone(), input.clone(), cx));
         let mut this = Self {
             store,
             pane: None,
             input,
             tray,
             quote: cx.new(|_| QuoteBar::default()),
+            picker,
             wide: false,
             terminal: false,
             chat: Vec::new(),
@@ -538,7 +543,7 @@ impl CaptainPanel {
         self.input.update(cx, |s, cx| {
             let value = recall::back_in_box(&text, &s.value());
             let end = value.len();
-            s.set_value(value, window, cx);
+            s.set_value(picker::content(&value), window, cx);
             // Setting it puts the cursor in front.
             s.set_selections(vec![(end..end, false)], cx);
             s.focus(window, cx);
@@ -656,7 +661,8 @@ impl CaptainPanel {
                         h_flex()
                             .gap_2()
                             .items_end()
-                            .child(div().flex_1().min_w_0().child(
+                            .child(Picker::around(
+                                &self.picker,
                                 Textarea::new(&self.input).on_paste({
                                     let tray = self.tray.clone();
                                     move |item, _, cx| tray.update(cx, |t, cx| t.paste(item, cx))

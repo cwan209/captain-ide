@@ -76,10 +76,10 @@ pub fn sanitize(text: &str, known: &Known) -> String {
         let next_has_text = lines.get(ix + 1).is_some_and(|n| !n.trim().is_empty());
         match line.strip_suffix('\n') {
             Some(body) if next_has_text && !body.trim().is_empty() && !is_callout_marker(body) => {
-                sanitize_line(body.trim_end(), known, &mut out);
+                out.push_str(&sanitize_line(body.trim_end(), known));
                 out.push_str("  \n");
             }
-            _ => sanitize_line(line, known, &mut out),
+            _ => out.push_str(&sanitize_line(line, known)),
         }
     }
     out
@@ -91,7 +91,9 @@ fn is_callout_marker(line: &str) -> bool {
     t.starts_with('>') && t[1..].trim_start().starts_with("[!") && t.ends_with(']')
 }
 
-fn sanitize_line(line: &str, known: &Known, out: &mut String) {
+fn sanitize_line(line: &str, known: &Known) -> String {
+    let mut written = String::with_capacity(line.len());
+    let out = &mut written;
     let links = path_links::Line::new(line, known);
     let at = |rest: &str| line.len() - rest.len();
     let mut rest = line;
@@ -120,6 +122,7 @@ fn sanitize_line(line: &str, known: &Known, out: &mut String) {
         }
     }
     links.prose(at(rest), rest, out);
+    known.with_states(&written)
 }
 
 /// The tag as it goes to the parser, if it may: `<u>`, `</u>`, `<mark color="blue">`, an
