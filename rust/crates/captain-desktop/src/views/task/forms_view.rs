@@ -5,10 +5,12 @@
 use std::rc::Rc;
 
 use gpui_kit::component::Disableable as _;
-use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div};
+use gpui_kit::{
+    AnyElement, App, Entity, SharedString, Subscription, TestSupportExt as _, Window, div,
+};
 
 use super::forms::{
     EFFORTS, Edit, MODELS, child, edit_problem, rerun, rerun_default, rerun_title, save,
@@ -18,6 +20,7 @@ use super::pick::{choices, chosen};
 use crate::store::model::{Data, Node};
 use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::ui::typing::sends;
 use crate::{t, tf};
 
 /// Where a dialog's calls go, in order.
@@ -31,11 +34,33 @@ fn label(text: &str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn footer(
-    ok: &'static str,
-    cx: &App,
-    on_ok: impl Fn(&mut Window, &mut App) + 'static,
-) -> AnyElement {
+/// Sends a form and closes it, or leaves it open when it is not ready to send.
+type Submit = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Enter in one of the form's one-line boxes is its OK button. The dialog's own Enter only closes,
+/// which threw away what was typed; it stays off (`on_ok`), so an Enter meant for something else
+/// sends nothing either. The subscriptions live as long as the dialog keeps them.
+fn enter_submits(
+    boxes: &[&Entity<InputState>],
+    submit: &Submit,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<Subscription> {
+    boxes
+        .iter()
+        .map(|input| {
+            let submit = Rc::clone(submit);
+            window.subscribe(*input, cx, move |input, ev: &InputEvent, window, cx| {
+                if sends(ev, &input, window, cx) {
+                    submit(window, cx);
+                }
+            })
+        })
+        .collect()
+}
+
+fn footer(ok: &'static str, cx: &App, submit: &Submit) -> AnyElement {
+    let submit = Rc::clone(submit);
     h_flex()
         .justify_end()
         .gap_2()
@@ -43,7 +68,7 @@ fn footer(
             parts::secondary("form-cancel", t!("取消", "Cancel"), cx)
                 .on_click(|_, window, cx| window.close_dialog(cx)),
         )
-        .child(parts::primary("form-ok", ok).on_click(move |_, window, cx| on_ok(window, cx)))
+        .child(parts::primary("form-ok", ok).on_click(move |_, window, cx| submit(window, cx)))
         .into_any_element()
 }
 
@@ -82,9 +107,19 @@ fn textarea(window: &mut Window, cx: &mut App, value: &str) -> Entity<TextareaSt
 /// 换模型重跑…: one field, prefilled with the model that ran last.
 pub fn open_rerun(d: &Data, n: &Node, send: Send, window: &mut Window, cx: &mut App) {
     let model = input(window, cx, &rerun_default(d, n), "haiku / sonnet / opus");
-    let (d, n, title) = (d.clone(), n.clone(), rerun_title(d, n));
+    let title = rerun_title(d, n);
+    let (d, n, typed) = (d.clone(), n.clone(), model.clone());
+    let submit: Submit = Rc::new(move |window, cx| {
+        let calls = rerun(&d, &n, &typed.read(cx).value());
+        if calls.is_empty() {
+            return;
+        }
+        window.close_dialog(cx);
+        send(calls, window, cx);
+    });
+    let enter = enter_submits(&[&model], &submit, window, cx);
     window.open_dialog(cx, move |dialog, _, cx| {
-        let (model, d, n, send) = (model.clone(), d.clone(), n.clone(), Rc::clone(&send));
+        let _ = &enter;
         let hint = tf!("常用：{}", "Common: {}", MODELS.join(" / "));
         dialog
             .title(title)
@@ -95,14 +130,8 @@ pub fn open_rerun(d: &Data, n: &Node, send: Send, window: &mut Window, cx: &mut 
                     .child(Input::new(&model).id("form-model"))
                     .child(label(&hint, cx)),
             )
-            .footer(footer(t!("重跑", "Rerun"), cx, move |window, cx| {
-                let calls = rerun(&d, &n, &model.read(cx).value());
-                if calls.is_empty() {
-                    return;
-                }
-                window.close_dialog(cx);
-                send(calls, window, cx);
-            }))
+            .on_ok(|_, _, _| false)
+            .footer(footer(t!("重跑", "Rerun"), cx, &submit))
     });
 }
 
@@ -111,17 +140,21 @@ pub fn open_child(n: &Node, send: Send, window: &mut Window, cx: &mut App) {
     let title = input(window, cx, "", t!("子任务标题", "Subtask title"));
     let parent = n.clone();
     let heading = tf!("「{}」下加子任务", "Add a subtask under “{}”", n.title);
+    let typed = title.clone();
+    let submit: Submit = Rc::new(move |window, cx| {
+        if let Some(call) = child(&parent, &typed.read(cx).value()) {
+            window.close_dialog(cx);
+            send(vec![call], window, cx);
+        }
+    });
+    let enter = enter_submits(&[&title], &submit, window, cx);
     window.open_dialog(cx, move |dialog, _, cx| {
-        let (title, parent, send) = (title.clone(), parent.clone(), Rc::clone(&send));
+        let _ = &enter;
         dialog
             .title(heading.clone())
             .child(Input::new(&title).id("form-title"))
-            .footer(footer(t!("添加", "Add"), cx, move |window, cx| {
-                if let Some(call) = child(&parent, &title.read(cx).value()) {
-                    window.close_dialog(cx);
-                    send(vec![call], window, cx);
-                }
-            }))
+            .on_ok(|_, _, _| false)
+            .footer(footer(t!("添加", "Add"), cx, &submit))
     });
 }
 
@@ -166,11 +199,24 @@ pub fn open_edit(n: &Node, send: Send, window: &mut Window, cx: &mut App) {
     });
     let (node, opened) = (n.clone(), n.version);
     let efforts = tf!("思考力度：{}", "Effort: {}", EFFORTS.join(" / "));
+    let heading = tf!("编辑「{}」", "Edit “{}”", node.title);
+    let typed = Rc::clone(&f);
+    let submit: Submit = Rc::new(move |window, cx| {
+        let e = typed.read(cx);
+        if edit_problem(&e).is_some() {
+            return;
+        }
+        window.close_dialog(cx);
+        if let Some(call) = save(&node, opened, &e) {
+            send(vec![call], window, cx);
+        }
+    });
+    let enter = enter_submits(&[&f.title, &f.model, &f.effort], &submit, window, cx);
     window.open_dialog(cx, move |dialog, _, cx| {
-        let (f2, node, send) = (Rc::clone(&f), node.clone(), Rc::clone(&send));
+        let _ = &enter;
         let now = f.read(cx);
         dialog
-            .title(tf!("编辑「{}」", "Edit “{}”", node.title))
+            .title(heading.clone())
             .w(gpui_kit::px(560.))
             .child(
                 v_flex()
@@ -206,16 +252,8 @@ pub fn open_edit(n: &Node, send: Send, window: &mut Window, cx: &mut App) {
                     )
                     .children(problem(edit_problem(&now), cx)),
             )
-            .footer(footer(t!("保存", "Save"), cx, move |window, cx| {
-                let e = f2.read(cx);
-                if edit_problem(&e).is_some() {
-                    return;
-                }
-                window.close_dialog(cx);
-                if let Some(call) = save(&node, opened, &e) {
-                    send(vec![call], window, cx);
-                }
-            }))
+            .on_ok(|_, _, _| false)
+            .footer(footer(t!("保存", "Save"), cx, &submit))
     });
 }
 
