@@ -145,7 +145,7 @@ pub fn daemon_verb(verb: &str, ctx: &mut Ctx<'_>) -> Result<i32, CaptainError> {
                 home: l.home.clone(),
                 logs_dir: logs,
                 // launchd's default PATH lacks claude, Homebrew git…; agents inherit this one.
-                path: ctx.env.get("PATH").unwrap_or("/usr/bin:/bin").to_owned(),
+                path: launchd::daemon_path(&ctx.env),
                 extra_env: launchd::plist_extra_env(&ctx.env, &before),
             });
             std::fs::write(&plist, content).map_err(|e| {

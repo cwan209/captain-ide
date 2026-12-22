@@ -2291,6 +2291,8 @@ app 里做。
 一个 daemon 只管一个工作区（v1 决定，review 指出初稿这里自相矛盾）。daemon 通过 launchd 启动时没有用户
 shell 的 `PATH`，所以 `claude.bin` 必须是绝对路径；`capi daemon install` 用 `which claude` 填好，并把用户
 shell 的 `PATH` 记进 plist 的 `EnvironmentVariables`（agent 要用 git、gh、node 等）。
+由 Claude 会话执行安装时，该会话自己加的目录（`~/.claude/` 下两层及更深，如 `rm-guard/<hash>`；`~/.claude/local` 除外）不记进去；
+每次安装或升级都重写这一项，所以旧 plist 里已有的也会被清掉。
 
 ## 16. 里程碑（先做最小能用的）
 
