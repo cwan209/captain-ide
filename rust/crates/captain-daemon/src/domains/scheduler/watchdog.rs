@@ -50,6 +50,12 @@ impl Why {
             Self::NotAdopted => {
                 "a version was picked from its trial, but the task was not finished."
             }
+            Self::NotPicked { passed: true, .. } => {
+                "its eval has ended, and nobody picked a result."
+            }
+            Self::NotPicked { passed: false, .. } => {
+                "its eval has ended, and no result passed its check."
+            }
             Self::NotStarted => "it is ready to start, but no agent has started on it.",
             Self::Ended => "its agent ended without handing it over.",
             Self::Quiet(_) => "its agent stopped without handing it over, and nobody took it up.",
@@ -61,6 +67,10 @@ impl Why {
         match self {
             Self::NotChecked | Self::NotHandedOver | Self::NotAdopted => format!(
                 "Verify it (`capi task verify {task}`), or set it to done if you checked it yourself."
+            ),
+            Self::NotPicked { trial, .. } => format!(
+                "Pick one (`capi eval pick {} --variant <n> --reason \"…\"`), or start an ordinary worker (`capi run start {task}`).",
+                short_id(trial)
             ),
             Self::NotStarted => format!(
                 "Start it (`capi run start {task}`), or cancel it if it is no longer needed."
