@@ -89,7 +89,7 @@ impl ArtifactsView {
                     } else {
                         reply.and_then(parse_list).map(|items| this.items = items)
                     };
-                    this.error = done.err().map(|e| e.body.message.into());
+                    this.error = done.err().map(|e| crate::views::problem::reason(&e).into());
                     cx.notify();
                 })
                 .ok();
