@@ -278,7 +278,13 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
         const openAsks = async () =>
           (
             await w.capJson<{
-              items: { id: string; body: string; taskId: string; runId: string }[];
+              items: {
+                id: string;
+                body: string;
+                taskId: string;
+                runId: string;
+                options?: string[];
+              }[];
             }>`ask list --route-to user --state open`
           ).items;
 
@@ -293,11 +299,16 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
         expect((await sh(`browser open ${away}`)).code).toBe(5);
         const asks = await openAsks();
         expect(asks).toHaveLength(1);
+        // The refusal names the ask, and the worker may wait on it.
+        expect(first.env.error?.hint).toContain(asks[0]?.id ?? 'no ask');
+        const waiting = await sh(`wait --any ${asks[0]?.id ?? ''}:answered,dismissed --timeout 1s`);
+        expect(waiting.code, JSON.stringify(waiting.env)).toBe(8);
+        expect(asks[0]?.options).toEqual(['Allow', "Don't allow"]);
         expect(asks[0]?.body).toContain('blocked.test for this task tree?');
         expect(asks[0]?.taskId).toBe(root.id);
         expect(asks[0]?.runId).toBe(run.id);
 
-        await w.capJson`ask answer ${asks[0]?.id ?? ''} --text ${'yes'}`;
+        await w.capJson`ask answer ${asks[0]?.id ?? ''} --text ${'Allow'}`;
         const end = Date.now() + 15_000;
         let hosts: string[] = [];
         while (!hosts.includes('blocked.test') && Date.now() < end) {
@@ -317,6 +328,42 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
         server.close();
       }
     }, 120_000);
+
+    // A real window has no hand-back button, so opening one must not shut the agents out. Needs a
+    // display: `xvfb-run` on Linux.
+    test.skipIf((process.env['DISPLAY'] ?? '') === '')(
+      'a window the person opened leaves the worker its browser; take-over still stops it',
+      async () => {
+        const { server, port } = await devServer(() => 1);
+        try {
+          const w = await world({
+            agents: { worker: 'captain-exec' },
+            env: {
+              CAPTAIN_CHROME: CHROME ?? '',
+              CAPTAIN_BROWSER_HEADED: '1',
+              DISPLAY: process.env['DISPLAY'] ?? '',
+              XAUTHORITY: process.env['XAUTHORITY'] ?? '',
+            },
+          });
+          const { task } = await w.capJson<{ task: Task }>`task new ${'Web app'}`;
+          await w.capJson`browser open about:blank --task-id ${task.id}`;
+          const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+          await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
+          const sh = workerShell(w, run);
+          const site = `http://127.0.0.1:${String(port)}/`;
+          const opened = await sh<{ tab: Tab }>(`browser open ${site}`);
+          expect(opened.code, JSON.stringify(opened.env)).toBe(0);
+          await w.capJson`browser takeover ${task.id}`;
+          const refused = await sh(`browser open ${site}`);
+          expect(refused.code).toBe(5);
+          expect(refused.env.error?.hint).toContain('capi browser release');
+          await w.cap`run stop ${run.id} --yes`;
+        } finally {
+          server.close();
+        }
+      },
+      120_000,
+    );
 
     test("an agent cannot use another tree's tab", async () => {
       const { server, port } = await devServer(() => 1);
