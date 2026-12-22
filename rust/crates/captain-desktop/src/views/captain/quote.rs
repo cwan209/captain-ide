@@ -1,0 +1,279 @@
+//! 引用: an earlier message quoted above the one being written (Luke 12/22). It goes to Captain as
+//! a Markdown quote on top, `> Captain: <its first line>`, the look an answered question has (#878),
+//! so it reads the same in the chat and in Captain's terminal.
+
+use std::sync::Arc;
+
+use gpui_kit::component::input::TextareaState;
+use gpui_kit::component::{Sizable as _, h_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, Entity, SharedString, TestSupportExt as _, Window, div};
+
+use super::attach;
+use super::chat::{Line, Who};
+use crate::ui::parts;
+use crate::ui::tone::Tone;
+use crate::{t, tf};
+
+/// Longest quoted line, in characters: enough for Captain to know which message it is.
+const MAX_CHARS: usize = 160;
+
+/// Who said it, as Captain reads it: "You" there would be Captain itself. Every language's, for a
+/// message can come back to the box after a switch.
+const NAMES: [&str; 3] = ["Captain", "我", "Me"]; // lang: as-is
+
+/// Quotes this message in the input box.
+pub type OnQuote = Arc<dyn Fn(&Line, &mut Window, &mut App)>;
+
+/// The message's quote as it is sent; `None` when nothing in it can be quoted.
+#[must_use]
+pub fn quote(line: &Line) -> Option<String> {
+    let name = match line.who {
+        Who::Captain => NAMES[0],
+        Who::You => t!("我", "Me"),
+    };
+    excerpt(&line.text).map(|e| format!("> {name}: {e}"))
+}
+
+/// The first line that says something, its links whole.
+fn excerpt(text: &str) -> Option<String> {
+    let (words, images) = attach::pictures(text);
+    let said = |l: &&str| !l.is_empty() && !l.starts_with("```");
+    let lines: Vec<&str> = words.lines().map(str::trim).filter(said).collect();
+    // A reply's own quote is what it answers, not what it says.
+    let at = lines.iter().position(|l| !l.starts_with('>')).unwrap_or(0);
+    let Some(own) = lines.get(at) else {
+        return images.first().map(|i| format!("🖼 {}", i.name));
+    };
+    let start = own.trim_start_matches(['#', '>', ' ']);
+    let start = ["- ", "* ", "+ "]
+        .iter()
+        .find_map(|b| start.strip_prefix(b))
+        .unwrap_or(start)
+        // A link to the image, not the image again.
+        .replace("![", "[");
+    if start.is_empty() {
+        return None;
+    }
+    let end = cut_at(&start);
+    let mut out = start[..end].trim_end().to_owned();
+    if end < start.len() || lines.len() > at + 1 || !images.is_empty() {
+        for mark in ["`", "**"] {
+            if out.matches(mark).count() % 2 == 1 {
+                out.push_str(mark);
+            }
+        }
+        out.push('…');
+    }
+    Some(out)
+}
+
+/// Where to cut the line: after [`MAX_CHARS`], or after the link that is there.
+fn cut_at(line: &str) -> usize {
+    let Some((end, _)) = line.char_indices().nth(MAX_CHARS) else {
+        return line.len();
+    };
+    let Some(open) = line[..end].rfind('[') else {
+        return end;
+    };
+    let tail = &line[open..];
+    let close = tail
+        .find("](")
+        .filter(|mid| tail.find(']') == Some(*mid))
+        .and_then(|mid| tail[mid..].find(')').map(|e| open + mid + e + 1));
+    close.map_or(end, |c| c.max(end))
+}
+
+/// The message with its quote on top.
+#[must_use]
+pub fn message(quote: Option<&str>, message: &str) -> String {
+    quote.map_or_else(|| message.to_owned(), |q| format!("{q}\n\n{message}"))
+}
+
+/// The reverse of [`message`]. A quote the person typed themselves stays their words.
+#[must_use]
+pub fn split(message: &str) -> (Option<&str>, &str) {
+    let ours = |q: &str| {
+        !q.contains('\n')
+            && q.strip_prefix("> ")
+                .and_then(|q| q.split_once(": "))
+                .is_some_and(|(name, _)| NAMES.contains(&name))
+    };
+    match message.split_once("\n\n") {
+        Some((q, rest)) if ours(q) => (Some(q), rest),
+        _ => (None, message),
+    }
+}
+
+/// The quote as shown above the box: no Markdown marks, a link by its text.
+fn plain(quote: &str) -> String {
+    let mut rest = quote.strip_prefix("> ").unwrap_or(quote);
+    let mut out = String::new();
+    while let Some((before, link)) = rest.split_once('[') {
+        out.push_str(before);
+        let whole = link
+            .split_once("](")
+            .filter(|(text, _)| !text.contains(['[', ']']))
+            .and_then(|(text, to)| to.split_once(')').map(|(_, after)| (text, after)));
+        if let Some((text, after)) = whole {
+            out.push_str(text);
+            rest = after;
+        } else {
+            out.push('[');
+            rest = link;
+        }
+    }
+    out.push_str(rest);
+    out.replace("**", "").replace('`', "")
+}
+
+/// The quote waiting above the input box.
+#[derive(Debug, Default)]
+pub struct QuoteBar {
+    quote: Option<String>,
+}
+
+impl QuoteBar {
+    /// `text` with the quote on top, which leaves the box with it.
+    pub fn take(&mut self, text: &str, cx: &mut Context<Self>) -> String {
+        cx.notify();
+        message(self.quote.take().as_deref(), text)
+    }
+
+    /// A message back in the box: its quote returns here, the rest to the caller.
+    pub fn put_back<'a>(&mut self, message: &'a str, cx: &mut Context<Self>) -> &'a str {
+        let (quote, rest) = split(message);
+        if let Some(q) = quote {
+            self.quote = Some(q.to_owned());
+            cx.notify();
+        }
+        rest
+    }
+}
+
+/// Puts a message's quote above the box and the cursor in it.
+#[must_use]
+pub fn on_quote(bar: &Entity<QuoteBar>, input: &Entity<TextareaState>) -> OnQuote {
+    let (bar, input) = (bar.clone(), input.clone());
+    Arc::new(move |line, window, cx| {
+        let quote = quote(line);
+        bar.update(cx, |b, cx| {
+            b.quote = quote;
+            cx.notify();
+        });
+        input.update(cx, |s, cx| s.focus(window, cx));
+    })
+}
+
+/// 引用 beside message `i`'s time, seen while the pointer is on the message (`group`): one on every
+/// message at once is a wall of buttons.
+pub fn button(i: usize, line: &Line, group: SharedString, on: &OnQuote, cx: &App) -> AnyElement {
+    let (on, line) = (Arc::clone(on), line.clone());
+    div()
+        .opacity(0.)
+        .group_hover(group, |s| s.opacity(1.))
+        .child(
+            parts::secondary(
+                SharedString::from(format!("captain-quote-{i}")),
+                t!("引用", "Quote"),
+                cx,
+            )
+            .xsmall()
+            .tooltip(t!(
+                "引用这条，写在你的下一条消息上面",
+                "Quote this above your next message"
+            ))
+            .on_click(move |_, window, cx| on(&line, window, cx)),
+        )
+        .into_any_element()
+}
+
+impl Render for QuoteBar {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let quote = self.quote.as_deref().map(|q| {
+            let text = plain(q);
+            h_flex()
+                .id("captain-quoted")
+                .test_support()
+                .aria_label(SharedString::from(tf!("引用 {}", "Quoting {}", text)))
+                .w_full()
+                .mb_2()
+                .pl_2()
+                .gap_2()
+                .border_l_2()
+                .border_color(Tone::Muted.hsla(cx))
+                .text_sm()
+                .text_color(Tone::Muted.hsla(cx))
+                .child(div().flex_1().min_w_0().truncate().child(text))
+                .child(
+                    parts::secondary("captain-quoted-remove", "✕", cx)
+                        .xsmall()
+                        .tooltip(t!("不引用了", "Remove the quote"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.quote = None;
+                            cx.notify();
+                        })),
+                )
+        });
+        div().w_full().children(quote)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::views::captain::chat::Sent;
+
+    fn of(who: Who, text: &str) -> Option<String> {
+        quote(&Line {
+            who,
+            text: text.into(),
+            at: None,
+            sent: Sent::Plain,
+            turn: String::new(),
+        })
+    }
+
+    #[test]
+    fn a_quote_says_who_and_the_first_line_that_says_something() {
+        let captain = |t: &str| of(Who::Captain, t).unwrap_or_default();
+        assert_eq!(captain("Done."), "> Captain: Done.");
+        assert_eq!(captain("## Plan\n\n- a\n- b"), "> Captain: Plan…");
+        assert_eq!(captain("```sh\nls\n```"), "> Captain: ls");
+        assert_eq!(of(Who::You, "你好").unwrap_or_default(), "> 我: 你好");
+        // A reply that quotes is quoted by its own words.
+        assert_eq!(captain("> Captain: old\n\nnew"), "> Captain: new");
+        assert_eq!(captain("![a.png](/t/a.png)"), "> Captain: 🖼 a.png");
+        assert_eq!(of(Who::You, "```\n```"), None);
+    }
+
+    #[test]
+    fn a_long_line_is_cut_but_never_inside_a_link() {
+        let x = "x".repeat(MAX_CHARS - 5);
+        let link = "[Fix login](captain://task/t_1a2b3c4d)";
+        let cut = |t: String| excerpt(&t).unwrap_or_default();
+        assert_eq!(cut(format!("{x}{link} and more")), format!("{x}{link}…"));
+        assert_eq!(cut(format!("{x}[1] {x}")), format!("{x}[1] x…"));
+        assert_eq!(cut(format!("{x} **bold** more")), format!("{x} **bo**…"));
+        assert_eq!(cut("字".repeat(200)), format!("{}…", "字".repeat(160)));
+    }
+
+    #[test]
+    fn a_message_comes_apart_as_it_was_put_together() {
+        for q in ["> Captain: Done.", "> 我: 你好", "> Me: a: b"] {
+            let m = message(Some(q), "one\n\ntwo");
+            assert_eq!(split(&m), (Some(q), "one\n\ntwo"));
+        }
+        for typed in ["> Note: mine\n\nx", "> Captain: only", "a\n\nb"] {
+            assert_eq!(split(typed), (None, typed));
+        }
+    }
+
+    #[test]
+    fn above_the_box_a_link_shows_its_text() {
+        assert_eq!(
+            plain("> Captain: **Done**: [Fix `x`](captain://task/t_1) [1] [y"),
+            "Captain: Done: Fix x [1] [y"
+        );
+    }
+}
