@@ -170,7 +170,7 @@ impl std::fmt::Debug for WorktreeDeps {
     }
 }
 
-type Locks = Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>;
+pub(in crate::domains::git) type Locks = Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>;
 
 pub struct Worktrees {
     d: WorktreeDeps,
@@ -198,7 +198,7 @@ impl std::fmt::Debug for Worktrees {
     }
 }
 
-fn lock_for(locks: &Locks, key: &str) -> Arc<tokio::sync::Mutex<()>> {
+pub(in crate::domains::git) fn lock_for(locks: &Locks, key: &str) -> Arc<tokio::sync::Mutex<()>> {
     let mut m = locks.lock().unwrap_or_else(PoisonError::into_inner);
     // Drop locks nobody holds or waits for, so the map stays small.
     m.retain(|_, l| Arc::strong_count(l) > 1);

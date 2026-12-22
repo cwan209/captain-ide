@@ -3,7 +3,8 @@
 //! branch where it was, so the next tree started from the old code and its workers blocked
 //! (dogfood r3). Landing is a fast-forward only, in the person's main checkout, and only when that
 //! checkout sits clean on the default branch: anything else is the person's to decide, and the
-//! previous sha goes into the task's history so the move can be undone.
+//! previous sha goes into the task's history so the move can be undone. Other work that landed
+//! first is merged into the branch before this (`ship/landing.rs`).
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -11,11 +12,14 @@ use std::path::Path;
 use super::cmd::{GitOptions, git};
 use super::worktrees::Worktrees;
 
-/// What landing did: a note for the task's history, or why it could not, for the person.
+/// What landing did.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Landing {
-    /// The note, and the commit `base` now points at: the branch's own tip.
+    /// A note for the task's history, and the commit `base` now points at: the landed one.
     Merged(String, String),
+    /// `base` has commits the branch lacks.
+    Moved,
+    /// Why only the person can go on, for a card.
     Blocked(String),
 }
 
@@ -37,8 +41,86 @@ pub async fn has_no_origin(worktrees: &Worktrees, repo: &Path) -> bool {
     r.code != 0 || r.stdout.trim().is_empty()
 }
 
-/// Fast-forwards `base` in `repo`'s own checkout to `branch`, never forcing anything.
-pub async fn land(worktrees: &Worktrees, repo: &Path, branch: &str, base: &str) -> Landing {
+/// Opens every card about a landing: the desktop app knows them by it.
+pub(super) fn no_host(base: &str) -> String {
+    format!("There is no PR host, so Captain merges finished work into {base} itself, but")
+}
+
+/// How the person merges `branch` by hand; the last thing on a card, on its own.
+pub(super) fn by_hand(repo: &Path, branch: &str) -> String {
+    format!("{} merge --no-edit {branch}", git_in(repo))
+}
+
+fn git_in(repo: &Path) -> String {
+    let path = repo.display().to_string();
+    let plain = |c: char| c.is_alphanumeric() || "/._-+@".contains(c);
+    if path.chars().all(plain) {
+        format!("git -C {path}")
+    } else {
+        format!("git -C '{}'", path.replace('\'', "'\\''"))
+    }
+}
+
+/// Where the work is while it has not landed.
+pub(super) fn kept(branch: &str, base: &str) -> String {
+    format!(
+        "Nothing is lost: the work is on the branch {branch}. New tasks start without it until it is in {base}."
+    )
+}
+
+/// Whether `repo`'s own checkout can take a landing: clean, and on `base`. Else what the person
+/// can do about it.
+pub(super) async fn ready(
+    worktrees: &Worktrees,
+    repo: &Path,
+    branch: &str,
+    base: &str,
+) -> Result<(), String> {
+    let opts = worktrees.git_options(repo);
+    let (start, kept) = (no_host(base), kept(branch, base));
+    let merge = by_hand(repo, branch);
+    let head = ["symbolic-ref", "--quiet", "--short", "HEAD"];
+    let head = Box::pin(git(repo, &head, &opts)).await;
+    let on = head.stdout.trim();
+    if head.code != 0 || on != base {
+        let on = if on.is_empty() { "a detached HEAD" } else { on };
+        return Err(format!(
+            "{start} {} is on {on}, not {base}, and Captain does not switch branches under you. {kept} To merge it: {} switch {base} && {merge}",
+            repo.display(),
+            git_in(repo)
+        ));
+    }
+    let status = ["status", "--porcelain", "--untracked-files=no"];
+    let status = Box::pin(git(repo, &status, &opts)).await;
+    if status.code != 0 || !status.stdout.trim().is_empty() {
+        return Err(format!(
+            "{start} {} has uncommitted changes, which Captain never touches. {kept} Commit or stash your changes, then run: {merge}",
+            repo.display()
+        ));
+    }
+    Ok(())
+}
+
+/// The files git names (one per line, after a tab) when it will not write over them.
+fn in_the_way(stderr: &str) -> Vec<&str> {
+    stderr
+        .lines()
+        .filter_map(|l| l.strip_prefix('\t'))
+        .collect()
+}
+
+/// Fast-forwards `base` in `repo`'s own checkout to `sha`, the tip of `branch` that was checked,
+/// never forcing anything.
+pub async fn land(
+    worktrees: &Worktrees,
+    repo: &Path,
+    branch: &str,
+    sha: &str,
+    base: &str,
+) -> Landing {
+    if let Err(why) = ready(worktrees, repo, branch, base).await {
+        return Landing::Blocked(why);
+    }
     let opts = worktrees.git_options(repo);
     let run = |args: Vec<String>| {
         let opts = opts.clone();
@@ -47,57 +129,44 @@ pub async fn land(worktrees: &Worktrees, repo: &Path, branch: &str, base: &str) 
             Box::pin(git(repo, &args, &opts)).await
         }
     };
-    let manual = format!(
-        "Merge it yourself when ready: git -C {} merge --ff-only {branch}",
-        repo.display()
-    );
-    let head = run(vec![
-        "symbolic-ref".into(),
-        "--quiet".into(),
-        "--short".into(),
-        "HEAD".into(),
-    ])
-    .await;
-    let on = head.stdout.trim();
-    if head.code != 0 || on != base {
-        let on = if on.is_empty() { "a detached HEAD" } else { on };
-        return Landing::Blocked(format!(
-            "There is no PR host, so Captain merges a finished tree into {base} itself, but {} is \
-             on {on}, not {base}. {branch} is left unmerged and the next tree would start without \
-             it. {manual}",
-            repo.display()
-        ));
-    }
-    let status = run(vec![
-        "status".into(),
-        "--porcelain".into(),
-        "--untracked-files=no".into(),
-    ])
-    .await;
-    if status.code != 0 || !status.stdout.trim().is_empty() {
-        return Landing::Blocked(format!(
-            "There is no PR host, so Captain merges a finished tree into {base} itself, but {} \
-             has uncommitted changes. {branch} is left unmerged and the next tree would start \
-             without it. Commit or stash them, then: git -C {} merge --ff-only {branch}",
-            repo.display(),
-            repo.display()
-        ));
-    }
     let prev = run(vec!["rev-parse".into(), "HEAD".into()]).await;
     let prev = prev.stdout.trim().to_owned();
     let merged = run(vec![
         "merge".into(),
         "--ff-only".into(),
         "--quiet".into(),
-        branch.to_owned(),
+        sha.to_owned(),
     ])
     .await;
     if merged.code != 0 {
+        let inside = vec![
+            "merge-base".into(),
+            "--is-ancestor".into(),
+            "HEAD".into(),
+            sha.to_owned(),
+        ];
+        // 1 = not an ancestor: `base` moved on. Else git refused for another reason.
+        if run(inside).await.code == 1 {
+            return Landing::Moved;
+        }
+        let files = in_the_way(&merged.stderr);
+        let why = if files.is_empty() {
+            format!(
+                "git refused: {}.",
+                merged.stderr.trim().trim_end_matches('.')
+            )
+        } else {
+            format!(
+                "{} has files that are not in git and that this work also adds: {}. Move them away first.",
+                repo.display(),
+                files.join(", ")
+            )
+        };
         return Landing::Blocked(format!(
-            "There is no PR host, so Captain tried to fast-forward {base} to {branch}, but git \
-             refused ({}). {base} has probably moved on since the tree started: merge or rebase \
-             {branch} yourself; Captain does not force it.",
-            merged.stderr.trim()
+            "{} {why} {} Then run: {}",
+            no_host(base),
+            kept(branch, base),
+            by_hand(repo, branch)
         ));
     }
     let now = run(vec!["rev-parse".into(), "HEAD".into()]).await;
@@ -161,6 +230,11 @@ mod tests {
         (wt, ws)
     }
 
+    async fn land_tip(wt: &Worktrees, ws: &Path) -> Landing {
+        let sha = head_of(ws, "captain/t");
+        land(wt, ws, "captain/t", &sha, "main").await
+    }
+
     fn head_of(ws: &Path, name: &str) -> String {
         sh_git(ws, &["rev-parse", name])
     }
@@ -172,7 +246,7 @@ mod tests {
         sh_git(&ws, &["checkout", "-q", "main"]);
         let before = head_of(&ws, "main");
         assert!(has_no_origin(&wt, &ws).await);
-        let out = land(&wt, &ws, "captain/t", "main").await;
+        let out = land_tip(&wt, &ws).await;
         let Landing::Merged(note, _) = out else {
             panic!("{out:?}")
         };
@@ -186,7 +260,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (wt, ws) = setup(dir.path());
         let before = head_of(&ws, "main");
-        let out = land(&wt, &ws, "captain/t", "main").await;
+        let out = land_tip(&wt, &ws).await;
         assert!(
             matches!(&out, Landing::Blocked(w) if w.contains("is on captain/t")),
             "{out:?}"
@@ -201,7 +275,7 @@ mod tests {
         sh_git(&ws, &["checkout", "-q", "main"]);
         let before = head_of(&ws, "main");
         std::fs::write(ws.join("README.md"), "edited\n").unwrap();
-        let out = land(&wt, &ws, "captain/t", "main").await;
+        let out = land_tip(&wt, &ws).await;
         assert!(
             matches!(&out, Landing::Blocked(w) if w.contains("uncommitted")),
             "{out:?}"
@@ -216,12 +290,35 @@ mod tests {
         sh_git(&ws, &["checkout", "-q", "main"]);
         commit_file(&ws, "other.txt", "y\n");
         let before = head_of(&ws, "main");
-        let out = land(&wt, &ws, "captain/t", "main").await;
+        let out = land_tip(&wt, &ws).await;
+        assert_eq!(out, Landing::Moved);
+        assert_eq!(head_of(&ws, "main"), before);
+    }
+
+    #[tokio::test]
+    async fn a_file_outside_git_that_would_be_overwritten_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let (wt, ws) = setup(dir.path());
+        sh_git(&ws, &["checkout", "-q", "main"]);
+        std::fs::write(ws.join("new.txt"), "mine\n").unwrap();
+        let out = land_tip(&wt, &ws).await;
         assert!(
-            matches!(&out, Landing::Blocked(w) if w.contains("does not force")),
+            matches!(&out, Landing::Blocked(w) if w.contains("also adds: new.txt. Move")
+                && w.ends_with("merge --no-edit captain/t")),
             "{out:?}"
         );
-        assert_eq!(head_of(&ws, "main"), before);
+        assert_eq!(
+            std::fs::read_to_string(ws.join("new.txt")).unwrap(),
+            "mine\n"
+        );
+    }
+
+    #[test]
+    fn a_path_with_spaces_is_quoted_in_the_command() {
+        assert_eq!(
+            by_hand(Path::new("/r/my app"), "b"),
+            "git -C '/r/my app' merge --no-edit b"
+        );
     }
 
     #[tokio::test]
@@ -236,7 +333,7 @@ mod tests {
         );
         sh_git(&ws, &["remote", "add", "origin", origin.to_str().unwrap()]);
         assert!(!has_no_origin(&wt, &ws).await);
-        let out = land(&wt, &ws, "captain/t", "main").await;
+        let out = land_tip(&wt, &ws).await;
         assert!(
             matches!(&out, Landing::Merged(n, _) if n.contains("Pushed main")),
             "{out:?}"

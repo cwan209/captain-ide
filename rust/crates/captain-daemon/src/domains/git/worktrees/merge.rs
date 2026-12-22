@@ -11,7 +11,7 @@ use super::{IntegrationMode, MergeProblem, Worktrees, lock_for};
 use crate::domain::BoxFuture;
 use crate::domains::git::land::has_no_origin;
 
-/// What a reopened tree's branch met when it was brought up to date (`catch_up`).
+/// What a tree's branch met when it was brought up to date (`catch_up`).
 #[derive(Debug, PartialEq, Eq)]
 pub enum CatchUp {
     /// The default branch, now in the task's branch.
@@ -21,9 +21,9 @@ pub enum CatchUp {
 }
 
 impl Worktrees {
-    /// A reopened tree's branch gets what landed on the default branch since. Only where the tree
-    /// lands by fast-forward (no PR host, `land.rs`): other work landed there while this task was
-    /// done, so its next landing would always be refused. `None`: nothing to do.
+    /// A tree's branch gets what landed on the default branch since it was cut: before it lands,
+    /// and when it is reopened. Only where the tree lands by fast-forward (no PR host,
+    /// `land.rs`), which would be refused otherwise. `None`: nothing to do.
     pub async fn catch_up(&self, task_id: &str) -> Result<Option<CatchUp>, CaptainError> {
         let rec = self.store().query(|c| c.worktree_for_task(task_id))?;
         let Some(rec) = rec.filter(|r| Path::new(&r.path).is_dir()) else {
@@ -54,7 +54,12 @@ impl Worktrees {
         Ok(Some(match self.merge_one(cwd, base).await {
             None => CatchUp::Merged(base.to_owned()),
             Some((files, detail)) => {
-                tracing::info!(task_id, base, detail, "a reopened branch does not merge");
+                tracing::info!(
+                    task_id,
+                    base,
+                    detail,
+                    "the default branch does not merge into a tree's branch"
+                );
                 CatchUp::Conflicts(base.to_owned(), files)
             }
         }))

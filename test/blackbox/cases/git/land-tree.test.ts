@@ -25,11 +25,19 @@ const notes = async (w: World, id: string) =>
 const sha = (cwd: string, ref: string): string =>
   execFileSync('git', ['rev-parse', ref], { cwd, encoding: 'utf8' }).trim();
 
-async function finish(w: World, title: string): Promise<Task> {
+async function begin(w: World, title: string): Promise<Task> {
   const { task } = await w.capJson<{
     task: Task;
   }>`task new ${title} --phase approved --brief ${'write a file'} --acceptance ${'file exists'}`;
   await w.capJson<{ run: Run }>`run start ${task.id}`;
+  return task;
+}
+
+const landings = async (w: World, id: string) =>
+  (await notes(w, id)).filter((t) => t.includes('merged captain/'));
+
+async function finish(w: World, title: string): Promise<Task> {
+  const task = await begin(w, title);
   await until('the task to pass verification', async () =>
     Promise.resolve((await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent === 'done'),
   );
@@ -95,6 +103,44 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
         encoding: 'utf8',
       });
       expect(log.split('\n').filter((l) => l === `work on ${first.id}`)).toHaveLength(2);
+      expect((await w.capJson<{ items: Ask[] }>`ask list --state open`).items).toEqual([]);
+    });
+
+    // Exploratory X6 (12/22): of two main tasks running at once, the second to finish never landed,
+    // also when it touched other files.
+    test('main tasks that run at once all land', async () => {
+      const w = await world(opts);
+      const tasks = await Promise.all(['One', 'Two', 'Three'].map((t) => begin(w, t)));
+      for (const t of tasks) {
+        await until(`${t.title} to land`, async () => (await landings(w, t.id)).length === 1);
+      }
+      const files = execFileSync('git', ['ls-tree', '--name-only', 'main'], {
+        cwd: w.repo,
+        encoding: 'utf8',
+      });
+      for (const t of tasks) expect(files).toContain(`${t.id}.txt`);
+      expect(sha(w.remote, 'main')).toBe(sha(w.repo, 'main'));
+      expect((await w.capJson<{ items: Ask[] }>`ask list --state open`).items).toEqual([]);
+    });
+
+    test('main tasks that change the same lines: the second goes back to its worker, then lands', async () => {
+      const w = await world({
+        ...opts,
+        agents: { worker: 'landing-conflict', verifier: 'verify-pass' },
+      });
+      const tasks = await Promise.all(['One', 'Two'].map((t) => begin(w, t)));
+      for (const t of tasks) {
+        await until(`${t.title} to land`, async () => (await landings(w, t.id)).length === 1);
+      }
+      const shared = execFileSync('git', ['show', 'main:shared.txt'], {
+        cwd: w.repo,
+        encoding: 'utf8',
+      });
+      expect(shared.trim().split('\n').sort()).toEqual(tasks.map((t) => t.id).sort());
+      const back = (await Promise.all(tasks.map((t) => notes(w, t.id))))
+        .flat()
+        .filter((t) => t.startsWith('note: landing: '));
+      expect(back).toHaveLength(1);
       expect((await w.capJson<{ items: Ask[] }>`ask list --state open`).items).toEqual([]);
     });
 
