@@ -45,6 +45,9 @@ const SYNONYMS: &[(&str, &str)] = &[
     ("list", "tree"),
     ("ls", "list"),
     ("ls", "tree"),
+    // Captain tried `capi task show` before `task get` (#670).
+    ("show", "get"),
+    ("view", "get"),
 ];
 
 fn verb_key(word: &str) -> String {
@@ -170,6 +173,10 @@ mod tests {
         );
         assert_eq!(t.guess(&w("task ls")).unwrap().command.method, "task.tree");
         assert_eq!(t.guess(&w("ask ls")).unwrap().command.method, "ask.list");
+        assert_eq!(
+            t.guess(&w("task show t_1")).unwrap().command.method,
+            "task.get"
+        );
         assert!(t.matches(&w("run signal")).is_none(), "plumbing is hidden");
         assert!(!t.under(&w("task")).is_empty());
     }
