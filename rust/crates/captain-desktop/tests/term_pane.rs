@@ -476,3 +476,26 @@ fn the_diag_label_says_what_reached_the_pane(cx: &mut TestAppContext) {
     })
     .unwrap();
 }
+
+/// A pane opened while the daemon is down cannot attach; it gets another try in place.
+#[gpui_kit::test]
+fn a_pane_that_could_not_connect_connects_again(cx: &mut TestAppContext) {
+    let (win, pane) = open(cx, "");
+    cx.update(|cx| assert!(!pane.read(cx).missed(), "connected"));
+    let try_with = |connect: Connect, cx: &mut TestAppContext| {
+        pane.update(cx, |p, cx| {
+            p.shared.borrow_mut().source = None;
+            p.connect_again(connect, cx);
+        });
+        cx.update_window(win.into(), |_, w, cx| w.render_frame(cx))
+            .unwrap();
+        cx.update(|cx| {
+            let p = pane.read(cx);
+            (p.missed(), p.shared.borrow().status.clone())
+        })
+    };
+    let down = try_with(Box::new(|_, _| Err("down".into())), cx);
+    assert_eq!(down, (true, Some("down".into())));
+    let back = try_with(Box::new(|_, _| Ok(Source::fed())), cx);
+    assert_eq!(back, (false, None));
+}

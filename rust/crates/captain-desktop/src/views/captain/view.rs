@@ -88,6 +88,8 @@ pub struct CaptainPanel {
     desk: Desk,
     on_link: OnLink,
     links: Links,
+    /// The store's `connects` when the terminal was last looked at.
+    connects: u64,
     _subs: Vec<Subscription>,
 }
 
@@ -102,6 +104,13 @@ pub fn captain_run(d: &Data) -> Option<String> {
         .values()
         .find(|r| r.role == "captain" && r.ended_at.is_none())
         .map(|r| r.id.clone())
+}
+
+/// Attaches to Captain's own terminal.
+fn attach(run: &str) -> Connect {
+    let id = run.to_owned();
+    let opts = ClientOptions::from_env(&Env::from_process()).map_err(|e| e.body.message);
+    Box::new(move |cols, rows| opts.and_then(|o| Source::attach_direct(&o, &id, cols, rows)))
 }
 
 impl CaptainPanel {
@@ -162,6 +171,7 @@ impl CaptainPanel {
             chat: Vec::new(),
             chat_at: None,
             chat_reading: None,
+            connects: 0,
             scroll: ScrollHandle::new(),
             follow: true,
             pending: None,
@@ -385,7 +395,16 @@ impl CaptainPanel {
 
     fn sync_pane(&mut self, cx: &mut Context<Self>) {
         let run = captain_run(self.store.read(cx).data());
+        let connects = self.store.read(cx).data().connects;
+        let again = std::mem::replace(&mut self.connects, connects) != connects;
         if self.pane.as_ref().map(|(r, _)| r) == run.as_ref() {
+            // Opened while the daemon was down: its terminal could not be attached then.
+            if let Some((run, pane)) = self.pane.as_ref().filter(|_| again)
+                && pane.read(cx).missed()
+            {
+                let connect = attach(run);
+                pane.update(cx, |p, cx| p.connect_again(connect, cx));
+            }
             return;
         }
         self.pane = None;
@@ -394,11 +413,7 @@ impl CaptainPanel {
             return;
         }
         self.pane = run.map(|run| {
-            let id = run.clone();
-            let opts = ClientOptions::from_env(&Env::from_process()).map_err(|e| e.body.message);
-            let connect: Connect = Box::new(move |cols, rows| {
-                opts.and_then(|o| Source::attach_direct(&o, &id, cols, rows))
-            });
+            let connect = attach(&run);
             let pane = cx.new(|cx| {
                 TermPane::new("Captain".into(), connect, cx).with_roots(open_path::captain_roots)
             });
