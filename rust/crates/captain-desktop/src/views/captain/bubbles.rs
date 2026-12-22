@@ -17,7 +17,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Entity, ObjectFit, SharedString, StyleRefinement, TestSupportExt as _,
+    AnyElement, App, Div, Entity, ObjectFit, SharedString, StyleRefinement, TestSupportExt as _,
     base::text::{TextView, TextViewStyle, editor_host::RenderContext},
     div, img, px, relative,
 };
@@ -25,7 +25,7 @@ use gpui_kit::{
 use super::attach::{self, Saved};
 use super::avatar::avatar;
 use super::chat::{self, Line, Who};
-use super::marks::THUMB;
+use super::marks::{EYES, THUMB};
 use super::quote::{self, OnQuote};
 use super::recall::Recall;
 use super::rich;
@@ -57,7 +57,7 @@ pub struct Thinking {
 pub struct Marks {
     /// Those with a thumbs-up from the other side.
     pub thumbs: HashSet<usize>,
-    /// Those of the person that Captain is on.
+    /// Those of the person that Captain has read. 👍 says as much and takes its place.
     pub seen: HashSet<usize>,
     on_thumb: OnQuote,
     on_quote: OnQuote,
@@ -85,23 +85,19 @@ impl Marks {
                     t!("Captain 收到了", "Captain says OK"),
                 )
             } else if self.seen.contains(&i) {
-                let says = t!(
-                    "Captain 看到了，正在处理",
-                    "Captain has seen this and is on it"
-                );
-                ("captain-seen", "👁", says)
+                (
+                    "captain-seen",
+                    EYES,
+                    t!("Captain 看到了", "Captain has seen this"),
+                )
             } else {
                 return None;
             };
             return Some(
-                div()
+                pill(mark, cx)
                     .id(SharedString::from(format!("{id}-{i}")))
                     .test_support()
                     .aria_label(says)
-                    .text_sm()
-                    // No taller than the time beside it, or the chat moves as 👁 comes and goes.
-                    .line_height(px(16.))
-                    .child(mark)
                     .tooltip(move |window, cx| Tooltip::new(says).build(window, cx))
                     .into_any_element(),
             );
@@ -139,6 +135,23 @@ impl Marks {
                 .into_any_element(),
         )
     }
+}
+
+/// How tall a mark is, and the row under a bubble with or without one: the chat must not move as
+/// marks come.
+const MARK_HEIGHT: f32 = 20.;
+
+/// A reaction as group chats show it: the emoji and how many gave it, in a small rounded frame.
+fn pill(mark: &'static str, cx: &App) -> Div {
+    h_flex()
+        .h(px(MARK_HEIGHT))
+        .px_2()
+        .gap_1()
+        .rounded_full()
+        .bg(Tone::Surface.hsla(cx))
+        .text_xs()
+        .child(mark)
+        .child(div().text_color(Tone::Muted.hsla(cx)).child("1"))
 }
 
 /// The bubbles, grouped by sender, oldest first; with `thinking`, Captain's empty bubble last.
@@ -242,7 +255,12 @@ fn text_style(cx: &App) -> TextViewStyle {
 
 /// Under a bubble: its time at the sender's edge, then its mark and 引用.
 fn foot(who: Who, time: AnyElement, mark: Option<AnyElement>, quote: AnyElement) -> AnyElement {
-    let row = h_flex().w_full().px_1().pt_1().gap_2();
+    let row = h_flex()
+        .w_full()
+        .min_h(px(MARK_HEIGHT))
+        .px_1()
+        .pt_1()
+        .gap_2();
     match who {
         Who::You => row.justify_end().child(quote).children(mark).child(time),
         Who::Captain => row.child(time).children(mark).child(quote),
