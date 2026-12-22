@@ -14,6 +14,8 @@ const Payload = z.record(z.string(), z.unknown());
 
 export type Step =
   | { print: string }
+  | { draft: string }
+  | { screen: string }
   | { sleep: Duration }
   | { emit: { hook: string; payload?: Record<string, unknown> | undefined } }
   | {
@@ -41,6 +43,8 @@ export type Step =
 const StepSchema: z.ZodType<Step> = z.lazy(() =>
   z.union([
     z.strictObject({ print: z.string() }),
+    z.strictObject({ draft: z.string() }),
+    z.strictObject({ screen: z.string() }),
     z.strictObject({ sleep: Duration }),
     z.strictObject({ emit: z.strictObject({ hook: z.string(), payload: Payload.optional() }) }),
     z.strictObject({

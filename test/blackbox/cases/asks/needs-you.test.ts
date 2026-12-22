@@ -11,6 +11,7 @@ import {
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
 import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { pressKeys } from '../../keys.ts';
 
 afterEach(closeAllWorlds);
 
@@ -225,7 +226,7 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, 
 
     // The person answers the dialog in the terminal (Enter = Yes): the stale card closes and the
     // next request is decidable in Captain again.
-    await w.capArgv(['run', 'send', run.id, '--text', '1', '--json']);
+    await pressKeys(w, run.id, '1\r');
     const deadline = Date.now() + 30_000;
     let second = await openAsk(w, '--route-to user');
     while (second.id === stale.id && Date.now() < deadline) {
@@ -250,7 +251,7 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, 
     const { task } = await w.capJson<{ task: Task }>`task new ${'Clean the build'}`;
     const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
     const first = await openAsk(w, '--route-to user');
-    await w.capArgv(['run', 'send', run.id, '--text', '1', '--json']);
+    await pressKeys(w, run.id, '1\r');
     const until = Date.now() + 20_000;
     let state = first.state;
     while (state === 'open' && Date.now() < until) {
@@ -275,7 +276,7 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, 
     const { task } = await w.capJson<{ task: Task }>`task new ${'Clean the build'}`;
     const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
     const first = await openAsk(w, '--route-to user');
-    await w.capArgv(['run', 'send', run.id, '--text', '2', '--json']);
+    await pressKeys(w, run.id, '2\r');
     const until = Date.now() + 20_000;
     let state = first.state;
     while (state === 'open' && Date.now() < until) {

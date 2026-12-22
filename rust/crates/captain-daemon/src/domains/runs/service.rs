@@ -26,6 +26,7 @@ use crate::supervisor::{self, ExitInfo, Supervisor, SupervisorHooks};
 use super::{agent_setup, spool};
 
 mod approvals;
+mod drafts;
 pub mod early_exit;
 mod failed_turn;
 mod follow_up;
@@ -258,6 +259,8 @@ struct State {
     /// queue (#651), until the agent has taken them; `true` once Claude queued it (its
     /// `UserPromptSubmit` fires then, mid-turn, not when the message is used).
     unread: HashMap<String, Vec<(String, bool)>>,
+    /// Runs whose terminal cannot take the person's words now: they wait in `queued` (`drafts.rs`).
+    holding: HashSet<String>,
     /// The person's answer per run and host on a network card (#603): `true` = allowed.
     net_decided: HashMap<(String, String), bool>,
 }
