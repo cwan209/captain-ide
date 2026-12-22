@@ -121,3 +121,32 @@ fn run_now_needs_brief_and_acceptance_then_approves(cx: &mut TestAppContext) {
     assert_eq!(approve.params, json!({"id": ID, "expectVersion": 2}));
     assert_eq!(app.route(cx), Route::task(ID));
 }
+
+#[gpui_kit::test]
+fn a_long_repository_list_is_searched(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    let names: Vec<String> = (0..30).map(|n| format!("acme/api-{n:02}")).collect();
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(move |_, _| {
+                Ok(json!({"workspace": "/w", "workspaceIsRepo": false, "repos": names}))
+            });
+        });
+    });
+    app.go(cx, Route::NewTask);
+    app.window(cx, |w, cx| {
+        assert!(w.try_find("repo-acme/api-00").is_some());
+        assert!(w.try_find("repo-acme/api-27").is_none());
+        assert_eq!(
+            w.find("repo-search-hint").label(),
+            Some("还有 18 个没显示，用搜索框找")
+        );
+        w.click("repo-search", cx);
+        w.input("api-27", cx);
+    });
+    app.window(cx, |w, cx| {
+        assert!(w.try_find("repo-acme/api-00").is_none());
+        assert!(w.try_find("repo-search-hint").is_none());
+        w.click("repo-acme/api-27", cx);
+    });
+}

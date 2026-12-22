@@ -177,7 +177,15 @@ impl Asks {
         // A plan review's answer is a send back: plan reviews tell Captain, with what to do next.
         // Captain hears answers to its own asks from the Captain service, which starts it when it
         // is off (`captain/service/answers.rs`).
-        if !call.opts.dry_run && ask.kind != AskKind::PlanReview && ask.author != "captain" {
+        // Accepting a failed check finishes the task (verify/service/answers.rs): its worker has
+        // nothing left to do, and hearing the words would start it again.
+        let accepted =
+            call.caller.actor == "user" && super::verify::service::answers::accepts(&ask, &p.text);
+        if !call.opts.dry_run
+            && ask.kind != AskKind::PlanReview
+            && ask.author != "captain"
+            && !accepted
+        {
             let target = ask.run_id.clone();
             // The person's answer reaches the agent as the person's own words (#132); a leader's
             // or Captain's stays relayed, so it can't grant what only the person can.

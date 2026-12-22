@@ -1,7 +1,8 @@
 //! The conversation as chat bubbles (Luke 12/21: "说话要有泡泡、泡泡框组"): the person's on the
 //! right, Captain's on the left, a run of messages from one side under one name. While Captain
 //! works, an empty Captain bubble with a spinner stands where its answer will come ("loading 时候
-//! 有一个空的 message，然后上面再转"), not a mark on the person's own message.
+//! 有一个空的 message，然后上面再转"), not a mark on the person's own message. Every message says
+//! when under its bubble, small and muted; hovering it gives the full date and time.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,7 +21,7 @@ use gpui_kit::{
 };
 
 use super::attach::{self, Saved};
-use super::chat::{Line, Who};
+use super::chat::{self, Line, Who};
 use super::recall::Recall;
 use super::rich;
 use super::run_block::{self, OnRun};
@@ -49,12 +50,13 @@ pub fn conversation(
     on_link: &OnLink,
     cx: &App,
 ) -> Vec<AnyElement> {
+    let now = now_secs();
     let mut groups: Vec<(Who, Vec<AnyElement>)> = Vec::new();
     for (i, (line, md)) in shown.iter().map(|m| (&m.0, &m.1)).enumerate() {
         let bubble = v_flex()
             .w_full()
             .gap_1()
-            .child(message(i, line, md, on_run, on_link, cx))
+            .child(message(i, line, md, now, on_run, on_link, cx))
             .children(back.under(i, line, cx))
             .into_any_element();
         match groups.last_mut() {
@@ -100,6 +102,35 @@ fn group(who: Who, items: Vec<AnyElement>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// When a message was sent, under its bubble: the wait between a question and its answer is
+/// what the person looks for (Luke 12/21 "Add a timestamp to the messages").
+fn time(i: usize, who: Who, at: i64, now: i64, cx: &App) -> AnyElement {
+    let short = chat::stamp(at, now);
+    let full = SharedString::from(chat::full_stamp(at));
+    h_flex()
+        .w_full()
+        .px_1()
+        .when(who == Who::You, Styled::justify_end)
+        .child(
+            div()
+                .id(SharedString::from(format!("captain-time-{i}")))
+                .test_support()
+                .aria_label(SharedString::from(short.clone()))
+                .text_xs()
+                .text_color(Tone::Muted.hsla(cx))
+                .opacity(0.8)
+                .child(short)
+                .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx)),
+        )
+        .into_any_element()
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+
 /// The person's side tinted blue, Captain's an outlined card: the theme's own bubble colours
 /// were grey on grey in light mode and the panel's exact colour in dark mode (Mac mini 12/21).
 fn surface(who: Who, cx: &App) -> (BubbleVariant, BubbleContent) {
@@ -116,11 +147,14 @@ fn message(
     i: usize,
     line: &Line,
     md: &Entity<TextViewState>,
+    now: i64,
     on_run: &OnRun,
     on_link: &OnLink,
     cx: &App,
 ) -> AnyElement {
     let (variant, content) = surface(line.who, cx);
+    // The person's message on its way has no time yet: it is now.
+    let at = line.at.unwrap_or(now);
     let on_link = Arc::clone(on_link);
     let (words, images) = attach::pictures(&line.text);
     div()
@@ -166,6 +200,7 @@ fn message(
                         .map(|(n, image)| picture(&format!("captain-pic-{i}-{n}"), image)),
                 ),
         )
+        .child(time(i, line.who, at, now, cx))
         .into_any_element()
 }
 
