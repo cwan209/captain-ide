@@ -11,13 +11,22 @@ import { StateSchema, type CommentSchema, type FakePrSchema } from './state.ts';
 
 function node(pr: z.infer<typeof FakePrSchema>, viewer: string) {
   const url = `https://github.com/${pr.repo}/pull/${pr.number}`;
+  const inline = (c: z.infer<typeof CommentSchema>['inline'][number]) => ({
+    path: c.path,
+    line: c.line,
+    body: c.body,
+    replyTo: c.reply ? { id: 'PRRC_1' } : null,
+  });
   const comment = (c: z.infer<typeof CommentSchema>) => ({
     databaseId: c.id,
     url: `${url}#issuecomment-${c.id}`,
     body: c.body,
+    createdAt: c.at,
     authorAssociation: c.association,
     author: { login: c.author },
-    ...(c.review === undefined ? {} : { state: c.review }),
+    ...(c.review === undefined
+      ? {}
+      : { state: c.review, submittedAt: c.at, comments: { nodes: c.inline.map(inline) } }),
   });
   return {
     number: pr.number,
@@ -65,7 +74,12 @@ function main(): number {
         ? {
             pullRequests: {
               nodes: state.prs
-                .filter((p) => p.state === 'OPEN' && (p.author ?? state.viewer) === state.viewer)
+                .filter(
+                  (p) =>
+                    p.state === 'OPEN' &&
+                    (p.author ?? state.viewer) === state.viewer &&
+                    !state.gone.includes(p.repo),
+                )
                 .map((p) => node(p, state.viewer)),
             },
           }
@@ -74,12 +88,31 @@ function main(): number {
   };
   const alias =
     /(p\d+): repository\(owner: "([^"]+)", name: "([^"]+)"\) \{ pullRequest\(number: (\d+)\)/g;
+  const errors: { type: string; path: string[]; message: string }[] = [];
   for (const m of body.query.matchAll(alias)) {
-    const pr = state.prs.find((p) => p.repo === `${m[2]}/${m[3]}` && p.number === Number(m[4]));
-    data[m[1] ?? ''] = { pullRequest: pr === undefined ? null : node(pr, state.viewer) };
+    const [, name = '', owner, repo, number] = m;
+    const at = `${owner}/${repo}`;
+    if (state.gone.includes(at)) {
+      data[name] = null;
+      const message = `Could not resolve to a Repository with the name '${at}'.`;
+      errors.push({ type: 'NOT_FOUND', path: [name], message });
+      continue;
+    }
+    const pr = state.prs.find((p) => p.repo === at && p.number === Number(number));
+    data[name] = { pullRequest: pr === undefined ? null : node(pr, state.viewer) };
+    if (pr === undefined) {
+      const message = `Could not resolve to a PullRequest with the number of ${number}.`;
+      errors.push({ type: 'NOT_FOUND', path: [name, 'pullRequest'], message });
+    }
   }
-  process.stdout.write(JSON.stringify({ data }));
-  return 0;
+  if (errors.length === 0) {
+    process.stdout.write(JSON.stringify({ data }));
+    return 0;
+  }
+  // What gh 2.89 does with data and errors: prints both, repeats the errors on stderr, exits 1.
+  process.stdout.write(JSON.stringify({ data, errors }));
+  process.stderr.write(`gh: ${errors.map((e) => e.message).join('\n')}\n`);
+  return 1;
 }
 
 const flag = (args: readonly string[], name: string) => {
@@ -100,16 +133,37 @@ function pr(
     const found = state.prs.filter(
       (p) => p.repo === repo && p.headRef === head && (wanted === 'ALL' || p.state === wanted),
     );
-    process.stdout.write(JSON.stringify(found.map((p) => ({ url: url(p.number) }))));
+    const fields = (flag(args, '--json') ?? '').split(',');
+    const shown = found
+      .sort((a, b) => b.number - a.number)
+      .map((p) => ({
+        number: p.number,
+        url: url(p.number),
+        state: p.state,
+        headRefOid: p.headSha,
+        baseRefName: p.baseRef,
+        isCrossRepository: false,
+      }))
+      .map((p) => Object.fromEntries(Object.entries(p).filter(([k]) => fields.includes(k))));
+    process.stdout.write(JSON.stringify(shown));
     return 0;
   }
   if (args[1] === 'create' && head !== undefined) {
+    // As GitHub does; a `gh` that outlived a killed daemon can meet the next daemon's PR.
+    const open = state.prs.find((p) => p.repo === repo && p.headRef === head && p.state === 'OPEN');
+    if (open !== undefined) {
+      process.stderr.write(
+        `a pull request for branch "${head}" already exists:\n${url(open.number)}\n`,
+      );
+      return 1;
+    }
     const number = Math.max(0, ...state.prs.map((p) => p.number)) + 1;
     const raw = JSON.parse(readFileSync(stateFile, 'utf8')) as { prs: unknown[] };
     raw.prs.push({
       repo,
       number,
       headRef: head,
+      baseRef: flag(args, '--base'),
       draft: args.includes('--draft'),
       title: flag(args, '--title'),
     });

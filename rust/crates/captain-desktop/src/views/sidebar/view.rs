@@ -23,6 +23,7 @@ use crate::ui::menu::MenuExt as _;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::views::library::{self, Shelf};
+use crate::views::problem::was_offline;
 use crate::views::settings::browser;
 use crate::views::status::Status;
 use crate::views::task::menu::Item;
@@ -59,6 +60,9 @@ impl Sidebar {
                 if (this.notice_about.as_ref()).is_some_and(|id| data.node(id).is_none()) {
                     this.notice_about = None;
                     this.notice = None;
+                }
+                if data.connected {
+                    this.notice.take_if(|(text, _)| was_offline(text));
                 }
                 cx.notify();
             }),

@@ -18,22 +18,70 @@ use crate::domains::sources::{GhOutput, WatchDomains};
 use crate::domains::wiring::TaskDomains;
 use crate::runtime::{Phase, Runtime};
 use crate::store::Store;
-use crate::testkit::{FakeRuns, RunCall, create, live_run, runtime_with, settle, store};
+use crate::testkit::{FakeRuns, RunCall, create, runtime_with, settle};
+
+/// A run with a session, waiting for input.
+fn live_run(store: &Store, task: Option<&str>, role: RunRole) -> captain_core::Run {
+    let run = crate::testkit::live_run(store, task, role);
+    let p = captain_core::domains::runs::TransitionParams {
+        id: run.id,
+        to: captain_core::RunState::Idle,
+        confidence: captain_core::Confidence::Certain,
+        signal: None,
+        exit_code: None,
+    };
+    let out = store
+        .command_as("system", |c, ctx| c.run_transition(ctx, &p))
+        .unwrap();
+    out.run.run
+}
 
 struct H {
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     rt: Arc<Runtime>,
     store: Arc<Store>,
     runs: Arc<FakeRuns>,
     dispatcher: Dispatcher,
     source: String,
+    watch: WatchDomains,
 }
 
 impl H {
     async fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
+        let mut h = Self::open(dir).await;
+        let p = AddSourceParams {
+            name: "gh".into(),
+            kind: SourceKindName::GithubPr,
+            config: None,
+            watch: None,
+            interval_sec: None,
+        };
+        h.source = h
+            .store
+            .command_as("user", |c, ctx| c.source_add(ctx, &p))
+            .unwrap()
+            .source
+            .id;
+        h.observe(&[], &[]);
+        h
+    }
+
+    /// The next daemon on the same home.
+    async fn restart(self) -> Self {
+        for d in self.watch.domains() {
+            d.stop().await;
+        }
+        let source = self.source;
+        let mut h = Self::open(self.dir).await;
+        h.source = source;
+        h
+    }
+
+    async fn open(dir: tempfile::TempDir) -> Self {
         let ws = dir.path().join("ws");
         std::fs::create_dir_all(&ws).unwrap();
+        std::fs::create_dir_all(dir.path().join("home")).unwrap();
         let rt = runtime_with(
             &dir.path().join("home"),
             &[
@@ -43,7 +91,10 @@ impl H {
                 ("CAPTAIN_ESCALATE_S", "1"),
             ],
         );
-        let store = store(&rt);
+        let db = dir.path().join("captain.db");
+        let (core, _) =
+            captain_core::Core::open(&db, &captain_core::OpenOptions::default()).unwrap();
+        let store = Store::new(core, Arc::clone(&rt));
         rt.plug_scope(Arc::clone(&store) as _).unwrap();
         let runs = FakeRuns::new(&store);
         rt.plug_run_control(Arc::clone(&runs) as _).unwrap();
@@ -66,28 +117,15 @@ impl H {
         }
         rt.set_phase(Phase::Ready);
         let dispatcher = Dispatcher::new(Arc::clone(&rt), Arc::new(reg));
-        let p = AddSourceParams {
-            name: "gh".into(),
-            kind: SourceKindName::GithubPr,
-            config: None,
-            watch: None,
-            interval_sec: None,
-        };
-        let source = store
-            .command_as("user", |c, ctx| c.source_add(ctx, &p))
-            .unwrap()
-            .source
-            .id;
-        let h = Self {
-            _dir: dir,
+        Self {
+            dir,
             rt,
             store,
             runs,
             dispatcher,
-            source,
-        };
-        h.observe(&[], &[]);
-        h
+            source: String::new(),
+            watch,
+        }
     }
 
     async fn ok(&self, method: &str, params: Value) -> Value {
@@ -124,8 +162,10 @@ impl H {
                 .map(|(k, c)| ObservedChange {
                     item_key: (*k).to_owned(),
                     change: c.clone(),
+                    old: false,
                 })
                 .collect(),
+            keep: Vec::new(),
         };
         self.store
             .command_as(&format!("source:{}", self.source), |c, ctx| {
@@ -535,4 +575,154 @@ async fn a_leader_naming_a_subtasks_pr_does_not_make_it_its_own() {
         .unwrap();
     let urls: Vec<&str> = prs.iter().map(|a| a.ref_.as_str()).collect();
     assert_eq!(urls, [other]);
+}
+
+fn ci_failed(head: &str) -> Value {
+    change(
+        "pr.ci_failed",
+        "ci_failed@abc",
+        "CI failed on abc",
+        json!({"headRef": head}),
+    )
+}
+
+#[tokio::test(start_paused = true)]
+async fn news_not_sent_before_a_restart_is_sent_once_after_it() {
+    let h = H::new().await;
+    let t = create(&h.store, json!({"title": "fix", "noRepo": true}));
+    let worker = live_run(&h.store, Some(&t.id), RunRole::Worker);
+    let head = format!("captain/{}", t.id);
+    h.observe(
+        &[("acme/app#12", json!({"state": "OPEN"}))],
+        &[("acme/app#12", ci_failed(&head))],
+    );
+    // Routed, and waiting for its message.
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    let h = h.restart().await;
+    wait().await;
+    let sends = h.sends();
+    assert_eq!(sends.len(), 1, "{sends:?}");
+    assert_eq!(sends[0].0, worker.id);
+    assert!(sends[0].1.contains("CI failed on abc"));
+    let h = h.restart().await;
+    wait().await;
+    assert!(h.sends().is_empty(), "{:?}", h.sends());
+}
+
+#[tokio::test(start_paused = true)]
+async fn changes_recorded_but_not_routed_before_a_restart_are_routed_after_it() {
+    let h = H::new().await;
+    h.watch(json!({"source": "gh", "match": {"kind": {"eq": "pr.approved"}}, "actions": [{"do": "ask_user"}]}));
+    let t = create(&h.store, json!({"title": "fix", "noRepo": true}));
+    live_run(&h.store, Some(&t.id), RunRole::Worker);
+    let head = format!("captain/{}", t.id);
+    wait().await;
+    for d in h.watch.domains() {
+        d.stop().await;
+    }
+    let other = "acme/app#13";
+    h.observe(
+        &[
+            ("acme/app#12", json!({"state": "OPEN"})),
+            (other, json!({"state": "OPEN"})),
+        ],
+        &[
+            ("acme/app#12", ci_failed(&head)),
+            (
+                other,
+                change("pr.approved", "approved@1", "approved", json!({})),
+            ),
+        ],
+    );
+    let h = h.restart().await;
+    wait().await;
+    assert_eq!(h.sends().len(), 1, "{:?}", h.sends());
+    assert_eq!(h.open_asks().len(), 1);
+    let h = h.restart().await;
+    wait().await;
+    assert!(h.sends().is_empty(), "{:?}", h.sends());
+    assert_eq!(h.open_asks().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_task_watching_every_pr_does_not_silence_the_persons_own_cards() {
+    let h = H::new().await;
+    let ci = json!({"eq": "pr.ci_failed"});
+    h.watch(json!({"source": "gh", "match": {"kind": ci}, "actions": [{"do": "ask_user"}]}));
+    let t = create(&h.store, json!({"title": "watcher", "noRepo": true}));
+    let worker = live_run(&h.store, Some(&t.id), RunRole::Worker);
+    h.watch(json!({"taskId": t.id, "match": {"kind": ci}, "actions": [{"do": "wake_run"}]}));
+    // Named, but only to take a note of it.
+    h.watch(json!({"taskId": t.id, "match": {"itemKey": {"eq": "acme/app#12"}}, "actions": [{"do": "notify"}]}));
+    let open = json!({"state": "OPEN"});
+    h.observe(
+        &[("acme/app#12", open.clone())],
+        &[("acme/app#12", ci_failed("feature"))],
+    );
+    wait().await;
+    assert_eq!(h.open_asks().len(), 1);
+    // The task hears what it asked to hear.
+    assert_eq!(h.sends().len(), 1);
+    assert_eq!(h.sends()[0].0, worker.id);
+    // One that names the PR and is woken for it takes it over.
+    h.watch(json!({"taskId": t.id, "match": {"itemKey": {"eq": "acme/app#13"}}, "actions": [{"do": "wake_run"}]}));
+    h.observe(
+        &[("acme/app#12", open.clone()), ("acme/app#13", open)],
+        &[("acme/app#13", ci_failed("feature"))],
+    );
+    wait().await;
+    assert_eq!(h.open_asks().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_deleted_task_does_not_stop_the_others_from_being_escalated() {
+    let h = H::new().await;
+    let tasks: Vec<Task> = (0..6)
+        .map(|n| create(&h.store, json!({"title": format!("t{n}"), "noRepo": true})))
+        .collect();
+    let numbers = 20..26;
+    let keys: Vec<String> = numbers.map(|n| format!("acme/app#{n}")).collect();
+    for (t, key) in tasks.iter().zip(&keys) {
+        live_run(&h.store, Some(&t.id), RunRole::Worker);
+        h.watch(json!({"taskId": t.id, "match": {"itemKey": {"eq": key}}, "actions": [{"do": "wake_run"}]}));
+        h.observe(
+            &[(key, json!({"state": "OPEN"}))],
+            &[(key, ci_failed("feature"))],
+        );
+    }
+    wait().await;
+    assert_eq!(h.sends().len(), 6);
+    for t in &tasks[..3] {
+        let runs = h
+            .store
+            .query(|c| {
+                c.run_list(&captain_core::RunListParams {
+                    task_id: Some(t.id.clone()),
+                    ..Default::default()
+                })
+            })
+            .unwrap();
+        for r in runs.items {
+            let p = captain_core::domains::runs::TransitionParams {
+                id: r.id,
+                to: captain_core::RunState::Killed,
+                confidence: captain_core::Confidence::Certain,
+                signal: None,
+                exit_code: None,
+            };
+            h.store
+                .command_as("system", |c, ctx| c.run_transition(ctx, &p))
+                .unwrap();
+        }
+        h.ok("task.delete", json!({"id": t.id})).await;
+    }
+    h.rt.clock.advance(5_000);
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    wait().await;
+    let asks = h.open_asks();
+    assert_eq!(asks.len(), 3, "{asks:?}");
+    assert!(
+        asks.iter()
+            .all(|a| a.body.contains("shows no sign of handling it"))
+    );
 }

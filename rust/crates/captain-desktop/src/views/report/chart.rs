@@ -24,6 +24,8 @@ use crate::{t, tf};
 use gpui_kit::FontWeight;
 
 /// Width of the captions left of the lanes.
+/// A window this wide shows every table whole: the sidebar, the page's padding, the widest table.
+const WIDE: f32 = 240.0 + 48.0 + super::table::TABLE_W;
 const CAPTION_W: f32 = 220.0;
 
 /// Widest a bar's tooltip gets; longer lines wrap.
@@ -76,6 +78,17 @@ fn muted(text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
         .text_xs()
         .text_color(Tone::Muted.hsla(cx))
         .child(text.into())
+}
+
+/// Cut-off columns looked lost: nothing said that the tables scroll (Mac mini 12/22).
+fn scroll_note(cx: &App) -> impl IntoElement {
+    muted(
+        t!(
+            "窗口较窄：下面的表格可以左右滚动",
+            "Narrow window: the tables below scroll sideways"
+        ),
+        cx,
+    )
 }
 
 fn share_bar(r: &Report, with_idle: bool, tab: &Entity<ReportTab>, cx: &App) -> AnyElement {
@@ -209,7 +222,15 @@ fn axis(t: &Timeline, cx: &App) -> impl IntoElement {
                 let at = k.at as f32;
                 div()
                     .absolute()
-                    .left(relative(at))
+                    // The last ones grow to the left, or they wrap at the edge.
+                    .map(|d| {
+                        if at > 0.9 {
+                            d.right(relative(1. - at))
+                        } else {
+                            d.left(relative(at))
+                        }
+                    })
+                    .whitespace_nowrap()
                     .child(muted(k.label.clone(), cx))
             })),
     )
@@ -316,32 +337,37 @@ fn lane(r: &Report, i: usize, l: &Lane, same_task: bool, cx: &App) -> impl IntoE
         )
 }
 
+/// The task's title and the sentence that says what happened.
+fn head(r: &Report, cx: &App) -> Option<impl IntoElement> {
+    r.root().map(|root| {
+        let line = takeaway(r);
+        v_flex()
+            .gap_2()
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(root.title.clone()),
+            )
+            .when(!line.is_empty(), |d| {
+                d.child(
+                    div()
+                        .id("report-takeaway")
+                        .test_support()
+                        .aria_label(SharedString::from(line.clone()))
+                        .text_sm()
+                        .text_color(Tone::Muted.hsla(cx))
+                        .child(line),
+                )
+            })
+    })
+}
+
 impl RenderOnce for ReportChart {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let r = &self.report;
         let t = &self.timeline;
-        let head = r.root().map(|root| {
-            let line = takeaway(r);
-            v_flex()
-                .gap_2()
-                .child(
-                    div()
-                        .text_lg()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(root.title.clone()),
-                )
-                .when(!line.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .id("report-takeaway")
-                            .test_support()
-                            .aria_label(SharedString::from(line.clone()))
-                            .text_sm()
-                            .text_color(Tone::Muted.hsla(cx))
-                            .child(line),
-                    )
-                })
-        });
+        let head = head(r, cx);
         let figs = figures(r);
         let lanes: Vec<_> = t
             .lanes
@@ -370,6 +396,7 @@ impl RenderOnce for ReportChart {
                 )
             })
             .child(share_bar(r, self.with_idle, &self.tab, cx))
+            .children((window.viewport_size().width < px(WIDE)).then(|| scroll_note(cx)))
             .children(super::costs_view::costs(r, &self.open, &self.tab, cx))
             .when(!hint_rows.is_empty(), |d| {
                 d.child(

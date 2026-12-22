@@ -58,6 +58,9 @@ fn open_main_window() {
             cx.set_global(sidebar_width::File(sidebar_width::path(
                 &env.captain_home(),
             )));
+            cx.set_global(crate::views::code::review::Drafts::load(
+                crate::views::code::review::Drafts::path(&env.captain_home()),
+            ));
             crate::views::problems::shelf::install(&env.captain_home(), cx);
             nav::install(|cx| crate::store::Store::live(env, cx), cx);
             shell::install(cx);

@@ -69,6 +69,23 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, 
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 
+  test('a dismissed permission is a no: the agent goes on', async () => {
+    const w = await world({ agents: { worker: 'ask-permission' } });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Clean the build'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+    const first = await openAsk(w, '--route-to user');
+    await w.capJson`ask dismiss ${first.id}`;
+    const second = await openAsk(w, '--route-to user');
+    expect(second.id).not.toBe(first.id);
+    await w.capJson`ask dismiss ${second.id} --reason ${'not now'}`;
+    const waited = await w.capJson<{ outcome: string }>`wait --any ${run.id}:idle --timeout 60s`;
+    expect(waited.outcome).toBe('met');
+    const decisions = w.agentLog().filter((e) => e.t === 'permission');
+    expect(decisions.map((e) => e['approved'])).toEqual([false, false]);
+    await w.cap`run stop ${run.id} --yes`;
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
   test('permission cards show what is being approved, and a sandbox escape is marked (#131)', async () => {
     const w = await world({ agents: { worker: 'ask-permission-content' } });
     const { task } = await w.capJson<{ task: Task }>`task new ${'Install the tool'}`;

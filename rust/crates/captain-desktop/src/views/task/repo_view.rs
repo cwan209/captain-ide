@@ -35,12 +35,17 @@ pub fn open_repo(d: &Data, n: &Node, send: Send, window: &mut Window, cx: &mut A
     let heading = tf!("「{}」在哪个仓库里做？", "Which repo is “{}” in?", n.title);
     let body = cx.new(|cx| RepoPick::new(d, n, send, window, cx));
     window.open_dialog(cx, move |dialog, _, cx| {
-        dialog.title(heading.clone()).child(body.clone()).footer(
-            h_flex().justify_end().child(
-                parts::secondary("form-cancel", t!("取消", "Cancel"), cx)
-                    .on_click(|_, window, cx| window.close_dialog(cx)),
-            ),
-        )
+        // Enter while searching closed the dialog with nothing picked.
+        dialog
+            .title(heading.clone())
+            .on_ok(|_, _, _| false)
+            .child(body.clone())
+            .footer(
+                h_flex().justify_end().child(
+                    parts::secondary("form-cancel", t!("取消", "Cancel"), cx)
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                ),
+            )
     });
 }
 
@@ -51,9 +56,32 @@ impl RepoPick {
         });
         cx.observe(&search, |_, _, cx| cx.notify()).detach();
         let store = nav::store(cx);
-        let task = store
-            .read(cx)
-            .call("system.repos", &json!({}), &CallOptions::default(), cx);
+        let mut connects = store.read(cx).data().connects;
+        cx.observe(&store, move |p, store, cx| {
+            let now = store.read(cx).data().connects;
+            if std::mem::replace(&mut connects, now) != now && p.places.is_none() {
+                p.failure = None;
+                Self::list(cx);
+            }
+        })
+        .detach();
+        Self::list(cx);
+        Self {
+            d,
+            n,
+            send,
+            places: None,
+            failure: None,
+            refused: None,
+            search,
+        }
+    }
+
+    fn list(cx: &mut Context<Self>) {
+        let task =
+            nav::store(cx)
+                .read(cx)
+                .call("system.repos", &json!({}), &CallOptions::default(), cx);
         cx.spawn(async move |this, cx| {
             let r = task.await;
             let _ = this.update(cx, |p, cx| {
@@ -65,15 +93,6 @@ impl RepoPick {
             });
         })
         .detach();
-        Self {
-            d,
-            n,
-            send,
-            places: None,
-            failure: None,
-            refused: None,
-            search,
-        }
     }
 
     fn pick(&mut self, to: &Place, window: &mut Window, cx: &mut Context<Self>) {

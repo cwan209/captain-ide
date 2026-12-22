@@ -109,7 +109,7 @@ impl Picker {
     /// Reads the pull requests when there is news about them since the last read.
     fn read_prs(&mut self, cx: &mut Context<Self>) {
         let store = self.store.read(cx);
-        let at = store.data().bumps.get("artifact").copied().unwrap_or(0);
+        let at = store.data().news("artifact");
         if self.prs_at == Some(at) {
             return;
         }

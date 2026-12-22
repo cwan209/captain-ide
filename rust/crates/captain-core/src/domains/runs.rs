@@ -1,5 +1,9 @@
 //! Runs (§5.3, §6): one row per agent process, its state machine and what it cost.
 
+mod one_worker;
+
+pub use one_worker::worker_in_the_way;
+
 use captain_protocol::IdKind;
 use rusqlite::{Connection, ToSql};
 use serde::{Deserialize, Serialize};

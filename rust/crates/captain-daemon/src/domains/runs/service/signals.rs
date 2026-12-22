@@ -122,6 +122,11 @@ impl Runs {
             if run.state == RunState::Errored && moved.is_some() {
                 self.close_failed_turn(&id);
             }
+            if run.state == RunState::Starting
+                && moved.as_ref().is_some_and(|r| r.run.state.is_live())
+            {
+                self.close_early_exit("an agent works again");
+            }
             if moved.is_none() {
                 self.touch(&id, Some(signal), None);
             }
@@ -422,7 +427,7 @@ impl Runs {
         serde_json::from_str(&text).ok()
     }
 
-    pub(super) fn had_background_work(&self, run_id: &str) -> bool {
+    pub fn had_background_work(&self, run_id: &str) -> bool {
         self.last_turn(run_id)
             .and_then(|v| v.get("backgroundWork").and_then(Value::as_bool))
             .unwrap_or(false)

@@ -9,12 +9,13 @@
 
 pub mod oauth;
 mod proxy;
+mod sign_in_card;
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use captain_protocol::{CaptainError, ErrorCode, Role};
 use serde::{Deserialize, Serialize};
@@ -23,7 +24,10 @@ use url::Url;
 
 use crate::clock::{Clock, iso_from_ms};
 use crate::domain::{Call, Domain, Registry};
-use oauth::{AuthorizeRequest, ConnectorSecret, Remote, authorize_url, pkce, random_b64url};
+use crate::store::Store;
+use oauth::{
+    AuthorizeRequest, ConnectorSecret, Remote, TokenError, authorize_url, pkce, random_b64url,
+};
 
 pub use proxy::router;
 
@@ -125,8 +129,10 @@ pub struct Connectors {
     port: PortFn,
     run_role: RunRoleFn,
     logins: Mutex<Logins>,
-    /// connectors.json is read-modify-written by concurrent handlers.
+    /// connectors.json and the secrets are read-modify-written by concurrent handlers.
     files: Mutex<()>,
+    /// Where the person is asked to sign in again.
+    cards: OnceLock<Arc<Store>>,
     /// One refresh per connector at a time.
     refreshing: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
@@ -273,6 +279,7 @@ impl Connectors {
             run_role,
             logins: Mutex::default(),
             files: Mutex::default(),
+            cards: OnceLock::new(),
             refreshing: Mutex::default(),
         })
     }
@@ -350,6 +357,30 @@ impl Connectors {
         serde_json::from_slice(&b).ok()
     }
 
+    /// Writes the secret of a connector that still exists: one removed during its sign-in leaves
+    /// no tokens behind.
+    fn save_secret(&self, name: &str, s: &ConnectorSecret) -> Result<(), CaptainError> {
+        let _g = lock(&self.files);
+        self.get(name)?;
+        self.write_secret(name, s)
+    }
+
+    /// Writes `after` only over `before`. False: a new sign-in or a removal came in between, and
+    /// what was made from `before` (another account's tokens, maybe) must not replace it.
+    fn replace_secret(
+        &self,
+        name: &str,
+        before: &ConnectorSecret,
+        after: &ConnectorSecret,
+    ) -> Result<bool, CaptainError> {
+        let _g = lock(&self.files);
+        if self.read_secret(name).as_ref() != Some(before) {
+            return Ok(false);
+        }
+        self.write_secret(name, after)?;
+        Ok(true)
+    }
+
     fn write_secret(&self, name: &str, s: &ConnectorSecret) -> Result<(), CaptainError> {
         let dir = self.secrets_dir();
         std::fs::DirBuilder::new()
@@ -375,7 +406,13 @@ impl Connectors {
         let signed_in = s
             .as_ref()
             .is_some_and(|s| s.access_token.is_some() || s.refresh_token.is_some());
-        let state = if c.last_error.is_some() {
+        // Signed in, but no agent can reach it: the page must not say it is connected.
+        let last_error = if signed_in && (self.port)().is_none() {
+            Some("agents cannot use it: the daemon's local web port is not open (taken by another program, or CAPTAIN_WEB_PORT=off)".to_owned())
+        } else {
+            c.last_error.clone()
+        };
+        let state = if last_error.is_some() {
             "error"
         } else if signed_in {
             "connected"
@@ -389,12 +426,21 @@ impl Connectors {
             auto_approve: c.auto_approve.clone(),
             state,
             expires_at: s.and_then(|s| s.expires_at_ms).map(iso_from_ms),
-            last_error: c.last_error.clone(),
+            last_error,
         }
     }
 
     fn update(&self, name: &str, change: impl FnOnce(&mut Stored)) -> Result<Stored, CaptainError> {
         let _g = lock(&self.files);
+        self.update_held(name, change)
+    }
+
+    /// [`Self::update`] for a caller that holds `files`.
+    fn update_held(
+        &self,
+        name: &str,
+        change: impl FnOnce(&mut Stored),
+    ) -> Result<Stored, CaptainError> {
         let mut all = self.read_raw();
         let cur = all
             .iter_mut()
@@ -410,6 +456,25 @@ impl Connectors {
         if let Err(e) = self.update(name, |c| c.last_error = error) {
             tracing::warn!(connector = name, error = %e.body.message, "could not record connector state");
         }
+    }
+
+    /// Records why a refresh of `before` failed, unless the person signed in again meanwhile
+    /// (false): the old account's failure says nothing about the new sign-in.
+    fn refresh_failed(&self, name: &str, before: &ConnectorSecret, error: String) -> bool {
+        let _g = lock(&self.files);
+        if self.read_secret(name).as_ref() != Some(before) {
+            return false;
+        }
+        if let Err(e) = self.update_held(name, |c| c.last_error = Some(error)) {
+            tracing::warn!(connector = name, error = %e.body.message, "could not record connector state");
+        }
+        true
+    }
+
+    /// It works (again): no error to show, no card to answer.
+    fn works(&self, name: &str) {
+        self.set_error(name, None);
+        self.close_sign_in_card(name, "signed in");
     }
 
     #[must_use]
@@ -476,6 +541,7 @@ impl Connectors {
             return Ok(false);
         }
         self.write_all(all.into_iter().filter(|c| c.name != name).collect())?;
+        self.close_sign_in_card(name, "connector removed");
         let f = self.secret_file(name);
         match std::fs::remove_file(&f) {
             Ok(()) => Ok(true),
@@ -538,7 +604,7 @@ impl Connectors {
                 refresh_token: None,
                 expires_at_ms: None,
             };
-            self.write_secret(name, &s)?;
+            self.save_secret(name, &s)?;
             secret = Some(s);
         }
         let Some(secret) = secret else {
@@ -686,7 +752,7 @@ impl Connectors {
             .exchange_code(&secret, code, &p.verifier, &p.resource, self.clock.now_ms())
             .await?;
         let access = tokens.access_token.clone();
-        self.write_secret(
+        self.save_secret(
             &p.name,
             &ConnectorSecret {
                 access_token: Some(tokens.access_token),
@@ -699,6 +765,7 @@ impl Connectors {
         .map_err(|e| e.body.message)?;
         self.update(&p.name, |x| x.last_error = None)
             .map_err(|e| e.body.message)?;
+        self.close_sign_in_card(&p.name, "signed in");
         tracing::info!(connector = p.name, "connector signed in");
         // Signed in is not the same as usable: Slack refuses apps without MCP access turned on.
         if let Some(refused) = self.handshake(&p.resource, &access).await {
@@ -772,6 +839,20 @@ impl Connectors {
             Arc::clone(r.entry(name.to_owned()).or_default())
         };
         let _one = lock_for_name.lock().await;
+        for _ in 0..3 {
+            if let Some(got) = self.access_once(name, failed).await? {
+                return Ok(got);
+            }
+        }
+        Err("the sign-in keeps changing; try again".into())
+    }
+
+    /// `None`: the person signed in again while this refreshed the old sign-in, so look again.
+    async fn access_once(
+        &self,
+        name: &str,
+        failed: Option<&str>,
+    ) -> Result<Option<(String, String)>, String> {
         let c = self.get(name).map_err(|e| e.body.message)?;
         let mut s = self.read_secret(name).ok_or("not signed in")?;
         let Some(token) = s.access_token.clone() else {
@@ -791,8 +872,12 @@ impl Connectors {
             None => {
                 // Signed in before the URL was kept (TS daemon, earlier Rust): every call so far
                 // trusted connectors.json, so trust it this once and pin it from now on.
+                let before = s.clone();
                 s.resource = Some(c.url.clone());
-                self.write_secret(name, &s).map_err(|e| e.body.message)?;
+                let pinned = self.replace_secret(name, &before, &s);
+                if !pinned.map_err(|e| e.body.message)? {
+                    return Ok(None);
+                }
                 c.url.clone()
             }
         };
@@ -801,29 +886,46 @@ impl Connectors {
             .is_some_and(|at| at - REFRESH_EARLY_MS < self.clock.now_ms());
         let refused = failed.is_some_and(|f| f == token);
         if !stale && !refused {
-            return Ok((token, url));
+            return Ok(Some((token, url)));
         }
         match self.remote.refresh(&s, &url, self.clock.now_ms()).await {
             Ok(t) => {
                 let access = t.access_token.clone();
-                let refresh_token = t.refresh_token.or_else(|| s.refresh_token.clone());
-                self.write_secret(
-                    name,
-                    &ConnectorSecret {
-                        access_token: Some(t.access_token),
-                        refresh_token,
-                        expires_at_ms: t.expires_at_ms,
-                        ..s
-                    },
-                )
-                .map_err(|e| e.body.message)?;
-                if c.last_error.is_some() {
-                    self.set_error(name, None);
+                let next = ConnectorSecret {
+                    access_token: Some(t.access_token),
+                    refresh_token: t.refresh_token.or_else(|| s.refresh_token.clone()),
+                    expires_at_ms: t.expires_at_ms,
+                    ..s.clone()
+                };
+                let kept = self.replace_secret(name, &s, &next);
+                if !kept.map_err(|e| e.body.message)? {
+                    return Ok(None);
                 }
-                Ok((access, url))
+                if c.last_error.is_some() {
+                    self.works(name);
+                }
+                Ok(Some((access, url)))
             }
-            Err(e) => {
-                self.set_error(name, Some(format!("refresh failed: {e}")));
+            Err(TokenError::Refused(e)) => {
+                tracing::warn!(connector = name, error = e, "connector sign-in ended");
+                let ended = sign_in_card::ended(name);
+                if !self.refresh_failed(name, &s, ended.clone()) {
+                    return Ok(None);
+                }
+                // Told once: a card the person closed does not come back with every call.
+                if c.last_error.as_ref() != Some(&ended) {
+                    self.ask_to_sign_in(name);
+                    // Signed in while the card was being made: it has nothing to ask.
+                    if self.read_secret(name).as_ref() != Some(&s) {
+                        self.close_sign_in_card(name, "signed in");
+                    }
+                }
+                Err(ended)
+            }
+            Err(TokenError::Failed(e)) => {
+                if !self.refresh_failed(name, &s, format!("refresh failed: {e}")) {
+                    return Ok(None);
+                }
                 Err(e)
             }
         }

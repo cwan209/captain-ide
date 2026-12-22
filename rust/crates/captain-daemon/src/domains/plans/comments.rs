@@ -23,6 +23,7 @@ use super::planner;
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
 use crate::domains::asks::Asks;
+use crate::domains::code_comments;
 use crate::events::Committed;
 use crate::run_control::short_id;
 use crate::runtime::Runtime;
@@ -34,6 +35,8 @@ const DEFAULT_BATCH_MS: u64 = 8000;
 enum Target {
     Captain,
     Run(String),
+    /// The agent a comment on the diff is for, also after its run ended.
+    Code(String),
 }
 
 impl Target {
@@ -41,6 +44,8 @@ impl Target {
         match self {
             Self::Captain => "captain".into(),
             Self::Run(id) => id.clone(),
+            // Apart from plan comments to the same run: the message says something else.
+            Self::Code(id) => format!("code:{id}"),
         }
     }
 }
@@ -173,6 +178,10 @@ impl CommentRouting {
                     return None;
                 }
                 let payload = j.get("payload")?;
+                // `comment.review` sends those itself, as one message.
+                if payload.pointer("/thread/field").and_then(|f| f.as_str()) == Some("code") {
+                    return None;
+                }
                 let thread_id = payload.get("threadId")?.as_str()?.to_owned();
                 let body = payload
                     .get("comment")
@@ -191,8 +200,10 @@ impl CommentRouting {
     }
 
     fn enqueue(self: &Arc<Self>, item: Item) {
-        let target = match self.target_for(&item.task_id) {
-            Ok(t) => t,
+        let target = match self.target_of(&item) {
+            Ok(Some(t)) => t,
+            // In the brief of the task's next agent.
+            Ok(None) => return,
             Err(err) => {
                 tracing::warn!(thread = item.thread_id, error = %err, "could not route a comment");
                 return;
@@ -216,6 +227,17 @@ impl CommentRouting {
             tokio::time::sleep(wait).await;
             me.send(&key, Some(generation)).await;
         });
+    }
+
+    fn target_of(&self, item: &Item) -> Result<Option<Target>, CaptainError> {
+        let on_code = self.store.query(|c| c.comment_get(&item.thread_id))?;
+        if on_code.is_some_and(|t| t.field == CommentField::Code) {
+            let run = self
+                .store
+                .query(|c| code_comments::agent(c, &item.task_id))?;
+            return Ok(run.map(|r| Target::Code(r.id)));
+        }
+        self.target_for(&item.task_id).map(Some)
     }
 
     fn target_for(&self, task_id: &str) -> Result<Target, CaptainError> {
@@ -258,7 +280,14 @@ impl CommentRouting {
             st.pending.remove(key)
         };
         let Some(batch) = batch else { return };
-        let text = match self.store.query(|c| Ok(message(c, &batch.items))) {
+        let on_code = matches!(batch.target, Target::Code(_));
+        let text = match self.store.query(|c| {
+            Ok(if on_code {
+                code_replies(c, &batch.items)
+            } else {
+                message(c, &batch.items)
+            })
+        }) {
             Ok(Some(t)) => t,
             Ok(None) => return,
             Err(err) => {
@@ -266,24 +295,39 @@ impl CommentRouting {
                 return;
             }
         };
-        self.deliver(&batch.target, key, &text).await;
+        let words: Vec<&str> = batch.items.iter().map(|it| it.body.as_str()).collect();
+        self.deliver(&batch.target, key, &text, &words.join("\n"))
+            .await;
     }
 
-    async fn deliver(&self, target: &Target, key: &str, text: &str) {
+    async fn deliver(&self, target: &Target, key: &str, text: &str, words: &str) {
         let rc = self.rt.run_control();
         let sent = match target {
             Target::Captain => rc.relay_to_captain(text).await,
             Target::Run(id) => rc.send_to_run(id, text, Origin::User).await.map(|_| ()),
+            Target::Code(id) => rc
+                .write_to_agent(id, text, words, Origin::User)
+                .await
+                .map(|_| ()),
         };
         let Err(err) = sent else { return };
         tracing::warn!(to = key, error = %err, "could not deliver plan comments");
         // The run ended between comment and delivery: Captain picks it up instead of nobody.
-        if matches!(target, Target::Run(_))
+        if !matches!(target, Target::Captain)
             && let Err(e) = rc.relay_to_captain(text).await
         {
             tracing::warn!(error = %e, "could not tell Captain about plan comments");
         }
     }
+}
+
+fn code_replies(core: &Core, items: &[Item]) -> Option<String> {
+    let said: Vec<(CommentThread, &str)> = items
+        .iter()
+        .filter_map(|it| Some((core.comment_get(&it.thread_id).ok()??, it.body.as_str())))
+        .collect();
+    let task = core.task_get(&items.first()?.task_id).ok()?.task.task;
+    (!said.is_empty()).then(|| code_comments::message(&task, &said, true))
 }
 
 fn message(core: &Core, items: &[Item]) -> Option<String> {

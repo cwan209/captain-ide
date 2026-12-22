@@ -49,7 +49,7 @@ pub fn view(
                     .on_click(move |_, window, cx| {
                         let text = input.update(cx, |i, cx| i.take(window, cx));
                         page.update(cx, |p, cx| match text {
-                            Some(text) => p.send_input(&text, true, cx),
+                            Some(text) => p.send_input(text, true, window, cx),
                             None => p.say(
                                 t!("先在输入框里写要改什么", "Write what to change in the box first")
                                     .into(),

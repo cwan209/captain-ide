@@ -14,10 +14,12 @@ use super::super::cmd::{GitOptions, git_ok};
 use super::cleanup::refused;
 use super::pin::refs;
 use super::state::is_build_junk;
-use super::{DirtyDir, SubtreeWorktrees, Worktrees, branch_of, internal};
+use super::{DirtyDir, SubtreeWorktrees, Worktrees, internal};
 
 /// Hashing what an agent left (a dataset, a build directory) can outlast the usual limit.
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(300);
+
+const KEPT: &str = "Uncommitted work kept when the task was archived";
 
 #[must_use]
 pub(super) fn saved_ref(task_id: &str) -> String {
@@ -31,7 +33,7 @@ pub struct Saved {
     task_id: String,
 }
 
-enum Snapshot {
+pub(super) enum Snapshot {
     Commit(String),
     /// Work a commit cannot hold: a repository inside the worktree, or a changed submodule.
     Unsaveable,
@@ -51,7 +53,11 @@ impl Worktrees {
             let Some(w) = state.live.iter().find(|w| w.path == d.path) else {
                 continue;
             };
-            match self.snapshot(Path::new(&d.path)).await? {
+            if d.unpushed {
+                unsaveable.push(d.clone());
+                continue;
+            }
+            match self.snapshot(Path::new(&d.path), KEPT).await? {
                 Snapshot::Commit(sha) => snaps.push((w, sha)),
                 Snapshot::Unsaveable => unsaveable.push(d.clone()),
             }
@@ -131,11 +137,16 @@ impl Worktrees {
                 .filter(|f| !f.is_empty())
                 .map(str::to_owned)
                 .collect(),
+            unpushed: false,
         }))
     }
 
     /// Commits the worktree's uncommitted files without touching its index, HEAD or files.
-    async fn snapshot(&self, dir: &Path) -> Result<Snapshot, CaptainError> {
+    pub(super) async fn snapshot(
+        &self,
+        dir: &Path,
+        message: &str,
+    ) -> Result<Snapshot, CaptainError> {
         let args = ["rev-parse", "--path-format=absolute", "--git-path", "index"];
         let index = self.g(dir, &args).await?;
         let tmp = tempfile::tempdir().map_err(|e| internal(format!("temporary directory: {e}")))?;
@@ -191,7 +202,7 @@ impl Worktrees {
             "-p",
             "HEAD",
             "-m",
-            "Uncommitted work kept when the task was archived",
+            message,
         ])
         .await?;
         Ok(Snapshot::Commit(sha))
@@ -259,10 +270,7 @@ impl Worktrees {
         let Some(sha) = self.saved_sha(repo, task_id).await else {
             return Ok(());
         };
-        let short = sha.get(..8).unwrap_or(&sha);
-        let branch = format!("{}-saved-{short}", branch_of(task_id));
-        self.g(repo, &["update-ref", &format!("refs/heads/{branch}"), &sha])
-            .await?;
+        let branch = self.keep_on_branch(task_id, repo, &sha).await?;
         self.drop_saved(repo, task_id).await;
         tracing::warn!(task_id, branch, "uncommitted work moved to a branch");
         let log = LogParams {

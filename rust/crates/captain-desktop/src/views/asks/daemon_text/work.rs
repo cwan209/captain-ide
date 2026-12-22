@@ -19,6 +19,8 @@ const PASSED: &str = " passed verification. ";
 const PUSH: &str = "Could not push ";
 const NO_PR: &str = ", but gh could not open a PR: ";
 const NO_HOST: &str = "There is no PR host, so Captain ";
+const REWRITTEN: &str = " was rewritten while the task ran.";
+const BACK: &str = "merging would bring them back: ";
 const ALSO_ADDS: &str = "that this work also adds: ";
 const SAME_LINES: &str = "that landed there first: conflicts in ";
 const TOGETHER: &str = "together with the other work that landed there first, `";
@@ -156,6 +158,14 @@ fn delivery(rest: &str) -> Option<Said> {
             .split_once("git -C ")
             .map(|(_, c)| format!("\ngit -C {c}"))
             .unwrap_or_default();
+        // Files the merge would replace, on whichever card: git may not ask first.
+        let mine = between(why, ALSO_ADDS, ". Move them away");
+        let warn = mine.map_or_else(String::new, |files| {
+            tf!(
+                "仓库目录里还有没进 git 的文件会被合并覆盖，先把它们移走：{files}。",
+                " Merging would also replace files of yours that are not in git, so move them away first: {files}."
+            )
+        });
         // "the work is on the branch …" comes after what went wrong.
         let what = why.split_once(KEPT).map_or(why, |(w, _)| w);
         // First: what the command printed may hold any of the other markers.
@@ -165,17 +175,34 @@ fn delivery(rest: &str) -> Option<Said> {
                 "任务做完了，单独检查也通过，但和先合入主分支的改动放在一起后，`{command}` 不通过，所以没有合入。重新打开任务，写清楚怎么处理。\n```\n{output}\n```",
                 "The work is done and passed on its own, but together with what landed first `{command}` fails, so it is not merged. Reopen the task and say what to do.\n```\n{output}\n```"
             )
+        } else if let Some((_, back)) = what
+            .contains(REWRITTEN)
+            .then(|| what.split_once(BACK))
+            .flatten()
+        {
+            let back = bullets(back.trim_end_matches('.'));
+            if by_hand.is_empty() {
+                tf!(
+                    "任务做完了，但它跑着的时候主分支被改写了。任务的分支上还有主分支已经去掉的提交，合并会把它们带回来，所以没有合入：\n{back}\nCaptain 分不清哪些是任务自己的提交，需要你手动把它们挑到主分支上。",
+                    "The work is done, but the main branch was rewritten while the task ran. The task's branch still has commits that were taken out, and merging would bring them back, so it is not merged:\n{back}\nCaptain cannot tell the task's own commits apart, so pick them onto the main branch by hand."
+                )
+            } else {
+                tf!(
+                    "任务做完了，但它跑着的时候主分支被改写了。任务的分支上还有主分支已经去掉的提交，合并会把它们带回来，所以没有合入：\n{back}\n只合入任务自己的提交，运行：{by_hand}",
+                    "The work is done, but the main branch was rewritten while the task ran. The task's branch still has commits that were taken out, and merging would bring them back, so it is not merged:\n{back}\nTo land only the task's own commits, run:{by_hand}"
+                )
+            }
         } else if what.contains("has uncommitted changes") {
             tf!(
-                "任务做完了，但仓库里有你没提交的改动，Captain 不会碰它们，所以没有合并。先提交或 stash，再运行：{by_hand}",
-                "The work is done, but the repository has uncommitted changes, which Captain never touches, so it is not merged. Commit or stash them, then run:{by_hand}"
+                "任务做完了，但仓库里有你没提交的改动，Captain 不会碰它们，所以没有合并。{warn}先提交或 stash，再运行：{by_hand}",
+                "The work is done, but the repository has uncommitted changes, which Captain never touches, so it is not merged.{warn} Commit or stash them, then run:{by_hand}"
             )
         } else if what.contains("is on ") {
             tf!(
-                "任务做完了，但仓库现在不在主分支上，Captain 没有合并。可以自己运行：{by_hand}",
-                "The work is done, but the repository is not on its main branch, so Captain did not merge it. To merge it yourself, run:{by_hand}"
+                "任务做完了，但仓库现在不在主分支上，Captain 没有合并。{warn}可以自己运行：{by_hand}",
+                "The work is done, but the repository is not on its main branch, so Captain did not merge it.{warn} To merge it yourself, run:{by_hand}"
             )
-        } else if let Some(files) = between(why, ALSO_ADDS, ". Move them away") {
+        } else if let Some(files) = mine {
             tf!(
                 "任务做完了，但仓库目录里有些没进 git 的文件，和任务新加的文件重名：{files}。先把它们移走，再运行：{by_hand}",
                 "The work is done, but the repository has files that are not in git and that the work also adds: {files}. Move them away, then run:{by_hand}"

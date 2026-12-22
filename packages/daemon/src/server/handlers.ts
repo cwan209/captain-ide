@@ -110,6 +110,8 @@ export const PENDING: readonly MethodName[] = [
   'captain.recall',
   // A worker's own PR (1.40) is Rust only.
   'task.openPr',
+  // Comments on a diff (1.42) are Rust only.
+  'comment.review',
 ];
 
 export interface HandlerDeps {

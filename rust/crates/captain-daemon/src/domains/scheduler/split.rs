@@ -23,13 +23,20 @@ pub(super) fn split_while_working(
     nodes: &HashMap<String, TaskNode>,
     active: &[RunRecord],
 ) -> Vec<(String, String)> {
+    let open = |id: &str| {
+        nodes.values().any(|n| {
+            n.task.parent_id.as_deref() == Some(id)
+                && n.task.archived_at.is_none()
+                && !matches!(n.task.intent, TaskIntent::Done | TaskIntent::Cancelled)
+        })
+    };
     active
         .iter()
         .filter(|r| r.run.role == RunRole::Worker && r.run.trial_id.is_none())
         .filter_map(|r| Some((r.run.task_id.clone()?, r.run.id.clone())))
         .filter(|(id, _)| {
             nodes.get(id).is_some_and(|n| {
-                n.child_count > 0 && matches!(n.task.intent, TaskIntent::Todo | TaskIntent::Blocked)
+                matches!(n.task.intent, TaskIntent::Todo | TaskIntent::Blocked) && open(id)
             })
         })
         .collect()
@@ -145,6 +152,11 @@ mod tests {
         let found = super::split_while_working(&nodes, &active);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].0, a);
+        // D14: with its subtasks finished, the worker is there for a merge conflict.
+        crate::testkit::set_intent(&h.store, &a1, captain_core::TaskIntent::Done);
+        let nodes = h.store.query(captain_core::Core::task_nodes).unwrap();
+        assert!(super::split_while_working(&nodes, &active).is_empty());
+        crate::testkit::set_intent(&h.store, &a1, captain_core::TaskIntent::Todo);
         // No worktree to measure: the worker is kept, and the decision is made once.
         s.settle_splits().await;
         assert!(s.lock().split_seen.contains(&found[0].1));

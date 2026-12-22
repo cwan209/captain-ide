@@ -187,6 +187,12 @@ pub fn review_bar(
         Draft::Ready { subtasks, review } => ready_line(*subtasks, *review),
         other => moving_line(other)?,
     };
+    // Black asks for the person: not while the line says the plan is still being worked on.
+    let button = if matches!(state, Draft::Ready { .. }) {
+        parts::primary("task-plan-review", t!("审阅计划", "Review plan"))
+    } else {
+        parts::secondary("task-plan-review", t!("看计划", "See the plan"), cx)
+    };
     Some(
         h_flex()
             .id("term-draft-bar")
@@ -204,11 +210,7 @@ pub fn review_bar(
                     .text_color(Tone::Muted.hsla(cx))
                     .child(line),
             )
-            .child(
-                parts::primary("task-plan-review", t!("审阅计划", "Review plan"))
-                    .xsmall()
-                    .on_click(move |_, _, cx| on_review(cx)),
-            )
+            .child(button.xsmall().on_click(move |_, _, cx| on_review(cx)))
             .into_any_element(),
     )
 }

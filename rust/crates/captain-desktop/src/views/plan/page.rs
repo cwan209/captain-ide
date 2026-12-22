@@ -27,11 +27,13 @@ use super::table::ops::Edit;
 use super::table::{TableEvent, TaskTable};
 use crate::app::nav;
 use crate::store::Store;
+use crate::store::live::Reply;
 use crate::ui::diagram::with_diagrams;
 use crate::ui::menu::{Menu, MenuExt as _};
 use crate::ui::tone::Tone;
 use crate::ui::typing::sends;
 use crate::views::asks::view::Cards;
+use crate::views::problem::was_offline;
 use crate::{t, tf};
 
 /// How long a notice that something worked stays up.
@@ -64,6 +66,8 @@ pub struct PlanPage {
     pub(super) notice: Option<(String, bool)>,
     /// Bumped by every notice, so a fading one only clears itself if nothing replaced it.
     said: u64,
+    /// A box's text is on its way to the daemon; it leaves the box when that worked.
+    pub(super) sending: Option<Draft>,
     pub(super) source: bool,
     /// The person opened the folded brief (`fold.rs`).
     unfolded: bool,
@@ -108,10 +112,7 @@ impl PlanPage {
             }
         });
         let pop_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t!(
-                "写评论或回复，Enter 发送，Esc 关掉",
-                "Write a comment or reply; Enter sends, Esc closes"
-            ))
+            InputState::new(window, cx).placeholder(t!("写评论，回车发送", "Comment, Enter sends"))
         });
         let pop_enter = cx.subscribe_in(
             &pop_input,
@@ -157,6 +158,7 @@ impl PlanPage {
             down_at: None,
             notice: None,
             said: 0,
+            sending: None,
             source: false,
             unfolded: false,
             folded: None,
@@ -187,11 +189,14 @@ impl PlanPage {
 
     /// Reads the tree again when the store's state moved, as the TUI's `Feed` does.
     fn sync(&mut self, cx: &mut Context<Self>) {
+        if self.store.read(cx).data().connected {
+            self.notice.take_if(|(text, _)| was_offline(text));
+        }
         let (root, bumps) = {
             let d = self.store.read(cx).data();
             (
                 d.root_of(&self.task).to_owned(),
-                d.bumps.values().sum::<u64>(),
+                d.connects + d.bumps.values().sum::<u64>(),
             )
         };
         if self.seen.as_ref() == Some(&(root.clone(), bumps)) {
@@ -345,21 +350,24 @@ impl PlanPage {
             .call(a.call.method, &a.call.params, &opts, cx);
         cx.spawn(async move |this, cx| {
             let r = reply.await;
-            let _ = this.update(cx, |p, cx| {
-                p.say(
-                    match &r {
-                        Ok(_) => (a.ok.clone(), false),
-                        Err(e) => (refusal(&a, e), true),
-                    },
-                    cx,
-                );
-                // A fake or slow store may not bump: read again so the page shows the result.
-                p.seen = None;
-                p.sync(cx);
-                cx.notify();
-            });
+            let _ = this.update(cx, |p, cx| p.ran(&a, &r, cx));
         })
         .detach();
+    }
+
+    /// Says how an action went and reads the page again.
+    pub(super) fn ran(&mut self, a: &Action, r: &Reply, cx: &mut Context<Self>) {
+        self.say(
+            match r {
+                Ok(_) => (a.ok.clone(), false),
+                Err(e) => (refusal(a, e), true),
+            },
+            cx,
+        );
+        // A fake or slow store may not bump: read again so the page shows the result.
+        self.seen = None;
+        self.sync(cx);
+        cx.notify();
     }
 
     /// Sends a task table edit's calls one after another, stopping at the first refusal. A refusal

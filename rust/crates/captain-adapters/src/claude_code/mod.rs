@@ -3,6 +3,8 @@
 pub mod approval;
 pub mod context_log;
 mod gh_read;
+mod input;
+mod jq_read;
 pub mod launch;
 pub mod models;
 mod read_only;
@@ -38,18 +40,12 @@ pub fn strip_controls(text: &str) -> String {
 
 /// Typed as one paste, so newlines in the text don't submit early; `\r` then submits it.
 ///
-/// Claude runs input that starts with `!` as a shell command, outside any sandbox: a message that
-/// began with an image (`![…](…)`) was executed instead of read (Mac mini 12/22, 2.1.354). A line
-/// break in front keeps it a message; [`recall::unwrap_paste`] takes it off again.
+/// What Claude would run rather than read is guarded first (`input.rs`); [`recall::unwrap_paste`]
+/// takes the guard off again.
 #[must_use]
 pub fn bracketed_paste(text: &str) -> String {
-    let text = strip_controls(text);
-    let guard = if text.trim_start().starts_with('!') {
-        "\n"
-    } else {
-        ""
-    };
-    format!("\u{1b}[200~{guard}{text}\u{1b}[201~\r")
+    let text = input::typed(&strip_controls(text));
+    format!("\u{1b}[200~{text}\u{1b}[201~\r")
 }
 
 /// Claude frames an inbox message as a peer's and suggests replying with `SendMessage`, which no
@@ -187,12 +183,22 @@ impl Adapter for ClaudeCode {
         recall::box_has_text(screen)
     }
 
-    fn asks_only_to_read(&self, signal: &str, payload: &serde_json::Value) -> bool {
+    fn asks_only_to_read(
+        &self,
+        signal: &str,
+        payload: &serde_json::Value,
+        captain_home: &std::path::Path,
+    ) -> bool {
+        let input = payload.get("tool_input");
+        let cwd = payload.get("cwd").and_then(|c| c.as_str());
         signal == "PermissionRequest"
             && payload
                 .get("tool_name")
                 .and_then(|t| t.as_str())
-                .is_some_and(|tool| read_only::only_reads(tool, payload.get("tool_input")))
+                .is_some_and(|tool| {
+                    read_only::only_reads(tool, input)
+                        && !read_only::opens_captain_files(tool, input, cwd, captain_home)
+                })
     }
 
     fn exact_call(&self, signal: &str, payload: &serde_json::Value) -> Option<String> {

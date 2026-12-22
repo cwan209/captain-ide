@@ -210,7 +210,9 @@ pub fn apply(
 ) -> RunPolicy {
     let mut servers: Map<String, Value> = Map::new();
     let mut auto: BTreeMap<String, AutoApprove> = BTreeMap::new();
-    if let Some(p) = proxy {
+    // A trial variant reaches nothing outside its worktree (§21.2): several of them do the same
+    // task, so anything one did out there would be done once per variant.
+    if let Some(p) = proxy.filter(|_| !trial) {
         let via = p.servers_for(role, run_token);
         let names: Vec<String> = via.keys().cloned().collect();
         for (n, tools) in p.auto_approve_for(&names) {
@@ -219,6 +221,7 @@ pub fn apply(
         servers.extend(via);
     }
     if let Some(m) = &cfg.mcp
+        && !trial
         && let Ok(re) = Regex::new(r"\{\{secret:([A-Za-z0-9_-]+)\}\}")
     {
         let secrets = home.join("secrets");
@@ -254,7 +257,6 @@ pub fn apply(
         policy.mcp_auto_approve = Some(a);
     }
     policy.load_user_settings = Some(cfg.load_user_settings);
-    // A trial variant reaches nothing outside its worktree (§21.2): the person's MCP tools can.
     let user_mcp = cfg.user_mcp && !trial;
     policy.no_user_mcp = Some(!user_mcp);
     policy.claude_ai_connectors = Some(user_mcp);
@@ -352,6 +354,18 @@ mod tests {
         assert_eq!(a["jira"], AutoApprove::Tools(vec!["search".into()]));
         assert_eq!(p.load_user_settings, Some(true));
         assert_eq!(p.permission_mode, Some(PermissionMode::Auto));
+
+        // A trial variant gets none of them (§21.2).
+        let p = apply(
+            RunPolicy::default(),
+            &cfg,
+            home.path(),
+            RunRole::Worker,
+            "T",
+            Some(&proxy),
+            true,
+        );
+        assert!(p.mcp_servers.is_none() && p.mcp_auto_approve.is_none());
 
         // Another role gets none of them.
         let p = apply(

@@ -4,6 +4,7 @@
 
 pub mod defaults;
 pub mod github_pr;
+mod known;
 pub mod pr_status;
 pub mod scheduler;
 pub mod service;
@@ -33,6 +34,9 @@ pub struct Change {
     pub observation_key: String,
     pub summary: String,
     pub data: Map<String, Value>,
+    /// History of an item only now followed: remembered, not reported.
+    #[serde(skip)]
+    pub old: bool,
 }
 
 /// One item a poll returned.
@@ -209,7 +213,7 @@ impl WatchDomains {
             let v = Arc::clone(&tasks.verify);
             let f: VerifyFn = Arc::new(move |task_id| {
                 let v = Arc::clone(&v);
-                Box::pin(async move { v.verify(&task_id, None, None).await.map(|_| ()) })
+                Box::pin(async move { v.verify_or_tell(&task_id).await.map(|_| ()) })
             });
             f
         });

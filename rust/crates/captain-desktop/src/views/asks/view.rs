@@ -36,6 +36,8 @@ struct Typing {
     ask_id: String,
     kind: TextKind,
     state: Entity<InputState>,
+    /// Sent and not answered yet: the box stays until it went through.
+    sending: bool,
     _sub: Subscription,
 }
 
@@ -136,7 +138,7 @@ impl Cards {
                 .test_support()
                 .flex_none()
                 // The terminal under it stays readable when a card is long.
-                .max_h(relative(0.45))
+                .max_h(relative(if me.unfolded.is_empty() { 0.45 } else { 0.6 }))
                 .overflow_y_scroll()
                 .p_2()
                 .child(this.clone())
@@ -147,7 +149,7 @@ impl Cards {
     /// Runs what a button does.
     pub fn act(&mut self, c: &Card, act: &Act, window: &mut Window, cx: &mut Context<Self>) {
         match act {
-            Act::Call(send) => self.send(send.clone(), None, cx),
+            Act::Call(send) => self.send(send.clone(), None, None, cx),
             Act::Text(kind) => self.open_input(&c.ask_id, *kind, window, cx),
             Act::TakeOver { run, task } => {
                 let send = Send {
@@ -159,7 +161,7 @@ impl Cards {
                     ),
                 };
                 // The dialog waits in the agent's terminal, on its task page.
-                self.send(send, Some(Route::task(task.clone())), cx);
+                self.send(send, Some(Route::task(task.clone())), None, cx);
             }
             Act::OpenPlan(task) => nav::go(
                 Route::Task {
@@ -174,7 +176,7 @@ impl Cards {
 
     fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let m = &ev.keystroke.modifiers;
-        if m.control || m.alt || m.platform || m.function || self.typing.is_some() {
+        if m.control || m.alt || m.platform || m.function || self.typing_shown(cx).is_some() {
             return;
         }
         // Holding a letter down is one press: its repeat must not confirm the first.
@@ -239,7 +241,14 @@ impl Cards {
         ))
     }
 
-    fn send(&mut self, send: Send, then: Option<Route>, cx: &mut Context<Self>) {
+    /// `typed`: the card whose box holds the words sent; the box closes once they went through.
+    fn send(
+        &mut self,
+        send: Send,
+        then: Option<Route>,
+        typed: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let opts = CallOptions {
             confirmed: send.call.confirmed,
             ..CallOptions::default()
@@ -257,6 +266,18 @@ impl Cards {
                     Ok(_) => (tf!("{}：已发出", "{}: sent", send.label), false),
                     Err(e) => (failed(&send.label, e), true),
                 });
+                if let Some(ask) = typed
+                    && let Some(t) = this
+                        .typing
+                        .as_mut()
+                        .filter(|t| t.sending && t.ask_id == ask)
+                {
+                    // Refused or not connected: the words stay to be sent again (12/22).
+                    t.sending = false;
+                    if reply.is_ok() {
+                        this.typing = None;
+                    }
+                }
                 if reply.is_ok()
                     && let Some(to) = then
                 {
@@ -308,15 +329,17 @@ impl Cards {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The same button again: back to the box, with what is in it.
+        if let Some(t) = self.typing.as_ref()
+            && t.ask_id == ask_id
+            && t.kind == kind
+        {
+            window.focus(&t.state.read(cx).focus_handle(cx), cx);
+            return;
+        }
         let hint = match kind {
-            TextKind::Deny => t!(
-                "为什么拒绝（可以不写），回车发出，Esc 取消",
-                "Why deny (optional); Enter sends, Esc cancels"
-            ),
-            TextKind::Answer => t!(
-                "你的回答，回车发出，Esc 取消",
-                "Your answer; Enter sends, Esc cancels"
-            ),
+            TextKind::Deny => t!("理由（可以不写）", "Reason (optional)"),
+            TextKind::Answer => t!("你的回答", "Your answer"),
         };
         let state = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
         let sub = cx.subscribe_in(
@@ -334,19 +357,24 @@ impl Cards {
             ask_id: ask_id.to_owned(),
             kind,
             state,
+            sending: false,
             _sub: sub,
         });
         cx.notify();
     }
 
-    /// Sends what was typed under the open card (an empty answer sends nothing).
+    /// Sends what was typed under the open card (an empty answer only closes the box).
     pub fn submit(&mut self, text: &str, cx: &mut Context<Self>) {
-        let Some(t) = self.typing.take() else {
+        let Some(t) = self.typing.as_mut().filter(|t| !t.sending) else {
             return;
         };
-        let send = card::submit(self.store.read(cx).data(), &t.ask_id, t.kind, text);
-        if let Some(send) = send {
-            self.send(send, None, cx);
+        match card::submit(self.store.read(cx).data(), &t.ask_id, t.kind, text) {
+            Some(send) => {
+                t.sending = true;
+                let ask = t.ask_id.clone();
+                self.send(send, None, Some(ask), cx);
+            }
+            None => self.typing = None,
         }
         cx.notify();
     }
@@ -354,9 +382,18 @@ impl Cards {
     /// An answer or a reason is written under a card and not sent.
     #[must_use]
     pub fn unsent(&self, cx: &App) -> bool {
-        self.typing
-            .as_ref()
+        self.typing_shown(cx)
             .is_some_and(|t| !t.state.read(cx).value().trim().is_empty())
+    }
+
+    /// The open box, unless its card is gone: answered elsewhere, it takes the box off the screen,
+    /// which must not hold back the keys.
+    fn typing_shown(&self, cx: &App) -> Option<&Typing> {
+        let t = self.typing.as_ref()?;
+        self.cards(cx)
+            .iter()
+            .any(|c| c.ask_id == t.ask_id)
+            .then_some(t)
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
@@ -625,11 +662,7 @@ impl Focusable for Cards {
 fn key_hint(id: &str, again: Option<String>, cx: &mut Context<Cards>) -> impl IntoElement {
     let armed = again.is_some();
     let text = again.unwrap_or_else(|| {
-        t!(
-            "按键作用在这张卡 · ] 换下一张",
-            "Keys act on this card · ] next card"
-        )
-        .to_owned()
+        t!("按键作用在这张卡 · ] 换下一张", "Keys act here · ] next").to_owned()
     });
     div()
         .id(SharedString::from(format!("ask-{id}-current")))

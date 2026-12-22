@@ -8,6 +8,9 @@ use gpui_kit::{AnyElement, Context, SharedString, div, px};
 use super::TermPane;
 use crate::ui::tone::Tone;
 
+/// The strip's height, which an ended screen leaves free.
+pub(super) const STRIP_H: f32 = 25.;
+
 impl TermPane {
     /// A line along the bottom of the pane while there is something to say; neutral colours,
     /// because a lost connection or an ended run is information, not something the person owes.
@@ -29,6 +32,7 @@ impl TermPane {
                 .bottom(px(0.))
                 .left(px(0.))
                 .right(px(0.))
+                .h(px(STRIP_H))
                 .px(px(8.))
                 .py(px(2.))
                 .text_xs()

@@ -400,10 +400,10 @@ impl Core {
             let threads: Vec<String> = open
                 .iter()
                 .map(|t| {
-                    let on = if t.field == CommentField::Node {
-                        "the task".to_owned()
-                    } else {
-                        format!("{}: \"{}\"", t.field, t.quote)
+                    let on = match (&t.code, t.field) {
+                        (Some(at), _) => format!("the diff, {at}: `{}`", t.quote),
+                        (None, CommentField::Node) => "the task".to_owned(),
+                        (None, field) => format!("{field}: \"{}\"", t.quote),
                     };
                     let mut lines = vec![format!("- {} on {on}", t.id)];
                     lines.extend(

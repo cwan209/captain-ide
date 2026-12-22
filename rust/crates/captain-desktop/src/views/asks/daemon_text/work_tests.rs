@@ -109,9 +109,18 @@ fn the_cards_read_well() {
             ask(
                 "event",
                 None,
-                "Task t_1 \"Add login\" passed verification. There is no PR host, so Captain merges finished work into main itself, but /w/app has files that are not in git and that this work also adds: notes.txt, b.txt. Move them away first. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. Then run: git -C /w/app merge --no-edit captain/t_1",
+                "Task t_1 \"Add login\" passed verification. There is no PR host, so Captain merges finished work into main itself, but Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. /w/app has files that are not in git and that this work also adds: notes.txt, .env. Move them away first, or merging replaces them for good. Then run: git -C /w/app merge --no-edit captain/t_1",
             ),
-            "notes.txt, b.txt",
+            "notes.txt, .env",
+            Next::OpenTask,
+        ),
+        (
+            ask(
+                "event",
+                None,
+                "Task t_1 \"Add login\" passed verification. There is no PR host, so Captain merges finished work into main itself, but /w/app has uncommitted changes, which Captain never touches. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. /w/app has files that are not in git and that this work also adds: notes.txt, .env. Move them away first, or merging replaces them for good. Commit or stash your changes, then run: git -C /w/app merge --no-edit captain/t_1",
+            ),
+            "notes.txt, .env",
             Next::OpenTask,
         ),
         (
@@ -139,6 +148,24 @@ fn the_cards_read_well() {
                 "Task t_1 \"Add login\" passed verification. There is no PR host, so Captain merges finished work into main itself, but main kept getting new commits while Captain was merging. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. To merge it: git -C /w/app merge --no-edit captain/t_1",
             ),
             "\ngit -C /w/app merge --no-edit captain/t_1",
+            Next::OpenTask,
+        ),
+        (
+            ask(
+                "event",
+                None,
+                "Task t_1 \"Add login\" passed verification. There is no PR host, so Captain merges finished work into main itself, but main was rewritten while the task ran. Its branch still has commits that are no longer in main, and merging would bring them back: 1a2b3c4 \"Add keys\", 5d6e7f8 \"wip is on fire\". Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. To land only the task's own commits, run: git -C /h/worktrees/t_1 rebase --onto main 5d6e7f8 && git -C /w/app switch main && git -C /w/app merge --ff-only --no-overwrite-ignore captain/t_1",
+            ),
+            "- 5d6e7f8 \"wip is on fire\"\n",
+            Next::OpenTask,
+        ),
+        (
+            ask(
+                "event",
+                None,
+                "Task t_1 \"Add login\" passed verification. There is no PR host, so Captain merges finished work into main itself, but main was rewritten while the task ran. Its branch still has commits that are no longer in main, and merging would bring them back: 1a2b3c4 \"Add keys\", 5d6e7f8 \"wip is on fire\". Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. Captain cannot tell the task's own commits apart here: pick them onto main by hand.",
+            ),
+            "- 1a2b3c4 \"Add keys\"\n",
             Next::OpenTask,
         ),
         (
@@ -186,6 +213,7 @@ fn the_daemon_still_writes_every_marker() {
             "git/ship/landing.rs",
             &[SAME_LINES, TOGETHER, "` fails.", AGENT_TRIED, OUTPUT.trim()],
         ),
+        ("git/ship/rewritten.rs", &[REWRITTEN, BACK]),
         ("subscriptions/pr_links.rs", &[PR_CLOSED]),
     ]);
 }

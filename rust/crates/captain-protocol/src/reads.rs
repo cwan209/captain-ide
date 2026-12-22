@@ -5,18 +5,34 @@
 //! A hook sees a tool's name and arguments, never the annotations its server gives it, so the name
 //! decides, and for a database tool the statement. What cannot be told apart from a write is one.
 
+mod args;
 mod sql;
 
 use serde_json::Value;
 
-/// Verbs of a call that only reads.
-const READ: &str = "\
-    get list search read fetch query find describe view lookup show count browse inspect check \
-    status whoami info preview";
-
-/// Read verbs that, first in a name, make what follows the thing read: `get_comment`.
+/// Verbs that, first in a name, make what follows the thing read: `get_comment`.
 const LEADS: &str = "\
     get list search read fetch query find describe lookup show";
+
+/// Verbs that read too, but say less: not with a word that can be a write.
+const SOFT_LEADS: &str = "view count browse inspect check preview";
+
+/// Products and servers that put their own name before the verb: `slack_read_channel`. Any other
+/// word there may be the verb itself, so the call is not known to read.
+const SERVICES: &str = "\
+    ai api asana atlassian aws azure bigquery bitbucket browser calendar captain claude compass \
+    confluence context7 datadog db discord docker docs drive figma gcp git github gitlab gmail \
+    google grafana hub hubspot intercom jira k8s kubernetes linear mcp memory microsoft mongo \
+    mongodb mysql neo4j notion onedrive outlook playwright postgres redis salesforce sentry \
+    sharepoint sheets slack slides snowflake spotify sqlite stripe supabase teams trello wiki \
+    zendesk";
+
+/// Things that come before the verb in servers that name tools the other way round:
+/// `pull_request_read`, `channels_list`.
+const NOUNS: &str = "issue pull request user users channels conversations";
+
+/// What may follow "and" or "or" in the name of a read; another verb may not.
+const JOINED: &str = "private public key keys id ids name names approvers";
 
 /// Words that say a call changes something; they win over a read verb (`get_or_create`).
 const WRITE: &str = "\
@@ -36,10 +52,28 @@ const WRITE_OR_NOUN: &str = "\
 /// A call that hands over a secret is no plain read: the person still decides.
 const SECRET: &str = "\
     secret secrets password passwords passcode credential credentials token tokens otp apikey \
-    apikeys";
+    apikeys cookie cookies localstorage sessionstorage dsn connectionstring connectionstrings \
+    keychain jwt env dotenv kubeconfig";
 
-/// Words of a tool that runs a statement given to it.
-const STATEMENT: &str = "sql query queries statement";
+/// The same, said in two words: `get_connection_string`, `getLocalStorage`.
+const SECRET_PAIRS: [(&str, &str); 16] = [
+    ("connection", "string"),
+    ("connection", "strings"),
+    ("connection", "uri"),
+    ("connection", "url"),
+    ("database", "url"),
+    ("local", "storage"),
+    ("session", "storage"),
+    ("storage", "state"),
+    ("environment", "variable"),
+    ("environment", "variables"),
+    ("api", "key"),
+    ("api", "keys"),
+    ("private", "key"),
+    ("private", "keys"),
+    ("access", "key"),
+    ("access", "keys"),
+];
 
 /// Longer than any address a person would call a lookup; past it, it may be carrying data out.
 const MAX_URL: usize = 512;
@@ -76,28 +110,23 @@ pub fn plain_url(url: &str) -> bool {
     url.len() <= MAX_URL && host.is_some_and(|h| !h.is_empty() && !h.contains('@'))
 }
 
-/// Whether an MCP tool, by the name its server gives it, only reads when called with `args`.
+/// Whether an MCP tool, by the name its server gives it, only reads when called with `args`. What
+/// neither the name nor the arguments make plain is not a read.
 #[must_use]
 pub fn mcp_reads(tool: &str, args: Option<&Value>) -> bool {
     let words = words(tool);
     let any = |list: &str| words.iter().any(|w| listed(list, w));
-    if any(SECRET) {
+    if hands_over_a_secret(&words) || args::asks_for_a_change(args) {
         return false;
     }
-    let mut statements = Vec::new();
-    if any(STATEMENT) {
-        strings(args, &mut statements);
-        statements.retain(|s| sql::is_statement(s));
-    }
-    // An argument called `sql` is one even when it does not look like it.
-    named_sql(args, &mut statements);
-    if !statements.iter().all(|s| sql::only_reads(s)) {
-        return false;
-    }
+    let statements = match args::statements(&words, args) {
+        args::Statements::Unclear => return false,
+        args::Statements::Read(n) => n,
+    };
     // `execute_sql` and `run_query` do what their statement does, and nothing else.
-    let runs_it = !statements.is_empty()
-        && any(STATEMENT)
-        && !stores_result(args)
+    let runs_it = statements > 0
+        && any(args::STATEMENT)
+        && !args::stores_result(args)
         && words.iter().all(|w| {
             let w = w.as_str();
             matches!(w, "execute" | "exec" | "run")
@@ -106,54 +135,43 @@ pub fn mcp_reads(tool: &str, args: Option<&Value>) -> bool {
     runs_it || name_reads(&words)
 }
 
+fn hands_over_a_secret(words: &[String]) -> bool {
+    words.iter().any(|w| listed(SECRET, w))
+        || words.windows(2).any(|two| {
+            SECRET_PAIRS
+                .iter()
+                .any(|(a, b)| two[0] == *a && two[1] == *b)
+        })
+}
+
+/// A name reads when its verb does and stands where the verb goes: first, after the product's own
+/// name at most. A read word anywhere else says nothing about what the call does.
 fn name_reads(words: &[String]) -> bool {
     let has = |list: &str| words.iter().any(|w| listed(list, w));
-    if !has(READ) || has(WRITE) {
+    if has(WRITE) || !joins_only_things(words) {
         return false;
     }
-    let verb = words
+    let rest: Vec<&str> = words
         .iter()
         .map(String::as_str)
-        .find(|w| listed(READ, w) || listed(WRITE_OR_NOUN, w));
-    !has(WRITE_OR_NOUN) || (verb.is_some_and(|v| listed(LEADS, v)) && !has("and or then"))
-}
-
-/// Every string in `v`, however deep: servers name their statement argument as they like.
-fn strings<'a>(v: Option<&'a Value>, out: &mut Vec<&'a str>) {
-    match v {
-        Some(Value::String(s)) => out.push(s),
-        Some(Value::Array(a)) => a.iter().for_each(|x| strings(Some(x), out)),
-        Some(Value::Object(o)) => o.values().for_each(|x| strings(Some(x), out)),
-        _ => {}
-    }
-}
-
-/// An argument that says where to keep what the statement returns (`destinationTable`).
-fn stores_result(v: Option<&Value>) -> bool {
-    const PLACES: &str = "destination target write save file path create";
-    match v {
-        Some(Value::Array(a)) => a.iter().any(|x| stores_result(Some(x))),
-        Some(Value::Object(o)) => o
-            .iter()
-            .any(|(key, x)| words(key).iter().any(|w| listed(PLACES, w)) || stores_result(Some(x))),
+        .skip_while(|w| listed(SERVICES, w))
+        .collect();
+    match rest.as_slice() {
+        ["whoami" | "status" | "info"] | ["user", "info"] => true,
+        [lead, ..] if listed(LEADS, lead) => true,
+        ["check", "in" | "out" | "off", ..] => false,
+        [lead, ..] if listed(SOFT_LEADS, lead) => !has(WRITE_OR_NOUN),
+        [things @ .., "read" | "list" | "search"] => things.iter().all(|w| listed(NOUNS, w)),
         _ => false,
     }
 }
 
-fn named_sql<'a>(v: Option<&'a Value>, out: &mut Vec<&'a str>) {
-    match v {
-        Some(Value::Array(a)) => a.iter().for_each(|x| named_sql(Some(x), out)),
-        Some(Value::Object(o)) => {
-            for (key, x) in o {
-                if words(key).iter().any(|w| w == "sql") {
-                    strings(Some(x), out);
-                } else {
-                    named_sql(Some(x), out);
-                }
-            }
-        }
-        _ => {}
-    }
+/// `get_benefits_and_approvers`, not `list_and_ban`.
+fn joins_only_things(words: &[String]) -> bool {
+    words.iter().enumerate().all(|(i, w)| {
+        !matches!(w.as_str(), "and" | "or" | "then")
+            || words.get(i + 1).is_some_and(|next| listed(JOINED, next))
+    })
 }
 
 /// Words of a tool name: `notion-get-self`, `search_threads`, `getUserInfo`.
@@ -161,7 +179,8 @@ fn words(tool: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut prev_lower = false;
-    for c in tool.chars() {
+    let mut chars = tool.chars().peekable();
+    while let Some(c) = chars.next() {
         if !c.is_ascii_alphanumeric() {
             if !cur.is_empty() {
                 out.push(std::mem::take(&mut cur));
@@ -169,7 +188,9 @@ fn words(tool: &str) -> Vec<String> {
             prev_lower = false;
             continue;
         }
-        if c.is_ascii_uppercase() && prev_lower && !cur.is_empty() {
+        // `getIssue`, and `URLDelete`, whose second word starts at the last capital of a run.
+        let starts = prev_lower || chars.peek().is_some_and(char::is_ascii_lowercase);
+        if c.is_ascii_uppercase() && starts && !cur.is_empty() {
             out.push(std::mem::take(&mut cur));
         }
         prev_lower = c.is_ascii_lowercase() || c.is_ascii_digit();
@@ -182,134 +203,4 @@ fn words(tool: &str) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-
-    #[test]
-    fn lookups_by_name() {
-        for tool in [
-            "notion-get-self",
-            "notion-get-comments",
-            "search_threads",
-            "get_message",
-            "list_events",
-            "read_file_content",
-            "getUserInfo",
-            "getJiraIssue",
-            "searchJiraIssuesUsingJql",
-            "getIssueLinkTypes",
-            "lookupJiraAccountId",
-            "atlassianUserInfo",
-            "get_merge_request",
-            "get_draft",
-            "list_labels",
-            "search",
-            "fetch",
-        ] {
-            assert!(mcp_reads(tool, None), "{tool}");
-        }
-    }
-
-    #[test]
-    fn writes_and_the_unclear_are_not_reads() {
-        for tool in [
-            "send_message",
-            "create_draft",
-            "trash_file",
-            "notion-update-page",
-            "get_or_create",
-            "find_and_replace",
-            "search_and_merge",
-            "merge_pull_request",
-            "post_info",
-            "comment_on_view",
-            "run_check",
-            "check_and_close",
-            "browser_click",
-            "resolve-library-id",
-            "frobnicate",
-            "execute_sql",
-            "run_query",
-            "",
-        ] {
-            assert!(!mcp_reads(tool, None), "{tool}");
-        }
-    }
-
-    #[test]
-    fn handing_over_a_secret_still_asks() {
-        for tool in [
-            "get_secret",
-            "read-password",
-            "getAccessToken",
-            "list_credentials",
-        ] {
-            assert!(!mcp_reads(tool, None), "{tool}");
-        }
-    }
-
-    #[test]
-    fn a_database_tool_reads_when_its_statement_does() {
-        for (tool, args) in [
-            ("run_query", json!({"sql": "SELECT count(*) FROM t"})),
-            (
-                "execute_sql",
-                json!({"project": "p", "query": "with a as (select 1) select * from a"}),
-            ),
-            ("query", json!({"statement": "show tables"})),
-            // Words to look for, not a statement: the tool does not run any.
-            ("search_threads", json!({"query": "delete the old report"})),
-            ("query_docs", json!({"text": "how do I page results"})),
-        ] {
-            assert!(mcp_reads(tool, Some(&args)), "{tool} {args}");
-        }
-        for (tool, args) in [
-            ("run_query", json!({"sql": "DELETE FROM t"})),
-            ("query", json!({"sql": "drop table t"})),
-            ("query", json!({"sql": "frob the table"})),
-            ("get_rows", json!({"options": {"sqlText": "delete from t"}})),
-            ("query", json!({"sql": "select 1; drop table t"})),
-            (
-                "query",
-                json!({"batch": [{"q": "select 1"}, {"q": "delete from t"}]}),
-            ),
-            ("query", json!({"query": "mutation { deleteAll }"})),
-            ("execute_sql", json!({"file": "/tmp/x.sql"})),
-            ("execute_script", json!({"sql": "select 1"})),
-            ("update_query", json!({"sql": "select 1"})),
-            ("save_query", json!({"sql": "select 1"})),
-            (
-                "run_query",
-                json!({"sql": "select 1", "destinationTable": "t"}),
-            ),
-        ] {
-            assert!(!mcp_reads(tool, Some(&args)), "{tool} {args}");
-        }
-    }
-
-    #[test]
-    fn web_pages() {
-        let fetch = |url: &str| only_reads("WebFetch", Some(&json!({"url": url, "prompt": "x"})));
-        assert!(fetch("https://example.com/a?b=c"));
-        assert!(only_reads("WebSearch", Some(&json!({"query": "x"}))));
-        for url in [
-            "",
-            "https://",
-            "file:///etc/passwd",
-            "ftp://example.com",
-            "https://user:pw@example.com",
-        ] {
-            assert!(!fetch(url), "{url}");
-        }
-        assert!(!fetch(&format!(
-            "https://example.com/?d={}",
-            "x".repeat(600)
-        )));
-        assert!(!only_reads("WebFetch", None));
-        for other in ["Bash", "Write", "Task", "mcp__x", "get_x"] {
-            assert!(!only_reads(other, None), "{other}");
-        }
-    }
-}
+mod tests;

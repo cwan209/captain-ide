@@ -13,7 +13,8 @@ use gpui_kit::{App, Entity, SharedString, Subscription, Window, div};
 const MIN_ROWS: usize = 1;
 const MAX_ROWS: usize = 6;
 
-/// Called with the trimmed message; the box is already cleared.
+/// Called with the trimmed message; the box is already cleared. An owner whose send fails gives it
+/// back with [`TermInput::put_back`].
 pub type OnSend = Box<dyn Fn(String, &mut Window, &mut App)>;
 
 pub struct TermInput {
@@ -69,6 +70,22 @@ impl TermInput {
     /// The trimmed message, clearing the box: for an owner's own send button. `None` when empty.
     pub fn take(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<String> {
         take(&self.input, window, cx)
+    }
+
+    /// A message that was not sent, in front of what was typed since.
+    pub fn put_back(&self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |s, cx| {
+            let typed = s.value();
+            let all = if typed.trim().is_empty() {
+                text.to_owned()
+            } else {
+                format!("{text}\n{typed}")
+            };
+            let end = all.len();
+            s.set_value(all, window, cx);
+            // Setting it puts the cursor in front.
+            s.set_selections(vec![(end..end, false)], cx);
+        });
     }
 }
 

@@ -75,6 +75,23 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       expect(w.agentLog().find((e) => e['text'] === 'the edited words')?.['via']).toBe('paste');
     });
 
+    // Claude's input box ran these itself: `/clear` emptied Captain's memory without a sign.
+    test('reads a slash command or a bare exit as words, and shows them as written', async () => {
+      const w = await start();
+      const id = await answered(w);
+      for (const text of ['/clear', '/Users/luke/a.rs is wrong', 'exit']) {
+        await say(w, id, text);
+        await until('idle', async () => (await run(w))?.state === 'idle');
+        expect((await said(w, text))[0]?.body).toBe(text);
+        expect(w.agentLog().find((e) => e['text'] === `> ${text}`)?.['via']).toBe('paste');
+      }
+      await say(w, id, '/ponder this');
+      expect(await w.capJson<Recalled>`captain recall`).toMatchObject({
+        text: '/ponder this',
+        outcome: 'withdrawn',
+      });
+    });
+
     test('stops a turn that already put something out, and says so', async () => {
       const w = await start();
       const id = await answered(w);

@@ -263,3 +263,49 @@ fn cmd_enter_in_a_questions_answer_only_answers(cx: &mut TestAppContext) {
     assert_eq!(answer[0].params["text"], "四个");
     assert_eq!(p.approved(cx), 0);
 }
+
+/// With the daemon gone, the words were lost (12/22): they leave a box once they went through.
+#[gpui_kit::test]
+fn words_that_were_not_sent_stay_in_the_box(cx: &mut TestAppContext) {
+    use captain_protocol::{CaptainError, ErrorCode};
+    let answer = |p: &Page, cx: &mut TestAppContext, up: bool| {
+        cx.update(|cx| {
+            p.store.update(cx, |s, _| {
+                s.answer_with(move |_, _| {
+                    if up {
+                        Ok(serde_json::json!({}))
+                    } else {
+                        Err(CaptainError::new(ErrorCode::DaemonUnavailable, "gone"))
+                    }
+                });
+            });
+        });
+    };
+    let p = Page::new(cx);
+    answer(&p, cx, false);
+    p.open_comment(cx);
+    p.window(cx, |w, cx| w.input("五次吧", cx));
+    p.press(cx, "enter");
+    let boxed = |cx: &mut TestAppContext| {
+        cx.update(|cx| p.view.read(cx).pop_input.read(cx).value().to_string())
+    };
+    assert_eq!(boxed(cx), "五次吧");
+    assert!(!p.notice(cx).is_empty(), "and the page says why");
+    answer(&p, cx, true);
+    p.press(cx, "enter");
+    assert_eq!(calls(cx, &p.store, "comment.add").len(), 2);
+    assert_eq!(boxed(cx), "");
+    assert!(cx.update(|cx| p.view.read(cx).pop.is_none()));
+
+    let p = Page::new(cx);
+    answer(&p, cx, false);
+    p.window(cx, |w, cx| w.click("plan-send-back", cx));
+    p.window(cx, |w, cx| w.input("先别做", cx));
+    p.press(cx, SEND);
+    p.window(cx, |w, _| {
+        assert_eq!(w.find("plan-draft").value(), Some("先别做"));
+    });
+    p.press(cx, SEND);
+    assert_eq!(calls(cx, &p.store, "ask.answer").len(), 2, "sent again");
+    assert_eq!(p.approved(cx), 0);
+}

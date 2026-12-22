@@ -19,6 +19,7 @@ use crate::store::Changed;
 use crate::ui::menu::Pick;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::views::problem::was_offline;
 use crate::views::settings::browser;
 use crate::views::sidebar::menu::{self, Say};
 use crate::views::task::menu::{Item, calls};
@@ -86,6 +87,9 @@ impl TreePage {
                     None => {}
                     Some(_) => seen.set(true),
                 }
+            }
+            if data.connected && this.notice.take_if(|(t, _)| was_offline(t)).is_some() {
+                cx.notify();
             }
             this.view.update(cx, |v, cx| v.set_data(data, cx));
         });

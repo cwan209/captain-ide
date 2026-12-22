@@ -5,9 +5,11 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use captain_client::{CallOptions, ClientOptions, Connection, TermEvent};
+use captain_client::TermEvent;
+use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::{Value, json};
 
+use crate::store::live::Reply;
 use crate::store::model::Run;
 use crate::{t, tf};
 
@@ -113,28 +115,24 @@ fn looks_like_stream(log: &[u8]) -> bool {
         )
 }
 
-/// Reads the run's last keyframe and the log after it (blocking: call it off the UI thread).
-pub fn load(
-    opts: &ClientOptions,
+/// Reads the run's last keyframe and the log after it. `call` makes a daemon call.
+pub async fn load(
+    mut call: impl AsyncFnMut(&'static str, Value) -> Reply,
     run: &str,
     state: &str,
     exit_code: Option<i64>,
     boxed: bool,
-) -> Result<Vec<TermEvent>, String> {
-    let conn = Connection::connect(opts).map_err(|e| e.body.message)?;
-    let call = |method: &str, params: Value| {
-        conn.call(method, &params, &CallOptions::default())
-            .map_err(|e| e.body.message)
-    };
-    let frames = call("run.keyframes", json!({"id": run}))?["keyframes"].take();
-    let size = call("run.log", json!({"id": run, "offset": 0, "limit": 1}))?["size"]
+) -> Result<Vec<TermEvent>, CaptainError> {
+    let frames = call("run.keyframes", json!({"id": run})).await?["keyframes"].take();
+    let size = call("run.log", json!({"id": run, "offset": 0, "limit": 1})).await?["size"]
         .as_u64()
         .unwrap_or(0);
     let tail = size.saturating_sub(LOG_TAIL);
     let r = call(
         "run.log",
         json!({"id": run, "offset": tail, "limit": LOG_TAIL}),
-    )?;
+    )
+    .await?;
     let mut log = STANDARD
         .decode(r["data"].as_str().unwrap_or_default())
         .unwrap_or_default();
@@ -145,7 +143,7 @@ pub fn load(
     let frames = frames.as_array().cloned().unwrap_or_default();
     let last = frames.iter().filter_map(at).filter(|o| *o <= end).max();
     let keyframe = match last {
-        Some(at) => keyframe(&call("run.keyframe", json!({"id": run, "at": at}))?),
+        Some(at) => keyframe(&call("run.keyframe", json!({"id": run, "at": at})).await?),
         // None early enough: the log alone, at the size it was drawn at.
         None => frames
             .iter()
@@ -179,29 +177,27 @@ fn keyframe(r: &Value) -> Option<(u64, Screen)> {
     ))
 }
 
-/// The replay's events, or a line saying why there is none (blocking: run it off the UI thread).
+/// What the pane says when the run's output could not be read. No end line: it goes to the bottom
+/// of the screen, and that scrolled the only words there out of sight.
 #[must_use]
-pub fn load_or_say(
-    opts: Result<ClientOptions, String>,
-    run: &str,
-    state: &str,
-    exit_code: Option<i64>,
-    boxed: bool,
-) -> Vec<TermEvent> {
-    opts.and_then(|o| load(&o, run, state, exit_code, boxed))
-        .unwrap_or_else(|e| {
-            vec![
-                TermEvent::Output(
-                    tf!(
-                        "读不到这次运行的输出：{e}",
-                        "Can't read this run's output: {e}"
-                    )
-                    .into_bytes(),
-                ),
-                TermEvent::Output(end_line(state, boxed)),
-                end_event(state, exit_code),
-            ]
-        })
+pub fn unread(e: &CaptainError, state: &str, exit_code: Option<i64>) -> Vec<TermEvent> {
+    let text = if e.code() == ErrorCode::DaemonUnavailable {
+        t!(
+            "没连上 Captain 后台，连上后这里会显示这次运行的画面",
+            "Not connected to the Captain daemon; this run's screen shows here once connected"
+        )
+        .to_owned()
+    } else {
+        let why = crate::views::problem::reason(e);
+        tf!(
+            "读不到这次运行的输出：{why}",
+            "Can't read this run's output: {why}"
+        )
+    };
+    vec![
+        TermEvent::Output(text.into_bytes()),
+        end_event(state, exit_code),
+    ]
 }
 
 #[cfg(test)]

@@ -214,6 +214,11 @@ impl ExternalTokens {
         })
     }
 
+    /// Neither revoked nor expired.
+    pub fn is_live(&self, id: &str) -> bool {
+        self.with(|tokens| (tokens.iter().any(|t| t.id == id), false))
+    }
+
     /// An HTTP `Authorization: Bearer <id>.<secret>` value.
     pub fn verify_bearer(&self, bearer: &str) -> Option<Grant> {
         let (id, secret) = bearer.split_once('.')?;

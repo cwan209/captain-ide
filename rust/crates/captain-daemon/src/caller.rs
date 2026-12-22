@@ -103,6 +103,8 @@ pub enum Credential {
 /// Checks a run's token. Implemented by the runs domain: only a live run's token counts.
 pub trait RunTokens: Send + Sync {
     fn verify(&self, run_id: &str, token: &str) -> Option<CallerRun>;
+    /// Whether a run verified before may still act: not once it ended.
+    fn may_act(&self, run_id: &str) -> bool;
 }
 
 #[derive(Clone)]
@@ -201,6 +203,32 @@ pub fn identify(
     }
 }
 
+/// A connection outlives the credential it said hello with: checked again for every request, so a
+/// revoked or expired token and an ended run lose what they had at once.
+pub fn still_valid(
+    caller: &Caller,
+    runs: &dyn RunTokens,
+    tokens: &ExternalTokens,
+) -> Result<(), CaptainError> {
+    if caller.run.as_ref().is_some_and(|r| !runs.may_act(&r.id)) {
+        return Err(CaptainError::new(
+            ErrorCode::Forbidden,
+            "this run has ended",
+        ));
+    }
+    if caller
+        .token
+        .as_ref()
+        .is_some_and(|t| !tokens.is_live(&t.id))
+    {
+        return Err(
+            CaptainError::new(ErrorCode::Forbidden, "token is revoked or expired")
+                .with_hint("the person can issue a new one: capi token create"),
+        );
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,6 +243,48 @@ mod tests {
                 trial_id: None,
             })
         }
+        fn may_act(&self, run_id: &str) -> bool {
+            run_id == "r_1"
+        }
+    }
+
+    #[test]
+    fn a_credential_stops_counting_once_it_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = crate::clock::Clock::fixed(0);
+        let tokens = ExternalTokens::new(dir.path().join("t.json"), now.clone());
+        let new = |ttl_ms| crate::tokens::NewToken {
+            label: "x".into(),
+            scope: None,
+            writes: true,
+            ttl_ms,
+        };
+        let caller = |id: &str| {
+            Caller::of_token(Grant {
+                id: id.into(),
+                scope: None,
+                writes: true,
+            })
+        };
+        let ok = |c: &Caller| still_valid(c, &OneRun, &tokens).is_ok();
+        let (kept, _) = tokens.create(new(60_000));
+        let (short, _) = tokens.create(new(1_000));
+        assert!(ok(&caller(&kept.id)) && ok(&caller(&short.id)));
+        now.advance(2_000);
+        assert!(ok(&caller(&kept.id)) && !ok(&caller(&short.id)));
+        tokens.revoke(&kept.id);
+        assert!(!ok(&caller(&kept.id)));
+
+        let run = |id: &str| {
+            Caller::of_run(CallerRun {
+                id: id.into(),
+                role: Role::Worker,
+                task_id: None,
+                trial_id: None,
+            })
+        };
+        assert!(ok(&run("r_1")) && !ok(&run("r_ended")));
+        assert!(ok(&Caller::user()) && ok(&Caller::external()));
     }
 
     fn no_tokens() -> ExternalTokens {

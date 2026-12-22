@@ -30,7 +30,7 @@ fn meta_lists_verdict_phase_run_and_where_it_works() {
     // The verdict has its own line: the meta line does not repeat it.
     assert_eq!(meta(&d, get(&d, "t_3")), "");
     let x = detail(&d, get(&d, "t_3"));
-    assert_eq!(x.evidence, Some((Evidence::Bad, "FAIL 1/3 检查".into())));
+    assert_eq!(x.evidence, Some((Evidence::Bad, "没过 1/3".into())));
     assert_eq!(x.judged_by.as_deref(), Some("检查命令"));
     // The run is the terminal's head, not a tile.
     assert!(x.tiles.is_empty());
@@ -46,7 +46,7 @@ fn a_running_check_hides_the_old_verdict() {
         total: Some(2),
     });
     let ev = detail(&d, get(&d, "t_3")).evidence;
-    assert_eq!(ev, Some((Evidence::Pass, "PASS 2/2".into())));
+    assert_eq!(ev, Some((Evidence::Pass, "通过 2/2".into())));
     with_run(&mut d, "t_9", "r_v", "haiku");
     if let Some(r) = d.runs.get_mut("r_v") {
         r.role = "verifier".into();

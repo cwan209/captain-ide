@@ -15,7 +15,7 @@ use crate::domains::git::NOT_CHINESE_REPO;
 use crate::domains::git::land::{
     NO_ORIGIN_REPO, ORIGIN_PUSH_LEADER, ORIGIN_PUSH_WORKER, has_no_origin,
 };
-use crate::run_control::StartRunRequest;
+use crate::run_control::{STOPPED_EARLY, StartRunRequest};
 use crate::supervisor::{self, StartResult};
 
 use super::{
@@ -402,6 +402,11 @@ impl Runs {
         if let Some(task) = &task_id {
             self.trust_tree(task, &plan).await;
         }
+        // It waited for its turn to start, and someone stopped it or archived its task meanwhile:
+        // its directory may be gone (D16).
+        if self.get(&id)?.state != RunState::Queued {
+            return Err(self.stopped_early(&id));
+        }
         let result = match self.sup.start(&id, &plan).await {
             Ok(r) => {
                 // Captain's terminal takes the person's keys as they come (no take-over):
@@ -465,7 +470,20 @@ impl Runs {
                     session_ref: Some(session_ref),
                 },
             )
-        })?;
+        });
+        let started = match started {
+            Ok(s) => s,
+            Err(e) => {
+                // Stopped while its process came up: the row says killed, so nobody else ends it.
+                let stop = supervisor::StopOptions {
+                    force: true,
+                    ..Default::default()
+                };
+                self.sup.stop(&id, stop).await;
+                let killed = self.get(&id)?.state.is_terminal();
+                return Err(if killed { self.stopped_early(&id) } else { e });
+            }
+        };
         self.changed(&started.run);
         let early = lock(&self.st).early_exits.remove(&id);
         if let Some(info) = early {
@@ -479,6 +497,13 @@ impl Runs {
             self.spawn_flush(&id);
         }
         self.get(&id)
+    }
+
+    fn stopped_early(&self, id: &str) -> CaptainError {
+        self.started(id, false);
+        lock(&self.st).plans.remove(id);
+        conflict(format!("run {id} was stopped before it started"))
+            .with_data(serde_json::json!({ STOPPED_EARLY: true }))
     }
 
     /// Wait for the previous start, then hold the gate until this run is done starting.

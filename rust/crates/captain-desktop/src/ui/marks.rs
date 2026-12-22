@@ -24,6 +24,57 @@ pub fn code_spans(line: &str) -> Vec<Range<usize>> {
     out
 }
 
+/// Where the underscores of names like `__main__.py` are: Markdown would drop them and turn the
+/// name bold (Mac mini 12/22). Bold is written with stars; code and addresses are left alone.
+#[must_use]
+pub fn name_marks(line: &str) -> Vec<usize> {
+    let mut out = Vec::new();
+    if !line.contains("__") {
+        return out;
+    }
+    let code = code_spans(line);
+    let b = line.as_bytes();
+    let word = |at: usize| {
+        b.get(at)
+            .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+    };
+    let mut at = 0;
+    while at < b.len() {
+        if !word(at) {
+            at += 1;
+            continue;
+        }
+        let end = (at..b.len()).find(|i| !word(*i)).unwrap_or(b.len());
+        let w = &line[at..end];
+        let token = line[..at].rfind(char::is_whitespace).map_or(0, |i| i + 1);
+        if w.len() > 4
+            && w.starts_with("__")
+            && w.ends_with("__")
+            && !line[token..at].contains("://")
+            && !code.iter().any(|c| c.contains(&at))
+        {
+            out.extend([at, at + 1, end - 2, end - 1]);
+        }
+        at = end;
+    }
+    out
+}
+
+/// `line` with [`name_marks`] escaped.
+#[must_use]
+pub fn keep_names(line: &str) -> String {
+    let marks = name_marks(line);
+    let mut out = String::with_capacity(line.len() + marks.len());
+    let mut from = 0;
+    for at in marks {
+        out.push_str(&line[from..at]);
+        out.push('\\');
+        from = at;
+    }
+    out.push_str(&line[from..]);
+    out
+}
+
 /// `text` without its marks, and where its code is.
 #[must_use]
 pub fn marked(text: &str) -> (String, Vec<Range<usize>>) {

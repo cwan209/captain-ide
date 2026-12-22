@@ -22,17 +22,6 @@ fn score_of(v: &Verdict) -> Option<String> {
 }
 
 impl Verify {
-    /// A verifier changed the worktree it was judging: its verdict counts for nothing.
-    pub(super) fn void(&self, task_id: &str) -> Result<(), CaptainError> {
-        let id = short_id(task_id);
-        self.stuck(
-            task_id,
-            format!(
-                "The worktree of {id} changed while it was being verified (its HEAD or files differ from when the check started), so the verdict is void. The verifier or the worker changed it: look at `git status` and `git log` there, undo what should not be there, and verify again (`capi task verify {id}`)."
-            ),
-        )
-    }
-
     pub(super) fn stuck(&self, task_id: &str, body: String) -> Result<(), CaptainError> {
         let p = CreateAskParams {
             body,

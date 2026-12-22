@@ -114,10 +114,11 @@ export function cleanEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   );
 }
 
+const field = (o: unknown, key: string): unknown =>
+  typeof o === 'object' && o !== null ? (o as Record<string, unknown>)[key] : undefined;
+
 /** The head of an open PR (GitHub's `GET /repos/{repo}/pulls/{n}`, unparsed) from `repo` itself. */
 export function pullHead(pr: unknown, repo: string): string {
-  const field = (o: unknown, key: string): unknown =>
-    typeof o === 'object' && o !== null ? (o as Record<string, unknown>)[key] : undefined;
   const head = field(pr, 'head');
   const from = String(field(field(head, 'repo'), 'full_name'));
   // Its code would run on Luke's machine as Luke.
@@ -141,11 +142,33 @@ export function macCheckPassed(combined: unknown): boolean {
   );
 }
 
+/**
+ * What to do with CI's `checks` job once the Mac check passed (`GET …/check-runs?check_name=checks`).
+ * It fails while `mac-mini` is not green, so a failed one runs again. One still running may have read
+ * the status already: look again later. None yet, or a green one, needs nothing.
+ */
+export function gateAction(checkRuns: unknown): 'none' | 'wait' | { rerun: number } {
+  const list = field(checkRuns, 'check_runs');
+  const gate: unknown = Array.isArray(list) ? list[0] : undefined;
+  if (gate === undefined) return 'none';
+  if (field(gate, 'status') !== 'completed') return 'wait';
+  const id = field(gate, 'id');
+  return field(gate, 'conclusion') === 'failure' && typeof id === 'number' ? { rerun: id } : 'none';
+}
+
 const GB = 1e9;
 /** What must stay free on the Mac for its owner. */
-const RESERVE = 10 * GB;
+const RESERVE = 15 * GB;
 /** The build of every crate with its tests came to 16 GB, a release build to 5.5 GB (12/22). */
 export const BUILD_BYTES = { check: 16 * GB, release: 6 * GB } as const;
+
+/**
+ * Whether a check leaves its build for the next one in line: a cold build costs minutes, a full disk
+ * stops everyone on this Mac. `free` is what is left with the build in place.
+ */
+export function keepBuild(waiting: number, free: number): boolean {
+  return waiting > 0 && free >= 25 * GB;
+}
 
 /** Why a build may not start with `free` bytes left and `need` more to write, '' when it may. */
 export function diskProblem(free: number, need: number): string {

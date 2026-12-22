@@ -194,15 +194,21 @@ pub struct ObservedItem {
 pub struct ObservedChange {
     pub item_key: String,
     pub change: Value,
+    /// It happened before the source knew the item: remembered as seen, not reported.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub old: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ObserveParams {
     pub source: String,
-    /// The full snapshot this poll returned. Items absent from it lose their state.
+    /// The full snapshot this poll returned. Items absent from it lose their state, but for `keep`.
     pub items: Vec<ObservedItem>,
     /// Changes the daemon computed against the previous snapshot.
     pub changes: Vec<ObservedChange>,
+    /// Items this poll could learn nothing about: absent from `items`, and their state stays.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keep: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -454,7 +460,7 @@ impl Core {
                 }
                 keys.push(key);
                 seen.insert(c.item_key.clone(), keys);
-                if baseline {
+                if baseline || c.old {
                     continue;
                 }
                 fresh.push(c.clone());
@@ -471,7 +477,7 @@ impl Core {
                 )?;
             }
             for key in prev.keys() {
-                if !p.items.iter().any(|i| &i.key == key) {
+                if !p.keep.contains(key) && !p.items.iter().any(|i| &i.key == key) {
                     execute(
                         tx.conn,
                         "DELETE FROM watch_state WHERE source_id = ?1 AND item_key = ?2",

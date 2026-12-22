@@ -1,6 +1,6 @@
 //! A task's commits, and the state a verifier must not change.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 
 use captain_core::WorktreeRecord;
@@ -94,70 +94,6 @@ impl Worktrees {
             TaskPlace::Git { path, .. } => self.state(Path::new(path)).await,
             TaskPlace::Plain { path, .. } => plain_state(Path::new(path)),
         }
-    }
-
-    /// Undo what a verifier changed in a worktree, given `before` from [`Worktrees::state_of`]
-    /// (#175: `xxd a b` overwrote b). Only paths that were clean before are touched, so a worker's
-    /// uncommitted work is never thrown away; a moved HEAD or a path that was already dirty is left
-    /// for the person. True when the worktree is back to `before`.
-    pub async fn restore(&self, place: &TaskPlace, before: &str) -> bool {
-        let TaskPlace::Git { path, .. } = place else {
-            return false;
-        };
-        let dir = Path::new(path);
-        let now = self.state(dir).await;
-        if now == before {
-            return true;
-        }
-        let mut was = before.split('\n');
-        let mut is = now.split('\n');
-        if was.next() != is.next() {
-            return false;
-        }
-        let was: Vec<&str> = was.filter(|l| !l.is_empty()).collect();
-        let path_of = |line: &str| -> String {
-            line.get(3..)
-                .unwrap_or("")
-                .split('\t')
-                .next()
-                .unwrap_or("")
-                .to_owned()
-        };
-        let dirty_before: HashSet<String> = was.iter().map(|l| path_of(l)).collect();
-        let mut tracked = Vec::new();
-        let mut untracked = Vec::new();
-        for line in is.filter(|l| !l.is_empty() && !was.contains(l)) {
-            let p = path_of(line);
-            // A rename, a path dirty before, or one outside the tree: not ours to undo.
-            if p.contains(" -> ")
-                || p.starts_with('"')
-                || dirty_before.contains(&p)
-                || p.starts_with("..")
-            {
-                return false;
-            }
-            if line.starts_with("??") {
-                untracked.push(p);
-            } else {
-                tracked.push(p);
-            }
-        }
-        if !tracked.is_empty() {
-            let mut args = vec!["checkout", "HEAD", "--"];
-            args.extend(tracked.iter().map(String::as_str));
-            if self.raw(dir, &args).await.code != 0 {
-                return false;
-            }
-        }
-        for p in untracked {
-            let full = dir.join(&p);
-            let _ = if full.is_dir() {
-                std::fs::remove_dir_all(&full)
-            } else {
-                std::fs::remove_file(&full)
-            };
-        }
-        self.state(dir).await == before
     }
 
     /// HEAD and `git status --porcelain` (ignored files left out). Each dirty file also carries its

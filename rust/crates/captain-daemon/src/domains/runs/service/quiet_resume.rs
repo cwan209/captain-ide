@@ -1,7 +1,8 @@
 //! An idle leader with nothing to act on is resumed after a daemon restart without a message: its
 //! session waits at its prompt as it did before. Told to "continue", each one spent a turn finding
 //! out there was nothing to do, at every restart (v0.3.2 check: 50 turns, $2.38). Their processes
-//! start one after another once the daemon is ready, so the person need not wait for them.
+//! start one after another once the daemon is ready, so the person need not wait for them. So do
+//! the runs a stop kept from starting (`never_started.rs`).
 
 use captain_core::{AskKind, Run, RunRole, RunState};
 
@@ -9,6 +10,15 @@ use super::start::Prepared;
 use super::{Runs, lock};
 use crate::clock::{iso_from_ms, ms_from_iso};
 use crate::runtime::{Phase, private_dir};
+
+/// A run whose row is there and whose process waits for the daemon to be ready.
+pub(super) struct Later {
+    pub prepared: Prepared,
+    /// For a fresh session, should the one it resumes be gone.
+    pub brief: String,
+    /// What it was doing when the last daemon stopped, for the person.
+    pub was: &'static str,
+}
 
 impl Runs {
     /// Between turns when the daemon stopped: `idle`, or resumed quietly and not up again yet. Only
@@ -47,15 +57,21 @@ impl Runs {
         self.note_turn_end(run_id, false, checked);
     }
 
-    /// Starts the processes of quietly resumed runs, one at a time, once the daemon serves.
-    pub(super) fn start_quietly(&self, runs: Vec<(Prepared, String)>) {
+    /// Starts the processes of `runs`, one at a time, once the daemon serves: an agent's first
+    /// `capi` command fails before that.
+    pub(super) fn start_when_ready(&self, runs: Vec<Later>) {
         let Some(me) = self.me().filter(|_| !runs.is_empty()) else {
             return;
         };
         tokio::spawn(async move {
             let mut phase = me.rt.watch_phase();
             let _ = phase.wait_for(|p| *p != Phase::Starting).await;
-            for (prepared, brief) in runs {
+            for Later {
+                prepared,
+                brief,
+                was,
+            } in runs
+            {
                 let run = prepared.run.clone();
                 me.enter_gate(&run.id).await;
                 // Stopping: the row stays queued, and the next daemon resumes it.
@@ -71,24 +87,27 @@ impl Runs {
                     me.started(&run.id, false);
                     continue;
                 }
-                let deadline = me.rt.clock.now_ms() + me.opts.resume_grace_ms;
-                lock(&me.st)
-                    .resuming
-                    .insert(run.id.clone(), (deadline, brief));
+                if run.resumed_from.is_some() {
+                    let deadline = me.rt.clock.now_ms() + me.opts.resume_grace_ms;
+                    lock(&me.st)
+                        .resuming
+                        .insert(run.id.clone(), (deadline, brief));
+                }
                 if let Err(e) = me.launch(prepared).await {
                     lock(&me.st).resuming.remove(&run.id);
-                    tracing::error!(run_id = run.id, error = %e, "quiet resume failed");
+                    tracing::error!(run_id = run.id, error = %e, "start after a daemon restart failed");
                     me.ask(
                         &run.id,
                         run.task_id.clone(),
                         AskKind::Interrupted,
                         format!(
-                            "Run {} was idle when the Captain daemon stopped; resuming it failed. Start it again.",
+                            "Run {} was {was} when the Captain daemon stopped; starting it failed. Start it again.",
                             run.id
                         ),
                         None,
                     );
                     me.reroute_from_leader(&run.id);
+                    me.hand_back(&run.id, me.take_queued(&run.id));
                 }
             }
         });

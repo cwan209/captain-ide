@@ -29,6 +29,14 @@ pub fn reads(root: &str) -> Vec<(&'static str, &'static str, Value)> {
     ]
 }
 
+/// Threads on the diff (`field: code`) are the code tab's, not the plan's.
+fn plan_threads(mut v: Value) -> Value {
+    if let Some(all) = v.get_mut("threads").and_then(Value::as_array_mut) {
+        all.retain(|t| t.get("field").and_then(Value::as_str) != Some("code"));
+    }
+    v
+}
+
 fn parse<T: DeserializeOwned>(method: &str, v: Value) -> Result<T, CaptainError> {
     Api::get()?.check_result(method, &v)?;
     serde_json::from_value(v)
@@ -56,7 +64,7 @@ pub fn apply(d: &mut PlanData, tag: &str, v: Value) -> Result<bool, CaptainError
     match tag {
         "plan:tree" => d.nodes = parse::<Tree>("task.tree", v)?.nodes,
         "plan:doc" => d.doc = Some(parse::<PlanDoc>("plan.get", v)?),
-        "plan:threads" => d.threads = parse::<Threads>("comment.list", v)?.threads,
+        "plan:threads" => d.threads = parse::<Threads>("comment.list", plan_threads(v))?.threads,
         "plan:asks" => d.all_reviews = parse::<Asks>("ask.list", v)?.items,
         "plan:runs" => {
             d.runs = parse::<Runs>("run.list", v)?
