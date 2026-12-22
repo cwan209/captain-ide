@@ -14,6 +14,14 @@ use crate::{t, tf};
 /// How much log is replayed at most: `run.log`'s cap, as in the TUI.
 const LOG_TAIL: u64 = 1024 * 1024;
 
+/// Leaving the alternate screen, which Claude's conversation is drawn on. At exit it does this and
+/// prints `claude --resume …` on the main screen, so a replay to the very end showed only that line
+/// (Mac mini, 12/22).
+const LEAVE_ALT: &[u8] = b"\x1b[?1049l";
+
+/// What a program still writes after leaving for good: more than this and it went on working.
+const LAST_WORDS: usize = 4096;
+
 /// A keyframe's screen bytes and the size they were drawn at.
 pub type Screen = (Vec<u8>, u16, u16);
 
@@ -33,6 +41,7 @@ pub fn events(
     log: Vec<u8>,
     state: &str,
     exit_code: Option<i64>,
+    boxed: bool,
 ) -> Vec<TermEvent> {
     let mut out = Vec::new();
     let headless = keyframe.is_none() && looks_like_stream(&log);
@@ -48,7 +57,7 @@ pub fn events(
     } else if !log.is_empty() {
         out.push(TermEvent::Output(log));
     }
-    out.push(TermEvent::Output(end_line(state)));
+    out.push(TermEvent::Output(end_line(state, boxed)));
     out.push(end_event(state, exit_code));
     out
 }
@@ -60,18 +69,35 @@ fn end_event(state: &str, exit_code: Option<i64>) -> TermEvent {
     }
 }
 
-/// Plain attributes, a fresh line, the end mark dimmed (the pane paints its own palette).
+/// How much of the log's tail to replay: up to where the program left its full screen at exit,
+/// else all of it.
 #[must_use]
-pub fn end_line(state: &str) -> Vec<u8> {
+pub fn conversation_end(log: &[u8]) -> usize {
+    log.windows(LEAVE_ALT.len())
+        .rposition(|w| w == LEAVE_ALT)
+        .filter(|at| log.len() - at <= LAST_WORDS)
+        .unwrap_or(log.len())
+}
+
+/// Plain attributes, a fresh line at the bottom, the end mark dimmed (the pane paints its own
+/// palette). A message box under the terminal says itself how to go on; without one the line does.
+#[must_use]
+pub fn end_line(state: &str, boxed: bool) -> Vec<u8> {
     let how = match state {
         "killed" => t!("运行已被停止", "The run was stopped"),
         "interrupted" => t!("运行被中断", "The run was interrupted"),
         _ => t!("运行已结束", "The run ended"),
     };
-    tf!(
-        "\x1b[0m\r\n\x1b[2m── {how} · 只读回放 · 右键任务 → 启动运行，或 换模型重跑… ──\x1b[0m\r\n", "\x1b[0m\r\n\x1b[2m── {how} · read-only replay · right-click the task → Start run, or Rerun with another model… ──\x1b[0m\r\n"
-    )
-    .into_bytes()
+    let next = if boxed {
+        ""
+    } else {
+        t!(
+            " · 右键任务 → 启动运行，或 换模型重跑…",
+            " · right-click the task → Start run, or Rerun with another model…"
+        )
+    };
+    let replay = t!("只读回放", "read-only replay");
+    format!("\x1b[0m\x1b[999;1H\r\n\x1b[2m── {how} · {replay}{next} ──\x1b[0m\r\n").into_bytes()
 }
 
 fn looks_like_stream(log: &[u8]) -> bool {
@@ -93,48 +119,64 @@ pub fn load(
     run: &str,
     state: &str,
     exit_code: Option<i64>,
+    boxed: bool,
 ) -> Result<Vec<TermEvent>, String> {
     let conn = Connection::connect(opts).map_err(|e| e.body.message)?;
     let call = |method: &str, params: Value| {
         conn.call(method, &params, &CallOptions::default())
             .map_err(|e| e.body.message)
     };
-    let last = call("run.keyframes", json!({"id": run}))?["keyframes"]
-        .as_array()
-        .and_then(|k| k.iter().filter_map(|k| k["offset"].as_u64()).max());
-    let keyframe = match last {
-        Some(at) => keyframe(&call("run.keyframe", json!({"id": run, "at": at}))?),
-        None => None,
-    };
-    let from = keyframe.as_ref().map_or(0, |(at, _)| *at);
+    let frames = call("run.keyframes", json!({"id": run}))?["keyframes"].take();
     let size = call("run.log", json!({"id": run, "offset": 0, "limit": 1}))?["size"]
         .as_u64()
         .unwrap_or(0);
-    let from = from.max(size.saturating_sub(LOG_TAIL));
-    let log = if from < size {
-        let r = call(
-            "run.log",
-            json!({"id": run, "offset": from, "limit": LOG_TAIL}),
-        )?;
-        STANDARD
-            .decode(r["data"].as_str().unwrap_or_default())
-            .unwrap_or_default()
-    } else {
-        Vec::new()
+    let tail = size.saturating_sub(LOG_TAIL);
+    let r = call(
+        "run.log",
+        json!({"id": run, "offset": tail, "limit": LOG_TAIL}),
+    )?;
+    let mut log = STANDARD
+        .decode(r["data"].as_str().unwrap_or_default())
+        .unwrap_or_default();
+    log.truncate(conversation_end(&log));
+    let end = tail + log.len() as u64;
+    // The daemon takes the last keyframe after the exit, past the conversation's end.
+    let at = |k: &Value| k["offset"].as_u64();
+    let frames = frames.as_array().cloned().unwrap_or_default();
+    let last = frames.iter().filter_map(at).filter(|o| *o <= end).max();
+    let keyframe = match last {
+        Some(at) => keyframe(&call("run.keyframe", json!({"id": run, "at": at}))?),
+        // None early enough: the log alone, at the size it was drawn at.
+        None => frames
+            .iter()
+            .max_by_key(|k| at(k))
+            .and_then(|k| Some((tail, (Vec::new(), dim(k, "cols")?, dim(k, "rows")?)))),
     };
-    Ok(events(keyframe.map(|(_, k)| k), log, state, exit_code))
+    let from = keyframe.as_ref().map_or(tail, |(at, _)| (*at).max(tail)) - tail;
+    log.drain(..usize::try_from(from).unwrap_or(0).min(log.len()));
+    Ok(events(
+        keyframe.map(|(_, k)| k),
+        log,
+        state,
+        exit_code,
+        boxed,
+    ))
+}
+
+fn dim(k: &Value, f: &str) -> Option<u16> {
+    k[f].as_u64()
+        .and_then(|v| u16::try_from(v).ok())
+        .filter(|v| *v > 0)
 }
 
 /// `run.keyframe`'s answer as (its log offset, (screen bytes, cols, rows)).
 fn keyframe(r: &Value) -> Option<(u64, Screen)> {
     let k = &r["keyframe"];
-    let dim = |f: &str| {
-        k[f].as_u64()
-            .and_then(|v| u16::try_from(v).ok())
-            .filter(|v| *v > 0)
-    };
     let data = k["data"].as_str()?.as_bytes().to_vec();
-    Some((k["offset"].as_u64()?, (data, dim("cols")?, dim("rows")?)))
+    Some((
+        k["offset"].as_u64()?,
+        (data, dim(k, "cols")?, dim(k, "rows")?),
+    ))
 }
 
 /// The replay's events, or a line saying why there is none (blocking: run it off the UI thread).
@@ -144,8 +186,9 @@ pub fn load_or_say(
     run: &str,
     state: &str,
     exit_code: Option<i64>,
+    boxed: bool,
 ) -> Vec<TermEvent> {
-    opts.and_then(|o| load(&o, run, state, exit_code))
+    opts.and_then(|o| load(&o, run, state, exit_code, boxed))
         .unwrap_or_else(|e| {
             vec![
                 TermEvent::Output(
@@ -155,7 +198,7 @@ pub fn load_or_say(
                     )
                     .into_bytes(),
                 ),
-                TermEvent::Output(end_line(state)),
+                TermEvent::Output(end_line(state, boxed)),
                 end_event(state, exit_code),
             ]
         })
@@ -183,6 +226,7 @@ mod tests {
             b"more".to_vec(),
             "exited",
             Some(0),
+            true,
         );
         assert!(matches!(
             evs[0],
@@ -194,7 +238,7 @@ mod tests {
         ));
         let all = bytes(&evs);
         assert!(all.starts_with("screenmore"));
-        assert!(all.contains("运行已结束 · 只读回放"));
+        assert!(all.contains("运行已结束 · 只读回放 ──"));
         assert!(matches!(
             evs.last(),
             Some(TermEvent::Ended {
@@ -205,15 +249,26 @@ mod tests {
     }
 
     #[test]
+    fn the_replay_stops_where_claude_left_its_screen() {
+        let log = b"answer\x1b[?1049l\x1b[0m\r\nResume this session with:\r\nclaude --resume x\r\n";
+        assert_eq!(&log[..conversation_end(log)], b"answer");
+        assert_eq!(conversation_end(b"plain output"), 12);
+        // A program that left a full screen (a pager) and went on: all of it.
+        let mut went_on = b"less\x1b[?1049l".to_vec();
+        went_on.resize(LAST_WORDS * 2, b'x');
+        assert_eq!(conversation_end(&went_on), went_on.len());
+    }
+
+    #[test]
     fn nothing_recorded_still_says_it_ended() {
-        let all = bytes(&events(None, Vec::new(), "killed", None));
+        let all = bytes(&events(None, Vec::new(), "killed", None, false));
         assert!(all.contains("运行已被停止") && all.contains("启动运行"));
     }
 
     #[test]
     fn headless_log_points_to_the_report() {
         let log = b"{\"type\":\"system\"}\n{\"type\":\"result\"}\n".to_vec();
-        let all = bytes(&events(None, log, "exited", Some(0)));
+        let all = bytes(&events(None, log, "exited", Some(0), false));
         assert!(all.contains("报告") && !all.contains("\"type\""));
     }
 

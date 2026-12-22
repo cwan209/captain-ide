@@ -39,7 +39,13 @@ const DECIDE: &str = "\nDecide: ";
 /// its task blocked.
 #[must_use]
 pub fn is_handover(a: &Ask) -> bool {
-    a.body.contains(HANDOVER) || a.body.contains(BLOCKED)
+    a.body.contains(HANDOVER) || is_blocked(a)
+}
+
+/// True for the ask a worker leaves when it set its task blocked.
+#[must_use]
+pub fn is_blocked(a: &Ask) -> bool {
+    a.body.contains(BLOCKED)
 }
 
 /// The body in the person's words, or `None` to show it as written.

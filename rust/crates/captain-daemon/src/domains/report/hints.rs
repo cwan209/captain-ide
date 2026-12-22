@@ -13,6 +13,29 @@ use super::model::{Hint, ReportRun, ReportTask, SegmentKind, Severity};
 
 const MIN: u64 = 60_000;
 
+/// The language the hints are written in (`task.report`'s `lang`, 1.36.0): the desktop app asks
+/// for its own, the CLI gets Chinese as before.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Lang {
+    #[default]
+    Zh,
+    En,
+}
+
+impl Lang {
+    #[must_use]
+    pub fn parse(s: Option<&str>) -> Self {
+        if s == Some("en") { Self::En } else { Self::Zh }
+    }
+
+    fn pick(self, zh: String, en: String) -> String {
+        match self {
+            Self::Zh => zh,
+            Self::En => en,
+        }
+    }
+}
+
 /// One run's view for the rules.
 #[derive(Debug)]
 pub struct RunView<'a> {
@@ -22,10 +45,11 @@ pub struct RunView<'a> {
     /// A trial variant's run (§21.2): variants run side by side on purpose, so a second one is
     /// not rework (desktop acceptance 12/20).
     pub trial: bool,
+    pub lang: Lang,
 }
 
 #[must_use]
-pub fn hints(runs: &[RunView<'_>], root: Option<&ReportTask>) -> Vec<Hint> {
+pub fn hints(runs: &[RunView<'_>], root: Option<&ReportTask>, lang: Lang) -> Vec<Hint> {
     let mut out = Vec::new();
     for v in runs {
         repeated_tool(v, &mut out);
@@ -36,9 +60,9 @@ pub fn hints(runs: &[RunView<'_>], root: Option<&ReportTask>) -> Vec<Hint> {
         big_model_small_task(v, &mut out);
         no_session_log(v, &mut out);
     }
-    rework(runs, &mut out);
+    rework(runs, lang, &mut out);
     if let Some(r) = root {
-        waiting_on_person(r, &mut out);
+        waiting_on_person(r, lang, &mut out);
     }
     out.sort_by(|a, b| {
         (b.severity == Severity::Warn)
@@ -60,11 +84,13 @@ fn hint(v: &RunView<'_>, rule: &'static str, severity: Severity, message: String
     }
 }
 
-fn secs(ms: u64) -> String {
-    if ms >= MIN {
-        format!("{:.1} 分钟", ms as f64 / 60_000.0)
-    } else {
-        format!("{:.0} 秒", ms as f64 / 1000.0)
+fn secs(ms: u64, lang: Lang) -> String {
+    let (min, s) = (ms as f64 / 60_000.0, ms as f64 / 1000.0);
+    match (ms >= MIN, lang) {
+        (true, Lang::Zh) => format!("{min:.1} 分钟"),
+        (true, Lang::En) => format!("{min:.1} min"),
+        (false, Lang::Zh) => format!("{s:.0} 秒"),
+        (false, Lang::En) => format!("{s:.0} s"),
     }
 }
 
@@ -103,12 +129,19 @@ fn repeated_tool(v: &RunView<'_>, out: &mut Vec<Hint>) {
         if !reads && n < 5 && total < 20_000 {
             continue;
         }
+        let l = v.lang;
         let (severity, message) = if reads {
             (
                 Severity::Info,
-                format!(
-                    "{tool} {} 读了 {n} 次：内容反复掉出上下文。把要点写进 brief 或拆小任务，省 token。",
-                    short(key)
+                l.pick(
+                    format!(
+                        "{tool} {} 读了 {n} 次：内容反复掉出上下文。把要点写进 brief 或拆小任务，省 token。",
+                        short(key)
+                    ),
+                    format!(
+                        "{tool} {} read {n} times: it kept falling out of context. Put the gist in the brief or split the task to save tokens.",
+                        short(key)
+                    ),
                 ),
             )
         } else {
@@ -118,10 +151,17 @@ fn repeated_tool(v: &RunView<'_>, out: &mut Vec<Hint>) {
                 } else {
                     Severity::Info
                 },
-                format!(
-                    "同一条命令跑了 {n} 次，共 {}：`{}`。考虑只跑受影响的部分（增量/过滤测试），或交给 verify.commands 由 Captain 在最后跑一次。",
-                    secs(total),
-                    short(key)
+                l.pick(
+                    format!(
+                        "同一条命令跑了 {n} 次，共 {}：`{}`。考虑只跑受影响的部分（增量/过滤测试），或交给 verify.commands 由 Captain 在最后跑一次。",
+                        secs(total, l),
+                        short(key)
+                    ),
+                    format!(
+                        "The same command ran {n} times, {} in all: `{}`. Run only what changed (incremental or filtered tests), or leave it to verify.commands so Captain runs it once at the end.",
+                        secs(total, l),
+                        short(key)
+                    ),
                 ),
             )
         };
@@ -148,12 +188,21 @@ fn slow_tool(v: &RunView<'_>, out: &mut Vec<Hint>) {
         v,
         "slow_tool",
         Severity::Warn,
-        format!(
-            "{} 次工具调用各超过 2 分钟，共 {}；最慢 {}：`{}`。看能否缓存构建产物、缩小范围或并行。",
-            slow.len(),
-            secs(total),
-            secs(worst.ms()),
-            short(&worst.label)
+        v.lang.pick(
+            format!(
+                "{} 次工具调用各超过 2 分钟，共 {}；最慢 {}：`{}`。看能否缓存构建产物、缩小范围或并行。",
+                slow.len(),
+                secs(total, v.lang),
+                secs(worst.ms(), v.lang),
+                short(&worst.label)
+            ),
+            format!(
+                "{} tool calls took over 2 minutes each, {} in all; the slowest {}: `{}`. See whether build output can be cached, the scope narrowed or the work run in parallel.",
+                slow.len(),
+                secs(total, v.lang),
+                secs(worst.ms(), v.lang),
+                short(&worst.label)
+            ),
         ),
     );
     h.saving_ms = None;
@@ -200,10 +249,17 @@ fn llm_as_script_runner(v: &RunView<'_>, out: &mut Vec<Hint>) {
             v,
             "llm_runs_script",
             Severity::Info,
-            format!(
-                "连续 {} 轮模型回复都很短、只是接着跑下一条 shell 命令（模型耗时 {}）。这段是确定性的，可以写成一个脚本让 agent 一次跑完。",
-                best.0,
-                secs(best.1)
+            v.lang.pick(
+                format!(
+                    "连续 {} 轮模型回复都很短、只是接着跑下一条 shell 命令（模型耗时 {}）。这段是确定性的，可以写成一个脚本让 agent 一次跑完。",
+                    best.0,
+                    secs(best.1, v.lang)
+                ),
+                format!(
+                    "{} model turns in a row were short and only ran the next shell command ({} of model time). The sequence is fixed: a script could let the agent run it in one go.",
+                    best.0,
+                    secs(best.1, v.lang)
+                ),
             ),
         );
         h.saving_ms = Some(best.1);
@@ -223,11 +279,19 @@ fn failing_tool(v: &RunView<'_>, out: &mut Vec<Hint>) {
             v,
             "failing_tools",
             Severity::Info,
-            format!(
-                "{} 次工具调用失败（共 {}），例如 `{}`。常见原因：环境没装好、权限、路径不对，修好环境比让模型反复试更便宜。",
-                failed.len(),
-                secs(ms),
-                short(&failed[0].label)
+            v.lang.pick(
+                format!(
+                    "{} 次工具调用失败（共 {}），例如 `{}`。常见原因：环境没装好、权限、路径不对，修好环境比让模型反复试更便宜。",
+                    failed.len(),
+                    secs(ms, v.lang),
+                    short(&failed[0].label)
+                ),
+                format!(
+                    "{} tool calls failed ({} in all), e.g. `{}`. Usual causes: a missing setup, permissions, a wrong path. Fixing the environment is cheaper than the model retrying.",
+                    failed.len(),
+                    secs(ms, v.lang),
+                    short(&failed[0].label)
+                ),
             ),
         ));
     }
@@ -243,10 +307,17 @@ fn cache_rebuild(v: &RunView<'_>, out: &mut Vec<Hint>) {
             v,
             "cache_rebuild",
             Severity::Info,
-            format!(
-                "输入 token 里 {:.0}% 是重写缓存（{} 万）：上下文被重建了多次（resume、压缩、等太久缓存过期）。等人或等子任务太久会让缓存过期。",
-                t.cache_write as f64 * 100.0 / all_in as f64,
-                t.cache_write / 10_000
+            v.lang.pick(
+                format!(
+                    "输入 token 里 {:.0}% 是重写缓存（{} 万）：上下文被重建了多次（resume、压缩、等太久缓存过期）。等人或等子任务太久会让缓存过期。",
+                    t.cache_write as f64 * 100.0 / all_in as f64,
+                    t.cache_write / 10_000
+                ),
+                format!(
+                    "{:.0}% of input tokens were cache writes ({}k): the context was rebuilt several times (resume, compaction, a cache that expired). Long waits on a person or on subtasks let the cache expire.",
+                    t.cache_write as f64 * 100.0 / all_in as f64,
+                    t.cache_write / 1000
+                ),
             ),
         ));
     }
@@ -264,9 +335,15 @@ fn big_model_small_task(v: &RunView<'_>, out: &mut Vec<Hint>) {
             v,
             "big_model_small_task",
             Severity::Info,
-            format!(
-                "小任务（{} 轮模型回复）用了 {}。这种可以试 sonnet 或 haiku，成本约降到 1/5–1/15。",
-                v.run.totals.llm_calls, v.run.model
+            v.lang.pick(
+                format!(
+                    "小任务（{} 轮模型回复）用了 {}。这种可以试 sonnet 或 haiku，成本约降到 1/5–1/15。",
+                    v.run.totals.llm_calls, v.run.model
+                ),
+                format!(
+                    "A small task ({} model turns) ran on {}. Try sonnet or haiku for these: about 1/5 to 1/15 of the cost.",
+                    v.run.totals.llm_calls, v.run.model
+                ),
             ),
         );
         h.saving_usd = Some(v.run.totals.cost_usd * 0.8);
@@ -280,22 +357,33 @@ fn no_session_log(v: &RunView<'_>, out: &mut Vec<Hint>) {
             v,
             "no_session_log",
             Severity::Info,
-            "没读到这个 run 的会话日志，时间没法细分成模型/工具。".to_owned(),
+            v.lang.pick(
+                "没读到这个 run 的会话日志，时间没法细分成模型/工具。".to_owned(),
+                "No session log for this run, so its time can't be split into model and tools."
+                    .to_owned(),
+            ),
         ));
     }
 }
 
-fn waiting_on_person(root: &ReportTask, out: &mut Vec<Hint>) {
+fn waiting_on_person(root: &ReportTask, lang: Lang, out: &mut Vec<Hint>) {
     let t = &root.subtree;
     let agent = t.agent_ms();
     if agent >= 5 * MIN && t.wait_person_ms * 4 >= agent {
         out.push(Hint {
             rule: "waiting_on_person",
             severity: Severity::Warn,
-            message: format!(
-                "{:.0}% 的 agent 时间在等你（{}）。常被问的权限可以在配置里预先允许，问题可以在 brief 里先答掉。",
-                t.wait_person_ms as f64 * 100.0 / agent as f64,
-                secs(t.wait_person_ms)
+            message: lang.pick(
+                format!(
+                    "{:.0}% 的 agent 时间在等你（{}）。常被问的权限可以在配置里预先允许，问题可以在 brief 里先答掉。",
+                    t.wait_person_ms as f64 * 100.0 / agent as f64,
+                    secs(t.wait_person_ms, lang)
+                ),
+                format!(
+                    "{:.0}% of agent time was waiting on you ({}). Allow often-asked permissions in the config ahead of time, and answer likely questions in the brief.",
+                    t.wait_person_ms as f64 * 100.0 / agent as f64,
+                    secs(t.wait_person_ms, lang)
+                ),
             ),
             task_id: Some(root.id.clone()),
             run_id: None,
@@ -308,7 +396,7 @@ fn waiting_on_person(root: &ReportTask, out: &mut Vec<Hint>) {
 /// More than one worker run on one task: the work was done again (a merge conflict between
 /// parallel siblings, a failed verification, a restart). Mac mini 12/19: two parallel subtasks both
 /// wrote hello.sh and the second needed another worker to resolve the conflict.
-fn rework(runs: &[RunView<'_>], out: &mut Vec<Hint>) {
+fn rework(runs: &[RunView<'_>], lang: Lang, out: &mut Vec<Hint>) {
     let mut by_task: HashMap<&str, Vec<&RunView<'_>>> = HashMap::new();
     for v in runs {
         if v.run.role == RunRole::Worker
@@ -325,16 +413,26 @@ fn rework(runs: &[RunView<'_>], out: &mut Vec<Hint>) {
         let extra = &vs[1..];
         let ms: u64 = extra.iter().map(|v| v.run.totals.wall_ms).sum();
         let usd: f64 = extra.iter().map(|v| v.run.totals.cost_usd).sum();
-        let title = vs[0].task.map_or("这个子任务", |t| t.title.as_str());
+        let unnamed = lang.pick("这个子任务".into(), "This subtask".into());
+        let title = vs[0].task.map_or(unnamed.as_str(), |t| t.title.as_str());
         out.push(Hint {
             rule: "rework",
             severity: Severity::Info,
-            message: format!(
-                "「{}」跑了 {} 个 worker 运行，多出来的 {} 个是返工（合并冲突、验收没过或中断后重跑），共 {}、${usd:.2}。并行的兄弟任务改同一个文件时，在计划里加依赖或把文件分开能避免合并冲突。",
-                short(title),
-                vs.len(),
-                extra.len(),
-                secs(ms)
+            message: lang.pick(
+                format!(
+                    "「{}」跑了 {} 个 worker 运行，多出来的 {} 个是返工（合并冲突、验收没过或中断后重跑），共 {}、${usd:.2}。并行的兄弟任务改同一个文件时，在计划里加依赖或把文件分开能避免合并冲突。",
+                    short(title),
+                    vs.len(),
+                    extra.len(),
+                    secs(ms, lang)
+                ),
+                format!(
+                    "\"{}\" had {} worker runs; the {} extra were rework (a merge conflict, failed acceptance or a rerun after a stop), {} and ${usd:.2} in all. When parallel siblings change the same file, a dependency in the plan or separate files avoid the conflict.",
+                    short(title),
+                    vs.len(),
+                    extra.len(),
+                    secs(ms, lang)
+                ),
             ),
             task_id: Some(task_id.to_owned()),
             run_id: extra.last().map(|v| v.run.run_id.clone()),

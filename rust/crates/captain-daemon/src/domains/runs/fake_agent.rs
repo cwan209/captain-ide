@@ -113,6 +113,9 @@ impl Adapter for FakeAgent {
     fn box_has_text(&self, screen: &ScreenProbe) -> bool {
         self.inner.box_has_text(screen)
     }
+    fn asks_only_to_read(&self, signal: &str, payload: &serde_json::Value) -> bool {
+        self.inner.asks_only_to_read(signal, payload)
+    }
     fn approval_reply(&self, decision: &ApprovalDecision) -> Option<String> {
         self.inner.approval_reply(decision)
     }

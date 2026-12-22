@@ -1,4 +1,4 @@
-//! A task's state as every page shows it (sidebar, home, tree diagram, task page): one shape and
+//! A task's state as every page shows it (sidebar, tree diagram, task page): one shape and
 //! one label per state, and a tone. On the desktop only "needs you" may be red and only "done"
 //! green (DESKTOP-PLAN §4), so every state has its own shape and never relies on colour.
 

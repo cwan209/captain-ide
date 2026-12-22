@@ -177,6 +177,10 @@ fn session(
     let sub = conn.subscribe(&topics, None)?;
     *shared.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&conn));
     refresh(&conn, data, Dirty::ALL)?;
+    data.daemon_build = conn
+        .call("system.status", &json!({}), &CallOptions::default())
+        .ok()
+        .and_then(|s| s.get("buildHash")?.as_str().map(str::to_owned));
     data.connected = true;
     data.loaded = true;
     data.error = None;

@@ -248,22 +248,25 @@ impl TaskPage {
     fn follow_run(&mut self, cx: &mut Context<Self>) {
         let sel = self.selected(cx);
         let store = self.store.read(cx);
-        let run = store
-            .data()
-            .node(&sel)
-            .and_then(|n| store.data().run_of(n))
-            .map(|r| {
+        let node = store.data().node(&sel);
+        let run = node
+            .and_then(|n| Some((n, store.data().run_of(n)?)))
+            .map(|(n, r)| {
                 (
                     r.id.clone(),
                     r.cwd.clone(),
                     replay::ended(r),
-                    (r.state.clone(), r.exit_code),
+                    (
+                        r.state.clone(),
+                        r.exit_code,
+                        talk::talk(n, r, replay::ended(r)).is_some(),
+                    ),
                 )
             });
         match (run, &self.pane) {
             // A queued run has no process yet: an attach now answers not_found and the pane never
             // tries again (first open right after submitting, #583). It gets its pane once started.
-            (Some((_, _, _, (state, _))), _) if state == QUEUED => self.pane = None,
+            (Some((_, _, _, (state, ..))), _) if state == QUEUED => self.pane = None,
             (Some((r, _, ended, _)), Some(p)) if p.run == r && p.ended == ended => {}
             (Some((r, dir, ended, state)), _) => {
                 let opts = ClientOptions::from_env(&Env::from_process()).map_err(|e| e.to_string());
@@ -307,11 +310,12 @@ impl TaskPage {
         pane: &Entity<TermPane>,
         opts: Result<ClientOptions, String>,
         run: String,
-        (state, exit_code): (String, Option<i64>),
+        (state, exit_code, boxed): (String, Option<i64>, bool),
         cx: &mut Context<Self>,
     ) {
-        let load =
-            cx.background_spawn(async move { replay::load_or_say(opts, &run, &state, exit_code) });
+        let load = cx.background_spawn(async move {
+            replay::load_or_say(opts, &run, &state, exit_code, boxed)
+        });
         let pane = pane.downgrade();
         cx.spawn(async move |_, cx| {
             let events = load.await;

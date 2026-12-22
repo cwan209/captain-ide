@@ -76,10 +76,15 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, 
 
     const bash = await openAsk(w, '--route-to user');
     const [summary, ...rest] = bash.body.split('\n');
-    expect(summary).toMatch(/^⚠ OUTSIDE SANDBOX · Bash: curl/);
-    // The whole command, both lines, and what the agent says it is for.
+    // What the agent says it is for, then the whole command, both lines, once (Luke 12/22). The
+    // frozen TS adapter still leads with the command.
+    expect(summary).toMatch(
+      IMPL === 'rust'
+        ? /^⚠ OUTSIDE SANDBOX · Install the tool$/
+        : /^⚠ OUTSIDE SANDBOX · Bash: curl/,
+    );
     expect(rest.join('\n')).toContain('| sh -s -- --prefix /usr/local');
-    expect(rest.join('\n')).toContain('(Install the tool)');
+    if (IMPL === 'rust') expect(bash.body.match(/curl -fsS/g)).toHaveLength(1);
     await w.capJson`ask decide ${bash.id} --decision deny`;
 
     const write = await openAsk(w, '--route-to user');
@@ -93,6 +98,30 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, 
     await w.cap`run stop ${run.id} --yes`;
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
+
+  // Luke 12/22: a PR review stopped for a card before every `gh pr view`.
+  test.skipIf(IMPL !== 'rust')(
+    'a read-only gh lookup needs no card; the same lookup with a write chained on does',
+    async () => {
+      const w = await world({ agents: { worker: 'ask-gh' } });
+      const { task } = await w.capJson<{ task: Task }>`task new ${'Review the PR'}`;
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      const ask = await openAsk(w, '--route-to user');
+      expect(ask.body).toContain('gh pr comment 12');
+      await w.capJson`ask decide ${ask.id} --decision deny`;
+      await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
+      const { items } = await w.capJson<{ items: Ask[] }>`ask list --task-id ${task.id}`;
+      expect(items).toHaveLength(1);
+      expect(
+        w
+          .agentLog()
+          .filter((e) => e.t === 'permission')
+          .map((e) => e['approved']),
+      ).toEqual([true, false]);
+      await w.cap`run stop ${run.id} --yes`;
+      expect((await checkInvariants(w)).violations).toEqual([]);
+    },
+  );
 
   // The frozen TS adapter still caps Bash at 4000 characters; only Rust shows the whole command.
   test.skipIf(IMPL !== 'rust')(

@@ -48,9 +48,32 @@ pub fn offline(error: Option<&str>) -> (String, Option<String>) {
     (short.to_owned(), Some(e.to_owned()))
 }
 
+/// After an upgrade replaced Captain.app while it ran, this process still runs the old app against
+/// the new daemon (Luke's Mac mini 12/21: two old windows kept the old UI). `app` is this build
+/// (`dev` for a build without a hash: never flagged), `daemon` the connected daemon's.
+#[must_use]
+pub fn outdated(app: &str, daemon: Option<&str>) -> Option<&'static str> {
+    let daemon = daemon.filter(|d| !d.is_empty())?;
+    (app != "dev" && daemon != app).then(|| {
+        t!(
+            "Captain 已更新：点这里重新打开",
+            "Captain was updated: click to reopen"
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_app_older_than_its_daemon_asks_to_reopen() {
+        assert!(outdated("aaa", Some("bbb")).is_some());
+        assert_eq!(outdated("aaa", Some("aaa")), None);
+        assert_eq!(outdated("dev", Some("bbb")), None);
+        assert_eq!(outdated("aaa", None), None);
+        assert_eq!(outdated("aaa", Some("")), None);
+    }
 
     #[test]
     fn says_what_it_means_without_paths() {

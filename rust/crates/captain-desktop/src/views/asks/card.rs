@@ -39,6 +39,8 @@ pub enum Kind {
     Question,
     /// A worker stopped twice without handing its task over or asking (#623, #634).
     Handover,
+    /// The worker set its task blocked: it could not finish it.
+    Blocked,
 }
 
 impl Kind {
@@ -61,6 +63,7 @@ impl Kind {
             "interrupted" if a.is_note() => Self::Note,
             "interrupted" => Self::Interrupted,
             _ if wording::is_void(a) => Self::Void,
+            _ if wording::is_blocked(a) => Self::Blocked,
             _ if wording::is_handover(a) => Self::Handover,
             _ => Self::Question,
         }
@@ -78,6 +81,7 @@ impl Kind {
             Self::Interrupted => t!("重启时中断", "Interrupted by restart"),
             Self::Note => t!("重启后接着跑了", "Resumed after restart"),
             Self::Question => t!("问你", "Asks you"),
+            Self::Blocked => t!("任务没完成", "Not done"),
             Self::Handover => t!("worker 没交接", "Worker didn't hand over"),
         }
     }
@@ -400,7 +404,9 @@ fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
             ),
         ],
         Kind::Note => vec![dismiss(t!("知道了", "Got it"))],
-        Kind::Handover => handover_buttons(a, node, dismiss(t!("不处理", "Dismiss"))),
+        Kind::Blocked | Kind::Handover => {
+            handover_buttons(a, node, dismiss(t!("不处理", "Dismiss")))
+        }
         Kind::Question => option_buttons(a)
             .chain([answer, dismiss(t!("不处理", "Dismiss"))])
             .collect(),

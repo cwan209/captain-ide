@@ -25,10 +25,20 @@ use super::run_block::{self, OnRun};
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
+/// What Captain's empty bubble says while it works.
+#[derive(Debug)]
+pub struct Thinking {
+    pub text: String,
+    /// The last thing it did in this turn.
+    pub step: Option<String>,
+    /// Where to see more, once it takes long.
+    pub hint: Option<&'static str>,
+}
+
 /// The bubbles, grouped by sender, oldest first; with `thinking`, Captain's empty bubble last.
 pub fn conversation(
     shown: &[&(Line, Entity<TextViewState>)],
-    thinking: bool,
+    thinking: Option<&Thinking>,
     on_run: &OnRun,
     cx: &App,
 ) -> Vec<AnyElement> {
@@ -41,8 +51,8 @@ pub fn conversation(
             _ => groups.push((line.who, vec![bubble])),
         }
     }
-    if thinking {
-        let placeholder = placeholder(cx);
+    if let Some(t) = thinking {
+        let placeholder = placeholder(t, cx);
         match groups.last_mut() {
             Some((Who::Captain, items)) => items.push(placeholder),
             _ => groups.push((Who::Captain, vec![placeholder])),
@@ -177,8 +187,8 @@ fn fits_one_line(text: &str) -> bool {
             <= MAX_COLUMNS
 }
 
-/// Captain's answer before it has any words: a spinner and a shimmering "在想…".
-fn placeholder(cx: &App) -> AnyElement {
+/// Captain's answer before it has any words: a spinner, how long it has worked and its last step.
+fn placeholder(thinking: &Thinking, cx: &App) -> AnyElement {
     let muted = Tone::Muted.hsla(cx);
     div()
         .id("captain-thinking")
@@ -196,10 +206,30 @@ fn placeholder(cx: &App) -> AnyElement {
                         .gap_2()
                         .child(Spinner::new().small().color(muted))
                         .child(
-                            ShimmerText::new(t!("在想…", "Thinking…"))
+                            ShimmerText::new(SharedString::from(thinking.text.clone()))
                                 .id("captain-thinking-text")
                                 .duration(Duration::from_millis(1600)),
                         ),
+                )
+                .children(thinking.step.clone().map(|step| {
+                    let label = SharedString::from(tf!("刚做完：{}", "Just did: {}", step));
+                    div()
+                        .id("captain-step")
+                        .test_support()
+                        .aria_label(label.clone())
+                        .text_xs()
+                        .text_color(muted)
+                        // The end is the file name, all that tells two steps apart in the
+                        // narrow panel (Mac mini 12/22).
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis_middle()
+                        .child(label)
+                }))
+                .children(
+                    thinking
+                        .hint
+                        .map(|h| div().text_xs().text_color(muted).truncate().child(h)),
                 ),
         )
         .into_any_element()

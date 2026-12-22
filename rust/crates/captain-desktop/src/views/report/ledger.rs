@@ -272,6 +272,16 @@ fn run_model(x: &Run) -> &str {
     }
 }
 
+/// A run that read tokens but never reported a cost (Luke 12/21: a verifier row read 63k tokens
+/// and showed $0) says it doesn't know rather than claiming it was free.
+fn cost_cell(t: &Totals) -> String {
+    if t.cost_usd <= 0.0 && t.cost_is_estimate && t.tokens.read() > 0 {
+        t!("未上报", "not reported").to_owned()
+    } else {
+        money(t.cost_usd, false)
+    }
+}
+
 /// The table's rows: tasks depth first from the root, each open task's own runs before its
 /// subtasks. A task row shows its subtree's figures, so it always sums what is under it.
 #[must_use]
@@ -357,7 +367,7 @@ fn row(
         split: split(t, false),
         active_ms: active_ms(t),
         active_frac: 0.0,
-        cost: money(t.cost_usd, false),
+        cost: cost_cell(t),
         cost_frac: if whole > 0.0 {
             (t.cost_usd / whole).clamp(0.0, 1.0)
         } else {

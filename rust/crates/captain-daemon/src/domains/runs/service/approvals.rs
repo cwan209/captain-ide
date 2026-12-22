@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use captain_adapters::{AgentEvent, ApprovalDecision, Approvals};
 use captain_core::{Ask, AskKind, AskState, Run, UpdateRunParams};
 use captain_protocol::CaptainError;
+use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -110,6 +111,24 @@ impl Runs {
     #[must_use]
     pub fn is_awaiting_approval(&self, ask_id: &str) -> bool {
         lock(&self.st).awaiting.contains(ask_id)
+    }
+
+    /// The hook's reply when a permission request needs no person: the run never waits and no card
+    /// appears.
+    #[must_use]
+    pub fn allow_unasked(&self, run_id: &str, event: &str, payload: &Value) -> Option<String> {
+        let run = self.get(run_id).ok()?;
+        let adapter = self.adapter(&run.adapter).ok()?;
+        if adapter.capabilities().approvals != Approvals::Decide
+            || !adapter.asks_only_to_read(event, payload)
+        {
+            return None;
+        }
+        tracing::info!(run = run_id, "allowed a read-only lookup without asking");
+        adapter.approval_reply(&ApprovalDecision {
+            allow: true,
+            message: None,
+        })
     }
 
     /// Hold a permission hook open until the person decides in Captain (§8.2). Returns the text

@@ -40,7 +40,7 @@ fn home_crumbs_and_needs_you_navigate(cx: &mut TestAppContext) {
     // Only the cards there: no task table, no Captain.
     app.window(cx, |w, _| {
         assert!(w.try_find("ask-a_1").is_some());
-        assert!(w.try_find("home-tasks").is_none());
+        assert!(w.try_find("home-needs-you").is_none());
         assert!(w.try_find("captain-title").is_none());
     });
     // No asks: no red counter. Disconnected: the reason shows, in grey.

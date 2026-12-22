@@ -16,7 +16,7 @@ fn frame_home_and_sidebar_speak_english(cx: &mut TestAppContext) {
     let app = support::open(cx, support::sample());
     app.window(cx, |w, _| {
         assert_eq!(w.find("needs-you").label(), Some("Needs you 1"));
-        assert_eq!(w.find("home-tasks").label(), Some("Tasks"));
+        assert_eq!(w.find("home-needs-you").label(), Some("Needs you · 1"));
         assert_eq!(w.find("captain-input").label(), Some("Talk to Captain"));
     });
     app.go(
