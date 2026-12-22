@@ -363,6 +363,7 @@ pub fn main(args: &[String]) -> ExitCode {
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            crate::ui::launch::install(cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::centered(None, size(px(1200.), px(800.)), cx)),
                 titlebar: Some(TitlebarOptions {

@@ -62,7 +62,9 @@ pub fn launch(env: &Env, url: &str) -> Result<bool, CaptainError> {
     Ok(true)
 }
 
-fn browser(env: &Env) -> Option<String> {
+/// The program that opens an address here, if any.
+#[must_use]
+pub fn browser(env: &Env) -> Option<String> {
     match env.get("CAPTAIN_BROWSER") {
         Some(p) if !p.is_empty() => Some(p.to_owned()),
         _ => cfg!(target_os = "macos").then(|| "open".to_owned()),

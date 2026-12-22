@@ -8,6 +8,7 @@ use captain_client::Env;
 use captain_client::editor::{self, Target as Code};
 use gpui_kit::{App, AppContext as _, Global, Task};
 
+use super::launch::{Job, Launcher, launcher};
 use super::paths::{Found, PathRef, Target, resolve};
 use super::tone::Tone;
 use crate::app::nav;
@@ -61,13 +62,12 @@ pub fn open(target: Target, roots: Vec<PathBuf>, cx: &App) -> Task<Option<(Strin
         }
         Target::File(refs) => refs,
     };
-    let with = cx
-        .try_global::<OpenWith>()
-        .map_or_else(|| Arc::new(in_editor) as _, |o| Arc::clone(&o.0));
+    let with = cx.try_global::<OpenWith>().map(|o| Arc::clone(&o.0));
+    let launcher = launcher(cx);
     cx.background_spawn(async move {
         let home = std::env::var_os("HOME").map(PathBuf::from);
         Some(match resolve(&refs, &roots, home.as_deref()) {
-            Some(found) => with(&found),
+            Some(found) => with.map_or_else(|| in_editor(&found, &launcher), |with| with(&found)),
             None => (missing(&refs), Tone::NeedsYou),
         })
     })
@@ -92,7 +92,7 @@ fn missing(refs: &[PathRef]) -> String {
     tf!("找不到文件 {path}", "No such file: {path}")
 }
 
-fn in_editor(found: &Found) -> (String, Tone) {
+fn in_editor(found: &Found, launcher: &Launcher) -> (String, Tone) {
     let file = found.file.display();
     let Some(ed) = editor::for_env(&Env::from_process()) else {
         return (no_editor(&file.to_string()), Tone::NeedsYou);
@@ -105,10 +105,10 @@ fn in_editor(found: &Found) -> (String, Tone) {
             line: found.line,
         })
     });
-    let started = match &in_root {
-        Some(code) => ed.launch(code),
-        None => ed.launch_file(&found.file, found.line),
-    };
+    let started = launcher.run(&match in_root {
+        Some(code) => Job::Code(ed.clone(), code),
+        None => Job::File(ed.clone(), found.file.clone(), found.line),
+    });
     let label = shown_name(&ed.label);
     match started {
         Ok(()) => {

@@ -7,8 +7,9 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, App, Context, SharedString, TestSupportExt as _, Window, div, px};
 
-use super::{Settings, config_path, open_in_editor};
+use super::{Settings, config_path, ensure_file};
 use crate::app::routes::Route;
+use crate::ui::launch::{Job, launcher};
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
@@ -52,7 +53,10 @@ impl SettingsPage {
             .child(
                 parts::primary("settings-open", t!("在编辑器里打开", "Open in editor"))
                     .on_click(cx.listener(|p, _, _, cx| {
-                        p.notice = Some(if open_in_editor(&p.settings.path) {
+                        let path = &p.settings.path;
+                        let opened = ensure_file(path).is_ok()
+                            && launcher(cx).run(&Job::Text(path.clone())).is_ok();
+                        p.notice = Some(if opened {
                             t!("已在编辑器里打开；保存后回来点“重新读取”。改动不用重启就生效。", "Opened in the editor; save, then come back and click “Reload”. Changes apply without a restart.")
                                 .to_owned()
                         } else {

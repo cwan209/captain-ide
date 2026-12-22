@@ -321,22 +321,5 @@ pub fn ensure_file(path: &Path) -> std::io::Result<()> {
     std::fs::write(path, "{}\n")
 }
 
-/// Opens the file in the default text editor (macOS `open -t`). No shell: the path is one
-/// argument. Returns whether it opened.
-#[must_use]
-pub fn open_in_editor(path: &Path) -> bool {
-    if !cfg!(target_os = "macos") || ensure_file(path).is_err() {
-        return false;
-    }
-    std::process::Command::new("open")
-        .arg("-t")
-        .arg(path)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.code() == Some(0))
-}
-
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod view;

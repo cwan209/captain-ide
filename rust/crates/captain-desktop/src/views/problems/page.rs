@@ -17,7 +17,8 @@ use gpui_kit::{
 use super::shelf::{self, Shelf};
 use super::{compose, send};
 use crate::problems::store::Problem;
-use crate::problems::{airdrop, facts, pdf};
+use crate::problems::{facts, pdf};
+use crate::ui::launch::{Job, launcher};
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
@@ -159,7 +160,8 @@ impl ProblemsPage {
             return;
         }
         self.notice = None;
-        let task = cx.background_spawn(async move { airdrop::open(&file) });
+        let launcher = launcher(cx);
+        let task = cx.background_spawn(async move { launcher.run(&Job::AirDrop(file)) });
         cx.spawn(async move |this, cx| {
             let done = task.await;
             let _ = this.update(cx, |this, cx| {

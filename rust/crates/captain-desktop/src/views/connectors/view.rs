@@ -129,7 +129,7 @@ impl ConnectorsPage {
             let r = task.await;
             let _ = this.update(cx, |p, cx| {
                 if let Some(url) = p.page.answer(r, Instant::now()) {
-                    open_url(&url);
+                    cx.open_url(&url);
                 }
                 Self::reload(cx);
                 cx.notify();
@@ -455,17 +455,4 @@ impl Render for ConnectorsPage {
             .child(div().text_sm().text_color(Tone::Muted.hsla(cx)).child(t!("添加连接器", "Add connector")))
             .child(self.add_form(cx))
     }
-}
-
-/// The sign-in page in the default browser on this Mac. No shell: the URL is one argument.
-fn open_url(url: &str) {
-    if !cfg!(target_os = "macos") || url.is_empty() {
-        return;
-    }
-    let _ = std::process::Command::new("open")
-        .arg(url)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
 }
