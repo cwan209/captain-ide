@@ -306,7 +306,7 @@ impl TaskPage {
                 let connect: Connect = if ended {
                     Box::new(|_, _| Ok(Source::fed()))
                 } else {
-                    terminal::attach(&r)
+                    terminal::attach(&r, self.store.read(cx))
                 };
                 let first = cx.new(|cx| TermPane::new(r.clone(), connect, cx).in_dir(&dir));
                 let splits = cx.new(|_| {
