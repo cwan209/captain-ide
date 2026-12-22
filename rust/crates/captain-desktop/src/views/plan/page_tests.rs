@@ -483,7 +483,7 @@ fn the_comment_box_stays_in_the_window_under_many_comments(cx: &mut TestAppConte
 /// A plan could be approved without its open questions showing anywhere on the page (Luke 12/22).
 #[gpui_kit::test]
 fn the_plan_shows_its_open_questions_and_a_click_answers(cx: &mut TestAppContext) {
-    use crate::store::model::{Ask, Node};
+    use crate::store::model::{Ask, Node, Run};
     cx.update(gpui_kit::init);
     let question = |id: &str, task: &str| Ask {
         id: id.into(),
@@ -499,8 +499,19 @@ fn the_plan_shows_its_open_questions_and_a_click_answers(cx: &mut TestAppContext
         title: id.into(),
         ..Node::default()
     };
+    let led = Node {
+        leader_run_id: Some("r_1".into()),
+        ..task("t_0001")
+    };
+    let leader = Run {
+        id: "r_1".into(),
+        role: "leader".into(),
+        state: "working".into(),
+        ..Run::default()
+    };
     let d = Data {
-        nodes: vec![task("t_0001"), task("t_0009")],
+        nodes: vec![led, task("t_0009")],
+        runs: [("r_1".into(), leader)].into(),
         loose_asks: vec![question("a_0002", "t_0001"), question("a_0003", "t_0009")],
         ..Data::default()
     };
@@ -516,7 +527,9 @@ fn the_plan_shows_its_open_questions_and_a_click_answers(cx: &mut TestAppContext
     );
     cx.run_until_parked();
     let page = page.expect("the window ran its builder");
-    cx.update(|cx| page.update(cx, |p, cx| p.show(plan(), cx)));
+    let mut draft = plan();
+    draft.nodes[0].phase = "draft".into();
+    cx.update(|cx| page.update(cx, |p, cx| p.show(draft, cx)));
     cx.run_until_parked();
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
@@ -526,6 +539,7 @@ fn the_plan_shows_its_open_questions_and_a_click_answers(cx: &mut TestAppContext
             .unwrap_or_default()
             .to_string();
         assert!(bar.contains("还有 1 个问题等你回答"), "{bar}");
+        assert!(bar.contains("负责人还在改这份计划"), "{bar}");
         assert!(
             window.try_find("ask-a_0003").is_none(),
             "another task's question"

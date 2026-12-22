@@ -33,6 +33,16 @@ impl PlanPage {
         })
     }
 
+    /// Its leader is still changing the plan: right after an answer the bar offered the old plan for
+    /// approval, with no word of the change under way (Mac mini 12/22).
+    fn reworking(&self, cx: &Context<Self>) -> bool {
+        let d = self.store.read(cx).data();
+        self.data.root().is_some_and(|r| r.phase == "draft")
+            && d.node(&self.data.root_id)
+                .and_then(|n| d.runs.get(n.leader_run_id.as_ref()?))
+                .is_some_and(|r| r.ended_at.is_none() && r.state == "working")
+    }
+
     /// The questions shown under the bar: only while the plan is a draft. Once it runs, the task
     /// page has them.
     pub(super) fn questions(&self, cx: &Context<Self>) -> usize {
@@ -59,6 +69,16 @@ impl PlanPage {
                 t!(
                     "检查完按钮就能点，意见会出现在评论里",
                     "The button works once the check is done; its findings show as comments"
+                )
+                .to_owned(),
+            );
+        }
+        if self.reworking(cx) && !checking {
+            b.lines.insert(
+                1,
+                t!(
+                    "负责人还在改这份计划，等它停下来再批准",
+                    "The leader is still changing this plan; approve once it stops"
                 )
                 .to_owned(),
             );
