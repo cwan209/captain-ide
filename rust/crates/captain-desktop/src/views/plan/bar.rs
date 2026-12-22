@@ -38,11 +38,11 @@ impl PlanPage {
         let checking = self.checking(cx);
         if checking {
             // Nothing for the person to do yet, so nothing red asks them to.
-            b.lines[0] = t!(
+            let head = t!(
                 "计划还在检查，先不用你批准",
                 "The plan is being checked; no need to approve yet"
-            )
-            .to_owned();
+            );
+            head.clone_into(&mut b.lines[0]);
             b.lines.insert(
                 1,
                 t!(

@@ -2,11 +2,12 @@
 //! answered, from `captain.history`. Captain's terminal also shows its skill text, the English
 //! frames around worker messages and every tool call; those stay in the terminal view.
 
+use super::quiet::Quiet;
 use crate::store::model::Data;
 use crate::{t, tf};
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,16 +108,16 @@ struct Page {
 }
 
 #[derive(Deserialize)]
-struct Item {
+pub(super) struct Item {
     #[serde(default)]
     id: String,
-    origin: String,
-    kind: String,
-    body: String,
+    pub(super) origin: String,
+    pub(super) kind: String,
+    pub(super) body: String,
     #[serde(rename = "createdAt", default)]
     created_at: String,
     #[serde(default, rename = "turnId")]
-    turn_id: String,
+    pub(super) turn_id: String,
 }
 
 /// The conversation in `captain.history`'s answer, oldest first, as the daemon sends a page
@@ -136,14 +137,7 @@ pub fn lines(history: &Value) -> Vec<Line> {
             Some((id.to_owned(), outcome == "stopped"))
         })
         .collect();
-    // Turns on a worker's or the daemon's news in which Captain told the person something with
-    // `capi captain say`: its closing reply there repeats it (Luke 12/22: "repeated").
-    let said: HashSet<String> = page
-        .items
-        .iter()
-        .filter(|i| i.origin == "captain_say")
-        .map(|i| i.turn_id.clone())
-        .collect();
+    let quiet = Quiet::read(&page.items);
     page.items
         .into_iter()
         .filter_map(|i| {
@@ -152,21 +146,17 @@ pub fn lines(history: &Value) -> Vec<Line> {
             if recalled == Some(false) {
                 return None;
             }
-            let who = match (i.origin.as_str(), i.kind.as_str()) {
+            let (who, body) = match (i.origin.as_str(), i.kind.as_str()) {
                 // Only the person's own words: workers and the daemon write to Captain too.
-                ("user", "user_text") => Who::You,
-                // Its prompt has Captain answer a status notice it need not act on with a bare
-                // "ok" (to end the turn); that says nothing to the person (Mac mini 12/21).
-                (o, "assistant_text") if o != "user" && is_bare_ok(&i.body) => return None,
-                ("agent" | "system", "assistant_text") if said.contains(&i.turn_id) => return None,
-                // Captain's answers, also to a worker's news: that is what it tells the person.
-                (_, "assistant_text") => Who::Captain,
+                ("user", "user_text") => (Who::You, i.body.trim()),
+                // Captain's answers, also to a worker's news when they say something.
+                (_, "assistant_text") => (Who::Captain, quiet.shown(&i)?),
                 _ => return None,
             };
-            let text = answer_line(i.body.trim());
+            let text = answer_line(body);
             let sent = if recalled.is_some() {
                 Sent::Stopped
-            } else if who == Who::You && text != i.body.trim() {
+            } else if who == Who::You && text != body {
                 Sent::Answer
             } else {
                 Sent::Plain
@@ -277,11 +267,6 @@ fn in_words(step: &str) -> String {
         "WebFetch" | "WebSearch" => tf!("上网查 {what}", "looked up {what}"),
         _ => step.to_owned(),
     }
-}
-
-fn is_bare_ok(body: &str) -> bool {
-    let t = body.trim().trim_end_matches(['.', '。', '!', '！']);
-    t.eq_ignore_ascii_case("ok") || t == "好" // lang: as-is
 }
 
 /// The daemon hands the person's click on a Captain ask to Captain as "Answer to your question
