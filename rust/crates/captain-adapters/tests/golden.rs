@@ -136,6 +136,9 @@ fn sends_match() {
             plan: &plan,
         };
         let want = &g["sends"][name];
+        // Rust only types the person's words; TS fell back to the inbox, which speaks as another
+        // session.
+        let typed = json!([want["user"][0]]);
         let user = cc.send(
             &ctx,
             "hello\nworld \u{1b}[201~ done",
@@ -144,7 +147,7 @@ fn sends_match() {
         );
         assert_eq!(
             serde_json::to_value(user.unwrap()).unwrap(),
-            want["user"],
+            typed,
             "{name} user"
         );
         let relay = cc.send(&ctx, "[agent] run ended", "m_2", MessageSource::Relay);

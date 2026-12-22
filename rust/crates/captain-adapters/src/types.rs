@@ -658,6 +658,15 @@ pub trait Adapter: Send + Sync {
     fn dismiss_popup(&self, _screen: &ScreenProbe) -> Option<&'static str> {
         None
     }
+    /// Keys that put text left unsent in the input box aside, when `screen` shows some and doing so
+    /// loses nothing.
+    fn draft_aside_keys(&self, _screen: &ScreenProbe) -> Option<&'static str> {
+        None
+    }
+    /// Keys that bring text set aside back into the box, when it is empty.
+    fn draft_back_keys(&self, _screen: &ScreenProbe) -> Option<&'static str> {
+        None
+    }
     /// How a message is taken back in this agent's terminal; `None`: it cannot be.
     fn recall_keys(&self) -> Option<RecallKeys> {
         None

@@ -33,7 +33,33 @@ pub(super) struct Prepared {
     plan: LaunchPlan,
 }
 
+/// Marks a task as being prepared until dropped, also when its request is.
+struct Preparing<'a> {
+    runs: &'a Runs,
+    task: String,
+}
+
+impl<'a> Preparing<'a> {
+    fn new(runs: &'a Runs, task: String) -> Self {
+        lock(&runs.st).preparing.push(task.clone());
+        Self { runs, task }
+    }
+}
+
+impl Drop for Preparing<'_> {
+    fn drop(&mut self) {
+        let mut st = lock(&self.runs.st);
+        if let Some(i) = st.preparing.iter().position(|t| *t == self.task) {
+            st.preparing.swap_remove(i);
+        }
+    }
+}
+
 impl Runs {
+    pub fn is_preparing(&self, task_id: &str) -> bool {
+        lock(&self.st).preparing.iter().any(|t| t == task_id)
+    }
+
     // ---- start -------------------------------------------------------------------------------
 
     /// `trial`: a trial variant (§21.2) reaches nothing outside its worktree, so it gets no
@@ -154,7 +180,10 @@ impl Runs {
         actor: &str,
         restart: Option<Restart>,
     ) -> Result<Run, CaptainError> {
-        let p = self.prepare(req, actor, restart).await?;
+        let p = {
+            let _on = req.task_id.clone().map(|t| Preparing::new(self, t));
+            self.prepare(req, actor, restart).await?
+        };
         // Captain in its terminal skips the gate (V2-RUST §5): the person waits on it, and its cwd
         // is the workspace, not a worktree whose trust another start is writing.
         if !(p.run.role == RunRole::Captain && p.interactive) {

@@ -44,6 +44,12 @@ impl Line {
     pub fn same_words(&self, other: &Self) -> bool {
         self.who == other.who && self.text == other.text
     }
+
+    /// The same message in two reads of the history, whatever became of it in between.
+    #[must_use]
+    pub fn same_message(&self, other: &Self) -> bool {
+        self.turn == other.turn && self.at == other.at && self.same_words(other)
+    }
 }
 
 /// `09:02` today, `12月20日 09:02` / `Dec 20 09:02` on another day, with the year when it is not

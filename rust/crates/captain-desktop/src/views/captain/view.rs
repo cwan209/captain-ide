@@ -70,8 +70,9 @@ pub struct CaptainPanel {
     /// Keep the newest message in view; off once the person scrolls up to read, and a reply
     /// arriving then does not yank them down. Their own send or scrolling back down turns it on.
     follow: bool,
-    /// The person's message from Enter until `captain.history` has it, shown at once.
-    pending: Option<(Line, Entity<TextViewState>)>,
+    /// The person's messages from Enter until `captain.history` has them, shown at once. There are
+    /// several while a dialog in the terminal holds Captain up.
+    pending: Vec<(Line, Entity<TextViewState>)>,
     notice: Option<(String, bool)>,
     /// When the person last sent a message that Captain has not yet reported working on.
     sent_at: Option<Instant>,
@@ -150,8 +151,8 @@ impl CaptainPanel {
             cx.observe_global_in::<mode::Wanted>(window, Self::take_switch),
         ];
         let me = cx.weak_entity();
-        let on_run: OnRun = Arc::new(move |cmd, _, cx| {
-            let _ = me.update(cx, |this, cx| this.start_run(cmd, cx));
+        let on_run: OnRun = Arc::new(move |cmd, window, cx| {
+            let _ = me.update(cx, |this, cx| this.start_run(cmd, window, cx));
         });
         let me = cx.weak_entity();
         let on_recall: OnRecall = Arc::new(move |text, window, cx| {
@@ -178,7 +179,7 @@ impl CaptainPanel {
             connects: 0,
             scroll: ScrollHandle::new(),
             follow: true,
-            pending: None,
+            pending: Vec::new(),
             notice: None,
             sent_at: None,
             busy_since: None,
@@ -452,7 +453,7 @@ impl CaptainPanel {
     }
 
     /// Runs a block's command in Captain's workspace; a new one replaces (and stops) the last.
-    fn start_run(&mut self, cmd: String, cx: &mut Context<Self>) {
+    fn start_run(&mut self, cmd: String, window: &mut Window, cx: &mut Context<Self>) {
         let d = self.store.read(cx).data();
         let dir = d
             .runs
@@ -462,16 +463,23 @@ impl CaptainPanel {
             .or_else(|| std::env::var("HOME").ok())
             .unwrap_or_default();
         let real = self.store.read(cx).is_live();
-        self.run = Some(Run::start(cmd, &dir, real, cx));
+        self.run = Some(Run::start(cmd, &dir, real, Self::focus, window, cx));
         cx.notify();
+    }
+
+    /// The pane of the command run from a ▶: a fake store runs nothing, so its owner feeds it.
+    #[must_use]
+    pub fn run_pane(&self) -> Option<Entity<TermPane>> {
+        self.run.as_ref().map(|r| r.pane.clone())
     }
 
     /// The pane of the command run from a ▶, with its close button.
     fn run_view(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let me = cx.weak_entity();
-        let close = move |_: &mut Window, cx: &mut gpui_kit::App| {
+        let close = move |window: &mut Window, cx: &mut gpui_kit::App| {
             let _ = me.update(cx, |this, cx| {
                 this.run = None;
+                this.focus(window, cx);
                 cx.notify();
             });
         };
