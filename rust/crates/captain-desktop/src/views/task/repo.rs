@@ -88,8 +88,12 @@ pub fn started(d: &Data, n: &Node) -> bool {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Change {
     Update(Call),
-    /// The person's message to Captain.
-    Tell(String),
+    /// The person's message to Captain, once `pause` went through: the old tree must not pass its
+    /// check and land in the wrong repository while Captain makes the new one (Mac mini 12/22).
+    Tell {
+        pause: Option<Call>,
+        text: String,
+    },
 }
 
 /// `None`: it works there already.
@@ -105,7 +109,15 @@ pub fn change(d: &Data, n: &Node, to: &Place) -> Option<Change> {
             n.title.replace(['[', ']'], ""),
             n.id
         );
-        return Some(Change::Tell(match to {
+        // Blocked by the person stops its runs, and a passing check no longer finishes it (#663).
+        let pause = (!matches!(n.intent.as_str(), "done" | "cancelled" | "blocked")).then(|| {
+            Call::new(
+                "task.update",
+                json!({"id": n.id, "expectVersion": n.version, "patch": {"intent": "blocked"}}),
+                "",
+            )
+        });
+        let text = match to {
             Place::None => tf!(
                 "{task} 不用仓库：照原样重建一个不用仓库的任务，按原来的方式开始，再把旧的归档。",
                 "{task} needs no repo: make the same task again without one, start it the same way, then archive the old one."
@@ -114,7 +126,8 @@ pub fn change(d: &Data, n: &Node, to: &Place) -> Option<Change> {
                 "{task} 的仓库选错了，应该是 {name}：在那里照原样重建这个任务，按原来的方式开始，再把旧的归档。",
                 "{task} is in the wrong repo, it should be {name}: make the same task again there, start it the same way, then archive the old one."
             ),
-        }));
+        };
+        return Some(Change::Tell { pause, text });
     }
     let patch = match to {
         Place::Workspace => json!({"repo": null, "noRepo": false}),
@@ -162,13 +175,21 @@ mod tests {
         let mut d = tree();
         d.nodes[0].repo = Some("web".into());
         with_run(&mut d, "t_4", "r_1", "opus");
-        let Some(Change::Tell(text)) = change(&d, get(&d, "t_1"), &repo("api")) else {
+        let Some(Change::Tell { pause, text }) = change(&d, get(&d, "t_1"), &repo("api")) else {
             panic!("a message");
         };
+        assert_eq!(
+            pause.map(|c| c.params),
+            Some(json!({"id": "t_1", "expectVersion": 3, "patch": {"intent": "blocked"}}))
+        );
         assert!(
             text.starts_with("[任务t_1](captain://task/t_1) 的仓库选错了，应该是 api："),
             "{text}"
         );
+        // A finished task is left as it is.
+        d.nodes[0].intent = "done".into();
+        let c = change(&d, get(&d, "t_1"), &repo("api"));
+        assert!(matches!(c, Some(Change::Tell { pause: None, .. })), "{c:?}");
     }
 
     #[test]

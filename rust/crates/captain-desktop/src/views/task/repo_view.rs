@@ -25,6 +25,8 @@ struct RepoPick {
     /// `None` until `system.repos` answers.
     places: Option<Vec<Place>>,
     failure: Option<String>,
+    /// Why the last pick did nothing.
+    refused: Option<String>,
     search: Entity<InputState>,
 }
 
@@ -69,17 +71,47 @@ impl RepoPick {
             send,
             places: None,
             failure: None,
+            refused: None,
             search,
         }
     }
 
-    fn pick(&self, to: &Place, window: &mut Window, cx: &mut App) {
-        window.close_dialog(cx);
-        match change(&self.d, &self.n, to) {
-            Some(Change::Update(call)) => (self.send)(vec![call], window, cx),
-            Some(Change::Tell(text)) => mode::say(text, cx),
-            None => {}
+    fn pick(&mut self, to: &Place, window: &mut Window, cx: &mut Context<Self>) {
+        // As it is now: agents write the task while the dialog is open.
+        let store = nav::store(cx);
+        self.d = store.read(cx).data().clone();
+        if let Some(n) = self.d.node(&self.n.id) {
+            self.n = n.clone();
         }
+        let (pause, text) = match change(&self.d, &self.n, to) {
+            Some(Change::Tell { pause, text }) => (pause, text),
+            Some(Change::Update(call)) => {
+                window.close_dialog(cx);
+                return (self.send)(vec![call], window, cx);
+            }
+            None => return window.close_dialog(cx),
+        };
+        let Some(pause) = pause else {
+            window.close_dialog(cx);
+            return mode::say(text, cx);
+        };
+        let opts = CallOptions::default();
+        let task = store.read(cx).call(pause.method, &pause.params, &opts, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let r = task.await;
+            let _ = this.update_in(cx, |this, window, cx| match r {
+                Ok(_) => {
+                    window.close_dialog(cx);
+                    mode::say(text, cx);
+                }
+                // Nothing was sent: the dialog stays, so the person can pick again.
+                Err(e) => {
+                    this.refused = Some(failed(t!("停下旧任务", "Pause the old task"), &e));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 }
 
@@ -129,6 +161,9 @@ impl Render for RepoPick {
                 "{more} more not shown; use the search box"
             );
             c.child(note("repo-more", text, Tone::Muted, cx))
+        })
+        .when_some(self.refused.clone(), |c, why| {
+            c.child(note("repo-refused", why, Tone::NeedsYou, cx))
         })
         .when(started(&self.d, &self.n), |c| {
             let text = t!(

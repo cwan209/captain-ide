@@ -79,4 +79,12 @@ fn once_started_captain_is_told(cx: &mut TestAppContext) {
     let text = sent[0]["text"].as_str().unwrap();
     assert!(text.contains("captain://task/t_root") && text.contains("acme/api"));
     assert_eq!(app.route(cx), Route::Home);
+    // The old tree is held first, so it cannot land meanwhile.
+    let calls = app.calls(cx);
+    let at = |m: &str| calls.iter().position(|c| c.method == m).unwrap();
+    assert!(at("task.update") < at("captain.send"));
+    assert_eq!(
+        calls[at("task.update")].params["patch"],
+        json!({"intent": "blocked"})
+    );
 }
