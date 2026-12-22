@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { lockForRun, MAX_SLOTS } from './runs.ts';
+import { lockForRun, MAX_SLOTS, waitingFor } from './runs.ts';
 
 let root: string;
 let slots: string;
@@ -36,4 +36,14 @@ test('giving up on a held lock leaves the lock and gives up the place in line', 
   ).rejects.toThrow('gave up waiting for the desktop lock');
   expect(existsSync(join(slots, 'desktop.lock'))).toBe(true);
   expect(readdirSync(join(slots, 'desktop.queue'))).toEqual([]);
+});
+
+test('counts only the living in line', () => {
+  expect(waitingFor('mac-check', root)).toBe(0);
+  const queue = join(slots, 'mac-check.queue');
+  mkdirSync(queue);
+  writeFileSync(join(queue, '1-alive.json'), live('waiter'));
+  // Above any pid a system hands out.
+  writeFileSync(join(queue, '2-dead.json'), live('killed').replace(/"pid":\d+/, '"pid":99999999'));
+  expect(waitingFor('mac-check', root)).toBe(1);
 });

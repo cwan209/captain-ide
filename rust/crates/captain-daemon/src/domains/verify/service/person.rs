@@ -179,6 +179,7 @@ fn one_line(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use crate::domains::git::worktrees::OwnWork;
     use crate::domains::policies::typed_input::{RELAY_MARK, TYPED_MARK};
     use crate::testkit::Harness;
     use serde_json::json;
@@ -197,7 +198,11 @@ mod tests {
 
     fn brief(h: &Harness, id: &str) -> String {
         let task = h.store.query(|c| c.task_get(id)).unwrap().task.task;
-        h.domains.verify.brief(&task, Some("abc"), &[]).unwrap()
+        let own = OwnWork {
+            base: "abc".into(),
+            landed: Vec::new(),
+        };
+        h.domains.verify.brief(&task, Some(&own), &[]).unwrap()
     }
 
     #[tokio::test]

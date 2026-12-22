@@ -136,3 +136,49 @@ fn history_pages_and_calls() {
     assert_eq!(next.as_deref(), Some("1"));
     assert_eq!(read_page(&json!("garbage")), (Vec::new(), None));
 }
+
+fn event(kind: &str, text: &str) -> Item {
+    Item {
+        kind: kind.into(),
+        actor: "user".into(),
+        text: text.into(),
+    }
+}
+
+#[test]
+fn a_reopened_task_says_its_landing_and_verdict_were_the_last_round() {
+    // Y25: the green 已直接合入 main and 通过 stayed after 重新打开.
+    let verdict = event("task.verdict_recorded", "pass 1/1");
+    let reopen = event(
+        "task.updated",
+        "intent: done → todo; phase: approved → approved",
+    );
+    let landed = [note(LANDED), verdict.clone()];
+    assert!(!read(&landed).outcome_old);
+    assert!(!verdict_is_old(&landed));
+    let h = [note(LANDED), verdict.clone(), reopen.clone()];
+    assert!(read(&h).outcome_old);
+    assert!(verdict_is_old(&h));
+    let g = merge(Vec::new(), &read(&h));
+    let link = &g[0].links[0];
+    assert!(
+        link.label.starts_with("上一轮：") && link.label.contains("重新打开"),
+        "{}",
+        link.label
+    );
+    assert_eq!(link.tone, Some(Tone::Muted));
+    // Checked and landed again: the newest round's, not the first.
+    let again = [note(LANDED), verdict.clone(), reopen, verdict, note(LANDED)];
+    assert!(!read(&again).outcome_old);
+    assert!(!verdict_is_old(&again));
+    // Marking it done again or moving it is no reopening.
+    assert!(!reopened(&event("task.updated", "intent: todo → done")));
+    assert!(!reopened(&event(
+        "task.updated",
+        "intent: done → cancelled"
+    )));
+    assert!(reopened(&event(
+        "task.updated",
+        "title: a → b; intent: cancelled → todo"
+    )));
+}

@@ -688,13 +688,13 @@ fn review_body(root: &TaskNode, note: Option<&str>, by_person: bool) -> String {
     let id = short_id(&root.task.id);
     let n = note.map(str::trim).unwrap_or_default();
     let approve = format!(
-        "Approve: capi plan approve {id} --expect-version <the top-level task's version, from capi task get {id}> (TUI: y)."
+        "Approve: capi plan approve {id} --expect-version <the top-level task's version, from capi task get {id}>."
     );
     let second = if by_person {
-        format!("{approve} Comment on it in the plan page (TUI: 2, then c).")
+        format!("{approve} Comment on it in the plan page.")
     } else {
         format!(
-            "{approve} {PLAN_REVIEW_SEND_BACK} with a note: capi ask answer <this ask> --text \"...\" (TUI: n)."
+            "{approve} {PLAN_REVIEW_SEND_BACK} with a note: capi ask answer <this ask> --text \"...\"."
         )
     };
     let body = format!(

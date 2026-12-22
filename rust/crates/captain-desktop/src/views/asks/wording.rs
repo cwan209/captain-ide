@@ -1,5 +1,4 @@
-//! Asks the daemon writes for itself, said to the person (#303). Ported from the TUI's
-//! `panel/task/askview.rs` (the desktop does not link captain-cli); keep the two in step. Bodies
+//! Asks the daemon writes for itself, said to the person (#303). Bodies
 //! are English and carry run ids and `capi` commands: the agents and `capi ask list` read the same text, and it
 //! matches the TS daemon, so the daemon keeps it and the clients word it in Chinese, with what the
 //! person can do here. An ask this file does not know shows as written.
@@ -14,6 +13,8 @@ pub const TRUST_WS: &str = "Claude has not been trusted in the workspace ";
 /// Both wordings of the void ask: "so its verdict is void." (until #378) and "so the verdict is
 /// void." (verify/service.rs since #378, which also blames the verifier or the worker).
 const VOID: &str = "verdict is void.";
+/// Where a void ask says the changes are (`verify/service/changed.rs`).
+const KEPT_ON: &str = " as changed are on branch ";
 
 /// True for the stuck ask a voided verdict leaves: the node's PASS no longer counts (#304).
 #[must_use]
@@ -81,15 +82,23 @@ pub fn person_text(a: &Ask) -> Option<String> {
         return Some(format!("{head}\n{last}"));
     }
     if b.contains(VOID) {
-        return Some(
-            t!(
-                "检查过程中任务的文件变了，所以这次结论不算数。看一眼有没有不该有的改动，\
+        let text = t!(
+            "检查过程中任务的文件变了，所以这次结论不算数。看一眼有没有不该有的改动，\
                  再点「重新验收」。",
-                "The task's files changed while they were being checked, so this verdict does not \
+            "The task's files changed while they were being checked, so this verdict does not \
                  count. Look for changes that should not be there, then click “Re-check”."
-            )
-            .into(),
         );
+        // What Captain had begun to undo is on a branch: the person's own edits may be there.
+        let kept = b
+            .split_once(KEPT_ON)
+            .and_then(|(_, r)| r.split_once(". "))
+            .map(|(branch, _)| {
+                tf!(
+                    "\nCaptain 没能把文件全部还原，改过的内容存在分支 {branch} 上。",
+                    "\nCaptain could not put every file back; the changes are on the branch {branch}."
+                )
+            });
+        return Some(format!("{text}{}", kept.unwrap_or_default()));
     }
     if let Some(rest) = b.strip_prefix(TRUST_WS) {
         let ws = rest
@@ -185,7 +194,7 @@ mod tests {
             "Run r_01a2 was working when Captain stopped; resuming it failed. Start it again.",
             "Run r_01a2 was working when Captain stopped and cannot be resumed. Start it again.",
             "Run r_01a2 was working when Captain stopped. Captain is in safe mode after repeated crashes and resumed nothing. Once the cause is fixed, restart it with `capi daemon restart`: the run then carries on.",
-            "Plan draft \"写示例\" waits for your review.\nApprove: capi plan approve t_1 --expect-version <v> (TUI: y). Send it back to Captain with a note: capi ask answer <this ask> --text \"...\" (TUI: n).\n---\n先看批次 2",
+            "Plan draft \"写示例\" waits for your review.\nApprove: capi plan approve t_1 --expect-version <v>. Send it back to Captain with a note: capi ask answer <this ask> --text \"...\".\n---\n先看批次 2",
         ] {
             let t = person_text(&ask(body)).unwrap_or_default();
             assert!(!t.is_empty(), "{body}");
@@ -207,6 +216,10 @@ mod tests {
         ))
         .unwrap_or_default();
         assert!(trust.contains("/w/x") && trust.contains("信任"), "{trust}");
+        // Where the changes are, if Captain could not put every file back.
+        let kept = person_text(&ask("The worktree of t_1 changed, so the verdict is void. Captain could not put it all back; `a.rs` as changed are on branch captain/kept-1. You, the verifier or the worker changed it."))
+            .unwrap_or_default();
+        assert!(kept.contains("分支 captain/kept-1 上"), "{kept}");
         assert!(is_void(&ask("… so its verdict is void. …")));
         // The daemon's wording since #378 (dogfood r4: the card showed raw English and the tree PASS).
         assert!(is_void(&ask(

@@ -57,7 +57,7 @@ If the person says how to start, do that whatever the size, and skip the sizing 
   the person pressed the button, so that is the go-ahead. Create the draft and start its leader at
   once, without the talk. Ask first only when you cannot tell which repository. Write the questions
   you would have asked into the brief: the plan answers or raises them, and the person reviews it.
-A task the person made themselves as a draft ("新主任务" in the TUI with 先做计划) is theirs to
+A task the person made themselves as a draft is theirs to
 approve: do not approve or start it unless they ask.
 
 ## Simple: one task, run it now

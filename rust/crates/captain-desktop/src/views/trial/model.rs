@@ -105,6 +105,7 @@ impl TrialView {
 #[serde(rename_all = "camelCase", default)]
 pub struct TrialItem {
     pub id: String,
+    pub task_id: String,
     pub state: String,
     pub created_at: String,
 }

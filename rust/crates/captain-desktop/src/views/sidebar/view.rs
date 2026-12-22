@@ -28,6 +28,7 @@ use crate::views::library::{self, Shelf};
 use crate::views::problem::was_offline;
 use crate::views::settings::browser;
 use crate::views::status::Status;
+use crate::views::status_mark::StatusMark;
 use crate::views::task::menu::Item;
 use crate::views::task::rows;
 
@@ -359,11 +360,10 @@ impl Sidebar {
             let triangle = Self::triangle(&id, row.open, row.has_children, cx);
             line = line
                 .child(triangle)
-                .child(
-                    div()
-                        .w(px(14.))
-                        .child(crate::views::status_mark::mark(status, cx)),
-                )
+                .child(div().w(px(14.)).child(StatusMark::new(
+                    SharedString::from(format!("mark-{id}")),
+                    status,
+                )))
                 .child(
                     div()
                         .id(SharedString::from(format!("title-{id}")))

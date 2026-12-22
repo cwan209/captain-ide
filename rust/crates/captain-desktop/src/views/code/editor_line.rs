@@ -13,6 +13,15 @@ pub(super) fn hunk_starts(header: &str) -> Option<(u32, u32)> {
     Some((side('-')?, side('+')?))
 }
 
+/// The first line of the new file that a patch shows: what is on top before any scrolling.
+pub(super) fn first_line(patch: &str) -> u32 {
+    patch
+        .lines()
+        .find_map(|l| l.strip_prefix("@@ "))
+        .and_then(hunk_starts)
+        .map_or(1, |(_, n)| n)
+}
+
 /// The new file's line that stands where line `old` of the old file was: the line it was replaced
 /// by, else the one that now follows the deletion. `None` when the patch does not show `old`.
 #[must_use]
@@ -57,11 +66,7 @@ pub fn new_line_for_old(patch: &str, old: u32) -> Option<u32> {
 /// headers cover nothing and the first change is the better place.
 #[must_use]
 pub fn line_in_view(patch: &str, top: u32, hidden: u32, first_change: Option<u32>) -> u32 {
-    let start = patch
-        .lines()
-        .find_map(|l| l.strip_prefix("@@ "))
-        .and_then(hunk_starts)
-        .map_or(1, |(_, n)| n);
+    let start = first_line(patch);
     match first_change {
         Some(f) if top <= start => f,
         Some(f) => f.max(top + hidden),

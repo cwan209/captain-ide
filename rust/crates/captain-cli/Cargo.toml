@@ -1,6 +1,6 @@
 [package]
 name = "captain-cli"
-description = "`capi`: the Captain CLI (generated from the protocol method table), hooks entry, TUI."
+description = "`capi`: the Captain CLI (generated from the protocol method table), hooks entry."
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -14,7 +14,6 @@ path = "src/main.rs"
 [dependencies]
 captain-client.workspace = true
 captain-daemon.workspace = true
-captain-mux.workspace = true
 captain-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -24,8 +23,6 @@ portable-pty.workspace = true
 ureq.workspace = true
 semver.workspace = true
 crossterm = "0.29.0"
-ratatui = { version = "0.30", features = ["unstable-rendered-line-info"] }
-unicode-segmentation = "1.14"
 unicode-width = "0.2"
 signal-hook = "0.4.6"
 

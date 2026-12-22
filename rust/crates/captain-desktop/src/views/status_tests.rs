@@ -130,7 +130,7 @@ fn an_agent_at_work_never_reads_idle_or_draft() {
 }
 
 #[test]
-fn only_needs_you_is_red_and_only_done_is_green() {
+fn red_green_and_blue_each_mean_one_thing() {
     use Status::*;
     let all = [
         NeedsYou, Running, Idle, Verifying, PlanCheck, Planning, Failed, Blocked, Paused, Draft,
@@ -141,6 +141,7 @@ fn only_needs_you_is_red_and_only_done_is_green() {
             NeedsYou => Tone::NeedsYou,
             Done => Tone::Success,
             Failed => Tone::Caution,
+            Running | Verifying | PlanCheck | Planning => Tone::Running,
             _ => Tone::Text,
         };
         assert_eq!(s.tone(), want, "{s:?}");

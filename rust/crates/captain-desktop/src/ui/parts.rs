@@ -9,6 +9,7 @@ use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::kbd::Kbd;
+use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -70,6 +71,22 @@ pub fn choice(
         secondary(id, label, cx)
     };
     b.aria_selected(on)
+}
+
+/// A few views of the same thing in one strip (时间线 / 时长 / 花费), the pill sliding to the chosen
+/// one. For picking a value to keep, use [`choice`].
+pub fn segmented<L: Into<SharedString>>(
+    id: impl Into<ElementId>,
+    labels: impl IntoIterator<Item = L>,
+    chosen: usize,
+    on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> TabBar {
+    TabBar::new(id)
+        .segmented()
+        .small()
+        .children(labels.into_iter().map(|l| Tab::new().label(l)))
+        .selected_index(chosen)
+        .on_click(move |i, window, cx| on_change(*i, window, cx))
 }
 
 /// A page's outcome line. A failure stays until something replaces it, so it gets a ✕ (Luke

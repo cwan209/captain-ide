@@ -1,5 +1,6 @@
 //! Tasks that could not start, be checked, merge or be delivered.
 
+use super::undelivered::undelivered;
 use super::unfinished::unfinished;
 use super::{Next, Said, between, reason, some};
 use crate::{t, tf};
@@ -150,7 +151,7 @@ fn merge(b: &str) -> Option<Said> {
     )
 }
 
-fn bullets(files: &str) -> String {
+pub(super) fn bullets(files: &str) -> String {
     let lines: Vec<String> = files.split(", ").map(|f| format!("- {f}")).collect();
     lines.join("\n")
 }
@@ -158,11 +159,18 @@ fn bullets(files: &str) -> String {
 /// The command a card ends in, for its copy button.
 #[must_use]
 pub fn command(text: &str) -> Option<&str> {
-    text.lines().last().filter(|l| l.starts_with("git -C "))
+    text.lines().last().filter(|l| {
+        ["git -C ", "git cherry-pick "]
+            .iter()
+            .any(|c| l.starts_with(c))
+    })
 }
 
 /// The tree is done, by a pass or by the person accepting it, but its work did not leave Captain.
 fn delivery(rest: &str) -> Option<Said> {
+    if let Some(said) = undelivered(rest) {
+        return Some(said);
+    }
     let mut next = Next::Deliver;
     let text = if let Some(why) = rest.strip_prefix(UNDELIVERED) {
         let why = reason(why.split_once(KEPT).map_or(why, |(w, _)| w));

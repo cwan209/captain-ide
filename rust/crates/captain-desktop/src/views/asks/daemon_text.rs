@@ -8,10 +8,17 @@
 //! there fails here instead of quietly bringing the raw English back.
 
 mod access;
+mod machine;
 mod runs;
+mod standing;
+mod stray;
+mod unanswered;
+mod undelivered;
 mod unfinished;
 mod work;
 
+pub use stray::stray;
+pub use unanswered::to_send_again;
 pub use work::{RETRY, command};
 
 use crate::store::model::Ask;
@@ -33,6 +40,14 @@ pub enum Next {
     YesNo,
     /// An allow or a deny, which the card has anyway.
     Decide,
+    /// Captain waits until the card is closed.
+    GoOn,
+    /// Nothing: the card is for reading.
+    Read,
+    /// Messages to Captain, for the person to send once more.
+    SendAgain,
+    /// Sign in there.
+    Connectors,
     /// Only the agent's terminal can answer it.
     Terminal,
 }
@@ -63,8 +78,12 @@ pub fn said(a: &Ask) -> Option<Said> {
     if a.kind == "permission" {
         return runs::waits_in_terminal(b).or_else(|| access::permission(a));
     }
-    work::work(b)
+    // First: some start like the shapes in `work`.
+    standing::standing(b)
+        .or_else(|| unanswered::unanswered(b))
+        .or_else(|| work::work(b))
         .or_else(|| runs::runs(b))
+        .or_else(|| machine::machine(b))
         .or_else(|| access::yes_or_no(b))
 }
 
@@ -75,4 +94,4 @@ fn some(label: &'static str, text: String, next: Next) -> Option<Said> {
 
 #[cfg(test)]
 #[path = "daemon_text/kit_tests.rs"]
-mod testkit;
+pub(super) mod testkit;

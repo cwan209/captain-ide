@@ -430,22 +430,6 @@ impl Code {
         })
     }
 
-    /// The ref a task's branch is compared with: its parent's branch, else the default branch.
-    async fn against(&self, repo: &str, task_id: &str) -> Result<String, CaptainError> {
-        let task = self.store.query(|c| c.task_get(task_id))?.task.task;
-        if let Some(parent) = &task.parent_id
-            && self.worktrees.mode() == IntegrationMode::Tree
-            && let Some(rec) = self.store.query(|c| c.worktree_for_task(parent))?
-            && self
-                .worktrees
-                .branch_exists(Path::new(repo), &rec.branch)
-                .await
-        {
-            return Ok(format!("refs/heads/{}", rec.branch));
-        }
-        Ok(self.worktrees.default_ref(Path::new(repo)).await)
-    }
-
     /// Where `head` left `against`; the recorded base when git can't tell (unrelated history).
     async fn fork_point(&self, cwd: &str, against: &str, head: &str, fallback: &str) -> String {
         let r = self.raw(cwd, &["merge-base", against, head], None).await;
@@ -480,8 +464,7 @@ impl Code {
         if let Some(head) = &rec.merged_sha
             && !self.moved_on(repo, &rec, head).await?
         {
-            let (base, head, note) = self.merged_range(repo, &rec, head).await?;
-            let files = self.list_files(repo, &[&base, &head], false).await?;
+            let (base, head, files, note) = self.merged_files(repo, &rec, head).await?;
             return Ok(Computed {
                 view: DiffView::Merged,
                 cwd: repo.to_owned(),
@@ -492,7 +475,10 @@ impl Code {
                 note,
             });
         }
-        let against = self.against(repo, task_id).await?;
+        let against = self
+            .worktrees
+            .compared_with(Path::new(repo), task_id)
+            .await?;
         if self.live(Some(&rec)).await {
             let (base, note) = self
                 .branch_base(&rec.path, &rec, &against, "HEAD", whole)
@@ -551,11 +537,11 @@ impl Code {
                 // Merged into its own parent: the branch now sits on the parent's, so a
                 // fork-point diff is empty. Its merge commit holds the whole subtree's work, as
                 // for a merged leaf.
-                let (base, head, note) = self.merged_range(repo, own, head).await?;
+                let (base, head, files, note) = self.merged_files(repo, own, head).await?;
                 whole = Some(Computed {
                     view: DiffView::Tree,
                     cwd: repo.to_owned(),
-                    files: self.list_files(repo, &[&base, &head], false).await?,
+                    files,
                     base: Some(base),
                     head: Some(head),
                     cut: false,
@@ -569,7 +555,10 @@ impl Code {
                 let head = self
                     .g(repo, &["rev-parse", &format!("refs/heads/{}", own.branch)])
                     .await?;
-                let against = self.against(repo, task_id).await?;
+                let against = self
+                    .worktrees
+                    .compared_with(Path::new(repo), task_id)
+                    .await?;
                 let (base, note) = self.branch_base(repo, own, &against, &head, true).await?;
                 whole = Some(Computed {
                     view: DiffView::Tree,

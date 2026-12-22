@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use super::editor_line::{line_in_view, new_line_for_old};
 use super::grammars;
-use super::model::{Body, ReadResult, Row, diff_call, parse, read_call};
+use super::model::{Body, DiffResult, ReadResult, Row, diff_call, parse, read_call};
 use super::notes::Notes;
 use super::review::{counts, gone};
 use super::state::{CodeState, STALE};
@@ -44,6 +44,8 @@ enum Shown {
     Patch {
         path: String,
         text: Arc<str>,
+        /// The daemon left out the end of it.
+        cut: bool,
         state: Entity<DiffState>,
         /// Where "open in editor" goes when nothing is selected or scrolled to.
         first: Option<u32>,
@@ -165,6 +167,8 @@ impl CodeView {
     /// by hand) without any task event, so the list is asked again then (#684),
     /// or opened the tab. Otherwise a list asked for a moment ago is asked again once it is
     /// [`STALE`], so the last of several quick events is never missed.
+    ///
+    /// The open file follows the list.
     pub fn refresh(&mut self, force: bool, cx: &mut Context<Self>) {
         let now = Instant::now();
         if !force && !self.state.wants_diff(&self.task_id, now) {
@@ -180,13 +184,22 @@ impl CodeView {
             }
             return;
         }
-        self.state.asked(&self.task_id, now);
+        self.relist(true, cx);
+    }
+
+    /// Ask for the list again. `follow`: the open file too; a click asked for that one already.
+    fn relist(&mut self, follow: bool, cx: &mut Context<Self>) {
+        self.state.asked(&self.task_id, Instant::now());
         let task = self.task_id.clone();
         Self::send(&diff_call(&task, None), cx, move |this, reply, cx| {
+            let here = this.task_id == task;
             if let Some(next) = this.state.on_diff(&task, reply) {
                 Self::send(&next, cx, move |this, reply, _| {
                     this.state.on_tree(&task, reply);
                 });
+            }
+            if follow && here {
+                this.follow(cx);
             }
             this.prefetch(cx);
         });
@@ -229,31 +242,12 @@ impl CodeView {
         // Shown at once from what was fetched before; asked again all the same, since a live
         // worktree's file can change without its counts changing.
         let sig = self.sig(&path);
-        self.state.patches.unqueue(&task, &path);
         match self.state.patches.fresh(&task, &path, sig.as_ref()) {
-            Some(text) => self.show_patch(&path, text, cx),
+            Some(p) => self.show_patch(&path, p, cx),
             None => self.shown = Shown::Loading,
         }
         cx.notify();
-        Self::send(
-            &diff_call(&task, Some(&path)),
-            cx,
-            move |this, reply, cx| {
-                let text = reply
-                    .and_then(|v| parse::<super::model::DiffResult>("code.diff", v))
-                    .map(|d| Arc::<str>::from(d.patch.unwrap_or_default()));
-                if let Ok(t) = &text {
-                    this.state.patches.put(&task, &path, sig, t.clone());
-                }
-                if this.task_id != task || this.selected.as_deref() != Some(path.as_str()) {
-                    return;
-                }
-                match text {
-                    Ok(t) => this.show_patch(&path, t, cx),
-                    Err(e) => this.shown = Shown::Error(crate::views::problem::reason(&e).into()),
-                }
-            },
-        );
+        self.fetch_patch(path, false, cx);
     }
 
     /// The open file and the line to open it at in the person's editor: the selected line, else
@@ -267,6 +261,7 @@ impl CodeView {
                 text,
                 state,
                 first,
+                ..
             } => {
                 let s = state.read(cx);
                 let number = |n: usize| u32::try_from(n).ok();
@@ -327,7 +322,7 @@ impl CodeView {
         match self.state.error(&self.task_id) {
             Some(e) => Some(e.to_owned()),
             None if plain => Some(no_repo_note()),
-            None => self.state.diff(&self.task_id).and_then(|d| d.note.clone()),
+            None => self.state.diff(&self.task_id).and_then(diff_note),
         }
     }
 
@@ -388,7 +383,7 @@ impl CodeView {
                         // The daemon answers one connection in order: the file first, then the
                         // list asked again (#684), or the diff waits for a whole re-list.
                         this.open_file(p, cx);
-                        this.refresh(true, cx);
+                        this.relist(false, cx);
                     } else if let Some(t) = pending.clone() {
                         nav::go(
                             Route::Task {
@@ -552,14 +547,7 @@ impl CodeView {
                         .h(gpui_kit::relative(1.))
                 }))
                 .into_any_element(),
-            Shown::Gone(path) => v_flex()
-                .id("code-gone-notes")
-                .size_full()
-                .p_3()
-                .gap_3()
-                .overflow_y_scroll()
-                .children(self.notes.update(cx, |n, cx| n.cards_of(path, cx)))
-                .into_any_element(),
+            Shown::Gone(path) => self.gone_page(path, cx),
             Shown::Patch { state, text, .. } => div()
                 .id("code-diff")
                 .test_support()
@@ -600,6 +588,7 @@ impl CodeView {
                 matches!(self.shown, Shown::Patch { .. } | Shown::Gone(_)),
                 |d| d.child(self.header(cx)),
             )
+            .children(self.cut_line(cx))
             .child(body)
     }
 }
@@ -627,6 +616,34 @@ fn no_repo_note() -> String {
         "This task has no repo and no diff: below are the files in its folder"
     )
     .to_owned()
+}
+
+/// The daemon's words for a task sent back after its merge (`code/service/landed.rs`).
+const SINCE_MERGE: &str = "merged before: only what changed since then is shown";
+
+/// The diff's own note, and whether files are missing from the list.
+fn diff_note(d: &DiffResult) -> Option<String> {
+    let note = match d.note.as_deref() {
+        Some(SINCE_MERGE) => Some(
+            t!(
+                "之前已经合并过一次，这里只有合并之后的改动",
+                "Merged before: only what changed since then is shown"
+            )
+            .to_owned(),
+        ),
+        n => n.map(str::to_owned),
+    };
+    let cut = d.truncated.then(|| {
+        t!(
+            "新文件太多，没有全部列出来",
+            "Too many new files: not all of them are listed"
+        )
+        .to_owned()
+    });
+    match (note, cut) {
+        (Some(n), Some(c)) => Some(format!("{n}\n{c}")),
+        (n, c) => n.or(c),
+    }
 }
 
 /// A file row's label and grey line, the file it opens, or the subtask it goes to.

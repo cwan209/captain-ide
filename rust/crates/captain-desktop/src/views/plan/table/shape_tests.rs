@@ -111,3 +111,31 @@ fn dropping_a_row_puts_it_above_the_target() {
     assert!(place_before(&d, &d.nodes[2], &d.nodes[3]).is_err());
     assert!(place_before(&d, &d.nodes[0], &d.nodes[1]).is_err());
 }
+
+#[test]
+fn the_merge_question_says_what_becomes_of_the_other_task() {
+    let mut d = three();
+    let ask = |d: &PlanData| {
+        let e = merge(d, &d.nodes[1], &d.nodes[2]).unwrap_or_else(|e| unreachable!("{e}"));
+        e.ask.unwrap_or_default()
+    };
+    assert_eq!(ask(&d), "把「二」并进「一」？「二」会被删除");
+    let run = |task: &str| crate::views::plan::data::RunInfo {
+        task_id: Some(task.into()),
+        trial_id: Some("tr_1".into()),
+        ..Default::default()
+    };
+    // The kept task's eval stays.
+    d.runs.insert("r_1".into(), run("t_000a"));
+    assert_eq!(ask(&d), "把「二」并进「一」？「二」会被删除");
+    d.runs.insert("r_2".into(), run("t_000b"));
+    assert_eq!(
+        ask(&d),
+        "把「二」并进「一」？「二」会被删除，它的评测结果也会一起删掉，不能恢复。"
+    );
+    d.nodes[2].phase = "approved".into();
+    assert_eq!(
+        ask(&d),
+        "把「二」并进「一」？「二」会被归档，以后能从归档页恢复。"
+    );
+}

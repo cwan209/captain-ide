@@ -7,26 +7,42 @@ use captain_core::TaskIntent;
 use captain_core::domains::worktrees::WorktreeRecord;
 use captain_protocol::CaptainError;
 
-use super::Code;
+use super::{Code, DiffFile};
 
 /// The desktop app shows this note in the person's language: keep the two alike.
 pub const SINCE_MERGE: &str = "merged before: only what changed since then is shown";
 
 impl Code {
-    /// What a merged branch is compared with. In its parent it is a merge commit. A whole tree
-    /// lands on the default branch by fast-forward (`git/land.rs`), with no commit of its own:
-    /// `^1` there showed only the last subtask's files (Mac mini 12/22).
-    pub(super) fn merged_base(
+    /// What a merged branch changed: from, to, its files, and a note when some are left out. A
+    /// subtask is a merge commit in its parent. A whole tree lands on the default branch by
+    /// fast-forward (`git/land.rs`), with no commit of its own: `^1` there showed only the last
+    /// subtask's files (Mac mini 12/22). What else had landed there since it was cut is in its
+    /// branch too, and is not its work.
+    pub(super) async fn merged_files(
         &self,
+        repo: &str,
         rec: &WorktreeRecord,
-        head: &str,
-    ) -> Result<String, CaptainError> {
+        merged: &str,
+    ) -> Result<(String, String, Vec<DiffFile>, Option<String>), CaptainError> {
         let task = self.store.query(|c| c.task_get(&rec.task_id))?.task.task;
-        Ok(if task.parent_id.is_none() {
-            rec.base_sha.clone()
-        } else {
-            format!("{head}^1")
-        })
+        if task.parent_id.is_some() {
+            let (base, head, note) = self.merged_range(repo, rec, merged).await?;
+            let files = self.list_files(repo, &[&base, &head], false).await?;
+            return Ok((base, head, files, note));
+        }
+        let landings = self.worktrees.landings(rec).await?;
+        // None on record: merged by hand.
+        let base = landings.first().map_or(&rec.base_sha, |(from, _)| from);
+        let mut files = self.list_files(repo, &[base, merged], false).await?;
+        if landings.len() > 1 {
+            let mut own = HashSet::new();
+            for (from, to) in &landings {
+                let part = self.list_files(repo, &[from, to], false).await?;
+                own.extend(part.into_iter().map(|f| f.path));
+            }
+            files.retain(|f| own.contains(&f.path));
+        }
+        Ok((base.clone(), merged.to_owned(), files, None))
     }
 
     /// What a merged subtask changed: from, to, and a note when some of it is left out. Merged
@@ -37,13 +53,10 @@ impl Code {
         rec: &WorktreeRecord,
         merged: &str,
     ) -> Result<(String, String, Option<String>), CaptainError> {
-        let base = self.merged_base(rec, merged)?;
-        let task = self.store.query(|c| c.task_get(&rec.task_id))?.task.task;
+        let base = format!("{merged}^1");
         let last = (base.clone(), merged.to_owned(), None);
         let tip = format!("{merged}^2");
-        if task.parent_id.is_none()
-            || self.fork_point(repo, &base, &tip, &rec.base_sha).await == rec.base_sha
-        {
+        if self.fork_point(repo, &base, &tip, &rec.base_sha).await == rec.base_sha {
             return Ok(last);
         }
         if self.only_own(repo, rec, &base, &tip).await? {
@@ -122,7 +135,10 @@ impl Code {
             return Ok(false);
         }
         // Only brought up to date with its parent: nothing of its own to show yet.
-        let against = self.against(repo, &rec.task_id).await?;
+        let against = self
+            .worktrees
+            .compared_with(Path::new(repo), &rec.task_id)
+            .await?;
         Ok(!self.contains(repo, &tip, &against).await)
     }
 
@@ -161,12 +177,13 @@ impl Code {
         };
         let task = self.store.query(|c| c.task_get(&rec.task_id))?.task.task;
         // A tree lands by fast-forward, so its own commits are on the default branch's line.
-        let own = if task.parent_id.is_none() {
-            self.contains(cwd, &fork, merged).await
-        } else {
-            self.only_own(cwd, rec, against, tip).await?
-        };
-        if own {
+        if task.parent_id.is_none() {
+            if self.contains(cwd, &fork, merged).await {
+                let own = self.worktrees.own_work(rec).await?;
+                let earlier = !own.landed.is_empty();
+                return Ok((own.base, earlier.then(|| SINCE_MERGE.to_owned())));
+            }
+        } else if self.only_own(cwd, rec, against, tip).await? {
             return Ok((rec.base_sha.clone(), None));
         }
         // Others' work came in since, so the task's own earlier part can't be told apart.

@@ -1,6 +1,5 @@
 //! The human form of `task.report`: where a task's time, tokens and money went, its subtree
-//! included. One pure renderer, two outputs: `capi task report` prints it (ANSI colour only on a
-//! terminal) and the task page's 报告 tab draws the same lines with ratatui styles.
+//! included, as `capi task report` prints it (ANSI colour only on a terminal).
 //!
 //! Without colour every kind still reads apart: the stacked bar uses a different glyph per kind.
 

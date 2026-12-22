@@ -129,8 +129,34 @@ fn menu_items_run_by_click_and_by_key(cx: &mut TestAppContext) {
         assert!(w.try_find_by_label("Cancel").is_none());
         assert!(w.try_find_by_label("OK").is_none());
     });
+    // Enter does what the focus ring shows: it starts on 取消, and Tab goes to the other button.
     act(&|w, cx| w.press("enter", cx));
-    cx.update(|cx| assert_eq!(row.read(cx).picked, ["stop", "delete"]));
+    act(&|w, _| assert!(w.try_find_by_label("确定删除？").is_none(), "closed"));
+    act(&|_, cx| assert_eq!(row.read(cx).picked, ["stop"]));
+    act(&|w, cx| w.right_click("row", cx));
+    act(&|w, cx| w.press("d", cx));
+    act(&|w, cx| w.press("tab", cx));
+    act(&|w, cx| w.press("enter", cx));
+    act(&|w, _| assert!(w.try_find_by_label("确定删除？").is_none(), "closed"));
+    act(&|_, cx| assert_eq!(row.read(cx).picked, ["stop", "delete"]));
+    // Space and the mouse press the button itself; Esc drops the question.
+    for (keys, runs) in [
+        (&["space"][..], 2),
+        (&["tab", "space"], 3),
+        (&["escape"], 3),
+    ] {
+        act(&|w, cx| w.right_click("row", cx));
+        act(&|w, cx| w.press("d", cx));
+        for key in keys {
+            act(&|w, cx| w.press(key, cx));
+        }
+        act(&|w, _| assert!(w.try_find_by_label("确定删除？").is_none(), "{keys:?}"));
+        act(&|_, cx| assert_eq!(row.read(cx).picked.len(), runs, "{keys:?}"));
+    }
+    act(&|w, cx| w.right_click("row", cx));
+    act(&|w, cx| w.press("d", cx));
+    act(&|w, cx| support::click_label(w, "彻底删除", cx));
+    act(&|_, cx| assert_eq!(row.read(cx).picked.len(), 4));
 }
 
 #[gpui_kit::test]

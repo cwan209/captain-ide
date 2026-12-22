@@ -1,0 +1,65 @@
+// Checks our own pull requests on the Mac mini without anyone starting it (Luke 12/22): a LaunchAgent
+// (watch.plist) runs this every 5 minutes. Each run looks for open PRs whose `mac-mini` status still
+// waits and whose Linux checks are green, and hands them to check.ts, several at once, one check at a
+// time. It writes nothing but what check.ts does: the commit status. It never merges, pushes or
+// publishes.
+//
+//   node scripts/mac/watch.ts [--dry-run]     # --dry-run only says which PRs it would check
+//
+// It takes only PRs from branches of this repository opened by AUTHORS, never a fork's: their code
+// runs as Luke. Whoever else waits for the Mac check, a release's --full above all, goes first.
+import { execFileSync, spawnSync } from 'node:child_process';
+import { join } from 'node:path';
+import { parseArgs } from 'node:util';
+import { waitingFor } from '../../test/runs/runs.ts';
+import { RELEASE_REPO } from '../release/ci-run.ts';
+import { checkRuns, makeRoom } from './kept-build.ts';
+import { KEPT_FREE } from './plan.ts';
+import { eligible, linuxGreen, nextCheck, wanted, type Candidate } from './watch-plan.ts';
+
+const { values } = parseArgs({ options: { 'dry-run': { type: 'boolean', default: false } } });
+const api = (path: string): unknown =>
+  JSON.parse(
+    execFileSync('gh', ['api', `repos/${RELEASE_REPO}/${path}`], {
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+    }),
+  ) as unknown;
+const say = (line: string) => process.stdout.write(`${new Date().toISOString()} ${line}\n`);
+
+function busy(): boolean {
+  return checkRuns() || waitingFor('mac-check') > 0;
+}
+
+function candidates(): Candidate[] {
+  const open = api('pulls?state=open&per_page=100');
+  const found: Candidate[] = [];
+  for (const raw of Array.isArray(open) ? (open as unknown[]) : []) {
+    const pr = eligible(raw, RELEASE_REPO);
+    if (pr === undefined) continue;
+    const ask = wanted(api(`commits/${pr.sha}/status?per_page=100`), Date.now());
+    if (ask === undefined) continue;
+    if (!linuxGreen(api(`commits/${pr.sha}/check-runs?per_page=100`))) continue;
+    // One that conflicts with main gets a new head before it can merge.
+    const full = api(`pulls/${String(pr.number)}`) as { mergeable?: unknown } | null;
+    if (full?.mergeable === false) continue;
+    found.push({ number: pr.number, ...ask });
+  }
+  return found;
+}
+
+if (busy()) {
+  if (values['dry-run']) say('a Mac check runs or waits already');
+} else {
+  // Whatever else filled the disk since the last check: other jobs come before a warm build.
+  if (!values['dry-run'] && makeRoom(KEPT_FREE)) say('deleted the kept build: the disk runs short');
+  const next = nextCheck(candidates()).map(String);
+  if (values['dry-run']) say(next.length === 0 ? 'nothing waits' : `would check ${next.join(' ')}`);
+  else if (next.length > 0) {
+    say(`checking ${next.join(' ')}`);
+    // Its own exit code says a PR is red, which is no failure of the watcher.
+    spawnSync(process.execPath, [join(import.meta.dirname, 'check.ts'), ...next], {
+      stdio: 'inherit',
+    });
+  }
+}

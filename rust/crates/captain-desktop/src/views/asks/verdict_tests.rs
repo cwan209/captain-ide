@@ -106,3 +106,23 @@ fn a_long_question_keeps_its_start_and_its_last_sentence() {
     );
     assert!(s.chars().count() < 500, "{s}");
 }
+
+/// Real app, 12/22 (exploratory G35): English in the Chinese app, cut before the reason.
+#[test]
+fn work_on_another_branch_says_so_first() {
+    let r = read(
+        "Verification of \"X\" fail:\nNothing was checked: /Users/me/.captain/worktrees/app/t_1 is on branch feature/person, not on captain/t_1, and the 2 commit(s) captain/t_1 lacks are not this task's. Only captain/t_1 is delivered. Finish or abort what is under way, put this task's own work on that branch (nobody else's commits; nothing, if it changed nothing), and leave it checked out.",
+    );
+    assert!(
+        r.lead
+            .starts_with("没有验收：任务的文件夹停在分支 feature/person 上")
+            && r.lead.contains("那里的 2 个提交不是这个任务做的。\n"),
+        "{}",
+        r.lead
+    );
+    assert!(r.details.starts_with(NOT_LOOKED_AT) && r.checks.is_empty());
+    super::super::daemon_text::testkit::daemon_writes(&[(
+        "verify/service/off_branch.rs",
+        &[NOT_LOOKED_AT, "{why}. Only "],
+    )]);
+}

@@ -118,6 +118,55 @@ fn eval_waits_for_presets_then_estimates_then_starts() {
     assert!(matches!(s.notice, Some(Notice::Info(_))));
 }
 
+/// The button names the budget, so one press is the go; the estimate can still stop it.
+#[test]
+fn one_press_starts_unless_the_estimate_refuses() {
+    let mut s = opened();
+    let est = s.go(None);
+    let start = s.reply(&est[0], ok(json!({"estimate": {"totalUsd": 0.4}})));
+    assert!(matches!(start.as_slice(), [Req::Start { .. }]));
+    assert_eq!(s.launch, None);
+    // Once more: the models, verifier and budget of the trial on screen.
+    let again = Spec::again(
+        s.shown
+            .as_ref()
+            .unwrap_or(&super::model::TrialView::default()),
+    );
+    let est = s.go(Some(again));
+    assert_eq!(
+        est[0].params(),
+        json!({"taskId": "t_1", "variants": ["haiku", "sonnet"], "verifier": "commands", "budgetUsd": 1.0})
+    );
+    assert!(
+        s.reply(&est[0], ok(json!({"estimate": {"totalUsd": 1.5}})))
+            .is_empty()
+    );
+    let left = s.launch.as_ref().map(|l| (l.go, l.refused.is_some()));
+    assert_eq!(left, Some((false, true)));
+}
+
+#[test]
+fn a_task_with_subtasks_reads_every_tasks_trials() {
+    let mut s = TrialState::default();
+    assert_eq!(s.open("t_root", false), [Req::Presets, Req::All]);
+    let items = json!({"items": [{"id": "tr_1", "taskId": "t_a", "state": "picked"},
+        {"id": "tr_3", "taskId": "t_a", "state": "running"},
+        {"id": "tr_2", "taskId": "t_b", "state": "done"}]});
+    s.reply(&Req::All, ok(items));
+    assert_eq!(s.newest_of("t_a"), Some("running"));
+    assert_eq!(s.newest_of("t_c"), None);
+}
+
+#[test]
+fn none_of_them_starts_the_task_itself() {
+    let mut s = opened();
+    let reqs = s.start_task();
+    assert_eq!(reqs[0].method(), "run.start");
+    assert_eq!(reqs[0].params(), json!({"taskId": "t_1"}));
+    s.reply(&reqs[0], ok(json!({})));
+    assert!(matches!(s.notice, Some(Notice::Info(_))));
+}
+
 #[test]
 fn an_estimate_over_budget_cannot_start() {
     let mut s = opened();
@@ -136,7 +185,7 @@ fn an_estimate_over_budget_cannot_start() {
 #[test]
 fn parents_and_bad_typed_variants_are_refused() {
     let mut s = TrialState::default();
-    assert_eq!(s.open("t_p", false), [Req::Presets]);
+    assert_eq!(s.open("t_p", false), [Req::Presets, Req::All]);
     assert!(s.eval(Some("quick".into())).is_empty());
     assert!(matches!(s.notice, Some(Notice::Error(_))));
     let mut leaf = opened();

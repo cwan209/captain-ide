@@ -72,6 +72,7 @@ impl Runs {
         let watched = {
             let mut st = lock(&self.st);
             st.queued.entry(run_id.to_owned()).or_default().push(m);
+            self.save_unread(&st, run_id);
             !st.holding.insert(run_id.to_owned())
         };
         tracing::info!(run_id, "the person's message waits for the prompt");

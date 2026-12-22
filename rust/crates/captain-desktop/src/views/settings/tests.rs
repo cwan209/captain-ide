@@ -44,7 +44,32 @@ fn set_keys_show_plainly_and_secrets_never() {
     assert_eq!(v("browser.maxRunning"), Some(("2".into(), false)));
     assert_eq!(v("replyStyle"), Some(("自定义".into(), false)));
     assert_eq!(v("mcp.servers"), Some(("db".into(), false)));
-    assert_eq!(s.other, ["connectorsBeta"]);
+    let lines: Vec<_> = s.lines.iter().map(|l| (l.text.as_str(), l.key)).collect();
+    assert_eq!(
+        lines,
+        [
+            ("{", None),
+            ("  \"git\": {", None),
+            ("    \"pullRequest\": \"ready\"", Some("git.pullRequest")),
+            ("  },", None),
+            ("  \"verify\": {", None),
+            (
+                "    \"commands\": [\"cargo test\", \"pnpm lint\"]",
+                Some("verify.commands")
+            ),
+            ("  },", None),
+            ("  \"browser\": {", None),
+            ("    \"headed\": true,", Some("browser.headed")),
+            ("    \"maxRunning\": 2", Some("browser.maxRunning")),
+            ("  },", None),
+            ("  \"replyStyle\": …,", Some("replyStyle")),
+            ("  \"mcp\": {", None),
+            ("    \"servers\": { \"db\": … }", Some("mcp.servers")),
+            ("  },", None),
+            ("  \"connectorsBeta\": …", None),
+            ("}", None),
+        ]
+    );
     assert!(s.browser_headed());
     let all = format!("{s:?}");
     assert!(
@@ -138,4 +163,21 @@ fn the_editor_row_says_what_applies() {
         "{}",
         row.value
     );
+}
+
+/// What the page tells the person to write must be read back as that setting.
+#[test]
+fn every_example_sets_its_own_row() {
+    for r in Settings::load(Path::new("/nonexistent/config.json")).rows {
+        let s = parsed(&format!("{{{}}}", r.example));
+        assert!(s.problem.is_none(), "{}: {}", r.key, r.example);
+        let set: Vec<_> = s
+            .rows
+            .iter()
+            .filter(|x| !x.default)
+            .map(|x| x.key)
+            .collect();
+        assert_eq!(set, [r.key]);
+        assert!(s.lines.iter().any(|l| l.key == Some(r.key)), "{}", r.key);
+    }
 }

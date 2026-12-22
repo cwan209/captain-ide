@@ -181,6 +181,7 @@ impl Cards {
                 cx,
             ),
             Act::OpenTask(task) => nav::go(Route::task(task.clone()), cx),
+            Act::OpenConnectors => nav::go(Route::Connectors, cx),
             Act::Copy(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
                 self.notice = Some((t!("已复制", "Copied").to_owned(), false));

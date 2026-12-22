@@ -125,19 +125,35 @@ pub fn merge(d: &PlanData, keep: &PlanNode, gone: &PlanNode) -> Result<Edit, Str
     }
     Ok(Edit {
         steps,
-        ask: Some(tf!(
-            "把「{}」并进「{}」？「{}」会被删除",
-            "Merge “{}” into “{}”? “{}” will be deleted",
-            gone.title,
-            keep.title,
-            gone.title
-        )),
+        ask: Some(merge_question(d, keep, gone)),
         wires: Wires::default(),
         merges: Some(Merge {
             keep: keep.id.clone(),
             gone: gone.id.clone(),
         }),
     })
+}
+
+/// Says what becomes of `gone`: `delete` archives what was approved, and a deleted task takes its
+/// eval results with it (P68, 12/22).
+fn merge_question(d: &PlanData, keep: &PlanNode, gone: &PlanNode) -> String {
+    let (gone_title, keep) = (&gone.title, &keep.title);
+    if gone.phase != "draft" {
+        tf!(
+            "把「{gone_title}」并进「{keep}」？「{gone_title}」会被归档，以后能从归档页恢复。",
+            "Merge “{gone_title}” into “{keep}”? “{gone_title}” will be archived; you can restore it from the Archive page."
+        )
+    } else if d.has_eval(&gone.id) {
+        tf!(
+            "把「{gone_title}」并进「{keep}」？「{gone_title}」会被删除，它的评测结果也会一起删掉，不能恢复。",
+            "Merge “{gone_title}” into “{keep}”? “{gone_title}” will be deleted, and its eval results with it. This cannot be undone."
+        )
+    } else {
+        tf!(
+            "把「{gone_title}」并进「{keep}」？「{gone_title}」会被删除",
+            "Merge “{gone_title}” into “{keep}”? “{gone_title}” will be deleted"
+        )
+    }
 }
 
 fn move_to(n: &PlanNode, parent: &str, before: Option<&PlanNode>) -> Action {
