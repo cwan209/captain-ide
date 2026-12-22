@@ -226,6 +226,49 @@ async fn client_sizes_are_clamped_before_the_screen_allocates() {
     .unwrap();
 }
 
+/// A stopped terminal run keeps its last words in the log, behind a mark, and no keyframe shows
+/// them: the replay ends at the screen the person last saw.
+#[tokio::test]
+async fn a_stopped_pty_run_marks_where_its_exit_begins() {
+    let dir = tempfile::tempdir().unwrap();
+    let (sup, _) = supervisor(dir.path());
+    let mut p = plan(
+        "printf 'working'; read -r l; echo Background work is running; sleep 0.1",
+        "s1",
+    );
+    p.kind = LaunchKind::Pty;
+    p.file = "/bin/bash".into();
+    p.stdin_lines = None;
+    sup.start("r_1", &p).await.unwrap();
+    until(|| {
+        sup.probe("r_1")
+            .is_some_and(|s| s.lines.iter().any(|l| l.contains("working")))
+    })
+    .await;
+    let exit = SendAction::Pty {
+        bytes: "/exit\r".into(),
+        require_input_prompt: false,
+    };
+    sup.stop(
+        "r_1",
+        StopOptions {
+            exit_actions: vec![exit],
+            at_prompt: Some(&|_| true),
+            ..StopOptions::default()
+        },
+    )
+    .await
+    .unwrap();
+    let log = std::fs::read_to_string(dir.path().join("r_1/output.log")).unwrap();
+    let mark = log.find("\x1b]7502;captain-stop\x07").expect(&log);
+    assert!(log[..mark].contains("working") && !log[..mark].contains("/exit"));
+    assert!(log[mark..].contains("Background work"), "{log:?}");
+    let kfs =
+        captain_daemon::supervisor::keyframes::list_keyframes(&dir.path().join("r_1/output.kf"))
+            .unwrap();
+    assert!(kfs.iter().any(|k| k.offset == mark as u64));
+}
+
 #[tokio::test]
 async fn pty_run_types_at_its_prompt_and_answers_terminal_queries() {
     let dir = tempfile::tempdir().unwrap();

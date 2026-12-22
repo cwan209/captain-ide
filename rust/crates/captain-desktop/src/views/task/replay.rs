@@ -19,6 +19,12 @@ const LOG_TAIL: u64 = 1024 * 1024;
 /// (Mac mini, 12/22).
 const LEAVE_ALT: &[u8] = b"\x1b[?1049l";
 
+/// What the daemon writes in a run's log where it begins to stop it, and where a later process of
+/// the same run goes on (`captain-daemon` `supervisor/mod.rs`, keep them in step): after the first
+/// come only `/exit` and Claude's own exit dialog.
+const STOP_MARK: &[u8] = b"\x1b]7502;captain-stop\x07";
+const START_MARK: &[u8] = b"\x1b]7502;captain-start\x07";
+
 /// What a program still writes after leaving for good: more than this and it went on working.
 const LAST_WORDS: usize = 4096;
 
@@ -69,10 +75,14 @@ fn end_event(state: &str, exit_code: Option<i64>) -> TermEvent {
     }
 }
 
-/// How much of the log's tail to replay: up to where the program left its full screen at exit,
-/// else all of it.
+/// How much of the log's tail to replay: up to where the daemon began to stop it, or where the
+/// program left its full screen at exit, else all of it.
 #[must_use]
 pub fn conversation_end(log: &[u8]) -> usize {
+    let last = |mark: &[u8]| log.windows(mark.len()).rposition(|w| w == mark);
+    if let Some(at) = last(STOP_MARK).filter(|at| last(START_MARK).is_none_or(|s| s < *at)) {
+        return at;
+    }
     log.windows(LEAVE_ALT.len())
         .rposition(|w| w == LEAVE_ALT)
         .filter(|at| log.len() - at <= LAST_WORDS)
@@ -257,6 +267,21 @@ mod tests {
         let mut went_on = b"less\x1b[?1049l".to_vec();
         went_on.resize(LAST_WORDS * 2, b'x');
         assert_eq!(conversation_end(&went_on), went_on.len());
+    }
+
+    #[test]
+    fn the_replay_stops_where_the_daemon_began_to_stop_it() {
+        let log = |parts: &[&[u8]]| parts.concat();
+        let bye: &[u8] = b"/exit Background work is running";
+        assert_eq!(conversation_end(&log(&[b"hi", STOP_MARK, bye])), 2);
+        // Resumed after that: the conversation goes on.
+        let resumed = log(&[b"hi", STOP_MARK, bye, START_MARK, b"more"]);
+        assert_eq!(conversation_end(&resumed), resumed.len());
+        let src = include_str!("../../../../captain-daemon/src/supervisor/mod.rs");
+        for mark in [STOP_MARK, START_MARK] {
+            let word = String::from_utf8_lossy(&mark[2..mark.len() - 1]).into_owned();
+            assert!(src.contains(&format!("\\x1b]{word}\\x07")), "{word}");
+        }
     }
 
     #[test]

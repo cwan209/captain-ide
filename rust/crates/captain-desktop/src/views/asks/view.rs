@@ -549,6 +549,7 @@ impl Cards {
             .child(body::body(c, open, toggle, texts, cx))
             .child(buttons)
             .children(typing)
+            .children(body::evidence(c, open, texts, cx))
             .into_any_element()
     }
 }

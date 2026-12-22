@@ -281,6 +281,12 @@ fn a_failed_check_reads_line_by_line_and_unfolds(cx: &mut TestAppContext) {
             w.find("ask-a_v-details").label(),
             Some("重试没有上限。\n\nretry.rs 里没有计数")
         );
+        // Under the buttons, so opening it moved none of them out of a narrow window.
+        let (button, evidence) = (
+            w.find("ask-a_v-0").bounds(),
+            w.find("ask-a_v-details").bounds(),
+        );
+        assert!(button.bottom() <= evidence.top(), "{button:?} {evidence:?}");
     });
     app.window(cx, |w, cx| w.click("ask-a_v-0", cx));
     let calls = app.calls(cx);

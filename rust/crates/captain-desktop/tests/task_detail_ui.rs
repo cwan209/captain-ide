@@ -91,7 +91,7 @@ fn the_verdict_line_lists_the_verdicts(cx: &mut TestAppContext) {
         let row = w.find("detail-verdict-0").label().unwrap_or("").to_owned();
         assert!(row.starts_with("通过 6/6 · "), "{row}");
         assert!(!row.contains("验收者"), "the badge names the judge: {row}");
-        assert!(row.ends_with("all 6 criteria hold"), "{row}");
+        assert!(row.ends_with("6 条完成条件都满足"), "{row}");
     });
     // A second click folds it again.
     app.window(cx, |w, cx| w.click("detail-evidence", cx));

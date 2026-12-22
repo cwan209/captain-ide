@@ -192,11 +192,20 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// In a terminal run's log where the daemon began to stop it: what follows is Claude's own exit
+/// (`/exit`, "Background work is running", "Resume this session with…"), which a replay leaves out
+/// (12/22). An OSC no terminal knows, so it draws nothing. The desktop's replay reads both marks.
+const STOP_MARK: &[u8] = b"\x1b]7502;captain-stop\x07";
+/// Where a later process of the same run goes on, so an earlier stop no longer ends the replay.
+const START_MARK: &[u8] = b"\x1b]7502;captain-start\x07";
+
 /// Where a run's keyframes go and how far its log reaches.
 struct Keyframes {
     dir: PathBuf,
     offset: u64,
     last: u64,
+    /// [`STOP_MARK`] is written: the screen from here on is the program's exit.
+    stopped: bool,
 }
 
 struct State {
@@ -346,6 +355,7 @@ impl Supervisor {
             dir: keyframes::keyframe_dir_of(&log_path),
             offset: base,
             last: base,
+            stopped: false,
         };
         tokio::spawn(Arc::clone(self).pump(Arc::clone(&m), out_rx, log, kf));
         tokio::spawn(Arc::clone(self).refresh_loop(Arc::clone(&m)));
@@ -501,6 +511,10 @@ impl Supervisor {
     ) {
         let mut exited = m.exited.subscribe();
         let mut out_open = true;
+        if kf.offset > 0 && matches!(m.io, Io::Pty(_)) {
+            let _ = log.write_all(START_MARK).await;
+            kf.offset += START_MARK.len() as u64;
+        }
         let every = self.opts.keyframe_every;
         let mut tick = tokio::time::interval(if every.is_zero() {
             Duration::from_secs(3600)
@@ -513,6 +527,16 @@ impl Supervisor {
                 chunk = out.recv(), if out_open => match chunk {
                     Some(first) => {
                         let bytes = output::batch(first, &mut out);
+                        if m.stopping.load(Ordering::SeqCst)
+                            && !kf.stopped
+                            && matches!(m.io, Io::Pty(_))
+                        {
+                            // The screen as the person last saw it, then the mark.
+                            self.keyframe(&m, &mut kf).await;
+                            kf.stopped = true;
+                            let _ = log.write_all(STOP_MARK).await;
+                            kf.offset += STOP_MARK.len() as u64;
+                        }
                         let _ = log.write_all(&bytes).await;
                         kf.offset += bytes.len() as u64;
                         let (replies, status) = {

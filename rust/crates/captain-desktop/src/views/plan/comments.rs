@@ -335,18 +335,24 @@ impl PlanPage {
                 }
                 let _ = open.update(cx, |p, cx| p.open_thread(id.clone(), None, window, cx));
             })
-            .child(div().text_xs().text_color(muted).child(tf!(
-                "{}「{}」",
-                "{} “{}”",
-                if c.orphaned {
-                    t!("原文找不到了 · ", "original text gone · ")
-                } else if c.resolved {
-                    t!("已解决 · ", "resolved · ")
-                } else {
-                    ""
-                },
-                c.quote
-            )))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .when(c.resolved, gpui_kit::Styled::truncate)
+                    .child(tf!(
+                        "{}「{}」",
+                        "{} “{}”",
+                        if c.orphaned {
+                            t!("原文找不到了 · ", "original text gone · ")
+                        } else if c.resolved {
+                            t!("已解决 · ", "resolved · ")
+                        } else {
+                            ""
+                        },
+                        c.quote
+                    )),
+            )
             // A settled thread is one line; a click opens all of it at its words.
             .when(c.resolved, |d| {
                 let first = c.comments.first();

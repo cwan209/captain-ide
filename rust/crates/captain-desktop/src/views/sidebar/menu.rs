@@ -13,6 +13,7 @@ use gpui_kit::{App, AppContext as _, Entity, Window};
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
+use crate::t;
 use crate::ui::tone::Tone;
 use crate::views::settings::browser::{self, Open};
 use crate::views::settings::{Settings, config_path};
@@ -84,6 +85,10 @@ pub fn pick(
 
 fn run(say: Say, store: Entity<Store>, calls: Vec<Call>, window: &Window, cx: &mut App) {
     let window = window.window_handle();
+    // Claude gets a few seconds to close by itself, and nothing moved meanwhile (Mac mini 12/22).
+    if calls.iter().any(|c| c.method == "run.stop") {
+        say(t!("正在停止…", "Stopping…").to_owned(), false, cx);
+    }
     let task = outcome(&store, calls, cx);
     cx.spawn(async move |cx| match task.await {
         Outcome::Notice(text, tone) => cx.update(|cx| say(text, tone == Tone::NeedsYou, cx)),
