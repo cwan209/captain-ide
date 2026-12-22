@@ -39,6 +39,7 @@ stdio, for clients that only start programs (Claude Desktop):
   events, code diff/read/search, wiki, trials) work with any token.
 - Writes (create/update/move/log tasks, dependencies, start/stop/message runs, ask a question) need
   a token with `--writes`, and only touch tasks under its `--scope` (or anywhere with `--all-tasks`).
+  A task whose plan is not approved yet cannot be started: that waits for your approval.
 - Never through MCP, whatever the token: approving plans, answering your asks, verdicts, deleting
   tasks, take-over, connectors, the browser. Those stay yours.
 - Events record the client as `token:<id>`.

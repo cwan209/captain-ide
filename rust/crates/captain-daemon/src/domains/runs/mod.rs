@@ -2,6 +2,7 @@
 //! TS `packages/daemon/src/domains/runs` and the `run.*` handlers of `server/handlers.ts`.
 
 pub mod agent_setup;
+mod draft;
 pub mod fake_agent;
 pub mod log_read;
 pub mod policy;
@@ -243,6 +244,7 @@ impl RunsDomain {
         p.model.as_deref().map_or(Ok(()), check_model)?;
         p.effort.as_deref().map_or(Ok(()), check_effort)?;
         let role = p.role.unwrap_or(RunRole::Worker);
+        draft::may_start(&self.store, &task, role, call.caller.kind)?;
         // Before any work and before it counts against a limit; checked again when the row is made.
         // A leader or verifier may join a worker.
         if role == RunRole::Worker {
