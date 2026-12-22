@@ -580,8 +580,8 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, g: &GlobalOpts) -> Result<i32, Ca
         exe,
         exec: &real_exec,
         probe: &|| probe_daemon(&env),
-        status: &|| call_daemon(&env, "system.status"),
-        backups: &|| call_daemon(&env, "db.backups"),
+        status: &|| call_daemon(&env, "system.status", &json!({})),
+        backups: &|| call_daemon(&env, "db.backups", &json!({})),
         pty: &real_pty,
         now_ms,
     });

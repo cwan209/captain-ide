@@ -18,9 +18,9 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
 import { sshsig } from '../../../../scripts/release/sshsig.ts';
-import { IMPL, REPO_ROOT } from '../../harness.ts';
+import { closeAllWorlds, IMPL, realDaemonAvailable, REPO_ROOT, world } from '../../harness.ts';
 
 const rust = IMPL === 'rust';
 const INSTALL = join(REPO_ROOT, 'scripts', rust ? 'install.sh' : 'install-ts.sh');
@@ -67,7 +67,7 @@ afterAll(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-function install(home: string, from: string) {
+function install(home: string, from: string, env: Readonly<Record<string, string>> = {}) {
   return spawnSync('sh', [INSTALL, '--from', from, '--no-launchd'], {
     encoding: 'utf8',
     env: {
@@ -76,6 +76,7 @@ function install(home: string, from: string) {
       CAPTAIN_INSTALL_TEST: '1',
       CAPTAIN_INSTALL_TEST_NODE: process.execPath,
       CAPTAIN_INSTALL_TEST_PUBKEY: pubkey,
+      ...env,
     },
   });
 }
@@ -193,6 +194,8 @@ function capi(home: string, args: string[]) {
 }
 
 describe('capi self-update, doctor, uninstall on an installed build', () => {
+  afterEach(closeAllWorlds);
+
   test('self-update installs a newer signed build, keeps the old one, refuses a tampered one', () => {
     const home = mkdtempSync(join(tmpdir(), 'cpt-home-'));
     try {
@@ -233,6 +236,33 @@ describe('capi self-update, doctor, uninstall on an installed build', () => {
       rmSync(home, { recursive: true, force: true });
     }
   }, 60_000);
+
+  // Captain's session stays open all day: counted as a live run, it refused every upgrade (12/22).
+  test.runIf(rust && realDaemonAvailable())(
+    'upgrade does not wait for Captain sitting at its prompt',
+    async () => {
+      const home = mkdtempSync(join(tmpdir(), 'cpt-home-'));
+      try {
+        const w = await world({ agents: { captain: 'captain-asks' } });
+        expect(install(home, tarball, { CAPTAIN_HOME: w.home }).status).toBe(0);
+        await w.capJson`captain send ${'hello'}`;
+        const state = async () =>
+          (await w.capJson<{ run: { state: string } | null }>`captain status`).run?.state;
+        await expect.poll(state, { timeout: 30_000 }).toBe('idle');
+        // What the refusal used to count.
+        expect((await w.capJson<{ liveRuns: number }>`status`).liveRuns).toBe(1);
+
+        // The installed shim points at the world's home, so it asks the world's daemon.
+        const up = capi(home, ['upgrade', '--from', nextBuild('idle'), '--dry-run']);
+        expect(up.stderr).toBe('');
+        expect(up.status).toBe(0);
+        expect(up.stdout).toMatch(/dry run: would install .*-idle/);
+      } finally {
+        rmSync(home, { recursive: true, force: true });
+      }
+    },
+    90_000,
+  );
 
   // The signature covers the tarball only, so a replayed older signed release would pass it; the
   // VERSION inside the signed tarball is what self-update compares. v2 only (TS is frozen).
