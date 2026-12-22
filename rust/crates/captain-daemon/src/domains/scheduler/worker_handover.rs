@@ -29,6 +29,18 @@ use crate::store::Store;
 
 /// In the ask about a task its worker set blocked; the desktop app knows the ask by it.
 const BLOCKED: &str = " set the task blocked: it could not finish it.";
+/// In the ask about a worker that stopped twice without handing over.
+const QUIET: &str = " ended its turn twice without handing the task over or asking anything.";
+
+/// The card a worker's stop left, for the run that carries on after a restart: it says nothing a
+/// restart changes, and the resumed worker, idle again, would not raise it a second time. `None`
+/// for any other ask, and for a task that is no longer where the worker left it.
+#[must_use]
+pub fn carried_over(body: &str, intent: TaskIntent, from: &str, to: &str) -> Option<String> {
+    let still = (body.contains(BLOCKED) && intent == TaskIntent::Blocked)
+        || (body.contains(QUIET) && intent == TaskIntent::Todo);
+    still.then(|| body.replace(&short_id(from), &short_id(to)))
+}
 
 #[derive(Debug, Default)]
 struct State {
@@ -139,7 +151,7 @@ impl WorkerHandover {
         }
         self.lock().reported.insert(run.id.clone());
         let body = format!(
-            "Worker {} on \"{}\" ({}) ended its turn twice without handing the task over or asking anything. Its last words:\n{}\nDecide: set the task to verify if the work is there (`capi task set {} --intent verify`), tell the worker what is missing (`capi run send {} --text \"…\"`), or stop it.",
+            "Worker {} on \"{}\" ({}){QUIET} Its last words:\n{}\nDecide: set the task to verify if the work is there (`capi task set {} --intent verify`), tell the worker what is missing (`capi run send {} --text \"…\"`), or stop it.",
             short_id(&run.id),
             task.title,
             short_id(&task.id),
