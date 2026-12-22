@@ -225,7 +225,7 @@ impl Runtime {
 }
 
 /// Creates `dir` and its missing parents as 0700, as TS did: only the user reads a home.
-fn private_dir(dir: &std::path::Path) -> Result<(), CaptainError> {
+pub(crate) fn private_dir(dir: &std::path::Path) -> Result<(), CaptainError> {
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
