@@ -364,6 +364,19 @@ fn release_urls(tag: &str, bytes: Vec<u8>, sig: String) -> Vec<(String, Vec<u8>)
 }
 
 #[test]
+fn a_failed_download_says_how_to_upgrade_without_one() {
+    let fx = fixture(Some("v0.3.0"));
+    let hint = |args: &[&str]| fx.run(&no_network(), args).unwrap_err().body.hint.unwrap();
+    // Listing the releases fails, then downloading a named one does.
+    for hint in [hint(&[]), hint(&["--version", "v0.4.0"])] {
+        assert!(
+            hint.contains(".sig") && hint.contains("upgrade --from"),
+            "{hint}"
+        );
+    }
+}
+
+#[test]
 fn an_older_signed_build_is_refused_unless_allow_downgrade() {
     let fx = fixture(Some("v0.3.0"));
     let older = fx.release_file("b2", &[("VERSION", "v0.2.0\n")]);

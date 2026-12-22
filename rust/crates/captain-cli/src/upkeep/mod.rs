@@ -150,7 +150,7 @@ pub fn daemon_verb(verb: &str, ctx: &mut Ctx<'_>, g: &GlobalOpts) -> Result<i32,
                 home: l.home.clone(),
                 logs_dir: logs,
                 // launchd's default PATH lacks claude, Homebrew git…; agents inherit this one.
-                path: ctx.env.get("PATH").unwrap_or("/usr/bin:/bin").to_owned(),
+                path: launchd::daemon_path(&ctx.env),
                 extra_env: launchd::plist_extra_env(&ctx.env, &before),
             });
             std::fs::write(&plist, content).map_err(|e| {
@@ -366,6 +366,10 @@ pub fn run_uninstall(
     if plan.launchd {
         // Stops the daemon too: bootout sends SIGTERM and unloads it.
         daemon_verb("uninstall", ctx, g)?;
+    }
+    let home = layout::install_layout(&ctx.env).home;
+    if let Some(pid) = uninstall::stop_daemon(&home, Duration::from_secs(60))? {
+        say(ctx.out, &format!("stopped captaind (pid {pid})"));
     }
     for p in &plan.remove {
         uninstall::remove_tree(p)
