@@ -184,13 +184,6 @@ impl Scheduler {
         }
     }
 
-    fn still_startable(&self, task: &TaskNode) -> Result<bool, CaptainError> {
-        self.store.query(|c| {
-            let ready = self.startable(c, &c.runs_active()?)?;
-            Ok(ready.iter().any(|n| n.task.id == task.task.id))
-        })
-    }
-
     /// The tasks a pass would start now, in order.
     pub fn pick(&self) -> Result<Vec<TaskNode>, CaptainError> {
         let rc = self.rt.run_control();
