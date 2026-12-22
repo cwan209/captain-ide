@@ -571,9 +571,13 @@ impl Worktrees {
             .map_or(IntegrationMode::Tree, |f| f())
     }
 
-    /// Where a new task branch starts: its parent's branch with finished siblings merged in.
+    /// Where a new task branch starts: its parent's branch with finished siblings merged in, or
+    /// where its own PR starts (`pr_units.rs`).
     async fn cut_point(&self, repo: &str, task_id: &str) -> Result<String, CaptainError> {
         let task = self.task(task_id)?;
+        if let Some(cut) = self.unit_cut(Path::new(repo), &task).await? {
+            return Ok(cut);
+        }
         let Some(parent_id) = task
             .parent_id
             .filter(|_| self.mode() == IntegrationMode::Tree)
@@ -636,6 +640,7 @@ mod language;
 mod merge;
 pub use merge::CatchUp;
 mod pin;
+mod pr_units;
 mod prepare;
 mod repos;
 mod saved;
