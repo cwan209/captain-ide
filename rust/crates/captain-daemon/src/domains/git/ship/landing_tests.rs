@@ -52,7 +52,7 @@ impl Setup {
         }
     }
 
-    fn verify_with(&self, command: &str) {
+    pub fn verify_with(&self, command: &str) {
         std::fs::create_dir_all(&self.home).unwrap();
         let cfg = json!({"verify": {"commands": [command]}});
         std::fs::write(self.home.join("config.json"), cfg.to_string()).unwrap();

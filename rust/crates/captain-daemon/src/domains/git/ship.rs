@@ -35,6 +35,7 @@ use units::Base;
 mod cards;
 mod landing;
 mod open_pr;
+mod rewritten;
 mod stack;
 mod unfinished;
 mod units;
