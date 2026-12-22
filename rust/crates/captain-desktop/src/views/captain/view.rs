@@ -26,7 +26,7 @@ use super::mode::{self, Switch};
 use super::picker::Picker;
 use super::quote::QuoteBar;
 use super::recall::{self, OnRecall};
-use super::run_block::{OnRun, Run};
+use super::run_block::{Command, OnRun, Run};
 use super::title::{State, empty_text, title};
 use super::tray::Tray;
 use super::trust;
@@ -434,7 +434,7 @@ impl CaptainPanel {
     }
 
     /// Runs a block's command in Captain's workspace; a new one replaces (and stops) the last.
-    fn start_run(&mut self, cmd: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn start_run(&mut self, cmd: Command, window: &mut Window, cx: &mut Context<Self>) {
         let d = self.store.read(cx).data();
         let dir = d
             .runs
