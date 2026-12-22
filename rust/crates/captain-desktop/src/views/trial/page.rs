@@ -26,8 +26,6 @@ pub struct TrialPage {
     connects: u64,
     _watch: Subscription,
     pub(super) title: String,
-    /// The variant whose pick reason is being typed.
-    pub(super) picking: Option<u32>,
     /// The custom-variants form is open.
     pub(super) custom: bool,
     pub(super) reason: Entity<InputState>,
@@ -65,7 +63,6 @@ impl TrialPage {
             store,
             _watch: watch,
             title: String::new(),
-            picking: None,
             custom: false,
             reason: input(
                 t!(
@@ -100,7 +97,6 @@ impl TrialPage {
     /// The task page moved to `task`.
     pub fn open(&mut self, task: &str, leaf: bool, title: &str, cx: &mut Context<Self>) {
         if self.state.task.as_deref() != Some(task) {
-            self.picking = None;
             self.custom = false;
         }
         title.clone_into(&mut self.title);
@@ -141,9 +137,6 @@ impl TrialPage {
             cx.spawn(async move |this, cx| {
                 let result = task.await;
                 let _ = this.update(cx, |page, cx| {
-                    if let (Err(_), Req::Pick { variant, .. }) = (&result, &req) {
-                        page.picking.get_or_insert(*variant);
-                    }
                     let next = page.state.reply(&req, result);
                     page.sync_diff(cx);
                     page.send(next, cx);
@@ -168,14 +161,11 @@ impl TrialPage {
     }
 
     pub(super) fn confirm_pick(&mut self, cx: &mut Context<Self>) {
-        let Some(v) = self.picking else {
-            return;
-        };
         let reason = self.reason.read(cx).value().to_string();
-        match self.state.pick(v, &reason) {
+        match self.state.pick(&reason) {
             Ok(req) => {
                 // The reason stays in its box: a pick that fails opens it again.
-                self.picking = None;
+                self.state.picking = None;
                 self.send(vec![req], cx);
             }
             Err(e) => {
@@ -187,7 +177,9 @@ impl TrialPage {
 
     pub(super) fn start_pick(&mut self, variant: u32, window: &mut Window, cx: &mut Context<Self>) {
         self.state.disarm();
-        self.picking = Some(variant);
+        if !self.state.start_pick(variant) {
+            return;
+        }
         let initial = self.state.suggested_reason(variant);
         self.reason
             .update(cx, |i, cx| i.set_value(initial, window, cx));

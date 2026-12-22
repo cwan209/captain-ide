@@ -38,7 +38,12 @@ impl TrialPage {
                 "Try {}/{} · {}",
                 i + 1,
                 s.list.len(),
-                state_label(&c.state)
+                // "Pick one" is wrong when the task's own work stands in the way.
+                if c.state == "done" && s.shown.as_ref().is_some_and(|t| t.baseline.is_some()) {
+                    t!("跑完了", "Finished")
+                } else {
+                    state_label(&c.state)
+                }
             ),
             _ => String::new(),
         };
@@ -208,7 +213,7 @@ impl TrialPage {
     }
 
     fn pick_box(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let n = self.picking?;
+        let n = self.state.picking.as_ref()?.variant;
         Some(
             h_flex()
                 .gap_2()
@@ -222,7 +227,7 @@ impl TrialPage {
                 .child(
                     parts::secondary("pick-cancel", t!("取消", "Cancel"), cx).on_click(
                         cx.listener(|p, _, _, cx| {
-                            p.picking = None;
+                            p.state.picking = None;
                             cx.notify();
                         }),
                     ),
