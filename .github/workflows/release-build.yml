@@ -54,7 +54,11 @@ jobs:
 
   build:
     needs: [full-ci, desktop]
-    if: ${{ !failure() && !cancelled() }}
+    # Both must have succeeded (they are skipped on a PR). failure() is false for a called workflow that
+    # ended cancelled, which is what a macOS job GitHub found no runner for does.
+    if: >-
+      ${{ !cancelled() && (github.event_name == 'pull_request'
+      || (needs.full-ci.result == 'success' && needs.desktop.result == 'success')) }}
     strategy:
       fail-fast: false
       matrix:
