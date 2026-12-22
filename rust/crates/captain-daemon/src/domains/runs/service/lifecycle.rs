@@ -219,7 +219,9 @@ impl Runs {
     /// The run ended, or is being ended because its work is done, while the message waited for its
     /// prompt.
     fn ending(&self, run_id: &str) -> bool {
+        // The supervisor lets go of a process a moment before its end is on the row.
         lock(&self.st).finishing.contains(run_id)
+            || !self.sup.has(run_id)
             || self.get(run_id).map_or(true, |r| !r.state.is_live())
     }
 
@@ -412,6 +414,14 @@ impl Runs {
                 },
             )
             .await;
+        // Another stop of the same run may be recording its end just now: the supervisor has let
+        // go of it, but the row still reads live, and a resume right after was refused.
+        for _ in 0..100 {
+            if self.get(&run.id)?.state.is_terminal() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
         self.get(&run.id)
     }
 }

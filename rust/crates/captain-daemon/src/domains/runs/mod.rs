@@ -445,6 +445,7 @@ impl Domain for RunsDomain {
             } else {
                 Origin::Agent
             };
+            let request = call.caller.kind == Role::Captain && me.runs.reopens(&p.id);
             // The person and Captain can write to a run that ended: its session is resumed.
             let (outcome, run_id) = if matches!(call.caller.kind, Role::User | Role::Captain) {
                 me.runs.send_or_resume(&p.id, &p.text, origin).await?
@@ -452,6 +453,9 @@ impl Domain for RunsDomain {
                 let o = me.runs.send_to_run(&p.id, &p.text, origin).await?;
                 (o, p.id.clone())
             };
+            if request {
+                me.runs.note_request(&run_id, &p.text);
+            }
             // Dogfood #302/#343: noted on the task, and a check of the task stops.
             if origin == Origin::User {
                 me.store_rt().bus.emit(&PersonTyped {
