@@ -18,6 +18,8 @@ use crate::ui::tone::Tone;
 pub enum LinkEvent {
     Wiki(String),
     Task(String),
+    /// A file or folder the task made, by its full path.
+    File(String),
     /// Ask the daemon for this PR's latest status (`source.pr`).
     RefreshPr(String),
 }
@@ -71,6 +73,7 @@ impl LinksPanel {
                 Open::Url(u) => cx.open_url(u),
                 Open::Wiki(id) => cx.emit(LinkEvent::Wiki(id.clone())),
                 Open::Task(id) => cx.emit(LinkEvent::Task(id.clone())),
+                Open::File(path) => cx.emit(LinkEvent::File(path.clone())),
                 Open::None => {}
             }))
             .child(l.label.clone());

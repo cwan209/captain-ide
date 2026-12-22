@@ -42,6 +42,7 @@ use crate::term::input_box::{OnSend, TermInput};
 use crate::term::pane::{Connect, TermPane};
 use crate::term::source::Source;
 use crate::term::splits::TermSplits;
+use crate::ui::open_path;
 use crate::ui::tone::Tone;
 use crate::views::asks::view::Cards;
 use crate::views::code::view::CodeView;
@@ -431,6 +432,15 @@ impl TaskPage {
                 cx,
             ),
             LinkEvent::Task(id) => nav::go(Route::task(id.clone()), cx),
+            LinkEvent::File(path) => {
+                let opened = open_path::open_made(path, cx);
+                cx.spawn(async move |this, cx| {
+                    if let Some((text, tone)) = opened.await {
+                        let _ = this.update(cx, |p, cx| p.say(text, tone == Tone::NeedsYou, cx));
+                    }
+                })
+                .detach();
+            }
         }
     }
 

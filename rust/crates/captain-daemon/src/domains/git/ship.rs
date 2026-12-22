@@ -393,6 +393,9 @@ impl ShipTrees {
         let me = Arc::clone(self);
         tokio::spawn(async move {
             for id in done {
+                if let Err(e) = super::outputs::record(&me.store, &me.worktrees, &id) {
+                    tracing::warn!(task = id, error = %e, "could not list what a task made");
+                }
                 if let Err(e) = me.ship(&id).await {
                     tracing::error!(task = id, error = %e, "shipping a finished tree failed");
                 }
