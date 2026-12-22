@@ -1,0 +1,26 @@
+# Captain in its terminal, where the person leaves something behind after a message: `leave text` a
+# half-written thought in the input box, `leave command` a slash command, `open menu` a picker that
+# closes after 6 s. Anything else is answered at once.
+raw_keys: true
+prompt: "\r\e[2K> "
+steps:
+  - repeat:
+      steps:
+        - branch:
+            cases:
+              - contains: leave text
+                steps:
+                  - stop: 'Left.'
+                  - draft: 'half a thought'
+              - contains: leave command
+                steps:
+                  - stop: 'Left.'
+                  - draft: '/rewind'
+              - contains: open menu
+                steps:
+                  - stop: 'Opened.'
+                  - screen: "Select model\n❯ 1. Opus\n  2. Haiku\nEnter to confirm · Esc to cancel"
+                  - sleep: 6s
+                  - screen: '> '
+            default:
+              - stop: 'Answered.'
