@@ -7,6 +7,8 @@
 //! The markers are the daemon's own words: the tests read its source, so rewording one
 //! there fails here instead of quietly bringing the raw English back.
 
+mod access;
+mod runs;
 mod work;
 
 use crate::store::model::Ask;
@@ -50,11 +52,13 @@ fn reason(s: &str) -> String {
 /// The card's words, or `None` when the ask is not one of the daemon's shapes.
 #[must_use]
 pub fn said(a: &Ask) -> Option<Said> {
-    // A permission's first lines are the agent's: its words must never stand in for the command.
+    let b = a.body.as_str();
     if a.kind == "permission" {
-        return None;
+        return runs::waits_in_terminal(b).or_else(|| access::permission(a));
     }
-    work::work(&a.body)
+    work::work(b)
+        .or_else(|| runs::runs(b))
+        .or_else(|| access::yes_or_no(b))
 }
 
 #[allow(clippy::unnecessary_wraps)] // every shape ends in it

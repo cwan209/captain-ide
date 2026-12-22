@@ -3,11 +3,51 @@
 use super::Verify;
 use crate::run_control::short_id;
 use captain_adapters::Origin;
-use captain_core::{AskKind, TaskIntent};
+use captain_core::domains::verdicts::RecordVerdictParams;
+use captain_core::{Ask, AskKind, TaskIntent, VerdictResult, VerdictStage};
 use captain_protocol::CaptainError;
 use std::sync::Arc;
 
+/// The answer a failed check offers: take the result as it is. The desktop card shows it in the
+/// person's language and sends these words.
+pub const ACCEPT: &str = "Accept as is";
+
+/// The person took a failed check's result as it is (nobody else can: the caller says who answers).
+#[must_use]
+pub fn accepts(ask: &Ask, answer: &str) -> bool {
+    ask.kind == AskKind::VerifyFail
+        && ask.options.iter().any(|o| o == ACCEPT)
+        && answer.trim() == ACCEPT
+}
+
 impl Verify {
+    /// The person accepted a result that did not pass (#578): a check that keeps failing for a
+    /// reason outside the task left no way to finish it but editing its criteria. Recorded as a
+    /// pass that says so and keeps the findings, since only a passed task ships.
+    fn accepted(&self, task_id: &str) -> Result<(), CaptainError> {
+        let last = self
+            .store
+            .query(|c| c.verdict_list(task_id))?
+            .into_iter()
+            .next();
+        let found = last.as_ref().map_or("", |v| v.summary.as_str());
+        self.record(&RecordVerdictParams {
+            run_id: self.worker_of(task_id)?.map(|w| w.id),
+            task_id: task_id.to_owned(),
+            verifier_run_id: None,
+            stage: VerdictStage::Verifier,
+            result: VerdictResult::Pass,
+            passed: last.as_ref().and_then(|v| v.passed),
+            total: last.as_ref().and_then(|v| v.total),
+            summary: format!("Accepted as is by the person. The check had found:\n{found}"),
+        })?;
+        let task = self.store.query(|c| c.task_get(task_id))?.task.task;
+        if task.intent != TaskIntent::Done {
+            self.set_intent(&task, TaskIntent::Done)?;
+        }
+        Ok(())
+    }
+
     /// A leader that answers a failed check ("this is out of scope", "I'll re-verify once the
     /// sibling merges") and then waits left the tree still for minutes on the Mac mini (12/17):
     /// nothing else verifies a task nobody is working on. So its answer re-verifies it;
@@ -35,6 +75,9 @@ impl Verify {
         let (AskKind::VerifyFail, Some(task_id)) = (ask.kind, &ask.task_id) else {
             return Ok(());
         };
+        if accepts(&ask, ask.answer.as_deref().unwrap_or_default()) {
+            return self.accepted(task_id);
+        }
         let task = self.store.query(|c| c.task_get(task_id))?.task.task;
         let Some(leader) = self.asks.leader_for(&task.id)? else {
             return self.recheck_if_idle(&task.id, "the person's answer");

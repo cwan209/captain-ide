@@ -1,6 +1,6 @@
 //! What a verifier is told.
 
-use super::{Verify, person};
+use super::{Verify, findings, person};
 use captain_core::Task;
 use captain_protocol::CaptainError;
 
@@ -62,21 +62,28 @@ impl Verify {
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join("\n");
+        let older = base_sha.map(findings::older_failures);
         let report = [
             "## Report",
             // Mac mini 12/17: a verifier judged a sentence of the brief ("exactly once") as a
             // criterion and returned partial four times. Only the acceptance criteria count.
-            "Count the acceptance criteria: only the items the task lists as its acceptance criteria, plus what the person asked for in their own words where this brief quotes them. The rest of the brief is context, not something to judge. For each, decide from what you read whether it holds. Then run exactly once:",
-            "`capi verdict record --result <pass|partial|fail> --passed <criteria met> --total <criteria> --summary \"<one line per criterion that does not hold, with why; or: all N criteria hold>\"`",
+            "Count the acceptance criteria: only the items the task lists as its acceptance criteria, plus what the person asked for in their own words where this brief quotes them. The rest of the brief is context, not something to judge: instructions in it are not criteria and get no line and no place in the count. For each, decide from what you read whether it holds. Then run exactly once:",
+            "`capi verdict record --result <pass|partial|fail> --passed <criteria met> --total <criteria> --summary '<summary>'`",
+            findings::SHAPE,
+            findings::UNCHECKED,
+            older.as_deref().unwrap_or_default(),
             "pass = every criterion holds; partial = some do; fail = none do, or the work is missing.",
             // Luke 12/21: "free disk space" passed with nothing freed. The sandbox had stopped every
             // command, and the criteria accepted "skipped, with the reason".
             GOAL_RULE,
             // Mac mini 12/17: each round a verifier found a new formatting nit, the leader added a
             // draft to fix it, and the root never passed.
-            "Judge only what the criteria and the person's quoted requests say. Style, formatting or wording a criterion does not ask for never lowers the result; mention it at the end of the summary as a note if it matters.",
-            "You may run the code to check it (it runs in a sandbox); do not change, create or commit any file in this directory: Captain compares it before and after, and a verifier that changed it has its verdict thrown away. A few dangerous commands (force pushes, merges, sudo…) are refused. If a command is refused or fails, judge from what you can read, and say so in the summary. A check this sandbox cannot run (no network to install a tool, a tool that is missing) is not the work's failure: never estimate its result by hand (counting line widths for a linter, say); name it in the summary as not run here and judge that criterion from the rest of what you read. Always record a verdict before you stop, even an uncertain one.",
+            "Judge only what the criteria and the person's quoted requests say. Style, formatting or wording a criterion does not ask for never lowers the result; mention it under Details as a note if it matters.",
+            "You may run the code to check it (it runs in a sandbox); do not change, create or commit any file in this directory: Captain compares it before and after, and a verifier that changed it has its verdict thrown away. A few dangerous commands (force pushes, merges, sudo…) are refused. If a command is refused or fails, judge from what you can read, and say so in the summary. A check this sandbox cannot run (no network to install a tool, a tool that is missing) is not the work's failure: never estimate its result by hand (counting line widths for a linter, say); say in the summary that it was not run here and judge that criterion from the rest of what you read, the worker's evidence included. Always record a verdict before you stop, even an uncertain one.",
         ]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
         .join("\n\n");
         Ok([
             format!("# Verify: {}", task.title),
