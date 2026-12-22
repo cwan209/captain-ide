@@ -44,8 +44,16 @@ jobs:
       actions: read
       issues: write
 
+  desktop:
+    # The desktop app's macOS UI, screenshot and driver tests, which ci.yml leaves to desktop.yml.
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/desktop.yml
+    permissions:
+      # desktop.yml's screenshot step asks for it; that step runs on PRs only.
+      contents: write
+
   build:
-    needs: full-ci
+    needs: [full-ci, desktop]
     if: ${{ !failure() && !cancelled() }}
     strategy:
       fail-fast: false

@@ -2,7 +2,8 @@ name: desktop
 
 # The native desktop app (rust/crates/captain-desktop, DESKTOP-PLAN.md). GPUI ships for macOS only,
 # so its UI tests, screenshot comparison and driver end-to-end run on macOS here, on PRs only: pushes to
-# main do not test a merge again (ci.yml). The `rust` job in ci.yml builds and tests the crate on
+# main do not test a merge again (ci.yml). Before a release, release-build.yml calls this workflow, since
+# a PR can merge with its macOS job cancelled for lack of runners. The `rust` job in ci.yml builds and tests the crate on
 # Linux on PRs and on both platforms in main's heavy runs.
 on:
   pull_request:
@@ -12,6 +13,8 @@ on:
       - 'rust/rust-toolchain.toml'
       - 'rust/deny.toml'
       - '.github/workflows/desktop.yml'
+  workflow_dispatch:
+  workflow_call:
 
 concurrency:
   group: desktop-${{ github.ref }}
