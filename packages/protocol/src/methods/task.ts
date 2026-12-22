@@ -82,6 +82,11 @@ export const taskMethods = defineMethods('task', {
       rootId: IdRefSchema.optional(),
       depth: z.int().min(0).max(32).optional(),
       includeArchived: z.boolean().optional(),
+      /**
+       * Give at most this many characters of each brief and acceptance (1.43.0); nodes that lost
+       * some have `textCut`. For a list of many tasks, whose full texts may not fit in one reply.
+       */
+      maxText: z.int().nonnegative().optional(),
     }),
     result: z.object({ nodes: z.array(TaskNodeSchema), deps: z.array(TaskDepSchema) }),
     mutates: false,
