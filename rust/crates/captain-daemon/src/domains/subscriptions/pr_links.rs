@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use captain_core::domains::tasks::{LogParams, TaskPatch, UpdateParams};
-use captain_core::domains::wiki::ArtifactAddParams;
+use captain_core::domains::wiki::{ArtifactAddParams, ArtifactListParams};
 use captain_core::{AddWatchParams, AskKind, CreateAskParams, Task, TaskIntent, Watch};
 use captain_protocol::CaptainError;
 use serde_json::{Value, json};
@@ -160,7 +160,27 @@ impl PrLinks {
         let Some(task_id) = self.store.query(|c| c.run_get(run_id))?.run.task_id else {
             return Ok(());
         };
-        for (key, url) in prs_in(text) {
+        let prs = prs_in(text);
+        if prs.is_empty() {
+            return Ok(());
+        }
+        // A leader names its subtasks' PRs when it sums up: they stay theirs, or its page would
+        // list each twice and claim PRs the plan says it does not open.
+        let known = self.store.query(|c| {
+            let mut root = c.task_get(&task_id)?.task.task;
+            while let Some(p) = root.parent_id.clone() {
+                root = c.task_get(&p)?.task.task;
+            }
+            c.artifact_list(&ArtifactListParams {
+                root_id: Some(root.id),
+                kind: Some("pr".into()),
+                ..ArtifactListParams::default()
+            })
+        })?;
+        for (key, url) in prs {
+            if known.iter().any(|a| a.ref_ == url && a.task_id != task_id) {
+                continue;
+            }
             self.attach(&task_id, &key, &url, "named by its agent")?;
         }
         Ok(())

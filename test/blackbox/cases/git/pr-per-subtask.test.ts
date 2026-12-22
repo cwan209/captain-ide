@@ -46,7 +46,7 @@ describe.skipIf(IMPL === 'ts' || !realDaemonAvailable())(
       const [a, b, c] = [await sub('A'), await sub('B'), await sub('C')];
       await w.capJson`task block ${a.id} ${c.id}`;
       const plan = await w.capJson<{ markdown: string }>`plan show ${root.id}`;
-      expect(plan.markdown).toContain('one draft PR per task below');
+      expect(plan.markdown).toContain('One draft PR per task below');
 
       const { task: now } = await w.capJson<{ task: Task }>`task get ${root.id}`;
       await w.capJson`plan approve ${root.id} --expect-version ${now.version}`;

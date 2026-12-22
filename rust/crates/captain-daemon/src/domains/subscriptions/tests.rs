@@ -508,3 +508,31 @@ async fn a_storm_asks_once_and_wakes_no_one() {
         h.source
     )));
 }
+
+/// Mac mini 12/22: a leader summed up its subtasks' PRs, and each was listed on the top-level task
+/// a second time.
+#[tokio::test(start_paused = true)]
+async fn a_leader_naming_a_subtasks_pr_does_not_make_it_its_own() {
+    let h = H::new().await;
+    let root = create(&h.store, json!({"title": "root", "noRepo": true}));
+    let sub = create(&h.store, json!({"title": "sub", "parentId": root.id}));
+    let leader = live_run(&h.store, Some(&root.id), RunRole::Leader);
+    let links = crate::domains::subscriptions::PrLinks::new(Arc::clone(&h.store), None);
+    crate::domains::subscriptions::pr_links::record_pr(&h.store, &sub.id, URL);
+    let other = "https://github.com/acme/app/pull/99";
+    links
+        .on_turn_ended(&leader.id, &format!("Done: {URL} and {other}"))
+        .unwrap();
+    let prs = h
+        .store
+        .query(|c| {
+            c.artifact_list(&captain_core::domains::wiki::ArtifactListParams {
+                task_id: Some(root.id.clone()),
+                root_id: None,
+                kind: Some("pr".into()),
+            })
+        })
+        .unwrap();
+    let urls: Vec<&str> = prs.iter().map(|a| a.ref_.as_str()).collect();
+    assert_eq!(urls, [other]);
+}
