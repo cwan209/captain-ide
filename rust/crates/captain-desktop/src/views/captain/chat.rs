@@ -265,9 +265,14 @@ fn answer_line(body: &str) -> String {
         .and_then(|rest| rest.split_once(":\n"))
         .filter(|(id, _)| id.starts_with("a_") && !id.contains(char::is_whitespace))
         .map(|(_, answer)| answer.trim());
-    match answer {
-        Some(a) => tf!("回答你的问题：{}", "Answer to your question: {}", a),
-        None => body.to_owned(),
+    let Some(answer) = answer else {
+        return body.to_owned();
+    };
+    // Since 12/22 the daemon quotes the question on the first line: the card is gone by now, so
+    // the quote is what says what this answers.
+    match answer.split_once('\n') {
+        Some((asked, a)) if asked.starts_with("> ") => format!("{asked}\n\n{}", a.trim()),
+        _ => tf!("回答你的问题：{}", "Answer to your question: {}", answer),
     }
 }
 
@@ -354,6 +359,7 @@ mod tests {
             item("agent", "user_text", "Another Claude session sent a message: [agent] Run r_1 ended"),
             item("agent", "assistant_text", "好的，我去看一下 worker 的结果。"),
             item("user", "user_text", "Answer to your question a_01a2:\nPython"),
+            item("user", "user_text", "Answer to your question a_01a3:\n> Which database?\nSQLite"),
             item("agent", "assistant_text", "ok"),
             item("system", "assistant_text", " OK. "),
             item("user", "assistant_text", "ok"),
@@ -366,6 +372,7 @@ mod tests {
                 (Who::Captain, "我是 Captain，负责拆任务。".to_owned()),
                 (Who::Captain, "好的，我去看一下 worker 的结果。".to_owned()),
                 (Who::You, "回答你的问题：Python".to_owned()),
+                (Who::You, "> Which database?\n\nSQLite".to_owned()),
                 (Who::Captain, "ok".to_owned()),
             ]
         );
