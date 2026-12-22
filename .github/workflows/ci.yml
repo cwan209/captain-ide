@@ -26,11 +26,14 @@ concurrency:
 # What runs where (Luke 12/20: PRs queued behind ~900 jobs an hour; only the CLI and the desktop app
 # are maintained, so the web UI e2e suites, the TS daemon's black-box run and the TUI cases stopped):
 # - PR: the required checks `checks` (TS lint/types/unit/protocol snapshots; skipped when the change
-#   cannot affect them) and `rust` (the gate over `rust` on Linux, plus macOS when the PR touches
-#   code built only on macOS: a `target_os = "macos"` file outside captain-desktop, a Cargo manifest
-#   or the lockfile). captain-desktop's macOS build and tests are desktop.yml's.
+#   cannot affect them) and `rust` (the gate over the Linux job). captain-desktop's UI tests are
+#   desktop.yml's, on Linux too.
+# - macOS: nowhere here. Luke 12/22: GitHub had no macOS runner for hours, so macOS builds and tests
+#   run on the Mac mini (scripts/mac/check.ts). A PR that needs it (captain-desktop, a
+#   `target_os = "macos"` file, a Cargo manifest or the lockfile) gets the commit status `mac-mini`,
+#   pending until that check reports; every other PR gets it green.
 # - main (push or the cron), at most once an hour and only when main moved: the heavy set,
-#   blackbox-rust (without the TUI cases) and `rust` on Linux and macOS. A red run opens (or
+#   blackbox-rust (without the TUI cases) and `rust`. A red run opens (or
 #   comments on) the issue labelled ci-hourly with the commit range since the last green heavy run;
 #   the next green one closes it. Otherwise a run on main is the `changes` job alone.
 # - workflow_dispatch / workflow_call (before a release): everything.
@@ -45,17 +48,18 @@ jobs:
     # - ts: prettier, eslint, tsc, vitest, Playwright and the TS black-box run read nothing under rust/,
     #   docs/ or design/ (.prettierignore, eslint.config.js). Unreadable file list: true.
     # - heavy: the hourly set (see the top of this file).
-    # - rust_os: where `rust` runs.
+    # - rust: whether `rust` runs.
     # - last_green: head of the last green heavy run, for the range a red run reports.
     runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: read
       actions: read
+      statuses: write
     outputs:
       ts: ${{ steps.filter.outputs.ts }}
       heavy: ${{ steps.filter.outputs.heavy }}
-      rust_os: ${{ steps.filter.outputs.rust_os }}
+      rust: ${{ steps.filter.outputs.rust }}
       last_green: ${{ steps.filter.outputs.last_green }}
     steps:
       - if: github.event_name == 'pull_request'
@@ -67,12 +71,20 @@ jobs:
           WORKFLOW: ${{ github.workflow }}
           PR: ${{ github.event.pull_request.number }}
           SHA: ${{ github.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; echo "$1=$2"; }
+          # The PR's `mac-mini` status, unless the check on the Mac already reported on this commit. A
+          # fork's token cannot write one, and a fork is never checked there: not an error.
+          mac_status() {
+            [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD/status" --jq '[.statuses[] | select(.context == "mac-mini")] | length')" = 0 ] || return 0
+            gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD" -f context=mac-mini -f state="$1" -f description="$2" >/dev/null \
+              || echo "::warning::could not write the mac-mini status"
+          }
           if [ "$EVENT" = pull_request ]; then
-            out heavy false
+            out heavy false; out rust true
             if ! files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[].filename'); then
-              out ts true; out rust_os '["ubuntu-latest", "macos-latest"]'; exit 0
+              out ts true; mac_status pending "run scripts/mac/check.ts $PR on the Mac mini before merging"; exit 0
             fi
             count=$(printf '%s\n' "$files" | grep -c . || true)
             other=$(printf '%s\n' "$files" | grep -vcE '^(rust|docs|design)/' || true)
@@ -82,17 +94,21 @@ jobs:
             mac=false
             while IFS= read -r f; do
               case "$f" in
-                rust/crates/captain-desktop/*) ;;
+                rust/crates/captain-desktop/*) mac=true ;;
                 rust/Cargo.lock | rust/Cargo.toml | rust/rust-toolchain.toml | rust/crates/*/Cargo.toml) echo "macOS: $f"; mac=true ;;
                 rust/*.rs) if [ -f "$f" ] && grep -qE 'target_os *= *"macos"' "$f"; then echo "macOS: $f"; mac=true; fi ;;
               esac
             done <<< "$files"
             [ "$count" -ge 3000 ] && mac=true
-            if [ "$mac" = true ]; then out rust_os '["ubuntu-latest", "macos-latest"]'; else out rust_os '["ubuntu-latest"]'; fi
+            if [ "$mac" = true ]; then
+              mac_status pending "run scripts/mac/check.ts $PR on the Mac mini before merging"
+            else
+              mac_status success "no macOS code in this PR"
+            fi
             exit 0
           fi
           if [ "$WORKFLOW" != CI ] || [ "$EVENT" = workflow_dispatch ]; then
-            out ts true; out heavy true; out rust_os '["ubuntu-latest", "macos-latest"]'; exit 0
+            out ts true; out heavy true; out rust true; exit 0
           fi
           out ts false
           # Push or cron on main. Walk back through main's runs: the newest heavy run (one whose Linux
@@ -110,13 +126,13 @@ jobs:
             --jq '.workflow_runs[] | select(.event != "pull_request") | "\(.id) \(.run_started_at) \(.head_sha) \(.conclusion)"')
           out last_green "$green"
           if [ -n "$recent_t" ] && [ "$recent_sha" = "$SHA" ]; then
-            echo "the last heavy run already tested $SHA"; out heavy false; out rust_os '[]'; exit 0
+            echo "the last heavy run already tested $SHA"; out heavy false; out rust false; exit 0
           fi
           # 55 rather than 60 minutes, so the cron does not just miss the hour.
           if [ -n "$recent_t" ] && [ $((now - recent_t)) -lt 3300 ]; then
-            echo "last heavy run started $(( (now - recent_t) / 60 )) min ago: not due"; out heavy false; out rust_os '[]'; exit 0
+            echo "last heavy run started $(( (now - recent_t) / 60 )) min ago: not due"; out heavy false; out rust false; exit 0
           fi
-          out heavy true; out rust_os '["ubuntu-latest", "macos-latest"]'
+          out heavy true; out rust true
           {
             echo "### Heavy run on main"
             echo "This run: \`$SHA\`. Last green heavy run: \`${green:-none}\`."
@@ -274,15 +290,12 @@ jobs:
         if (!ok) process.exit(1);
 
   rust:
-    # Captain v2 (docs/proposals/V2-RUST.md): the Rust workspace under rust/. Linux on every PR, macOS
-    # when the PR touches macOS-only code, both on main's heavy runs (`changes`).
+    # Captain v2 (docs/proposals/V2-RUST.md): the Rust workspace under rust/, on every PR and on main's
+    # heavy runs, which `changes` finds by this job's name.
+    name: rust (ubuntu-latest)
     needs: changes
-    if: needs.changes.outputs.rust_os != '[]'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(needs.changes.outputs.rust_os) }}
-    runs-on: ${{ matrix.os }}
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: read
@@ -319,7 +332,7 @@ jobs:
       - run: cargo test ${{ steps.scope.outputs.pkgs }} --locked
 
   rust-gate:
-    # The required check `rust`: the `rust` jobs above passed on every platform they ran on.
+    # The required check `rust`: the `rust` job above passed.
     name: rust
     needs: [changes, rust]
     if: always() && (github.event_name == 'pull_request' || needs.changes.outputs.heavy == 'true')
