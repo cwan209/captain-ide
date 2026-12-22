@@ -627,6 +627,12 @@ impl RunControl for RunsDomain {
             Ok(())
         })
     }
+
+    fn style_note_captain(&self, run_id: &str, text: &str) {
+        if let Some(c) = self.captain.get() {
+            c.style_note(run_id, text);
+        }
+    }
 }
 
 impl RunTokens for RunsDomain {

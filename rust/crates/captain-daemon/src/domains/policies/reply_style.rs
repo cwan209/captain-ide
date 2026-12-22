@@ -284,10 +284,21 @@ pub fn reminder_text(violations: &[Violation]) -> String {
     let mut lines = vec![format!("{REMINDER_MARK} to the person:")];
     lines.extend(violations.iter().map(|v| format!("- {}", v.detail)));
     lines.push(
-        "Follow these from now on. Do not resend or rewrite that reply or comment on this: answer with only \"ok\"."
+        "Follow these from now on. Do not resend or rewrite that reply or comment on this. If another message came with this one, answer that; otherwise answer with only \"ok\"."
             .into(),
     );
     lines.join("\n")
+}
+
+/// The same for Captain, under the person's next message. One line: Claude Code takes a typed
+/// input of four lines or more as a paste.
+#[must_use]
+pub fn note_text(violations: &[Violation]) -> String {
+    let details: Vec<&str> = violations.iter().map(|v| v.detail.as_str()).collect();
+    format!(
+        "Reply style, from this answer on: {} Answer the person's message above as usual and do not mention this note.",
+        details.join(" ")
+    )
 }
 
 #[cfg(test)]
@@ -398,5 +409,15 @@ mod tests {
         assert!(t.contains("\n- x\n"));
         // The desktop chat leaves a bare "ok" out; a longer answer shows up as Captain's words.
         assert!(t.ends_with("only \"ok\"."));
+        assert!(t.contains("If another message came with this one, answer that"));
+    }
+
+    #[test]
+    fn captains_note_is_one_line_and_never_asks_for_only_ok() {
+        let rules = resolve(None, false).unwrap().rules;
+        let note = note_text(&check(&"word ".repeat(400), &rules));
+        assert!(note.contains("under 1200 characters"), "{note}");
+        assert!(!note.contains('\n') && !note.contains("\"ok\""), "{note}");
+        assert!(!note.contains(REMINDER_MARK), "its turn is checked: {note}");
     }
 }

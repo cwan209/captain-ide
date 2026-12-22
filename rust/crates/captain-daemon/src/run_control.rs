@@ -140,6 +140,10 @@ pub trait RunControl: Send + Sync {
 
     /// A system note to Captain (TS `CaptainService.notify('system', …)`).
     fn notify_captain<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<(), CaptainError>>;
+
+    /// A hint for that Captain run that is not worth a turn: it goes under the person's next
+    /// message. Default: dropped.
+    fn style_note_captain(&self, _run_id: &str, _text: &str) {}
 }
 
 /// Captain's inbox as the runs domain forwards to it (the Captain domain implements it), so the
@@ -149,6 +153,8 @@ pub trait CaptainInbox: Send + Sync {
     fn relay<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<(), CaptainError>>;
     /// Agent or daemon input; dropped when Captain is not running.
     fn notify<'a>(&'a self, origin: Origin, text: &'a str) -> BoxFuture<'a, ()>;
+    /// A hint that goes under the person's next message instead of being a turn of its own.
+    fn style_note(&self, run_id: &str, text: &str);
 }
 
 /// Until the runs domain is plugged in nothing can start.
