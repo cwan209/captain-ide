@@ -458,14 +458,14 @@ pub fn diff(before: &Before, next: &PrItem) -> Vec<Change> {
     match next.checks.as_deref() {
         Some("FAILURE" | "ERROR") => add(
             "pr.ci_failed",
-            format!("ci_failed@{sha}"),
+            before.ci_key("ci_failed", sha),
             format!("CI failed on {}", short(sha)),
             false,
             none(),
         ),
         Some("SUCCESS") => add(
             "pr.ci_passed",
-            format!("ci_passed@{sha}"),
+            before.ci_key("ci_passed", sha),
             format!("CI passed on {}", short(sha)),
             false,
             none(),
