@@ -3,5 +3,5 @@
 - sleep: 4s
 - sh: |
     set -e
-    capi verdict record --result pass --passed 2 --total 2 --summary "all 2 criteria hold" --json
+    capi verdict record --result pass --passed 1 --total 1 --summary "all criteria hold" --json
 - stop: 'Verdict recorded.'

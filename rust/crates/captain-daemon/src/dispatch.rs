@@ -36,8 +36,9 @@ fn refuse_trial_writes(caller: &Caller, method: &str, mutates: bool) -> Result<(
     .with_hint("do the work in this directory, commit it, and end your turn"))
 }
 
-/// What a session answering about a finished task may still call: its own signals.
-const FOLLOW_UP_WRITES: [&str; 2] = ["run.signal", "run.heartbeat"];
+/// What a session answering about a finished task may still call: its own signals, and the answer
+/// to a question the person asked in a comment thread.
+const FOLLOW_UP_WRITES: [&str; 3] = ["run.signal", "run.heartbeat", "comment.reply"];
 
 /// A follow-up only answers (`runs/service/follow_up.rs`): the task stays as the person left it.
 fn refuse_follow_up_writes(
@@ -128,12 +129,15 @@ impl Dispatcher {
             )
             .with_hint("read its log in ~/.captain/logs, then `capi daemon restart`"));
         }
-        let params = if params.is_null() {
+        let mut params = if params.is_null() {
             Value::Object(Map::new())
         } else {
             params
         };
         if let Some(spec) = spec {
+            // As zod did in TS: what the method does not declare is dropped, so the permission
+            // check and the handler read the same call.
+            strip_unknown(&spec.params, &spec.params, &mut params);
             api.check_params(method, &params)?;
             authorize(caller, method, spec, &params, self.rt.scope().as_ref())?;
             refuse_trial_writes(caller, method, spec.mutates)?;
@@ -187,8 +191,8 @@ impl Dispatcher {
     }
 }
 
-/// Drop object keys the schema does not list, as zod's default `strip` does when TS parses a
-/// handler's result. Follows `properties`, `additionalProperties` schemas, `items`, local `$ref`s
+/// Drop object keys the schema does not list, as zod's default `strip` does when TS parses a call's
+/// params or a handler's result. Follows `properties`, `additionalProperties` schemas, `items`, local `$ref`s
 /// and, for unions, the first branch the value fits (type, required keys, `const` discriminators).
 pub(crate) fn strip_unknown(root: &Value, schema: &Value, value: &mut Value) {
     let schema = resolve(root, schema);

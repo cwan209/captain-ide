@@ -312,7 +312,11 @@ pub struct Data {
     pub error: Option<String>,
     /// Events seen per entity kind since the panel started: views that fetch their own data
     /// (plan docs, comments, a node's detail) refetch when the count of their kind moves.
+    /// Read it through [`Data::news`], which also moves on a reconnect.
     pub bumps: HashMap<String, u64>,
+    /// Times captaind was connected to. Whatever was read or missed before the last one may be
+    /// wrong: a read made while the daemon was down failed, and events of that time never arrive.
+    pub connects: u64,
     pub captain: Option<Captain>,
     /// The connected daemon's build (`system.status`): differs from this app's after an upgrade
     /// that replaced Captain.app while it ran (see `store::notice::outdated`).
@@ -320,6 +324,13 @@ pub struct Data {
 }
 
 impl Data {
+    /// Moves when a page that fetches its own data about `kind` (an entity or an event type) has
+    /// to read it again: something of that kind happened, or the app reconnected.
+    #[must_use]
+    pub fn news(&self, kind: &str) -> u64 {
+        self.connects + self.bumps.get(kind).copied().unwrap_or(0)
+    }
+
     pub fn top_level(&self) -> impl Iterator<Item = &Node> {
         self.nodes
             .iter()

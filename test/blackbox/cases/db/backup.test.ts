@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { DbBackup, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
+import { closeAllWorlds, IMPL, realDaemonAvailable, world } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -57,6 +57,19 @@ describe.skipIf(!realDaemonAvailable())('db backup', () => {
     const { task: after } = await w.capJson<{ task: Task }>`task new ${'After the backup'}`;
     await w.daemon.stop();
     const db = join(w.home, 'captain.db');
+    if (IMPL === 'rust') {
+      // A clean stop leaves nothing in the -wal: it would be applied to the restored copy, and a
+      // copy of captain.db alone would miss it.
+      expect(readdirSync(w.home).filter((f) => f.startsWith('captain.db-'))).toEqual([]);
+      const stopped = new DatabaseSync(db, { readOnly: true });
+      try {
+        expect(stopped.prepare('SELECT title FROM tasks WHERE id = ?').get(after.id)).toEqual({
+          title: 'After the backup',
+        });
+      } finally {
+        stopped.close();
+      }
+    }
     for (const side of ['-wal', '-shm']) rmSync(db + side, { force: true });
     copyFileSync(backup.path, db);
     await w.daemon.start();

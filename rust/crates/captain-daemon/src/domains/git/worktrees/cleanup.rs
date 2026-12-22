@@ -58,6 +58,7 @@ impl Worktrees {
                 task_id: task.id.clone(),
                 title: task.title.clone(),
                 files: plain_files(Path::new(&own), 20),
+                unpushed: false,
                 path: own,
             });
         }
@@ -83,13 +84,19 @@ impl Worktrees {
         }
         for w in recs {
             if w.removed_at.is_none() && exists(Path::new(&w.path)) {
-                let files = self.dirty_files(Path::new(&w.path)).await?;
+                let mut files = self.dirty_files(Path::new(&w.path)).await?;
+                let subs = self
+                    .unpushed_submodules(Path::new(&w.path), &w.base_sha)
+                    .await?;
+                let unpushed = !subs.is_empty();
+                files.extend(subs.iter().map(|s| format!("{s} (commits not pushed)")));
                 if !files.is_empty() {
                     out.dirty.push(DirtyDir {
                         title: self.task(&w.task_id)?.title,
                         task_id: w.task_id.clone(),
                         path: w.path.clone(),
                         files,
+                        unpushed,
                     });
                 }
                 out.live.push(w.clone());
@@ -340,15 +347,22 @@ impl Worktrees {
 /// The refusal that names what would be lost; `dirtyWorktrees` is what the app shows.
 pub(super) fn refused(dirty: &[DirtyDir]) -> CaptainError {
     let paths: Vec<&str> = dirty.iter().map(|d| d.path.as_str()).collect();
+    let (what, hint) = if dirty.iter().any(|d| d.unpushed) {
+        (
+            "have uncommitted changes, or commits in a submodule that are not pushed and would be deleted",
+            "push the submodule's commits from inside it, commit or stash the rest, or pass --force to remove them anyway",
+        )
+    } else {
+        (
+            "have uncommitted changes",
+            "commit or stash them, or pass --force to remove them anyway",
+        )
+    };
     CaptainError::new(
         ErrorCode::Forbidden,
-        format!(
-            "{} worktree(s) have uncommitted changes: {}",
-            dirty.len(),
-            paths.join(", ")
-        ),
+        format!("{} worktree(s) {what}: {}", dirty.len(), paths.join(", ")),
     )
-    .with_hint("commit or stash them, or pass --force to remove them anyway")
+    .with_hint(hint)
     .with_data(json!({ "dirtyWorktrees": dirty }))
 }
 

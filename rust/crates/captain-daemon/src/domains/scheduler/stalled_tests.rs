@@ -1,0 +1,276 @@
+use serde_json::json;
+
+use super::*;
+use crate::testkit::{Harness, live_run, set_intent};
+
+struct Case {
+    h: Harness,
+    startable: Vec<String>,
+    room: bool,
+    checking: bool,
+}
+
+impl Case {
+    async fn new() -> Self {
+        Self {
+            h: Harness::new(true).await,
+            startable: vec![],
+            room: true,
+            checking: false,
+        }
+    }
+
+    async fn task(&self, parent: Option<&str>, phase: &str) -> String {
+        let mut p = json!({"title": "T", "brief": "b", "acceptance": "a", "phase": phase});
+        if let Some(parent) = parent {
+            p["parentId"] = json!(parent);
+        }
+        let v = self.h.ok("task.create", p).await;
+        v["task"]["id"].as_str().unwrap().to_owned()
+    }
+
+    fn run(&self, task: &str, role: RunRole, states: &[&str]) -> String {
+        let id = live_run(&self.h.store, Some(task), role).id;
+        for to in states {
+            self.moved(&id, to, None);
+        }
+        id
+    }
+
+    fn moved(&self, run: &str, to: &str, signal: Option<&str>) {
+        self.h.rt.clock.advance(1000);
+        let p = serde_json::from_value(
+            json!({"id": run, "to": to, "confidence": "certain", "signal": signal}),
+        )
+        .unwrap();
+        self.h
+            .store
+            .command_as("system", |c, ctx| c.run_transition(ctx, &p))
+            .unwrap();
+    }
+
+    fn intent(&self, task: &str, to: TaskIntent) {
+        self.h.rt.clock.advance(1000);
+        set_intent(&self.h.store, task, to);
+    }
+
+    fn card(&self, task: &str, route: &str) {
+        let p = captain_core::CreateAskParams {
+            body: "Which one?".into(),
+            task_id: Some(task.to_owned()),
+            kind: Some(AskKind::Question),
+            route_to: Some(route.into()),
+            ..Default::default()
+        };
+        self.h
+            .store
+            .command_as("system", |c, ctx| c.ask_create(ctx, &p))
+            .unwrap();
+    }
+
+    fn all(&self) -> Vec<Still> {
+        let out = Outside {
+            startable: self.startable.iter().cloned().collect(),
+            room: self.room,
+            checking: &|_| self.checking,
+            background: &|_| false,
+            auto_verify: true,
+        };
+        self.h.store.query(|c| still(c, &out)).unwrap()
+    }
+
+    /// Which tasks stand still, and why.
+    fn found(&self) -> Vec<(String, Why)> {
+        self.all().into_iter().map(|s| (s.task, s.why)).collect()
+    }
+}
+
+#[tokio::test]
+async fn a_worker_that_ended_by_itself_leaves_its_task_standing() {
+    let c = Case::new().await;
+    let t = c.task(None, "approved").await;
+    assert_eq!(
+        c.found(),
+        vec![],
+        "nobody started it: the person's to start"
+    );
+    let run = c.run(&t, RunRole::Worker, &["working"]);
+    assert_eq!(c.found(), vec![]);
+    c.moved(&run, "exited", None);
+    assert_eq!(c.found(), vec![(t.clone(), Why::Ended)]);
+    c.card(&t, "user");
+    assert_eq!(c.found(), vec![], "the person has been told");
+}
+
+#[tokio::test]
+async fn a_worker_someone_stopped_is_not_a_stall() {
+    let c = Case::new().await;
+    let t = c.task(None, "approved").await;
+    let run = c.run(&t, RunRole::Worker, &["working"]);
+    c.moved(&run, "killed", None);
+    assert_eq!(c.found(), vec![]);
+}
+
+#[tokio::test]
+async fn a_start_lost_in_a_restart_is_a_stall() {
+    let c = Case::new().await;
+    let t = c.task(None, "approved").await;
+    let run = c.run(&t, RunRole::Worker, &[]);
+    c.moved(&run, "killed", Some(NEVER_STARTED));
+    assert_eq!(c.found(), vec![(t, Why::NotStarted)]);
+}
+
+#[tokio::test]
+async fn a_status_the_person_set_after_the_run_is_theirs() {
+    let c = Case::new().await;
+    let t = c.task(None, "approved").await;
+    c.run(&t, RunRole::Worker, &["working", "exited"]);
+    c.intent(&t, TaskIntent::Blocked);
+    assert_eq!(c.found(), vec![]);
+    c.intent(&t, TaskIntent::Todo);
+    assert_eq!(c.found(), vec![]);
+}
+
+#[tokio::test]
+async fn a_check_that_is_not_running_is_a_stall() {
+    let mut c = Case::new().await;
+    let t = c.task(None, "approved").await;
+    c.intent(&t, TaskIntent::Verify);
+    let all = c.all();
+    assert_eq!(all[0].why, Why::NotChecked);
+    assert!(all[0].slow, "the person may be checking it themselves");
+    c.checking = true;
+    assert_eq!(c.found(), vec![]);
+}
+
+#[tokio::test]
+async fn a_ready_subtask_waits_for_room_but_not_for_nobody() {
+    let mut c = Case::new().await;
+    let root = c.task(None, "approved").await;
+    let kid = c.task(Some(&root), "approved").await;
+    c.startable = vec![kid.clone()];
+    c.room = false;
+    assert_eq!(c.found(), vec![]);
+    c.room = true;
+    assert_eq!(c.found(), vec![(kid, Why::NotStarted)]);
+    c.intent(&root, TaskIntent::Blocked);
+    assert_eq!(c.found(), vec![], "the tree is paused");
+}
+
+#[tokio::test]
+async fn a_subtask_that_depends_on_another_waits() {
+    let c = Case::new().await;
+    let root = c.task(None, "approved").await;
+    let first = c.task(Some(&root), "approved").await;
+    let second = c.task(Some(&root), "approved").await;
+    c.h.ok(
+        "task.addDep",
+        json!({"blockerId": first, "blockedId": second}),
+    )
+    .await;
+    c.run(&first, RunRole::Worker, &["working"]);
+    assert_eq!(c.found(), vec![]);
+}
+
+#[tokio::test]
+async fn a_tree_whose_subtasks_are_finished_must_go_on() {
+    let c = Case::new().await;
+    let root = c.task(None, "approved").await;
+    let kid = c.task(Some(&root), "approved").await;
+    c.intent(&kid, TaskIntent::Done);
+    assert_eq!(c.found(), vec![(root.clone(), Why::NotHandedOver)]);
+    c.run(&root, RunRole::Leader, &["working"]);
+    assert_eq!(c.found(), vec![], "its leader is at work");
+}
+
+#[tokio::test]
+async fn an_idle_subtask_worker_counts_once_the_whole_tree_is_quiet() {
+    let c = Case::new().await;
+    let root = c.task(None, "approved").await;
+    let a = c.task(Some(&root), "approved").await;
+    let b = c.task(Some(&root), "approved").await;
+    let idle = c.run(&a, RunRole::Worker, &["working", "idle"]);
+    let other = c.run(&b, RunRole::Worker, &["working"]);
+    assert_eq!(c.found(), vec![]);
+    c.moved(&other, "idle", None);
+    let all = c.all();
+    assert_eq!(all.len(), 2);
+    assert!(all.iter().all(|s| s.slow && s.root == root));
+    assert_eq!(all[0].why, Why::Quiet(idle));
+}
+
+#[tokio::test]
+async fn drafts_and_cards_for_the_leader() {
+    let c = Case::new().await;
+    c.task(None, "draft").await;
+    assert_eq!(c.found(), vec![]);
+    let root = c.task(None, "approved").await;
+    let kid = c.task(Some(&root), "approved").await;
+    c.run(&kid, RunRole::Worker, &["working", "exited"]);
+    // The person does not see a card for the leader.
+    c.card(&kid, "captain");
+    assert_eq!(c.found(), vec![(kid, Why::Ended)]);
+}
+
+#[tokio::test]
+async fn a_picked_trial_that_did_not_finish_its_task_is_a_stall() {
+    use captain_core::domains::trials::{
+        CreateTrialParams, NewTrialVariant, PickParams, VariantEndParams, VariantRunParams,
+    };
+    let c = Case::new().await;
+    let t = c.task(None, "approved").await;
+    let p = CreateTrialParams {
+        task_id: t.clone(),
+        brief_snapshot: "b".into(),
+        brief_hash: "h".into(),
+        base_sha: "0".repeat(40),
+        budget_usd: 1.0,
+        verifier_model: "haiku".into(),
+        variants: vec![1, 2]
+            .into_iter()
+            .map(|k| NewTrialVariant {
+                model: "haiku".into(),
+                effort: None,
+                branch: format!("trial/{k}"),
+                worktree_path: format!("/tmp/trial-{k}"),
+            })
+            .collect(),
+        id: None,
+    };
+    let store = &c.h.store;
+    let created = store.command_as("user", |c, ctx| c.trial_create(ctx, &p));
+    let trial_id = created.unwrap().trial.trial.id;
+    let elsewhere = c.task(None, "approved").await;
+    for variant in [1, 2] {
+        let p = VariantRunParams {
+            trial_id: trial_id.clone(),
+            variant,
+            run_id: c.run(&elsewhere, RunRole::Worker, &["working"]),
+        };
+        store
+            .command_as("system", |c, ctx| c.trial_variant_set_run(ctx, &p))
+            .unwrap();
+        let p = VariantEndParams {
+            trial_id: trial_id.clone(),
+            variant,
+            outcome: Some(captain_core::TrialOutcome::Finished),
+            ..VariantEndParams::default()
+        };
+        store
+            .command_as("system", |c, ctx| c.trial_variant_end(ctx, &p))
+            .unwrap();
+    }
+    assert_eq!(c.found(), vec![], "the person has a version to pick");
+    let p = PickParams {
+        trial_id,
+        variant: 1,
+        reason: "better".into(),
+    };
+    store
+        .command_as("user", |c, ctx| c.trial_pick(ctx, &p))
+        .unwrap();
+    assert_eq!(c.found(), vec![(t.clone(), Why::NotAdopted)]);
+    c.intent(&t, TaskIntent::Done);
+    c.intent(&t, TaskIntent::Todo);
+    assert_eq!(c.found(), vec![], "the person reopened it");
+}

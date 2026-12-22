@@ -753,7 +753,8 @@ worker 的问题默认先给该父任务的 leader（设计稿里的"Answer goes
 实现（#25）：worker / verifier 不指定 `routeTo` 时，daemon 向上找最近一个有活 leader run 的祖先任务，找到就 `leader:<run>`，
 否则 `user`。被路由到的 agent（leader 或 Captain）立刻收到一条消息，用 `capi ask answer` 回答或 `capi ask route --route-to user`
 升级（`routed_to_me` 权限：只有被路由到的那一方能答、能转）。回答以消息送回提问的 run。leader run 结束时，路由给它的
-未答 ask 自动转给用户。permission ask 只能由用户 `ask.decide`。
+未答 ask 自动转给用户。permission ask 只能由用户 `ask.decide`。用户把它转给 leader 时，leader 的回答只是建议：附在卡片下面，卡片仍未决，转回给用户。
+写明 `leader:<run>` 时，只认这个问题所在任务或其祖先任务上还活着的 leader（人和 Captain 可以指任何活着的 leader）；别的一律改给人。
 回答 `question` 时自动生成一条 wiki 决定记录（§5.6）。
 `plan_review`（12/17，M4 评审之前的最小版）：daemon 的 `PlanReviews`（domains/plans/reviews.ts）给“等批”的树开一条
 `plan_review` ask（给用户），一棵树只有一条。“等批”的树 = 活的顶层树里有活的草稿节点（草稿根，或 Captain 把已批准任务拆成的草稿子任务，#120），
@@ -802,6 +803,16 @@ CREATE TABLE comments (
 - 不存 `route_to`，送给谁按当时的状态算：人的新评论/回复（只有 actor = user 的）草稿阶段送 Captain，已批准的送该任务活着的
   worker，否则最近的 leader，否则 Captain；8 秒内的几条合成一条消息，以人的身份送达（#148）。agent 和 plan.check 的评论不送。
   打回计划时附上未解决的评论；已批准任务的 `task.brief` 带「Open comments」一节，agent 开工就能看到。
+
+**代码 diff 上的评论（Luke 12/22，协议 1.42.0，迁移 0022，只有 Rust）**：同一套线程，`field = code`，多一个 `code`
+= `{path, side, line, endLine}`（评论时那份 diff 里的行号），`quote` 存那几行原文。
+
+- 用 `comment.review` 一次写一条或几条：全部写入或全部不写，合成**一条**消息发给做这个任务的 agent（有子任务的发给负责人，否则
+  发给 worker；run 已结束就接着原会话恢复，同 §7.5.1）。还没有 agent 时进下一个 agent 的 brief。
+- 任务已完成、已取消或正在验收：先退回 todo 再发，做完重新验收，评论原文记在任务上给验收用。任务暂停且没有活着的 agent：拒绝，什么都不写。
+- agent 在线程里回复并标解决（`comment.reply` / `comment.resolve`）。人在线程里再回复只当提问，不会重开任务；只读会话因此允许调用 `comment.reply`。
+- daemon 不判断代码是否还在：diff 归 git 管，由界面用 `quote` 在当前 diff 里重新定位。计划页不显示这类线程。
+- 不发到 GitHub。
 
 ### 5.6 Wiki 与产物
 
@@ -856,12 +867,15 @@ CREATE VIRTUAL TABLE wiki_fts USING fts5(title, body, content='wiki_pages');
 - 方法：`db.backup`（`capi db backup`，只有用户能调：agent 连发几次就能把旧备份全挤掉）立刻备份，返回路径、大小、时间和被删掉的旧文件；
   `db.backups`（`capi db backups`，用户和 Captain 可读）列出备份和定时设置。`capi doctor` 显示最新每日备份的年龄，超过两个间隔就警告。
 - **恢复（手动，不做命令）**：恢复会丢掉备份之后的所有事件，必须是人有意为之。
-  1. 停 daemon：`capi daemon stop`（或 `launchctl bootout gui/$(id -u)/<label>`，前台跑的就 Ctrl-C），确认 `capi status` 连不上。
-  2. 把当前库留一份：`mv ~/.captain/captain.db ~/.captain/captain.db.broken`，同时删掉（或一起移走）`captain.db-wal`、`captain.db-shm`。
-     旧的 WAL 文件留在原地会被套到恢复出来的库上。
+  1. 先退出 Captain 应用（它连不上 daemon 时会自己再启动一个），再停 daemon：`capi daemon stop`（或 `launchctl bootout gui/$(id -u)/<label>`，前台跑的就 Ctrl-C），确认 `capi status` 连不上。
+  2. 把当前库留一份：新建一个目录，把 `captain.db`、`captain.db-wal`、`captain.db-shm`（有哪个移哪个）**一起**移进去。
+     不能留在原地：旧的 WAL 会被套到恢复出来的库上，结果是恢复不生效，或库损坏（database disk image is malformed）。
+     也不能删：daemon 没有正常退出时，最新的改动只在 `-wal` 里，删了留的这份就不完整。
   3. `cp ~/.captain/backups/captain-<时间>.db ~/.captain/captain.db`。
   4. 启动 daemon（`capi daemon start`）。它按正常启动走：备份比当前版本旧就先做迁移前备份再迁移；对账把备份里还在跑的 run 标成 `interrupted`。
-  降级时 daemon 因 schema 更新而拒绝启动，错误提示里给出备份目录，按上面步骤恢复一份 `premigrate` 备份即可。
+  降级时 daemon 因 schema 更新而拒绝启动，错误提示里直接给出备份目录和上面的完整步骤（安装包里没有本文档），恢复一份 `premigrate` 备份即可。
+  daemon 正常退出时最后做 `wal_checkpoint(TRUNCATE)` 并关闭数据库，所以停下后单独的 `captain.db` 就是完整的；
+  被强杀或崩溃时不是，复制时三个文件要一起。
 
 ### 5.8 其他章节定义的表
 
@@ -892,7 +906,7 @@ CREATE TABLE branch_leases (       -- 任务分支的唯一持有者（§14.4、
 | 前提 | 子树里没有活跃 run（否则退出码 7 校验失败，加 `--stop-runs` 先停掉） | 同左；另外 UI 要求先归档再删除，CLI 要 `--yes` |
 | 界面 | 从首页、Needs you、任务树里消失；首页筛选“已归档”能看到并搜索 | 彻底消失 |
 | DB | 写 `archived_at`；子树里未回答的 ask 关掉（状态 `dismissed`）；订阅停用；分支租约释放 | 硬删除子树的所有行（见下） |
-| worktree | 删除（`git worktree remove`）。未提交的改动存到 `refs/captain/saved/<task>`，恢复任务时放回 worktree，仍是未提交；分支在归档期间动过就改放到分支 `captain/<task>-saved-<sha>`。存不了的（worktree 里另有一个仓库、改过的 submodule）拒绝并列出来，`--force` 才丢（v2 12/22 改：原来一律拒绝） | 删除。有未提交改动的（包括归档时存下的）拒绝并列出来，`--force` 才删 |
+| worktree | 删除（`git worktree remove`）。未提交的改动存到 `refs/captain/saved/<task>`，恢复任务时放回 worktree，仍是未提交；分支在归档期间动过就改放到分支 `captain/<task>-saved-<sha>`。存不了的（worktree 里另有一个仓库、改过的 submodule、submodule 里没推送的提交）拒绝并列出来，`--force` 才丢（v2 12/22 改：原来一律拒绝） | 删除。有未提交改动的（包括归档时存下的）拒绝并列出来，`--force` 才删 |
 | 本地分支 `captain/<task>` | 保留（便宜，恢复后还要用） | 都保留；未合并的在摘要里列出。`--delete-branches` 才删（合并的、未合并的都删）。v2 12/19 改：原来合并的直接删，在 Luke 的真仓库里删分支失败留下了要处理的清理任务 |
 | run 日志、关键帧、settings 文件 | 保留（回放要用） | 删除 |
 | 浏览器 profile（§20.2） | 关掉浏览器，保留 profile | 删除 |
@@ -1097,6 +1111,8 @@ prompt。能做什么只由任务状态决定，不猜消息是提问还是派�
   重跑该仓库的验收命令，再快进主分支。整个过程占着队，所以不会互相顶掉、无限重来；验收 agent 不重跑（没配验收命令的仓库，
   合并结果不会再被检查，任务记录里会写明）。有冲突或命令失败时任务退回它的 agent（最多 3 次），之后才问人。主仓库目录有
   未提交改动或不在主分支上时不动它，直接问人。
+- 任务跑着时人改写了主分支（amend、reset），任务分支上还有主分支已经去掉的提交：不合并，出卡片列出这些提交，并给出只合入任务
+  自己提交的命令。靠任务起点和主分支的 reflog 判断；任务自己合入后又被撤销的提交不算。
 - 重新打开时写的要求（用户写的，或 Captain 转达的）记在任务历史里。验收者把其中每条要求都算作一条完成条件，即使
   acceptance 没写；对已完成任务的提问不算。
 - `verify`、`blocked`、已归档：不恢复，返回 conflict。
@@ -1831,6 +1847,7 @@ Captain 不单独收提醒，而是在人的下一条消息下面附一行 `[sys
   消息里写明这是它自己的草稿、人还没审：同意的意见直接改树（验收、brief、`capi task block`、拆分），回复写改了什么并 resolve；
   不同意或只能由人定的，回复理由、留着不关；最后几行告诉人改了什么、还剩什么。不再 `plan submit`（评审卡还在 Needs you 里，再提交会再触发检查）。
   人自己拆的树仍按原样：人发起的检查不发给 Captain，Captain 被请去检查时只总结给人、不改树。角色提示和 task-sizing skill 同步写明这些，并要求顶层任务也写验收（它的 verifier 只查这些）。
+  草稿任务（自己或上面任何一层是草稿）只有人能直接 `run.start`；agent 和外部令牌一律拒绝，Captain 只能给顶层草稿启动 leader 写计划（12/22）。
   agent 限额（§10.4）改：Captain 的 actor 是固定的 `captain`，原来“一辈子最多建 8 个任务”会把 Captain 永久锁死，一套方案又要 10–20 个草稿；
   现在 Captain 建草稿不计数（人批准前什么都不跑），已批准任务按每小时计。worker / leader 不变。
 - worker 完成后 `capi task verify` → 起一个 headless verifier run（便宜模型）检查验收，写 `verdicts`；FAIL 生成 `asks(kind='verify_fail')`。
@@ -2107,6 +2124,8 @@ capi watch list --task t_9c1d --json
 - github-pr 一次 GraphQL（`gh api graphql --input -`）：viewer 的开放 PR + 配置里的 PR + 之前见过且仍开放的 PR（合并后还能报
   `pr.merged`）。变化 key：`ci_failed@sha`、`commented` 按评论 id、`approved`/`changes_requested` 按 review id。摘要只用模板，
   不带标题和评论正文；评论正文只在给人的 ask 里出现，放在围栏里。`data.self` 标记 gh 用户自己（及用同一登录的 agent）的评论。
+- 部分失败：GitHub 对某个 PR 报错时，`gh` 退出码是 1，但其余数据照样在 stdout 里，要照常处理。`NOT_FOUND`（仓库或 PR 没了）
+  就不再跟；其他错误（SSO 过期、超时）保留它上次的快照和已发过的 key，恢复后不重报。只有什么都没拿到时，这次轮询才算失败。
 - 首次启动自动加 `gh-mine` + 全局订阅（`ci_failed`、`changes_requested`、`approved`、`commented`（非 self）、`conflict` →
   `ask_user`），`~/.captain/sources.seeded` 记录已做过，删掉的不会再加回来；`CAPTAIN_GITHUB_WATCH=0` 关闭。只有默认的 `~/.captain` 默认开：gh 登录是整台机器的（钥匙串），测试用的 CAPTAIN_HOME 会把真人的 PR 列进 Needs you（#182），所以其他 home 要 `CAPTAIN_GITHUB_WATCH=1` 才开。比上面列的多了评论和冲突，
   因为旧 PR Watcher 也报这些。**启用后要关掉旧的 PR Watcher**，否则同一件事会报两遍。
@@ -2115,6 +2134,8 @@ capi watch list --task t_9c1d --json
   `CAPTAIN_COALESCE_S`（60）、`CAPTAIN_WAKE_MIN_INTERVAL_S`（300）。投递时 run 已结束 → 转成 ask（M3 再做 resume）。
 - 连续 3 次轮询失败 → `error`，只发一条 ask；之后按指数退避（最长 1 小时）继续重试。手动 `capi source poll` 的失败直接报错，不计数。
 - agent 只能订阅自己的任务（worker 本任务、leader 子树），不能建全局订阅。
+- 重启不丢消息（Rust，`subscriptions/outbox.rs`）：等着投递的消息和「事件处理到第几条」存在 `$CAPTAIN_HOME/source-news.json`。
+  启动时补处理已记录但没路由的变化，再投递没发出去的消息，发出后删掉。run 正在排队、启动中或被人接管时，消息留在这里等，不进 run 的内存队列。
 
 **实现说明（M3 #105 第一部分，`subscriptions/prLinks.ts`）**：
 - PR 自动挂接：github-pr 的变化带上 `headRef`；head 分支是 `captain/<task>` 的 PR 自动挂到该任务；agent 一轮结束时的最后一条
@@ -2275,13 +2296,13 @@ connector 以人的身份登录，所以它的工具默认**每次都要审批**
 **读取不用问（Luke 12/22："All the read access should be allowed"）**。判断在 `captain_protocol::reads`，三处共用：
 `capi hook PreToolUse`（worker 带 `--mcp-reads`，不问人的角色带 `--user-mcp`）、daemon 对 PermissionRequest 的回答、connector 代理。
 WebSearch、普通 http(s) 地址的 WebFetch、名字读得出是查询的 MCP 工具（`get_…`、`search…`）直接放行；跑 SQL 的工具看语句本身，
-只有一条且只含已知只读词和函数的才算读。分不清的按写处理：worker 走原来的分类器或卡片，其他角色拒绝。名字里带
-secret / password / token 的工具也不算普通读取。hook 看不到 MCP 的 `readOnlyHint`，所以按名字判断：一个名字叫 `get_x`
+只有一条且只含已知只读词和函数的才算读。查询动词要在动词的位置上（开头，或紧跟产品名），参数里选了别的动作、带请求体或带看不懂的语句也不算读。分不清的按写处理：worker 走原来的分类器或卡片，其他角色拒绝。名字里带
+secret / password / token、连接串、cookie、浏览器存储、API key 或环境变量的工具也不算普通读取。hook 看不到 MCP 的 `readOnlyHint`，所以按名字判断：一个名字叫 `get_x`
 却会改东西的工具会被放行。leader 和 verifier 因此有了 WebFetch、WebSearch；Captain 没有，查资料是任务的事。
 Claude 仍然发来 PermissionRequest 的，由 daemon 再判一次（`claude_code/read_only.rs`、`shell_read.rs`）：读文件，以及沙箱外每个词都认识的
 只读命令（`df`、`du`、`ls`、`ps`、`docker ps`、`kubectl get`、对外网的 `curl` GET、`gh pr view`…，可以用 `&&`、`;` 和过滤管道连起来）。
 重定向、命令替换、没列出的参数一律照旧弹卡。沙箱外打印文件（`cat`）和 `git` 也照旧弹卡：前者只可能多读到 Captain 自己的密钥，
-后者会执行目录配置里写的程序。放密钥、密码的文件不算普通读取，但这只影响已经弹出来的请求：agent 用 Read 读 `~/.ssh` 本来就不问，不为此加卡（Luke 12/22："不加"）。
+后者会执行目录配置里写的程序。放密钥、密码的文件不算普通读取，但这只影响已经弹出来的请求：agent 用 Read 读 `~/.ssh` 本来就不问，不为此加卡（Luke 12/22："不加"）。Captain 自己的文件另外再按解析后的真实路径查一次，碰到就照常弹卡。
 同名时 config.json 的条目优先。这偏离了 §2「配置文件，不做设置 UI」：OAuth 必须走浏览器，Luke 12/15 选了在
 app 里做。
 
@@ -2940,7 +2961,8 @@ brief 相同。全部给出结论后：结论都一样就照单个 verifier 处�
 - **同一起点**：所有变体从同一个 `base_sha` 各开一个 worktree 和分支 `captain/<task>/try-<k>`（§19.3）。
 - **headless 执行**：trial 的变体默认用 `claude -p` 跑（`LaunchPlan.kind='headless'`），这样成本是准确值，还能用
   `--max-budget-usd`、`--max-turns` 封顶（§8.3）。Luke 想看过程，就打开原始事件视图；中途有问题的变体生成 ask，标明属于哪个 trial。
-- **不碰外部世界**：变体不能 push、不能开 PR（pre-push hook 拒绝 `try-*` 分支，`gh pr create` 被策略拦下），订阅不投递给它们。
+- **不碰外部世界**：变体不能 push、不能开 PR（pre-push hook 拒绝 `try-*` 分支，`gh pr create` 被策略拦下），订阅不投递给它们；
+  也没有连接器和 config.json 里的 MCP server，连接器代理不认它们的 run token。
   只有选中的那个结果才走正常的 PR 流程。
 - **同一把尺子**：每个变体结束后走完整的 `task.verify`：先跑 `verify.commands`（lint、类型、测试），再用**同一个** verifier
   模型验收。verifier 看到的是匿名的改动（不告诉它是哪个模型做的）。

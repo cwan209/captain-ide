@@ -302,11 +302,40 @@ mod tests {
             .as_str()
             .unwrap()
             .to_owned();
-        assert!(brief(&h, &t).contains("lists 2 acceptance criteria: --total is 2. "));
+        let b = brief(&h, &t);
+        assert!(b.contains("lists 2 acceptance criteria: --total is 2. "));
+        assert!(
+            b.contains("These are all of them:\n\n> 1. builds\n> 2. tests pass"),
+            "{b}"
+        );
         let typed = format!("{TYPED_MARK} worker r_1 (message): also add --json");
         h.ok("task.log", json!({"id": t, "kind": "note", "text": typed}))
             .await;
         assert!(brief(&h, &t).contains("--total is 2, plus one for each"));
+    }
+
+    /// Exploratory Y16 12/22: "write one file, then the next" came back as an [unchecked] line.
+    #[tokio::test]
+    async fn an_instruction_of_the_brief_is_context_and_not_a_criterion() {
+        let h = Harness::new(true).await;
+        let p = json!({
+            "title": "t", "brief": "Write a.txt, then b.txt, one after the other.",
+            "acceptance": "a.txt and b.txt exist"
+        });
+        let t = h.ok("task.create", p).await["task"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let b = brief(&h, &t);
+        assert!(
+            b.contains("lists 1 acceptance criterion: --total is 1."),
+            "{b}"
+        );
+        assert!(b.contains("no [fail] and no [unchecked]"), "{b}");
+        assert!(b.contains("never for an instruction of the brief"), "{b}");
+        // The goal still decides over the criteria (PR 835).
+        assert!(b.contains("never pass, even if a criterion"), "{b}");
+        assert!(b.contains("The goal is the outcome, not the way"), "{b}");
     }
 
     /// Bench 12/21: a verifier with no network could not install ruff, counted line widths by

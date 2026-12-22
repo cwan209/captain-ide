@@ -12,8 +12,10 @@ use crate::domains::scheduler::worker_handover::carried_over;
 use crate::run_control::StartRunRequest;
 use crate::supervisor;
 
+use super::never_started::starts_again;
+use super::quiet_resume::Later;
 use super::{
-    InterruptedRun, RESUME_NOTE_BACKGROUND, RESUME_NOTE_LOSSLESS, RESUME_NOTE_LOSSY,
+    InterruptedRun, Queued, RESUME_NOTE_BACKGROUND, RESUME_NOTE_LOSSLESS, RESUME_NOTE_LOSSY,
     RecoveryReport, Runs, lock, run_trial, task_brief,
 };
 
@@ -95,9 +97,9 @@ impl Runs {
         killed_children: &HashSet<String>,
     ) -> RecoveryReport {
         let mut report = RecoveryReport::default();
-        let mut quiet_starts = Vec::new();
-        for InterruptedRun { run: rec, was } in items {
-            let run = rec.run;
+        let mut later = Vec::new();
+        for item in items {
+            let (run, was) = (item.run.run.clone(), item.was);
             let ask = |body: String| {
                 self.ask(
                     &run.id,
@@ -140,6 +142,12 @@ impl Runs {
             // finishes or restarts the verification itself (#245); resumed here, the verifier's
             // verdict would reach no panel.
             if run.trial_id.is_some() || run.role == RunRole::Verifier {
+                continue;
+            }
+            if self
+                .start_never_started(&item, task.as_ref(), &mut report, &mut later)
+                .await
+            {
                 continue;
             }
             let resumable = self
@@ -196,7 +204,11 @@ impl Runs {
                 self.prepare(req, "system", None).await.map(|p| {
                     let next = p.run.clone();
                     self.note_quiet_resume(&next.id, &checked);
-                    quiet_starts.push((p, brief.clone()));
+                    later.push(Later {
+                        prepared: p,
+                        brief: brief.clone(),
+                        was: "idle",
+                    });
                     next
                 })
             } else {
@@ -206,7 +218,7 @@ impl Runs {
                 Ok(next) => {
                     if next.state == RunState::Exited {
                         // Gone before start_run even returned: the session could not be opened.
-                        self.resume_failed(next.clone(), brief).await;
+                        self.resume_failed(next.clone(), brief, Vec::new()).await;
                     } else if !quiet {
                         let deadline = self.rt.clock.now_ms() + self.opts.resume_grace_ms;
                         lock(&self.st)
@@ -254,7 +266,7 @@ impl Runs {
                 }
             }
         }
-        self.start_quietly(quiet_starts);
+        self.start_when_ready(later);
         report
     }
 
@@ -292,7 +304,8 @@ impl Runs {
     }
 
     /// The session could not be resumed (gone, corrupt): start fresh from the brief, and say so.
-    pub(super) async fn resume_failed(&self, run: Run, brief: String) {
+    /// What was `waiting` for the run goes to the new one.
+    pub(super) async fn resume_failed(&self, run: Run, brief: String, waiting: Vec<Queued>) {
         tracing::warn!(
             run_id = run.id,
             "resumed run exited at once; starting a fresh session"
@@ -316,7 +329,19 @@ impl Runs {
         // The person just wrote to it and is looking at its terminal, where the new session says
         // it is new: no card in Needs you.
         let written_to = lock(&self.st).written_to.remove(&run.id);
-        match Box::pin(self.start_run(req, "system")).await {
+        let started = Box::pin(self.start_run(req, "system")).await;
+        match &started {
+            Ok(fresh) => {
+                for m in waiting {
+                    if let Err(e) = self.send_to_run(&fresh.id, &m.text, m.origin).await {
+                        tracing::warn!(run_id = fresh.id, error = %e, "the fresh run ended before a message reached it");
+                        self.hand_back(&fresh.id, vec![m]);
+                    }
+                }
+            }
+            Err(_) => self.hand_back(&run.id, waiting),
+        }
+        match started {
             Ok(fresh) if written_to => self.lead(&fresh),
             Ok(fresh) => self.ask(
                 &fresh.id,
@@ -359,8 +384,10 @@ impl Runs {
                     "reconciler:never_started",
                     None,
                 );
-                // A leader still waiting for its quiet resume: this daemon resumes it instead.
-                if let Some(run) = after.filter(|_| self.was_idle(&id, RunState::Queued)) {
+                // This daemon starts it instead, or resumes a leader that waited for its quiet resume.
+                if let Some(run) =
+                    after.filter(|r| starts_again(&r.run) || self.was_idle(&id, RunState::Queued))
+                {
                     out.push(InterruptedRun {
                         run,
                         was: RunState::Queued,

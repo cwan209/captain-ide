@@ -40,15 +40,40 @@ pub trait ScopeLookup: Send + Sync {
     }
 }
 
-/// Params that name a task, per method family. Run methods name a run by `id`.
-const TASK_KEYS: [&str; 6] = [
-    "id",
-    "parentId",
-    "newParentId",
-    "taskId",
-    "blockerId",
-    "blockedId",
-];
+/// What a param's value names, and so which task the call acts on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Names {
+    Task,
+    Run,
+    Watch,
+    Thread,
+    Trial,
+}
+
+/// The one table of params that name something with a task. A test walks the snapshot and fails on
+/// a scoped method with an id param that is missing here.
+fn names(method: &str, key: &str) -> Option<Names> {
+    match key {
+        "id" if method.starts_with("run.") => Some(Names::Run),
+        "id" if method.starts_with("watch.") => Some(Names::Watch),
+        "id" | "parentId" | "newParentId" | "taskId" | "blockerId" | "blockedId" => {
+            Some(Names::Task)
+        }
+        "runId" => Some(Names::Run),
+        "threadId" => Some(Names::Thread),
+        "trialId" => Some(Names::Trial),
+        _ => None,
+    }
+}
+
+/// Whether the method has this param. Handlers read declared params only, so a check that looked at
+/// any other would judge a task the call does not act on.
+fn declares(spec: &MethodSpec, key: &str) -> bool {
+    spec.params
+        .get("properties")
+        .and_then(Value::as_object)
+        .is_some_and(|props| props.contains_key(key))
+}
 
 fn forbidden(message: impl Into<String>) -> CaptainError {
     CaptainError::new(ErrorCode::Forbidden, message)
@@ -86,7 +111,7 @@ pub fn authorize(
             let Some(root) = caller.run.as_ref().and_then(|r| r.task_id.as_deref()) else {
                 return Err(forbidden(format!("{method}: the caller's run has no task")));
             };
-            let targets = targets_of(method, p, lookup)?;
+            let targets = targets_of(method, spec, p, lookup)?;
             // A call that names no task acts on the caller's own (ask.create) or creates a
             // top-level task (task.create), which only the user and Captain may do.
             if targets.is_empty() && method == "task.create" {
@@ -141,7 +166,7 @@ pub fn authorize(
             }
             Ok(())
         }
-        Perm::Token => token_scope(caller, method, p, lookup),
+        Perm::Token => token_scope(caller, method, spec, p, lookup),
     }
 }
 
@@ -150,6 +175,7 @@ pub fn authorize(
 fn token_scope(
     caller: &Caller,
     method: &str,
+    spec: &MethodSpec,
     p: &Map<String, Value>,
     lookup: &dyn ScopeLookup,
 ) -> Result<(), CaptainError> {
@@ -160,7 +186,7 @@ fn token_scope(
     let Some(root) = grant.scope.as_deref() else {
         return Ok(());
     };
-    let targets = targets_of(method, p, lookup)?;
+    let targets = targets_of(method, spec, p, lookup)?;
     if targets.is_empty() {
         return Err(forbidden(format!(
             "{method}: name a task under {root}, the only subtree this token may change"
@@ -176,55 +202,62 @@ fn token_scope(
     Ok(())
 }
 
+/// Every task the call acts on: all the params that name one, never just the first found.
 fn targets_of(
     method: &str,
+    spec: &MethodSpec,
     p: &Map<String, Value>,
     lookup: &dyn ScopeLookup,
 ) -> Result<Vec<String>, CaptainError> {
-    let s = |k: &str| p.get(k).and_then(Value::as_str);
-    if method.starts_with("run.") {
-        let Some(r) = s("id").or_else(|| s("taskId")) else {
-            return Ok(Vec::new());
+    let mut out = Vec::new();
+    for (key, value) in p.iter().filter(|(key, _)| declares(spec, key)) {
+        let Some(what) = names(method, key) else {
+            continue;
         };
-        // run.start names a task; the others name a run.
-        if method == "run.start" {
-            return Ok(vec![lookup.task(r)?.id]);
+        if key == "newParentId" && value.is_null() {
+            return Err(forbidden(format!(
+                "{method}: the top level is outside what you may change"
+            ))
+            .with_hint("name a new parent inside your own subtree"));
         }
-        return match lookup.task_of_run(r)? {
-            Some(t) => Ok(vec![t]),
-            None => Err(forbidden(format!("{method}: run {r} has no task"))),
-        };
+        if let Some(r) = value.as_str() {
+            out.push(task_named(method, what, r, lookup)?);
+        }
     }
-    if method == "watch.remove" {
-        let Some(r) = s("id") else {
-            return Ok(Vec::new());
-        };
-        return match lookup.task_of_watch(r)? {
-            Some(t) => Ok(vec![t]),
-            None => Err(forbidden(format!("{method}: {r} is a global subscription"))),
-        };
+    // A subscription may name the run it wakes.
+    if method == "watch.add" {
+        let actions = p.get("actions").and_then(Value::as_array);
+        for r in actions
+            .into_iter()
+            .flatten()
+            .filter_map(|a| a.get("runId").and_then(Value::as_str))
+        {
+            out.push(task_named(method, Names::Run, r, lookup)?);
+        }
     }
-    // trial.pick and trial.stop name a trial; its task is what a leader's subtree must hold.
-    if method.starts_with("trial.")
-        && let Some(trial) = s("trialId")
-    {
-        return Ok(vec![lookup.task_of_trial(trial)?]);
-    }
-    if method.starts_with("comment.")
-        && let Some(thread) = s("threadId")
-    {
-        return match lookup.task_of_thread(thread)? {
-            Some(t) => Ok(vec![t]),
-            None => Err(forbidden(format!(
-                "{method}: the thread's task was deleted"
-            ))),
-        };
-    }
-    TASK_KEYS
-        .iter()
-        .filter_map(|k| s(k))
-        .map(|r| lookup.task(r).map(|t| t.id))
-        .collect()
+    Ok(out)
+}
+
+fn task_named(
+    method: &str,
+    what: Names,
+    r: &str,
+    lookup: &dyn ScopeLookup,
+) -> Result<String, CaptainError> {
+    let (task, why) = match what {
+        Names::Task => return Ok(lookup.task(r)?.id),
+        Names::Trial => return lookup.task_of_trial(r),
+        Names::Run => (lookup.task_of_run(r)?, format!("run {r} has no task")),
+        Names::Watch => (
+            lookup.task_of_watch(r)?,
+            format!("{r} is a global subscription"),
+        ),
+        Names::Thread => (
+            lookup.task_of_thread(r)?,
+            "the thread's task was deleted".to_owned(),
+        ),
+    };
+    task.ok_or_else(|| forbidden(format!("{method}: {why}")))
 }
 
 fn is_within(task: &str, root: &str, lookup: &dyn ScopeLookup) -> Result<bool, CaptainError> {
@@ -441,6 +474,96 @@ mod tests {
                 .message
                 .contains("only subtree this token may change")
         );
+    }
+
+    #[test]
+    fn the_check_and_the_handler_look_at_the_same_task() {
+        let t = token(Some("t_root"), true);
+        for caller in [&t, &leader()] {
+            // Params the method does not have never stand in for the one it acts on.
+            for extra in ["id", "parentId", "threadId", "trialId"] {
+                let p = json!({"taskId": "t_other", extra: "t_grand"});
+                let err = check(caller, "run.start", &p).unwrap_err();
+                assert_eq!(err.code(), ErrorCode::Forbidden, "{extra}");
+            }
+            let p = json!({"blockerId": "t_grand", "blockedId": "t_other"});
+            assert!(check(caller, "task.addDep", &p).is_err());
+        }
+        let add = json!({"taskId": "t_other", "threadId": "c_1", "id": "t_grand"});
+        assert!(check(&leader(), "comment.add", &add).is_err());
+        let add = json!({"taskId": "t_grand", "threadId": "c_1"});
+        assert!(check(&leader(), "comment.add", &add).is_ok());
+    }
+
+    #[test]
+    fn a_subscription_wakes_only_runs_in_scope() {
+        let p =
+            |run: &str| json!({"taskId": "t_grand", "actions": [{"do": "wake_run", "runId": run}]});
+        assert!(check(&leader(), "watch.add", &p("r_grand")).is_ok());
+        assert!(check(&leader(), "watch.add", &p("r_other")).is_err());
+    }
+
+    #[test]
+    fn a_scoped_caller_cannot_move_a_task_to_the_top_level() {
+        let p = json!({"id": "t_grand", "newParentId": null});
+        for caller in [leader(), token(Some("t_root"), true)] {
+            let err = check(&caller, "task.move", &p).unwrap_err();
+            assert_eq!(err.code(), ErrorCode::Forbidden);
+            assert!(err.body.message.contains("top level"));
+        }
+        for caller in [Caller::user(), token(None, true)] {
+            assert!(check(&caller, "task.move", &p).is_ok());
+        }
+    }
+
+    /// Paths of the params that hold an id, however deep in the schema.
+    fn id_params(schema: &Value, at: &str, out: &mut Vec<String>) {
+        match schema {
+            Value::Object(o) => {
+                let pattern = o.get("pattern").and_then(Value::as_str).unwrap_or("");
+                if pattern.contains("_[0-9a-f]") {
+                    out.push(at.to_owned());
+                }
+                for (k, v) in o {
+                    match (k.as_str(), v) {
+                        ("properties", Value::Object(props)) => {
+                            for (name, s) in props {
+                                id_params(s, &format!("{at}.{name}"), out);
+                            }
+                        }
+                        _ => id_params(v, at, out),
+                    }
+                }
+            }
+            Value::Array(a) => a.iter().for_each(|v| id_params(v, at, out)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn every_id_a_scoped_method_takes_is_checked() {
+        // Checked elsewhere: `before` must be a sibling at the target (core), `tab` belongs to a
+        // tree (browser domain), `routeTo` says who answers a question, not what is changed.
+        let elsewhere = [".before", ".tab", ".routeTo"];
+        let mut seen = 0;
+        for (method, spec) in Api::get().unwrap().methods() {
+            let scoped = |p: &Perm| matches!(p, Perm::Subtree | Perm::OwnTask | Perm::Token);
+            if !spec.perm.values().any(scoped) {
+                continue;
+            }
+            let mut ids = Vec::new();
+            id_params(&spec.params, "", &mut ids);
+            for id in ids.iter().filter(|i| !elsewhere.contains(&i.as_str())) {
+                let known = names(method, id.trim_start_matches('.')).is_some()
+                    || (method, id.as_str()) == ("watch.add", ".actions.runId");
+                assert!(
+                    known,
+                    "{method}{id} names something the scope check ignores"
+                );
+                seen += 1;
+            }
+        }
+        assert!(seen > 20, "the walk found only {seen} ids");
     }
 
     #[test]

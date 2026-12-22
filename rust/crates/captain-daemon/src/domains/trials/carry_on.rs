@@ -16,6 +16,7 @@ use captain_core::{
 };
 use captain_protocol::{CaptainError, ErrorCode};
 
+use super::baseline::original;
 use crate::domains::git::{Worktrees, git_ok};
 use crate::run_control::short_id;
 use crate::store::Store;
@@ -107,6 +108,46 @@ pub async fn refuse_moved_on(
         return Err(moved(&format!("merged into {other}")));
     }
     Ok(())
+}
+
+/// A trial of a task that already has its own work (most trials run on finished tasks, to compare
+/// models) has nothing to pick: that work would be replaced. Said here in words the person can act
+/// on; the clients offer no pick when `trial.show` has a `baseline`, which is the same work.
+pub async fn refuse_own_work(
+    store: &Store,
+    worktrees: &Worktrees,
+    full: &TrialFull,
+    k: i64,
+) -> Result<(), CaptainError> {
+    let (Some(own), Some(row)) = (original(store, worktrees, full).await, full.variant(k)) else {
+        return Ok(());
+    };
+    // A pick that went through in git but was not recorded: the task's work is the variant's.
+    if !worktrees
+        .branch_exists(Path::new(&own.repo), &row.branch)
+        .await
+    {
+        return Ok(());
+    }
+    let merged = store
+        .query(|c| c.worktree_for_task(&full.trial.task_id))?
+        .is_some_and(|r| r.merged_sha.is_some());
+    let state = if merged {
+        "is already merged"
+    } else {
+        "has work of its own"
+    };
+    Err(CaptainError::new(
+        ErrorCode::Conflict,
+        format!(
+            "task {} {state}, so no variant can be picked in its place: this trial only compares",
+            short_id(&full.trial.task_id)
+        ),
+    )
+    .with_hint(format!(
+        "to use variant {k}'s work, start a new task and tell its worker to merge {}",
+        row.branch
+    )))
 }
 
 /// What the task became after the pick: its intent then, for the reply and the log.

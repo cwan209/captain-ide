@@ -6,6 +6,7 @@ pub mod browser;
 pub mod captain;
 pub mod cleanup;
 pub mod code;
+pub mod code_comments;
 pub mod connectors;
 pub mod events;
 pub mod git;

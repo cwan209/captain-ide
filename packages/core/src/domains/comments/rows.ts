@@ -1,4 +1,5 @@
 import {
+  CommentFieldSchema,
   CommentSchema,
   CommentThreadSchema,
   type Comment,
@@ -56,7 +57,7 @@ function rowOf(raw: unknown): ThreadRow {
     id: String(r['id']),
     taskId: String(r['taskId']),
     rootId: String(r['rootId']),
-    field: CommentThreadSchema.shape.field.parse(r['field']),
+    field: CommentFieldSchema.parse(r['field']),
     quote: String(r['quote']),
     prefix: String(r['prefix']),
     suffix: String(r['suffix']),

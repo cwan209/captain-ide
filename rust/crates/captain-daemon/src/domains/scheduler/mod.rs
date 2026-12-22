@@ -11,9 +11,12 @@ pub mod finished;
 pub mod leader_guide;
 pub mod leader_questions;
 pub mod leaders;
+mod queue;
 mod split;
+mod stalled;
 pub mod stuck;
 mod unsplit;
+pub mod watchdog;
 pub mod worker_handover;
 
 use std::collections::{HashMap, HashSet};
@@ -21,6 +24,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use captain_core::domains::runs::worker_in_the_way;
 use captain_core::{RunRole, RunState, TaskNode};
 use captain_protocol::CaptainError;
 use serde_json::Value;
@@ -29,6 +33,7 @@ use tokio::sync::mpsc;
 pub use finished::FinishedTasks;
 pub use leader_questions::LeaderQuestions;
 pub use leaders::Leaders;
+pub use watchdog::Watchdog;
 pub use worker_handover::WorkerHandover;
 
 use crate::bus::Subscription;
@@ -37,7 +42,7 @@ use crate::events::Committed;
 use crate::run_control::StartRunRequest;
 use crate::runtime::Runtime;
 use crate::store::Store;
-use stuck::{clear_start_failure, raise_start_failure, start_blocked};
+use stuck::{clear_start_failure, raise_start_failure};
 
 #[derive(Debug, Clone, Copy)]
 pub struct SchedulerConfig {
@@ -168,39 +173,13 @@ impl Scheduler {
 
     /// The tasks a pass would start now, in order.
     pub fn pick(&self) -> Result<Vec<TaskNode>, CaptainError> {
-        let failed = self.lock().failed.clone();
         self.store.query(|c| {
             let active = c.runs_active()?;
-            let workers = active
-                .iter()
-                .filter(|r| r.run.role == RunRole::Worker && busy(r.run.state))
-                .count();
-            // One worker per task: a reopened task's last session may still be ending, or be the
-            // one the person's message resumed.
-            let taken: HashSet<&str> = active
-                .iter()
-                .filter(|r| r.run.role == RunRole::Worker && r.run.trial_id.is_none())
-                .filter_map(|r| r.run.task_id.as_deref())
-                .collect();
-            let free = self.config.max_workers.saturating_sub(workers);
+            let free = self.free_slots(&active);
             if free == 0 {
                 return Ok(Vec::new());
             }
-            let mut out = Vec::new();
-            for n in c.task_nodes()?.into_values() {
-                let eligible = n.ready
-                    && !taken.contains(n.task.id.as_str())
-                    && (n.task.parent_id.is_some()
-                        || (n.child_count == 0 && c.approved_from_draft(&n.task.id)?))
-                    && unsplit::not_taken(c, &n)?
-                    && failed.get(&n.task.id) != Some(&n.task.version)
-                    && !start_blocked(c, &n.task.id, &n.task.updated_at)?
-                    // Its variants compete for it until one is picked (§21.2).
-                    && !c.trial_active_for_task(&n.task.id)?;
-                if eligible {
-                    out.push(n);
-                }
-            }
+            let mut out = self.startable(c, &active)?;
             out.sort_by(priority);
             out.truncate(free);
             Ok(out)
@@ -224,6 +203,10 @@ impl Scheduler {
                 if let Err(err) = clear_start_failure(&self.store, &task.task.id) {
                     tracing::warn!(task = task.task.id, error = %err, "could not close a start failure");
                 }
+            }
+            // Someone started it between the pick and now: that is what this pass wanted.
+            Err(err) if worker_in_the_way(&err).is_some() => {
+                tracing::info!(task = task.task.id, error = %err, "already started");
             }
             Err(err) => {
                 // A task that can't start (bad model, git failure) must not block the rest of the
@@ -507,7 +490,7 @@ mod tests {
             "{news}"
         );
         assert!(news.contains("\"a\" is now done."));
-        assert!(news.contains("Every subtask is done. Check the result against this task's acceptance, then set it to verify."));
+        assert!(news.contains("Every subtask is done or cancelled. Check the result against this task's acceptance, then set it to verify."));
         assert!(news.contains(&format!("- {a} \"a\": done")));
         assert!(news.contains("No open asks for you."));
     }

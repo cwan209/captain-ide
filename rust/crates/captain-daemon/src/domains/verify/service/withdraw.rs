@@ -10,6 +10,7 @@ use captain_core::domains::tasks::{LogParams, TaskPatch, UpdateParams};
 use captain_core::{Core, ReadEventsParams, Task, TaskIntent};
 use captain_protocol::CaptainError;
 
+use super::not_checked::Failed;
 use super::{Flight, Verify};
 
 /// Whether `task_id`'s status was set to anything but verify after event `since`.
@@ -118,8 +119,34 @@ impl Verify {
         tokio::spawn(async move {
             if let Err(err) = me.verify_since(&task, None, None, seq).await {
                 tracing::error!(task, error = %err, "automatic verification failed to start");
+                me.not_checked(&task, Failed::ToStart, &err);
             }
         });
+        Ok(())
+    }
+
+    /// Its agents were stopped for the archive and its directory is gone: whatever part of the
+    /// check is still under way must not go on, or stand in the way of a new one.
+    pub(super) fn drop_archived(&self, tasks: &[String]) {
+        for id in tasks {
+            if self.lock().in_flight.remove(id).is_some() {
+                self.saved.forget(id);
+            }
+        }
+    }
+
+    /// Archiving stopped the check of a task that was being verified: it starts anew (D13).
+    pub(super) fn on_restored(
+        self: &Arc<Self>,
+        tasks: Vec<String>,
+        seq: i64,
+    ) -> Result<(), CaptainError> {
+        for id in tasks {
+            let task = self.store.query(|c| c.task_get(&id))?.task.task;
+            if task.intent == TaskIntent::Verify {
+                self.on_handover(id, seq)?;
+            }
+        }
         Ok(())
     }
 

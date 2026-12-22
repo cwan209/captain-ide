@@ -21,7 +21,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::bus::Subscription;
-use crate::caller::{Caller, Credential, identify};
+use crate::caller::{Caller, Credential, identify, still_valid};
 use crate::dispatch::Dispatcher;
 use crate::domain::CallOptions;
 use crate::events::{Committed, PAGE, PublishedEvent};
@@ -305,12 +305,19 @@ pub async fn serve_transport<R: ChunkReader, W: FrameWriter>(
         mpsc::unbounded_channel::<(Caller, u64, String, Value, CallOptions)>();
     let req_outbox = outbox.clone();
     let req_cancel = closed.clone();
+    let credentials = Arc::clone(&rt);
     let req_task = tokio::spawn(async move {
         while let Some((caller, id, method, params, opts)) = req_rx.recv().await {
-            let result = dispatcher
-                .dispatch(&caller, &method, params, opts, req_cancel.clone())
-                .await;
-            req_outbox.answer(id, &method, result);
+            let answer =
+                match still_valid(&caller, credentials.runs().as_ref(), &credentials.tokens) {
+                    Ok(()) => {
+                        dispatcher
+                            .dispatch(&caller, &method, params, opts, req_cancel.clone())
+                            .await
+                    }
+                    Err(e) => Err(*e.body),
+                };
+            req_outbox.answer(id, &method, answer);
         }
     });
 

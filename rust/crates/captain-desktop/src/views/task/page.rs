@@ -10,7 +10,7 @@
 use std::rc::Rc;
 use std::time::Instant;
 
-use captain_client::{CallOptions, ClientOptions, Env};
+use captain_client::{CallOptions, Env};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
@@ -47,12 +47,14 @@ use crate::ui::tone::Tone;
 use crate::views::asks::view::Cards;
 use crate::views::code::view::CodeView;
 use crate::views::plan::PlanPage;
+use crate::views::problem::was_offline;
 use crate::views::report::page::ReportTab;
 use crate::views::sidebar::menu::Say;
 use crate::views::trial::page::TrialPage;
 
 mod notice;
 mod tab_bar;
+mod terminal;
 
 /// The page for a `Route::Task` (registered in `app/pages.rs`).
 pub fn page(route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
@@ -93,6 +95,8 @@ struct Pane {
     run: String,
     /// Replaying an ended run: read-only, nothing to send to.
     ended: bool,
+    /// The replay is not on screen yet: being read, or the read failed.
+    unread: bool,
     /// The run's pane; splits beside it are shells in the run's directory.
     first: Entity<TermPane>,
     splits: Entity<TermSplits>,
@@ -120,8 +124,12 @@ pub struct TaskPage {
     notice: Option<(SharedString, Tone)>,
     /// The tree Captain was asked to plan from here and when, while that request stands.
     plan_asked: Option<(String, Instant)>,
-    /// `bumps["task"]` when the links were last fetched.
+    /// The store's task news when the links were last fetched.
     links_at: Option<u64>,
+    /// The store's `connects` when the terminal was last looked at.
+    connects: u64,
+    /// Counts the replay reads, so a slow one never lands on top of a newer one.
+    replays: u64,
     /// Other lines' tabs, made the first time they show.
     tabs: Tabs,
     _subs: Vec<Subscription>,
@@ -187,6 +195,8 @@ impl TaskPage {
             notice: None,
             plan_asked: None,
             links_at: None,
+            connects: 0,
+            replays: 0,
             tabs: Tabs::default(),
             _subs: subs,
         };
@@ -247,8 +257,12 @@ impl TaskPage {
         self.seen |= here;
         let next = data.node(&self.opened).map(|n| detail(&data, n));
         self.detail.update(cx, |p, cx| p.set(next, cx));
+        if data.connected {
+            self.notice.take_if(|(text, _)| was_offline(text));
+        }
+        self.terminal_again(cx);
         self.follow_run(cx);
-        let bump = data.bumps.get("task").copied().unwrap_or(0);
+        let bump = data.news("task");
         if self.links_at != Some(bump) {
             self.links_at = Some(bump);
             self.fetch_links(cx);
@@ -264,40 +278,28 @@ impl TaskPage {
         let node = store.data().node(&sel);
         let run = node
             .and_then(|n| Some((n, store.data().run_of(n)?)))
-            .map(|(n, r)| {
+            .map(|(_, r)| {
                 (
                     r.id.clone(),
                     r.cwd.clone(),
                     replay::ended(r),
-                    (
-                        r.state.clone(),
-                        r.exit_code,
-                        talk::talk(n, r, replay::ended(r)).is_some(),
-                    ),
+                    r.state.clone(),
                 )
             });
         match (run, &self.pane) {
             // A queued run has no process yet: an attach now answers not_found and the pane never
             // tries again (first open right after submitting, #583). It gets its pane once started.
-            (Some((_, _, _, (state, ..))), _) if state == QUEUED => self.pane = None,
+            (Some((_, _, _, state)), _) if state == QUEUED => self.pane = None,
             (Some((r, _, ended, _)), Some(p)) if p.run == r && p.ended == ended => {}
-            (Some((r, dir, ended, state)), _) => {
-                let opts = ClientOptions::from_env(&Env::from_process()).map_err(|e| e.to_string());
-                let id = r.clone();
+            (Some((r, dir, ended, _)), _) => {
                 // An ended run has no pty to attach to: its pane is fed a replay of its last
-                // screen, loaded off the UI thread.
+                // screen.
                 let connect: Connect = if ended {
                     Box::new(|_, _| Ok(Source::fed()))
                 } else {
-                    let opts = opts.clone();
-                    Box::new(move |cols, rows| {
-                        opts.and_then(|o| Source::attach(&o, &id, cols, rows))
-                    })
+                    terminal::attach(&r)
                 };
                 let first = cx.new(|cx| TermPane::new(r.clone(), connect, cx).in_dir(&dir));
-                if ended {
-                    Self::replay(&first, opts, r.clone(), state, cx);
-                }
                 let splits = cx.new(|_| {
                     TermSplits::new(first.clone()).with_factory(Box::new(move |_, cx| {
                         let argv = shell_in(&dir);
@@ -309,36 +311,16 @@ impl TaskPage {
                 self.pane = Some(Pane {
                     run: r,
                     ended,
+                    unread: ended,
                     first,
                     splits,
                 });
+                if ended {
+                    self.replay(cx);
+                }
             }
             (None, _) => self.pane = None,
         }
-    }
-
-    /// On the background executor rather than a thread of its own, so the replay reaches the pane
-    /// the same way in a headless test as in the app.
-    fn replay(
-        pane: &Entity<TermPane>,
-        opts: Result<ClientOptions, String>,
-        run: String,
-        (state, exit_code, boxed): (String, Option<i64>, bool),
-        cx: &mut Context<Self>,
-    ) {
-        let load = cx.background_spawn(async move {
-            replay::load_or_say(opts, &run, &state, exit_code, boxed)
-        });
-        let pane = pane.downgrade();
-        cx.spawn(async move |_, cx| {
-            let events = load.await;
-            let _ = pane.update(cx, |p, cx| {
-                for ev in events {
-                    p.feed(ev, cx);
-                }
-            });
-        })
-        .detach();
     }
 
     fn fetch_links(&mut self, cx: &mut Context<Self>) {

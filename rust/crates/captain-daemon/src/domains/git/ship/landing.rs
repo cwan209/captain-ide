@@ -24,7 +24,6 @@ use crate::domains::git::cmd::git_ok;
 use crate::domains::git::land::{Landing, by_hand, kept, land, no_host, ready};
 use crate::domains::git::send_back::{SendBack, logged};
 use crate::domains::git::worktrees::{CatchUp, lock_for};
-use crate::domains::verify::in_flight::Saved;
 use crate::domains::verify::service::worker_jail;
 use crate::domains::verify::shell::{CommandResult, shell_command};
 use crate::domains::workspace_config;
@@ -36,7 +35,7 @@ const MAX_FIXES: usize = 3;
 /// Starts the note of each time; they are counted from the last landing on.
 const BACK_NOTE: &str = "landing:";
 /// Starts the note of a landing (`land.rs`).
-const LANDED_NOTE: &str = "note: No PR host: merged ";
+pub(super) const LANDED_NOTE: &str = "note: No PR host: merged ";
 /// Only commits made by hand can move the default branch during a turn.
 const TRIES: usize = 3;
 const STOP_WAIT: Duration = Duration::from_secs(15);
@@ -55,27 +54,14 @@ impl ShipTrees {
         branch: &str,
         base: &str,
     ) -> Result<(), CaptainError> {
-        self.saved.set(&task.id, Saved::default());
         let turn = lock_for(&self.landing, &repo.display().to_string());
         let held = turn.lock().await;
         let out = self.land_in_turn(task, repo, branch, base).await;
         drop(held);
-        self.saved.forget(&task.id);
         let Some(problem) = out? else {
             return Ok(());
         };
         self.back_to_agent(task, repo, branch, base, problem).await
-    }
-
-    /// Landings the last daemon left unfinished: waiting for their turn, or running commands.
-    pub(super) async fn finish_landings(self: std::sync::Arc<Self>, tasks: Vec<String>) {
-        for id in tasks {
-            tracing::info!(task = id, "finishing a landing a daemon restart cut short");
-            if let Err(e) = self.ship(&id).await {
-                tracing::error!(task = id, error = %e, "shipping a finished tree failed");
-            }
-            self.saved.forget(&id);
-        }
     }
 
     /// Lands the tree or asks the person; a problem for its agent is returned.
@@ -88,6 +74,11 @@ impl ShipTrees {
     ) -> Result<Option<Problem>, CaptainError> {
         let mut checked = None;
         for _ in 0..TRIES {
+            // Before every other card: their plain merge would bring the commits back too.
+            if let Some(why) = self.rewritten(task, repo, branch, base).await? {
+                self.ask(task, &why)?;
+                return Ok(None);
+            }
             // Before anything is merged or run for nothing.
             if let Err(why) = ready(&self.worktrees, repo, branch, base).await {
                 self.ask(task, &why)?;
@@ -122,6 +113,12 @@ impl ShipTrees {
                 tracing::info!(task = task.id, "not landed: the task is open again");
                 return Ok(None);
             }
+            // The commands take minutes, and a reset to an older commit still fast-forwards.
+            if let Some(why) = self.rewritten(task, repo, branch, base).await? {
+                self.ask(task, &why)?;
+                return Ok(None);
+            }
+            self.landing_now(task, repo, base, tip.trim()).await?;
             match land(&self.worktrees, repo, branch, tip.trim(), base).await {
                 Landing::Merged(note, sha) => {
                     self.landed(task, note, sha, base, checked.as_deref())?;
@@ -150,7 +147,7 @@ impl ShipTrees {
         Ok(self.store.query(|c| c.task_get(&task.id))?.task.task)
     }
 
-    fn landed(
+    pub(super) fn landed(
         &self,
         task: &Task,
         mut note: String,
@@ -329,4 +326,4 @@ fn agent_note(task: &Task, role: RunRole, base: &str, problem: &Problem) -> Stri
 
 #[cfg(test)]
 #[path = "landing_tests.rs"]
-mod tests;
+pub(super) mod tests;

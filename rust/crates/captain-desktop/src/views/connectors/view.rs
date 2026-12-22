@@ -10,8 +10,8 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, AnyView, App, Context, Entity, SharedString, Task, TestSupportExt as _, Window,
-    div, px,
+    AnyElement, AnyView, App, Context, Entity, SharedString, Subscription, Task,
+    TestSupportExt as _, Window, div, px,
 };
 use serde_json::json;
 
@@ -21,6 +21,7 @@ use crate::app::routes::Route;
 use crate::ui::menu::{Menu, MenuExt as _};
 use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::views::problem::was_offline;
 use crate::views::{Call, failed};
 use crate::{t, tf};
 
@@ -41,6 +42,8 @@ pub struct ConnectorsPage {
     loaded: Instant,
     /// Reads the list again while a sign-in is pending; dropped with the page.
     _ticker: Task<()>,
+    /// Reads the list again after a reconnect.
+    _back: Subscription,
 }
 
 impl ConnectorsPage {
@@ -60,6 +63,15 @@ impl ConnectorsPage {
                 }) else {
                     return;
                 };
+            }
+        });
+        let store = nav::store(cx);
+        let mut connects = store.read(cx).data().connects;
+        let back = cx.observe(&store, move |p: &mut Self, store, cx| {
+            let now = store.read(cx).data().connects;
+            if std::mem::replace(&mut connects, now) != now {
+                p.page.notice.take_if(|(text, _)| was_offline(text));
+                Self::reload(cx);
             }
         });
         let page = Self {
@@ -89,6 +101,7 @@ impl ConnectorsPage {
             tools_for: None,
             loaded: Instant::now(),
             _ticker: ticker,
+            _back: back,
         };
         Self::reload(cx);
         page

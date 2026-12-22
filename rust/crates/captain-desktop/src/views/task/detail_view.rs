@@ -54,6 +54,8 @@ pub struct DetailPanel {
     /// What the task was reopened for, and the history events it was read at.
     requests: String,
     requests_at: Option<u64>,
+    /// The store's `connects` when the detail was last set.
+    connects: u64,
     requests_open: bool,
     /// Where the title's right-click menu reports; no menu until the page sets it.
     say: Option<Say>,
@@ -80,6 +82,7 @@ impl DetailPanel {
             verdicts: None,
             requests: String::new(),
             requests_at: None,
+            connects: 0,
             requests_open: false,
             say: None,
             chars: line_chars(super::side_width::DEFAULT),
@@ -136,7 +139,9 @@ impl DetailPanel {
             self.requests_at = None;
             self.requests_open = false;
         }
-        let refetch = same_task && new_verdict && self.verdicts.is_some();
+        let connects = self.store.read(cx).data().connects;
+        let again = std::mem::replace(&mut self.connects, connects) != connects;
+        let refetch = same_task && (new_verdict || again) && self.verdicts.is_some();
         if self.detail != next {
             self.detail = next;
             cx.notify();
@@ -144,8 +149,7 @@ impl DetailPanel {
         if refetch {
             self.fetch_verdicts(cx);
         }
-        let bumps = &self.store.read(cx).data().bumps;
-        let logged = bumps.get("task.logged").copied().unwrap_or(0);
+        let logged = self.store.read(cx).data().news("task.logged");
         if self.detail.is_some() && self.requests_at != Some(logged) {
             self.requests_at = Some(logged);
             self.fetch_requests(cx);

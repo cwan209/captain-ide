@@ -113,8 +113,13 @@ impl Adapter for FakeAgent {
     fn box_has_text(&self, screen: &ScreenProbe) -> bool {
         self.inner.box_has_text(screen)
     }
-    fn asks_only_to_read(&self, signal: &str, payload: &serde_json::Value) -> bool {
-        self.inner.asks_only_to_read(signal, payload)
+    fn asks_only_to_read(
+        &self,
+        signal: &str,
+        payload: &serde_json::Value,
+        captain_home: &std::path::Path,
+    ) -> bool {
+        self.inner.asks_only_to_read(signal, payload, captain_home)
     }
     fn exact_call(&self, signal: &str, payload: &serde_json::Value) -> Option<String> {
         self.inner.exact_call(signal, payload)
