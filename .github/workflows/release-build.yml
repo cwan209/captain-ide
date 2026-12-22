@@ -2,11 +2,12 @@ name: Release build
 # scripts/release/nightly.ts finds its runs by this name.
 run-name: Release build ${{ inputs.version }}
 
-# Builds the v2 install tarballs (scripts/release/build-rust.ts) for every platform Captain ships to,
-# installs each one with the real install.sh (throwaway key) and starts its daemon, then keeps them
-# as artifacts. It never signs or publishes: the signing key is offline, so a release is made on
-# the Mac that holds it (scripts/release/release.ts --from-run <this run's id>). release.ts signs only
-# a workflow_dispatch (or push) run on main built from the commit it releases, never a PR's run.
+# Builds the v2 Linux install tarball (scripts/release/build-rust.ts), installs it with the real
+# install.sh (throwaway key), starts its daemon, and keeps it as an artifact. The macOS tarballs are
+# built and tested on the Mac mini (Luke 12/22: GitHub had no macOS runner for hours). That Mac also
+# holds the offline signing key, so a release is made there: scripts/release/release.ts --from-run
+# <this run's id>. release.ts signs only a workflow_dispatch (or push) run on main built from the
+# commit it releases, never a PR's run.
 
 on:
   workflow_dispatch:
@@ -42,46 +43,24 @@ jobs:
       contents: read
       pull-requests: read
       actions: read
+      statuses: write
       issues: write
 
   desktop:
-    # The desktop app's macOS UI, screenshot and driver tests, which ci.yml leaves to desktop.yml.
+    # The desktop app's UI tests, which ci.yml leaves to desktop.yml.
     if: github.event_name != 'pull_request'
     uses: ./.github/workflows/desktop.yml
-    permissions:
-      # desktop.yml's screenshot step asks for it; that step runs on PRs only.
-      contents: write
 
   build:
     needs: [full-ci, desktop]
     # Both must have succeeded (they are skipped on a PR). failure() is false for a called workflow that
-    # ended cancelled, which is what a macOS job GitHub found no runner for does.
+    # ended cancelled.
     if: >-
       ${{ !cancelled() && (github.event_name == 'pull_request'
       || (needs.full-ci.result == 'success' && needs.desktop.result == 'success')) }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {
-              runner: macos-latest,
-              target: aarch64-apple-darwin,
-              asset: captain-darwin-arm64,
-              native: true,
-            }
-          - {
-              runner: macos-latest,
-              target: x86_64-apple-darwin,
-              asset: captain-darwin-x64,
-              native: false,
-            }
-          - {
-              runner: ubuntu-latest,
-              target: x86_64-unknown-linux-gnu,
-              asset: captain-linux-x64,
-              native: true,
-            }
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-latest
+    env:
+      TARGET: x86_64-unknown-linux-gnu
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -90,61 +69,21 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # rustup reads rust/rust-toolchain.toml; the cross target is added to that toolchain.
+      # rustup reads rust/rust-toolchain.toml.
       - run: rustup show active-toolchain || rustup toolchain install
-        working-directory: rust
-      - run: rustup target add ${{ matrix.target }}
         working-directory: rust
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust -> target/release-tarball
-          key: ${{ matrix.target }}
+          key: x86_64-unknown-linux-gnu
       # Through env, not interpolated into the script; build-rust.ts validates it.
-      - run: node scripts/release/build-rust.ts --out dist/release --target ${{ matrix.target }} ${VERSION:+--version "$VERSION"}
+      - run: node scripts/release/build-rust.ts --out dist/release --target "$TARGET" ${VERSION:+--version "$VERSION"}
         env:
           VERSION: ${{ inputs.version }}
       - name: Install it with install.sh and start its daemon
-        if: matrix.native
-        run: |
-          set -eu
-          work=$(mktemp -d)
-          cp dist/release/captain-*.tar.gz "$work/captain.tar.gz"
-          node --input-type=module -e '
-            import { generateKeyPairSync } from "node:crypto";
-            import { readFileSync, writeFileSync } from "node:fs";
-            import { sshsig } from "./scripts/release/sshsig.ts";
-            const f = process.argv[1];
-            const { privateKey, publicKey } = generateKeyPairSync("ed25519");
-            writeFileSync(f + ".sshsig", sshsig(privateKey, readFileSync(f)));
-            writeFileSync(process.argv[2], publicKey.export({ type: "spki", format: "der" }).toString("base64"));
-          ' "$work/captain.tar.gz" "$work/pub"
-          export HOME="$work/home" CAPTAIN_INSTALL_TEST=1 CAPTAIN_INSTALL_TEST_PUBKEY="$(cat "$work/pub")"
-          mkdir -p "$HOME"
-          # No Node on PATH for install.sh: v2 must install without it.
-          env PATH=/usr/bin:/bin sh scripts/install.sh --from "$work/captain.tar.gz" --no-launchd
-          export CAPTAIN_HOME="$HOME/.captain" CAPTAIN_WEB_PORT=4990
-          "$CAPTAIN_HOME/daemon/current/bin/capi" daemon run >"$work/daemon.log" 2>&1 &
-          daemon=$!
-          for i in $(seq 1 40); do "$HOME/.local/bin/capi" status && break; sleep 0.5; done
-          "$HOME/.local/bin/capi" status | grep -q "buildHash: $(cat "$CAPTAIN_HOME/daemon/current/BUILD_HASH")"
-          curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:4990/ || true
-          if [ "$RUNNER_OS" = macOS ]; then
-            # install.sh moved Captain.app into ~/Applications, signed, with this build's hash.
-            app="$HOME/Applications/Captain.app"
-            codesign --verify --strict --verbose=2 "$app"
-            test "$(/usr/libexec/PlistBuddy -c 'Print :CaptainBuildHash' "$app/Contents/Info.plist")" \
-              = "$(cat "$CAPTAIN_HOME/daemon/current/BUILD_HASH")"
-            test ! -e "$CAPTAIN_HOME/daemon/current/Captain.app"
-            # It starts and stays up next to the daemon (a crash at launch exits at once).
-            "$app/Contents/MacOS/captain-desktop" >"$work/desktop.log" 2>&1 &
-            desktop=$!
-            sleep 8
-            kill -0 "$desktop" || { cat "$work/desktop.log"; exit 1; }
-            kill "$desktop"
-          fi
-          kill "$daemon"
+        run: sh scripts/release/check-install.sh dist/release/captain-*.tar.gz
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.asset }}
+          name: captain-linux-x64
           path: dist/release/captain-*.tar.gz
           retention-days: 14

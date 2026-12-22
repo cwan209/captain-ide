@@ -170,6 +170,26 @@ impl Core {
         Ok(!v.is_null())
     }
 
+    /// Whether the task ever had an approved subtask, also one archived or moved away since: its
+    /// work was given to subtasks, not to a worker of its own. A deleted one counts when it had
+    /// run (the tombstone names the parent for its cost).
+    pub fn had_approved_subtask(&self, task_id: &str) -> Result<bool> {
+        let v = crate::sql::scalar(
+            &self.conn,
+            "SELECT 1 WHERE EXISTS (SELECT 1 FROM tasks WHERE parent_id = ?1 AND phase = 'approved')
+               OR EXISTS (SELECT 1 FROM events WHERE type = 'task.deleted'
+                   AND json_extract(payload, '$.costTaskId') = ?1)
+               OR EXISTS (SELECT 1 FROM events k JOIN events p ON p.entity = 'task' AND p.entity_id = k.entity_id
+                   WHERE k.entity = 'task'
+                     AND (json_extract(k.payload, '$.task.parentId') = ?1
+                          OR json_extract(k.payload, '$.after.parentId') = ?1)
+                     AND (json_extract(p.payload, '$.task.phase') = 'approved'
+                          OR json_extract(p.payload, '$.after.phase') = 'approved'))",
+            &[&task_id],
+        )?;
+        Ok(!v.is_null())
+    }
+
     /// Whether someone other than the daemon reopened a task (done or cancelled back to todo) or
     /// resumed it or an ancestor (blocked back to todo: a paused tree, #663) after the run was
     /// created. A task's agents start at most once (§13), so an ended run otherwise holds the task

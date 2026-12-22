@@ -1,10 +1,11 @@
 name: desktop
 
-# The native desktop app (rust/crates/captain-desktop, DESKTOP-PLAN.md). GPUI ships for macOS only,
-# so its UI tests, screenshot comparison and driver end-to-end run on macOS here, on PRs only: pushes to
-# main do not test a merge again (ci.yml). Before a release, release-build.yml calls this workflow,
-# since a PR can merge with its macOS job cancelled for lack of runners. The `rust` job in ci.yml
-# builds and tests the crate on Linux on PRs and on both platforms in main's heavy runs.
+# The native desktop app (rust/crates/captain-desktop, DESKTOP-PLAN.md): its lints and UI tests, on
+# Linux and on PRs only, since pushes to main do not test a merge again (ci.yml); release-build.yml calls
+# this before a release. The app ships for macOS only, but GPUI also builds on Linux with
+# `--cfg captain_desktop_linux`, and there the headless UI tests catch most of what breaks. What only a
+# Mac shows (Metal screenshots against tests/screens/macos/, the app in a real window, macOS code) runs
+# on the Mac mini: scripts/mac/check.ts, reported on the PR as the commit status `mac-mini`.
 on:
   pull_request:
     paths:
@@ -31,60 +32,24 @@ jobs:
           manifest-path: rust/Cargo.toml
           command: check licenses bans
 
-  macos:
-    runs-on: macos-latest
-    # Pushing review screenshots to a ci/ branch needs write access; nothing else does.
-    permissions:
-      contents: write
+  ui:
+    runs-on: ubuntu-latest
     env:
-      OUT: ${{ github.workspace }}/desktop-out
+      RUSTFLAGS: --cfg captain_desktop_linux
     defaults:
       run:
         working-directory: rust
     steps:
       - uses: actions/checkout@v4
+      - run: >-
+          sudo apt-get update -qq && sudo apt-get install -y -qq
+          libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libvulkan-dev
+          mesa-vulkan-drivers fonts-noto-cjk
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
-          shared-key: desktop
+          shared-key: desktop-linux
       - run: cargo clippy -p captain-desktop --all-targets --features driver --locked -- -D warnings
-      # Unit tests, headless UI tests (#[gpui_kit::test]) and tests/screens.rs: a driver run whose
-      # Metal screenshots must match tests/screens/macos/.
-      - run: cargo test -p captain-desktop --features driver --locked
-        env:
-          CAPTAIN_DESKTOP_SCREENS_OUT: ${{ env.OUT }}/screens
-      - name: Driver end to end against the real app
-        if: ${{ !cancelled() }}
-        run: |
-          command -v ffmpeg >/dev/null || brew install ffmpeg
-          cargo build -p captain-desktop --bin captain-desktop-demo --features driver --locked
-          mkdir -p "$OUT/real" && cd "$OUT/real"
-          set +e
-          GPUI_KIT_DRIVER=stdin GPUI_KIT_DRIVER_SIZE=1024x640 \
-            "$GITHUB_WORKSPACE/rust/target/debug/captain-desktop-demo" \
-            < "$GITHUB_WORKSPACE/rust/crates/captain-desktop/tests/e2e/demo.driver" > replies.jsonl
-          status=$?
-          set -e
-          cat replies.jsonl
-          for want in '模型 → sonnet' '只重试幂等调用」：能不能和第 1 步合并？' '现在等「client 层加指数退避」做完' '已批准，开始按计划跑'; do
-            grep -qF "$want" replies.jsonl || { echo "::error::missing reply: $want"; status=1; }
-          done
-          ! grep -qF '"ok":false' replies.jsonl || { echo "::error::a driver step failed"; status=1; }
-          exit $status
-      - name: Publish screenshots and recording for review
-        # Artifacts are not reachable from the cloud sessions that build this app, so the images
-        # go to a throwaway branch per PR, overwritten on every run.
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          [ -d "$OUT" ] || exit 0
-          cd "$OUT"
-          git init -q -b screens .
-          git add -A
-          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com \
-            commit -qm "desktop screenshots for $GITHUB_SHA"
-          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
-            "screens:refs/heads/ci/desktop-screens/pr-$PR"
+      # Without `driver`, so without the two screenshot harnesses: their baselines are the Mac's.
+      - run: cargo test -p captain-desktop --locked

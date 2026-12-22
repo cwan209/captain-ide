@@ -18,6 +18,7 @@ use serde_json::Value;
 
 use super::leader_guide::leader_brief;
 use super::stuck::{clear_start_failure, raise_start_failure, start_blocked};
+use super::unsplit::left_before_split;
 use crate::domains::runs::ended_for_restart;
 use crate::domains::text::utf16_prefix;
 use crate::domains::verify::Verify;
@@ -30,7 +31,7 @@ fn finished(intent: TaskIntent) -> bool {
 }
 
 /// A run that holds or is about to hold a process.
-fn alive(r: &Run) -> bool {
+pub(super) fn alive(r: &Run) -> bool {
     r.state == RunState::Queued || r.state.is_live()
 }
 
@@ -45,7 +46,7 @@ struct State {
 #[derive(Debug)]
 pub struct Leaders {
     rt: Arc<Runtime>,
-    store: Arc<Store>,
+    pub(super) store: Arc<Store>,
     /// Set when verification runs on its own: a tree whose subtasks are all done is handed to it.
     /// Unset: the leader is asked to do it.
     verify: Option<Arc<Verify>>,
@@ -224,6 +225,7 @@ impl Leaders {
         for root in roots {
             let below = subtree(&root.task.id);
             if below.is_empty() {
+                self.end_planning(root).await?;
                 continue;
             }
             let leader = self.current_leader(root)?;
@@ -304,6 +306,7 @@ impl Leaders {
                 .await;
                 continue;
             }
+            let leader = leader.filter(|l| is_alive || !left_before_split(l, &below));
             let Some(leader) = leader else {
                 // Start only for a plan that is under way: approved and with work left.
                 if root.task.phase != TaskPhase::Approved || open.is_empty() {
@@ -665,7 +668,7 @@ impl Leaders {
         Ok(())
     }
 
-    async fn stop(&self, run_id: &str, root_id: &str) {
+    pub(super) async fn stop(&self, run_id: &str, root_id: &str) {
         // Their job is over: ending them is a normal exit, not a kill (#103 Mac mini).
         let opts = StopOptions {
             finished: true,
@@ -675,7 +678,7 @@ impl Leaders {
             Ok(_) => tracing::info!(
                 task = root_id,
                 run = run_id,
-                "leader stopped: its task is finished"
+                "leader stopped: its job is over"
             ),
             Err(err) => tracing::warn!(run = run_id, error = %err, "could not stop a leader"),
         }
