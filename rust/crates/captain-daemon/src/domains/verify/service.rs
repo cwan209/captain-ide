@@ -31,6 +31,7 @@ mod person;
 mod record;
 mod recovery;
 mod rework;
+mod withdraw;
 
 use super::in_flight::{InFlightFile, Saved};
 use super::shell::{CommandResult, Jail, JailPaths, shell_command, tmp_dirs};
@@ -141,6 +142,9 @@ struct Panel {
     started: Instant,
     /// The event log's head when the check began: a worker turn after it means it worked meanwhile.
     seq: i64,
+    /// The event log's head when the task was handed over: a status change after it withdraws the
+    /// check (withdraw.rs). Earlier than `seq` by the verify commands, and kept by a retry.
+    since: i64,
     /// Still starting the rest of the panel. Starts wait on each other (the start gate), so a fast
     /// verifier can answer before its peer exists; judging then would count one verdict as the
     /// panel's.
@@ -158,7 +162,8 @@ impl Panel {
 
 #[derive(Debug, Clone)]
 enum Flight {
-    Commands,
+    /// The verify commands, for a handover at this event (see `Panel::since`).
+    Commands(i64),
     Panel(Box<Panel>),
 }
 
@@ -178,7 +183,10 @@ enum Seen {
     Verdict(Verdict),
     LeaderAnswer(String),
     PersonAnswer(String),
-    HandedOver(String),
+    /// With the event that did it.
+    HandedOver(String, i64),
+    /// The task's status is no longer verify.
+    Moved(String),
 }
 
 #[derive(Debug)]
@@ -245,6 +253,18 @@ impl Verify {
         model: Option<&str>,
         verifiers: Option<&[String]>,
     ) -> Result<VerifyOut, CaptainError> {
+        self.verify_since(id, model, verifiers, self.log_head())
+            .await
+    }
+
+    /// Verify a task as it was handed over at event `since`.
+    async fn verify_since(
+        self: &Arc<Self>,
+        id: &str,
+        model: Option<&str>,
+        verifiers: Option<&[String]>,
+        since: i64,
+    ) -> Result<VerifyOut, CaptainError> {
         let task = self.store.query(|c| c.task_get(id))?.task.task;
         let models = verifier_models(model, verifiers, &self.model)?;
         {
@@ -255,19 +275,21 @@ impl Verify {
                     format!("task {} is already being verified", task.id),
                 ));
             }
-            st.in_flight.insert(task.id.clone(), Flight::Commands);
+            st.in_flight
+                .insert(task.id.clone(), Flight::Commands(since));
         }
         self.saved.set(
             &task.id,
             Saved {
                 models: models.clone(),
+                since: Some(since),
                 ..Saved::default()
             },
         );
-        let out = self.verify_inner(&task, models).await;
+        let out = self.verify_inner(&task, models, since).await;
         if out.is_err() || out.as_ref().is_ok_and(|o| o.verdict.is_some()) {
             let mut st = self.lock();
-            if matches!(st.in_flight.get(&task.id), Some(Flight::Commands)) {
+            if matches!(st.in_flight.get(&task.id), Some(Flight::Commands(s)) if *s == since) {
                 st.in_flight.remove(&task.id);
             }
             drop(st);
@@ -284,6 +306,7 @@ impl Verify {
         self: &Arc<Self>,
         task: &Task,
         models: Vec<String>,
+        since: i64,
     ) -> Result<VerifyOut, CaptainError> {
         self.supersede_fail_asks(&task.id)?;
         let worker = self.worker_of(&task.id)?;
@@ -317,6 +340,17 @@ impl Verify {
                 break;
             }
         }
+        // Dropped while the commands ran: the person spoke to the worker (#343), or the task's
+        // status changed.
+        self.drop_withdrawn(&task.id)?;
+        if !matches!(self.lock().in_flight.get(&task.id), Some(Flight::Commands(s)) if *s == since)
+        {
+            return Ok(VerifyOut {
+                verdict: None,
+                verifier_run_id: None,
+                verifier_run_ids: Vec::new(),
+            });
+        }
         if !commands.is_empty() {
             let failed = results.iter().find(|r| !r.ok);
             let verdict = self.record(&RecordVerdictParams {
@@ -346,14 +380,6 @@ impl Verify {
                 });
             }
         }
-        // Dropped while the commands ran: the person spoke to the worker (#343).
-        if !matches!(self.lock().in_flight.get(&task.id), Some(Flight::Commands)) {
-            return Ok(VerifyOut {
-                verdict: None,
-                verifier_run_id: None,
-                verifier_run_ids: Vec::new(),
-            });
-        }
         let mut brief = self.brief(task, base_sha.as_deref(), &commands)?;
         if let Some(b) = &base_sha {
             let found = sections(&self.worktrees, &task.id, place.path(), b).await;
@@ -363,7 +389,7 @@ impl Verify {
         }
         let judge = self.leaf_judge(task)?;
         let runs = self
-            .start_panel(&task.id, models, brief, false, judge)
+            .start_panel(&task.id, models, brief, (false, since), judge)
             .await?;
         Ok(VerifyOut {
             verdict: None,
@@ -426,17 +452,22 @@ impl Verify {
                 "ask.answered" if actor == "user" => {
                     out.push(Seen::PersonAnswer(e.entity_id.clone()));
                 }
-                // An agent handing its task over starts a verification; a person setting verify
-                // does not (they may be about to judge it themselves, or will run
-                // `capi task verify`).
-                "task.updated" if self.auto && actor.starts_with("run:") => {
+                "task.updated" => {
                     let intent = j
                         .get("payload")
                         .and_then(|p| p.get("after"))
                         .and_then(|a| a.get("intent"))
                         .and_then(Value::as_str);
-                    if intent == Some("verify") {
-                        out.push(Seen::HandedOver(e.entity_id.clone()));
+                    match intent {
+                        // An agent handing its task over starts a verification; a person setting
+                        // verify does not (they may be about to judge it themselves, or will run
+                        // `capi task verify`).
+                        Some("verify") if self.auto && actor.starts_with("run:") => {
+                            let seq = i64::try_from(e.seq).unwrap_or(i64::MAX);
+                            out.push(Seen::HandedOver(e.entity_id.clone(), seq));
+                        }
+                        Some("verify") | None => {}
+                        Some(_) => out.push(Seen::Moved(e.entity_id.clone())),
                     }
                 }
                 _ => {}
@@ -454,17 +485,8 @@ impl Verify {
                 }
                 Seen::LeaderAnswer(id) => self.after_leader_answer(&id),
                 Seen::PersonAnswer(id) => self.after_person_answer(&id).await,
-                Seen::HandedOver(task) => {
-                    if !self.lock().in_flight.contains_key(&task) {
-                        let me = Arc::clone(&self);
-                        tokio::spawn(async move {
-                            if let Err(err) = me.verify(&task, None, None).await {
-                                tracing::error!(task, error = %err, "automatic verification failed to start");
-                            }
-                        });
-                    }
-                    Ok(())
-                }
+                Seen::HandedOver(task, seq) => self.on_handover(task, seq),
+                Seen::Moved(task) => self.drop_withdrawn(&task).map(|_| ()),
             };
             if let Err(err) = res {
                 tracing::warn!(error = %err, "could not act on a verification event");
@@ -579,7 +601,12 @@ impl Verify {
     /// The whole panel has answered: check the worktree, retry once if needed, else judge.
     async fn act_on(self: &Arc<Self>, task_id: &str, flight: Panel) -> Result<(), CaptainError> {
         let place = self.worktrees.place(task_id).await?;
-        if self.worktrees.state_of(&place).await != flight.before {
+        let state = self.worktrees.state_of(&place).await;
+        // Its verifiers have answered, but the task moved on before the verdict was acted on.
+        if self.withdrawn(task_id, flight.since)? {
+            return self.note_dropped(task_id);
+        }
+        if state != flight.before {
             if self.worker_still_working(task_id, &flight).await? {
                 return Ok(());
             }
@@ -593,8 +620,14 @@ impl Verify {
                 task = task_id,
                 "a verifier changed the worktree; undone, checking again"
             );
-            self.start_panel(task_id, flight.models, flight.brief, true, None)
-                .await?;
+            self.start_panel(
+                task_id,
+                flight.models,
+                flight.brief,
+                (true, flight.since),
+                None,
+            )
+            .await?;
             return Ok(());
         }
         if !flight.silent.is_empty() && !flight.retried {
@@ -603,8 +636,14 @@ impl Verify {
                 task = task_id,
                 "verifier ended without a verdict; starting it again"
             );
-            self.start_panel(task_id, flight.models, flight.brief, true, None)
-                .await?;
+            self.start_panel(
+                task_id,
+                flight.models,
+                flight.brief,
+                (true, flight.since),
+                None,
+            )
+            .await?;
             return Ok(());
         }
         self.judged(task_id, &flight).await

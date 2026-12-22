@@ -21,7 +21,7 @@ impl Verify {
         task_id: &str,
         models: Vec<String>,
         brief: String,
-        retried: bool,
+        (retried, since): (bool, i64),
         judge: Option<Run>,
     ) -> BoxFuture<'static, Result<Vec<String>, CaptainError>> {
         let me = Arc::clone(self);
@@ -38,8 +38,10 @@ impl Verify {
                     models: models.clone(),
                     runs: Vec::new(),
                     before: Some(before.clone()),
+                    since: Some(since),
                 },
             );
+            let seq = me.log_head();
             me.lock().in_flight.insert(
                 task_id.clone(),
                 Flight::Panel(Box::new(Panel {
@@ -52,7 +54,8 @@ impl Verify {
                     before,
                     retried,
                     started: Instant::now(),
-                    seq: me.log_head(),
+                    seq,
+                    since,
                     starting: true,
                     busy: HashSet::new(),
                 })),
@@ -68,8 +71,14 @@ impl Verify {
                     Ok(run) => {
                         started.push(run.id.clone());
                         me.saved.add_run(&task_id, id, &run.id);
-                        if let Some(p) = me.panel_mut(&mut me.lock(), &task_id, id) {
-                            p.runs.push(run.id);
+                        let seated = me
+                            .panel_mut(&mut me.lock(), &task_id, id)
+                            .map(|p| p.runs.push(run.id.clone()))
+                            .is_some();
+                        if !seated {
+                            // The check was dropped while this one started: nobody else stops it.
+                            me.stop_quietly(&run.id).await;
+                            return Ok(started);
                         }
                     }
                     Err(err) if started.is_empty() => {
@@ -83,6 +92,7 @@ impl Verify {
                     }
                 }
             }
+            me.drop_withdrawn(&task_id)?;
             // Verifiers that answered while the rest were starting are judged now.
             let last = {
                 let mut st = me.lock();

@@ -1,0 +1,12 @@
+# verify-pass that holds its verdict until the test opens its gate, the file
+# $FAKE_AGENT_LOG_DIR/../gates/verify-<task id>: lets a test change the task while it is checked.
+- print: 'Reading the diff…'
+- sh: |
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    TASK=$(capi whoami --json | $J data.taskId)
+    GATE="$FAKE_AGENT_LOG_DIR/../gates/verify-$TASK"
+    i=0
+    while [ ! -e "$GATE" ] && [ $i -lt 1200 ]; do sleep 0.1; i=$((i+1)); done
+    [ -e "$GATE" ] || exit 1
+    capi verdict record --result pass --passed 2 --total 2 --summary "all 2 criteria hold" --json
+- stop: 'Verdict recorded.'

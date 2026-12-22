@@ -41,10 +41,14 @@ impl Verify {
             total: last.as_ref().and_then(|v| v.total),
             summary: format!("Accepted as is by the person. The check had found:\n{found}"),
         })?;
-        let task = self.store.query(|c| c.task_get(task_id))?.task.task;
-        if task.intent != TaskIntent::Done {
-            self.set_intent(&task, TaskIntent::Done)?;
-        }
+        // Not past work added since the check: finishing now would land the tree without it.
+        self.move_to(task_id, |c, task| {
+            Ok(if c.open_work_under(&task.id)? {
+                task.intent
+            } else {
+                TaskIntent::Done
+            })
+        })?;
         Ok(())
     }
 
@@ -127,17 +131,5 @@ impl Verify {
             }
         });
         Ok(())
-    }
-
-    pub(super) fn open_kids(&self, task_id: &str) -> Result<bool, CaptainError> {
-        Ok(self
-            .store
-            .query(captain_core::Core::task_nodes)?
-            .values()
-            .any(|n| {
-                n.task.parent_id.as_deref() == Some(task_id)
-                    && n.task.archived_at.is_none()
-                    && !matches!(n.task.intent, TaskIntent::Done | TaskIntent::Cancelled)
-            }))
     }
 }

@@ -1,0 +1,16 @@
+# commit-task that commits, then holds its turn until the test opens its gate, the file
+# $FAKE_AGENT_LOG_DIR/../gates/<task id>: a worker just finishing.
+- sh: |
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    TASK=$(capi whoami --json | $J data.taskId)
+    seq 1 30 > "$TASK.txt"
+    git add -A
+    git -c user.name=fake -c user.email=fake@example.com commit -q -m "work on $TASK"
+    GATE="$FAKE_AGENT_LOG_DIR/../gates/$TASK"
+    i=0
+    while [ ! -e "$GATE" ] && [ $i -lt 1200 ]; do sleep 0.1; i=$((i+1)); done
+    [ -e "$GATE" ] || exit 1
+    set -e
+    VERSION=$(capi task get "$TASK" --json | $J data.task.version)
+    capi task set "$TASK" --intent verify --expect-version "$VERSION" --json
+- stop: 'Committed and handed over.'
