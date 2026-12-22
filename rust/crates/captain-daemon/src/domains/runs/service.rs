@@ -32,6 +32,7 @@ mod network;
 mod popups;
 pub use network::host_of as network_host;
 mod program_status;
+mod quiet_resume;
 mod recall;
 mod records;
 mod recovery;
@@ -146,6 +147,8 @@ pub struct RunsOptions {
     pub approval_wait: Duration,
     pub reaper: ReaperLimits,
     pub resume_grace_ms: i64,
+    /// How long the scheduler holds a leader's news before sending it.
+    pub news_settle: Duration,
     pub grace: Duration,
     pub keyframe_every: Option<Duration>,
     /// Test mode: the harness's fake agent (entry script, node binary) instead of claude.

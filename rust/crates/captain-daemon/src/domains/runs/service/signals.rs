@@ -399,7 +399,7 @@ impl Runs {
 
     /// Whether the last turn ended with background work still running (§6.1). Kept in the run
     /// directory, not in memory, because the reader is the next daemon, after a crash.
-    fn note_turn_end(&self, run_id: &str, background_work: bool, at: &str) {
+    pub(super) fn note_turn_end(&self, run_id: &str, background_work: bool, at: &str) {
         let file = self.sup.run_dir(run_id).join(TURN_FILE);
         let body = serde_json::json!({ "backgroundWork": background_work, "at": at }).to_string();
         // tmp + rename: a crash mid-write must not leave half a file the next daemon can't read.
@@ -409,11 +409,20 @@ impl Runs {
         }
     }
 
+    fn last_turn(&self, run_id: &str) -> Option<Value> {
+        let text = std::fs::read_to_string(self.sup.run_dir(run_id).join(TURN_FILE)).ok()?;
+        serde_json::from_str(&text).ok()
+    }
+
     pub(super) fn had_background_work(&self, run_id: &str) -> bool {
-        std::fs::read_to_string(self.sup.run_dir(run_id).join(TURN_FILE))
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        self.last_turn(run_id)
             .and_then(|v| v.get("backgroundWork").and_then(Value::as_bool))
             .unwrap_or(false)
+    }
+
+    /// When the run's last turn ended, as the run directory has it.
+    pub(super) fn last_turn_end(&self, run_id: &str) -> Option<String> {
+        let v = self.last_turn(run_id)?;
+        v.get("at").and_then(Value::as_str).map(str::to_owned)
     }
 }

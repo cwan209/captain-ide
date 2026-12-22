@@ -1,0 +1,6 @@
+# As answers-each, but its session takes a while to come up, as a real Claude's does.
+session_start_delay_ms: 3000
+steps:
+  - repeat:
+      steps:
+        - branch: { cases: [], default: [{ stop: 'Noted.' }] }

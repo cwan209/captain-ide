@@ -23,6 +23,16 @@ use super::{
     uuid_v4, validation,
 };
 
+/// A run whose row and launch plan are made and whose process is not started yet: `queued`, so
+/// messages to it wait for its session.
+pub(super) struct Prepared {
+    pub run: Run,
+    pub task_id: Option<String>,
+    pub interactive: bool,
+    session_ref: String,
+    plan: LaunchPlan,
+}
+
 impl Runs {
     // ---- start -------------------------------------------------------------------------------
 
@@ -138,13 +148,29 @@ impl Runs {
 
     /// `restart`: this start repeats one that stopped at the trust dialog (#173); the run it
     /// replaces becomes the new run's resumedFrom, so the chains that follow resumedFrom follow it.
-    #[allow(clippy::too_many_lines)]
     pub(super) async fn start_run_as(
         &self,
         req: StartRunRequest,
         actor: &str,
         restart: Option<Restart>,
     ) -> Result<Run, CaptainError> {
+        let p = self.prepare(req, actor, restart).await?;
+        // Captain in its terminal skips the gate (V2-RUST §5): the person waits on it, and its cwd
+        // is the workspace, not a worktree whose trust another start is writing.
+        if !(p.run.role == RunRole::Captain && p.interactive) {
+            self.enter_gate(&p.run.id).await;
+        }
+        self.launch(p).await
+    }
+
+    /// Everything of a start up to its process.
+    #[allow(clippy::too_many_lines)]
+    pub(super) async fn prepare(
+        &self,
+        req: StartRunRequest,
+        actor: &str,
+        restart: Option<Restart>,
+    ) -> Result<Prepared, CaptainError> {
         let tries = restart.as_ref().map_or(1, |r| r.tries);
         let adapter_id = req
             .adapter
@@ -353,19 +379,33 @@ impl Runs {
             }
         }
 
-        // Captain in its terminal skips the gate (V2-RUST §5): the person waits on it, and its cwd
-        // is the workspace, not a worktree whose trust another start is writing.
-        if !(req.role == RunRole::Captain && req.interactive) {
-            self.enter_gate(&id).await;
-        }
-        if let Some(task) = &req.task_id {
+        Ok(Prepared {
+            run: rec.run,
+            task_id: req.task_id,
+            interactive: req.interactive,
+            session_ref,
+            plan,
+        })
+    }
+
+    /// The process of a prepared run, once it holds the start gate.
+    pub(super) async fn launch(&self, p: Prepared) -> Result<Run, CaptainError> {
+        let Prepared {
+            run,
+            task_id,
+            session_ref,
+            plan,
+            ..
+        } = p;
+        let id = run.id.clone();
+        if let Some(task) = &task_id {
             self.trust_tree(task, &plan).await;
         }
         let result = match self.sup.start(&id, &plan).await {
             Ok(r) => {
                 // Captain's terminal takes the person's keys as they come (no take-over):
                 // agent messages then wait only while a line is half typed.
-                if req.role == RunRole::Captain && plan.kind == LaunchKind::Pty {
+                if run.role == RunRole::Captain && plan.kind == LaunchKind::Pty {
                     self.sup.set_direct_input(&id, true);
                 }
                 r
@@ -396,11 +436,11 @@ impl Runs {
                 // answer and starts Captain again (`captain/service/trust_ask.rs`). This one
                 // could not: answering it restarted Captain behind Captain's back, still
                 // untrusted, and left a fresh card each time.
-                if rec.run.role == RunRole::Captain {
+                if run.role == RunRole::Captain {
                     return self.get(&id);
                 }
                 self.needs_user(
-                    &rec.run,
+                    &run,
                     NeedsUser::WorkspaceTrust,
                     format!(
                         "Claude has not been trusted in {path}. Open `claude` there once and choose \"Yes, I trust this folder\", then start the run again."
@@ -441,7 +481,7 @@ impl Runs {
     }
 
     /// Wait for the previous start, then hold the gate until this run is done starting.
-    async fn enter_gate(&self, run_id: &str) {
+    pub(super) async fn enter_gate(&self, run_id: &str) {
         let Ok(permit) = Arc::clone(&self.gate).acquire_owned().await else {
             return;
         };

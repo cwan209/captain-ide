@@ -1,0 +1,5 @@
+# Ends its turn after every message, the first one included; resumed without one, it waits.
+steps:
+  - repeat:
+      steps:
+        - branch: { cases: [], default: [{ stop: 'Noted.' }] }

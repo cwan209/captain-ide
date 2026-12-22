@@ -30,6 +30,7 @@ use crate::caller::{CallerRun, RunTokens};
 use crate::config::DaemonConfig;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::limits::Limiter;
+use crate::domains::scheduler::SchedulerConfig;
 use crate::domains::scheduler::leader_guide::leader_brief;
 use crate::run_control::{PersonTyped, RunControl, SendOutcome, StartRunRequest, StopOptions};
 use crate::runtime::{RunRegistry, Runtime};
@@ -121,6 +122,7 @@ impl RunsOptions {
             ),
             reaper: reaper::DEFAULT_REAPER_LIMITS,
             resume_grace_ms: 30_000,
+            news_settle: SchedulerConfig::from(cfg).settle,
             grace: Duration::from_secs(5),
             keyframe_every,
             fake_agent,
