@@ -71,6 +71,7 @@ mod pages {
         new_task(&mut cx, &mut run);
         connectors(&mut cx, &mut run);
         home(&mut cx, &mut run);
+        problems(&mut cx, &mut run);
 
         let failures = compare_all(&run.shots, &run.out);
         assert!(
@@ -81,23 +82,13 @@ mod pages {
         println!("pages: {} screenshots match", run.shots.len());
     }
 
-    /// Line N: ⌘N with the run-now checks, then a plan-first task in a new repo.
+    /// ⌘N: an empty box is refused under it (`newtask_ui.rs` sends one).
     fn new_task(cx: &mut HeadlessAppContext, run: &mut Run) {
         run.go(cx, Route::NewTask);
         run.shot(cx, "n-01-new-task");
-        run.line(cx, "click id:new-task-title");
-        run.line(cx, "type 记账脚本");
-        run.line(cx, "click id:mode-run");
         run.line(cx, "click id:new-task-submit");
-        run.find(cx, "id:error-repo");
-        run.find(cx, "id:error-brief");
-        run.shot(cx, "n-02-new-task-errors");
-        run.line(cx, "click id:mode-plan");
-        run.line(cx, "click id:repo-new");
-        run.line(cx, "click id:new-repo-name");
-        run.line(cx, "type ledger");
-        run.line(cx, "click id:new-task-submit");
-        assert_eq!(route(cx), Route::task("t-new"), "lands on the new task");
+        run.find(cx, "id:new-task-empty");
+        run.shot(cx, "n-02-new-task-empty");
     }
 
     /// Line N: the connectors list, then a sign-in waiting for its callback.
@@ -130,6 +121,20 @@ mod pages {
         cx.advance_clock(std::time::Duration::from_millis(800));
         cx.run_until_parked();
         run.shot(cx, "h-05-new-task-tooltip");
+    }
+
+    /// 报告问题 with the real renderer taking the picture: the box, then the list.
+    fn problems(cx: &mut HeadlessAppContext, run: &mut Run) {
+        run.go(cx, Route::Home);
+        run.line(cx, "click id:report-problem");
+        run.line(cx, "type 右边的卡片看不出要我做什么");
+        // The box fades in on the clock.
+        cx.advance_clock(std::time::Duration::from_millis(800));
+        cx.run_until_parked();
+        run.shot(cx, "p-01-report-problem");
+        run.line(cx, "key enter");
+        run.line(cx, "click id:problem-count");
+        run.label(cx, "id:problem-0", "右边的卡片看不出要我做什么");
     }
 
     fn home_data() -> Data {
@@ -192,12 +197,6 @@ mod pages {
 
     fn answer(method: &str) -> Value {
         match method {
-            "system.repos" => {
-                json!({"workspace": "/w", "workspaceIsRepo": false, "repos": ["api", "web"]})
-            }
-            "repo.create" => json!({"repo": "ledger", "path": "/w/ledger",
-                "remote": {"state": "none", "url": null, "askId": null, "error": null}}),
-            "task.create" => json!({"task": {"id": "t-new", "version": 1}}),
             "connector.list" => json!({"items": [
                 connector("jira", "connected", None),
                 connector("slack", "needs_login", None),
@@ -263,10 +262,6 @@ mod pages {
             self.line(cx, &format!("screenshot '{}'", path.display()));
             self.shots.push(name.to_owned());
         }
-    }
-
-    fn route(cx: &mut HeadlessAppContext) -> Route {
-        cx.update(|cx| nav::navigator(cx).read(cx).current().clone())
     }
 
     fn open(cx: &mut HeadlessAppContext) -> AnyWindowHandle {

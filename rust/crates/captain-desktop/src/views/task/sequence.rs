@@ -52,11 +52,11 @@ impl Sequence {
             Err(e) => call.tolerate.is_some_and(|t| e.body.message.contains(t)),
         };
         if !ok {
-            let msg = result
+            let why = result
                 .err()
-                .map_or_else(String::new, |e| e.body.message.clone());
+                .map_or_else(String::new, crate::views::problem::reason);
             self.at = self.calls.len();
-            return Step::Failed(failure(call, &msg));
+            return Step::Failed(failure(call, &why));
         }
         if !call.ok.is_empty() {
             self.notice.clone_from(&call.ok);
@@ -70,8 +70,8 @@ impl Sequence {
     }
 }
 
-/// The failure in the person's words: what was being done, then the daemon's reason.
-fn failure(call: &Call, msg: &str) -> String {
+/// The failure in the person's words: what was being done, then the reason.
+fn failure(call: &Call, why: &str) -> String {
     let what = match call.method {
         "run.stop" => t!("停不下运行", "Couldn't stop the run"),
         "run.send" => t!("消息没发出去", "Couldn't send the message"),
@@ -85,15 +85,7 @@ fn failure(call: &Call, msg: &str) -> String {
         "task.addDep" | "task.removeDep" => t!("改不了依赖", "Couldn't change the dependency"),
         _ => t!("没做成", "Didn't work"),
     };
-    // A stale write: someone (an agent, another window) changed the task since it was read.
-    // core `cas_load`: "task t_… is at version 5, not 4".
-    if msg.contains(" is at version ") {
-        return tf!(
-            "{what}：任务刚被别处改过，看一眼最新内容再试",
-            "{what}: the task was just changed elsewhere; look at the latest version and try again"
-        );
-    }
-    tf!("{what}：{msg}", "{what}: {msg}")
+    tf!("{what}：{why}", "{what}: {why}")
 }
 
 #[cfg(test)]

@@ -1,0 +1,294 @@
+//! A failed check as a card reads it (Luke 12/22: "Long and not formatted", 18 lines in one
+//! paragraph): what does not hold in a line or two, one line per criterion, and the evidence
+//! folded. The verifier writes `- [pass|fail|unchecked] …` lines since then (daemon
+//! `verify/service/findings.rs`, keep the two in step); an older paragraph is cut into its first
+//! sentence and, folded, one sentence a line.
+
+use crate::{t, tf};
+
+/// The answer that takes the result as it is (`verify/service/answers.rs`).
+pub const ACCEPT: &str = "Accept as is";
+
+/// Columns the lead and a criterion may take before they are cut (a CJK character is two).
+const LEAD: usize = 180;
+const CHECK: usize = 150;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Mark {
+    Fail,
+    Unchecked,
+    Pass,
+}
+
+impl Mark {
+    /// Its sign before the line, and the word a screen reader and a test read.
+    #[must_use]
+    pub fn sign(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Fail => ("✗", t!("没过", "Failed")),
+            Self::Unchecked => ("?", t!("没查成", "Not checked")),
+            Self::Pass => ("✓", t!("通过", "Holds")),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Check {
+    pub mark: Mark,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Report {
+    /// Nothing failed: some criteria could only not be checked.
+    pub unsure: bool,
+    /// What does not hold.
+    pub lead: String,
+    /// The score, when no line per criterion says it already.
+    pub score: Option<String>,
+    /// Failures first, then what could not be checked, then what holds.
+    pub checks: Vec<Check>,
+    /// The rest, shown on a click; empty when the card already says all.
+    pub details: String,
+}
+
+/// Reads a `verify_fail` ask's body.
+#[must_use]
+pub fn read(body: &str) -> Report {
+    if let Some(rest) = body.strip_prefix("Verifiers disagree on \"") {
+        return disagree(rest);
+    }
+    let (head, text) = match body.split_once('\n') {
+        Some((h, rest)) if h.starts_with("Verification of \"") && h.ends_with(':') => (h, rest),
+        _ => ("", body),
+    };
+    // After the title, which may hold brackets of its own.
+    let after = head.rsplit_once('"').map_or("", |(_, r)| r);
+    let score = score_in(after);
+    let text = text.trim();
+    let mut r = structured(text).unwrap_or_else(|| paragraph(text));
+    let count = |m| r.checks.iter().filter(|c| c.mark == m).count();
+    let unchecked = count(Mark::Unchecked);
+    // As strict as the daemon's `nothing_failed`: what no line accounts for may have failed.
+    r.unsure = after.trim_start().starts_with("partial")
+        && unchecked > 0
+        && count(Mark::Fail) == 0
+        && !text.contains("Goal not reached")
+        && score.is_some_and(|(p, n)| p + unchecked == n);
+    r.score = score
+        .filter(|_| r.checks.is_empty())
+        .map(|(p, n)| tf!("{n} 条完成条件里 {p} 条通过。", "{p} of {n} criteria hold."));
+    r
+}
+
+/// `(2/3)`, the first in `s`.
+fn score_in(s: &str) -> Option<(usize, usize)> {
+    s.split('(').skip(1).find_map(|p| {
+        let (a, b) = p.split_once(')')?.0.split_once('/')?;
+        Some((a.parse().ok()?, b.parse().ok()?))
+    })
+}
+
+/// `- [fail] text`; also without the dash, in capitals or bold, as models vary.
+fn check_line(line: &str) -> Option<Check> {
+    let l = line.trim_start().trim_start_matches(['-', '*', ' ']);
+    let (word, rest) = l.strip_prefix('[')?.split_once(']')?;
+    let mark = match word.to_ascii_lowercase().as_str() {
+        "fail" => Mark::Fail,
+        "unchecked" => Mark::Unchecked,
+        "pass" => Mark::Pass,
+        _ => return None,
+    };
+    let text = rest.trim_start_matches(['*', ':', ' ']).trim().to_owned();
+    Some(Check { mark, text })
+}
+
+fn structured(text: &str) -> Option<Report> {
+    let (mut lead, mut checks, mut details) = (Vec::new(), Vec::<Check>::new(), Vec::new());
+    for line in text.lines() {
+        if let Some(c) = check_line(line).filter(|_| details.is_empty()) {
+            checks.push(c);
+        } else if checks.is_empty() {
+            lead.push(line.trim());
+        } else if let Some(c) = checks
+            .last_mut()
+            .filter(|_| details.is_empty() && line.starts_with(' ') && !line.trim().is_empty())
+        {
+            // The rest of a criterion that wraps.
+            c.text = format!("{} {}", c.text, line.trim());
+        } else {
+            details.push(line);
+        }
+    }
+    if checks.is_empty() {
+        return None;
+    }
+    let lead = lead.join(" ").trim().to_owned();
+    let (short, mut cut) = clip(&lead, LEAD);
+    for c in &mut checks {
+        let (text, was_cut) = clip(&c.text, CHECK);
+        c.text = text;
+        cut |= was_cut;
+    }
+    checks.sort_by_key(|c| c.mark);
+    let details = details.join("\n");
+    let details = details.trim();
+    Some(Report {
+        lead: short,
+        checks,
+        // Something is cut above: the whole text is behind the click.
+        details: if cut {
+            text.to_owned()
+        } else {
+            details
+                .strip_prefix("Details:")
+                .unwrap_or(details)
+                .trim()
+                .to_owned()
+        },
+        ..Report::default()
+    })
+}
+
+fn paragraph(text: &str) -> Report {
+    let sentences = sentences(text);
+    let (lead, cut) = clip(sentences.first().map_or("", String::as_str), LEAD);
+    Report {
+        lead,
+        details: if cut || sentences.len() > 1 {
+            sentences.join("\n")
+        } else {
+            String::new()
+        },
+        ..Report::default()
+    }
+}
+
+/// `- <model>: <result> <score>: <summary>` for each verifier.
+fn disagree(rest: &str) -> Report {
+    let text = rest.split_once('\n').map_or("", |(_, t)| t);
+    let text = text.rsplit_once("\nDecide: ").map_or(text, |(t, _)| t);
+    let mut checks: Vec<Check> = text
+        .lines()
+        .filter_map(|l| {
+            let (model, said) = l.strip_prefix("- ")?.split_once(": ")?;
+            let head = said.split_once(": ").map_or(said, |(h, _)| h);
+            let mark = match head.split(' ').next()? {
+                "pass" => Mark::Pass,
+                "partial" | "fail" => Mark::Fail,
+                _ => return None,
+            };
+            let text = format!("{model} {}", head.split_once(' ').map_or("", |(_, s)| s));
+            Some(Check {
+                mark,
+                text: text.trim_end().to_owned(),
+            })
+        })
+        .collect();
+    checks.sort_by_key(|c| c.mark);
+    Report {
+        lead: t!("几个验收者的结论不一样。", "The verifiers disagree.").into(),
+        checks,
+        details: text.trim().to_owned(),
+        ..Report::default()
+    }
+}
+
+/// `text` within `max` columns, cut at a space when there is one; whether it was cut.
+#[must_use]
+pub fn clip(text: &str, max: usize) -> (String, bool) {
+    let mut width = 0;
+    let end = text.char_indices().find_map(|(i, c)| {
+        width += if c.is_ascii() { 1 } else { 2 };
+        (width > max).then_some(i)
+    });
+    let Some(end) = end else {
+        return (text.to_owned(), false);
+    };
+    let head = &text[..end];
+    let head = match head.rfind(' ') {
+        Some(at) if at * 3 > end * 2 => &head[..at],
+        _ => head,
+    };
+    // Not inside a bracket that never closes: a list of files is evidence.
+    let head = match head.rfind(" (") {
+        Some(at) if at * 2 > end && !head[at..].contains(')') => &head[..at],
+        _ => head,
+    };
+    (
+        format!("{}…", head.trim_end_matches([' ', ',', ';', '，'])),
+        true,
+    )
+}
+
+/// One entry a sentence; a line break ends one too. A full stop counts only before a space and a
+/// capital, so `e.g. x`, `v1.2` and `main.rs` stay whole.
+fn sentences(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let mut start = 0;
+        for (i, c) in line.char_indices() {
+            let end = i + c.len_utf8();
+            let rest = &line[end..];
+            let stop = match c {
+                '。' | '！' | '？' => true, // lang: as-is
+                '.' | '!' | '?' => rest
+                    .strip_prefix(' ')
+                    .and_then(|r| r.chars().next())
+                    .is_some_and(|n| n.is_uppercase() || !n.is_ascii()),
+                _ => false,
+            };
+            if stop {
+                out.push(line[start..end].trim().to_owned());
+                start = end;
+            }
+        }
+        out.push(line[start..].trim().to_owned());
+    }
+    out.retain(|s| !s.is_empty());
+    out
+}
+
+/// A long text on a card, folded: its start and its last sentence, where a question usually is.
+/// `None` when it is short enough to show whole.
+#[must_use]
+pub fn squeeze(text: &str) -> Option<String> {
+    const LINES: usize = 12;
+    const COLUMNS: usize = 45;
+    let tall = |s: &str| -> usize {
+        s.lines()
+            .map(|l| {
+                let w: usize = l.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum();
+                w.div_ceil(COLUMNS).max(1)
+            })
+            .sum()
+    };
+    if tall(text) <= LINES {
+        return None;
+    }
+    let mut head = String::new();
+    for line in text.lines() {
+        let room = (LINES / 2).saturating_sub(tall(&head));
+        if room == 0 {
+            break;
+        }
+        if !head.is_empty() {
+            head.push('\n');
+        }
+        head.push_str(&clip(line, room * COLUMNS).0);
+    }
+    let last = sentences(text).pop().unwrap_or_default();
+    let (last, _) = clip(&last, 4 * COLUMNS);
+    Some(format!(
+        "{}\n{last}",
+        if head.ends_with('…') {
+            head
+        } else {
+            format!("{head}\n…")
+        }
+    ))
+}
+
+#[cfg(test)]
+#[path = "verdict_tests.rs"]
+mod tests;

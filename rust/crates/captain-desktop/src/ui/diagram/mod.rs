@@ -1,12 +1,20 @@
-//! Diagrams drawn from Mermaid flowchart blocks (plan page; Captain chat can reuse it): `parse`
+//! Diagrams drawn from Mermaid blocks (plan page, Captain's chat). Flowcharts: `parse`
 //! reads the text, `layout` places one level of boxes and lines, `compound` nests groups (all
-//! platform-free, so Linux CI tests them); `view` draws them in a Markdown document.
+//! platform-free, so Linux CI tests them); `view` draws them in a Markdown document. Sequence
+//! diagrams have the same three parts: `sequence`, `sequence_layout`, `sequence_view`. `fit` shrinks either into a narrow
+//! panel.
 
 mod compound;
 mod finish;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod fit;
 pub mod layout;
 pub use compound::layout;
 pub mod parse;
+pub mod sequence;
+pub mod sequence_layout;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod sequence_view;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod view;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]

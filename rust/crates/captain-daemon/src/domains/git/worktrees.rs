@@ -77,7 +77,9 @@ impl TaskPlace {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DirtyDir {
+    pub task_id: String,
     pub path: String,
     pub files: Vec<String>,
 }
@@ -91,6 +93,9 @@ pub struct SubtreeWorktrees {
     pub repo: Option<String>,
     /// Live worktrees with uncommitted or untracked files.
     pub dirty: Vec<DirtyDir>,
+    /// Archived tasks' uncommitted work, kept by the archive; and the (repository, task) of each.
+    pub saved: Vec<DirtyDir>,
+    pub saved_refs: Vec<(String, String)>,
     /// Task branches that still exist, split by whether the default branch contains them.
     pub merged: Vec<String>,
     pub unmerged: Vec<String>,
@@ -546,6 +551,7 @@ impl Worktrees {
         };
         self.store()
             .command_as("system", |c, ctx| c.worktree_record(ctx, &p))?;
+        self.bring_back(task_id, Path::new(&path), repo_p).await;
         self.prepare(task_id, Path::new(&path), repo_p, &base_sha)
             .await;
         tracing::info!(task_id, path, branch, base_sha, "worktree ready");
@@ -565,9 +571,13 @@ impl Worktrees {
             .map_or(IntegrationMode::Tree, |f| f())
     }
 
-    /// Where a new task branch starts: its parent's branch with finished siblings merged in.
+    /// Where a new task branch starts: its parent's branch with finished siblings merged in, or
+    /// where its own PR starts (`pr_units.rs`).
     async fn cut_point(&self, repo: &str, task_id: &str) -> Result<String, CaptainError> {
         let task = self.task(task_id)?;
+        if let Some(cut) = self.unit_cut(Path::new(repo), &task).await? {
+            return Ok(cut);
+        }
         let Some(parent_id) = task
             .parent_id
             .filter(|_| self.mode() == IntegrationMode::Tree)
@@ -630,8 +640,10 @@ mod language;
 mod merge;
 pub use merge::CatchUp;
 mod pin;
+mod pr_units;
 mod prepare;
 mod repos;
+mod saved;
 mod scan;
 mod state;
 

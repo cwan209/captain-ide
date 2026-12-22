@@ -10,7 +10,11 @@ use captain_core::{Ask, AskKind, AskListParams, AskState, Core};
 use captain_protocol::CaptainError;
 
 use crate::domains::policies::typed_input::{RELAY_MARK, TYPED_MARK};
+use crate::domains::subscriptions::pr_links::prs_in;
 use crate::domains::text::clip;
+
+/// How `task.openPr` notes a PR it opened.
+const OPENED_PR: &str = "note: PR attached (opened by its worker";
 
 /// The task's own evidence lines, and the person's words to the agents of its tree.
 pub(super) struct Notes {
@@ -20,6 +24,8 @@ pub(super) struct Notes {
     pub refused: Vec<String>,
     /// Commands the person allowed to run outside the sandbox.
     pub allowed: Vec<String>,
+    /// PRs the daemon opened from the task's branch while it was worked on (`task.openPr`).
+    pub prs: Vec<String>,
 }
 
 pub(super) fn notes(c: &Core, task_id: &str) -> Result<Notes, CaptainError> {
@@ -32,6 +38,7 @@ pub(super) fn notes(c: &Core, task_id: &str) -> Result<Notes, CaptainError> {
     let mut person = Vec::new();
     let mut refused = Vec::new();
     let mut allowed = Vec::new();
+    let mut prs = Vec::new();
     for node in &tree.nodes {
         let t = &node.task;
         let own = t.id == task_id;
@@ -43,6 +50,8 @@ pub(super) fn notes(c: &Core, task_id: &str) -> Result<Notes, CaptainError> {
         for text in logged(c, &t.id)? {
             if let Some(e) = text.strip_prefix("evidence:").filter(|_| own) {
                 evidence.push(format!("- {}", e.trim()));
+            } else if let Some(pr) = text.strip_prefix(OPENED_PR).filter(|_| own) {
+                prs.extend(prs_in(pr).into_iter().map(|(_, url)| url));
             } else if let Some(n) = text.strip_prefix("note: ")
                 && (n.starts_with(TYPED_MARK) || n.starts_with(RELAY_MARK))
             {
@@ -63,6 +72,7 @@ pub(super) fn notes(c: &Core, task_id: &str) -> Result<Notes, CaptainError> {
         person,
         refused,
         allowed,
+        prs,
     })
 }
 
@@ -107,20 +117,31 @@ fn answered(c: &Core, task_id: &str) -> Result<Vec<Ask>, CaptainError> {
         .collect())
 }
 
-/// Questions an agent asked that the person answered in words.
+/// Questions an agent asked, and failed checks, that the person answered in words. Without the
+/// second the check they answered ran again without their answer and failed the same way (#578).
 fn answers(asks: &[Ask]) -> Vec<String> {
     asks.iter()
-        .filter(|a| matches!(a.kind, AskKind::Question | AskKind::Stuck))
+        .filter(|a| {
+            matches!(
+                a.kind,
+                AskKind::Question | AskKind::Stuck | AskKind::VerifyFail
+            )
+        })
         .filter_map(|a| {
             let answer = a
                 .answer
                 .as_deref()
                 .map(one_line)
                 .filter(|s| !s.is_empty())?;
-            Some(format!(
-                "an agent asked: {} The person answered: {answer}",
-                one_line(&a.body)
-            ))
+            let body = one_line(&a.body);
+            Some(if a.kind == AskKind::VerifyFail {
+                format!(
+                    "an earlier check reported: {} The person answered: {answer}",
+                    clip(&body, 600)
+                )
+            } else {
+                format!("an agent asked: {body} The person answered: {answer}")
+            })
         })
         .collect()
 }
@@ -281,6 +302,10 @@ mod tests {
         let b = brief(&h, &t);
         assert!(b.contains("is not the work's failure"), "{b}");
         assert!(b.contains("never estimate its result by hand"), "{b}");
+        // Nor is a failure that was there before the change, once shown (Luke 12/22).
+        assert!(b.contains("`git diff --name-only abc`"), "{b}");
+        assert!(b.contains("When you did not show it"), "{b}");
+        assert!(b.contains("- [unchecked] <the criterion"), "{b}");
     }
 
     /// Luke 12/21: "free disk space" passed though the sandbox had stopped every command, because
@@ -331,6 +356,29 @@ mod tests {
         assert!(
             b.contains("not a way around it:\n  - Bash: ⚠ OUTSIDE SANDBOX · rm -rf /tmp/old"),
             "{b}"
+        );
+    }
+
+    /// Luke 12/22: `gh` failed in the verifier's sandbox and it took the PR for missing.
+    #[tokio::test]
+    async fn the_brief_names_the_pr_the_daemon_opened() {
+        let h = Harness::new(true).await;
+        let t = task(&h, None).await;
+        assert!(!brief(&h, &t).contains("pull request"), "auto PR is off");
+        for why in ["opened by its worker, draft", "named by its agent"] {
+            let n = if why.starts_with("opened") { 7 } else { 8 };
+            let text = format!("PR attached ({why}): https://github.com/a/b/pull/{n}");
+            h.ok("task.log", json!({"id": t, "kind": "note", "text": text}))
+                .await;
+        }
+        let b = brief(&h, &t);
+        assert!(
+            b.contains("so it exists: https://github.com/a/b/pull/7."),
+            "{b}"
+        );
+        assert!(
+            !b.contains("pull/8"),
+            "an agent's own claim is no proof: {b}"
         );
     }
 }

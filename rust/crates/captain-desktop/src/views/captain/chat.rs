@@ -2,11 +2,12 @@
 //! answered, from `captain.history`. Captain's terminal also shows its skill text, the English
 //! frames around worker messages and every tool call; those stay in the terminal view.
 
+use super::quiet::Quiet;
 use crate::store::model::Data;
 use crate::{t, tf};
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,16 +108,16 @@ struct Page {
 }
 
 #[derive(Deserialize)]
-struct Item {
+pub(super) struct Item {
     #[serde(default)]
     id: String,
-    origin: String,
-    kind: String,
-    body: String,
+    pub(super) origin: String,
+    pub(super) kind: String,
+    pub(super) body: String,
     #[serde(rename = "createdAt", default)]
     created_at: String,
     #[serde(default, rename = "turnId")]
-    turn_id: String,
+    pub(super) turn_id: String,
 }
 
 /// The conversation in `captain.history`'s answer, oldest first, as the daemon sends a page
@@ -136,14 +137,7 @@ pub fn lines(history: &Value) -> Vec<Line> {
             Some((id.to_owned(), outcome == "stopped"))
         })
         .collect();
-    // Turns on a worker's or the daemon's news in which Captain told the person something with
-    // `capi captain say`: its closing reply there repeats it (Luke 12/22: "repeated").
-    let said: HashSet<String> = page
-        .items
-        .iter()
-        .filter(|i| i.origin == "captain_say")
-        .map(|i| i.turn_id.clone())
-        .collect();
+    let quiet = Quiet::read(&page.items);
     page.items
         .into_iter()
         .filter_map(|i| {
@@ -152,21 +146,17 @@ pub fn lines(history: &Value) -> Vec<Line> {
             if recalled == Some(false) {
                 return None;
             }
-            let who = match (i.origin.as_str(), i.kind.as_str()) {
+            let (who, body) = match (i.origin.as_str(), i.kind.as_str()) {
                 // Only the person's own words: workers and the daemon write to Captain too.
-                ("user", "user_text") => Who::You,
-                // Its prompt has Captain answer a status notice it need not act on with a bare
-                // "ok" (to end the turn); that says nothing to the person (Mac mini 12/21).
-                (o, "assistant_text") if o != "user" && is_bare_ok(&i.body) => return None,
-                ("agent" | "system", "assistant_text") if said.contains(&i.turn_id) => return None,
-                // Captain's answers, also to a worker's news: that is what it tells the person.
-                (_, "assistant_text") => Who::Captain,
+                ("user", "user_text") => (Who::You, i.body.trim()),
+                // Captain's answers, also to a worker's news when they say something.
+                (_, "assistant_text") => (Who::Captain, quiet.shown(&i)?),
                 _ => return None,
             };
-            let text = answer_line(i.body.trim());
+            let text = answer_line(body);
             let sent = if recalled.is_some() {
                 Sent::Stopped
-            } else if who == Who::You && text != i.body.trim() {
+            } else if who == Who::You && text != body {
                 Sent::Answer
             } else {
                 Sent::Plain
@@ -208,7 +198,7 @@ pub fn last_step(history: &Value) -> Option<String> {
     let body = last.body.lines().next()?.trim();
     // What it just said stands in the bubble above already.
     let shows = last.kind == "tool_call" && !body.is_empty() && !body.contains("capi captain say");
-    shows.then(|| short_step(body))
+    shows.then(|| in_words(&short_step(body)))
 }
 
 /// What stands in Captain's empty bubble. A bare "Thinking…" for minutes read as stuck (Luke
@@ -251,9 +241,32 @@ fn short_step(step: &str) -> String {
         .join(" ")
 }
 
-fn is_bare_ok(body: &str) -> bool {
-    let t = body.trim().trim_end_matches(['.', '。', '!', '！']);
-    t.eq_ignore_ascii_case("ok") || t == "好" // lang: as-is
+/// A tool call as the person would say it: `Bash: capi whoami --json` is Captain looking at its own
+/// tasks, and the tools' names are Claude's.
+fn in_words(step: &str) -> String {
+    let Some((tool, what)) = step.split_once(": ") else {
+        return step.to_owned();
+    };
+    if let Some(capi) = what.strip_prefix("capi ").filter(|_| tool == "Bash") {
+        let mut words = capi.split_whitespace();
+        return match (words.next(), words.next()) {
+            (Some("task"), Some("create" | "new" | "add")) => t!("建任务", "created a task"),
+            (Some("task"), Some("update" | "set" | "move")) => t!("改任务", "changed a task"),
+            (Some("plan"), Some("show" | "get")) => t!("看计划", "read the plan"),
+            (Some("plan"), _) => t!("改计划", "worked on the plan"),
+            (Some("wiki" | "artifact"), _) => t!("查资料库", "looked in the library"),
+            _ => t!("查看任务情况", "looked at the tasks"),
+        }
+        .to_owned();
+    }
+    match tool {
+        "Bash" => tf!("运行 {what}", "ran {what}"),
+        "Read" => tf!("读 {what}", "read {what}"),
+        "Edit" | "Write" => tf!("改 {what}", "edited {what}"),
+        "Grep" | "Glob" => tf!("搜索 {what}", "searched for {what}"),
+        "WebFetch" | "WebSearch" => tf!("上网查 {what}", "looked up {what}"),
+        _ => step.to_owned(),
+    }
 }
 
 /// The daemon hands the person's click on a Captain ask to Captain as "Answer to your question
@@ -265,9 +278,14 @@ fn answer_line(body: &str) -> String {
         .and_then(|rest| rest.split_once(":\n"))
         .filter(|(id, _)| id.starts_with("a_") && !id.contains(char::is_whitespace))
         .map(|(_, answer)| answer.trim());
-    match answer {
-        Some(a) => tf!("回答你的问题：{}", "Answer to your question: {}", a),
-        None => body.to_owned(),
+    let Some(answer) = answer else {
+        return body.to_owned();
+    };
+    // Since 12/22 the daemon quotes the question on the first line: the card is gone by now, so
+    // the quote is what says what this answers.
+    match answer.split_once('\n') {
+        Some((asked, a)) if asked.starts_with("> ") => format!("{asked}\n\n{}", a.trim()),
+        _ => tf!("回答你的问题：{}", "Answer to your question: {}", answer),
     }
 }
 
@@ -354,6 +372,7 @@ mod tests {
             item("agent", "user_text", "Another Claude session sent a message: [agent] Run r_1 ended"),
             item("agent", "assistant_text", "好的，我去看一下 worker 的结果。"),
             item("user", "user_text", "Answer to your question a_01a2:\nPython"),
+            item("user", "user_text", "Answer to your question a_01a3:\n> Which database?\nSQLite"),
             item("agent", "assistant_text", "ok"),
             item("system", "assistant_text", " OK. "),
             item("user", "assistant_text", "ok"),
@@ -366,6 +385,7 @@ mod tests {
                 (Who::Captain, "我是 Captain，负责拆任务。".to_owned()),
                 (Who::Captain, "好的，我去看一下 worker 的结果。".to_owned()),
                 (Who::You, "回答你的问题：Python".to_owned()),
+                (Who::You, "> Which database?\n\nSQLite".to_owned()),
                 (Who::Captain, "ok".to_owned()),
             ]
         );
@@ -442,17 +462,22 @@ mod tests {
         let ask = ("user_text", "disk is full");
         let (a, b) = (("tool_call", "Bash: ls"), ("tool_call", "Read: a.md\nx"));
         let step = |rows: &[(&str, &str)]| last_step(&page(rows));
-        assert_eq!(step(&[ask, a, b]), Some("Read: a.md".to_owned()));
-        assert_eq!(step(&[ask, a, ("event", "x")]), Some("Bash: ls".to_owned()));
+        assert_eq!(step(&[ask, a, b]), Some("读 a.md".to_owned()));
+        assert_eq!(step(&[ask, a, ("event", "x")]), Some("运行 ls".to_owned()));
         assert_eq!(step(&[ask, a, ("assistant_text", "done")]), None);
         assert_eq!(step(&[a, ask]), None);
         assert_eq!(last_step(&json!({"oops": 1})), None);
         let long = ("tool_call", "Read: /Users/a/b/repo/src/main.rs");
-        assert_eq!(step(&[ask, long]), Some("Read: …/src/main.rs".to_owned()));
+        assert_eq!(step(&[ask, long]), Some("读 …/src/main.rs".to_owned()));
         let web = ("tool_call", "Bash: ls https://x.y/a/b/c src/a/b/c");
-        assert_eq!(step(&[ask, web]), Some(web.1.to_owned()));
+        assert_eq!(
+            step(&[ask, web]),
+            Some("运行 ls https://x.y/a/b/c src/a/b/c".to_owned())
+        );
         let say = ("tool_call", "Bash: capi captain say 'done'");
         assert_eq!(step(&[ask, say]), None);
+        let capi = ("tool_call", "Bash: capi whoami --json");
+        assert_eq!(step(&[ask, capi]), Some("查看任务情况".to_owned()));
     }
 
     #[test]

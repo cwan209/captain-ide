@@ -142,6 +142,26 @@ fn keys_answer_the_current_card_and_allow_needs_two_presses(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn a_sentence_typed_at_the_cards_answers_nothing(cx: &mut TestAppContext) {
+    let app = open(cx, support::sample());
+    app.window(cx, |w, cx| w.click("ask-a_1", cx));
+    for key in [
+        "y", "e", "s", "space", "n", "o", "t", "space", "y", "e", "t",
+    ] {
+        app.window(cx, |w, cx| w.press(key, cx));
+    }
+    assert!(app.calls(cx).is_empty());
+    app.window(cx, |w, _| assert!(w.try_find("ask-a_1-input").is_none()));
+}
+
+#[gpui_kit::test]
+fn a_double_click_answers_once(cx: &mut TestAppContext) {
+    let app = open(cx, support::sample());
+    app.window(cx, |w, cx| w.double_click("ask-a_1-0", cx));
+    assert_eq!(app.calls(cx).len(), 1);
+}
+
+#[gpui_kit::test]
 fn a_multiple_choice_question_shows_its_text_and_opens_the_terminal(cx: &mut TestAppContext) {
     let mut data = support::sample();
     data.loose_asks = vec![Ask {
@@ -221,5 +241,43 @@ fn stopping_a_worker_that_did_not_hand_over_is_confirmed_and_closes_the_card(
     assert_eq!(
         (calls[1].method.as_str(), &calls[1].params),
         ("ask.dismiss", &json!({"id": "a_h"}))
+    );
+}
+
+/// Luke 12/22: "Long and not formatted". The title is whole, the evidence waits for a click.
+#[gpui_kit::test]
+fn a_failed_check_reads_line_by_line_and_unfolds(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    data.loose_asks = vec![Ask {
+        id: "a_v".into(),
+        task_id: Some("t_a".into()),
+        kind: "verify_fail".into(),
+        body: "Verification of \"加重试\" partial (1/2):\n重试没有上限。\n- [pass] 失败会重试\n- [fail] 最多三次：一直重试\nDetails: retry.rs 里没有计数".into(),
+        options: vec!["Accept as is".into()],
+        state: "open".into(),
+        ..Ask::default()
+    }];
+    let app = open(cx, data);
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("ask-a_v-title").label(), Some("加重试"));
+        assert_eq!(
+            w.find("ask-a_v-check-0").label(),
+            Some("没过: 最多三次：一直重试")
+        );
+        assert_eq!(w.find("ask-a_v-check-1").label(), Some("通过: 失败会重试"));
+        assert!(w.try_find("ask-a_v-details").is_none());
+    });
+    app.window(cx, |w, cx| w.click("ask-a_v-more", cx));
+    app.window(cx, |w, _| {
+        assert_eq!(
+            w.find("ask-a_v-details").label(),
+            Some("retry.rs 里没有计数")
+        );
+    });
+    app.window(cx, |w, cx| w.click("ask-a_v-0", cx));
+    let calls = app.calls(cx);
+    assert_eq!(
+        (calls[0].method.as_str(), &calls[0].params),
+        ("ask.answer", &json!({"id": "a_v", "text": "Accept as is"}))
     );
 }

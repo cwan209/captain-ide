@@ -395,7 +395,7 @@ pub fn plan_facts(n: &PlanNode, from_tree: &Inherited, default_model: Option<&st
             "batch {}{}",
             w + 1,
             if n.on_critical_path {
-                t!(" · 关键", " · critical")
+                t!(" · 关键路径", " · critical path")
             } else {
                 ""
             }

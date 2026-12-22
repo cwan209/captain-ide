@@ -5,6 +5,8 @@
 
 pub mod app;
 pub mod demo;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod problems;
 pub mod store;
 pub mod term;
 pub mod ui;

@@ -12,6 +12,9 @@ pub mod home;
 pub mod library;
 pub mod newtask;
 pub mod plan;
+pub mod problem;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod problems;
 pub mod report;
 pub mod settings;
 pub mod sidebar;

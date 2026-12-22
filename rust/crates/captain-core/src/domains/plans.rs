@@ -176,6 +176,12 @@ pub fn plan_markdown(
         return (format!("{}\n", o.lines.join("\n")), o.sections);
     }
     o.push(&["", "## Tasks"]);
+    if root.task.pr_per_subtask == Some(true) {
+        o.push(&[
+            "",
+            "_Pull requests: one draft PR per task below, each based on the task it comes after, or on the default branch. The plan as a whole opens no PR._",
+        ]);
+    }
 
     fn walk(
         o: &mut Out,

@@ -83,6 +83,6 @@ fn a_no_repo_tree_says_which_directory_goes() {
     );
     assert_eq!(
         s,
-        "会删掉 1 个任务（无仓库，目录 /tmp/x）、0 个 run 和它们的日志；注意：1 个工作区有未提交改动，2 个 PR 还开着"
+        "会删掉 1 个任务（无仓库，目录 /tmp/x）、0 个 run 和它们的日志；注意：1 个任务有没提交的改动，会一起删掉，2 个 PR 还开着"
     );
 }

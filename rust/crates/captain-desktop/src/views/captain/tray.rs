@@ -7,8 +7,8 @@ use captain_client::Env;
 use gpui_kit::component::{Sizable as _, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    ClipboardEntry, ClipboardItem, ObjectFit, PathPromptOptions, SharedString, TestSupportExt as _,
-    Window, div, img, px,
+    App, ClipboardEntry, ClipboardItem, DragMoveEvent, ExternalPaths, InputEvent as _, ObjectFit,
+    PathPromptOptions, SharedString, TestSupportExt as _, Window, div, img, px,
 };
 
 use super::attach::{self, Saved, Source};
@@ -31,6 +31,19 @@ impl Item {
             image,
             fresh,
         }
+    }
+}
+
+/// Makes a file dragged in from another app count as mouse input. gpui 0.3 leaves the window in
+/// keyboard mode when a key was its last input (typing, then ⌘Tab to Finder); nothing counts as
+/// hovered in that mode, so the drop would be lost without a word. A plain mouse move at the same
+/// place ends it.
+pub fn wake_mouse(e: &DragMoveEvent<ExternalPaths>, window: &mut Window, cx: &mut App) {
+    if window.last_input_was_keyboard() {
+        let moved = e.event.clone();
+        window.defer(cx, move |window, cx| {
+            window.dispatch_event(moved.to_platform_input(), cx);
+        });
     }
 }
 

@@ -1,5 +1,5 @@
 {
-  "protocol": "1.39.0",
+  "protocol": "1.41.0",
   "methods": {
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
@@ -744,6 +744,14 @@
       "summary": "Re-parent or reorder a task. The daemon computes ord.",
       "examples": [
         "capi task move t_9c1d t_7f3a --expect-version 3"
+      ],
+      "hidden": false
+    },
+    "task.openPr": {
+      "summary": "Push a top-level task's branch and open a draft PR from it, or push new commits to the PR it already has. Runs in the daemon with the person's git and gh logins, so an agent needs neither in its sandbox. A worker may do this for its own task only.",
+      "examples": [
+        "capi task pr t_9c1d --title \"Add login page\" --body-file /tmp/pr.md",
+        "capi task pr t_9c1d"
       ],
       "hidden": false
     },

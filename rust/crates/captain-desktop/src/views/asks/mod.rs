@@ -4,9 +4,14 @@
 pub mod card;
 pub mod daemon_text;
 pub mod keys;
+pub mod verdict;
 pub mod wording;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod body;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod page;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod texts;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod view;

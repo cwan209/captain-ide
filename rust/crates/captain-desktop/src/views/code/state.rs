@@ -51,7 +51,8 @@ impl CodeState {
                 plain.then(|| tree_call(task_id))
             }
             Err(e) => {
-                self.failed.insert(task_id.to_owned(), e.body.message);
+                self.failed
+                    .insert(task_id.to_owned(), crate::views::problem::reason(&e));
                 None
             }
         }
@@ -63,7 +64,8 @@ impl CodeState {
                 self.plain.insert(task_id.to_owned(), t);
             }
             Err(e) => {
-                self.failed.insert(task_id.to_owned(), e.body.message);
+                self.failed
+                    .insert(task_id.to_owned(), crate::views::problem::reason(&e));
             }
         }
     }

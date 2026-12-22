@@ -16,15 +16,18 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Entity, ObjectFit, SharedString, TestSupportExt as _, base::text::TextView,
+    AnyElement, App, Entity, ObjectFit, SharedString, StyleRefinement, TestSupportExt as _,
+    base::text::{TextView, TextViewStyle, editor_host::RenderContext},
     div, img, px, relative,
 };
 
 use super::attach::{self, Saved};
 use super::chat::{self, Line, Who};
+use super::quote::{self, OnQuote};
 use super::recall::Recall;
 use super::rich;
 use super::run_block::{self, OnRun};
+use crate::ui::diagram::with_diagrams;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
@@ -46,6 +49,7 @@ pub fn conversation(
     shown: &[&(Line, Entity<TextViewState>)],
     thinking: Option<&Thinking>,
     back: &Recall<'_>,
+    on_quote: &OnQuote,
     on_run: &OnRun,
     on_link: &OnLink,
     cx: &App,
@@ -53,10 +57,14 @@ pub fn conversation(
     let now = now_secs();
     let mut groups: Vec<(Who, Vec<AnyElement>)> = Vec::new();
     for (i, (line, md)) in shown.iter().map(|m| (&m.0, &m.1)).enumerate() {
+        // The person's message on its way has no time yet: it is now.
+        let at = line.at.unwrap_or(now);
+        let quote = quote::button(i, line, hover_group(i), on_quote, cx);
+        let foot = foot(line.who, stamp(i, at, now, cx), quote);
         let bubble = v_flex()
             .w_full()
             .gap_1()
-            .child(message(i, line, md, now, on_run, on_link, cx))
+            .child(message(i, line, md, foot, on_run, on_link, cx))
             .children(back.under(i, line, cx))
             .into_any_element();
         match groups.last_mut() {
@@ -104,25 +112,42 @@ fn group(who: Who, items: Vec<AnyElement>, cx: &App) -> AnyElement {
 
 /// When a message was sent, under its bubble: the wait between a question and its answer is
 /// what the person looks for (Luke 12/21 "Add a timestamp to the messages").
-fn time(i: usize, who: Who, at: i64, now: i64, cx: &App) -> AnyElement {
+fn stamp(i: usize, at: i64, now: i64, cx: &App) -> AnyElement {
     let short = chat::stamp(at, now);
     let full = SharedString::from(chat::full_stamp(at));
-    h_flex()
-        .w_full()
-        .px_1()
-        .when(who == Who::You, Styled::justify_end)
-        .child(
-            div()
-                .id(SharedString::from(format!("captain-time-{i}")))
-                .test_support()
-                .aria_label(SharedString::from(short.clone()))
-                .text_xs()
-                .text_color(Tone::Muted.hsla(cx))
-                .opacity(0.8)
-                .child(short)
-                .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx)),
-        )
+    div()
+        .id(SharedString::from(format!("captain-time-{i}")))
+        .test_support()
+        .aria_label(SharedString::from(short.clone()))
+        .text_xs()
+        .text_color(Tone::Muted.hsla(cx))
+        .opacity(0.8)
+        .child(short)
+        .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
         .into_any_element()
+}
+
+/// The pointer anywhere on message `i` shows its 引用.
+fn hover_group(i: usize) -> SharedString {
+    SharedString::from(format!("captain-msg-group-{i}"))
+}
+
+/// The theme's quote line is its border colour, near black on a dark bubble (Mac mini 12/22).
+fn text_style(cx: &App) -> TextViewStyle {
+    RenderContext::from_app(cx)
+        .style()
+        .clone()
+        .with_blockquote_style(StyleRefinement::default().border_color(Tone::Muted.hsla(cx)))
+}
+
+/// Under a bubble: its time at the sender's edge, 引用 next to it.
+fn foot(who: Who, time: AnyElement, quote: AnyElement) -> AnyElement {
+    let row = h_flex().w_full().px_1().pt_1().gap_2();
+    match who {
+        Who::You => row.justify_end().child(quote).child(time),
+        Who::Captain => row.child(time).child(quote),
+    }
+    .into_any_element()
 }
 
 fn now_secs() -> i64 {
@@ -147,19 +172,18 @@ fn message(
     i: usize,
     line: &Line,
     md: &Entity<TextViewState>,
-    now: i64,
+    foot: AnyElement,
     on_run: &OnRun,
     on_link: &OnLink,
     cx: &App,
 ) -> AnyElement {
     let (variant, content) = surface(line.who, cx);
-    // The person's message on its way has no time yet: it is now.
-    let at = line.at.unwrap_or(now);
     let on_link = Arc::clone(on_link);
     let (words, images) = attach::pictures(&line.text);
     div()
         .id(SharedString::from(format!("captain-msg-{i}")))
         .test_support()
+        .group(hover_group(i))
         .aria_label(SharedString::from(tf!(
             "{}：{}",
             "{}: {}",
@@ -181,10 +205,11 @@ fn message(
                 .when(!words.is_empty(), |b| {
                     b.child(
                         TextView::new(md)
-                            .markdown_extensions(run_block::extend(
+                            .style(text_style(cx))
+                            .markdown_extensions(with_diagrams(run_block::extend(
                                 rich::extensions(),
                                 Arc::clone(on_run),
-                            ))
+                            )))
                             .image_source(rich::image_source)
                             .on_link_click(move |url, ev, _, cx| {
                                 if !ev.is_right_click() {
@@ -200,7 +225,7 @@ fn message(
                         .map(|(n, image)| picture(&format!("captain-pic-{i}-{n}"), image)),
                 ),
         )
-        .child(time(i, line.who, at, now, cx))
+        .child(foot)
         .into_any_element()
 }
 
@@ -276,7 +301,7 @@ fn placeholder(thinking: &Thinking, cx: &App) -> AnyElement {
                         ),
                 )
                 .children(thinking.step.clone().map(|step| {
-                    let label = SharedString::from(tf!("刚做完：{}", "Just did: {}", step));
+                    let label = SharedString::from(tf!("刚才：{}", "Just now: {}", step));
                     div()
                         .id("captain-step")
                         .test_support()

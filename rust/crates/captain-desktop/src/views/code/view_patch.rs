@@ -6,6 +6,7 @@ use std::sync::Arc;
 use gpui_kit::component::diff::{DiffFile, DiffState};
 use gpui_kit::prelude::*;
 
+use super::super::grammars::with_languages;
 use super::super::model::{DiffResult, diff_call, parse};
 use super::super::patches::{Sig, sig_in};
 use super::{BUILT_MAX, CodeView, Shown};
@@ -41,7 +42,10 @@ impl CodeView {
             entry.2
         } else {
             match DiffFile::parse(&text) {
-                Ok(files) => cx.new(|cx| DiffState::new(files, cx).with_mode(mode)),
+                Ok(files) => {
+                    let files = with_languages(files);
+                    cx.new(|cx| DiffState::new(files, cx).with_mode(mode))
+                }
                 Err(e) => {
                     self.shown = Shown::Error(
                         tf!(
