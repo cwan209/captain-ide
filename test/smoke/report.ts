@@ -7,8 +7,6 @@ import type { VerifyOutcome } from './verify.ts';
 
 const run = promisify(execFile);
 const REPO = 'cwan209/captain-ide';
-const ISSUE_TITLE = 'Smoke test failing on the Mac mini';
-const ISSUE_LABEL = 'smoke-test';
 
 const ICON = { pass: '✅', fail: '❌', skip: '⏭️', unclear: '❔' } as const;
 
@@ -78,56 +76,54 @@ export function writeReport(dir: string, r: ReportInput): string {
   return md;
 }
 
-const gh = async (args: readonly string[]) =>
-  (await run('gh', [...args], { timeout: 60_000 })).stdout;
+/** The steps that did not pass, or that only the verifier refused. */
+export function redSteps(steps: readonly StepResult[]): string {
+  const ids = (status: string) => steps.filter((s) => s.status === status).map((s) => s.id);
+  const failed = ids('fail');
+  const skipped = ids('skip').length;
+  return (
+    (failed.join(', ') || 'the verifier disagreed') +
+    (skipped > 0 ? ` (${String(skipped)} steps not run)` : '')
+  );
+}
+
+/** GitHub takes 65535 characters for all inputs, and as much for an issue. */
+const MAX_REPORT = 50_000;
 
 /**
- * One open issue tracks a failing streak: the first failure opens it, later failures comment, the
- * first pass after them comments and closes it. Screenshots stay on the machine (path in the text).
+ * Hand the result to .github/workflows/nightly-smoke.yml, which opens, updates or closes the
+ * `smoke-test` issue. Not from here: an issue under the person's own login notifies nobody (#202).
+ * Screenshots stay on the machine (path in the text).
  */
-export async function reportIssue(r: {
+export async function sendResult(r: {
   ok: boolean;
   reportDir: string;
   markdown: string;
+  summary: string;
 }): Promise<void> {
-  const open = (
-    await gh([
-      'issue',
-      'list',
-      '-R',
-      REPO,
-      '--label',
-      ISSUE_LABEL,
-      '--state',
-      'open',
-      '--json',
-      'number',
-      '--jq',
-      '.[0].number // empty',
-    ])
-  ).trim();
-  const body = `${r.markdown}\n\nScreenshots and logs on the Mac mini: \`${r.reportDir}\`\n`;
-  if (r.ok) {
-    if (open === '') return;
-    await gh(['issue', 'comment', open, '-R', REPO, '--body', `Passing again.\n\n${body}`]);
-    await gh(['issue', 'close', open, '-R', REPO]);
-    return;
-  }
-  if (open !== '') {
-    await gh(['issue', 'comment', open, '-R', REPO, '--body', body]);
-    return;
-  }
-  await gh(['label', 'create', ISSUE_LABEL, '-R', REPO, '--color', 'B60205', '--force']);
-  await gh([
-    'issue',
-    'create',
-    '-R',
-    REPO,
-    '--title',
-    ISSUE_TITLE,
-    '--label',
-    ISSUE_LABEL,
-    '--body',
-    body,
-  ]);
+  const file = join(r.reportDir, 'dispatch.json');
+  const where = `Screenshots and logs on the Mac mini: \`${r.reportDir}\``;
+  writeFileSync(
+    file,
+    JSON.stringify({
+      ref: 'main',
+      inputs: {
+        ok: String(r.ok),
+        summary: r.ok ? 'all passed' : r.summary,
+        report: `${where}\n\n${r.markdown.slice(0, MAX_REPORT)}`,
+      },
+    }),
+  );
+  await run(
+    'gh',
+    [
+      'api',
+      '-X',
+      'POST',
+      `repos/${REPO}/actions/workflows/nightly-smoke.yml/dispatches`,
+      '--input',
+      file,
+    ],
+    { timeout: 60_000 },
+  );
 }

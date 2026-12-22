@@ -1,0 +1,45 @@
+name: Nightly smoke test
+
+# Tells Luke when a night is red. The smoke test runs on his Mac mini (test/smoke/README.md) and sends
+# its result here, because an issue the Mac opens carries his own login and GitHub never notifies you
+# of what you did yourself: six red nights went unseen that way (#202). What this workflow writes
+# comes from github-actions and mentions him. The cron is for a night that sent nothing at all.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ok:
+        description: '"true" when every step passed and the verifier agreed'
+        required: true
+      summary:
+        description: The steps that did not pass, for the title
+        required: true
+      report:
+        description: report.md
+        required: true
+  schedule:
+    # 07:00 in Melbourne (06:00 in winter). The test starts at 03:00 and may wait two hours for a slot.
+    - cron: '0 20 * * *'
+
+permissions:
+  actions: read
+  contents: read
+  issues: write
+
+concurrency:
+  group: nightly-smoke
+
+jobs:
+  tell:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/nightly-smoke/tell.ts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OK: ${{ inputs.ok }}
+          SUMMARY: ${{ inputs.summary }}
+          REPORT: ${{ inputs.report }}
