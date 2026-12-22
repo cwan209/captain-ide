@@ -1,0 +1,228 @@
+//! The page's text and task table as one scrolling list (`document.rs`): what its rows are, how
+//! each is drawn, and which words are marked.
+
+use std::ops::Range;
+use std::rc::Rc;
+
+use gpui_kit::base::MarkdownExtensions;
+use gpui_kit::component::v_flex;
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, Context, Hsla, MouseButton, SharedString, TestSupportExt as _, div, list,
+};
+
+use super::anchor::highlights;
+use super::document::Row;
+use super::page::PlanPage;
+use super::popover::Pop;
+use crate::t;
+use crate::ui::diagram::with_diagrams;
+use crate::ui::menu::{Menu, MenuExt as _};
+use crate::ui::parts;
+use crate::ui::tone::Tone;
+
+impl PlanPage {
+    /// Puts what was read into the list. The page stays where it was scrolled to.
+    pub(super) fn lay_out(&mut self, cx: &mut Context<Self>) {
+        let md = self.data.doc.as_ref().map_or("", |d| d.markdown.as_str());
+        let folded = (!self.unfolded)
+            .then(|| super::fold::region(&self.data))
+            .flatten();
+        let mut changed = Vec::new();
+        if md != self.shown || folded != self.folded {
+            self.folded = folded;
+            let before = std::mem::replace(&mut self.shown, md.to_owned());
+            let was = self.doc.texts();
+            let bare = super::model::no_plan(&self.data).is_some()
+                && self
+                    .data
+                    .doc
+                    .as_ref()
+                    .is_some_and(|d| d.prose().trim().is_empty());
+            self.doc.set(&self.data, self.folded.as_ref(), bare, cx);
+            let now = self.doc.texts();
+            changed = (0..now.len())
+                .filter(|i| was.get(*i) != now.get(*i))
+                .collect();
+            self.pending = None;
+            // The words a new comment is about may have moved; a thread finds its words again.
+            self.follow_words(&before, cx);
+        }
+        self.doc.set_rows(self.rows(), &changed);
+    }
+
+    fn rows(&self) -> Vec<Row> {
+        let no_plan = super::model::no_plan(&self.data).is_some();
+        let mut rows = Vec::new();
+        if no_plan {
+            rows.push(Row::NoPlan);
+        }
+        if self.source {
+            rows.push(Row::Source);
+        } else {
+            // Folded, there is something to open; opened, something to close.
+            if self.folded.is_some() || self.unfolded {
+                rows.push(Row::Brief);
+            }
+            rows.extend((0..self.doc.count()).map(Row::Piece));
+        }
+        // Adding a row there would not plan a task that already ran.
+        if !no_plan {
+            rows.push(Row::Tasks);
+        }
+        rows
+    }
+
+    /// Marks wait for the Markdown to finish parsing; render calls this until they land.
+    pub(super) fn paint_highlights(&mut self, cx: &mut Context<Self>) {
+        if !self.highlights_stale {
+            return;
+        }
+        let tint = Tone::Caution.hsla(cx);
+        let open = match &self.pop {
+            Some(Pop::Thread(id)) => Some(id.as_str()),
+            _ => None,
+        };
+        let marks: Vec<(Range<usize>, Hsla)> = self
+            .data
+            .doc
+            .as_ref()
+            .map(|doc| highlights(&self.data, doc))
+            .unwrap_or_default()
+            .into_iter()
+            // The words of the open thread stand out from the other marked ones.
+            .map(|(id, r)| {
+                let strong = open == Some(id.as_str());
+                (r, tint.opacity(if strong { 0.5 } else { 0.25 }))
+            })
+            .collect();
+        self.highlights_stale = !self.doc.highlight(&marks, cx);
+    }
+
+    fn row(&self, at: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(row) = self.doc.rows.get(at) else {
+            return div().into_any_element();
+        };
+        let body = match row {
+            Row::NoPlan => div()
+                .text_sm()
+                .text_color(Tone::Muted.hsla(cx))
+                .children(super::model::no_plan(&self.data))
+                .into_any_element(),
+            Row::Brief => self.fold_button(cx),
+            Row::Piece(i) => self.piece(*i, cx),
+            Row::Source => div()
+                .font_family(crate::ui::mono(cx))
+                .text_sm()
+                .child(SharedString::from(self.shown.clone()))
+                .into_any_element(),
+            Row::Tasks => div()
+                .track_focus(&self.doc.in_table)
+                .pt_2()
+                .child(self.table.clone())
+                .into_any_element(),
+        };
+        div()
+            .w_full()
+            .px_5()
+            .when(at == 0, Styled::pt_5)
+            .pb_4()
+            .when(at + 1 == self.doc.rows.len(), Styled::pb_5)
+            .child(body)
+            .into_any_element()
+    }
+
+    /// Opens and closes the task's own brief.
+    fn fold_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let label = super::fold::label(&self.data, self.unfolded);
+        div()
+            .child(
+                parts::quiet("plan-brief-toggle", label).on_click(cx.listener(|p, _, _, cx| {
+                    p.unfolded = !p.unfolded;
+                    p.landed(cx);
+                })),
+            )
+            .into_any_element()
+    }
+
+    /// One piece of the text: selecting words in it opens the comment box, a click on marked ones
+    /// their thread. The table has its own clicks.
+    fn piece(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
+        let this = cx.entity().downgrade();
+        let view = self.doc.view(i).map(|v| {
+            // Task text is plain words, not HTML: `<name>` must show as written.
+            v.markdown_extensions(with_diagrams(MarkdownExtensions::default().raw_html(false)))
+                .selectable(true)
+                .on_selection_change(move |sel, window, cx| {
+                    let Some(sel) = sel.filter(|s| s.source_range.is_some()) else {
+                        return;
+                    };
+                    let at = sel.position;
+                    let _ = this.update(cx, |p, cx| {
+                        if let Some(r) = p.doc.selected(cx) {
+                            p.open_new(r, at, window, cx);
+                        }
+                    });
+                })
+        });
+        div()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|p, ev: &gpui_kit::MouseDownEvent, _, _| {
+                    p.down_at = Some(ev.position);
+                }),
+            )
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::doc_up))
+            .children(view)
+            .into_any_element()
+    }
+
+    pub(super) fn document(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.entity().downgrade();
+        let menu = Menu::new()
+            .item(
+                "comment",
+                t!("评论选中文字", "Comment on selection"),
+                Some('c'),
+            )
+            .item(
+                "source",
+                if self.source {
+                    t!("看渲染", "Rendered")
+                } else {
+                    t!("看源码", "Source")
+                },
+                Some('s'),
+            );
+        v_flex()
+            .id("plan-doc")
+            .test_support()
+            .aria_label(t!("计划正文", "Plan text"))
+            .flex_1()
+            // Long lines wrap inside the document instead of pushing the column off the window.
+            .min_w_0()
+            .h_full()
+            .child(
+                list(
+                    self.doc.list.clone(),
+                    cx.processor(|p, at, _, cx| p.row(at, cx)),
+                )
+                .size_full(),
+            )
+            .captain_menu(
+                Rc::new(menu),
+                Rc::new(move |id, window, cx| {
+                    let _ = this.update(cx, |p, cx| {
+                        if id == "comment" {
+                            p.comment_selection(window, cx);
+                        } else {
+                            p.source = !p.source;
+                            p.highlights_stale = true;
+                            p.lay_out(cx);
+                            cx.notify();
+                        }
+                    });
+                }),
+            )
+    }
+}

@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use captain_client::CallOptions;
 use gpui_kit::component::input::TextareaState;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
@@ -211,13 +211,7 @@ impl PlanPage {
 
     /// The document menu's 评论选中文字: the popover on the last selection, or what to do first.
     pub(super) fn comment_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let sel = self
-            .doc
-            .read(cx)
-            .selected_source_range()
-            .filter(|r| !r.is_empty())
-            .map(|r| self.labels.range_to_source(&r))
-            .or_else(|| self.pending.clone());
+        let sel = self.doc.selected(cx).or_else(|| self.pending.clone());
         if let Some(r) = sel {
             self.open_new(r, None, window, cx);
         } else {
@@ -343,10 +337,16 @@ impl PlanPage {
                     .p_4()
                     .gap_3()
                     .child(
-                        div()
-                            .text_sm()
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .child(tf!("评论 · {open} 条没解决", "Comments · {open} open")),
+                        h_flex()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_sm()
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .child(tf!("评论 · {open} 条没解决", "Comments · {open} open")),
+                            )
+                            .children((open > 0).then(|| Self::steps(cx))),
                     )
                     .children((all.is_empty() && !boxed).then(|| {
                         div().text_xs().text_color(Tone::Muted.hsla(cx)).child(t!(
@@ -370,6 +370,30 @@ impl PlanPage {
             )
     }
 
+    /// To the comment before or after this one, wherever in the plan its words are.
+    fn steps(cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let step = |id, mark, tip, back| {
+            parts::secondary(id, mark, cx)
+                .xsmall()
+                .tooltip(tip)
+                .on_click(cx.listener(move |p, _, window, cx| p.step_thread(back, window, cx)))
+        };
+        h_flex()
+            .gap_1()
+            .child(step(
+                "plan-prev-comment",
+                "↑",
+                t!("上一条评论", "Previous comment"),
+                true,
+            ))
+            .child(step(
+                "plan-next-comment",
+                "↓",
+                t!("下一条评论", "Next comment"),
+                false,
+            ))
+    }
+
     fn card(&self, c: &Card, cx: &mut Context<Self>) -> AnyElement {
         let muted = Tone::Muted.hsla(cx);
         let thread = self.data.threads.iter().find(|t| t.id == c.id).cloned();
@@ -381,7 +405,7 @@ impl PlanPage {
         let menu = Menu::new()
             .item("reply", t!("回复", "Reply"), Some('r'))
             .item("resolve", label, Some('x'));
-        let (this, id, range) = (cx.entity().downgrade(), c.id.clone(), c.range.clone());
+        let (this, id) = (cx.entity().downgrade(), c.id.clone());
         let pick: crate::ui::menu::Pick = Rc::new(move |which, window, cx| {
             let (id, thread) = (id.clone(), thread.clone());
             let _ = this.update(cx, |p, cx| match which {
@@ -393,8 +417,7 @@ impl PlanPage {
                 }
             });
         });
-        let reveal = range.map(|r| self.labels.range_to_shown(&r));
-        let (doc, open, id) = (self.doc.clone(), cx.entity().downgrade(), c.id.clone());
+        let (open, id) = (cx.entity().downgrade(), c.id.clone());
         v_flex()
             .id(SharedString::from(format!("plan-card-{}", c.id)))
             .test_support()
@@ -412,9 +435,6 @@ impl PlanPage {
             .bg(Tone::Background.hsla(cx))
             .when(c.resolved || c.orphaned, |d| d.opacity(0.7))
             .on_click(move |_, window, cx| {
-                if let Some(r) = reveal.clone() {
-                    let _ = doc.update(cx, |s, cx| s.reveal_range(r, cx));
-                }
                 let _ = open.update(cx, |p, cx| p.open_thread(id.clone(), None, window, cx));
             })
             .child(

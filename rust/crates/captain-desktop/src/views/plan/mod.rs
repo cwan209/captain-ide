@@ -11,6 +11,7 @@ pub mod fetch;
 pub mod fold;
 pub mod labels;
 pub mod model;
+pub mod pieces;
 pub mod table;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
@@ -21,6 +22,14 @@ mod approve_tests;
 mod bar;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod comments;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod document;
+#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
+mod document_tests;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub use document::Document;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod flow;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod merging;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]

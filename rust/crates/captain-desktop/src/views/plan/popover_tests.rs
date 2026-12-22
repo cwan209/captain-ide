@@ -62,18 +62,12 @@ fn quote_points(
     window.render_frame(cx);
     let md = page.read(cx).data.doc.as_ref().unwrap().markdown.clone();
     let at = md.find(MD_QUOTE).unwrap();
-    let on_page = page
-        .read(cx)
-        .labels
-        .range_to_shown(&(at..at + MD_QUOTE.len()));
-    let text = page.read(cx).doc.clone();
-    let caret = |offset, affinity| {
-        text.read(cx)
-            .bounds_for_source_offset(offset, affinity)
-            .expect("the plan was painted")
+    let caret = |offset, side| {
+        let at = page.read(cx).doc.bounds_at(offset, side, cx);
+        at.expect("the plan was painted")
     };
-    let from = caret(on_page.start, CaretAffinity::Downstream);
-    let to = caret(on_page.end, CaretAffinity::Upstream);
+    let from = caret(at, CaretAffinity::Downstream);
+    let to = caret(at + MD_QUOTE.len(), CaretAffinity::Upstream);
     (
         point(from.origin.x + px(1.), from.center().y),
         point(to.origin.x - px(1.), to.center().y),

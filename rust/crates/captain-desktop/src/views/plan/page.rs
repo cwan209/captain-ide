@@ -1,37 +1,30 @@
 //! The plan tab (TUI plan tab, mockup screen 3): PLAN.md rendered with open comments highlighted,
-//! the review bar, the comment column and the task table. This file holds the state and the
-//! document; `bar.rs` and `comments.rs` draw the rest. All decisions live in the platform-free modules beside it.
+//! the review bar, the comment column and the task table. This file holds the state; `flow.rs`,
+//! `bar.rs` and `comments.rs` draw the rest. All decisions live in the platform-free modules beside it.
 
 use std::ops::Range;
 
 use captain_client::CallOptions;
-use gpui_kit::base::MarkdownExtensions;
-use gpui_kit::base::text::TextView;
 use gpui_kit::component::input::{InputEvent, TextareaState};
-use gpui_kit::component::text::{RangeHighlight, TextViewState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Context, Entity, FocusHandle, MouseButton, Pixels, Point, ScrollHandle, SharedString,
-    Subscription, TestSupportExt as _, Window, div,
+    Context, Entity, FocusHandle, MouseButton, Pixels, Point, ScrollHandle, Subscription,
+    TestSupportExt as _, Window,
 };
 
 use super::actions::{Action, refusal};
-use super::anchor::{highlights, spans};
 use super::comments::Draft;
-use super::data::{Field, PlanData};
+use super::data::PlanData;
+use super::document::Document;
 use super::fetch::{apply, reads};
-use super::labels::{Shown, shown_plain};
 use super::popover::Pop;
 use super::table::{TableEvent, TaskTable};
 use crate::app::nav;
 use crate::store::Store;
 use crate::store::live::Reply;
 use crate::t;
-use crate::ui::diagram::with_diagrams;
 use crate::ui::kept;
-use crate::ui::menu::{Menu, MenuExt as _};
-use crate::ui::tone::Tone;
 use crate::ui::typing::sends;
 use crate::views::asks::view::Cards;
 use crate::views::problem::was_offline;
@@ -44,11 +37,9 @@ pub struct PlanPage {
     pub(super) data: PlanData,
     /// (root, sum of the store's event counts) last read: reads again when either moves.
     pub(super) seen: Option<(String, u64)>,
-    pub(super) doc: Entity<TextViewState>,
-    shown: String,
-    /// `shown` as the rendered page reads it; selections and highlights map through it.
-    pub(super) labels: Shown,
-    highlights_stale: bool,
+    pub(super) doc: Document,
+    pub(super) shown: String,
+    pub(super) highlights_stale: bool,
     /// The last selection, kept while the person clicks into the comment box.
     pub(super) pending: Option<Range<usize>>,
     pub(super) draft: Entity<TextareaState>,
@@ -60,6 +51,8 @@ pub struct PlanPage {
     /// The comment popover, when open, and where the click that opened it was.
     pub(super) pop: Option<Pop>,
     pub(super) pop_at: Option<Point<Pixels>>,
+    /// The thread opened last: where "next comment" goes on from.
+    pub(super) last_thread: Option<String>,
     pub(super) pop_input: Entity<TextareaState>,
     /// The thread's list, and how many comments it showed: a new one scrolls it to the bottom.
     pub(super) pop_scroll: ScrollHandle,
@@ -74,9 +67,9 @@ pub struct PlanPage {
     pub(super) sending: Option<Draft>,
     pub(super) source: bool,
     /// The person opened the folded brief (`fold.rs`).
-    unfolded: bool,
+    pub(super) unfolded: bool,
     /// What is folded now, in file offsets.
-    folded: Option<Range<usize>>,
+    pub(super) folded: Option<Range<usize>>,
     /// Lets ⌘↵ reach the page while nothing inside it has focus.
     pub(super) focus: FocusHandle,
     pub(super) store: Entity<Store>,
@@ -163,9 +156,8 @@ impl PlanPage {
             task,
             data: PlanData::default(),
             seen: None,
-            doc: cx.new(|cx| TextViewState::markdown("", cx).hit_testable(true)),
+            doc: Document::new(cx),
             shown: String::new(),
-            labels: Shown::default(),
             highlights_stale: false,
             pending: None,
             draft,
@@ -174,6 +166,7 @@ impl PlanPage {
             put_by: Vec::new(),
             pop: None,
             pop_at: None,
+            last_thread: None,
             pop_input,
             pop_scroll: ScrollHandle::new(),
             pop_seen: 0,
@@ -206,7 +199,7 @@ impl PlanPage {
 
     /// The rendered PLAN.md, for tests and driver scripts that place the pointer on its text.
     #[must_use]
-    pub fn text(&self) -> &Entity<TextViewState> {
+    pub fn text(&self) -> &Document {
         &self.doc
     }
 
@@ -258,7 +251,8 @@ impl PlanPage {
         self.landed(cx);
     }
 
-    fn landed(&mut self, cx: &mut Context<Self>) {
+    /// Something was read: the page shows it.
+    pub(super) fn landed(&mut self, cx: &mut Context<Self>) {
         // The plan was answered some other way: an empty 要求修改 box has nothing left to ask.
         if let Draft::SendBack(ask) = &self.drafting
             && !self.data.reviews.iter().any(|r| r.id == *ask)
@@ -268,79 +262,10 @@ impl PlanPage {
         }
         let data = self.data.clone();
         self.table.update(cx, |t, cx| t.set(data, cx));
-        let md = self.data.doc.as_ref().map_or("", |d| d.markdown.as_str());
-        let folded = (!self.unfolded)
-            .then(|| super::fold::region(&self.data))
-            .flatten();
-        if md != self.shown || folded != self.folded {
-            self.folded = folded;
-            let before = std::mem::replace(&mut self.shown, md.to_owned());
-            // Titles, briefs and acceptance are plain words; only the plan's prose is Markdown.
-            let mut plain: Vec<Range<usize>> = self
-                .data
-                .doc
-                .as_ref()
-                .map(|doc| spans(&self.data, doc))
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|s| matches!(s.field, Field::Title | Field::Brief | Field::Acceptance))
-                .map(|s| s.range)
-                .collect();
-            plain.sort_by_key(|r| r.start);
-            self.labels = shown_plain(md, &plain);
-            if let Some(r) = &self.folded {
-                self.labels = std::mem::take(&mut self.labels).without(r);
-            }
-            let mut text = self.labels.text.clone();
-            // No plan to show: the note above says so, "no plan prose yet" said it was missing.
-            if super::model::no_plan(&self.data).is_some()
-                && self
-                    .data
-                    .doc
-                    .as_ref()
-                    .is_some_and(|d| d.prose().trim().is_empty())
-                && let Some(at) = text.rfind(super::labels::plan_heading())
-            {
-                text.truncate(at);
-            }
-            self.doc.update(cx, |s, cx| s.set_text(&text, cx));
-            self.pending = None;
-            // The words a new comment is about may have moved; a thread finds its words again.
-            self.follow_words(&before, cx);
-        }
+        self.lay_out(cx);
         self.highlights_stale = true;
         self.follow_thread();
         cx.notify();
-    }
-
-    /// Highlights wait for the Markdown to finish parsing; render calls this until they land.
-    fn paint_highlights(&mut self, cx: &mut Context<Self>) {
-        if !self.highlights_stale || self.doc.read(cx).is_parsing() {
-            return;
-        }
-        let ranges: Vec<Range<usize>> = self
-            .data
-            .doc
-            .as_ref()
-            .map(|doc| {
-                highlights(&self.data, doc)
-                    .into_iter()
-                    .map(|(_, r)| r)
-                    .collect()
-            })
-            .unwrap_or_default();
-        let tint = Tone::Caution.hsla(cx).opacity(0.25);
-        let labels = &self.labels;
-        let done = self.doc.update(cx, |s, cx| {
-            let rendered = s.rendered_text();
-            let marks: Vec<RangeHighlight> = ranges
-                .into_iter()
-                .filter_map(|r| rendered.range_for_source(labels.range_to_shown(&r)))
-                .map(|r| RangeHighlight::new(r, tint))
-                .collect();
-            s.set_range_highlights(marks, cx)
-        });
-        self.highlights_stale = done.is_err();
     }
 
     /// Shows a notice. One that says something worked fades after a few seconds, so it never
@@ -402,120 +327,6 @@ impl PlanPage {
         self.seen = None;
         self.sync(cx);
         cx.notify();
-    }
-
-    /// Opens and closes the task's own brief; nothing while there is nothing to fold.
-    fn fold_button(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let shows = !self.source && (self.folded.is_some() || self.unfolded);
-        let label = super::fold::label(&self.data, self.unfolded);
-        shows.then(|| {
-            div().child(
-                crate::ui::parts::quiet("plan-brief-toggle", label).on_click(cx.listener(
-                    |p, _, _, cx| {
-                        p.unfolded = !p.unfolded;
-                        p.landed(cx);
-                    },
-                )),
-            )
-        })
-    }
-
-    fn document(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let this = cx.entity().downgrade();
-        let menu = Menu::new()
-            .item(
-                "comment",
-                t!("评论选中文字", "Comment on selection"),
-                Some('c'),
-            )
-            .item(
-                "source",
-                if self.source {
-                    t!("看渲染", "Rendered")
-                } else {
-                    t!("看源码", "Source")
-                },
-                Some('s'),
-            );
-        let pick_this = this.clone();
-        let body = if self.source {
-            div()
-                .font_family(crate::ui::mono(cx))
-                .text_sm()
-                .child(SharedString::from(self.shown.clone()))
-                .into_any_element()
-        } else {
-            TextView::new(&self.doc)
-                // Task text is plain words, not HTML: `<name>` must show as written.
-                .markdown_extensions(with_diagrams(MarkdownExtensions::default().raw_html(false)))
-                .selectable(true)
-                .on_selection_change(move |sel, window, cx| {
-                    let range = sel
-                        .and_then(|s| s.source_range.clone())
-                        .filter(|r| !r.is_empty());
-                    let at = sel.and_then(|s| s.position);
-                    if let Some(r) = range {
-                        let _ = this.update(cx, |p, cx| {
-                            let r = p.labels.range_to_source(&r);
-                            p.open_new(r, at, window, cx);
-                        });
-                    }
-                })
-                .into_any_element()
-        };
-        div()
-            .id("plan-doc")
-            .test_support()
-            .aria_label(t!("计划正文", "Plan text"))
-            .flex_1()
-            // Long lines wrap inside the document instead of pushing the column off the window.
-            .min_w_0()
-            .h_full()
-            .overflow_y_scroll()
-            .p_5()
-            .child(
-                v_flex()
-                    .gap_6()
-                    .children(
-                        super::model::no_plan(&self.data).map(|line| {
-                            div().text_sm().text_color(Tone::Muted.hsla(cx)).child(line)
-                        }),
-                    )
-                    .children(self.fold_button(cx))
-                    .child(
-                        // Selecting and clicking highlights is for the prose; the table has its own
-                        // clicks.
-                        div()
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|p, ev: &gpui_kit::MouseDownEvent, _, _| {
-                                    p.down_at = Some(ev.position);
-                                }),
-                            )
-                            .on_mouse_up(MouseButton::Left, cx.listener(Self::doc_up))
-                            .child(body),
-                    )
-                    // Adding a row there would not plan a task that already ran.
-                    .children(
-                        super::model::no_plan(&self.data)
-                            .is_none()
-                            .then(|| self.table.clone()),
-                    ),
-            )
-            .captain_menu(
-                std::rc::Rc::new(menu),
-                std::rc::Rc::new(move |id, window, cx| {
-                    let _ = pick_this.update(cx, |p, cx| {
-                        if id == "comment" {
-                            p.comment_selection(window, cx);
-                        } else {
-                            p.source = !p.source;
-                            p.highlights_stale = true;
-                            cx.notify();
-                        }
-                    });
-                }),
-            )
     }
 }
 

@@ -144,9 +144,9 @@ mod screens {
         let quote = "最多重试 3 次";
         let at = plan::markdown().find(quote).expect("quote in plan");
         cx.update(|cx| {
-            let text = app.read(cx).plan.read(cx).text().read(cx);
+            let text = app.read(cx).plan.read(cx).text();
             let caret = |offset, affinity| {
-                text.bounds_for_source_offset(offset, affinity)
+                text.bounds_at(offset, affinity, cx)
                     .expect("the plan was painted")
             };
             let a = caret(at, CaretAffinity::Downstream);

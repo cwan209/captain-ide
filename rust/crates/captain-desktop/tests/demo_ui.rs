@@ -40,10 +40,9 @@ fn selecting_plan_text_comments_and_highlights_it(cx: &mut TestAppContext) {
     let quote = find(&md, "最多重试 3 次");
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
-        let text = app.read(cx).plan.read(cx).text().clone();
-        let caret = |offset, affinity| {
-            text.read(cx)
-                .bounds_for_source_offset(offset, affinity)
+        let caret = |offset, side| {
+            let text = app.read(cx).plan.read(cx).text();
+            text.bounds_at(offset, side, cx)
                 .expect("the plan text was painted")
         };
         let from = caret(quote.start, CaretAffinity::Downstream);
@@ -55,7 +54,8 @@ fn selecting_plan_text_comments_and_highlights_it(cx: &mut TestAppContext) {
         window.pointer_down(from, MouseButton::Left, cx);
         window.pointer_move(to, Some(MouseButton::Left), cx);
         window.pointer_up(to, MouseButton::Left, cx);
-        assert_eq!(text.read(cx).selected_source_range(), Some(quote.clone()));
+        let text = app.read(cx).plan.read(cx).text();
+        assert_eq!(text.selected(cx), Some(quote.clone()));
     })
     .unwrap();
     // The selection is reported after the frame; the comment box then opens at the words.

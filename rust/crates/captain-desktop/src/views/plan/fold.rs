@@ -52,7 +52,7 @@ pub fn label(d: &PlanData, open: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::super::data::{Plan, PlanDoc, PlanNode, Section};
-    use super::super::labels::shown;
+    use super::super::pieces::{cut, without};
     use super::*;
 
     const MD: &str = "# 笔记\n\n加标签\n还要能搜\n\n**Done when**\n\n1. 能存\n2. 能搜\n\n## Plan\n\n标签放在文字后面\n";
@@ -88,16 +88,14 @@ mod tests {
     }
 
     #[test]
-    fn the_brief_folds_once_there_is_a_plan_and_offsets_still_match() {
+    fn the_brief_folds_once_there_is_a_plan() {
         let mut d = data();
         let r = region(&d).unwrap_or(0..0);
-        let s = shown(MD).without(&r);
-        assert_eq!(s.text, "# 笔记\n\n## 计划\n\n标签放在文字后面\n");
-        let (from, to) = (
-            MD.find("放在").unwrap_or_default(),
-            s.text.find("放在").unwrap_or_default(),
-        );
-        assert_eq!((s.to_shown(from), s.to_source(to)), (to, from));
+        let left: String = without(MD, cut(MD), &r)
+            .into_iter()
+            .map(|p| &MD[p])
+            .collect();
+        assert_eq!(left, "# 笔记## Plan\n\n标签放在文字后面\n");
         d.nodes.truncate(1);
         assert_eq!(region(&d), None, "no subtasks: the brief is the plan");
     }
