@@ -10,7 +10,7 @@ fn has_han(s: &str) -> bool {
 /// One refusal a line: the file that writes it (under `rust/crates`), the words it is known by,
 /// and a whole message.
 const WRITTEN: &str = r#"
-daemon:domains/runs/mod.rs | already has a worker running | t_1 already has a worker running (r_01a2)
+core:domains/runs/one_worker.rs | already has a worker running | t_1 already has a worker running (r_01a2)
 daemon:domains/runs/service/follow_up.rs | has ended and | run r_01a2 has ended and t_1 already has a worker running (r_01b3)
 core:domains/runs.rs | has ended; nothing to take over | run r_01a2 has ended; nothing to take over
 daemon:domains/runs/service/records.rs | has no live terminal | run r_01a2 has no live terminal

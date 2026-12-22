@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use captain_adapters::{Adapter, AgentEvent, ClaudeCode, Origin};
 use captain_core::domains::tasks::SetLeaderParams;
-use captain_core::{Run, RunListParams, RunRole, RunState, TaskPhase};
+use captain_core::{Run, RunListParams, RunRole, TaskPhase};
 use captain_protocol::{CaptainError, ErrorCode, Role};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -243,36 +243,10 @@ impl RunsDomain {
         p.model.as_deref().map_or(Ok(()), check_model)?;
         p.effort.as_deref().map_or(Ok(()), check_effort)?;
         let role = p.role.unwrap_or(RunRole::Worker);
-        // One worker per task at a time (Mac mini 12/16: two workers edited one worktree). A
-        // leader or verifier may join it.
+        // Before any work and before it counts against a limit; checked again when the row is made.
+        // A leader or verifier may join a worker.
         if role == RunRole::Worker {
-            let unfinished: Vec<RunState> = [
-                RunState::Queued,
-                RunState::Starting,
-                RunState::Working,
-                RunState::Idle,
-                RunState::WaitingPermission,
-                RunState::Errored,
-                RunState::Stuck,
-            ]
-            .to_vec();
-            let page = self.runs.list(&RunListParams {
-                task_id: Some(task.id.clone()),
-                states: Some(unfinished),
-                limit: Some(50),
-                ..RunListParams::default()
-            })?;
-            if let Some(busy) = page.items.iter().find(|r| r.role == RunRole::Worker) {
-                return Err(CaptainError::new(
-                    ErrorCode::Conflict,
-                    format!("{} already has a worker running ({})", task.id, busy.id),
-                )
-                .with_hint(format!(
-                    "talk to it with capi run send {}, or stop it first",
-                    busy.id
-                ))
-                .with_data(json!({ "runId": busy.id })));
-            }
+            self.store.query(|c| c.check_no_worker(&task.id, true))?;
         }
         if let Some(l) = &self.limits {
             l.spawn(&call.caller)?;
