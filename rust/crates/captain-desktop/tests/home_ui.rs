@@ -535,3 +535,17 @@ fn a_name_in_a_captain_message_opens_what_it_names(cx: &mut TestAppContext) {
         Some("https://github.com/acme/site/pull/12")
     );
 }
+
+/// Mac mini 12/22: at 900 px the chat beside the cards was a strip a few words wide.
+#[gpui_kit::test]
+fn a_narrow_window_puts_the_cards_above_the_chat(cx: &mut TestAppContext) {
+    let app = support::open_wide(cx, support::sample(), 900.);
+    app.window(cx, |w, _| {
+        let cards = w.find("home-needs-you").bounds();
+        let chat = w.find("captain-title").bounds();
+        let input = w.find("captain-input").bounds();
+        assert!(chat.top() >= cards.bottom(), "{chat:?} vs {cards:?}");
+        assert!(chat.size.width >= gpui_kit::px(500.), "{:?}", chat.size);
+        assert!(input.bottom() <= gpui_kit::px(820.), "{input:?}");
+    });
+}

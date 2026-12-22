@@ -58,6 +58,7 @@ impl TaskPage {
                     .text_xs()
                     .truncate()
                     .text_color(tone.hsla(cx))
+                    .tooltip(parts::whole(text.clone()))
                     .child(text),
                 tone == Tone::NeedsYou,
                 cx.listener(|this, _, _, cx| {

@@ -2,10 +2,10 @@
 //! task list is the sidebar's alone: Home showed the same tasks again (Luke 12/21, "左边和右边不是
 //! 一样的吗"). With nothing waiting the column goes, and Captain gets the width.
 
-use gpui_kit::component::v_flex;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, App, Entity, Focusable as _, Subscription, TestSupportExt as _, Window};
-use gpui_kit::{div, px};
+use gpui_kit::{div, px, relative};
 
 use crate::app::nav;
 use crate::app::routes::Route;
@@ -55,24 +55,34 @@ impl Home {
 /// The right column: wide enough for a Needs-you card's buttons on one line.
 const SIDE_W: f32 = 420.;
 
+/// Below this window width the cards go above the chat: beside them it was a strip a few words
+/// wide (Mac mini 12/22, 900 px).
+const NARROW: f32 = 1080.;
+
 impl Render for Home {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let waiting = self.cards.read(cx).cards(cx).len();
+        let narrow = window.viewport_size().width < px(NARROW);
         let captain = div()
-            .h_full()
             .flex_1()
             .min_w_0()
+            .min_h_0()
+            .when(!narrow, Styled::h_full)
             .child(self.captain.clone());
         let side = v_flex()
             .id("home-needs-you")
             .test_support()
             .aria_label(tf!("等你处理 · {waiting}", "Needs you · {waiting}"))
-            .w(px(SIDE_W))
             .flex_none()
-            .h_full()
             .p_3()
             .gap_2()
-            .border_l_1()
+            .map(|d| {
+                if narrow {
+                    d.w_full().max_h(relative(0.5)).border_b_1()
+                } else {
+                    d.w(px(SIDE_W)).h_full().border_l_1()
+                }
+            })
             .border_color(Tone::Border.hsla(cx))
             .overflow_y_scroll()
             .child(
@@ -82,9 +92,11 @@ impl Render for Home {
                     .child(tf!("等你处理 · {waiting}", "Needs you · {waiting}")),
             )
             .child(self.cards.clone());
-        gpui_kit::component::h_flex()
-            .size_full()
-            .child(captain)
-            .when(waiting > 0, |h| h.child(side))
+        let side = (waiting > 0).then_some(side);
+        if narrow {
+            v_flex().size_full().children(side).child(captain)
+        } else {
+            h_flex().size_full().child(captain).children(side)
+        }
     }
 }

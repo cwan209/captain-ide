@@ -79,8 +79,8 @@ pub fn conversation_end(log: &[u8]) -> usize {
         .unwrap_or(log.len())
 }
 
-/// Plain attributes, a fresh line at the bottom, the end mark dimmed (the pane paints its own
-/// palette). A message box under the terminal says itself how to go on; without one the line does.
+/// Plain attributes, a fresh line at the bottom, the end mark in reverse video: a program stopped
+/// at a question still shows it above, and a dim line lost to that (Mac mini 12/22). A message box under the terminal says itself how to go on; without one the line does.
 #[must_use]
 pub fn end_line(state: &str, boxed: bool) -> Vec<u8> {
     let how = match state {
@@ -97,7 +97,7 @@ pub fn end_line(state: &str, boxed: bool) -> Vec<u8> {
         )
     };
     let replay = t!("只读回放", "read-only replay");
-    format!("\x1b[0m\x1b[999;1H\r\n\x1b[2m── {how} · {replay}{next} ──\x1b[0m\r\n").into_bytes()
+    format!("\x1b[0m\x1b[999;1H\r\n\x1b[7m── {how} · {replay}{next} ──\x1b[0m\r\n").into_bytes()
 }
 
 fn looks_like_stream(log: &[u8]) -> bool {
