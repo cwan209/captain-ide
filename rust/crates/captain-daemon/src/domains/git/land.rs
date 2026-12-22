@@ -10,6 +10,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use super::cmd::{GitOptions, git};
+use super::fast_forward::Left;
 use super::worktrees::Worktrees;
 
 /// What landing did.
@@ -53,14 +54,18 @@ pub(super) fn by_hand(repo: &Path, branch: &str) -> String {
     format!("{} merge --no-edit {branch}", git_in(repo))
 }
 
-pub(super) fn git_in(repo: &Path) -> String {
-    let path = repo.display().to_string();
+fn quoted(path: &Path) -> String {
+    let path = path.display().to_string();
     let plain = |c: char| c.is_alphanumeric() || "/._-+@".contains(c);
     if path.chars().all(plain) {
-        format!("git -C {path}")
+        path
     } else {
-        format!("git -C '{}'", path.replace('\'', "'\\''"))
+        format!("'{}'", path.replace('\'', "'\\''"))
     }
+}
+
+pub(super) fn git_in(repo: &Path) -> String {
+    format!("git -C {}", quoted(repo))
 }
 
 /// Where the work is while it has not landed.
@@ -68,6 +73,29 @@ pub(super) fn kept(branch: &str, base: &str) -> String {
     format!(
         "Nothing is lost: the work is on the branch {branch}. New tasks start without it until it is in {base}."
     )
+}
+
+/// On a card about an unfinished landing: `ship/cards.rs` tries it again once the checkout is right.
+pub(super) const RETRIED: &str = "Captain then tries again by itself.";
+
+/// What the person is told while `repo` is not as it was before an unfinished landing.
+fn half_done(repo: &Path, branch: &str, base: &str, left: &Left) -> String {
+    let (start, kept, at) = (no_host(base), kept(branch, base), repo.display());
+    match left {
+        Left::Lock(lock) => format!(
+            "{start} an earlier merge into {at} was cut off, so some files there may be the new version already: do not commit there yet. Git's lock is still there, and Captain does not remove it, as it could be yours. {kept} If no git command of yours is running there, run: rm {}\n{RETRIED}",
+            quoted(lock)
+        ),
+        Left::NotYet(why) => format!(
+            "{start} an earlier merge into {at} was cut off, so some files there may be the new version already: do not commit there yet. Captain could not put them back so far: {why}. {kept} Once that is settled, {RETRIED}"
+        ),
+        Left::Changed(files) => format!(
+            "{start} a merge into {at} did not finish. Captain put back what git had written, but not these files, which are neither the old nor the new version: {}. {kept} Look at them with `{} diff`, and once they are as you want them, commit or stash them and run: {}",
+            files.join(", "),
+            git_in(repo),
+            by_hand(repo, branch)
+        ),
+    }
 }
 
 /// Whether `repo`'s own checkout can take a landing: clean, and on `base`. Else what the person
@@ -78,6 +106,9 @@ pub(super) async fn ready(
     branch: &str,
     base: &str,
 ) -> Result<(), String> {
+    if let Err(left) = worktrees.put_right(repo).await {
+        return Err(half_done(repo, branch, base, &left));
+    }
     let opts = worktrees.git_options(repo);
     let mine = untracked_in_the_way(repo, branch, base, &opts).await;
     let (start, mut kept) = (no_host(base), kept(branch, base));
@@ -98,7 +129,14 @@ pub(super) async fn ready(
     }
     let status = ["status", "--porcelain", "--untracked-files=no"];
     let status = Box::pin(git(repo, &status, &opts)).await;
-    if status.code != 0 || !status.stdout.trim().is_empty() {
+    if status.code != 0 {
+        return Err(format!(
+            "{start} git could not tell whether {} is clean: {}. {kept} To merge it: {merge}",
+            repo.display(),
+            status.stderr.trim().trim_end_matches('.')
+        ));
+    }
+    if !status.stdout.trim().is_empty() {
         return Err(format!(
             "{start} {} has uncommitted changes, which Captain never touches. {kept} Commit or stash your changes, then run: {merge}",
             repo.display()
@@ -184,15 +222,10 @@ pub async fn land(
     };
     let prev = run(vec!["rev-parse".into(), "HEAD".into()]).await;
     let prev = prev.stdout.trim().to_owned();
-    let merged = run(vec![
-        "merge".into(),
-        "--ff-only".into(),
-        // Checked in `ready` too; this holds for a file made since.
-        "--no-overwrite-ignore".into(),
-        "--quiet".into(),
-        sha.to_owned(),
-    ])
-    .await;
+    let merged = match worktrees.fast_forward(repo, &prev, sha).await {
+        Ok(out) => out,
+        Err(left) => return Landing::Blocked(half_done(repo, branch, base, &left)),
+    };
     if merged.code != 0 {
         let inside = vec![
             "merge-base".into(),
@@ -205,7 +238,12 @@ pub async fn land(
             return Landing::Moved;
         }
         let files = in_the_way(&merged.stderr);
-        let why = if files.is_empty() {
+        let why = if merged.timed_out {
+            format!(
+                "git took too long to update {} and was stopped. The files there are as they were before.",
+                repo.display()
+            )
+        } else if files.is_empty() {
             format!(
                 "git refused: {}.",
                 merged.stderr.trim().trim_end_matches('.')
