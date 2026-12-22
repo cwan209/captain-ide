@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest';
+import { cargoSteps, cleanEnv, driverProblems, pullHead, scopeOf } from './plan.ts';
+
+const opts = { jobs: 4, screens: '/r/screens', bless: false };
+const names = (answer: string) => cargoSteps(scopeOf(answer), opts).map((s) => s.name);
+
+describe('Mac mini check', () => {
+  it('runs what the commit can affect, and refuses an answer it cannot read', () => {
+    expect(names('-p captain-desktop')).toEqual([
+      'desktop-clippy',
+      'desktop-test',
+      'demo-build',
+      'demo-driver',
+    ]);
+    expect(names('-p captain-cli -p captain-mux')).toEqual(['clippy', 'test']);
+    expect(names('all')).toHaveLength(6);
+    expect(() => scopeOf('')).toThrow();
+    expect(() => scopeOf('-p captain-cli; rm x')).toThrow();
+  });
+
+  it('blesses only the screenshot harnesses', () => {
+    const steps = cargoSteps(scopeOf('all'), { ...opts, bless: true });
+    expect(steps.map((s) => s.name)).toEqual(['bless']);
+    expect(steps[0]?.env).toMatchObject({ CAPTAIN_DESKTOP_BLESS: '1' });
+  });
+
+  it('never takes a fork', () => {
+    const pr = (full_name: string) => ({ head: { sha: 'abc', repo: { full_name } } });
+    expect(pullHead(pr('me/x'), 'me/x')).toBe('abc');
+    expect(() => pullHead(pr('you/x'), 'me/x')).toThrow(/fork/);
+    expect(() => pullHead({ head: { sha: 'abc', repo: null } }, 'me/x')).toThrow(/fork/);
+  });
+
+  it('drops what ties the caller to a repo or a Captain home', () => {
+    const env = { PATH: '/bin', GIT_DIR: '/r/.git', CAPTAIN_HOME: '/h', CARGO_TARGET_DIR: '/t' };
+    expect(cleanEnv(env)).toEqual({ PATH: '/bin' });
+  });
+
+  it('reads the driver replies', () => {
+    expect(driverProblems('{"ok":false}')).toHaveLength(5);
+  });
+});
