@@ -1,17 +1,19 @@
 //! The code tab's patches: kept ones shown at once, fetched ahead one at a time, built diffs
 //! reused when going back. Part of [`super::CodeView`]; split off to keep `view.rs` small.
 
-use std::sync::Arc;
-
-use gpui_kit::component::diff::{DiffFile, DiffState};
+use gpui_kit::component::diff::{DiffFile, DiffParseOptions, DiffSide, DiffState};
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, TestSupportExt as _, div};
 
+use super::super::editor_line::first_line;
 use super::super::grammars::with_languages;
-use super::super::model::{DiffResult, diff_call, parse};
-use super::super::patches::{Sig, sig_in};
+use super::super::model::{DiffResult, DiffView, diff_call, parse};
+use super::super::patches::{Patch, Sig, sig_in};
 use super::{BUILT_MAX, CodeView, Shown};
-use crate::tf;
+use crate::ui::tone::Tone;
 use crate::views::task::editor::first_changed_line;
+use crate::{t, tf};
 
 impl CodeView {
     /// The file's line in the node's last list.
@@ -21,16 +23,27 @@ impl CodeView {
 
     /// Show a patch, reusing the diff already built for the same text: no parse, and its
     /// colours (worked out in the background per diff) are kept.
-    pub(super) fn show_patch(&mut self, path: &str, text: Arc<str>, cx: &mut Context<Self>) {
+    pub(super) fn show_patch(&mut self, path: &str, got: Patch, cx: &mut Context<Self>) {
+        let Patch { text, cut } = got;
         let key = (self.task_id.clone(), path.to_owned());
         let mode = self.mode;
+        // The same file with new content keeps its place: the person is reading it.
+        let mut top = None;
         if let Shown::Patch {
-            path: p, text: q, ..
+            path: p,
+            text: q,
+            state,
+            ..
         } = &self.shown
             && p == path
-            && **q == *text
         {
-            return;
+            if **q == *text {
+                return;
+            }
+            top = state
+                .read(cx)
+                .top_visible_line(DiffSide::Modified)
+                .filter(|l| u32::try_from(l.line()).is_ok_and(|n| n > first_line(q)));
         }
         let kept = self
             .built
@@ -41,10 +54,16 @@ impl CodeView {
             entry.2.update(cx, |s, cx| s.set_mode(mode, cx));
             entry.2
         } else {
-            match DiffFile::parse(&text) {
+            match DiffFile::parse_with(&text, DiffParseOptions::new().truncated_hunks(cut)) {
                 Ok(files) => {
                     let files = with_languages(files);
-                    cx.new(|cx| DiffState::new(files, cx).with_mode(mode))
+                    cx.new(|cx| {
+                        let mut s = DiffState::new(files, cx).with_mode(mode);
+                        if let Some(top) = top {
+                            s.scroll_to_line(top, cx);
+                        }
+                        s
+                    })
                 }
                 Err(e) => {
                     self.shown = Shown::Error(
@@ -69,8 +88,107 @@ impl CodeView {
             path: path.to_owned(),
             first: first_changed_line(&text),
             text,
+            cut,
             state,
         };
+    }
+
+    /// A file that left the diff: its comments, the one being written too, are still there.
+    pub(super) fn gone_page(&self, path: &str, cx: &mut Context<Self>) -> AnyElement {
+        v_flex()
+            .id("code-gone-notes")
+            .size_full()
+            .p_3()
+            .gap_3()
+            .overflow_y_scroll()
+            .child(div().text_color(Tone::Muted.hsla(cx)).child(t!(
+                "这个文件现在没有改动",
+                "This file has no changes any more"
+            )))
+            .children(self.notes.update(cx, |n, cx| n.cards_of(path, cx)))
+            .into_any_element()
+    }
+
+    /// Said over a patch whose end is missing.
+    pub(super) fn cut_line(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let Shown::Patch { cut: true, .. } = &self.shown else {
+            return None;
+        };
+        let text = t!(
+            "这个文件的改动太长，只显示前面一部分，后面的没有显示",
+            "This file's changes are too long: only the first part is shown"
+        );
+        Some(
+            div()
+                .id("code-cut")
+                .test_support()
+                .px_3()
+                .py_1()
+                .text_sm()
+                .text_color(Tone::NeedsYou.hsla(cx))
+                .child(text),
+        )
+    }
+
+    /// The list is new: the open file may have changed with it.
+    pub(super) fn follow(&mut self, cx: &mut Context<Self>) {
+        if !matches!(
+            self.shown,
+            Shown::Patch { .. } | Shown::Gone(_) | Shown::Error(_)
+        ) {
+            return;
+        }
+        let Some(path) = self.selected.clone() else {
+            return;
+        };
+        let task = self.task_id.clone();
+        let Some(d) = self.state.diff(&task) else {
+            return;
+        };
+        let Some(sig) = sig_in(d, &path) else {
+            // The person's comments on it, the one being written too, stay in sight.
+            self.shown = Shown::Gone(path);
+            return;
+        };
+        // Commits don't change; only a worktree's file can under the same line in the list.
+        if d.view != DiffView::Worktree
+            && let Some(p) = self.state.patches.fresh(&task, &path, Some(&sig))
+        {
+            self.show_patch(&path, p, cx);
+            return;
+        }
+        self.fetch_patch(path, true, cx);
+    }
+
+    /// Ask for a file's patch and show it if that file is still the open one. `quiet`: nobody
+    /// clicked, so a failure leaves what is shown.
+    pub(super) fn fetch_patch(&mut self, path: String, quiet: bool, cx: &mut Context<Self>) {
+        let task = self.task_id.clone();
+        let sig = self.sig(&path);
+        self.state.patches.unqueue(&task, &path);
+        let call = diff_call(&task, Some(&path));
+        Self::send(&call, cx, move |this, reply, cx| {
+            let got = reply
+                .and_then(|v| parse::<DiffResult>("code.diff", v))
+                .map(Patch::of);
+            if let Ok(Some(p)) = &got {
+                this.state.patches.put(&task, &path, sig, p.clone());
+            }
+            if this.task_id != task || this.selected.as_deref() != Some(path.as_str()) {
+                return;
+            }
+            match got {
+                Ok(Some(p)) => this.show_patch(&path, p, cx),
+                Ok(None) => {
+                    let binary = t!("二进制文件，不显示内容", "Binary file, content not shown");
+                    this.shown = Shown::Error(binary.into());
+                }
+                Err(e) if !quiet => {
+                    this.shown = Shown::Error(crate::views::problem::reason(&e).into());
+                }
+                Err(_) => {}
+            }
+        });
     }
 
     /// Fetch the next queued patch ahead, one at a time so the daemon stays free for clicks.
@@ -90,9 +208,9 @@ impl CodeView {
                 this.prefetching = false;
                 if let Ok(Some(p)) = reply
                     .and_then(|v| parse::<DiffResult>("code.diff", v))
-                    .map(|d| d.patch)
+                    .map(Patch::of)
                 {
-                    this.state.patches.put(&task, &path, sig, p.into());
+                    this.state.patches.put(&task, &path, sig, p);
                 }
                 this.prefetch(cx);
             },

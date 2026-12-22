@@ -50,10 +50,34 @@ pub fn sig_in(d: &DiffResult, path: &str) -> Option<Sig> {
         .map(|f| Sig::of(d, f))
 }
 
+/// One file's patch as the daemon sent it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Patch {
+    pub text: Arc<str>,
+    /// Longer than the daemon sends: the rest is missing.
+    pub cut: bool,
+}
+
+impl Patch {
+    /// `None`: a binary file, which has no text to compare.
+    #[must_use]
+    pub fn of(d: DiffResult) -> Option<Self> {
+        let mut text = d.patch?;
+        // Cut anywhere, also within a line: half a line would read as a whole one.
+        if d.truncated {
+            text.truncate(text.rfind('\n').map_or(0, |i| i + 1));
+        }
+        Some(Self {
+            text: text.into(),
+            cut: d.truncated,
+        })
+    }
+}
+
 #[derive(Debug)]
 struct Entry {
     sig: Option<Sig>,
-    text: Arc<str>,
+    patch: Patch,
 }
 
 #[derive(Debug, Default)]
@@ -68,18 +92,20 @@ pub struct Patches {
 impl Patches {
     /// The kept patch, when the list still shows the file as it was when the patch was fetched.
     #[must_use]
-    pub fn fresh(&self, task: &str, path: &str, now: Option<&Sig>) -> Option<Arc<str>> {
+    pub fn fresh(&self, task: &str, path: &str, now: Option<&Sig>) -> Option<Patch> {
         let e = self.entries.get(&(task.to_owned(), path.to_owned()))?;
-        (e.sig.as_ref() == now).then(|| e.text.clone())
+        (e.sig.as_ref() == now).then(|| e.patch.clone())
     }
 
     /// Keep a fetched patch. `sig`: the file's line in the list at the time it was asked for.
-    pub fn put(&mut self, task: &str, path: &str, sig: Option<Sig>, text: Arc<str>) {
+    pub fn put(&mut self, task: &str, path: &str, sig: Option<Sig>, got: Patch) {
         if !self.order.iter().any(|t| t == task) {
             self.order.push_back(task.to_owned());
         }
-        self.entries
-            .insert((task.to_owned(), path.to_owned()), Entry { sig, text });
+        self.entries.insert(
+            (task.to_owned(), path.to_owned()),
+            Entry { sig, patch: got },
+        );
         while self.entries.len() > KEEP_MAX && self.order.len() > 1 {
             if let Some(old) = self.order.pop_front() {
                 self.entries.retain(|(t, _), _| t != &old);
