@@ -23,6 +23,7 @@ use tokio::sync::mpsc;
 
 mod answers;
 mod digest_note;
+mod made;
 mod recall;
 mod structure;
 mod style_note;
@@ -1354,6 +1355,9 @@ impl Captain {
         }
         let own = current.as_ref().map(|id| format!("run:{id}"));
         if actor == "captain" || Some(actor) == own.as_deref() {
+            if kind == "task.created" {
+                self.made(&e.entity_id, j);
+            }
             return;
         }
         let text = match kind {

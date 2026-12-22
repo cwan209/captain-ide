@@ -6,7 +6,7 @@
 mod support;
 
 use captain_desktop::store::FakeCall;
-use captain_desktop::store::model::Run;
+use captain_desktop::store::model::{Node, Run};
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 use serde_json::{Value, json};
@@ -186,4 +186,37 @@ fn a_thumbs_down_and_a_question_mark_go_on_captains_message(cx: &mut TestAppCont
     assert!(has(&app, "captain-downed-1", cx) && has(&app, "captain-uncleared-1", cx));
     assert!(has(&app, "captain-thumb-1", cx) && has(&app, "captain-msg-2", cx));
     assert!(!has(&app, "captain-msg-3", cx));
+}
+
+#[gpui_kit::test]
+fn a_message_is_done_once_its_task_is(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    let rows = [
+        row("t_1", "user_text", "修一下登录"),
+        row("t_1", "event", "task t_login created"),
+        row("t_1", "assistant_text", "开了一个任务。"),
+    ];
+    let task = |intent: &str, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            app.store.update(cx, |s, cx| {
+                let mut d = s.data().clone();
+                d.nodes.retain(|n| n.id != "t_login");
+                d.nodes.push(Node {
+                    id: "t_login".into(),
+                    intent: intent.into(),
+                    ..Node::default()
+                });
+                s.set_data(d, cx);
+            });
+        });
+        cx.run_until_parked();
+    };
+    task("todo", cx);
+    history(cx, &app, &rows, 1, "done");
+    assert!(has(&app, "captain-seen-0", cx) && !has(&app, "captain-done-0", cx));
+    task("done", cx);
+    assert!(has(&app, "captain-done-0", cx) && !has(&app, "captain-seen-0", cx));
+    // Opened again: not done any more.
+    task("todo", cx);
+    assert!(!has(&app, "captain-done-0", cx));
 }

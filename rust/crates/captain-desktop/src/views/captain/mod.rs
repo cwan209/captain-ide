@@ -14,6 +14,7 @@ mod input_box;
 pub mod links;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod list;
+pub mod made;
 pub mod marks;
 pub mod mention;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
