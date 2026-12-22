@@ -76,6 +76,8 @@ pub struct GitOptions {
     pub pin: Option<GitPin>,
     /// The call pushes to or fetches from a remote with the person's ssh and credential helpers.
     pub network: bool,
+    /// An index file other than the worktree's own, to stage into without changing it.
+    pub index: Option<PathBuf>,
 }
 
 /// Arguments every daemon git call starts with; public for the test that pins them.
@@ -124,6 +126,12 @@ fn git_env(opts: &GitOptions) -> BTreeMap<String, String> {
         env.insert(
             "GIT_COMMON_DIR".into(),
             common_dir.to_string_lossy().into_owned(),
+        );
+    }
+    if let Some(index) = &opts.index {
+        env.insert(
+            "GIT_INDEX_FILE".into(),
+            index.to_string_lossy().into_owned(),
         );
     }
     env
