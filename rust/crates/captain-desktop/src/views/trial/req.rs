@@ -12,6 +12,8 @@ pub enum Req {
     List {
         task: String,
     },
+    /// Every task's evals, for the page that chooses one.
+    All,
     Show {
         trial: String,
     },
@@ -42,13 +44,17 @@ pub enum Req {
     Stop {
         trial: String,
     },
+    /// None of the versions will do: a worker does the task as if there had been no eval.
+    Work {
+        task: String,
+    },
 }
 
 impl Req {
     #[must_use]
     pub fn method(&self) -> &'static str {
         match self {
-            Self::List { .. } => "trial.list",
+            Self::List { .. } | Self::All => "trial.list",
             Self::Show { .. } => "trial.show",
             Self::Presets => "trial.presets",
             Self::Stats => "trial.stats",
@@ -57,15 +63,16 @@ impl Req {
             Self::Diff { .. } => "trial.diff",
             Self::Pick { .. } => "trial.pick",
             Self::Stop { .. } => "trial.stop",
+            Self::Work { .. } => "run.start",
         }
     }
 
     #[must_use]
     pub fn params(&self) -> Value {
         match self {
-            Self::List { task } => json!({"taskId": task}),
+            Self::List { task } | Self::Work { task } => json!({"taskId": task}),
             Self::Show { trial } | Self::Stop { trial } => json!({"trialId": trial}),
-            Self::Presets | Self::Stats => json!({}),
+            Self::All | Self::Presets | Self::Stats => json!({}),
             Self::Estimate { task, spec } | Self::Start { task, spec } => spec.params(task),
             Self::Diff {
                 trial,
@@ -106,6 +113,7 @@ impl Req {
                 "Picking: merging into the task branch, cleaning up other variants…"
             )),
             Self::Stop { .. } => Some(t!("正在停…", "Stopping…")),
+            Self::Work { .. } => Some(t!("正在开工…", "Starting the task…")),
             _ => None,
         }
     }

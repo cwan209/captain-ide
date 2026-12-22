@@ -109,9 +109,11 @@ fn shows_variants_with_the_suggestion(cx: &mut TestAppContext) {
         let row = window.find("variant-1").label().map(str::to_owned);
         assert_eq!(row.as_deref(), Some("#1 haiku ✓ 通过 3/3 $0.10"));
         assert!(window.find("variant-2").visible());
-        // The cheapest pass is suggested up top, with its own pick button.
-        assert_eq!(window.find("trial-banner").label(), Some("☆ #1 haiku"));
-        assert!(window.find("banner-pick").visible());
+        // The cheapest pass is suggested up top.
+        assert_eq!(
+            window.find("trial-banner").label(),
+            Some("☆ 建议选 #1 haiku")
+        );
     })
     .unwrap();
 }
@@ -123,7 +125,7 @@ fn a_task_with_its_own_work_offers_no_pick(cx: &mut TestAppContext) {
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         assert!(window.find("variant-1").visible());
-        for id in ["pick-1", "pick-2", "banner-pick", "trial-banner"] {
+        for id in ["pick-1", "pick-2", "trial-none"] {
             assert!(window.try_find(id).is_none(), "{id}");
         }
         // The task's own work comes first as #0.
@@ -178,31 +180,58 @@ fn ticking_a_variant_sets_it_beside_the_original(cx: &mut TestAppContext) {
     );
 }
 
+fn starts(cx: &mut TestAppContext, log: &Log) -> Vec<Call> {
+    let all = calls(cx, log).into_iter();
+    all.filter(|c| c.0 == "trial.start").collect()
+}
+
+fn click(handle: WindowHandle<Root>, id: &'static str, cx: &mut TestAppContext) {
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click(id, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+/// The button of a task without evals says the budget, so one press estimates and starts.
 #[gpui_kit::test]
-fn eval_estimates_first_then_starts_on_go(cx: &mut TestAppContext) {
+fn a_task_without_evals_starts_one_in_one_press(cx: &mut TestAppContext) {
+    let (handle, _, log) = open_with(cx, |method| match method {
+        "trial.list" => json!({"items": []}),
+        _ => answer(method, "done"),
+    });
+    click(handle, "trial-eval", cx);
+    let sent = starts(cx, &log);
+    let kinds: Vec<_> = sent.iter().map(|c| (c.2, c.3)).collect();
+    assert_eq!(kinds, [(false, true), (true, false)], "estimate, then go");
+    assert_eq!(sent[1].1, json!({"taskId": "t_1", "preset": "quick"}));
+}
+
+/// Models typed by hand carry no figure of ours: their estimate waits for a go.
+#[gpui_kit::test]
+fn typed_models_show_their_estimate_first(cx: &mut TestAppContext) {
     let (handle, _, log) = open(cx, "done");
-    cx.update_window(handle.into(), |_, window, cx| {
-        window.render_frame(cx);
-        window.click("trial-eval", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    let last = calls(cx, &log).last().cloned().unwrap();
+    for (id, text) in [
+        ("trial-custom", ""),
+        ("eval-models", "opus:high"),
+        ("eval-budget", "2"),
+    ] {
+        click(handle, id, cx);
+        if !text.is_empty() {
+            cx.update_window(handle.into(), |_, window, cx| window.input(text, cx))
+                .unwrap();
+        }
+    }
+    click(handle, "custom-estimate", cx);
+    assert_eq!(starts(cx, &log).len(), 1);
+    click(handle, "trial-start", cx);
+    let sent = starts(cx, &log);
     assert_eq!(
-        (last.0.as_str(), last.2, last.3),
-        ("trial.start", false, true)
+        sent[1].1,
+        json!({"taskId": "t_1", "variants": ["opus:high"], "budgetUsd": 2.0})
     );
-    cx.update_window(handle.into(), |_, window, cx| {
-        window.render_frame(cx);
-        window.click("trial-start", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    let started = calls(cx, &log)
-        .iter()
-        .filter(|c| c.0 == "trial.start" && c.2 && !c.3)
-        .count();
-    assert_eq!(started, 1, "{:?}", methods(cx, &log));
+    assert!(sent[1].2 && !sent[1].3);
 }
 
 #[gpui_kit::test]

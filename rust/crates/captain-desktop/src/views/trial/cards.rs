@@ -1,5 +1,4 @@
-//! A trial's variants as cards (design A, Luke 12/21): a banner that says which one to pick and
-//! why, then one card per variant with its verdict up front and cost, time, turns and changes
+//! A trial's variants as cards (design A, Luke 12/21): one card per variant with its verdict up front and cost, time, turns and changes
 //! under it. Ticking 对比 opens the comparison under the cards (diffview.rs). #0, the task's own work, sits first when there is any (baseline.rs). Only a passed
 //! verdict is green; caution for the rest; never the needs-you red.
 
@@ -7,19 +6,17 @@ use gpui_kit::base::Disableable as _;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Context, FontWeight, IntoElement, SharedString, TestSupportExt as _, div, px,
-};
+use gpui_kit::{App, Context, FontWeight, IntoElement, SharedString, TestSupportExt as _, div, px};
 
 use super::labels::{
-    Look, best, cost_label, diff_label, duration, model_effort, outcome_label, summary_line, usd,
+    Look, best, cost_label, diff_label, duration, model_effort, outcome_label, summary_line,
     variant_verdict_label, verifying,
 };
 use super::model::{TrialView, Variant};
 use super::page::TrialPage;
+use crate::t;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
-use crate::{t, tf};
 
 /// Narrow enough for four cards beside a terminal-width pane; more wrap to the next row.
 pub(super) const CARD_MIN_W: f32 = 220.0;
@@ -118,89 +115,6 @@ fn eval_total(t: &TrialView) -> Option<u32> {
 }
 
 impl TrialPage {
-    fn banner(&self, t: &TrialView, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if let Some(p) = t.picked_variant {
-            let model = t
-                .variants
-                .iter()
-                .find(|v| v.variant == p)
-                .map(model_effort)
-                .unwrap_or_default();
-            let why = t.pick_reason.clone().unwrap_or_default();
-            return Some(
-                h_flex()
-                    .id("trial-banner")
-                    .test_support()
-                    .aria_label(SharedString::from(format!("★ #{p} {model} {why}")))
-                    .gap_2()
-                    .p_3()
-                    .rounded_lg()
-                    .bg(Tone::Surface.hsla(cx))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(tf!("★ 已选 #{p} {model}", "★ Picked #{p} {model}")),
-                    )
-                    .when(!why.is_empty(), |d| {
-                        d.child(muted(tf!("：{why}", ": {why}"), cx))
-                    })
-                    .into_any_element(),
-            );
-        }
-        if t.state == "running" {
-            return None;
-        }
-        if t.baseline.is_some() {
-            return Some(
-                muted(
-                    t!(
-                        "这个任务已有自己的改动，所以这次评测只用来比较，不能选。想用某个变体的改动，就新建一个任务，让它合并那个变体的分支。",
-                        "This task has its own work, so this eval only compares: nothing can be picked. To use a variant's changes, start a new task and have it merge that variant's branch."
-                    ),
-                    cx,
-                )
-                .into_any_element(),
-            );
-        }
-        let n = best(t)?;
-        let v = t.variants.iter().find(|v| v.variant == n)?;
-        let model = model_effort(v);
-        Some(
-            h_flex()
-                .id("trial-banner")
-                .test_support()
-                .aria_label(SharedString::from(format!("☆ #{n} {model}")))
-                .gap_3()
-                .p_3()
-                .items_center()
-                .rounded_lg()
-                .bg(Tone::Surface.hsla(cx))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(tf!("☆ 建议选 #{n} {model}", "☆ Suggested: #{n} {model}")),
-                        )
-                        .child(muted(
-                            t!(
-                                "验收全过的里面最便宜。",
-                                "The cheapest of those that passed acceptance."
-                            ),
-                            cx,
-                        )),
-                )
-                .child(
-                    parts::primary("banner-pick", tf!("选 #{n}", "Pick #{n}"))
-                        .disabled(self.state.busy.is_some())
-                        .on_click(cx.listener(move |p, _, w, cx| p.start_pick(n, w, cx))),
-                )
-                .into_any_element(),
-        )
-    }
-
     fn card(&self, t: &TrialView, v: &Variant, cx: &mut Context<Self>) -> impl IntoElement {
         let n = v.variant;
         let picked = t.picked_variant == Some(n);
@@ -246,11 +160,13 @@ impl TrialPage {
                     .gap_2()
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(format!("#{n} {}", model_effort(v))),
                     )
-                    .child(div().flex_1())
-                    .child(muted(tag, cx)),
+                    .child(div().flex_none().child(muted(tag, cx))),
             )
             .child(
                 div()
@@ -299,15 +215,8 @@ impl TrialPage {
             )
     }
 
-    /// The banner, the cards and what the comparison ticks do; the stop button while it runs.
+    /// The cards and what the comparison ticks do.
     pub(super) fn cards(&self, t: &TrialView, cx: &mut Context<Self>) -> impl IntoElement {
-        let summary = tf!(
-            "预算 {} · 已花 {} · 验收：{}",
-            "Budget {} · spent {} · acceptance: {}",
-            usd(t.budget_usd),
-            usd(t.spent_usd),
-            t.verifier
-        );
         let compare_hint = match self.state.compare.ticks() {
             [] => t!(
                 "勾「对比」，看改动有什么不一样。",
@@ -336,34 +245,7 @@ impl TrialPage {
             .collect();
         v_flex()
             .gap_3()
-            .children(self.banner(t, cx))
-            .child(
-                h_flex()
-                    .gap_3()
-                    .child(muted(summary, cx))
-                    .child(div().flex_1())
-                    .child(muted(compare_hint, cx)),
-            )
             .child(h_flex().flex_wrap().gap_3().items_stretch().children(cards))
-            .when(t.state == "running", |d| {
-                d.child(
-                    h_flex().child(
-                        parts::secondary(
-                            "trial-stop",
-                            if self.state.stop_armed() {
-                                t!("再按一次确认停止", "Press again to confirm stop")
-                            } else {
-                                t!("停止评测", "Stop eval")
-                            },
-                            cx,
-                        )
-                        .disabled(self.state.busy.is_some())
-                        .on_click(cx.listener(|p, _, _, cx| {
-                            let reqs = p.state.stop();
-                            p.send(reqs, cx);
-                        })),
-                    ),
-                )
-            })
+            .child(muted(compare_hint, cx))
     }
 }

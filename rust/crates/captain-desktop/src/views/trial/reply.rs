@@ -13,9 +13,6 @@ pub(super) fn apply(
     req: &Req,
     result: Result<Value, CaptainError>,
 ) -> Vec<Req> {
-    if matches!(req, Req::Start { .. } | Req::Pick { .. } | Req::Stop { .. }) {
-        s.busy = None;
-    }
     match req {
         Req::List { task } => match result {
             Ok(v) => s.set_list(task, TrialState::list_of(&v)),
@@ -35,10 +32,34 @@ pub(super) fn apply(
             }
             Vec::new()
         }
-        Req::Estimate { .. } => {
-            s.estimated(result);
+        Req::All => {
+            if let Ok(v) = result {
+                s.all_in(TrialState::list_of(&v));
+            }
             Vec::new()
         }
+        Req::Estimate { .. } => s.estimated(result),
+        Req::Start { .. } | Req::Pick { .. } | Req::Stop { .. } | Req::Work { .. } => {
+            wrote(s, req, result)
+        }
+        Req::Diff {
+            trial, of, path, ..
+        } => {
+            // An answer for a trial the tab has left.
+            if s.shown.as_ref().is_none_or(|t| t.trial != *trial) {
+                return Vec::new();
+            }
+            let result = result.as_ref().map_err(crate::views::problem::reason);
+            s.compare.answered(*of, path.as_deref(), result);
+            s.compare_reads()
+        }
+    }
+}
+
+/// The answer to something the person asked for: it says how it went.
+fn wrote(s: &mut TrialState, req: &Req, result: Result<Value, CaptainError>) -> Vec<Req> {
+    s.busy = None;
+    match req {
         Req::Start { .. } => match result {
             Ok(v) => {
                 let started = v.get("trial").is_some_and(|t| !t.is_null());
@@ -95,16 +116,23 @@ pub(super) fn apply(
                 Vec::new()
             }
         },
-        Req::Diff {
-            trial, of, path, ..
-        } => {
-            // An answer for a trial the tab has left.
-            if s.shown.as_ref().is_none_or(|t| t.trial != *trial) {
-                return Vec::new();
-            }
-            let result = result.as_ref().map_err(crate::views::problem::reason);
-            s.compare.answered(*of, path.as_deref(), result);
-            s.compare_reads()
+        Req::Work { .. } => {
+            s.notice = Some(match result {
+                Ok(_) => Notice::Info(
+                    t!(
+                        "开工了，在「工作区」看它做",
+                        "Started: watch it in the Work tab"
+                    )
+                    .into(),
+                ),
+                Err(e) => Notice::Error(tf!(
+                    "没能开工：{}",
+                    "Could not start the task: {}",
+                    crate::views::problem::reason(&e)
+                )),
+            });
+            Vec::new()
         }
+        _ => Vec::new(),
     }
 }
