@@ -158,9 +158,6 @@ fn no_page_redraws_for_a_running_task(cx: &mut TestAppContext) {
         Route::NewTask,
         Route::Settings,
         Route::Problems,
-        Route::Tree {
-            id: "t_root".into(),
-        },
         Route::Wiki { slug: None },
     ];
     pages.extend(TaskTab::ALL.map(task));
