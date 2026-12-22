@@ -5,15 +5,18 @@
 //! share the Mac, and no daemon method serves the file.
 //!
 //! Values that may hold secrets (MCP server commands, env and headers) are never shown: only
-//! names. Sections the page does not know are listed by name only, for the same reason.
+//! names. What the page does not know is listed by name only, for the same reason ([`file`]).
 
 pub mod browser;
+pub mod file;
+mod keys;
 
 #[cfg(test)]
 mod tests;
 
 use std::path::{Path, PathBuf};
 
+use self::file::Line;
 use crate::{t, tf};
 use serde_json::{Map, Value};
 
@@ -22,10 +25,16 @@ use serde_json::{Map, Value};
 pub struct Row {
     /// Where it is in the file, e.g. `git.pullRequest`.
     pub key: &'static str,
+    /// The heading it stands under.
+    pub group: &'static str,
     pub label: &'static str,
+    /// What it does, in one line.
+    pub note: &'static str,
     pub value: String,
     /// Not in the file: the daemon's default applies, drawn quieter.
     pub default: bool,
+    /// What to write in the file to set it: the default where the file can say it, else an example.
+    pub example: &'static str,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,115 +42,11 @@ pub struct Settings {
     pub path: PathBuf,
     pub exists: bool,
     pub rows: Vec<Row>,
-    /// Sections in the file the page does not show, by name.
-    pub other: Vec<String>,
+    /// The file as the page draws it beside the rows.
+    pub lines: Vec<Line>,
     /// The file is there but is not a JSON object: the daemon then uses defaults for everything.
     pub problem: Option<String>,
 }
-
-/// `(key, label, default)`, in page order. Defaults mirror the daemon's
-/// (`workspace_config.rs`, `browser/mod.rs`, `runs/agent_setup.rs`, `trials/budget.rs`).
-/// A function, not a const: the labels follow the app's language.
-fn keys() -> [(&'static str, &'static str, &'static str); 15] {
-    [
-        (
-            "agents.permissionMode",
-            t!("agent 权限模式", "Agent permission mode"),
-            "auto",
-        ),
-        (
-            "agents.loadUserSettings",
-            t!(
-                "读你的 Claude 设置和 skills",
-                "Your Claude settings and skills"
-            ),
-            t!("是", "Yes"),
-        ),
-        (
-            "agents.userMcp",
-            t!("用你的 MCP 和连接器", "Use your MCP servers and connectors"),
-            t!("是", "Yes"),
-        ),
-        (
-            "git.integration",
-            t!("子任务分支", "Subtask branches"),
-            t!(
-                "tree（从父任务分支切）",
-                "tree (branch off the parent task)"
-            ),
-        ),
-        ("git.pullRequest", "PR", "draft"),
-        (
-            "verify.commands",
-            t!("验证命令", "Verify commands"),
-            t!("无", "None"),
-        ),
-        (
-            "setup.auto",
-            t!("开工前自动装依赖", "Install worktree dependencies"),
-            t!("是", "Yes"),
-        ),
-        (
-            "browser.headed",
-            t!("浏览器显示窗口", "Show browser window"),
-            t!("是（显示窗口）", "Yes (shows a window)"),
-        ),
-        (
-            "browser.maxRunning",
-            t!("同时开几个 Chrome", "Chrome windows at once"),
-            "3",
-        ),
-        (
-            "browser.idleMinutes",
-            t!("Chrome 空闲几分钟关", "Close idle Chrome after (min)"),
-            "10",
-        ),
-        (
-            "trials.dailyBudgetUsd",
-            t!("评测每日预算 $", "Eval daily budget $"),
-            "30",
-        ),
-        // Not a per-variant cap (that is the budget split across variants): the most an eval an
-        // agent (a leader) starts may cost before it becomes an ask for the person (TECH_DESIGN §21).
-        (
-            "trials.agentMaxBudgetUsd",
-            t!("agent 不问你就能开的评测 $", "Agent evals unasked, max $"),
-            "5",
-        ),
-        (
-            "editor",
-            t!("打开代码用的编辑器", "Editor for task code"),
-            t!(
-                "自动（Cursor、Zed、VS Code、JetBrains… 找到的第一个）",
-                "auto (first found: Cursor, Zed, VS Code, JetBrains…)"
-            ),
-        ),
-        (
-            "terminal.keyframeEveryMin",
-            t!("回放关键帧间隔（分钟）", "Replay keyframe interval (min)"),
-            t!("自动", "automatic"),
-        ),
-        (
-            "replyStyle",
-            t!("回复风格检查", "Reply style check"),
-            t!("默认规则", "default rules"),
-        ),
-    ]
-}
-
-/// Sections the page shows (or names, for `mcp`); any other top-level key goes to `other`.
-const KNOWN: [&str; 10] = [
-    "agents",
-    "browser",
-    "editor",
-    "git",
-    "mcp",
-    "replyStyle",
-    "setup",
-    "terminal",
-    "trials",
-    "verify",
-];
 
 /// `config.json` in the Captain home (`Env::captain_home`).
 #[must_use]
@@ -193,50 +98,28 @@ impl Settings {
         problem: Option<String>,
     ) -> Self {
         let root = Value::Object(obj.clone());
-        let mut rows: Vec<Row> = keys()
-            .iter()
-            .map(|(key, label, default)| {
-                let ptr = format!("/{}", key.replace('.', "/"));
-                match root.pointer(&ptr) {
-                    // A custom reply style is a list of rules: say that it is set, not all of it.
-                    Some(_) if *key == "replyStyle" => {
-                        row(key, label, t!("自定义", "custom").to_owned(), false)
-                    }
-                    Some(v) => row(key, label, show(v), false),
-                    None => row(key, label, (*default).to_owned(), true),
-                }
-            })
-            .collect();
-        let servers: Vec<&str> = root
-            .pointer("/mcp/servers")
-            .and_then(Value::as_object)
-            .map(|m| m.keys().map(String::as_str).collect())
-            .unwrap_or_default();
-        rows.push(if servers.is_empty() {
-            row(
-                "mcp.servers",
-                t!("额外的 MCP 服务器", "Extra MCP servers"),
-                t!("无", "None").to_owned(),
-                true,
-            )
-        } else {
-            row(
-                "mcp.servers",
-                t!("额外的 MCP 服务器", "Extra MCP servers"),
-                servers.join(", "),
-                false,
-            )
-        });
-        let other = obj
-            .keys()
-            .filter(|k| !KNOWN.contains(&k.as_str()))
-            .cloned()
-            .collect();
+        let mut rows = keys::rows();
+        for r in &mut rows {
+            let set = match root.pointer(&format!("/{}", r.key.replace('.', "/"))) {
+                // Servers by name only: their commands and headers may hold secrets.
+                Some(v) if r.key == "mcp.servers" => v
+                    .as_object()
+                    .filter(|m| !m.is_empty())
+                    .map(|m| m.keys().map(String::as_str).collect::<Vec<_>>().join(", ")),
+                // A custom reply style is a list of rules: say that it is set, not all of it.
+                Some(_) if r.key == "replyStyle" => Some(t!("自定义", "custom").to_owned()),
+                v => v.map(show),
+            };
+            if let Some(v) = set {
+                r.value = v;
+                r.default = false;
+            }
+        }
         Self {
             path: path.to_owned(),
             exists,
+            lines: file::lines(obj, &rows),
             rows,
-            other,
             problem,
         }
     }
@@ -281,15 +164,6 @@ impl Settings {
     pub fn browser_headed(&self) -> bool {
         self.get("browser.headed")
             .is_none_or(|r| r.default || r.value == t!("是", "Yes"))
-    }
-}
-
-fn row(key: &'static str, label: &'static str, value: String, default: bool) -> Row {
-    Row {
-        key,
-        label,
-        value,
-        default,
     }
 }
 
