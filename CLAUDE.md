@@ -50,14 +50,16 @@ Plan: `docs/proposals/V2-RUST.md` (approved 12/18). The TS packages above are fr
 | `captain-cli`      | client, protocol, mux (TUI client); links the daemon, never calls it from CLI code                                         |
 | `captain-desktop`  | client, protocol, mux (`Screen` only), gpui-kit; GPUI code macOS-only (`--cfg captain_desktop_linux` to build it on Linux) |
 
-Rules that are checked (`pnpm verify:rust`, CI job `rust`: Linux on PRs, macOS too when needed):
+Rules that are checked (`pnpm verify:rust`, CI job `rust` on Linux, `mac-mini` on Luke's Mac):
 
 Only the CLI and the desktop app are maintained (Luke 12/20): the web UI, the TS daemon and the TUI get no end-to-end
-CI. On a PR, CI runs `checks` (TS) and `rust` (Linux; macOS too when the PR touches a `target_os =
-"macos"` file, a Cargo manifest or the lockfile; desktop.yml covers captain-desktop on macOS). Pushes to
-main test nothing again: the Rust black-box suite (without the TUI cases) and `rust` on both platforms
-run on main at most once an hour when it moved, and before every release; a red run opens an issue
-labelled `ci-hourly` with the commit range. So a PR that changes the daemon, mux or `capi` runs the
+CI. On a PR, GitHub runs `checks` (TS), `rust` and, for captain-desktop, its UI tests, all on Linux.
+macOS runs on Luke's Mac mini, never on GitHub (Luke 12/22): a PR that touches captain-desktop, a
+`target_os = "macos"` file, a Cargo manifest or the lockfile shows the status `mac-mini` as pending, and
+is merged only after `node scripts/mac/check.ts <PR>` there made it green. Screenshot baselines are the
+Mac mini's render (`--bless`). Pushes to main test nothing again: the Rust black-box suite (without the
+TUI cases) and `rust` run on main at most once an hour when it moved, and before every release; a red run
+opens an issue labelled `ci-hourly` with the commit range. So a PR that changes the daemon, mux or `capi` runs the
 black-box files it affects locally (`CAPTAIN_BLACKBOX_IMPL=rust CAPTAIN_BLACKBOX_REAL=1 pnpm
 test:blackbox <files>`) before merging, and whoever broke main fixes it first.
 
