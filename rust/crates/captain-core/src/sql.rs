@@ -22,6 +22,7 @@ const BOOL_COLUMNS: &[&str] = &[
     "rotate",
     "is_option",
     "no_repo",
+    "pr_per_subtask",
 ];
 
 pub(crate) fn snake(key: &str) -> String {
@@ -77,7 +78,7 @@ pub(crate) fn raw_row(row: &Row<'_>) -> Result<Obj> {
 pub(crate) fn camel_row(row: &Row<'_>) -> Result<Obj> {
     let mut out = Obj::new();
     for (col, v) in raw_row(row)? {
-        let v = if BOOL_COLUMNS.contains(&col.as_str()) {
+        let v = if BOOL_COLUMNS.contains(&col.as_str()) && !v.is_null() {
             Value::Bool(v.as_i64() == Some(1))
         } else {
             v

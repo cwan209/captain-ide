@@ -55,6 +55,7 @@ impl Worktrees {
         };
         if task.parent_id.is_none() && task.no_repo && exists(Path::new(&own)) {
             out.plain = Some(DirtyDir {
+                task_id: task.id.clone(),
                 files: plain_files(Path::new(&own), 20),
                 path: own,
             });
@@ -84,11 +85,15 @@ impl Worktrees {
                 let files = self.dirty_files(Path::new(&w.path)).await?;
                 if !files.is_empty() {
                     out.dirty.push(DirtyDir {
+                        task_id: w.task_id.clone(),
                         path: w.path.clone(),
                         files,
                     });
                 }
                 out.live.push(w.clone());
+            } else if let Some(kept) = self.saved_files(repo_p, &w.task_id, &w.path).await? {
+                out.saved.push(kept);
+                out.saved_refs.push((repo.clone(), w.task_id.clone()));
             }
             if !self.branch_exists(repo_p, &w.branch).await {
                 continue;
@@ -120,22 +125,12 @@ impl Worktrees {
         Ok(out)
     }
 
-    /// Refuse unless clean or forced (§5.9): uncommitted work is never removed silently.
+    /// Refuse a delete unless clean or forced (§5.9): uncommitted work is never removed silently.
     pub fn refuse_dirty(state: &SubtreeWorktrees, force: bool) -> Result<(), CaptainError> {
         if force || state.dirty.is_empty() {
             return Ok(());
         }
-        let paths: Vec<&str> = state.dirty.iter().map(|d| d.path.as_str()).collect();
-        Err(CaptainError::new(
-            ErrorCode::Forbidden,
-            format!(
-                "{} worktree(s) have uncommitted changes: {}",
-                state.dirty.len(),
-                paths.join(", ")
-            ),
-        )
-        .with_hint("commit or stash them, or pass --force to remove them anyway")
-        .with_data(json!({ "dirtyWorktrees": state.dirty })))
+        Err(refused(&state.dirty))
     }
 
     pub(super) fn require_owned(&self, path: &Path) -> Result<(), CaptainError> {
@@ -228,17 +223,11 @@ impl Worktrees {
         Ok(())
     }
 
-    /// Archive: every live worktree of the subtree goes; rows stay with their branches.
-    pub async fn remove_subtree(
-        &self,
-        state: &SubtreeWorktrees,
-        force: bool,
-    ) -> Result<usize, CaptainError> {
+    /// Archive: every live worktree of the subtree goes; rows stay with their branches. What was
+    /// uncommitted is kept (`save_dirty`) or given up by the person, so git's own check is off.
+    pub async fn remove_subtree(&self, state: &SubtreeWorktrees) -> Result<usize, CaptainError> {
         for w in &state.live {
-            // Checked by refuse_dirty: what is left in a worktree not listed as dirty is build junk
-            // (`is_build_junk`), which `git worktree remove` would still refuse without --force.
-            let clean = !state.dirty.iter().any(|d| d.path == w.path);
-            self.remove(Path::new(&w.path), force || clean).await?;
+            self.remove(Path::new(&w.path), true).await?;
             self.store()
                 .command_as("system", |c, ctx| c.worktree_removed(ctx, &w.task_id))?;
         }
@@ -344,6 +333,21 @@ impl Worktrees {
         self.task(name)
             .is_ok_and(|t| t.id == name && t.parent_id.is_none() && t.no_repo)
     }
+}
+
+/// The refusal that names what would be lost; `dirtyWorktrees` is what the app shows.
+pub(super) fn refused(dirty: &[DirtyDir]) -> CaptainError {
+    let paths: Vec<&str> = dirty.iter().map(|d| d.path.as_str()).collect();
+    CaptainError::new(
+        ErrorCode::Forbidden,
+        format!(
+            "{} worktree(s) have uncommitted changes: {}",
+            dirty.len(),
+            paths.join(", ")
+        ),
+    )
+    .with_hint("commit or stash them, or pass --force to remove them anyway")
+    .with_data(json!({ "dirtyWorktrees": dirty }))
 }
 
 fn remove_all(path: &Path) -> Result<(), CaptainError> {

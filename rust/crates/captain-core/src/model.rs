@@ -183,6 +183,10 @@ pub struct Task {
     /// The tree works in no repository (§15.2). Events before 1.13.0 have none.
     #[serde(default)]
     pub no_repo: bool,
+    /// Each direct subtask gets its own PR and this top-level task none (1.41.0). `None`: nobody
+    /// chose, which means one PR for the tree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_per_subtask: Option<bool>,
     /// CAS version: every write increments it.
     pub version: i64,
     pub created_at: String,

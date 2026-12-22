@@ -334,7 +334,8 @@ fn click_message(
     };
     app.window(cx, |w, cx| {
         let b = w.find(id).bounds();
-        let at = gpui_kit::point(b.left() + gpui_kit::px(40.), b.center().y);
+        // The first line of the text, whatever stands under the bubble.
+        let at = gpui_kit::point(b.left() + gpui_kit::px(40.), b.top() + gpui_kit::px(18.));
         w.change_modifiers(cmd, cx);
         w.pointer_move(at, None, cx);
         w.pointer_down(at, gpui_kit::MouseButton::Left, cx);
@@ -458,4 +459,77 @@ fn the_switch_key_builds_home_on_the_terminal(cx: &mut TestAppContext) {
     app.window(cx, |w, _| {
         assert_eq!(w.find("captain-mode").label(), Some("对话"));
     });
+}
+
+/// Tasks, pull requests and tickets a message names are links; a task opens its page here, also
+/// one the app learned of after the message.
+#[gpui_kit::test]
+fn a_name_in_a_captain_message_opens_what_it_names(cx: &mut TestAppContext) {
+    use captain_desktop::app::routes::Route;
+    use captain_desktop::store::model::Node;
+    let app = support::open(cx, support::sample());
+    let item = |turn: &str, body: &str| {
+        serde_json::json!({"id": turn, "runId": "r_cap", "turnId": turn, "origin": "user",
+            "kind": "assistant_text", "body": body, "ok": null, "createdAt": "2026-12-22T00:00:00Z"})
+    };
+    let page = serde_json::json!({"nextCursor": null, "items": [
+        item("t1", "Add dark mode is done"),
+        item("t2", "[Dark mode](captain://task/t_0000abcd) is done, look"),
+        item("t3", "acme/site#12 is ready for review"),
+        item("t4", "[Gone task](captain://task/t_0000dead) is done, look"),
+        item("t5", "Start it with:\n`npm run dev`"),
+    ]});
+    let set = |cx: &mut TestAppContext,
+               change: &dyn Fn(&mut captain_desktop::store::model::Data)| {
+        cx.update(|cx| {
+            app.store.update(cx, |s, cx| {
+                let mut d = s.data().clone();
+                change(&mut d);
+                s.set_data(d, cx);
+            });
+        });
+        cx.run_until_parked();
+    };
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(move |m, _| {
+                Ok(match m {
+                    "captain.history" => page.clone(),
+                    "artifact.list" => serde_json::json!({"items": [{"kind": "pr",
+                        "ref": "https://github.com/acme/site/pull/12"}]}),
+                    _ => serde_json::json!({}),
+                })
+            });
+        });
+    });
+    set(cx, &|d| {
+        d.bumps.insert("captain".into(), 1);
+    });
+    let id = "t_01a2908e379f70300000abcd";
+    set(cx, &|d| {
+        d.nodes.push(Node {
+            id: id.into(),
+            title: "Add dark mode".into(),
+            ..Node::default()
+        });
+    });
+    // The command stood alone on its line: it has a ▶.
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("run-block-17").label(), Some("npm run dev"));
+    });
+    for message in ["captain-msg-0", "captain-msg-1"] {
+        app.go(cx, Route::Home);
+        assert_eq!(click_message(cx, &app, message), None);
+        assert_eq!(app.route(cx), Route::task(id), "{message}");
+    }
+    app.go(cx, Route::Home);
+    assert_eq!(
+        click_message(cx, &app, "captain-msg-3").as_deref(),
+        Some("找不到任务 t_0000dead")
+    );
+    click_message(cx, &app, "captain-msg-2");
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://github.com/acme/site/pull/12")
+    );
 }

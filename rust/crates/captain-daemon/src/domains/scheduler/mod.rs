@@ -773,15 +773,17 @@ mod tests {
         let (root, _, _) = plan(&h).await;
         let leader = h.agent(RunRole::Leader, Some(&root)).run.unwrap().id;
         let lq = &h.domains.leader_questions;
-        lq.on_turn_ended(&leader, "All set up.").unwrap();
+        lq.on_turn_ended(&leader, "All set up.").await.unwrap();
         assert!(open_asks(&h, &root).is_empty());
         lq.on_turn_ended(&leader, "Plan ready.\n\nShould I split the API?")
+            .await
             .unwrap();
         let asks = open_asks(&h, &root);
         assert_eq!(asks.len(), 1);
         assert_eq!(asks[0].author, format!("run:{leader}"));
         assert!(asks[0].body.starts_with("The leader of \"root\""));
         lq.on_turn_ended(&leader, "Still: should I split it?")
+            .await
             .unwrap();
         assert_eq!(open_asks(&h, &root).len(), 1, "its own open ask is enough");
     }

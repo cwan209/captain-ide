@@ -44,6 +44,12 @@ export const TaskSchema = z.object({
    * says. Events written before 1.13.0 have none.
    */
   noRepo: z.boolean().default(false),
+  /**
+   * Each direct subtask gets its own draft PR and the task itself opens none (1.41.0). A subtask's
+   * PR is based on the default branch, or on the branch of the subtask it waits for. Top-level
+   * only; absent (one PR for the whole tree) on subtasks and where nobody chose it.
+   */
+  prPerSubtask: z.boolean().optional(),
   /** CAS version: every write increments it; writers must pass the version they read. */
   version: z.int().nonnegative(),
   createdAt: TimestampSchema,
@@ -115,6 +121,8 @@ export const TaskPatchSchema = z
     repo: z.string().min(1).nullable(),
     /** Top-level tasks only (§15.2): true clears repo; not once the tree has a worktree. */
     noRepo: z.boolean(),
+    /** Top-level tasks only (1.41.0), and only before any subtask has a branch. */
+    prPerSubtask: z.boolean(),
   })
   .partial()
   .refine((p) => Object.keys(p).length > 0, 'patch is empty');

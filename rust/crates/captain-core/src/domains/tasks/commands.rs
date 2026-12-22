@@ -72,6 +72,34 @@ fn refuse_repo_change(conn: &Connection, task: &Task, what: &str) -> Result<()> 
     .hint("make a new task in the other repository instead"))
 }
 
+/// One PR per subtask is a choice about a whole tree in a repository, made before its branches are
+/// cut: where a subtask's branch starts depends on it. The top-level task's own worktree does not
+/// count, since the leader that writes the plan already runs there.
+fn check_pr_per_subtask(conn: &Connection, before: Option<&Task>, after: &Task) -> Result<()> {
+    if before.and_then(|b| b.pr_per_subtask) != after.pr_per_subtask {
+        if after.parent_id.is_some() {
+            return Err(validation(
+                "PRs are chosen for the whole tree; set prPerSubtask on the top-level task",
+            ));
+        }
+        if let Some(b) = before {
+            let below: Vec<String> = subtree_ids(conn, &b.id)?.into_iter().skip(1).collect();
+            if !worktrees_of(conn, &below)?.is_empty() {
+                return Err(conflict(format!(
+                    "prPerSubtask cannot change: subtasks of {} already have branches",
+                    b.id
+                )));
+            }
+        }
+    }
+    if after.no_repo && after.pr_per_subtask == Some(true) {
+        return Err(validation(
+            "a task without a repository has no PRs: leave prPerSubtask off",
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskCreateParams {
@@ -96,6 +124,8 @@ pub struct TaskCreateParams {
     pub repo: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no_repo: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_per_subtask: Option<bool>,
     /// A plan option (#108).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub option: Option<bool>,
@@ -144,6 +174,8 @@ pub struct TaskPatch {
     pub repo: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no_repo: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_per_subtask: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -564,10 +596,12 @@ impl Core {
                 repo: if parent.is_none() { p.repo.clone() } else { None },
                 is_option,
                 no_repo: parent.is_none() && p.no_repo == Some(true),
+                pr_per_subtask: p.pr_per_subtask,
                 version: 0,
                 created_at: tx.now().to_owned(),
                 updated_at: tx.now().to_owned(),
             };
+            check_pr_per_subtask(conn, None, &task)?;
             insert_task(conn, &task)?;
             tx.emit(
                 "task.created",
@@ -621,6 +655,9 @@ impl Core {
             if let Some(v) = patch.no_repo {
                 merged.no_repo = v;
             }
+            if let Some(v) = patch.pr_per_subtask {
+                merged.pr_per_subtask = Some(v);
+            }
             // The two exclude each other (§15.2): naming one clears the other.
             if matches!(patch.repo, Some(Some(_))) {
                 merged.no_repo = false;
@@ -642,6 +679,7 @@ impl Core {
                 }
                 refuse_repo_change(tx.conn, &before, "repo cannot change")?;
             }
+            check_pr_per_subtask(tx.conn, Some(&before), &merged)?;
             let after = Task {
                 version: before.version + 1,
                 updated_at: tx.now().to_owned(),
@@ -700,6 +738,8 @@ impl Core {
                     _ => None,
                 },
                 no_repo: parent.is_none() && from_repo == TreeRepo::NoRepo,
+                // Under another task, that tree's own choice holds.
+                pr_per_subtask: before.pr_per_subtask.map(|v| v && parent.is_none()),
                 ord: ord_for(
                     conn,
                     parent_id.as_deref(),

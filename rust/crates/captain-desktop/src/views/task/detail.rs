@@ -2,6 +2,7 @@
 //! GPUI view lays out (title, meta, schedule, dependencies, evidence, run, cost, brief, acceptance).
 
 use super::menu::is_live;
+use super::repo::Place;
 use crate::store::model::{Ask, Data, Node, Run, usd};
 use crate::views::status::Status;
 use crate::{t, tf};
@@ -39,9 +40,11 @@ pub struct Detail {
     pub id: String,
     pub title: String,
     pub status: Status,
-    /// `草稿 · sonnet · high · 大小 M · 仓库 x · 批次 2 · 关键`: the grey line of what matters
+    /// `草稿 · sonnet · high · 大小 M · 批次 2 · 关键`: the grey line of what matters
     /// less; the verdict, progress, cost and run are the badge and tiles above it (Luke 12/21).
     pub meta: String,
+    /// `仓库 x`, on a top-level task: a click changes it.
+    pub repo: Option<String>,
     /// The tasks it waits on, and those waiting on it.
     pub waits: Vec<TaskRef>,
     pub holds: Vec<TaskRef>,
@@ -110,7 +113,7 @@ fn verdict(d: &Data, n: &Node) -> Option<String> {
 fn wave(n: &Node) -> Option<String> {
     n.wave.filter(|_| n.parent_id.is_some()).map(|w| {
         let crit = if n.on_critical_path {
-            t!(" · 关键", " · critical")
+            t!(" · 关键路径", " · critical path")
         } else {
             ""
         };
@@ -161,16 +164,20 @@ pub fn meta(d: &Data, n: &Node) -> String {
     if let Some(s) = &n.size {
         parts.push(tf!("大小 {s}", "size {s}"));
     }
-    // Where a tree works, on its top-level task only: subtasks share it.
-    if n.parent_id.is_none() {
-        if n.no_repo {
-            parts.push(t!("无仓库", "no repo").into());
-        } else if let Some(r) = &n.repo {
-            parts.push(tf!("仓库 {}", "repo {}", r.rsplit('/').next().unwrap_or(r)));
-        }
-    }
     parts.extend(wave(n));
     parts.join(" · ")
+}
+
+/// Where a tree works, on its top-level task only: subtasks share it.
+fn repo_line(n: &Node) -> Option<String> {
+    if n.parent_id.is_some() || n.is_option {
+        return None;
+    }
+    match Place::of(n) {
+        Place::Workspace => None,
+        p @ Place::None => Some(p.label()),
+        p @ Place::Repo(_) => Some(tf!("仓库 {}", "Repo {}", p.label())),
+    }
 }
 
 /// `$0.25` over `本节点 $0.050` (the total is the big figure), or None when nothing was spent.
@@ -238,6 +245,7 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
         title: n.title.clone(),
         status: Status::of(d, n),
         meta: meta(d, n),
+        repo: repo_line(n),
         waits: d
             .deps
             .iter()
@@ -287,6 +295,16 @@ pub fn is_long(text: &str, lines: usize, chars: usize) -> bool {
 pub fn folded(text: &str, lines: usize, chars: usize) -> String {
     let head = text.lines().take(lines).collect::<Vec<_>>().join("\n");
     let mut out: String = head.chars().take(lines * chars).collect();
+    // Not inside a word: "saves both ta…" (Mac mini 12/22). Chinese has no spaces to go back to.
+    let mid_word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+    if mid_word(out.chars().last())
+        && mid_word(head[out.len()..].chars().next())
+        && let Some(at) = out
+            .rfind(char::is_whitespace)
+            .filter(|at| out.len() - at < 24)
+    {
+        out.truncate(at);
+    }
     out.push('…');
     out
 }

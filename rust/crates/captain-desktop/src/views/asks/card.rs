@@ -5,7 +5,7 @@
 use serde_json::{Value, json};
 
 use super::daemon_text::{self, Next, Said};
-use super::wording;
+use super::{verdict, wording};
 use crate::store::model::{Ask, Data, Node};
 use crate::views::Call;
 use crate::{t, tf};
@@ -134,9 +134,16 @@ pub struct Button {
     pub key: char,
     pub label: String,
     pub act: Act,
-    /// The key must be pressed twice: it allows an agent or starts a paid run, and a key meant for
-    /// another pane must not do that (Luke 12/19). A click is deliberate and goes at once.
-    pub twice: bool,
+}
+
+impl Button {
+    /// The key must be pressed twice unless it only opens a page: a sentence typed while a card
+    /// has the keys must not answer it, stop its worker or let an agent through (Luke 12/19). A
+    /// click is deliberate and goes at once.
+    #[must_use]
+    pub const fn twice(&self) -> bool {
+        !matches!(self.act, Act::OpenPlan(_) | Act::OpenTask(_))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -151,6 +158,10 @@ pub struct Card {
     /// The main task and the parents above the task, outermost first (empty on a main task).
     pub path: Vec<String>,
     pub body: Vec<String>,
+    /// A failed check, criterion by criterion.
+    pub checks: Vec<verdict::Check>,
+    /// The evidence, folded until clicked.
+    pub details: String,
     pub buttons: Vec<Button>,
 }
 
@@ -170,24 +181,59 @@ pub fn card(d: &Data, a: &Ask) -> Card {
         Some(s) => said_buttons(d, a, s, node),
         None => buttons(d, a, kind, node),
     };
+    let stopped = d.stopped_after(a).filter(|_| kind == Kind::VerifyFail);
+    let report = (kind == Kind::VerifyFail && said.is_none()).then(|| verdict::read(&a.body));
+    let label = match (&said, &report) {
+        (Some(s), _) => s.label,
+        (_, Some(r)) if r.unsure => t!("没法全部验收", "Couldn't check everything"),
+        _ => kind.label(),
+    };
+    let shown = said
+        .map(|s| vec![s.text])
+        .or_else(|| report.as_ref().map(|r| lead(r, a, stopped.is_some())))
+        .unwrap_or_else(|| body(a, kind));
+    let mut report = report.unwrap_or_default();
+    let mut buttons = buttons;
+    if let Some(s) = stopped {
+        let words = tf!(
+            "worker 最后说：\n{}",
+            "The worker's last words:\n{}",
+            wording::last_words(s)
+        );
+        report.details = if report.details.is_empty() {
+            words
+        } else {
+            format!("{words}\n\n{}", report.details)
+        };
+        for b in &mut buttons {
+            if let Act::Call(call) = &mut b.act {
+                closes_stopped(call, s);
+            }
+        }
+    }
     Card {
         ask_id: a.id.clone(),
         task_id: a.task_id.clone(),
         kind,
-        label: said.as_ref().map_or_else(|| kind.label(), |s| s.label),
+        label,
         title: node.map_or_else(|| "Captain".to_owned(), |n| n.title.clone()),
         path: node.map(|n| path(d, n)).unwrap_or_default(),
-        body: said.map_or_else(|| body(a, kind, node), |s| vec![s.text]),
+        body: shown,
+        checks: report.checks,
+        details: report.details,
         buttons,
     }
 }
 
-/// An allow, pressed twice: the command runs at once.
 fn allow_button(key: char, label: &'static str, params: serde_json::Value) -> Button {
-    Button {
-        twice: true,
-        ..button(key, label, Act::Call(send(label, "ask.decide", params)))
-    }
+    button(key, label, Act::Call(send(label, "ask.decide", params)))
+}
+
+/// Whatever settles a failed check settles the ask of its worker that stopped: left open, that
+/// one would come up as a new card.
+fn closes_stopped(send: &mut Send, stopped: &Ask) {
+    send.after
+        .get_or_insert_with(|| Call::new("ask.dismiss", json!({"id": stopped.id})));
 }
 
 /// The ask after `current` (`]`), wrapping to the first; the first when nothing is current.
@@ -201,7 +247,19 @@ pub fn next(d: &Data, current: Option<&str>) -> Option<String> {
 
 /// The call for what was typed into a card's input; `None` when there is nothing to send.
 #[must_use]
-pub fn submit(ask_id: &str, kind: TextKind, text: &str) -> Option<Send> {
+pub fn submit(d: &Data, ask_id: &str, kind: TextKind, text: &str) -> Option<Send> {
+    let mut send = typed(ask_id, kind, text)?;
+    let stopped = d
+        .asks()
+        .find(|a| a.id == ask_id)
+        .and_then(|a| d.stopped_after(a));
+    if let Some(s) = stopped {
+        closes_stopped(&mut send, s);
+    }
+    Some(send)
+}
+
+fn typed(ask_id: &str, kind: TextKind, text: &str) -> Option<Send> {
     let text = text.trim();
     match kind {
         TextKind::Deny => {
@@ -235,23 +293,6 @@ pub fn leader_for(d: &Data, n: &Node) -> Option<String> {
     None
 }
 
-/// `PASS`, `PARTIAL 10/12`, `FAIL`; a failed verify command reads `FAIL 检查`.
-#[must_use]
-pub fn verdict_text(n: &Node) -> Option<String> {
-    let v = n.verdict.as_ref()?;
-    let score = match (v.passed, v.total) {
-        // Failed on the goal, not on a criterion: "FAIL 3/3" would contradict itself.
-        (Some(p), Some(t)) if v.result == "pass" || p < t => format!(" {p}/{t}"),
-        _ => String::new(),
-    };
-    let stage = if v.stage == "commands" && v.result != "pass" {
-        t!(" 检查", " checks")
-    } else {
-        ""
-    };
-    Some(format!("{}{score}{stage}", v.result.to_uppercase()))
-}
-
 fn path(d: &Data, n: &Node) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = n.parent_id.as_deref().and_then(|p| d.node(p));
@@ -263,7 +304,44 @@ fn path(d: &Data, n: &Node) -> Vec<String> {
     out
 }
 
-fn body(a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<String> {
+/// What does not hold, and what the person can do about it.
+fn lead(r: &verdict::Report, a: &Ask, stopped: bool) -> Vec<String> {
+    let todo = match (r.unsure, accepts(a)) {
+        (true, true) => t!(
+            "没有哪条没过，只是查不了。要不要就这样接受，由你定。",
+            "Nothing failed; it just couldn't be checked. Accept it as is, or say what to do."
+        ),
+        (false, true) => t!(
+            "可以就这样接受，也可以回答说要怎么改。",
+            "Accept it as is, or answer with what to change."
+        ),
+        (_, false) => t!("回答说要怎么改。", "Answer with what to change."),
+    };
+    let todo = if stopped {
+        tf!(
+            "worker 也停下来了，它的话在证据里。{todo}",
+            "The worker stopped too; what it said is with the evidence. {todo}"
+        )
+    } else {
+        todo.to_owned()
+    };
+    let todo = match &r.score {
+        Some(s) if crate::ui::language::english() => format!("{s} {todo}"),
+        Some(s) => format!("{s}{todo}"),
+        None => todo,
+    };
+    [r.lead.clone(), todo]
+        .into_iter()
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+/// Whether the daemon takes [`verdict::ACCEPT`] for this ask (older ones did not offer it).
+fn accepts(a: &Ask) -> bool {
+    a.options.iter().any(|o| o == verdict::ACCEPT)
+}
+
+fn body(a: &Ask, kind: Kind) -> Vec<String> {
     if kind == Kind::TerminalQuestion {
         let mut lines = questions(&a.body);
         lines.push(
@@ -282,14 +360,7 @@ fn body(a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<String> {
             None => vec![terminal_why(&a.body)],
         };
     }
-    let text = wording::person_text(a).unwrap_or_else(|| a.body.clone());
-    let verdict = (kind == Kind::VerifyFail)
-        .then(|| node.and_then(verdict_text))
-        .flatten();
-    match verdict {
-        Some(v) => vec![format!("verdict {v}"), text],
-        None => vec![text],
-    }
+    vec![wording::person_text(a).unwrap_or_else(|| a.body.clone())]
 }
 
 /// The question texts in an `AskUserQuestion` body. The daemon caps long JSON, so each
@@ -335,8 +406,53 @@ fn button(key: char, label: impl Into<String>, act: Act) -> Button {
         key,
         label: label.into(),
         act,
-        twice: false,
     }
+}
+
+/// Allow or deny a command. "Once" only stands beside the wider allow: alone it adds nothing.
+fn permission_buttons(d: &Data, a: &Ask, node: Option<&Node>) -> Vec<Button> {
+    let for_task = a.task_id.is_some() && a.body.starts_with(OUTSIDE_SANDBOX);
+    let mut out = vec![
+        allow_button(
+            'y',
+            if for_task {
+                t!("允许这一次", "Allow once")
+            } else {
+                t!("允许", "Allow")
+            },
+            json!({"id": a.id, "decision": "allow"}),
+        ),
+        button(
+            'n',
+            t!("拒绝并说明", "Deny with reason"),
+            Act::Text(TextKind::Deny),
+        ),
+    ];
+    if for_task {
+        out.insert(
+            1,
+            allow_button(
+                't',
+                t!(
+                    "这个任务里都允许这条命令",
+                    "Allow this command for the whole task"
+                ),
+                json!({"id": a.id, "decision": "allow", "scope": "task"}),
+            ),
+        );
+    }
+    if let Some(leader) = node.and_then(|n| leader_for(d, n)) {
+        out.push(button(
+            'r',
+            t!("转给负责人", "Pass to leader"),
+            Act::Call(send(
+                t!("转给负责人", "Pass to leader"),
+                "ask.route",
+                json!({"id": a.id, "routeTo": format!("leader:{leader}")}),
+            )),
+        ));
+    }
+    out
 }
 
 fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
@@ -347,10 +463,16 @@ fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
             Act::Call(send(label, "ask.dismiss", json!({"id": a.id}))),
         )
     };
-    let answer = button('a', t!("回答", "Answer"), Act::Text(TextKind::Answer));
-    let reverify = node.map(|n| Button {
-        twice: true,
-        ..button(
+    // Beside offered answers, "Answer" read as one more of them (Mac mini 12/22).
+    let own = if a.options.is_empty() {
+        t!("回答", "Answer")
+    } else {
+        t!("自己写…", "Write your own…")
+    };
+    let answer = button('a', own, Act::Text(TextKind::Answer));
+
+    let reverify = node.map(|n| {
+        button(
             't',
             t!("重新验收", "Verify again"),
             Act::Call(send(
@@ -361,42 +483,7 @@ fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
         )
     });
     match kind {
-        Kind::Permission => {
-            let mut out = vec![
-                allow_button(
-                    'y',
-                    t!("允许", "Allow"),
-                    json!({"id": a.id, "decision": "allow"}),
-                ),
-                button(
-                    'n',
-                    t!("拒绝并说明", "Deny with reason"),
-                    Act::Text(TextKind::Deny),
-                ),
-            ];
-            if a.task_id.is_some() && a.body.starts_with(OUTSIDE_SANDBOX) {
-                out.insert(
-                    1,
-                    allow_button(
-                        't',
-                        t!("本任务内都允许这条命令", "Allow this command for this task"),
-                        json!({"id": a.id, "decision": "allow", "scope": "task"}),
-                    ),
-                );
-            }
-            if let Some(leader) = node.and_then(|n| leader_for(d, n)) {
-                out.push(button(
-                    'r',
-                    t!("转给负责人", "Pass to leader"),
-                    Act::Call(send(
-                        t!("转给负责人", "Pass to leader"),
-                        "ask.route",
-                        json!({"id": a.id, "routeTo": format!("leader:{leader}")}),
-                    )),
-                ));
-            }
-            out
-        }
+        Kind::Permission => permission_buttons(d, a, node),
         Kind::TerminalPermission | Kind::TerminalQuestion => match (&a.run_id, &a.task_id) {
             (Some(run), Some(task)) => vec![button(
                 'y',
@@ -413,7 +500,8 @@ fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
             .iter()
             .map(|t| button('p', t!("去计划页", "Open plan"), Act::OpenPlan(t.clone())))
             .collect(),
-        Kind::VerifyFail | Kind::Void => reverify
+        Kind::VerifyFail => failed_buttons(a, answer, reverify, dismiss(t!("不处理", "Dismiss"))),
+        Kind::Void => reverify
             .into_iter()
             .chain([answer, dismiss(t!("不处理", "Dismiss"))])
             .collect(),
@@ -455,10 +543,8 @@ fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) -> Vec<Butt
             Act::OpenTask(n.id.clone()),
         )
     });
-    // Starts a paid run: a stray key must not.
-    let paid = |key, label: &'static str, method, params| Button {
-        twice: true,
-        ..button(
+    let paid = |key, label: &'static str, method, params| {
+        button(
             key,
             label,
             Act::Call(Send {
@@ -471,10 +557,7 @@ fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) -> Vec<Butt
         Next::Decide => buttons(d, a, Kind::Permission, node),
         Next::Terminal => buttons(d, a, Kind::TerminalPermission, node),
         Next::YesNo => vec![
-            Button {
-                twice: true,
-                ..answer_with(a, 'y', t!("允许", "Allow"), "yes")
-            },
+            answer_with(a, 'y', t!("允许", "Allow"), "yes"),
             answer_with(a, 'n', t!("不允许", "Don't allow"), "no"),
         ],
         Next::Start { leader } => {
@@ -520,6 +603,24 @@ fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) -> Vec<Butt
     }
 }
 
+/// A failed check: take it as it is, say what to change, or check again.
+fn failed_buttons(
+    a: &Ask,
+    answer: Button,
+    reverify: Option<Button>,
+    dismiss: Button,
+) -> Vec<Button> {
+    // Finishes the task and ships it: a stray key must not.
+    let accept =
+        accepts(a).then(|| answer_with(a, 'y', t!("就这样接受", "Accept as is"), verdict::ACCEPT));
+    accept
+        .into_iter()
+        .chain([answer])
+        .chain(reverify)
+        .chain([dismiss])
+        .collect()
+}
+
 /// A button that answers the ask with `text`, as if typed.
 fn answer_with(a: &Ask, key: char, label: impl Into<String>, text: &str) -> Button {
     let label = label.into();
@@ -559,9 +660,8 @@ fn handover_buttons(a: &Ask, node: Option<&Node>, dismiss: Button) -> Vec<Button
             }),
         )
     });
-    let stop = a.run_id.as_ref().map(|r| Button {
-        twice: true,
-        ..button(
+    let stop = a.run_id.as_ref().map(|r| {
+        button(
             's',
             t!("停止", "Stop"),
             Act::Call(Send {

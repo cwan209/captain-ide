@@ -54,6 +54,7 @@ pub enum Form {
     Rerun,
     Child,
     Edit,
+    Repo,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,17 +142,10 @@ pub fn confirm(d: &Data, n: &Node, item: Item) -> Option<Confirm> {
         ),
         Item::Archive => ask(
             tf!(
-                "归档{what}{stops}？以后能从归档页恢复。",
-                "Archive {what}{stops}? You can restore it from the Archive page."
+                "归档{what}{stops}？以后能从归档页恢复，没提交的改动也会留着。",
+                "Archive {what}{stops}? You can restore it from the Archive page; uncommitted changes are kept too."
             ),
             t!("归档", "Archive"),
-        ),
-        Item::ArchiveForce => ask(
-            tf!(
-                "归档{what}{stops}？工作区里没提交的改动会删掉，不能恢复（任务能恢复）。",
-                "Archive {what}{stops}? Uncommitted changes in the worktree are deleted for good (the task can be restored)."
-            ),
-            t!("归档并丢弃改动", "Archive and discard changes"),
         ),
         Item::Delete => Some(Confirm {
             text: tf!(
@@ -242,6 +236,7 @@ pub fn action(d: &Data, n: &Node, item: Item) -> Action {
         Item::Rerun => Action::Form(Form::Rerun),
         Item::Child => Action::Form(Form::Child),
         Item::Edit => Action::Form(Form::Edit),
+        Item::Repo => Action::Form(Form::Repo),
         Item::Eval => Action::OpenTrial,
         Item::Browser => Action::OpenBrowser,
         Item::Editor => Action::OpenEditor,
@@ -251,18 +246,18 @@ pub fn action(d: &Data, n: &Node, item: Item) -> Action {
         Item::Blocked => intent("blocked", t!("标为卡住", "marked blocked")),
         Item::Cancel => intent("cancelled", t!("已取消", "cancelled")),
         Item::Reopen => intent("todo", t!("重新打开", "reopened")),
-        Item::Archive => archive(n, false),
-        Item::ArchiveForce => archive(n, true),
+        Item::Archive => Action::Calls(vec![archive(n)]),
         Item::Delete => {
             // The daemon refuses to delete a subtree with live runs: stop them, then delete.
             let mut calls: Vec<Call> = subtree_live_runs(d, n)
                 .into_iter()
                 .map(|r| Call::new("run.stop", json!({"id": r.id, "force": true}), "").confirmed())
                 .collect();
+            // Not forced: uncommitted work makes the daemon refuse, and `leftovers` asks about it.
             calls.push(
                 Call::new(
                     "task.delete",
-                    json!({"id": n.id, "force": true}),
+                    json!({"id": n.id}),
                     tf!("已彻底删除「{t}」", "Deleted “{t}” for good"),
                 )
                 .confirmed(),
@@ -293,23 +288,17 @@ pub fn ui_menu(d: &Data, n: &Node) -> UiMenu {
     m
 }
 
-/// Forced: uncommitted work in the subtree's worktrees goes with them (#253).
-fn archive(n: &Node, force: bool) -> Action {
-    let params = if force {
-        json!({"id": n.id, "stopRuns": true, "force": true})
-    } else {
-        json!({"id": n.id, "stopRuns": true})
-    };
-    let call = Call::new(
+/// Uncommitted work is kept by the daemon and comes back with the task.
+fn archive(n: &Node) -> Call {
+    Call::new(
         "task.archive",
-        params,
+        json!({"id": n.id, "stopRuns": true}),
         tf!(
             "已归档「{}」（归档页能恢复）",
             "Archived “{}” (restore it from the Archive page)",
             n.title
         ),
-    );
-    Action::Calls(vec![if force { call.confirmed() } else { call }])
+    )
 }
 
 #[cfg(test)]

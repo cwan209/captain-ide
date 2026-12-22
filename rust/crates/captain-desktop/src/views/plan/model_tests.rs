@@ -117,7 +117,7 @@ fn the_bar_says_when_the_plan_changed_after_it_was_submitted() {
             .unwrap_or_else(|| unreachable!())
             .lines
             .into_iter()
-            .find(|l| l.starts_with("提交审核后"))
+            .find(|l| l.contains("又改过"))
     };
     for n in &mut d.nodes {
         n.updated_at = "2026-12-20T11:00:17.000Z".into();
@@ -127,7 +127,7 @@ fn the_bar_says_when_the_plan_changed_after_it_was_submitted() {
     d.nodes[2].updated_at = "2026-12-20T11:00:53.000Z".into();
     assert_eq!(
         line(&d).as_deref(),
-        Some("提交审核后又改过 2 个任务：上面的说明是提交时写的")
+        Some("计划交上来以后又改过（2 个任务），上面的说明可能对不上了")
     );
 }
 

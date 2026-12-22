@@ -60,7 +60,7 @@ fn delete_stops_the_subtrees_runs_then_deletes() {
     let shape: Vec<(&str, bool)> = calls.iter().map(|c| (c.method, c.confirmed)).collect();
     assert_eq!(shape, [("run.stop", true), ("task.delete", true)]);
     assert_eq!(calls[0].params, json!({"id": "r_9", "force": true}));
-    assert_eq!(calls[1].params, json!({"id": "t_2", "force": true}));
+    assert_eq!(calls[1].params, json!({"id": "t_2"}));
 }
 
 #[test]
@@ -84,22 +84,17 @@ fn state_changes_write_the_intent_against_the_version() {
 }
 
 #[test]
-fn archive_stops_runs_and_force_is_confirmed() {
+fn archive_stops_runs_and_keeps_uncommitted_work() {
     let d = tree();
     let Action::Calls(a) = action(&d, get(&d, "t_1"), Item::Archive) else {
         unreachable!()
     };
     assert_eq!(a[0].params, json!({"id": "t_1", "stopRuns": true}));
     assert!(!a[0].confirmed);
-    let Action::Calls(f) = action(&d, get(&d, "t_1"), Item::ArchiveForce) else {
-        unreachable!()
-    };
-    assert_eq!(
-        f[0].params,
-        json!({"id": "t_1", "stopRuns": true, "force": true})
-    );
-    assert!(f[0].confirmed);
-    assert!(Item::ArchiveForce.destructive() && !Item::Archive.destructive());
+    // One entry: nothing to choose, since uncommitted work is kept (Luke 12/22).
+    let c = confirm(&d, get(&d, "t_1"), Item::Archive).unwrap_or_else(|| unreachable!());
+    assert!(c.text.contains("没提交的改动也会留着"), "{}", c.text);
+    assert!(!Item::Archive.destructive());
 }
 
 #[test]
@@ -118,7 +113,7 @@ fn the_ui_menu_has_separators_ids_and_confirms() {
     assert_eq!(m.by_key("s").map(|i| i.id), Some("stop"));
     assert!(m.by_key("s").is_some_and(|i| i.confirm.is_some()));
     assert!(m.by_key("v").is_some_and(|i| i.confirm.is_none()));
-    assert_eq!(Item::from_id("archive-force"), Some(Item::ArchiveForce));
+    assert_eq!(Item::from_id("archive"), Some(Item::Archive));
     assert_eq!(Item::from_id("nope"), None);
     // Eval on a parent is greyed: its key picks nothing.
     let m = ui_menu(&d, get(&d, "t_1"));

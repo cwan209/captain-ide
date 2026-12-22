@@ -4,11 +4,13 @@
 pub mod detail;
 pub mod editor;
 pub mod forms;
+pub mod leftovers;
 pub mod links;
 pub mod menu;
 pub mod pick;
 pub mod pr_track;
 pub mod replay;
+pub mod repo;
 pub mod requests;
 pub mod rows;
 pub mod sequence;
@@ -29,9 +31,13 @@ pub mod empty;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod forms_view;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod leftovers_view;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod links_view;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod page;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod repo_view;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod run;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]

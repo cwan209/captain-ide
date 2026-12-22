@@ -32,8 +32,8 @@ mod recovery;
 mod rework;
 
 use super::in_flight::{InFlightFile, Saved};
-use super::language::language_section;
 use super::shell::{CommandResult, Jail, JailPaths, shell_command, tmp_dirs};
+use super::uncommitted::sections;
 use super::verifier_model;
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
@@ -355,9 +355,9 @@ impl Verify {
         }
         let mut brief = self.brief(task, base_sha.as_deref(), &commands)?;
         if let Some(b) = &base_sha {
-            let lang = language_section(&self.worktrees, &task.id, place.path(), b).await;
-            if !lang.is_empty() {
-                brief = format!("{brief}\n\n{lang}");
+            let found = sections(&self.worktrees, &task.id, place.path(), b).await;
+            if !found.is_empty() {
+                brief = format!("{brief}\n\n{found}");
             }
         }
         let judge = self.leaf_judge(task)?;

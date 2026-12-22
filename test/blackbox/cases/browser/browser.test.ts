@@ -5,7 +5,7 @@
 //
 // Needs a Chrome: CAPTAIN_BLACKBOX_CHROME, else Playwright's Chromium, else Google Chrome on PATH.
 // Rust daemon only: the TS daemon is frozen without the browser.
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
@@ -293,6 +293,10 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
         expect((await sh(`browser open ${away}`)).code).toBe(5);
         const asks = await openAsks();
         expect(asks).toHaveLength(1);
+        // The refusal names the ask, and the worker may wait on it.
+        expect(first.env.error?.hint).toContain(asks[0]?.id ?? 'no ask');
+        const waiting = await sh(`wait --any ${asks[0]?.id ?? ''}:answered,dismissed --timeout 1s`);
+        expect(waiting.code, JSON.stringify(waiting.env)).toBe(8);
         expect(asks[0]?.body).toContain('blocked.test for this task tree?');
         expect(asks[0]?.taskId).toBe(root.id);
         expect(asks[0]?.runId).toBe(run.id);
@@ -313,6 +317,88 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
         expect(allowed.env.data?.title).toBe('Other');
         expect(await openAsks()).toHaveLength(0);
         await w.cap`run stop ${run.id} --yes`;
+      } finally {
+        server.close();
+      }
+    }, 120_000);
+
+    // A real window has no hand-back button, so opening one must not shut the agents out. Needs a
+    // display: `xvfb-run` on Linux.
+    test.skipIf((process.env['DISPLAY'] ?? '') === '')(
+      'a window the person opened leaves the worker its browser; take-over still stops it',
+      async () => {
+        const { server, port } = await devServer(() => 1);
+        try {
+          const w = await world({
+            agents: { worker: 'captain-exec' },
+            env: {
+              CAPTAIN_CHROME: CHROME ?? '',
+              CAPTAIN_BROWSER_HEADED: '1',
+              DISPLAY: process.env['DISPLAY'] ?? '',
+              XAUTHORITY: process.env['XAUTHORITY'] ?? '',
+            },
+          });
+          const { task } = await w.capJson<{ task: Task }>`task new ${'Web app'}`;
+          await w.capJson`browser open about:blank --task-id ${task.id}`;
+          const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+          await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
+          const sh = workerShell(w, run);
+          const site = `http://127.0.0.1:${String(port)}/`;
+          const opened = await sh<{ tab: Tab }>(`browser open ${site}`);
+          expect(opened.code, JSON.stringify(opened.env)).toBe(0);
+          // Its page opened behind the person's, and still answers typing and draws at once.
+          const b = opened.env.data?.tab.id ?? '';
+          await sh(`browser snapshot ${b}`);
+          const began = Date.now();
+          expect((await sh(`browser type ${b} e1 --text hi --submit`)).code).toBe(0);
+          expect((await sh(`browser screenshot ${b}`)).code).toBe(0);
+          expect(Date.now() - began).toBeLessThan(5_000);
+          const after = await sh<{ text: string }>(`browser snapshot ${b}`);
+          expect(after.env.data?.text).toContain('Hello hi');
+          // Closing every tab and opening one again works in the same browser.
+          const { session } = await w.capJson<{
+            session: { tabs: Tab[] };
+          }>`browser list --task-id ${task.id}`;
+          expect(session.tabs).toHaveLength(2);
+          for (const t of session.tabs) await w.capJson`browser close ${t.id}`;
+          await w.capJson`browser release ${task.id}`;
+          expect((await sh(`browser open ${site}`)).code).toBe(0);
+          await w.capJson`browser takeover ${task.id}`;
+          const refused = await sh(`browser open ${site}`);
+          expect(refused.code).toBe(5);
+          expect(refused.env.error?.hint).toContain('capi browser release');
+          await w.cap`run stop ${run.id} --yes`;
+        } finally {
+          server.close();
+        }
+      },
+      120_000,
+    );
+
+    test('a browser whose tabs are all closed makes room for another tree', async () => {
+      const { server, port } = await devServer(() => 1);
+      try {
+        const w = await world({
+          env: { CAPTAIN_CHROME: CHROME ?? '', CAPTAIN_BROWSER_HEADED: '0' },
+        });
+        const file = join(w.home, 'config.json');
+        const old = existsSync(file)
+          ? (JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>)
+          : {};
+        writeFileSync(file, JSON.stringify({ ...old, browser: { maxRunning: 1 } }));
+        const site = `http://127.0.0.1:${String(port)}/`;
+        const { task: first } = await w.capJson<{ task: Task }>`task new ${'First'}`;
+        const { task: second } = await w.capJson<{ task: Task }>`task new ${'Second'}`;
+        const { tab } = await w.capJson<{ tab: Tab }>`browser open ${site} --task-id ${first.id}`;
+        // In use: the second tree is refused.
+        expect((await w.cap`browser open ${site} --task-id ${second.id}`).code).not.toBe(0);
+        await w.capJson`browser close ${tab.id}`;
+        await new Promise((r) => setTimeout(r, 16_000));
+        await w.capJson`browser open ${site} --task-id ${second.id}`;
+        const { session } = await w.capJson<{
+          session: { state: string };
+        }>`browser list --task-id ${first.id}`;
+        expect(session.state).toBe('stopped');
       } finally {
         server.close();
       }

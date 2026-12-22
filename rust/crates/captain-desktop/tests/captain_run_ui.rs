@@ -59,3 +59,113 @@ fn a_shell_block_in_captains_answer_runs_on_play(cx: &mut TestAppContext) {
     cx.run_until_parked();
     app.window(cx, |w, _| assert!(w.try_find("captain-run").is_none()));
 }
+
+/// Shows `answers` as Captain's in the chat.
+fn say(cx: &mut TestAppContext, app: &support::TestApp, answers: &[&str]) {
+    let items: Vec<_> = answers
+        .iter()
+        .enumerate()
+        .map(|(i, body)| {
+            let turn = format!("t{i}");
+            serde_json::json!({"id": turn, "runId": "r_1", "turnId": turn, "origin": "user",
+                "kind": "assistant_text", "body": body, "ok": null,
+                "createdAt": "2026-12-20T00:00:00Z"})
+        })
+        .collect();
+    let page = serde_json::json!({"nextCursor": null, "items": items});
+    cx.update(|cx| {
+        app.store.update(cx, |s, cx| {
+            s.answer_with(move |m, _| {
+                Ok(if m == "captain.history" {
+                    page.clone()
+                } else {
+                    serde_json::json!({})
+                })
+            });
+            let mut d = s.data().clone();
+            d.bumps.insert("captain".into(), 1);
+            s.set_data(d, cx);
+        });
+    });
+    cx.run_until_parked();
+}
+
+/// A Mermaid flowchart in an answer is drawn whole, inside its bubble; a type the app cannot draw
+/// shows its source.
+#[gpui_kit::test]
+fn a_mermaid_block_in_captains_answer_is_drawn(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    let flow = "A request goes through three parts:\n\n```mermaid\nflowchart TD\na[Browser] --> b{Signed in?}\nb -->|yes| c[API]\nb -->|no| d[Login page]\nc --> e[(Database)]\n```\n\nThe API checks the session.";
+    let at = flow.find("```mermaid").unwrap();
+    let other = "```mermaid\nstateDiagram-v2\nIdle --> Busy\n```";
+    say(cx, &app, &[flow, other]);
+    app.window(cx, |w, _| {
+        let bubble = w.find("captain-msg-0").bounds();
+        let drawn = w.find("diagram-canvas").bounds();
+        assert!(w.try_find(format!("diagram-{at}")).is_some());
+        assert!(drawn.size.height > gpui_kit::px(150.), "{drawn:?}");
+        assert!(
+            bubble.top() < drawn.top() && drawn.bottom() < bubble.bottom(),
+            "{drawn:?} in {bubble:?}"
+        );
+        let texts = gpui_kit::base::test_support::texts(w);
+        assert!(!texts.iter().any(|t| t.text().contains("-->|yes|")));
+        // A type it cannot draw shows its source.
+        assert!(texts.iter().any(|t| t.text().contains("Idle --> Busy")));
+    });
+}
+
+#[gpui_kit::test]
+fn a_sequence_diagram_in_captains_answer_is_drawn(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    say(
+        cx,
+        &app,
+        &[
+            "```mermaid\nsequenceDiagram\nparticipant A as Browser\nA->>API: hello there\nalt known\nAPI-->>A: page\nelse new\nAPI-->>A: login\nend\n```",
+        ],
+    );
+    app.window(cx, |w, _| {
+        let bubble = w.find("captain-msg-0").bounds();
+        let drawn = w.find("diagram-canvas").bounds();
+        assert!(drawn.size.height > gpui_kit::px(150.), "{drawn:?}");
+        assert!(drawn.bottom() < bubble.bottom(), "{drawn:?} in {bubble:?}");
+        let texts = gpui_kit::base::test_support::texts(w);
+        assert!(!texts.iter().any(|t| t.text().contains("->>")), "{texts:?}");
+    });
+}
+
+/// Mac mini 12/22: in a narrow window the right side of a diagram was cut off.
+#[gpui_kit::test]
+fn a_diagram_shrinks_or_turns_to_fit_a_narrow_window(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    say(
+        cx,
+        &app,
+        &["```mermaid\nflowchart LR\na[Browser] --> b[server.js] --> c[pages.js]\n```"],
+    );
+    let drawn = |cx: &mut TestAppContext, width: f32| {
+        cx.simulate_window_resize(
+            app.handle.into(),
+            gpui_kit::size(gpui_kit::px(width), gpui_kit::px(820.)),
+        );
+        cx.run_until_parked();
+        app.window(cx, |w, _| {
+            let bubble = w.find("captain-msg-0").bounds();
+            let drawn = w.find("diagram-canvas").bounds();
+            assert!(
+                bubble.left() <= drawn.left() && drawn.right() <= bubble.right(),
+                "{width}: {drawn:?} in {bubble:?}"
+            );
+            assert!(
+                drawn.bottom() < bubble.bottom(),
+                "{width}: {drawn:?} in {bubble:?}"
+            );
+            drawn.size
+        })
+    };
+    let wide = drawn(cx, 1280.);
+    let narrow = drawn(cx, 880.);
+    assert!(wide.width > wide.height, "{wide:?}");
+    assert!(narrow.height > narrow.width, "{narrow:?}");
+}

@@ -33,13 +33,26 @@ fn plan_named(g: &Value, name: &str) -> LaunchPlan {
 
 /// Rust-only since the TS adapter froze: the shared browser's profiles (`<home>/browser`, §20.4)
 /// are closed to agents, `/auto-mode-setup` is off (auto mode, 12/20), and a run that may not leave
-/// its sandbox has a `PreToolUse` hook that refuses extra network hosts. Taken out of the Rust
-/// plan so the rest still matches TS byte for byte.
+/// its sandbox has a `PreToolUse` hook that refuses extra network hosts. The prompts' paragraph on
+/// the browser is tested in `role_prompt.rs`. Taken out of the Rust plan so the rest still matches
+/// TS byte for byte.
 fn without_rust_only(mut plan: Value) -> Value {
     let is_browser = |v: &Value| {
         v.as_str()
             .is_some_and(|s| s.ends_with("/.captain/browser") || s.contains("/.captain/browser/**"))
     };
+    for a in plan["args"].as_array_mut().into_iter().flatten() {
+        let Some(text) = a.as_str().filter(|t| t.contains("`capi browser`")) else {
+            continue;
+        };
+        let kept: Vec<&str> = text
+            .split("\n\n")
+            .filter(|p| {
+                !p.starts_with("You have a browser: ") && !p.starts_with("Workers have a browser ")
+            })
+            .collect();
+        *a = json!(kept.join("\n\n"));
+    }
     for f in plan["setupFiles"].as_array_mut().into_iter().flatten() {
         let Some(text) = f["content"].as_str() else {
             continue;

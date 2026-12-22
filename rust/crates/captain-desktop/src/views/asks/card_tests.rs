@@ -53,7 +53,7 @@ fn permission_allows_on_a_double_key_denies_with_a_reason_and_routes_to_a_live_l
     assert_eq!(c.path, vec!["主任务".to_owned()]);
     assert_eq!(keys(&c), "yn");
     let allow = &c.buttons[0];
-    assert!(allow.twice);
+    assert!(allow.twice());
     let Act::Call(call) = &allow.act else {
         panic!("{allow:?}")
     };
@@ -64,14 +64,14 @@ fn permission_allows_on_a_double_key_denies_with_a_reason_and_routes_to_a_live_l
     assert_eq!(c.buttons[1].act, Act::Text(TextKind::Deny));
     // A reason is optional for a deny, required for an answer.
     assert_eq!(
-        submit("a_1", TextKind::Deny, "  不许 ").map(|c| c.call.params),
+        submit(&Data::default(), "a_1", TextKind::Deny, "  不许 ").map(|c| c.call.params),
         Some(json!({"id": "a_1", "decision": "deny", "message": "不许"}))
     );
     assert_eq!(
-        submit("a_1", TextKind::Deny, "").map(|c| c.call.params),
+        submit(&Data::default(), "a_1", TextKind::Deny, "").map(|c| c.call.params),
         Some(json!({"id": "a_1", "decision": "deny"}))
     );
-    assert_eq!(submit("a_1", TextKind::Answer, " "), None);
+    assert_eq!(submit(&Data::default(), "a_1", TextKind::Answer, " "), None);
 
     d.nodes[0].leader_run_id = Some("r_lead".into());
     d.runs.insert(
@@ -152,7 +152,7 @@ fn each_kind_gets_its_buttons_and_daemon_text_reads_in_chinese() {
         summary,
         vec![
             (Kind::PlanReview, "p".into()),
-            (Kind::VerifyFail, "tax".into()),
+            (Kind::VerifyFail, "atx".into()),
             (Kind::Interrupted, "xa".into()),
             (Kind::Question, "ax".into()),
             (Kind::Void, "tax".into()),
@@ -160,11 +160,68 @@ fn each_kind_gets_its_buttons_and_daemon_text_reads_in_chinese() {
     );
     assert_eq!(cs[0].buttons[0].act, Act::OpenPlan("t_1".into()));
     assert_eq!(cs[0].body, vec!["计划草稿「写示例」等你审。".to_owned()]);
-    assert_eq!(cs[1].body[0], "verdict FAIL 3/5 检查");
-    assert!(cs[1].buttons[0].twice);
+    assert_eq!(cs[1].body, ["tests failed", "回答说要怎么改。"]);
+    assert!(cs[1].buttons[1].twice());
     assert!(!cs[2].body[0].contains("r_1"), "{:?}", cs[2].body);
     assert_eq!((cs[3].title.as_str(), cs[3].path.len()), ("Captain", 0));
     assert!(cs[4].body[0].starts_with("验收作废"));
+}
+
+#[test]
+fn a_failed_check_is_accepted_with_the_daemon_s_words() {
+    let mut a = ask(
+        "a_2",
+        Some("t_2"),
+        "verify_fail",
+        "Verification of \"子任务\" partial (1/2):\n页面打不开，没法看。\n- [pass] 能编译\n- [unchecked] 页面能打开：没有网络",
+    );
+    a.options = vec![verdict::ACCEPT.into()];
+    let c = &cards(&data(vec![a]))[0];
+    assert_eq!((c.label, keys(c).as_str()), ("没法全部验收", "yatx"));
+    assert!(c.body[1].starts_with("没有哪条没过"), "{:?}", c.body);
+    assert_eq!(c.checks.len(), 2);
+    assert!(c.buttons[0].twice());
+    let Act::Call(s) = &c.buttons[0].act else {
+        panic!("{:?}", c.buttons[0]);
+    };
+    assert_eq!(s.call.method, "ask.answer");
+    assert_eq!(s.call.params, json!({"id": "a_2", "text": "Accept as is"}));
+}
+
+/// Mac mini 12/22: a failed check and its worker setting the task blocked gave two red cards.
+#[test]
+fn a_worker_that_stops_after_a_failed_check_shares_its_card() {
+    let stuck = ask(
+        "a_3",
+        Some("t_2"),
+        "stuck",
+        "Worker r_1 on \"子任务\" (t_2) set the task blocked: it could not finish it. Its last words:\n缺一个密钥。\nDecide: tell the worker how to go on.",
+    );
+    let d = data(vec![
+        ask(
+            "a_2",
+            Some("t_2"),
+            "verify_fail",
+            "Verification of \"子任务\" partial (1/2):\n页面打不开。\n- [pass] 能编译\n- [fail] 页面能打开：报错\nDetails: exit 1",
+        ),
+        stuck.clone(),
+    ]);
+    let cs = cards(&d);
+    assert_eq!((cs.len(), d.asks().count()), (1, 1));
+    let c = &cs[0];
+    assert_eq!((c.kind, keys(c).as_str()), (Kind::VerifyFail, "atx"));
+    assert!(c.body[1].starts_with("worker 也停下来了"), "{:?}", c.body);
+    assert_eq!(c.details, "worker 最后说：\n缺一个密钥。\n\nexit 1");
+    let close = Some(Call::new("ask.dismiss", json!({"id": "a_3"})));
+    for b in &c.buttons[1..] {
+        assert!(matches!(&b.act, Act::Call(s) if s.after == close), "{b:?}");
+    }
+    let sent = submit(&d, "a_2", TextKind::Answer, "用测试密钥");
+    assert_eq!(sent.and_then(|s| s.after), close);
+    // Without a failed check, or on another task, it has its own card.
+    assert_eq!(cards(&data(vec![stuck.clone()]))[0].kind, Kind::Blocked);
+    let other = ask("a_4", Some("t_1"), "verify_fail", "tests failed");
+    assert_eq!(cards(&data(vec![other, stuck])).len(), 2);
 }
 
 #[test]
@@ -293,7 +350,7 @@ fn a_worker_that_did_not_hand_over_reads_in_chinese_with_its_last_words_and_thre
     let Act::Call(stop) = &c.buttons[2].act else {
         panic!("{:?}", c.buttons[2].act)
     };
-    assert_eq!((stop.call.method, c.buttons[2].twice), ("run.stop", true));
+    assert_eq!((stop.call.method, c.buttons[2].twice()), ("run.stop", true));
     assert!(
         stop.call.confirmed,
         "the daemon refuses an unconfirmed run.stop"
@@ -344,7 +401,7 @@ fn a_question_with_options_gets_a_button_for_each_then_answer_and_dismiss() {
     let c = card(&d, &d.loose_asks[0]);
     assert_eq!(keys(&c), "12ax");
     assert_eq!(c.buttons[1].label, "SQLite");
-    assert!(!c.buttons[1].twice);
+    assert!(c.buttons[1].twice(), "it answers the agent");
     let Act::Call(call) = &c.buttons[1].act else {
         panic!("{:?}", c.buttons[1])
     };
@@ -370,8 +427,9 @@ fn a_task_that_could_not_start_offers_to_try_again_instead_of_an_answer_nobody_r
         Call::new("run.start", json!({"taskId": "t_1", "role": "leader"}))
     );
     assert_eq!(again.after.as_ref().map(|c| c.method), Some("ask.dismiss"));
-    assert!(c.buttons[0].twice, "it starts a paid run");
+    assert!(c.buttons[0].twice(), "it starts a paid run");
     assert_eq!(c.buttons[1].act, Act::OpenTask("t_1".into()));
+    assert!(!c.buttons[1].twice(), "it only opens a page");
 }
 
 #[test]
@@ -389,5 +447,5 @@ fn a_refused_browser_host_is_allowed_with_a_button_instead_of_typing_yes() {
         })
         .collect();
     assert_eq!(answers, [json!("yes"), json!("no")]);
-    assert!(c.buttons[0].twice);
+    assert!(c.buttons[0].twice());
 }
