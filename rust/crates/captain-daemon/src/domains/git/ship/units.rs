@@ -37,7 +37,7 @@ impl Base {
         let mut out = String::new();
         if let Some(below) = &self.below {
             out.push_str(&format_note(&format!(
-                "Stacked on {below}: this PR shows only its own changes. Merge that one first, then point this PR at the default branch."
+                "Stacked on {below}: this PR shows only its own changes. Merge that one first; Captain then points this one at the default branch."
             )));
         }
         if !self.also.is_empty() {
@@ -83,6 +83,14 @@ impl ShipTrees {
             return Ok(None);
         }
         let branch = branch_of(&task.id);
+        for lower in self.worktrees.stacked_on(repo_p, task).await? {
+            let below = branch_of(&lower.id);
+            if self.pr_of(repo_p, &below, "merged").await.is_some()
+                && !self.restacked(task, &lower, repo_p).await?
+            {
+                return Ok(None);
+            }
+        }
         let base = self.base_of(task, repo_p).await?;
         if !self.has_commits(repo_p, &branch, &base.branch).await {
             self.note(
@@ -144,7 +152,7 @@ impl ShipTrees {
     }
 
     /// Waits while `id`'s own PR is being opened.
-    async fn settled(&self, id: &str) {
+    pub(super) async fn settled(&self, id: &str) {
         let end = tokio::time::Instant::now() + BELOW_WAIT;
         while tokio::time::Instant::now() < end
             && self

@@ -70,10 +70,14 @@ impl Worktrees {
             format!("refs/heads/{branch}"),
             format!("refs/heads/{other}"),
         );
-        self.raw(repo, &["merge-base", "--is-ancestor", &o, &b])
-            .await
-            .code
-            == 0
+        self.is_ancestor(repo, &o, &b).await
+    }
+
+    pub(super) async fn is_ancestor(&self, repo: &Path, older: &str, newer: &str) -> bool {
+        let r = self
+            .raw(repo, &["merge-base", "--is-ancestor", older, newer])
+            .await;
+        r.code == 0
     }
 
     /// The commit a unit's branch starts at; `None` when `task` is cut like any other. A
@@ -94,29 +98,58 @@ impl Worktrees {
         let start = format!("refs/heads/{}", branch_of(&first.id));
         let mut sha = self.g(repo, &["rev-parse", &start]).await?;
         for other in on {
+            // Its own worktree does not exist before its branch does.
+            let branch = branch_of(&other.id);
+            let from = format!("refs/heads/{branch}");
+            let message = format!("Merge {branch}");
             sha = self
-                .merged_commit(repo, &sha, &branch_of(&other.id))
-                .await?;
+                .merged_commit(repo, &sha, &from, None, &message)
+                .await?
+                .map_err(|files| {
+                    CaptainError::new(
+                        ErrorCode::Conflict,
+                        format!(
+                            "this task waits for several subtasks whose branches conflict: {branch} does not merge ({})",
+                            files.join(", ")
+                        ),
+                    )
+                    .with_hint(
+                        "put those subtasks in order (`capi task block <first> <second>`), then reopen the second and tell its worker to merge the first one's branch",
+                    )
+                })?;
         }
         Ok(Some(sha))
     }
 
-    /// A merge of `branch` into `sha` that no branch points at yet, made without a working tree:
-    /// the unit's own worktree does not exist before its branch does.
-    async fn merged_commit(
+    /// A merge of `other` into `sha` that no branch points at yet, made without a working tree, or
+    /// the files in conflict. `base`: what both sides are compared with, when git's own choice (their
+    /// newest shared commit) is not the right one.
+    pub(super) async fn merged_commit(
         &self,
         repo: &Path,
         sha: &str,
-        branch: &str,
-    ) -> Result<String, CaptainError> {
-        let other = format!("refs/heads/{branch}");
+        other: &str,
+        base: Option<&str>,
+        message: &str,
+    ) -> Result<Result<String, Vec<String>>, CaptainError> {
+        // `merge-tree --merge-base` needs git 2.40 and Apple shipped 2.39 for years: a throwaway
+        // commit with `other`'s files right on top of `base` makes git choose that base itself.
+        let theirs = match base {
+            None => other.to_owned(),
+            Some(b) => {
+                let files = format!("{other}^{{tree}}");
+                let mut args = self.ident(repo).await;
+                args.extend(["commit-tree", &files, "-p", b, "-m", "base"].map(str::to_owned));
+                self.g(repo, &refs(&args)).await?
+            }
+        };
         let merge = [
             "merge-tree",
             "--write-tree",
             "--name-only",
             "--no-messages",
             sha,
-            &other,
+            &theirs,
         ];
         let r = self.raw(repo, &merge).await;
         let mut lines = r.stdout.lines();
@@ -124,17 +157,10 @@ impl Worktrees {
         match r.code {
             0 => {}
             1 => {
-                let files: Vec<&str> = lines.filter(|l| !l.is_empty()).collect();
-                return Err(CaptainError::new(
-                    ErrorCode::Conflict,
-                    format!(
-                        "this task waits for several subtasks whose branches conflict: {branch} does not merge ({})",
-                        files.join(", ")
-                    ),
-                )
-                .with_hint(
-                    "put those subtasks in order (`capi task block <first> <second>`), then reopen the second and tell its worker to merge the first one's branch",
-                ));
+                return Ok(Err(lines
+                    .filter(|l| !l.is_empty())
+                    .map(str::to_owned)
+                    .collect()));
             }
             _ => {
                 return Err(internal(format!(
@@ -144,12 +170,11 @@ impl Worktrees {
                 )));
             }
         }
-        let message = format!("Merge {branch}");
         let mut args = self.ident(repo).await;
         args.extend(
-            ["commit-tree", tree, "-p", sha, "-p", &other, "-m", &message].map(str::to_owned),
+            ["commit-tree", tree, "-p", sha, "-p", other, "-m", message].map(str::to_owned),
         );
-        self.g(repo, &refs(&args)).await
+        self.g(repo, &refs(&args)).await.map(Ok)
     }
 
     /// The default branch's plain name, as a PR's base.

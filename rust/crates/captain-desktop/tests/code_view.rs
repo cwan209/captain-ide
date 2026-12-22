@@ -186,3 +186,50 @@ fn both_diff_views_are_named_and_the_current_one_is_marked(cx: &mut TestAppConte
         assert_eq!(w.find("code-unified").selected(), Some(true));
     });
 }
+
+fn list_asks(app: &support::TestApp, cx: &mut TestAppContext) -> usize {
+    let list = json!({"taskId": "t_a"});
+    app.calls(cx)
+        .iter()
+        .filter(|c| c.method == "code.diff" && c.params == list)
+        .count()
+}
+
+/// A restored task's files come back just after its own event (Mac mini 12/22): the event that
+/// follows within the pause must still bring the list up to date.
+#[gpui_kit::test]
+fn an_event_right_after_the_last_ask_is_not_missed(cx: &mut TestAppContext) {
+    let (app, _h) = open(cx, "tree");
+    assert_eq!(list_asks(&app, cx), 1);
+    for n in 1..=3 {
+        let mut d = support::sample();
+        d.bumps.insert("task".into(), n);
+        app.set_data(cx, d);
+    }
+    assert_eq!(list_asks(&app, cx), 1, "not once per event");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(4));
+    cx.run_until_parked();
+    assert_eq!(list_asks(&app, cx), 2);
+}
+
+/// Files can change with no event at all: opening the tab, or "look at the changes" with the tab
+/// open already, asks again.
+#[gpui_kit::test]
+fn opening_the_code_tab_asks_for_the_list_again(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    let to = |tab| Route::Task {
+        id: "t_a".into(),
+        tab,
+    };
+    app.go(cx, to(TaskTab::Code));
+    app.window(cx, |_, _| ());
+    let first = list_asks(&app, cx);
+    assert!(first >= 1);
+    app.go(cx, to(TaskTab::Work));
+    app.go(cx, to(TaskTab::Code));
+    assert_eq!(list_asks(&app, cx), first + 1);
+    cx.update(|cx| captain_desktop::app::nav::look(to(TaskTab::Code), cx));
+    cx.run_until_parked();
+    assert_eq!(list_asks(&app, cx), first + 2);
+}

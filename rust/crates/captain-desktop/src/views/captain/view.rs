@@ -12,22 +12,18 @@ use gpui_kit::{
     AnyElement, Entity, ExternalPaths, FocusHandle, Focusable as _, ScrollEvent, ScrollHandle,
     SharedString, Subscription, TestSupportExt as _, Window, div, px,
 };
-use serde_json::json;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::attach;
 use super::bubbles::{self, OnLink, Thinking};
-use super::chat::{self, Line, Sent, Who};
+use super::chat::{self, Line};
 use super::follow;
 use super::input_box;
 use super::links::{self, Links};
 use super::mode::{self, Switch};
-use super::picker::{self, Picker};
+use super::picker::Picker;
 use super::quote::{self, QuoteBar};
 use super::recall::{self, OnRecall};
-use super::refs::Known;
-use super::rich;
 use super::run_block::{OnRun, Run};
 use super::title::{State, empty_text, title};
 use super::tray::Tray;
@@ -42,7 +38,9 @@ use crate::ui::tone::Tone;
 use crate::ui::{open_path, parts};
 use crate::views::failed;
 
+mod history;
 mod notice;
+mod send;
 
 #[allow(missing_debug_implementations)] // holds entities
 pub struct CaptainPanel {
@@ -239,101 +237,6 @@ impl CaptainPanel {
     pub fn put_pane(&mut self, run: String, pane: Entity<TermPane>, cx: &mut Context<Self>) {
         self.pane = Some((run, pane));
         cx.notify();
-    }
-
-    /// Reads the conversation again when Captain's events moved since the last read.
-    pub(super) fn sync_chat(&mut self, cx: &mut Context<Self>) {
-        let at = self
-            .store
-            .read(cx)
-            .data()
-            .bumps
-            .get("captain")
-            .copied()
-            .unwrap_or(0);
-        // A fake store (tests, driver scripts) is read only once Captain has news: other pages'
-        // tests count the calls their page makes.
-        if self.chat_at == Some(at) || (at == 0 && !self.store.read(cx).is_live()) {
-            return;
-        }
-        self.chat_at = Some(at);
-        // One read at a time: two in flight could land out of order, and an older page without
-        // Captain's newest reply then replaced the newer one until the next news (#844). A read
-        // that ends sees `chat_at` moved and reads again.
-        if self.chat_reading.is_some() {
-            return;
-        }
-        self.chat_reading = Some(at);
-        self.links.read_prs(&self.store, cx);
-        let params = json!({"limit": 100});
-        let task =
-            self.store
-                .read(cx)
-                .call("captain.history", &params, &CallOptions::default(), cx);
-        cx.spawn(async move |this, cx| {
-            let reply = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.chat_reading = None;
-                // News arrived during the read: this page may predate it.
-                if this.chat_at != Some(at) {
-                    this.chat_at = None;
-                    this.sync_chat(cx);
-                }
-                // A failed read keeps the last conversation: the terminal view has it all anyway.
-                let Ok(page) = reply else {
-                    return super::read_again::read_chat_again(at, cx);
-                };
-                let before = this.chat.len();
-                this.step = chat::last_step(&page);
-                let mut old = std::mem::take(&mut this.chat).into_iter();
-                let mut pending = this.pending.take();
-                // Unchanged messages keep their laid-out Markdown: new states start empty, and a
-                // list of empty states scrolled "to the bottom" ended up at the top.
-                for l in chat::lines(&page) {
-                    let md = match old.next() {
-                        Some((o, md)) if o == l => md,
-                        _ if pending.as_ref().is_some_and(|(p, _)| p.same_words(&l)) => {
-                            match pending.take() {
-                                Some((_, md)) => md,
-                                None => markdown(&l.text, &this.links.known, cx),
-                            }
-                        }
-                        _ => markdown(&l.text, &this.links.known, cx),
-                    };
-                    this.chat.push((l, md));
-                }
-                // Not in the history yet: still shown until it is.
-                this.pending = pending;
-                this.sync_links(cx);
-                // Captain answered even if it never reported working.
-                if this.chat.len() > before
-                    && this.chat.last().is_some_and(|(l, _)| l.who == Who::Captain)
-                {
-                    this.sent_at = None;
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub(super) fn links(&mut self) -> &mut Links {
-        &mut self.links
-    }
-
-    /// Links in the messages follow the tasks and addresses known now: a task made after a
-    /// message, or loaded after it, still links there.
-    pub(super) fn sync_links(&mut self, cx: &mut Context<Self>) {
-        let shown = || self.chat.iter().chain(&self.pending);
-        let texts = || shown().map(|(l, _)| l.text.as_str());
-        self.links.read_files(texts(), cx);
-        if !self.links.sync(&self.store, texts(), cx) {
-            return;
-        }
-        for (line, md) in shown() {
-            let text = rich::sanitize(&attach::pictures(&line.text).0, &self.links.known);
-            md.update(cx, |md, cx| md.set_text(&text, cx));
-        }
     }
 
     fn thinking(&self, cx: &Context<Self>) -> bool {
@@ -547,143 +450,6 @@ impl CaptainPanel {
         };
         Some(self.run.as_ref()?.render(close, cx))
     }
-
-    /// Takes the message back from Captain and puts its text in the input box, in front of what
-    /// the person has typed since.
-    fn recall(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
-        if self.recalling.is_some() {
-            return;
-        }
-        self.recalling = Some(text.clone());
-        cx.notify();
-        let task = self.store.read(cx).call(
-            "captain.recall",
-            &json!({"text": text}),
-            &CallOptions::default(),
-            cx,
-        );
-        cx.spawn_in(window, async move |this, cx| {
-            let reply = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.recalling = None;
-                this.notice = match reply {
-                    Ok(_) => {
-                        this.sent_at = None;
-                        if this.pending.as_ref().is_some_and(|(p, _)| p.text == text) {
-                            this.pending = None;
-                        }
-                        this.put_back(&text, window, cx);
-                        None
-                    }
-                    Err(e) => Some((failed(t!("撤回", "Take back"), &e), true)),
-                };
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    /// Images wait at the input box, so it comes back if the terminal hid it.
-    fn drop_files(&mut self, files: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
-        self.tray.update(cx, |t, cx| t.add_files(files.paths(), cx));
-        self.show(false, window, cx);
-    }
-
-    /// A message back in the box, its images too.
-    fn put_back(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let message = self.quote.update(cx, |q, cx| q.put_back(message, cx));
-        let text = self.tray.update(cx, |t, cx| t.put_back(message, cx));
-        self.input.update(cx, |s, cx| {
-            let value = recall::back_in_box(&text, &s.value());
-            let end = value.len();
-            s.set_value(picker::content(&value), window, cx);
-            // Setting it puts the cursor in front.
-            s.set_selections(vec![(end..end, false)], cx);
-        });
-        // Not into a box the terminal has hidden meanwhile.
-        self.focus(window, cx);
-    }
-
-    /// The input box's message, whole, into Captain's terminal as the person's own words.
-    fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.input.read(cx).value().trim().to_owned();
-        let Some(text) = self.tray.update(cx, |t, cx| t.take(&text, cx)) else {
-            return;
-        };
-        if text.is_empty() {
-            return;
-        }
-        let text = self.quote.update(cx, |q, cx| q.take(&text, cx));
-        self.input.update(cx, |s, cx| s.set_value("", window, cx));
-        self.send_text(text, window, cx);
-    }
-
-    fn send_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
-        // A live Captain gets the words in its terminal; with none, captain.send starts one.
-        let d = self.store.read(cx).data();
-        let (method, params) = trust::route(d, captain_run(d), &text);
-        self.sent_at = Some(Instant::now());
-        let line = Line {
-            who: Who::You,
-            text: text.clone(),
-            at: None,
-            sent: Sent::Plain,
-            turn: String::new(),
-        };
-        let md = markdown(&line.text, &self.links.known, cx);
-        self.pending = Some((line, md));
-        self.follow = true;
-        // Clears the thinking bubble of a Captain that never reports working.
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SENT_GRACE).await;
-            let _ = this.update(cx, |_, cx| cx.notify());
-        })
-        .detach();
-        let task = self
-            .store
-            .read(cx)
-            .call(method, &params, &CallOptions::default(), cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let reply = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                if reply.is_err() {
-                    this.sent_at = None;
-                    this.pending = None;
-                    // Not lost: an image is more work to find again than to resend.
-                    this.put_back(&text, window, cx);
-                }
-                this.notice = reply
-                    .err()
-                    .map(|e| (failed(t!("发给 Captain", "Send to Captain"), &e), true));
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-}
-
-/// The Markdown of a message's words; the images it ends with are `bubbles`' own. Re-renders the
-/// panel as it finishes laying out, so following the newest message reaches the real end.
-fn markdown(text: &str, known: &Known, cx: &mut Context<CaptainPanel>) -> Entity<TextViewState> {
-    let text = &attach::pictures(text).0;
-    let md = cx.new(|cx| TextViewState::markdown(&rich::sanitize(text, known), cx));
-    cx.observe(&md, |_, _, cx| cx.notify()).detach();
-    if rich::has_image(text) {
-        // gpui-kit keeps a block's first measured height; an image that loads later stayed cut
-        // in half with everything after it hidden (Mac mini 12/21). Measure again as it loads.
-        let weak = md.downgrade();
-        cx.spawn(async move |_, cx| {
-            for ms in [100, 400, 1200, 3000] {
-                cx.background_executor()
-                    .timer(Duration::from_millis(ms))
-                    .await;
-                let Some(md) = weak.upgrade() else { return };
-                md.update(cx, TextViewState::invalidate_inline_layout);
-            }
-        })
-        .detach();
-    }
-    md
 }
 
 /// `Captain ◐ 在忙`; held at Claude's trust check it says what it waits for instead.

@@ -24,6 +24,7 @@ use crate::bus::Subscription;
 use crate::config::DaemonConfig;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::subscriptions::pr_links::record_pr;
+use crate::domains::subscriptions::service::Observed;
 use crate::domains::workspace_config::{self, PullRequestMode};
 use crate::events::Committed;
 use crate::run_control::short_id;
@@ -32,6 +33,7 @@ use crate::store::Store;
 use units::Base;
 
 mod open_pr;
+mod stack;
 mod units;
 
 static PR_URL: LazyLock<Option<Regex>> =
@@ -386,6 +388,16 @@ impl ShipTrees {
     }
 
     fn on_committed(self: &Arc<Self>, batch: &Committed) {
+        for o in batch.0.iter().filter_map(|e| Observed::of_event(&e.json)) {
+            if o.change.kind == "pr.merged" {
+                let me = Arc::clone(self);
+                tokio::spawn(async move {
+                    if let Err(e) = me.on_merged(&o).await {
+                        tracing::error!(pr = o.item_key, error = %e, "restacking on a merged PR failed");
+                    }
+                });
+            }
+        }
         let done = finished(batch);
         if done.is_empty() {
             return;

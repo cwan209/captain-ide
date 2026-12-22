@@ -160,7 +160,7 @@ fn each_kind_gets_its_buttons_and_daemon_text_reads_in_chinese() {
     );
     assert_eq!(cs[0].buttons[0].act, Act::OpenPlan("t_1".into()));
     assert_eq!(cs[0].body, vec!["看过、批准后才开始运行。".to_owned()]);
-    assert_eq!(cs[1].body, ["tests failed", "回答说要怎么改。"]);
+    assert_eq!(cs[1].body, ["tests failed", "说说要怎么改。"]);
     assert!(cs[1].buttons[1].twice());
     assert!(!cs[2].body[0].contains("r_1"), "{:?}", cs[2].body);
     assert_eq!((cs[3].title.as_str(), cs[3].path.len()), ("Captain", 0));
