@@ -91,7 +91,9 @@ impl Runs {
     /// Whether no agent may start for now: on the task, or without one on any.
     #[must_use]
     pub fn start_waits(&self, task: Option<&str>) -> bool {
-        self.is_limited() || lock(&self.start_again).waits(task, Instant::now())
+        self.rt.disk.is_low()
+            || self.is_limited()
+            || lock(&self.start_again).waits(task, Instant::now())
     }
 
     /// Whether only one start is to be tried for now.

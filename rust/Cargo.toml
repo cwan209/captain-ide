@@ -40,7 +40,7 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 url = "2"
 bytes = "1"
 tower = { version = "0.5", features = ["util"] }
-nix = { version = "0.30", features = ["signal", "process", "user"] }
+nix = { version = "0.30", features = ["fs", "process", "signal", "user"] }
 ed25519-dalek = "2"
 semver = "1"
 ureq = { version = "3", features = ["platform-verifier"] }
