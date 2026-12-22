@@ -1,0 +1,127 @@
+//! 撤回: under the person's newest message while Captain has not answered it. What Captain never
+//! read goes away; when it had already started, it is stopped and the message stays with a note,
+//! because it did read it.
+
+use std::sync::Arc;
+
+use gpui_kit::component::{Disableable as _, Sizable as _, h_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, Window, div};
+
+use super::chat::{Line, Sent};
+use crate::ui::parts;
+use crate::ui::tone::Tone;
+use crate::{t, tf};
+
+/// Characters of a message named on the button.
+const NAMED: usize = 12;
+
+/// Takes back the message with this text.
+pub type OnRecall = Arc<dyn Fn(String, &mut Window, &mut App)>;
+
+#[allow(missing_debug_implementations)] // holds a closure
+pub struct Recall<'a> {
+    /// The message that can be taken back, by its place in the conversation.
+    pub at: Option<usize>,
+    pub shown: &'a [&'a Line],
+    pub busy: bool,
+    pub on: &'a OnRecall,
+}
+
+impl Recall<'_> {
+    /// What goes under message `i`, if anything.
+    pub fn under(&self, i: usize, line: &Line, cx: &App) -> Option<AnyElement> {
+        if line.sent == Sent::Stopped {
+            let text = t!("已停下；Captain 读过这条", "Stopped; Captain had read this");
+            return Some(
+                h_flex()
+                    .w_full()
+                    .justify_end()
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("captain-stopped-{i}")))
+                            .test_support()
+                            .aria_label(text)
+                            .text_xs()
+                            .text_color(Tone::Muted.hsla(cx))
+                            .child(text),
+                    )
+                    .into_any_element(),
+            );
+        }
+        // Under the last message, where the person looks: the answer to an earlier one can push
+        // theirs out of sight (Mac mini 12/22).
+        if i + 1 != self.shown.len() {
+            return None;
+        }
+        let at = self.at?;
+        let (on, text) = (Arc::clone(self.on), self.shown.get(at)?.text.clone());
+        let label = if self.busy {
+            t!("撤回中…", "Taking back…").to_owned()
+        } else if at == i {
+            t!("撤回", "Take back").to_owned()
+        } else {
+            tf!("撤回「{}」", "Take back “{}”", start_of(&text))
+        };
+        Some(
+            h_flex()
+                .w_full()
+                .justify_end()
+                .child(
+                    parts::secondary("captain-recall", label, cx)
+                        .xsmall()
+                        .disabled(self.busy)
+                        .tooltip(t!(
+                            "撤回这条，文字放回输入框。Captain 已经开始做的话会停下，做过的事不会撤销",
+                            "Take this message back into the input box. If Captain has started on it, it stops; what it already did stays done"
+                        ))
+                        .on_click(move |_, window, cx| on(text.clone(), window, cx)),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+/// Enough of a message to know it by.
+fn start_of(text: &str) -> String {
+    let line = text.lines().next().unwrap_or_default();
+    let start: String = line.chars().take(NAMED).collect();
+    if start.len() < text.len() {
+        format!("{start}…")
+    } else {
+        start
+    }
+}
+
+/// The text back in the box, in front of what the person typed since.
+#[must_use]
+pub fn back_in_box(text: &str, typed: &str) -> String {
+    if typed.trim().is_empty() {
+        text.to_owned()
+    } else {
+        let gap = if text.contains('\n') { '\n' } else { ' ' };
+        format!("{text}{gap}{typed}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{back_in_box, start_of};
+
+    #[test]
+    fn what_was_typed_since_stays() {
+        assert_eq!(back_in_box("改 README", ""), "改 README");
+        assert_eq!(back_in_box("改 README", "标题"), "改 README 标题");
+        assert_eq!(back_in_box("一\n二", "三"), "一\n二\n三");
+    }
+
+    #[test]
+    fn a_long_message_is_named_by_its_start() {
+        assert_eq!(start_of("改 README"), "改 README");
+        assert_eq!(start_of("第一行\n第二行"), "第一行…");
+        assert_eq!(
+            start_of("一二三四五六七八九十一二三"),
+            "一二三四五六七八九十一二…"
+        );
+    }
+}

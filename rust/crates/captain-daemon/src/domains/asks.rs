@@ -6,7 +6,10 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use captain_adapters::Origin;
-use captain_core::domains::asks::{AnswerParams, DecideParams, DismissParams, RouteParams};
+use captain_adapters::claude_code::approval::OUTSIDE_SANDBOX_MARK;
+use captain_core::domains::asks::{
+    AnswerParams, DecideParams, Decision, DismissParams, RouteParams, Scope,
+};
 use captain_core::{Ask, AskKind, AskListParams, AskState, CreateAskParams, Run, RunRole};
 use captain_protocol::{CaptainError, ErrorCode, Role};
 use serde::Deserialize;
@@ -224,6 +227,17 @@ impl Asks {
                 ),
             )
             .with_hint("answer the dialog in the run's terminal (take it over), or stop the run"));
+        }
+        if p.scope == Some(Scope::Task)
+            && !(p.decision == Decision::Allow
+                && ask.task_id.is_some()
+                && ask.body.starts_with(OUTSIDE_SANDBOX_MARK))
+        {
+            return Err(CaptainError::new(
+                ErrorCode::Validation,
+                "scope task is only for allowing a command outside the sandbox, on a task",
+            )
+            .with_hint("decide it without --scope"));
         }
         let decided = self.store.command(call, |c, ctx| c.ask_decide(ctx, p))?.ask;
         if !call.opts.dry_run && super::runs::service::network_host(&decided).is_some() {

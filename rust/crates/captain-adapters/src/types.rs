@@ -669,6 +669,11 @@ pub trait Adapter: Send + Sync {
     fn asks_only_to_read(&self, _signal: &str, _payload: &Value) -> bool {
         false
     }
+    /// What makes two requests to leave the sandbox the same call (the directory and the exact
+    /// command), or `None` when `signal` is no such request.
+    fn exact_call(&self, _signal: &str, _payload: &Value) -> Option<String> {
+        None
+    }
     /// What the waiting approval hook prints to hand the agent a decision.
     fn approval_reply(&self, decision: &ApprovalDecision) -> Option<String>;
     /// Drop per-run translation state once the run is over.

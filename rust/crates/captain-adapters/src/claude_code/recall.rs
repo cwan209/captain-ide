@@ -32,13 +32,18 @@ static PASTE_TAG: LazyLock<Option<Regex>> = LazyLock::new(|| {
     Regex::new(r#"(?:\s*<pasted_content id="[^"]*">\n?|\n?</pasted_content id="[^"]*">\s*)"#).ok()
 });
 
-/// The text as the person wrote it.
+/// The text as the person wrote it: without Claude's paste tags and without the line break
+/// [`super::bracketed_paste`] puts before a leading `!`.
 #[must_use]
 pub fn unwrap_paste(text: &str) -> String {
-    PASTE_TAG.as_ref().map_or_else(
+    let text = PASTE_TAG.as_ref().map_or_else(
         || text.to_owned(),
         |re| re.replace_all(text, "").into_owned(),
-    )
+    );
+    match text.strip_prefix('\n') {
+        Some(rest) if rest.trim_start().starts_with('!') => rest.to_owned(),
+        _ => text,
+    }
 }
 
 /// Whitespace may differ between what was sent and what Claude logged (line ends of a paste).
@@ -173,6 +178,21 @@ mod tests {
     use super::*;
     use crate::types::Cursor;
     use serde_json::json;
+
+    #[test]
+    fn a_leading_bang_is_a_message_and_comes_back_as_written() {
+        for text in ["![image](/i/a.png)\n![image](/i/b.png)", "!ls", " !ls"] {
+            let sent = crate::claude_code::bracketed_paste(text);
+            let typed = sent
+                .strip_prefix("\u{1b}[200~")
+                .and_then(|s| s.strip_suffix("\u{1b}[201~\r"))
+                .unwrap();
+            assert_eq!(typed, format!("\n{text}"));
+            assert_eq!(unwrap_paste(typed), text);
+        }
+        assert!(crate::claude_code::bracketed_paste("hi!").contains("~hi!"));
+        assert_eq!(unwrap_paste("\nhi"), "\nhi");
+    }
 
     fn log(lines: &[Value]) -> String {
         lines

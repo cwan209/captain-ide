@@ -33,9 +33,19 @@ pub fn strip_controls(text: &str) -> String {
 }
 
 /// Typed as one paste, so newlines in the text don't submit early; `\r` then submits it.
+///
+/// Claude runs input that starts with `!` as a shell command, outside any sandbox: a message that
+/// began with an image (`![…](…)`) was executed instead of read (Mac mini 12/22, 2.1.354). A line
+/// break in front keeps it a message; [`recall::unwrap_paste`] takes it off again.
 #[must_use]
 pub fn bracketed_paste(text: &str) -> String {
-    format!("\u{1b}[200~{}\u{1b}[201~\r", strip_controls(text))
+    let text = strip_controls(text);
+    let guard = if text.trim_start().starts_with('!') {
+        "\n"
+    } else {
+        ""
+    };
+    format!("\u{1b}[200~{guard}{text}\u{1b}[201~\r")
 }
 
 /// Claude frames an inbox message as a peer's and suggests replying with `SendMessage`, which no
@@ -181,6 +191,17 @@ impl Adapter for ClaudeCode {
                 .and_then(|i| i.get("command"))
                 .and_then(|c| c.as_str())
                 .is_some_and(gh_read::only_reads)
+    }
+
+    fn exact_call(&self, signal: &str, payload: &serde_json::Value) -> Option<String> {
+        let input = payload.get("tool_input");
+        let tool = payload.get("tool_name")?.as_str()?;
+        if signal != "PermissionRequest" || !approval::is_outside_sandbox(tool, input) {
+            return None;
+        }
+        let command = input?.get("command")?.as_str()?;
+        let cwd = payload.get("cwd").and_then(|c| c.as_str()).unwrap_or("");
+        Some(format!("{cwd}\0{command}"))
     }
 
     fn approval_reply(&self, decision: &ApprovalDecision) -> Option<String> {

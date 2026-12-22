@@ -316,6 +316,27 @@ fn a_worker_that_set_its_task_blocked_reads_as_not_done_with_its_reason() {
 }
 
 #[test]
+fn only_a_command_leaving_the_sandbox_can_be_allowed_for_the_task() {
+    let body = "⚠ OUTSIDE SANDBOX · Clear the cache\n\nuv cache clean";
+    let d = data(vec![
+        ask("a_1", Some("t_2"), "permission", body),
+        ask("a_2", Some("t_2"), "permission", "Write: /etc/hosts\n\nx"),
+        ask("a_3", None, "permission", body),
+    ]);
+    let of = |id: &str| {
+        let a = d.loose_asks.iter().find(|a| a.id == id).unwrap();
+        card(&d, a)
+    };
+    assert_eq!(keys(&of("a_1")), "ytn");
+    let Act::Call(send) = &of("a_1").buttons[1].act else {
+        panic!("a call")
+    };
+    assert_eq!(send.call.params["scope"], "task");
+    assert_eq!(keys(&of("a_2")), "yn");
+    assert_eq!(keys(&of("a_3")), "yn");
+}
+
+#[test]
 fn a_question_with_options_gets_a_button_for_each_then_answer_and_dismiss() {
     let mut a = ask("a_o", Some("t_2"), "question", "用哪个数据库？");
     a.options = vec!["Postgres".into(), "SQLite".into()];

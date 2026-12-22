@@ -6,7 +6,7 @@ use crate::store::model::Data;
 use crate::{t, tf};
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,11 +32,13 @@ pub struct Line {
     /// When it was written, seconds since 1970; none while the person's own message is on its
     /// way to the history.
     pub at: Option<i64>,
+    pub sent: Sent,
+    /// The turn it belongs to: an answer has its message's.
+    pub turn: String,
 }
 
 impl Line {
-    /// The same words from the same side, whatever their time: the person's message shown on
-    /// Enter is the one the history brings back.
+    /// A message just sent, found in the history: only there does it have its turn and time.
     #[must_use]
     pub fn same_words(&self, other: &Self) -> bool {
         self.who == other.who && self.text == other.text
@@ -88,6 +90,17 @@ fn stamp_in(at: &jiff::ZonedDateTime, now: &jiff::ZonedDateTime) -> String {
     format!("{day} {time}")
 }
 
+/// What became of the person's message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Sent {
+    #[default]
+    Plain,
+    /// The answer to a card: it closed the question, so it is not taken back here.
+    Answer,
+    /// Captain was stopped on it, but had read it (`captain.recall`: `stopped`).
+    Stopped,
+}
+
 #[derive(Deserialize)]
 struct Page {
     items: Vec<Item>,
@@ -95,6 +108,8 @@ struct Page {
 
 #[derive(Deserialize)]
 struct Item {
+    #[serde(default)]
+    id: String,
     origin: String,
     kind: String,
     body: String,
@@ -112,6 +127,15 @@ pub fn lines(history: &Value) -> Vec<Line> {
     let Ok(page) = Page::deserialize(history) else {
         return Vec::new();
     };
+    let recalled: HashMap<String, bool> = page
+        .items
+        .iter()
+        .filter(|i| i.kind == "event")
+        .filter_map(|i| {
+            let (id, outcome) = i.body.strip_prefix("recalled ")?.split_once(' ')?;
+            Some((id.to_owned(), outcome == "stopped"))
+        })
+        .collect();
     // Turns on a worker's or the daemon's news in which Captain told the person something with
     // `capi captain say`: its closing reply there repeats it (Luke 12/22: "repeated").
     let said: HashSet<String> = page
@@ -123,6 +147,11 @@ pub fn lines(history: &Value) -> Vec<Line> {
     page.items
         .into_iter()
         .filter_map(|i| {
+            let recalled = recalled.get(&i.id).copied();
+            // Taken back before Captain read it: it was never said.
+            if recalled == Some(false) {
+                return None;
+            }
             let who = match (i.origin.as_str(), i.kind.as_str()) {
                 // Only the person's own words: workers and the daemon write to Captain too.
                 ("user", "user_text") => Who::You,
@@ -135,10 +164,34 @@ pub fn lines(history: &Value) -> Vec<Line> {
                 _ => return None,
             };
             let text = answer_line(i.body.trim());
-            let at = crate::store::model::unix_seconds(&i.created_at);
-            (!text.is_empty()).then_some(Line { who, text, at })
+            let sent = if recalled.is_some() {
+                Sent::Stopped
+            } else if who == Who::You && text != i.body.trim() {
+                Sent::Answer
+            } else {
+                Sent::Plain
+            };
+            (!text.is_empty()).then_some(Line {
+                who,
+                text,
+                at: crate::store::model::unix_seconds(&i.created_at),
+                sent,
+                turn: i.turn_id,
+            })
         })
         .collect()
+}
+
+/// The message the person can take back: their newest, while Captain works and has not answered
+/// it. The answer to an earlier message can come below one that waits in Captain's queue.
+#[must_use]
+pub fn recallable(shown: &[&Line], working: bool) -> Option<usize> {
+    let i = shown.iter().rposition(|l| l.who == Who::You)?;
+    let (before, rest) = shown.split_at(i);
+    let (message, after) = rest.split_first()?;
+    let earlier = |l: &Line| before.iter().any(|b| b.who == Who::You && b.turn == l.turn);
+    let waiting = after.iter().all(|l| earlier(l));
+    (working && waiting && message.sent == Sent::Plain).then_some(i)
 }
 
 /// The last thing Captain did in the turn it is in: its newest tool call after the newest words of
@@ -317,6 +370,42 @@ mod tests {
             ]
         );
         assert!(lines(&json!({"oops": 1})).is_empty());
+    }
+
+    #[test]
+    fn a_message_taken_back_goes_and_a_stopped_one_says_so() {
+        let row = |id: &str, kind: &str, body: &str| json!({"id": id, "origin": "user", "kind": kind, "body": body});
+        let mut items = vec![
+            row("m_1", "user_text", "one"),
+            row("m_2", "user_text", "two"),
+        ];
+        let read = |items: &[Value]| lines(&json!({"items": items}));
+        let can = |ls: &[Line], working| recallable(&ls.iter().collect::<Vec<_>>(), working);
+        let ls = read(&items);
+        assert_eq!((can(&ls, true), can(&ls, false)), (Some(1), None));
+        items.push(row("m_3", "event", "recalled m_2 withdrawn"));
+        let ls = read(&items);
+        assert_eq!((ls.len(), can(&ls, true)), (1, Some(0)));
+        items.push(row("m_4", "event", "recalled m_1 stopped"));
+        let ls = read(&items);
+        assert_eq!((ls[0].sent, can(&ls, true)), (Sent::Stopped, None));
+        let ls = read(&[
+            row("m_1", "user_text", "one"),
+            row("m_2", "assistant_text", "done"),
+        ]);
+        assert_eq!(can(&ls, true), None);
+        // Two waits while Captain answers one: that answer comes below it.
+        let turn = |t: &str, kind: &str, body: &str| json!({"id": body, "turnId": t, "origin": "user", "kind": kind, "body": body});
+        let mut items = vec![
+            turn("t_1", "user_text", "one"),
+            turn("t_2", "user_text", "two"),
+            turn("t_1", "assistant_text", "done one"),
+        ];
+        assert_eq!(can(&read(&items), true), Some(1));
+        items.push(turn("t_2", "assistant_text", "done two"));
+        assert_eq!(can(&read(&items), true), None);
+        let ls = read(&[row("m_1", "user_text", "Answer to your question a_1:\nyes")]);
+        assert_eq!(can(&ls, true), None);
     }
 
     #[test]

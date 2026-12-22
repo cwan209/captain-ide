@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 
 use captain_adapters::{AgentEvent, ApprovalDecision, Approvals};
+use captain_core::domains::asks::ALLOWED_FOR_TASK;
 use captain_core::{Ask, AskKind, AskState, Run, UpdateRunParams};
 use captain_protocol::CaptainError;
 use serde_json::Value;
@@ -119,16 +120,30 @@ impl Runs {
     pub fn allow_unasked(&self, run_id: &str, event: &str, payload: &Value) -> Option<String> {
         let run = self.get(run_id).ok()?;
         let adapter = self.adapter(&run.adapter).ok()?;
-        if adapter.capabilities().approvals != Approvals::Decide
-            || !adapter.asks_only_to_read(event, payload)
-        {
+        if adapter.capabilities().approvals != Approvals::Decide {
             return None;
         }
-        tracing::info!(run = run_id, "allowed a read-only lookup without asking");
+        let why = if adapter.asks_only_to_read(event, payload) {
+            "a read-only lookup"
+        } else if let (Some(task), Some(call)) = (run.task_id, adapter.exact_call(event, payload))
+            && lock(&self.st).allowed_calls.contains(&(task, call))
+        {
+            "a command the person allowed for this task"
+        } else {
+            return None;
+        };
+        tracing::info!(run = run_id, why, "allowed without asking");
         adapter.approval_reply(&ApprovalDecision {
             allow: true,
             message: None,
         })
+    }
+
+    /// See `Adapter::exact_call`.
+    #[must_use]
+    pub fn exact_call(&self, run_id: &str, event: &str, payload: &Value) -> Option<String> {
+        let run = self.get(run_id).ok()?;
+        self.adapter(&run.adapter).ok()?.exact_call(event, payload)
     }
 
     /// Hold a permission hook open until the person decides in Captain (§8.2). Returns the text
@@ -137,10 +152,13 @@ impl Runs {
     ///
     /// `gone` fires when the hook's connection closes. Claude kills the hook when the person
     /// answers No in its dialog (Mac mini, 12/15), and nothing else says so: the ask closes then.
+    ///
+    /// `exact` is remembered for the task when the person allows it for the task.
     pub async fn await_approval(
         &self,
         run_id: &str,
         request_id: &str,
+        exact: Option<String>,
         gone: CancellationToken,
     ) -> Option<String> {
         let run = self.get(run_id).ok()?;
@@ -197,9 +215,14 @@ impl Runs {
             return None;
         }
         let answer = decided.answer?;
+        if answer == ALLOWED_FOR_TASK
+            && let (Some(task), Some(call)) = (run.task_id, exact)
+        {
+            lock(&self.st).allowed_calls.insert((task, call));
+        }
         let message = answer.strip_prefix("deny: ").map(str::to_owned);
         adapter.approval_reply(&ApprovalDecision {
-            allow: answer == "allow",
+            allow: answer == "allow" || answer == ALLOWED_FOR_TASK,
             message,
         })
     }

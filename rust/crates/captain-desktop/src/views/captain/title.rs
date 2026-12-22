@@ -32,8 +32,10 @@ impl State {
 
 /// The spend is what all of Captain's runs cost (its current run's when that is unknown), then the model trials of the last 24 hours (§21.6):
 /// the daemon has no "today" total for Captain, so the two are not summed into one.
+/// `reports_working` is Claude's own word: a message from its queue starts a turn with the run
+/// still `idle`.
 #[must_use]
-pub fn title(c: Option<&Captain>) -> Title {
+pub fn title(c: Option<&Captain>, reports_working: bool) -> Title {
     let evals = |c: &Captain| {
         c.trial_spent_usd
             .filter(|s| *s > 0.0)
@@ -47,7 +49,8 @@ pub fn title(c: Option<&Captain>) -> Title {
         };
     };
     let run_state = c.run.as_ref().map_or("", |r| r.state.as_str());
-    let state = if matches!(run_state, "working" | "starting") || c.pending_turns > 0 {
+    let busy = matches!(run_state, "working" | "starting") || c.pending_turns > 0;
+    let state = if busy || reports_working {
         State::Busy
     } else {
         State::Idle
@@ -94,6 +97,12 @@ pub fn empty_text(d: &Data) -> String {
             "Captain hasn't started. Say something below and it will start."
         )
         .to_owned(),
+        // Someone stopped it, or took back the message it was starting with: nothing went wrong.
+        ("" | "off", Some(r)) if r.state == "killed" => t!(
+            "Captain 已停下。在下面说一句话，它就会重新启动。",
+            "Captain is stopped. Say something below to start it again."
+        )
+        .to_owned(),
         ("" | "off", Some(r)) => tf!(
             "Captain 上一次的会话已经结束（{}）。在下面说一句话会重新启动它；\
              一直起不来就看 ~/.captain/logs。",
@@ -117,7 +126,6 @@ pub fn empty_text(d: &Data) -> String {
 fn ended(state: &str) -> &str {
     match state {
         "failed" => t!("出错退出", "exited with an error"),
-        "killed" => t!("被停掉了", "was stopped"),
         "exited" | "done" => t!("正常退出", "exited normally"),
         "" => t!("原因不明", "reason unknown"),
         other => other,
@@ -131,7 +139,7 @@ mod tests {
 
     #[test]
     fn title_reads_state_model_context_and_spend() {
-        assert_eq!(title(None).state, State::Off);
+        assert_eq!(title(None, false).state, State::Off);
         let mut c = Captain {
             mode: "terminal".into(),
             run: Some(CaptainRun {
@@ -144,30 +152,31 @@ mod tests {
             trial_spent_usd: Some(0.25),
             ..Captain::default()
         };
-        let t = title(Some(&c));
+        let t = title(Some(&c), false);
         assert_eq!(
             (t.state, t.detail.as_str()),
             (State::Idle, "opus · ctx 42% · $1.00 · 评测 24h $0.25")
         );
+        assert_eq!(title(Some(&c), true).state, State::Busy);
         // A resumed session's run counts only its own spend: all of Captain's runs are shown.
         let mut all = c.clone();
         all.spent = Some(Spent {
             usd: 0.4,
             is_estimate: false,
         });
-        assert!(title(Some(&all)).detail.contains("· $0.40 ·"));
+        assert!(title(Some(&all), false).detail.contains("· $0.40 ·"));
         c.pending_turns = 1;
         c.trial_spent_usd = None;
         if let Some(r) = c.run.as_mut() {
             r.ctx_pct = None;
             r.cost_usd = Some(0.0);
         }
-        let t = title(Some(&c));
+        let t = title(Some(&c), false);
         assert_eq!((t.state, t.detail.as_str()), (State::Busy, "opus"));
         c.mode = "off".into();
-        assert_eq!(title(Some(&c)).state, State::Off);
+        assert_eq!(title(Some(&c), false).state, State::Off);
         c.trial_spent_usd = Some(0.05);
-        assert_eq!(title(Some(&c)).detail, "评测 24h $0.050");
+        assert_eq!(title(Some(&c), false).detail, "评测 24h $0.050");
     }
 
     #[test]
@@ -192,6 +201,10 @@ mod tests {
             ..Captain::default()
         });
         assert!(empty_text(&d).contains("已经结束（出错退出）"));
+        if let Some(r) = d.captain.as_mut().and_then(|c| c.run.as_mut()) {
+            r.state = "killed".into();
+        }
+        assert!(empty_text(&d).starts_with("Captain 已停下"));
         d.captain = Some(Captain {
             mode: "headless".into(),
             ..Captain::default()

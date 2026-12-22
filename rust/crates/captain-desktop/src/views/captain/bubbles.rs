@@ -20,6 +20,7 @@ use gpui_kit::{
 };
 
 use super::chat::{self, Line, Who};
+use super::recall::Recall;
 use super::rich;
 use super::run_block::{self, OnRun};
 use crate::ui::tone::Tone;
@@ -39,13 +40,19 @@ pub struct Thinking {
 pub fn conversation(
     shown: &[&(Line, Entity<TextViewState>)],
     thinking: Option<&Thinking>,
+    back: &Recall<'_>,
     on_run: &OnRun,
     cx: &App,
 ) -> Vec<AnyElement> {
     let now = now_secs();
     let mut groups: Vec<(Who, Vec<AnyElement>)> = Vec::new();
     for (i, (line, md)) in shown.iter().map(|m| (&m.0, &m.1)).enumerate() {
-        let bubble = message(i, line, md, now, on_run, cx);
+        let bubble = v_flex()
+            .w_full()
+            .gap_1()
+            .child(message(i, line, md, now, on_run, cx))
+            .children(back.under(i, line, cx))
+            .into_any_element();
         match groups.last_mut() {
             Some((who, items)) if *who == line.who => items.push(bubble),
             _ => groups.push((line.who, vec![bubble])),
