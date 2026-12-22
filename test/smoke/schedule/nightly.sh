@@ -21,11 +21,11 @@ fi
 git fetch -q origin main
 git checkout -q --detach origin/main
 corepack pnpm install --frozen-lockfile --silent
-# The two builds (the release tarball and the app's driver build) take about 12 GB, and this Mac's
+# The two builds (the release tarball and the app's driver build) take 7 GB (12/23), and this Mac's
 # owner needs 15 free.
 free_gb=$(($(df -Pk "$HOME" | awk 'NR == 2 { print $4 }') / 1000000))
-if [ "$free_gb" -lt 27 ]; then
-  echo "smoke: only $free_gb GB free, 27 needed" >&2
+if [ "$free_gb" -lt 23 ]; then
+  echo "smoke: only $free_gb GB free, 23 needed" >&2
   exit 2
 fi
 trap 'rm -rf rust/target/release-tarball rust/target/smoke-desktop' EXIT
