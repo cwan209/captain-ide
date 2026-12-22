@@ -135,6 +135,7 @@ pub fn open(cx: &mut App) -> Task<gpui_kit::Result<(AnyWindowHandle, Entity<Demo
 pub fn run() {
     gpui_kit::application().with_assets(Assets).run(|cx| {
         gpui_kit::init(cx);
+        crate::ui::launch::install(cx);
         open(cx).detach();
     });
 }

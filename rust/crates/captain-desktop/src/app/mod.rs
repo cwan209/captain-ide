@@ -50,6 +50,7 @@ fn open_main_window() {
         .with_assets(gpui_kit::assets::Assets)
         .run(|cx| {
             gpui_kit::init(cx);
+            crate::ui::launch::install(cx);
             let env = captain_client::Env::from_process();
             let place_file = window_state::path(&env.captain_home());
             crate::ui::appearance::install(crate::ui::appearance::path(&env.captain_home()), cx);

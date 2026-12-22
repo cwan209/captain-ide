@@ -60,6 +60,11 @@ fn rows_show_status_and_sign_in_shows_the_address(cx: &mut TestAppContext) {
             Some("https://auth.example.com/a")
         );
     });
+    // It went to GPUI, whose test platform opens nothing: no real tab on the machine this runs on.
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://auth.example.com/a")
+    );
 }
 
 #[gpui_kit::test]

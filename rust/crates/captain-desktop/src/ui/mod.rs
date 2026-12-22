@@ -9,6 +9,10 @@ pub mod diff_mode;
 #[cfg(test)]
 mod lang_scan;
 pub mod language;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod launch;
+#[cfg(test)]
+mod launch_scan;
 pub mod marks;
 pub mod menu;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]

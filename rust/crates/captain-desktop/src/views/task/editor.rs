@@ -124,6 +124,7 @@ mod gui {
     use super::{Dir, no_editor, opened};
     use crate::store::Store;
     use crate::tf;
+    use crate::ui::launch::{Job, launcher};
     use crate::ui::tone::Tone;
 
     /// Opens task `task_id`'s code, or `file` in it at `line`. Resolves to the notice to show.
@@ -142,6 +143,7 @@ mod gui {
                 cx,
             )
         });
+        let launcher = launcher(cx);
         cx.spawn(async move |_| {
             let dir: Dir = match call.await.map(serde_json::from_value) {
                 Ok(Ok(d)) => d,
@@ -156,7 +158,7 @@ mod gui {
                 file,
                 line,
             };
-            match ed.launch(&target) {
+            match launcher.run(&Job::Code(ed.clone(), target.clone())) {
                 Ok(()) => {
                     let lost = target.line.is_some() && !ed.jumps_to_line();
                     (opened(&ed.label, ed.detected, &dir, lost), Tone::Muted)

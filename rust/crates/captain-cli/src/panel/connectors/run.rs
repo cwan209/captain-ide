@@ -30,13 +30,14 @@ fn load(conn: &Connection) -> Result<Vec<Conn>, CaptainError> {
     Ok(l.items)
 }
 
-/// The sign-in page in the default browser, on a Mac; elsewhere the address on screen is the way.
+/// The sign-in page in the default browser, on a Mac (or in `CAPTAIN_BROWSER`, which tests set);
+/// elsewhere the address on screen is the way.
 fn open_browser(url: &str) -> bool {
-    if !cfg!(target_os = "macos") {
+    let Some(program) = crate::local::open::browser(&Env::from_process()) else {
         return false;
-    }
+    };
     // No shell: the URL is one argument. Quiet, so nothing scribbles over the page.
-    Command::new("open")
+    Command::new(program)
         .arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
