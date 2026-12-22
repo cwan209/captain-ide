@@ -360,7 +360,7 @@ fn rel(ts: &str, base: Option<i64>) -> String {
 }
 
 fn cut(s: &str, w: usize) -> String {
-    crate::panel::sidebar::fit(s, w)
+    crate::text::fit(s, w)
 }
 
 /// `s` padded on the left to `w` cells.
