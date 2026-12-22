@@ -3,6 +3,7 @@
 //! the task's state moves, the last change of a burst always read in the end. While an agent works
 //! and the page is on screen it is also read every [`LIVE`]: a wait for the person is no event.
 
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use captain_client::CallOptions;
@@ -13,6 +14,7 @@ use serde_json::json;
 use super::chart::ReportChart;
 use super::fmt::epoch_ms;
 use super::ledger::{Open, live};
+use super::list::{List, Mode, build};
 use super::model::Report;
 use super::timeline::layout;
 use crate::store::Store;
@@ -25,12 +27,14 @@ const EVERY: Duration = Duration::from_secs(5);
 /// How often a report of a working agent is read while it is on screen.
 const LIVE: Duration = Duration::from_secs(10);
 
+type Shown = (Rc<Report>, Rc<List>);
+
 pub struct ReportTab {
     store: Entity<Store>,
     seen: u64,
     _watch: Subscription,
     task: Option<String>,
-    report: Option<Result<Report, String>>,
+    report: Option<Result<Shown, String>>,
     last: Option<Instant>,
     /// A read is out, or one is waiting for [`EVERY`] to pass.
     busy: bool,
@@ -41,6 +45,10 @@ pub struct ReportTab {
     open: Open,
     /// The time split counts idle too (off: working time only).
     with_idle: bool,
+    mode: Mode,
+    /// The row pointed at, and what the bar under the pointer is.
+    hot: Option<usize>,
+    tip: Option<(usize, usize)>,
 }
 
 impl std::fmt::Debug for ReportTab {
@@ -72,12 +80,10 @@ impl ReportTab {
             ticking: None,
             open: Open::default(),
             with_idle: false,
+            mode: Mode::default(),
+            hot: None,
+            tip: None,
         }
-    }
-
-    #[must_use]
-    pub fn report(&self) -> Option<&Result<Report, String>> {
-        self.report.as_ref()
     }
 
     /// The task page shows `task`.
@@ -88,6 +94,7 @@ impl ReportTab {
         self.task = Some(task.to_owned());
         self.report = None;
         self.open = Open::default();
+        (self.hot, self.tip) = (None, None);
         self.last = None;
         self.due = false;
         self.read(cx);
@@ -102,6 +109,37 @@ impl ReportTab {
     pub fn set_with_idle(&mut self, on: bool, cx: &mut Context<Self>) {
         self.with_idle = on;
         cx.notify();
+    }
+
+    pub fn show(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        if mode != self.mode {
+            self.mode = mode;
+            self.tip = None;
+            cx.notify();
+        }
+    }
+
+    /// The pointer came to row `i`, or left it.
+    pub fn hover(&mut self, i: usize, on: bool, cx: &mut Context<Self>) {
+        if on {
+            self.hot = Some(i);
+        } else if self.hot == Some(i) {
+            (self.hot, self.tip) = (None, None);
+        }
+        cx.notify();
+    }
+
+    /// The pointer is at `x` (0..=1) of row `i`'s bars, which are `wide` pixels.
+    pub fn point_at(&mut self, i: usize, x: f64, wide: f64, cx: &mut Context<Self>) {
+        let Some(Ok((_, list))) = &self.report else {
+            return;
+        };
+        let hit = list.items.get(i).and_then(|it| it.hit(self.mode, x, wide));
+        let tip = hit.map(|b| (i, b));
+        if tip != self.tip {
+            self.tip = tip;
+            cx.notify();
+        }
     }
 
     /// The task's state moved.
@@ -169,9 +207,16 @@ impl ReportTab {
                     return;
                 }
                 t.report = Some(match result {
-                    Ok(v) => Report::parse(&v),
+                    Ok(v) => Report::parse(&v).map(|r| {
+                        // A live run's line ends at the report's time, else now.
+                        let now = epoch_ms(&r.generated_at).unwrap_or_else(now_ms);
+                        let list = build(&r, now);
+                        (Rc::new(r), Rc::new(list))
+                    }),
                     Err(e) => Err(crate::views::problem::reason(&e)),
                 });
+                // Its rows may be others now.
+                (t.hot, t.tip) = (None, None);
                 if std::mem::take(&mut t.due) {
                     t.changed(cx);
                 }
@@ -190,7 +235,7 @@ fn now_ms() -> i64 {
 
 impl Render for ReportTab {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if matches!(&self.report, Some(Ok(r)) if live(r)) {
+        if matches!(&self.report, Some(Ok((r, _))) if live(r)) {
             self.tick(cx);
         }
         let note = |t: String| {
@@ -204,11 +249,11 @@ impl Render for ReportTab {
         match &self.report {
             None => note(t!("读取报告中…", "Loading report…").into()),
             Some(Err(e)) => note(tf!("读不了报告：{e}", "Cannot read the report: {e}")),
-            Some(Ok(r)) => {
+            Some(Ok((r, _))) => {
                 // A live run's lane runs to the report's time, else to now.
                 let now = epoch_ms(&r.generated_at).unwrap_or_else(now_ms);
                 ReportChart::new(
-                    r.clone(),
+                    Report::clone(r),
                     layout(r, now),
                     cx.entity(),
                     self.open.clone(),
