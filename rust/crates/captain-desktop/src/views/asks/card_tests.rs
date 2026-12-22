@@ -452,6 +452,28 @@ fn a_task_that_could_not_start_offers_to_try_again_instead_of_an_answer_nobody_r
     assert!(!c.buttons[1].twice(), "it only opens a page");
 }
 
+const DIRTY: &str = "Task t_1 \"x\" passed verification. There is no PR host, so Captain merges finished work into main itself, but /w has uncommitted changes, which Captain never touches. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. Commit or stash your changes, then run: git -C /w merge --no-edit captain/t_1";
+
+/// In the real app (12/22) the person had cleared the way and the card had nothing to press.
+#[test]
+fn work_that_did_not_land_is_tried_again_with_a_button_or_its_command_copied() {
+    let d = data(vec![ask("a_1", Some("t_1"), "event", DIRTY)]);
+    let c = card(&d, &d.loose_asks[0]);
+    assert_eq!((c.label, keys(&c).as_str()), ("没能交付", "rcox"));
+    let Act::Call(again) = &c.buttons[0].act else {
+        panic!("{:?}", c.buttons[0])
+    };
+    assert_eq!(
+        again.call,
+        Call::new("ask.answer", json!({"id": "a_1", "text": "Try again"}))
+    );
+    assert_eq!(
+        c.buttons[1].act,
+        Act::Copy("git -C /w merge --no-edit captain/t_1".into())
+    );
+    assert!(!c.buttons[1].twice());
+}
+
 #[test]
 fn a_refused_browser_host_is_allowed_with_a_button_instead_of_typing_yes() {
     let body = "Allow agents to use the shared browser on example.com for this task tree? An agent was refused it: agents may act only on localhost and the tree's allowed hosts. Answer \"yes\" to allow it (as `capi browser allow t_1 example.com` would); anything else declines.";
