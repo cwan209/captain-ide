@@ -317,6 +317,7 @@ impl RunsDomain {
         if let Some(reply) = self.runs.allow_unasked(&run.id, &p.event, &p.payload) {
             return Ok(json!({ "reply": reply }));
         }
+        let exact = self.runs.exact_call(&run.id, &p.event, &p.payload);
         let events = self
             .runs
             .ingest_hook(&run.id, &p.event, p.payload, Some(p.at));
@@ -329,7 +330,7 @@ impl RunsDomain {
         };
         let reply = self
             .runs
-            .await_approval(&run.id, &request_id, call.cancel.clone())
+            .await_approval(&run.id, &request_id, exact, call.cancel.clone())
             .await;
         Ok(reply.map_or_else(|| json!({}), |r| json!({ "reply": r })))
     }

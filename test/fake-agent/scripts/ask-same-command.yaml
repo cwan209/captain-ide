@@ -1,0 +1,19 @@
+# The same command outside the sandbox twice, then a longer one, then a write.
+- permission:
+    tool: Bash
+    input:
+      {
+        command: 'uv cache clean',
+        description: Clear the uv cache,
+        dangerouslyDisableSandbox: true,
+      }
+- permission:
+    tool: Bash
+    input:
+      { command: 'uv cache clean', description: Clear it again, dangerouslyDisableSandbox: true }
+- permission:
+    tool: Bash
+    input:
+      { command: 'uv cache clean ruff', description: Clear ruff, dangerouslyDisableSandbox: true }
+- permission: { tool: Write, input: { file_path: '/etc/hosts', content: 'nope' } }
+- stop: 'Done asking for permissions.'

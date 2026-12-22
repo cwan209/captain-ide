@@ -1,5 +1,5 @@
 {
-  "protocol": "1.38.0",
+  "protocol": "1.39.0",
   "methods": {
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
@@ -41,6 +41,7 @@
       "summary": "Allow or deny a permission ask. The waiting agent gets the decision; only the user decides.",
       "examples": [
         "capi ask decide a_13ef --decision allow",
+        "capi ask decide a_13ef --decision allow --scope task",
         "capi ask decide a_13ef --decision deny --message \"use the test database\""
       ],
       "hidden": false

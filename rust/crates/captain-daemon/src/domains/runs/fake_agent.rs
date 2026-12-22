@@ -116,6 +116,9 @@ impl Adapter for FakeAgent {
     fn asks_only_to_read(&self, signal: &str, payload: &serde_json::Value) -> bool {
         self.inner.asks_only_to_read(signal, payload)
     }
+    fn exact_call(&self, signal: &str, payload: &serde_json::Value) -> Option<String> {
+        self.inner.exact_call(signal, payload)
+    }
     fn approval_reply(&self, decision: &ApprovalDecision) -> Option<String> {
         self.inner.approval_reply(decision)
     }
