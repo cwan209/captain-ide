@@ -8,6 +8,7 @@ use gpui_kit::{
     Window, WindowHandle, base::Root,
 };
 
+use super::data::{Comment, Field, Thread};
 use super::page::PlanPage;
 use super::page_tests::{calls, open, plan};
 use super::popover::Pop;
@@ -124,12 +125,45 @@ fn cmd_enter_sends_the_comment(cx: &mut TestAppContext) {
     // The same press, still held down.
     p.window(cx, |w, cx| w.key_down(SEND, true, cx));
     assert_eq!(p.approved(cx), 0);
+    // Pressed again before the page read the comment back, and after: nobody answered it yet.
     p.press(cx, SEND);
-    assert_eq!(
-        p.approved(cx),
-        1,
-        "nothing left unsent: a new press approves"
-    );
+    assert!(p.notice(cx).contains("还没有回复"), "{}", p.notice(cx));
+    let show = |cx: &mut TestAppContext, comments: &[(&str, &str)], state: &str| {
+        let mut data = plan();
+        data.threads = vec![thread(comments, state)];
+        cx.update(|cx| p.view.update(cx, |v, cx| v.show(data, cx)));
+        cx.run_until_parked();
+    };
+    let mine = ("user", "先别开始，我有意见");
+    show(cx, &[mine], "open");
+    p.press(cx, SEND);
+    assert_eq!(p.approved(cx), 0);
+    show(cx, &[mine, ("captain", "改好了")], "open");
+    p.press(cx, SEND);
+    assert_eq!(p.approved(cx), 1, "answered: the key approves again");
+    show(cx, &[mine], "resolved");
+    p.press(cx, SEND);
+    assert_eq!(p.approved(cx), 2, "settled by the person: so does this");
+}
+
+fn thread(comments: &[(&str, &str)], state: &str) -> Thread {
+    Thread {
+        id: "c_0001".into(),
+        task_id: "t_0001".into(),
+        field: Field::PlanProse,
+        quote: "重试三次".into(),
+        anchor: None,
+        label: None,
+        state: state.into(),
+        comments: comments
+            .iter()
+            .map(|(author, body)| Comment {
+                author: (*author).into(),
+                body: (*body).into(),
+                ..Comment::default()
+            })
+            .collect(),
+    }
 }
 
 #[gpui_kit::test]

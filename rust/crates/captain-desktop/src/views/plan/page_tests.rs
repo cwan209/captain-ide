@@ -274,7 +274,7 @@ fn approve_waits_while_a_plan_check_runs(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn cmd_enter_approves_right_after_sending_a_comment(cx: &mut TestAppContext) {
+fn only_the_mouse_approves_right_after_sending_a_comment(cx: &mut TestAppContext) {
     let (handle, _, store) = open(cx);
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
@@ -304,6 +304,14 @@ fn cmd_enter_approves_right_after_sending_a_comment(cx: &mut TestAppContext) {
             },
             cx,
         );
+    })
+    .unwrap();
+    cx.run_until_parked();
+    // On purpose since 12/22 (#591 let it): a second ⌘↵ started the plan just commented on.
+    assert_eq!(calls(cx, &store, "plan.approve").len(), 0);
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("plan-approve", cx);
     })
     .unwrap();
     cx.run_until_parked();

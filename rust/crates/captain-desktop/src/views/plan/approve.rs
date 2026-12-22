@@ -43,10 +43,21 @@ impl PlanPage {
     }
 
     fn approve_by_key(&mut self, a: Action, cx: &mut Context<Self>) {
-        match self.unsent(cx) {
+        match self.unsent(cx).or_else(|| self.unanswered()) {
             Some(why) => self.say((why.to_owned(), true), cx),
             None => self.run(a, cx),
         }
+    }
+
+    /// Why no key approves now: a comment of the person's that nobody took up. The ⌘↵ that sent it,
+    /// pressed once more, started the agents on the plan it objects to (exploratory test 12/22).
+    /// The page reads a comment back a moment after it was sent, so the one just sent counts too.
+    fn unanswered(&self) -> Option<&'static str> {
+        let unread = self.data.own_comments() < self.commented;
+        (unread || self.data.unanswered() > 0).then_some(t!(
+            "没有批准：你的评论还没有回复。等回复，或者用鼠标点「批准并开始」",
+            "Not approved: your comment has no reply yet. Wait for it, or click “Approve and start” with the mouse"
+        ))
     }
 
     /// Why no key approves now: text on this page that was not sent, and where it is.

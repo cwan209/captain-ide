@@ -199,11 +199,7 @@ pub fn cards(d: &PlanData) -> Vec<Card> {
 /// deleted since: the note about it never went away (12/22).
 #[must_use]
 pub fn waits_for_reply(d: &PlanData) -> bool {
-    d.threads.iter().any(|t| {
-        !t.resolved()
-            && d.node(&t.task_id).is_some()
-            && t.comments.last().is_some_and(|c| c.author == "user")
-    })
+    d.unanswered() > 0
 }
 
 /// A quote as the page reads it: it is PLAN.md source, so `load` showed its backticks (#658).

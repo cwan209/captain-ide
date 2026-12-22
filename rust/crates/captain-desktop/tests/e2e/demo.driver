@@ -28,8 +28,11 @@ wait 300
 click id:plan-submit
 wait 600
 find label:"任务表 2「只重试幂等调用」：能不能和第 1 步合并？"
-# ⌘↵ right after sending a comment approves, as the bar's button says (#591).
+# ⌘↵ right after sending a comment approves nothing while it has no reply; the button does.
 key cmd-enter
+wait 600
+find label:"没有批准：你的评论还没有回复。等回复，或者用鼠标点「批准并开始」"
+click id:plan-approve
 wait 600
 find label:"已批准，开始按计划跑"
 # Drag a row's ⇢ onto another row: it now waits for that one.

@@ -114,6 +114,7 @@ impl PlanPage {
         cx: &mut Context<Self>,
     ) {
         self.sending = Some(self.drafting.clone());
+        let commented = self.data.own_comments() + 1;
         let opts = CallOptions {
             confirmed: a.call.confirmed,
             ..CallOptions::default()
@@ -127,6 +128,9 @@ impl PlanPage {
             let r = reply.await;
             let _ = this.update_in(cx, |p, window, cx| {
                 if let (Some(draft), true) = (p.sending.take(), r.is_ok()) {
+                    if !matches!(draft, Draft::SendBack(_)) {
+                        p.commented = commented;
+                    }
                     p.sent(&draft, &input, &text, window, cx);
                 }
                 p.ran(&a, &r, cx);

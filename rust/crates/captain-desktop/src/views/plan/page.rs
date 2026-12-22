@@ -66,6 +66,8 @@ pub struct PlanPage {
     said: u64,
     /// A box's text is on its way to the daemon; it leaves the box when that worked.
     pub(super) sending: Option<Draft>,
+    /// How many comments of the person's the page shows once it has read the last one sent.
+    pub(super) commented: usize,
     pub(super) source: bool,
     /// The person opened the folded brief (`fold.rs`).
     pub(super) unfolded: bool,
@@ -177,6 +179,7 @@ impl PlanPage {
             notice: None,
             said: 0,
             sending: None,
+            commented: 0,
             source: false,
             unfolded: false,
             folded: None,
@@ -230,6 +233,7 @@ impl PlanPage {
                 root_id: root.clone(),
                 ..PlanData::default()
             };
+            self.commented = 0;
         }
         self.seen = Some((root.clone(), bumps));
         for (part, method, params) in reads(&root) {
