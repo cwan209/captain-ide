@@ -1,6 +1,7 @@
 //! Which task rows the sidebar shows and which is selected. The rules are the TUI's (#418, Luke
 //! 12/20): the current main task shows its subtasks without being asked, moving to another main
-//! task folds everything else back up, and a tree folded by hand stays folded while current.
+//! task folds everything else back up, and a tree folded by hand stays folded while current. A
+//! subtask with subtasks of its own opens when it is gone to.
 
 use std::collections::{HashMap, HashSet};
 
@@ -15,6 +16,28 @@ pub struct Row<'a> {
     pub open: bool,
 }
 
+/// A row's place in the list, from the top. While its tree opens or closes, `shown` is how much of
+/// `height` is out from under the edge that moves.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Line<'a> {
+    pub row: Row<'a>,
+    pub y: f32,
+    pub height: f32,
+    pub shown: f32,
+}
+
+impl Line<'_> {
+    #[must_use]
+    pub fn bottom(&self) -> f32 {
+        self.y + self.shown
+    }
+}
+
+/// How tall a task's row is.
+pub type Height<'f> = &'f mut dyn FnMut(&Row) -> f32;
+/// How far a task's tree is open now (0 to 1), given whether it should be.
+pub type Openness<'f> = &'f mut dyn FnMut(&str, bool) -> f32;
+
 #[derive(Debug, Default, Clone)]
 pub struct Rows {
     sel: Option<String>,
@@ -27,17 +50,29 @@ impl Rows {
     /// Visible rows, depth-first: main tasks and the children of open ones; archived ones are gone.
     #[must_use]
     pub fn rows<'a>(&self, d: &'a Data) -> Vec<Row<'a>> {
-        let open = self.open(d);
+        let lines = self.lines(d, &mut |_| 1., &mut |_, open| if open { 1. } else { 0. });
+        lines.into_iter().map(|l| l.row).collect()
+    }
+
+    /// The visible rows laid out under each other, those of a tree still closing too.
+    pub fn lines<'a>(&self, d: &'a Data, height: Height, openness: Openness) -> Vec<Line<'a>> {
         // One pass over the tasks, not one for every row: this runs on every redraw.
         let mut kids: Kids = HashMap::new();
         for n in d.nodes.iter().filter(|n| n.archived_at.is_none()) {
             kids.entry(n.parent_id.as_deref()).or_default().push(n);
         }
-        let mut out = Vec::new();
+        let mut walk = Walk {
+            kids: &kids,
+            open: self.open(d),
+            height,
+            openness,
+            y: 0.,
+            out: Vec::new(),
+        };
         for n in kids.get(&None).into_iter().flatten() {
-            walk(&kids, n, 0, &open, &mut out);
+            walk.task(n, 0);
         }
-        out
+        walk.out
     }
 
     /// The selected task, while it is still shown; else the first row.
@@ -58,6 +93,21 @@ impl Rows {
             self.folded.clear();
         }
         self.sel = Some(id.to_owned());
+    }
+
+    /// The page went to task `id`: selects it and opens every tree above it, so that its row is
+    /// there to be marked, and its own unless that was folded by hand.
+    pub fn go(&mut self, d: &Data, id: &str) {
+        self.select(d, id);
+        if !self.folded.contains(id) {
+            self.expanded.insert(id.to_owned());
+        }
+        let mut up = d.node(id).and_then(|n| n.parent_id.as_deref());
+        while let Some(p) = up {
+            self.folded.remove(p);
+            self.expanded.insert(p.to_owned());
+            up = d.node(p).and_then(|n| n.parent_id.as_deref());
+        }
     }
 
     /// The disclosure triangle: selects the task and folds or unfolds its tree.
@@ -113,24 +163,54 @@ impl Rows {
 /// Unarchived tasks by parent, in the store's order.
 type Kids<'a> = HashMap<Option<&'a str>, Vec<&'a Node>>;
 
-fn walk<'a>(
-    all: &Kids<'a>,
-    n: &'a Node,
-    depth: usize,
-    open: &HashSet<String>,
-    out: &mut Vec<Row<'a>>,
-) {
-    let is_open = open.contains(&n.id);
-    let kids = all.get(&Some(n.id.as_str())).map_or(&[][..], Vec::as_slice);
-    out.push(Row {
-        node: n,
-        depth,
-        has_children: !kids.is_empty(),
-        open: is_open,
-    });
-    if is_open {
+struct Walk<'a, 'f> {
+    kids: &'f Kids<'a>,
+    open: HashSet<String>,
+    height: Height<'f>,
+    openness: Openness<'f>,
+    /// Where the next row goes.
+    y: f32,
+    out: Vec<Line<'a>>,
+}
+
+impl<'a> Walk<'a, '_> {
+    fn task(&mut self, node: &'a Node, depth: usize) {
+        let all = self.kids;
+        let kids = all
+            .get(&Some(node.id.as_str()))
+            .map_or(&[][..], Vec::as_slice);
+        let row = Row {
+            node,
+            depth,
+            has_children: !kids.is_empty(),
+            open: self.open.contains(&node.id),
+        };
+        let height = (self.height)(&row);
+        self.out.push(Line {
+            row,
+            y: self.y,
+            height,
+            shown: height,
+        });
+        self.y += height;
+        if kids.is_empty() {
+            return;
+        }
+        let share = (self.openness)(&node.id, row.open);
+        if share <= 0. {
+            return;
+        }
+        let (top, first) = (self.y, self.out.len());
         for c in kids {
-            walk(all, c, depth + 1, open, out);
+            self.task(c, depth + 1);
+        }
+        if share < 1. {
+            let edge = top + (self.y - top) * share;
+            self.out.retain(|l| l.y < edge);
+            for l in self.out.iter_mut().skip(first) {
+                l.shown = l.shown.min(edge - l.y);
+            }
+            self.y = edge;
         }
     }
 }
