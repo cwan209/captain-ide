@@ -1,5 +1,6 @@
 //! What the diff of a branch that is merged already is compared with.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use captain_core::TaskIntent;
@@ -26,6 +27,75 @@ impl Code {
         } else {
             format!("{head}^1")
         })
+    }
+
+    /// What a merged subtask changed: from, to, and a note when some of it is left out. Merged
+    /// more than once (sent back in between), its last merge commit holds only the last part.
+    pub(super) async fn merged_range(
+        &self,
+        repo: &str,
+        rec: &WorktreeRecord,
+        merged: &str,
+    ) -> Result<(String, String, Option<String>), CaptainError> {
+        let base = self.merged_base(rec, merged)?;
+        let task = self.store.query(|c| c.task_get(&rec.task_id))?.task.task;
+        let last = (base.clone(), merged.to_owned(), None);
+        let tip = format!("{merged}^2");
+        if task.parent_id.is_none()
+            || self.fork_point(repo, &base, &tip, &rec.base_sha).await == rec.base_sha
+        {
+            return Ok(last);
+        }
+        if self.only_own(repo, rec, &base, &tip).await? {
+            let tip = self.g(repo, &["rev-parse", &tip]).await?;
+            return Ok((rec.base_sha.clone(), tip, None));
+        }
+        let own = self.shas(repo, &rec.base_sha, &tip, true).await?;
+        let range = format!("{}..{base}", rec.base_sha);
+        let args = ["log", "--first-parent", "--merges", "--format=%P", &range];
+        let before = self.g(repo, &args).await?;
+        let again = before
+            .lines()
+            .filter_map(|l| l.split(' ').nth(1))
+            .any(|p| own.contains(p));
+        Ok((last.0, last.1, again.then(|| SINCE_MERGE.to_owned())))
+    }
+
+    async fn shas(
+        &self,
+        cwd: &str,
+        from: &str,
+        to: &str,
+        first_parent: bool,
+    ) -> Result<HashSet<String>, CaptainError> {
+        let range = format!("{from}..{to}");
+        let mut args = vec!["rev-list", range.as_str()];
+        if first_parent {
+            args.insert(1, "--first-parent");
+        }
+        Ok(self
+            .g(cwd, &args)
+            .await?
+            .lines()
+            .map(str::to_owned)
+            .collect())
+    }
+
+    /// Since the task began, its branch took in nothing of its parent's (by a merge or a rebase):
+    /// all that differs from its first base is its own work.
+    async fn only_own(
+        &self,
+        cwd: &str,
+        rec: &WorktreeRecord,
+        parent: &str,
+        tip: &str,
+    ) -> Result<bool, CaptainError> {
+        if !self.contains(cwd, &rec.base_sha, tip).await {
+            return Ok(false);
+        }
+        let line = self.shas(cwd, &rec.base_sha, parent, true).await?;
+        let own = self.shas(cwd, &rec.base_sha, tip, false).await?;
+        Ok(line.is_disjoint(&own))
     }
 
     async fn contains(&self, cwd: &str, older: &str, newer: &str) -> bool {
@@ -89,18 +159,17 @@ impl Code {
         let Some(merged) = rec.merged_sha.as_deref().filter(|_| whole) else {
             return Ok((fork, None));
         };
-        let before = self.merged_base(rec, merged)?;
-        if !self.contains(cwd, merged, tip).await {
-            // Went on from its own last commit: the diff starts where the task did.
-            let start = self.fork_point(cwd, &before, tip, &rec.base_sha).await;
-            return Ok((start, None));
-        }
         let task = self.store.query(|c| c.task_get(&rec.task_id))?.task.task;
-        if task.parent_id.is_none() && self.contains(cwd, &fork, merged).await {
-            // A tree that landed by fast-forward, with nothing of others' taken in since.
-            return Ok((before, None));
+        // A tree lands by fast-forward, so its own commits are on the default branch's line.
+        let own = if task.parent_id.is_none() {
+            self.contains(cwd, &fork, merged).await
+        } else {
+            self.only_own(cwd, rec, against, tip).await?
+        };
+        if own {
+            return Ok((rec.base_sha.clone(), None));
         }
-        // Others' work came in with the merge, so the task's own earlier part can't be told apart.
+        // Others' work came in since, so the task's own earlier part can't be told apart.
         Ok((fork, Some(SINCE_MERGE.to_owned())))
     }
 }
@@ -203,6 +272,25 @@ mod tests {
         );
         assert_eq!(d["files"][0]["tasks"], json!([a]));
 
+        // Merged a second time, still all of it, and the parent marks both files as its work.
+        h.domains.worktrees.scan_commits(&a, None).await.unwrap();
+        set_intent(&h.store, &a, TaskIntent::Done);
+        sh_git(
+            Path::new(&wa.path),
+            &["commit", "-qam", "two", "--allow-empty"],
+        );
+        h.domains.worktrees.integrate(&root).await.unwrap();
+        let d = diff(&a).await;
+        assert_eq!(d["view"], "merged");
+        assert_eq!(
+            files(&d),
+            [("a.txt".to_owned(), 2), ("a2.txt".to_owned(), 1)],
+            "{d}"
+        );
+        let d = diff(&root).await;
+        assert_eq!(d["files"][0]["tasks"], json!([a]), "{d}");
+        assert_eq!(d["files"][1]["tasks"], json!([a]), "{d}");
+
         // With the parent's branch merged in, its earlier part can't be told from b's.
         let parent = h
             .store
@@ -213,12 +301,9 @@ mod tests {
             Path::new(&wa.path),
             &["merge", "-q", "--no-edit", &parent.branch],
         );
+        commit_file(Path::new(&wa.path), "a3.txt", "x\n");
         let d = diff(&a).await;
-        assert_eq!(
-            files(&d),
-            [("a.txt".to_owned(), 1), ("a2.txt".to_owned(), 1)],
-            "{d}"
-        );
+        assert_eq!(files(&d), [("a3.txt".to_owned(), 1)], "{d}");
         assert_eq!(d["note"], super::SINCE_MERGE);
     }
 

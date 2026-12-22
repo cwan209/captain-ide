@@ -480,16 +480,16 @@ impl Code {
         if let Some(head) = &rec.merged_sha
             && !self.moved_on(repo, &rec, head).await?
         {
-            let base = self.merged_base(&rec, head)?;
-            let files = self.list_files(repo, &[&base, head], false).await?;
+            let (base, head, note) = self.merged_range(repo, &rec, head).await?;
+            let files = self.list_files(repo, &[&base, &head], false).await?;
             return Ok(Computed {
                 view: DiffView::Merged,
                 cwd: repo.to_owned(),
                 base: Some(base),
-                head: Some(head.clone()),
+                head: Some(head),
                 files,
                 cut: false,
-                note: None,
+                note,
             });
         }
         let against = self.against(repo, task_id).await?;
@@ -551,15 +551,15 @@ impl Code {
                 // Merged into its own parent: the branch now sits on the parent's, so a
                 // fork-point diff is empty. Its merge commit holds the whole subtree's work, as
                 // for a merged leaf.
-                let base = self.merged_base(own, head)?;
+                let (base, head, note) = self.merged_range(repo, own, head).await?;
                 whole = Some(Computed {
                     view: DiffView::Tree,
                     cwd: repo.to_owned(),
-                    files: self.list_files(repo, &[&base, head], false).await?,
+                    files: self.list_files(repo, &[&base, &head], false).await?,
                     base: Some(base),
-                    head: Some(head.clone()),
+                    head: Some(head),
                     cut: false,
-                    note: None,
+                    note,
                 });
             } else if self
                 .worktrees
@@ -608,9 +608,9 @@ impl Code {
         for child in children {
             let task = self.store.query(|c| c.task_get(&child.task_id))?.task.task;
             if let (Some(sha), false) = (&child.merged_sha, direct) {
-                let parent = format!("{sha}^1");
+                let (from, to, _) = self.merged_range(repo, child, sha).await?;
                 let mut args: Vec<&str> = DIFF.to_vec();
-                args.extend(["--name-only", "-z", &parent, sha]);
+                args.extend(["--name-only", "-z", &from, &to]);
                 let names = self.g(repo, &args).await?;
                 for f in names.split('\0').filter(|f| !f.is_empty()) {
                     touch_b(&mut by_file, f, &task.id);
