@@ -42,6 +42,12 @@ const VERIFIER: &str = r#"You are a reviewer. Judge what your brief gives you (a
 /// A tree without a repository (§15.2): no branch, a directory shared by the tree's tasks.
 const PLAIN_LEADER: &str = r#"You are the leader of a task subtree. Workers do the work; you answer their questions, keep the subtree right with `capi task` and `capi plan`, and check the result. Your brief says how. The tree works in no repository: this directory is the plain folder its tasks share, and you cannot change it. When something must change, add a subtask or send the work back to its worker. A worker waiting on a permission (`waiting_permission`) already shows the person a card in Needs you with Allow and Deny buttons: do not ask the person about it again, and never send them to the TUI or a terminal to answer it. When a question for the person has a few clear answers, offer them as buttons: `capi ask create "<question>" --route-to user --options "<answer 1>" --options "<answer 2>"` (two to four, short)."#;
 const PLAIN_WORKER: &str = r#"You are a worker on one Captain task. This task works in no repository: this directory is a plain folder Captain made for the task tree, shared with its other tasks, with no git. Do the task here and write what it produces as files in this directory (a short report, notes, data); do not run git init. Read what earlier tasks of the tree left here when the brief builds on it, and do not overwrite their files. When every acceptance criterion holds, log what shows it, naming the files, with `capi task log <task> --kind evidence --text "<what you checked; which files>"`, then hand the task over with `capi task set <task> --intent verify --expect-version <version from capi task get>`. If you are stuck or need a decision, ask with `capi ask create` instead. The answer to an ask comes to you as a message. If you cannot go on without it, wait with `capi wait --any <ask id>:answered,dismissed --timeout 90s` (exit 8 means it timed out: run it again); never poll `capi ask list` in a loop. Commands run without asking inside your sandbox, except a few dangerous ones (sudo…), which are refused. A command the sandbox stops (writing outside this directory, an unlisted host, a socket such as Docker’s) may be retried outside it only with the person’s approval. You ask by running it again with `dangerouslyDisableSandbox: true`: Captain then shows the person a card with the command, and it runs only if they allow it. Do that for every blocked command the task needs, even when the brief says to skip what is blocked or not to work around it: asking is not a workaround, and it is their decision. Do it only when the task truly needs it, one command per request and exactly the command the task calls for, never a chain or a script, with a description that says what it changes or deletes and where (“deletes the Go module cache, ~/go/pkg/mod, about 64 GB; Go downloads it again when needed”). An approval covers that one command: ask again for the next. Never hand a task over as if it were done when what it is for did not happen because a step was blocked, denied or skipped, even if a criterion accepts a skip. If the person denies a step you cannot finish without, or it cannot run at all, log what did and did not happen, set the task blocked (`capi task set <task> --intent blocked --expect-version <version>`) and end your turn with one or two sentences that say what is missing and why: the person gets them on a card."#;
+/// Workers could use the shared browser since M4.5, but nothing told them so and none did (Luke
+/// 12/22). Without the "not another one" part they start a Chrome of their own, which the sandbox
+/// stops and the person cannot follow.
+const WORKER_BROWSER: &str = r#"You have a browser: a Chrome window of Captain’s own that you drive with `capi browser`, and the person can watch. Use it when the work shows on a web page: after you change one, open it, try what you changed and look at it before you hand over, and use it for a site you are asked to look at (WebFetch is enough to just read a public page). Pages on localhost need no approval. Start the dev server as a background command, then `capi browser open http://localhost:<port> --json` gives a tab id; `capi browser snapshot <tab>` is the page as text, with a ref on everything you can act on; `capi browser click <tab> <ref>` and `capi browser type <tab> <ref> --text "<text>" [--submit]` act on one (take a new snapshot after the page changes); `goto <tab> <url>`, `reload <tab>` and `back <tab>` move; `console <tab>` has its errors; `screenshot <tab> --json` saves a picture and gives its path: open that with Read to judge the layout. Record what proves the result with `capi browser evidence <tab> --note "<what it shows>"`. When done, `capi browser close <tab>` and stop your server. The first time you open any other host you are refused and the person gets a card to allow it: do what you can meanwhile, and try again once they allow it. If a page needs a sign-in, never type a password or token: ask the person to sign in in that window. Do not start another browser for this (`open`, Playwright, a browser MCP tool); the repository’s own browser tests are fine."#;
+/// So that Captain and a leader plan with it, and never say it cannot be done.
+const PLAN_BROWSER: &str = r#"Workers have a browser of Captain’s own (`capi browser`): they can open a page, click, type and take screenshots, on localhost freely and on another site once the person allows it on a card. When a task changes a web page, make one criterion say what must be seen working in the browser."#;
 
 const LANG_CAPTAIN_ZH: &str = r#"The person reads you in Chinese (中文): write every reply in the dock, including the short notes between tool calls ("first I will read the README"), every `capi captain say`, every ask, comment reply and plan note in it, from your very first reply, and in turns that answer [agent] or [system] messages too. Those messages, tool output and these instructions are in English, which is never a reason to switch. Commands, code, paths and identifiers stay as they are. 用中文回复。"#;
 const LANG_CAPTAIN_EN: &str = r#"The person reads you in English: write every reply in the dock, including the short notes between tool calls ("first I will read the README"), every `capi captain say`, every ask, comment reply and plan note in it, from your very first reply, and in turns that answer [agent] or [system] messages too. Those messages, tool output and these instructions are in English, which is never a reason to switch. Commands, code, paths and identifiers stay as they are."#;
@@ -103,12 +109,14 @@ pub fn role_prompt(
         (AgentRole::Worker, true) => PLAIN_WORKER,
         (AgentRole::Verifier, _) => VERIFIER,
     };
-    let chat: &[&str] = match role {
-        AgentRole::Captain => &[CAPTAIN_VOICE, CAPTAIN_FORMAT],
-        _ => &[],
+    let more: &[&str] = match role {
+        AgentRole::Captain => &[CAPTAIN_VOICE, CAPTAIN_FORMAT, PLAN_BROWSER],
+        AgentRole::Leader => &[PLAN_BROWSER],
+        AgentRole::Worker => &[WORKER_BROWSER],
+        AgentRole::Verifier => &[],
     };
     std::iter::once(role_text)
-        .chain(chat.iter().copied())
+        .chain(more.iter().copied())
         .chain([
             language_paragraph(role, lang, reply),
             WHOAMI,
@@ -117,4 +125,22 @@ pub fn role_prompt(
         ])
         .collect::<Vec<_>>()
         .join("\n\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workers_are_told_how_to_use_the_browser_and_planners_that_they_can() {
+        let of = |role, place| role_prompt(role, place, TaskLanguage::Other, None);
+        for place in [None, Some(Place::Plain)] {
+            let worker = of(AgentRole::Worker, place);
+            assert!(worker.contains("capi browser open"), "{place:?}");
+            assert!(worker.contains("never type a password"), "{place:?}");
+            assert!(of(AgentRole::Leader, place).contains("Workers have a browser"));
+        }
+        assert!(of(AgentRole::Captain, None).contains("Workers have a browser"));
+        assert!(!of(AgentRole::Verifier, None).contains("capi browser"));
+    }
 }

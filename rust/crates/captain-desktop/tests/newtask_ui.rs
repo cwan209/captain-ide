@@ -43,6 +43,20 @@ fn plan_first_is_the_default_and_captain_gets_the_words(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+fn the_box_has_the_keys_on_every_visit(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    for (n, words) in ["第一个", "第二个"].into_iter().enumerate() {
+        app.go(cx, Route::NewTask);
+        app.window(cx, |w, cx| w.input(words, cx));
+        app.window(cx, |w, cx| w.press("secondary-enter", cx));
+        app.window(cx, |_, _| {});
+        let sent = sent(&app, cx);
+        assert_eq!(sent.len(), n + 1, "{words}");
+        assert!(sent[n].1["text"].as_str().unwrap().ends_with(words));
+    }
+}
+
+#[gpui_kit::test]
 fn without_a_plan_and_from_the_keyboard(cx: &mut TestAppContext) {
     let app = support::open(cx, support::sample());
     app.go(cx, Route::NewTask);

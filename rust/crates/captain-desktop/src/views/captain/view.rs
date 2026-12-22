@@ -23,6 +23,7 @@ use super::follow;
 use super::input_box;
 use super::links::{self, Links};
 use super::mode::{self, Switch};
+use super::picker::{self, Picker};
 use super::quote::{self, QuoteBar};
 use super::recall::{self, OnRecall};
 use super::refs::Known;
@@ -53,6 +54,8 @@ pub struct CaptainPanel {
     tray: Entity<Tray>,
     /// The message quoted above it.
     quote: Entity<QuoteBar>,
+    /// The list `@` opens above the box.
+    picker: Entity<Picker>,
     /// The real terminal instead of the conversation.
     terminal: bool,
     /// The conversation, each line with its Markdown laid out.
@@ -142,12 +145,14 @@ impl CaptainPanel {
         let on_link: OnLink = Arc::new(move |url, cx| {
             let _ = me.update(cx, |_, cx| Self::open_link(url, cx));
         });
+        let picker = cx.new(|cx| Picker::new(store.clone(), input.clone(), cx));
         let mut this = Self {
             store,
             pane: None,
             input,
             tray,
             quote: cx.new(|_| QuoteBar::default()),
+            picker,
             terminal: false,
             chat: Vec::new(),
             chat_at: None,
@@ -588,7 +593,7 @@ impl CaptainPanel {
         self.input.update(cx, |s, cx| {
             let value = recall::back_in_box(&text, &s.value());
             let end = value.len();
-            s.set_value(value, window, cx);
+            s.set_value(picker::content(&value), window, cx);
             // Setting it puts the cursor in front.
             s.set_selections(vec![(end..end, false)], cx);
         });
@@ -771,7 +776,14 @@ impl Render for CaptainPanel {
             // The terminal takes typing itself, so it gets the box's room too (Luke 12/22); an
             // unsent draft waits in `input`, `tray` and `quote`.
             .when(self.shown_pane(cx).is_none(), |v| {
-                v.child(input_box::render(&self.input, &self.tray, &self.quote, cx))
+                v.child(input_box::render(
+                    &self.input,
+                    &self.tray,
+                    &self.quote,
+                    &self.picker,
+                    &self.store,
+                    cx,
+                ))
             })
     }
 }

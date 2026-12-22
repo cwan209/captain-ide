@@ -54,6 +54,7 @@ pub enum Form {
     Rerun,
     Child,
     Edit,
+    Repo,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -235,6 +236,7 @@ pub fn action(d: &Data, n: &Node, item: Item) -> Action {
         Item::Rerun => Action::Form(Form::Rerun),
         Item::Child => Action::Form(Form::Child),
         Item::Edit => Action::Form(Form::Edit),
+        Item::Repo => Action::Form(Form::Repo),
         Item::Eval => Action::OpenTrial,
         Item::Browser => Action::OpenBrowser,
         Item::Editor => Action::OpenEditor,

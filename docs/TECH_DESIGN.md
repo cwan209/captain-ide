@@ -2866,6 +2866,8 @@ capi browser list --json                               # 本任务树的标签�
 - **下载**：存到任务的临时目录，不自动打开。不允许安装扩展。密码自动填充、支付方式自动填充关掉。
 - **接管**：Luke 在面板里点“接管”后，agent 的写操作返回退出码 5（权限不允许，`hint` 说明 Luke 正在接管），直到 Luke 交还；和终端接管一个规则（§6.2）。
   agent 在操作时面板上有明显的“agent 正在操作”标记。
+  真窗口（`browser.headed`，默认）里没有“交还”按钮，所以人打开浏览器本身不算接管；要接管用 `capi browser takeover <task>`。
+- **agent 怎么知道有浏览器**（12/22）：worker 的角色提示词写明 `capi browser` 的用法和边界，Captain、leader 的写明 worker 能用。
 
 ### 20.5 代码位置
 
