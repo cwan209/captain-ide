@@ -571,3 +571,34 @@ fn the_plan_shows_its_open_questions_and_a_click_answers(cx: &mut TestAppContext
     })
     .unwrap();
 }
+
+/// One plan told the same thing four times over four screens (Mac mini 12/22).
+#[gpui_kit::test]
+fn the_tasks_own_brief_is_folded_and_opens_on_a_click(cx: &mut TestAppContext) {
+    let (handle, page, _) = open(cx);
+    let mut d = plan();
+    let brief = "加标签\n还要能搜\n旧文件照样能用\n写进 README\n\n";
+    if let Some(doc) = d.doc.as_mut() {
+        doc.markdown = MD.replacen("## Plan", &format!("{brief}## Plan"), 1);
+        for s in doc.sections.iter_mut().filter(|s| s.line > 0) {
+            s.line += 5;
+        }
+    }
+    cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
+    cx.run_until_parked();
+    let text = |cx: &mut TestAppContext| {
+        page.read_with(cx, |p, cx| {
+            p.doc.read(cx).rendered_text().as_str().to_string()
+        })
+    };
+    let folded = text(cx);
+    assert!(!folded.contains("旧文件照样能用"), "{folded}");
+    assert!(folded.contains("先做后端"), "{folded}");
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("plan-brief-toggle", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(text(cx).contains("旧文件照样能用"));
+}

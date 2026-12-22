@@ -178,6 +178,31 @@ impl Shown {
         })
     }
 
+    /// The same page with `hide` (file offsets) left out; its bytes map to where it was.
+    #[must_use]
+    pub fn without(mut self, hide: &Range<usize>) -> Self {
+        let gone = self.range_to_shown(hide);
+        // A blank line stays, or the heading after it would join the line before.
+        self.text.replace_range(gone.clone(), "\n\n");
+        let cut = gone.len();
+        self.swaps
+            .retain(|s| s.src < hide.start || s.src >= hide.end);
+        for s in self.swaps.iter_mut().filter(|s| s.src >= hide.end) {
+            s.shown = s.shown + 2 - cut;
+        }
+        let at = self.swaps.partition_point(|s| s.src < hide.start);
+        self.swaps.insert(
+            at,
+            Swap {
+                src: hide.start,
+                src_len: hide.len(),
+                shown: gone.start,
+                shown_len: 2,
+            },
+        );
+        self
+    }
+
     #[must_use]
     pub fn range_to_source(&self, r: &Range<usize>) -> Range<usize> {
         self.to_source(r.start)..self.to_source(r.end)

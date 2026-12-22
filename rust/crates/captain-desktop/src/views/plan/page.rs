@@ -64,6 +64,10 @@ pub struct PlanPage {
     /// Bumped by every notice, so a fading one only clears itself if nothing replaced it.
     said: u64,
     pub(super) source: bool,
+    /// The person opened the folded brief (`fold.rs`).
+    unfolded: bool,
+    /// What is folded now, in file offsets.
+    folded: Option<Range<usize>>,
     /// Lets ⌘↵ reach the page while nothing inside it has focus.
     pub(super) focus: FocusHandle,
     pub(super) store: Entity<Store>,
@@ -156,6 +160,8 @@ impl PlanPage {
             notice: None,
             said: 0,
             source: false,
+            unfolded: false,
+            folded: None,
             focus: cx.focus_handle(),
             store,
             table,
@@ -230,7 +236,11 @@ impl PlanPage {
         let data = self.data.clone();
         self.table.update(cx, |t, cx| t.set(data, cx));
         let md = self.data.doc.as_ref().map_or("", |d| d.markdown.as_str());
-        if md != self.shown {
+        let folded = (!self.unfolded)
+            .then(|| super::fold::region(&self.data))
+            .flatten();
+        if md != self.shown || folded != self.folded {
+            self.folded = folded;
             self.shown = md.to_owned();
             // Titles, briefs and acceptance are plain words; only the plan's prose is Markdown.
             let mut plain: Vec<Range<usize>> = self
@@ -245,6 +255,9 @@ impl PlanPage {
                 .collect();
             plain.sort_by_key(|r| r.start);
             self.labels = shown_plain(md, &plain);
+            if let Some(r) = &self.folded {
+                self.labels = std::mem::take(&mut self.labels).without(r);
+            }
             let mut text = self.labels.text.clone();
             // No plan to show: the note above says so, "no plan prose yet" said it was missing.
             if super::model::no_plan(&self.data).is_some()
@@ -420,6 +433,22 @@ impl PlanPage {
         }
     }
 
+    /// Opens and closes the task's own brief; nothing while there is nothing to fold.
+    fn fold_button(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let shows = !self.source && (self.folded.is_some() || self.unfolded);
+        let label = super::fold::label(&self.data, self.unfolded);
+        shows.then(|| {
+            div().child(
+                crate::ui::parts::quiet("plan-brief-toggle", label).on_click(cx.listener(
+                    |p, _, _, cx| {
+                        p.unfolded = !p.unfolded;
+                        p.landed(cx);
+                    },
+                )),
+            )
+        })
+    }
+
     fn document(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity().downgrade();
         let menu = Menu::new()
@@ -481,6 +510,7 @@ impl PlanPage {
                             div().text_sm().text_color(Tone::Muted.hsla(cx)).child(line)
                         }),
                     )
+                    .children(self.fold_button(cx))
                     .child(
                         // Selecting and clicking highlights is for the prose; the table has its own
                         // clicks.
