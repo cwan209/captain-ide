@@ -254,6 +254,9 @@ async fn require_repo_names_the_fix() {
     let dir = tempfile::tempdir().unwrap();
     let ws = dir.path().join("ws");
     init_repo(&ws.join("app"));
+    init_repo(&ws.join("acme/api"));
+    // A `.git` that git does not accept is not a repository.
+    std::fs::create_dir_all(ws.join("acme/broken/.git")).unwrap();
     let rt = runtime_at(&dir.path().join("home"));
     let store = store(&rt);
     let wt = Worktrees::new(WorktreeDeps {
@@ -266,7 +269,10 @@ async fn require_repo_names_the_fix() {
     });
     let r = wt.repos().await;
     assert!(!r.workspace_is_repo);
-    assert_eq!(r.repos, ["app"]);
+    assert_eq!(r.repos, ["acme/api", "app"]);
+    // Every name listed is one `--repo` takes.
+    let nested = wt.resolve_repo(Some("acme/api")).await.unwrap();
+    assert!(nested.ends_with("ws/acme/api"));
     let e = wt
         .require_repo(RepoOf::New {
             title: "x",

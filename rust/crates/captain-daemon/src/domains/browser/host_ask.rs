@@ -24,9 +24,6 @@ const AUTHOR: &str = "system";
 const PREFIX: &str = "Allow agents to use the shared browser on ";
 const AFTER_HOST: &str = " for this task tree?";
 
-/// The card's buttons. Without them the person had to know to type "yes".
-const OPTIONS: [&str; 2] = ["Allow", "Don't allow"];
-
 /// The hint on a refusal that `browser.allow` would lift. It names the ask, so an agent that cannot
 /// go on without the page waits for the answer instead of trying again.
 fn hint(ask: Option<&str>) -> String {
@@ -41,9 +38,8 @@ fn hint(ask: Option<&str>) -> String {
 fn body(root: &str, host: &str) -> String {
     format!(
         "{PREFIX}{host}{AFTER_HOST} An agent was refused it: agents may act only on localhost and the \
-         tree's allowed hosts. Allow lets every agent of this tree open, click and type there, \
-         signed in as whoever is signed in to that window (same as `capi browser allow {root} \
-         {host}`)."
+         tree's allowed hosts. Answer \"yes\" to allow it (as `capi browser allow {root} {host}` \
+         would); anything else declines."
     )
 }
 
@@ -108,7 +104,7 @@ impl Browser {
             }
         }
         let p = CreateAskParams {
-            options: OPTIONS.map(str::to_owned).to_vec(),
+            options: Vec::new(),
             body: body(root, &host),
             task_id: Some(root.to_owned()),
             run_id: call.caller.run.as_ref().map(|r| r.id.clone()),

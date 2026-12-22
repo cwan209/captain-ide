@@ -1833,6 +1833,8 @@ Captain 不单独收提醒，而是在人的下一条消息下面附一行 `[sys
   worker 的 evidence，让它跑一次 `capi verdict record --result --passed --total --summary`（只有 verifier 自己的 run 能记，每次验收只记一条）。
   PASS：任务从 verify 改成 done，停掉 worker 和 verifier。PARTIAL/FAIL：`verify_fail` ask（有活 leader 就给 leader，否则给人，带分数），
   任务回到 todo，消息发给 worker 让它修完再交。verifier 结束了还没记 verdict → `stuck` ask。
+  12/22：summary 固定格式：一句话结论，每条标准一行 `- [pass|fail|unchecked]`，证据放 `Details:` 后。查不了的标准记 unchecked（结果 partial，不催 worker 改）；
+  能证明改动前就有的失败不算这次的。人可以在卡片上回答 `Accept as is`（ask 的 options）：记一条人接受的 PASS 并完成任务（#578），agent 说这句不算。
   agent（`run:` 发起）把任务设成 verify 时自动验收（`CAPTAIN_AUTO_VERIFY`，测试模式默认关）；人设 verify 不自动，可能要自己判。
   12/16 真机验收后改：verifier 不再用 dontAsk（它连沙箱里的命令也拒，Haiku 被拒就不记结论退出）。现在 Bash 在沙箱里不问就跑、不许出沙箱重试
   （`sandboxEscape: false`），没有编辑工具；"不改代码"由 daemon 机械检查：开始前和结论后比对 worktree 的 HEAD + `git status --porcelain`，
@@ -2209,6 +2211,8 @@ Luke：“一个 task 不一定是写代码的，它可以是任何事”（调�
     `capi task set <root> --repo … --expect-version N` 或 `--no-repo`，以及 `capi repos`。草稿可以先不定。
   - 把批准态的树改回 workspace（`repo: null` 或 `noRepo: false`）也要检查。
   - 新方法 `system.repos`（`capi repos`）列出 workspace 下的仓库，以及 workspace 本身是不是仓库。
+    12/22 改（Rust）：文件夹里的仓库也列出来，名字就是 `--repo` 收的相对路径（`<org>/<name>`），最多往下找 3 层；
+    不进仓库内部、隐藏目录、`node_modules`、`Artifacts/`。workspace 本身是仓库时只看第一层。
   - TUI 新建任务（`^b c`）：workspace 不是仓库时，第二步问“在哪个仓库”，列出仓库名，`-` 表示不用仓库。
   - `^b c` 建的是**草稿**（`phase: 'draft'`，12/17 M4 终验：以前建出来就是已批准的卡片，走不了计划审阅，只能退回
     `capi task new --phase draft`）。之后 `+` 加子任务或 `^b C` 让 Captain 拆，看过再批准；没有评审卡片时任务页 `y` 按两次批准，

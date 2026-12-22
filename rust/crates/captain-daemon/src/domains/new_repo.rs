@@ -155,7 +155,7 @@ impl NewRepos {
     /// `origin` yet when a GitHub copy is asked for (#416: made locally first, "put it on GitHub"
     /// later).
     async fn existing(&self, path: &Path, name: &str, github: bool) -> Result<(), CaptainError> {
-        let is_repo = self.worktrees.repos().await.repos.iter().any(|r| r == name);
+        let is_repo = !path.is_symlink() && self.worktrees.is_repo(path).await;
         let has_origin = is_repo
             && git_ok(path, &["remote"], &self.worktrees.git_options(path))
                 .await

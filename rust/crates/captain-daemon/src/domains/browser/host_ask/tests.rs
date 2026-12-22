@@ -110,10 +110,9 @@ async fn a_refused_host_asks_the_person_once_per_host() {
     let asks = w.open_asks();
     assert_eq!(asks.len(), 1);
     let a = &asks[0];
-    // Either refusal names the ask to wait on, and the card has buttons.
+    // Either refusal names the ask to wait on.
     let wait = format!("capi wait --any {}:answered", a.id);
     assert!(first.contains(&wait) && again.contains(&wait), "{first}");
-    assert_eq!(a.options, ["Allow", "Don't allow"]);
     assert_eq!(a.route_to, "user");
     assert_eq!(a.task_id.as_deref(), Some(w.root.as_str()));
     assert_eq!(a.run_id, w.agent.caller.run.as_ref().map(|r| r.id.clone()));
@@ -129,7 +128,7 @@ async fn yes_allows_the_host_for_the_tree_and_tells_the_agent() {
     let w = world().await;
     w.refused("https://example.com/").await;
     let ask = w.open_asks().remove(0);
-    w.answer(&ask.id, "Allow").await;
+    w.answer(&ask.id, "yes").await;
     assert_eq!(
         w.browser.load_allow(&w.root),
         vec!["example.com".to_owned()]

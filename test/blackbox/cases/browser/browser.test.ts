@@ -278,13 +278,7 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
         const openAsks = async () =>
           (
             await w.capJson<{
-              items: {
-                id: string;
-                body: string;
-                taskId: string;
-                runId: string;
-                options?: string[];
-              }[];
+              items: { id: string; body: string; taskId: string; runId: string }[];
             }>`ask list --route-to user --state open`
           ).items;
 
@@ -303,12 +297,11 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
         expect(first.env.error?.hint).toContain(asks[0]?.id ?? 'no ask');
         const waiting = await sh(`wait --any ${asks[0]?.id ?? ''}:answered,dismissed --timeout 1s`);
         expect(waiting.code, JSON.stringify(waiting.env)).toBe(8);
-        expect(asks[0]?.options).toEqual(['Allow', "Don't allow"]);
         expect(asks[0]?.body).toContain('blocked.test for this task tree?');
         expect(asks[0]?.taskId).toBe(root.id);
         expect(asks[0]?.runId).toBe(run.id);
 
-        await w.capJson`ask answer ${asks[0]?.id ?? ''} --text ${'Allow'}`;
+        await w.capJson`ask answer ${asks[0]?.id ?? ''} --text ${'yes'}`;
         const end = Date.now() + 15_000;
         let hosts: string[] = [];
         while (!hosts.includes('blocked.test') && Date.now() < end) {

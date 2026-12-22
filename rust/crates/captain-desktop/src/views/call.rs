@@ -39,12 +39,36 @@ pub fn failed(label: &str, e: &captain_protocol::CaptainError) -> String {
             "{label} failed: not connected to the Captain daemon; try again once connected"
         );
     }
-    match &e.body.hint {
+    // A hint that names a `capi` command or flag tells an agent what to type; on a page it only
+    // buries what went wrong.
+    let hint = e.body.hint.as_deref();
+    match hint.filter(|h| !h.contains("capi ") && !h.contains("--")) {
         Some(h) => tf!(
             "{label}失败：{}（{h}）",
             "{label} failed: {} ({h})",
             e.body.message
         ),
         None => tf!("{label}失败：{}", "{label} failed: {}", e.body.message),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use captain_protocol::{CaptainError, ErrorCode};
+
+    use super::failed;
+
+    #[test]
+    fn a_failure_keeps_a_hint_for_the_person_and_drops_a_command_for_agents() {
+        let e = |hint: &str| CaptainError::new(ErrorCode::Conflict, "x is busy").with_hint(hint);
+        assert_eq!(
+            failed("归档", &e("stop it first")),
+            "归档失败：x is busy（stop it first）"
+        );
+        assert_eq!(
+            failed("归档", &e("capi run stop r_1 --yes")),
+            "归档失败：x is busy"
+        );
+        assert_eq!(failed("归档", &e("pass --force")), "归档失败：x is busy");
     }
 }
