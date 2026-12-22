@@ -14,6 +14,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, SharedString, Subscription, TestSupportExt as _, div, px};
 use serde_json::Value;
 
+use super::editor_line::{line_in_view, new_line_for_old};
 use super::grammars;
 use super::model::{Body, ReadResult, Row, diff_call, parse, read_call};
 use super::state::CodeState;
@@ -31,7 +32,7 @@ use captain_client::CallOptions;
 mod patch;
 
 /// Rows the sticky headers hide at the top of the diff when it is scrolled.
-const STICKY_ROWS: usize = 2;
+const STICKY_ROWS: u32 = 2;
 
 /// What the right side shows.
 enum Shown {
@@ -212,27 +213,28 @@ impl CodeView {
     pub fn editor_target(&self, cx: &App) -> Option<(String, Option<u32>)> {
         match &self.shown {
             Shown::Patch {
-                path, state, first, ..
+                path,
+                text,
+                state,
+                first,
             } => {
                 let s = state.read(cx);
-                let line = s
-                    .selected_lines()
-                    .filter(|r| r.side() == DiffSide::Modified)
-                    .map(|r| r.start())
-                    // The sticky file and hunk headers cover the first rows the list counts as
-                    // visible (Mac mini 12/21: line 6 on screen, :4 opened).
-                    // Above the first change (not scrolled into the file yet) the first change
-                    // is the better place.
-                    .or_else(|| {
-                        s.top_visible_line(DiffSide::Modified)
-                            .map(|p| p.line() + STICKY_ROWS)
-                            .and_then(|n| u32::try_from(n).ok())
-                            .map(|n| first.map_or(n, |f| n.max(f)))
-                            .and_then(|n| usize::try_from(n).ok())
-                    })
-                    .and_then(|n| u32::try_from(n).ok())
-                    .or(*first);
-                Some((path.clone(), line))
+                let number = |n: usize| u32::try_from(n).ok();
+                let selected = s.selected_lines().and_then(|r| {
+                    let n = number(r.start())?;
+                    if r.side() == DiffSide::Modified {
+                        Some(n)
+                    } else {
+                        new_line_for_old(text, n)
+                    }
+                });
+                // The sticky file and hunk headers cover the first rows the list counts as
+                // visible (Mac mini 12/21: line 6 on screen, :4 opened).
+                let in_view = || {
+                    let top = number(s.top_visible_line(DiffSide::Modified)?.line())?;
+                    Some(line_in_view(text, top, STICKY_ROWS, *first))
+                };
+                Some((path.clone(), selected.or_else(in_view).or(*first)))
             }
             Shown::Text { path, .. } => Some((path.clone(), None)),
             _ => None,

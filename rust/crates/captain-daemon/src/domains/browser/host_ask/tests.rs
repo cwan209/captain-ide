@@ -64,20 +64,16 @@ async fn world() -> World {
 
 impl World {
     /// An agent's `browser open` of a host it may not act on: refused before any Chrome starts.
-    async fn refused(&self, url: &str) {
+    async fn refused(&self, url: &str) -> String {
         let p = OpenParams {
             url: url.to_owned(),
             task_id: None,
         };
         let e = self.browser.open(p, &self.agent).await.unwrap_err();
         assert!(e.body.message.contains("allowed hosts"), "{e}");
-        assert!(
-            e.body
-                .hint
-                .as_deref()
-                .unwrap_or_default()
-                .contains("Needs you")
-        );
+        let hint = e.body.hint.unwrap_or_default();
+        assert!(hint.contains("Needs you"), "{hint}");
+        hint
     }
 
     fn open_asks(&self) -> Vec<Ask> {
@@ -109,11 +105,14 @@ impl World {
 #[tokio::test]
 async fn a_refused_host_asks_the_person_once_per_host() {
     let w = world().await;
-    w.refused("https://Example.com/login").await;
-    w.refused("https://example.com/other").await;
+    let first = w.refused("https://Example.com/login").await;
+    let again = w.refused("https://example.com/other").await;
     let asks = w.open_asks();
     assert_eq!(asks.len(), 1);
     let a = &asks[0];
+    // Either refusal names the ask to wait on.
+    let wait = format!("capi wait --any {}:answered", a.id);
+    assert!(first.contains(&wait) && again.contains(&wait), "{first}");
     assert_eq!(a.route_to, "user");
     assert_eq!(a.task_id.as_deref(), Some(w.root.as_str()));
     assert_eq!(a.run_id, w.agent.caller.run.as_ref().map(|r| r.id.clone()));

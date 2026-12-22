@@ -51,6 +51,9 @@ pub struct BrowserConfig {
     pub idle_minutes: Option<f64>,
 }
 
+/// How long a Chrome without tabs keeps its place when another tree needs one.
+const SPARE_AFTER: Duration = Duration::from_secs(15);
+
 const fn headed_default() -> bool {
     true
 }
@@ -146,6 +149,17 @@ struct TreeFile {
 
 fn err(code: ErrorCode, msg: impl Into<String>) -> CaptainError {
     CaptainError::new(code, msg)
+}
+
+/// An agent acting while the person drives.
+fn taken_over() -> CaptainError {
+    err(
+        ErrorCode::Forbidden,
+        "the person has taken this browser over",
+    )
+    .with_hint(
+        "reading (snapshot, screenshot, console) still works; wait until they hand it back (`capi browser release <task>`)",
+    )
 }
 
 pub struct Browser {
@@ -432,6 +446,19 @@ impl Browser {
         let cfg = self.opts.config();
         let max = cfg.max_running.unwrap_or(3).max(1);
         if map.len() >= max {
+            // Finished tasks close their tabs but their Chrome stays for the idle time: it gives its
+            // place up (its profile stays). Not one just started, whose first tab is on its way.
+            let spare = map
+                .iter()
+                .filter(|(_, s)| s.tabs().is_empty() && s.idle_for() > SPARE_AFTER)
+                .max_by_key(|(_, s)| s.idle_for())
+                .map(|(root, _)| root.clone());
+            if let Some(s) = spare.and_then(|root| map.remove(&root)) {
+                tracing::info!(root = %s.root, "closing a browser without tabs to make room");
+                s.stop().await;
+            }
+        }
+        if map.len() >= max {
             let trees: Vec<&str> = map.keys().map(String::as_str).collect();
             return Err(err(
                 ErrorCode::Conflict,
@@ -501,19 +528,13 @@ impl Browser {
             return Ok(());
         }
         if s.control() == Control::User {
-            return Err(err(
-                ErrorCode::Forbidden,
-                "the person has taken this browser over",
-            )
-            .with_hint(
-                "reading (snapshot, screenshot, console) still works; wait until they hand it back",
-            ));
+            return Err(taken_over());
         }
         let (url, _) = s.where_is(tab).await?;
         if let Ok(u) = url::Url::parse(&url)
             && !guards::agent_may_act_on(&u, &s.allow_hosts())
         {
-            self.ask_to_allow(call, &s.root, host_ask::refused_host(&url));
+            let hint = self.ask_to_allow(call, &s.root, host_ask::refused_host(&url));
             return Err(err(
                 ErrorCode::Forbidden,
                 format!(
@@ -521,7 +542,7 @@ impl Browser {
                     u.host_str().unwrap_or(&url)
                 ),
             )
-            .with_hint(host_ask::HINT));
+            .with_hint(hint));
         }
         s.mark_agent_action();
         Ok(())
@@ -538,8 +559,7 @@ impl Browser {
             let host_refusal = e.0.contains("allowed hosts");
             let mut ce = err(ErrorCode::Forbidden, e.0);
             if is_agent(call) && host_refusal {
-                self.ask_to_allow(call, &s.root, host_ask::refused_host(url));
-                ce = ce.with_hint(host_ask::HINT);
+                ce = ce.with_hint(self.ask_to_allow(call, &s.root, host_ask::refused_host(url)));
             }
             ce
         })
@@ -558,19 +578,18 @@ impl Browser {
             let host_refusal = e.0.contains("allowed hosts");
             let mut ce = err(ErrorCode::Forbidden, e.0);
             if is_agent(call) && host_refusal {
-                self.ask_to_allow(call, &root, host_ask::refused_host(&p.url));
-                ce = ce.with_hint(host_ask::HINT);
+                ce = ce.with_hint(self.ask_to_allow(call, &root, host_ask::refused_host(&p.url)));
             }
             return Err(ce);
         }
         let s = self.session(&root).await?;
         if is_agent(call) && s.control() == Control::User {
-            return Err(err(
-                ErrorCode::Forbidden,
-                "the person has taken this browser over",
-            ));
+            return Err(taken_over());
         }
-        if !is_agent(call) && s.set_control(Control::User) {
+        // The web panel's Open drives from then on, and the panel has the button that hands back. A
+        // real window has none: opening one to look or sign in shut the tree's agents out until
+        // Chrome closed.
+        if !is_agent(call) && !s.headed && s.set_control(Control::User) {
             self.record(
                 call,
                 "browser.control_changed",
@@ -579,7 +598,7 @@ impl Browser {
             );
         }
         let run_id = call.caller.run.as_ref().map(|r| r.id.clone());
-        let tab = s.new_tab(run_id).await?;
+        let tab = s.new_tab(run_id, !is_agent(call)).await?;
         if is_agent(call) {
             s.mark_agent_action();
         }
@@ -761,10 +780,7 @@ impl Browser {
     fn agent_may_act_control(&self, call: &Call, s: &Session) -> Result<(), CaptainError> {
         if is_agent(call) {
             if s.control() == Control::User {
-                return Err(err(
-                    ErrorCode::Forbidden,
-                    "the person has taken this browser over",
-                ));
+                return Err(taken_over());
             }
             s.mark_agent_action();
         } else if s.set_control(Control::User) {
@@ -807,10 +823,7 @@ impl Browser {
     async fn close(&self, p: TabParams, call: &Call) -> Result<Value, CaptainError> {
         let s = self.tab_session(call, &p.tab).await?;
         if is_agent(call) && s.control() == Control::User {
-            return Err(err(
-                ErrorCode::Forbidden,
-                "the person has taken this browser over",
-            ));
+            return Err(taken_over());
         }
         let closed = s.close_tab(&p.tab).await?;
         self.record(call, "browser.closed", &s.root, json!({ "tabId": p.tab }));

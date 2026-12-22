@@ -26,6 +26,8 @@ pub struct Problem {
     pub at: String,
     /// App version, macOS version, window size, look, language: one line.
     pub about: String,
+    /// These words went out through [`super::send`].
+    pub sent: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,6 +96,20 @@ impl Problems {
             self.write_picture(&problem.id, &picture)?;
         }
         self.write_note(problem)
+    }
+
+    /// Notes that these words went out, unless the person has changed them since.
+    ///
+    /// # Errors
+    /// The disk said no.
+    pub fn mark_sent(&self, gone: &Problem) -> std::io::Result<()> {
+        match self.list().into_iter().find(|p| p.id == gone.id) {
+            Some(mut p) if p.text == gone.text => {
+                p.sent = true;
+                self.write_note(&p)
+            }
+            _ => Ok(()),
+        }
     }
 
     /// # Errors
@@ -246,6 +262,10 @@ mod tests {
                 .all(|c| *c == BLACK)
         );
         assert_eq!(all.list()[0].text, "改过");
+        all.mark_sent(&said("一")).unwrap();
+        assert!(!all.list()[0].sent, "another report's words");
+        all.mark_sent(&p).unwrap();
+        assert!(all.list()[0].sent);
         // Only the picture and the note: no copy from before.
         assert_eq!(std::fs::read_dir(all.dir()).unwrap().count(), 2);
     }

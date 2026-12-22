@@ -483,13 +483,22 @@ impl Render for Cards {
         let cards = self.cards(cx);
         let keys = self.focus.is_focused(window);
         let notice = self.notice.clone().map(|(text, err)| {
-            div()
-                .id("asks-notice")
-                .test_support()
-                .aria_label(SharedString::from(text.clone()))
-                .text_sm()
-                .text_color(if err { Tone::Caution } else { Tone::Muted }.hsla(cx))
-                .child(text)
+            parts::closable(
+                "asks-notice",
+                div()
+                    .id("asks-notice")
+                    .test_support()
+                    .aria_label(SharedString::from(text.clone()))
+                    .text_sm()
+                    .text_color(if err { Tone::Caution } else { Tone::Muted }.hsla(cx))
+                    .child(text),
+                err,
+                cx.listener(|this, _, _, cx| {
+                    this.notice = None;
+                    cx.notify();
+                }),
+                cx,
+            )
         });
         let empty = cards.is_empty();
         let at = self

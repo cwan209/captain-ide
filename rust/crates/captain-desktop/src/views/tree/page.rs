@@ -17,6 +17,7 @@ use crate::app::nav::{self, Moved};
 use crate::app::routes::Route;
 use crate::store::Changed;
 use crate::ui::menu::Pick;
+use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::views::settings::browser;
 use crate::views::sidebar::menu::{self, Say};
@@ -168,15 +169,24 @@ impl Render for TreePage {
         // The line keeps its height when empty, so the diagram doesn't jump when a notice comes
         // and goes.
         let notice = self.notice.clone().map(|(text, tone)| {
-            div()
-                .id("tree-notice")
-                .test_support()
-                .aria_label(SharedString::from(text.clone()))
-                .px_3()
-                .py_1()
-                .text_sm()
-                .text_color(tone.hsla(cx))
-                .child(text)
+            parts::closable(
+                "tree-notice",
+                div()
+                    .id("tree-notice")
+                    .test_support()
+                    .aria_label(SharedString::from(text.clone()))
+                    .px_3()
+                    .py_1()
+                    .text_sm()
+                    .text_color(tone.hsla(cx))
+                    .child(text),
+                tone == Tone::NeedsYou,
+                cx.listener(|this, _, _, cx| {
+                    this.notice = None;
+                    cx.notify();
+                }),
+                cx,
+            )
         });
         div()
             .size_full()

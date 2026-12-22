@@ -136,10 +136,15 @@ async fn a_pass_finishes_the_task_and_a_verdict_counts_once() {
     )
     .await
     .unwrap();
+    let w = h.domains.worktrees.ensure(&id).await.unwrap();
+    std::fs::write(std::path::Path::new(&w.path).join("wip.txt"), "x").unwrap();
     let out = h.ok("task.verify", json!({"id": id})).await;
     let run = out["verifierRunId"].as_str().unwrap().to_owned();
     let req = &started(&h)[0];
     assert_eq!(req.role, RunRole::Verifier);
+    // Captain merges commits only, and the verifier reads the directory.
+    assert!(req.brief.contains("## Not committed"), "{}", req.brief);
+    assert!(req.brief.contains("- wip.txt\n"), "{}", req.brief);
     assert!(req.brief.contains("## The task as the worker got it"));
     assert!(
         req.brief

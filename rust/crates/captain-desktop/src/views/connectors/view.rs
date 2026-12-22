@@ -418,13 +418,22 @@ impl Render for ConnectorsPage {
             list = list.child(self.row(c, cx));
         }
         let notice = self.page.notice.clone().map(|(text, bad)| {
-            div()
-                .id("notice")
-                .test_support()
-                .aria_label(SharedString::from(text.clone()))
-                .text_sm()
-                .text_color(if bad { Tone::NeedsYou } else { Tone::Muted }.hsla(cx))
-                .child(text)
+            parts::closable(
+                "notice",
+                div()
+                    .id("notice")
+                    .test_support()
+                    .aria_label(SharedString::from(text.clone()))
+                    .text_sm()
+                    .text_color(if bad { Tone::NeedsYou } else { Tone::Muted }.hsla(cx))
+                    .child(text),
+                bad,
+                cx.listener(|p, _, _, cx| {
+                    p.page.notice = None;
+                    cx.notify();
+                }),
+                cx,
+            )
         });
         v_flex()
             .id("connectors")
