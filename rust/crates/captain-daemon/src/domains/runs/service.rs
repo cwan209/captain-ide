@@ -11,7 +11,7 @@ use base64::Engine;
 use captain_adapters::{Adapter, AgentEvent, AgentRole, LaunchPlan, Origin, RawSignal};
 use captain_core::{Ask, AskKind, Run, RunPurpose, RunRecord, RunRole, RunState};
 use captain_protocol::{CaptainError, ErrorCode, Id, IdKind};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::{Semaphore, oneshot};
 
@@ -47,6 +47,7 @@ mod safe_mode;
 mod signals;
 mod start;
 mod start_again;
+mod unread;
 use start_again::StartAgain;
 
 /// Starts of one request at a trust dialog before the person is asked instead (#173).
@@ -188,7 +189,8 @@ impl RunsOptions {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Queued {
     text: String,
     msg_id: String,
@@ -264,10 +266,11 @@ struct State {
     starting: HashMap<String, oneshot::Sender<bool>>,
     /// Runs the daemon's own shutdown is ending: their rows stay live for the next daemon (#246).
     shutdown_stops: HashSet<String>,
-    /// The person's messages typed into a busy agent, which Claude 2.1.353 holds in its own input
-    /// queue (#651), until the agent has taken them; `true` once Claude queued it (its
-    /// `UserPromptSubmit` fires then, mid-turn, not when the message is used).
-    unread: HashMap<String, Vec<(String, bool)>>,
+    /// Messages given to an agent, until it has read them: Claude holds what a busy one gets in its
+    /// own queue (#651). Kept on disk too (`unread.rs`).
+    unread: HashMap<String, Vec<unread::Sent>>,
+    /// Runs whose process ended with this daemon: the next one resumes them.
+    left_for_next: HashSet<String>,
     /// Runs whose terminal cannot take the person's words now: they wait in `queued` (`drafts.rs`).
     holding: HashSet<String>,
     /// The person's answer per run and host on a network card (#603): `true` = allowed.

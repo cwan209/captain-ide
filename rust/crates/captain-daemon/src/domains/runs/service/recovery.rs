@@ -136,6 +136,8 @@ impl Runs {
                 t.archived_at.is_some()
                     || matches!(t.intent, TaskIntent::Done | TaskIntent::Cancelled)
             }) {
+                self.hand_back(&run.id, self.left_unread(&run).await);
+                self.passed_on(&run.id);
                 continue;
             }
             // A trial variant is not resumed: its turn was cut, so its numbers would not compare
@@ -152,6 +154,7 @@ impl Runs {
             {
                 continue;
             }
+            let left = self.left_unread(&run).await;
             let resumable = self
                 .adapters
                 .get(&run.adapter)
@@ -162,6 +165,8 @@ impl Runs {
                     run.id
                 ));
                 report.asked.push(run.id.clone());
+                self.hand_back(&run.id, left);
+                self.passed_on(&run.id);
                 continue;
             }
             // Idle is lossless only if nothing ran on in the background (Mac mini, 12/15).
@@ -169,8 +174,11 @@ impl Runs {
             let lossless = self.was_idle(&run.id, was) && !background;
             // Told to go on now, it would only run into the usage limit again.
             let limited = self.is_limited();
+            // An idle worker with a message waiting needs no other word to go on.
             let idle = lossless
-                && (self.nothing_to_act_on(&run) || Self::handed_over(&run, task.as_ref()));
+                && (self.nothing_to_act_on(&run)
+                    || Self::handed_over(&run, task.as_ref())
+                    || (run.role == RunRole::Worker && !left.is_empty()));
             let quiet = limited || idle;
             let brief = task
                 .as_ref()
@@ -205,32 +213,33 @@ impl Runs {
                 trial: run_trial(run.trial_id.as_ref(), run.variant),
                 follow_up: false,
             };
-            let started = if quiet {
-                let checked = self.rt.clock.now_iso();
-                self.prepare(req, "system", None).await.map(|p| {
-                    let next = p.run.clone();
-                    self.note_quiet_resume(&next.id, &checked);
-                    later.push(Later {
-                        prepared: p,
-                        brief: brief.clone(),
-                        was: "idle",
-                    });
-                    next
-                })
-            } else {
-                self.start_run(req, "system").await
+            let checked = self.rt.clock.now_iso();
+            let started = match self.prepare(req, "system", None).await {
+                Ok(p) => {
+                    self.queue(&p.run.id, left);
+                    self.passed_on(&run.id);
+                    if quiet {
+                        let next = p.run.clone();
+                        self.note_quiet_resume(&next.id, &checked);
+                        later.push(Later {
+                            prepared: p,
+                            brief,
+                            was: "idle",
+                        });
+                        Ok(next)
+                    } else {
+                        self.enter_gate(&p.run.id).await;
+                        self.launch_resumed(p, brief).await
+                    }
+                }
+                Err(e) => {
+                    self.hand_back(&run.id, left);
+                    self.passed_on(&run.id);
+                    Err(e)
+                }
             };
             match started {
                 Ok(next) => {
-                    if next.state == RunState::Exited {
-                        // Gone before start_run even returned: the session could not be opened.
-                        self.resume_failed(next.clone(), brief, Vec::new()).await;
-                    } else if !quiet {
-                        let deadline = self.rt.clock.now_ms() + self.opts.resume_grace_ms;
-                        lock(&self.st)
-                            .resuming
-                            .insert(next.id.clone(), (deadline, brief));
-                    }
                     report.resumed.push(next.id.clone());
                     if limited {
                         self.limit_resumed(&run.id, &next.id, idle);
