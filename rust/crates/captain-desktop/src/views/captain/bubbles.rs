@@ -4,7 +4,6 @@
 //! 有一个空的 message，然后上面再转"), not a mark on the person's own message. Every message says
 //! when under its bubble, small and muted; hovering it gives the full date and time.
 
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -18,6 +17,7 @@ use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Div, Entity, ObjectFit, SharedString, StyleRefinement, TestSupportExt as _,
+    Window,
     base::text::{TextView, TextViewStyle, editor_host::RenderContext},
     div, img, px, relative,
 };
@@ -25,13 +25,12 @@ use gpui_kit::{
 use super::attach::{self, Saved};
 use super::avatar::avatar;
 use super::chat::{self, Line, Who};
-use super::marks::{EYES, THUMB};
+use super::marks::{DOWN, EYES, GIVEN, UNCLEAR};
 use super::quote::{self, OnQuote};
 use super::recall::Recall;
 use super::rich;
 use super::run_block::{self, OnRun};
 use crate::ui::diagram::with_diagrams;
-use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
@@ -52,89 +51,108 @@ pub struct Thinking {
     pub hint: Option<&'static str>,
 }
 
-/// What stands beside the messages' times, by their place in the conversation.
+/// A click on one of the marks under Captain's message.
+pub type OnMark = Arc<dyn Fn(&Line, &'static str, &mut Window, &mut App)>;
+
+/// What stands beside the messages' times.
 #[allow(missing_debug_implementations)] // holds closures
 pub struct Marks {
-    /// Those with a thumbs-up from the other side.
-    pub thumbs: HashSet<usize>,
-    /// Those of the person that Captain has read. 👍 says as much and takes its place.
-    pub seen: HashSet<usize>,
-    on_thumb: OnQuote,
+    /// By place in the conversation: the marks from the other side.
+    pub on: Vec<Vec<&'static str>>,
+    on_mark: OnMark,
     on_quote: OnQuote,
 }
 
 impl Marks {
     #[must_use]
-    pub fn new(on_thumb: OnQuote, on_quote: OnQuote) -> Self {
+    pub fn new(on_mark: OnMark, on_quote: OnQuote) -> Self {
         Self {
-            thumbs: HashSet::new(),
-            seen: HashSet::new(),
-            on_thumb,
+            on: Vec::new(),
+            on_mark,
             on_quote,
         }
     }
 
-    /// Message `i`'s mark: 👍 on one of Captain's is a button, seen on hover until it is given.
-    fn of(&self, i: usize, line: &Line, cx: &App) -> Option<AnyElement> {
-        let thumbed = self.thumbs.contains(&i);
+    /// Message `i`'s marks. Those on one of Captain's are buttons, the ones not given yet seen on
+    /// hover.
+    fn of(&self, i: usize, line: &Line, cx: &App) -> Vec<AnyElement> {
+        let on = self.on.get(i).map_or(&[][..], Vec::as_slice);
         if line.who == Who::You {
-            let (id, mark, says) = if thumbed {
-                (
-                    "captain-liked",
-                    THUMB,
-                    t!("Captain 收到了", "Captain says OK"),
-                )
-            } else if self.seen.contains(&i) {
-                (
-                    "captain-seen",
-                    EYES,
-                    t!("Captain 看到了", "Captain has seen this"),
-                )
-            } else {
-                return None;
-            };
-            return Some(
-                pill(mark, cx)
-                    .id(SharedString::from(format!("{id}-{i}")))
-                    .test_support()
-                    .aria_label(says)
-                    .tooltip(move |window, cx| Tooltip::new(says).build(window, cx))
-                    .into_any_element(),
-            );
+            return on.iter().map(|m| theirs(i, m, cx)).collect();
         }
-        quote::quote(line)?;
-        let (on, line) = (Arc::clone(&self.on_thumb), line.clone());
-        let (id, tip) = if thumbed {
-            (
-                "captain-thumbed",
-                t!(
-                    "你点了赞，再点一次撤回",
-                    "You gave this a thumbs-up; click again to take it back"
-                ),
-            )
-        } else {
-            (
-                "captain-thumb",
+        if quote::quote(line).is_none() {
+            return Vec::new();
+        }
+        let (given, open): (Vec<_>, Vec<_>) = GIVEN.into_iter().partition(|m| on.contains(m));
+        let given = given.into_iter().map(|m| (m, true));
+        given
+            .chain(open.into_iter().map(|m| (m, false)))
+            .map(|(m, given)| self.button(i, line, m, given, cx))
+            .collect()
+    }
+
+    fn button(
+        &self,
+        i: usize,
+        line: &Line,
+        mark: &'static str,
+        given: bool,
+        cx: &App,
+    ) -> AnyElement {
+        let (on, line) = (Arc::clone(&self.on_mark), line.clone());
+        let (name, says) = match mark {
+            DOWN => ("down", t!("不同意，先别做", "I disagree: hold off on this")),
+            UNCLEAR => (
+                "unclear",
+                t!("没看懂，说简单点", "I don’t get it: say it more simply"),
+            ),
+            _ => (
+                "thumb",
                 t!(
                     "点赞，等于回一句「好的」",
                     "Thumbs-up: the same as replying “OK”"
                 ),
-            )
+            ),
         };
-        let button = parts::secondary(SharedString::from(format!("{id}-{i}")), THUMB, cx)
-            .xsmall()
-            .when(thumbed, |b| b.bg(Tone::Series(0).hsla(cx).opacity(0.3)))
-            .tooltip(tip)
-            .on_click(move |_, window, cx| on(&line, window, cx));
-        Some(
-            div()
-                .when(!thumbed, |d| {
-                    d.opacity(0.).group_hover(hover_group(i), |s| s.opacity(1.))
-                })
-                .child(button)
-                .into_any_element(),
-        )
+        let (state, tip) = if given {
+            let again = t!("再点一次撤回", "click again to take it back");
+            ("ed", SharedString::from(format!("{says} · {again}")))
+        } else {
+            ("", SharedString::from(says))
+        };
+        let button = pill(mark, given, cx)
+            .id(SharedString::from(format!("captain-{name}{state}-{i}")))
+            .test_support()
+            .aria_label(tip.clone())
+            .cursor_pointer()
+            .when(given, |d| d.bg(Tone::Series(0).hsla(cx).opacity(0.3)))
+            .on_click(move |_, window, cx| on(&line, mark, window, cx))
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
+        div()
+            .when(!given, |d| {
+                d.opacity(0.).group_hover(hover_group(i), |s| s.opacity(1.))
+            })
+            .child(button)
+            .into_any_element()
     }
+}
+
+/// A mark of Captain's on the person's message `i`.
+fn theirs(i: usize, mark: &'static str, cx: &App) -> AnyElement {
+    let (id, says) = if mark == EYES {
+        (
+            "captain-seen",
+            t!("Captain 看到了", "Captain has seen this"),
+        )
+    } else {
+        ("captain-liked", t!("Captain 收到了", "Captain says OK"))
+    };
+    pill(mark, true, cx)
+        .id(SharedString::from(format!("{id}-{i}")))
+        .test_support()
+        .aria_label(says)
+        .tooltip(move |window, cx| Tooltip::new(says).build(window, cx))
+        .into_any_element()
 }
 
 /// How tall a mark is, and the row under a bubble with or without one: the chat must not move as
@@ -142,7 +160,7 @@ impl Marks {
 const MARK_HEIGHT: f32 = 20.;
 
 /// A reaction as group chats show it: the emoji and how many gave it, in a small rounded frame.
-fn pill(mark: &'static str, cx: &App) -> Div {
+fn pill(mark: &'static str, given: bool, cx: &App) -> Div {
     h_flex()
         .h(px(MARK_HEIGHT))
         .px_2()
@@ -151,7 +169,9 @@ fn pill(mark: &'static str, cx: &App) -> Div {
         .bg(Tone::Surface.hsla(cx))
         .text_xs()
         .child(mark)
-        .child(div().text_color(Tone::Muted.hsla(cx)).child("1"))
+        .when(given, |d| {
+            d.child(div().text_color(Tone::Muted.hsla(cx)).child("1"))
+        })
 }
 
 /// The bubbles, grouped by sender, oldest first; with `thinking`, Captain's empty bubble last.
@@ -253,17 +273,17 @@ fn text_style(cx: &App) -> TextViewStyle {
         .with_blockquote_style(StyleRefinement::default().border_color(Tone::Muted.hsla(cx)))
 }
 
-/// Under a bubble: its time at the sender's edge, then its mark and 引用.
-fn foot(who: Who, time: AnyElement, mark: Option<AnyElement>, quote: AnyElement) -> AnyElement {
+/// Under a bubble: its time at the sender's edge, then its marks and 引用.
+fn foot(who: Who, time: AnyElement, marks: Vec<AnyElement>, quote: AnyElement) -> AnyElement {
     let row = h_flex()
         .w_full()
         .min_h(px(MARK_HEIGHT))
         .px_1()
         .pt_1()
-        .gap_2();
+        .gap_1p5();
     match who {
-        Who::You => row.justify_end().child(quote).children(mark).child(time),
-        Who::Captain => row.child(time).children(mark).child(quote),
+        Who::You => row.justify_end().child(quote).children(marks).child(time),
+        Who::Captain => row.child(time).children(marks).child(quote),
     }
     .into_any_element()
 }
