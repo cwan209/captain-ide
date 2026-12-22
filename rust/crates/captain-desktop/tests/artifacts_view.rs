@@ -105,3 +105,33 @@ fn a_relative_path_opens_in_the_folder_its_task_works_in(cx: &mut TestAppContext
         assert!(w.try_find("artifact-not-opened").is_none());
     });
 }
+
+#[gpui_kit::test]
+fn the_task_page_forgets_a_missing_file_once_left(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(|method, _| {
+                Ok(match method {
+                    "artifact.list" => json!({"items": [
+                        art(1, "t_root", "report", "docs/gone.md", "没了"),
+                    ]}),
+                    "code.dir" => json!({"path": "/nowhere", "kind": "plain"}),
+                    _ => json!({"items": []}),
+                })
+            });
+        });
+    });
+    app.go(cx, Route::task("t_root"));
+    app.window(cx, |w, cx| {
+        w.click("link-af_00000000000000000000000000000001", cx);
+    });
+    cx.run_until_parked();
+    app.window(cx, |w, _| {
+        let said = w.find("task-notice").label().map(str::to_owned);
+        assert_eq!(said.as_deref(), Some("找不到文件 docs/gone.md"));
+    });
+    app.go(cx, Route::Home);
+    app.go(cx, Route::task("t_root"));
+    app.window(cx, |w, _| assert!(w.try_find("task-notice").is_none()));
+}
