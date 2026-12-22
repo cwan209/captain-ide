@@ -80,6 +80,17 @@ pub enum SendOutcome {
     AskedUser,
 }
 
+/// Set in the data of the error a start ends with when the run was stopped, or its task archived,
+/// before its process was up.
+pub const STOPPED_EARLY: &str = "stoppedBeforeStart";
+
+/// Someone stopped the run on purpose: nothing went wrong, and there is nothing to tell.
+#[must_use]
+pub fn stopped_early(err: &CaptainError) -> bool {
+    let data = err.body.data.as_ref();
+    data.is_some_and(|d| d.get(STOPPED_EARLY).is_some())
+}
+
 pub trait RunControl: Send + Sync {
     fn start_run<'a>(
         &'a self,
@@ -99,6 +110,19 @@ pub trait RunControl: Send + Sync {
         text: &'a str,
         origin: Origin,
     ) -> BoxFuture<'a, Result<SendOutcome, CaptainError>>;
+
+    /// Words of the person (or Captain) to a task's agent, also after its run ended: the session is
+    /// resumed. `text` is what the agent reads; `words` is what goes on the task as said, for its
+    /// verifier. Default: a plain send.
+    fn write_to_agent<'a>(
+        &'a self,
+        run_id: &'a str,
+        text: &'a str,
+        _words: &'a str,
+        origin: Origin,
+    ) -> BoxFuture<'a, Result<SendOutcome, CaptainError>> {
+        self.send_to_run(run_id, text, origin)
+    }
 
     /// Interrupt a headless run's turn, so it reports what it spent (a trial stop, §21.4). True
     /// when delivered. Default: nothing to interrupt.

@@ -1,0 +1,22 @@
+# Captain whose answers take a while: a `story` is still being written when a test restarts the
+# daemon, a `note` takes 3 s. Told that the daemon restarted, it catches up; the rest it answers at once.
+raw_keys: true
+prompt: "\r\e[2K> "
+steps:
+  - repeat:
+      steps:
+        - branch:
+            cases:
+              - contains: daemon restarted
+                steps:
+                  - stop: 'Caught up.'
+              - contains: story
+                steps:
+                  - sleep: 60s
+                  - stop: 'The end.'
+              - contains: note
+                steps:
+                  - sleep: 3s
+                  - stop: 'Noted.'
+            default:
+              - stop: 'Answered.'

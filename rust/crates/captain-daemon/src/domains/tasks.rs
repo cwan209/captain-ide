@@ -43,7 +43,7 @@ pub struct IdOnly {
     pub id: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArchiveParams {
     pub id: String,

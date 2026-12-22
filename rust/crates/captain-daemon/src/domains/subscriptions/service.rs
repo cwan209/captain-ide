@@ -20,12 +20,16 @@ use serde_json::{Map, Value, json};
 
 use super::coalesce::Coalescer;
 use super::matching::matches;
+use super::outbox::Outbox;
 use crate::clock::ms_from_iso;
 use crate::config::DaemonConfig;
 use crate::domain::BoxFuture;
 use crate::run_control::{Resume, StartRunRequest, short_id};
-use crate::runtime::Runtime;
+use crate::runtime::{Phase, Runtime};
 use crate::store::Store;
+
+mod restart;
+pub use restart::{Fired, Unrouted};
 
 /// A change as a `source.observed` event carries it (protocol `ChangeSchema`).
 #[derive(Debug, Clone, PartialEq)]
@@ -188,6 +192,7 @@ pub struct Subscriptions {
     head_of: Option<HeadOf>,
     me: Weak<Self>,
     coalescer: Arc<Coalescer>,
+    outbox: Outbox,
     handling: Mutex<HashMap<String, Handling>>,
 }
 
@@ -292,6 +297,7 @@ impl Subscriptions {
                 }),
             );
             Self {
+                outbox: Outbox::open(&rt.config.home),
                 rt,
                 store,
                 cfg,
@@ -323,10 +329,7 @@ impl Subscriptions {
     }
 
     pub fn stop(&self) {
-        {
-            let c = &self.coalescer;
-            c.stop();
-        }
+        self.coalescer.stop();
     }
 
     /// `watch.test`: which subscriptions would fire, and what each would do.
@@ -530,7 +533,8 @@ impl Subscriptions {
         Ok(())
     }
 
-    pub fn handle(&self, observed: &[Observed]) -> Result<(), CaptainError> {
+    /// `done`: what was already made to happen for these changes, before a restart.
+    pub fn handle(&self, observed: &[Observed], done: &HashSet<Fired>) -> Result<(), CaptainError> {
         self.retire_stale(observed)?;
         let mut per_source: HashMap<&str, usize> = HashMap::new();
         for o in observed {
@@ -546,7 +550,7 @@ impl Subscriptions {
             // asks are for PRs no task owns (§14.4).
             let owned = subs.iter().any(|s| s.task_id.is_some());
             for sub in &subs {
-                if owned && sub.task_id.is_none() {
+                if (owned && sub.task_id.is_none()) || done.contains(&Fired::new(sub, o)) {
                     continue;
                 }
                 let planned = plan(sub, o, storm);
@@ -729,19 +733,16 @@ impl Subscriptions {
 
     fn wake_run(&self, sub: &Watch, o: &Observed) -> Result<Vec<String>, CaptainError> {
         if let Some(run) = self.handler_run(sub)? {
-            {
-                let c = &self.coalescer;
-                c.add(
-                    &run.id,
-                    &format!(
-                        "{}. You are handling this; {}{}",
-                        o.line(),
-                        o.detail_hint(),
-                        todo(&o.change.kind)
-                    ),
-                    false,
-                );
-            }
+            self.tell(
+                &run.id,
+                &format!(
+                    "{}. You are handling this; {}{}",
+                    o.line(),
+                    o.detail_hint(),
+                    todo(&o.change.kind)
+                ),
+                false,
+            );
             if let Some(task_id) = &sub.task_id {
                 let key = format!("{task_id}|{}|{}", o.item_key, o.change.observation_key);
                 self.handling().insert(
@@ -776,19 +777,16 @@ impl Subscriptions {
         // Nobody on the task: its leader handles it, or the user if there is none (§14.4).
         let leader = sub.task_id.as_deref().and_then(|t| (self.leader_for)(t));
         if let Some(leader) = leader {
-            {
-                let c = &self.coalescer;
-                c.add(
-                    &leader.id,
-                    &format!(
-                        "{}. No run on task {} is live, so you are handling this; {}",
-                        o.line(),
-                        short_id(sub.task_id.as_deref().unwrap_or_default()),
-                        o.detail_hint()
-                    ),
-                    false,
-                );
-            }
+            self.tell(
+                &leader.id,
+                &format!(
+                    "{}. No run on task {} is live, so you are handling this; {}",
+                    o.line(),
+                    short_id(sub.task_id.as_deref().unwrap_or_default()),
+                    o.detail_hint()
+                ),
+                false,
+            );
             return Ok(vec![format!("wake_leader:{}", leader.id)]);
         }
         self.ask_user(sub.task_id.as_deref(), o)?;
@@ -826,10 +824,7 @@ impl Subscriptions {
                 short_id(&h.id)
             ),
         };
-        {
-            let c = &self.coalescer;
-            c.add(&leader.id, &format!("{}. {note}", o.line()), false);
-        }
+        self.tell(&leader.id, &format!("{}. {note}", o.line()), false);
         Ok(vec![format!("wake_leader:{}", leader.id)])
     }
 
@@ -883,14 +878,11 @@ impl Subscriptions {
                 short_id(&h.run_id)
             );
             if let Some(leader) = leader.filter(|l| l.id != h.run_id) {
-                {
-                    let c = &self.coalescer;
-                    c.add(
-                        &leader.id,
-                        &format!("{line}; you are handling it now."),
-                        true,
-                    );
-                }
+                self.tell(
+                    &leader.id,
+                    &format!("{line}; you are handling it now."),
+                    true,
+                );
                 tracing::info!(task = %h.task_id, from = %h.run_id, "event escalated to the leader");
                 continue;
             }
@@ -977,6 +969,21 @@ impl Subscriptions {
     }
 
     fn deliver(self: Arc<Self>, target: &str, lines: Vec<String>) {
+        let Some(run) = self.run(target) else {
+            self.outbox.sent(target, &lines); // Deleted with its task.
+            return;
+        };
+        let run = self.current(run.clone()).unwrap_or(run);
+        // Not yet: after a restart its process is not back, before its session it has no inbox, and
+        // while the person has its terminal nothing goes in. The run's own queue for these is lost
+        // with the daemon; here the news stays on disk.
+        if self.rt.phase() != Phase::Ready
+            || run.taken_over
+            || matches!(run.state, RunState::Queued | RunState::Starting)
+        {
+            self.later(target, &lines);
+            return;
+        }
         // The handler's clock starts when it hears, not when the source saw it: the coalescing
         // window ate 60 of a 90 s escalation limit on the Mac mini (12/17).
         let heard = self.now();
@@ -994,20 +1001,46 @@ impl Subscriptions {
                 list.join("\n")
             )
         };
-        let Some(run) = self.run(target) else {
-            return;
-        };
+        let target = target.to_owned();
         let me = Arc::clone(&self);
         tokio::spawn(async move {
-            if run.state.is_live() {
+            let sent = if run.state.is_live() {
                 let rc = me.rt.run_control();
-                if let Err(err) = rc.send_to_run(&run.id, &text, Origin::System).await {
-                    tracing::warn!(run = %run.id, error = %err, "subscription delivery failed");
+                rc.send_to_run(&run.id, &text, Origin::System)
+                    .await
+                    .map(|_| ())
+            } else {
+                me.resume_with(&run, &text, &lines).await
+            };
+            match sent {
+                Ok(()) => me.outbox.sent(&target, &lines),
+                Err(err) => {
+                    // It ended in between, most likely: the next try resumes it.
+                    tracing::warn!(run = %run.id, error = %err, "could not deliver source news yet");
+                    me.later(&target, &lines);
                 }
-            } else if let Err(err) = me.resume_with(&run, &text, &lines).await {
-                tracing::warn!(run = %run.id, error = %err, "could not deliver source news");
             }
         });
+    }
+
+    fn later(&self, target: &str, lines: &[String]) {
+        for line in lines {
+            self.coalescer.add(target, line, true);
+        }
+    }
+
+    /// The run that carries on `run`'s session now: a restart or earlier news may have resumed it,
+    /// more than once.
+    fn current(&self, mut run: Run) -> Result<Run, CaptainError> {
+        if let Some(task_id) = run.task_id.clone() {
+            // Newest first, so walking back finds each resumed run after the one it came from.
+            for next in self.runs_of(&task_id, false)?.into_iter().rev() {
+                if next.resumed_from.as_deref() == Some(run.id.as_str()) {
+                    run = next;
+                }
+            }
+        }
+        Ok(run)
     }
 
     /// The run ended before its news arrived: continue its session with the news as the first
@@ -1024,19 +1057,6 @@ impl Subscriptions {
         };
         let open = task.as_ref().is_some_and(|t| !closed(t));
         let rc = self.rt.run_control();
-        // Already resumed (an earlier batch of news): that run gets this one too.
-        if let Some(t) = &run.task_id {
-            let again = self.runs_of(t, false)?.into_iter().find(|r| {
-                r.resumed_from.as_deref() == Some(run.id.as_str())
-                    && (r.state.is_live() || r.state == RunState::Queued)
-            });
-            if let Some(again) = again {
-                if let Err(err) = rc.send_to_run(&again.id, text, Origin::System).await {
-                    tracing::warn!(run = %again.id, error = %err, "subscription delivery failed");
-                }
-                return Ok(());
-            }
-        }
         if open
             && run.session_ref.is_some()
             && let Some(task_id) = &run.task_id

@@ -73,7 +73,7 @@ export function threadLines(
     const s = doc.sections.find((x) => x.taskId === t.taskId && x.field === 'title');
     return s ? { first: s.line, last: s.line } : null;
   }
-  if (t.anchor === null) return null;
+  if (t.field === 'code' || t.anchor === null) return null;
   const s = doc.sections.find((x) => x.taskId === t.taskId && x.field === t.field);
   const text = fieldText(d, doc, t.taskId, t.field);
   if (!s || text === null) return null;

@@ -753,7 +753,7 @@ worker 的问题默认先给该父任务的 leader（设计稿里的"Answer goes
 实现（#25）：worker / verifier 不指定 `routeTo` 时，daemon 向上找最近一个有活 leader run 的祖先任务，找到就 `leader:<run>`，
 否则 `user`。被路由到的 agent（leader 或 Captain）立刻收到一条消息，用 `capi ask answer` 回答或 `capi ask route --route-to user`
 升级（`routed_to_me` 权限：只有被路由到的那一方能答、能转）。回答以消息送回提问的 run。leader run 结束时，路由给它的
-未答 ask 自动转给用户。permission ask 只能由用户 `ask.decide`。
+未答 ask 自动转给用户。permission ask 只能由用户 `ask.decide`。用户把它转给 leader 时，leader 的回答只是建议：附在卡片下面，卡片仍未决，转回给用户。
 写明 `leader:<run>` 时，只认这个问题所在任务或其祖先任务上还活着的 leader（人和 Captain 可以指任何活着的 leader）；别的一律改给人。
 回答 `question` 时自动生成一条 wiki 决定记录（§5.6）。
 `plan_review`（12/17，M4 评审之前的最小版）：daemon 的 `PlanReviews`（domains/plans/reviews.ts）给“等批”的树开一条
@@ -803,6 +803,16 @@ CREATE TABLE comments (
 - 不存 `route_to`，送给谁按当时的状态算：人的新评论/回复（只有 actor = user 的）草稿阶段送 Captain，已批准的送该任务活着的
   worker，否则最近的 leader，否则 Captain；8 秒内的几条合成一条消息，以人的身份送达（#148）。agent 和 plan.check 的评论不送。
   打回计划时附上未解决的评论；已批准任务的 `task.brief` 带「Open comments」一节，agent 开工就能看到。
+
+**代码 diff 上的评论（Luke 12/22，协议 1.42.0，迁移 0022，只有 Rust）**：同一套线程，`field = code`，多一个 `code`
+= `{path, side, line, endLine}`（评论时那份 diff 里的行号），`quote` 存那几行原文。
+
+- 用 `comment.review` 一次写一条或几条：全部写入或全部不写，合成**一条**消息发给做这个任务的 agent（有子任务的发给负责人，否则
+  发给 worker；run 已结束就接着原会话恢复，同 §7.5.1）。还没有 agent 时进下一个 agent 的 brief。
+- 任务已完成、已取消或正在验收：先退回 todo 再发，做完重新验收，评论原文记在任务上给验收用。任务暂停且没有活着的 agent：拒绝，什么都不写。
+- agent 在线程里回复并标解决（`comment.reply` / `comment.resolve`）。人在线程里再回复只当提问，不会重开任务；只读会话因此允许调用 `comment.reply`。
+- daemon 不判断代码是否还在：diff 归 git 管，由界面用 `quote` 在当前 diff 里重新定位。计划页不显示这类线程。
+- 不发到 GitHub。
 
 ### 5.6 Wiki 与产物
 
@@ -896,7 +906,7 @@ CREATE TABLE branch_leases (       -- 任务分支的唯一持有者（§14.4、
 | 前提 | 子树里没有活跃 run（否则退出码 7 校验失败，加 `--stop-runs` 先停掉） | 同左；另外 UI 要求先归档再删除，CLI 要 `--yes` |
 | 界面 | 从首页、Needs you、任务树里消失；首页筛选“已归档”能看到并搜索 | 彻底消失 |
 | DB | 写 `archived_at`；子树里未回答的 ask 关掉（状态 `dismissed`）；订阅停用；分支租约释放 | 硬删除子树的所有行（见下） |
-| worktree | 删除（`git worktree remove`）。未提交的改动存到 `refs/captain/saved/<task>`，恢复任务时放回 worktree，仍是未提交；分支在归档期间动过就改放到分支 `captain/<task>-saved-<sha>`。存不了的（worktree 里另有一个仓库、改过的 submodule）拒绝并列出来，`--force` 才丢（v2 12/22 改：原来一律拒绝） | 删除。有未提交改动的（包括归档时存下的）拒绝并列出来，`--force` 才删 |
+| worktree | 删除（`git worktree remove`）。未提交的改动存到 `refs/captain/saved/<task>`，恢复任务时放回 worktree，仍是未提交；分支在归档期间动过就改放到分支 `captain/<task>-saved-<sha>`。存不了的（worktree 里另有一个仓库、改过的 submodule、submodule 里没推送的提交）拒绝并列出来，`--force` 才丢（v2 12/22 改：原来一律拒绝） | 删除。有未提交改动的（包括归档时存下的）拒绝并列出来，`--force` 才删 |
 | 本地分支 `captain/<task>` | 保留（便宜，恢复后还要用） | 都保留；未合并的在摘要里列出。`--delete-branches` 才删（合并的、未合并的都删）。v2 12/19 改：原来合并的直接删，在 Luke 的真仓库里删分支失败留下了要处理的清理任务 |
 | run 日志、关键帧、settings 文件 | 保留（回放要用） | 删除 |
 | 浏览器 profile（§20.2） | 关掉浏览器，保留 profile | 删除 |
@@ -1837,6 +1847,7 @@ Captain 不单独收提醒，而是在人的下一条消息下面附一行 `[sys
   消息里写明这是它自己的草稿、人还没审：同意的意见直接改树（验收、brief、`capi task block`、拆分），回复写改了什么并 resolve；
   不同意或只能由人定的，回复理由、留着不关；最后几行告诉人改了什么、还剩什么。不再 `plan submit`（评审卡还在 Needs you 里，再提交会再触发检查）。
   人自己拆的树仍按原样：人发起的检查不发给 Captain，Captain 被请去检查时只总结给人、不改树。角色提示和 task-sizing skill 同步写明这些，并要求顶层任务也写验收（它的 verifier 只查这些）。
+  草稿任务（自己或上面任何一层是草稿）只有人能直接 `run.start`；agent 和外部令牌一律拒绝，Captain 只能给顶层草稿启动 leader 写计划（12/22）。
   agent 限额（§10.4）改：Captain 的 actor 是固定的 `captain`，原来“一辈子最多建 8 个任务”会把 Captain 永久锁死，一套方案又要 10–20 个草稿；
   现在 Captain 建草稿不计数（人批准前什么都不跑），已批准任务按每小时计。worker / leader 不变。
 - worker 完成后 `capi task verify` → 起一个 headless verifier run（便宜模型）检查验收，写 `verdicts`；FAIL 生成 `asks(kind='verify_fail')`。
@@ -2123,6 +2134,8 @@ capi watch list --task t_9c1d --json
   `CAPTAIN_COALESCE_S`（60）、`CAPTAIN_WAKE_MIN_INTERVAL_S`（300）。投递时 run 已结束 → 转成 ask（M3 再做 resume）。
 - 连续 3 次轮询失败 → `error`，只发一条 ask；之后按指数退避（最长 1 小时）继续重试。手动 `capi source poll` 的失败直接报错，不计数。
 - agent 只能订阅自己的任务（worker 本任务、leader 子树），不能建全局订阅。
+- 重启不丢消息（Rust，`subscriptions/outbox.rs`）：等着投递的消息和「事件处理到第几条」存在 `$CAPTAIN_HOME/source-news.json`。
+  启动时补处理已记录但没路由的变化，再投递没发出去的消息，发出后删掉。run 正在排队、启动中或被人接管时，消息留在这里等，不进 run 的内存队列。
 
 **实现说明（M3 #105 第一部分，`subscriptions/prLinks.ts`）**：
 - PR 自动挂接：github-pr 的变化带上 `headRef`；head 分支是 `captain/<task>` 的 PR 自动挂到该任务；agent 一轮结束时的最后一条
@@ -2284,7 +2297,7 @@ connector 以人的身份登录，所以它的工具默认**每次都要审批**
 `capi hook PreToolUse`（worker 带 `--mcp-reads`，不问人的角色带 `--user-mcp`）、daemon 对 PermissionRequest 的回答、connector 代理。
 WebSearch、普通 http(s) 地址的 WebFetch、名字读得出是查询的 MCP 工具（`get_…`、`search…`）直接放行；跑 SQL 的工具看语句本身，
 只有一条且只含已知只读词和函数的才算读。查询动词要在动词的位置上（开头，或紧跟产品名），参数里选了别的动作、带请求体或带看不懂的语句也不算读。分不清的按写处理：worker 走原来的分类器或卡片，其他角色拒绝。名字里带
-secret / password / token 的工具也不算普通读取。hook 看不到 MCP 的 `readOnlyHint`，所以按名字判断：一个名字叫 `get_x`
+secret / password / token、连接串、cookie、浏览器存储、API key 或环境变量的工具也不算普通读取。hook 看不到 MCP 的 `readOnlyHint`，所以按名字判断：一个名字叫 `get_x`
 却会改东西的工具会被放行。leader 和 verifier 因此有了 WebFetch、WebSearch；Captain 没有，查资料是任务的事。
 Claude 仍然发来 PermissionRequest 的，由 daemon 再判一次（`claude_code/read_only.rs`、`shell_read.rs`）：读文件，以及沙箱外每个词都认识的
 只读命令（`df`、`du`、`ls`、`ps`、`docker ps`、`kubectl get`、对外网的 `curl` GET、`gh pr view`…，可以用 `&&`、`;` 和过滤管道连起来）。

@@ -15,7 +15,7 @@ use crate::domains::git::NOT_CHINESE_REPO;
 use crate::domains::git::land::{
     NO_ORIGIN_REPO, ORIGIN_PUSH_LEADER, ORIGIN_PUSH_WORKER, has_no_origin,
 };
-use crate::run_control::StartRunRequest;
+use crate::run_control::{STOPPED_EARLY, StartRunRequest};
 use crate::supervisor::{self, StartResult};
 
 use super::{
@@ -401,13 +401,13 @@ impl Runs {
             ..
         } = p;
         let id = run.id.clone();
-        // Stopped while it waited for the gate or its worktree (exploratory test D12, 12/22):
-        // `stop_run` found no process to end, so none may start.
-        if self.get(&id)?.state != RunState::Queued {
-            return self.never_launched(&id);
-        }
         if let Some(task) = &task_id {
             self.trust_tree(task, &plan).await;
+        }
+        // It waited for its turn to start, and someone stopped it or archived its task meanwhile:
+        // its directory may be gone (D16).
+        if self.get(&id)?.state != RunState::Queued {
+            return Err(self.stopped_early(&id));
         }
         let result = match self.sup.start(&id, &plan).await {
             Ok(r) => {
@@ -479,7 +479,7 @@ impl Runs {
             )
         }) {
             Ok(s) => s,
-            Err(e) => return self.end_unwanted(&id, &e).await,
+            Err(e) => return Err(self.end_unwanted(&id, e).await),
         };
         self.changed(&started.run);
         let early = lock(&self.st).early_exits.remove(&id);
@@ -498,13 +498,15 @@ impl Runs {
 
     /// The run was stopped while its process was being spawned: its row can't go on, so the
     /// process must not either. It would work on unseen, its cost uncounted.
-    async fn end_unwanted(&self, id: &str, why: &CaptainError) -> Result<Run, CaptainError> {
-        tracing::info!(run_id = id, error = %why, "stopped while starting; ending its process");
+    async fn end_unwanted(&self, id: &str, why: CaptainError) -> CaptainError {
         let force = supervisor::StopOptions {
             force: true,
             ..supervisor::StopOptions::default()
         };
         self.sup.stop(id, force).await;
+        if self.get(id).is_ok_and(|r| r.state.is_terminal()) {
+            return self.stopped_early(id);
+        }
         self.transition(
             id,
             RunState::Killed,
@@ -512,20 +514,24 @@ impl Runs {
             "spawn_failed",
             None,
         );
-        self.never_launched(id)
+        self.never_launched(id);
+        why
     }
 
-    /// A run stopped before it had a process: the next in the queue may go, and nothing of it is
-    /// kept.
-    fn never_launched(&self, id: &str) -> Result<Run, CaptainError> {
+    fn stopped_early(&self, id: &str) -> CaptainError {
+        self.never_launched(id);
+        conflict(format!("run {id} was stopped before it started"))
+            .with_data(serde_json::json!({ STOPPED_EARLY: true }))
+    }
+
+    /// A run that gets no process: the next in the queue may go, and nothing of it is kept.
+    fn never_launched(&self, id: &str) {
         self.started(id, false);
         let mut st = lock(&self.st);
         st.plans.remove(id);
         st.requests.remove(id);
         st.queued.remove(id);
         st.early_exits.remove(id);
-        drop(st);
-        self.get(id)
     }
 
     /// Wait for the previous start, then hold the gate until this run is done starting.

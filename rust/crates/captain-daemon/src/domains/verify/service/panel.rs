@@ -82,6 +82,11 @@ impl Verify {
                         }
                     }
                     Err(err) if started.is_empty() => {
+                        // Dropped while this one waited to start (the task was archived), and
+                        // perhaps checked anew since: that check stays.
+                        if me.panel_mut(&mut me.lock(), &task_id, id).is_none() {
+                            return Ok(started);
+                        }
                         me.lock().in_flight.remove(&task_id);
                         me.saved.done(&task_id, id);
                         return Err(err);

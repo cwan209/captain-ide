@@ -8,7 +8,7 @@ use crate::domains::runs::{is_full_id, load_run, select_runs};
 use crate::error::validation;
 use crate::model::{CaptainMessage, CaptainMessageKind, Checkpoint, Origin, Run, RunRole};
 use crate::sql::{
-    camel_row, insert_row, object, parse, query, resolve_id, select_one, to_columns, to_obj,
+    camel_row, insert_row, object, parse, query, resolve_id, scalar, select_one, to_columns, to_obj,
 };
 use crate::tx::Ctx;
 use crate::{CommandOutput, Core, Result};
@@ -233,6 +233,20 @@ impl Core {
         .into_iter()
         .find(|r| r.run.state.is_terminal())
         .map(|r| r.run))
+    }
+
+    /// What a run was doing when the daemon that ran it went away; `None` if it never was
+    /// interrupted. Its row only says `interrupted` afterwards.
+    pub fn run_state_when_interrupted(&self, run_id: &str) -> Result<Option<String>> {
+        let state = scalar(
+            &self.conn,
+            "SELECT json_extract(payload, '$.before.state') FROM events
+             WHERE entity = 'run' AND entity_id = ?1
+               AND json_extract(payload, '$.after.state') = 'interrupted'
+             ORDER BY seq DESC LIMIT 1",
+            &[&run_id],
+        )?;
+        Ok(state.as_str().map(str::to_owned))
     }
 
     pub fn captain_latest_checkpoint(&self) -> Result<Option<Checkpoint>> {
