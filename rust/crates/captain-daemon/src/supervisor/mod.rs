@@ -165,6 +165,15 @@ struct View {
     sinks: HashMap<u64, SinkEntry>,
 }
 
+impl View {
+    fn new(screen: Box<dyn Screen>) -> Self {
+        Self {
+            screen,
+            sinks: HashMap::new(),
+        }
+    }
+}
+
 type SinkEntry = (Arc<dyn TerminalSink>, Option<(u16, u16)>);
 
 struct Managed {
@@ -325,10 +334,7 @@ impl Supervisor {
             session_ref: plan.session_ref.clone(),
             pid,
             io,
-            view: Mutex::new(View {
-                screen,
-                sinks: HashMap::new(),
-            }),
+            view: Mutex::new(View::new(screen)),
             stopping: AtomicBool::new(false),
             last_look: last_look::LastLook::default(),
             taken_over: AtomicBool::new(false),

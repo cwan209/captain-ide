@@ -1,6 +1,6 @@
 //! What the supervisor needs from the terminal stack. [`MuxBackend`] is captain-mux's pty and
-//! emulator (`captain_mux::pty::Pty`, `captain_mux::screen::Screen`), so the daemon and the TUI
-//! share one emulator. [`PlainScreen`] is a line buffer for tests.
+//! emulator (`captain_mux::pty::Pty`, `captain_mux::screen::Screen`), so the daemon and the
+//! desktop app share one emulator. [`PlainScreen`] is a line buffer for tests.
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -68,7 +68,7 @@ pub trait Backend: Send + Sync {
     fn screen(&self, cols: u16, rows: u16, scrollback: usize) -> Box<dyn Screen>;
 }
 
-/// The real stack: captain-mux's pty and its alacritty-based emulator, shared with the TUI.
+/// The real stack: captain-mux's pty and its alacritty-based emulator, shared with the desktop app.
 #[derive(Debug, Default)]
 pub struct MuxBackend;
 

@@ -275,7 +275,7 @@ async fn a_stopped_pty_run_marks_where_its_exit_begins() {
 async fn a_stopped_full_screen_run_keeps_its_whole_conversation() {
     let dir = tempfile::tempdir().unwrap();
     let (sup, _) = supervisor(dir.path());
-    let script = r#"
+    let script = r"
 draw() {
   set -- $(stty size); rows=$1; n=$((rows - 4)); [ $n -gt 60 ] && n=60
   printf '\033[2J\033[H'
@@ -286,7 +286,7 @@ trap draw WINCH
 printf '\033[?1049h'; draw
 while :; do read -r -t 0.05 l && break; done
 printf '\033[?1049lResume this session with'
-"#;
+";
     let mut p = plan(script, "s1");
     p.kind = LaunchKind::Pty;
     p.file = "/bin/bash".into();
