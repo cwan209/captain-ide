@@ -66,8 +66,8 @@ impl ConnectorsPage {
             page: Page::default(),
             tools: input(
                 t!(
-                    "允许的工具，逗号或空格分开；留空 = 只能读取",
-                    "Allowed tools, separated by commas or spaces; empty = reads only"
+                    "允许的工具，逗号或空格分开；留空 = 不允许任何工具",
+                    "Allowed tools, separated by commas or spaces; empty = no tools"
                 ),
                 window,
                 cx,

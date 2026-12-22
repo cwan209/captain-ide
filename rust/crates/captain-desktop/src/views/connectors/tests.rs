@@ -30,7 +30,7 @@ fn list_is_checked_and_status_reads_plainly() {
     ]);
     assert_eq!(items[0].status(), Status::Connected);
     assert_eq!(items[1].status_text(), "要登录");
-    assert_eq!(items[0].tools_text(), "可以读取，另外允许 search");
+    assert_eq!(items[0].tools_text(), "允许 search");
     let mut broken = items[1].clone();
     broken.state = "error".into();
     broken.last_error = Some("discovery failed".into());
@@ -87,7 +87,7 @@ fn tools_and_roles() {
         Ok(json!({"connector": item("jira", "connected", &[])})),
         Instant::now(),
     );
-    assert_eq!(p.notice, Some(("jira：只能读取".into(), false)));
+    assert_eq!(p.notice, Some(("jira：不允许任何工具".into(), false)));
     // Toggling keeps the daemon's role order.
     let c = checked(p.act(Act::ToggleRole("jira".into(), "leader")));
     assert_eq!(c.params["roles"], json!(["captain", "leader", "worker"]));
