@@ -15,6 +15,9 @@ use super::{Queued, Runs, State, lock};
 use crate::runtime::private_dir;
 
 const FILE: &str = "unread.json";
+const SUBMIT_POLL: std::time::Duration = std::time::Duration::from_millis(20);
+/// The hook comes within 100 ms; an agent without hooks must not hold the rest up for long.
+const SUBMIT_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 /// Claude logs that it took a queued message a moment after the turn it waited for.
 const TAKEN_LOG_LAG: std::time::Duration = std::time::Duration::from_millis(1500);
 
@@ -139,6 +142,20 @@ impl Runs {
             st.drop_sent(run_id, |s| s.message.msg_id == msg_id);
         }
         self.save_unread(&st, run_id);
+    }
+
+    /// Until the agent has submitted what was typed. Two messages it reads from its terminal at
+    /// once become one, without so much as a space between them (2.1.355, Mac mini 12/22).
+    pub(super) async fn until_submitted(&self, run_id: &str, msg_id: &str) {
+        let submitted = async {
+            while lock(&self.st).unread.get(run_id).is_some_and(|v| {
+                v.iter()
+                    .any(|s| s.message.msg_id == msg_id && s.stage == Stage::Delivered)
+            }) {
+                tokio::time::sleep(SUBMIT_POLL).await;
+            }
+        };
+        let _ = tokio::time::timeout(SUBMIT_WAIT, submitted).await;
     }
 
     /// The agent will not use this message: it is not lost words to pass on when the run ends.

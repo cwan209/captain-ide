@@ -376,7 +376,11 @@ impl Runs {
                 }
                 return;
             }
+            let (msg_id, typed) = (m.msg_id.clone(), m.origin == Origin::User);
             self.deliver(&run, m).await;
+            if typed && !q.as_slice().is_empty() {
+                self.until_submitted(run_id, &msg_id).await;
+            }
         }
     }
 
