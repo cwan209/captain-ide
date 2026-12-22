@@ -150,8 +150,9 @@ async fn archive_keeps_uncommitted_work_and_delete_says_it_goes() {
         json!([{"taskId": id, "title": "root", "path": w.path, "files": ["wip.txt"]}])
     );
     h.ok("task.unarchive", json!({"id": id})).await;
+    // The file exists a moment before git has written its content.
     for _ in 0..200 {
-        if wip.exists() {
+        if std::fs::read_to_string(&wip).is_ok_and(|t| t == "x") {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
