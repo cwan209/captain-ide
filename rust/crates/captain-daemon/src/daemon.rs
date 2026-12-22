@@ -291,14 +291,22 @@ pub fn run_foreground(config: DaemonConfig) -> Result<i32, CaptainError> {
         let pid_file = PidFile::write(&rt.config.home);
         let (daemon, store) = assemble(&rt)?;
         let epoch = i64::try_from(rt.epoch()).unwrap_or(i64::MAX);
-        match daemon.serve_on(bound).await? {
-            Outcome::Stopped => {
+        let outcome = daemon.serve_on(bound).await;
+        match &outcome {
+            Ok(Outcome::Stopped) => {
                 // Only an orderly stop counts as clean; anything else is a crash next start.
                 let _ = store.command_as("system", |c, ctx| c.daemon_clean_exit(ctx, epoch));
                 tracing::info!("stopped");
             }
-            Outcome::AnotherDaemon => tracing::info!("another daemon is running; exiting"),
+            Ok(Outcome::AnotherDaemon) => tracing::info!("another daemon is running; exiting"),
+            Err(_) => {}
         }
+        // Tasks still hold the store, so dropping ours would not close the database. Before the pid
+        // file goes: `capi daemon stop` and people take its absence as "safe to copy captain.db".
+        if let Err(e) = store.close() {
+            tracing::warn!(error = %e, "database not closed cleanly");
+        }
+        outcome?;
         drop(pid_file);
         Ok(0)
     })
