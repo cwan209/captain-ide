@@ -25,6 +25,7 @@ use super::list::{List, Row};
 use super::made::Made;
 use super::marks::Desk;
 use super::mode::{self, Switch};
+use super::pages::Pages;
 use super::picker::Picker;
 use super::quote::QuoteBar;
 use super::recall::{self, OnRecall};
@@ -71,6 +72,10 @@ pub struct CaptainPanel {
     /// The news count a `captain.history` read on its way was asked at; news meanwhile is read
     /// again after it (#844).
     chat_reading: Option<u64>,
+    /// What `chat` was made of.
+    pages: Pages,
+    /// The cursor an older page on its way was asked at.
+    older_reading: Option<String>,
     list: List,
     /// What the list shows of `chat` and `pending`, until something changes it: a redraw for a
     /// key typed does not go through the whole conversation.
@@ -192,6 +197,8 @@ impl CaptainPanel {
             chat: Vec::new(),
             chat_at: None,
             chat_reading: None,
+            pages: Pages::default(),
+            older_reading: None,
             connects: 0,
             list: List::new(cx),
             rows: None,
@@ -352,6 +359,7 @@ impl CaptainPanel {
             back,
             on_run: Arc::clone(&self.on_run),
             on_link: Arc::clone(&self.on_link),
+            on_oldest: self.on_oldest(cx),
         })
     }
 
