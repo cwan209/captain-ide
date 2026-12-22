@@ -85,7 +85,9 @@ impl Worktrees {
         for w in recs {
             if w.removed_at.is_none() && exists(Path::new(&w.path)) {
                 let mut files = self.dirty_files(Path::new(&w.path)).await?;
-                let subs = self.unpushed_submodules(&w).await?;
+                let subs = self
+                    .unpushed_submodules(Path::new(&w.path), &w.base_sha)
+                    .await?;
                 let unpushed = !subs.is_empty();
                 files.extend(subs.iter().map(|s| format!("{s} (commits not pushed)")));
                 if !files.is_empty() {
