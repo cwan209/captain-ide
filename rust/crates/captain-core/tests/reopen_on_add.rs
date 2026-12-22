@@ -2,7 +2,9 @@
 //! Work added under a done task reopens it, as reopening a subtask does (#254): a ✅ task holding
 //! a running subtask looked finished while its tree still ran (live-tree black-box, 12/21).
 
-use captain_core::domains::tasks::{MoveParams, TaskCreateParams, TaskPatch, UpdateParams};
+use captain_core::domains::tasks::{
+    ApproveParams, IdParams, MoveParams, TaskCreateParams, TaskPatch, UpdateParams,
+};
 use captain_core::{Core, Ctx, TaskIntent, TaskPhase};
 
 fn ctx() -> Ctx {
@@ -87,4 +89,65 @@ fn open_work_moved_under_done_work_reopens_it_finished_work_does_not() {
     assert_eq!(intent(&core, &done), TaskIntent::Done);
     mv(&mut core, &open);
     assert_eq!(intent(&core, &done), TaskIntent::Todo);
+}
+
+fn draft(core: &mut Core, title: &str, parent: &str) -> String {
+    let p = TaskCreateParams {
+        title: title.into(),
+        brief: Some("b".into()),
+        acceptance: Some("a".into()),
+        parent_id: Some(parent.into()),
+        phase: Some(TaskPhase::Draft),
+        ..TaskCreateParams::default()
+    };
+    core.task_create(&ctx(), &p).unwrap().result.task.id
+}
+
+/// Exploratory X1, 12/22: the check passed, the task landed, and the subtask added meanwhile
+/// stayed on its branch.
+#[test]
+fn a_subtask_added_under_work_being_verified_sends_it_back_to_todo() {
+    let mut core = Core::open_in_memory().unwrap();
+    let root = create(&mut core, "root", None);
+    set_intent(&mut core, &root, TaskIntent::Verify);
+    let idea = draft(&mut core, "idea", &root);
+    assert_eq!(intent(&core, &root), TaskIntent::Verify, "a draft can wait");
+    assert!(!core.open_work_under(&root).unwrap());
+    set_intent(&mut core, &idea, TaskIntent::Cancelled);
+
+    create(&mut core, "a", Some(&root));
+    assert_eq!(intent(&core, &root), TaskIntent::Todo);
+    assert!(core.open_work_under(&root).unwrap());
+}
+
+/// A leader adds subtasks as drafts: they become work only when approved.
+#[test]
+fn approving_drafts_reopens_what_is_above_them() {
+    for was in [TaskIntent::Done, TaskIntent::Verify] {
+        for whole_tree in [true, false] {
+            let mut core = Core::open_in_memory().unwrap();
+            let root = create(&mut core, "root", None);
+            set_intent(&mut core, &root, was);
+            let a = draft(&mut core, "a", &root);
+            let id = if whole_tree { root.clone() } else { a };
+            let p = ApproveParams {
+                expect_version: core.task_get(&id).unwrap().task.task.version,
+                id: id.clone(),
+            };
+            let out = core.plan_approve(&ctx(), &p).unwrap().result;
+            assert_eq!(intent(&core, &root), TaskIntent::Todo);
+            assert_eq!(out.task, core.task_get(&id).unwrap().task.task);
+        }
+    }
+}
+
+#[test]
+fn open_work_back_from_the_archive_reopens_what_is_above_it() {
+    let mut core = Core::open_in_memory().unwrap();
+    let root = create(&mut core, "root", None);
+    let a = create(&mut core, "a", Some(&root));
+    core.task_archive(&ctx(), &IdParams::new(&a)).unwrap();
+    set_intent(&mut core, &root, TaskIntent::Done);
+    core.task_unarchive(&ctx(), &IdParams::new(&a)).unwrap();
+    assert_eq!(intent(&core, &root), TaskIntent::Todo);
 }
