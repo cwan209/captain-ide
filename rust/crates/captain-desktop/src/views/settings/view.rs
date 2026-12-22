@@ -114,10 +114,16 @@ impl SettingsPage {
         let set = self.settings.rows.iter().filter(|r| !r.default).count();
         h_flex()
             .gap_3()
-            .child(div().flex_1().text_color(Tone::Muted.hsla(cx)).child(t!(
-                "下面这些写在 config.json 里，点一行看它在文件的哪里。",
-                "These are written in config.json. Click one to see where."
-            )))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_color(Tone::Muted.hsla(cx))
+                    .child(t!(
+                        "下面这些写在 config.json 里，点一行看它在文件的哪里。",
+                        "These are written in config.json. Click one to see where."
+                    )),
+            )
             .child(
                 div()
                     .id("settings-which")

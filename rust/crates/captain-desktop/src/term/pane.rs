@@ -567,7 +567,7 @@ impl Render for TermPane {
             .aria_label(self.label.clone())
             .relative()
             .size_full()
-            .when(ended, |d| d.pb(px(status::STRIP_H)))
+            .when(ended, |d| d.pb(status::STRIP_H))
             .when(pointer, Styled::cursor_pointer)
             .key_context(tab_keys::CONTEXT)
             .track_focus(&self.focus)

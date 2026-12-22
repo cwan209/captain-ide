@@ -2,7 +2,8 @@
 //! cut off with nothing to say so). It shrinks down to `SMALLEST`; what is still too wide
 //! scrolls sideways under a scrollbar that is always there.
 //!
-//! The parts are laid out in `rems` of `REM`, so shrinking is one smaller rem size.
+//! The parts are laid out in `rems` of `REM`, so shrinking is one smaller rem size, and full size
+//! is the person's text size.
 
 use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::prelude::*;
@@ -23,7 +24,7 @@ pub fn unit(v: f32) -> Rems {
     rems(v / REM)
 }
 
-/// How much the picture being painted is shrunk.
+/// How large the picture being painted is: the person's text size, times how much it is shrunk.
 pub fn scale(window: &Window) -> f32 {
     f32::from(window.rem_size()) / REM
 }
@@ -124,9 +125,14 @@ impl Element for Fit {
         window: &mut Window,
         _: &mut App,
     ) -> (LayoutId, ()) {
+        let full = scale(window);
         let mut style = Style::default();
         style.size.width = relative(1.).into();
-        let sizes: Vec<(f32, f32)> = self.pictures.iter().map(|p| (p.width, p.height)).collect();
+        let sizes: Vec<(f32, f32)> = self
+            .pictures
+            .iter()
+            .map(|p| (p.width * full, p.height * full))
+            .collect();
         let widths: Vec<f32> = sizes.iter().map(|s| s.0).collect();
         let id = window.request_measured_layout(style, move |known, room, _, _| {
             let room = known.width.or(match room.width {
@@ -150,13 +156,14 @@ impl Element for Fit {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        let widths: Vec<f32> = self.pictures.iter().map(|p| p.width).collect();
-        let (i, scale) = choose(&widths, f32::from(bounds.size.width));
+        let full = scale(window);
+        let widths: Vec<f32> = self.pictures.iter().map(|p| p.width * full).collect();
+        let (i, shrunk) = choose(&widths, f32::from(bounds.size.width));
         if i >= self.pictures.len() {
             return None;
         }
         let picture = self.pictures.swap_remove(i);
-        let rem = px(REM * scale);
+        let rem = px(REM * full * shrunk);
         let mut child = sheet(self.id.clone(), &self.scroll, picture);
         window.with_rem_size(Some(rem), |window| {
             child.layout_as_root(bounds.size.map(AvailableSpace::Definite), window, cx);
