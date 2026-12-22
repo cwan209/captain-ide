@@ -12,14 +12,15 @@ use gpui_kit::{ClickEvent, Context, EventEmitter, SharedString, TestSupportExt a
 use super::links::{Group, Link, Open};
 use crate::t;
 use crate::ui::parts;
+use crate::ui::paths::Made;
 use crate::ui::tone::Tone;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinkEvent {
     Wiki(String),
     Task(String),
-    /// A file or folder the task made, by its full path.
-    File(String),
+    /// A file or folder the task made, by the path it was given.
+    File(Made),
     /// Ask the daemon for this PR's latest status (`source.pr`).
     RefreshPr(String),
 }
@@ -73,7 +74,7 @@ impl LinksPanel {
                 Open::Url(u) => cx.open_url(u),
                 Open::Wiki(id) => cx.emit(LinkEvent::Wiki(id.clone())),
                 Open::Task(id) => cx.emit(LinkEvent::Task(id.clone())),
-                Open::File(path) => cx.emit(LinkEvent::File(path.clone())),
+                Open::File(made) => cx.emit(LinkEvent::File(made.clone())),
                 Open::None => {}
             }))
             .child(l.label.clone());
