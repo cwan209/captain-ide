@@ -601,6 +601,7 @@ impl Render for CodeView {
     ) -> impl IntoElement {
         self.ensure_editor(window, cx);
         self.place_notes(cx);
+        self.notes.read(cx).header_cards.borrow_mut().clear(); // the cards say so again as they are laid out
         h_flex()
             .id("code")
             .size_full()

@@ -95,10 +95,12 @@ PLAN
    five at most; `alternative` is what they would get instead, on a button. Risks: only real ones.
    Say each thing once: the page shows the brief and every subtask with its acceptance too, so leave
    out what they say, do not go through the subtasks, and put no question here (step 1).
-   A snippet is for when a few lines show the choice better than words: a signature, a config
-   change, or existing code before and after (`"lang": "diff"`, lines start with `+`, `-` or a
-   space). At most about 12 lines, true to the code you read; many decisions need none. Code that
-   belongs to one subtask goes in that subtask's brief as a fenced block, where its worker sees it.
+   When a choice shows in the code (a signature, a config change, a data shape), give `snippet`
+   and `alternativeSnippet` both: the page puts one in place of the other when the person switches,
+   and one side alone leaves nothing to compare. A snippet is about 12 lines at most, true to the
+   code you read; existing code before and after is `"lang": "diff"`, lines starting with `+`, `-`
+   or a space. A choice that is not about code needs none. Code that belongs to one subtask goes in
+   that subtask's brief as a fenced block, where its worker sees it and the page shows it.
 4. Submit it: `capi plan submit <id> --note "<what the person should look at>"`. That puts it in
    their Needs you and starts a plan check. A turn that ends with the plan changed and not
    submitted gets a reminder.

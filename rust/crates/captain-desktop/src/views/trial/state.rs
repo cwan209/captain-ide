@@ -6,9 +6,10 @@ use captain_protocol::CaptainError;
 use serde_json::Value;
 
 use super::diff::{Compare, Mode};
-use super::labels::{best, model_effort};
+use super::labels::{best, cost_label, variant_verdict_label};
 use super::launch::{Spec, daemon_refusal, refusal, split_variants};
 use super::model::{Estimate, Presets, Stats, TrialItem, TrialView, list_items, parse};
+use super::race::RunTimes;
 use super::req::Req;
 use crate::{t, tf};
 
@@ -28,15 +29,6 @@ pub struct Launch {
 pub enum Notice {
     Info(String),
     Error(String),
-}
-
-/// The pick box is open: which variant, of which trial. Variant numbers repeat in every trial of
-/// a task, so the number alone would name another trial's work once the tab moves (exploratory
-/// P22, 12/22: the wrong variant landed on main).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Picking {
-    pub trial: String,
-    pub variant: u32,
 }
 
 /// A list read is out; a change meanwhile reads again when it is answered, so the last change
@@ -68,13 +60,16 @@ pub struct TrialState {
     /// The trial the person moved to, when not the newest.
     chosen: Option<String>,
     pub shown: Option<TrialView>,
-    /// The variant whose pick reason is being typed.
-    pub picking: Option<Picking>,
+    /// When the shown trial's workers began, read while it runs.
+    pub runs: Vec<RunTimes>,
+    /// A pick or a stop that waits for its 撤销 to run out, then for the daemon. It names its
+    /// trial: variant numbers repeat in every trial of a task, so a number alone would be another
+    /// trial's work once the tab moves (exploratory P22, 12/22: the wrong variant landed on main).
+    held: Option<Req>,
     pub presets: Option<Presets>,
     pub stats: Option<Stats>,
     pub launch: Option<Launch>,
     pub compare: Compare,
-    stop_armed: bool,
     pub notice: Option<Notice>,
     /// The list could not be read.
     pub failed: Option<String>,
@@ -106,6 +101,8 @@ impl TrialState {
             *self = Self {
                 presets: self.presets.take(),
                 stats: self.stats.take(),
+                // Leaving the page does not take it back.
+                held: self.held.take(),
                 task: Some(task.to_owned()),
                 ..Self::default()
             };
@@ -181,8 +178,6 @@ impl TrialState {
         };
         self.chosen = Some(id.clone());
         self.compare = Compare::default();
-        self.picking = None;
-        self.stop_armed = false;
         vec![Req::Show { trial: id }]
     }
 
@@ -321,99 +316,70 @@ impl TrialState {
             .collect()
     }
 
-    /// The reason the pick box starts with: the suggestion's, else empty.
-    #[must_use]
-    pub fn suggested_reason(&self, variant: u32) -> String {
-        match &self.shown {
-            Some(t) if best(t) == Some(variant) => {
-                t!("验收全过里最便宜的", "Cheapest of those passing acceptance").into()
-            }
-            _ => String::new(),
-        }
-    }
-
-    /// Opens the pick box on a variant of the trial on screen. Not while another trial is being
-    /// read: the cards still there are not the trial the header names.
-    pub fn start_pick(&mut self, variant: u32) -> bool {
-        self.picking = self
-            .shown
-            .as_ref()
-            .filter(|t| self.current().is_none_or(|c| c.id == t.trial))
-            .map(|t| Picking {
-                trial: t.trial.clone(),
-                variant,
-            });
-        self.picking.is_some()
-    }
-
-    /// The pick the open box asks for.
-    ///
-    /// # Errors
-    /// Why it can't be picked now.
-    pub fn pick(&self, reason: &str) -> Result<Req, String> {
-        let (t, variant) = self
-            .shown
-            .as_ref()
-            .zip(self.picking.as_ref())
-            .filter(|(t, p)| t.trial == p.trial)
-            .map(|(t, p)| (t, p.variant))
-            .ok_or(t!(
-                "先点一个变体的「选这个」",
-                "Press Pick this on a variant first"
-            ))?;
-        if t.state == "running" {
-            return Err(t!(
-                "还有变体在跑：跑完（或停掉）再选",
-                "Variants are still running: pick after they finish (or stop them)"
+    /// Picks a variant of the trial on screen, held until [`Self::let_go`] or its answer. Not while
+    /// another trial is being read: the cards still there are not the trial the header names.
+    pub fn pick(&mut self, variant: u32) -> Option<Req> {
+        let t = self
+            .on_screen()
+            .filter(|t| t.pickable() && self.current().is_none_or(|c| c.id == t.trial))?;
+        let v = t.variants.iter().find(|v| v.variant == variant)?;
+        // One press asks for no words, and the daemon wants a reason for the task's log.
+        let reason = if best(&t) == Some(variant) {
+            t!("验收全过里最便宜的", "Cheapest of those passing acceptance").to_owned()
+        } else {
+            let (check, cost) = (variant_verdict_label(v).0, cost_label(v).0);
+            tf!(
+                "在评测页选的：验收 {check}，花费 {cost}",
+                "Picked on the eval page: check {check}, cost {cost}"
             )
-            .into());
-        }
-        let v = t
-            .variants
-            .iter()
-            .find(|v| v.variant == variant)
-            .ok_or(t!("没有这个变体", "No such variant"))?;
-        if reason.trim().is_empty() {
-            return Err(tf!(
-                "选 #{}（{}）要写理由（进事件表和任务日志）",
-                "Picking #{} ({}) needs a reason (goes to the event log and task log)",
-                variant,
-                model_effort(v)
-            ));
-        }
-        Ok(Req::Pick {
+        };
+        self.held = Some(Req::Pick {
             trial: t.trial.clone(),
             variant,
-            reason: reason.trim().to_owned(),
-        })
+            reason,
+        });
+        self.held.clone()
     }
 
-    /// Stop takes two presses: the first arms it and says what it costs.
-    pub fn stop(&mut self) -> Vec<Req> {
-        let Some(t) = self.shown.as_ref().filter(|t| t.state == "running") else {
-            return Vec::new();
-        };
-        if self.stop_armed {
-            self.stop_armed = false;
-            return vec![Req::Stop {
-                trial: t.trial.clone(),
-            }];
-        }
-        self.stop_armed = true;
-        self.notice = Some(Notice::Error(
-            t!("停掉还在跑的变体（已花的钱不退）。再按一次确认", "Stop the variants still running (money spent is not refunded). Press again to confirm").into(),
-        ));
-        Vec::new()
+    /// Stops the running trial on screen, held like a pick.
+    pub fn stop(&mut self) -> Option<Req> {
+        let t = self.shown.as_ref().filter(|t| t.state == "running")?;
+        self.held = Some(Req::Stop {
+            trial: t.trial.clone(),
+        });
+        self.held.clone()
     }
 
-    /// Any other action disarms a pending stop.
-    pub fn disarm(&mut self) {
-        self.stop_armed = false;
+    /// `req` was taken back, or the daemon has answered it.
+    pub fn let_go(&mut self, req: &Req) {
+        self.held.take_if(|h| h == req);
     }
 
+    /// `req` is held, and the trial it is about is on screen.
     #[must_use]
-    pub fn stop_armed(&self) -> bool {
-        self.stop_armed
+    pub fn holds(&self, req: &Req) -> bool {
+        let on = self.shown.as_ref().map(|t| &t.trial);
+        self.held.as_ref() == Some(req)
+            && matches!(req, Req::Pick { trial, .. } | Req::Stop { trial } if on == Some(trial))
+    }
+
+    /// The trial on screen is being stopped.
+    #[must_use]
+    pub fn stopping(&self) -> bool {
+        let t = self.shown.as_ref();
+        matches!(&self.held, Some(Req::Stop { trial }) if t.is_some_and(|t| t.trial == *trial))
+    }
+
+    /// The trial as the page shows it: a held pick counts as picked.
+    #[must_use]
+    pub fn on_screen(&self) -> Option<TrialView> {
+        let mut t = self.shown.clone()?;
+        if let Some(Req::Pick { trial, variant, .. }) = &self.held
+            && *trial == t.trial
+        {
+            t.picked_variant = Some(*variant);
+        }
+        Some(t)
     }
 
     /// The daemon's answer to `req`.
@@ -528,19 +494,36 @@ impl TrialState {
         if ended && matches!(self.notice, Some(Notice::Info(_))) {
             self.notice = None;
         }
-        if self.picking.as_ref().is_some_and(|p| p.trial != t.trial) {
-            self.picking = None;
-        }
         // Variant numbers repeat in every trial: what was read for another one is not this one's.
         if self.shown.as_ref().is_some_and(|old| old.trial != t.trial) {
             self.compare = Compare::default();
         }
-        self.shown = Some(t);
+        let mut out = Vec::new();
         if moved {
-            vec![Req::Presets]
-        } else {
-            Vec::new()
+            out.push(Req::Presets);
         }
+        if t.state == "running" && self.starts_missing(&t) {
+            out.push(Req::Runs {
+                task: t.task.clone(),
+            });
+        }
+        self.shown = Some(t);
+        out
+    }
+
+    /// A version is at work and when it began is not known yet.
+    fn starts_missing(&self, t: &TrialView) -> bool {
+        t.variants
+            .iter()
+            .filter(|v| v.duration_sec.is_none())
+            .any(|v| {
+                v.run.as_ref().is_some_and(|r| {
+                    !self
+                        .runs
+                        .iter()
+                        .any(|x| x.id == *r && x.started_at.is_some())
+                })
+            })
     }
 
     /// The picked variant shows as picked at once, before the list is read again.

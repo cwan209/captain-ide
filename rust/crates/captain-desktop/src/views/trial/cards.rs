@@ -1,38 +1,41 @@
-//! A trial's variants as cards (design A, Luke 12/21): one card per variant with its verdict up front and cost, time, turns and changes
-//! under it. Ticking 对比 opens the comparison under the cards (diffview.rs). #0, the task's own work, sits first when there is any (baseline.rs). Only a passed
-//! verdict is green; caution for the rest; never the needs-you red.
+//! The versions side by side (design A, Luke 12/21; the race, 12/22): what each is doing or how
+//! its check went, the done-when, its cost and time against the others', and its two actions.
+//! Ticking 对比 opens the comparison under the cards (diffview.rs). #0, the task's own work, sits
+//! first when there is any (baseline.rs). Only a passed verdict is green; caution for the rest.
 
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, FontWeight, IntoElement, SharedString, TestSupportExt as _, div, px};
+use gpui_kit::{
+    AnyElement, App, Context, FontWeight, IntoElement, SharedString, TestSupportExt as _, div, px,
+};
 
 use super::labels::{
-    Look, best, cost_label, diff_label, duration, model_effort, outcome_label, summary_line,
-    variant_verdict_label, verifying,
+    Look, best, cost_label, diff_label, duration, model_effort, outcome_label, report_lines,
+    variant_verdict_label,
 };
 use super::model::{TrialView, Variant};
 use super::page::TrialPage;
-use crate::t;
+use super::race::{Lane, Stage, clock, criteria, lanes};
+use crate::app::nav;
+use crate::app::routes::Route;
 use crate::ui::parts;
+use crate::ui::progress::{Segment, meter, segments};
+use crate::ui::status_ring::{Ring, StatusRing};
 use crate::ui::tone::Tone;
+use crate::{t, tf};
 
 /// Narrow enough for four cards beside a terminal-width pane; more wrap to the next row.
 pub(super) const CARD_MIN_W: f32 = 220.0;
 /// The action row's height with a pick button, so #0's row (no pick) lines up with the others.
-pub(super) const ACTIONS_H: f32 = 44.0;
-/// Wide enough for "Branch" and "Commit" in English without wrapping.
-const FACT_LABEL_W: f32 = 56.0;
-
-pub(super) fn tone(l: Look) -> Tone {
-    match l {
-        Look::Success => Tone::Success,
-        Look::Caution => Tone::Caution,
-        Look::Plain => Tone::Text,
-        Look::Dim => Tone::Muted,
-    }
-}
+const ACTIONS_H: f32 = 44.0;
+/// More done-when lines than this push the figures off the screen.
+const CRITERIA_MOST: usize = 4;
+/// Of a check that did not pass, how much of its report a card shows.
+const REPORT_LINES: usize = 3;
+/// The versions not picked step back.
+const LEFT_OUT: f32 = 0.55;
 
 pub(super) fn muted(text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
     div()
@@ -41,101 +44,251 @@ pub(super) fn muted(text: impl Into<SharedString>, cx: &App) -> impl IntoElement
         .child(text.into())
 }
 
-pub(super) fn fact(label: &'static str, value: String, look: Look, cx: &App) -> impl IntoElement {
-    h_flex()
-        .gap_3()
-        .text_sm()
-        .child(
-            div()
-                .w(px(FACT_LABEL_W))
-                .flex_none()
-                .text_color(Tone::Muted.hsla(cx))
-                .child(label),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .truncate()
-                .text_color(tone(look).hsla(cx))
-                .child(value),
-        )
+/// Everything a card draws, for a variant and for #0 alike.
+pub(super) struct Card {
+    pub no: u32,
+    pub name: String,
+    pub tag: &'static str,
+    pub ring: Ring,
+    pub word: String,
+    pub look: Look,
+    pub diff: String,
+    pub criteria: Vec<String>,
+    pub report: Vec<String>,
+    pub meters: Vec<Meter>,
+    /// The three stages, while the race is on.
+    pub stages: Option<[Segment; 3]>,
+    /// Its changes can be read.
+    pub comparable: bool,
 }
 
-/// The verdict line: what the person decides on. A variant still at work says so instead.
-fn verdict(v: &Variant) -> (String, Look) {
-    if v.outcome == "running" || verifying(v) {
-        let (o, l) = outcome_label(v);
-        return (o.to_owned(), l);
+pub(super) struct Meter {
+    pub label: &'static str,
+    pub value: String,
+    pub look: Look,
+    pub filled: f32,
+}
+
+fn tone(l: Look) -> Tone {
+    match l {
+        Look::Success => Tone::Success,
+        Look::Caution => Tone::Caution,
+        Look::Plain => Tone::Text,
+        Look::Dim => Tone::Muted,
     }
-    let (text, look) = variant_verdict_label(v);
-    match look {
-        Look::Success => (format!("✓ {text}"), look),
-        Look::Dim => {
-            let (o, l) = outcome_label(v);
-            (o.to_owned(), l)
+}
+
+fn ring(s: Stage) -> Ring {
+    match s {
+        Stage::Waiting => Ring::Todo,
+        Stage::Working => Ring::Running,
+        Stage::Asking => Ring::NeedsYou,
+        Stage::Checking => Ring::Verifying,
+        Stage::Passed => Ring::Done,
+        Stage::Short => Ring::Failed,
+        Stage::Stopped => Ring::Stopped,
+    }
+}
+
+/// What a version is doing, or the verdict the person decides on.
+fn word(v: &Variant, s: Stage) -> (String, Look) {
+    match s {
+        Stage::Waiting => (t!("准备中", "Getting ready").into(), Look::Dim),
+        Stage::Working => match v.turns.filter(|n| *n > 0) {
+            Some(n) => (tf!("在做，第 {n} 轮", "At work, turn {n}"), Look::Plain),
+            None => (t!("在做", "At work").into(), Look::Plain),
+        },
+        Stage::Asking => (
+            t!("在等你回答", "Waits for your answer").into(),
+            Look::Plain,
+        ),
+        Stage::Checking => (t!("验收中", "Being checked").into(), Look::Plain),
+        Stage::Passed | Stage::Short | Stage::Stopped => {
+            let (text, look) = variant_verdict_label(v);
+            if look == Look::Dim {
+                let (o, l) = outcome_label(v);
+                (o.to_owned(), l)
+            } else {
+                (text, look)
+            }
         }
-        _ => (text, look),
     }
 }
 
-/// Cost, time, turns and changes, one per line.
-fn facts(v: &Variant, cost: String, cl: Look, cx: &App) -> impl IntoElement {
-    v_flex()
-        .gap_1()
-        .child(fact(t!("花费", "Cost"), cost, cl, cx))
-        .child(fact(
-            t!("用时", "Time"),
-            duration(v.duration_sec),
-            Look::Plain,
-            cx,
-        ))
-        .child(fact(
-            t!("轮数", "Turns"),
-            v.turns.map_or("—".into(), |x| x.to_string()),
-            Look::Plain,
-            cx,
-        ))
-        .child(fact(
-            t!("改动", "Diff"),
-            diff_label(v.diff.as_ref()),
-            Look::Plain,
-            cx,
-        ))
+/// At work, checked, result: a stage reached is filled, never a guess at how far along it is.
+fn stages(s: Stage) -> [Segment; 3] {
+    let (tone, reached) = match s {
+        Stage::Waiting => (Tone::Running, 0),
+        Stage::Working | Stage::Asking => (Tone::Running, 1),
+        Stage::Checking => (Tone::Running, 2),
+        Stage::Passed => (Tone::Success, 3),
+        Stage::Short => (Tone::Caution, 3),
+        Stage::Stopped => (Tone::Muted, 3),
+    };
+    [0, 1, 2].map(|i| Segment::new(tone, if i < reached { 1.0 } else { 0.0 }))
 }
 
-/// The verifier's check count when every verified variant has the same one.
-fn eval_total(t: &TrialView) -> Option<u32> {
-    let mut totals = t
-        .variants
-        .iter()
-        .filter_map(|v| v.verify.as_ref().and_then(|x| x.total));
-    let first = totals.next()?;
-    totals.all(|x| x == first).then_some(first)
-}
-
-impl TrialPage {
-    fn card(&self, t: &TrialView, v: &Variant, cx: &mut Context<Self>) -> impl IntoElement {
-        let n = v.variant;
-        let picked = t.picked_variant == Some(n);
-        let suggested = t.pickable() && best(t) == Some(n);
-        let ticked = self.state.compare.ticks().contains(&n);
-        let (verdict, vl) = verdict(v);
-        let (cost, cl) = cost_label(v);
-        let reason = v
+impl Card {
+    fn of(t: &TrialView, v: &Variant, lane: Lane, acceptance: &str) -> Self {
+        let (word, look) = word(v, lane.stage);
+        let (cost, cost_look) = cost_label(v);
+        let passed = lane.stage == Stage::Passed;
+        let total = v.verify.as_ref().and_then(|x| x.total);
+        // Short of the done-when, the counts do not say which line failed: the report does.
+        let criteria = if passed || lane.stage.live() {
+            criteria(acceptance, total)
+        } else {
+            Vec::new()
+        };
+        let report = v
             .verify
             .as_ref()
+            .filter(|_| !passed)
             .and_then(|x| x.summary.as_deref())
-            .and_then(summary_line);
-        let tag = if picked {
-            t!("★ 已选", "★ Picked")
-        } else if suggested {
-            t!("☆ 建议", "☆ Suggested")
+            .map(|s| report_lines(s, REPORT_LINES))
+            .unwrap_or_default();
+        let time = match lane.seconds {
+            Some(s) if lane.stage.live() => clock(s),
+            s => duration(s),
+        };
+        // Four cards in a row leave no room for both: the model's name matters more, and the
+        // headline says which one the star is about.
+        let narrow = t.variants.len() + usize::from(t.baseline.is_some()) > 3;
+        let tag = if t.picked_variant == Some(v.variant) {
+            if narrow {
+                "★"
+            } else {
+                t!("★ 已选", "★ Picked")
+            }
+        } else if t.state != "running" && t.picked_variant.is_none() && best(t) == Some(v.variant) {
+            if narrow {
+                "☆"
+            } else {
+                t!("☆ 最划算", "☆ Best value")
+            }
         } else {
             ""
         };
-        let can_pick = t.pickable();
-        let border = if picked || suggested {
+        Self {
+            no: v.variant,
+            name: format!("#{} {}", v.variant, model_effort(v)),
+            tag,
+            ring: ring(lane.stage),
+            word,
+            look,
+            diff: v
+                .diff
+                .as_ref()
+                .map_or_else(String::new, |d| diff_label(Some(d))),
+            criteria,
+            report,
+            meters: vec![
+                Meter {
+                    label: t!("花费", "Cost"),
+                    value: cost,
+                    look: cost_look,
+                    filled: lane.cost,
+                },
+                Meter {
+                    label: t!("用时", "Time"),
+                    value: time,
+                    look: Look::Plain,
+                    filled: lane.time,
+                },
+            ],
+            stages: (t.state == "running").then(|| stages(lane.stage)),
+            comparable: !lane.stage.live(),
+        }
+    }
+}
+
+fn criteria_rows(c: &Card, cx: &App) -> Vec<AnyElement> {
+    let done = c.ring == Ring::Done;
+    let shown = c.criteria.iter().take(CRITERIA_MOST).enumerate();
+    let mut rows: Vec<_> = shown
+        .map(|(i, line)| {
+            let ring = if done { Ring::Done } else { Ring::Todo };
+            let id = SharedString::from(format!("criterion-{}-{i}", c.no));
+            h_flex()
+                .gap_2()
+                .items_start()
+                .text_sm()
+                .child(
+                    div()
+                        .flex_none()
+                        .pt(px(3.0))
+                        .child(StatusRing::new(id, ring).size(px(12.0))),
+                )
+                .child(div().flex_1().min_w_0().line_clamp(2).child(line.clone()))
+                .into_any_element()
+        })
+        .collect();
+    let more = c.criteria.len().saturating_sub(CRITERIA_MOST);
+    if more > 0 {
+        rows.push(muted(tf!("还有 {more} 条", "{more} more"), cx).into_any_element());
+    }
+    rows
+}
+
+fn meter_row(no: u32, m: &Meter, cx: &App) -> impl IntoElement {
+    v_flex()
+        .gap_1()
+        .child(
+            h_flex()
+                .text_sm()
+                .child(
+                    div()
+                        .flex_1()
+                        .text_color(Tone::Muted.hsla(cx))
+                        .child(m.label),
+                )
+                .child(
+                    div()
+                        .text_color(tone(m.look).hsla(cx))
+                        .child(m.value.clone()),
+                ),
+        )
+        .child(meter(
+            SharedString::from(format!("meter-{no}-{}", m.label)),
+            Tone::Muted,
+            m.filled,
+        ))
+}
+
+impl TrialPage {
+    fn pick_button(&self, n: u32, best: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let id = SharedString::from(format!("pick-{n}"));
+        let label = t!("选这个", "Pick this");
+        // The suggested version's pick is the page's main action.
+        let b = if best {
+            parts::primary(id, label)
+        } else {
+            parts::secondary(id, label, cx)
+        };
+        b.compact()
+            .disabled(self.state.busy.is_some())
+            .on_click(cx.listener(move |p, _, _, cx| p.pick(n, cx)))
+    }
+
+    /// One version, drawn. `extra` is its own button at the right of the last row.
+    pub(super) fn card(
+        &self,
+        c: &Card,
+        extra: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let n = c.no;
+        let ticked = self.state.compare.ticks().contains(&n);
+        let figures: Vec<_> = c
+            .meters
+            .iter()
+            .map(|m| format!("{} {}", m.label, m.value))
+            .collect();
+        let said = format!("{} {} {}", c.name, c.word, figures.join(" "));
+        let border = if n == 0 {
+            // The plain border is too faint for the dashes to read as dashes.
+            Tone::Muted
+        } else if ticked || !c.tag.is_empty() {
             Tone::Text
         } else {
             Tone::Border
@@ -143,18 +296,16 @@ impl TrialPage {
         v_flex()
             .id(SharedString::from(format!("variant-{n}")))
             .test_support()
-            .aria_label(SharedString::from(format!(
-                "#{n} {} {verdict} {cost}",
-                model_effort(v)
-            )))
+            .aria_label(SharedString::from(said))
             .flex_1()
             .min_w(px(CARD_MIN_W))
             .gap_3()
             .p_4()
-            .rounded_lg()
+            .rounded_xl()
             .border_1()
+            .when(n == 0, Styled::border_dashed)
             .border_color(border.hsla(cx))
-            .when(ticked, |d| d.bg(Tone::Selected.hsla(cx)))
+            .when(n > 0, |d| d.bg(Tone::Surface.hsla(cx)))
             .child(
                 h_flex()
                     .gap_2()
@@ -164,55 +315,97 @@ impl TrialPage {
                             .min_w_0()
                             .truncate()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(format!("#{n} {}", model_effort(v))),
+                            .child(c.name.clone()),
                     )
-                    .child(div().flex_none().child(muted(tag, cx))),
+                    .child(div().flex_none().text_sm().child(c.tag)),
             )
             .child(
-                div()
-                    .text_lg()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(tone(vl).hsla(cx))
-                    .child(verdict),
+                h_flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .items_center()
+                    .child(StatusRing::new(
+                        SharedString::from(format!("ring-{n}")),
+                        c.ring,
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_color(tone(c.look).hsla(cx))
+                            .child(c.word.clone()),
+                    )
+                    .child(muted(c.diff.clone(), cx)),
             )
-            .children(reason.map(|r| muted(r, cx).into_any_element()))
-            .child(facts(v, cost, cl, cx))
+            .children(
+                c.stages
+                    .map(|s| segments(SharedString::from(format!("stages-{n}")), s, px(4.0))),
+            )
+            .children(criteria_rows(c, cx))
+            .children(
+                c.report
+                    .iter()
+                    .map(|r| muted(r.clone(), cx).into_any_element()),
+            )
             .child(div().flex_1())
+            .children(
+                c.meters
+                    .iter()
+                    .map(|m| meter_row(n, m, cx).into_any_element()),
+            )
             .child(
                 h_flex()
                     .gap_2()
                     .items_center()
                     .min_h(px(ACTIONS_H))
-                    .pt_3()
-                    .border_t_1()
-                    .border_color(Tone::Border.hsla(cx))
-                    .child(
-                        Checkbox::new(SharedString::from(format!("diff-{n}")))
-                            .label(t!("对比", "Compare"))
-                            .checked(ticked)
-                            .on_click(cx.listener(move |p, _: &bool, _, cx| {
-                                p.act(cx, |s| s.compare(n));
-                            })),
-                    )
-                    .child(div().flex_1())
-                    .when(can_pick, |d| {
-                        // The suggested variant's pick is the area's main action.
-                        let (id, label) = (
-                            SharedString::from(format!("pick-{n}")),
-                            t!("选这个", "Pick this"),
-                        );
-                        let b = if suggested {
-                            parts::primary(id, label)
-                        } else {
-                            parts::secondary(id, label, cx)
-                        };
+                    .when(c.comparable, |d| {
                         d.child(
-                            b.compact()
-                                .disabled(self.state.busy.is_some())
-                                .on_click(cx.listener(move |p, _, w, cx| p.start_pick(n, w, cx))),
+                            Checkbox::new(SharedString::from(format!("diff-{n}")))
+                                .label(t!("对比", "Compare"))
+                                .checked(ticked)
+                                .on_click(cx.listener(move |p, _: &bool, _, cx| {
+                                    p.act(cx, |s| s.compare(n));
+                                })),
                         )
-                    }),
+                    })
+                    .child(div().flex_1())
+                    .children(extra),
             )
+    }
+
+    fn variant_card(
+        &self,
+        t: &TrialView,
+        v: &Variant,
+        lane: Lane,
+        acceptance: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let n = v.variant;
+        let card = Card::of(t, v, lane, acceptance);
+        let extra = if lane.stage == Stage::Asking {
+            let b = parts::primary(
+                SharedString::from(format!("answer-{n}")),
+                t!("去回答", "Answer it"),
+            );
+            Some(
+                b.compact()
+                    .on_click(|_, _, cx| nav::go(Route::NeedsYou, cx))
+                    .into_any_element(),
+            )
+        } else {
+            t.pickable().then(|| {
+                self.pick_button(n, best(t) == Some(n), cx)
+                    .into_any_element()
+            })
+        };
+        let left_out = t.picked_variant.is_some_and(|p| p != n);
+        div()
+            .flex()
+            .flex_1()
+            .min_w(px(CARD_MIN_W))
+            .when(left_out, |d| d.opacity(LEFT_OUT))
+            .child(self.card(&card, extra, cx))
+            .into_any_element()
     }
 
     /// The cards and what the comparison ticks do.
@@ -231,21 +424,28 @@ impl TrialPage {
                 "A third tick replaces the first one."
             ),
         };
-        let base = t
-            .baseline
-            .as_ref()
-            .map(|b| self.baseline_card(b, eval_total(t), cx).into_any_element());
-        let cards: Vec<_> = base
-            .into_iter()
-            .chain(
-                t.variants
-                    .iter()
-                    .map(|v| self.card(t, v, cx).into_any_element()),
-            )
-            .collect();
+        let node = t.baseline.as_ref().and(self.node(cx));
+        let own_cost = node.map(|n| n.badges.own_cost_usd).filter(|c| *c > 0.0);
+        let acceptance = self.node(cx).map(|n| n.acceptance.clone());
+        let acceptance = acceptance.unwrap_or_default();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|d| i64::try_from(d.as_secs()).ok())
+            .unwrap_or(0);
+        let lanes = lanes(t, &self.state.runs, own_cost, now);
+        let mut cards = Vec::new();
+        if let Some(b) = &t.baseline {
+            let own = super::baseline::card(t, b, own_cost, &acceptance);
+            cards.push(self.card(&own, None, cx).into_any_element());
+        }
+        for (v, lane) in t.variants.iter().zip(lanes) {
+            cards.push(self.variant_card(t, v, lane, &acceptance, cx));
+        }
+        let live = t.state == "running";
         v_flex()
             .gap_3()
             .child(h_flex().flex_wrap().gap_3().items_stretch().children(cards))
-            .child(muted(compare_hint, cx))
+            .when(!live, |d| d.child(muted(compare_hint, cx)))
     }
 }

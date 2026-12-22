@@ -1,9 +1,8 @@
 //! Drawing the 评测 tab: the outcome and its actions first, then the versions side by side, the
-//! pick box and the comparison. Only a passed verdict is green; partial, failed and over-cap read
+//! comparison. Only a passed verdict is green; partial, failed and over-cap read
 //! as caution; nothing here is the needs-you red.
 
 use gpui_kit::base::Disableable as _;
-use gpui_kit::component::input::Input;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -58,7 +57,15 @@ impl TrialPage {
     }
 
     fn head(&self, t: &TrialView, cx: &mut Context<Self>) -> impl IntoElement {
-        let h = head::of(t, self.task_status(cx));
+        let mut h = head::of(t, self.task_status(cx));
+        let picked = |t: &TrialView| t.picked_variant.is_some();
+        if picked(t) && !self.state.shown.as_ref().is_some_and(picked) {
+            h.why = t!(
+                "撤销的时间过了，任务就用这一份改动。",
+                "Once Undo is gone, the task uses this version."
+            )
+            .into();
+        }
         // The check is paid from the budget too, but no version's own cap covers it.
         let money = tf!(
             "预算 {} · 已花 {}，验收也算在内",
@@ -100,17 +107,15 @@ impl TrialPage {
     }
 
     fn stop_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let label = if self.state.stop_armed() {
-            t!("再按一次确认停止", "Press again to confirm stop")
+        let stopping = self.state.stopping();
+        let label = if stopping {
+            t!("正在停…", "Stopping…")
         } else {
             t!("停止评测", "Stop eval")
         };
         parts::secondary("trial-stop", label, cx)
-            .disabled(self.state.busy.is_some())
-            .on_click(cx.listener(|p, _, _, cx| {
-                let reqs = p.state.stop();
-                p.send(reqs, cx);
-            }))
+            .disabled(stopping || self.state.busy.is_some())
+            .on_click(cx.listener(|p, _, _, cx| p.stop(cx)))
     }
 
     /// None of the versions will do: the task starts the way it would have without an eval.
@@ -144,60 +149,19 @@ impl TrialPage {
         })
     }
 
-    fn pick_box(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let n = self.state.picking.as_ref()?.variant;
-        Some(
-            parts::card(cx)
-                .child(muted(
-                    t!(
-                        "选了就用这一份改动完成任务，照平常那样交付；其他几份的文件会清理。",
-                        "The task is finished with this version and delivered as usual; the other versions' files are cleaned up."
-                    ),
-                    cx,
-                ))
-                .child(
-                    h_flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .child(div().child(tf!("选 #{n}，理由：", "Pick #{n}, reason:")))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(240.0))
-                                .child(Input::new(&self.reason)),
-                        )
-                        .child(
-                            parts::primary("pick-confirm", t!("确定选它", "Pick it"))
-                                .disabled(self.state.busy.is_some())
-                                .on_click(cx.listener(|p, _, _, cx| p.confirm_pick(cx))),
-                        )
-                        .child(
-                            parts::secondary("pick-cancel", t!("取消", "Cancel"), cx).on_click(
-                                cx.listener(|p, _, _, cx| {
-                                    p.state.picking = None;
-                                    cx.notify();
-                                }),
-                            ),
-                        ),
-                )
-                .into_any_element(),
-        )
-    }
-
     fn body(&self, cx: &mut Context<Self>) -> AnyElement {
         let s = &self.state;
         if let Some(e) = &s.failed {
             return muted(tf!("读不了评测：{e}", "Cannot read the eval: {e}"), cx)
                 .into_any_element();
         }
-        if let Some(t) = s.shown.clone() {
+        if let Some(t) = s.on_screen() {
             return v_flex()
                 .gap_4()
                 .child(self.head(&t, cx))
                 .when(self.custom, |d| d.child(self.choose(cx)))
                 .child(self.cards(&t, cx))
                 .children(self.none_row(&t, cx))
-                .children(self.pick_box(cx))
                 .children(super::diffview::render(self, cx))
                 .into_any_element();
         }
@@ -239,6 +203,7 @@ impl Render for TrialPage {
             let d = self.data(cx).clone();
             return page.child(self.leaves(&d, cx));
         }
+        self.tick(cx);
         // A launch that starts by itself has nothing to ask, unless it was refused.
         let launch = self.state.launch.clone().filter(|l| !l.go);
         let busy = self.state.busy;

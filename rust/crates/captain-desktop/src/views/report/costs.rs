@@ -7,9 +7,63 @@ use std::collections::BTreeMap;
 use super::model::{Report, Run, role_name};
 use crate::{t, tf};
 
+/// What a stretch of money went on, in the order the bars draw it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Part {
+    Startup,
+    Rewarm,
+    PlanCheck,
+    Reread,
+    Work,
+}
+
+impl Part {
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Startup => t!("启动会话", "Starting sessions"),
+            Self::Rewarm => t!("缓存过期重写", "Cache written again"),
+            Self::PlanCheck => t!("计划检查", "Plan checks"),
+            Self::Reread => t!("重读启动内容", "Opening prompt read again"),
+            Self::Work => t!("干活和输出", "Work and output"),
+        }
+    }
+}
+
+fn reread(x: &Run) -> f64 {
+    let parts = x.context.iter().flat_map(|c| &c.parts);
+    parts.filter_map(|p| p.carry_usd).sum()
+}
+
+/// One run's money by part, parts that cost nothing left out. A daemon older than 1.34.0 gives no
+/// detail: all of it is work then.
+#[must_use]
+pub fn run_parts(x: &Run) -> Vec<(Part, f64)> {
+    let whole = x.totals.cost_usd.max(0.0);
+    let startup = x.startup.as_ref().and_then(|s| s.cost_usd).unwrap_or(0.0);
+    let rewarm = x.rewarm.as_ref().and_then(|s| s.cost_usd).unwrap_or(0.0);
+    let mut left = whole;
+    let mut out = Vec::new();
+    for (part, usd) in [
+        (Part::Startup, startup),
+        (Part::Rewarm, rewarm),
+        (Part::Reread, reread(x)),
+        (Part::Work, f64::INFINITY),
+    ] {
+        // The parts are estimates: together they never take more than the run cost.
+        let usd = usd.clamp(0.0, left);
+        left -= usd;
+        if usd > 0.0 {
+            out.push((part, usd));
+        }
+    }
+    out
+}
+
 /// One slice of the money bar.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Slice {
+    pub part: Part,
     pub label: String,
     pub usd: f64,
     pub frac: f64,
@@ -62,13 +116,7 @@ pub fn breakdown(r: &Report) -> Vec<Slice> {
         });
     #[allow(clippy::cast_precision_loss)]
     let cached = pct(frac(hit as f64, sent as f64));
-    let again: f64 = r
-        .runs
-        .iter()
-        .filter_map(|x| x.context.as_ref())
-        .flat_map(|c| &c.parts)
-        .filter_map(|p| p.carry_usd)
-        .sum();
+    let again: f64 = r.runs.iter().map(reread).sum();
     let calls: u64 = r
         .runs
         .iter()
@@ -76,7 +124,8 @@ pub fn breakdown(r: &Report) -> Vec<Slice> {
         .map(|w| w.calls)
         .sum();
     let mut out = vec![Slice {
-        label: t!("启动会话", "Starting sessions").into(),
+        part: Part::Startup,
+        label: Part::Startup.name().into(),
         usd: startup,
         frac: frac(startup, whole),
         note: tf!(
@@ -86,7 +135,8 @@ pub fn breakdown(r: &Report) -> Vec<Slice> {
     }];
     if rewarm > 0.0 {
         out.push(Slice {
-            label: t!("缓存过期重写", "Cache written again").into(),
+            part: Part::Rewarm,
+            label: Part::Rewarm.name().into(),
             usd: rewarm,
             frac: frac(rewarm, whole),
             note: tf!(
@@ -97,7 +147,8 @@ pub fn breakdown(r: &Report) -> Vec<Slice> {
     }
     if plan > 0.0 {
         out.push(Slice {
-            label: t!("计划检查", "Plan checks").into(),
+            part: Part::PlanCheck,
+            label: Part::PlanCheck.name().into(),
             usd: plan,
             frac: frac(plan, whole),
             note: t!("动工前检查计划", "Checking the plan before work").into(),
@@ -105,7 +156,8 @@ pub fn breakdown(r: &Report) -> Vec<Slice> {
     }
     if again > 0.0 {
         out.push(Slice {
-            label: t!("重读启动内容", "Opening prompt read again").into(),
+            part: Part::Reread,
+            label: Part::Reread.name().into(),
             usd: again,
             frac: frac(again, whole),
             note: t!(
@@ -117,7 +169,8 @@ pub fn breakdown(r: &Report) -> Vec<Slice> {
     }
     let rest = (whole - startup - rewarm - plan - again).max(0.0);
     out.push(Slice {
-        label: t!("干活和输出", "Work and output").into(),
+        part: Part::Work,
+        label: Part::Work.name().into(),
         usd: rest,
         frac: frac(rest, whole),
         note: t!(

@@ -5,13 +5,14 @@ use gpui_kit::component::input::Textarea;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, FontWeight, KeyDownEvent, MouseButton, SharedString, TestSupportExt as _,
-    Window, div, px,
+    AnyElement, App, FontWeight, KeyDownEvent, MouseButton, Pixels, SharedString,
+    TestSupportExt as _, Window, canvas, div, px,
 };
 use serde_json::json;
 
 use super::notes::{Notes, Writing, diff_side};
-use super::review::{Drafts, Spot, Thread, place};
+use super::place::place;
+use super::review::{Drafts, Spot, Thread};
 use crate::app::nav;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
@@ -22,6 +23,8 @@ use crate::{t, tf};
 const NEW: &str = "new";
 const DRAFT: &str = "draft:";
 const THREAD: &str = "thread:";
+/// From the box to the card's outer edge, and a little air.
+const CARD_EDGE: Pixels = px(20.);
 
 impl Notes {
     /// Where each comment of the shown file goes. Those whose lines are gone go under the file's
@@ -42,18 +45,18 @@ impl Notes {
         let mut out = Vec::new();
         for t in &self.threads {
             if let Some(at) = t.code.as_ref().filter(|at| at.path == path) {
-                let line = place(diff, at, &t.quote);
+                let line = place(diff, at, &t.quote, &t.near);
                 out.push(mark(format!("{THREAD}{}", t.id), at, line));
             }
         }
         for d in self.drafts(cx).iter().filter(|d| d.at.path == path) {
-            let line = place(diff, &d.at, &d.quote);
+            let line = place(diff, &d.at, &d.quote, &d.near);
             out.push(mark(format!("{DRAFT}{}", d.id), &d.at, line));
         }
-        if let Some(Writing::New(at, quote)) = &self.writing
+        if let Some(Writing::New(at, quote, near)) = &self.writing
             && at.path == path
         {
-            out.push(mark(NEW.into(), at, place(diff, at, quote)));
+            out.push(mark(NEW.into(), at, place(diff, at, quote, near)));
         }
         out
     }
@@ -82,8 +85,24 @@ impl Notes {
         let Some(body) = body else {
             return div().into_any_element();
         };
+        let seen = (!placed).then(|| (self.header_cards.clone(), id.to_owned()));
         div()
+            .relative()
             .w_full()
+            .children(seen.map(|(seen, id)| {
+                canvas(
+                    move |bounds, window, _| {
+                        // Under the file's own bar, which stays on top of the list.
+                        let top = window.content_mask().bounds.top() + CARD_EDGE;
+                        if bounds.bottom() > top {
+                            seen.borrow_mut().insert(id);
+                        }
+                    },
+                    |_, (), _, _| (),
+                )
+                .absolute()
+                .size_full()
+            }))
             .font_family(cx.theme().font_family.clone())
             // A press in a card is not one on the diff, which would start selecting lines.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -111,7 +130,9 @@ impl Notes {
         } else {
             self.send_label(false, cx)
         };
+        let reveal = self.reveal.clone();
         v_flex()
+            .relative()
             .w_full()
             .gap_2()
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
@@ -145,6 +166,20 @@ impl Notes {
                         parts::secondary("code-note-cancel", t!("取消", "Cancel"), cx)
                             .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
                     ),
+            )
+            // Opened at the window's lower edge, its buttons would be out of sight. Last, as the text
+            // asks for its own line and the list hears the last one.
+            .child(
+                canvas(
+                    move |bounds, window, _| {
+                        if reveal.replace(false) {
+                            window.request_autoscroll(bounds.dilate(CARD_EDGE));
+                        }
+                    },
+                    |_, (), _, _| (),
+                )
+                .absolute()
+                .size_full(),
             )
     }
 

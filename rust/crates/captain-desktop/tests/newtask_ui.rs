@@ -76,3 +76,40 @@ fn without_a_plan_and_from_the_keyboard(cx: &mut TestAppContext) {
         )]
     );
 }
+
+#[gpui_kit::test]
+fn a_pasted_picture_goes_with_the_words(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let app = support::open(cx, support::sample());
+    app.go(cx, Route::NewTask);
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::new(8, 8)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let picture = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, png.into_inner());
+    cx.update(|cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_image(&picture)));
+    app.window(cx, |w, cx| {
+        w.dispatch_action(Box::new(gpui_kit::base::input::Paste), cx);
+    });
+    cx.run_until_parked();
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("captain-image-0").label(), Some("图片 image"));
+    });
+    // A picture alone does not say what to do.
+    app.window(cx, |w, cx| w.click("new-task-submit", cx));
+    assert!(sent(&app, cx).is_empty());
+    app.window(cx, |w, cx| {
+        assert!(w.try_find("new-task-empty").is_some());
+        w.click("new-task-description", cx);
+        w.input("照这个改", cx);
+        w.press("secondary-enter", cx);
+    });
+    app.window(cx, |_, _| {});
+    let text = sent(&app, cx)[0].1["text"].as_str().unwrap().to_owned();
+    assert!(
+        text.starts_with("新任务，先做计划：\n\n照这个改\n\n![image]("),
+        "{text}"
+    );
+    app.go(cx, Route::NewTask);
+    app.window(cx, |w, _| assert!(w.try_find("captain-image-0").is_none()));
+}

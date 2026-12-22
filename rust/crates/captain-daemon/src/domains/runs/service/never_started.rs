@@ -44,7 +44,7 @@ impl Runs {
             from,
             note: Some(RESUME_NOTE_LOSSY.to_owned()),
         });
-        let left = self.left_unread(run).await;
+        let left = self.left_unread(run, false).await;
         match self.prepare(req, "system", None).await {
             Ok(prepared) => {
                 let next = prepared.run.clone();

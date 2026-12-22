@@ -461,10 +461,14 @@ impl Code {
         let Some(rec) = self.store.query(|c| c.worktree_for_task(task_id))? else {
             return Ok(none(repo, "no worktree yet: the task has not run".into()));
         };
-        if let Some(head) = &rec.merged_sha
-            && !self.moved_on(repo, &rec, head).await?
-        {
-            let (base, head, files, note) = self.merged_files(repo, &rec, head).await?;
+        let merged = match (self.landing(repo, &rec).await?, &rec.merged_sha) {
+            (Some(now), _) => Some(now),
+            (None, Some(head)) if !self.moved_on(repo, &rec, head).await? => {
+                Some(self.merged_files(repo, &rec, head).await?)
+            }
+            _ => None,
+        };
+        if let Some((base, head, files, note)) = merged {
             return Ok(Computed {
                 view: DiffView::Merged,
                 cwd: repo.to_owned(),
@@ -531,13 +535,17 @@ impl Code {
         let own = self.store.query(|c| c.worktree_for_task(task_id))?;
         let mut whole: Option<Computed> = None;
         if let Some(own) = &own {
-            if let (Some(head), false) = (&own.merged_sha, direct)
-                && !self.branch_moved_on(repo, own, head).await?
-            {
+            let merged = match (self.landing(repo, own).await?, &own.merged_sha) {
+                (Some(now), _) => Some(now),
                 // Merged into its own parent: the branch now sits on the parent's, so a
                 // fork-point diff is empty. Its merge commit holds the whole subtree's work, as
                 // for a merged leaf.
-                let (base, head, files, note) = self.merged_files(repo, own, head).await?;
+                (None, Some(head)) if !direct && !self.branch_moved_on(repo, own, head).await? => {
+                    Some(self.merged_files(repo, own, head).await?)
+                }
+                _ => None,
+            };
+            if let Some((base, head, files, note)) = merged {
                 whole = Some(Computed {
                     view: DiffView::Tree,
                     cwd: repo.to_owned(),

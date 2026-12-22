@@ -2,15 +2,18 @@
 //! app's [`Store`], and feeds each answer back. Trial events are task events: when the store has
 //! seen more of them, the tab reads its list again.
 
+use std::time::Duration;
+
 use captain_client::CallOptions;
 use gpui_kit::component::input::InputState;
-use gpui_kit::{AppContext as _, Context, Entity, Subscription, Window};
+use gpui_kit::{App, AppContext as _, Context, Entity, Subscription, Task, WeakEntity, Window};
 
 use super::req::Req;
 use super::state::{Notice, TrialState};
+use crate::app::strip;
 use crate::store::Store;
-use crate::t;
-use crate::views::problem::was_offline;
+use crate::views::problem::{self, was_offline};
+use crate::{t, tf};
 
 /// Task and run events seen by the store: trial events count as task events.
 pub(crate) fn moves(store: &Entity<Store>, cx: &gpui_kit::App) -> u64 {
@@ -28,9 +31,10 @@ pub struct TrialPage {
     pub(super) title: String,
     /// The custom-variants form is open.
     pub(super) custom: bool,
-    pub(super) reason: Entity<InputState>,
     pub(super) variants: Entity<InputState>,
     pub(super) budget: Entity<InputState>,
+    /// The race's clock is due to tick.
+    ticking: bool,
     pub(super) diff_ui: super::diffview::DiffUi,
 }
 
@@ -64,14 +68,6 @@ impl TrialPage {
             _watch: watch,
             title: String::new(),
             custom: false,
-            reason: input(
-                t!(
-                    "为什么选它（进任务日志）",
-                    "Why this one (goes to the task log)"
-                ),
-                window,
-                cx,
-            ),
             variants: input(
                 t!(
                     "opus:high, sonnet:medium（最多 4 个）",
@@ -85,12 +81,18 @@ impl TrialPage {
                 window,
                 cx,
             ),
+            ticking: false,
             diff_ui: super::diffview::DiffUi::default(),
         }
     }
 
     pub(super) fn data<'a>(&self, cx: &'a gpui_kit::App) -> &'a crate::store::model::Data {
         self.store.read(cx).data()
+    }
+
+    /// The task on the page, as the store has it.
+    pub(super) fn node<'a>(&self, cx: &'a gpui_kit::App) -> Option<&'a crate::store::model::Node> {
+        self.data(cx).node(self.state.task.as_deref()?)
     }
 
     #[must_use]
@@ -124,6 +126,28 @@ impl TrialPage {
         self.send(reqs, cx);
     }
 
+    /// Keeps the clocks of a running eval going, a second at a time. Called as the page is drawn:
+    /// off screen nothing draws it, so nothing ticks.
+    pub(super) fn tick(&mut self, cx: &mut Context<Self>) {
+        let running = self
+            .state
+            .shown
+            .as_ref()
+            .is_some_and(|t| t.state == "running");
+        if self.ticking || !running {
+            return;
+        }
+        self.ticking = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let _ = this.update(cx, |page, cx| {
+                page.ticking = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn send(&mut self, reqs: Vec<Req>, cx: &mut Context<Self>) {
         for req in reqs {
             if let Some(b) = req.busy() {
@@ -152,7 +176,7 @@ impl TrialPage {
         cx.notify();
     }
 
-    /// Runs an action on the state and sends what it asks for; any action disarms a stop.
+    /// Runs an action on the state and sends what it asks for.
     pub(super) fn act(
         &mut self,
         cx: &mut Context<Self>,
@@ -164,29 +188,41 @@ impl TrialPage {
         self.send(reqs, cx);
     }
 
-    pub(super) fn confirm_pick(&mut self, cx: &mut Context<Self>) {
-        let reason = self.reason.read(cx).value().to_string();
-        match self.state.pick(&reason) {
-            Ok(req) => {
-                // The reason stays in its box: a pick that fails opens it again.
-                self.state.picking = None;
-                self.send(vec![req], cx);
-            }
-            Err(e) => {
-                self.state.notice = Some(Notice::Error(e));
-                cx.notify();
-            }
+    /// One press picks: the merge and the clean-up cannot be taken back, so they wait for 撤销.
+    pub(super) fn pick(&mut self, variant: u32, cx: &mut Context<Self>) {
+        if let Some(req) = self.state.pick(variant) {
+            let said = tf!(
+                "已选 #{variant}，其他几份的文件会清理",
+                "Picked #{variant}; the other versions' files will be cleaned up"
+            );
+            self.hold(said, req, cx);
         }
     }
 
-    pub(super) fn start_pick(&mut self, variant: u32, window: &mut Window, cx: &mut Context<Self>) {
-        self.state.disarm();
-        if !self.state.start_pick(variant) {
-            return;
+    pub(super) fn stop(&mut self, cx: &mut Context<Self>) {
+        if let Some(req) = self.state.stop() {
+            let said = t!(
+                "停止评测，已经花的钱不退",
+                "Stopping the eval; what was spent is spent"
+            );
+            self.hold(said.to_owned(), req, cx);
         }
-        let initial = self.state.suggested_reason(variant);
-        self.reason
-            .update(cx, |i, cx| i.set_value(initial, window, cx));
+    }
+
+    fn hold(&mut self, said: String, req: Req, cx: &mut Context<Self>) {
+        self.state.notice = None;
+        let (page, undone, back) = (cx.weak_entity(), cx.weak_entity(), req.clone());
+        let store = self.store.clone();
+        let act = move |cx: &mut App| send_held(&store, page, req, cx);
+        let undo = move |cx: &mut App| {
+            let _ = undone.update(cx, |p, cx| {
+                p.state.let_go(&back);
+                cx.notify();
+            });
+        };
+        // What the strip held before goes out now and may be this page's own: not while the page
+        // is being updated.
+        cx.defer(move |cx| strip::hold(said, act, undo, cx));
         cx.notify();
     }
 
@@ -211,4 +247,42 @@ impl TrialPage {
             }
         }
     }
+}
+
+/// Sends a held pick or stop. The page may show something else by now, or be gone: the call goes
+/// out all the same, and a refusal is said on the strip.
+fn send_held(
+    store: &Entity<Store>,
+    page: WeakEntity<TrialPage>,
+    req: Req,
+    cx: &mut App,
+) -> Task<()> {
+    let _ = page.update(cx, |p, cx| {
+        if p.state.holds(&req) {
+            p.state.busy = req.busy();
+            cx.notify();
+        }
+    });
+    let opts = CallOptions {
+        confirmed: req.confirmed(),
+        ..CallOptions::default()
+    };
+    let call = store.read(cx).call(req.method(), &req.params(), &opts, cx);
+    cx.spawn(async move |cx| {
+        let result = call.await;
+        if let Err(e) = &result {
+            let why = problem::reason(e);
+            let said = if matches!(req, Req::Stop { .. }) {
+                tf!("评测没停下来：{why}", "The eval was not stopped: {why}")
+            } else {
+                tf!("没选成：{why}", "The pick did not go through: {why}")
+            };
+            cx.update(|cx| strip::failed(said, cx));
+        }
+        let _ = page.update(cx, |p, cx| {
+            let next = p.state.reply(&req, result);
+            p.sync_diff(cx);
+            p.send(next, cx);
+        });
+    })
 }

@@ -146,10 +146,28 @@ fn hints_name_the_subtask_not_the_root() {
     assert_eq!(h[0].saving.as_deref(), Some("约可省 6m20s"));
     assert_eq!(h[1].text, "等你用了 2 分钟");
     assert_eq!(h[1].saving, None);
+    assert_eq!((h[0].lead, h[1].lead), ("可以更快：", "留意："));
     // A message that names the task itself is not given the name again.
     let mut r = parsed();
     r.hints[0].message = "「改 CSS」先后跑了 2 个 agent".into();
     assert_eq!(hints(&r)[0].text, "「改 CSS」先后跑了 2 个 agent");
+}
+
+#[test]
+fn context_nobody_used_is_a_hint_once_it_costs_enough() {
+    let with = |unused: f64| {
+        let mut v = report();
+        v["runs"][0]["totals"] = json!({"costUsd": 1.0});
+        v["runs"][0]["context"] = json!({"tokens": 9, "unusedUsd": unused});
+        hints(&Report::parse(&v).unwrap())
+    };
+    assert_eq!(with(0.01).len(), 2);
+    let h = with(0.2);
+    // After the daemon's warning, before its note.
+    assert_eq!(
+        h[1].text,
+        "启动时带上、后来没用到的内容花了 ~$0.20，占 20%。"
+    );
 }
 
 #[test]

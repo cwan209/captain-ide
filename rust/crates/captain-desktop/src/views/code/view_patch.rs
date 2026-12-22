@@ -40,10 +40,13 @@ impl CodeView {
             if **q == *text {
                 return;
             }
+            // The first line is at the top too when the person went past the cards over it.
+            let over = self.marks.2.iter().filter(|m| m.position().is_none());
+            let past = over.count() > self.notes.read(cx).header_cards.borrow().len();
             top = state
                 .read(cx)
                 .top_visible_line(DiffSide::Modified)
-                .filter(|l| u32::try_from(l.line()).is_ok_and(|n| n > first_line(q)));
+                .filter(|l| past || u32::try_from(l.line()).is_ok_and(|n| n > first_line(q)));
         }
         let kept = self
             .built
@@ -56,6 +59,10 @@ impl CodeView {
         } else {
             match DiffFile::parse_with(&text, DiffParseOptions::new().truncated_hunks(cut)) {
                 Ok(files) => {
+                    if top.is_none() {
+                        // Starts at its top again: not without the comment being written.
+                        self.notes.read(cx).reveal();
+                    }
                     let files = with_languages(files);
                     cx.new(|cx| {
                         let mut s = DiffState::new(files, cx).with_mode(mode);
