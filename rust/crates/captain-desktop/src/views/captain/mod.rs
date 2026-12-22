@@ -1,6 +1,7 @@
 //! The Captain panel on the right: Captain's real terminal (line T's pane, direct input), an input
 //! box under it, and a title with its state, model, context and today's spend.
 
+pub mod attach;
 pub mod chat;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod recall;
@@ -8,6 +9,8 @@ pub mod rich;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod run_block;
 pub mod title;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod tray;
 pub mod trust;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
