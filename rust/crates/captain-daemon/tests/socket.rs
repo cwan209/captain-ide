@@ -164,6 +164,69 @@ impl Running {
     }
 }
 
+/// A run that is live until the test ends it.
+struct OneRun(std::sync::atomic::AtomicBool);
+
+impl captain_daemon::caller::RunTokens for OneRun {
+    fn verify(&self, run_id: &str, token: &str) -> Option<captain_daemon::CallerRun> {
+        (self.may_act(run_id) && token == RUN_TOKEN).then(|| captain_daemon::CallerRun {
+            id: RUN.into(),
+            role: captain_protocol::Role::Worker,
+            task_id: None,
+            trial_id: None,
+        })
+    }
+    fn may_act(&self, run_id: &str) -> bool {
+        run_id == RUN && self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl captain_daemon::RunRegistry for OneRun {
+    fn live_count(&self) -> usize {
+        0
+    }
+}
+
+#[tokio::test]
+async fn an_open_connection_ends_with_its_credential() {
+    let run = Arc::new(OneRun(true.into()));
+    let plugged = Arc::clone(&run);
+    let d = start(move |rt, _| {
+        rt.plug_runs(plugged as Arc<dyn captain_daemon::RunRegistry>)
+            .unwrap();
+    })
+    .await;
+    let (token, bearer) = d.rt.tokens.create(captain_daemon::tokens::NewToken {
+        label: "x".into(),
+        scope: None,
+        writes: true,
+        ttl_ms: 600_000,
+    });
+    let secret = bearer.split_once('.').unwrap().1;
+    let mut outside = Client::connect(&d.socket).await;
+    outside
+        .hello(Some(
+            json!({ "kind": "token", "id": token.id, "secret": secret }),
+        ))
+        .await;
+    let mut agent = Client::connect(&d.socket).await;
+    agent
+        .hello(Some(
+            json!({ "kind": "run", "runId": RUN, "token": RUN_TOKEN }),
+        ))
+        .await;
+    for c in [&mut outside, &mut agent] {
+        assert_eq!(c.call("system.whoami", json!({})).await["ok"], true);
+    }
+    d.rt.tokens.revoke(&token.id);
+    run.0.store(false, std::sync::atomic::Ordering::SeqCst);
+    for c in [&mut outside, &mut agent] {
+        let r = c.call("system.whoami", json!({})).await;
+        assert_eq!(r["error"]["code"], "forbidden", "{r}");
+    }
+    d.stop().await;
+}
+
 #[tokio::test]
 async fn status_whoami_and_errors() {
     let d = start(|_, _| {}).await;
@@ -276,6 +339,9 @@ impl captain_daemon::caller::RunTokens for OneTerminal {
             task_id: None,
             trial_id: None,
         })
+    }
+    fn may_act(&self, run_id: &str) -> bool {
+        run_id == RUN
     }
 }
 
