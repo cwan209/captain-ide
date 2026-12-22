@@ -356,14 +356,15 @@ const fn is_open(i: TaskIntent) -> bool {
 
 /// A done task can't hold open work (#254: a subtask reopened under a done tree sat ⚪ forever, the
 /// root stayed ✅ and nothing scheduled it). Reopening or adding work under it reopens each done
-/// ancestor, so its leader and the scheduler pick the tree up again. Cancelled ones stay: someone
-/// decided against that work.
-fn reopen_done_ancestors(tx: &mut Tx<'_>, task: &Task) -> Result<()> {
+/// ancestor, so its leader and the scheduler pick the tree up again. So does one being verified: its
+/// check is of work that is not all there yet, and passing would land the tree without the new
+/// subtask (exploratory X1, 12/22). Cancelled ones stay: someone decided against that work.
+fn reopen_ancestors(tx: &mut Tx<'_>, task: &Task) -> Result<()> {
     let mut at = task.parent_id.clone();
     while let Some(id) = at.take() {
         let before = load_task(tx.conn, &id)?;
         at.clone_from(&before.parent_id);
-        if before.intent != TaskIntent::Done {
+        if !matches!(before.intent, TaskIntent::Done | TaskIntent::Verify) {
             continue;
         }
         let after = Task {
@@ -373,6 +374,17 @@ fn reopen_done_ancestors(tx: &mut Tx<'_>, task: &Task) -> Result<()> {
             ..before.clone()
         };
         write_change(tx, "task.updated", &before, &after)?;
+    }
+    Ok(())
+}
+
+/// Work that just became live (approved, or back from the archive) reopens what is above it.
+fn reopen_above(tx: &mut Tx<'_>, ids: &[String]) -> Result<()> {
+    for id in ids {
+        let task = load_task(tx.conn, id)?;
+        if is_open(task.intent) && task.phase == TaskPhase::Approved {
+            reopen_ancestors(tx, &task)?;
+        }
     }
     Ok(())
 }
@@ -610,7 +622,7 @@ impl Core {
                 object(json!({ "task": task })),
             )?;
             if task.phase == TaskPhase::Approved {
-                reopen_done_ancestors(tx, &task)?;
+                reopen_ancestors(tx, &task)?;
             }
             Ok(TaskResult { task })
         })
@@ -687,7 +699,7 @@ impl Core {
             };
             write_change(tx, "task.updated", &before, &after)?;
             if is_open(after.intent) && !is_open(before.intent) {
-                reopen_done_ancestors(tx, &after)?;
+                reopen_ancestors(tx, &after)?;
             }
             Ok(UpdateResult {
                 task: after,
@@ -758,7 +770,7 @@ impl Core {
             refuse_new_deadlock(conn, &tasks, &all_deps(conn)?, "this move")?;
             write_change(tx, "task.moved", &before, &after)?;
             if is_open(after.intent) && after.phase == TaskPhase::Approved {
-                reopen_done_ancestors(tx, &after)?;
+                reopen_ancestors(tx, &after)?;
             }
             Ok(TaskResult { task: after })
         })
@@ -947,6 +959,7 @@ impl Core {
                     &root.id,
                     object(json!({ "ids": restored })),
                 )?;
+                reopen_above(tx, &restored)?;
             }
             Ok(UnarchiveResult { restored })
         })
@@ -1069,7 +1082,6 @@ impl Core {
 
             let drafts: Vec<Task> = drafts.into_iter().cloned().collect();
             let mut approved = Vec::new();
-            let mut task = root.clone();
             for t in drafts {
                 let after = Task {
                     phase: TaskPhase::Approved,
@@ -1079,10 +1091,9 @@ impl Core {
                 };
                 write_change(tx, "task.updated", &t, &after)?;
                 approved.push(t.id.clone());
-                if t.id == root.id {
-                    task = after;
-                }
             }
+            reopen_above(tx, &approved)?;
+            let task = load_task(tx.conn, &root.id)?;
             Ok(ApproveResult { approved, task })
         })
     }

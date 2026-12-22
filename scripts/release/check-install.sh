@@ -1,0 +1,61 @@
+#!/bin/sh
+# Install one built tarball with the real install.sh (throwaway key) into a temporary HOME and start
+# its daemon, and on macOS Captain.app, from it. release-build.yml runs it on Linux; release.ts runs
+# it on the Mac before it signs. Run from the repo root; the tarball must be for this machine.
+#
+#   sh scripts/release/check-install.sh <tarball> [web port]
+set -eu
+
+tarball=${1:?check-install.sh <tarball> [web port]}
+port=${2:-4990}
+work=$(mktemp -d)
+lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+daemon=""
+desktop=""
+# Only the two processes started below, by pid.
+cleanup() {
+  [ -z "$desktop" ] || kill "$desktop" 2>/dev/null || true
+  [ -z "$daemon" ] || { kill "$daemon" 2>/dev/null || true; wait "$daemon" 2>/dev/null || true; }
+  # install.sh told LaunchServices about this Captain.app; `open -a Captain` must not find it later.
+  [ "$(uname)" != Darwin ] || "$lsregister" -u "$work/home/Applications/Captain.app" 2>/dev/null || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+cp "$tarball" "$work/captain.tar.gz"
+node --input-type=module -e '
+  import { generateKeyPairSync } from "node:crypto";
+  import { readFileSync, writeFileSync } from "node:fs";
+  import { sshsig } from "./scripts/release/sshsig.ts";
+  const f = process.argv[1];
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  writeFileSync(f + ".sshsig", sshsig(privateKey, readFileSync(f)));
+  writeFileSync(process.argv[2], publicKey.export({ type: "spki", format: "der" }).toString("base64"));
+' "$work/captain.tar.gz" "$work/pub"
+
+export HOME="$work/home" CAPTAIN_INSTALL_TEST=1 CAPTAIN_INSTALL_TEST_PUBKEY="$(cat "$work/pub")"
+mkdir -p "$HOME"
+# No Node on PATH for install.sh: v2 must install without it.
+env PATH=/usr/bin:/bin sh scripts/install.sh --from "$work/captain.tar.gz" --no-launchd
+export CAPTAIN_HOME="$HOME/.captain" CAPTAIN_WEB_PORT="$port"
+current="$CAPTAIN_HOME/daemon/current"
+"$current/bin/capi" daemon run >"$work/daemon.log" 2>&1 &
+daemon=$!
+for _ in $(seq 1 40); do "$HOME/.local/bin/capi" status && break; sleep 0.5; done
+"$HOME/.local/bin/capi" status | grep -q "buildHash: $(cat "$current/BUILD_HASH")" \
+  || { cat "$work/daemon.log"; exit 1; }
+
+if [ "$(uname)" = Darwin ]; then
+  # install.sh moved Captain.app into ~/Applications, signed, with this build's hash.
+  app="$HOME/Applications/Captain.app"
+  codesign --verify --strict --verbose=2 "$app"
+  test "$(/usr/libexec/PlistBuddy -c 'Print :CaptainBuildHash' "$app/Contents/Info.plist")" \
+    = "$(cat "$current/BUILD_HASH")"
+  test ! -e "$current/Captain.app"
+  # It starts and stays up next to the daemon (a crash at launch exits at once).
+  "$app/Contents/MacOS/captain-desktop" >"$work/desktop.log" 2>&1 &
+  desktop=$!
+  sleep 8
+  kill -0 "$desktop" || { cat "$work/desktop.log"; exit 1; }
+fi
+echo "check-install: $(basename "$tarball") installs and starts"

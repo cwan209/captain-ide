@@ -46,6 +46,11 @@ impl Verify {
             self.saved.forget(task_id);
             return Ok(());
         }
+        let since = saved.since.unwrap_or_else(|| self.log_head());
+        if self.withdrawn(task_id, since)? {
+            self.saved.forget(task_id);
+            return self.note_dropped(task_id);
+        }
         let verdicts: HashMap<String, Verdict> = self
             .store
             .query(|c| c.verdict_list(task_id))?
@@ -79,6 +84,7 @@ impl Verify {
                     retried: true,
                     started: Instant::now(),
                     seq: i64::MAX,
+                    since,
                     starting: false,
                     busy: HashSet::new(),
                 };
@@ -93,7 +99,7 @@ impl Verify {
         );
         self.saved.forget(task_id);
         let models = (!saved.models.is_empty()).then_some(saved.models);
-        self.verify(task_id, None, models.as_deref())
+        self.verify_since(task_id, None, models.as_deref(), since)
             .await
             .map(|_| ())
     }

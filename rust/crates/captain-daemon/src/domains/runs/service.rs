@@ -26,16 +26,19 @@ use crate::supervisor::{self, ExitInfo, Supervisor, SupervisorHooks};
 use super::{agent_setup, spool};
 
 mod approvals;
+mod failed_turn;
 mod follow_up;
 mod lifecycle;
 mod network;
 mod popups;
+pub use failed_turn::{asks_for_model, not_started_on};
 pub use network::host_of as network_host;
 mod program_status;
 mod quiet_resume;
 mod recall;
 mod records;
 mod recovery;
+mod safe_mode;
 mod signals;
 mod start;
 
@@ -46,13 +49,20 @@ const MAX_TRUST_STARTS: u32 = 3;
 /// new run (`resumedFrom` → this one). Its end is not news: the request carries on.
 pub const RESTARTED_AT_TRUST: &str = "restarted:workspace_trust";
 
+/// The last signal of a run stopped to start again on another model (`failed_turn.rs`).
+pub const RESTARTED_ON_MODEL: &str = "restarted:model";
+
 /// `lastSignal` of a run held queued because Claude would stop at its trust dialog.
 pub const BLOCKED_AT_TRUST: &str = "blocked:workspace_trust";
 
 /// Did this run end only because the daemon started its work again in a new run?
 #[must_use]
 pub fn ended_for_restart(run: &Run) -> bool {
-    run.state.is_terminal() && run.last_signal.as_deref() == Some(RESTARTED_AT_TRUST)
+    run.state.is_terminal()
+        && matches!(
+            run.last_signal.as_deref(),
+            Some(RESTARTED_AT_TRUST | RESTARTED_ON_MODEL)
+        )
 }
 
 /// Appended to a permission ask that only the agent's own dialog can answer.
@@ -153,7 +163,8 @@ pub struct RunsOptions {
     pub keyframe_every: Option<Duration>,
     /// Test mode: the harness's fake agent (entry script, node binary) instead of claude.
     pub fake_agent: Option<(String, String)>,
-    /// Crash loop: nothing is resumed, each interrupted run gets an ask.
+    /// Crash loop: nothing is resumed; each interrupted run gets an ask and waits for the next
+    /// normal start.
     pub safe_mode: bool,
 }
 
@@ -177,6 +188,8 @@ struct Queued {
 struct Request {
     req: StartRunRequest,
     tries: u32,
+    /// Started again because the person chose another model, not at the trust dialog.
+    new_model: bool,
 }
 
 /// A start that replaces a run stopped at the trust dialog, with the messages it never got.

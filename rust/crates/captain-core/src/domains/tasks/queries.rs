@@ -6,15 +6,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::derive::{DeriveInput, RunBrief, derive_nodes};
-use super::rows::{all_deps, all_tasks};
+use super::rows::{all_deps, all_tasks, children_of};
 use crate::domains::comments;
 use crate::domains::runs::SESSION_COSTS;
 use crate::error::{OrInternal, not_found, validation};
 use crate::events::{ReadEventsParams, read_events};
 use crate::json::{js_len, js_prefix};
 use crate::model::{
-    CommentField, CommentThreadState, RunState, TaskDep, TaskNode, VerdictBrief, VerdictResult,
-    VerdictStage,
+    CommentField, CommentThreadState, RunState, TaskDep, TaskIntent, TaskNode, TaskPhase,
+    VerdictBrief, VerdictResult, VerdictStage,
 };
 use crate::sql::{query, resolve_id, sql_to_json};
 use crate::tx::Event;
@@ -183,6 +183,16 @@ impl Core {
     /// Every task with its derived fields, by id.
     pub fn task_nodes(&self) -> Result<HashMap<String, TaskNode>> {
         nodes(&self.conn)
+    }
+
+    /// Whether an approved subtask of `task_id` is still to be done: the task can't be finished, or
+    /// judged, before it. Drafts don't count: nothing works on them.
+    pub fn open_work_under(&self, task_id: &str) -> Result<bool> {
+        Ok(children_of(&self.conn, Some(task_id))?.iter().any(|t| {
+            t.archived_at.is_none()
+                && t.phase == TaskPhase::Approved
+                && !matches!(t.intent, TaskIntent::Done | TaskIntent::Cancelled)
+        }))
     }
 
     /// Levels above a task: 0 for a top-level one.

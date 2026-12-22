@@ -111,15 +111,9 @@ impl Runs {
                     self.reroute_from_leader(&run.id);
                 }
             };
-            // The process that asked is gone, so nobody can act on an answer (Mac mini 12/16).
-            self.close_stale_permissions(
-                &run.id,
-                "its run was interrupted by a Captain restart",
-                None,
-            );
-            // So is what it was stuck on, or blocked on in its terminal (#678: they stayed open
-            // while the resumed run worked on). Still blocked, the resumed run is asked again.
-            self.close_blocked_asks(&run.id);
+            self.close_dead_dialogs(&run.id);
+            // So is what it was stuck on (#678: it stayed open while the resumed run worked on).
+            // Still blocked, the resumed run is asked again.
             let stuck = self
                 .store
                 .query(|c| c.ask_open_stuck_of_run(&run.id))
@@ -262,6 +256,13 @@ impl Runs {
         }
         self.start_quietly(quiet_starts);
         report
+    }
+
+    /// The process that asked is gone, so nobody can act on an answer to its permission requests
+    /// (Mac mini 12/16) or to what blocked it in its terminal (#678).
+    pub(super) fn close_dead_dialogs(&self, run_id: &str) {
+        self.close_stale_permissions(run_id, "its run was interrupted by a Captain restart", None);
+        self.close_blocked_asks(run_id);
     }
 
     /// Open notes saying a step may not have finished when `run` was resumed: moot once it has
@@ -494,7 +495,8 @@ impl Runs {
     }
 
     /// Startup (§7.2 step 4): spooled hooks, then orphans, then runs the DB still calls live.
-    /// Those are resumed unless the daemon is in safe mode, where each gets an ask instead.
+    /// Those are resumed unless the daemon is in safe mode, where each gets an ask instead and
+    /// waits for the next normal start.
     /// Captain's run is the Captain domain's to resume.
     pub async fn reconcile(&self) -> Value {
         let spooled = super::spool::take_spool(&self.opts.spool_dir);
@@ -502,7 +504,7 @@ impl Runs {
         for l in spooled {
             self.ingest_hook(&l.run_id, &l.event, l.payload, Some(l.at));
         }
-        let (orphans, killed_children) = self.reap_orphans().await;
+        let (orphans, mut killed_children) = self.reap_orphans().await;
         let (captain, interrupted): (Vec<InterruptedRun>, Vec<InterruptedRun>) = self
             .interrupt_previous_runs()
             .await
@@ -513,20 +515,13 @@ impl Runs {
         let captain: Vec<String> = captain.into_iter().map(|i| i.run.run.id).collect();
         let n = interrupted.len();
         let recovery = if self.opts.safe_mode {
-            let mut report = RecoveryReport::default();
-            for InterruptedRun { run, was } in interrupted {
-                self.ask(
-                    &run.run.id,
-                    run.run.task_id.clone(),
-                    AskKind::Interrupted,
-                    format!("Run {} was {was} when the Captain daemon stopped. Captain is in safe mode after repeated crashes and resumed nothing; restart it with `capi daemon restart` once the cause is fixed.", run.run.id),
-                    None,
-                );
-                report.asked.push(run.run.id);
-            }
-            report
+            self.leave_for_later(interrupted, &killed_children)
         } else {
-            self.recover(interrupted, &killed_children).await
+            let mut items = self.left_in_safe_mode(&mut killed_children);
+            items.extend(interrupted);
+            let report = self.recover(items, &killed_children).await;
+            self.forget_left_in_safe_mode();
+            report
         };
         let out = serde_json::json!({
             "spooledSignals": replayed,

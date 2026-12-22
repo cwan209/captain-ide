@@ -45,6 +45,18 @@ pub struct TreesParams {
     pub route_to: Option<String>,
 }
 
+/// The answer becomes the task's model as it is, so a sentence would only fail again.
+fn check_model_answer(text: &str) -> Result<(), CaptainError> {
+    let model = text.trim();
+    if model.is_empty() || model.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(
+            CaptainError::new(ErrorCode::Validation, "answer with the model's name alone")
+                .with_hint("for example: sonnet"),
+        );
+    }
+    Ok(())
+}
+
 impl Asks {
     #[must_use]
     pub fn new(rt: Arc<Runtime>, store: Arc<Store>) -> Arc<Self> {
@@ -170,10 +182,23 @@ impl Asks {
                 short_id(&before.id)
             )));
         }
+        let for_model =
+            before.state == AskState::Open && super::runs::service::asks_for_model(&before);
+        if for_model {
+            check_model_answer(&p.text)?;
+        }
         let ask = self
             .store
             .command(call, |c, ctx| c.ask_answer_recording(ctx, p))?
             .ask;
+        if for_model {
+            if !call.opts.dry_run
+                && let Some(run) = ask.run_id.clone()
+            {
+                self.start_on_model(run, p.text.trim().to_owned(), call.caller.actor.clone());
+            }
+            return Ok(ask);
+        }
         // A plan review's answer is a send back: plan reviews tell Captain, with what to do next.
         // Captain hears answers to its own asks from the Captain service, which starts it when it
         // is off (`captain/service/answers.rs`).
@@ -313,6 +338,33 @@ impl Asks {
                 && e.body.code != ErrorCode::Conflict
             {
                 tracing::warn!(run_id, error = %e, "could not tell a run about an ask");
+            }
+        });
+    }
+
+    /// The model named on the card of a run whose model Claude refused. A failure gets a card of
+    /// its own: the one just answered is closed.
+    fn start_on_model(&self, run_id: String, model: String, actor: String) {
+        let rt = Arc::clone(&self.rt);
+        let store = Arc::clone(&self.store);
+        tokio::spawn(async move {
+            let Err(e) = rt.run_control().model_chosen(&run_id, &model, &actor).await else {
+                return;
+            };
+            tracing::warn!(run_id, error = %e, "could not start a run on another model");
+            let task_id = store
+                .query(|c| c.run_get(&run_id))
+                .ok()
+                .and_then(|r| r.run.task_id);
+            let cp = CreateAskParams {
+                body: super::runs::service::not_started_on(&model, &e.body.message),
+                task_id,
+                kind: Some(AskKind::Stuck),
+                route_to: Some("user".into()),
+                ..CreateAskParams::default()
+            };
+            if let Err(e) = store.command_as("system", |c, ctx| c.ask_create(ctx, &cp)) {
+                tracing::error!(error = %e, "could not file an ask");
             }
         });
     }
