@@ -41,9 +41,11 @@ pub async fn has_no_origin(worktrees: &Worktrees, repo: &Path) -> bool {
     r.code != 0 || r.stdout.trim().is_empty()
 }
 
-/// Opens every card about a landing: the desktop app knows them by it.
+/// Opens every card about a landing: `ship/cards.rs` and the desktop app know them by it.
+pub(super) const NO_HOST: &str = "There is no PR host, so Captain ";
+
 pub(super) fn no_host(base: &str) -> String {
-    format!("There is no PR host, so Captain merges finished work into {base} itself, but")
+    format!("{NO_HOST}merges finished work into {base} itself, but")
 }
 
 /// How the person merges `branch` by hand; the last thing on a card, on its own.

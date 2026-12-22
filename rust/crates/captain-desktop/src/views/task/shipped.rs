@@ -101,6 +101,15 @@ fn outcome(note: &str) -> Option<(String, Tone, Option<String>)> {
             Some(branch.to_owned()),
         ));
     }
+    if let Some(rest) = note.strip_prefix("Merged by hand: ") {
+        let (branch, rest) = rest.split_once(" is on ")?;
+        let base = rest.strip_suffix(" now.")?;
+        return Some((
+            tf!("你已手动合入 {base}", "You merged it into {base} by hand"),
+            Tone::Success,
+            Some(branch.to_owned()),
+        ));
+    }
     if note.starts_with("There is no PR host, so Captain") {
         return Some((
             t!(

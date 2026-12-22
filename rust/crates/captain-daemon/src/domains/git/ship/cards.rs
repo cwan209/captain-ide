@@ -1,0 +1,100 @@
+//! Closes the card about work that could not land once it has: the person ran the command the card
+//! ends in, and nothing told Captain, so the card stayed (exploratory X6 retest, 12/22). Git has no
+//! event for a merge by hand, so the open cards are looked at again every few seconds.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use captain_core::domains::asks::DismissParams;
+use captain_core::domains::worktrees::MergedParams;
+use captain_core::{Ask, AskKind, AskListParams, AskState, TaskIntent};
+use captain_protocol::CaptainError;
+
+use super::ShipTrees;
+use crate::domains::git::cmd::{git, git_ok};
+use crate::domains::git::land::NO_HOST;
+use crate::domains::git::worktrees::branch_of;
+
+const EVERY: Duration = Duration::from_secs(5);
+
+impl ShipTrees {
+    pub(super) fn watch_cards(self: &Arc<Self>) {
+        let me = Arc::downgrade(self);
+        let shutdown = self.rt.shutdown.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(EVERY);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tokio::select! {
+                    () = shutdown.cancelled() => break,
+                    _ = tick.tick() => {}
+                }
+                let Some(me) = me.upgrade() else { break };
+                if let Err(e) = me.close_settled_cards().await {
+                    tracing::warn!(error = %e, "could not look at the cards of unlanded work");
+                }
+            }
+        });
+    }
+
+    pub(super) async fn close_settled_cards(&self) -> Result<(), CaptainError> {
+        let open = self.store.query(|c| {
+            c.ask_list(&AskListParams {
+                state: Some(AskState::Open),
+                route_to: Some("user".into()),
+                limit: Some(200),
+                ..AskListParams::default()
+            })
+        })?;
+        let about_landing = |a: &Ask| a.kind == AskKind::Event && a.body.contains(NO_HOST);
+        for ask in open.items.into_iter().filter(about_landing) {
+            // One that cannot be looked at (its repository is gone) must not keep the others open.
+            match self.settled_since(&ask).await {
+                Ok(Some(why)) => {
+                    let p = DismissParams {
+                        id: ask.id,
+                        reason: Some(why.into()),
+                    };
+                    self.store
+                        .command_as("system", |c, ctx| c.ask_dismiss(ctx, &p))?;
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    tracing::debug!(ask = ask.id, error = %e, "could not look at unlanded work");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Why the card has nothing left to ask, if so.
+    async fn settled_since(&self, ask: &Ask) -> Result<Option<&'static str>, CaptainError> {
+        let Some(id) = &ask.task_id else {
+            return Ok(None);
+        };
+        let task = self.store.query(|c| c.task_get(id))?.task.task;
+        if task.intent != TaskIntent::Done {
+            return Ok(Some("its task is open again"));
+        }
+        let Some(rec) = self.store.query(|c| c.worktree_for_task(id))? else {
+            return Ok(None);
+        };
+        let repo = Path::new(&rec.repo);
+        let opts = self.worktrees.git_options(repo);
+        let (branch, base) = (branch_of(id), self.worktrees.default_branch(repo).await);
+        let (tip, main) = (format!("refs/heads/{branch}"), format!("refs/heads/{base}"));
+        let inside = ["merge-base", "--is-ancestor", &tip, &main];
+        if Box::pin(git(repo, &inside, &opts)).await.code != 0 {
+            return Ok(None);
+        }
+        let p = MergedParams {
+            task_id: id.clone(),
+            merged_sha: Box::pin(git_ok(repo, &["rev-parse", &main], &opts)).await?,
+        };
+        self.store
+            .command_as("system", |c, ctx| c.worktree_merged(ctx, &p))?;
+        self.note(id, format!("Merged by hand: {branch} is on {base} now."))?;
+        Ok(Some("its work was merged by hand"))
+    }
+}
