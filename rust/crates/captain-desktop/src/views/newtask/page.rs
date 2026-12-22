@@ -11,14 +11,14 @@ use gpui_kit::{
     AnyElement, AnyView, App, Context, Entity, SharedString, TestSupportExt as _, Window, div, px,
 };
 
-use super::form::{EFFORTS, MODELS};
+use super::form::{EFFORTS, MODELS, REPOS_SHOWN, shown_repos};
 use super::{Field, Flow, Form, Mode, RepoChoice, Repos, Step};
 use crate::app::nav;
 use crate::app::routes::Route;
-use crate::t;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::views::{Call, failed};
+use crate::{t, tf};
 
 pub fn page(_route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
     cx.new(|cx| NewTaskPage::new(window, cx)).into()
@@ -33,6 +33,7 @@ pub struct NewTaskPage {
     pub brief: Entity<TextareaState>,
     pub acceptance: Entity<TextareaState>,
     pub new_repo: Entity<InputState>,
+    pub repo_search: Entity<InputState>,
     pub errors: Vec<(Field, String)>,
     /// What already happened that a failure does not undo (a repository made).
     pub notes: Vec<String>,
@@ -65,6 +66,10 @@ impl NewTaskPage {
             InputState::new(window, cx)
                 .placeholder(t!("新仓库名，如 budget", "New repo name, e.g. budget"))
         });
+        let repo_search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("搜仓库名", "Search repos by name"))
+        });
+        cx.observe(&repo_search, |_, _, cx| cx.notify()).detach();
         let page = Self {
             form: Form::default(),
             repos: None,
@@ -72,6 +77,7 @@ impl NewTaskPage {
             brief,
             acceptance,
             new_repo,
+            repo_search,
             errors: Vec::new(),
             notes: Vec::new(),
             failure: None,
@@ -245,7 +251,12 @@ impl NewTaskPage {
                 },
             ));
         }
-        for name in repos.names {
+        let many = repos.names.len() > REPOS_SHOWN;
+        let query = self.repo_search.read(cx).value().to_string();
+        let query = if many { query.as_str() } else { "" };
+        let (names, more) = shown_repos(&repos.names, query, &cur);
+        let nothing = names.is_empty() && !query.trim().is_empty();
+        for name in names {
             let on = cur == RepoChoice::Existing(name.clone());
             let pick = name.clone();
             row = row.child(Self::choice(
@@ -281,31 +292,29 @@ impl NewTaskPage {
                     p.form.repo = RepoChoice::None;
                 },
             ));
-        let mut col = v_flex().gap_1().child(row);
+        let mut col = v_flex()
+            .gap_1()
+            .when(many, |c| {
+                c.child(
+                    div()
+                        .w(px(240.))
+                        .child(Input::new(&self.repo_search).id("repo-search")),
+                )
+            })
+            .child(row);
+        let hint = if nothing {
+            Some(t!("没有叫这个名字的仓库", "No repo with that name").to_owned())
+        } else {
+            (more > 0).then(|| {
+                tf!(
+                    "还有 {more} 个没显示，用搜索框找",
+                    "{more} more not shown; use the search box"
+                )
+            })
+        };
+        col = col.children(hint.map(|h| repo_hint(h, cx)));
         if let RepoChoice::New { github, .. } = cur {
-            col = col.child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        div()
-                            .w(px(240.))
-                            .child(Input::new(&self.new_repo).id("new-repo-name")),
-                    )
-                    .child(
-                        Checkbox::new("new-repo-github")
-                            .label(t!(
-                                "同时建 GitHub 远程（要你在“等你处理”里同意）",
-                                "Also create a GitHub remote (you agree under “Needs you”)"
-                            ))
-                            .checked(github)
-                            .on_click(cx.listener(|this, on: &bool, _, cx| {
-                                if let RepoChoice::New { github, .. } = &mut this.form.repo {
-                                    *github = *on;
-                                }
-                                cx.notify();
-                            })),
-                    ),
-            );
+            col = col.child(self.new_repo_row(github, cx));
         }
         // Explains the no-repo option before a pick; after one it would read as about that pick.
         if !repos.workspace_is_repo && matches!(cur, RepoChoice::Unset) {
@@ -315,6 +324,31 @@ impl NewTaskPage {
             )));
         }
         col.children(self.error(Field::Repo, cx)).into_any_element()
+    }
+
+    /// The name of a repository to make, and whether it goes on GitHub too.
+    fn new_repo_row(&self, github: bool, cx: &mut Context<Self>) -> gpui_kit::Div {
+        h_flex()
+            .gap_2()
+            .child(
+                div()
+                    .w(px(240.))
+                    .child(Input::new(&self.new_repo).id("new-repo-name")),
+            )
+            .child(
+                Checkbox::new("new-repo-github")
+                    .label(t!(
+                        "同时建 GitHub 远程（要你在“等你处理”里同意）",
+                        "Also create a GitHub remote (you agree under “Needs you”)"
+                    ))
+                    .checked(github)
+                    .on_click(cx.listener(|this, on: &bool, _, cx| {
+                        if let RepoChoice::New { github, .. } = &mut this.form.repo {
+                            *github = *on;
+                        }
+                        cx.notify();
+                    })),
+            )
     }
 
     fn texts(&self, run: bool, cx: &App) -> gpui_kit::Div {
@@ -398,6 +432,17 @@ impl NewTaskPage {
     }
 }
 
+fn repo_hint(hint: String, cx: &App) -> AnyElement {
+    div()
+        .id("repo-search-hint")
+        .test_support()
+        .aria_label(SharedString::from(hint.clone()))
+        .text_xs()
+        .text_color(Tone::Muted.hsla(cx))
+        .child(hint)
+        .into_any_element()
+}
+
 fn label(text: &'static str, cx: &App) -> gpui_kit::Div {
     div().text_sm().text_color(Tone::Muted.hsla(cx)).child(text)
 }
@@ -406,7 +451,7 @@ impl Render for NewTaskPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.clear {
             self.clear = false;
-            for s in [&self.title, &self.new_repo] {
+            for s in [&self.title, &self.new_repo, &self.repo_search] {
                 s.update(cx, |s, cx| s.set_value("", window, cx));
             }
             for s in [&self.brief, &self.acceptance] {

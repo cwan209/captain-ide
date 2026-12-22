@@ -1,5 +1,7 @@
 //! Turning a panel's verdicts into the task's next state.
 
+use super::answers::ACCEPT;
+use super::findings::nothing_failed;
 use super::{MAX_FAILED_CHECKS, Panel, Verify};
 use crate::run_control::{StopOptions, short_id};
 use captain_adapters::Origin;
@@ -89,6 +91,7 @@ impl Verify {
                 run_id: worker.as_ref().map(|w| w.id.clone()),
                 kind: Some(AskKind::VerifyFail),
                 route_to: Some(self.asks.route_for(&task.id)?),
+                options: vec![ACCEPT.into()],
                 ..CreateAskParams::default()
             };
             self.store
@@ -197,6 +200,7 @@ impl Verify {
             } else {
                 self.asks.route_for(&task.id)?
             }),
+            options: vec![ACCEPT.into()],
             ..CreateAskParams::default()
         };
         self.store
@@ -208,7 +212,13 @@ impl Verify {
         if matches!(now.intent, TaskIntent::Verify | TaskIntent::Done) {
             self.set_intent(&now, TaskIntent::Todo)?;
         }
-        if let Some(w) = worker.filter(|w| w.state.is_live()) {
+        // Nothing for the worker to fix when criteria only could not be checked: whoever has the ask
+        // decides, and a worker told to "fix this" would hand the same work over again. Nor once the
+        // failures went to the person: the next handover took their card away before they could
+        // answer it, six times in three minutes (Mac mini 12/22). Their answer reaches the worker.
+        if let Some(w) =
+            worker.filter(|w| w.state.is_live() && !too_many && !nothing_failed(verdict))
+        {
             let text = format!(
                 "[captain] {head}:\n{}\n\nFix this, then set the task to verify again.",
                 verdict.summary

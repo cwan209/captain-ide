@@ -1833,6 +1833,8 @@ Captain 不单独收提醒，而是在人的下一条消息下面附一行 `[sys
   worker 的 evidence，让它跑一次 `capi verdict record --result --passed --total --summary`（只有 verifier 自己的 run 能记，每次验收只记一条）。
   PASS：任务从 verify 改成 done，停掉 worker 和 verifier。PARTIAL/FAIL：`verify_fail` ask（有活 leader 就给 leader，否则给人，带分数），
   任务回到 todo，消息发给 worker 让它修完再交。verifier 结束了还没记 verdict → `stuck` ask。
+  12/22：summary 固定格式：一句话结论，每条标准一行 `- [pass|fail|unchecked]`，证据放 `Details:` 后。查不了的标准记 unchecked（结果 partial，不催 worker 改）；
+  能证明改动前就有的失败不算这次的。人可以在卡片上回答 `Accept as is`（ask 的 options）：记一条人接受的 PASS 并完成任务（#578），agent 说这句不算。
   agent（`run:` 发起）把任务设成 verify 时自动验收（`CAPTAIN_AUTO_VERIFY`，测试模式默认关）；人设 verify 不自动，可能要自己判。
   12/16 真机验收后改：verifier 不再用 dontAsk（它连沙箱里的命令也拒，Haiku 被拒就不记结论退出）。现在 Bash 在沙箱里不问就跑、不许出沙箱重试
   （`sandboxEscape: false`），没有编辑工具；"不改代码"由 daemon 机械检查：开始前和结论后比对 worktree 的 HEAD + `git status --porcelain`，

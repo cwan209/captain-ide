@@ -21,8 +21,9 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-mod answers;
+pub mod answers;
 mod brief;
+mod findings;
 mod judge;
 mod leader;
 mod person;

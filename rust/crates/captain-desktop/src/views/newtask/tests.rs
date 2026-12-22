@@ -1,6 +1,7 @@
 use captain_protocol::{Api, CaptainError, ErrorCode};
 use serde_json::{Value, json};
 
+use super::form::{REPOS_SHOWN, shown_repos};
 use super::*;
 use crate::views::Call;
 
@@ -206,4 +207,22 @@ fn form_errors_speak_english_when_asked() {
     let errs = form(" ").check(&repos(true, &[])).err().unwrap_or_default();
     assert_eq!(errs[0], (Field::Title, "Write a title".to_owned()));
     crate::ui::language::set_for_this_thread(None);
+}
+
+#[test]
+fn a_long_repository_list_is_cut_and_searched() {
+    let names: Vec<String> = (0..20)
+        .map(|n| format!("acme/api-{n:02}"))
+        .chain(["Tools/cli".to_owned()])
+        .collect();
+    let (shown, more) = shown_repos(&names, "", &RepoChoice::Unset);
+    assert_eq!((shown.len(), more), (REPOS_SHOWN, 9));
+    let (shown, more) = shown_repos(&names, " tools ", &RepoChoice::Unset);
+    assert_eq!((shown, more), (vec!["Tools/cli".to_owned()], 0));
+    // The picked one stays in view and is not counted as hidden.
+    let picked = RepoChoice::Existing("acme/api-19".to_owned());
+    let (shown, more) = shown_repos(&names, "", &picked);
+    assert_eq!((shown.len(), more), (REPOS_SHOWN + 1, 8));
+    let (shown, _) = shown_repos(&names, "cli", &picked);
+    assert_eq!(shown, ["acme/api-19", "Tools/cli"]);
 }
