@@ -78,32 +78,50 @@ pub fn open(target: Target, roots: Vec<PathBuf>, cx: &App) -> Task<Option<(Strin
 /// Opens what a task made. The path came from an agent, so it never goes to the system's default
 /// app, which would run a script: a file opens in the editor, a folder in Finder.
 pub fn open_made(made: &Made, cx: &mut App) -> Task<Option<(String, Tone)>> {
+    let (name, root) = (made.path.clone(), root_of(made, cx));
+    cx.spawn(async move |cx| match root.await {
+        Ok(root) => cx.update(|cx| open_in(&name, root, cx)).await,
+        Err(e) => Some((
+            tf!("打不开 {name}：{e}", "Can't open {name}: {e}"),
+            Tone::NeedsYou,
+        )),
+    })
+}
+
+/// The file or folder a task made, for reading it here; none when it is gone.
+pub fn find_made(made: &Made, cx: &mut App) -> Task<Result<Option<PathBuf>, String>> {
+    let (name, root) = (made.path.clone(), root_of(made, cx));
+    cx.background_spawn(async move {
+        let root = root.await?;
+        let full = root
+            .as_ref()
+            .map_or_else(|| (&name).into(), |r| r.join(&name));
+        if full.is_dir() {
+            return Ok(Some(full));
+        }
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let roots: Vec<PathBuf> = root.into_iter().collect();
+        Ok(resolve(&refs(&name), &roots, home.as_deref()).map(|f| f.file))
+    })
+}
+
+/// Where a relative path starts: only the daemon knows where the task works, or worked before its
+/// worktree was cleaned up. None for a full path.
+fn root_of(made: &Made, cx: &mut App) -> Task<Result<Option<PathBuf>, String>> {
     if made.path.starts_with(['/', '~']) {
-        return open_in(&made.path, None, cx);
+        return Task::ready(Ok(None));
     }
-    // Only the daemon knows where the task works, or worked before its worktree was cleaned up.
     let params = json!({"taskId": made.task_id});
     let asked = nav::store(cx).update(cx, |s, cx| {
         s.call("code.dir", &params, &CallOptions::default(), cx)
     });
-    let name = made.path.clone();
-    cx.spawn(
-        async move |cx| match asked.await.map(serde_json::from_value) {
-            Ok(Ok(Dir { path, .. })) => {
-                let root = PathBuf::from(path);
-                cx.update(|cx| open_in(&name, Some(root), cx)).await
-            }
-            Ok(Err(e)) => Some((format!("code.dir: {e}"), Tone::NeedsYou)),
-            Err(e) => Some((
-                tf!(
-                    "打不开 {name}：{}",
-                    "Can't open {name}: {}",
-                    problem::reason(&e)
-                ),
-                Tone::NeedsYou,
-            )),
-        },
-    )
+    cx.background_spawn(async move {
+        match asked.await.map(serde_json::from_value) {
+            Ok(Ok(Dir { path, .. })) => Ok(Some(PathBuf::from(path))),
+            Ok(Err(e)) => Err(format!("code.dir: {e}")),
+            Err(e) => Err(problem::reason(&e)),
+        }
+    })
 }
 
 fn open_in(name: &str, root: Option<PathBuf>, cx: &App) -> Task<Option<(String, Tone)>> {
@@ -112,13 +130,16 @@ fn open_in(name: &str, root: Option<PathBuf>, cx: &App) -> Task<Option<(String, 
         cx.reveal_path(&full);
         return Task::ready(None);
     }
+    open(Target::File(refs(name)), root.into_iter().collect(), cx)
+}
+
+/// The path as written, or `test/out.log:12` when no file has that very name.
+fn refs(name: &str) -> Vec<PathRef> {
     let whole = PathRef {
         path: name.to_owned(),
         line: None,
     };
-    // `test/out.log:12` when no file has that very name.
-    let refs = [Some(whole), path(name)].into_iter().flatten().collect();
-    open(Target::File(refs), root.into_iter().collect(), cx)
+    [Some(whole), path(name)].into_iter().flatten().collect()
 }
 
 fn missing(refs: &[PathRef]) -> String {

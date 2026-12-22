@@ -148,12 +148,15 @@ mod pages {
         run.shot(cx, "l-01-archive");
     }
 
-    /// A replaced page, between the list and what it has to do with.
+    /// Both shelves: a replaced page, then an output that is plain text.
     fn library(cx: &mut HeadlessAppContext, run: &mut Run) {
         let slug = Some("登录改用短信验证码".into());
         run.go(cx, Route::Wiki { slug });
         run.settle(cx);
         run.shot(cx, "l-02-library-knowledge");
+        run.go(cx, Route::Artifacts);
+        run.settle(cx);
+        run.shot(cx, "l-03-library-outputs");
     }
 
     fn wiki_page(id: &str, title: &str, kind: &str, author: &str) -> Value {

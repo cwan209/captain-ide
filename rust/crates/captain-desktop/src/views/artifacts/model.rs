@@ -1,12 +1,10 @@
-//! `artifact.list` (+ the wiki pages a task uses) turned into grouped rows with an open target.
+//! `artifact.list` as the 成品 shelf needs it: what is on it, what a search finds, where it opens.
 
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::ui::paths::Made;
-use crate::views::Call;
-use crate::views::wiki::model::Summary;
 use crate::{t, tf};
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
@@ -20,6 +18,26 @@ pub struct Artifact {
     pub reference: String,
     pub title: Option<String>,
     pub state: String,
+    pub created_by: String,
+    pub created_at: String,
+}
+
+impl Artifact {
+    #[must_use]
+    pub fn name(&self) -> &str {
+        self.title.as_deref().unwrap_or(&self.reference)
+    }
+
+    #[must_use]
+    pub fn kind_label(&self) -> &'static str {
+        match self.kind.as_str() {
+            "pr" => "PR",
+            "plan" => t!("计划", "Plan"),
+            "report" => t!("报告", "Report"),
+            "evidence" => t!("证据", "Evidence"),
+            _ => t!("其他", "Other"),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -41,29 +59,31 @@ pub fn parse_list(v: Value) -> Result<Vec<Artifact>, CaptainError> {
         })
 }
 
-/// The two reads behind the list: everything made under the task, and the wiki pages it uses.
-#[must_use]
-pub fn calls(task_id: &str) -> [Call; 2] {
-    [
-        Call::new("artifact.list", json!({"rootId": task_id})),
-        Call::new("wiki.list", json!({"taskId": task_id})),
-    ]
-}
-
 /// Events after which the list is read again.
 #[must_use]
 pub fn refresh_on(event: &str) -> bool {
-    matches!(
-        event,
-        "artifact.added" | "artifact.updated" | "wiki.linked" | "wiki.unlinked" | "wiki.edited"
-    )
+    matches!(event, "artifact.added" | "artifact.updated")
 }
 
-/// The library's 成品 shelf: what tasks made, without the wiki pages, which are on the 知识 shelf
-/// next to it (listing them twice is what made Wiki and 产出 look like one page twice).
+/// The library's 成品 shelf, newest first: what tasks made, without the wiki pages, which are on
+/// the 知识 shelf next to it (listing them twice is what made Wiki and 产出 look like one page twice).
 #[must_use]
-pub fn outputs_only(items: &[Artifact]) -> Vec<Artifact> {
-    items.iter().filter(|a| a.kind != "wiki").cloned().collect()
+pub fn outputs(mut items: Vec<Artifact>) -> Vec<Artifact> {
+    items.retain(|a| a.kind != "wiki");
+    items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    items
+}
+
+/// Whether all of `words` are in the output's title, address or kind, or in its task's title.
+#[must_use]
+pub fn matches(a: &Artifact, task: &str, words: &str) -> bool {
+    let all = [a.name(), &a.reference, a.kind_label(), task]
+        .join("\n")
+        .to_lowercase();
+    words
+        .to_lowercase()
+        .split_whitespace()
+        .all(|w| all.contains(w))
 }
 
 /// Where a row opens.
@@ -78,28 +98,9 @@ pub enum Open {
     Text(String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Row {
-    pub label: String,
-    /// 草稿, 用到, or the subtask it came from (by title: ids are not shown).
-    pub notes: Vec<String>,
-    pub open: Open,
-}
-
-/// A function, not a const: the names follow the app's language.
-fn group_names() -> [(&'static str, &'static [&'static str]); 4] {
-    [
-        ("Pull request", &["pr"]),
-        (
-            t!("计划、报告和文件", "Plans, reports and files"),
-            &["plan", "report"],
-        ),
-        ("Wiki", &["wiki"]),
-        (t!("证据", "Evidence"), &["evidence"]),
-    ]
-}
-
-fn open_of(a: &Artifact) -> Open {
+/// Where `a` opens.
+#[must_use]
+pub fn open_of(a: &Artifact) -> Open {
     let r = &a.reference;
     if a.kind == "wiki" {
         Open::Wiki(r.clone())
@@ -108,57 +109,4 @@ fn open_of(a: &Artifact) -> Open {
     } else {
         Made::of(&a.kind, r, &a.task_id).map_or_else(|| Open::Text(r.clone()), Open::File)
     }
-}
-
-/// Grouped rows for `task_id`. `title_of` names another task (a subtask) for the row's note.
-/// Wiki pages the task uses but no artifact names are added to the Wiki group as 用到.
-#[must_use]
-pub fn groups(
-    task_id: &str,
-    items: &[Artifact],
-    used: &[Summary],
-    title_of: &dyn Fn(&str) -> Option<String>,
-) -> Vec<(&'static str, Vec<Row>)> {
-    group_names()
-        .iter()
-        .map(|(name, kinds)| {
-            let mut rows: Vec<Row> = items
-                .iter()
-                .filter(|a| kinds.contains(&a.kind.as_str()))
-                .map(|a| {
-                    let mut notes = Vec::new();
-                    if a.state == "draft" {
-                        notes.push(t!("草稿", "draft").to_owned());
-                    }
-                    if a.task_id != task_id {
-                        notes.push(
-                            title_of(&a.task_id).unwrap_or_else(|| t!("子任务", "subtask").into()),
-                        );
-                    }
-                    Row {
-                        label: a.title.clone().unwrap_or_else(|| a.reference.clone()),
-                        notes,
-                        open: open_of(a),
-                    }
-                })
-                .collect();
-            if kinds.contains(&"wiki") {
-                rows.extend(
-                    used.iter()
-                        .filter(|p| {
-                            !items
-                                .iter()
-                                .any(|a| a.kind == "wiki" && a.reference == p.id)
-                        })
-                        .map(|p| Row {
-                            label: p.title.clone(),
-                            notes: vec![t!("用到", "uses").into()],
-                            open: Open::Wiki(p.id.clone()),
-                        }),
-                );
-            }
-            (*name, rows)
-        })
-        .filter(|(_, rows)| !rows.is_empty())
-        .collect()
 }
