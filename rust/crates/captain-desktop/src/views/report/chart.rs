@@ -15,6 +15,7 @@ use gpui_kit::{
 use super::costs_view::heading;
 use super::fmt::{dur, pct};
 use super::ledger::{Open, rows, split};
+use super::list_view::kind_tone;
 use super::model::{Kind, Report};
 use super::page::ReportTab;
 use super::summary::{detail, hints};
@@ -31,19 +32,6 @@ const CAPTION_W: f32 = 220.0;
 /// Widest a bar's tooltip gets; longer lines wrap.
 const TIP_W: f32 = 360.0;
 const LANE_H: f32 = 18.0;
-
-/// One colour per kind, none red or green; idle is the quiet grey.
-#[must_use]
-pub fn kind_tone(kind: Option<Kind>) -> Tone {
-    match kind {
-        Some(Kind::Llm) => Tone::Series(2),
-        Some(Kind::Tool) => Tone::Series(1),
-        Some(Kind::Subagent) => Tone::Series(0),
-        Some(Kind::WaitPerson) => Tone::Series(3),
-        Some(Kind::Captain) => Tone::Series(4),
-        Some(Kind::Idle) | None => Tone::Series(5),
-    }
-}
 
 #[derive(Debug, IntoElement)]
 pub struct ReportChart {

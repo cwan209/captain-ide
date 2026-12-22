@@ -78,3 +78,75 @@ fn a_task_done_after_the_app_opened_is_new_until_seen() {
     u.update(&d);
     assert!(u.is_new("a"));
 }
+
+#[test]
+fn a_page_gone_to_shows_its_row_and_its_subtasks() {
+    let d = data();
+    let mut r = Rows::default();
+    r.go(&d, "a11");
+    assert_eq!(shown(&r, &d), ["a", " a1", "  a11", "b"]);
+    // Folded away by hand, then gone to again from elsewhere: it is there again.
+    r.toggle(&d, "a");
+    assert_eq!(shown(&r, &d), ["a", "b"]);
+    r.go(&d, "a11");
+    assert_eq!(shown(&r, &d), ["a", " a1", "  a11", "b"]);
+    // A subtask gone to opens, unless it was folded by hand.
+    r.go(&d, "b");
+    r.go(&d, "a1");
+    assert_eq!(shown(&r, &d), ["a", " a1", "  a11", "b"]);
+    r.toggle(&d, "a1");
+    r.go(&d, "a1");
+    assert_eq!(shown(&r, &d), ["a", " a1", "b"]);
+}
+
+#[test]
+fn rows_come_out_from_under_the_edge_of_a_tree_that_opens() {
+    let d = data();
+    let mut r = Rows::default();
+    r.toggle(&d, "a1");
+    let at = |share: f32| -> Vec<(String, f32, f32)> {
+        r.lines(&d, &mut |_| 10., &mut |id, open| {
+            if id == "a" {
+                share
+            } else if open {
+                1.
+            } else {
+                0.
+            }
+        })
+        .iter()
+        .map(|l| (l.row.node.id.clone(), l.y, l.shown))
+        .collect()
+    };
+    let row = |id: &str, y: f32, shown: f32| (id.to_owned(), y, shown);
+    let open = [
+        row("a", 0., 10.),
+        row("a1", 10., 10.),
+        row("a11", 20., 10.),
+        row("b", 30., 10.),
+    ];
+    assert_eq!(at(1.), open);
+    // Three quarters out: the last row is cut, and what is below follows the edge.
+    let partly = [
+        row("a", 0., 10.),
+        row("a1", 10., 10.),
+        row("a11", 20., 5.),
+        row("b", 25., 10.),
+    ];
+    assert_eq!(at(0.75), partly);
+    assert_eq!(at(0.25)[1..], [row("a1", 10., 5.), row("b", 15., 10.)]);
+    assert_eq!(at(0.), [row("a", 0., 10.), row("b", 10., 10.)]);
+}
+
+#[test]
+fn the_triangle_of_another_main_task_opens_it_at_the_first_click() {
+    let d = data();
+    let mut r = Rows::default();
+    assert_eq!(shown(&r, &d), ["a", " a1", "b"]);
+    r.toggle(&d, "b");
+    assert_eq!(shown(&r, &d), ["a", "b", " b1"]);
+    r.toggle(&d, "b");
+    assert_eq!(shown(&r, &d), ["a", "b"]);
+    r.toggle(&d, "b");
+    assert_eq!(shown(&r, &d), ["a", "b", " b1"]);
+}

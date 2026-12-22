@@ -7,8 +7,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, App, Div, Entity, Focusable as _, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, SharedString, Subscription, TestSupportExt as _, Window, div, px,
+    AnyView, App, ClickEvent, Div, Entity, Focusable as _, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, SharedString, Subscription, TestSupportExt as _, Window, div, px,
 };
 
 use super::nav::{self, Nav};
@@ -195,7 +195,13 @@ impl Frame {
                 }
             }));
         }
-        bar = bar.child(shelf::buttons(cx));
+        bar = bar.child(
+            div()
+                .id("bar-buttons")
+                .flex_none()
+                .child(shelf::buttons(cx))
+                .on_click(|_, _, cx| cx.stop_propagation()),
+        );
         bar = bar.child(self.needs_you(waiting, cx));
         // The app's own bar is the window's title bar: macOS keeps only its traffic lights,
         // drawn over the bar's left padding (`TitleBar::title_bar_options` in `app::main`).
@@ -235,8 +241,12 @@ impl Frame {
             .child(label)
             // Taken here so a press with a little drift is a click, not a window move.
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.set_tray(!this.tray_open, window, cx);
+            // The click ends here, see `press`; the second of two quick ones is not a press of its own.
+            .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
+                cx.stop_propagation();
+                if ev.click_count() == 1 {
+                    this.set_tray(!this.tray_open, window, cx);
+                }
             }))
     }
 }
@@ -252,7 +262,7 @@ fn path(crumbs: Vec<(String, Route)>, cx: &App) -> Div {
         .gap_2()
         .child(parts::with_keys(
             "home-keys",
-            parts::quiet("home", t!("主页", "Home")).on_click(|_, _, cx| nav::go(Route::Home, cx)),
+            parts::quiet("home", t!("主页", "Home")).on_click(press(Route::Home)),
             t!("回到主页", "Back to Home"),
             parts::key(nav::KEYS[0]),
         ));
@@ -272,11 +282,20 @@ fn path(crumbs: Vec<(String, Route)>, cx: &App) -> Div {
         } else {
             parts::quiet(id, short(&label))
                 .accessibility_label(label)
-                .on_click(move |_, _, cx| nav::go(to.clone(), cx))
+                .on_click(press(to))
                 .into_any_element()
         });
     }
     path
+}
+
+/// Goes to a page from the bar. The click ends here: two quick ones on 主页 were a double click on
+/// the title bar, which filled the screen with the window (Mac mini 12/23).
+fn press(to: Route) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    move |_, _, cx| {
+        cx.stop_propagation();
+        nav::go(to.clone(), cx);
+    }
 }
 
 /// A parent's title in the path: enough to know it by.

@@ -1189,14 +1189,9 @@ name = "captain-mux"
 version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
- "anyhow",
  "base64 0.22.1",
- "crossterm",
  "libc",
- "portable-pty",
  "serde",
- "serde_json",
- "signal-hook 0.4.6",
 ]
 
 [[package]]

@@ -362,8 +362,8 @@ fn no_session_log(v: &RunView<'_>, out: &mut Vec<Hint>) {
             "no_session_log",
             Severity::Info,
             v.lang.pick(
-                "没读到这个 run 的会话日志，时间没法细分成模型/工具。".to_owned(),
-                "No session log for this run, so its time can't be split into model and tools."
+                "这次运行没有留下具体步骤，报告里只有它的总时间，分不出模型在想还是在跑命令。".to_owned(),
+                "No record of what this agent did step by step: the report only has its total time, not how it splits into thinking and commands."
                     .to_owned(),
             ),
         ));
