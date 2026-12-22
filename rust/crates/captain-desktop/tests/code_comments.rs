@@ -36,6 +36,10 @@ fn thread(id: &str, state: &str, path: &str, quote: &str) -> Value {
 }
 
 fn open(cx: &mut TestAppContext, intent: &str, threads: Value) -> Page {
+    open_in(cx, intent, threads, 900.)
+}
+
+fn open_in(cx: &mut TestAppContext, intent: &str, threads: Value, height: f32) -> Page {
     let mut data = support::sample();
     for n in data.nodes.iter_mut().filter(|n| n.id == "t_a") {
         intent.clone_into(&mut n.intent);
@@ -75,7 +79,7 @@ fn open(cx: &mut TestAppContext, intent: &str, threads: Value) -> Page {
     });
     let mut made = None;
     let handle = cx.open_window(
-        size(px(1200.), px(900.)),
+        size(px(1200.), px(height)),
         |window, cx: &mut Context<Root>| {
             let view = cx.new(|cx| CodeView::new("t_a", cx));
             made = Some(view.clone());
@@ -306,4 +310,62 @@ fn what_sending_did_is_not_said_any_more_once_the_task_is_done(cx: &mut TestAppC
         p.app.set_data(cx, d);
         assert_eq!(p.shows(cx, "code-notes-notice"), said, "{intent}");
     }
+}
+
+/// Mac mini 12/23: opened at the window's lower edge, the box had its buttons out of sight.
+#[gpui_kit::test]
+fn the_box_and_its_buttons_are_in_sight(cx: &mut TestAppContext) {
+    let height = 260.;
+    let p = open_in(cx, "todo", json!([]), height);
+    let bottom = |cx: &mut TestAppContext| {
+        p.with(cx, |_, _| ());
+        p.with(cx, |w, _| {
+            w.try_find("code-note-send")
+                .map(|b| f32::from(b.bounds().bottom()))
+        })
+    };
+    let in_sight = |b: Option<f32>| b.is_some_and(|b| b <= height);
+    p.comment_on(cx, 2);
+    let b = bottom(cx);
+    assert!(in_sight(b), "opened: {b:?}");
+    // It grows with its words.
+    p.typed(cx, "one\ntwo\nthree\nfour");
+    let b = bottom(cx);
+    assert!(in_sight(b), "typed: {b:?}");
+    // The agent writes on meanwhile.
+    p.moved.set(1);
+    cx.update(|cx| p.view.update(cx, |v, cx| v.refresh(true, cx)));
+    cx.run_until_parked();
+    let b = bottom(cx);
+    assert!(in_sight(b), "refreshed: {b:?}");
+}
+
+/// Mac mini 12/23: scrolled past the cards under the file's header, a new diff went back to them.
+#[gpui_kit::test]
+fn a_new_diff_does_not_go_back_to_the_cards_on_top(cx: &mut TestAppContext) {
+    let gone = |id: &str| thread(id, "open", "src/a.rs", "no such line");
+    let p = open_in(cx, "todo", json!([gone("c_1"), gone("c_2")]), 300.);
+    let first = "code-note-thread:c_1";
+    let at_top = |cx: &mut TestAppContext| {
+        p.with(cx, |_, _| ());
+        p.with(cx, |w, _| {
+            w.try_find(first)
+                .is_some_and(|c| f32::from(c.bounds().bottom()) > 100.)
+        })
+    };
+    let step = |cx: &mut TestAppContext, n: u8| {
+        p.moved.set(n);
+        cx.update(|cx| p.view.update(cx, |v, cx| v.refresh(true, cx)));
+        cx.run_until_parked();
+    };
+    assert!(at_top(cx));
+    step(cx, 1);
+    assert!(at_top(cx), "not scrolled: stays at the top");
+    p.with(cx, |w, cx| {
+        let by = gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.)));
+        w.scroll("code-diff", by, cx);
+    });
+    assert!(!at_top(cx), "scrolled");
+    step(cx, 0);
+    assert!(!at_top(cx), "went back to the cards");
 }

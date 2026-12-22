@@ -40,6 +40,16 @@ struct Counted {
 }
 
 fn open(cx: &mut TestAppContext, data: Data, messages: usize) -> Counted {
+    open_with(cx, data, messages, |_| json!({}))
+}
+
+/// `answer`: what the daemon says to everything but Captain's history.
+fn open_with(
+    cx: &mut TestAppContext,
+    data: Data,
+    messages: usize,
+    answer: fn(&str) -> Value,
+) -> Counted {
     cx.update(gpui_kit::init);
     let items: Vec<Value> = (0..messages)
         .map(|i| {
@@ -58,7 +68,7 @@ fn open(cx: &mut TestAppContext, data: Data, messages: usize) -> Counted {
                     Ok(if method == "captain.history" {
                         page.clone()
                     } else {
-                        json!({})
+                        answer(method)
                     })
                 });
                 store
@@ -174,6 +184,31 @@ fn no_page_redraws_for_a_running_task(cx: &mut TestAppContext) {
         }
     }
     assert!(moving.is_empty(), "redraws in a second: {moving:?}");
+}
+
+/// An eval at work turns its rings and runs a clock on every card.
+#[gpui_kit::test]
+fn a_running_eval_redraws_only_for_its_clock(cx: &mut TestAppContext) {
+    let app = open_with(cx, with_captain("done"), 100, |method| match method {
+        "trial.list" => json!({"items": [{"id": "tr_1", "state": "running"}]}),
+        "trial.show" => json!({"trial": "tr_1", "task": "t_b", "state": "running",
+            "budgetUsd": 1.0, "spentUsd": 0.1, "verifier": "commands", "variants": [
+              {"variant": 1, "model": "haiku", "run": "r_1", "outcome": "running", "turns": 4},
+              {"variant": 2, "model": "sonnet", "run": "r_2", "outcome": "running"}]}),
+        "run.list" => json!({"items": [{"id": "r_1", "startedAt": "2026-12-20T00:00:00Z"},
+            {"id": "r_2", "startedAt": "2026-12-20T00:00:00Z"}]}),
+        _ => json!({}),
+    });
+    let to = Route::Task {
+        id: "t_b".into(),
+        tab: TaskTab::Trial,
+    };
+    cx.update(|cx| nav::go(to, cx));
+    cx.run_until_parked();
+    assert!(app.shows("variant-1", cx));
+    app.in_a_second(cx);
+    let n = app.in_a_second(cx);
+    assert!((1..=2).contains(&n), "{n} redraws in a second");
 }
 
 /// A key press redraws the window, so what a redraw makes must not grow with the task list
