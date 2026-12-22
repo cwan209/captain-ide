@@ -458,6 +458,7 @@ pub fn assemble(rt: &Arc<Runtime>) -> Result<(Daemon, Arc<Store>), CaptainError>
         crate::domains::browser::BrowserOptions::from_config(&rt.config),
     ));
     let connectors = connectors(rt, &store)?;
+    connectors.plug_cards(Arc::clone(&store));
     runs.runs.plug_mcp_servers(
         Arc::clone(&connectors) as Arc<dyn crate::domains::runs::agent_setup::McpServerSource>
     );
