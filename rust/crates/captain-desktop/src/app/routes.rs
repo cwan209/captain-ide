@@ -53,6 +53,8 @@ pub enum Route {
     NeedsYou,
     /// ⌘N (N).
     NewTask,
+    /// The problems noted with 报告问题.
+    Problems,
     Settings,
     /// A task's page at one tab.
     Task {
@@ -88,6 +90,7 @@ impl Route {
             Self::Connectors => "connectors".into(),
             Self::NeedsYou => "needs-you".into(),
             Self::NewTask => "new-task".into(),
+            Self::Problems => "problems".into(),
             Self::Settings => "settings".into(),
             Self::Task { id, tab } => format!("task-{id}-{tab:?}").to_lowercase(),
             Self::Tree { id } => format!("tree-{id}"),
@@ -104,6 +107,26 @@ impl Route {
         match self {
             Self::Task { id, .. } => format!("task-{id}"),
             other => other.key(),
+        }
+    }
+
+    /// What kind of page this is, for a problem report ("任务页 › 报告"): never a task's or a wiki
+    /// page's title, since a report may leave the machine.
+    #[must_use]
+    pub fn kind(&self) -> String {
+        match self {
+            Self::Task { tab, .. } => {
+                format!("{} › {}", t!("任务页", "Task page"), tab.label())
+            }
+            Self::Tree { .. } => t!("任务树", "Task tree").to_owned(),
+            Self::Wiki { slug: Some(_) } => {
+                format!("{} › {}", library::name(), t!("页面", "Page"))
+            }
+            // The fixed pages: their last crumb is their name.
+            fixed => fixed
+                .crumbs(&Data::default())
+                .pop()
+                .map_or_else(String::new, |c| c.0),
         }
     }
 
@@ -125,6 +148,7 @@ impl Route {
             Self::Connectors => fixed(t!("连接器", "Connectors"), &mut out),
             Self::NeedsYou => fixed(t!("等你处理", "Needs you"), &mut out),
             Self::NewTask => fixed(t!("新任务", "New task"), &mut out),
+            Self::Problems => fixed(t!("问题报告", "Problem reports"), &mut out),
             Self::Settings => fixed(t!("设置", "Settings"), &mut out),
             Self::Task { id, .. } | Self::Tree { id } => {
                 let mut chain = Vec::new();
@@ -255,6 +279,21 @@ mod tests {
         assert_eq!(lost[1].0, "任务");
         assert_eq!(r.key(), "task-c-plan");
         assert_eq!(r.slot(), Route::task("c").slot());
+    }
+
+    #[test]
+    fn a_page_kind_names_the_page_and_nothing_of_the_work() {
+        let task = Route::Task {
+            id: "t_secret".into(),
+            tab: TaskTab::Report,
+        };
+        assert_eq!(task.kind(), "任务页 › 报告");
+        let wiki = Route::Wiki {
+            slug: Some("内部系统".into()),
+        };
+        assert_eq!(wiki.kind(), "资料 › 页面");
+        assert_eq!(Route::Home.kind(), "主页");
+        assert_eq!(Route::Settings.kind(), "设置");
     }
 
     #[test]
