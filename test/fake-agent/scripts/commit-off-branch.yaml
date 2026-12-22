@@ -1,0 +1,33 @@
+# A worker whose commit is not on its task's branch when it hands over; the task's title says how:
+# `detached`, `own-branch` or `diverged`. Told to fix it, it merges the work into the branch.
+steps:
+  - repeat:
+      steps:
+        - branch:
+            cases: []
+            default:
+              - sh: |
+                  set -e
+                  J="node $FAKE_AGENT_DIR/jget.ts"
+                  C="-c user.name=fake -c user.email=fake@example.com"
+                  TASK=$(capi whoami --json | $J data.taskId)
+                  KEPT="$(git rev-parse --absolute-git-dir)/fake-stray"
+                  if [ -f "$KEPT" ]; then
+                    git checkout -q "captain/$TASK"
+                    git $C merge -q -m "bring the work in" "$(cat "$KEPT")"
+                  else
+                    case "$(capi task get "$TASK" --json | $J data.task.title)" in
+                      own-branch) git checkout -q -b "feat/own" ;;
+                      detached) git checkout -q --detach ;;
+                      diverged)
+                        git $C commit -q --allow-empty -m "on the branch"
+                        git checkout -q --detach HEAD~1 ;;
+                    esac
+                    echo "$TASK" > "$TASK.txt"
+                    git add -A
+                    git $C commit -q -m "work on $TASK"
+                    git rev-parse HEAD > "$KEPT"
+                  fi
+                  VERSION=$(capi task get "$TASK" --json | $J data.task.version)
+                  capi task set "$TASK" --intent verify --expect-version "$VERSION" --json
+              - stop: 'Committed and handed over.'

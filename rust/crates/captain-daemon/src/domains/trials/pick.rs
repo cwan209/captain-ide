@@ -85,13 +85,13 @@ pub async fn apply(
         wt.variant_exists(&trial.task_id, &chosen.branch).await?;
         wt.release_to_variant(&trial.task_id, &back.branch).await?;
     }
-    wt.adopt_variant(
-        &trial.task_id,
-        Path::new(&chosen.worktree_path),
-        &chosen.branch,
-        &trial.base_sha,
-    )
-    .await
+    let from = Path::new(&chosen.worktree_path);
+    if wt.is_worktree(from).await {
+        wt.settle_variant(&trial.task_id, from, &chosen.branch, &trial.base_sha)
+            .await?;
+    }
+    wt.adopt_variant(&trial.task_id, from, &chosen.branch, &trial.base_sha)
+        .await
 }
 
 /// After the pick is recorded: the other variants' directories go, since nobody works in them again
