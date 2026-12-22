@@ -11,10 +11,11 @@ use serde_json::{Value, json};
 
 use crate::app::{Ctx, connect};
 use crate::args::GlobalOpts;
+use crate::output::print_result;
 
-pub const USAGE: &str = "capi open [--print]";
+pub const USAGE: &str = "capi open [--print] [--json]";
 
-pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, CaptainError> {
+pub fn run(args: &[String], ctx: &mut Ctx<'_>, g: &GlobalOpts) -> Result<i32, CaptainError> {
     let print = args.iter().any(|a| a == "--print");
     let conn = connect(&ctx.env)?;
     let url = login_url(&conn)?;
@@ -22,7 +23,12 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
         w.write_all(s.as_bytes())
             .map_err(|e| CaptainError::new(ErrorCode::Internal, format!("stdout: {e}")))
     };
-    if print || !launch(&ctx.env, &url)? {
+    let opened = !print && launch(&ctx.env, &url)?;
+    if g.json {
+        print_result(ctx.out, &json!({"url": url, "opened": opened}), true, None);
+        return Ok(0);
+    }
+    if !opened {
         write(ctx.out, &format!("{url}\n"))?;
         return Ok(0);
     }
