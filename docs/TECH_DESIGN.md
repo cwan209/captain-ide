@@ -2972,6 +2972,7 @@ brief 相同。全部给出结论后：结论都一样就照单个 verifier 处�
 ### 21.2 trial 怎么跑
 
 - **冻结任务定义**：发起时把 brief、验收标准、父任务上下文拼好的 brief 存一份快照（带 hash），所有变体用同一份。之后改任务不影响这次比较。
+  选中时如果验收标准或 brief 已经改过，trial 的结论不算数：选中的改动按新的内容重新 `task.verify`，通过才算完成。
 - **同一起点**：所有变体从同一个 `base_sha` 各开一个 worktree 和分支 `captain/<task>/try-<k>`（§19.3）。
 - **headless 执行**：trial 的变体默认用 `claude -p` 跑（`LaunchPlan.kind='headless'`），这样成本是准确值，还能用
   `--max-budget-usd`、`--max-turns` 封顶（§8.3）。Luke 想看过程，就打开原始事件视图；中途有问题的变体生成 ask，标明属于哪个 trial。

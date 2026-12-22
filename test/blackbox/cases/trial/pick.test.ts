@@ -1,23 +1,15 @@
 // M5 #41 line D2: picking a trial variant makes its work the task's own (§21.3, §21.6). The picked
 // branch becomes captain/<task> in the task's own worktree, the others' worktrees go at once and
 // their branches 7 days later, a pick can be changed, and deleting the task takes every variant.
-import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
 import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { doneTrial, git } from './done-trial.ts';
 
 afterEach(closeAllWorlds);
-
-/** Git with no GIT_* from the caller: a hook's GIT_DIR must never point this at the real repo. */
-function git(cwd: string, ...args: string[]): string {
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')),
-  ) as Record<string, string>;
-  return execFileSync('git', args, { cwd, stdio: 'pipe', env }).toString().trim();
-}
 
 const branches = (w: World): string[] =>
   git(w.repo, 'branch', '--list', 'captain/*', '--format=%(refname:short)')
@@ -33,26 +25,6 @@ interface Diff {
   files: { path: string }[];
   patch: string | null;
   note: string | null;
-}
-
-async function doneTrial(w: World, phase = 'approved'): Promise<{ task: Task; id: string }> {
-  writeFileSync(
-    join(w.home, 'config.json'),
-    JSON.stringify({ verify: { commands: ['test -f work.txt'] } }),
-  );
-  const { task } = await w.capJson<{
-    task: Task;
-  }>`task new ${'Add a greeting'} --brief ${'write work.txt'} --acceptance ${'work.txt exists'} --size ${'M'} --phase ${phase}`;
-  const started = await w.capJson<{
-    trial: { id: string } | null;
-  }>`trial start ${task.id} --variants ${'sonnet:medium,haiku:high'} --budget ${'2'} --verifier ${'opus'}`;
-  const id = started.trial?.id ?? '';
-  const end = Date.now() + 120_000;
-  while ((await w.capJson<{ state: string }>`trial show ${id}`).state !== 'done') {
-    if (Date.now() > end) throw new Error(`trial ${id} never finished`);
-    await new Promise((r) => setTimeout(r, 250));
-  }
-  return { task, id };
 }
 
 describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')('trial pick', { timeout: 240_000 }, () => {

@@ -7,6 +7,7 @@ pub mod shell;
 pub mod uncommitted;
 
 pub use service::Verify;
+pub(crate) use service::reworded_since;
 
 use crate::config::DaemonConfig;
 

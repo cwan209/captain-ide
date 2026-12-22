@@ -6,18 +6,19 @@
 
 use std::path::Path;
 
-use captain_core::domains::tasks::{ApproveParams, TaskPatch, UpdateParams};
+use captain_core::domains::tasks::{ApproveParams, LogParams, TaskPatch, UpdateParams};
 use captain_core::domains::trials::TrialFull;
 use captain_core::domains::verdicts::RecordVerdictParams;
 use captain_core::domains::worktrees::DropCommitsParams;
 use captain_core::{
-    AskKind, CreateAskParams, TaskIntent, TaskPhase, TrialCommands, TrialState, VerdictResult,
-    VerdictStage,
+    AskKind, CreateAskParams, ReadEventsParams, Task, TaskIntent, TaskPhase, TrialCommands,
+    TrialState, VerdictResult, VerdictStage,
 };
 use captain_protocol::{CaptainError, ErrorCode};
 
 use super::baseline::original;
 use crate::domains::git::{Worktrees, git_ok};
+use crate::domains::verify::reworded_since;
 use crate::run_control::short_id;
 use crate::store::Store;
 
@@ -150,7 +151,65 @@ pub async fn refuse_own_work(
     )))
 }
 
-/// What the task became after the pick: its intent then, for the reply and the log.
+/// The task's criteria or brief changed after the trial froze them: its verdicts are about a text
+/// nobody wants any more (exploratory P27, 12/22: work without the LICENSE file the task now asked
+/// for was done and on main).
+fn reworded(store: &Store, full: &TrialFull) -> Result<bool, CaptainError> {
+    store.query(|c| {
+        // A trial's events are its task's.
+        let events = c.read_events(&ReadEventsParams {
+            since: 0,
+            limit: Some(10_000),
+            entity: Some("task".into()),
+            entity_id: Some(full.trial.task_id.clone()),
+            ..ReadEventsParams::default()
+        })?;
+        let started = events.iter().find(|e| {
+            e.kind == "trial.started"
+                && e.payload.get("trialId").and_then(|i| i.as_str()) == Some(&full.trial.id)
+        });
+        match started {
+            Some(e) => reworded_since(c, &full.trial.task_id, e.seq),
+            None => Ok(false),
+        }
+    })
+}
+
+/// Puts the picked work up for a check against what the task says now, whatever the trial made of
+/// it. The caller starts that check; should the daemon stop first, the next one does.
+fn to_be_checked(store: &Store, task_id: &str, k: i64) -> Result<TaskIntent, CaptainError> {
+    let p = LogParams {
+        id: task_id.to_owned(),
+        kind: "note".into(),
+        text: format!(
+            "The task's criteria or brief changed after the trial began, so the trial's result for variant {k} does not count; the picked work is verified again."
+        ),
+    };
+    store.command_as("system", |c, ctx| c.task_log(ctx, &p))?;
+    out_of_draft(store, task_id)?;
+    let task = store.query(|c| c.task_get(task_id))?.task.task;
+    set_intent(store, &task, TaskIntent::Verify)?;
+    Ok(TaskIntent::Verify)
+}
+
+fn set_intent(store: &Store, task: &Task, intent: TaskIntent) -> Result<(), CaptainError> {
+    if task.intent == intent {
+        return Ok(());
+    }
+    let p = UpdateParams {
+        id: task.id.clone(),
+        expect_version: task.version,
+        patch: TaskPatch {
+            intent: Some(intent),
+            ..TaskPatch::default()
+        },
+    };
+    store.command_as("system", |c, ctx| c.task_update(ctx, &p))?;
+    Ok(())
+}
+
+/// What the task became after the pick: its intent then, for the reply and the log. `Verify` asks
+/// the caller to start a check.
 pub async fn carry_on(
     store: &Store,
     worktrees: &Worktrees,
@@ -173,6 +232,9 @@ pub async fn carry_on(
     worktrees
         .scan_commits(task_id, row.run_id.as_deref())
         .await?;
+    if task.intent != TaskIntent::Cancelled && reworded(store, full)? {
+        return to_be_checked(store, task_id, k);
+    }
     let passed =
         row.verdict == Some(VerdictResult::Pass) && row.commands != Some(TrialCommands::Fail);
     let intent = if passed {
@@ -235,15 +297,7 @@ pub async fn carry_on(
     if intent == TaskIntent::Todo && task.intent != TaskIntent::Done {
         return Ok(task.intent);
     }
-    let p = UpdateParams {
-        id: task.id.clone(),
-        expect_version: task.version,
-        patch: TaskPatch {
-            intent: Some(intent),
-            ..TaskPatch::default()
-        },
-    };
-    store.command_as("system", |c, ctx| c.task_update(ctx, &p))?;
+    set_intent(store, &task, intent)?;
     if intent == TaskIntent::Done {
         out_of_draft(store, task_id)?;
     }

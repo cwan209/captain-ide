@@ -39,6 +39,8 @@ mod rework;
 mod settle;
 mod withdraw;
 
+pub(crate) use reworded::reworded_since;
+
 use super::in_flight::{InFlightFile, Saved};
 use super::shell::{CommandResult, Jail, JailPaths, shell_command, tmp_dirs};
 use super::uncommitted::sections;
