@@ -326,6 +326,24 @@ fn task_refs(
 }
 
 impl DetailPanel {
+    /// `仓库 x ▾`: a click opens 换仓库…. Plain text where the page has no menu.
+    fn repo(&self, x: &Detail, cx: &App) -> Option<AnyElement> {
+        let text = x.repo.clone()?;
+        let Some(say) = self.say.clone() else {
+            return Some(line("detail-repo", text, Tone::Muted, cx));
+        };
+        let (store, id) = (self.store.clone(), x.id.clone());
+        Some(clickable(
+            "detail-repo",
+            format!("{text} ▾"),
+            (Tone::Muted, false),
+            cx,
+            move |_: &ClickEvent, window, cx| {
+                menu::pick(&say, &store, &id, Item::Repo, window, cx);
+            },
+        ))
+    }
+
     /// The brief, the done-when, and what it was reopened for.
     fn sections(&self, x: &Detail, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let asked = t!(
@@ -564,6 +582,7 @@ impl Render for DetailPanel {
         if !x.meta.is_empty() {
             rows.push(line("detail-meta", x.meta.clone(), Tone::Muted, cx));
         }
+        rows.extend(self.repo(&x, cx));
         if !x.waits.is_empty() {
             rows.push(task_refs(
                 "detail-waits",

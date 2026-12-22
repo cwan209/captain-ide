@@ -1,0 +1,141 @@
+//! The 换仓库… dialog of [`super::repo`]: the workspace's repositories as one pick, the current
+//! one filled.
+
+use captain_client::CallOptions;
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{App, Context, Entity, SharedString, TestSupportExt as _, Window, div};
+use serde_json::json;
+
+use super::forms_view::Send;
+use super::repo::{Change, Place, SHOWN, change, places, shown, started};
+use crate::app::nav;
+use crate::store::model::{Data, Node};
+use crate::ui::parts;
+use crate::ui::tone::Tone;
+use crate::views::captain::mode;
+use crate::views::failed;
+use crate::{t, tf};
+
+struct RepoPick {
+    d: Data,
+    n: Node,
+    send: Send,
+    /// `None` until `system.repos` answers.
+    places: Option<Vec<Place>>,
+    failure: Option<String>,
+    search: Entity<InputState>,
+}
+
+pub fn open_repo(d: &Data, n: &Node, send: Send, window: &mut Window, cx: &mut App) {
+    let (d, n) = (d.clone(), n.clone());
+    let heading = tf!("「{}」在哪个仓库里做？", "Which repo is “{}” in?", n.title);
+    let body = cx.new(|cx| RepoPick::new(d, n, send, window, cx));
+    window.open_dialog(cx, move |dialog, _, cx| {
+        dialog.title(heading.clone()).child(body.clone()).footer(
+            h_flex().justify_end().child(
+                parts::secondary("form-cancel", t!("取消", "Cancel"), cx)
+                    .on_click(|_, window, cx| window.close_dialog(cx)),
+            ),
+        )
+    });
+}
+
+impl RepoPick {
+    fn new(d: Data, n: Node, send: Send, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("搜仓库名", "Search repos by name"))
+        });
+        cx.observe(&search, |_, _, cx| cx.notify()).detach();
+        let store = nav::store(cx);
+        let task = store
+            .read(cx)
+            .call("system.repos", &json!({}), &CallOptions::default(), cx);
+        cx.spawn(async move |this, cx| {
+            let r = task.await;
+            let _ = this.update(cx, |p, cx| {
+                match r {
+                    Ok(v) => p.places = Some(places(&v)),
+                    Err(e) => p.failure = Some(failed(t!("查仓库", "List repos"), &e)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        Self {
+            d,
+            n,
+            send,
+            places: None,
+            failure: None,
+            search,
+        }
+    }
+
+    fn pick(&self, to: &Place, window: &mut Window, cx: &mut App) {
+        window.close_dialog(cx);
+        match change(&self.d, &self.n, to) {
+            Some(Change::Update(call)) => (self.send)(vec![call], window, cx),
+            Some(Change::Tell(text)) => mode::say(text, cx),
+            None => {}
+        }
+    }
+}
+
+impl Render for RepoPick {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let note = |id: &'static str, text: String, tone: Tone, cx: &App| {
+            div()
+                .id(id)
+                .test_support()
+                .aria_label(SharedString::from(text.clone()))
+                .text_sm()
+                .text_color(tone.hsla(cx))
+                .child(text)
+        };
+        let col = v_flex().gap_2();
+        if let Some(f) = &self.failure {
+            return col.child(note("repo-failure", f.clone(), Tone::NeedsYou, cx));
+        }
+        let Some(all) = &self.places else {
+            let text = t!("查仓库…", "Listing repos…").to_owned();
+            return col.child(note("repo-loading", text, Tone::Muted, cx));
+        };
+        let many = all.len() > SHOWN;
+        let query = self.search.read(cx).value().to_string();
+        let (list, more) = shown(all, if many { &query } else { "" });
+        let now = Place::of(&self.n);
+        let mut row = h_flex().gap_1().flex_wrap();
+        for place in list {
+            let to = place.clone();
+            let id = SharedString::from(match place {
+                Place::Workspace => "repo-workspace".to_owned(),
+                Place::Repo(r) => format!("repo-{r}"),
+                Place::None => "repo-none".to_owned(),
+            });
+            row = row.child(
+                parts::choice(id, place.label(), *place == now, cx)
+                    .on_click(cx.listener(move |this, _, window, cx| this.pick(&to, window, cx))),
+            );
+        }
+        col.when(many, |c| {
+            c.child(Input::new(&self.search).id("repo-search"))
+        })
+        .child(row)
+        .when(more > 0, |c| {
+            let text = tf!(
+                "还有 {more} 个没显示，用搜索框找",
+                "{more} more not shown; use the search box"
+            );
+            c.child(note("repo-more", text, Tone::Muted, cx))
+        })
+        .when(started(&self.d, &self.n), |c| {
+            let text = t!(
+                "已经开工了：选了别的，Captain 会在那里重建这个任务，旧的归档",
+                "Work has started: pick another and Captain makes the task again there and archives this one"
+            );
+            c.child(note("repo-started", text.to_owned(), Tone::Muted, cx))
+        })
+    }
+}
