@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cargoSteps, cleanEnv, driverProblems, pullHead, scopeOf } from './plan.ts';
+import { cargoSteps, cleanEnv, driverProblems, macCheckPassed, pullHead, scopeOf } from './plan.ts';
 
 const opts = { jobs: 4, screens: '/r/screens', bless: false };
 const names = (answer: string) => cargoSteps(scopeOf(answer), opts).map((s) => s.name);
@@ -38,5 +38,13 @@ describe('Mac mini check', () => {
 
   it('reads the driver replies', () => {
     expect(driverProblems('{"ok":false}')).toHaveLength(5);
+  });
+
+  it('lets a release through on the full check only', () => {
+    const with_ = (context: string, state: string) => ({ statuses: [{ context, state }] });
+    expect(macCheckPassed(with_('mac-mini-full', 'success'))).toBe(true);
+    expect(macCheckPassed(with_('mac-mini', 'success'))).toBe(false);
+    expect(macCheckPassed(with_('mac-mini-full', 'pending'))).toBe(false);
+    expect(macCheckPassed({})).toBe(false);
   });
 });
