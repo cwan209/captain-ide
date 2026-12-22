@@ -753,7 +753,7 @@ worker 的问题默认先给该父任务的 leader（设计稿里的"Answer goes
 实现（#25）：worker / verifier 不指定 `routeTo` 时，daemon 向上找最近一个有活 leader run 的祖先任务，找到就 `leader:<run>`，
 否则 `user`。被路由到的 agent（leader 或 Captain）立刻收到一条消息，用 `capi ask answer` 回答或 `capi ask route --route-to user`
 升级（`routed_to_me` 权限：只有被路由到的那一方能答、能转）。回答以消息送回提问的 run。leader run 结束时，路由给它的
-未答 ask 自动转给用户。permission ask 只能由用户 `ask.decide`。
+未答 ask 自动转给用户。permission ask 只能由用户 `ask.decide`。用户把它转给 leader 时，leader 的回答只是建议：附在卡片下面，卡片仍未决，转回给用户。
 写明 `leader:<run>` 时，只认这个问题所在任务或其祖先任务上还活着的 leader（人和 Captain 可以指任何活着的 leader）；别的一律改给人。
 回答 `question` 时自动生成一条 wiki 决定记录（§5.6）。
 `plan_review`（12/17，M4 评审之前的最小版）：daemon 的 `PlanReviews`（domains/plans/reviews.ts）给“等批”的树开一条
