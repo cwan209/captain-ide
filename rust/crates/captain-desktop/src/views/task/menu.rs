@@ -26,6 +26,8 @@ pub enum Item {
     /// The task's code in the person's editor or IDE (Luke 12/21).
     Editor,
     Edit,
+    /// Where the tree works; Captain picked it (⌘N does not ask).
+    Repo,
     Move,
     Dep,
     Done,
@@ -36,7 +38,7 @@ pub enum Item {
     Delete,
 }
 
-const ALL: [Item; 17] = [
+const ALL: [Item; 18] = [
     Item::Start,
     Item::Stop,
     Item::Rerun,
@@ -46,6 +48,7 @@ const ALL: [Item; 17] = [
     Item::Browser,
     Item::Editor,
     Item::Edit,
+    Item::Repo,
     Item::Move,
     Item::Dep,
     Item::Done,
@@ -72,6 +75,7 @@ impl Item {
                 "编辑标题、brief、验收、模型…",
                 "Edit title, brief, acceptance, model…"
             ),
+            Self::Repo => t!("换仓库…", "Change repo…"),
             Self::Move => t!("移到别的任务下…", "Move under another task…"),
             Self::Dep => t!("设依赖：哪个先做…", "Set dependency: which goes first…"),
             Self::Done => t!("标为完成", "Mark done"),
@@ -97,6 +101,7 @@ impl Item {
             Self::Browser => 'w',
             Self::Editor => 'i',
             Self::Edit => 'e',
+            Self::Repo => 'g',
             Self::Move => 'm',
             Self::Dep => 'l',
             Self::Done => 'd',
@@ -121,6 +126,7 @@ impl Item {
             Self::Browser => "browser",
             Self::Editor => "editor",
             Self::Edit => "edit",
+            Self::Repo => "repo",
             Self::Move => "move",
             Self::Dep => "dep",
             Self::Done => "done",
@@ -149,7 +155,7 @@ impl Item {
             | Self::Eval
             | Self::Browser
             | Self::Editor => 0,
-            Self::Child | Self::Edit | Self::Move | Self::Dep => 1,
+            Self::Child | Self::Edit | Self::Repo | Self::Move | Self::Dep => 1,
             Self::Done | Self::Blocked | Self::Cancel | Self::Reopen => 2,
             Self::Archive | Self::Delete => 3,
         }
@@ -250,7 +256,12 @@ pub fn entries(d: &Data, n: &Node) -> Vec<Entry> {
         Item::Browser,
         Item::Editor,
     ]);
-    items.extend([Item::Child, Item::Edit, Item::Move, Item::Dep]);
+    items.extend([Item::Child, Item::Edit]);
+    // Subtasks work where their tree does.
+    if n.parent_id.is_none() {
+        items.push(Item::Repo);
+    }
+    items.extend([Item::Move, Item::Dep]);
     if closed(n) {
         items.push(Item::Reopen);
     } else {
