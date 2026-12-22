@@ -9,7 +9,7 @@ const ratchet = process.env.COVERAGE_RATCHET === '1';
 
 export default defineConfig({
   test: {
-    include: ['packages/*/test/**/*.test.ts'],
+    include: ['packages/*/test/**/*.test.ts', 'scripts/**/*.test.ts'],
     coverage: {
       enabled: true,
       provider: 'v8',
