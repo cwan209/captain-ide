@@ -99,11 +99,7 @@ pub fn deps(data: &Data, items: &[Item]) -> Vec<(usize, usize)> {
 fn meta(n: &Node) -> String {
     let mut parts = Vec::new();
     if let Some(v) = &n.verdict {
-        let score = match (v.passed, v.total) {
-            (Some(p), Some(t)) => format!(" {p}/{t}"),
-            _ => String::new(),
-        };
-        parts.push(format!("{}{score}", v.result.to_uppercase()));
+        parts.push(crate::views::score::words(&v.result, v.passed, v.total));
     }
     parts.extend(n.model.clone().filter(|m| !m.is_empty()));
     if n.badges.cost_usd > 0.0 {

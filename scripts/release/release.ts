@@ -27,11 +27,12 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  statfsSync,
   writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { cleanEnv, macCheckPassed, STATUS } from '../mac/plan.ts';
+import { BUILD_BYTES, cleanEnv, diskProblem, macCheckPassed, STATUS } from '../mac/plan.ts';
 import { RELEASE_REPO, releaseRunProblems } from './ci-run.ts';
 
 const root = resolve(import.meta.dirname, '../..');
@@ -83,7 +84,12 @@ if (values['publish-signed']) {
   process.exit(0);
 }
 
-if (rust) requireMacCheck();
+if (rust) {
+  requireMacCheck();
+  const fs = statfsSync(root);
+  const problem = diskProblem(fs.bavail * fs.bsize, BUILD_BYTES.release);
+  if (problem !== '') throw new Error(problem);
+}
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
@@ -181,6 +187,8 @@ if (rust) {
   }
 }
 if (tarballs.length === 0) throw new Error('nothing to release');
+// Everything worth keeping is in the tarballs; the next release compiles another commit.
+if (rust) rmSync(join(root, 'rust', 'target', 'release-tarball'), { recursive: true, force: true });
 
 const assets: string[] = [];
 for (const t of tarballs) {

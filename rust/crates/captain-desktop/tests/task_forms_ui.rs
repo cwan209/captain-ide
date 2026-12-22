@@ -185,3 +185,69 @@ fn the_move_picker_greys_refused_targets(cx: &mut TestAppContext) {
         json!({"id": "t_2", "expectVersion": 7, "newParentId": "t_3"})
     );
 }
+
+/// Clicks a box of the open form, types and presses Enter. Whether the form is still open.
+fn enter_in(
+    cx: &mut TestAppContext,
+    handle: WindowHandle<Root>,
+    id: &'static str,
+    text: &str,
+) -> bool {
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click(id, cx);
+        window.input(text, cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.try_find(id).is_some()
+    })
+    .unwrap()
+}
+
+/// Enter closed the box and dropped the title (12/22).
+#[gpui_kit::test]
+fn enter_adds_the_child(cx: &mut TestAppContext) {
+    let (handle, sent, to_page) = open(cx);
+    let d = data();
+    cx.update_window(handle.into(), |_, window, cx| {
+        open_child(&d.nodes[0], to_page, window, cx);
+    })
+    .unwrap();
+    // Not typed into a box (a held Enter that opened the form): nothing sent, still open.
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    assert!(enter_in(cx, handle, "form-title", " "), "no title: stays");
+    assert!(sent.borrow().is_empty());
+    assert!(!enter_in(cx, handle, "form-title", "写文档"));
+    assert_eq!(methods(&sent), ["task.create"]);
+    assert_eq!(sent.borrow()[0].params["title"], "写文档");
+}
+
+#[gpui_kit::test]
+fn enter_saves_the_edit_and_reruns(cx: &mut TestAppContext) {
+    let (handle, sent, to_page) = open(cx);
+    let d = data();
+    let first = Rc::clone(&to_page);
+    cx.update_window(handle.into(), |_, window, cx| {
+        open_edit(&d.nodes[1], first, window, cx);
+    })
+    .unwrap();
+    assert!(!enter_in(cx, handle, "form-effort", "high"));
+    assert_eq!(sent.borrow()[0].params["patch"], json!({"effort": "high"}));
+    cx.update_window(handle.into(), |_, window, cx| {
+        open_rerun(&d, &d.nodes[2], to_page, window, cx);
+    })
+    .unwrap();
+    assert!(!enter_in(cx, handle, "form-model", ""));
+    assert_eq!(methods(&sent), ["task.update", "run.start"]);
+}

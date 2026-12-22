@@ -1,4 +1,4 @@
-//! 👍 and 👁 in the Captain panel: which message carries which, and the click on 👍.
+//! 👍 and 👀 in the Captain panel: which message carries which, and the click on 👍.
 
 use std::sync::Arc;
 
@@ -31,7 +31,7 @@ impl CaptainPanel {
             }
             if on.values().any(|to| *to == i) {
                 out.thumbs.insert(left.len());
-            } else if working && self.desk.sees(&message.0) {
+            } else if self.desk.sees(&message.0, working) {
                 out.seen.insert(left.len());
             }
             left.push(*message);

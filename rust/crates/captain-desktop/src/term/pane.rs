@@ -80,6 +80,8 @@ pub struct Shared {
     pub status: Option<String>,
     /// The size of an ended full screen: it can't wrap again, so a small pane shrinks its text.
     pub drawn: Option<(u16, u16)>,
+    /// Nothing more comes: the status strip stays, so the screen leaves it room.
+    ended: bool,
     /// ⌘F state; an empty query highlights nothing.
     pub search: Search,
     /// The link under the pointer while ⌘ is held.
@@ -198,6 +200,7 @@ impl TermPane {
             perf: PanePerf::default(),
             status: None,
             drawn: None,
+            ended: false,
             search: Search::default(),
             link: None,
             clipboard: None,
@@ -414,6 +417,7 @@ impl Shared {
                 self.screen = Screen::new(cols, rows, SCROLLBACK);
                 self.status = None;
                 self.drawn = None;
+                self.ended = false;
                 self.perf.snapshots = (self.perf.snapshots.0 + 1, data.len());
                 let _ = self.screen.write(&data);
                 return data.len();
@@ -434,6 +438,7 @@ impl Shared {
                 self.status = Some(ended_text(&state, exit_code));
                 let full = self.screen.mode().contains(TermMode::ALT_SCREEN);
                 self.drawn = full.then(|| self.screen.size());
+                self.ended = true;
             }
             TermEvent::Error(e) => self.status = Some(e),
         }
@@ -533,6 +538,7 @@ impl Render for TermPane {
         let diag = self.render_diag();
         self.sync_link(window);
         let pointer = self.shared.borrow().link.is_some();
+        let ended = self.shared.borrow().ended;
         let (menu, pick) = (self.menu(), Self::menu_pick(cx));
         div()
             .id("term-pane")
@@ -540,6 +546,7 @@ impl Render for TermPane {
             .aria_label(self.label.clone())
             .relative()
             .size_full()
+            .when(ended, |d| d.pb(px(status::STRIP_H)))
             .when(pointer, Styled::cursor_pointer)
             .key_context(tab_keys::CONTEXT)
             .track_focus(&self.focus)
@@ -549,21 +556,23 @@ impl Render for TermPane {
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .child(
-                canvas(
-                    move |bounds, window, cx| {
-                        super::paint::prepaint(&shared, bounds, focused, window, cx)
-                    },
-                    move |bounds, prepared, window, cx| {
-                        // An ended screen keeps the columns it was drawn at: ones past the edge
-                        // covered the panel beside it (Mac mini 12/22).
-                        let mask = gpui_kit::ContentMask { bounds };
-                        window.with_content_mask(Some(mask), |window| {
-                            super::paint::paint(&prepared, bounds, window, cx);
-                        });
-                        window.handle_input(&focus, ElementInputHandler::new(bounds, this), cx);
-                    },
-                )
-                .size_full(),
+                div().id("term-screen").test_support().size_full().child(
+                    canvas(
+                        move |bounds, window, cx| {
+                            super::paint::prepaint(&shared, bounds, focused, window, cx)
+                        },
+                        move |bounds, prepared, window, cx| {
+                            // An ended screen keeps the columns it was drawn at: ones past the edge
+                            // covered the panel beside it (Mac mini 12/22).
+                            let mask = gpui_kit::ContentMask { bounds };
+                            window.with_content_mask(Some(mask), |window| {
+                                super::paint::paint(&prepared, bounds, window, cx);
+                            });
+                            window.handle_input(&focus, ElementInputHandler::new(bounds, this), cx);
+                        },
+                    )
+                    .size_full(),
+                ),
             )
             .children(status)
             .child(diag)

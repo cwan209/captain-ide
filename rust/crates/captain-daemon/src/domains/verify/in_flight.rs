@@ -23,7 +23,8 @@ pub struct Saved {
     /// The verifiers started so far.
     #[serde(default)]
     pub runs: Vec<String>,
-    /// The worktree's state when they started (see `Worktrees::state_of`).
+    /// The worktree's state when they started (see `Worktrees::state_of`). For a landing: the
+    /// commits it moves the default branch from and to (`git/ship/unfinished.rs`).
     #[serde(default)]
     pub before: Option<String>,
     /// The event log's head when the task was handed over: a status change after it withdraws the
@@ -80,6 +81,11 @@ impl InFlightFile {
             // The work itself goes on; only a restart in the middle of it is not covered.
             tracing::warn!(file = %self.path.display(), error = %e, "could not save work in flight");
         }
+    }
+
+    pub fn get(&self, task_id: &str) -> Option<Saved> {
+        let map = self.map.lock().unwrap_or_else(PoisonError::into_inner);
+        map.get(task_id).cloned()
     }
 
     pub fn set(&self, task_id: &str, saved: Saved) {

@@ -41,7 +41,7 @@ pub fn known(e: &CaptainError) -> Option<String> {
         }
         _ => {}
     }
-    with_place(m).or_else(|| {
+    with_place(m).or_else(|| input(m)).or_else(|| {
         runs(m)
             .or_else(|| captain(m))
             .or_else(|| tasks(m))
@@ -98,6 +98,39 @@ fn with_place(m: &str) -> Option<String> {
             "its code folder holds files Captain does not know and will not overwrite; move this folder away and try again: {p}"
         )
     })
+}
+
+/// What a task was given and can't take (`domains/tasks/input.rs`).
+fn input(m: &str) -> Option<String> {
+    let quoted = |start: &str| m.strip_prefix(start)?.split_once('"');
+    if let Some((name, rest)) = quoted("there is no model \"") {
+        let meant = rest.strip_prefix("; did you mean ")?.trim_end_matches('?');
+        return Some(tf!(
+            "没有叫「{name}」的模型，是不是 {meant}？",
+            "there is no model “{name}”; did you mean {meant}?"
+        ));
+    }
+    if let Some((name, _)) = quoted("there is no effort \"") {
+        return Some(tf!(
+            "没有「{name}」这一档，可以填 low、medium、high、xhigh、max",
+            "there is no effort “{name}”; use low, medium, high, xhigh or max"
+        ));
+    }
+    Some(own(if m.contains("a model is one word") {
+        t!(
+            "模型只填名字，比如 sonnet",
+            "give the model's name alone, like sonnet"
+        )
+    } else if m.contains("a task needs a title") {
+        t!("标题不能是空的", "a task needs a title")
+    } else if m.contains("too long to start an agent with") {
+        t!(
+            "说明和验收标准太长，agent 启动不了；把长的部分放进文件，在说明里写上文件名",
+            "the brief and acceptance criteria are too long to start an agent with; put the long part in a file and name it in the brief"
+        )
+    } else {
+        return None;
+    }))
 }
 
 fn runs(m: &str) -> Option<&'static str> {
