@@ -370,3 +370,37 @@ fn a_half_written_comment_stays_with_its_task(cx: &mut TestAppContext) {
         ]
     );
 }
+
+#[gpui_kit::test]
+fn a_task_that_changed_under_the_question_is_not_deleted(cx: &mut TestAppContext) {
+    let (h, page, store) = open_table(cx);
+    act(cx, h, |w, cx| w.right_click("table-row-t_0003", cx));
+    act(cx, h, |w, cx| w.press("d", cx));
+    elsewhere(cx, &page, |d| {
+        d.nodes.push(node("t_0004", Some("t_0003"), "新子任务"));
+    });
+    act(cx, h, |w, cx| w.press("enter", cx));
+    assert!(calls(cx, &store, "task.delete").is_empty());
+    assert!(notice(cx, &page).is_some_and(|n| n.contains("没有动「前端」")));
+}
+
+#[gpui_kit::test]
+fn a_task_added_to_a_running_plan_starts_when_the_person_says_so(cx: &mut TestAppContext) {
+    let (h, page, store) = open_table(cx);
+    elsewhere(cx, &page, |d| {
+        d.nodes[0].phase = "approved".into();
+        d.nodes[1].phase = "approved".into();
+    });
+    act(cx, h, |w, cx| w.click("table-add", cx));
+    act(cx, h, |w, cx| {
+        w.input("写文档", cx);
+        w.press("enter", cx);
+    });
+    assert_eq!(calls(cx, &store, "task.create")[0].params["phase"], "draft");
+    // 前端 is such a draft: its row menu starts it.
+    act(cx, h, |w, cx| w.right_click("table-row-t_0003", cx));
+    act(cx, h, |w, cx| w.press("g", cx));
+    let go = calls(cx, &store, "plan.approve");
+    assert_eq!(go.len(), 1, "{go:?}");
+    assert_eq!(go[0].params["id"], "t_0003");
+}
