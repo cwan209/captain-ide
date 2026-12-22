@@ -27,6 +27,9 @@ fn options_round_trip_and_survive_an_answer() {
     let answered = core.ask_answer(&ctx(), &a).unwrap().result.ask;
     assert_eq!(answered.options, ["Postgres", "SQLite"]);
     assert_eq!(answered.answer.as_deref(), Some("SQLite"));
+    // The event log rebuilds them too (it could not store a list in the column).
+    let state = core.check_state().unwrap();
+    assert!(state.replay.is_empty(), "{:?}", state.replay);
 }
 
 #[test]

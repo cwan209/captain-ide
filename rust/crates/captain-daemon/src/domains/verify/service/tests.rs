@@ -202,6 +202,100 @@ async fn a_fail_reopens_the_task_and_tells_the_worker() {
     assert_eq!(intent(&h, &id), TaskIntent::Todo);
 }
 
+fn told(h: &Harness, needle: &str) -> bool {
+    h.runs
+        .calls()
+        .iter()
+        .any(|c| matches!(c, RunCall::Send(_, text) if text.contains(needle)))
+}
+
+/// A check of `id` ended with a partial verdict; its open ask.
+async fn partial(h: &Harness, id: &str, summary: &str) -> captain_core::Ask {
+    let out = h.ok("task.verify", json!({"id": id})).await;
+    let run = out["verifierRunId"].as_str().unwrap().to_owned();
+    let v = json!({"result": "partial", "passed": 0, "total": 1, "summary": summary});
+    record(h, &run, id, v).await;
+    let open = || {
+        asks(h, id)
+            .into_iter()
+            .find(|a| a.state == AskState::Open && a.kind == AskKind::VerifyFail)
+    };
+    until(|| open().is_some() && intent(h, id) == TaskIntent::Todo).await;
+    open().unwrap()
+}
+
+#[tokio::test]
+async fn a_worker_is_not_told_to_fix_what_only_could_not_be_checked() {
+    let h = Harness::new(true).await;
+    let id = task(&h).await;
+    h.agent(RunRole::Worker, Some(&id));
+    let ask = partial(
+        &h,
+        &id,
+        "The page could not be opened.\n- [unchecked] it works: no network",
+    )
+    .await;
+    assert_eq!(ask.route_to, "user");
+    settle().await;
+    assert!(!told(&h, "Fix this"));
+}
+
+/// #578: nothing but editing the criteria could finish a task whose check keeps failing for a
+/// reason outside it.
+#[tokio::test]
+async fn the_person_can_accept_a_failed_check_and_a_leader_cannot() {
+    let h = Harness::new(true).await;
+    let id = task(&h).await;
+    h.agent(RunRole::Worker, Some(&id));
+    let ask = partial(&h, &id, "lint fails").await;
+    assert_eq!(ask.options, [answers::ACCEPT]);
+    h.ok("ask.answer", json!({"id": ask.id, "text": answers::ACCEPT}))
+        .await;
+    until(|| intent(&h, &id) == TaskIntent::Done).await;
+    assert_eq!(intent(&h, &id), TaskIntent::Done);
+    let v = h.store.query(|c| c.verdict_list(&id)).unwrap().remove(0);
+    assert_eq!(v.result, VerdictResult::Pass);
+    assert_eq!((v.passed, v.verifier_run_id), (Some(0), None));
+    assert_eq!(
+        v.summary,
+        "Accepted as is by the person. The check had found:\nlint fails"
+    );
+    assert!(!told(&h, answers::ACCEPT), "the worker is not woken");
+
+    // The same words from an agent are an ordinary answer.
+    let other = task(&h).await;
+    h.agent(RunRole::Worker, Some(&other));
+    let ask = partial(&h, &other, "lint fails").await;
+    let p = serde_json::from_value(json!({"id": ask.id, "text": answers::ACCEPT})).unwrap();
+    h.store
+        .command_as("run:r_leader", |c, ctx| c.ask_answer(ctx, &p))
+        .unwrap();
+    settle().await;
+    assert_eq!(intent(&h, &other), TaskIntent::Todo);
+}
+
+/// #578: the check ran again without the answer that settled it, and failed the same way.
+#[tokio::test]
+async fn an_answer_to_a_failed_check_reaches_the_next_check() {
+    let h = Harness::new(true).await;
+    let id = task(&h).await;
+    let ask = partial(&h, &id, "the old page still 404s").await;
+    h.ok(
+        "ask.answer",
+        json!({"id": ask.id, "text": "that page is gone on purpose"}),
+    )
+    .await;
+    until(|| started(&h).len() == 2).await;
+    if started(&h).len() < 2 {
+        h.ok("task.verify", json!({"id": id})).await;
+    }
+    let brief = started(&h).pop().unwrap().brief;
+    assert!(
+        brief.contains("an earlier check reported: Verification of \"t\" partial (0/1): the old page still 404s The person answered: that page is gone on purpose"),
+        "{brief}"
+    );
+}
+
 #[tokio::test]
 async fn a_silent_verifier_runs_once_more_then_comes_to_the_person() {
     let h = Harness::new(true).await;

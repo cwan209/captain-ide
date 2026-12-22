@@ -381,6 +381,10 @@ fn apply(conn: &Connection, e: &Event) -> Result<()> {
             if let Some(Value::String(r)) = p.get("requestId") {
                 a.insert("requestId".into(), Value::String(r.clone()));
             }
+            // The column holds the list as JSON text, as `ask_create` writes it.
+            if let Some(o) = a.remove("options") {
+                a.insert("options".into(), Value::String(o.to_string()));
+            }
             insert_row(conn, "asks", &to_columns(&a, asks::COLUMNS)?)
         }
         "ask.answered" | "ask.dismissed" | "ask.routed" => update_row(
