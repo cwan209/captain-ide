@@ -73,7 +73,9 @@ fn a_page_shows_its_links_both_ways_and_why_it_was_superseded() {
     assert_eq!(groups.len(), 2);
     assert_eq!(groups[0].0, "任务");
     assert_eq!(groups[0].1[0].target, Target::Task(T1.into()));
-    assert_eq!(groups[0].1[0].role, "来源 · 引用了");
+    assert_eq!(groups[0].1[0].role, "这页的来源");
+    assert_eq!(groups[0].1[1].role, "用到这页");
+    assert_eq!(groups[1].1[0].role, "取代了这页");
     assert_eq!(groups[0].1[1].label, "已删除的任务（旧任务）");
     assert_eq!(groups[0].1[1].target, Target::Gone);
     assert_eq!(groups[1].1[0].target, Target::Wiki(W2.into()));
