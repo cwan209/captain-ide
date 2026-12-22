@@ -259,8 +259,8 @@ pub fn refs_to_follow(cfg: &Config, previous: &[(String, Value)]) -> Vec<String>
 
 /// `gh api graphql --input -` with the query as its stdin.
 #[must_use]
-pub fn gh_request(cfg: &Config, previous: &[(String, Value)]) -> (Vec<String>, String) {
-    let query = build_query(&refs_to_follow(cfg, previous), cfg.mine);
+pub fn gh_request(cfg: &Config, refs: &[String]) -> (Vec<String>, String) {
+    let query = build_query(refs, cfg.mine);
     (
         ["api", "graphql", "--input", "-"]
             .map(str::to_owned)
@@ -269,37 +269,71 @@ pub fn gh_request(cfg: &Config, previous: &[(String, Value)]) -> (Vec<String>, S
     )
 }
 
-/// What one `gh api graphql` answered, as items keyed `owner/repo#12`.
-pub fn parse_response(out: &GhOutput, cfg: &Config) -> Result<Vec<Polled>, String> {
-    if out.code != 0 {
+/// What one `gh api graphql` answered.
+#[derive(Debug, PartialEq)]
+pub struct Answer {
+    /// The PRs it returned, keyed `owner/repo#12`.
+    pub items: Vec<Polled>,
+    /// PRs asked for by name that GitHub refused this time without saying they are gone (an
+    /// expired SSO login, a timeout): nothing is known about them, so their state must stay.
+    pub refused: Vec<String>,
+    /// GitHub's messages about the parts it left out.
+    pub errors: Vec<String>,
+}
+
+/// The errors of a GraphQL answer about the top-level field `alias`.
+fn errors_at<'a>(errors: &'a [Value], alias: &'a str) -> impl Iterator<Item = &'a Value> {
+    errors
+        .iter()
+        .filter(move |e| e.pointer("/path/0").and_then(Value::as_str) == Some(alias))
+}
+
+/// `refs` are the PRs the query named, in its order.
+pub fn parse_response(out: &GhOutput, cfg: &Config, refs: &[String]) -> Result<Answer, String> {
+    let shape = || {
+        if out.code == 0 {
+            return "unexpected GraphQL response shape".to_owned();
+        }
         let err: String = out.stderr.trim().chars().take(300).collect();
-        return Err(format!("gh api graphql failed ({}): {err}", out.code));
-    }
-    let v: Value = serde_json::from_str(&out.stdout)
-        .map_err(|_| "unexpected GraphQL response shape".to_owned())?;
-    let data = v
-        .get("data")
-        .and_then(Value::as_object)
-        .ok_or("unexpected GraphQL response shape")?;
+        format!("gh api graphql failed ({}): {err}", out.code)
+    };
+    // gh exits 1 when any part of the answer is an error, and still prints the rest: one deleted
+    // repository must not hide what happened to every other PR.
+    let v: Value = serde_json::from_str(&out.stdout).map_err(|_| shape())?;
+    let data = v.get("data").and_then(Value::as_object).ok_or_else(shape)?;
     let viewer = data
         .get("viewer")
         .and_then(|x| x.get("login"))
         .and_then(Value::as_str)
-        .ok_or("unexpected GraphQL response shape")?;
-    let errors: Vec<&str> = v
+        .ok_or_else(shape)?;
+    let errors: &[Value] = v
         .get("errors")
         .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(|e| e.get("message").and_then(Value::as_str))
-                .collect()
-        })
-        .unwrap_or_default();
-    // Errors with nothing but the viewer: every named PR failed (a typo'd repo, no access).
-    if !errors.is_empty() && data.len() <= 1 {
-        let msg: String = errors.join("; ").chars().take(300).collect();
+        .map_or(&[], Vec::as_slice);
+    let messages: Vec<String> = errors
+        .iter()
+        .filter_map(|e| e.get("message").and_then(Value::as_str))
+        .map(str::to_owned)
+        .collect();
+    let listed = data["viewer"]
+        .get("pullRequests")
+        .is_some_and(|p| !p.is_null());
+    // Nothing came back but the viewer: every named PR failed (a typo'd repo, no access).
+    if !errors.is_empty() && !listed && data.iter().all(|(k, v)| k == "viewer" || v.is_null()) {
+        let msg: String = messages.join("; ").chars().take(300).collect();
         return Err(format!("GraphQL: {msg}"));
     }
+    let refused = refs
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| {
+            let alias = format!("p{i}");
+            let mut why = errors_at(errors, &alias).peekable();
+            why.peek().is_some()
+                && !why.any(|e| e.get("type").and_then(Value::as_str) == Some("NOT_FOUND"))
+        })
+        .map(|(_, r)| r.clone())
+        .collect();
     let trusted: HashSet<&str> = cfg.trusted_logins.iter().map(String::as_str).collect();
     let mut found: Vec<&Value> = nodes(&data["viewer"], "pullRequests").iter().collect();
     for (k, v) in data {
@@ -309,7 +343,7 @@ pub fn parse_response(out: &GhOutput, cfg: &Config) -> Result<Vec<Polled>, Strin
             found.push(pr);
         }
     }
-    let mut out: Vec<Polled> = Vec::new();
+    let mut items: Vec<Polled> = Vec::new();
     for n in found {
         let Some(item) = to_item(n, viewer, &trusted) else {
             continue;
@@ -317,17 +351,21 @@ pub fn parse_response(out: &GhOutput, cfg: &Config) -> Result<Vec<Polled>, Strin
         let key = item.key();
         let snapshot = serde_json::to_value(&item).map_err(|e| e.to_string())?;
         // A PR in both "mine" and the named list: the later one wins, in the first one's place.
-        if let Some(p) = out.iter_mut().find(|p| p.key == key) {
+        if let Some(p) = items.iter_mut().find(|p| p.key == key) {
             p.item = snapshot;
         } else {
-            out.push(Polled {
+            items.push(Polled {
                 key,
                 item: snapshot,
                 version: None,
             });
         }
     }
-    Ok(out)
+    Ok(Answer {
+        items,
+        refused,
+        errors: messages,
+    })
 }
 
 fn short(sha: &str) -> &str {

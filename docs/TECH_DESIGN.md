@@ -2113,6 +2113,8 @@ capi watch list --task t_9c1d --json
 - github-pr 一次 GraphQL（`gh api graphql --input -`）：viewer 的开放 PR + 配置里的 PR + 之前见过且仍开放的 PR（合并后还能报
   `pr.merged`）。变化 key：`ci_failed@sha`、`commented` 按评论 id、`approved`/`changes_requested` 按 review id。摘要只用模板，
   不带标题和评论正文；评论正文只在给人的 ask 里出现，放在围栏里。`data.self` 标记 gh 用户自己（及用同一登录的 agent）的评论。
+- 部分失败：GitHub 对某个 PR 报错时，`gh` 退出码是 1，但其余数据照样在 stdout 里，要照常处理。`NOT_FOUND`（仓库或 PR 没了）
+  就不再跟；其他错误（SSO 过期、超时）保留它上次的快照和已发过的 key，恢复后不重报。只有什么都没拿到时，这次轮询才算失败。
 - 首次启动自动加 `gh-mine` + 全局订阅（`ci_failed`、`changes_requested`、`approved`、`commented`（非 self）、`conflict` →
   `ask_user`），`~/.captain/sources.seeded` 记录已做过，删掉的不会再加回来；`CAPTAIN_GITHUB_WATCH=0` 关闭。只有默认的 `~/.captain` 默认开：gh 登录是整台机器的（钥匙串），测试用的 CAPTAIN_HOME 会把真人的 PR 列进 Needs you（#182），所以其他 home 要 `CAPTAIN_GITHUB_WATCH=1` 才开。比上面列的多了评论和冲突，
   因为旧 PR Watcher 也报这些。**启用后要关掉旧的 PR Watcher**，否则同一件事会报两遍。

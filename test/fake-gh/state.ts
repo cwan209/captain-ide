@@ -24,4 +24,9 @@ export const FakePrSchema = z.object({
   comments: z.array(CommentSchema).default([]),
 });
 export type FakePr = z.input<typeof FakePrSchema>;
-export const StateSchema = z.object({ viewer: z.string(), prs: z.array(FakePrSchema) });
+export const StateSchema = z.object({
+  viewer: z.string(),
+  prs: z.array(FakePrSchema),
+  /** Repositories the login cannot see: deleted, or no access any more. */
+  gone: z.array(z.string()).default([]),
+});

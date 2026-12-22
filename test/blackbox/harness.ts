@@ -95,8 +95,11 @@ export interface WorldOptions {
 }
 
 export interface FakeGitHub {
-  /** What GitHub shows from now on; the next poll sees it. An empty viewer = logged out. */
-  set(prs: readonly FakePr[], viewer?: string): void;
+  /**
+   * What GitHub shows from now on; the next poll sees it. `as`: another login ('' = logged out).
+   * `gone`: repositories it no longer finds.
+   */
+  set(prs: readonly FakePr[], opts?: { as?: string; gone?: readonly string[] }): void;
   /** argv of every gh call so far. */
   calls(): string[][];
 }
@@ -185,9 +188,9 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
     const callsFile = join(root, 'gh-calls.jsonl');
     let viewer = opts.github.viewer;
     github = {
-      set(prs, as) {
+      set(prs, { as, gone = [] } = {}) {
         viewer = as ?? viewer;
-        writeFileSync(stateFile, JSON.stringify({ viewer, prs }));
+        writeFileSync(stateFile, JSON.stringify({ viewer, prs, gone }));
       },
       calls: () =>
         existsSync(callsFile)

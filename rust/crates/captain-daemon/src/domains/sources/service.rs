@@ -234,12 +234,21 @@ impl Sources {
             cfg.prs
                 .extend(unseen.into_iter().filter(|k| !prev.contains_key(k)));
         }
-        let (args, input) = github_pr::gh_request(&cfg, &previous);
+        let refs = github_pr::refs_to_follow(&cfg, &previous);
+        let (args, input) = github_pr::gh_request(&cfg, &refs);
         let out = tokio::time::timeout(self.poll_timeout, (self.gh)(args, input))
             .await
             .map_err(|_| CaptainError::new(ErrorCode::Internal, "This operation was aborted"))?;
-        let polled = github_pr::parse_response(&out, &cfg)
+        let answer = github_pr::parse_response(&out, &cfg, &refs)
             .map_err(|e| CaptainError::new(ErrorCode::Internal, e))?;
+        if !answer.errors.is_empty() {
+            tracing::warn!(
+                source = source.name,
+                errors = answer.errors.join("; "),
+                "GitHub left out part of the answer"
+            );
+        }
+        let polled = answer.items;
         let mut changes: Vec<ObservedChange> = Vec::new();
         for p in &polled {
             let before = prev.get(&p.key);
@@ -292,6 +301,7 @@ impl Sources {
                 })
                 .collect(),
             changes,
+            keep: answer.refused,
         };
         let out = self
             .store
