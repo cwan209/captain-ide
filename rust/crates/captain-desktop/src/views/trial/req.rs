@@ -17,6 +17,10 @@ pub enum Req {
     Show {
         trial: String,
     },
+    /// The task's runs, for when each version's worker began.
+    Runs {
+        task: String,
+    },
     Presets,
     Stats,
     /// `trial.start` as a dry run: the estimate, no worktree, no spend.
@@ -56,6 +60,7 @@ impl Req {
         match self {
             Self::List { .. } | Self::All => "trial.list",
             Self::Show { .. } => "trial.show",
+            Self::Runs { .. } => "run.list",
             Self::Presets => "trial.presets",
             Self::Stats => "trial.stats",
             Self::Estimate { .. } | Self::Start { .. } => "trial.start",
@@ -72,6 +77,7 @@ impl Req {
         match self {
             Self::List { task } | Self::Work { task } => json!({"taskId": task}),
             Self::Show { trial } | Self::Stop { trial } => json!({"trialId": trial}),
+            Self::Runs { task } => json!({"taskId": task, "limit": 500}),
             Self::All | Self::Presets | Self::Stats => json!({}),
             Self::Estimate { task, spec } | Self::Start { task, spec } => spec.params(task),
             Self::Diff {
