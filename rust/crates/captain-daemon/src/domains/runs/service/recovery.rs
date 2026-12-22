@@ -242,7 +242,10 @@ impl Runs {
                     }
                     // The note from the restart before, about the run now resumed again (#677).
                     self.close_resume_notes(&run, "a later restart resumed it again");
-                    if !lossless {
+                    // Its turn had already ended in an error: no step was cut. Resumed, it goes on,
+                    // or fails again and says why on a card of its own.
+                    let cut = was != RunState::Errored || background;
+                    if !lossless && cut {
                         ask(if was == RunState::Idle {
                             format!(
                                 "Run {} was idle with background work running when the Captain daemon stopped. Its session was resumed as {}; the background processes are gone.",
