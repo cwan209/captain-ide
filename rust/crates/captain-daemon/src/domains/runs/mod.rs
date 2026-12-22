@@ -600,6 +600,10 @@ impl RunControl for RunsDomain {
         self.runs.had_background_work(run_id)
     }
 
+    fn is_preparing(&self, task_id: &str) -> bool {
+        self.runs.is_preparing(task_id)
+    }
+
     fn starts_held(&self) -> bool {
         self.runs.starts_held()
     }

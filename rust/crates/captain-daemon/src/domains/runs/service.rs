@@ -222,6 +222,8 @@ pub struct RecoveryReport {
 #[derive(Default)]
 struct State {
     plans: HashMap<String, LaunchPlan>,
+    /// Tasks an agent is being started on that has no run yet; a task twice for two starts.
+    preparing: Vec<String>,
     /// Runs the daemon stops because their work is finished: they end `exited`, not `killed`.
     finishing: HashSet<String>,
     /// Runs the person stopped: their end is no news for Captain (desktop acceptance 12/20).
