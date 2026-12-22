@@ -77,7 +77,7 @@ pub fn latest_tag(
         .get(&format!(
             "https://api.github.com/repos/{REPO}/releases?per_page=100"
         ))
-        .map_err(|e| CaptainError::new(ErrorCode::Internal, format!("listing releases: {e}")))?;
+        .map_err(|e| super::network(format!("listing releases: {e}")))?;
     let list: Vec<Release> = serde_json::from_slice(&body)
         .map_err(|e| CaptainError::new(ErrorCode::Internal, format!("listing releases: {e}")))?;
     let pick = if stable { pick_release } else { pick_newest };

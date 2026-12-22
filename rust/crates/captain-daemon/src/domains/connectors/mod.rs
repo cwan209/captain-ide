@@ -278,7 +278,8 @@ impl Connectors {
     }
 
     /// The client the daemon uses for remote MCP servers. No overall timeout: MCP answers may be
-    /// event streams that stay open.
+    /// event streams that stay open. Like `capi upgrade` it trusts the system's certificates too
+    /// (reqwest's `rustls-tls-native-roots`), for networks that inspect HTTPS with their own root.
     pub fn default_http() -> Result<reqwest::Client, CaptainError> {
         reqwest::Client::builder()
             .connect_timeout(std::time::Duration::from_secs(30))
