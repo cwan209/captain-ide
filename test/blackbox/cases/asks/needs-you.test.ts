@@ -99,9 +99,10 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, 
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 
-  // Luke 12/22: a PR review stopped for a card before every `gh pr view`.
+  // Luke 12/22: a PR review stopped for a card before every `gh pr view`; then "all the read access
+  // should be allowed": commands outside the sandbox, files, MCP queries.
   test.skipIf(IMPL !== 'rust')(
-    'a read-only gh lookup needs no card; the same lookup with a write chained on does',
+    'reads need no card; a lookup with a write chained on does',
     async () => {
       const w = await world({ agents: { worker: 'ask-gh' } });
       const { task } = await w.capJson<{ task: Task }>`task new ${'Review the PR'}`;
@@ -117,7 +118,7 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, 
           .agentLog()
           .filter((e) => e.t === 'permission')
           .map((e) => e['approved']),
-      ).toEqual([true, false]);
+      ).toEqual([true, true, true, true, false]);
       await w.cap`run stop ${run.id} --yes`;
       expect((await checkInvariants(w)).violations).toEqual([]);
     },
