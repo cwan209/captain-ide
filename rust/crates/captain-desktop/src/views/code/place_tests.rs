@@ -91,11 +91,39 @@ fn a_twin_added_later_does_not_take_the_comment() {
 }
 
 #[test]
-fn one_changed_neighbour_does_not_lose_the_comment() {
+fn changed_neighbours_do_not_lose_the_comment() {
     assert_eq!(moved("a\nb\nc\n", 2, "a\nif x:\nb\nc\n"), Some(3));
     assert_eq!(moved("a\nb\nc\n", 2, "a\nb\n\nd\n"), Some(2));
     assert_eq!(moved("a\nb\nc\n", 2, "A\nb\nc\n"), Some(2));
-    assert_eq!(moved("a\nb\nc\n", 2, "x\nb\ny\n"), None);
+    assert_eq!(moved("a\nb\nc\n", 2, "x\nb\ny\n"), Some(2));
     assert_eq!(moved("b\nc\n\nd\n", 1, "x\nb\nc\n\nd\n"), Some(2));
     assert_eq!(moved("b\n", 1, "x\nb\n"), Some(2), "a file of one line");
+}
+
+/// Mac mini 12/23, with a real agent: both lines were untouched, yet their comments left them.
+#[test]
+fn lines_added_above_in_the_same_function_do_not_lose_the_comment() {
+    let hello = "def hello(name):\n    text = name.strip()\n    return f\"Hello, {text}!\"\n\n";
+    let bye = "def bye(name):\n    text = name.strip()\n    return f\"Bye, {text}!\"\n\n";
+    let shout = "def shout(name):\n    return name.upper()\n";
+    let before = format!("{hello}{bye}{shout}");
+    let guard = "    if not name:\n        return \"Hello, stranger!\"\n";
+    let guarded = |f: &str| f.replacen(":\n", &format!(":\n{guard}"), 1);
+    // The last line of the file, with two new ones above it.
+    assert_eq!(
+        moved(&before, 10, &format!("{hello}{bye}{}", guarded(shout))),
+        Some(12)
+    );
+    // A repeated line whose function got new lines, and whose twin was deleted.
+    let after = format!("{}{}", guarded(hello), guarded(shout));
+    assert_eq!(moved(&before, 2, &after), Some(4));
+    // The twin's own comment has no place any more.
+    assert_eq!(moved(&before, 6, &after), None);
+    // Only the line itself deleted: not the one of the next function either.
+    let cut = bye.replace("    text = name.strip()\n", "");
+    assert_eq!(moved(&before, 6, &format!("{hello}{cut}{shout}")), None);
+    assert_eq!(
+        moved(&format!("{bye}{hello}"), 2, &format!("{cut}{hello}")),
+        None
+    );
 }

@@ -7,8 +7,8 @@ use super::review::{Side, Spot};
 
 /// How far up to look for a line that tells repeated code apart: usually its function's name.
 const REACH: usize = 20;
-/// How many lines above to look for the one that was right above.
-const INSERTED: usize = 3;
+/// How far below a line of the same block its old neighbour may be by now.
+const INSERTED: usize = 5;
 /// The daemon takes 4000 UTF-16 units; a UTF-8 byte is never less than one.
 const MAX_BYTES: usize = 4000;
 
@@ -96,11 +96,31 @@ fn follows(all: &[Line], at: usize, prefix: &str) -> bool {
     prefix.lines().rev().all(|l| up.next() == Some(l))
 }
 
-/// What to keep with a comment so its lines are not taken for others with the same text.
-///
-/// Text that is there once needs either neighbour to be known again, so one of them may change.
-/// Repeated text is told apart by what is above it, up to the line that differs. What is below
-/// proves nothing there: once a function is deleted, its twin above has the same lines after it.
+fn indent(line: &str) -> usize {
+    line.len() - line.trim_start().len()
+}
+
+/// Whether index `at` is still in the block that starts with the line `head`, or not far below
+/// `head` where that is only the line before.
+fn under(all: &[Line], at: usize, head: &str) -> bool {
+    let Some(deep) = all.get(at).map(|(_, t)| indent(t)) else {
+        return false;
+    };
+    for (n, l) in above(all, at).enumerate() {
+        if l == head {
+            return indent(head) < deep || n < INSERTED;
+        }
+        if indent(l) < deep && indent(l) <= indent(head) {
+            return false;
+        }
+    }
+    false
+}
+
+/// What to keep with a comment so its lines are not taken for others with the same text: the
+/// lines above, up to one that is in the diff only once (usually the function's name), and the
+/// line below. Of repeated text the line below is left out, as it proves nothing: once a function
+/// is deleted, its twin above has the same lines after it.
 #[must_use]
 pub fn near(patch: &str, at: &Spot, quote: &str) -> Near {
     let all = lines(patch, at.side);
@@ -122,7 +142,7 @@ pub fn near(patch: &str, at: &Spot, quote: &str) -> Near {
         } else {
             format!("{l}\n{prefix}")
         };
-        if same.iter().filter(|&&i| follows(&all, i, &prefix)).count() < 2 {
+        if all.iter().filter(|(_, t)| t.trim_end() == l).count() < 2 {
             break;
         }
     }
@@ -135,7 +155,7 @@ pub fn near(patch: &str, at: &Spot, quote: &str) -> Near {
 }
 
 /// The last of the commented lines as the diff numbers them now: the same text on the same side
-/// next to a line it was next to, nearest to where it was. `None` when the agent changed those
+/// and in the same surroundings, nearest to where it was. `None` when the agent changed those
 /// lines or the diff no longer shows them.
 #[must_use]
 pub fn place(patch: &str, at: &Spot, quote: &str, near: &Near) -> Option<u32> {
@@ -143,22 +163,24 @@ pub fn place(patch: &str, at: &Spot, quote: &str, near: &Near) -> Option<u32> {
     // Not `lines()`: a commented empty line is one line of text, not none.
     let want: Vec<&str> = quote.split('\n').map(str::trim_end).collect();
     let (prefix, suffix) = (near.prefix.as_str(), near.suffix.as_str());
+    let head = prefix.lines().next().unwrap_or_default();
+    let there = |line: &str| !line.is_empty() && all.iter().any(|(_, t)| t.trim_end() == line);
+    let (head_there, suffix_there) = (there(head), there(suffix));
+    let fits = |i: usize| {
+        if prefix.is_empty() && suffix.is_empty() {
+            return true;
+        }
+        if !prefix.is_empty() && (follows(&all, i, prefix) || under(&all, i, head)) {
+            return true;
+        }
+        // Not where it was below its old neighbour, so that one must be gone or no block's start.
+        let free = !head_there || indent(head) >= all.get(i).map_or(0, |(_, t)| indent(t));
+        let next = below(&all, i + want.len()) == Some(suffix);
+        free && !suffix.is_empty() && (next || !suffix_there)
+    };
     found(&all, &want)
         .into_iter()
-        .filter(|&i| {
-            if prefix.is_empty() && suffix.is_empty() {
-                return true;
-            }
-            if !prefix.is_empty() && follows(&all, i, prefix) {
-                return true;
-            }
-            // Something may stand between now, or the line above was itself rewritten.
-            !suffix.is_empty()
-                && below(&all, i + want.len()) == Some(suffix)
-                && (prefix.is_empty()
-                    || above(&all, i).take(INSERTED).any(|l| l == prefix)
-                    || !all.iter().any(|(_, t)| t.trim_end() == prefix))
-        })
+        .filter(|&i| fits(i))
         .map(|i| all[i].0)
         .min_by_key(|n| n.abs_diff(at.line))
         .map(|first| first + u32::try_from(want.len() - 1).unwrap_or(0))
