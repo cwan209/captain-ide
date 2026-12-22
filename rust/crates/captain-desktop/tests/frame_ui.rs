@@ -27,18 +27,22 @@ fn home_crumbs_and_needs_you_navigate(cx: &mut TestAppContext) {
         assert_eq!(w.find("crumb-1").label(), Some("重写登录流程"));
         assert_eq!(w.find("needs-you").label(), Some("等你处理 1"));
     });
-    // The parent crumb opens the parent's page.
+    // The parent crumb opens the main task, on its tree.
+    let tree = Route::Task {
+        id: "t_root".into(),
+        tab: TaskTab::Tree,
+    };
     app.window(cx, |w, cx| w.click("crumb-1", cx));
-    assert_eq!(app.route(cx), Route::task("t_root"));
+    assert_eq!(app.route(cx), tree);
     // ⌘0 (ctrl-0 off macOS) is Home from anywhere; ⌘[ goes back.
     app.window(cx, |w, cx| w.press(KEYS[0], cx));
     assert_eq!(app.route(cx), Route::Home);
     app.window(cx, |w, cx| w.press(KEYS[1], cx));
-    assert_eq!(app.route(cx), Route::task("t_root"));
+    assert_eq!(app.route(cx), tree);
     // The cards come to the page, not the other way round.
     app.window(cx, |w, _| assert!(w.try_find("tray").is_none()));
     app.window(cx, |w, cx| w.click("needs-you", cx));
-    assert_eq!(app.route(cx), Route::task("t_root"));
+    assert_eq!(app.route(cx), tree);
     app.window(cx, |w, _| assert!(w.try_find("tray").is_some()));
     // No asks: no red counter. Disconnected: the reason shows, in grey.
     let mut d = support::sample();
