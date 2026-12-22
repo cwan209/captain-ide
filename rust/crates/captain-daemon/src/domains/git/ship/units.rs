@@ -11,7 +11,7 @@ use captain_protocol::CaptainError;
 
 use super::ShipTrees;
 use crate::domains::git::land::has_no_origin;
-use crate::domains::git::worktrees::{branch_of, describe_left_out};
+use crate::domains::git::worktrees::{OnBranch, branch_of, describe_left_out};
 use crate::domains::workspace_config::PullRequestMode;
 
 pub(super) const PARENT_NOTE: &str =
@@ -74,11 +74,29 @@ impl ShipTrees {
         if task.parent_id.is_some() {
             return self.push_unit(task, repo_p, mode).await;
         }
+        if !self.on_branch(task).await? {
+            return Ok(None);
+        }
         if self.units_have_prs(task, repo_p).await? {
             self.note(&task.id, PARENT_NOTE.to_owned())?;
             return Ok(None);
         }
         self.push(task, repo, mode).await
+    }
+
+    /// Only the task's branch is delivered: work that is somewhere else gets a card instead. Its
+    /// check looks too, but a person can set a task done without one.
+    async fn on_branch(&self, task: &Task) -> Result<bool, CaptainError> {
+        let OnBranch::Stray(why) = self.worktrees.settle_branch(&task.id).await? else {
+            return Ok(true);
+        };
+        self.ask(
+            task,
+            &format!(
+                "It is not delivered: {why}. Put that work on the task's branch, then set the task to verify again."
+            ),
+        )?;
+        Ok(false)
     }
 
     /// A finished subtask's own PR. With nowhere to push, its work lands with the whole tree.
@@ -89,6 +107,9 @@ impl ShipTrees {
         mode: PullRequestMode,
     ) -> Result<Option<String>, CaptainError> {
         if has_no_origin(&self.worktrees, repo_p).await {
+            return Ok(None);
+        }
+        if !self.on_branch(task).await? {
             return Ok(None);
         }
         let branch = branch_of(&task.id);

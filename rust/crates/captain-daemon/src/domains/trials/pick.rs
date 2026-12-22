@@ -83,6 +83,13 @@ pub async fn apply(
             })?;
         wt.release_to_variant(&trial.task_id, &back.branch).await?;
     }
+    for v in &trial.variants {
+        let p = Path::new(&v.worktree_path);
+        if wt.is_worktree(p).await {
+            wt.settle_variant(&trial.task_id, p, &v.branch, &trial.base_sha)
+                .await?;
+        }
+    }
     // The others' directories go now: nobody works in them again, and they hold disk. A failure
     // here only leaves a directory for the orphan scan; the pick itself goes on.
     for v in trial.variants.iter().filter(|v| v.variant != variant) {

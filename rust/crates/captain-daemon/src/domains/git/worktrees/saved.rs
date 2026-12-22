@@ -6,7 +6,6 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use captain_core::domains::tasks::LogParams;
 use captain_core::domains::worktrees::CommitsChangedParams;
 use captain_protocol::CaptainError;
 
@@ -268,16 +267,12 @@ impl Worktrees {
         let branch = self.keep_on_branch(task_id, repo, &sha).await?;
         self.drop_saved(repo, task_id).await;
         tracing::warn!(task_id, branch, "uncommitted work moved to a branch");
-        let log = LogParams {
-            id: task_id.to_owned(),
-            kind: "note".to_owned(),
-            text: format!(
+        self.log_note(
+            task_id,
+            format!(
                 "Uncommitted work from before the task was archived could not be put back into its worktree. It is on branch {branch}."
             ),
-        };
-        self.store()
-            .command_as("system", |c, ctx| c.task_log(ctx, &log))?;
-        Ok(())
+        )
     }
 }
 

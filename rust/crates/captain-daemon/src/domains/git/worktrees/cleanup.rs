@@ -227,8 +227,10 @@ impl Worktrees {
 
     /// Archive: every live worktree of the subtree goes; rows stay with their branches. What was
     /// uncommitted is kept (`save_dirty`) or given up by the person, so git's own check is off.
+    /// Commits are kept either way.
     pub async fn remove_subtree(&self, state: &SubtreeWorktrees) -> Result<usize, CaptainError> {
         for w in &state.live {
+            self.keep_commits(w).await?;
             self.remove(Path::new(&w.path), true).await?;
             self.store()
                 .command_as("system", |c, ctx| c.worktree_removed(ctx, &w.task_id))?;

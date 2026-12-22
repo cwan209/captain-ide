@@ -651,6 +651,7 @@ pub use restack::Restacked;
 mod saved;
 mod scan;
 mod state;
+mod stray;
 
 pub use artifacts::ARTIFACTS;
 pub use language::{NOT_CHINESE_REPO, has_han};
@@ -659,6 +660,7 @@ pub use pin::filter_overrides;
 pub use prepare::{SetupOf, SetupPlan};
 pub use repos::RepoOf;
 pub use state::is_build_junk;
+pub use stray::OnBranch;
 pub use undo::{Kept, Undo};
 
 #[cfg(test)]
