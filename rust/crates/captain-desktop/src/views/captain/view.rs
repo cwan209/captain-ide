@@ -625,13 +625,14 @@ impl Render for CaptainPanel {
         } else {
             self.chat_view(empty, cx)
         };
-        let notice = self.notice.clone().map(|(text, _)| {
+        let notice = self.notice.clone().map(|(text, failed)| {
+            let tone = if failed { Tone::Caution } else { Tone::Muted };
             div()
                 .id("captain-notice")
                 .test_support()
                 .aria_label(SharedString::from(text.clone()))
                 .text_sm()
-                .text_color(Tone::Caution.hsla(cx))
+                .text_color(tone.hsla(cx))
                 .child(text)
         });
         v_flex()

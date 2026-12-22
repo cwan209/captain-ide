@@ -16,6 +16,7 @@ use super::pages;
 use super::routes::Route;
 use super::sidebar_width;
 use crate::store::Store;
+use crate::term::pane::tell_cmd;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
@@ -241,8 +242,7 @@ impl Frame {
 impl Render for Frame {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = self.pages.last().map(|(_, v)| v.clone());
-        v_flex()
-            .id("frame")
+        tell_cmd(v_flex().id("frame"))
             .size_full()
             .bg(Tone::Background.hsla(cx))
             .text_color(Tone::Text.hsla(cx))
