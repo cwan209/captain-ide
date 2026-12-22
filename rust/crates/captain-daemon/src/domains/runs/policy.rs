@@ -85,6 +85,8 @@ pub const WORKER_TOOLS: &[&str] = &[
     "TaskStop",
 ];
 
+const EDIT_TOOLS: &[&str] = &["Edit", "Write", "NotebookEdit"];
+
 /// A worker's worktree and branch are the task's: the daemon merges and attaches by that branch.
 /// A worker that followed Luke's global CLAUDE.md made a worktree of its own, out of the task's
 /// sight (Mac mini, PR 120 round 2), so workers and verifiers may not.
@@ -125,7 +127,6 @@ pub fn with_role_rules(role: RunRole, policy: Option<RunPolicy>) -> RunPolicy {
             deny.extend(owned(STAY_ON_TASK_BRANCH));
             deny.extend(p.deny_rules.take().unwrap_or_default());
             p.allow_rules = Some(allow);
-            p.deny_rules = Some(deny);
             if role == RunRole::Worker && p.allowed_tools.is_none() {
                 p.allowed_tools = Some(owned(WORKER_TOOLS));
             }
@@ -134,7 +135,11 @@ pub fn with_role_rules(role: RunRole, policy: Option<RunPolicy>) -> RunPolicy {
             // one started with `capi run start --role verifier` fell to the workers' auto mode.
             if role == RunRole::Verifier {
                 p.permission_mode = Some(PermissionMode::DontAsk);
+                // The sandbox holds only Bash. In auto mode (`agent_setup`) the edit tools wrote
+                // outside the worktree without a card (Mac mini, 12/22); a verifier changes nothing.
+                deny.extend(owned(EDIT_TOOLS));
             }
+            p.deny_rules = Some(deny);
             // Tests that start a local server run inside the sandbox (M4 acceptance, 12/17).
             p.local_binding = Some(true);
         }
@@ -175,7 +180,7 @@ pub fn with_trial_rules(policy: RunPolicy) -> RunPolicy {
 pub fn with_follow_up_rules(policy: RunPolicy) -> RunPolicy {
     let mut p = policy;
     if let Some(tools) = p.allowed_tools.as_mut() {
-        tools.retain(|t| !matches!(t.as_str(), "Edit" | "Write" | "NotebookEdit"));
+        tools.retain(|t| !EDIT_TOOLS.contains(&t.as_str()));
     }
     let mut deny = p.deny_rules.take().unwrap_or_default();
     deny.extend(git_writes());
@@ -274,6 +279,8 @@ mod tests {
         let v = with_role_rules(RunRole::Verifier, None);
         assert_eq!(v.sandbox_escape, Some(false));
         assert_eq!(v.permission_mode, Some(PermissionMode::DontAsk));
+        let deny = v.deny_rules.unwrap_or_default();
+        assert!(EDIT_TOOLS.iter().all(|t| deny.iter().any(|d| d == t)));
         assert_eq!(
             with_role_rules(RunRole::Captain, None),
             RunPolicy::default()
