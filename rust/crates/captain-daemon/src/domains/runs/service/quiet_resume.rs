@@ -102,6 +102,14 @@ impl Runs {
                 }
                 if let Err(e) = me.launch(prepared).await {
                     lock(&me.st).resuming.remove(&run.id);
+                    // Nothing failed: the next daemon starts it, or it was stopped as it came up
+                    // (its task was finished).
+                    if me.rt.shutdown.is_cancelled() {
+                        return;
+                    }
+                    if me.get(&run.id).is_ok_and(|r| stopped(&r)) {
+                        continue;
+                    }
                     tracing::error!(run_id = run.id, error = %e, "start after a daemon restart failed");
                     me.ask(
                         &run.id,
@@ -119,4 +127,9 @@ impl Runs {
             }
         });
     }
+}
+
+/// Ended by someone, not by a start that failed (`launch` marks that `spawn_failed`).
+fn stopped(run: &Run) -> bool {
+    run.state == RunState::Killed && run.last_signal.as_deref() != Some("spawn_failed")
 }
