@@ -72,6 +72,8 @@ mod tests {
             title: String::new(),
             path: vec![],
             body: vec![],
+            checks: vec![],
+            details: String::new(),
             buttons: vec![b('y', true), b('n', false)],
         }
     }

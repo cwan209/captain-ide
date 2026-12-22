@@ -2,18 +2,22 @@
 //! input under a card for an answer or a reason to deny, and one line saying how the last call
 //! went. Home shows every card; a task page can show the ones of its tree (`only_root`).
 
+use std::collections::HashSet;
+
 use captain_client::CallOptions;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Div, Entity, FocusHandle, Focusable, KeyDownEvent, SharedString, Stateful,
-    Subscription, TestSupportExt as _, Window, div, px,
+    AnyElement, App, ClickEvent, Div, Entity, FocusHandle, Focusable, KeyDownEvent, SharedString,
+    Stateful, Subscription, TestSupportExt as _, Window, div, px,
 };
 
+use super::body;
 use super::card::{self, Act, Card, Kind, Send, TextKind};
 use super::keys::{self, Press};
+use super::verdict;
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
@@ -46,6 +50,8 @@ pub struct Cards {
     current: Option<String>,
     /// A `twice` key pressed once, on this card.
     armed: Option<(String, char)>,
+    /// Cards whose folded text is shown.
+    unfolded: HashSet<String>,
     _subs: Vec<Subscription>,
 }
 
@@ -61,6 +67,7 @@ impl Cards {
             focus: cx.focus_handle(),
             current: None,
             armed: None,
+            unfolded: HashSet::new(),
             _subs: subs,
         }
     }
@@ -283,18 +290,32 @@ impl Cards {
     /// `current` marks the card the keys act on, while the cards have the keys (`keys`).
     fn card_element(
         &self,
-        c: Card,
+        c: &Card,
         current: bool,
         keys: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = c.ask_id.clone();
         let pick = id.clone();
-        let mut path = c.path.clone();
-        path.push(c.title.clone());
+        // The whole title, on its own line unless it is a word or two beside the heading (Luke
+        // 12/22: a cut title said nothing about which task it was). The parents may be cut.
+        let beside = c.path.is_empty() && !verdict::clip(&c.title, 24).1;
+        let (beside, title) = if beside {
+            (c.title.clone(), None)
+        } else {
+            (c.path.join(" › "), Some(c.title.clone()))
+        };
+        let open = self.unfolded.contains(&id);
+        let toggled = id.clone();
+        let toggle = cx.listener(move |this, _: &ClickEvent, _, cx| {
+            if !this.unfolded.remove(&toggled) {
+                this.unfolded.insert(toggled.clone());
+            }
+            cx.notify();
+        });
         let mut buttons = h_flex().flex_wrap().gap_2().pt_1();
         for (i, b) in c.buttons.iter().enumerate() {
-            buttons = buttons.child(Self::button(&c, i, b, cx));
+            buttons = buttons.child(Self::button(c, i, b, cx));
         }
         let typing = self.typing.as_ref().filter(|t| t.ask_id == id).map(|t| {
             h_flex()
@@ -361,17 +382,21 @@ impl Cards {
                             .min_w_0()
                             .truncate()
                             .text_color(Tone::Muted.hsla(cx))
-                            .child(path.join(" › ")),
+                            .child(beside),
                     )
                     .when(current && keys, |h| h.child(key_hint(&id, cx))),
             )
-            .child(
-                v_flex()
-                    .id(SharedString::from(format!("ask-{id}-body")))
+            .children(title.map(|t| {
+                div()
+                    .id(SharedString::from(format!("ask-{id}-title")))
                     .test_support()
-                    .aria_label(SharedString::from(c.body.join("\n")))
-                    .children(c.body.into_iter().map(|l| div().text_sm().child(l))),
-            )
+                    .aria_label(SharedString::from(t.clone()))
+                    .text_sm()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .whitespace_normal()
+                    .child(t)
+            }))
+            .child(body::body(c, open, toggle, cx))
             .child(buttons)
             .children(typing)
             .into_any_element()
@@ -398,7 +423,7 @@ impl Render for Cards {
             .and_then(|c| cards.iter().position(|x| x.ask_id == c))
             .unwrap_or(0);
         let elements: Vec<AnyElement> = cards
-            .into_iter()
+            .iter()
             .enumerate()
             .map(|(i, c)| self.card_element(c, i == at, keys, cx))
             .collect();
