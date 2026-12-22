@@ -413,3 +413,24 @@ fn a_refused_browser_host_is_allowed_with_a_button_instead_of_typing_yes() {
     assert_eq!(answers, [json!("yes"), json!("no")]);
     assert!(c.buttons[0].twice());
 }
+
+#[test]
+fn an_agents_question_says_who_asks() {
+    let mut led = ask("a_1", Some("t_1"), "question", "One PR or four?");
+    led.author = "run:r_1".into();
+    let mut captains = ask("a_2", None, "question", "Which repo?");
+    captains.author = "captain".into();
+    captains.run_id = None;
+    let mut d = data(vec![led, captains]);
+    let labels = |d: &Data| cards(d).iter().map(|c| c.label).collect::<Vec<_>>();
+    assert_eq!(labels(&d), ["问你", "Captain 问你"]);
+    d.runs.insert(
+        "r_1".into(),
+        Run {
+            id: "r_1".into(),
+            role: "leader".into(),
+            ..Run::default()
+        },
+    );
+    assert_eq!(labels(&d), ["负责人问你", "Captain 问你"]);
+}

@@ -479,3 +479,62 @@ fn the_comment_box_stays_in_the_window_under_many_comments(cx: &mut TestAppConte
     })
     .unwrap();
 }
+
+/// A plan could be approved without its open questions showing anywhere on the page (Luke 12/22).
+#[gpui_kit::test]
+fn the_plan_shows_its_open_questions_and_a_click_answers(cx: &mut TestAppContext) {
+    use crate::store::model::{Ask, Node};
+    cx.update(gpui_kit::init);
+    let question = |id: &str, task: &str| Ask {
+        id: id.into(),
+        task_id: Some(task.into()),
+        kind: "question".into(),
+        body: "One PR or four?".into(),
+        state: "open".into(),
+        options: vec!["One".into(), "Four".into()],
+        ..Ask::default()
+    };
+    let task = |id: &str| Node {
+        id: id.into(),
+        title: id.into(),
+        ..Node::default()
+    };
+    let d = Data {
+        nodes: vec![task("t_0001"), task("t_0009")],
+        loose_asks: vec![question("a_0002", "t_0001"), question("a_0003", "t_0009")],
+        ..Data::default()
+    };
+    let shell = cx.update(|cx| nav::install(|_| Store::fake(d), cx));
+    let mut page = None;
+    let handle = cx.open_window(
+        size(px(1200.), px(800.)),
+        |window, cx: &mut Context<Root>| {
+            let view = cx.new(|cx| PlanPage::new("t_0001", window, cx));
+            page = Some(view.clone());
+            Root::new(view, window, cx)
+        },
+    );
+    cx.run_until_parked();
+    let page = page.expect("the window ran its builder");
+    cx.update(|cx| page.update(cx, |p, cx| p.show(plan(), cx)));
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let bar = window
+            .find("plan-bar")
+            .label()
+            .unwrap_or_default()
+            .to_string();
+        assert!(bar.contains("还有 1 个问题等你回答"), "{bar}");
+        assert!(
+            window.try_find("ask-a_0003").is_none(),
+            "another task's question"
+        );
+        window.click("ask-a_0002-1", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let answers = calls(cx, &shell.store, "ask.answer");
+    assert_eq!(answers.len(), 1);
+    assert_eq!(answers[0].params["text"], "Four");
+}
