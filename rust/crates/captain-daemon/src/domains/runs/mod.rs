@@ -643,6 +643,12 @@ impl RunTokens for RunsDomain {
             trial_id: rec.run.trial_id,
         })
     }
+
+    fn may_act(&self, run_id: &str) -> bool {
+        self.store
+            .query(|c| c.run_get(run_id))
+            .is_ok_and(|r| !r.run.state.is_terminal())
+    }
 }
 
 impl RunRegistry for RunsDomain {
