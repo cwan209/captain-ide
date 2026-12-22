@@ -98,6 +98,10 @@ impl TrialPage {
         }
     }
 
+    pub(super) fn data<'a>(&self, cx: &'a gpui_kit::App) -> &'a crate::store::model::Data {
+        self.store.read(cx).data()
+    }
+
     #[must_use]
     pub fn state(&self) -> &TrialState {
         &self.state

@@ -151,6 +151,8 @@ pub struct RunInfo {
     pub id: String,
     pub role: String,
     pub purpose: Option<String>,
+    pub task_id: Option<String>,
+    pub trial_id: Option<String>,
 }
 
 /// `blocked` starts only after `blocker` is done (`task.tree` deps).
@@ -199,6 +201,14 @@ impl PlanData {
     #[must_use]
     pub fn root(&self) -> Option<&PlanNode> {
         self.node(&self.root_id)
+    }
+
+    /// Whether an eval ran on the task: its results go when the task is deleted.
+    #[must_use]
+    pub fn has_eval(&self, id: &str) -> bool {
+        self.runs
+            .values()
+            .any(|r| r.trial_id.is_some() && r.task_id.as_deref() == Some(id))
     }
 
     /// Live (not archived) nodes in tree order.
@@ -507,6 +517,7 @@ mod tests {
                 id: "r_1".into(),
                 role: "worker".into(),
                 purpose: Some("plan_check".into()),
+                ..RunInfo::default()
             },
         );
         assert_eq!(d.author("user"), "你");
