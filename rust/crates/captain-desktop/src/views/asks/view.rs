@@ -70,7 +70,7 @@ pub struct Cards {
 }
 
 /// The name a card's written words are kept under.
-fn kept_as(ask_id: &str, kind: TextKind) -> String {
+pub(super) fn kept_as(ask_id: &str, kind: TextKind) -> String {
     format!("ask {ask_id} {kind:?}")
 }
 
