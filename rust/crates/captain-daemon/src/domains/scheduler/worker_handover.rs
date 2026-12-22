@@ -32,6 +32,10 @@ const BLOCKED: &str = " set the task blocked: it could not finish it.";
 /// In the ask about a worker that stopped twice without handing over.
 const QUIET: &str = " ended its turn twice without handing the task over or asking anything.";
 
+/// Added to either when the person had denied the worker something: a second card right after a "no"
+/// then says it is the outcome of that "no", not a new problem (Mac mini 12/22).
+const DENIED: &str = " The person had denied it a permission.";
+
 /// The card a worker's stop left, for the run that carries on after a restart: it says nothing a
 /// restart changes, and the resumed worker, idle again, would not raise it a second time. `None`
 /// for any other ask, and for a task that is no longer where the worker left it.
@@ -86,6 +90,14 @@ impl WorkerHandover {
                 && a.run_id.as_deref() == Some(run)
                 && a.answer.as_deref().is_some_and(|x| x.starts_with("deny"))
         }))
+    }
+
+    fn denied_note(&self, task: &str, run: &Run) -> Result<&'static str, CaptainError> {
+        Ok(if self.was_denied(task, &run.id)? {
+            DENIED
+        } else {
+            ""
+        })
     }
 
     /// Whether the person said something to `run` (typed in its terminal or sent it a message).
@@ -150,8 +162,9 @@ impl WorkerHandover {
             return Ok(());
         }
         self.lock().reported.insert(run.id.clone());
+        let denied = self.denied_note(task_id, &run)?;
         let body = format!(
-            "Worker {} on \"{}\" ({}){QUIET} Its last words:\n{}\nDecide: set the task to verify if the work is there (`capi task set {} --intent verify`), tell the worker what is missing (`capi run send {} --text \"…\"`), or stop it.",
+            "Worker {} on \"{}\" ({}){QUIET}{denied} Its last words:\n{}\nDecide: set the task to verify if the work is there (`capi task set {} --intent verify`), tell the worker what is missing (`capi run send {} --text \"…\"`), or stop it.",
             short_id(&run.id),
             task.title,
             short_id(&task.id),
@@ -225,8 +238,9 @@ impl WorkerHandover {
         {
             return Ok(());
         }
+        let denied = self.denied_note(&task.id, run)?;
         let body = format!(
-            "Worker {} on \"{}\" ({}){BLOCKED} Its last words:\n{}\nDecide: tell the worker how to go on (`capi run send {} --text \"…\"`), set the task to verify if this is enough (`capi task set {} --intent verify`), or stop it.",
+            "Worker {} on \"{}\" ({}){BLOCKED}{denied} Its last words:\n{}\nDecide: tell the worker how to go on (`capi run send {} --text \"…\"`), set the task to verify if this is enough (`capi task set {} --intent verify`), or stop it.",
             short_id(&run.id),
             task.title,
             short_id(&task.id),
@@ -329,9 +343,11 @@ impl Domain for WorkerHandover {
 
 #[cfg(test)]
 mod tests {
-    use captain_core::{AskKind, AskListParams, AskState, RunRole};
+    use captain_core::domains::asks::AnswerParams;
+    use captain_core::{AskKind, AskListParams, AskState, CreateAskParams, RunRole};
     use serde_json::json;
 
+    use super::DENIED;
     use crate::testkit::{Harness, RunCall};
 
     async fn task(h: &Harness, title: &str, parent: Option<&str>) -> String {
@@ -384,6 +400,7 @@ mod tests {
         assert_eq!(asks[0].run_id.as_deref(), Some(w.as_str()));
         assert!(asks[0].body.contains("set the task blocked"));
         assert!(asks[0].body.contains("nothing was freed"));
+        assert!(!asks[0].body.contains(DENIED), "no card was denied here");
         wh.on_turn_ended(&w, "Still blocked.").await.unwrap();
         assert_eq!(stuck(&h, &t).len(), 1, "one card while it is open");
 
@@ -395,6 +412,41 @@ mod tests {
         let again = stuck(&h, &t);
         assert_eq!(again.len(), 1);
         assert!(again[0].body.contains("still refused"));
+    }
+
+    #[tokio::test]
+    async fn the_card_after_a_denied_permission_says_so() {
+        let h = Harness::new(true).await;
+        let t = task(&h, "free disk space", None).await;
+        let w = h.agent(RunRole::Worker, Some(&t)).run.unwrap().id;
+        let p = CreateAskParams {
+            options: Vec::new(),
+            body: "Bash: rm -r cache".into(),
+            task_id: Some(t.clone()),
+            run_id: Some(w.clone()),
+            kind: Some(AskKind::Permission),
+            route_to: Some("user".into()),
+            request_id: None,
+        };
+        let ask = h
+            .store
+            .command_as("system", |c, ctx| c.ask_create(ctx, &p))
+            .unwrap()
+            .ask;
+        let no = AnswerParams {
+            id: ask.id,
+            text: "deny".into(),
+        };
+        h.store
+            .command_as("user", |c, ctx| c.ask_answer(ctx, &no))
+            .unwrap();
+        block(&h, &t, &format!("run:{w}"));
+        h.domains
+            .worker_handover
+            .on_turn_ended(&w, "Nothing was freed.")
+            .await
+            .unwrap();
+        assert!(stuck(&h, &t)[0].body.contains(DENIED));
     }
 
     #[tokio::test]
