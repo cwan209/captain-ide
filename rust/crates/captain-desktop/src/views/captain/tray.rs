@@ -183,13 +183,14 @@ impl Render for Tray {
                     .relative()
                     .flex_none()
                     .size(px(64.))
-                    .rounded_md()
+                    // `Cover` paints past the box, over the input for a tall image, and gpui clips
+                    // to a rectangle: hence square corners.
+                    .overflow_hidden()
                     .border_1()
-                    .border_color(Tone::Border.hsla(cx))
+                    .border_color(Tone::Muted.hsla(cx).opacity(0.5))
                     .child(
                         img(item.thumbnail.clone())
                             .size_full()
-                            .rounded_md()
                             .object_fit(ObjectFit::Cover),
                     )
                     .child(
