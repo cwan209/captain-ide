@@ -16,6 +16,8 @@ pub mod report;
 pub mod settings;
 pub mod sidebar;
 pub mod status;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod status_mark;
 pub mod task;
 pub mod tree;
 pub mod trial;

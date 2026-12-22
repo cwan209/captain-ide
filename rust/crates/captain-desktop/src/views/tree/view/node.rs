@@ -70,9 +70,7 @@ impl TreeView {
     }
 
     fn title_row(item: &Item, detail: Detail, cx: &Context<Self>) -> impl IntoElement {
-        let shape = div()
-            .text_color(item.status.tone().hsla(cx))
-            .child(item.status.shape());
+        let shape = crate::views::status_mark::mark(item.status, cx);
         h_flex()
             .gap_1()
             .child(shape)

@@ -278,8 +278,7 @@ impl Sidebar {
                 .child(
                     div()
                         .w(px(14.))
-                        .text_color(status.tone().hsla(cx))
-                        .child(status.shape()),
+                        .child(crate::views::status_mark::mark(status, cx)),
                 )
                 .child(div().flex_1().min_w_0().truncate().child(n.title.clone()));
             let hovered = self.hovered.as_deref() == Some(id.as_str());
