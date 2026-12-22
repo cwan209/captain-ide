@@ -173,6 +173,9 @@ impl Scheduler {
 
     /// The tasks a pass would start now, in order.
     pub fn pick(&self) -> Result<Vec<TaskNode>, CaptainError> {
+        if self.rt.run_control().starts_held() {
+            return Ok(Vec::new());
+        }
         self.store.query(|c| {
             let active = c.runs_active()?;
             let free = self.free_slots(&active);
@@ -233,7 +236,9 @@ impl Scheduler {
 
 /// Events a pass reacts to.
 fn relevant(e: &crate::events::PublishedEvent) -> bool {
+    // A closed card may be what held a start.
     e.entity == "task"
+        || e.entity == "ask"
         || e.json
             .get("type")
             .and_then(Value::as_str)
