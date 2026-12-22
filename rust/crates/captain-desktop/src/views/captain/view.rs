@@ -4,7 +4,7 @@
 //! it on the right; t!("放大", "Enlarge") gives it the whole page.
 
 use captain_client::{CallOptions, ClientOptions, Env};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -17,7 +17,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::bubbles::{self, Thinking};
-use super::chat::{self, Line, Who};
+use super::chat::{self, Line, Sent, Who};
+use super::recall::{self, OnRecall};
 use super::rich;
 use super::run_block::{OnRun, Run};
 use super::title::{State, empty_text, title};
@@ -37,7 +38,7 @@ pub struct CaptainPanel {
     store: Entity<Store>,
     /// Captain's live run and its terminal, rebuilt when Captain restarts as a new run.
     pane: Option<(String, Entity<TermPane>)>,
-    input: Entity<InputState>,
+    input: Entity<TextareaState>,
     pub wide: bool,
     /// The real terminal instead of the conversation.
     terminal: bool,
@@ -64,6 +65,9 @@ pub struct CaptainPanel {
     /// The command the person last ran from a ▶ in the conversation.
     run: Option<Run>,
     on_run: OnRun,
+    on_recall: OnRecall,
+    /// The message being taken back, until the daemon answers.
+    recalling: Option<String>,
     _subs: Vec<Subscription>,
 }
 
@@ -84,10 +88,13 @@ impl CaptainPanel {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let store = nav::store(cx);
         let input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t!(
-                "在这里输入，发给 Captain（中文也行）：回车发送",
-                "Type here to send to Captain; Enter sends"
-            ))
+            TextareaState::new(window, cx)
+                .auto_grow(1, 6)
+                .submit_on_enter(true)
+                .placeholder(t!(
+                    "在这里输入，发给 Captain（中文也行）：回车发送，Shift+回车换行",
+                    "Type here to send to Captain; Enter sends, Shift+Enter starts a new line"
+                ))
         });
         let subs = vec![
             cx.observe(&store, |this, store, cx| {
@@ -99,7 +106,7 @@ impl CaptainPanel {
                 cx.notify();
             }),
             cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = ev {
+                if let InputEvent::PressEnter { shift: false, .. } = ev {
                     this.send(window, cx);
                 }
             }),
@@ -107,6 +114,10 @@ impl CaptainPanel {
         let me = cx.weak_entity();
         let on_run: OnRun = Arc::new(move |cmd, _, cx| {
             let _ = me.update(cx, |this, cx| this.start_run(cmd, cx));
+        });
+        let me = cx.weak_entity();
+        let on_recall: OnRecall = Arc::new(move |text, window, cx| {
+            let _ = me.update(cx, |this, cx| this.recall(text, window, cx));
         });
         let mut this = Self {
             store,
@@ -126,6 +137,8 @@ impl CaptainPanel {
             step: None,
             run: None,
             on_run,
+            on_recall,
+            recalling: None,
             _subs: subs,
         };
         this.sync_pane(cx);
@@ -181,7 +194,7 @@ impl CaptainPanel {
                 for l in chat::lines(&page) {
                     let md = match old.next() {
                         Some((o, md)) if o == l => md,
-                        _ if pending.as_ref().is_some_and(|(p, _)| *p == l) => {
+                        _ if pending.as_ref().is_some_and(|(p, _)| p.same_words(&l)) => {
                             match pending.take() {
                                 Some((_, md)) => md,
                                 None => markdown(&l.text, cx),
@@ -261,7 +274,16 @@ impl CaptainPanel {
                 .child(text)
                 .into_any_element();
         }
-        let bubbles = bubbles::conversation(&shown, thinking.as_ref(), &self.on_run, cx);
+        let bubbles = {
+            let lines: Vec<&Line> = shown.iter().map(|(l, _)| l).collect();
+            let back = recall::Recall {
+                at: chat::recallable(&lines, thinking.is_some()),
+                shown: &lines,
+                busy: self.recalling.is_some(),
+                on: &self.on_recall,
+            };
+            bubbles::conversation(&shown, thinking.as_ref(), &back, &self.on_run, cx)
+        };
         v_flex()
             .id("captain-chat")
             .test_support()
@@ -371,6 +393,48 @@ impl CaptainPanel {
         Some(self.run.as_ref()?.render(close, cx))
     }
 
+    /// Takes the message back from Captain and puts its text in the input box, in front of what
+    /// the person has typed since.
+    fn recall(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.recalling.is_some() {
+            return;
+        }
+        self.recalling = Some(text.clone());
+        cx.notify();
+        let task = self.store.read(cx).call(
+            "captain.recall",
+            &json!({"text": text}),
+            &CallOptions::default(),
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let reply = task.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.recalling = None;
+                this.notice = match reply {
+                    Ok(_) => {
+                        this.sent_at = None;
+                        if this.pending.as_ref().is_some_and(|(p, _)| p.text == text) {
+                            this.pending = None;
+                        }
+                        this.input.update(cx, |s, cx| {
+                            let value = recall::back_in_box(&text, &s.value());
+                            let end = value.len();
+                            s.set_value(value, window, cx);
+                            // Setting it puts the cursor in front.
+                            s.set_selections(vec![(end..end, false)], cx);
+                            s.focus(window, cx);
+                        });
+                        None
+                    }
+                    Err(e) => Some((failed(t!("撤回", "Take back"), &e), true)),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// The input box's message, whole, into Captain's terminal as the person's own words.
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).value().trim().to_owned();
@@ -385,6 +449,8 @@ impl CaptainPanel {
         let line = Line {
             who: Who::You,
             text: text.clone(),
+            sent: Sent::Plain,
+            turn: String::new(),
         };
         let md = markdown(&line.text, cx);
         self.pending = Some((line, md));
@@ -474,7 +540,8 @@ impl Render for CaptainPanel {
             // Each frame, with this frame's layout: Markdown grows after it first lays out.
             self.scroll.scroll_to_bottom();
         }
-        let t = title(self.store.read(cx).data().captain.as_ref());
+        let d = self.store.read(cx).data();
+        let t = title(d.captain.as_ref(), chat::reports_working(d));
         let held = trust::trust_ask(self.store.read(cx).data()).cloned();
         let heading = heading(t.state, held.is_some());
         let empty = empty_text(self.store.read(cx).data());
@@ -566,7 +633,7 @@ impl Render for CaptainPanel {
                     .test_support()
                     .aria_label(t!("跟 Captain 说", "Talk to Captain"))
                     .p_2()
-                    .child(Input::new(&self.input)),
+                    .child(Textarea::new(&self.input)),
             )
     }
 }
