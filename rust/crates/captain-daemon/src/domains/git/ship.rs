@@ -37,6 +37,7 @@ mod again;
 mod cards;
 mod landing;
 mod open_pr;
+mod rewritten;
 mod stack;
 mod unfinished;
 mod units;

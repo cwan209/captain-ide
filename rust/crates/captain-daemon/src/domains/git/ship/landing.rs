@@ -35,7 +35,7 @@ const MAX_FIXES: usize = 3;
 /// Starts the note of each time; they are counted from the last landing on.
 const BACK_NOTE: &str = "landing:";
 /// Starts the note of a landing (`land.rs`).
-const LANDED_NOTE: &str = "note: No PR host: merged ";
+pub(super) const LANDED_NOTE: &str = "note: No PR host: merged ";
 /// Only commits made by hand can move the default branch during a turn.
 const TRIES: usize = 3;
 const STOP_WAIT: Duration = Duration::from_secs(15);
@@ -74,6 +74,11 @@ impl ShipTrees {
     ) -> Result<Option<Problem>, CaptainError> {
         let mut checked = None;
         for _ in 0..TRIES {
+            // Before every other card: their plain merge would bring the commits back too.
+            if let Some(why) = self.rewritten(task, repo, branch, base).await? {
+                self.ask(task, &why)?;
+                return Ok(None);
+            }
             // Before anything is merged or run for nothing.
             if let Err(why) = ready(&self.worktrees, repo, branch, base).await {
                 self.ask(task, &why)?;
@@ -106,6 +111,11 @@ impl ShipTrees {
             // Reopened while it waited or while the commands ran: it lands when it is done again.
             if self.current(task)?.intent != TaskIntent::Done {
                 tracing::info!(task = task.id, "not landed: the task is open again");
+                return Ok(None);
+            }
+            // The commands take minutes, and a reset to an older commit still fast-forwards.
+            if let Some(why) = self.rewritten(task, repo, branch, base).await? {
+                self.ask(task, &why)?;
                 return Ok(None);
             }
             self.landing_now(task, repo, base, tip.trim()).await?;
