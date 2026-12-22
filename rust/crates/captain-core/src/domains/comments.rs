@@ -1,26 +1,32 @@
 //! Plan review comments (§5.5): Confluence-style threads anchored to quoted text, not to an
 //! offset into PLAN.md, which is regenerated and would drift.
 
+mod review;
+
 use captain_protocol::IdKind;
 use rusqlite::{Connection, ToSql};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::domains::tasks::{find_task, load_task, subtree_ids};
 use crate::error::{ErrorExt, OrInternal, not_found, validation};
-use crate::model::{Comment, CommentAnchor, CommentField, CommentThread, CommentThreadState};
+use crate::model::{
+    CodeSpot, Comment, CommentAnchor, CommentField, CommentThread, CommentThreadState,
+};
 use crate::sql::{
-    camel_row, execute, insert_row, object, parse, query, resolve_id, scalar, select, to_columns,
-    to_obj,
+    Obj, camel_row, execute, insert_row, object, parse, query, resolve_id, scalar, select,
+    to_columns, to_obj,
 };
 use crate::tx::{Ctx, Tx};
 use crate::{CommandOutput, Core, Result};
+pub use review::{CodeCommentInput, ReviewParams, ReviewResult};
 
-pub(crate) const THREAD_COLUMNS: &[&str] = &[
+const THREAD_COLUMNS: &[&str] = &[
     "id",
     "task_id",
     "root_id",
     "field",
+    "code",
     "quote",
     "prefix",
     "suffix",
@@ -183,6 +189,8 @@ struct ThreadRow {
     task_id: String,
     root_id: String,
     field: CommentField,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    code: Option<CodeSpot>,
     quote: String,
     prefix: String,
     suffix: String,
@@ -193,7 +201,7 @@ struct ThreadRow {
     updated_at: String,
 }
 
-const SELECT_THREAD: &str = "SELECT id, task_id, root_id, field, quote, prefix, suffix, state, label, \
+const SELECT_THREAD: &str = "SELECT id, task_id, root_id, field, code, quote, prefix, suffix, state, label, \
     created_at, updated_at FROM comment_threads";
 
 fn thread_rows(conn: &Connection, where_: &str, args: &[&dyn ToSql]) -> Result<Vec<ThreadRow>> {
@@ -206,9 +214,21 @@ fn thread_rows(conn: &Connection, where_: &str, args: &[&dyn ToSql]) -> Result<V
             if o.get("state").and_then(|v| v.as_str()) != Some("resolved") {
                 o.insert("state".into(), json!("open"));
             }
+            if let Some(Value::String(text)) = o.remove("code") {
+                o.insert("code".into(), serde_json::from_str(&text).or_internal()?);
+            }
             parse(o)
         },
     )
+}
+
+/// A thread's columns from its JSON form (the event payload's too): `code` is stored as JSON text.
+pub(crate) fn thread_columns(thread: &Obj) -> Result<Vec<(String, rusqlite::types::Value)>> {
+    let mut o = thread.clone();
+    if let Some(code) = o.get_mut("code").filter(|c| c.is_object()) {
+        *code = json!(code.to_string());
+    }
+    to_columns(&o, THREAD_COLUMNS)
 }
 
 fn find_thread_row(conn: &Connection, id: &str) -> Result<Option<ThreadRow>> {
@@ -233,7 +253,7 @@ fn field_text(conn: &Connection, task_id: &str, field: CommentField) -> Result<O
         CommentField::Title => task.title,
         CommentField::Brief => task.brief,
         CommentField::Acceptance => task.acceptance,
-        CommentField::Node => String::new(),
+        CommentField::Node | CommentField::Code => String::new(),
         CommentField::PlanProse => scalar(
             conn,
             "SELECT prose FROM plans WHERE task_id = ?1",
@@ -248,12 +268,13 @@ fn field_text(conn: &Connection, task_id: &str, field: CommentField) -> Result<O
 /// A stored thread read against the text as it is now: anchor found, or orphaned.
 fn thread_of(conn: &Connection, row: ThreadRow) -> Result<CommentThread> {
     let text = field_text(conn, &row.task_id, row.field)?;
-    let node = row.field == CommentField::Node;
+    // The diff lives in git, not here: whoever shows a `code` thread finds its lines by the quote.
+    let unanchored = matches!(row.field, CommentField::Node | CommentField::Code);
     let anchor = match &text {
-        Some(t) if !node => locate(t, &row.quote, &row.prefix, &row.suffix),
+        Some(t) if !unanchored => locate(t, &row.quote, &row.prefix, &row.suffix),
         _ => None,
     };
-    let lost = text.is_none() || (!node && anchor.is_none());
+    let lost = text.is_none() || (!unanchored && anchor.is_none());
     let state = if row.state == CommentThreadState::Open && lost {
         CommentThreadState::Orphaned
     } else {
@@ -265,6 +286,7 @@ fn thread_of(conn: &Connection, row: ThreadRow) -> Result<CommentThread> {
         task_id: row.task_id,
         root_id: row.root_id,
         field: row.field,
+        code: row.code,
         quote: row.quote,
         prefix: row.prefix,
         suffix: row.suffix,
@@ -404,6 +426,19 @@ fn insert_comment(tx: &mut Tx<'_>, thread_id: &str, body: &str) -> Result<Commen
     Ok(comment)
 }
 
+/// Writes a new thread with its first comment.
+fn open_thread(tx: &mut Tx<'_>, row: ThreadRow, body: &str) -> Result<CommentThread> {
+    insert_row(tx.conn, "comment_threads", &thread_columns(&to_obj(&row)?)?)?;
+    let comment = insert_comment(tx, &row.id, body)?;
+    tx.emit(
+        "comment.added",
+        "task",
+        &row.task_id,
+        object(json!({ "threadId": row.id, "thread": row, "comment": comment })),
+    )?;
+    thread_of(tx.conn, row)
+}
+
 fn load_thread(conn: &Connection, r: &str) -> Result<ThreadRow> {
     let id = resolve_id(conn, IdKind::CommentThread, r)?;
     find_thread_row(conn, &id)?.ok_or_else(|| not_found(format!("no comment thread {r}")))
@@ -462,6 +497,10 @@ impl Core {
                     validation(format!("task {} is archived", task.id)).hint("restore it first")
                 );
             }
+            if p.field == CommentField::Code {
+                return Err(validation("a comment on code needs its file and lines")
+                    .hint("use comment.review"));
+            }
             let (mut quote, mut prefix, mut suffix) = (String::new(), String::new(), String::new());
             if p.field != CommentField::Node {
                 quote = p.quote.clone().unwrap_or_default();
@@ -501,6 +540,7 @@ impl Core {
                 root_id: root_of(conn, &task.id)?,
                 task_id: task.id.clone(),
                 field: p.field,
+                code: None,
                 quote,
                 prefix,
                 suffix,
@@ -509,19 +549,7 @@ impl Core {
                 created_at: tx.now().to_owned(),
                 updated_at: tx.now().to_owned(),
             };
-            insert_row(
-                conn,
-                "comment_threads",
-                &to_columns(&to_obj(&row)?, THREAD_COLUMNS)?,
-            )?;
-            let comment = insert_comment(tx, &row.id, &p.body)?;
-            let thread = thread_of(tx.conn, row.clone())?;
-            tx.emit(
-                "comment.added",
-                "task",
-                &row.task_id,
-                object(json!({ "threadId": row.id, "thread": row, "comment": comment })),
-            )?;
+            let thread = open_thread(tx, row, &p.body)?;
             Ok(ThreadResult { thread })
         })
     }
