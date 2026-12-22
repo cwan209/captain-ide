@@ -12,7 +12,7 @@ use gpui_kit::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::model::{Act, Archive, entries};
+use super::model::{Act, Archive, Armed, entries};
 use crate::app::nav;
 use crate::app::routes::Route;
 use crate::store::Changed;
@@ -114,6 +114,9 @@ impl ArchivePage {
         cx.spawn(async move |this, cx| {
             let res = task.await;
             let _ = this.update(cx, |p, cx| {
+                // After a failure nothing changed here, and a reload that fails too would replace
+                // why this one did (Mac mini: "Loading archive failed" after a restore).
+                let reload = res.is_ok() && !matches!(act, Act::Preview(_));
                 match (&act, res) {
                     (Act::Preview(id), Ok(v)) => p.state.armed_with(id, &v),
                     (_, Ok(_)) => p.state.notice = Some((ok, false)),
@@ -122,7 +125,7 @@ impl ArchivePage {
                     }
                     (_, Err(e)) => p.state.notice = Some((failed(t!("删除", "Delete"), &e), true)),
                 }
-                if !matches!(act, Act::Preview(_)) {
+                if reload {
                     Self::load(cx);
                 }
                 cx.notify();
@@ -134,12 +137,7 @@ impl ArchivePage {
     fn entry(&self, i: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let e = &self.state.entries[i];
         let id = e.root.id.clone();
-        let armed = self
-            .state
-            .armed
-            .as_ref()
-            .filter(|(a, _)| *a == id)
-            .map(|(_, s)| s.clone());
+        let armed = self.state.armed.as_ref().filter(|a| a.id == id).cloned();
         let muted = Tone::Muted.hsla(cx);
         let (rid, did) = (id.clone(), id.clone());
         v_flex()
@@ -192,17 +190,37 @@ impl ArchivePage {
                     .text_color(muted)
                     .child(format!("└ {}", k.title))
             }))
-            .children(armed.map(|s| {
-                div()
+            .children(armed.map(|Armed { text: s, left, .. }| {
+                let files = left.into_iter().map(|l| {
+                    let lines = l.lines();
+                    v_flex()
+                        .id(SharedString::from(format!("armed-files-{}", l.task_id)))
+                        .test_support()
+                        .aria_label(SharedString::from(format!(
+                            "{}: {}",
+                            l.title,
+                            lines.join(", ")
+                        )))
+                        .text_sm()
+                        .child(div().child(l.title))
+                        .children(
+                            lines
+                                .into_iter()
+                                .map(|f| div().pl_3().text_color(muted).child(f)),
+                        )
+                });
+                let files: Vec<_> = files.collect();
+                let line = div()
                     .id(SharedString::from(format!("armed-{id}")))
                     .test_support()
                     .aria_label(SharedString::from(s.clone()))
                     .text_sm()
                     .text_color(Tone::NeedsYou.hsla(cx))
                     .child(tf!(
-                        "{s}。再按一次“确认彻底删除”，不能恢复",
-                        "{s}. Press “Confirm delete for good” again; this cannot be undone"
-                    ))
+                        "{s}。按“确认彻底删除”继续，删了不能恢复",
+                        "{s}. Press “Confirm delete for good” to go on; this cannot be undone"
+                    ));
+                v_flex().gap_1().child(line).children(files)
             }))
     }
 }
