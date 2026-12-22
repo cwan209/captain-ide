@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 mod answers;
+mod crashed;
 mod digest_note;
 mod made;
 mod recall;
@@ -213,6 +214,8 @@ struct State {
     session_up: bool,
     /// The first message the current run was launched with, to retry it on a fresh session.
     launch_brief: String,
+    /// Crashes since a turn last ended (`crashed`).
+    crashes: u8,
     /// `(session, hash, note)`: a resumed session whose instructions are older than the current
     /// ones; its next input carries the note (`prompt_rev`).
     prompt_pending: Option<(String, String, String)>,
@@ -295,6 +298,7 @@ impl Captain {
                 shutting_down: false,
                 session_up: false,
                 launch_brief: String::new(),
+                crashes: 0,
                 prompt_pending: None,
                 bad_session: None,
                 rotate_after: None,
@@ -1193,7 +1197,7 @@ impl Captain {
         {
             return Ok(());
         }
-        let cut = self.unanswered(&latest)?;
+        let cut = self.cut_off_by_restart(&latest)?;
         if cut.is_none() && (latest.session_ref.is_none() || never_ran) {
             return Ok(());
         }
@@ -1274,6 +1278,9 @@ impl Captain {
             .exit_code
             .map_or_else(String::new, |c| format!(", exit {c}"));
         if !fresh {
+            if self.pick_up_after_crash(run) {
+                return;
+            }
             self.note(&run.id, &format!("Captain stopped ({}{exit})", run.state));
             return;
         }
@@ -1311,6 +1318,9 @@ impl Captain {
             }
             if matches!(m.event, captain_adapters::AgentEvent::SessionStarted { .. }) {
                 st.session_up = true;
+            }
+            if matches!(m.event, captain_adapters::AgentEvent::TurnEnded { .. }) {
+                st.crashes = 0;
             }
             st.chat.on_event(&m.event)
         };

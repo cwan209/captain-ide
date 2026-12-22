@@ -235,14 +235,15 @@ impl Core {
         .map(|r| r.run))
     }
 
-    /// What a run was doing when the daemon that ran it went away; `None` if it never was
-    /// interrupted. Its row only says `interrupted` afterwards.
-    pub fn run_state_when_interrupted(&self, run_id: &str) -> Result<Option<String>> {
+    /// What a run was doing when it exited or the daemon that ran it went away; `None` if neither
+    /// happened. Its row only says `exited` or `interrupted` afterwards.
+    pub fn run_state_before_its_end(&self, run_id: &str) -> Result<Option<String>> {
         let state = scalar(
             &self.conn,
             "SELECT json_extract(payload, '$.before.state') FROM events
              WHERE entity = 'run' AND entity_id = ?1
-               AND json_extract(payload, '$.after.state') = 'interrupted'
+               AND json_extract(payload, '$.after.state') IN ('interrupted', 'exited')
+               AND json_extract(payload, '$.before.state') NOT IN ('interrupted', 'exited')
              ORDER BY seq DESC LIMIT 1",
             &[&run_id],
         )?;
