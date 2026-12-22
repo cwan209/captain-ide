@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use super::bubbles::{self, OnLink, Thinking};
 use super::chat::{self, Line};
+use super::draft::{self, Draft};
 use super::follow;
 use super::input_box;
 use super::links::{self, Links};
@@ -55,6 +56,8 @@ pub struct CaptainPanel {
     tray: Entity<Tray>,
     /// The message quoted above it.
     quote: Entity<QuoteBar>,
+    /// What is written and not sent, kept across a restart.
+    draft: Draft,
     /// The list `@` opens above the box.
     picker: Entity<Picker>,
     /// The real terminal instead of the conversation.
@@ -126,7 +129,7 @@ impl CaptainPanel {
                     "Message Captain, ⇧Enter: new line"
                 ))
         });
-        let subs = vec![
+        let mut subs = vec![
             cx.observe_in(&store, window, |this, store, window, cx| {
                 if store.read(cx).data().connected {
                     this.notice.take_if(|(text, _)| was_offline(text));
@@ -164,12 +167,19 @@ impl CaptainPanel {
             let _ = me.update(cx, |_, cx| Self::open_link(url, cx));
         });
         let picker = cx.new(|cx| Picker::new(store.clone(), input.clone(), cx));
+        let quote = cx.new(|_| QuoteBar::default());
+        subs.extend([
+            cx.observe(&input, |this, _, cx| this.keep_draft(cx)),
+            cx.observe(&tray, |this, _, cx| this.keep_draft(cx)),
+            cx.observe(&quote, |this, _, cx| this.keep_draft(cx)),
+        ]);
         let mut this = Self {
             store,
             pane: None,
             input,
             tray,
-            quote: cx.new(|_| QuoteBar::default()),
+            quote,
+            draft: Draft::default(),
             picker,
             terminal: false,
             chat: Vec::new(),
@@ -192,6 +202,7 @@ impl CaptainPanel {
             links: Links::default(),
             _subs: subs,
         };
+        this.fill(&draft::load(cx), window, cx);
         this.sync_pane(cx);
         this.sync_chat(cx);
         // ⌘J or a new task on another page built this one.
