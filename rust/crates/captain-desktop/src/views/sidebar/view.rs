@@ -9,7 +9,9 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Entity, SharedString, Subscription, TestSupportExt as _, Window, div, px,
+    uniform_list,
 };
+use std::ops::Range;
 use std::rc::Rc;
 
 use super::rows::Rows;
@@ -27,11 +29,18 @@ use crate::views::problem::was_offline;
 use crate::views::settings::browser;
 use crate::views::status::Status;
 use crate::views::task::menu::Item;
-use crate::views::task::menu::calls::ui_menu;
 use crate::views::task::rows;
 
 /// How long a menu pick's outcome stays under the tasks.
 const NOTICE_FOR: std::time::Duration = std::time::Duration::from_secs(6);
+
+/// A row to draw, by id: the list asks for its rows after the store was read.
+struct Shown {
+    id: String,
+    depth: usize,
+    has_children: bool,
+    open: bool,
+}
 
 #[allow(missing_debug_implementations)] // holds entities
 pub struct Sidebar {
@@ -275,12 +284,50 @@ impl Sidebar {
         )
     }
 
-    fn task_rows(&self, current: Option<&str>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// The task list. Only the rows in view are made: with hundreds of tasks the others took most
+    /// of every key press (12/22).
+    fn tasks(&self, current: Option<String>, cx: &Context<Self>) -> AnyElement {
+        let shown: Vec<Shown> = (self.rows.rows(self.store.read(cx).data()).iter())
+            .map(|r| Shown {
+                id: r.node.id.clone(),
+                depth: r.depth,
+                has_children: r.has_children,
+                open: r.open,
+            })
+            .collect();
+        if shown.is_empty() {
+            return div()
+                .id("sidebar-tasks")
+                .flex_1()
+                .px_3()
+                .text_sm()
+                .text_color(Tone::Muted.hsla(cx))
+                .child(t!("还没有任务", "No tasks yet"))
+                .into_any_element();
+        }
+        uniform_list(
+            "sidebar-tasks",
+            shown.len(),
+            cx.processor(move |this, range: Range<usize>, _, cx| {
+                this.task_rows(&shown[range], current.as_deref(), cx)
+            }),
+        )
+        .flex_1()
+        .min_h_0()
+        .into_any_element()
+    }
+
+    fn task_rows(
+        &self,
+        shown: &[Shown],
+        current: Option<&str>,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
         let store = self.store.read(cx);
         let d = store.data();
         let mut out = Vec::new();
-        for row in self.rows.rows(d) {
-            let n = row.node;
+        for row in shown {
+            let Some(n) = d.node(&row.id) else { continue };
             let status = Status::of(d, n);
             let id = n.id.clone();
             let open_id = id.clone();
@@ -353,7 +400,7 @@ impl Sidebar {
                         .child(t!("刚完成", "Just done")),
                 );
             }
-            let menu = Rc::new(ui_menu(d, n));
+            let menu = super::menu::of(&self.store, &id);
             let this = cx.entity().downgrade();
             let about = id.clone();
             let say: super::menu::Say = Rc::new(move |text, failed, cx| {
@@ -361,7 +408,7 @@ impl Sidebar {
             });
             let (store, menu_id) = (self.store.clone(), id.clone());
             out.push(
-                line.captain_menu(
+                line.captain_menu_with(
                     menu,
                     Rc::new(move |picked, window, cx| {
                         if let Some(item) = Item::from_id(picked) {
@@ -385,8 +432,7 @@ impl Render for Sidebar {
             _ => None,
         };
         let home = route == Route::Home;
-        let tasks = self.task_rows(current.as_deref(), cx);
-        let empty = tasks.is_empty();
+        let tasks = self.tasks(current, cx);
         v_flex()
             .id("sidebar-list")
             .size_full()
@@ -433,23 +479,7 @@ impl Render for Sidebar {
                         }
                     }),
             )
-            .child(
-                v_flex()
-                    .id("sidebar-tasks")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .children(tasks)
-                    .when(empty, |l| {
-                        l.child(
-                            div()
-                                .px_3()
-                                .text_sm()
-                                .text_color(Tone::Muted.hsla(cx))
-                                .child(t!("还没有任务", "No tasks yet")),
-                        )
-                    }),
-            )
+            .child(tasks)
             .children(self.notice(cx))
             .child(Self::pages(&route, cx))
     }
