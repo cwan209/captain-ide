@@ -4,6 +4,7 @@
 //! Wiring: build a [`Runtime`], plug core's event log and scope lookups into it, add domains to a
 //! [`Daemon`], then [`Daemon::serve`]. `capi daemon run` calls [`run_foreground`].
 
+pub mod archiving;
 pub mod bus;
 pub mod caller;
 pub mod clock;

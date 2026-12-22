@@ -248,12 +248,27 @@ impl Trials {
         }
         let path = Path::new(&row.worktree_path);
         let (task_id, base) = (&full.trial.task_id, &full.trial.base_sha);
-        if let Err(e) = self
+        let settled = self
             .worktrees
-            .settle_variant(task_id, path, &row.branch, base)
-            .await
-        {
-            tracing::warn!(trial = trial_id, variant = k, error = %e, "a variant's commits may not be on its branch");
+            .settle_variant(task_id, path, &row.branch, base);
+        match settled.await {
+            Ok(None) => {}
+            // Judging it would judge what a pick does not give, and leftovers would be committed
+            // to whatever branch is checked out there.
+            Ok(Some(why)) => {
+                let judged = Judged {
+                    result: VerdictResult::Fail,
+                    passed: None,
+                    total: None,
+                    summary: format!("Nothing was checked: {why}"),
+                };
+                return self
+                    .end_variant(trial_id, k, outcome, TrialCommands::None, Some(judged))
+                    .await;
+            }
+            Err(e) => {
+                tracing::warn!(trial = trial_id, variant = k, error = %e, "a variant's commits may not be on its branch");
+            }
         }
         if let Err(e) = self.worktrees.commit_leftovers(path).await {
             tracing::warn!(trial = trial_id, variant = k, error = %e, "could not commit a variant's leftover work");
@@ -639,6 +654,7 @@ impl Trials {
         row: &TrialVariantRow,
         live: Option<&Live>,
     ) -> VariantEndParams {
+        self.estimate_unbilled(full, row.variant);
         let run = row
             .run_id
             .as_ref()

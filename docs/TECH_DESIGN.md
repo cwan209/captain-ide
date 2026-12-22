@@ -804,6 +804,13 @@ CREATE TABLE comments (
   worker，否则最近的 leader，否则 Captain；8 秒内的几条合成一条消息，以人的身份送达（#148）。agent 和 plan.check 的评论不送。
   打回计划时附上未解决的评论；已批准任务的 `task.brief` 带「Open comments」一节，agent 开工就能看到。
 
+**分块的计划（Luke 12/22，协议 1.44.0，迁移 0023，只有 Rust）**：负责人用 `plan.setParts`（`capi plan write`）交
+`parts` = 目标、事实、决定（理由、另一个选项、代码片段）、风险（后果、对策）、其他说明，存在 `plans.parts`（JSON）。
+
+- `prose` 由 `parts` 逐字生成并一起存下，所以 PLAN.md、评论定位（`field = plan_prose`）和只认散文的客户端都不用改。
+- `plan.setProse` 会清掉 `parts`：旧计划、手写的计划没有 `parts`，界面照旧显示散文。
+- 要人回答的问题仍然是 ask，任务仍然在树里；任务的代码片段写在它的 brief 里（代码块），worker 也看得到。
+
 **代码 diff 上的评论（Luke 12/22，协议 1.42.0，迁移 0022，只有 Rust）**：同一套线程，`field = code`，多一个 `code`
 = `{path, side, line, endLine}`（评论时那份 diff 里的行号），`quote` 存那几行原文。
 
@@ -1115,7 +1122,8 @@ prompt。能做什么只由任务状态决定，不猜消息是提问还是派�
   合并结果不会再被检查，任务记录里会写明）。有冲突或命令失败时任务退回它的 agent（最多 3 次），之后才问人。主仓库目录有
   未提交改动或不在主分支上时不动它，直接问人。
 - 任务跑着时人改写了主分支（amend、reset），任务分支上还有主分支已经去掉的提交：不合并，出卡片列出这些提交，并给出只合入任务
-  自己提交的命令。靠任务起点和主分支的 reflog 判断；任务自己合入后又被撤销的提交不算。
+  自己提交的命令。靠任务起点和主分支的 reflog 判断；任务自己合入后又被撤销的提交不算；内容都还在主分支上的（只改了提交说明、
+  或 pull 时 rebase）也不算。
 - 重新打开时写的要求（用户写的，或 Captain 转达的）记在任务历史里。验收者把其中每条要求都算作一条完成条件，即使
   acceptance 没写；对已完成任务的提问不算。没做完时发给 agent 的消息也一样。acceptance 原文不改，桌面版在「完成条件」下面
   列出这些消息。
@@ -2531,26 +2539,23 @@ Captain 不回复）都在这条缝里。`node test/smoke/run.ts` 补这一层�
   CAPTAIN_HOME，launchd 标签 `dev.captain.daemon.captain-smoke`、端口 4891、关 GitHub watch，不碰真实 `~/.captain`、`~/.local/bin/capi`
   和正式服务。`--release <tag>` 改走发布版的真实 install.sh 和正式签名。daemon 在 launchd 下仍用真实 HOME，因为 Claude Code 的订阅登录
   换了 HOME 就失效（Mac mini 实测）。
-- **关键用户路径（12/17 起以 TUI 为主，§9.5）**：在真 pty 里起 `capi tui`（160×45，按键和 SGR 鼠标照终端的字节发）→ `^b c` 建主任务 →
-  `^b C` 在聊天框让 Captain 拆成三个子任务（`capi task new --parent`）并回复 → `capi task tree` 看到三个 → `^b 1` 任务页的树里看到三个、
-  进度 0/3 → 一个子任务标 done（1/3）→ `y` 批准计划（`^b c` 建的是草稿；第三个子任务先用依赖挡在 Say hello 后面）→ 点"Say hello"，
-  调度器启动它的 run（没启动就从 `^b :` 起），真 Claude Code 在中间的终端栏里答出 → 进终端直接打字再问一句，看到答案 →
-  停 run → `^b d` 退出、daemon 照常 → **网页版轻量检查**：一次性链接打开、看到这个任务、在 Needs you 里回答一个问题 → `capi uninstall --purge`。
-  TUI 还没有键的操作（启动/停止 run、标 done，#124）先走 TUI 里的 `^b :` 命令行，键做好后换成键。
-  截图是把 headless xterm 读到的屏幕（含颜色）画成页面再截，pty 和屏幕内容是真的；不截 Terminal.app 窗口，因为无人值守的每晚运行
-  没法给录屏授权。
+- **关键用户路径（12/23 起走桌面版和 `capi`；TUI 已删，网页版不再维护）**：桌面版用 driver 版的真窗口：打开并连上 → daemon 重启后自己
+  重连 → ⌘N 写一句话交给 Captain，它建出任务 → 任务页的终端里是真 Claude Code → 在主页回答一张"等你"卡片 → 侧栏右键把任务标为完成 →
+  关掉窗口、停掉 daemon，再打开 app 时它自己把 daemon 启动。`capi` 走 app 没覆盖的几步：Captain 拆成三个子任务并回复 → 启动一个 run，
+  真 Claude Code 答出 → 再问一句，看到答案 → 停 run → Captain 从 daemon 读 PR 状态。最后 `capi uninstall --purge`。
 - **每步截图 + 独立验收**：脚本每步截图；结束后另起一个 `claude -p`（只有 Read 工具，不加载用户设置、hooks、MCP），只给它每步的动作、
   预期、截图和文字证据，不给脚本和脚本自己的判定，逐步判 pass / fail / unclear。脚本全过且验收者每步都同意才算通过。
 - **便宜模型**：Captain、worker、验收都用 haiku（Luke 12/16 定；都可改）。这要求 `capi daemon install` 把
   `CAPTAIN_WEB_PORT`、`CAPTAIN_DEFAULT_MODEL`、`CAPTAIN_CAPTAIN_MODEL`、`CAPTAIN_GITHUB_WATCH` 也写进 plist（重装时沿用旧值），
   在 config.json（§15）出现之前它们只能靠环境变量。
-- **两档（Luke 12/16 定）**：快速档 `--cli` 只走 `capi`，不起浏览器、不截图，验收 agent 读命令输出，每次修完就跑；完整档是 TUI 加网页版轻量检查，
-  每步截图，合并前和每晚跑。报告里有每步用时、验收用时和总用时。
+- **两组路径，可以单跑也可以连着跑**：`--cli` 只走 `capi`，不开窗口、不截图，验收 agent 读命令输出，每次修完就跑；`--desktop`（默认）
+  走桌面版，每步截图；每晚在同一次安装上两组都跑。报告里有每步用时、验收用时和总用时。
 - **定时**：`test/smoke/schedule/install.sh` 在 Mac mini 装一个每天跑的 LaunchAgent（`dev.captain.smoke`），对一个专用 checkout
-  重置到 origin/main 再跑；失败开/追加 GitHub issue（标签 `smoke-test`）并弹 macOS 通知，下次通过自动关闭。
+  重置到 origin/main 再跑，把结果交给 `nightly-smoke.yml`：失败时由它开/追加 GitHub issue（标签 `smoke-test`）并 @Luke，下次通过自动关闭；
+  早上 7 点还没收到结果也算失败。不从 Mac 直接开 issue：那是 Luke 自己的账号，GitHub 不会通知他。
 
-**没覆盖（缺口）**：任务树视图、计划评审和 Approve（M3/M4 未做，这里的"plan"只是 Captain 用 CLI 建子任务）；leader / Scheduler
-自动跑树（M3）；connector（新 home 的 OAuth 需要人点）；真 Claude 下的权限 ask；checkout 模式下 install.sh 的 Node 下载。
+**没覆盖（缺口）**：任务树视图、计划评审和 Approve（这里的"plan"只是 Captain 用 CLI 建子任务）；leader / Scheduler
+自动跑树；connector（新 home 的 OAuth 需要人点）；真 Claude 下的权限 ask；checkout 模式下 install.sh 的 Node 下载。
 
 ### 17.7 薄弱处（诚实版）
 
@@ -2974,6 +2979,7 @@ brief 相同。全部给出结论后：结论都一样就照单个 verifier 处�
 ### 21.2 trial 怎么跑
 
 - **冻结任务定义**：发起时把 brief、验收标准、父任务上下文拼好的 brief 存一份快照（带 hash），所有变体用同一份。之后改任务不影响这次比较。
+  选中时如果验收标准或 brief 已经改过，trial 的结论不算数：选中的改动按新的内容重新 `task.verify`，通过才算完成。
 - **同一起点**：所有变体从同一个 `base_sha` 各开一个 worktree 和分支 `captain/<task>/try-<k>`（§19.3）。
 - **headless 执行**：trial 的变体默认用 `claude -p` 跑（`LaunchPlan.kind='headless'`），这样成本是准确值，还能用
   `--max-budget-usd`、`--max-turns` 封顶（§8.3）。Luke 想看过程，就打开原始事件视图；中途有问题的变体生成 ask，标明属于哪个 trial。

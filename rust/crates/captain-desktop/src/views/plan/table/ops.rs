@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::super::actions::{Action, action};
 use super::super::data::{PlanData, PlanNode};
+use super::super::edits::as_draft;
 use super::merge::Merge;
 use super::rows::{Line, children, join, lines};
 use crate::{t, tf};
@@ -186,16 +187,21 @@ pub(super) fn create(
 #[must_use]
 pub fn add_after(d: &PlanData, n: &PlanNode, title: &str) -> Option<Action> {
     let title = title.trim();
-    let parent = n.parent_id.as_deref()?;
-    (!title.is_empty()).then(|| create(parent, next_sibling(d, n), &json!({}), title))
+    let parent = d.node(n.parent_id.as_deref()?)?;
+    (!title.is_empty()).then(|| {
+        as_draft(
+            create(&parent.id, next_sibling(d, n), &json!({}), title),
+            parent,
+        )
+    })
 }
 
 /// A new draft task at the end of the root's children.
 #[must_use]
 pub fn add_top(d: &PlanData, title: &str) -> Option<Action> {
     let title = title.trim();
-    (!title.is_empty() && !d.root_id.is_empty())
-        .then(|| create(&d.root_id, None, &json!({}), title))
+    let root = d.root()?;
+    (!title.is_empty()).then(|| as_draft(create(&root.id, None, &json!({}), title), root))
 }
 
 pub(super) fn dep(method: &'static str, first: &str, waiting: &str) -> Action {

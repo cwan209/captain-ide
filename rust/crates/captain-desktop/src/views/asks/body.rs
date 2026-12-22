@@ -70,7 +70,6 @@ pub fn body(
         .enumerate()
         .map(|(i, k)| check(id, i, k, texts, cx))
         .collect();
-    let details = (open && !c.details.is_empty()).then(|| texts.markdown(&c.details, cx));
     v_flex()
         .id(SharedString::from(format!("ask-{id}-body")))
         .test_support()
@@ -100,25 +99,38 @@ pub fn body(
                 ),
             )
         })
-        .when_some(details, |d, details| {
-            d.child(
-                v_flex()
-                    .id(SharedString::from(format!("ask-{id}-details")))
-                    .test_support()
-                    .aria_label(SharedString::from(c.details.clone()))
-                    // Long evidence scrolls in its own box: the buttons under it stay in reach.
-                    .max_h(px(EVIDENCE_H))
-                    .overflow_y_scroll()
-                    .gap_1()
-                    .pt_1()
-                    .border_t_1()
-                    .border_color(Tone::Border.hsla(cx))
-                    .text_xs()
-                    .text_color(Tone::Muted.hsla(cx))
-                    .child(details),
-            )
-        })
         .into_any_element()
+}
+
+/// The unfolded evidence. It goes under the card's buttons, so opening it never moves them: above,
+/// it pushed them out of a narrow window even in a box of its own (Mac mini 12/22).
+pub fn evidence(
+    c: &Card,
+    open: bool,
+    texts: &mut Texts,
+    cx: &mut Context<Cards>,
+) -> Option<AnyElement> {
+    if !open || c.details.is_empty() {
+        return None;
+    }
+    let details = texts.markdown(&c.details, cx);
+    Some(
+        v_flex()
+            .id(SharedString::from(format!("ask-{}-details", c.ask_id)))
+            .test_support()
+            .aria_label(SharedString::from(c.details.clone()))
+            .max_h(px(EVIDENCE_H))
+            .overflow_y_scroll()
+            .gap_1()
+            .mt_1()
+            .pt_1()
+            .border_t_1()
+            .border_color(Tone::Border.hsla(cx))
+            .text_xs()
+            .text_color(Tone::Muted.hsla(cx))
+            .child(details)
+            .into_any_element(),
+    )
 }
 
 /// `✗ the criterion: why`, what holds in grey.

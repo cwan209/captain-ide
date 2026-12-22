@@ -11,9 +11,8 @@ use captain_core::Task;
 use captain_protocol::CaptainError;
 
 use super::ShipTrees;
-use super::landing::LANDED_NOTE;
 use crate::domains::git::cmd::{git, git_ok};
-use crate::domains::git::land::{git_in, kept, no_host};
+use crate::domains::git::land::{git_in, kept, landing_of, no_host};
 use crate::domains::git::send_back::logged;
 
 /// Commits named on the card.
@@ -56,7 +55,10 @@ impl ShipTrees {
         }
         own.extend(rec.merged_sha.as_deref());
         let notes = logged(&self.store, &task.id)?;
-        let landed: Vec<&str> = notes.iter().filter_map(|n| landed_sha(n)).collect();
+        let landed: Vec<&str> = notes
+            .iter()
+            .filter_map(|n| Some(landing_of(n)?.1))
+            .collect();
         let mine = |sha: &str| own.contains(sha) || landed.iter().any(|l| sha.starts_with(l));
 
         let dropped: Vec<&str> = new
@@ -82,6 +84,16 @@ impl ShipTrees {
         }
         // One rebase leaves them all behind only if they are one line of history.
         let one_line = dropped.iter().all(|d| back.iter().any(|(sha, _)| sha == d));
+        // An edited message, or a rebase onto what someone else pushed, drops commits but not their
+        // changes: everyday work, and nothing for the merge to bring back (exploratory G34).
+        let tips = if one_line { &dropped[..1] } else { &dropped };
+        let mut adds = false;
+        for old in tips {
+            adds = adds || self.brings_back(repo, old, &main).await;
+        }
+        if !adds {
+            return Ok(None);
+        }
         let how = if one_line {
             let place = self.worktrees.place(&task.id).await?;
             // The rebase makes the merge a fast-forward, where git can keep ignored files safe.
@@ -103,14 +115,22 @@ impl ShipTrees {
             kept(branch, base),
         )))
     }
-}
 
-/// The commit a landing's note says the default branch moved to (`land.rs`), shortened.
-fn landed_sha(note: &str) -> Option<&str> {
-    note.strip_prefix(LANDED_NOTE)?
-        .split_once(" → ")?
-        .1
-        .get(..7)
+    /// Whether merging `old` into `main` would change anything there.
+    async fn brings_back(&self, repo: &Path, old: &str, main: &str) -> bool {
+        let opts = self.worktrees.git_options(repo);
+        let merged = ["merge-tree", "--write-tree", main, old];
+        let merged = Box::pin(git(repo, &merged, &opts)).await;
+        if merged.code == 0 {
+            let tree = format!("{main}^{{tree}}");
+            let now = Box::pin(git(repo, &["rev-parse", &tree], &opts)).await;
+            return now.code != 0 || merged.stdout.trim() != now.stdout.trim();
+        }
+        // They conflict (main went on in the same lines), or git is older than 2.38: then each old
+        // commit must be in main under another name.
+        let same = Box::pin(git(repo, &["cherry", main, old], &opts)).await;
+        same.code != 0 || same.stdout.lines().any(|l| !l.starts_with('-'))
+    }
 }
 
 #[cfg(test)]

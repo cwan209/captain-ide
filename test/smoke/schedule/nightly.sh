@@ -11,7 +11,7 @@ cd "$(dirname "$0")/../../.."
 # and Homebrew.
 export PATH="$HOME/.cargo/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 if ! command -v cargo >/dev/null 2>&1; then
-  echo "smoke: cargo not found (install rustup); the nightly builds the Rust v2 tarball" >&2
+  echo "smoke: cargo not found (install rustup); the nightly builds the Rust tarball" >&2
   exit 2
 fi
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
@@ -21,18 +21,14 @@ fi
 git fetch -q origin main
 git checkout -q --detach origin/main
 corepack pnpm install --frozen-lockfile --silent
-# Playwright may want a Chromium build that was never downloaded; fall back to the newest one in
-# its cache rather than download from a nightly job.
-if [ -z "${PW_CHROMIUM_PATH:-}" ]; then
-  for c in $(ls -d "$HOME"/Library/Caches/ms-playwright/chromium-* 2>/dev/null | sort -t- -k3 -n -r); do
-    for b in "$c"/chrome-mac*/Chromium.app/Contents/MacOS/Chromium \
-      "$c"/chrome-mac*/Google\ Chrome\ for\ Testing.app/Contents/MacOS/Google\ Chrome\ for\ Testing; do
-      if [ -x "$b" ]; then PW_CHROMIUM_PATH=$b; export PW_CHROMIUM_PATH; break 2; fi
-    done
-  done
+# The two builds (the release tarball and the app's driver build) take 7 GB (12/23), and this Mac's
+# owner needs 15 free.
+free_gb=$(($(df -Pk "$HOME" | awk 'NR == 2 { print $4 }') / 1000000))
+if [ "$free_gb" -lt 23 ]; then
+  echo "smoke: only $free_gb GB free, 23 needed" >&2
+  exit 2
 fi
-# The nightly guards what Luke runs today: the v2 (Rust) build, full tier (the TUI v2 journey and the
-# light web check), with the daemon under launchd as `capi daemon install` sets it up. The frozen v1
-# (TS) build no longer runs nightly: a second full run doubles the time and the Claude cost for code
-# that only changes when Luke asks for a fix; run `node test/smoke/run.ts --impl ts` by hand then.
-exec node test/smoke/run.ts --impl rust --launchd --report-issue "$@"
+trap 'rm -rf rust/target/release-tarball rust/target/smoke-desktop' EXIT
+# What Luke uses: the desktop app and `capi`, on one install, with the daemon under launchd as
+# `capi daemon install` sets it up. The frozen v1 (TS) build runs by hand only (`--impl ts --cli`).
+node test/smoke/run.ts --desktop --cli --impl rust --launchd --report-issue "$@"

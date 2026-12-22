@@ -101,7 +101,9 @@ pub fn bar(d: &PlanData) -> Option<Bar> {
 #[must_use]
 pub fn no_plan(d: &PlanData) -> Option<&'static str> {
     let root = d.root()?;
-    (root.phase != "draft" && d.nodes.len() == 1).then(|| {
+    // A plan may be one task: approved, it still has its text (exploratory test 12/22).
+    let written = d.doc.as_ref().is_some_and(|p| !p.prose().trim().is_empty());
+    (root.phase != "draft" && d.nodes.len() == 1 && !written).then(|| {
         t!(
             "这个任务是直接跑的，没有另外做计划。下面是它的说明和完成条件。",
             "This task ran straight away, with no plan of its own. Below are its brief and done-when."
@@ -124,8 +126,8 @@ pub struct Card {
     pub range: Option<Range<usize>>,
 }
 
-/// Every thread, in the order its text appears in PLAN.md; open before resolved at the same spot,
-/// orphans at the end (TUI: "找不到原文的评论").
+/// Every thread, open ones first: settled ones above them hid what is left to do (12/22). Then in
+/// the order the text appears in PLAN.md, orphans at the end (TUI: "找不到原文的评论").
 #[must_use]
 pub fn cards(d: &PlanData) -> Vec<Card> {
     let Some(doc) = &d.doc else {
@@ -185,12 +187,23 @@ pub fn cards(d: &PlanData) -> Vec<Card> {
         .collect();
     out.sort_by_key(|c| {
         (
+            c.resolved,
             c.range.is_none(),
             c.range.as_ref().map_or(0, |r| r.start),
-            c.resolved,
         )
     });
     out
+}
+
+/// Whether a comment of the person's is still to be answered. Nobody answers one on a task that was
+/// deleted since: the note about it never went away (12/22).
+#[must_use]
+pub fn waits_for_reply(d: &PlanData) -> bool {
+    d.threads.iter().any(|t| {
+        !t.resolved()
+            && d.node(&t.task_id).is_some()
+            && t.comments.last().is_some_and(|c| c.author == "user")
+    })
 }
 
 /// A quote as the page reads it: it is PLAN.md source, so `load` showed its backticks (#658).

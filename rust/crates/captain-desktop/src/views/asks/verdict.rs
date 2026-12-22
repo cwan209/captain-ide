@@ -9,6 +9,9 @@ use crate::{t, tf};
 /// The answer that takes the result as it is (`verify/service/answers.rs`).
 pub const ACCEPT: &str = "Accept as is";
 
+const NOT_LOOKED_AT: &str = "Nothing was checked: ";
+const ONLY: &str = ". Only ";
+
 /// Columns the lead and a criterion may take before they are cut (a CJK character is two).
 const LEAD: usize = 180;
 const CHECK: usize = 150;
@@ -68,6 +71,9 @@ pub fn read(body: &str) -> Report {
     let after = head.rsplit_once('"').map_or("", |(_, r)| r);
     let score = score_in(after);
     let text = text.trim();
+    if let Some(r) = other_branch(text) {
+        return r;
+    }
     let mut r = structured(text).unwrap_or_else(|| paragraph(text));
     let count = |m| r.checks.iter().filter(|c| c.mark == m).count();
     let unchecked = count(Mark::Unchecked);
@@ -84,6 +90,21 @@ pub fn read(body: &str) -> Report {
         .filter(|_| r.checks.is_empty())
         .map(|(p, n)| tf!("{n} 条完成条件里 {p} 条通过。", "{p} of {n} criteria hold."));
     r
+}
+
+/// The daemon's own verdict when the task's folder shows another branch (`verify/service/off_branch.rs`).
+/// The reason comes after a long path, so cutting it like a verifier's text hid it.
+fn other_branch(text: &str) -> Option<Report> {
+    let why = text.strip_prefix(NOT_LOOKED_AT)?.split_once(ONLY)?.0;
+    let why = super::daemon_text::stray(why)?;
+    Some(Report {
+        lead: tf!(
+            "没有验收：{why}\n只有任务自己分支上的代码会交付。把这个任务的改动放到那条分支上，再重新验收。",
+            "Not checked. {why}\nOnly the code on the task's own branch is delivered. Put this task's changes there, then verify again."
+        ),
+        details: text.to_owned(),
+        ..Report::default()
+    })
 }
 
 /// Counts instead of the verifier's own sentence, when the lines account for the whole score: it
@@ -124,7 +145,7 @@ fn score_in(s: &str) -> Option<(usize, usize)> {
 }
 
 /// `- [fail] text`; also without the dash, in capitals or bold, as models vary.
-fn check_line(line: &str) -> Option<Check> {
+pub(in crate::views) fn check_line(line: &str) -> Option<Check> {
     let l = line.trim_start().trim_start_matches(['-', '*', ' ']);
     let (word, rest) = l.strip_prefix('[')?.split_once(']')?;
     let mark = match word.to_ascii_lowercase().as_str() {

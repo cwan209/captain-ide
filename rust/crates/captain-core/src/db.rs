@@ -54,6 +54,7 @@ pub const MIGRATIONS: &[Migration] = &[
     migration!(20, "ask_options", "0020_ask_options.sql"),
     migration!(21, "task_pr_per_subtask", "0021_task_pr_per_subtask.sql"),
     migration!(22, "code_comments", "0022_code_comments.sql"),
+    migration!(23, "plan_parts", "0023_plan_parts.sql"),
 ];
 
 /// How [`Core::open`] treats an existing file.

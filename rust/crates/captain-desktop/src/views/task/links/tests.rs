@@ -40,7 +40,13 @@ fn groups_in_order_and_leaves_out_empty_ones() {
     );
     let ev = &g[3].links[0];
     assert_eq!(ev.label, "screens/a.png");
-    assert_eq!(ev.open, Open::None);
+    assert_eq!(
+        ev.open,
+        Open::File(Made {
+            path: "screens/a.png".into(),
+            task_id: "t_2".into()
+        })
+    );
     assert_eq!(ev.note.as_deref(), Some("草稿 · 来自「写测试」"));
     assert!(groups("t_1", &[], &[], &title).is_empty());
     assert!(parse::<Artifact>(&json!({"nope": 1})).is_empty());
@@ -76,16 +82,29 @@ fn pr_status_reads_in_words_and_only_stuck_is_red() {
 }
 
 #[test]
-fn a_file_a_task_made_opens_and_a_bare_name_does_not() {
+fn a_file_a_task_made_opens_and_words_do_not() {
     let made: Vec<Artifact> = parse(&json!({"items": [
         {"id": "af_1", "taskId": "t_1", "kind": "report", "ref": "/w/Artifacts/x/story.md",
          "title": "story.md", "state": "final"},
-        {"id": "af_2", "taskId": "t_1", "kind": "report", "ref": "story.md", "state": "final"}
+        {"id": "af_2", "taskId": "t_1", "kind": "report", "ref": "story.md", "state": "final"},
+        {"id": "af_3", "taskId": "t_2", "kind": "evidence", "ref": "test/out.log:3", "state": "final"},
+        {"id": "af_4", "taskId": "t_2", "kind": "evidence", "ref": "40 tests passed", "state": "final"}
     ]}));
     let g = groups("t_1", &made, &[], &|_| None);
-    let opens: Vec<&Open> = g[0].links.iter().map(|l| &l.open).collect();
+    let opens: Vec<&Open> = g.iter().flat_map(|g| &g.links).map(|l| &l.open).collect();
+    let file = |path: &str, task: &str| {
+        Open::File(Made {
+            path: path.into(),
+            task_id: task.into(),
+        })
+    };
     assert_eq!(
         opens,
-        [&Open::File("/w/Artifacts/x/story.md".into()), &Open::None]
+        [
+            &file("/w/Artifacts/x/story.md", "t_1"),
+            &file("story.md", "t_1"),
+            &file("test/out.log:3", "t_2"),
+            &Open::None
+        ]
     );
 }

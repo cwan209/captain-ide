@@ -257,6 +257,13 @@ impl TaskPage {
             return;
         }
         self.seen |= here;
+        if !self.away {
+            let id = self.opened.clone();
+            self.store.update(cx, |s, cx| {
+                s.load_runs(&id, cx);
+                s.load_text(&id, cx);
+            });
+        }
         let next = data.node(&self.opened).map(|n| detail(&data, n));
         self.detail.update(cx, |p, cx| p.set(next, cx));
         if data.connected {
@@ -299,7 +306,7 @@ impl TaskPage {
                 let connect: Connect = if ended {
                     Box::new(|_, _| Ok(Source::fed()))
                 } else {
-                    terminal::attach(&r)
+                    terminal::attach(&r, self.store.read(cx))
                 };
                 let first = cx.new(|cx| TermPane::new(r.clone(), connect, cx).in_dir(&dir));
                 let splits = cx.new(|_| {
@@ -420,8 +427,8 @@ impl TaskPage {
                 cx,
             ),
             LinkEvent::Task(id) => nav::go(Route::task(id.clone()), cx),
-            LinkEvent::File(path) => {
-                let opened = open_path::open_made(path, cx);
+            LinkEvent::File(made) => {
+                let opened = open_path::open_made(made, cx);
                 cx.spawn(async move |this, cx| {
                     if let Some((text, tone)) = opened.await {
                         let _ = this.update(cx, |p, cx| p.say(text, tone == Tone::NeedsYou, cx));

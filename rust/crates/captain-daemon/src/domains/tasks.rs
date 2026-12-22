@@ -6,10 +6,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use captain_core::domains::comments::{ReplyParams, ThreadIdParams};
-use captain_core::domains::plans::SetProseParams;
+use captain_core::domains::plans::{SetPartsParams, SetProseParams};
 use captain_core::domains::tasks::{
-    AddDepParams, ApproveParams, DeleteParams, HistoryParams, LogParams, TaskTreeParams,
-    UpdateParams,
+    AddDepParams, ApproveParams, DeleteParams, HistoryParams, LogParams, UpdateParams,
 };
 use captain_core::{
     AddCommentParams, AskListParams, AskState, CommentListParams, CreateAskParams, Task,
@@ -661,8 +660,9 @@ impl Domain for Tasks {
             me.store.query(|c| c.task_get(&p.id))
         })?;
         let me = Arc::clone(&self);
-        reg.sync("task.tree", move |p: TaskTreeParams, _: &Call| {
-            me.store.query(|c| c.task_tree(&p))
+        reg.sync("task.tree", move |p: tree::TreeParams, _: &Call| {
+            let full = me.store.query(|c| c.task_tree(&p.tree))?;
+            Ok(tree::shorten(full, p.max_text))
         })?;
         async_method!(reg, self, "task.update", |me, p: UpdateParams, call| me
             .update(p, &call)
@@ -698,6 +698,7 @@ impl Domain for Tasks {
             me.store.query(|c| c.plan_get(&p.id))
         })?;
         sync_cmd!(reg, self, "plan.setProse", SetProseParams, plan_set_prose);
+        sync_cmd!(reg, self, "plan.setParts", SetPartsParams, plan_set_parts);
         let me = Arc::clone(&self);
         reg.sync("plan.pick", move |p: ApproveParams, call: &Call| {
             me.refuse_own(call, &p.id, true)?;
@@ -757,6 +758,7 @@ pub mod inherit;
 pub mod input;
 mod moves;
 mod repo_outside;
+mod tree;
 
 #[cfg(test)]
 mod tests;

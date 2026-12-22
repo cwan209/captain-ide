@@ -250,15 +250,13 @@ impl Worktrees {
         let head = self
             .raw(
                 repo,
-                &[
-                    "symbolic-ref",
-                    "--quiet",
-                    "--short",
-                    "refs/remotes/origin/HEAD",
-                ],
+                &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
             )
             .await;
         let origin_head = head.stdout.trim();
+        let origin_head = origin_head
+            .strip_prefix("refs/remotes/")
+            .unwrap_or(origin_head);
         let mut names = Vec::new();
         if head.code == 0 {
             names.push(
@@ -301,6 +299,14 @@ impl Worktrees {
             .with_hint("make a first commit there, then start the task again"));
         }
         Ok(r.stdout.trim().to_owned())
+    }
+
+    /// `name` for git: a plain branch name means the tag when there is one of that name.
+    pub async fn branch_ref(&self, repo: &Path, name: &str) -> String {
+        if self.branch_exists(repo, name).await {
+            return format!("refs/heads/{name}");
+        }
+        name.to_owned()
     }
 
     pub async fn branch_exists(&self, repo: &Path, name: &str) -> bool {

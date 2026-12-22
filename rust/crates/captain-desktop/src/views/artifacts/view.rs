@@ -33,6 +33,8 @@ pub struct ArtifactsView {
     items: Vec<Artifact>,
     used: Vec<Item>,
     error: Option<SharedString>,
+    /// Why the row clicked last did not open. Gone when the person leaves: the frame keeps the page.
+    not_opened: Option<SharedString>,
     /// The store's artifact event count when the list was last read.
     seen: u64,
     _subs: Vec<Subscription>,
@@ -48,20 +50,26 @@ fn events(store: &Store) -> u64 {
 impl ArtifactsView {
     pub fn new(task_id: Option<String>, cx: &mut Context<Self>) -> Self {
         let store = nav::store(cx);
-        let subs = vec![cx.observe(&store, |this, store, cx| {
+        let events_seen = cx.observe(&store, |this, store, cx| {
             let n = events(store.read(cx));
             if n != this.seen {
                 this.seen = n;
                 this.load(cx);
             }
-        })];
+        });
+        let left = cx.subscribe(&nav::navigator(cx), |this, _, _: &nav::Moved, cx| {
+            if this.not_opened.take().is_some() {
+                cx.notify();
+            }
+        });
         let mut this = Self {
             task_id,
             items: Vec::new(),
             used: Vec::new(),
             error: None,
+            not_opened: None,
             seen: events(store.read(cx)),
-            _subs: subs,
+            _subs: vec![events_seen, left],
         };
         this.load(cx);
         this
@@ -136,12 +144,12 @@ impl ArtifactsView {
                     cx,
                 ),
                 Open::Url(url) => cx.open_url(url),
-                Open::File(path) => {
-                    let opened = open_path::open_made(path, cx);
+                Open::File(made) => {
+                    let opened = open_path::open_made(made, cx);
                     cx.spawn(async move |this, cx| {
                         let failed = opened.await.filter(|(_, tone)| *tone == Tone::NeedsYou);
                         let _ = this.update(cx, |this, cx| {
-                            this.error = failed.map(|(text, _)| text.into());
+                            this.not_opened = failed.map(|(text, _)| text.into());
                             cx.notify();
                         });
                     })
@@ -177,6 +185,14 @@ impl Render for ArtifactsView {
             .p_4()
             .gap_3()
             .overflow_y_scroll()
+            .children(self.not_opened.clone().map(|e| {
+                div()
+                    .id("artifact-not-opened")
+                    .test_support()
+                    .aria_label(e.clone())
+                    .text_color(Tone::Muted.hsla(cx))
+                    .child(e)
+            }))
             .children(
                 self.error
                     .clone()

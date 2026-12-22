@@ -6,18 +6,19 @@
 
 use std::path::Path;
 
-use captain_core::domains::tasks::{ApproveParams, TaskPatch, UpdateParams};
+use captain_core::domains::tasks::{ApproveParams, LogParams, TaskPatch, UpdateParams};
 use captain_core::domains::trials::TrialFull;
 use captain_core::domains::verdicts::RecordVerdictParams;
 use captain_core::domains::worktrees::DropCommitsParams;
 use captain_core::{
-    AskKind, CreateAskParams, TaskIntent, TaskPhase, TrialCommands, TrialState, VerdictResult,
-    VerdictStage,
+    AskKind, CreateAskParams, ReadEventsParams, Task, TaskIntent, TaskPhase, TrialCommands,
+    TrialState, VerdictResult, VerdictStage,
 };
 use captain_protocol::{CaptainError, ErrorCode};
 
 use super::baseline::original;
 use crate::domains::git::{Worktrees, git_ok};
+use crate::domains::verify::reworded_since;
 use crate::run_control::short_id;
 use crate::store::Store;
 
@@ -119,13 +120,13 @@ pub async fn refuse_own_work(
     full: &TrialFull,
     k: i64,
 ) -> Result<(), CaptainError> {
-    let (Some(own), Some(row)) = (original(store, worktrees, full).await, full.variant(k)) else {
+    let (Some(_), Some(row)) = (original(store, worktrees, full).await, full.variant(k)) else {
         return Ok(());
     };
     // A pick that went through in git but was not recorded: the task's work is the variant's.
-    if !worktrees
-        .branch_exists(Path::new(&own.repo), &row.branch)
-        .await
+    if worktrees
+        .is_half_adopted(&full.trial.task_id, &row.branch)
+        .await?
     {
         return Ok(());
     }
@@ -150,7 +151,65 @@ pub async fn refuse_own_work(
     )))
 }
 
-/// What the task became after the pick: its intent then, for the reply and the log.
+/// The task's criteria or brief changed after the trial froze them: its verdicts are about a text
+/// nobody wants any more (exploratory P27, 12/22: work without the LICENSE file the task now asked
+/// for was done and on main).
+fn reworded(store: &Store, full: &TrialFull) -> Result<bool, CaptainError> {
+    store.query(|c| {
+        // A trial's events are its task's.
+        let events = c.read_events(&ReadEventsParams {
+            since: 0,
+            limit: Some(10_000),
+            entity: Some("task".into()),
+            entity_id: Some(full.trial.task_id.clone()),
+            ..ReadEventsParams::default()
+        })?;
+        let started = events.iter().find(|e| {
+            e.kind == "trial.started"
+                && e.payload.get("trialId").and_then(|i| i.as_str()) == Some(&full.trial.id)
+        });
+        match started {
+            Some(e) => reworded_since(c, &full.trial.task_id, e.seq),
+            None => Ok(false),
+        }
+    })
+}
+
+/// Puts the picked work up for a check against what the task says now, whatever the trial made of
+/// it. The caller starts that check; should the daemon stop first, the next one does.
+fn to_be_checked(store: &Store, task_id: &str, k: i64) -> Result<TaskIntent, CaptainError> {
+    let p = LogParams {
+        id: task_id.to_owned(),
+        kind: "note".into(),
+        text: format!(
+            "The task's criteria or brief changed after the trial began, so the trial's result for variant {k} does not count; the picked work is verified again."
+        ),
+    };
+    store.command_as("system", |c, ctx| c.task_log(ctx, &p))?;
+    out_of_draft(store, task_id)?;
+    let task = store.query(|c| c.task_get(task_id))?.task.task;
+    set_intent(store, &task, TaskIntent::Verify)?;
+    Ok(TaskIntent::Verify)
+}
+
+fn set_intent(store: &Store, task: &Task, intent: TaskIntent) -> Result<(), CaptainError> {
+    if task.intent == intent {
+        return Ok(());
+    }
+    let p = UpdateParams {
+        id: task.id.clone(),
+        expect_version: task.version,
+        patch: TaskPatch {
+            intent: Some(intent),
+            ..TaskPatch::default()
+        },
+    };
+    store.command_as("system", |c, ctx| c.task_update(ctx, &p))?;
+    Ok(())
+}
+
+/// What the task became after the pick: its intent then, for the reply and the log. `Verify` asks
+/// the caller to start a check.
 pub async fn carry_on(
     store: &Store,
     worktrees: &Worktrees,
@@ -173,6 +232,9 @@ pub async fn carry_on(
     worktrees
         .scan_commits(task_id, row.run_id.as_deref())
         .await?;
+    if task.intent != TaskIntent::Cancelled && reworded(store, full)? {
+        return to_be_checked(store, task_id, k);
+    }
     let passed =
         row.verdict == Some(VerdictResult::Pass) && row.commands != Some(TrialCommands::Fail);
     let intent = if passed {
@@ -235,15 +297,7 @@ pub async fn carry_on(
     if intent == TaskIntent::Todo && task.intent != TaskIntent::Done {
         return Ok(task.intent);
     }
-    let p = UpdateParams {
-        id: task.id.clone(),
-        expect_version: task.version,
-        patch: TaskPatch {
-            intent: Some(intent),
-            ..TaskPatch::default()
-        },
-    };
-    store.command_as("system", |c, ctx| c.task_update(ctx, &p))?;
+    set_intent(store, &task, intent)?;
     if intent == TaskIntent::Done {
         out_of_draft(store, task_id)?;
     }
@@ -275,19 +329,35 @@ fn out_of_draft(store: &Store, task_id: &str) -> Result<(), CaptainError> {
 /// task sat as it was). A card in Needs you says what is left to do by hand.
 pub fn did_not_carry_on(store: &Store, task_id: &str, trial_id: &str, k: i64, err: &CaptainError) {
     let task = short_id(task_id);
+    let body = format!(
+        "Trial {} variant {k} was picked, but task {task} did not carry on from it: {}. Its branch holds the picked work; check the task (capi task get {task}) and set its intent yourself, or pick again.",
+        short_id(trial_id),
+        err.body.message
+    );
+    tell(store, task_id, body);
+}
+
+/// Captain stopped in the middle of a pick and the next one could not finish it.
+pub fn pick_cut_off(store: &Store, task_id: &str, trial_id: &str, k: i64, err: &CaptainError) {
+    let body = format!(
+        "Captain stopped while variant {k} of trial {} was being picked, and could not finish it now: {}. Nothing was deleted. Pick it again in the trial of task {}.",
+        short_id(trial_id),
+        err.body.message,
+        short_id(task_id)
+    );
+    tell(store, task_id, body);
+}
+
+fn tell(store: &Store, task_id: &str, body: String) {
     let p = CreateAskParams {
-        body: format!(
-            "Trial {} variant {k} was picked, but task {task} did not carry on from it: {}. Its branch holds the picked work; check the task (capi task get {task}) and set its intent yourself, or pick again.",
-            short_id(trial_id),
-            err.body.message
-        ),
+        body,
         task_id: Some(task_id.to_owned()),
         kind: Some(AskKind::Stuck),
         route_to: Some("user".into()),
         ..CreateAskParams::default()
     };
     if let Err(e) = store.command_as("system", |c, ctx| c.ask_create(ctx, &p)) {
-        tracing::warn!(error = %e, "could not tell the person the task did not carry on");
+        tracing::warn!(error = %e, "could not tell the person about a pick");
     }
 }
 

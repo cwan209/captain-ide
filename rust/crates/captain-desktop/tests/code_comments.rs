@@ -18,11 +18,15 @@ use serde_json::{Value, json};
 
 const PATCH: &str = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,3 @@\n keep\n-old\n+new\n+more\n";
 
+const REWRITTEN: &str = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,2 @@\n keep\n-old\n+other\n";
+
 struct Page {
     app: support::TestApp,
     handle: WindowHandle<Root>,
     view: Entity<CodeView>,
     offline: Rc<Cell<bool>>,
+    /// The file changed since it was opened: 1 its text, 2 no change left.
+    moved: Rc<Cell<u8>>,
 }
 
 fn thread(id: &str, state: &str, path: &str, quote: &str) -> Value {
@@ -39,16 +43,23 @@ fn open(cx: &mut TestAppContext, intent: &str, threads: Value) -> Page {
     let app = support::open(cx, data);
     let offline = Rc::new(Cell::new(false));
     let off = offline.clone();
+    let moved = Rc::new(Cell::new(0));
+    let step = moved.clone();
     cx.update(|cx| {
         app.store.update(cx, |s, _| {
             s.answer_with(move |method, params| {
                 Ok(match method {
                     "code.diff" => {
-                        json!({"taskId": "t_a", "view": "tree", "base": null, "head": null,
+                        let patch = if step.get() == 0 { PATCH } else { REWRITTEN };
+                        let mut d = json!({"taskId": "t_a", "view": "worktree", "base": null, "head": null,
                         "truncated": false, "note": null, "pending": [], "overlaps": [],
-                        "patch": params["path"].as_str().map(|_| PATCH),
+                        "patch": params["path"].as_str().map(|_| patch),
                         "files": [{"path": "src/a.rs", "oldPath": null, "status": "modified",
-                            "additions": 2, "deletions": 1, "binary": false, "tasks": ["t_a"]}]})
+                            "additions": 2, "deletions": 1, "binary": false, "tasks": ["t_a"]}]});
+                        if step.get() == 2 {
+                            d["files"] = json!([]);
+                        }
+                        d
                     }
                     "comment.list" => json!({"threads": threads}),
                     "comment.review" | "comment.reply" if off.get() => {
@@ -77,6 +88,7 @@ fn open(cx: &mut TestAppContext, intent: &str, threads: Value) -> Page {
         handle,
         view: made.unwrap(),
         offline,
+        moved,
     };
     page.with(cx, |w, cx| w.click(("code-row", 0usize), cx));
     page
@@ -248,4 +260,30 @@ fn leaving_the_file_keeps_a_comment_half_written(cx: &mut TestAppContext) {
     p.with(cx, |w, cx| w.click(("code-gone", 0usize), cx));
     p.with(cx, |w, cx| w.click(("code-row", 0usize), cx));
     assert!(p.shows(cx, "code-note-draft:1"));
+}
+
+/// The agent writes on while the person types: the words and the caret stay where they are, also
+/// once the line, or the file's whole change, is gone.
+#[gpui_kit::test]
+fn a_diff_that_changes_leaves_the_comment_being_written_alone(cx: &mut TestAppContext) {
+    let p = open(cx, "todo", json!([]));
+    p.comment_on(cx, 2);
+    p.typed(cx, "half");
+    for step in [1, 2] {
+        p.moved.set(step);
+        cx.update(|cx| p.view.update(cx, |v, cx| v.refresh(true, cx)));
+        cx.run_until_parked();
+        p.typed(cx, " more");
+    }
+    p.press(
+        cx,
+        if cfg!(target_os = "macos") {
+            "cmd-enter"
+        } else {
+            "ctrl-enter"
+        },
+    );
+    let sent = p.sent(cx, "comment.review");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["comments"][0]["body"], "half more more", "{sent:?}");
 }

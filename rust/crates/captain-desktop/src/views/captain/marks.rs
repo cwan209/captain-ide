@@ -6,12 +6,13 @@
 //! both on the message they are about. 👀 is no message: Captain has read this one.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize as _;
 use serde_json::Value;
 
-use super::chat::{Line, Page, Sent, Who};
+use super::chat::{Item, Line, Page, Sent, Who};
 use super::made;
 use crate::store::model::unix_seconds;
 
@@ -81,12 +82,46 @@ pub fn placed(
     on
 }
 
+/// How the daemon starts the message that gives Captain back what a restart, or the end of its own
+/// process, cut off (`service/unanswered.rs`). A numbered list of the messages follows.
+const GIVEN_BACK: [&str; 2] = [
+    "Captain's daemon restarted",
+    "Captain's process ended unexpectedly",
+];
+
+/// Captain died too often in a row: nobody works on what was given back until the person writes.
+const GAVE_UP: &str = "Captain kept stopping; not started again";
+
+/// The person's messages given back to Captain, by the turn that deals with them now. They get no
+/// answer in their own turn, so without this they lost their 👀 for good.
+fn given_back(items: &[Item]) -> HashMap<&str, Vec<&str>> {
+    let mut by_turn = HashMap::new();
+    for (at, i) in items.iter().enumerate() {
+        let told = i.kind == "user_text"
+            && i.origin == "system"
+            && GIVEN_BACK.iter().any(|start| i.body.starts_with(start));
+        if told {
+            let listed = items[..at].iter().filter(|m| {
+                m.kind == "user_text"
+                    && m.origin == "user"
+                    && i.body.contains(&format!(". The person: {}\n\n", m.body))
+            });
+            by_turn.insert(
+                i.turn_id.as_str(),
+                listed.map(|m| m.turn_id.as_str()).collect(),
+            );
+        }
+    }
+    by_turn
+}
+
 /// The turns of the person's messages that Captain is on, if it is working at all. One that waits
 /// behind another input is not seen yet: only a step in its own turn says so.
 fn seen(history: &Value, rest: &Rest) -> HashSet<String> {
     let Ok(page) = Page::deserialize(history) else {
         return HashSet::new();
     };
+    let back = given_back(&page.items);
     let mut open: Vec<(&str, bool)> = Vec::new();
     let mut seen = HashSet::new();
     for i in &page.items {
@@ -96,6 +131,11 @@ fn seen(history: &Value, rest: &Rest) -> HashSet<String> {
             "user_text" => {
                 if open.is_empty() && i.origin == "user" {
                     seen.insert(turn.to_owned());
+                }
+                // Given back in this one: whatever came before is over.
+                if let Some(theirs) = back.get(turn) {
+                    open.clear();
+                    seen = theirs.iter().map(|t| (*t).to_owned()).collect();
                 }
                 open.push((turn, i.origin == "user"));
             }
@@ -110,12 +150,19 @@ fn seen(history: &Value, rest: &Rest) -> HashSet<String> {
             }
             // A task Captain created for it: the answer is still to come.
             "event" if made::created(&i.kind, &i.body).is_some() => {}
+            "event" if i.body == GAVE_UP => {
+                open.clear();
+                seen.clear();
+            }
             // Answered, stopped or taken back. What came before it went into the same prompt or
             // was lost with an earlier session: nothing will answer it either.
             "assistant_text" | "event" => {
                 if let Some(at) = open.iter().position(|(t, _)| *t == turn) {
                     for (t, _) in open.drain(..=at) {
                         seen.remove(t);
+                    }
+                    for t in back.get(turn).into_iter().flatten() {
+                        seen.remove(*t);
                     }
                     if let Some((next, true)) = open.first() {
                         seen.insert((*next).to_owned());
@@ -149,6 +196,7 @@ fn read_ones(history: &Value, rest: &Rest) -> HashSet<String> {
     let Ok(page) = Page::deserialize(history) else {
         return HashSet::new();
     };
+    let back = given_back(&page.items);
     let mut open: Vec<Open<'_>> = Vec::new();
     let mut read = HashSet::new();
     for i in &page.items {
@@ -167,6 +215,8 @@ fn read_ones(history: &Value, rest: &Rest) -> HashSet<String> {
             if person {
                 read.insert(turn.to_owned());
             }
+            let theirs = back.get(turn).into_iter().flatten();
+            read.extend(theirs.map(|t| (*t).to_owned()));
             if let Some(at) = open.iter().position(|o| o.turn == turn) {
                 // It takes them in order. An answered one stays out, one at work stays in.
                 for o in open.drain(..at + usize::from(answer)) {
@@ -231,14 +281,14 @@ impl Rest {
 #[derive(Debug, Default)]
 pub struct Desk {
     rest: Rest,
-    history: Value,
+    history: Rc<Value>,
     /// Only while Captain works.
     on: HashSet<String>,
     read: HashSet<String>,
 }
 
 impl Desk {
-    pub fn read(&mut self, history: Value) {
+    pub fn read(&mut self, history: Rc<Value>) {
         self.history = history;
         self.look();
     }
@@ -434,5 +484,43 @@ mod tests {
         let old = ("t_0", "agent", "assistant_text");
         let news = ("t_4", "agent", "user_text");
         assert_eq!(read(&[ask, news, old], &resting), ["t_1"]);
+    }
+
+    #[test]
+    fn a_message_given_back_after_a_restart_keeps_its_mark() {
+        let row = |turn: &str, origin: &str, kind: &str, body: &str| json!({"turnId": turn, "origin": origin, "kind": kind, "body": body});
+        let on = |rows: &[Value], rest: &Rest| {
+            let page = json!({"items": rows});
+            let sorted = |set: HashSet<String>| {
+                let mut all: Vec<_> = set.into_iter().collect();
+                all.sort_unstable();
+                all
+            };
+            (sorted(seen(&page, rest)), sorted(read_ones(&page, rest)))
+        };
+        let none: [&str; 0] = [];
+        for start in GIVEN_BACK {
+            let told = format!(
+                "{start} while you were working. Oldest first:\n\n1. The person: a story\n\n2. The person: and a poem\n\nCheck what you already did."
+            );
+            let mut rows = vec![
+                row("t_0", "user", "user_text", "poem"),
+                row("t_1", "user", "user_text", "a story"),
+                row("t_2", "user", "user_text", "and a poem"),
+                row("t_r", "system", "user_text", &told),
+                row("t_3", "user", "user_text", "sent after it"),
+            ];
+            let (now, read) = on(&rows, &Rest::default());
+            assert_eq!(now, ["t_1", "t_2"], "at work on them, not on the later one");
+            assert_eq!(read, none);
+            // Given up on: nobody is on them.
+            let gave_up = [&rows[..4], &[row("t_r", "system", "event", GAVE_UP)]].concat();
+            assert_eq!(on(&gave_up, &Rest::default()).0, none);
+
+            rows.push(row("t_r", "system", "assistant_text", "Once upon a time"));
+            let (now, read) = on(&rows, &Rest::default());
+            assert_eq!(now, ["t_3"]);
+            assert_eq!(read, ["t_1", "t_2"], "answered there");
+        }
     }
 }

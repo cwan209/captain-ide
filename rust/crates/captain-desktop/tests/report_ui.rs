@@ -9,6 +9,7 @@ use gpui_kit::{
     AppContext as _, Context, TestAppContext, base::Root, px, size, test::TestWindowExt as _,
 };
 use serde_json::json;
+use std::time::Duration;
 
 fn report() -> serde_json::Value {
     json!({"rootId": "t_a", "generatedAt": "2026-12-19T07:50:00.000Z",
@@ -62,7 +63,7 @@ fn draws_a_lane_per_run_with_hoverable_stretches(cx: &mut TestAppContext) {
     cx.update_window(window.into(), |_, window, cx| {
         assert_eq!(
             window.find("report-takeaway").label(),
-            Some("2m00s 跑完，花了 $0.20。干活的 2m00s 里，50% 是模型在想，50% 是在跑命令。")
+            Some("用了 2m00s，花了 $0.20。干活的 2m00s 里，50% 是模型在想，50% 是在跑命令。")
         );
         // The root is open, its run is not: no steps yet.
         assert_eq!(
@@ -87,4 +88,46 @@ fn draws_a_lane_per_run_with_hoverable_stretches(cx: &mut TestAppContext) {
     })
     .unwrap();
     cx.update(|cx| assert_eq!(store.read(cx).fake_calls().len(), 1));
+}
+
+/// A wait for the person is no event, so nothing moved on the page for as long as it took (P44).
+#[gpui_kit::test]
+fn a_working_agents_report_is_read_again_while_on_screen(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let store = cx.new(|_| {
+        let mut s = Store::fake(Data::default());
+        s.answer_with(|_, _| {
+            let mut r = report();
+            r["runs"][0]["endedAt"] = json!(null);
+            Ok(r)
+        });
+        s
+    });
+    let mut tab = None;
+    let st = store.clone();
+    let window = cx.open_window(
+        size(px(900.), px(600.)),
+        |window, cx: &mut Context<Root>| {
+            let view = cx.new(|cx| ReportTab::new(st, cx));
+            tab = Some(view.clone());
+            Root::new(view, window, cx)
+        },
+    );
+    let tab = tab.expect("built");
+    cx.update(|cx| tab.update(cx, |t, cx| t.open("t_a", cx)));
+    cx.run_until_parked();
+    let reads = |cx: &mut TestAppContext| cx.update(|cx| store.read(cx).fake_calls().len());
+    let draw = |cx: &mut TestAppContext| {
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        cx.run_until_parked();
+    };
+    draw(cx);
+    assert_eq!(reads(cx), 1);
+    cx.executor().advance_clock(Duration::from_secs(11));
+    cx.run_until_parked();
+    // The real clock stood still, so the shortest time between two reads is waited for as well.
+    cx.executor().advance_clock(Duration::from_secs(6));
+    cx.run_until_parked();
+    assert_eq!(reads(cx), 2);
 }

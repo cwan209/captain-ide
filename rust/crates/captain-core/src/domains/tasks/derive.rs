@@ -4,8 +4,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::model::{
-    DisplayState, RunState, Size, Task, TaskBadges, TaskDep, TaskIntent, TaskNode, TaskPhase,
-    VerdictBrief,
+    DisplayState, RunRole, RunState, Size, Task, TaskBadges, TaskDep, TaskIntent, TaskNode,
+    TaskPhase, VerdictBrief,
 };
 
 /// The slice of a run that display state depends on.
@@ -13,6 +13,7 @@ use crate::model::{
 pub struct RunBrief {
     pub id: String,
     pub state: RunState,
+    pub role: RunRole,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -143,7 +144,12 @@ impl<'a> Deriver<'a> {
             && kids.is_empty()
             && !self.is_held_back(t, &mut HashSet::new())
             && !run_is_active(run);
-        let display_state = display_state_of(t, run, ready);
+        // Without subtasks nobody works while its leader sits at its prompt; "running" would hide
+        // that. The run still counts against `ready`: the person started that leader.
+        let shown = run.filter(|r| {
+            !(kids.is_empty() && r.role == RunRole::Leader && r.state == RunState::Idle)
+        });
+        let display_state = display_state_of(t, shown, ready);
         let cost = self.input.run_cost.get(&t.id).copied();
         let mut badges = TaskBadges {
             total: 0,

@@ -13,7 +13,7 @@ use crate::error::{OrInternal, not_found, validation};
 use crate::events::{ReadEventsParams, read_events};
 use crate::json::{js_len, js_prefix};
 use crate::model::{
-    CommentField, CommentThreadState, RunState, TaskDep, TaskIntent, TaskNode, TaskPhase,
+    CommentField, CommentThreadState, RunRole, RunState, TaskDep, TaskIntent, TaskNode, TaskPhase,
     VerdictBrief, VerdictResult, VerdictStage,
 };
 use crate::sql::{query, resolve_id, sql_to_json};
@@ -22,9 +22,9 @@ use crate::{Core, Result};
 
 fn derive_input(conn: &Connection) -> Result<DeriveInput> {
     let mut current_run = HashMap::new();
-    for (task, id, state) in query(
+    for (task, id, state, role) in query(
         conn,
-        "SELECT r.task_id, r.id, r.state FROM runs r
+        "SELECT r.task_id, r.id, r.state, r.role FROM runs r
          WHERE r.task_id IS NOT NULL AND r.role <> 'verifier' AND r.trial_id IS NULL
            AND r.id = (SELECT max(id) FROM runs x
                        WHERE x.task_id = r.task_id AND x.role <> 'verifier' AND x.trial_id IS NULL)",
@@ -34,11 +34,13 @@ fn derive_input(conn: &Connection) -> Result<DeriveInput> {
                 r.get::<_, String>(0).or_internal()?,
                 r.get::<_, String>(1).or_internal()?,
                 r.get::<_, String>(2).or_internal()?,
+                r.get::<_, String>(3).or_internal()?,
             ))
         },
     )? {
         let state: RunState = serde_json::from_value(Value::String(state)).or_internal()?;
-        current_run.insert(task, RunBrief { id, state });
+        let role: RunRole = serde_json::from_value(Value::String(role)).or_internal()?;
+        current_run.insert(task, RunBrief { id, state, role });
     }
     let user_asks: HashMap<String, i64> = query(
         conn,

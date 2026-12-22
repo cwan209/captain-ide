@@ -19,6 +19,7 @@ pub mod marks;
 pub mod mention;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod mode;
+pub mod pages;
 mod path_links;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod picker;

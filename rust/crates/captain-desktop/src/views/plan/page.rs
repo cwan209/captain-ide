@@ -53,6 +53,10 @@ pub struct PlanPage {
     pub(super) pending: Option<Range<usize>>,
     pub(super) draft: Entity<TextareaState>,
     pub(super) drafting: Draft,
+    /// What the words in the column's box are for, also while the box is away.
+    pub(super) draft_for: Option<Draft>,
+    /// Words written for another task and not sent, back in the box when its 💬 is clicked.
+    pub(super) put_by: Vec<(Draft, String)>,
     /// The comment popover, when open, and where the click that opened it was.
     pub(super) pop: Option<Pop>,
     pub(super) pop_at: Option<Point<Pixels>>,
@@ -166,6 +170,8 @@ impl PlanPage {
             pending: None,
             draft,
             drafting: Draft::Comment,
+            draft_for: None,
+            put_by: Vec::new(),
             pop: None,
             pop_at: None,
             pop_input,
@@ -253,6 +259,13 @@ impl PlanPage {
     }
 
     fn landed(&mut self, cx: &mut Context<Self>) {
+        // The plan was answered some other way: an empty 要求修改 box has nothing left to ask.
+        if let Draft::SendBack(ask) = &self.drafting
+            && !self.data.reviews.iter().any(|r| r.id == *ask)
+            && self.draft.read(cx).value().trim().is_empty()
+        {
+            self.drafting = Draft::Comment;
+        }
         let data = self.data.clone();
         self.table.update(cx, |t, cx| t.set(data, cx));
         let md = self.data.doc.as_ref().map_or("", |d| d.markdown.as_str());

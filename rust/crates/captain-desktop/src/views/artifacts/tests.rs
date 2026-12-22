@@ -1,6 +1,7 @@
 use serde_json::json;
 
 use super::model::{Open, calls, groups, outputs_only, parse_list, refresh_on};
+use crate::ui::paths::Made;
 use crate::views::Call;
 use crate::views::wiki::model::Summary;
 
@@ -59,7 +60,13 @@ fn grouped_by_type_with_where_each_opens() {
     assert_eq!(g[2].1[1].notes, ["用到"]);
     assert_eq!(g[2].1[1].open, Open::Wiki(W2.into()));
     assert_eq!(g[3].1[0].notes, ["草稿", "写测试"]);
-    assert_eq!(g[3].1[0].open, Open::Text("test/out.log".into()));
+    assert_eq!(
+        g[3].1[0].open,
+        Open::File(Made {
+            path: "test/out.log".into(),
+            task_id: T2.into()
+        })
+    );
 }
 
 #[test]

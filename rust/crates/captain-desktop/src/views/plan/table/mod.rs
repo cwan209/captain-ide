@@ -14,6 +14,8 @@ mod cells;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod menu;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod place;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod view;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub use view::{TableEvent, TaskTable, Typed};

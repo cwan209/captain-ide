@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::domains::plans::PlanParts;
 use crate::json;
 
 macro_rules! string_enum {
@@ -448,6 +449,9 @@ pub struct CommentThread {
 pub struct Plan {
     pub root_task_id: String,
     pub prose: String,
+    /// What `prose` was made from, when the plan was written in parts (protocol 1.44).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parts: Option<PlanParts>,
     pub version: i64,
     pub approved_at: Option<String>,
     pub approved_by: Option<String>,

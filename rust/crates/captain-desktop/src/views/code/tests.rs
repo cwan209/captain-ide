@@ -118,10 +118,8 @@ fn read_body_says_why_it_shows_no_text() {
 }
 
 mod patches {
-    use std::sync::Arc;
-
     use super::super::model::{ChangedFile, DiffResult};
-    use super::super::patches::{PREFETCH_MAX, Patches, Sig, sig_in};
+    use super::super::patches::{PREFETCH_MAX, Patch, Patches, Sig, sig_in};
 
     fn file(path: &str, adds: u64) -> ChangedFile {
         ChangedFile {
@@ -130,6 +128,27 @@ mod patches {
             deletions: Some(0),
             ..ChangedFile::default()
         }
+    }
+
+    fn patch(text: &str) -> Patch {
+        Patch {
+            text: text.into(),
+            cut: false,
+        }
+    }
+
+    #[test]
+    fn a_patch_cut_by_the_daemon_loses_its_half_line_and_says_so() {
+        let reply = |patch: Option<&str>, truncated| DiffResult {
+            patch: patch.map(str::to_owned),
+            truncated,
+            ..DiffResult::default()
+        };
+        let cut = Patch::of(reply(Some("@@ -1 +1,9 @@\n+a\n+hal"), true)).unwrap();
+        assert_eq!((&*cut.text, cut.cut), ("@@ -1 +1,9 @@\n+a\n", true));
+        let whole = Patch::of(reply(Some("+a"), false)).unwrap();
+        assert_eq!((&*whole.text, whole.cut), ("+a", false));
+        assert!(Patch::of(reply(None, false)).is_none(), "a binary file");
     }
 
     fn list(task: &str, head: &str, files: Vec<ChangedFile>) -> DiffResult {
@@ -145,7 +164,7 @@ mod patches {
     fn a_kept_patch_is_stale_once_the_files_line_or_the_head_moves() {
         let mut p = Patches::default();
         let d = list("t", "h1", vec![file("a.rs", 1)]);
-        p.put("t", "a.rs", sig_in(&d, "a.rs"), Arc::from("patch"));
+        p.put("t", "a.rs", sig_in(&d, "a.rs"), patch("patch"));
         assert!(p.fresh("t", "a.rs", sig_in(&d, "a.rs").as_ref()).is_some());
         let more = list("t", "h1", vec![file("a.rs", 2)]);
         assert!(
@@ -168,7 +187,7 @@ mod patches {
             .collect();
         files[1].binary = true;
         let d = list("t", "h", files);
-        p.put("t", "f0.rs", sig_in(&d, "f0.rs"), Arc::from("x"));
+        p.put("t", "f0.rs", sig_in(&d, "f0.rs"), patch("x"));
         p.plan(&d);
         p.unqueue("t", "f3.rs");
         let mut got = Vec::new();
@@ -193,9 +212,9 @@ mod patches {
         let mut p = Patches::default();
         let sig: Option<Sig> = None;
         for i in 0..super::super::patches::KEEP_MAX {
-            p.put("old", &format!("{i}"), sig.clone(), Arc::from("x"));
+            p.put("old", &format!("{i}"), sig.clone(), patch("x"));
         }
-        p.put("new", "a", sig.clone(), Arc::from("y"));
+        p.put("new", "a", sig.clone(), patch("y"));
         assert!(p.fresh("old", "0", None).is_none());
         assert!(p.fresh("new", "a", None).is_some());
     }

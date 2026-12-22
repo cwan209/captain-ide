@@ -294,7 +294,7 @@ async fn the_net_files_a_review_when_captain_goes_idle() {
     assert!(
         notes
             .iter()
-            .any(|t| t.starts_with("[plan not submitted]") && t.contains("plan prose")),
+            .any(|t| t.starts_with("[plan not submitted]") && t.contains("capi plan write")),
         "{notes:?}"
     );
     h.rt.bus.emit(&RunChanged(idle.clone()));

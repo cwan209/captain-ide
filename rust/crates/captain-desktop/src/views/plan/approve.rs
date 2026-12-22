@@ -31,6 +31,10 @@ impl PlanPage {
 
     /// The approve button. A mouse click is deliberate; Enter or Space on it is a key like ⌘↵.
     pub(super) fn approve_pressed(&mut self, a: Action, ev: &ClickEvent, cx: &mut Context<Self>) {
+        // The second half of a double click: it was refused, in red, after the first had approved.
+        if ev.click_count() > 1 {
+            return;
+        }
         if ev.is_keyboard() {
             self.approve_by_key(a, cx);
         } else {
@@ -66,6 +70,17 @@ impl PlanPage {
                     "Not approved: you wrote something and did not send it; “Request changes” shows it. Send or delete it first"
                 ),
             });
+        }
+        let waiting = |d: &Draft| match d {
+            Draft::Node(id) => self.data.node(id).is_some(),
+            Draft::SendBack(id) => self.data.reviews.iter().any(|a| a.id == *id),
+            Draft::Comment | Draft::Reply(_) => false,
+        };
+        if self.put_by.iter().any(|(d, _)| waiting(d)) {
+            return Some(t!(
+                "没有批准：给另一个任务写的评论还没发出，点那个任务的 💬 能看到，先发出去或删掉",
+                "Not approved: a comment written for another task is not sent; that task's 💬 shows it. Send or delete it first"
+            ));
         }
         if self.asks.read(cx).unsent(cx) {
             return Some(t!(

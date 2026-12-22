@@ -365,14 +365,15 @@ fn apply(conn: &Connection, e: &Event) -> Result<()> {
         }
         "plan.prose_set" => execute(
             conn,
-            "INSERT INTO plans (task_id, prose, version, updated_at) VALUES (?1, ?2, ?3, ?4)
+            "INSERT INTO plans (task_id, prose, version, updated_at, parts) VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT(task_id) DO UPDATE SET prose = excluded.prose, version = excluded.version,
-               updated_at = excluded.updated_at",
+               updated_at = excluded.updated_at, parts = excluded.parts",
             &[
                 &e.entity_id,
                 &text(p.get("prose")),
                 &p.get("version").and_then(Value::as_i64),
                 &text(p.get("updatedAt")),
+                &opt_text(p.get("parts")),
             ],
         )
         .map(drop),

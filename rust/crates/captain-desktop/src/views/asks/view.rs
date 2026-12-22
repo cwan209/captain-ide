@@ -16,6 +16,7 @@ use gpui_kit::{
 
 use super::body;
 use super::card::{self, Act, Card, Kind, Send, TextKind};
+use super::in_view::InView;
 use super::keys::{self, Press};
 use super::texts::Texts;
 use crate::app::nav;
@@ -64,6 +65,7 @@ pub struct Cards {
     /// Cards whose folded text is shown.
     unfolded: HashSet<String>,
     texts: Texts,
+    pub(super) in_view: InView,
     _subs: Vec<Subscription>,
 }
 
@@ -99,6 +101,7 @@ impl Cards {
             armings: 0,
             unfolded: HashSet::new(),
             texts: Texts::default(),
+            in_view: InView::default(),
             _subs: subs,
         }
     }
@@ -146,6 +149,7 @@ impl Cards {
                 // The terminal under it stays readable when a card is long.
                 .max_h(relative(if me.unfolded.is_empty() { 0.45 } else { 0.6 }))
                 .overflow_y_scroll()
+                .track_scroll(me.scroll())
                 .p_2()
                 .child(this.clone())
                 .into_any_element()
@@ -177,6 +181,7 @@ impl Cards {
                 cx,
             ),
             Act::OpenTask(task) => nav::go(Route::task(task.clone()), cx),
+            Act::OpenConnectors => nav::go(Route::Connectors, cx),
             Act::Copy(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
                 self.notice = Some((t!("已复制", "Copied").to_owned(), false));
@@ -218,9 +223,16 @@ impl Cards {
                 return;
             }
             Press::Next(id) => {
+                if let Some(at) = cards.iter().position(|c| c.ask_id == id) {
+                    self.bring(at, cx);
+                }
                 self.current = Some(id);
                 self.armed = None;
             }
+            // A card scrolled away, or the first one after the selected one was answered: this
+            // press only shows it.
+            Press::Arm { ask_id, .. } if self.bring_id(&cards, &ask_id, cx) => self.armed = None,
+            Press::Run { card, .. } if self.bring(card, cx) => self.armed = None,
             Press::Arm { ask_id, key } => self.arm(ask_id, key, cx),
             Press::Run { card, button } => {
                 self.armed = None;
@@ -475,11 +487,13 @@ impl Cards {
                 key.to_string(),
             )
         };
-        let button = parts::secondary(
-            SharedString::from(format!("ask-{id}-{i}")),
-            b.label.clone(),
-            cx,
-        )
+        let name = SharedString::from(format!("ask-{id}-{i}"));
+        let long = columns(&b.label) > ONE_LINE;
+        let button = if long {
+            parts::wrapping(name, b.label.clone(), cx)
+        } else {
+            parts::secondary(name, b.label.clone(), cx)
+        }
         .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
             // The second half of a double click: the card it was meant for may be gone and the
             // next one's button under the pointer.
@@ -494,6 +508,7 @@ impl Cards {
         } else {
             div().id(keys).flex_none().child(button)
         }
+        .when(long, Styled::w_full)
     }
 
     /// `current` marks the card the keys act on, while the cards have the keys (`keys`).
@@ -627,6 +642,7 @@ impl Cards {
             .child(body::body(c, open, toggle, texts, cx))
             .child(buttons)
             .children(typing)
+            .children(body::evidence(c, open, texts, cx))
             .into_any_element()
     }
 }
@@ -669,6 +685,7 @@ impl Render for Cards {
         self.texts = texts;
         v_flex()
             .id("asks")
+            .track_scroll(&self.in_view.column)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
             .gap_2()
@@ -693,6 +710,15 @@ impl Focusable for Cards {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
     }
+}
+
+/// A button label wider than this gets a row of its own and wraps: an offered answer can be a
+/// whole sentence. In Latin letters, so a card at its narrowest still holds a short one.
+const ONE_LINE: usize = 32;
+
+/// About how wide `s` is, in Latin letters: a Chinese one takes two.
+fn columns(s: &str) -> usize {
+    s.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum()
 }
 
 /// Says the keys act on this card, or that one waits to be pressed `again`. It keeps its width; the

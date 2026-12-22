@@ -7,9 +7,9 @@ use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, SharedString, TestSupportExt as _, Window, div, px};
 
-use super::super::actions::{check, pick};
+use super::super::actions::{approve, check, pick};
 use super::super::data::PlanNode;
-use super::super::edits::{Setting, delete, set};
+use super::super::edits::{Setting, delete, delete_question, set, starts_alone};
 use super::ops::{Edit, wait_for};
 use super::rows::{TaskRow, children};
 use super::shape::{indent, merge, outdent, place_before, shift};
@@ -144,7 +144,14 @@ impl TaskTable {
         };
         let next = self.next_sibling(&n);
         let merged = next.as_ref().map(|b| merge(&self.data, &n, b));
-        let mut menu = Menu::new()
+        let asked = delete_question(&self.data, &n);
+        let mut menu = Menu::new();
+        if starts_alone(&self.data, &n) {
+            menu = menu
+                .item("approve", t!("批准并开始", "Approve and start"), Some('g'))
+                .separator();
+        }
+        menu = menu
             .item(
                 "comment",
                 t!("评论这个任务", "Comment on this task"),
@@ -188,12 +195,25 @@ impl TaskTable {
             .item("check", t!("检查这个拆分", "Check this split"), Some('k'))
             .item("pick", t!("选这个方案", "Pick this option"), Some('p'))
             .disabled(!n.is_option)
-            .item("delete", t!("删除", "Delete"), Some('d'))
-            .confirm(tf!("确定要删除「{}」吗？", "Delete “{}”?", n.title));
+            .item(
+                "delete",
+                if n.phase == "draft" {
+                    t!("删除", "Delete")
+                } else {
+                    t!("归档", "Archive")
+                },
+                Some('d'),
+            )
+            .confirm(asked.clone());
         let this = cx.entity().downgrade();
         let pick_it: Pick = Rc::new(move |which, window: &mut Window, cx: &mut App| {
             let (n, merged) = (n.clone(), merged.clone());
-            let _ = this.update(cx, |t, cx| t.picked(which, &n, merged, window, cx));
+            let _ = this.update(cx, |t, cx| {
+                if which == "delete" {
+                    return t.delete_picked(&n, &asked, cx);
+                }
+                t.picked(which, &n, merged, window, cx);
+            });
         });
         row.captain_menu(Rc::new(menu), pick_it).into_any_element()
     }
@@ -231,14 +251,9 @@ impl TaskTable {
             "model-opus" => Ok(set(n, Setting::Model, Some("opus")).into()),
             "model-default" => Ok(set(n, Setting::Model, None).into()),
             "check" => Ok(check(self.split_of(n)).into()),
+            "approve" => Ok(approve(n).into()),
             "pick" => pick(n).map(Into::into).ok_or_else(String::new),
-            // The menu already asked again.
-            _ => {
-                let mut a = delete(n);
-                a.call.confirmed = true;
-                a.confirm = false;
-                Ok(a.into())
-            }
+            _ => return,
         };
         cx.emit(match edit {
             Ok(mut e) => {
@@ -248,6 +263,30 @@ impl TaskTable {
             }
             Err(why) if why.is_empty() => return,
             Err(why) => TableEvent::Notice(why, true),
+        });
+    }
+
+    /// The person said yes to `asked`, about `n` as it was then. If the task or what is under it has
+    /// changed since, the answer was to another question (P2, 12/22).
+    fn delete_picked(&mut self, n: &PlanNode, asked: &str, cx: &mut Context<Self>) {
+        self.menu_row = None;
+        cx.notify();
+        let same = self
+            .data
+            .node(&n.id)
+            .is_some_and(|x| x.version == n.version && delete_question(&self.data, x) == asked);
+        cx.emit(if same {
+            let mut a = delete(n);
+            a.call.confirmed = true;
+            a.confirm = false;
+            TableEvent::Edit(a.into())
+        } else {
+            let why = tf!(
+                "没有动「{}」：它刚被别处改过，看一眼再决定",
+                "“{}” was left alone: it was just changed elsewhere, so look again first",
+                n.title
+            );
+            TableEvent::Notice(why, true)
         });
     }
 

@@ -39,6 +39,7 @@ pub struct Dep {
     pub blocked_id: String,
 }
 
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Node {
@@ -58,6 +59,8 @@ pub struct Node {
     pub phase: String,
     pub brief: String,
     pub acceptance: String,
+    /// Brief or acceptance is only its start (`task.tree` with `maxText`); never save it back.
+    pub text_cut: bool,
     pub model: Option<String>,
     pub effort: Option<String>,
     pub size: Option<String>,
@@ -329,6 +332,32 @@ impl Data {
     #[must_use]
     pub fn news(&self, kind: &str) -> u64 {
         self.connects + self.bumps.get(kind).copied().unwrap_or(0)
+    }
+
+    /// Keeps the ended runs of `tasks` that `before` had and this newer copy lacks: the store reads
+    /// only live and the newest runs, and an opened task's older ones were fetched for it. One that
+    /// was live has ended since: kept as it was, it would look at work for good.
+    pub fn keep_runs(&mut self, before: &Self, tasks: &HashMap<String, u64>) {
+        for (id, r) in &before.runs {
+            let opened = r.task_id.as_ref().is_some_and(|t| tasks.contains_key(t));
+            if opened && r.ended_at.is_some() {
+                self.runs.entry(id.clone()).or_insert_with(|| r.clone());
+            }
+        }
+    }
+
+    /// Puts the whole texts read for opened tasks back into a newer copy of the list. After an edit
+    /// elsewhere the old text stays up, still marked as cut, until the new one is read.
+    pub fn fill_texts(&mut self, full: &HashMap<String, Node>) {
+        for n in self.nodes.iter_mut().filter(|n| n.text_cut) {
+            let Some(f) = full.get(&n.id) else { continue };
+            let same = f.version == n.version;
+            if same || f.brief.starts_with(&n.brief) && f.acceptance.starts_with(&n.acceptance) {
+                n.brief.clone_from(&f.brief);
+                n.acceptance.clone_from(&f.acceptance);
+                n.text_cut = !same;
+            }
+        }
     }
 
     pub fn top_level(&self) -> impl Iterator<Item = &Node> {

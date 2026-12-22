@@ -1,5 +1,6 @@
 //! Tasks that could not start, be checked, merge or be delivered.
 
+use super::undelivered::undelivered;
 use super::unfinished::unfinished;
 use super::{Next, Said, between, reason, some};
 use crate::{t, tf};
@@ -16,6 +17,9 @@ const CUT_SHORT: &str = " was cut short by a daemon restart";
 const CUT_SHORT_WHY: &str = " and could not be finished or started again (";
 const PICK: &str = " did not carry on from it: ";
 const PICK_END: &str = " Its branch holds the picked work";
+const PICK_CUT: &str = "Captain stopped while variant ";
+const PICK_CUT_WHY: &str = "could not finish it now: ";
+const PICK_CUT_END: &str = " Nothing was deleted.";
 const PASSED: &str = " passed verification. ";
 const PUSH: &str = "Could not push ";
 const NO_PR: &str = ", but gh could not open a PR: ";
@@ -89,6 +93,17 @@ pub(super) fn work(b: &str) -> Option<Said> {
             Next::OpenTask,
         );
     }
+    if b.starts_with(PICK_CUT) {
+        let why = reason(between(b, PICK_CUT_WHY, PICK_CUT_END)?);
+        return some(
+            t!("评测选到一半断了", "Pick cut short"),
+            tf!(
+                "选定评测结果时 Captain 停了，重启后也没能接着做完：{why}。\n没有删掉任何东西。到任务的评测页重新选一次。",
+                "Captain stopped while you were picking an eval result and could not finish it after the restart: {why}.\nNothing was deleted. Pick it again on the task's eval page."
+            ),
+            Next::OpenTask,
+        );
+    }
     if b.starts_with("Task ") && b.contains(PASSED) {
         return delivery(b.split_once(PASSED)?.1);
     }
@@ -136,7 +151,7 @@ fn merge(b: &str) -> Option<Said> {
     )
 }
 
-fn bullets(files: &str) -> String {
+pub(super) fn bullets(files: &str) -> String {
     let lines: Vec<String> = files.split(", ").map(|f| format!("- {f}")).collect();
     lines.join("\n")
 }
@@ -144,11 +159,18 @@ fn bullets(files: &str) -> String {
 /// The command a card ends in, for its copy button.
 #[must_use]
 pub fn command(text: &str) -> Option<&str> {
-    text.lines().last().filter(|l| l.starts_with("git -C "))
+    text.lines().last().filter(|l| {
+        ["git -C ", "git cherry-pick "]
+            .iter()
+            .any(|c| l.starts_with(c))
+    })
 }
 
 /// The tree is done, by a pass or by the person accepting it, but its work did not leave Captain.
 fn delivery(rest: &str) -> Option<Said> {
+    if let Some(said) = undelivered(rest) {
+        return Some(said);
+    }
     let mut next = Next::Deliver;
     let text = if let Some(why) = rest.strip_prefix(UNDELIVERED) {
         let why = reason(why.split_once(KEPT).map_or(why, |(w, _)| w));

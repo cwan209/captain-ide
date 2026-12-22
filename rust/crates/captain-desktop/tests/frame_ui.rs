@@ -129,8 +129,34 @@ fn menu_items_run_by_click_and_by_key(cx: &mut TestAppContext) {
         assert!(w.try_find_by_label("Cancel").is_none());
         assert!(w.try_find_by_label("OK").is_none());
     });
+    // Enter does what the focus ring shows: it starts on 取消, and Tab goes to the other button.
     act(&|w, cx| w.press("enter", cx));
-    cx.update(|cx| assert_eq!(row.read(cx).picked, ["stop", "delete"]));
+    act(&|w, _| assert!(w.try_find_by_label("确定删除？").is_none(), "closed"));
+    act(&|_, cx| assert_eq!(row.read(cx).picked, ["stop"]));
+    act(&|w, cx| w.right_click("row", cx));
+    act(&|w, cx| w.press("d", cx));
+    act(&|w, cx| w.press("tab", cx));
+    act(&|w, cx| w.press("enter", cx));
+    act(&|w, _| assert!(w.try_find_by_label("确定删除？").is_none(), "closed"));
+    act(&|_, cx| assert_eq!(row.read(cx).picked, ["stop", "delete"]));
+    // Space and the mouse press the button itself; Esc drops the question.
+    for (keys, runs) in [
+        (&["space"][..], 2),
+        (&["tab", "space"], 3),
+        (&["escape"], 3),
+    ] {
+        act(&|w, cx| w.right_click("row", cx));
+        act(&|w, cx| w.press("d", cx));
+        for key in keys {
+            act(&|w, cx| w.press(key, cx));
+        }
+        act(&|w, _| assert!(w.try_find_by_label("确定删除？").is_none(), "{keys:?}"));
+        act(&|_, cx| assert_eq!(row.read(cx).picked.len(), runs, "{keys:?}"));
+    }
+    act(&|w, cx| w.right_click("row", cx));
+    act(&|w, cx| w.press("d", cx));
+    act(&|w, cx| support::click_label(w, "彻底删除", cx));
+    act(&|_, cx| assert_eq!(row.read(cx).picked.len(), 4));
 }
 
 #[gpui_kit::test]
@@ -229,5 +255,31 @@ fn unsent_words_survive_the_pages_being_built_again(cx: &mut TestAppContext) {
     app.go(cx, Route::NewTask);
     app.window(cx, |w, _| {
         assert_eq!(w.find("new-task-description").value().unwrap_or(""), "");
+    });
+}
+
+#[gpui_kit::test]
+fn a_long_title_leaves_the_bars_buttons_in_a_narrow_window(cx: &mut TestAppContext) {
+    let mut d = support::sample();
+    for n in &mut d.nodes {
+        n.title = "把优惠券规则搬进新的模块".repeat(5);
+    }
+    let app = support::open_wide(cx, d, 700.);
+    app.go(
+        cx,
+        Route::Task {
+            id: "t_a".into(),
+            tab: TaskTab::Work,
+        },
+    );
+    app.window(cx, |w, _| {
+        for id in ["needs-you", "task-tree"] {
+            let at = w.find(id).bounds();
+            assert!(f32::from(at.right()) <= 700., "{id}: {at:?}");
+        }
+        // The path still names the task, and is all there for a screen reader.
+        let crumb = w.find("crumb-2");
+        assert!(f32::from(crumb.bounds().size.width) > 40.);
+        assert!(crumb.label().is_some_and(|l| l.chars().count() == 60));
     });
 }

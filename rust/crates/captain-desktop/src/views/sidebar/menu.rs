@@ -13,8 +13,10 @@ use gpui_kit::{App, AppContext as _, Entity, Window};
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
+use crate::t;
 use crate::ui::menu::Build;
 use crate::ui::tone::Tone;
+use crate::views::failed;
 use crate::views::settings::browser::{self, Open};
 use crate::views::settings::{Settings, config_path};
 use crate::views::task::editor;
@@ -64,6 +66,9 @@ pub fn pick(
         Action::Calls(calls) => run(say.clone(), store.clone(), calls, None, window, cx),
         Action::Form(Form::Rerun) => open_rerun(store, &n, form, window, cx),
         Action::Form(Form::Child) => open_child(&n, form, window, cx),
+        Action::Form(Form::Edit) if n.text_cut => {
+            edit_whole(say.clone(), store, id, form, window, cx);
+        }
         Action::Form(Form::Edit) => open_edit(store, &n, form, window, cx),
         Action::Form(Form::Repo) => open_repo(&data, &n, send, window, cx),
         Action::Pick(p) => open_pick(&data, &n, p, send, window, cx),
@@ -98,6 +103,33 @@ pub fn pick(
     }
 }
 
+/// The edit form of a task the list holds only the start of: read it whole first, or saving would
+/// drop the rest.
+fn edit_whole(
+    say: Say,
+    store: &Entity<Store>,
+    id: &str,
+    form: FormSend,
+    window: &Window,
+    cx: &mut App,
+) {
+    let window = window.window_handle();
+    let store = store.clone();
+    let task = store.read(cx).read_task(id, cx);
+    cx.spawn(async move |cx| match task.await {
+        Ok(n) => {
+            let _ = cx.update_window(window, |_, window, cx| {
+                open_edit(&store, &n, form, window, cx);
+            });
+        }
+        Err(e) => cx.update(|cx| {
+            let text = failed(t!("打开编辑", "Opening the form"), &e);
+            say(text, true, cx);
+        }),
+    })
+    .detach();
+}
+
 /// `tell`: the form that asked, still open until this worked.
 fn run(
     say: Say,
@@ -108,6 +140,10 @@ fn run(
     cx: &mut App,
 ) {
     let window = window.window_handle();
+    // Claude gets a few seconds to close by itself, and nothing moved meanwhile (Mac mini 12/22).
+    if calls.iter().any(|c| c.method == "run.stop") {
+        say(t!("正在停止…", "Stopping…").to_owned(), false, cx);
+    }
     let task = outcome(&store, calls, cx);
     cx.spawn(async move |cx| {
         let outcome = task.await;

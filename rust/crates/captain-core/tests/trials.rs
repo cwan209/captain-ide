@@ -337,3 +337,23 @@ fn an_overrun_counts_in_estimates_and_sets_the_first_turn_floor() {
     assert_eq!(core.trial_first_turn_cost("opus").unwrap(), Some(0.222));
     assert_eq!(core.trial_first_turn_cost("sonnet").unwrap(), None);
 }
+
+/// Exploratory P28 (12/22): deleting the task gave its trial's money back to the daily cap.
+#[test]
+fn a_deleted_tasks_trials_still_count_against_the_day() {
+    let mut core = Core::open_in_memory().unwrap();
+    let t = task(&mut core, None);
+    let tr = create(&mut core, &t, 2);
+    end(&mut core, &tr, 1, 1.5);
+    end(&mut core, &tr, 2, 0.5);
+    let made = core.trial_get(&tr).unwrap().trial.created_at;
+    let spent = |c: &Core, since: &str| c.trial_spent_since(since).unwrap();
+    assert!((spent(&core, &made) - 2.0).abs() < 1e-9);
+    core.task_delete(
+        &ctx(),
+        &serde_json::from_value(serde_json::json!({ "id": t })).unwrap(),
+    )
+    .unwrap();
+    assert!((spent(&core, &made) - 2.0).abs() < 1e-9);
+    assert!(spent(&core, "2999-01-01T00:00:00.000Z").abs() < 1e-9);
+}

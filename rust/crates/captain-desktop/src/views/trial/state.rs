@@ -5,7 +5,7 @@
 use captain_protocol::CaptainError;
 use serde_json::Value;
 
-use super::diff::DiffView;
+use super::diff::{Compare, Mode};
 use super::labels::{best, model_effort};
 use super::launch::{Spec, daemon_refusal, refusal, split_variants};
 use super::model::{Estimate, Presets, Stats, TrialItem, TrialView, list_items, parse};
@@ -18,6 +18,8 @@ pub struct Launch {
     pub task: String,
     pub spec: Spec,
     pub estimate: Option<Estimate>,
+    /// The person has said go already: it starts as soon as the estimate allows it.
+    pub go: bool,
     /// Why it can't run (the daemon said so, or the estimate is over a limit).
     pub refused: Option<String>,
 }
@@ -47,12 +49,22 @@ enum Listing {
     OutDue,
 }
 
+/// What `trial.list` has said besides this task's trials.
+#[derive(Debug, Default)]
+struct Lists {
+    /// It has answered for this task: an empty list means there are none.
+    read: bool,
+    /// Every task's trials, read for a task with subtasks.
+    all: Vec<TrialItem>,
+}
+
 #[derive(Debug, Default)]
 pub struct TrialState {
     pub task: Option<String>,
     pub leaf: bool,
     /// The task's trials, oldest first (ids are uuidv7).
     pub list: Vec<TrialItem>,
+    lists: Lists,
     /// The trial the person moved to, when not the newest.
     chosen: Option<String>,
     pub shown: Option<TrialView>,
@@ -61,7 +73,7 @@ pub struct TrialState {
     pub presets: Option<Presets>,
     pub stats: Option<Stats>,
     pub launch: Option<Launch>,
-    pub diff: Option<DiffView>,
+    pub compare: Compare,
     stop_armed: bool,
     pub notice: Option<Notice>,
     /// The list could not be read.
@@ -103,9 +115,7 @@ impl TrialState {
         if self.presets.is_none() {
             out.push(Req::Presets);
         }
-        if leaf {
-            out.extend(self.read_list());
-        }
+        out.extend(self.changed());
         out
     }
 
@@ -114,8 +124,24 @@ impl TrialState {
         if self.leaf {
             self.read_list()
         } else {
-            Vec::new()
+            vec![Req::All]
         }
+    }
+
+    #[must_use]
+    pub fn listed(&self) -> bool {
+        self.lists.read
+    }
+
+    pub(super) fn all_in(&mut self, items: Vec<TrialItem>) {
+        self.lists.all = items;
+    }
+
+    /// The state of `task`'s newest trial, if it has any.
+    #[must_use]
+    pub fn newest_of(&self, task: &str) -> Option<&str> {
+        let of = self.lists.all.iter().filter(|t| t.task_id == task);
+        of.max_by(|a, b| a.id.cmp(&b.id)).map(|t| t.state.as_str())
     }
 
     fn read_list(&mut self) -> Vec<Req> {
@@ -154,7 +180,7 @@ impl TrialState {
             return Vec::new();
         };
         self.chosen = Some(id.clone());
-        self.diff = None;
+        self.compare = Compare::default();
         self.picking = None;
         self.stop_armed = false;
         vec![Req::Show { trial: id }]
@@ -178,6 +204,25 @@ impl TrialState {
                 Vec::new()
             }
         }
+    }
+
+    /// Starts an eval in one press, for a button that names what it may spend: the estimate still
+    /// comes first and can stop it. `None` is the default preset.
+    pub fn go(&mut self, spec: Option<Spec>) -> Vec<Req> {
+        let reqs = match spec {
+            Some(spec) if self.leaf => self.estimate(spec),
+            _ => self.eval(None),
+        };
+        if let Some(l) = &mut self.launch {
+            l.go = true;
+        }
+        reqs
+    }
+
+    /// None of the versions will do: the task starts the usual way.
+    pub fn start_task(&mut self) -> Vec<Req> {
+        let task = self.task.clone();
+        task.map(|task| Req::Work { task }).into_iter().collect()
     }
 
     /// Eval with variants typed by hand.
@@ -212,6 +257,7 @@ impl TrialState {
             task: task.clone(),
             spec: spec.clone(),
             estimate: None,
+            go: false,
             refused: None,
         });
         vec![Req::Estimate { task, spec }]
@@ -235,73 +281,44 @@ impl TrialState {
         self.launch = None;
     }
 
-    /// One variant against its base.
-    pub fn diff_base(&mut self, variant: u32) -> Vec<Req> {
-        self.open_diff(variant, None)
-    }
-
-    /// The variants ticked for comparing: the open diff's one or two sides.
-    #[must_use]
-    pub fn compared(&self) -> Vec<u32> {
-        self.diff
-            .as_ref()
-            .map(|d| std::iter::once(d.a).chain(d.b).collect())
-            .unwrap_or_default()
-    }
-
-    /// Ticks or unticks a card for comparing: one variant ticked diffs it against its base, two
-    /// diff each other, a variant with #0 (the task's own work) diffs it against that work; a
-    /// third tick replaces the older of the two. #0 alone has nothing to diff yet.
+    /// Ticks or unticks a card for comparing. The first variant ticked is set beside the task's
+    /// own work when there is any: that is what it would replace.
     pub fn compare(&mut self, variant: u32) -> Vec<Req> {
-        let mut set = self.compared();
-        if let Some(at) = set.iter().position(|v| *v == variant) {
-            set.remove(at);
-        } else {
-            if set.len() == 2 {
-                set.remove(0);
-            }
-            set.push(variant);
+        let own = self.shown.as_ref().is_some_and(|t| t.baseline.is_some());
+        if own && variant != 0 && self.compare.ticks().is_empty() {
+            self.compare.tick(0);
         }
-        match set.as_slice() {
-            [0] => {
-                self.diff = Some(DiffView {
-                    a: 0,
-                    ..DiffView::default()
-                });
-                Vec::new()
-            }
-            [a] => self.open_diff(*a, None),
-            [0, b] | [b, 0] => self.open_diff(*b, Some(0)),
-            [a, b] => self.open_diff(*a, Some(*b)),
-            _ => {
-                self.diff = None;
-                Vec::new()
-            }
-        }
+        self.compare.tick(variant);
+        self.compare_reads()
     }
 
-    fn open_diff(&mut self, a: u32, b: Option<u32>) -> Vec<Req> {
+    pub fn compare_mode(&mut self, mode: Mode) -> Vec<Req> {
+        self.compare.set_mode(mode);
+        self.compare_reads()
+    }
+
+    /// Opens a file in the comparison.
+    pub fn compare_file(&mut self, path: &str) -> Vec<Req> {
+        self.compare.open(path);
+        self.compare_reads()
+    }
+
+    /// The reads the comparison on screen still needs.
+    pub(super) fn compare_reads(&mut self) -> Vec<Req> {
         let Some(t) = &self.shown else {
             return Vec::new();
         };
-        let trial = t.trial.clone();
-        self.diff = Some(DiffView {
-            title: DiffView::title(a, b),
-            a,
-            b,
-            pending: 1,
-            ..DiffView::default()
-        });
-        vec![Req::Diff {
-            trial,
-            a,
-            b,
-            path: None,
-        }]
-    }
-
-    pub fn close_diff(&mut self) {
-        self.diff = None;
+        let (trial, task) = (t.trial.clone(), t.task.clone());
+        self.compare
+            .wants()
+            .into_iter()
+            .map(|(of, path)| Req::Diff {
+                trial: trial.clone(),
+                task: task.clone(),
+                of,
+                path,
+            })
+            .collect()
     }
 
     /// The reason the pick box starts with: the suggestion's, else empty.
@@ -410,6 +427,7 @@ impl TrialState {
         }
         let due = self.listing == Listing::OutDue;
         self.listing = Listing::Idle;
+        self.lists.read = true;
         self.failed = None;
         items.sort_by(|a, b| a.id.cmp(&b.id));
         self.list = items;
@@ -450,9 +468,9 @@ impl TrialState {
         Vec::new()
     }
 
-    pub(super) fn estimated(&mut self, result: Result<Value, CaptainError>) {
+    pub(super) fn estimated(&mut self, result: Result<Value, CaptainError>) -> Vec<Req> {
         let Some(l) = &self.launch else {
-            return;
+            return Vec::new();
         };
         let (estimate, refused) = match result {
             Ok(v) => {
@@ -464,9 +482,16 @@ impl TrialState {
             }
             Err(e) => (None, Some(daemon_refusal(&e))),
         };
-        if let Some(l) = &mut self.launch {
-            l.estimate = estimate;
-            l.refused = refused;
+        let Some(l) = &mut self.launch else {
+            return Vec::new();
+        };
+        l.estimate = estimate;
+        l.refused = refused;
+        // Refused, it stays on screen with the reason.
+        if std::mem::take(&mut l.go) {
+            self.confirm_launch()
+        } else {
+            Vec::new()
         }
     }
 
@@ -477,7 +502,7 @@ impl TrialState {
     }
 
     pub(super) fn after_write(&mut self) -> Vec<Req> {
-        self.diff = None;
+        self.compare = Compare::default();
         let mut out = vec![Req::Presets];
         out.extend(self.read_list());
         out
@@ -505,6 +530,10 @@ impl TrialState {
         }
         if self.picking.as_ref().is_some_and(|p| p.trial != t.trial) {
             self.picking = None;
+        }
+        // Variant numbers repeat in every trial: what was read for another one is not this one's.
+        if self.shown.as_ref().is_some_and(|old| old.trial != t.trial) {
+            self.compare = Compare::default();
         }
         self.shown = Some(t);
         if moved {

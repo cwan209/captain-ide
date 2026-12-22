@@ -78,6 +78,10 @@ impl PlanPage {
                 .find(|t| t.id == id)
                 .and_then(|t| reply(t, &text))
                 .ok_or(t!("回复是空的", "The reply is empty")),
+            Draft::SendBack(ask) if !self.data.reviews.iter().any(|a| a.id == ask) => Err(t!(
+                "没发出：这份计划已经不在等你审阅",
+                "Not sent: this plan no longer waits for your review"
+            )),
             Draft::SendBack(ask) => self
                 .data
                 .reviews
@@ -175,14 +179,34 @@ impl PlanPage {
                     Draft::SendBack(_) => t!("要改什么？", "What should change?"),
                     _ => t!("对整个任务的评论", "A comment on the whole task"),
                 };
+                let words = self.swap_words(&d, cx);
                 self.drafting = d;
                 self.draft.update(cx, |s, cx| {
                     s.set_placeholder(placeholder, window, cx);
+                    if let Some(words) = words {
+                        s.set_value(words, window, cx);
+                    }
                     s.focus(window, cx);
                 });
                 cx.notify();
             }
         }
+    }
+
+    /// The box is about to be for `d`: words written for something else are put by, or they would be
+    /// sent there (P5, 12/22: a comment on 甲 went to 丙). What to put in the box, unless what it
+    /// holds is for `d` already.
+    fn swap_words(&mut self, d: &Draft, cx: &Context<Self>) -> Option<String> {
+        let was = self.draft_for.replace(d.clone());
+        if was.as_ref() == Some(d) {
+            return None;
+        }
+        let text = self.draft.read(cx).value().to_string();
+        if let Some(was) = was.filter(|_| !text.trim().is_empty()) {
+            self.put_by.push((was, text));
+        }
+        let mine = self.put_by.iter().position(|(for_, _)| for_ == d);
+        Some(mine.map_or_else(String::new, |i| self.put_by.remove(i).1))
     }
 
     /// The document menu's 评论选中文字: the popover on the last selection, or what to do first.
@@ -208,14 +232,18 @@ impl PlanPage {
     /// to do nothing).
     pub(super) fn composer(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = Tone::Muted.hsla(cx);
-        let hint = match &self.drafting {
+        let hint: SharedString = match &self.drafting {
             // Words and replies are written in the popover; the column box never shows these.
-            Draft::Comment | Draft::Reply(_) => "",
+            Draft::Comment | Draft::Reply(_) => "".into(),
             Draft::SendBack(_) => t!(
                 "要求修改：说一句要改什么，写计划的负责人会改好再交上来",
                 "Request changes: say what to change; the agent that wrote the plan (usually the tree's leader) revises it and sends it back"
-            ),
-            Draft::Node(_) => t!("评论整个节点", "Comment on the whole node"),
+            )
+            .into(),
+            Draft::Node(id) => {
+                let title = self.data.node(id).map_or("", |n| n.title.as_str());
+                tf!("评论「{title}」", "Comment on “{title}”").into()
+            }
         };
         v_flex()
             .gap_2()
@@ -233,18 +261,20 @@ impl PlanPage {
                         parts::secondary("plan-submit", t!("发送", "Send"), cx)
                             .on_click(cx.listener(|p, _, window, cx| p.submit(window, cx))),
                     )
-                    .children(matches!(self.drafting, Draft::SendBack(_)).then(|| {
-                        parts::secondary("plan-cancel", t!("取消", "Cancel"), cx).on_click(
-                            cx.listener(|p, _, window, cx| {
-                                p.drafting = Draft::Comment;
-                                // Dropped, as the popover's 取消 does: words left in a box that is
-                                // gone would hold back ⌘↵ with nothing to see.
-                                p.draft.update(cx, |s, cx| s.set_value("", window, cx));
-                                window.focus(&p.focus, cx);
-                                cx.notify();
-                            }),
-                        )
-                    })),
+                    .children(
+                        matches!(self.drafting, Draft::SendBack(_) | Draft::Node(_)).then(|| {
+                            parts::secondary("plan-cancel", t!("取消", "Cancel"), cx).on_click(
+                                cx.listener(|p, _, window, cx| {
+                                    p.drafting = Draft::Comment;
+                                    // Dropped, as the popover's 取消 does: words left in a box that is
+                                    // gone would hold back ⌘↵ with nothing to see.
+                                    p.draft.update(cx, |s, cx| s.set_value("", window, cx));
+                                    window.focus(&p.focus, cx);
+                                    cx.notify();
+                                }),
+                            )
+                        }),
+                    ),
             )
             .children(self.notice_line(cx))
     }
@@ -387,18 +417,24 @@ impl PlanPage {
                 }
                 let _ = open.update(cx, |p, cx| p.open_thread(id.clone(), None, window, cx));
             })
-            .child(div().text_xs().text_color(muted).child(tf!(
-                "{}「{}」",
-                "{} “{}”",
-                if c.orphaned {
-                    t!("原文找不到了 · ", "original text gone · ")
-                } else if c.resolved {
-                    t!("已解决 · ", "resolved · ")
-                } else {
-                    ""
-                },
-                c.quote
-            )))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .when(c.resolved, gpui_kit::Styled::truncate)
+                    .child(tf!(
+                        "{}「{}」",
+                        "{} “{}”",
+                        if c.orphaned {
+                            t!("原文找不到了 · ", "original text gone · ")
+                        } else if c.resolved {
+                            t!("已解决 · ", "resolved · ")
+                        } else {
+                            ""
+                        },
+                        c.quote
+                    )),
+            )
             // A settled thread is one line; a click opens all of it at its words.
             .when(c.resolved, |d| {
                 let first = c.comments.first();

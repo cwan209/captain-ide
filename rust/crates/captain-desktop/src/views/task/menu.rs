@@ -11,6 +11,8 @@ use std::collections::HashSet;
 
 use crate::store::model::{Data, Node, Run};
 use crate::t;
+use crate::views::task::pick::choices;
+use calls::Pick;
 
 pub mod calls;
 
@@ -283,12 +285,29 @@ pub fn entries(d: &Data, n: &Node) -> Vec<Entry> {
         .into_iter()
         .map(|item| Entry {
             item,
-            disabled: (item == Item::Eval && parent).then_some(t!(
-                "评测只对叶子任务：有子任务的任务组合太多",
-                "Eval is for leaf tasks only: a task with subtasks has too many combinations"
-            )),
+            disabled: match item {
+                Item::Eval => parent.then_some(t!(
+                    "评测只对叶子任务：有子任务的任务组合太多",
+                    "Eval is for leaf tasks only: a task with subtasks has too many combinations"
+                )),
+                Item::Move => nothing_to_pick(d, n, Pick::Move).then_some(t!(
+                    "这棵树里没有能移到的任务",
+                    "No task in this tree to move it under"
+                )),
+                Item::Dep => nothing_to_pick(d, n, Pick::Dep).then_some(t!(
+                    "这棵树里没有别的任务可等：依赖只能设在同一棵树里",
+                    "No other task in this tree to wait for: dependencies stay within one tree"
+                )),
+                _ => None,
+            },
         })
         .collect()
+}
+
+/// A picker whose every row is greyed (a lone top-level task lists only itself, #670): grey the
+/// entry instead of opening a list with nothing to choose.
+fn nothing_to_pick(d: &Data, n: &Node, pick: Pick) -> bool {
+    choices(d, n, pick).iter().all(|c| c.refused.is_some())
 }
 
 /// The entry `key` picks in `n`'s menu, if any and not greyed.
