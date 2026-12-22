@@ -179,6 +179,7 @@ fn delete_asks_first_then_goes_out_confirmed(cx: &mut TestAppContext) {
     act(cx, h, |w, cx| w.right_click("table-row-t_0003", cx));
     act(cx, h, |w, cx| w.press("d", cx));
     assert!(calls(cx, &store, "task.delete").is_empty());
+    act(cx, h, |w, cx| w.press("tab", cx));
     act(cx, h, |w, cx| w.press("enter", cx));
     let del = calls(cx, &store, "task.delete");
     assert_eq!(del.len(), 1, "{del:?}");
@@ -379,6 +380,7 @@ fn a_task_that_changed_under_the_question_is_not_deleted(cx: &mut TestAppContext
     elsewhere(cx, &page, |d| {
         d.nodes.push(node("t_0004", Some("t_0003"), "新子任务"));
     });
+    act(cx, h, |w, cx| w.press("tab", cx));
     act(cx, h, |w, cx| w.press("enter", cx));
     assert!(calls(cx, &store, "task.delete").is_empty());
     assert!(notice(cx, &page).is_some_and(|n| n.contains("没有动「前端」")));
