@@ -44,6 +44,8 @@ pub struct Sidebar {
     notice_about: Option<String>,
     /// The task row under the pointer: only it shows its cost.
     hovered: Option<String>,
+    /// The row right-clicked last: its name would cover the menu's first entries.
+    pressed: Option<String>,
     _subs: Vec<Subscription>,
 }
 
@@ -78,6 +80,7 @@ impl Sidebar {
             notice: None,
             notice_about: None,
             hovered: None,
+            pressed: None,
             _subs: subs,
         }
     }
@@ -256,6 +259,18 @@ impl Sidebar {
             })
     }
 
+    /// A right click hides the row's tooltip until the pointer comes back.
+    fn hide_name<E: InteractiveElement>(line: E, id: &str, cx: &Context<Self>) -> E {
+        let id = id.to_owned();
+        line.on_mouse_down(
+            gpui_kit::MouseButton::Right,
+            cx.listener(move |this, _, _, cx| {
+                this.pressed = Some(id.clone());
+                cx.notify();
+            }),
+        )
+    }
+
     fn task_rows(&self, current: Option<&str>, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let store = self.store.read(cx);
         let d = store.data();
@@ -304,14 +319,17 @@ impl Sidebar {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .tooltip(crate::ui::parts::whole(n.title.clone()))
+                        .when(self.pressed.as_deref() != Some(id.as_str()), |d| {
+                            d.tooltip(crate::ui::parts::whole(n.title.clone()))
+                        })
                         .child(n.title.clone()),
                 );
             let hovered = self.hovered.as_deref() == Some(id.as_str());
             let hover_id = id.clone();
-            line = line
+            line = Self::hide_name(line, &id, cx)
                 .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                     if *over {
+                        this.pressed = None;
                         this.hovered = Some(hover_id.clone());
                     } else if this.hovered.as_deref() == Some(hover_id.as_str()) {
                         this.hovered = None;
@@ -394,14 +412,22 @@ impl Render for Sidebar {
                     .text_xs()
                     .text_color(Tone::Muted.hsla(cx))
                     .child(div().flex_1().child(t!("任务", "Tasks")))
-                    .child(parts::with_keys(
-                        "sidebar-new-keys",
-                        parts::secondary("sidebar-new", t!("+ 新任务", "+ New task"), cx)
+                    .map(|h| {
+                        let new = parts::secondary("sidebar-new", t!("+ 新任务", "+ New task"), cx)
                             .xsmall()
-                            .on_click(|_, _, cx| nav::go(Route::NewTask, cx)),
-                        t!("开一个新任务", "Start a new task"),
-                        parts::key(crate::app::shell::KEYS[0]),
-                    )),
+                            .on_click(|_, _, cx| nav::go(Route::NewTask, cx));
+                        // On that page the tooltip lay over its box and said nothing new.
+                        if route == Route::NewTask {
+                            h.child(new)
+                        } else {
+                            h.child(parts::with_keys(
+                                "sidebar-new-keys",
+                                new,
+                                t!("开一个新任务", "Start a new task"),
+                                parts::key(crate::app::shell::KEYS[0]),
+                            ))
+                        }
+                    }),
             )
             .child(
                 v_flex()
