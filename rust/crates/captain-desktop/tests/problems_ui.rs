@@ -102,6 +102,50 @@ fn a_drag_blacks_out_that_part_and_undo_takes_it_back(cx: &mut TestAppContext) {
     assert_ne!(saved.get_pixel(900, 400), &BLACK);
 }
 
+/// Presses at the picture's corner and moves to its middle, then `rest`; what the box shows black
+/// must be black in the saved picture.
+fn drag_then(cx: &mut TestAppContext, rest: fn(&support::TestApp, &mut TestAppContext)) {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = open(tmp.path(), cx);
+    app.window(cx, |w, cx| w.press(REPORT, cx));
+    let b = app.window(cx, |w, _| w.find("problem-picture").bounds());
+    app.window(cx, |w, cx| {
+        w.pointer_down(b.origin + point(px(1.), px(1.)), MouseButton::Left, cx);
+        w.pointer_move(b.center(), Some(MouseButton::Left), cx);
+    });
+    rest(&app, cx);
+    app.window(cx, |w, cx| w.press("enter", cx));
+    let list = kept(cx);
+    let files = cx.update(|cx| shelf::shelf(cx).read(cx).files.clone());
+    let saved = files.load_picture(&list[0].id).unwrap();
+    assert_eq!(saved.get_pixel(300, 200), &BLACK);
+    assert_ne!(saved.get_pixel(900, 700), &BLACK);
+}
+
+#[gpui_kit::test]
+fn a_drag_released_outside_the_box_is_saved_black(cx: &mut TestAppContext) {
+    drag_then(cx, |app, cx| {
+        app.window(cx, |w, cx| {
+            w.pointer_up(point(px(2.), px(400.)), MouseButton::Left, cx);
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn a_drag_whose_release_was_never_seen_ends_and_is_saved_black(cx: &mut TestAppContext) {
+    drag_then(cx, |app, cx| {
+        app.window(cx, |w, cx| {
+            let b = w.find("problem-picture").bounds();
+            w.pointer_move(b.origin + b.size.into(), None, cx);
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn a_drag_still_held_when_enter_is_pressed_is_saved_black(cx: &mut TestAppContext) {
+    drag_then(cx, |_, _| {});
+}
+
 #[gpui_kit::test]
 fn cancel_keeps_nothing_and_a_second_press_opens_one_box(cx: &mut TestAppContext) {
     let tmp = tempfile::tempdir().unwrap();

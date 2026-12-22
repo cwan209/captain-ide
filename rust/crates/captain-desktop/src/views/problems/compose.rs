@@ -178,6 +178,8 @@ impl Compose {
         if std::mem::replace(&mut self.saving, true) {
             return;
         }
+        // What shows black must be black on disk, also while the button is still down.
+        self.end_drag(cx);
         self.notice = None;
         self.input
             .read(cx)
@@ -218,6 +220,15 @@ impl Compose {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Keeps what the drag covers. Every way a drag can end comes here, or the picture would show
+    /// a part black that is saved uncovered.
+    fn end_drag(&mut self, cx: &mut Context<Self>) {
+        if let Some((a, b)) = self.drag.take() {
+            self.areas.extend(Area::between(a, b));
+            cx.notify();
+        }
     }
 
     /// The pointer in fractions of the picture.
@@ -286,6 +297,11 @@ impl Render for Compose {
             .gap_2()
             // On the whole box, so a drag may end beside the picture.
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                if ev.pressed_button != Some(MouseButton::Left) {
+                    // Released where no event reached the box, such as outside the window.
+                    this.end_drag(cx);
+                    return;
+                }
                 let p = this.spot(ev.position);
                 if let Some(d) = &mut this.drag {
                     d.1 = p;
@@ -294,12 +310,11 @@ impl Render for Compose {
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, cx| {
-                    if let Some((a, b)) = this.drag.take() {
-                        this.areas.extend(Area::between(a, b));
-                        cx.notify();
-                    }
-                }),
+                cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
             )
             .child(small(
                 t!(
