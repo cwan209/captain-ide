@@ -85,7 +85,8 @@ login does not work with a temporary one; agents still skip the person's user se
 (`--setting-sources project,local`). With `--launchd`, install.sh registers it instead, under the
 label `dev.captain.daemon.<id>`, and the run takes the `launchd` lock so only one such run is
 registered at a time. The daemon writes Claude trust for its worktrees into the real
-`~/.claude.json`; the run removes exactly the entries under its own directories again.
+`~/.claude.json`; the run removes exactly the entries under its own directories again,
+and its agents' transcripts from `~/.claude/projects` (the Claude desktop app lists those).
 
 A run killed hard leaves its slot to the next one (a lock whose process is gone is stale) and its
 directories to `node test/runs/cli.ts gc`, which every smoke run calls first.
