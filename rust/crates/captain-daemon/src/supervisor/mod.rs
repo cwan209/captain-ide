@@ -886,6 +886,9 @@ fn prepare_files(dir: &Path, plan: &LaunchPlan) -> Result<(), CaptainError> {
             .map_err(|e| io_err("mkdir", d, &e))
     };
     mkdir(dir)?;
+    // Made by someone else with looser rights, Claude would refuse its inbox there and exit.
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+        .map_err(|e| io_err("chmod", dir, &e))?;
     for f in &plan.setup_files {
         let p = Path::new(&f.path);
         if let Some(parent) = p.parent() {

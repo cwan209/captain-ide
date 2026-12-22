@@ -10,6 +10,7 @@ import {
   realpathSync,
   mkdirSync,
   readFileSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -457,6 +458,13 @@ class FakeAgent {
 
     const path = this.args.messagingSocketPath;
     if (path) {
+      // Claude refuses an inbox others could reach, and exits before SessionStart (2.1.355, Mac mini
+      // 12/22: resumed leaders lost their sessions to a run directory made 0755).
+      if ((statSync(dirname(path)).mode & 0o077) !== 0) {
+        process.stderr.write(`--messaging-socket-path: ${dirname(path)} must be 0700\n`);
+        this.log({ t: 'exit', code: 1, reason: 'inbox_dir_not_private' });
+        process.exit(1);
+      }
       if (existsSync(path)) unlinkSync(path);
       this.inbox = createServer((sock) => {
         let buf = '';
