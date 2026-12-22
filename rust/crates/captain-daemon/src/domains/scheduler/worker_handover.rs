@@ -2,12 +2,12 @@
 //! waiting on anyone, has stopped without handing the work over. Nobody hears about it: on the Mac
 //! mini (12/17) a Haiku worker committed, said "done" and sat idle while the tree waited for good.
 //! So the worker is reminded once; if its next turn ends the same way, whoever leads the tree is
-//! told (its leader, else the person in Needs you). Once per run each, so a quiet worker can't loop.
+//! told (its leader, else the person in Needs you). Once each, also over a daemon restart, so a quiet worker can't loop.
 //! A worker that sets its own task blocked is stuck too: its last words go to the same reader at
 //! once, or the task sits there with nobody told why (Luke 12/21).
 //! On unless `CAPTAIN_WORKER_HANDOVER=0`; off in test mode unless `=1`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use captain_adapters::{AgentEvent, Origin};
@@ -19,6 +19,7 @@ use captain_core::{
 };
 use captain_protocol::CaptainError;
 
+use super::handover_told::{self, Told, has_open_question};
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
 use crate::domains::policies::typed_input::TYPED_MARK;
@@ -48,8 +49,8 @@ pub fn carried_over(body: &str, intent: TaskIntent, from: &str, to: &str) -> Opt
 
 #[derive(Debug, Default)]
 struct State {
-    reminded: HashSet<String>,
-    reported: HashSet<String>,
+    /// Reminded or reported by this daemon, should the run directory not take it.
+    told: HashMap<String, Told>,
     /// Blocked tasks a leader was told about, by run and task version.
     blocked: HashSet<(String, i64)>,
     sub: Option<Subscription>,
@@ -74,6 +75,16 @@ impl WorkerHandover {
 
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn told(&self, run_id: &str) -> Told {
+        let kept = handover_told::read(&self.rt.config.runs_dir.join(run_id));
+        kept.max(self.lock().told.get(run_id).copied().unwrap_or_default())
+    }
+
+    fn set_told(&self, run_id: &str, told: Told) {
+        self.lock().told.insert(run_id.to_owned(), told);
+        handover_told::write(&self.rt.config.runs_dir.join(run_id), told);
     }
 
     /// Whether the person denied one of `run`'s permissions on `task`.
@@ -128,7 +139,8 @@ impl WorkerHandover {
         if task.intent == TaskIntent::Blocked && task.archived_at.is_none() {
             return self.on_blocked(&run, &task, last).await;
         }
-        if self.lock().reported.contains(&run.id) {
+        let told = self.told(&run.id);
+        if told == Told::Reported {
             return Ok(());
         }
         if task.intent != TaskIntent::Todo || task.archived_at.is_some() {
@@ -157,7 +169,8 @@ impl WorkerHandover {
         if rc.sandbox_prompt(&run.id).await {
             return Ok(());
         }
-        if self.lock().reminded.insert(run.id.clone()) {
+        if told == Told::Nothing {
+            self.set_told(&run.id, Told::Reminded);
             let text = format!(
                 "[captain] Your turn ended and \"{}\" is still todo. If the work is done and committed, hand it over: `capi task set {} --intent verify --expect-version {}`. If you are stuck or need a decision, ask: `capi ask create --task-id {} --body \"…\"`. Otherwise carry on.",
                 task.title, task.id, task.version, task.id
@@ -165,7 +178,7 @@ impl WorkerHandover {
             rc.send_to_run(&run.id, &text, Origin::System).await?;
             return Ok(());
         }
-        self.lock().reported.insert(run.id.clone());
+        self.set_told(&run.id, Told::Reported);
         let denied = self.denied_note(task_id, &run)?;
         let body = format!(
             "Worker {} on \"{}\" ({}){QUIET}{denied} Its last words:\n{}\nDecide: set the task to verify if the work is there (`capi task set {} --intent verify`), tell the worker what is missing (`capi run send {} --text \"…\"`), or stop it.",
@@ -181,8 +194,7 @@ impl WorkerHandover {
 
     /// Whether an ask of `run`'s own is still open on its task.
     fn asked(&self, run: &Run, task: &Task) -> Result<bool, CaptainError> {
-        let author = format!("run:{}", run.id);
-        Ok(self.open_asks(task)?.iter().any(|a| a.author == author))
+        self.store.query(|c| has_open_question(c, run, &task.id))
     }
 
     fn open_asks(&self, task: &Task) -> Result<Vec<Ask>, CaptainError> {

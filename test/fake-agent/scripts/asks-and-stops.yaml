@@ -1,0 +1,5 @@
+# A worker that asks the person something and ends its turn; every later message gets a plain reply.
+reply: 'Still waiting for the answer.'
+steps:
+  - sh: capi ask create "Which file name?" --route-to user --json
+  - stop: 'Asked.'

@@ -8,6 +8,7 @@
 //! On unless `CAPTAIN_SCHEDULER=0` (off in test mode unless `=1`): off is manual mode.
 
 pub mod finished;
+pub mod handover_told;
 pub mod leader_guide;
 pub mod leader_questions;
 pub mod leaderless;

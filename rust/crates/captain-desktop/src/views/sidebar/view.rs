@@ -77,8 +77,7 @@ impl Sidebar {
                 cx.notify();
             }),
             cx.observe(&nav, |this, nav, cx| {
-                if let Route::Task { id, .. } | Route::Tree { id } = nav.read(cx).current().clone()
-                {
+                if let Route::Task { id, .. } = nav.read(cx).current().clone() {
                     this.follow(&id, cx);
                 }
                 cx.notify();
@@ -351,9 +350,10 @@ impl Sidebar {
                 .rounded_md()
                 .cursor_pointer()
                 .hover(|s| s.bg(Tone::Selected.hsla(cx)))
-                .on_click(
-                    cx.listener(move |_, _, _, cx| nav::go(Route::task(open_id.clone()), cx)),
-                );
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let to = Route::opening(this.store.read(cx).data(), &open_id);
+                    nav::go(to, cx);
+                }));
             if current == Some(id.as_str()) {
                 line = line.bg(Tone::Selected.hsla(cx));
             }
@@ -431,7 +431,7 @@ impl Render for Sidebar {
         let route = self.nav.read(cx).current().clone();
         let waiting = self.store.read(cx).data().asks().count();
         let current = match &route {
-            Route::Task { id, .. } | Route::Tree { id } => Some(id.clone()),
+            Route::Task { id, .. } => Some(id.clone()),
             _ => None,
         };
         let home = route == Route::Home;
