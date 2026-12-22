@@ -21,6 +21,8 @@ pub enum Next {
         leader: bool,
     },
     Verify,
+    /// One of the answers the ask offers, or one typed.
+    Choose,
     OpenTask,
     /// The daemon waits for "yes"; anything else declines.
     YesNo,
