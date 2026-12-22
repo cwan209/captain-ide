@@ -1851,7 +1851,7 @@ Captain 不单独收提醒，而是在人的下一条消息下面附一行 `[sys
   三者都不许出沙箱重试（`sandboxEscape: false`）：宽的 `Bash` allow 会把沙箱外重试也自动批掉，沙箱就不是边界了。沙箱拦下的命令直接失败，
   worker 真需要时自己 `capi ask create`（Luke 选的）。leader 的"不写代码"改由沙箱保证：`readOnlyCwd` 把它的 worktree 放进 denyWrite、
   加 `Edit(//<cwd>/**)` deny、git 公共目录显式放进 denyWrite（第四轮真机：只不放进 allowWrite 不够，Claude 沙箱自己会放开它，leader 的 `git commit`/`checkout -b` 成功了），
-  另外 deny 改 ref/index 的 git 子命令（commit、checkout、branch、reset、merge、update-ref…），仍无 Edit/Write 工具，dontAsk。verifier 的 worktree 仍可写（测试会写缓存和构建产物），靠 daemon 前后比对。
+  另外 deny 改 ref/index 的 git 子命令（commit、checkout、branch、reset、merge、update-ref…），仍无 Edit/Write 工具，dontAsk。verifier 的 worktree 仍可写（测试会写缓存和构建产物），靠 daemon 前后比对。verifier 的 Edit/Write/NotebookEdit 也 deny：沙箱只管 Bash，auto 下 Write 能不弹卡写到 worktree 外（v2 12/22 真机发现）。
   worker 原来的 git 白名单（`workerGitPolicy`）随之删掉。
   Luke 12/16 23:39 改回"别直接失败，问我"：worker 可以出沙箱重试（`sandboxEscape: true`），PreToolUse hook 把带 `dangerouslyDisableSandbox`
   的 Bash 转成 `ask`，于是走 Claude 自己的权限流程，由 PermissionRequest hook 进 Needs you，只问一次。PreToolUse 直接给 allow 跳不过
