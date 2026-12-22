@@ -2016,6 +2016,7 @@ CREATE TABLE watch_state (         -- 每个条目的上次快照
 - 只在有订阅或有 widget 用到时才轮询；没人用的源自动暂停。
 - 去重：同一个 `observationKey` 永远只发一次。比如同一个 sha 上 CI 反复失败只算一次。
 - 首次是基线：新加的源或订阅，第一轮只记快照，不发事件。
+  已有的源后来多跟一个 PR：上次轮询之前写的评论和 review 只记不发，当前状态（CI、冲突）照发。
 - 离线回来只看净变化：中间状态不逐条重放。
 - 事件 actor 是 `source:<id>`，写进 events 表，`capi events tail --type 'pr.*'` 可查。
 

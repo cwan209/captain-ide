@@ -194,6 +194,9 @@ pub struct ObservedItem {
 pub struct ObservedChange {
     pub item_key: String,
     pub change: Value,
+    /// It happened before the source knew the item: remembered as seen, not reported.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub old: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -457,7 +460,7 @@ impl Core {
                 }
                 keys.push(key);
                 seen.insert(c.item_key.clone(), keys);
-                if baseline {
+                if baseline || c.old {
                     continue;
                 }
                 fresh.push(c.clone());
