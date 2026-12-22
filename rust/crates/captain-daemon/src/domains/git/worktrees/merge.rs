@@ -154,7 +154,10 @@ impl Worktrees {
                             &["rev-parse", &format!("refs/heads/{}", parent.branch)],
                         )
                         .await?;
-                    let key = format!("{}:{head}:{into}", child.task_id);
+                    // The version: handed over again with nothing resolved, it is news again.
+                    // Without it that second time reached nobody (exploratory D14).
+                    let version = self.task(&child.task_id)?.version;
+                    let key = format!("{}:{version}:{head}:{into}", child.task_id);
                     let fresh = self
                         .reported
                         .lock()
