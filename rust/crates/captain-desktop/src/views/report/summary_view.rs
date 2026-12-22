@@ -138,7 +138,7 @@ pub fn hints(
         h_flex().child(
             secondary("hints-more", label, cx)
                 .small()
-                .on_click(move |_, _, cx| tab.update(cx, |t, cx| t.toggle("hints", false, cx))),
+                .on_click(move |_, _, cx| tab.update(cx, |t, cx| t.toggle("hints", cx))),
         )
     });
     (!rows.is_empty()).then(|| {

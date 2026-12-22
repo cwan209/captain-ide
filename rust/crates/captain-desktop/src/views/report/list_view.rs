@@ -279,7 +279,7 @@ fn name(
     name_col()
         .gap_2()
         .pl(px(indent))
-        .child(div().w(px(14.0)).flex_none().children(mark))
+        .child(div().w(rems(0.875)).flex_none().children(mark))
         .child(
             div()
                 .id(SharedString::from(format!("name-{i}")))
@@ -346,7 +346,7 @@ pub fn row(
             d.aria_expanded(s.open)
                 .cursor_pointer()
                 .hover(|x| x.bg(Tone::Selected.hsla(cx)))
-                .on_click(move |_, _, cx| clicked.update(cx, |t, cx| t.toggle(&key, false, cx)))
+                .on_click(move |_, _, cx| clicked.update(cx, |t, cx| t.toggle(&key, cx)))
         })
         .child(name(i, item, title, role, s.mark, cx))
         .child(
@@ -424,7 +424,7 @@ pub fn total(
         .child(
             h_flex()
                 .justify_between()
-                .min_h(px(28.0))
+                .min_h(rems(1.75))
                 .child(heading(title))
                 .children(toggle),
         )
@@ -438,7 +438,12 @@ pub fn total(
                 .children(legend.into_iter().map(|(what, name, v)| {
                     h_flex()
                         .gap_2()
-                        .child(div().size(px(11.0)).rounded_sm().bg(tone(what).hsla(cx)))
+                        .child(
+                            div()
+                                .size(rems(0.6875))
+                                .rounded_sm()
+                                .bg(tone(what).hsla(cx)),
+                        )
                         .child(name)
                         .child(muted(v, cx))
                 })),

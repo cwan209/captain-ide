@@ -107,17 +107,6 @@ pub fn epoch_ms(ts: &str) -> Option<i64> {
     Some(((days * 24 + hour) * 60 + min) * 60_000 + sec * 1000 + ms)
 }
 
-/// `+mm:ss`, or `+h:mm:ss`, for an offset in milliseconds.
-#[must_use]
-pub fn offset(ms: i64) -> String {
-    let s = ms.max(0) / 1000;
-    if s >= 3600 {
-        format!("+{}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60)
-    } else {
-        format!("+{:02}:{:02}", s / 60, s % 60)
-    }
-}
-
 /// `09:41` on the person's clock, for a time in epoch milliseconds.
 #[must_use]
 pub fn clock(ms: i64) -> String {

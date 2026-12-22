@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use super::fmt::{count, dur, epoch_ms, money, offset, pct, tokens};
+use super::fmt::{count, dur, epoch_ms, money, pct, tokens};
 use super::model::{Kind, Report, local_label, state_name};
 
 #[test]
@@ -60,8 +60,6 @@ fn figures() {
     };
     assert_eq!(tokens(&t), "1.0k→2.0k");
     assert_eq!(tokens(&super::model::Tokens::default()), "");
-    assert_eq!(offset(65_000), "+01:05");
-    assert_eq!(offset(3_725_000), "+1:02:05");
     assert_eq!(epoch_ms("1970-01-01T00:00:01.5Z"), Some(1500));
     assert_eq!(
         epoch_ms("2026-12-19T07:44:00.000Z")

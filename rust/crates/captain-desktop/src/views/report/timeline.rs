@@ -2,7 +2,7 @@
 //! time on an axis shared by the whole subtree, so who waited on whom reads at a glance.
 //! Positions are fractions of the axis (0..=1); the view scales them to pixels.
 
-use super::fmt::{epoch_ms, offset};
+use super::fmt::epoch_ms;
 use super::model::{Kind, Report, Run};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -23,8 +23,6 @@ pub struct Lane {
     /// The task's depth in the report's subtree, to indent the lane's caption.
     pub depth: usize,
     pub task_title: String,
-    /// `执行 · sonnet` and the like: what the run was, never its id.
-    pub caption: String,
     pub from: f64,
     pub to: f64,
     /// No end yet: the run is still going and its lane runs to now.
@@ -32,27 +30,12 @@ pub struct Lane {
     pub bars: Vec<Bar>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Tick {
-    pub at: f64,
-    pub label: String,
-}
-
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Timeline {
     pub start_ms: i64,
     pub span_ms: u64,
     pub lanes: Vec<Lane>,
-    pub ticks: Vec<Tick>,
 }
-
-/// Axis steps a person reads without arithmetic: 1 s up to a day.
-const STEPS_MS: [u64; 16] = [
-    1_000, 2_000, 5_000, 10_000, 15_000, 30_000, 60_000, 120_000, 300_000, 600_000, 900_000,
-    1_800_000, 3_600_000, 7_200_000, 21_600_000, 86_400_000,
-];
-/// At most this many ticks, so labels never crowd.
-const MAX_TICKS: u64 = 6;
 
 /// The runs in tree order (the report lists tasks parent first), each task's runs oldest first;
 /// runs whose task is not in the report come last.
@@ -115,7 +98,6 @@ pub fn layout(r: &Report, now_ms: i64) -> Timeline {
             task_id: x.task_id.clone(),
             depth,
             task_title,
-            caption: caption(x),
             from: at(from),
             to: at(to),
             live,
@@ -140,40 +122,5 @@ pub fn layout(r: &Report, now_ms: i64) -> Timeline {
         start_ms: start,
         span_ms: span,
         lanes,
-        ticks: ticks(span),
     }
-}
-
-/// A run without a model of its own (headless trial runs) names the one its LLM calls used.
-fn caption(x: &Run) -> String {
-    let model = if x.model.is_empty() {
-        x.segments
-            .iter()
-            .find_map(|s| s.model.as_deref())
-            .unwrap_or("")
-    } else {
-        x.model.as_str()
-    };
-    [super::model::role_name(&x.role), model]
-        .into_iter()
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(" · ")
-}
-
-/// Ticks from 0 at the smallest readable step that gives no more than [`MAX_TICKS`].
-#[must_use]
-pub fn ticks(span_ms: u64) -> Vec<Tick> {
-    let step = STEPS_MS
-        .iter()
-        .copied()
-        .find(|s| span_ms / s < MAX_TICKS)
-        .unwrap_or_else(|| span_ms.div_ceil(MAX_TICKS).max(1));
-    #[allow(clippy::cast_precision_loss)]
-    (0..=span_ms / step)
-        .map(|k| Tick {
-            at: (k * step) as f64 / span_ms.max(1) as f64,
-            label: offset(i64::try_from(k * step).unwrap_or(i64::MAX)),
-        })
-        .collect()
 }
