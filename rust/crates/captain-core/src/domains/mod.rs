@@ -7,6 +7,7 @@ pub mod cleanup;
 pub mod comments;
 pub mod meta;
 pub mod plans;
+mod restart;
 pub mod runs;
 pub mod scope;
 pub mod sources;

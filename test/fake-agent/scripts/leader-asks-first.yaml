@@ -1,0 +1,7 @@
+# A leader that asks the person a question in its first turn, then answers whatever it hears.
+steps:
+  - branch:
+      cases: []
+      default:
+        - sh: 'capi ask create --body "Which store?" --route-to user'
+        - stop: 'Asked.'
