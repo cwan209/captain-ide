@@ -26,6 +26,7 @@ mod brief;
 mod findings;
 mod judge;
 mod leader;
+mod not_checked;
 mod panel;
 mod person;
 mod record;
@@ -47,6 +48,7 @@ use crate::events::Committed;
 use crate::run_control::RunChanged;
 use crate::runtime::Runtime;
 use crate::store::Store;
+use not_checked::Failed;
 
 /// Failed verifier checks on one task before its next failure goes to the person, not the leader.
 pub const MAX_FAILED_CHECKS: usize = 3;
@@ -294,6 +296,9 @@ impl Verify {
             }
             drop(st);
             self.saved.done(&task.id, 0);
+        }
+        if out.is_ok() {
+            self.close_not_checked(&task.id);
         }
         out
     }
@@ -570,6 +575,7 @@ impl Verify {
         tokio::spawn(async move {
             if let Err(err) = me.settle_inner(&task_id, panel, &run_id).await {
                 tracing::error!(task = task_id, error = %err, "acting on a verdict failed");
+                me.not_checked(&task_id, Failed::ToFinish, &err);
             }
         });
     }

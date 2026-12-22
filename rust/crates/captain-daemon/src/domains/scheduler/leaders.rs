@@ -494,7 +494,7 @@ impl Leaders {
             .command_as("system", |c, ctx| c.task_update(ctx, &p))
         {
             Ok(_) => match &self.verify {
-                Some(v) => v.verify(&task.task.id, None, None).await.map(|_| ()),
+                Some(v) => v.verify_or_tell(&task.task.id).await.map(|_| ()),
                 None => Ok(()),
             },
             Err(e) => Err(e),
