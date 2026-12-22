@@ -9,15 +9,33 @@ use gpui_kit::test::TestWindowExt as _;
 
 #[gpui_kit::test]
 fn the_newest_message_stays_in_view_when_the_panel_narrows(cx: &mut TestAppContext) {
+    let (before, after) = newest_stays_in_view(cx, 1100.);
+    assert!(after.width < before.width, "{before:?} -> {after:?}");
+}
+
+/// Below 1080 px the cards go above the chat, so it loses height instead of width.
+#[gpui_kit::test]
+fn the_newest_message_stays_in_view_when_cards_go_above_the_chat(cx: &mut TestAppContext) {
+    let (before, after) = newest_stays_in_view(cx, 900.);
+    assert!(after.height < before.height, "{before:?} -> {after:?}");
+}
+
+/// The chat's size before and after a card appears beside or above it.
+fn newest_stays_in_view(
+    cx: &mut TestAppContext,
+    width: f32,
+) -> (
+    gpui_kit::Size<gpui_kit::Pixels>,
+    gpui_kit::Size<gpui_kit::Pixels>,
+) {
     // Mac mini 12/22: a Needs-you card appeared, the panel went from about 650 px to 240 px, and
     // the chat was left in the middle of the conversation.
     let mut data = support::sample();
     let asks = std::mem::take(&mut data.loose_asks);
     let app = support::open(cx, data);
-    // The size of the Mac mini run: the chat goes from about 650 px to 240 px.
     cx.simulate_window_resize(
         app.handle.into(),
-        gpui_kit::size(gpui_kit::px(900.), gpui_kit::px(640.)),
+        gpui_kit::size(gpui_kit::px(width), gpui_kit::px(640.)),
     );
     cx.run_until_parked();
     let items: Vec<_> = (0..30)
@@ -55,12 +73,12 @@ fn the_newest_message_stays_in_view_when_the_panel_narrows(cx: &mut TestAppConte
                 chat.origin.y + chat.size.height,
             );
             (
-                chat.size.width,
+                chat.size,
                 bottom <= end + gpui_kit::px(1.) && bottom > chat.origin.y,
             )
         })
     };
-    let (wide, seen) = newest_in_view(cx);
+    let (before, seen) = newest_in_view(cx);
     assert!(seen, "the newest message is in view at first");
     // Read further up, then back down to the end in one long fling.
     scroll(&app, cx, 600.);
@@ -75,15 +93,12 @@ fn the_newest_message_stays_in_view_when_the_panel_narrows(cx: &mut TestAppConte
     d.loose_asks = asks;
     app.set_data(cx, d);
     cx.run_until_parked();
-    let (narrow, seen) = newest_in_view(cx);
-    assert!(
-        narrow < wide,
-        "the card column took width: {wide:?} -> {narrow:?}"
-    );
+    let (after, seen) = newest_in_view(cx);
     assert!(
         seen,
         "the newest message is still in view after the panel narrowed"
     );
+    (before, after)
 }
 
 fn scroll(app: &support::TestApp, cx: &mut TestAppContext, dy: f32) {
