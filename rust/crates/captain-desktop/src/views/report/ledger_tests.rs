@@ -47,29 +47,36 @@ fn report() -> Report {
 
 #[test]
 fn takeaway_says_time_cost_and_what_the_work_was() {
-    let s = takeaway(&report());
+    let (head, more) = takeaway(&report()).unwrap();
     // Not "finished": a stopped task's report said so too (P45).
-    assert!(s.starts_with("用了 4m52s，花了 ~$0.11。"), "{s}");
-    // 230 s of work: 140 LLM (61%), 60 tool (26%).
+    assert_eq!(head, "用了 4m52s，花了 ~$0.11");
+    // 200 s of work: 140 LLM, 60 tool. The 30 s of waiting for the person are apart.
     assert!(
-        s.contains("干活的 3m50s 里，61% 是模型在想，26% 是在跑命令"),
-        "{s}"
+        more.starts_with("干活的 3m20s 里，70% 是模型在想，30% 是在跑命令。另有 30s 在等你。"),
+        "{more}"
     );
     // Idle (300 s) beats work and 200 s of it is the leader waiting: say it is normal.
     assert!(
-        s.ends_with("负责人多数时间在等子任务，这是正常的等待。"),
-        "{s}"
+        more.ends_with("负责人多数时间在等子任务，这是正常的等待。"),
+        "{more}"
     );
-    assert_eq!(takeaway(&Report::default()), "");
+    assert_eq!(takeaway(&Report::default()), None);
 }
 
 #[test]
-fn figures_leave_idle_out_of_working_time() {
-    let f = figures(&report());
-    let vals: Vec<_> = f.iter().map(|x| x.value.as_str()).collect();
-    assert_eq!(vals, ["4m52s", "3m50s", "~$0.11", "3.3M→35.6k"]);
-    assert_eq!(f[1].sub, "各 agent 另有空闲共 5m00s（多是等子任务）");
-    assert_eq!(f[0].sub, "3 个运行");
+fn a_running_task_says_so_far() {
+    let mut r = report();
+    r.runs[0].ended_at = None;
+    assert_eq!(takeaway(&r).unwrap().0, "已经跑了 4m52s，花了 ~$0.11");
+}
+
+#[test]
+fn figures_keep_waiting_apart_from_work() {
+    let mut r = report();
+    let vals: Vec<_> = figures(&r).into_iter().map(|x| x.1).collect();
+    assert_eq!(vals, ["4m52s", "3m20s", "30s", "~$0.11"]);
+    r.tasks[0].subtree.wait_person_ms = 0;
+    assert_eq!(figures(&r)[2], ("等你回答", "没有".to_owned()));
 }
 
 #[test]
@@ -155,5 +162,5 @@ fn plan_checks_have_a_row_and_count_in_the_root() {
     assert_eq!(rows[1].title, "计划检查");
     assert_eq!(rows[1].cost, "$0.20");
     assert!(!rows[1].expandable);
-    assert!(figures(&r)[2].value.contains("$0.31"));
+    assert_eq!(figures(&r)[3].1, "~$0.31");
 }

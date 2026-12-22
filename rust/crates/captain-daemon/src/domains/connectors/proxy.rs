@@ -14,6 +14,7 @@ use captain_protocol::reads::mcp_reads;
 use futures_util::TryStreamExt;
 use serde_json::{Value, json};
 
+use super::shown::shown;
 use super::{Connectors, valid_name};
 
 /// Request headers passed to the MCP server; everything else (cookies, Host…) stays here.
@@ -274,13 +275,15 @@ async fn proxy(
     };
     let upstream = async {
         let (token, url) = c.access(&name, None).await?;
-        let first = send(&token, &url).await.map_err(|e| e.to_string())?;
+        let first = send(&token, &url)
+            .await
+            .map_err(|e| shown(&e.to_string()))?;
         if first.status() != reqwest::StatusCode::UNAUTHORIZED {
             return Ok(first);
         }
         // A token revoked or expired early: refresh once and retry.
         let (token, url) = c.access(&name, Some(&token)).await?;
-        send(&token, &url).await.map_err(|e| e.to_string())
+        send(&token, &url).await.map_err(|e| shown(&e.to_string()))
     }
     .await;
     let upstream = match upstream {

@@ -7,7 +7,9 @@
 pub mod view;
 
 use crate::app::routes::Route;
+use crate::store::model::{Data, unix_seconds};
 use crate::t;
+use crate::views::captain::chat::stamp;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shelf {
@@ -60,6 +62,26 @@ pub fn name() -> &'static str {
     t!("资料", "Library")
 }
 
+/// Who made it, in words: an agent goes by its task, since every one of them is "agent".
+#[must_use]
+pub fn author(who: &str, data: &Data) -> String {
+    who.strip_prefix("run:")
+        .and_then(|id| data.runs.get(id))
+        .filter(|r| r.role != "captain")
+        .and_then(|r| data.node(r.task_id.as_deref()?))
+        .map_or_else(
+            || crate::views::wiki::model::author_label(who).to_owned(),
+            |n| n.title.clone(),
+        )
+}
+
+/// When, as the chat writes it: the time today, else the day too.
+#[must_use]
+pub fn when(at: &str) -> String {
+    let now = jiff::Timestamp::now().as_second();
+    unix_seconds(at).map_or_else(String::new, |at| stamp(at, now))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -74,5 +96,25 @@ mod tests {
         };
         assert_eq!(Shelf::of(&page), Some(Shelf::Knowledge));
         assert_eq!(Shelf::of(&Route::Home), None);
+    }
+
+    #[test]
+    fn an_agent_goes_by_its_task() {
+        let mut d = Data::default();
+        d.nodes.push(crate::store::model::Node {
+            id: "t_1".into(),
+            title: "写周报".into(),
+            ..Default::default()
+        });
+        d.runs.insert(
+            "r_1".into(),
+            crate::store::model::Run {
+                task_id: Some("t_1".into()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(author("run:r_1", &d), "写周报");
+        assert_eq!(author("run:r_gone", &d), "agent");
+        assert_eq!(author("user", &d), "你");
     }
 }

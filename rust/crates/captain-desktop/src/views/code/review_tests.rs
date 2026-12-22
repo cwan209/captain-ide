@@ -2,9 +2,6 @@ use serde_json::json;
 
 use super::*;
 
-const PATCH: &str =
-    "--- a/f\n+++ b/f\n@@ -1,4 +1,5 @@\n a\n-b\n+B\n+x\n c\n d\n@@ -20,2 +21,3 @@\n p\n+x\n q\n";
-
 fn at(side: Side, line: u32, end_line: u32) -> Spot {
     Spot {
         path: "f".into(),
@@ -12,23 +9,6 @@ fn at(side: Side, line: u32, end_line: u32) -> Spot {
         line,
         end_line,
     }
-}
-
-#[test]
-fn a_comment_quotes_its_side_and_finds_its_lines_after_they_move() {
-    assert_eq!(quote(PATCH, &at(Side::New, 2, 3)), "B\nx");
-    assert_eq!(quote(PATCH, &at(Side::Old, 2, 3)), "b\nc");
-    assert_eq!(place(PATCH, &at(Side::New, 2, 3), "B\nx"), Some(3));
-    // Written when the lines were elsewhere; the nearest of two equal ones wins.
-    assert_eq!(place(PATCH, &at(Side::New, 5, 5), "x"), Some(3));
-    assert_eq!(place(PATCH, &at(Side::New, 30, 30), "x"), Some(22));
-    // Changed, on the other side, or only equal across a hunk border.
-    assert_eq!(place(PATCH, &at(Side::New, 2, 2), "b"), None);
-    assert_eq!(place(PATCH, &at(Side::New, 5, 6), "d\np"), None);
-    assert_eq!(place("", &at(Side::New, 1, 1), "a"), None);
-    // An empty line is a line.
-    let blank = "@@ -1,1 +1,2 @@\n a\n+\n";
-    assert_eq!(place(blank, &at(Side::New, 2, 2), ""), Some(2));
 }
 
 #[test]
@@ -66,6 +46,10 @@ fn unsent_comments_survive_a_restart_until_sent() {
     let draft = |body: &str| Draft {
         at: at(Side::New, 2, 3),
         quote: "B\nx".into(),
+        near: Near {
+            prefix: "a".into(),
+            suffix: String::new(),
+        },
         body: body.into(),
         ..Draft::default()
     };
@@ -81,7 +65,8 @@ fn unsent_comments_survive_a_restart_until_sent() {
     let call = send_call("t_1", d.of("t_1"));
     assert_eq!(
         call.params["comments"][0],
-        json!({"path": "f", "side": "new", "line": 2, "endLine": 3, "quote": "B\nx", "body": "ONE"})
+        json!({"path": "f", "side": "new", "line": 2, "endLine": 3, "quote": "B\nx",
+            "prefix": "a", "suffix": "", "body": "ONE"})
     );
     let ids: Vec<u64> = d.of("t_1").iter().map(|x| x.id).collect();
     d.remove("t_1", &ids[..1]);
