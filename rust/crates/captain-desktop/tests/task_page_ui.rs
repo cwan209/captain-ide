@@ -71,13 +71,6 @@ fn a_task_that_waits_has_its_card_and_buttons_on_its_page(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-fn tree_button_opens_the_diagram(cx: &mut TestAppContext) {
-    let app = open_task(cx, "t_b");
-    app.window(cx, |w, cx| w.click("task-tree", cx));
-    assert_eq!(app.route(cx), Route::Tree { id: "t_b".into() });
-}
-
-#[gpui_kit::test]
 fn ended_run_replays_without_an_input_box(cx: &mut TestAppContext) {
     let mut data = support::sample();
     if let Some(n) = data.nodes.iter_mut().find(|n| n.id == "t_b") {
@@ -303,8 +296,12 @@ fn a_sidebar_click_shows_that_tasks_terminal(cx: &mut TestAppContext) {
     app.window(cx, |w, cx| w.click("tab-plan", cx));
     app.window(cx, |w, cx| w.click("tab-work", cx));
     assert!(title(&app, cx).starts_with("加重试"));
-    // The main task again: its own terminal.
+    // The main task opens on its tree; its own terminal is one tab on.
     app.window(cx, |w, cx| w.click("task-t_root", cx));
+    app.window(cx, |w, cx| {
+        assert!(w.try_find("node-t_a").is_some());
+        w.click("tab-work", cx);
+    });
     assert!(title(&app, cx).starts_with("重写登录流程"));
 }
 

@@ -599,7 +599,9 @@ fn links_view(links: &[super::model::Link], cx: &App) -> Vec<gpui_kit::AnyElemen
                 .child(div().text_xs().text_color(Tone::Muted.hsla(cx)).child(name))
                 .children(rows.into_iter().enumerate().map(move |(i, r)| {
                     let to = match r.target {
-                        Target::Task(id) => Some(Route::task(id)),
+                        Target::Task(id) => {
+                            Some(Route::opening(nav::store(cx).read(cx).data(), &id))
+                        }
                         Target::Wiki(id) => Some(Route::Wiki { slug: Some(id) }),
                         Target::Artifact(_) => Some(Route::Artifacts),
                         Target::Gone => None,
