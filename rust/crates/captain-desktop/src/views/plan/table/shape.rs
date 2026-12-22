@@ -6,6 +6,7 @@ use serde_json::json;
 use super::super::actions::{Action, action};
 use super::super::data::{PlanData, PlanNode};
 use super::super::edits::delete;
+use super::merge::Merge;
 use super::ops::{Edit, Wires, acceptance, create, dep, next_sibling, update};
 use super::rows::{children, join, lines};
 use crate::{t, tf};
@@ -63,6 +64,7 @@ pub fn split(d: &PlanData, n: &PlanNode, at: usize) -> Result<Edit, String> {
                 .map(|x| x.blocked_id.clone())
                 .collect(),
         },
+        merges: None,
     })
 }
 
@@ -77,7 +79,12 @@ pub fn merge(d: &PlanData, keep: &PlanNode, gone: &PlanNode) -> Result<Edit, Str
         .into());
     }
     let mut all = lines(&keep.acceptance);
-    all.extend(lines(&gone.acceptance));
+    // A line both have is one check; it also lets a merge that stopped halfway run again.
+    for l in lines(&gone.acceptance) {
+        if !all.iter().any(|k| k.text == l.text) {
+            all.push(l);
+        }
+    }
     let mut patch = json!({"acceptance": join(&all)});
     let brief = gone.brief.trim();
     if !brief.is_empty() && !keep.brief.contains(brief) {
@@ -101,7 +108,11 @@ pub fn merge(d: &PlanData, keep: &PlanNode, gone: &PlanNode) -> Result<Edit, Str
         } else {
             continue;
         };
-        if first != waiting {
+        let there = d
+            .deps
+            .iter()
+            .any(|x| x.blocker_id == first && x.blocked_id == waiting);
+        if first != waiting && !there {
             steps.push(dep("task.addDep", first, waiting));
         }
     }
@@ -122,6 +133,10 @@ pub fn merge(d: &PlanData, keep: &PlanNode, gone: &PlanNode) -> Result<Edit, Str
             gone.title
         )),
         wires: Wires::default(),
+        merges: Some(Merge {
+            keep: keep.id.clone(),
+            gone: gone.id.clone(),
+        }),
     })
 }
 

@@ -373,6 +373,9 @@ impl PlanPage {
     /// Sends a task table edit's calls one after another, stopping at the first refusal. A refusal
     /// after the first step says the edit stopped halfway, so the person knows to look.
     fn run_edit(&mut self, e: Edit, cx: &mut Context<Self>) {
+        if let Some(m) = e.merges {
+            return self.run_merge(m, cx);
+        }
         let store = self.store.clone();
         cx.spawn(async move |this, cx| {
             let mut steps = e.steps.clone();
@@ -423,6 +426,13 @@ impl PlanPage {
             });
         })
         .detach();
+    }
+
+    /// Reads the tree again though the store did not move: a slow store may not have yet.
+    pub(super) fn reread(&mut self, cx: &mut Context<Self>) {
+        self.seen = None;
+        self.sync(cx);
+        cx.notify();
     }
 
     /// Opens and closes the task's own brief; nothing while there is nothing to fold.
