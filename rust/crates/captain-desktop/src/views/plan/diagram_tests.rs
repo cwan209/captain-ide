@@ -88,7 +88,7 @@ fn a_block_that_does_not_parse_stays_code(cx: &mut TestAppContext) {
     if let Some(doc) = d.doc.as_mut() {
         doc.markdown = doc.markdown.replace(
             "先做后端",
-            "```mermaid\nsequenceDiagram\nA->>B: hi\n```\n\n先做后端",
+            "```mermaid\nstateDiagram-v2\nIdle --> Busy\n```\n\n先做后端",
         );
     }
     cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
@@ -97,7 +97,7 @@ fn a_block_that_does_not_parse_stays_code(cx: &mut TestAppContext) {
         window.render_frame(cx);
         let texts = gpui_kit::base::test_support::texts(window);
         assert!(
-            texts.iter().any(|t| t.text().contains("A->>B: hi")),
+            texts.iter().any(|t| t.text().contains("Idle --> Busy")),
             "{texts:?}"
         );
     })
