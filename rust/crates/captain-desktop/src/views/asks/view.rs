@@ -609,8 +609,8 @@ fn key_hint(id: &str, again: Option<String>, cx: &mut Context<Cards>) -> impl In
     let armed = again.is_some();
     let text = again.unwrap_or_else(|| {
         t!(
-            "⌨ 按键作用在这张卡 · ] 换下一张",
-            "⌨ Keys act on this card · ] next card"
+            "按键作用在这张卡 · ] 换下一张",
+            "Keys act on this card · ] next card"
         )
         .to_owned()
     });
