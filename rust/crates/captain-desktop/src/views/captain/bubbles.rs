@@ -25,6 +25,7 @@ use super::avatar;
 use super::chat::{self, Line, Who};
 use super::list::Row;
 use super::marks::{DOWN, EYES, GIVEN, UNCLEAR};
+use super::pages;
 use super::quote::{self, OnQuote};
 use super::recall::Recall;
 use super::rich;
@@ -36,6 +37,9 @@ use crate::{t, tf};
 
 /// A click on a link in a message, with its destination.
 pub type OnLink = Arc<dyn Fn(&SharedString, &mut App) + Send + Sync>;
+
+/// The oldest messages are on screen.
+pub type OnOldest = Box<dyn Fn(&mut App)>;
 
 /// The widest bubble, of the space beside the avatar: about as wide as the 80 % of the panel
 /// it had before there were avatars.
@@ -177,11 +181,17 @@ pub struct Shown {
     pub marks: Marks,
     pub on_run: OnRun,
     pub on_link: OnLink,
+    /// Told when the oldest messages are laid out, while there are older ones to read.
+    pub on_oldest: Option<OnOldest>,
 }
 
 impl Shown {
     /// The list's item `i`.
-    pub fn item(&self, i: usize, cx: &App) -> AnyElement {
+    pub fn item(&self, i: usize, cx: &mut App) -> AnyElement {
+        if let Some(on_oldest) = self.on_oldest.as_ref().filter(|_| i < pages::NEAR) {
+            on_oldest(cx);
+        }
+        let cx = &*cx;
         let Some(row) = self.rows.get(i) else {
             let last = self.rows.last();
             let first = last.is_none_or(|r| r.line.who != Who::Captain);

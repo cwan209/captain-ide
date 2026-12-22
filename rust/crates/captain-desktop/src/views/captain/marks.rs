@@ -6,6 +6,7 @@
 //! both on the message they are about. 👀 is no message: Captain has read this one.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize as _;
@@ -227,14 +228,14 @@ impl Rest {
 #[derive(Debug, Default)]
 pub struct Desk {
     rest: Rest,
-    history: Value,
+    history: Rc<Value>,
     /// Only while Captain works.
     on: HashSet<String>,
     read: HashSet<String>,
 }
 
 impl Desk {
-    pub fn read(&mut self, history: Value) {
+    pub fn read(&mut self, history: Rc<Value>) {
         self.history = history;
         self.look();
     }
