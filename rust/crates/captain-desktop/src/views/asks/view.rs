@@ -16,6 +16,7 @@ use gpui_kit::{
 
 use super::body;
 use super::card::{self, Act, Card, Kind, Send, TextKind};
+use super::in_view::InView;
 use super::keys::{self, Press};
 use super::texts::Texts;
 use crate::app::nav;
@@ -64,6 +65,7 @@ pub struct Cards {
     /// Cards whose folded text is shown.
     unfolded: HashSet<String>,
     texts: Texts,
+    pub(super) in_view: InView,
     _subs: Vec<Subscription>,
 }
 
@@ -99,6 +101,7 @@ impl Cards {
             armings: 0,
             unfolded: HashSet::new(),
             texts: Texts::default(),
+            in_view: InView::default(),
             _subs: subs,
         }
     }
@@ -146,6 +149,7 @@ impl Cards {
                 // The terminal under it stays readable when a card is long.
                 .max_h(relative(if me.unfolded.is_empty() { 0.45 } else { 0.6 }))
                 .overflow_y_scroll()
+                .track_scroll(me.scroll())
                 .p_2()
                 .child(this.clone())
                 .into_any_element()
@@ -218,9 +222,16 @@ impl Cards {
                 return;
             }
             Press::Next(id) => {
+                if let Some(at) = cards.iter().position(|c| c.ask_id == id) {
+                    self.bring(at, cx);
+                }
                 self.current = Some(id);
                 self.armed = None;
             }
+            // A card scrolled away, or the first one after the selected one was answered: this
+            // press only shows it.
+            Press::Arm { ask_id, .. } if self.bring_id(&cards, &ask_id, cx) => self.armed = None,
+            Press::Run { card, .. } if self.bring(card, cx) => self.armed = None,
             Press::Arm { ask_id, key } => self.arm(ask_id, key, cx),
             Press::Run { card, button } => {
                 self.armed = None;
@@ -669,6 +680,7 @@ impl Render for Cards {
         self.texts = texts;
         v_flex()
             .id("asks")
+            .track_scroll(&self.in_view.column)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
             .gap_2()

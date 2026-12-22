@@ -85,6 +85,7 @@ impl Render for Home {
             })
             .border_color(Tone::Border.hsla(cx))
             .overflow_y_scroll()
+            .track_scroll(self.cards.read(cx).scroll())
             .child(
                 div()
                     .text_sm()
