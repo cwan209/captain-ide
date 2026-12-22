@@ -10,6 +10,8 @@ pub mod costs_view;
 pub mod fmt;
 pub mod ledger;
 pub mod list;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod list_view;
 pub mod model;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod page;

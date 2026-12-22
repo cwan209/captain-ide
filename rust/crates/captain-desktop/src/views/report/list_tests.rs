@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::costs::Part;
-use super::list::{Bar, Item, List, Mode, Place, View, What, build};
+use super::list::{Bar, Item, List, Mode, Place, View, What, build, legend};
 use super::model::{Kind, Report};
 
 pub(super) const LINE: Mode = Mode {
@@ -160,6 +160,35 @@ fn a_bar_slides_between_two_places() {
     assert_eq!(from.towards(to, 0.0), from);
     near(from.towards(to, 0.5), 0.25, 0.3);
     assert!((from.towards(to, 1.0).alpha).abs() < 1e-9);
+}
+
+#[test]
+fn the_legend_adds_up_in_each_view() {
+    let l = list();
+    let texts = |m: Mode| -> Vec<String> {
+        legend(&l, m)
+            .into_iter()
+            .map(|(_, name, v)| format!("{name} {v}"))
+            .collect()
+    };
+    let work = ["模型在想 5m00s · 56%", "在跑命令 4m00s · 44%"];
+    assert_eq!(texts(LINE), work);
+    assert_eq!(texts(TIME), work);
+    assert_eq!(
+        texts(Mode { idle: true, ..TIME }),
+        [
+            "模型在想 5m00s · 29%",
+            "在跑命令 4m00s · 24%",
+            "空闲 8m00s · 47%"
+        ]
+    );
+    // 0.5 of runs and 0.2 of plan checks.
+    let cost = texts(COST);
+    assert_eq!(cost[0], "启动会话 ~$0.10 · 14%");
+    assert!(
+        cost.contains(&"计划检查 ~$0.20 · 29%".to_owned()),
+        "{cost:?}"
+    );
 }
 
 #[test]
