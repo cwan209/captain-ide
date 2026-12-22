@@ -33,6 +33,7 @@ use crate::views::status::Status;
 use crate::views::task::detail_view::DetailPanel;
 
 mod input;
+mod node;
 mod overlay;
 mod scene;
 
@@ -85,6 +86,9 @@ pub struct TreeView {
     focus: FocusHandle,
     /// The picture's place in the window at the last paint.
     area: Rc<Cell<Rect>>,
+    store: Entity<Store>,
+    /// Where the right-click menu says how it went.
+    say: Say,
     detail: Entity<DetailPanel>,
     /// What the chosen task waits on the person for.
     asks: Option<Entity<Cards>>,
@@ -118,14 +122,13 @@ impl TreeView {
             }),
             cx.observe_global::<Wanted>(Self::show_wanted),
         ];
-        let data = store.read(cx).data().clone();
         let detail = cx.new(|_| {
-            let mut d = DetailPanel::new(store);
-            d.set_say(say);
+            let mut d = DetailPanel::new(store.clone());
+            d.set_say(Rc::clone(&say));
             d
         });
         let mut this = Self {
-            data,
+            data: store.read(cx).data().clone(),
             root,
             opened: HashSet::new(),
             selected: None,
@@ -140,6 +143,8 @@ impl TreeView {
             drag: None,
             focus: cx.focus_handle(),
             area: Rc::new(Cell::new(Rect::default())),
+            store,
+            say,
             detail,
             asks: None,
             _subs: subs,
