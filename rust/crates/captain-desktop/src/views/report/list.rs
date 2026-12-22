@@ -1,10 +1,11 @@
-//! The report's one list (Luke 12/22): a row per run, and more than one way to look at its bars.
+//! The report's one list (Luke 12/22): a row per run, and three ways to look at the same bars.
 //! 时间线 puts every stretch at its real time, 时长 pushes the stretches together so rows compare by
-//! length. A bar knows its place in each, so the view can slide it from one to the next.
-//! Platform-free: nothing draws it yet.
+//! length, 花费 shows what the run's money went on. A bar knows its place in all three, so the view
+//! can slide it from one to the next. Platform-free; `list_view` paints it.
 
 use std::collections::HashMap;
 
+use super::costs::{Part, breakdown, run_parts};
 use super::ledger::active_ms;
 use super::model::{Kind, Report, Run, Totals};
 use super::timeline::{Lane, layout};
@@ -14,10 +15,11 @@ pub enum View {
     #[default]
     Line,
     Time,
+    Cost,
 }
 
 impl View {
-    pub const ALL: [Self; 2] = [Self::Line, Self::Time];
+    pub const ALL: [Self; 3] = [Self::Line, Self::Time, Self::Cost];
 
     #[must_use]
     pub fn index(self) -> usize {
@@ -41,6 +43,8 @@ pub enum What {
     Stretch(Option<Kind>, usize),
     /// Time of one kind, for a run whose stretches nobody recorded.
     Sum(Kind, u64),
+    /// Money.
+    Money(Part, f64),
 }
 
 /// Left edge and width, as shares of the row (0..=1).
@@ -54,6 +58,7 @@ pub struct Bar {
     time: Option<Span>,
     /// As `time`, with idle counted.
     time_idle: Option<Span>,
+    cost: Option<Span>,
 }
 
 /// Where a bar is drawn.
@@ -66,6 +71,20 @@ pub struct Place {
     pub tall: f64,
 }
 
+impl Place {
+    /// The place `t` (0..=1) of the way from here to `to`.
+    #[must_use]
+    pub fn towards(self, to: Self, t: f64) -> Self {
+        let mix = |a: f64, b: f64| a + (b - a) * t;
+        Self {
+            left: mix(self.left, to.left),
+            width: mix(self.width, to.width),
+            alpha: mix(self.alpha, to.alpha),
+            tall: mix(self.tall, to.tall),
+        }
+    }
+}
+
 impl Bar {
     fn new(what: What) -> Self {
         Self {
@@ -74,6 +93,7 @@ impl Bar {
             line: None,
             time: None,
             time_idle: None,
+            cost: None,
         }
     }
 
@@ -83,6 +103,7 @@ impl Bar {
             (View::Line, _) => self.line,
             (View::Time, false) => self.time,
             (View::Time, true) => self.time_idle,
+            (View::Cost, _) => self.cost,
         };
         let wait = matches!(self.what, What::Life | What::Stretch(Some(Kind::Idle), _));
         // A bar with no place in this view shrinks where it would have stood.
@@ -126,6 +147,8 @@ impl Item {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct List {
     pub items: Vec<Item>,
+    /// The bar over the list: the whole subtree, by kind of time or by what the money went on.
+    pub total: Vec<Bar>,
     /// The first start and the last end, in epoch milliseconds.
     pub from_ms: i64,
     pub to_ms: i64,
@@ -185,6 +208,20 @@ fn sums(t: &Totals, longest: u64, longest_idle: u64) -> Vec<Bar> {
         .collect()
 }
 
+fn money(parts: &[(Part, f64)], dearest: f64) -> Vec<Bar> {
+    let mut at = 0.0;
+    parts
+        .iter()
+        .map(|(part, usd)| {
+            let mut b = Bar::new(What::Money(*part, *usd));
+            let w = if dearest > 0.0 { usd / dearest } else { 0.0 };
+            b.cost = Some((at, w));
+            at += w;
+            b
+        })
+        .collect()
+}
+
 /// How long a row's bar gets: its stretches, or its totals when nobody recorded any.
 fn lengths(x: &Run) -> (u64, u64) {
     if x.segments.is_empty() {
@@ -200,6 +237,21 @@ fn lengths(x: &Run) -> (u64, u64) {
     (all - idle, all)
 }
 
+fn total(r: &Report) -> Vec<Bar> {
+    let Some(root) = r.root() else {
+        return Vec::new();
+    };
+    let t = &root.subtree;
+    let mut out = sums(t, active_ms(t), t.agent_ms());
+    // The timeline has the same total over it as 时长 without idle.
+    for b in &mut out {
+        b.line = b.time;
+    }
+    let parts: Vec<(Part, f64)> = breakdown(r).iter().map(|s| (s.part, s.usd)).collect();
+    out.extend(money(&parts, parts.iter().map(|p| p.1).sum()));
+    out
+}
+
 /// The rows: runs in tree order, then the plan checks. `now_ms` ends a live run's line.
 #[must_use]
 pub fn build(r: &Report, now_ms: i64) -> List {
@@ -213,6 +265,12 @@ pub fn build(r: &Report, now_ms: i64) -> List {
         .collect();
     let longest = all.iter().map(|x| x.0).max().unwrap_or(0);
     let longest_idle = all.iter().map(|x| x.1).max().unwrap_or(0);
+    let dearest = r
+        .runs
+        .iter()
+        .map(|x| x.totals.cost_usd)
+        .chain(checks.map(|p| p.cost_usd))
+        .fold(0.0, f64::max);
     let mut items: Vec<Item> = line
         .lanes
         .iter()
@@ -220,7 +278,8 @@ pub fn build(r: &Report, now_ms: i64) -> List {
             let i = r.runs.iter().position(|x| x.run_id == lane.run_id)?;
             let run = r.runs.get(i)?;
             let (active, whole) = lengths(run);
-            let bars = stretches(run, lane, longest, longest_idle);
+            let mut bars = stretches(run, lane, longest, longest_idle);
+            bars.extend(money(&run_parts(run), dearest));
             Some(Item {
                 run: Some(i),
                 title: lane.task_title.clone(),
@@ -233,7 +292,8 @@ pub fn build(r: &Report, now_ms: i64) -> List {
         })
         .collect();
     if let Some(p) = checks {
-        let bars = sums(p, longest, longest_idle);
+        let mut bars = sums(p, longest, longest_idle);
+        bars.extend(money(&[(Part::PlanCheck, p.cost_usd)], dearest));
         items.push(Item {
             run: None,
             title: String::new(),
@@ -246,6 +306,7 @@ pub fn build(r: &Report, now_ms: i64) -> List {
     }
     List {
         items,
+        total: total(r),
         from_ms: line.start_ms,
         to_ms: line.start_ms + i64::try_from(line.span_ms).unwrap_or(0),
     }

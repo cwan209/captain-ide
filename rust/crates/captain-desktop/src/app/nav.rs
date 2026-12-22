@@ -44,6 +44,13 @@ impl Nav {
         self.moved(cx);
     }
 
+    /// See [`History::replace`].
+    pub fn replace(&mut self, to: Route, cx: &mut Context<Self>) {
+        if self.history.replace(to) {
+            self.moved(cx);
+        }
+    }
+
     pub fn back(&mut self, cx: &mut Context<Self>) {
         if self.history.back() {
             self.moved(cx);
