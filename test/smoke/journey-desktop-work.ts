@@ -89,36 +89,54 @@ export async function runDesktopWork(
   );
 
   const question = 'Desktop smoke: which colour is the sky on a clear day?';
+  let ask = '';
+  // Two steps, so that the verifier sees the card as well as Home without it.
   await rec.step(
     {
       id: 'desktop-needs-you',
       journey: JOURNEY,
-      title:
-        'A question for you (`capi ask create --route-to user`) shows on Home; answer it in the card',
-      expect: `Home, with the question "${question}" no longer waiting in the Needs-you area. The evidence shows that ask as answered.`,
+      title: 'A question for you (`capi ask create --route-to user`) shows as a card on Home',
+      expect: `Home with a card in the Needs-you area that asks "${question}" and has a button to answer.`,
     },
     ['desktop-open'],
     async (ctx) => {
       const out = await d.capi(['ask', 'create', question, '--route-to', 'user', '--json']);
       const id = askId(out);
       if (id === undefined) throw new Error(`no ask id in: ${out}`);
-      ctx.note(`ask ${id}`);
       await dr.must('click id:home');
       await until(`no card ask-${id} on Home`, 20_000, () => dr.present(`id:ask-${id}`));
+      ask = id;
+      ctx.note(`card on Home: ${(await dr.labels(`id:ask-${id}`)).join(' | ')}`);
+      await sleep(500);
+    },
+  );
+
+  await rec.step(
+    {
+      id: 'desktop-answer',
+      journey: JOURNEY,
+      title: `Answer that card in the app: its answer button, type "blue", Enter`,
+      expect: `Home without a card for "${question}". The evidence says the answer was typed into the card, the card went away, and Captain has the ask as answered.`,
+    },
+    ['desktop-needs-you'],
+    async (ctx) => {
+      const id = ask;
       await dr.must(`click id:ask-${id}-0`);
       await until('no answer box', 5_000, () => dr.present(`id:ask-${id}-input`));
       await dr.must(`click id:ask-${id}-input`);
       await dr.must('type blue');
       await dr.must('key enter');
+      ctx.note(`typed "blue" into the answer box of the card "${question}" and pressed Enter`);
       // Not the "sent" notice: it is gone after a few seconds, and does not always show.
       await until(
         'the card is still there 15 s after answering',
         15_000,
         async () => !(await dr.present(`id:ask-${id}`)),
       );
+      ctx.note('the card is no longer on Home');
       const asks = AskListSchema.parse(JSON.parse(await d.capi(['ask', 'list', '--json'])));
       const state = asks.data.items.find((a) => a.id === id)?.state ?? '(not listed)';
-      ctx.note(`ask ${id} state: ${state}`);
+      ctx.note(`capi ask list: the ask "${question}" is ${state}`);
       if (state !== 'answered') throw new Error(`the ask is ${state}, not answered`);
     },
   );
