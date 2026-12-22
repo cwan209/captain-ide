@@ -27,6 +27,7 @@ use crate::ui::marks;
 use crate::ui::menu::{MenuExt, Pick};
 use crate::ui::tone::Tone;
 use crate::views::sidebar::menu::{self, Say};
+use crate::views::status_mark::StatusMark;
 use crate::views::task::menu::Item;
 use crate::{t, tf};
 use captain_client::CallOptions;
@@ -551,11 +552,12 @@ impl Render for DetailPanel {
             h_flex()
                 .gap_1()
                 // The verdict badge under it carries its own mark: two ✓ stacked read twice.
-                .children(
-                    x.evidence
-                        .is_none()
-                        .then(|| crate::views::status_mark::mark(x.status, cx)),
-                )
+                .children(x.evidence.is_none().then(|| {
+                    StatusMark::new(
+                        SharedString::from(format!("detail-mark-{}", x.id)),
+                        x.status,
+                    )
+                }))
                 .child(
                     // Without a width to wrap in, a long title ran out of the column.
                     div().flex_1().min_w_0().child(
