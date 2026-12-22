@@ -1,0 +1,123 @@
+//! A full-screen program's screen as text that stays: rows in the ordinary buffer, which scroll.
+//! For the last screen of a program made very tall before it goes, so that it drew all it had.
+
+use alacritty_terminal::grid::Dimensions as _;
+use alacritty_terminal::index::{Column, Line};
+use alacritty_terminal::term::TermMode;
+
+use super::{Screen, is_blank};
+
+/// So many blank rows in a row are the room a program left above what it keeps at the bottom.
+const GAP: i32 = 10;
+/// No more than this below the gap is its input box and status line, of no use once it ended;
+/// more is something it shows, as a question.
+const FOOTER: i32 = 8;
+
+impl Screen {
+    /// The rows a program drew on the alternate screen, without the empty room and its footer, as
+    /// bytes for the ordinary buffer of a terminal of any height. No modes: mouse reports would
+    /// take the wheel from the scrollback. `None` when it is not on the alternate screen.
+    #[must_use]
+    pub fn conversation_ansi(&self) -> Option<String> {
+        let grid = self.term.grid();
+        if !self.mode().contains(TermMode::ALT_SCREEN) {
+            return None;
+        }
+        let rows = i32::try_from(grid.screen_lines()).unwrap_or(0);
+        let blank = |y: i32| {
+            let row = &grid[Line(y)];
+            (0..grid.columns()).all(|x| is_blank(&row[Column(x)]))
+        };
+        let end = (0..rows).rev().find(|y| !blank(*y)).map_or(0, |y| y + 1);
+        let (from, to) = longest(0..end, blank);
+        let keep = |y: i32| {
+            if to - from < GAP {
+                return y < end;
+            }
+            // One blank row stays where the gap was.
+            y <= from && (y < from || end - to > FOOTER) || (y >= to && end - to > FOOTER)
+        };
+        let mut out = String::from("\x1b[0m\x1b[H\x1b[2J\x1b[3J");
+        let mut first = true;
+        let mut wrapped = true;
+        for y in (0..end).filter(|y| keep(*y)) {
+            if !first && !wrapped {
+                out.push_str("\r\n");
+            }
+            first = false;
+            wrapped = self.row_ansi(y, &mut out);
+            out.push_str("\x1b[0m");
+        }
+        Some(out)
+    }
+}
+
+/// The longest run of rows `is` holds for, as (first, one past the last).
+fn longest(rows: std::ops::Range<i32>, is: impl Fn(i32) -> bool) -> (i32, i32) {
+    let mut best = (0, 0);
+    let mut start = None;
+    for y in rows {
+        if !is(y) {
+            start = None;
+            continue;
+        }
+        let from = *start.get_or_insert(y);
+        if y + 1 - from > best.1 - best.0 {
+            best = (from, y + 1);
+        }
+    }
+    best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tall(footer: &str) -> Screen {
+        let mut s = Screen::new(20, 100, 0);
+        let _ = s.write(b"\x1b[?1049h\x1b[?1000h\x1b[2J\x1b[H");
+        for n in 1..=40 {
+            let _ = s.write(format!("\x1b[32mline {n}\x1b[0m\r\n").as_bytes());
+        }
+        let _ = s.write(footer.as_bytes());
+        s
+    }
+
+    fn replay(s: &Screen) -> Screen {
+        let mut out = Screen::new(20, 10, 1000);
+        let _ = out.write(s.conversation_ansi().unwrap().as_bytes());
+        out
+    }
+
+    #[test]
+    fn all_of_it_scrolls_and_the_input_box_is_left_out() {
+        let seen = replay(&tall("\x1b[97;1H----\r\n> \r\n----\r\n  auto mode on"));
+        let text = seen.text(200);
+        assert!(text.starts_with("line 1\nline 2\n"), "{text}");
+        assert!(text.ends_with("line 40"), "{text}");
+        assert!(
+            !seen
+                .mode()
+                .intersects(TermMode::ALT_SCREEN | TermMode::MOUSE_REPORT_CLICK)
+        );
+    }
+
+    #[test]
+    fn a_question_at_the_bottom_stays() {
+        let mut ask = String::from("\x1b[90;1HAllow this?");
+        for n in 1..=9 {
+            ask.extend(["\r\n", &n.to_string(), ". choice"]);
+        }
+        let text = replay(&tall(&ask)).text(200);
+        assert!(text.contains("line 40\n\nAllow this?\n1. choice"), "{text}");
+        assert!(text.ends_with("9. choice"), "{text}");
+    }
+
+    #[test]
+    fn long_lines_join_and_an_ordinary_screen_is_none() {
+        let mut s = Screen::new(20, 30, 0);
+        let _ = s.write(b"\x1b[?1049h\x1b[Habcdefghijklmnopqrstuvwxyz\r\nend");
+        assert_eq!(replay(&s).text(50), "abcdefghijklmnopqrstuvwxyz\nend");
+        assert!(Screen::new(20, 10, 0).conversation_ansi().is_none());
+    }
+}
