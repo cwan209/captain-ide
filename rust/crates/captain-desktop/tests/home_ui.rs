@@ -249,13 +249,14 @@ fn a_long_captain_message_gets_its_whole_height(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     app.window(cx, |w, _| {
-        let long = w.find("captain-msg-0").bounds();
-        let short = w.find("captain-msg-1").bounds();
+        // The bubbles alone, without the time under each.
+        let height = |i: usize| {
+            w.find(format!("captain-msg-{i}")).bounds().size.height
+                - w.find(format!("captain-time-{i}")).bounds().size.height
+        };
+        let (long, short) = (height(0), height(1));
         // About 12 lines at this width; clipped it was about half that (196 px vs 376 px).
-        assert!(
-            long.size.height > short.size.height * 7.,
-            "long {long:?} short {short:?}"
-        );
+        assert!(long > short * 7., "long {long:?} short {short:?}");
     });
 }
 
@@ -313,6 +314,11 @@ fn captain_news_during_a_history_read_is_read_again(cx: &mut TestAppContext) {
             w.find("captain-msg-1").label(),
             Some("Captain：在，刚看完。")
         );
+        // Every message says when; another day than today names the day.
+        for id in ["captain-time-0", "captain-time-1"] {
+            let stamp = w.find(id).label().unwrap_or_default().to_owned();
+            assert!(stamp.contains(':'), "{id}: {stamp}");
+        }
     });
 }
 

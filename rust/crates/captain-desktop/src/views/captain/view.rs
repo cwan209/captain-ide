@@ -516,6 +516,7 @@ impl CaptainPanel {
         let line = Line {
             who: Who::You,
             text: text.clone(),
+            at: None,
             sent: Sent::Plain,
             turn: String::new(),
         };
