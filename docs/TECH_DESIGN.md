@@ -1780,9 +1780,10 @@ config.json 的 `replyStyle`（zod 校验，`forbid` 里写错的正则在解析
 - `enabled`：默认开；测试模式（`CAPTAIN_TEST=1`）默认关，免得别的黑盒用例多出提醒。
 
 不合格时：日志 `reply style not followed`（规则、是否提醒）；有任务的 run 再记一条 task note。提醒不阻断、不建 Needs-you ask：
-Captain 走 `captain.notify('system', …)`（dock 里是一条 `[system]` 消息，人看得到），其他角色走 `sendToRun`。
-提醒以 `Reply style check on your last reply` 开头，逐条写哪条规则没守、上一条回复怎样，要它以后照做、不要重发或改写那条回复，
-只回一个 "ok"（桌面聊天不显示）。回应提醒的那一轮（`user_input` 里带这个开头）不检查，加上冷却，不会循环。协议和数据库都没改。
+Captain 不单独收提醒，而是在人的下一条消息下面附一行 `[system] Reply style, …`（`captain/service/style_note.rs`，dock 不显示，
+要它照常回答那条消息）。12/22 前是单独一轮、只许回 "ok"：人排队的问题和它落进同一轮时，Captain 只回 "ok"，问题就丢了。
+其他角色走 `sendToRun`：以 `Reply style check on your last reply` 开头，逐条写哪条规则没守、上一条回复怎样，要它以后照做、
+不要重发或改写那条回复；同时来了别的消息就回答那条，否则只回 "ok"。回应提醒的那一轮（`user_input` 里带这个开头）不检查，加上冷却，不会循环。协议和数据库都没改。
 
 #194：检查对 Captain 生效时（`enabled` 且 `roles` 含 captain，`language` 不为 null），这个语言从 Captain 会话一开始就写进它的系统提示
 （`RunPolicy.replyLanguage`），不再等第一次提醒才改口；已在跑或被 `--resume` 的会话沿用旧提示，下一个新会话生效。

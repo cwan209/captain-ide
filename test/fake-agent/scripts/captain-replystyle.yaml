@@ -1,5 +1,6 @@
 # Captain for the reply style check (§12): answers in Chinese by default, in English when asked
-# "english please", and acknowledges a style reminder in one short English line.
+# "english please" ("slowly" leaves time to queue a message meanwhile), and a question with 42.
+# A reminder that comes as an input of its own gets only "ok", as Claude did.
 steps:
   - repeat:
       steps:
@@ -7,9 +8,16 @@ steps:
             cases:
               - contains: 'Reply style check'
                 steps:
-                  - stop: 'Understood, I will follow these rules from now on.'
+                  - stop: 'ok'
+              - contains: 'english please, slowly'
+                steps:
+                  - sleep: 2s
+                  - stop: 'Sure. I looked at the task tree: nothing is running yet, and there are no open questions for you.'
               - contains: 'english please'
                 steps:
                   - stop: 'Sure. I looked at the task tree: nothing is running yet, and there are no open questions for you.'
+              - contains: 'what is six times seven'
+                steps:
+                  - stop: '答案是 42。'
             default:
               - stop: '你好，我看过任务树了，现在没有正在运行的任务，也没有要你回答的问题。'

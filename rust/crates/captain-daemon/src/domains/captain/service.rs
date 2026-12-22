@@ -25,6 +25,7 @@ mod answers;
 mod digest_note;
 mod recall;
 mod structure;
+mod style_note;
 mod trust_ask;
 
 use super::chat::{Chat, ChatRow, Pending, wire_text};
@@ -222,6 +223,8 @@ struct State {
     /// `(turn, note)`: what the daemon last added under a message of the person's. Taken back,
     /// the message takes the note with it, so the next one carries it again.
     last_note: Option<(String, String)>,
+    /// `(run, note)` from the reply style check, for the person's next message (`style_note`).
+    style_note: Option<(String, String)>,
 }
 
 enum Inbound {
@@ -295,6 +298,7 @@ impl Captain {
                 rotate_after: None,
                 nudged: None,
                 last_note: None,
+                style_note: None,
             }),
             serial: tokio::sync::Mutex::new(()),
             me: me.clone(),
@@ -888,9 +892,11 @@ impl Captain {
             .prompt_pending
             .clone()
             .filter(|(s, _, _)| Some(s) == live_session.as_ref());
+        let style = self.take_style_note(p.origin, live.as_ref().map(|r| r.id.as_str()));
         let extra: Vec<&str> = [
             prompt.as_ref().map(|(_, _, note)| note.as_str()),
             digest.as_ref().map(|(_, note)| note.as_str()),
+            style.as_deref(),
             if p.origin == Origin::User {
                 language_nudge(&p.text)
             } else {
@@ -1477,6 +1483,10 @@ impl crate::run_control::CaptainInbox for Captain {
         text: &'a str,
     ) -> crate::domain::BoxFuture<'a, ()> {
         Box::pin(Self::notify(self, core_origin(origin), text))
+    }
+
+    fn style_note(&self, run_id: &str, text: &str) {
+        self.keep_style_note(run_id, text);
     }
 }
 

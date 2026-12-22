@@ -169,6 +169,7 @@ pub enum RunCall {
     Send(String, String),
     Relay(String),
     Notify(String),
+    StyleNote(String),
 }
 
 /// A `RunControl` that records calls; started runs become live rows in the store.
@@ -244,6 +245,9 @@ impl crate::run_control::RunControl for FakeRuns {
     ) -> crate::domain::BoxFuture<'a, Result<(), captain_protocol::CaptainError>> {
         self.push(RunCall::Notify(text.to_owned()));
         Box::pin(async { Ok(()) })
+    }
+    fn style_note_captain(&self, _: &str, text: &str) {
+        self.push(RunCall::StyleNote(text.to_owned()));
     }
 }
 
