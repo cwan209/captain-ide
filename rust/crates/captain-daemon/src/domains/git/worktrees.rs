@@ -80,6 +80,8 @@ impl TaskPlace {
 #[serde(rename_all = "camelCase")]
 pub struct DirtyDir {
     pub task_id: String,
+    /// For the person: an archived task's title is not in a client's store.
+    pub title: String,
     pub path: String,
     pub files: Vec<String>,
 }

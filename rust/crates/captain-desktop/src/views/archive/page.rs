@@ -1,18 +1,22 @@
 //! `Route::Archive`: archived main tasks with their trees. 恢复 brings one back; 删除 first asks
 //! the daemon what a delete would take (dry run), shows it, and only the second press on the same
-//! task deletes for good. The list is fetched with `task.tree --includeArchived` (the store's
-//! cache leaves archived tasks out) and refetched when the store sees task events.
+//! task deletes for good; uncommitted files are then named and asked about in a dialog. The list
+//! is fetched with `task.tree --includeArchived` (the store's cache leaves archived tasks out) and
+//! refetched when the store sees task events.
+
+use std::rc::Rc;
 
 use captain_client::CallOptions;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, App, Context, SharedString, Subscription, TestSupportExt as _, Window, div, px,
+    AnyView, App, Context, SharedString, Subscription, TestSupportExt as _, WeakEntity, Window,
+    div, px,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::model::{Act, Archive, Armed, entries};
+use super::model::{Act, Archive, entries};
 use crate::app::nav;
 use crate::app::routes::Route;
 use crate::store::Changed;
@@ -20,6 +24,10 @@ use crate::store::model::Node;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::views::call::failed;
+use crate::views::task::forms_view::Send;
+use crate::views::task::leftovers::{self, Left};
+use crate::views::task::leftovers_view;
+use crate::views::task::menu::calls::Call;
 use crate::{t, tf};
 
 pub struct ArchivePage {
@@ -80,7 +88,7 @@ impl ArchivePage {
         .detach();
     }
 
-    fn act(&mut self, act: Act, cx: &mut Context<Self>) {
+    fn act(&mut self, act: Act, window: &Window, cx: &mut Context<Self>) {
         // The last result belongs to the last action; leaving it up read as this one's (Mac mini).
         self.state.notice = None;
         let title = |p: &Self, id: &str| p.state.title(id);
@@ -100,9 +108,13 @@ impl ArchivePage {
                 },
                 String::new(),
             ),
-            Act::Delete(id) => (
+            Act::Delete(id) | Act::Discard(id) => (
                 "task.delete",
-                json!({"id": id, "force": true}),
+                if matches!(act, Act::Discard(_)) {
+                    json!({"id": id, "force": true})
+                } else {
+                    json!({"id": id})
+                },
                 CallOptions {
                     confirmed: true,
                     ..CallOptions::default()
@@ -111,8 +123,18 @@ impl ArchivePage {
             ),
         };
         let task = nav::store(cx).read(cx).call(method, &params, &opts, cx);
+        let window = window.window_handle();
         cx.spawn(async move |this, cx| {
             let res = task.await;
+            if let (Act::Delete(id), Err(e)) = (&act, &res)
+                && let Ok(Some(left)) =
+                    this.update(cx, |_, cx| leftovers::of(e, nav::store(cx).read(cx).data()))
+            {
+                let _ = cx.update_window(window, |_, window, cx| {
+                    Self::ask(this.clone(), id.clone(), left, window, cx);
+                });
+                return;
+            }
             let _ = this.update(cx, |p, cx| {
                 // After a failure nothing changed here, and a reload that fails too would replace
                 // why this one did (Mac mini: "Loading archive failed" after a restore).
@@ -134,10 +156,25 @@ impl ArchivePage {
         .detach();
     }
 
+    /// The files a delete would lose, and whether they may go.
+    fn ask(page: WeakEntity<Self>, id: String, left: Vec<Left>, window: &mut Window, cx: &mut App) {
+        let call = Call::new("task.delete", json!({"id": id}), "");
+        let discard: Send = Rc::new(move |_, window, cx| {
+            let act = Act::Discard(id.clone());
+            let _ = page.update(cx, |p, cx| p.act(act, window, cx));
+        });
+        leftovers_view::open(left, &call, discard, window, cx);
+    }
+
     fn entry(&self, i: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let e = &self.state.entries[i];
         let id = e.root.id.clone();
-        let armed = self.state.armed.as_ref().filter(|a| a.id == id).cloned();
+        let armed = self
+            .state
+            .armed
+            .as_ref()
+            .filter(|(a, _)| *a == id)
+            .map(|(_, s)| s.clone());
         let muted = Tone::Muted.hsla(cx);
         let (rid, did) = (id.clone(), id.clone());
         v_flex()
@@ -160,9 +197,9 @@ impl ArchivePage {
                             t!("恢复", "Restore"),
                             cx,
                         )
-                        .on_click(cx.listener(move |p, _, _, cx| {
+                        .on_click(cx.listener(move |p, _, window, cx| {
                             let act = p.state.restore(&rid);
-                            p.act(act, cx);
+                            p.act(act, window, cx);
                         })),
                     )
                     .child(
@@ -175,9 +212,9 @@ impl ArchivePage {
                             },
                             cx,
                         )
-                        .on_click(cx.listener(move |p, _, _, cx| {
+                        .on_click(cx.listener(move |p, _, window, cx| {
                             let act = p.state.delete(&did);
-                            p.act(act, cx);
+                            p.act(act, window, cx);
                         })),
                     ),
             )
@@ -190,27 +227,8 @@ impl ArchivePage {
                     .text_color(muted)
                     .child(format!("└ {}", k.title))
             }))
-            .children(armed.map(|Armed { text: s, left, .. }| {
-                let files = left.into_iter().map(|l| {
-                    let lines = l.lines();
-                    v_flex()
-                        .id(SharedString::from(format!("armed-files-{}", l.task_id)))
-                        .test_support()
-                        .aria_label(SharedString::from(format!(
-                            "{}: {}",
-                            l.title,
-                            lines.join(", ")
-                        )))
-                        .text_sm()
-                        .child(div().child(l.title))
-                        .children(
-                            lines
-                                .into_iter()
-                                .map(|f| div().pl_3().text_color(muted).child(f)),
-                        )
-                });
-                let files: Vec<_> = files.collect();
-                let line = div()
+            .children(armed.map(|s| {
+                div()
                     .id(SharedString::from(format!("armed-{id}")))
                     .test_support()
                     .aria_label(SharedString::from(s.clone()))
@@ -219,8 +237,7 @@ impl ArchivePage {
                     .child(tf!(
                         "{s}。按“确认彻底删除”继续，删了不能恢复",
                         "{s}. Press “Confirm delete for good” to go on; this cannot be undone"
-                    ));
-                v_flex().gap_1().child(line).children(files)
+                    ))
             }))
     }
 }
@@ -268,11 +285,11 @@ impl Render for ArchivePage {
             .overflow_y_scroll()
             .p_4()
             .gap_3()
-            .child(div().text_lg().child(tf!(
-                "已归档（{}）",
-                "Archived ({})",
-                self.state.entries.len()
-            )))
+            .child(div().text_lg().child(if self.loaded {
+                tf!("已归档（{}）", "Archived ({})", self.state.entries.len())
+            } else {
+                t!("已归档", "Archived").to_owned()
+            }))
             .children(notice)
             .children(empty)
             .children(list)
