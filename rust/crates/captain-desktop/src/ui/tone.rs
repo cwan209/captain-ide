@@ -1,5 +1,6 @@
 //! The only place a page gets a colour from. Luke's rule (DESKTOP-PLAN §4): red means "needs
-//! you", green means "succeeded", nothing else; everything else is greyscale plus shape. Pages
+//! you", green means "succeeded", nothing else; light blue means "being worked on" (his redesign
+//! of 12/22); everything else is greyscale plus shape. Pages
 //! name what a colour means (`Tone::NeedsYou`), never the colour, and a test below fails the build
 //! when `src/views/**` or `src/app/**` writes a colour by hand.
 
@@ -10,6 +11,9 @@ pub enum Tone {
     NeedsYou,
     /// Done and verified. Green.
     Success,
+    /// Being worked on right now: running, being checked, its plan being written. Light blue.
+    /// Also marks a setting changed from its default.
+    Running,
     /// Body text.
     Text,
     /// Secondary text: meta, timestamps, hints.
@@ -37,17 +41,17 @@ pub enum Tone {
 }
 
 impl Tone {
-    /// The two tones that carry a status; everything else is neutral.
+    /// The tones that carry a status; everything else is neutral.
     #[must_use]
     pub const fn is_status(self) -> bool {
-        matches!(self, Self::NeedsYou | Self::Success)
+        matches!(self, Self::NeedsYou | Self::Success | Self::Running)
     }
 }
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod paint {
     use gpui_kit::component::ActiveTheme as _;
-    use gpui_kit::{App, Hsla};
+    use gpui_kit::{App, Hsla, rgb};
 
     use super::Tone;
 
@@ -59,6 +63,9 @@ mod paint {
             match self {
                 Self::NeedsYou => t.danger,
                 Self::Success => t.success,
+                // The prototype's own: the theme's light blue is too pale to read on white.
+                Self::Running if t.is_dark() => rgb(0x007c_c7ee).into(),
+                Self::Running => rgb(0x000a_6a99).into(),
                 Self::Text => t.foreground,
                 Self::Muted => t.muted_foreground,
                 Self::Border => t.border,

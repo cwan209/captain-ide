@@ -144,40 +144,47 @@ pub fn input_state(log: &str, text: &str) -> InputState {
 const PEER_HEAD: &str = "Another Claude session sent a message:\n";
 const PEER_TAIL: &str = "\n\nThis came from another Claude session";
 
-/// Whether the agent has read `text`, a message of anyone's given to it at `since`; `None` when the
-/// log does not have it. One read mid-turn has a `remove` and a `queued_command`, one read between
-/// turns a `user` line (measured with 2.1.356).
+/// Where `text` is, a message of anyone's given to the agent at `since`. One read mid-turn has a
+/// `remove` and a `queued_command`, one read between turns a `user` line (measured with 2.1.356).
 #[must_use]
-pub fn was_read(log: &str, text: &str, since: &str) -> Option<bool> {
+pub fn message_state(log: &str, text: &str, since: &str) -> InputState {
     let want = flat(text);
     let mut waiting = 0_usize;
-    let mut seen = false;
+    let mut state = InputState::Unknown;
     for r in records(log) {
         if want.is_empty() || str_at(&r, "/timestamp").is_some_and(|t| t < since) {
             continue;
         }
         let ours = |t: &str| flat(t).contains(&want);
+        let mut read = false;
         if str_at(&r, "/type") == Some("queue-operation") {
             let same = str_at(&r, "/content").is_some_and(ours);
             match str_at(&r, "/operation") {
-                Some("enqueue") if same => {
-                    waiting += 1;
-                    seen = true;
-                }
-                Some("popAll" | "remove") if same => waiting = waiting.saturating_sub(1),
+                Some("enqueue") if same => waiting += 1,
+                Some("remove") => read = same,
+                Some("popAll") if same => waiting = waiting.saturating_sub(1),
                 _ => {}
             }
         } else if str_at(&r, "/type") == Some("user")
             && let Some(p) = prompt_of(&r, |_| true)
         {
             let p = p.strip_prefix(PEER_HEAD).unwrap_or(&p);
-            if ours(p.split(PEER_TAIL).next().unwrap_or(p)) {
-                waiting = waiting.saturating_sub(1);
-                seen = true;
-            }
+            read = ours(p.split(PEER_TAIL).next().unwrap_or(p));
+        } else if str_at(&r, "/message/stop_reason").is_some_and(|s| s != "tool_use")
+            && matches!(state, InputState::Working { .. })
+        {
+            state = InputState::Done;
+        }
+        if read {
+            waiting = waiting.saturating_sub(1);
+            state = InputState::Working { first: false };
         }
     }
-    seen.then_some(waiting == 0)
+    if waiting > 0 {
+        InputState::Queued
+    } else {
+        state
+    }
 }
 
 /// The messages pulled back out of the queue in this stretch of transcript, in order.
@@ -283,7 +290,7 @@ mod tests {
     }
 
     #[test]
-    fn a_message_is_read_once_it_left_the_queue() {
+    fn a_message_of_anyones_is_followed_to_the_end_of_its_turn() {
         let peer = |text: &str| {
             json!({"type": "user", "origin": {"kind": "peer"}, "promptSource": "system",
                    "message": {"role": "user", "content": format!(
@@ -294,20 +301,30 @@ mod tests {
             queue("enqueue", "relayed"),
             queue("enqueue", "act on it"),
         ];
-        let read = |l: &[Value], t: &str| was_read(&log(l), t, "2026-12-22T10:00:00.000Z");
-        assert_eq!(read(&l, "one"), Some(true));
-        assert_eq!(read(&l, "relayed"), Some(false));
-        assert_eq!(read(&l, "never sent"), None);
+        let state = |l: &[Value], t: &str| message_state(&log(l), t, "2026-12-22T10:00:00.000Z");
+        let working = InputState::Working { first: false };
+        assert_eq!(state(&l, "one"), working);
+        assert_eq!(state(&l, "relayed"), InputState::Queued);
+        assert_eq!(state(&l, "never sent"), InputState::Unknown);
+        l.push(reply("end_turn"));
         l.push(json!({"type": "queue-operation", "operation": "dequeue"}));
         l.push(peer("relayed"));
-        assert_eq!(read(&l, "relayed"), Some(true));
-        assert_eq!(read(&l, "act on it"), Some(false), "Claude's own words");
+        assert_eq!(state(&l, "one"), InputState::Done);
+        assert_eq!(state(&l, "relayed"), working);
+        assert_eq!(
+            state(&l, "act on it"),
+            InputState::Queued,
+            "Claude's own words"
+        );
         l.push(queue("remove", "act on it"));
-        assert_eq!(read(&l, "act on it"), Some(true));
+        assert_eq!(state(&l, "act on it"), working);
+        l.push(reply("end_turn"));
+        assert_eq!(state(&l, "relayed"), InputState::Done);
+        assert_eq!(state(&l, "act on it"), InputState::Done);
         // The same words, sent and read before.
         let mut old = typed("yes");
         old["timestamp"] = json!("2026-12-22T09:59:59.000Z");
-        assert_eq!(read(&[old], "yes"), None);
+        assert_eq!(state(&[old], "yes"), InputState::Unknown);
     }
 
     #[test]

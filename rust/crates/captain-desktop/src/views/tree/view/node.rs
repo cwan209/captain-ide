@@ -10,6 +10,7 @@ use gpui_kit::{AnyElement, App, ClickEvent, Context, SharedString, TestSupportEx
 use super::TreeView;
 use crate::ui::menu::MenuExt as _;
 use crate::ui::tone::Tone;
+use crate::views::status_mark::StatusMark;
 use crate::views::tree::model::Item;
 use crate::views::tree::viewport::{Detail, Rect};
 
@@ -70,7 +71,10 @@ impl TreeView {
     }
 
     fn title_row(item: &Item, detail: Detail, cx: &Context<Self>) -> impl IntoElement {
-        let shape = crate::views::status_mark::mark(item.status, cx);
+        let shape = StatusMark::new(
+            SharedString::from(format!("tree-mark-{}", item.id)),
+            item.status,
+        );
         h_flex()
             .gap_1()
             .child(shape)

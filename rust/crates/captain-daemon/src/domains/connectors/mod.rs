@@ -9,6 +9,7 @@
 
 pub mod oauth;
 mod proxy;
+mod shown;
 mod sign_in_card;
 
 use std::collections::{BTreeMap, HashMap};
@@ -411,7 +412,7 @@ impl Connectors {
         let last_error = if signed_in && (self.port)().is_none() {
             Some("agents cannot use it: the daemon's local web port is not open (taken by another program, or CAPTAIN_WEB_PORT=off)".to_owned())
         } else {
-            c.last_error.clone()
+            c.last_error.as_deref().map(shown::shown)
         };
         let state = if last_error.is_some() {
             "error"
@@ -422,7 +423,7 @@ impl Connectors {
         };
         Connector {
             name: c.name.clone(),
-            url: c.url.clone(),
+            url: shown::shown(&c.url),
             roles: c.roles.clone(),
             auto_approve: c.auto_approve.clone(),
             state,
@@ -580,7 +581,7 @@ impl Connectors {
             // Kept in lastError too: a sign-in that never started is otherwise forgotten, and
             // the TUI and web pages show the connector as merely not signed in (#260).
             let auth = self.remote.discover(&c.url).await.map_err(|e| {
-                let msg = format!("cannot find how {} signs in: {e}", c.url);
+                let msg = shown::shown(&format!("cannot find how {} signs in: {e}", c.url));
                 self.set_error(name, Some(msg.clone()));
                 CaptainError::new(ErrorCode::Validation, msg)
             })?;
@@ -862,11 +863,11 @@ impl Connectors {
         let url = match &s.resource {
             Some(bound) if *bound == c.url => bound.clone(),
             Some(bound) => {
-                let e = format!(
+                let e = shown::shown(&format!(
                     "its address changed from {bound} to {} since sign-in; sign in again \
                      (capi connector login {name})",
                     c.url
-                );
+                ));
                 self.set_error(name, Some(e.clone()));
                 return Err(e);
             }

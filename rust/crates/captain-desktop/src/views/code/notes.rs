@@ -12,7 +12,8 @@ use gpui_kit::{App, Context, Entity, SharedString, Subscription, Window};
 use serde_json::{Value, json};
 
 use super::editor_line::new_line_for_old;
-use super::review::{Draft, Drafts, Side, Spot, Thread, quote, send_call, threads};
+use super::place::{Near, near, quote};
+use super::review::{Draft, Drafts, Side, Spot, Thread, send_call, threads};
 use crate::app::nav;
 use crate::t;
 use crate::ui::typing::sends;
@@ -21,7 +22,7 @@ use crate::views::{Call, failed};
 /// What the one text box is for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Writing {
-    New(Spot, String),
+    New(Spot, String, Near),
     Draft(u64),
     Reply(String),
 }
@@ -42,6 +43,8 @@ pub struct Notes {
     pub(super) busy: bool,
     /// The last thing that happened: (text, is an error).
     pub(super) notice: Option<(SharedString, bool)>,
+    /// The task was open when last looked at.
+    open: bool,
     /// Bumped by every change, so the diff finds the comments' lines only then.
     version: u64,
 }
@@ -93,6 +96,7 @@ impl Notes {
             sending: Vec::new(),
             busy: false,
             notice: None,
+            open: false,
             version: 0,
         };
         // Leaving the page is no reason to lose a comment half written.
@@ -130,12 +134,19 @@ impl Notes {
             task.clone_into(&mut self.task);
             self.threads.clear();
             self.notice = None;
+            self.open = false;
             self.fetch(cx);
             self.changed(cx);
         }
     }
 
     pub fn fetch(&mut self, cx: &mut Context<Self>) {
+        // "Sent, it is verified again when it's done" is old news once it is done.
+        let open = !self.finished(cx);
+        if std::mem::replace(&mut self.open, open) && !open {
+            self.notice.take_if(|(_, error)| !*error);
+            cx.notify();
+        }
         let task = self.task.clone();
         let call = Call::new("comment.list", json!({"taskId": task}));
         Self::send(&call, cx, move |this, reply, cx| {
@@ -181,7 +192,8 @@ impl Notes {
     ) {
         let at = spot(range, patch);
         let q = quote(patch, &at);
-        self.open(Writing::New(at, q), "", window, cx);
+        let around = near(patch, &at, &q);
+        self.open(Writing::New(at, q, around), "", window, cx);
     }
 
     pub(super) fn open(
@@ -268,10 +280,11 @@ impl Notes {
             }
             // Emptied while editing: the comment stays as it was; 删掉 deletes.
             _ if text.is_empty() => return None,
-            Writing::New(at, quote) => Draft {
+            Writing::New(at, quote, near) => Draft {
                 id: 0,
                 at,
                 quote,
+                near,
                 body: text,
             },
             Writing::Draft(id) => {

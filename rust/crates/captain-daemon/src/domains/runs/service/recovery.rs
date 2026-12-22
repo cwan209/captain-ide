@@ -136,7 +136,7 @@ impl Runs {
                 t.archived_at.is_some()
                     || matches!(t.intent, TaskIntent::Done | TaskIntent::Cancelled)
             }) {
-                self.hand_back(&run.id, self.left_unread(&run).await);
+                self.hand_back(&run.id, self.left_unread(&run, false).await);
                 self.passed_on(&run.id);
                 continue;
             }
@@ -154,7 +154,7 @@ impl Runs {
             {
                 continue;
             }
-            let left = self.left_unread(&run).await;
+            let left = self.left_unread(&run, was == RunState::Idle).await;
             let resumable = self
                 .adapters
                 .get(&run.adapter)
