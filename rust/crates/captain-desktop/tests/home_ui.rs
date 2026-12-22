@@ -59,7 +59,7 @@ fn captain_panel_titles_its_state_beside_the_cards(cx: &mut TestAppContext) {
     app.window(cx, |w, _| {
         assert_eq!(
             w.find("captain-title").label(),
-            Some("Captain ○ 空闲 opus · ctx 12%")
+            Some("Captain ○ 空闲 opus · 上下文 12%")
         );
         // Captain is in the middle; the cards are in the column to its right.
         let captain = w.find("captain-input").bounds();

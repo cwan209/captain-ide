@@ -3,8 +3,8 @@
 
 use super::menu::is_live;
 use crate::store::model::{Data, Node, usd};
-use crate::t;
 use crate::views::status::Status;
+use crate::{t, tf};
 
 /// The muted bits after a task's title in the sidebar: `⇠1` (waits on one task), `2/5` (of its
 /// subtree done) and, `with_cost`, its cost; each only when there is something to say. The cost
@@ -25,7 +25,7 @@ pub fn meta(d: &Data, n: &Node, with_cost: bool) -> Vec<String> {
     out
 }
 
-/// The terminal's title bar: `任务名 · sonnet · 在跑 · ctx 42%`. The run is the one the
+/// The terminal's title bar: `任务名 · sonnet · 在跑 · 上下文 42%`. The run is the one the
 /// terminal shows (the live one, else the one that did the work).
 #[must_use]
 pub fn terminal_title(d: &Data, n: &Node) -> String {
@@ -46,7 +46,7 @@ pub fn terminal_title(d: &Data, n: &Node) -> String {
                 parts.push(note.to_owned());
             }
             if let Some(c) = r.ctx_pct {
-                parts.push(format!("ctx {c:.0}%"));
+                parts.push(tf!("上下文 {c:.0}%", "context {c:.0}%"));
             }
         }
         None => parts.push(t!("还没有运行", "not run yet").to_owned()),

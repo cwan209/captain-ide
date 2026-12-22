@@ -110,18 +110,28 @@ pub fn person_text(a: &Ask) -> Option<String> {
     {
         return Some(interrupted(b).into());
     }
-    if let Some(rest) = b.strip_prefix("Plan draft \"") {
-        let title = rest
-            .split("\" waits for your review")
-            .next()
-            .unwrap_or(rest);
-        let note = b
-            .split_once(NOTE_MARK)
-            .map(|(_, n)| tf!("\n说明：{}", "\nNote: {}", n.trim()))
-            .unwrap_or_default();
+    if b.starts_with("Plan draft \"") {
+        // The heading already says a plan waits, and the task's name stands beside it.
+        let next = t!(
+            "看过、批准后才开始运行。",
+            "Nothing runs until you read it and approve."
+        );
+        // Written by an agent as "I": say who that is.
+        let who = if a.author == "captain" {
+            "Captain"
+        } else {
+            t!("写计划的 agent", "The agent that wrote it")
+        };
+        return Some(match b.split_once(NOTE_MARK) {
+            Some((_, note)) => tf!("{next}\n{who}：{}", "{next}\n{who}: {}", note.trim()),
+            None => next.to_owned(),
+        });
+    }
+    // The mark is Captain's, the rest is the command and the agent's words for it: left as written.
+    if let Some(rest) = b.strip_prefix(super::card::OUTSIDE_SANDBOX) {
         return Some(tf!(
-            "计划草稿「{title}」等你审。{note}",
-            "Plan draft “{title}” waits for your review.{note}"
+            "⚠ 能改到任务文件夹以外的东西：{rest}",
+            "⚠ Can change things outside the task's folder: {rest}"
         ));
     }
     None
@@ -189,7 +199,7 @@ mod tests {
         ));
         assert_eq!(
             plan.as_deref(),
-            Some("计划草稿「写示例」等你审。\n说明：先看批次 2")
+            Some("看过、批准后才开始运行。\n写计划的 agent：先看批次 2")
         );
         assert_eq!(person_text(&ask("用哪个域名？")), None);
         let trust = person_text(&ask(
