@@ -81,6 +81,8 @@ fn a_parent_is_idle_once_nothing_below_it_works() {
         run("r_kid", "kid", "worker", "working"),
     ]);
     assert_eq!(Status::of(&d, &top), Status::Running);
+    // Its leader stopped, its subtask still at work: not "to do".
+    assert_eq!(Status::of(&d, &node("top", "todo", 1)), Status::Running);
     if let Some(r) = d.runs.get_mut("r_kid") {
         r.state = "idle".into();
     }

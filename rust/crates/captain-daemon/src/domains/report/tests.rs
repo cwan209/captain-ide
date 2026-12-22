@@ -348,7 +348,7 @@ fn a_task_with_a_second_worker_run_is_flagged_as_rework() {
     let h = hs.iter().find(|h| h.rule == "rework");
     assert_eq!(h.and_then(|h| h.run_id.as_deref()), Some("r_2"));
     assert_eq!(h.and_then(|h| h.saving_ms), Some(30_000));
-    assert!(h.is_some_and(|h| h.message.contains("2 个 worker")));
+    assert!(h.is_some_and(|h| h.message.contains("先后跑了 2 个 agent")));
 }
 
 #[test]

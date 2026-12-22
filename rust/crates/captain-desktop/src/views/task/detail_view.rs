@@ -556,21 +556,24 @@ impl Render for DetailPanel {
                         .then(|| crate::views::status_mark::mark(x.status, cx)),
                 )
                 .child(
-                    self.with_menu(
-                        div()
-                            .id("detail-title")
-                            .test_support()
-                            .aria_label(SharedString::from(format!(
-                                "{} {}",
-                                x.title,
-                                x.status.label()
-                            )))
-                            .text_lg()
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .whitespace_normal()
-                            .child(x.title.clone()),
-                        &x.id,
-                        cx,
+                    // Without a width to wrap in, a long title ran out of the column.
+                    div().flex_1().min_w_0().child(
+                        self.with_menu(
+                            div()
+                                .id("detail-title")
+                                .test_support()
+                                .aria_label(SharedString::from(format!(
+                                    "{} {}",
+                                    x.title,
+                                    x.status.label()
+                                )))
+                                .text_lg()
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .whitespace_normal()
+                                .child(x.title.clone()),
+                            &x.id,
+                            cx,
+                        ),
                     ),
                 )
                 .into_any_element(),

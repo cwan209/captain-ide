@@ -75,7 +75,7 @@ pub fn takeaway(r: &Report) -> String {
     if work == 0 {
         return String::new();
     }
-    let cost = money(t.cost_usd, t.cost_is_estimate);
+    let cost = money(super::costs::total(r), t.cost_is_estimate);
     let mut out = if live(r) {
         tf!(
             "已经跑了 {}，花了 {cost}。",
@@ -161,7 +161,8 @@ pub fn figures(r: &Report) -> Vec<Figure> {
         },
         Figure {
             label: t!("花费", "Cost").into(),
-            value: money(t.cost_usd, t.cost_is_estimate),
+            // With the plan checks, as the task page counts it: the two showed different sums.
+            value: money(super::costs::total(r), t.cost_is_estimate),
             sub: if t.cost_is_estimate {
                 t!("按 token 估算", "Estimated from tokens").into()
             } else {
