@@ -68,7 +68,7 @@ fn sent(app: &support::TestApp, cx: &mut TestAppContext) -> Vec<String> {
         .collect()
 }
 
-const QUOTED: &str = "> Captain: 两个任务：…\n\n先做登录";
+const QUOTED: &str = "> Captain: 两个任务： 登录 测试\n\n先做登录";
 
 #[gpui_kit::test]
 fn a_quoted_message_goes_on_top_of_the_reply(cx: &mut TestAppContext) {
@@ -77,7 +77,7 @@ fn a_quoted_message_goes_on_top_of_the_reply(cx: &mut TestAppContext) {
     app.window(cx, |w, _| {
         assert_eq!(
             w.find("captain-quoted").label(),
-            Some("引用 Captain: 两个任务：…")
+            Some("引用 Captain: 两个任务： 登录 测试")
         );
     });
     // Nothing but a quote is nothing to send.

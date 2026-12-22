@@ -334,7 +334,8 @@ fn click_message(
     };
     app.window(cx, |w, cx| {
         let b = w.find(id).bounds();
-        let at = gpui_kit::point(b.left() + gpui_kit::px(40.), b.center().y);
+        // The first line of the text, whatever stands under the bubble.
+        let at = gpui_kit::point(b.left() + gpui_kit::px(40.), b.top() + gpui_kit::px(18.));
         w.change_modifiers(cmd, cx);
         w.pointer_move(at, None, cx);
         w.pointer_down(at, gpui_kit::MouseButton::Left, cx);

@@ -8,6 +8,7 @@ mod commands;
 mod follow;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod links;
+pub mod mention;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod mode;
 mod path_links;
