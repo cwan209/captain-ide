@@ -30,6 +30,18 @@ impl Worktrees {
         unit: &Task,
         lower: &Task,
     ) -> Result<Restacked, CaptainError> {
+        let left = format!("refs/heads/{}", branch_of(&lower.id));
+        self.follow(repo, unit, &left).await
+    }
+
+    /// The same from `left`, the last commit of `unit`'s history that was merged there: a branch
+    /// below it, or its own earlier PR.
+    pub async fn follow(
+        &self,
+        repo: &Path,
+        unit: &Task,
+        left: &str,
+    ) -> Result<Restacked, CaptainError> {
         let default = self.default_branch(repo).await;
         let onto = format!("refs/remotes/origin/{default}");
         let opts = GitOptions {
@@ -50,8 +62,7 @@ impl Worktrees {
             return Ok(Restacked::Done);
         }
         let old = self.g(repo, &["rev-parse", &full]).await?;
-        let left = format!("refs/heads/{}", branch_of(&lower.id));
-        let fork = self.g(repo, &["merge-base", &old, &left]).await?;
+        let fork = self.g(repo, &["merge-base", &old, left]).await?;
         let shared = self.g(repo, &["merge-base", &old, &onto]).await?;
         // Once restacked, what it shares with the default branch is newer than where it left the
         // lower one: from then on an ordinary merge is right.

@@ -100,7 +100,19 @@ function pr(
     const found = state.prs.filter(
       (p) => p.repo === repo && p.headRef === head && (wanted === 'ALL' || p.state === wanted),
     );
-    process.stdout.write(JSON.stringify(found.map((p) => ({ url: url(p.number) }))));
+    const fields = (flag(args, '--json') ?? '').split(',');
+    const shown = found
+      .sort((a, b) => b.number - a.number)
+      .map((p) => ({
+        number: p.number,
+        url: url(p.number),
+        state: p.state,
+        headRefOid: p.headSha,
+        baseRefName: p.baseRef,
+        isCrossRepository: false,
+      }))
+      .map((p) => Object.fromEntries(Object.entries(p).filter(([k]) => fields.includes(k))));
+    process.stdout.write(JSON.stringify(shown));
     return 0;
   }
   if (args[1] === 'create' && head !== undefined) {
@@ -110,6 +122,7 @@ function pr(
       repo,
       number,
       headRef: head,
+      baseRef: flag(args, '--base'),
       draft: args.includes('--draft'),
       title: flag(args, '--title'),
     });

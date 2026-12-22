@@ -15,6 +15,7 @@ export const FakePrSchema = z.object({
   state: z.enum(['OPEN', 'MERGED', 'CLOSED']).default('OPEN'),
   headSha: z.string().default('0000000aaaa'),
   headRef: z.string().default('feature'),
+  baseRef: z.string().default('main'),
   draft: z.boolean().default(false),
   title: z.string().optional(),
   checks: z.string().nullable().default(null),
