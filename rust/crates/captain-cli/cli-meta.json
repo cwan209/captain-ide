@@ -1,5 +1,5 @@
 {
-  "protocol": "1.42.0",
+  "protocol": "1.43.0",
   "methods": {
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",

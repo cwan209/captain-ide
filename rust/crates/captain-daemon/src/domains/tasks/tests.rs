@@ -42,6 +42,28 @@ async fn create_needs_a_place_to_run() {
 }
 
 #[tokio::test]
+async fn a_tree_gives_the_start_of_long_texts_when_asked() {
+    let h = Harness::new(true).await;
+    let long = "日志".repeat(1000);
+    h.ok("task.create", json!({"title": "long", "brief": long}))
+        .await;
+    h.ok(
+        "task.create",
+        json!({"title": "short", "brief": "日志", "acceptance": "ok"}),
+    )
+    .await;
+    let t = h.ok("task.tree", json!({"maxText": 3})).await;
+    assert_eq!(t["nodes"][0]["brief"], "日志日");
+    assert_eq!(t["nodes"][0]["textCut"], true);
+    assert_eq!(t["nodes"][1]["brief"], "日志");
+    assert_eq!(t["nodes"][1].get("textCut"), None);
+    // An app from before 1.43.0 does not ask and must get all of it: it saves what it shows.
+    let t = h.ok("task.tree", json!({})).await;
+    assert_eq!(t["nodes"][0]["brief"], long);
+    assert_eq!(t["nodes"][0].get("textCut"), None);
+}
+
+#[tokio::test]
 async fn captain_plans_drafts_and_leaders_cannot_approve_their_own() {
     let h = Harness::new(true).await;
     let captain = h.agent(RunRole::Captain, None);

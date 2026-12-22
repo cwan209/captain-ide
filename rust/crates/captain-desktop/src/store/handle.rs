@@ -13,7 +13,7 @@ use gpui_kit::{App, AppContext as _, Context, EventEmitter, Task};
 use serde_json::{Value, json};
 
 use super::live::{Live, RUNS_PAGE, Reply};
-use super::model::{Data, Run};
+use super::model::{Data, Node, Run};
 use crate::t;
 
 /// Emitted after `data` changed (also notifies observers).
@@ -46,6 +46,10 @@ pub struct Store {
     data: Data,
     /// Tasks whose own runs were read ([`Store::load_runs`]), and the count of run events then.
     runs_read: HashMap<String, u64>,
+    /// The version of each task whose whole text is being read or was, and what came
+    /// ([`Store::load_text`]).
+    texts_read: HashMap<String, u64>,
+    texts: HashMap<String, Node>,
     backend: Backend,
     _pump: Task<()>,
 }
@@ -75,6 +79,8 @@ impl Store {
         Self {
             data: Data::default(),
             runs_read: HashMap::new(),
+            texts_read: HashMap::new(),
+            texts: HashMap::new(),
             backend: Backend::Live(live),
             _pump: pump,
         }
@@ -87,6 +93,8 @@ impl Store {
         Self {
             data,
             runs_read: HashMap::new(),
+            texts_read: HashMap::new(),
+            texts: HashMap::new(),
             backend: Backend::Fake(Rc::default()),
             _pump: Task::ready(()),
         }
@@ -138,8 +146,54 @@ impl Store {
         .detach();
     }
 
+    /// The task with its whole brief and acceptance; the list may hold only their start.
+    pub fn read_task(&self, id: &str, cx: &App) -> Task<Result<Node, CaptainError>> {
+        #[derive(serde::Deserialize)]
+        struct Got {
+            task: Node,
+        }
+        let reply = self.call("task.get", &json!({"id": id}), &CallOptions::default(), cx);
+        cx.background_spawn(async move {
+            serde_json::from_value::<Got>(reply.await?)
+                .map(|g| g.task)
+                .map_err(|e| CaptainError::new(ErrorCode::Internal, format!("task.get: {e}")))
+        })
+    }
+
+    /// Reads the whole texts of `task` for its page when the list holds only their start.
+    pub fn load_text(&mut self, task: &str, cx: &mut Context<Self>) {
+        let Some(version) = self
+            .data
+            .node(task)
+            .filter(|n| n.text_cut)
+            .map(|n| n.version)
+        else {
+            return;
+        };
+        if self.texts_read.get(task) == Some(&version) {
+            return;
+        }
+        self.texts_read.insert(task.to_owned(), version);
+        let reply = self.read_task(task, cx);
+        let task = task.to_owned();
+        cx.spawn(async move |this, cx| {
+            let got = reply.await;
+            let _ = this.update(cx, |s, cx| {
+                let Ok(node) = got else {
+                    // Read again at the next change.
+                    s.texts_read.remove(&task);
+                    return;
+                };
+                s.texts.insert(task, node);
+                s.set_data(s.data.clone(), cx);
+            });
+        })
+        .detach();
+    }
+
     pub fn set_data(&mut self, mut data: Data, cx: &mut Context<Self>) {
         data.keep_runs(&self.data, &self.runs_read);
+        data.fill_texts(&self.texts);
         if data != self.data {
             self.data = data;
             cx.emit(Changed);
