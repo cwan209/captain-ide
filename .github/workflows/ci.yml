@@ -31,8 +31,8 @@ concurrency:
 # - macOS: nowhere here. Luke 12/22: GitHub had no macOS runner for hours, so macOS builds and tests
 #   run on the Mac mini (scripts/mac/check.ts). A PR that needs it (captain-desktop, a
 #   `target_os = "macos"` file, a Cargo manifest or the lockfile) gets the commit status `mac-mini`,
-#   pending until that check reports; every other PR gets it green. Branch protection does not name
-#   that status, so `checks` fails until it is green, and check.ts runs `checks` again after a pass.
+#   pending until that check reports; every other PR gets it green. Branch protection requires that
+#   status, so a PR that only waits for the Mac shows as pending, and red means something failed.
 # - main (push or the cron), at most once an hour and only when main moved: the heavy set,
 #   blackbox-rust (without the TUI cases) and `rust`. A red run opens (or
 #   comments on) the issue labelled ci-hourly with the commit range since the last green heavy run;
@@ -50,7 +50,6 @@ jobs:
     #   docs/ or design/ (.prettierignore, eslint.config.js). Unreadable file list: true.
     # - heavy: the hourly set (see the top of this file).
     # - rust: whether `rust` runs.
-    # - mac: whether the PR needs the check on the Mac mini.
     # - last_green: head of the last green heavy run, for the range a red run reports.
     runs-on: ubuntu-latest
     permissions:
@@ -63,7 +62,6 @@ jobs:
       heavy: ${{ steps.filter.outputs.heavy }}
       rust: ${{ steps.filter.outputs.rust }}
       last_green: ${{ steps.filter.outputs.last_green }}
-      mac: ${{ steps.filter.outputs.mac }}
     steps:
       - if: github.event_name == 'pull_request'
         uses: actions/checkout@v4
@@ -75,19 +73,26 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           SHA: ${{ github.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
           out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; echo "$1=$2"; }
-          # The PR's `mac-mini` status, unless the check on the Mac already reported on this commit. A
-          # fork's token cannot write one, and a fork is never checked there: not an error.
+          # The PR's `mac-mini` status, unless the check on the Mac already reported on this commit. It is
+          # required, so a PR left without one waits forever: fail instead, a re-run writes it. A fork's
+          # token cannot write one; whoever merges the fork's PR decides about it by hand.
           mac_status() {
-            [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD/status" --jq '[.statuses[] | select(.context == "mac-mini")] | length')" = 0 ] || return 0
-            gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD" -f context=mac-mini -f state="$1" -f description="$2" >/dev/null \
-              || echo "::warning::could not write the mac-mini status"
+            local reported
+            if reported=$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD/status" --jq '[.statuses[] | select(.context == "mac-mini")] | length'); then
+              [ "$reported" = 0 ] || return 0
+              if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$HEAD" -f context=mac-mini -f state="$1" -f description="$2" >/dev/null; then return 0; fi
+            fi
+            if [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then echo "::warning::a fork's PR gets no mac-mini status"; return 0; fi
+            echo "::error::could not write the mac-mini status: run this job again"
+            return 1
           }
           if [ "$EVENT" = pull_request ]; then
             out heavy false; out rust true
             if ! files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[].filename'); then
-              out ts true; out mac true; mac_status pending "run scripts/mac/check.ts $PR on the Mac mini before merging"; exit 0
+              out ts true; mac_status pending "run scripts/mac/check.ts $PR on the Mac mini before merging"; exit 0
             fi
             count=$(printf '%s\n' "$files" | grep -c . || true)
             other=$(printf '%s\n' "$files" | grep -vcE '^(rust|docs|design)/' || true)
@@ -103,7 +108,6 @@ jobs:
               esac
             done <<< "$files"
             [ "$count" -ge 3000 ] && mac=true
-            out mac "$mac"
             if [ "$mac" = true ]; then
               mac_status pending "run scripts/mac/check.ts $PR on the Mac mini before merging"
             else
@@ -201,30 +205,14 @@ jobs:
           fi
 
   checks:
-    # The required check: every static and unit job above passed or was skipped as unaffected, and so
-    # did the check on the Mac mini, if the PR needs it.
+    # The required check: every static and unit job above passed or was skipped as unaffected.
     needs: [changes, lint, static-unit, protocol-snapshots]
     if: always() && (github.event_name == 'pull_request' || needs.changes.outputs.ts == 'true')
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      statuses: read
     steps:
       - env:
           NEEDS: ${{ toJSON(needs) }}
         run: node -e "$GATE"
-      # Failing rather than waiting: a job that waits an hour for the Mac holds a runner.
-      - if: needs.changes.outputs.mac == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD/status" --jq '[.statuses[] | select(.context == "mac-mini") | .state][0] // "missing"')
-          echo "mac-mini: $state"
-          if [ "$state" != success ]; then
-            echo "::error::Nothing to fix here if mac-mini is pending: this PR waits for the check on the Mac mini, which runs this job again when it passes."
-            exit 1
-          fi
     env:
       GATE: |
         const needs = JSON.parse(process.env.NEEDS);
