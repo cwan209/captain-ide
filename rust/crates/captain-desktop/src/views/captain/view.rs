@@ -9,8 +9,8 @@ use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Entity, ExternalPaths, Focusable as _, ScrollEvent, ScrollHandle, SharedString,
-    Subscription, Task, TestSupportExt as _, Window, div, px,
+    AnyElement, Entity, ExternalPaths, FocusHandle, Focusable as _, ScrollEvent, ScrollHandle,
+    SharedString, Subscription, Task, TestSupportExt as _, Window, div, px,
 };
 use serde_json::json;
 use std::sync::Arc;
@@ -103,11 +103,21 @@ impl CaptainPanel {
                 ))
         });
         let subs = vec![
-            cx.observe(&store, |this, store, cx| {
+            cx.observe_in(&store, window, |this, store, window, cx| {
                 if chat::reports_working(store.read(cx).data()) {
                     this.sent_at = None;
                 }
+                let typing = this
+                    .pane
+                    .as_ref()
+                    .is_some_and(|(_, p)| p.read(cx).focus_handle().contains_focused(window, cx));
                 this.sync_pane(cx);
+                // The terminal being typed in may have gone with its run, or under the trust
+                // card: the keys follow what took its place instead of going nowhere.
+                let shown = this.shown_pane(cx);
+                if typing && !shown.is_some_and(|p| p.contains_focused(window, cx)) {
+                    this.focus(window, cx);
+                }
                 this.sync_chat(cx);
                 cx.notify();
             }),
@@ -171,16 +181,32 @@ impl CaptainPanel {
         }
     }
 
-    /// Shows the terminal or the conversation, ready to type in. With no terminal on screen (no
-    /// Captain running, or the trust card in its place) the input box gets the keys.
+    /// Shows the terminal or the conversation, ready to type in.
     fn show(&mut self, terminal: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.terminal = terminal;
+        self.focus(window, cx);
+        cx.notify();
+    }
+
+    /// The terminal when it is on screen: not with no Captain running, nor with the trust card in
+    /// its place.
+    fn shown_pane(&self, cx: &Context<Self>) -> Option<FocusHandle> {
         let held = trust::trust_ask(self.store.read(cx).data()).is_some();
-        let focus = match &self.pane {
-            Some((_, pane)) if terminal && !held => pane.read(cx).focus_handle().clone(),
-            _ => self.input.read(cx).focus_handle(cx),
-        };
-        window.focus(&focus, cx);
+        let (_, pane) = self.pane.as_ref().filter(|_| self.terminal && !held)?;
+        Some(pane.read(cx).focus_handle().clone())
+    }
+
+    /// The keys go to the terminal when it is on screen, else to the input box.
+    fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let to = self
+            .shown_pane(cx)
+            .unwrap_or_else(|| self.input.read(cx).focus_handle(cx));
+        window.focus(&to, cx);
+    }
+
+    /// A terminal supplied by the owner for `run`: a fake store has no daemon to attach to.
+    pub fn put_pane(&mut self, run: String, pane: Entity<TermPane>, cx: &mut Context<Self>) {
+        self.pane = Some((run, pane));
         cx.notify();
     }
 
@@ -396,6 +422,7 @@ impl CaptainPanel {
         if self.pane.as_ref().map(|(r, _)| r) == run.as_ref() {
             return;
         }
+        self.pane = None;
         // No daemon behind a fake store (tests): no terminal to attach.
         if !self.store.read(cx).is_live() {
             return;
