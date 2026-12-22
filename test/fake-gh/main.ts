@@ -115,6 +115,8 @@ function pr(
     process.stdout.write(`${url(number)}\n`);
     return 0;
   }
+  // `pr edit <url> --base <branch>`: recorded in the calls, which is what the tests look at.
+  if (args[1] === 'edit' && flag(args, '--base') !== undefined) return 0;
   process.stderr.write(`fake gh: unsupported command: ${args.join(' ')}\n`);
   return 1;
 }
