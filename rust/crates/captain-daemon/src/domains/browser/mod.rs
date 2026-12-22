@@ -51,6 +51,9 @@ pub struct BrowserConfig {
     pub idle_minutes: Option<f64>,
 }
 
+/// How long a Chrome without tabs keeps its place when another tree needs one.
+const SPARE_AFTER: Duration = Duration::from_secs(15);
+
 const fn headed_default() -> bool {
     true
 }
@@ -443,6 +446,19 @@ impl Browser {
         let cfg = self.opts.config();
         let max = cfg.max_running.unwrap_or(3).max(1);
         if map.len() >= max {
+            // Finished tasks close their tabs but their Chrome stays for the idle time: it gives its
+            // place up (its profile stays). Not one just started, whose first tab is on its way.
+            let spare = map
+                .iter()
+                .filter(|(_, s)| s.tabs().is_empty() && s.idle_for() > SPARE_AFTER)
+                .max_by_key(|(_, s)| s.idle_for())
+                .map(|(root, _)| root.clone());
+            if let Some(s) = spare.and_then(|root| map.remove(&root)) {
+                tracing::info!(root = %s.root, "closing a browser without tabs to make room");
+                s.stop().await;
+            }
+        }
+        if map.len() >= max {
             let trees: Vec<&str> = map.keys().map(String::as_str).collect();
             return Err(err(
                 ErrorCode::Conflict,
@@ -582,7 +598,7 @@ impl Browser {
             );
         }
         let run_id = call.caller.run.as_ref().map(|r| r.id.clone());
-        let tab = s.new_tab(run_id).await?;
+        let tab = s.new_tab(run_id, !is_agent(call)).await?;
         if is_agent(call) {
             s.mark_agent_action();
         }

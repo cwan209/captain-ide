@@ -189,8 +189,9 @@ impl Session {
                 last_used: Instant::now(),
                 agent_acted: None,
                 claims: HashMap::new(),
-                fresh: true,
-                startup_blank: true,
+                // With a window, Chrome starts without any tab (`--no-startup-window`).
+                fresh: !spec.headed,
+                startup_blank: !spec.headed,
             }),
             ports: spec.ports,
             changed: Notify::new(),
@@ -344,12 +345,20 @@ impl Session {
         self.lock().tabs.contains_key(id)
     }
 
-    /// A new tab on about:blank; the caller navigates it.
-    pub async fn new_tab(&self, run_id: Option<String>) -> Result<TabInfo, CaptainError> {
-        let created = self
-            .cdp
-            .call("Target.createTarget", json!({ "url": "about:blank" }), None)
-            .await?;
+    /// A new tab on about:blank; the caller navigates it. With `front` its window comes forward: only
+    /// for the person, since on macOS every page an agent opened took their keyboard focus and kept
+    /// it (Mac mini 12/22). An agent's first page still gets a window of its own, so it can be seen.
+    pub async fn new_tab(
+        &self,
+        run_id: Option<String>,
+        front: bool,
+    ) -> Result<TabInfo, CaptainError> {
+        let mut params = json!({ "url": "about:blank" });
+        if self.headed {
+            params["newWindow"] = json!(self.lock().tabs.is_empty());
+            params["background"] = json!(!front);
+        }
+        let created = self.cdp.call("Target.createTarget", params, None).await?;
         let target = created
             .get("targetId")
             .and_then(Value::as_str)
@@ -915,18 +924,7 @@ impl Session {
                     .await;
                 return;
             }
-            if matches!(kind.as_str(), "page" | "iframe") {
-                let _ = cdp
-                    .call(
-                        "Target.setAutoAttach",
-                        json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true }),
-                        s,
-                    )
-                    .await;
-                let _ = cdp.call("Page.enable", json!({}), s).await;
-                let _ = cdp.call("Runtime.enable", json!({}), s).await;
-                let _ = cdp.call("Log.enable", json!({}), s).await;
-            }
+            prepare_page(cdp, &kind, me.headed, s).await;
             if kind == "page" {
                 let late_startup_blank = me.take_late_startup_blank(&ti, &target);
                 if late_startup_blank {
@@ -1176,6 +1174,24 @@ fn console_line(method: &str, p: &Value) -> Option<(String, String)> {
             Some((level, text))
         }
         _ => None,
+    }
+}
+
+/// What a paused page or iframe gets before it runs.
+async fn prepare_page(cdp: &Cdp, kind: &str, headed: bool, s: Option<&str>) {
+    if !matches!(kind, "page" | "iframe") {
+        return;
+    }
+    let attach = json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true });
+    let _ = cdp.call("Target.setAutoAttach", attach, s).await;
+    for domain in ["Page.enable", "Runtime.enable", "Log.enable"] {
+        let _ = cdp.call(domain, json!({}), s).await;
+    }
+    if kind == "page" && headed {
+        // A tab behind another one, or a window without focus, still draws and takes input at full
+        // speed: a click in a background tab took 5 s (Mac mini 12/22).
+        let on = json!({ "enabled": true });
+        let _ = cdp.call("Emulation.setFocusEmulationEnabled", on, s).await;
     }
 }
 
