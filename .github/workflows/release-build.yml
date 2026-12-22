@@ -44,9 +44,21 @@ jobs:
       actions: read
       issues: write
 
+  desktop:
+    # The desktop app's macOS UI, screenshot and driver tests, which ci.yml leaves to desktop.yml.
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/desktop.yml
+    permissions:
+      # desktop.yml's screenshot step asks for it; that step runs on PRs only.
+      contents: write
+
   build:
-    needs: full-ci
-    if: ${{ !failure() && !cancelled() }}
+    needs: [full-ci, desktop]
+    # Both must have succeeded (they are skipped on a PR). failure() is false for a called workflow that
+    # ended cancelled, which is what a macOS job GitHub found no runner for does.
+    if: >-
+      ${{ !cancelled() && (github.event_name == 'pull_request'
+      || (needs.full-ci.result == 'success' && needs.desktop.result == 'success')) }}
     strategy:
       fail-fast: false
       matrix:
