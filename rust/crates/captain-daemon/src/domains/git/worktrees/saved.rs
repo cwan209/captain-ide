@@ -52,6 +52,10 @@ impl Worktrees {
             let Some(w) = state.live.iter().find(|w| w.path == d.path) else {
                 continue;
             };
+            if d.unpushed {
+                unsaveable.push(d.clone());
+                continue;
+            }
             match self.snapshot(Path::new(&d.path), KEPT).await? {
                 Snapshot::Commit(sha) => snaps.push((w, sha)),
                 Snapshot::Unsaveable => unsaveable.push(d.clone()),
@@ -132,6 +136,7 @@ impl Worktrees {
                 .filter(|f| !f.is_empty())
                 .map(str::to_owned)
                 .collect(),
+            unpushed: false,
         }))
     }
 

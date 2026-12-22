@@ -84,6 +84,9 @@ pub struct DirtyDir {
     pub title: String,
     pub path: String,
     pub files: Vec<String>,
+    /// Some of it is commits of a submodule that are nowhere else: no commit here can hold them.
+    #[serde(skip)]
+    pub unpushed: bool,
 }
 
 /// What a subtree's worktrees look like before an archive or delete (§5.9 preview).
@@ -652,6 +655,7 @@ mod saved;
 mod scan;
 mod state;
 mod stray;
+mod submodules;
 
 pub use artifacts::ARTIFACTS;
 pub use language::{NOT_CHINESE_REPO, has_han};

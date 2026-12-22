@@ -312,7 +312,8 @@ impl<'a> Look<'a> {
                 .iter()
                 .any(|r| r.role == RunRole::Leader)
         });
-        if last.state == RunState::Killed && !led {
+        let restarted = || self.c.reopened_since_run(&t.id, &last.id);
+        if last.state == RunState::Killed && !led && !restarted()? {
             return Ok(None);
         }
         if !subtask {

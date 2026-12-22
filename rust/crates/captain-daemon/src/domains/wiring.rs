@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use super::asks::Asks;
 use super::code::Code;
+use super::code_comments::CodeComments;
 use super::git::integration::Integration;
 use super::git::ship::ShipTrees;
 use super::git::worktrees::{IntegrationMode, WorktreeDeps, Worktrees};
@@ -48,6 +49,7 @@ pub struct TaskDomains {
     pub leader_questions: Arc<LeaderQuestions>,
     pub worker_handover: Arc<WorkerHandover>,
     pub code: Arc<Code>,
+    pub code_comments: Arc<CodeComments>,
     pub reply_style: Arc<ReplyStylePolicy>,
     pub trial_picks: Arc<TrialPicks>,
     pub trials: Arc<Trials>,
@@ -118,6 +120,7 @@ impl TaskDomains {
         let leader_questions = LeaderQuestions::new(Arc::clone(rt), Arc::clone(store));
         let worker_handover = WorkerHandover::new(Arc::clone(rt), Arc::clone(store));
         let code = Code::new(Arc::clone(store), Arc::clone(&worktrees));
+        let code_comments = CodeComments::new(Arc::clone(rt), Arc::clone(store));
         let reply_style = ReplyStylePolicy::new(Arc::clone(rt), Arc::clone(store));
         let trial_picks = TrialPicks::new(
             Arc::clone(rt),
@@ -150,6 +153,7 @@ impl TaskDomains {
             leader_questions,
             worker_handover,
             code,
+            code_comments,
             reply_style,
             trial_picks,
             trials,
@@ -179,6 +183,7 @@ impl TaskDomains {
             Arc::clone(&self.leader_questions) as Arc<dyn Domain>,
             Arc::clone(&self.worker_handover) as Arc<dyn Domain>,
             Arc::clone(&self.code) as Arc<dyn Domain>,
+            Arc::clone(&self.code_comments) as Arc<dyn Domain>,
             Arc::clone(&self.reply_style) as Arc<dyn Domain>,
             Arc::clone(&self.trial_picks) as Arc<dyn Domain>,
             Arc::clone(&self.trials) as Arc<dyn Domain>,

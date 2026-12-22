@@ -1,5 +1,5 @@
 {
-  "protocol": "1.41.0",
+  "protocol": "1.42.0",
   "methods": {
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
@@ -341,6 +341,13 @@
       "summary": "Mark a thread resolved (it stays readable). Say what you changed in a reply first.",
       "examples": [
         "capi comment resolve ct_4e1a"
+      ],
+      "hidden": false
+    },
+    "comment.review": {
+      "summary": "Comment on lines of a task's diff. The comments go to the agent that does the task as one message; a finished task is reopened for it.",
+      "examples": [
+        "capi comment review t_9c1d --comments '[{\"path\":\"src/a.rs\",\"side\":\"new\",\"line\":12,\"endLine\":12,\"quote\":\"let n = 3;\",\"body\":\"why 3?\"}]'"
       ],
       "hidden": false
     },

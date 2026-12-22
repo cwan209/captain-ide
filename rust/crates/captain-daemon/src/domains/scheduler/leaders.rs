@@ -334,9 +334,9 @@ impl Leaders {
                 continue;
             };
             if !is_alive {
-                // A person reopened the finished tree, or work in it (#254), or resumed a paused one
-                // (#663): it needs its leader
-                // again to merge and verify. Once per reopen: the new leader is newer than it.
+                // A person reopened the finished tree, or work in it (#254), resumed a paused one
+                // (#663) or restored an archived one (D16): it needs its leader again to merge and
+                // verify. Once per reopen: the new leader is newer than it.
                 if root.task.intent == TaskIntent::Todo
                     && root.task.phase == TaskPhase::Approved
                     && !open.is_empty()
@@ -347,9 +347,20 @@ impl Leaders {
                 {
                     self.start(
                         root,
-                        Some("## Reopened\n\nThis task was finished or paused, and the person set it back to todo: work in it is to be done again. Its open subtasks are started for you; merge and verify as before.".to_owned()),
+                        Some("## Reopened\n\nThis task was finished, paused or archived, and the person took it up again: work in it is to be done again. Its open subtasks are started for you; merge and verify as before.".to_owned()),
                     )
                     .await;
+                } else if root.task.intent == TaskIntent::Todo
+                    && open.is_empty()
+                    && self.verify.is_some()
+                    && self
+                        .store
+                        .query(|c| c.restored_since_run(&root.task.id, &leader.id))?
+                    && self.lock().told_done.insert(root.task.id.clone())
+                {
+                    // Its last subtask finished while the archive stopped its leader (D16): only
+                    // the check is left, which needs none.
+                    self.hand_over(root, &root.task.id).await;
                 }
                 continue;
             }

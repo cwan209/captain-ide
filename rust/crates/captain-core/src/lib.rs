@@ -33,7 +33,10 @@ pub use domains::asks::{AskListParams, AskTreesResult, CreateAskParams, Permissi
 pub use domains::browser::{BROWSER_EVENTS, BrowserRecordParams, BrowserRecorded};
 pub use domains::captain::{AddMessageParams, CaptainHistoryParams, CheckpointParams, Page};
 pub use domains::cleanup::{CleanupItem, CleanupItemKind, CleanupJob, CleanupResult, CleanupState};
-pub use domains::comments::{AddCommentParams, CommentListParams, locate as locate_quote};
+pub use domains::comments::{
+    AddCommentParams, CodeCommentInput, CommentListParams, ReviewParams, ReviewResult,
+    locate as locate_quote,
+};
 pub use domains::meta::DaemonStart;
 pub use domains::plans::{PlanView, plan_markdown};
 pub use domains::runs::{
