@@ -50,8 +50,8 @@ impl Render for NeedsYou {
             .gap_2()
             .overflow_y_scroll()
             .child(div().text_sm().text_color(Tone::Muted.hsla(cx)).child(tf!(
-                "等你处理 · {waiting} · ] 换下一张，按钮上的字母直接回答",
-                "Needs you · {waiting} · ] next card; the letter on a button answers directly"
+                "等你处理 · {waiting} · ] 换下一张，连按两次按钮的字母回答（鼠标停在按钮上能看到）",
+                "Needs you · {waiting} · ] next card; press a button's letter twice to answer (hover to see it)"
             )))
             .child(self.cards.clone())
     }
