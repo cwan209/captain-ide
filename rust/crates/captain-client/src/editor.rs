@@ -265,13 +265,23 @@ impl Editor {
         let Some(rel) = &t.file else {
             return vec![dir];
         };
-        let file = t.dir.join(rel).to_string_lossy().into_owned();
-        let at = |f: &str| t.line.map_or_else(|| f.to_owned(), |n| format!("{f}:{n}"));
-        match (self.goto, t.line) {
-            (Goto::Flag, _) => vec![dir, "-g".into(), at(&file)],
-            (Goto::Colon, _) => vec![dir, at(&file)],
-            (Goto::LineFlag, Some(n)) => vec![dir, "--line".into(), n.to_string(), file],
-            (Goto::LineFlag | Goto::None, _) => vec![dir, file],
+        let mut args = self.file_args(&t.dir.join(rel), t.line);
+        if self.goto != Goto::Open {
+            args.insert(0, dir);
+        }
+        args
+    }
+
+    /// The arguments that open one file without a project folder: one that is in no project.
+    #[must_use]
+    pub fn file_args(&self, file: &Path, line: Option<u32>) -> Vec<String> {
+        let file = file.to_string_lossy().into_owned();
+        let at = |f: &str| line.map_or_else(|| f.to_owned(), |n| format!("{f}:{n}"));
+        match (self.goto, line) {
+            (Goto::Flag, _) => vec!["-g".into(), at(&file)],
+            (Goto::Colon, _) => vec![at(&file)],
+            (Goto::LineFlag, Some(n)) => vec!["--line".into(), n.to_string(), file],
+            (Goto::LineFlag | Goto::None, _) => vec![file],
             (Goto::Open, _) => vec!["-t".into(), file],
         }
     }
@@ -288,8 +298,20 @@ impl Editor {
     /// # Errors
     /// The program could not be started.
     pub fn launch(&self, t: &Target) -> std::io::Result<()> {
+        self.start(&self.args(t))
+    }
+
+    /// [`Editor::launch`] for one file without a project folder.
+    ///
+    /// # Errors
+    /// The program could not be started.
+    pub fn launch_file(&self, file: &Path, line: Option<u32>) -> std::io::Result<()> {
+        self.start(&self.file_args(file, line))
+    }
+
+    fn start(&self, args: &[String]) -> std::io::Result<()> {
         let mut child = Command::new(&self.program)
-            .args(self.args(t))
+            .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
