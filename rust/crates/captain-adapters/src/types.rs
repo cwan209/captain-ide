@@ -408,6 +408,8 @@ pub enum ErrorKind {
     RateLimit,
     Api,
     Auth,
+    /// Claude does not know the model, or the account may not use it.
+    Model,
     /// The run hit its `--max-budget-usd` cap and stopped working (§21.4).
     Budget,
     Other,

@@ -122,6 +122,11 @@ export const ScriptSchema = z.strictObject({
    * messages back into it; Ctrl-U empties it. A `repeat` goes on after a stopped turn.
    */
   raw_keys: z.boolean().default(false),
+  /**
+   * Any other --model fails every turn as Claude does with a model it cannot use (Mac mini 12/22):
+   * the error is shown, StopFailure fires, and the session waits at its prompt.
+   */
+  known_models: z.array(z.string()).optional(),
   steps: z.array(StepSchema).default([]),
 });
 export type Script = z.infer<typeof ScriptSchema>;

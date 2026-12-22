@@ -114,8 +114,21 @@ impl Runs {
         body: String,
         request_id: Option<String>,
     ) {
+        self.ask_with(run_id, task_id, kind, body, request_id, Vec::new());
+    }
+
+    /// `options`: answers the card offers as buttons.
+    pub(super) fn ask_with(
+        &self,
+        run_id: &str,
+        task_id: Option<String>,
+        kind: AskKind,
+        body: String,
+        request_id: Option<String>,
+        options: Vec<String>,
+    ) {
         let p = CreateAskParams {
-            options: Vec::new(),
+            options,
             body,
             task_id,
             run_id: Some(run_id.to_owned()),

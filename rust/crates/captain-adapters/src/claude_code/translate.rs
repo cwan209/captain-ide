@@ -30,6 +30,9 @@ static API: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"(?i)api|5\d\
 static NETWORK_ACCESS: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?i)network access").ok());
 
+/// How Claude's terminal words a model it cannot use, whatever type the hook gives the error.
+const UNKNOWN_MODEL: &str = "issue with the selected model";
+
 fn matches(re: &LazyLock<Option<Regex>>, text: &str) -> bool {
     re.as_ref().is_some_and(|r| r.is_match(text))
 }
@@ -234,32 +237,7 @@ impl Translator {
                     background_work: background,
                 }]
             }
-            "StopFailure" => {
-                let error_type = o.opt_str("error_type").ok()?;
-                let message = match o.opt_str("message").ok()? {
-                    Some(m) => m.to_owned(),
-                    None => match o.0.get("error") {
-                        Some(Value::String(s)) => s.clone(),
-                        Some(v) => v.to_string(),
-                        None => "null".to_owned(),
-                    },
-                };
-                let text = format!("{} {message}", error_type.unwrap_or(""));
-                let kind = if matches(&RATE_LIMIT, &text) {
-                    ErrorKind::RateLimit
-                } else if matches(&AUTH, &text) {
-                    ErrorKind::Auth
-                } else if matches(&API, &text) {
-                    ErrorKind::Api
-                } else {
-                    ErrorKind::Other
-                };
-                vec![AgentEvent::Error {
-                    kind,
-                    message,
-                    retryable: matches!(kind, ErrorKind::RateLimit | ErrorKind::Api),
-                }]
-            }
+            "StopFailure" => vec![stop_failure(&o)?],
             "Interrupt" => vec![AgentEvent::Interrupted],
             "statusline" => statusline(&o)?,
             "Notification" => {
@@ -428,6 +406,56 @@ fn context_usage(c: &StreamContext) -> Vec<AgentEvent> {
         ctx_window: c.window,
         ctx_pct: pct,
     }]
+}
+
+/// A turn an API error ended. Claude names the error's type in `error` and puts what its terminal
+/// shows in `last_assistant_message`; `error_type` and `message` are what older versions sent.
+fn stop_failure(o: &Obj<'_>) -> Option<AgentEvent> {
+    let old_type = o.opt_str("error_type").ok()?;
+    let old_message = o.opt_str("message").ok()?;
+    let shown = o.opt_str("last_assistant_message").ok()?;
+    let details = o.0.get("error_details").and_then(Value::as_str);
+    let error = match o.0.get("error") {
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(v) => Some(v.to_string()),
+        None => None,
+    };
+    let message = [shown, old_message, details, error.as_deref()]
+        .into_iter()
+        .flatten()
+        .find(|m| !m.trim().is_empty())
+        .unwrap_or("null")
+        .to_owned();
+    let named = match error.as_deref().unwrap_or("") {
+        "rate_limit" => Some(ErrorKind::RateLimit),
+        "server_error" => Some(ErrorKind::Api),
+        "model_not_found" => Some(ErrorKind::Model),
+        "authentication_failed"
+        | "oauth_org_not_allowed"
+        | "account_on_hold"
+        | "billing_error"
+        | "cloud_credential_error" => Some(ErrorKind::Auth),
+        _ => None,
+    };
+    let text = format!("{} {message}", old_type.unwrap_or(""));
+    let kind = named.unwrap_or_else(|| {
+        if message.contains(UNKNOWN_MODEL) {
+            ErrorKind::Model
+        } else if matches(&RATE_LIMIT, &text) {
+            ErrorKind::RateLimit
+        } else if matches(&AUTH, &text) {
+            ErrorKind::Auth
+        } else if matches(&API, &text) {
+            ErrorKind::Api
+        } else {
+            ErrorKind::Other
+        }
+    });
+    Some(AgentEvent::Error {
+        kind,
+        message,
+        retryable: matches!(kind, ErrorKind::RateLimit | ErrorKind::Api),
+    })
 }
 
 /// statusLine input (spike §6). Cost is cumulative for the session.

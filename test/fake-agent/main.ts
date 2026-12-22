@@ -664,7 +664,8 @@ class FakeAgent {
         // An interactive session's prompt opens its first turn just as a headless first message
         // does: a script that branches must see it, not wait for a second message (v2 Captain).
         if (first && !this.headless) this.openInput = first;
-        await this.steps(this.script.steps);
+        if (this.badModel()) await this.refuseModel();
+        else await this.steps(this.script.steps);
         // Headless: every message gets a result, even when the script never says `stop`.
         if (this.headless && this.inTurn)
           await this.stop(this.script.reply.replaceAll('{input}', first?.text ?? ''));
@@ -677,7 +678,8 @@ class FakeAgent {
         try {
           this.out(this.script.prompt);
           const input = await this.nextInput();
-          if (input) await this.stop(this.script.reply.replaceAll('{input}', input.text));
+          if (input && this.badModel()) await this.refuseModel();
+          else if (input) await this.stop(this.script.reply.replaceAll('{input}', input.text));
         } catch (e) {
           if (!(e instanceof TurnInterrupted)) throw e;
         }
@@ -712,6 +714,20 @@ class FakeAgent {
       total_cost_usd: this.costUsd,
     });
     throw new TurnInterrupted();
+  }
+
+  private badModel(): boolean {
+    const known = this.script.known_models;
+    return known !== undefined && !known.includes(this.args.model ?? 'fake');
+  }
+
+  private async refuseModel(): Promise<void> {
+    const said = `There's an issue with the selected model (${String(this.args.model)}). It may not exist or you may not have access to it. Run /model to pick a different model.`;
+    this.say(said, 'end_turn');
+    this.status('idle');
+    await this.hook('StopFailure', { error: 'model_not_found', last_assistant_message: said });
+    this.inTurn = false;
+    this.openInput = null;
   }
 
   private async steps(steps: readonly Step[]): Promise<void> {

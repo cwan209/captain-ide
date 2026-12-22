@@ -18,15 +18,12 @@ use serde_json::Value;
 
 use super::leader_guide::leader_brief;
 use super::stuck::{clear_start_failure, raise_start_failure, start_blocked};
+use crate::domains::runs::ended_for_restart;
 use crate::domains::text::utf16_prefix;
 use crate::domains::verify::Verify;
 use crate::run_control::{StartRunRequest, StopOptions, short_id};
 use crate::runtime::Runtime;
 use crate::store::Store;
-
-/// The run's last signal when the daemon started it again at once (the workspace trust dialog):
-/// its end did not stop the worker's work.
-pub const RESTARTED_AT_TRUST: &str = "restarted:workspace_trust";
 
 fn finished(intent: TaskIntent) -> bool {
     matches!(intent, TaskIntent::Done | TaskIntent::Cancelled)
@@ -35,10 +32,6 @@ fn finished(intent: TaskIntent) -> bool {
 /// A run that holds or is about to hold a process.
 fn alive(r: &Run) -> bool {
     r.state == RunState::Queued || r.state.is_live()
-}
-
-fn ended_for_restart(r: &Run) -> bool {
-    r.state.is_terminal() && r.last_signal.as_deref() == Some(RESTARTED_AT_TRUST)
 }
 
 #[derive(Debug, Default)]
