@@ -7,6 +7,8 @@ pub mod diagram;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod diff_mode;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod draft;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod kept;
 #[cfg(test)]
 mod lang_scan;
