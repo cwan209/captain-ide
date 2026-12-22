@@ -5,11 +5,11 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 
-use crate::backup::{BackupInfo, backup_before_migrate};
+use crate::backup::{BackupInfo, backup_before_migrate, prune_premigrate};
 use crate::error::{ErrorExt, OrInternal, err, internal};
 use crate::sql::Obj;
 use crate::{Core, Result};
-use captain_protocol::ErrorCode;
+use captain_protocol::{CaptainError, ErrorCode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Migration {
@@ -113,6 +113,35 @@ fn restore_steps(db: Option<&str>, backups: &Path) -> String {
     )
 }
 
+/// The daemon is restarted after this error and would copy the database again each time, so the
+/// copy just taken goes when it holds nothing the database itself does not: the failed migration
+/// was rolled back. One that got part of the way keeps its copy, the only one of the old schema.
+fn migration_failed(
+    conn: &Connection,
+    copy: &BackupInfo,
+    from: i64,
+    to: i64,
+    e: &CaptainError,
+) -> CaptainError {
+    let now = schema_version(conn).ok();
+    let kept = if now == Some(from) {
+        let _ = std::fs::remove_file(&copy.path);
+        format!("the database is unchanged (v{from})")
+    } else {
+        format!("the database from before is in \"{}\"", copy.path.display())
+    };
+    err(
+        e.code(),
+        format!(
+            "upgrading the database from v{from} to v{to} failed: {}",
+            e.body.message
+        ),
+    )
+    .hint(format!(
+        "{kept}; install the version you had before with capi upgrade --version <tag> --allow-downgrade"
+    ))
+}
+
 /// Only the user reads the database: it holds every task, message and secret reference.
 fn private_file(path: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
@@ -167,7 +196,7 @@ impl Core {
             && from < latest
         {
             let now = opts.now.clone().unwrap_or_else(crate::now_iso);
-            backup = Some(backup_before_migrate(&conn, dir, from, &now, None)?);
+            backup = Some(backup_before_migrate(&conn, dir, from, &now)?);
         }
         if let Err(e) = migrate(&mut conn, migrations) {
             if e.code() == ErrorCode::VersionMismatch
@@ -176,7 +205,13 @@ impl Core {
                 return Err(err(ErrorCode::VersionMismatch, e.body.message)
                     .hint(restore_steps(conn.path(), dir)));
             }
+            if let Some(b) = &backup {
+                return Err(migration_failed(&conn, b, from, latest, &e));
+            }
             return Err(e);
+        }
+        if let (Some(dir), Some(_)) = (&opts.backups_dir, &backup) {
+            prune_premigrate(dir);
         }
         Ok((Self::with_conn(conn), backup))
     }

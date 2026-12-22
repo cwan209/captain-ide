@@ -863,7 +863,8 @@ CREATE VIRTUAL TABLE wiki_fts USING fts5(title, body, content='wiki_pages');
   之后每小时检查一次：最新一份比间隔（默认 1440 分钟，`CAPTAIN_DB_BACKUP_EVERY_MIN`）旧或没有就备份。不用 24 小时的定时器，
   因为笔记本睡眠会让它漂移，每天重启的 daemon 也永远等不到。`CAPTAIN_DB_BACKUP=0` 关掉定时（测试模式默认关，`=1` 打开）。
 - 迁移前备份 `captain-v<原 schema 版本>-premigrate-<时间>.db`（§7.2 第 1 步）：只在已有数据库（`user_version > 0`）
-  有待执行的迁移时做。此时没有别的事在跑，所以用同步的 `VACUUM INTO`，同样校验后 rename；只留最新 3 份。
+  有待执行的迁移时做。此时没有别的事在跑，所以用同步的 `VACUUM INTO`，同样校验后 rename；迁移成功后只留最新 3 份。迁移失败时不清理旧备份，
+  数据库没变就把刚做的这份删掉：launchd 会反复重启，否则几次失败就把更早的备份全挤掉。
 - 方法：`db.backup`（`capi db backup`，只有用户能调：agent 连发几次就能把旧备份全挤掉）立刻备份，返回路径、大小、时间和被删掉的旧文件；
   `db.backups`（`capi db backups`，用户和 Captain 可读）列出备份和定时设置。`capi doctor` 显示最新每日备份的年龄，超过两个间隔就警告。
 - **恢复（手动，不做命令）**：恢复会丢掉备份之后的所有事件，必须是人有意为之。

@@ -192,6 +192,56 @@ fn closing_leaves_everything_in_the_database_file() {
 }
 
 #[test]
+fn retried_failing_migrations_keep_the_older_backups() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("captain.db");
+    let backups = dir.path().join("backups");
+    let latest = MIGRATIONS.last().unwrap().version;
+    let before = OpenOptions {
+        migrations: Some(&MIGRATIONS[..MIGRATIONS.len() - 1]),
+        ..OpenOptions::default()
+    };
+    Core::open(&path, &before).unwrap().0.close().unwrap();
+    // The last migration adds this column: it fails until the column is gone.
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch("ALTER TABLE tasks ADD COLUMN pr_per_subtask INTEGER")
+        .unwrap();
+    fs::create_dir(&backups).unwrap();
+    let old = [15, 16, 17].map(|v| format!("captain-v{v}-premigrate-20261201T0000{v}Z.db"));
+    for name in &old {
+        fs::write(backups.join(name), b"an older copy").unwrap();
+    }
+    let list = || {
+        let mut names: Vec<String> = fs::read_dir(&backups)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    };
+    let at = |second: u32| OpenOptions {
+        backups_dir: Some(backups.clone()),
+        now: Some(format!("2026-12-22T00:00:{second:02}.000Z")),
+        ..OpenOptions::default()
+    };
+    for second in 0..4 {
+        let e = Core::open(&path, &at(second)).unwrap_err();
+        assert!(
+            e.body.message.contains(&format!("to v{latest} failed")),
+            "{e:?}"
+        );
+        assert!(e.body.hint.unwrap().contains("unchanged"));
+        assert_eq!(list(), old);
+    }
+    conn.execute_batch("ALTER TABLE tasks DROP COLUMN pr_per_subtask")
+        .unwrap();
+    Core::open(&path, &at(5)).unwrap();
+    let names = list();
+    assert_eq!(names.len(), 3, "{names:?}");
+    assert!(!names.contains(&old[0]), "{names:?}");
+}
+
+#[test]
 fn database_files_are_private() {
     use std::os::unix::fs::PermissionsExt as _;
     let dir = tempfile::tempdir().unwrap();
