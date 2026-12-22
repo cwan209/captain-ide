@@ -122,22 +122,13 @@ pub struct Card {
     pub resolved: bool,
     /// Its text is gone from the plan: listed last, not highlighted.
     pub orphaned: bool,
-    /// On a subtask, whose words are in the task table.
-    pub in_table: bool,
-    /// The person wrote in it.
-    pub mine: bool,
+    /// Not to sit under any words: they are gone, or it is settled and was never the person's (what
+    /// the plan check and the leader sorted out stood between the tasks and the risks). Settled ones
+    /// of the person's stay: the writer answers and settles in one go, and the answer went to the
+    /// end of the page (Mac mini 12/23).
+    pub loose: bool,
     /// Where it sits in PLAN.md now, to highlight and to scroll to.
     pub range: Option<Range<usize>>,
-}
-
-impl Card {
-    /// Its words are gone, so it can't sit under them, or it is settled and was never the person's:
-    /// what the plan check and the leader sorted out stood between the tasks and the risks. A settled one stays there: its writer answers
-    /// and settles it in one go, and the answer went to the end of the page (Mac mini 12/23).
-    #[must_use]
-    pub fn is_loose(&self) -> bool {
-        self.range.is_none() && !self.in_table || self.resolved && !self.mine
-    }
 }
 
 /// Every thread, open ones first: settled ones above them hid what is left to do (12/22). Then in
@@ -195,8 +186,8 @@ pub fn cards(d: &PlanData) -> Vec<Card> {
                     .collect(),
                 resolved: t.resolved(),
                 orphaned: range.is_none() && row.is_none() && !t.resolved(),
-                in_table: row.is_some(),
-                mine: t.comments.iter().any(|c| c.author == "user"),
+                loose: range.is_none() && row.is_none()
+                    || t.resolved() && !t.comments.iter().any(|c| c.author == "user"),
                 range,
             }
         })

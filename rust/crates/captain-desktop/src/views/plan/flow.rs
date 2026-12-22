@@ -14,7 +14,6 @@ use gpui_kit::{
 
 use super::anchor::highlights;
 use super::document::Row;
-use super::model::Card;
 use super::page::PlanPage;
 use super::popover::Pop;
 use crate::t;
@@ -58,7 +57,7 @@ impl PlanPage {
             Some(parts) => self.part_rows(parts),
             None => self.text_rows(),
         };
-        if self.comments_inline() && self.talk.iter().any(Card::is_loose) {
+        if self.comments_inline() && self.talk.iter().any(|c| c.loose) {
             rows.push(Row::Talk);
         }
         rows
@@ -165,7 +164,7 @@ impl PlanPage {
         }
         self.under(
             |c| match (&c.range, row) {
-                _ if c.is_loose() => *row == Row::Talk,
+                _ if c.loose => *row == Row::Talk,
                 (Some(r), _) => self.doc.row_at(r.start) == Some(at),
                 (None, _) => *row == Row::Tasks,
             },
