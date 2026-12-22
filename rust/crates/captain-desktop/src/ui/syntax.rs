@@ -1,6 +1,8 @@
-//! Code colours (code tab, diffs): gpui-kit's default palettes with two fixes from the Mac mini
+//! Code colours (code tab, diffs): gpui-kit's default palettes with fixes from the Mac mini
 //! check (12/21). Light comments were bright blue, louder than keywords; YAML keys and CSS
 //! properties (`property`) were near the text colour, so they looked uncoloured in both themes.
+//! And one from 12/22: a changed word sits on a green or red fill, where gpui-kit's literals were
+//! hard to read (`true` at 3.2:1 in dark) or misleading (red on the green of an added line).
 
 use std::sync::Arc;
 
@@ -18,11 +20,22 @@ pub fn tuned(theme: &HighlightTheme) -> HighlightTheme {
     let mut t = theme.clone();
     let syntax = &mut t.style.syntax;
     if theme.appearance.is_dark() {
-        syntax.property = colour("#7DD3C0");
+        let literal = colour("#F2CC60");
+        syntax.boolean = literal;
+        syntax.constant = literal;
+        syntax.number = literal;
+        syntax.keyword = colour("#A5C6FA");
+        syntax.property = colour("#7FD6C3");
     } else {
         syntax.comment = colour("#6A737D");
         syntax.comment_doc = colour("#6A737D");
-        syntax.property = colour("#0E7490");
+        let literal = colour("#8A3A00");
+        syntax.boolean = literal;
+        syntax.constant = literal;
+        syntax.number = colour("#0329CC");
+        syntax.keyword = colour("#0329CC");
+        syntax.string = colour("#035706");
+        syntax.property = colour("#0A5263");
     }
     t
 }
@@ -37,6 +50,9 @@ pub fn tune(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::component::ThemeMode;
+    use gpui_kit::{Hsla, Rgba, TestAppContext};
+
     use super::*;
 
     #[test]
@@ -61,5 +77,47 @@ mod tests {
             comment.is_some_and(|c| c.s < 0.2),
             "light comment not grey: {comment:?}"
         );
+    }
+
+    /// WCAG contrast of two opaque colours.
+    fn contrast(a: Hsla, b: Hsla) -> f32 {
+        let light = |c: Hsla| {
+            let c = Rgba::from(c);
+            let lin = |v: f32| {
+                if v <= 0.040_45 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b) + 0.05
+        };
+        let (a, b) = (light(a), light(b));
+        a.max(b) / a.min(b)
+    }
+
+    #[gpui_kit::test]
+    fn a_changed_word_is_readable_on_its_fill(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::component::init(cx);
+            for mode in [ThemeMode::Light, ThemeMode::Dark] {
+                Theme::change(mode, None, cx);
+                tune(cx);
+                let theme = Theme::global(cx);
+                // gpui-kit's diff: the line at 12% of the side's colour, the changed word at 30%.
+                for side in [theme.danger, theme.success] {
+                    let line = theme.background.blend(side.opacity(0.12));
+                    let fill = line.blend(side.opacity(0.3));
+                    for name in [
+                        "boolean", "constant", "number", "string", "keyword", "property",
+                    ] {
+                        let c = theme.highlight_theme.style.syntax.style(name);
+                        let c = c.and_then(|s| s.color).unwrap_or(theme.foreground);
+                        let got = contrast(c, fill);
+                        assert!(got >= 4.5, "{mode:?} {name} on {side:?}: {got:.2}");
+                    }
+                }
+            }
+        });
     }
 }
