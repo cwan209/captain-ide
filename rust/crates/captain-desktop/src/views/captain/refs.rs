@@ -6,7 +6,7 @@
 //! One form for a reference, written by Captain, by the input box and here:
 //! `[title](captain://task/<id>)` for a task, the real address for anything on the web.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 
 use super::mention::links as links_in;
@@ -76,6 +76,8 @@ pub struct Known {
     tickets: BTreeMap<String, String>,
     /// The shape of each task's state, by its full id.
     states: HashMap<String, &'static str>,
+    /// The paths in the chat that are files; `None` takes every path for one.
+    files: Option<BTreeSet<String>>,
 }
 
 impl Known {
@@ -100,6 +102,16 @@ impl Known {
             .titles
             .sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.cmp(b)));
         known
+    }
+
+    /// Only these paths, as written in the chat, are files.
+    pub fn only_files(&mut self, files: BTreeSet<String>) {
+        self.files = Some(files);
+    }
+
+    #[must_use]
+    pub fn is_file(&self, path: &str) -> bool {
+        self.files.as_ref().is_none_or(|f| f.contains(path))
     }
 
     /// Remembers how a task stands.
