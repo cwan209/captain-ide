@@ -8,6 +8,7 @@ use captain_core::WorktreeRecord;
 use captain_core::domains::tasks::LogParams;
 use captain_protocol::CaptainError;
 
+use super::made_here::Whose;
 use super::{SubtreeWorktrees, Worktrees, branch_of, internal, lock_for};
 
 /// Where a worktree's commits are, seen from the branch they belong on.
@@ -17,7 +18,7 @@ pub enum OnBranch {
     Yes,
     /// They were not; the branch has them now and is checked out.
     Moved(String),
-    /// The worktree shows something else, but holds no work the branch lacks.
+    /// The worktree shows something else, but holds no work of the task's that the branch lacks.
     Elsewhere(String),
     /// Work the branch lacks, which cannot simply be added to it.
     Stray(String),
@@ -89,10 +90,19 @@ impl Worktrees {
         let elsewhere = self
             .g(repo, &["for-each-ref", "--format=%(worktreepath)", &own])
             .await?;
+        let default = self.default_ref(repo).await;
+        let not_tip = format!("^{tip}");
+        let not_default = format!("^{default}");
+        let extra = self
+            .g(repo, &["rev-list", &head, &not_tip, &not_default])
+            .await?;
+        let extra: Vec<&str> = extra.lines().collect();
+        let whose = self.whose(dir, &head, &extra).await?;
         let ahead = ["merge-base", "--is-ancestor", tip, &head];
         if busy.is_none()
             && !others
             && elsewhere.is_empty()
+            && whose == Whose::Own
             && self.raw(repo, &ahead).await.code == 0
         {
             let was = old.unwrap_or_else(|| "0".repeat(head.len()));
@@ -115,19 +125,18 @@ impl Worktrees {
             ),
             None => format!("{} is on {place}, not on {branch}", dir.display()),
         };
-        let default = self.default_ref(repo).await;
-        let not_tip = format!("^{tip}");
-        let not_default = format!("^{default}");
-        let extra = self
-            .g(
-                repo,
-                &["rev-list", "--count", &head, &not_tip, &not_default],
-            )
-            .await?;
-        Ok(if extra == "0" {
-            OnBranch::Elsewhere(why)
-        } else {
-            OnBranch::Stray(format!("{why}, and has {extra} commit(s) {branch} lacks"))
+        Ok(match whose {
+            Whose::Own if extra.is_empty() => OnBranch::Elsewhere(why),
+            Whose::Own => OnBranch::Stray(format!(
+                "{why}, and has {} commit(s) {branch} lacks",
+                extra.len()
+            )),
+            Whose::Visited { of } => OnBranch::Elsewhere(format!(
+                "{why}, and the {of} commit(s) {branch} lacks are not this task's"
+            )),
+            Whose::Mixed { others, of } => OnBranch::Stray(format!(
+                "{why}, and {others} of the {of} commit(s) {branch} lacks are not known to be this task's"
+            )),
         })
     }
 
@@ -179,25 +188,31 @@ impl Worktrees {
     }
 
     /// A trial variant's commits, on its branch: that is what is compared and picked. What does
-    /// not fit there gets a branch of its own.
+    /// not fit there gets a branch of its own. Returns why the worktree does not show the
+    /// variant's branch, when it doesn't: what is in it then is not what a pick would give.
     pub async fn settle_variant(
         &self,
         task_id: &str,
         dir: &Path,
         branch: &str,
         base_sha: &str,
-    ) -> Result<(), CaptainError> {
+    ) -> Result<Option<String>, CaptainError> {
         let name = dir.file_name().unwrap_or_default().to_string_lossy();
         let Some(repo) = self.trial_variant_repo(&name, dir) else {
-            return Ok(());
+            return Ok(None);
         };
         let repo = Path::new(&repo);
-        if let OnBranch::Stray(why) = self.settle(dir, repo, branch, base_sha).await? {
-            let head = self.g(dir, &["rev-parse", "HEAD"]).await?;
-            let kept = self.keep_on_branch(task_id, repo, &head).await?;
-            self.log_note(task_id, format!("{why}. They are also on branch {kept}."))?;
-        }
-        Ok(())
+        Ok(match self.settle(dir, repo, branch, base_sha).await? {
+            OnBranch::Yes | OnBranch::Moved(_) => None,
+            OnBranch::Elsewhere(why) => Some(why),
+            OnBranch::Stray(why) => {
+                let head = self.g(dir, &["rev-parse", "HEAD"]).await?;
+                let kept = self.keep_on_branch(task_id, repo, &head).await?;
+                let why = format!("{why}. They are also on branch {kept}.");
+                self.log_note(task_id, why.clone())?;
+                Some(why)
+            }
+        })
     }
 
     /// A rebase or bisect under way: HEAD is only passing through.

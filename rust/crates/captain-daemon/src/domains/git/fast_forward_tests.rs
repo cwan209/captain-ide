@@ -52,6 +52,13 @@ fn world() -> World {
     w
 }
 
+/// Git writes the files itself, as it does where [`Swap`] cannot.
+fn plain() -> World {
+    let w = world();
+    sh_git(&w.ws, &["update-index", "--assume-unchanged", "README.md"]);
+    w
+}
+
 fn commit(ws: &Path, msg: &str) {
     sh_git(ws, &["add", "-A"]);
     sh_git(ws, &["commit", "-q", "-m", msg]);
@@ -92,10 +99,24 @@ impl World {
     }
 
     async fn halfway(&self) {
-        let m1 = self.ws.join("m1.bin");
-        while !std::fs::read(&m1).is_ok_and(|b| b.starts_with(b"new")) {
+        self.written(&self.ws.join("m1.bin")).await;
+    }
+
+    /// The new version of `m1.bin` is at `file`, and the ones after it are not there yet.
+    async fn written(&self, file: &Path) {
+        for _ in 0..3000 {
+            if std::fs::read(file).is_ok_and(|b| b.starts_with(b"new")) {
+                return;
+            }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+        panic!("{} was never written", file.display());
+    }
+
+    /// Where the new files are before they go into the checkout.
+    fn staged(&self, wt: &Worktrees) -> PathBuf {
+        let stage = wt.moving_file(&self.ws).with_extension("files");
+        Swap::new_files(&stage)
     }
 
     fn filter(&self) {
@@ -131,7 +152,7 @@ impl World {
 
 #[tokio::test]
 async fn a_merge_that_takes_too_long_leaves_the_checkout_as_it_was() {
-    let w = world();
+    let w = plain();
     let wt = w.wt("1");
     let (landing, ()) = tokio::join!(w.land(&wt), async {
         w.halfway().await;
@@ -149,10 +170,12 @@ async fn a_merge_that_takes_too_long_leaves_the_checkout_as_it_was() {
 
 #[tokio::test]
 async fn a_daemon_that_stops_ends_its_git_and_the_next_one_lands_the_work() {
-    let w = world();
+    let w = plain();
     let wt = w.wt("60");
-    let half = tokio::time::timeout(Duration::from_millis(700), w.land(&wt)).await;
-    assert!(half.is_err());
+    tokio::select! {
+        out = w.land(&wt) => panic!("{out:?}"),
+        () = w.halfway() => {}
+    }
     w.filter_gone();
     assert_eq!(wt.cut_off(), std::slice::from_ref(&w.ws));
     w.wt("60").put_right(&w.ws).await.unwrap();
@@ -162,7 +185,7 @@ async fn a_daemon_that_stops_ends_its_git_and_the_next_one_lands_the_work() {
 
 #[tokio::test]
 async fn a_lock_left_behind_is_named_and_never_removed() {
-    let w = world();
+    let w = plain();
     let wt = w.killed().await;
     let before = w.status();
     let Landing::Blocked(why) = w.land(&wt).await else {
@@ -183,7 +206,7 @@ async fn a_lock_left_behind_is_named_and_never_removed() {
 
 #[tokio::test]
 async fn what_the_person_changed_meanwhile_stays() {
-    let w = world();
+    let w = plain();
     w.filter_gone();
     // There before, and empty: the beginning of any file.
     std::fs::write(w.ws.join("added.txt"), "").unwrap();
@@ -211,7 +234,7 @@ async fn what_the_person_changed_meanwhile_stays() {
 /// D9: a stale lock on the branch. Git has written everything by the time it finds it.
 #[tokio::test]
 async fn a_branch_that_cannot_move_leaves_nothing_staged() {
-    let w = world();
+    let w = plain();
     let lock = w.ws.join(".git/refs/heads/main.lock");
     std::fs::write(&lock, "").unwrap();
     let out = w.land(&w.wt("60")).await;
@@ -220,5 +243,82 @@ async fn a_branch_that_cannot_move_leaves_nothing_staged() {
         "{out:?}"
     );
     std::fs::remove_file(&lock).unwrap();
+    w.is_as_before();
+}
+
+#[tokio::test]
+async fn files_are_swapped_in_and_nothing_is_left_over() {
+    let w = world();
+    let wt = w.wt("60");
+    let landing = w.land(&wt).await;
+    assert!(matches!(landing, Landing::Merged(..)), "{landing:?}");
+    w.filter_gone();
+    assert_eq!(w.status(), "");
+    assert_eq!(sh_git(&w.ws, &["rev-parse", "HEAD"]), w.sha);
+    assert!(w.ws.join("place/deep/a.bin").is_file() && !w.ws.join("gone.txt").exists());
+    let left = std::fs::read_dir(wt.in_progress_dir()).unwrap().count();
+    assert_eq!(left, 0);
+}
+
+/// G36: git looked once, at the start, and then wrote over what was saved meanwhile.
+#[tokio::test]
+async fn what_the_person_saves_while_the_files_are_prepared_is_kept() {
+    let w = world();
+    let wt = w.wt("60");
+    let staged = w.staged(&wt);
+    let (landing, ()) = tokio::join!(w.land(&wt), async {
+        w.written(&staged.join("m1.bin")).await;
+        std::fs::write(w.ws.join("m4.bin"), "mine\n").unwrap();
+        std::fs::write(w.ws.join("added.txt"), "mine too\n").unwrap();
+        w.filter_gone();
+    });
+    let Landing::Blocked(why) = landing else {
+        panic!("landed")
+    };
+    assert!(why.contains("not these files"), "{why}");
+    assert!(why.contains("added.txt, m4.bin"), "{why}");
+    assert_eq!(w.status(), "M m4.bin\n?? added.txt");
+    let read = |f: &str| std::fs::read_to_string(w.ws.join(f)).unwrap();
+    assert_eq!(
+        (read("m4.bin"), read("added.txt")),
+        ("mine\n".into(), "mine too\n".into())
+    );
+    assert_eq!(sh_git(&w.ws, &["rev-parse", "HEAD"]), w.prev);
+}
+
+#[tokio::test]
+async fn preparing_that_takes_too_long_or_is_cut_off_changes_nothing() {
+    let w = world();
+    let Landing::Blocked(why) = w.land(&w.wt("1")).await else {
+        panic!("landed")
+    };
+    assert!(why.contains("took too long"), "{why}");
+    w.is_as_before();
+
+    let wt = w.wt("60");
+    let begun = w.staged(&wt).join("m1.bin");
+    tokio::select! {
+        out = w.land(&wt) => panic!("{out:?}"),
+        () = w.written(&begun) => {}
+    }
+    assert_eq!(wt.cut_off(), std::slice::from_ref(&w.ws));
+    w.wt("60").put_right(&w.ws).await.unwrap();
+    w.is_as_before();
+    assert!(matches!(w.land(&w.wt("60")).await, Landing::Merged(..)));
+}
+
+/// D9 again, with the files already swapped and the index already the new one.
+#[tokio::test]
+async fn swapped_files_are_taken_back_when_the_branch_cannot_move() {
+    let w = world();
+    let lock = w.ws.join(".git/refs/heads/main.lock");
+    std::fs::write(&lock, "").unwrap();
+    let out = w.land(&w.wt("60")).await;
+    assert!(
+        matches!(&out, Landing::Blocked(why) if why.contains("main.lock")),
+        "{out:?}"
+    );
+    std::fs::remove_file(&lock).unwrap();
+    w.filter_gone();
     w.is_as_before();
 }

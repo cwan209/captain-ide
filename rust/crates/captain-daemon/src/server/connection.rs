@@ -144,7 +144,8 @@ impl Outbox {
                         "the answer to {method} is too large to send: {}",
                         e.body.message
                     ),
-                );
+                )
+                .with_hint("ask for less: one task, a smaller limit or, for task.tree, maxText");
                 self.frame(&json!({ "t": "res", "id": id, "ok": false, "error": error.body }));
             }
         }

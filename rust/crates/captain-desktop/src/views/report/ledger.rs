@@ -453,10 +453,11 @@ pub fn steps_caption(x: &Run, shown: usize) -> String {
         .segments
         .iter()
         .filter(|s| !matches!(s.kind.as_str(), "idle" | "wait_person"))
-        .count();
+        .map(|s| s.merged.unwrap_or(1))
+        .sum::<u64>();
     tf!(
         "最久的 {shown} 步 · 共 {} 步",
         "Longest {shown} steps · {} in all",
-        count(all as u64)
+        count(all)
     )
 }

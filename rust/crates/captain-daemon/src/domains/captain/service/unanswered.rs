@@ -17,25 +17,31 @@ use super::recall::RECALLED;
 use super::{Captain, wire_text};
 
 const CUT_OFF: &str = "Captain's daemon restarted";
+pub(super) const CRASHED: &str = "Captain's process ended unexpectedly";
 
 /// The daemon's own upkeep: nothing is lost with it (the next checkpoint is asked for again).
-const UPKEEP: [&str; 3] = [
+const UPKEEP: [&str; 4] = [
     CUT_OFF,
+    CRASHED,
     "Checkpoint time",
     "Continue from the checkpoint above",
 ];
 
+fn is_told(body: &str) -> bool {
+    [CUT_OFF, CRASHED].iter().any(|t| body.starts_with(t))
+}
+
 /// The messages, oldest first, that may have no answer. `busy`: Captain was in a turn at the end.
 fn unanswered(items: &[CaptainMessage], busy: bool) -> Vec<&CaptainMessage> {
     use CaptainMessageKind::{AssistantText, Event, ToolCall, UserText};
-    // Its end was shown to the person then ("Captain stopped"): nothing before it comes back.
+    // Stopped on purpose, or with nothing left to answer: nothing before it comes back.
     let stopped = items
         .iter()
         .rposition(|m| m.kind == Event && m.body.starts_with("Captain stopped ("));
     let items = &items[stopped.map_or(0, |i| i + 1)..];
     let told: HashSet<&str> = items
         .iter()
-        .filter(|m| m.kind == UserText && m.body.starts_with(CUT_OFF))
+        .filter(|m| m.kind == UserText && is_told(&m.body))
         .map(|m| m.turn_id.as_str())
         .collect();
     let mut closed: HashSet<&str> = HashSet::new();
@@ -86,10 +92,8 @@ fn unanswered(items: &[CaptainMessage], busy: bool) -> Vec<&CaptainMessage> {
         .collect()
 }
 
-/// What Captain is told about them.
-fn told(cut: &[&CaptainMessage]) -> String {
-    let list: Vec<String> = cut
-        .iter()
+pub(super) fn list(cut: &[CaptainMessage]) -> String {
+    cut.iter()
         .enumerate()
         .map(|(i, m)| {
             let who = if m.origin == Origin::User {
@@ -99,24 +103,35 @@ fn told(cut: &[&CaptainMessage]) -> String {
             };
             format!("{}. {who}{}", i + 1, wire_text(m.origin, &m.body))
         })
-        .collect();
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// What Captain is told about them, starting with `why` ([`CUT_OFF`] or [`CRASHED`]).
+pub(super) fn told(why: &str, cut: &[CaptainMessage]) -> String {
     let answer = if cut.iter().any(|m| m.origin == Origin::User) {
         " The person reads your reply to this message in the chat: answer them in it, as if they had just written, and do not mention this note."
     } else {
         ""
     };
     format!(
-        "{CUT_OFF} while you were working, so your last turn may have been cut off. You may not have answered or handled these messages yet, oldest first:\n\n{}\n\nCheck what you already did about them before you act: a command may have run although you never saw its result (look with `capi`). Do nothing twice, and leave out what you already answered. Then deal with the rest.{answer}",
-        list.join("\n\n")
+        "{why} while you were working, so your last turn may have been cut off. You may not have answered or handled these messages yet, oldest first:\n\n{}\n\nCheck what you already did about them before you act: a command may have run although you never saw its result (look with `capi`). Do nothing twice, and leave out what you already answered. Then deal with the rest.{answer}",
+        list(cut)
     )
 }
 
 impl Captain {
-    /// The message for a Captain resumed after `last`, or `None` when it had answered everything.
-    pub(super) fn unanswered(&self, last: &Run) -> Result<Option<String>, CaptainError> {
-        let state = self
-            .store
-            .query(|c| c.run_state_when_interrupted(&last.id))?;
+    /// The message for a Captain resumed by a new daemon, or `None` when it had answered everything.
+    pub(super) fn cut_off_by_restart(&self, last: &Run) -> Result<Option<String>, CaptainError> {
+        Ok(self.unanswered(last)?.map(|cut| told(CUT_OFF, &cut)))
+    }
+
+    /// What the ended Captain run `last` may not have answered, `None` for nothing.
+    pub(super) fn unanswered(
+        &self,
+        last: &Run,
+    ) -> Result<Option<Vec<CaptainMessage>>, CaptainError> {
+        let state = self.store.query(|c| c.run_state_before_its_end(&last.id))?;
         // A message out of Claude's queue is worked on while the run still reads idle.
         let busy =
             state.is_some_and(|s| s != "idle") || last.agent_status == Some(AgentStatus::Working);
@@ -124,8 +139,8 @@ impl Captain {
             cursor: None,
             limit: Some(500),
         })?;
-        let cut = unanswered(&page.items, busy);
-        Ok((!cut.is_empty()).then(|| told(&cut)))
+        let cut: Vec<_> = unanswered(&page.items, busy).into_iter().cloned().collect();
+        Ok((!cut.is_empty()).then_some(cut))
     }
 }
 
@@ -214,15 +229,13 @@ mod tests {
 
     #[test]
     fn told_once_it_is_told_again_only_if_that_was_cut_off_too() {
-        let note = told(
-            &history(&[("1", ME, UserText, "one")])
-                .iter()
-                .collect::<Vec<_>>(),
-        );
-        let mut rows = vec![("1", ME, UserText, "one"), ("t", SYS, UserText, &note)];
-        assert_eq!(left(&rows, true), ["one"]);
-        rows.push(("t", SYS, AssistantText, "here it is"));
-        rows.push(("2", ME, UserText, "two"));
-        assert_eq!(left(&rows, true), ["two"]);
+        for why in [CUT_OFF, CRASHED] {
+            let note = told(why, &history(&[("1", ME, UserText, "one")]));
+            let mut rows = vec![("1", ME, UserText, "one"), ("t", SYS, UserText, &note)];
+            assert_eq!(left(&rows, true), ["one"]);
+            rows.push(("t", SYS, AssistantText, "here it is"));
+            rows.push(("2", ME, UserText, "two"));
+            assert_eq!(left(&rows, true), ["two"]);
+        }
     }
 }

@@ -99,7 +99,7 @@ impl Setup {
         self.cards().into_iter().map(|a| a.body).collect()
     }
 
-    fn started(&self) -> Vec<StartRunRequest> {
+    pub fn started(&self) -> Vec<StartRunRequest> {
         let starts = self.runs.calls().into_iter().filter_map(|c| match c {
             RunCall::Start(r) => Some(r),
             _ => None,

@@ -1115,7 +1115,8 @@ prompt。能做什么只由任务状态决定，不猜消息是提问还是派�
   合并结果不会再被检查，任务记录里会写明）。有冲突或命令失败时任务退回它的 agent（最多 3 次），之后才问人。主仓库目录有
   未提交改动或不在主分支上时不动它，直接问人。
 - 任务跑着时人改写了主分支（amend、reset），任务分支上还有主分支已经去掉的提交：不合并，出卡片列出这些提交，并给出只合入任务
-  自己提交的命令。靠任务起点和主分支的 reflog 判断；任务自己合入后又被撤销的提交不算。
+  自己提交的命令。靠任务起点和主分支的 reflog 判断；任务自己合入后又被撤销的提交不算；内容都还在主分支上的（只改了提交说明、
+  或 pull 时 rebase）也不算。
 - 重新打开时写的要求（用户写的，或 Captain 转达的）记在任务历史里。验收者把其中每条要求都算作一条完成条件，即使
   acceptance 没写；对已完成任务的提问不算。没做完时发给 agent 的消息也一样。acceptance 原文不改，桌面版在「完成条件」下面
   列出这些消息。
@@ -2531,26 +2532,22 @@ Captain 不回复）都在这条缝里。`node test/smoke/run.ts` 补这一层�
   CAPTAIN_HOME，launchd 标签 `dev.captain.daemon.captain-smoke`、端口 4891、关 GitHub watch，不碰真实 `~/.captain`、`~/.local/bin/capi`
   和正式服务。`--release <tag>` 改走发布版的真实 install.sh 和正式签名。daemon 在 launchd 下仍用真实 HOME，因为 Claude Code 的订阅登录
   换了 HOME 就失效（Mac mini 实测）。
-- **关键用户路径（12/17 起以 TUI 为主，§9.5）**：在真 pty 里起 `capi tui`（160×45，按键和 SGR 鼠标照终端的字节发）→ `^b c` 建主任务 →
-  `^b C` 在聊天框让 Captain 拆成三个子任务（`capi task new --parent`）并回复 → `capi task tree` 看到三个 → `^b 1` 任务页的树里看到三个、
-  进度 0/3 → 一个子任务标 done（1/3）→ `y` 批准计划（`^b c` 建的是草稿；第三个子任务先用依赖挡在 Say hello 后面）→ 点"Say hello"，
-  调度器启动它的 run（没启动就从 `^b :` 起），真 Claude Code 在中间的终端栏里答出 → 进终端直接打字再问一句，看到答案 →
-  停 run → `^b d` 退出、daemon 照常 → **网页版轻量检查**：一次性链接打开、看到这个任务、在 Needs you 里回答一个问题 → `capi uninstall --purge`。
-  TUI 还没有键的操作（启动/停止 run、标 done，#124）先走 TUI 里的 `^b :` 命令行，键做好后换成键。
-  截图是把 headless xterm 读到的屏幕（含颜色）画成页面再截，pty 和屏幕内容是真的；不截 Terminal.app 窗口，因为无人值守的每晚运行
-  没法给录屏授权。
+- **关键用户路径（12/23 起走桌面版和 `capi`；TUI 已删，网页版不再维护）**：桌面版用 driver 版的真窗口：打开并连上 → daemon 重启后自己
+  重连 → ⌘N 写一句话交给 Captain，它建出任务 → 任务页的终端里是真 Claude Code → 在主页回答一张"等你"卡片 → 侧栏右键把任务标为完成 →
+  关掉窗口、停掉 daemon，再打开 app 时它自己把 daemon 启动。`capi` 走 app 没覆盖的几步：Captain 拆成三个子任务并回复 → 启动一个 run，
+  真 Claude Code 答出 → 再问一句，看到答案 → 停 run → Captain 从 daemon 读 PR 状态。最后 `capi uninstall --purge`。
 - **每步截图 + 独立验收**：脚本每步截图；结束后另起一个 `claude -p`（只有 Read 工具，不加载用户设置、hooks、MCP），只给它每步的动作、
   预期、截图和文字证据，不给脚本和脚本自己的判定，逐步判 pass / fail / unclear。脚本全过且验收者每步都同意才算通过。
 - **便宜模型**：Captain、worker、验收都用 haiku（Luke 12/16 定；都可改）。这要求 `capi daemon install` 把
   `CAPTAIN_WEB_PORT`、`CAPTAIN_DEFAULT_MODEL`、`CAPTAIN_CAPTAIN_MODEL`、`CAPTAIN_GITHUB_WATCH` 也写进 plist（重装时沿用旧值），
   在 config.json（§15）出现之前它们只能靠环境变量。
-- **两档（Luke 12/16 定）**：快速档 `--cli` 只走 `capi`，不起浏览器、不截图，验收 agent 读命令输出，每次修完就跑；完整档是 TUI 加网页版轻量检查，
-  每步截图，合并前和每晚跑。报告里有每步用时、验收用时和总用时。
+- **两组路径，可以单跑也可以连着跑**：`--cli` 只走 `capi`，不开窗口、不截图，验收 agent 读命令输出，每次修完就跑；`--desktop`（默认）
+  走桌面版，每步截图；每晚在同一次安装上两组都跑。报告里有每步用时、验收用时和总用时。
 - **定时**：`test/smoke/schedule/install.sh` 在 Mac mini 装一个每天跑的 LaunchAgent（`dev.captain.smoke`），对一个专用 checkout
   重置到 origin/main 再跑；失败开/追加 GitHub issue（标签 `smoke-test`）并弹 macOS 通知，下次通过自动关闭。
 
-**没覆盖（缺口）**：任务树视图、计划评审和 Approve（M3/M4 未做，这里的"plan"只是 Captain 用 CLI 建子任务）；leader / Scheduler
-自动跑树（M3）；connector（新 home 的 OAuth 需要人点）；真 Claude 下的权限 ask；checkout 模式下 install.sh 的 Node 下载。
+**没覆盖（缺口）**：任务树视图、计划评审和 Approve（这里的"plan"只是 Captain 用 CLI 建子任务）；leader / Scheduler
+自动跑树；connector（新 home 的 OAuth 需要人点）；真 Claude 下的权限 ask；checkout 模式下 install.sh 的 Node 下载。
 
 ### 17.7 薄弱处（诚实版）
 

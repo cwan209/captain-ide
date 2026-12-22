@@ -74,7 +74,7 @@ impl ArchivePage {
     }
 
     fn load(cx: &mut Context<Self>) {
-        let params = json!({"depth": 32, "includeArchived": true});
+        let params = json!({"depth": 32, "includeArchived": true, "maxText": 0});
         let task = nav::store(cx)
             .read(cx)
             .call("task.tree", &params, &CallOptions::default(), cx);

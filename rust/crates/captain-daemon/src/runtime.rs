@@ -10,6 +10,7 @@ use serde::Serialize;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
+use crate::archiving::Archiving;
 use crate::bus::Bus;
 use crate::caller::{CallerRun, RunTokens, UserKey};
 use crate::clock::Clock;
@@ -49,6 +50,7 @@ pub struct Runtime {
     pub shutdown: CancellationToken,
     pub started_at: String,
     pub disk: DiskState,
+    pub archiving: Archiving,
     phase: watch::Sender<Phase>,
     epoch: AtomicU64,
     events: OnceLock<Arc<dyn EventLog>>,
@@ -125,6 +127,7 @@ impl Runtime {
             shutdown: CancellationToken::new(),
             started_at,
             disk: DiskState::default(),
+            archiving: Archiving::default(),
             phase,
             epoch: AtomicU64::new(0),
             events: OnceLock::new(),

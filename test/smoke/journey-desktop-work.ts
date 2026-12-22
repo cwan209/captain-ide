@@ -1,10 +1,15 @@
 // The desktop journey's second half (journey-desktop.ts opens the app and creates the task): the
-// worker in the task page's terminal (line P/T), a Needs-you card answered on Home (line H), and the
-// task marked done from its right-click menu (line P). Element ids are the ones those lines publish.
+// worker in the task page's terminal, a Needs-you card answered on Home, and a task marked done from
+// its right-click menu in the sidebar. Element ids are the ones the app's views give.
+import { z } from 'zod';
 import type { Driver } from './driver.ts';
+import { envelope } from './scenario.ts';
 import type { Recorder } from './steps.ts';
 
 const JOURNEY = 'Desktop app';
+const AskListSchema = envelope(
+  z.object({ items: z.array(z.object({ id: z.string(), state: z.string() }).loose()) }),
+);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export interface WorkDeps {
@@ -54,8 +59,8 @@ export async function runDesktopWork(
     {
       id: 'desktop-task-terminal',
       journey: JOURNEY,
-      title: `The new task's page: its tree and the worker's terminal (Claude Code) for "${taskTitle}"`,
-      expect: `The task page for "${taskTitle}": a task tree on the left, and a terminal with a title bar (task name · model · state …) showing Claude Code working on the brief, with an input box under it. No "no agent yet" placeholder.`,
+      title: `The new task's page: the worker's terminal (Claude Code) for "${taskTitle}"`,
+      expect: `The task page for "${taskTitle}": the task is listed in the sidebar, and the middle shows a terminal with a title line (task name · model · state …) and Claude Code's screen in it, working on the brief or finished with it. No "no agent yet" placeholder and no blank terminal.`,
     },
     ['desktop-new-task'],
     async (ctx) => {
@@ -64,8 +69,9 @@ export async function runDesktopWork(
       ctx.note(`task id ${taskId}`);
       if (!(await dr.present('id:task-page'))) await dr.must(`click id:task-${taskId}`);
       await until('no task page (id:task-page)', 15_000, () => dr.present('id:task-page'));
-      await until('the worker terminal never appeared (id:term-title)', 120_000, () =>
-        dr.present('id:term-title'),
+      // The title line is there without an agent too; term-diag is part of the terminal itself.
+      await until('the worker terminal never appeared (id:term-diag)', 120_000, () =>
+        dr.present('id:term-diag'),
       );
       // term-diag (#586) records what the pane got from the daemon: kept for the blank-pane hunt (#583).
       const diag = async (when: string): Promise<void> => {
@@ -89,7 +95,7 @@ export async function runDesktopWork(
       journey: JOURNEY,
       title:
         'A question for you (`capi ask create --route-to user`) shows on Home; answer it in the card',
-      expect: `Home with the Needs-you area: a notice that the answer was sent (回答：已发出 or similar), and the question "${question}" is no longer waiting there. The evidence shows the ask answered.`,
+      expect: `Home, with the question "${question}" no longer waiting in the Needs-you area. The evidence shows that ask as answered.`,
     },
     ['desktop-open'],
     async (ctx) => {
@@ -104,42 +110,46 @@ export async function runDesktopWork(
       await dr.must(`click id:ask-${id}-input`);
       await dr.must('type blue');
       await dr.must('key enter');
-      await until('no asks-notice after answering', 15_000, () => dr.present('id:asks-notice'));
+      // Not the "sent" notice: it is gone after a few seconds, and does not always show.
       await until(
         'the card is still there 15 s after answering',
         15_000,
         async () => !(await dr.present(`id:ask-${id}`)),
       );
-      ctx.note(`$ capi ask list\n${await d.capi(['ask', 'list'])}`);
+      const asks = AskListSchema.parse(JSON.parse(await d.capi(['ask', 'list', '--json'])));
+      const state = asks.data.items.find((a) => a.id === id)?.state ?? '(not listed)';
+      ctx.note(`ask ${id} state: ${state}`);
+      if (state !== 'answered') throw new Error(`the ask is ${state}, not answered`);
     },
   );
 
+  const doneTitle = `${taskTitle || 'Desktop smoke'}: mark me done`;
   await rec.step(
     {
       id: 'desktop-task-done',
       journey: JOURNEY,
-      title: `Right-click the task in its tree → 标为完成 (confirm if a run is live)`,
-      expect: `The task page for "${taskTitle}" with the task shown as done (a done mark / 完成), and a notice about it. The evidence shows the task as done (phase or displayState).`,
+      title: `Right-click a task in the sidebar → 标为完成 (Mark done)`,
+      expect: `The sidebar lists "${doneTitle}" with a done mark (✅ or similar), or no longer lists it as open. The evidence shows its displayState as done.`,
     },
-    ['desktop-task-terminal'],
+    ['desktop-open'],
     async (ctx) => {
-      await dr.must(`click id:task-${taskId}`);
-      await until('no task page', 15_000, () => dr.present('id:task-page'));
-      await dr.must(`click id:task-row-${taskId} right`);
+      // A task of its own: the one Captain made may be running, or already done, by now.
+      await d.capi(['task', 'new', doneTitle]);
+      const id = findId(JSON.parse(await d.capi(['task', 'tree', '--json'])), doneTitle);
+      if (id === undefined) throw new Error(`no task "${doneTitle}" in capi task tree --json`);
+      await until('the new task never reached the sidebar', 15_000, () =>
+        dr.present(`id:task-${id}`),
+      );
+      await dr.must(`click id:task-${id} right`);
+      await until('no menu entry 标为完成', 5_000, () => dr.present('label:标为完成'));
       await dr.must('click label:标为完成');
-      // A live run asks first; the confirm button carries the item's label (标为完成 / 取消).
-      await sleep(800);
-      if (await dr.present('label:标为完成')) await dr.must('click label:标为完成');
-      let phase = '';
+      let shown = '';
       await until('the task is not done', 30_000, async () => {
-        const got = await d.capi(['task', 'get', taskId, '--json']);
-        phase = /"phase"\s*:\s*"([a-z_]+)"/.exec(got)?.[1] ?? '';
-        // 标为完成 sets the intent; displayState turns done while phase stays where the work left it.
-        const shown = /"displayState"\s*:\s*"([a-z_]+)"/.exec(got)?.[1] ?? '';
-        if (shown === 'done' && phase !== 'done') phase = `${phase} (displayState done)`;
-        return phase === 'done' || shown === 'done';
+        const got = await d.capi(['task', 'get', id, '--json']);
+        shown = /"displayState"\s*:\s*"([a-z_]+)"/.exec(got)?.[1] ?? '';
+        return shown === 'done';
       });
-      ctx.note(`task ${taskId} phase: ${phase}`);
+      ctx.note(`task ${id} displayState: ${shown}`);
       await sleep(1_500);
     },
   );

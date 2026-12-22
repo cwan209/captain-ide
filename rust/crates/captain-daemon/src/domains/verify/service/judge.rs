@@ -41,6 +41,9 @@ impl Verify {
         task_id: &str,
         flight: &Panel,
     ) -> Result<(), CaptainError> {
+        if self.archived(task_id).await? {
+            return Ok(());
+        }
         let task = self.store.query(|c| c.task_get(task_id))?.task.task;
         let worker = self.worker_of(&task.id)?;
         let verdicts: Vec<Verdict> = flight

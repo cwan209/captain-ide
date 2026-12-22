@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-/** One run's inputs, shared by the browser and the CLI journey so both test the same thing. */
+/** One run's inputs, for the journey through `capi`. */
 export interface Scenario {
   nonce: string;
   parentTitle: string;
@@ -90,20 +90,13 @@ export const TreeSchema = envelope(
   }),
 );
 
-/**
- * The three children Captain made: the "Say hello" one to run, another to mark done, and the last
- * one, which the TUI journey keeps from running once the plan is approved.
- */
-export function pickChildren(
-  json: string,
-  parentId: string,
-): { helloId: string; otherId: string; lastId: string } {
+/** Of the three children Captain made: the "Say hello" one to run, and another to mark done. */
+export function pickChildren(json: string, parentId: string): { helloId: string; otherId: string } {
   const kids = TreeSchema.parse(JSON.parse(json)).data.nodes.filter((n) => n.parentId === parentId);
   if (kids.length !== 3) throw new Error(`expected 3 subtasks, got ${kids.length}`);
   const hello = kids.find((k) => /hello/i.test(k.title));
   if (hello === undefined) throw new Error('no subtask titled "Say hello"');
-  const rest = kids.filter((k) => k.id !== hello.id);
-  return { helloId: hello.id, otherId: rest[0]?.id ?? '', lastId: rest[1]?.id ?? '' };
+  return { helloId: hello.id, otherId: kids.find((k) => k.id !== hello.id)?.id ?? '' };
 }
 
 export const MINUTE = 60_000;

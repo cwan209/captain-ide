@@ -81,9 +81,17 @@ pub async fn apply(
             .ok_or_else(|| {
                 conflict(format!("trial {} lost its picked variant {prev}", trial.id))
             })?;
-        // Before the earlier pick is given back: a refused pick changes nothing.
-        wt.variant_exists(&trial.task_id, &chosen.branch).await?;
-        wt.release_to_variant(&trial.task_id, &back.branch).await?;
+        // The earlier variant has its branch back and this one is in its place: a pick cut off
+        // before it was recorded, which `adopt_variant` completes.
+        let gone_back = wt
+            .variant_exists(&trial.task_id, &back.branch)
+            .await
+            .is_ok();
+        if !(gone_back && wt.is_half_adopted(&trial.task_id, &chosen.branch).await?) {
+            // Before the earlier pick is given back: a refused pick changes nothing.
+            wt.variant_exists(&trial.task_id, &chosen.branch).await?;
+            wt.release_to_variant(&trial.task_id, &back.branch).await?;
+        }
     }
     let from = Path::new(&chosen.worktree_path);
     if wt.is_worktree(from).await {

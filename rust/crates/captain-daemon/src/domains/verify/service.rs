@@ -342,6 +342,10 @@ impl Verify {
         models: Vec<String>,
         since: i64,
     ) -> Result<VerifyOut, CaptainError> {
+        if self.rt.archiving.over(&task.id).await && self.archived(&task.id).await? {
+            self.drop_archived(std::slice::from_ref(&task.id));
+            return Ok(VerifyOut::none());
+        }
         self.supersede_fail_asks(&task.id)?;
         let worker = self.worker_of(&task.id)?;
         let place = self.worktrees.place(&task.id).await?;

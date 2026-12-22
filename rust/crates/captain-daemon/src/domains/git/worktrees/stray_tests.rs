@@ -175,3 +175,60 @@ async fn a_finished_subtask_is_merged_or_reported() {
         assert!(problems.iter().all(|p| p.detail.contains("commit(s)")));
     }
 }
+
+/// `feature/person` with one commit past main, as it was before the task ran.
+fn persons_branch(t: &Tree) -> String {
+    let repo = t.repo();
+    sh_git(&repo, &["checkout", "-q", "-b", "feature/person"]);
+    commit_file(&repo, "person.txt", "half done");
+    let sha = sh_git(&repo, &["rev-parse", "HEAD"]).trim().to_owned();
+    sh_git(&repo, &["checkout", "-q", "main"]);
+    sha
+}
+
+/// Exploratory G35 (12/22): the branch a worker only looked at landed on main.
+#[tokio::test]
+async fn somebody_elses_commits_are_never_taken_for_the_tasks() {
+    let f = fx();
+    let id = create(&f.store, json!({"title": "t"})).id;
+    let w = f.wt.ensure(&id).await.unwrap();
+    let (dir, branch) = (PathBuf::from(&w.path), w.branch);
+    let t = Tree { f, id, dir, branch };
+    let theirs = persons_branch(&t);
+    let tip = t.tip();
+    for how in [&["feature/person"][..], &["--detach", &theirs]] {
+        t.git(&[&["checkout", "-q"], how].concat());
+        assert!(
+            matches!(t.settle().await, OnBranch::Elsewhere(_)),
+            "{how:?}"
+        );
+        assert_eq!(t.tip(), tip);
+    }
+    commit_file(&t.dir, "mine.txt", "m");
+    let OnBranch::Stray(why) = t.settle().await else {
+        panic!("not reported");
+    };
+    assert!(why.contains("1 of the 2 commit(s)"), "{why}");
+    assert_eq!(t.tip(), tip);
+
+    // What the task made itself, on a branch that starts where its own does, is still taken.
+    t.git(&["checkout", "-q", "--detach", &tip]);
+    t.git(&["cherry-pick", "feature/person"]);
+    assert!(matches!(t.settle().await, OnBranch::Moved(_)));
+}
+
+#[tokio::test]
+async fn a_variant_that_shows_somebody_elses_branch_does_not_keep_it_as_its_work() {
+    let t = tree().await;
+    let tip = t.tip();
+    // Follows the variant's branch, so only whose it is tells.
+    t.git(&["branch", "feature/person"]);
+    let other = t.f.tmp.path().join("other");
+    let at = other.to_string_lossy().into_owned();
+    t.git(&["worktree", "add", "-q", &at, "feature/person"]);
+    commit_file(&other, "person.txt", "half done");
+    t.git(&["checkout", "-q", "--detach", "feature/person"]);
+    let kept = t.f.wt.keep_on_own_branch(&t.dir, &t.branch, &tip).await;
+    assert!(!kept.unwrap());
+    assert_eq!(t.tip(), tip);
+}

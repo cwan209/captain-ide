@@ -2,6 +2,8 @@
 // ended done with nothing landed and no card, and archiving the task dropped the commit. Rust only:
 // the TS daemon is frozen.
 import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
@@ -22,8 +24,27 @@ async function until(what: string, fn: () => Promise<boolean>): Promise<void> {
   }
 }
 
-async function begin(env: Record<string, string>, title: string): Promise<[World, string]> {
-  const w = await world({ agents: { worker: 'commit-off-branch', verifier: 'verify-pass' }, env });
+/** Unfinished work of two people: one branch in the checkout, one only on the remote. */
+function othersBranches(w: World): void {
+  for (const who of ['person', 'teammate']) {
+    git(w.repo, 'checkout', '-q', '-b', `feature/${who}`, 'main');
+    writeFileSync(join(w.repo, `${who}.txt`), 'half done\n');
+    git(w.repo, 'add', '-A');
+    git(w.repo, '-c', 'user.name=p', '-c', 'user.email=p@example.com', 'commit', '-qm', who);
+  }
+  git(w.repo, 'push', '-q', 'origin', 'feature/teammate');
+  git(w.repo, 'checkout', '-q', 'main');
+  git(w.repo, 'branch', '-qD', 'feature/teammate');
+}
+
+async function begin(
+  env: Record<string, string>,
+  title: string,
+  worker = 'commit-off-branch',
+  prepare?: (w: World) => void,
+): Promise<[World, string]> {
+  const w = await world({ agents: { worker, verifier: 'verify-pass' }, env });
+  prepare?.(w);
   const { task } = await w.capJson<{
     task: Task;
   }>`task new ${title} --phase approved --brief ${'write a file'} --acceptance ${'file exists'}`;
@@ -48,6 +69,51 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
         const asks = (await w.capJson<{ items: Ask[] }>`ask list`).items;
         expect(asks.map((a) => a.body).join('\n')).toContain('Nothing was checked');
       } else expect(log).toContain("not on the task's branch");
+    });
+
+    // G35 (12/22): the branch it had only looked at was merged into main and pushed.
+    test.each(['branch', 'detached', 'origin', 'on-top'])(
+      "somebody's branch checked out (%s): it never lands",
+      async (how) => {
+        const env = { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1' };
+        const [w, id] = await begin(env, how, 'visit-branch', othersBranches);
+        const end = how === 'on-top' ? 'merged captain/' : 'Nothing to open a PR for';
+        await until('the end', async () => (await notes(w, id)).some((t) => t.includes(end)));
+        for (const dir of [w.repo, w.remote]) {
+          const files = git(dir, 'ls-tree', '--name-only', 'main').split('\n');
+          expect(files).toEqual(how === 'on-top' ? ['README.md', `${id}.txt`] : ['README.md']);
+        }
+        const asks = (await w.capJson<{ items: Ask[] }>`ask list`).items;
+        expect(asks.map((a) => a.body).join('\n')).toContain("this task's");
+      },
+    );
+
+    test("subtasks that show somebody's branch: it reaches neither the parent nor main", async () => {
+      const w = await world({
+        agents: { worker: 'visit-branch', verifier: 'verify-pass', leader: 'idle' },
+        env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1', CAPTAIN_SCHEDULER: '1' },
+      });
+      othersBranches(w);
+      const { task: root } = await w.capJson<{
+        task: Task;
+      }>`task new ${'Tree'} --phase draft --brief ${'b'} --acceptance ${'a'}`;
+      let own = '';
+      for (const how of ['branch', 'on-top']) {
+        const { task } = await w.capJson<{
+          task: Task;
+        }>`task new ${how} --parent ${root.id} --phase draft --brief ${'b'} --acceptance ${'a'}`;
+        own = `${task.id}.txt`;
+      }
+      await w.capJson`plan approve ${root.id} --expect-version 0`;
+      await until('the landing', async () =>
+        (await notes(w, root.id)).some((t) => t.includes('merged captain/')),
+      );
+      for (const branch of [`captain/${root.id}`, 'main']) {
+        expect(git(w.repo, 'ls-tree', '--name-only', branch).split('\n')).toEqual([
+          'README.md',
+          own,
+        ]);
+      }
     });
 
     test.each(['detached', 'diverged'])('%s: archiving keeps the commit', async (how) => {

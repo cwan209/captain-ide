@@ -1,6 +1,5 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Page } from '@playwright/test';
 
 /**
  * One step of a critical user journey. `expect` is written for the verifier, who sees only this
@@ -49,9 +48,7 @@ function trimEvidence(text: string): string {
  */
 export class Recorder {
   readonly results: StepResult[] = [];
-  private page: Page | undefined;
-  private beforeShot: (() => Promise<void>) | undefined;
-  /** Takes the screenshot itself (the desktop journey: the app's own window through its driver). */
+  /** Takes a screenshot (the desktop journey: the app's own window through its driver). */
   private shooter: ((path: string) => Promise<void>) | undefined;
 
   private readonly reportDir: string;
@@ -60,12 +57,6 @@ export class Recorder {
   constructor(reportDir: string, log: (line: string) => void) {
     this.reportDir = reportDir;
     this.log = log;
-  }
-
-  /** `beforeShot` redraws the page first (the TUI journey draws the terminal into it). */
-  attachPage(page: Page | undefined, beforeShot?: () => Promise<void>): void {
-    this.page = page;
-    this.beforeShot = beforeShot;
   }
 
   attachShooter(shooter: ((path: string) => Promise<void>) | undefined): void {
@@ -128,21 +119,13 @@ export class Recorder {
   }
 
   private async screenshot(id: string): Promise<string | undefined> {
+    if (this.shooter === undefined) return undefined;
     const file = `${String(this.results.length + 1).padStart(2, '0')}-${id}.png`;
-    if (this.shooter !== undefined) {
-      try {
-        await this.shooter(join(this.reportDir, file));
-        return file;
-      } catch {
-        return undefined;
-      }
-    }
-    if (this.page === undefined || this.page.isClosed()) return undefined;
     try {
-      await this.beforeShot?.();
-      await this.page.screenshot({ path: join(this.reportDir, file), fullPage: false });
+      await this.shooter(join(this.reportDir, file));
       return file;
-    } catch {
+    } catch (e) {
+      this.log(`  no screenshot of ${id}: ${e instanceof Error ? e.message : String(e)}`);
       return undefined;
     }
   }

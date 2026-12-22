@@ -16,7 +16,7 @@ use crate::run_control::StopOptions;
 const STOP_TRIES: u32 = 5;
 
 impl Tasks {
-    fn live_in_subtree(&self, id: &str) -> Result<Vec<String>, CaptainError> {
+    fn subtree(&self, id: &str) -> Result<Vec<String>, CaptainError> {
         let tree = self.store.query(|c| {
             c.task_tree(&TaskTreeParams {
                 root_id: Some(id.to_owned()),
@@ -24,8 +24,11 @@ impl Tasks {
                 include_archived: Some(true),
             })
         })?;
-        let ids: std::collections::HashSet<String> =
-            tree.nodes.into_iter().map(|n| n.task.id).collect();
+        Ok(tree.nodes.into_iter().map(|n| n.task.id).collect())
+    }
+
+    fn live_in_subtree(&self, id: &str) -> Result<Vec<String>, CaptainError> {
+        let ids = self.subtree(id)?;
         let active = self.store.query(captain_core::Core::runs_active)?;
         Ok(active
             .into_iter()
@@ -37,8 +40,11 @@ impl Tasks {
     /// Live runs block it (core checks) unless `--stop-runs` stops them. Uncommitted work is kept
     /// for the unarchive, unless `--force` says to drop it; work that cannot be kept blocks it.
     pub async fn archive(&self, p: ArchiveParams, call: &Call) -> Result<Value, CaptainError> {
-        let dry = call.opts.dry_run;
-        if p.stop_runs != Some(true) || dry {
+        if call.opts.dry_run {
+            return self.archive_once(p, call).await;
+        }
+        let _held = self.rt.archiving.hold(self.subtree(&p.id)?);
+        if p.stop_runs != Some(true) {
             return self.archive_once(p, call).await;
         }
         // What would refuse it refuses it now, while every agent still runs.

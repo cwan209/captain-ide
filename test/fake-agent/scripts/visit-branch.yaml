@@ -1,0 +1,38 @@
+# A worker that hands over with somebody's branch checked out; the task's title says how: `branch`,
+# `detached`, `origin` (a teammate's, only on the remote) or `on-top` (it also commits there). Told
+# that it is not on the task's branch, it goes back there with its own commit only.
+steps:
+  - repeat:
+      steps:
+        - branch:
+            cases: []
+            default:
+              - sh: |
+                  set -e
+                  J="node $FAKE_AGENT_DIR/jget.ts"
+                  C="-c user.name=fake -c user.email=fake@example.com"
+                  TASK=$(capi whoami --json | $J data.taskId)
+                  SEEN="$(git rev-parse --absolute-git-dir)/fake-visited"
+                  if [ -f "$SEEN" ]; then
+                    git checkout -q "captain/$TASK"
+                    MINE=$(cat "$SEEN")
+                    if [ -n "$MINE" ]; then git $C cherry-pick "$MINE"; fi
+                  else
+                    HOW=$(capi task get "$TASK" --json | $J data.task.title)
+                    MINE=
+                    case "$HOW" in
+                      branch) git checkout -q feature/person ;;
+                      detached) git checkout -q --detach feature/person ;;
+                      origin) git checkout -q feature/teammate ;;
+                      on-top)
+                        git checkout -q --detach feature/person
+                        echo "$TASK" > "$TASK.txt"
+                        git add -A
+                        git $C commit -q -m "work on $TASK"
+                        MINE=$(git rev-parse HEAD) ;;
+                    esac
+                    echo "$MINE" > "$SEEN"
+                  fi
+                  VERSION=$(capi task get "$TASK" --json | $J data.task.version)
+                  capi task set "$TASK" --intent verify --expect-version "$VERSION" --json
+              - stop: 'Looked and handed over.'
