@@ -1,16 +1,44 @@
-//! Headless tests of the tray: the cards that wait on the person, on any page.
+//! Headless tests of the tray: the cards on any page, and an answer that can be taken back.
 #![cfg(any(target_os = "macos", captain_desktop_linux))]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 mod support;
 
 use captain_desktop::app::routes::{Route, TaskTab};
+use captain_desktop::store::model::Data;
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
-use support::{TestApp, open};
+use support::{TestApp, open, wait};
 
-fn shows(app: &TestApp, cx: &mut TestAppContext, id: &'static str) -> bool {
+fn shows(app: &TestApp, cx: &mut TestAppContext, id: &str) -> bool {
+    let id = id.to_owned();
     app.window(cx, |w, _| w.try_find(id).is_some())
+}
+
+fn label(app: &TestApp, cx: &mut TestAppContext, id: &str) -> String {
+    let id = id.to_owned();
+    app.window(cx, |w, _| {
+        let found = w.try_find(id);
+        found
+            .and_then(|e| e.label().map(str::to_owned))
+            .unwrap_or_default()
+    })
+}
+
+fn answers(app: &TestApp, cx: &mut TestAppContext) -> usize {
+    let calls = app.calls(cx);
+    calls
+        .iter()
+        .filter(|c| c.method.starts_with("ask."))
+        .count()
+}
+
+/// The sample without its cards.
+fn quiet() -> Data {
+    let mut d = support::sample();
+    d.loose_asks.clear();
+    d.ask_trees.clear();
+    d
 }
 
 #[gpui_kit::test]
@@ -22,8 +50,12 @@ fn a_card_is_answered_without_leaving_the_page(cx: &mut TestAppContext) {
         "another page starts with its width"
     );
     app.window(cx, |w, cx| w.click("needs-you", cx));
-    app.window(cx, |w, cx| w.click("ask-a_1-0", cx));
-    assert!(app.calls(cx).iter().any(|c| c.method == "ask.decide"));
+    assert_eq!(app.route(cx), Route::Settings);
+    app.window(cx, |w, cx| w.press("1", cx));
+    assert_eq!(label(&app, cx, "needs-you"), "没有等你的事");
+    assert_eq!(answers(&app, cx), 0, "the count is ahead of the daemon");
+    wait(cx, 3100);
+    assert_eq!(answers(&app, cx), 1);
     assert_eq!(app.route(cx), Route::Settings);
 }
 
@@ -36,6 +68,10 @@ fn the_title_bar_and_the_cross_close_it(cx: &mut TestAppContext) {
     );
     app.window(cx, |w, cx| w.click("tray-close", cx));
     assert!(!shows(&app, cx, "tray"));
+    // Closed by hand: a number answers nothing.
+    app.window(cx, |w, cx| w.press("1", cx));
+    wait(cx, 3100);
+    assert_eq!(answers(&app, cx), 0);
     app.window(cx, |w, cx| w.click("needs-you", cx));
     assert!(shows(&app, cx, "tray"));
     app.window(cx, |w, cx| w.click("needs-you", cx));
@@ -58,22 +94,54 @@ fn a_task_keeps_it_open_from_tab_to_tab(cx: &mut TestAppContext) {
     assert!(!shows(&app, cx, "tray"));
 }
 
-/// The first card to come opens it on Home, and the person goes on typing where they were.
 #[gpui_kit::test]
-fn a_card_that_comes_opens_it_on_home_and_leaves_the_keyboard(cx: &mut TestAppContext) {
-    let mut quiet = support::sample();
-    quiet.loose_asks.clear();
-    let app = open(cx, quiet);
-    assert!(!shows(&app, cx, "tray"));
-    app.window(cx, |w, cx| w.click("captain-input", cx));
-    app.window(cx, |w, cx| w.input("你好", cx));
-    app.set_data(cx, support::sample());
-    assert!(shows(&app, cx, "tray"));
-    app.window(cx, |w, cx| w.input("呀", cx));
+fn undo_brings_the_card_back_with_its_words(cx: &mut TestAppContext) {
+    let app = open(cx, support::sample());
+    app.window(cx, |w, cx| w.click("ask-a_1-1", cx));
+    app.window(cx, |w, cx| w.input("别动生产库", cx));
     app.window(cx, |w, cx| w.press("enter", cx));
-    let sent = app.calls(cx);
-    assert!(
-        sent.iter().any(|c| c.params.to_string().contains("你好呀")),
-        "{sent:?}"
-    );
+    wait(cx, 1000);
+    assert!(!shows(&app, cx, "ask-a_1"));
+    assert_eq!(label(&app, cx, "strip"), "已选「拒绝」，3 秒后送出");
+    app.window(cx, |w, cx| w.click("strip-undo", cx));
+    wait(cx, 400);
+    assert!(shows(&app, cx, "ask-a_1-input"));
+    wait(cx, 5000);
+    assert_eq!(answers(&app, cx), 0);
+    app.window(cx, |w, cx| w.click("ask-a_1-1", cx));
+    app.window(cx, |w, cx| w.press("enter", cx));
+    wait(cx, 3100);
+    let calls = app.calls(cx);
+    let sent = calls.iter().find(|c| c.method == "ask.decide");
+    assert_eq!(sent.expect("sent").params["message"], "别动生产库");
+}
+
+/// Two windows on one daemon, or `capi ask answer`: the ask closes while its answer is held.
+#[gpui_kit::test]
+fn an_answer_to_a_card_closed_elsewhere_is_not_sent_and_says_so(cx: &mut TestAppContext) {
+    let app = open(cx, support::sample());
+    app.window(cx, |w, cx| w.click("ask-a_1-1", cx));
+    app.window(cx, |w, cx| w.input("别动生产库", cx));
+    app.window(cx, |w, cx| w.press("enter", cx));
+    app.set_data(cx, quiet());
+    wait(cx, 3100);
+    assert_eq!(answers(&app, cx), 0);
+    let said = label(&app, cx, "strip-words");
+    assert!(said.contains("你写的没有送出"), "{said}");
+    // The words are in the card's place, whole.
+    assert!(shows(&app, cx, "ask-a_1-left"));
+    app.window(cx, |w, cx| w.click("ask-a_1-left-copy", cx));
+    let copied = cx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(copied.as_deref(), Some("别动生产库"));
+}
+
+/// The keys are the cards' only when no box and nothing else on the page wants them.
+#[gpui_kit::test]
+fn a_number_typed_to_captain_answers_nothing(cx: &mut TestAppContext) {
+    let app = open(cx, support::sample());
+    app.window(cx, |w, cx| w.click("captain-input", cx));
+    app.window(cx, |w, cx| w.press("1", cx));
+    wait(cx, 3100);
+    assert_eq!(answers(&app, cx), 0);
+    assert!(shows(&app, cx, "ask-a_1"));
 }

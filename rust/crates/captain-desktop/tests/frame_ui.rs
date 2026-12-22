@@ -230,7 +230,10 @@ fn unsent_words_survive_the_pages_being_built_again(cx: &mut TestAppContext) {
     let answer = |cx: &mut TestAppContext| {
         app.window(cx, |w, cx| w.click("ask-a_1-1", cx));
         app.window(cx, |w, cx| w.press("enter", cx));
+        support::wait(cx, 3100);
         let last = app.calls(cx).pop().expect("sent");
+        // The daemon never closes this ask, so its card comes back.
+        support::wait(cx, 5100);
         last.params["message"].as_str().unwrap_or("").to_owned()
     };
     assert_eq!(answer(cx), "别动生产库");

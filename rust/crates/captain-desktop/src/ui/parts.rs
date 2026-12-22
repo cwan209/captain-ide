@@ -47,9 +47,20 @@ fn tinted(id: impl Into<ElementId>, cx: &App) -> Button {
 
 /// [`secondary`] for a label that may be a whole sentence: it wraps and grows, where a button's own
 /// label stays on one line and ran out of the card (exploratory test 12/22).
-pub fn wrapping(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Button {
+/// `main` fills it as [`primary`] is.
+pub fn wrapping(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    main: bool,
+    cx: &App,
+) -> Button {
     let label = label.into();
-    tinted(id, cx)
+    let button = if main {
+        Button::new(id).primary()
+    } else {
+        tinted(id, cx)
+    };
+    button
         .accessibility_label(label.clone())
         .w_full()
         .h_auto()

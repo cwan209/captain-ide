@@ -4,13 +4,15 @@
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Entity, FocusHandle, Focusable, FontWeight, Subscription, TestSupportExt as _, Window,
-    div, px,
+    App, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent, Subscription,
+    TestSupportExt as _, Window, div, px,
 };
 
+use super::held;
 use super::view::Cards;
 use crate::app::nav;
 use crate::store::Store;
+use crate::ui::motion;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
@@ -31,6 +33,8 @@ impl gpui_kit::EventEmitter<Closed> for Tray {}
 pub struct Tray {
     store: Entity<Store>,
     cards: Entity<Cards>,
+    /// Counts the times it opened: it comes in each time.
+    opened: usize,
     _subs: Vec<Subscription>,
 }
 
@@ -45,20 +49,28 @@ impl Tray {
         Self {
             store,
             cards,
+            opened: 0,
             _subs: subs,
         }
     }
 
-    /// There is something to show.
+    /// There is something to show: a card, or words whose card is gone.
     #[must_use]
     pub fn shows(&self, cx: &App) -> bool {
-        !self.cards.read(cx).cards(cx).is_empty()
+        self.cards.read(cx).shows(cx)
     }
 
-    /// It was put on the screen; the keys are its cards' now.
+    /// It was put on the screen; the number keys are its own now.
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.opened += 1;
         window.focus(&self.focus_handle(cx), cx);
         cx.notify();
+    }
+
+    /// A key nothing on the page wanted.
+    pub fn key(&self, ev: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+        self.cards
+            .update(cx, |cards, cx| cards.key_down(ev, window, cx));
     }
 }
 
@@ -70,9 +82,11 @@ impl Focusable for Tray {
 
 impl Render for Tray {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let waiting = self.store.read(cx).data().asks().count();
+        let waiting = held::waiting(self.store.read(cx).data(), cx);
         let label = tf!("等你处理 · {waiting}", "Needs you · {waiting}");
         let over = window.viewport_size().width < px(NARROW);
+        // Said only while it is true: a number typed in a box or a terminal is not an answer.
+        let keys = waiting > 0 && self.focus_handle(cx).is_focused(window);
         let head = h_flex()
             .flex_none()
             .h(px(52.))
@@ -81,9 +95,19 @@ impl Render for Tray {
             .gap_3()
             .child(
                 div()
-                    .flex_1()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(t!("等你处理", "Needs you")),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .text_color(Tone::Muted.hsla(cx))
+                    .when(keys, |d| {
+                        d.child(t!("按数字键直接选", "Press a number to choose"))
+                    }),
             )
             .child(
                 parts::quiet("tray-close", "✕")
@@ -116,6 +140,6 @@ impl Render for Tray {
             .when(over, |d| {
                 d.absolute().top_0().right_0().occlude().shadow_lg()
             })
-            .child(inside)
+            .child(motion::fade_in("tray-in", self.opened, inside))
     }
 }

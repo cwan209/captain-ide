@@ -5,7 +5,7 @@
 //! mod support;
 //! let app = support::open(cx, support::sample());
 //! app.window(cx, |w, cx| w.click("needs-you", cx));
-//! assert_eq!(app.route(cx), Route::Home);
+//! app.window(cx, |w, _| assert!(w.try_find("tray").is_some()));
 //! ```
 #![allow(
     dead_code,
@@ -95,6 +95,15 @@ impl TestApp {
 
     pub fn calls(&self, cx: &mut TestAppContext) -> Vec<FakeCall> {
         cx.update(|cx| self.store.read(cx).fake_calls())
+    }
+}
+
+/// Lets `ms` go by in short steps: a timer that starts again after each of its own needs them.
+pub fn wait(cx: &mut TestAppContext, ms: u64) {
+    for _ in 0..ms / 50 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(50));
+        cx.run_until_parked();
     }
 }
 

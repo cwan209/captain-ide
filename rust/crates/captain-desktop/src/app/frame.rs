@@ -7,8 +7,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, App, Div, Entity, Focusable as _, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, SharedString, Subscription, TestSupportExt as _, Window, div, px,
+    AnyView, App, Div, Entity, Focusable as _, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, SharedString, Subscription, TestSupportExt as _, Window, div, px,
 };
 
 use super::nav::{self, Nav};
@@ -21,6 +21,7 @@ use crate::term::pane::tell_cmd;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::ui::typing::in_box;
+use crate::views::asks::held;
 use crate::views::asks::tray::{self, Tray};
 use crate::views::problems::shelf;
 use crate::{t, tf};
@@ -150,6 +151,14 @@ impl Frame {
         cx.notify();
     }
 
+    /// A key the page let through goes to the open tray.
+    fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tray_open {
+            let tray = self.tray.clone();
+            tray.update(cx, |t, cx| t.key(ev, window, cx));
+        }
+    }
+
     fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let data = self.store.read(cx).data();
         let route = self.nav.read(cx).current().clone();
@@ -164,7 +173,7 @@ impl Frame {
                 t
             };
         }
-        let waiting = data.asks().count();
+        let waiting = held::waiting(data, cx);
         let offline =
             (!data.connected).then(|| crate::store::notice::offline(data.error.as_deref()));
         let mut bar = h_flex().id("title-bar").size_full().pr_3().gap_2();
@@ -343,6 +352,7 @@ impl Render for Frame {
         tell_cmd(v_flex().id("frame"))
             .relative()
             .size_full()
+            .on_key_down(cx.listener(Self::key_down))
             .bg(Tone::Background.hsla(cx))
             .text_color(Tone::Text.hsla(cx))
             .child(self.title_bar(cx))

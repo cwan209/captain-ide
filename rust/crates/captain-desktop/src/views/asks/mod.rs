@@ -16,6 +16,8 @@ pub mod held;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod in_view;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod left;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod page;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod texts;
