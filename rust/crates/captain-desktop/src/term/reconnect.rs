@@ -109,7 +109,10 @@ pub fn forward(
         let Some(p) = plan.as_mut() else {
             return;
         };
-        let msg = tf!("{LOST}，正在重连…", "captaind disconnected, reconnecting…");
+        let msg = tf!(
+            "和 Captain 后台断开了，正在重连…",
+            "Disconnected from the Captain daemon, reconnecting…"
+        );
         if events.send_blocking(TermEvent::Error(msg)).is_err() {
             return;
         }
@@ -159,8 +162,8 @@ fn reattach(
         }
     }
     let _ = events.send_blocking(TermEvent::Error(tf!(
-        "{LOST}，5 分钟内没连上",
-        "captaind disconnected and didn't come back within 5 minutes"
+        "和 Captain 后台断开了，5 分钟内没连上",
+        "Disconnected from the Captain daemon; no connection for 5 minutes"
     )));
     None
 }

@@ -5,7 +5,7 @@
 use serde_json::{Value, json};
 
 use super::daemon_text::{self, Next, Said};
-use super::wording;
+use super::{verdict, wording};
 use crate::store::model::{Ask, Data, Node};
 use crate::views::Call;
 use crate::{t, tf};
@@ -85,7 +85,7 @@ impl Kind {
             Self::Note => t!("重启后接着跑了", "Resumed after restart"),
             Self::Question => t!("问你", "Asks you"),
             Self::Blocked => t!("任务没完成", "Not done"),
-            Self::Handover => t!("worker 没交接", "Worker didn't hand over"),
+            Self::Handover => t!("agent 停下来了", "The agent stopped"),
         }
     }
 }
@@ -158,6 +158,10 @@ pub struct Card {
     /// The main task and the parents above the task, outermost first (empty on a main task).
     pub path: Vec<String>,
     pub body: Vec<String>,
+    /// A failed check, criterion by criterion.
+    pub checks: Vec<verdict::Check>,
+    /// The evidence, folded until clicked.
+    pub details: String,
     pub buttons: Vec<Button>,
 }
 
@@ -177,14 +181,27 @@ pub fn card(d: &Data, a: &Ask) -> Card {
         Some(s) => said_buttons(d, a, s, node),
         None => buttons(d, a, kind, node),
     };
+    let report = (kind == Kind::VerifyFail && said.is_none()).then(|| verdict::read(&a.body));
+    let label = match (&said, &report) {
+        (Some(s), _) => s.label,
+        (_, Some(r)) if r.unsure => t!("没法全部验收", "Couldn't check everything"),
+        _ => kind.label(),
+    };
+    let shown = said
+        .map(|s| vec![s.text])
+        .or_else(|| report.as_ref().map(|r| lead(r, a)))
+        .unwrap_or_else(|| body(a, kind));
+    let report = report.unwrap_or_default();
     Card {
         ask_id: a.id.clone(),
         task_id: a.task_id.clone(),
         kind,
-        label: said.as_ref().map_or_else(|| kind.label(), |s| s.label),
+        label,
         title: node.map_or_else(|| "Captain".to_owned(), |n| n.title.clone()),
         path: node.map(|n| path(d, n)).unwrap_or_default(),
-        body: said.map_or_else(|| body(a, kind, node), |s| vec![s.text]),
+        body: shown,
+        checks: report.checks,
+        details: report.details,
         buttons,
     }
 }
@@ -238,23 +255,6 @@ pub fn leader_for(d: &Data, n: &Node) -> Option<String> {
     None
 }
 
-/// `PASS`, `PARTIAL 10/12`, `FAIL`; a failed verify command reads `FAIL 检查`.
-#[must_use]
-pub fn verdict_text(n: &Node) -> Option<String> {
-    let v = n.verdict.as_ref()?;
-    let score = match (v.passed, v.total) {
-        // Failed on the goal, not on a criterion: "FAIL 3/3" would contradict itself.
-        (Some(p), Some(t)) if v.result == "pass" || p < t => format!(" {p}/{t}"),
-        _ => String::new(),
-    };
-    let stage = if v.stage == "commands" && v.result != "pass" {
-        t!(" 检查", " checks")
-    } else {
-        ""
-    };
-    Some(format!("{}{score}{stage}", v.result.to_uppercase()))
-}
-
 fn path(d: &Data, n: &Node) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = n.parent_id.as_deref().and_then(|p| d.node(p));
@@ -266,7 +266,36 @@ fn path(d: &Data, n: &Node) -> Vec<String> {
     out
 }
 
-fn body(a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<String> {
+/// What does not hold, and what the person can do about it.
+fn lead(r: &verdict::Report, a: &Ask) -> Vec<String> {
+    let todo = match (r.unsure, accepts(a)) {
+        (true, true) => t!(
+            "没有哪条没过，只是查不了。要不要就这样接受，由你定。",
+            "Nothing failed; it just couldn't be checked. Accept it as is, or say what to do."
+        ),
+        (false, true) => t!(
+            "可以就这样接受，也可以回答说要怎么改。",
+            "Accept it as is, or answer with what to change."
+        ),
+        (_, false) => t!("回答说要怎么改。", "Answer with what to change."),
+    };
+    let todo = match &r.score {
+        Some(s) if crate::ui::language::english() => format!("{s} {todo}"),
+        Some(s) => format!("{s}{todo}"),
+        None => todo.to_owned(),
+    };
+    [r.lead.clone(), todo]
+        .into_iter()
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+/// Whether the daemon takes [`verdict::ACCEPT`] for this ask (older ones did not offer it).
+fn accepts(a: &Ask) -> bool {
+    a.options.iter().any(|o| o == verdict::ACCEPT)
+}
+
+fn body(a: &Ask, kind: Kind) -> Vec<String> {
     if kind == Kind::TerminalQuestion {
         let mut lines = questions(&a.body);
         lines.push(
@@ -285,14 +314,7 @@ fn body(a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<String> {
             None => vec![terminal_why(&a.body)],
         };
     }
-    let text = wording::person_text(a).unwrap_or_else(|| a.body.clone());
-    let verdict = (kind == Kind::VerifyFail)
-        .then(|| node.and_then(verdict_text))
-        .flatten();
-    match verdict {
-        Some(v) => vec![format!("verdict {v}"), text],
-        None => vec![text],
-    }
+    vec![wording::person_text(a).unwrap_or_else(|| a.body.clone())]
 }
 
 /// The question texts in an `AskUserQuestion` body. The daemon caps long JSON, so each
@@ -432,7 +454,8 @@ fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
             .iter()
             .map(|t| button('p', t!("去计划页", "Open plan"), Act::OpenPlan(t.clone())))
             .collect(),
-        Kind::VerifyFail | Kind::Void => reverify
+        Kind::VerifyFail => failed_buttons(a, answer, reverify, dismiss(t!("不处理", "Dismiss"))),
+        Kind::Void => reverify
             .into_iter()
             .chain([answer, dismiss(t!("不处理", "Dismiss"))])
             .collect(),
@@ -541,6 +564,24 @@ fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) -> Vec<Butt
     }
 }
 
+/// A failed check: take it as it is, say what to change, or check again.
+fn failed_buttons(
+    a: &Ask,
+    answer: Button,
+    reverify: Option<Button>,
+    dismiss: Button,
+) -> Vec<Button> {
+    // Finishes the task and ships it: a stray key must not.
+    let accept =
+        accepts(a).then(|| answer_with(a, 'y', t!("就这样接受", "Accept as is"), verdict::ACCEPT));
+    accept
+        .into_iter()
+        .chain([answer])
+        .chain(reverify)
+        .chain([dismiss])
+        .collect()
+}
+
 /// A button that answers the ask with `text`, as if typed.
 fn answer_with(a: &Ask, key: char, label: impl Into<String>, text: &str) -> Button {
     let label = label.into();
@@ -587,7 +628,7 @@ fn handover_buttons(a: &Ask, node: Option<&Node>, dismiss: Button) -> Vec<Button
             Act::Call(Send {
                 // Two presses (or a click) are the person's confirmation, as with the task
                 // menu's stop: the daemon refuses an unconfirmed run.stop (#648).
-                label: t!("停止 worker", "Stop worker").into(),
+                label: t!("停止 agent", "Stop agent").into(),
                 call: Call::new("run.stop", json!({"id": r})).confirmed(),
                 after: Some(Call::new("ask.dismiss", json!({"id": a.id}))),
             }),

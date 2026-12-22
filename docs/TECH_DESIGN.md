@@ -2676,6 +2676,10 @@ main ──●──────────────────────
   这是本地合并，不走 PR：子任务 PR 指向父分支那一步等 #105 再说。冲突就 `merge --abort`，父分支不动；然后（12/17 Luke：worker 遇到冲突要自己修，不是停下）把子任务从 done 退回 todo，记一条 `merge conflict:` 笔记，续上它上一个 worker 的会话（没有就新开一个），告诉它 `git merge <父分支>`、两边的改动都保留、提交、重跑检查、再交 verify；重新验证 PASS 后变 done，下一次合并就干净了。同一任务最多退回 `MAX_CONFLICT_FIXES`（2）次（数笔记，重启后也算），之后或非冲突的合并失败才发 `stuck` ask（leader 或人），同一对 HEAD 只报一次。给 worker 的消息里写明冲突归它解（角色提示里"冲突不要停"和"git merge 可以"由 #105 的 PR 154 改）。
 - `task_commits`：run 变 idle 或结束时扫它任务 worktree 的 `git rev-list --first-parent --no-merges <base_sha>..HEAD`；父任务因此只记自己的提交，不记合进来的子任务。
   `capi task commits <task>` 看分支、base、merged_sha 和提交。trailer（prepare-commit-msg）没做：要改仓库配置（worktreeConfig），先不动。
+- worker 自己开 PR（Luke 12/22，协议 1.40.0 `task.openPr`，`capi task pr`）：任务要求 PR 时，worker 让 daemon 推自己顶层任务的分支 `captain/<task>`
+  并开草稿 PR；再跑一次就把新提交推到同一个 PR。限制写在代码里：只有这个分支、对默认分支、不强推、子任务和试验变体不行；整树通过后自动开 PR 时沿用已有的那个。
+  不让 worker 直接用 `gh`：gh 是 Go 程序，在 macOS 上靠系统服务 trustd 验证书，沙箱挡住这个服务，所以报 TLS 错误；
+  放开它（`enableWeakerNetworkIsolation`）会给沙箱里所有命令多开一条外传通道，不开。
 - 顶层分支对 main 的 PR 由 leader 用 `gh pr create` 开（leader 锁死后仍放行）。`config.json` 里 `git.integration: "direct"` 退回 #58 的行为。
 
 **数据**
