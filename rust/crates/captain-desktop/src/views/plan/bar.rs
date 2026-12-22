@@ -8,9 +8,9 @@ use gpui_kit::{AnyElement, Context, SharedString, TestSupportExt as _, div};
 use super::comments::Draft;
 use super::model::bar;
 use super::page::PlanPage;
-use crate::t;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::{t, tf};
 
 /// The page's approve key (`PlanPage::key`), shown on the approve button.
 const APPROVE_KEY: &str = if cfg!(target_os = "macos") {
@@ -33,6 +33,27 @@ impl PlanPage {
         })
     }
 
+    /// Its leader is still changing the plan: right after an answer the bar offered the old plan for
+    /// approval, with no word of the change under way (Mac mini 12/22).
+    fn reworking(&self, cx: &Context<Self>) -> bool {
+        let d = self.store.read(cx).data();
+        self.data.root().is_some_and(|r| r.phase == "draft")
+            && d.node(&self.data.root_id)
+                .and_then(|n| d.runs.get(n.leader_run_id.as_ref()?))
+                .is_some_and(|r| r.ended_at.is_none() && r.state == "working")
+    }
+
+    /// The questions shown under the bar: only while the plan is a draft. Once it runs, the task
+    /// page has them.
+    pub(super) fn questions(&self, cx: &Context<Self>) -> usize {
+        let draft = self.data.root().is_some_and(|r| r.phase == "draft");
+        if draft || self.data.review().is_some() {
+            self.asks.read(cx).cards(cx).len()
+        } else {
+            0
+        }
+    }
+
     pub(super) fn bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let mut b = bar(&self.data)?;
         let checking = self.checking(cx);
@@ -50,6 +71,26 @@ impl PlanPage {
                     "The button works once the check is done; its findings show as comments"
                 )
                 .to_owned(),
+            );
+        }
+        if self.reworking(cx) && !checking {
+            b.lines.insert(
+                1,
+                t!(
+                    "负责人还在改这份计划，等它停下来再批准",
+                    "The leader is still changing this plan; approve once it stops"
+                )
+                .to_owned(),
+            );
+        }
+        let asked = self.questions(cx);
+        if asked > 0 && !checking {
+            b.lines.insert(
+                1,
+                tf!(
+                    "还有 {asked} 个问题等你回答，就在下面；现在批准，就按计划现在写的开始",
+                    "Still waiting for your answer, below: {asked}. Approve now and it starts as the plan is written"
+                ),
             );
         }
         let red = if checking {

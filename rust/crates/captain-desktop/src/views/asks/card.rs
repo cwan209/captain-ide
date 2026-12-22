@@ -215,7 +215,7 @@ pub fn card(d: &Data, a: &Ask) -> Card {
         ask_id: a.id.clone(),
         task_id: a.task_id.clone(),
         kind,
-        label,
+        label: asker(d, a, kind).unwrap_or(label),
         title: node.map_or_else(|| "Captain".to_owned(), |n| n.title.clone()),
         path: node.map(|n| path(d, n)).unwrap_or_default(),
         body: shown,
@@ -223,6 +223,18 @@ pub fn card(d: &Data, a: &Ask) -> Card {
         details: report.details,
         buttons,
     }
+}
+
+/// Who asks, on an agent's own question: "asks you" alone left it open (Luke 12/22).
+fn asker(d: &Data, a: &Ask, kind: Kind) -> Option<&'static str> {
+    if kind != Kind::Question || a.kind != "question" {
+        return None;
+    }
+    if a.author == "captain" {
+        return Some(t!("Captain 问你", "Captain asks you"));
+    }
+    let run = d.runs.get(a.run_id.as_ref()?)?;
+    (run.role == "leader").then(|| t!("负责人问你", "The leader asks you"))
 }
 
 fn allow_button(key: char, label: &'static str, params: serde_json::Value) -> Button {

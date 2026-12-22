@@ -44,6 +44,8 @@ pub struct Cards {
     store: Entity<Store>,
     /// Show only the asks of this task and the tasks under it, on that task's page.
     under: Option<String>,
+    /// Only the questions about the whole tree `under` is in, beside its plan.
+    questions: bool,
     typing: Option<Typing>,
     /// How the last call went: the text, and whether it failed.
     notice: Option<(String, bool)>,
@@ -65,6 +67,7 @@ impl Cards {
         Self {
             store,
             under,
+            questions: false,
             typing: None,
             notice: None,
             focus: cx.focus_handle(),
@@ -76,9 +79,25 @@ impl Cards {
         }
     }
 
+    /// The questions a plan's writer still has for the person, on the plan page of `task`.
+    pub fn of_plan(task: String, cx: &mut Context<Self>) -> Self {
+        Self {
+            questions: true,
+            ..Self::new(Some(task), cx)
+        }
+    }
+
     /// The cards shown, in the daemon's order.
     pub fn cards(&self, cx: &App) -> Vec<Card> {
         let d = self.store.read(cx).data();
+        if self.questions {
+            let root = self.under.as_deref().map(|t| d.root_of(t));
+            return card::cards(d)
+                .into_iter()
+                .filter(|c| c.kind == Kind::Question)
+                .filter(|c| c.task_id.as_deref().map(|t| d.root_of(t)) == root)
+                .collect();
+        }
         card::cards(d)
             .into_iter()
             .filter(|c| match (&self.under, &c.task_id) {
