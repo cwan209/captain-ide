@@ -112,8 +112,10 @@ impl Rows {
 
     /// The disclosure triangle: selects the task and folds or unfolds its tree.
     pub fn toggle(&mut self, d: &Data, id: &str) {
+        // Read first: selecting another main task opens it, and it was then folded again (Y24).
+        let was_open = self.open(d).contains(id);
         self.select(d, id);
-        if self.open(d).contains(id) {
+        if was_open {
             self.expanded.remove(id);
             self.folded.insert(id.to_owned());
         } else if d.children(id).next().is_some() {

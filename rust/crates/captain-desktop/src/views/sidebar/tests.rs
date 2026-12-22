@@ -137,3 +137,16 @@ fn rows_come_out_from_under_the_edge_of_a_tree_that_opens() {
     assert_eq!(at(0.25)[1..], [row("a1", 10., 5.), row("b", 15., 10.)]);
     assert_eq!(at(0.), [row("a", 0., 10.), row("b", 10., 10.)]);
 }
+
+#[test]
+fn the_triangle_of_another_main_task_opens_it_at_the_first_click() {
+    let d = data();
+    let mut r = Rows::default();
+    assert_eq!(shown(&r, &d), ["a", " a1", "b"]);
+    r.toggle(&d, "b");
+    assert_eq!(shown(&r, &d), ["a", "b", " b1"]);
+    r.toggle(&d, "b");
+    assert_eq!(shown(&r, &d), ["a", "b"]);
+    r.toggle(&d, "b");
+    assert_eq!(shown(&r, &d), ["a", "b", " b1"]);
+}
