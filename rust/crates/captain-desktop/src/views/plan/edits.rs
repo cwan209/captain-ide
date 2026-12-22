@@ -77,7 +77,16 @@ pub fn delete_question(d: &PlanData, n: &PlanNode) -> String {
             n.title
         )
     };
-    if n.phase == "draft" {
+    let evals = d
+        .nodes
+        .iter()
+        .any(|x| under(d, &x.id, &n.id) && d.has_eval(&x.id));
+    if n.phase == "draft" && evals {
+        tf!(
+            "确定要删除{what}吗？评测结果也会一起删掉，不能恢复。",
+            "Delete {what}? The eval results go with it. This cannot be undone."
+        )
+    } else if n.phase == "draft" {
         tf!(
             "确定要删除{what}吗？不能恢复。",
             "Delete {what}? This cannot be undone."
