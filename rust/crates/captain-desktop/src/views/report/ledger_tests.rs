@@ -140,3 +140,19 @@ fn a_run_without_a_reported_cost_says_so() {
     let row = rows(&r, &open).into_iter().find(|x| x.key == "r:r_c");
     assert_eq!(row.map(|x| x.cost), Some("未上报".to_owned()));
 }
+
+/// The table said $1.98 where every other place said $2.18 (Mac mini 12/22).
+#[test]
+fn plan_checks_have_a_row_and_count_in_the_root() {
+    let mut r = report();
+    r.planning = Some(super::model::Totals {
+        cost_usd: 0.20,
+        ..Default::default()
+    });
+    let rows = rows(&r, &Open::default());
+    assert_eq!(rows[0].cost, "$0.31");
+    assert_eq!(rows[1].title, "计划检查");
+    assert_eq!(rows[1].cost, "$0.20");
+    assert!(!rows[1].expandable);
+    assert!(figures(&r)[2].value.contains("$0.31"));
+}

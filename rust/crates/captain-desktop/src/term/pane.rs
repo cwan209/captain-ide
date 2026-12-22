@@ -554,7 +554,12 @@ impl Render for TermPane {
                         super::paint::prepaint(&shared, bounds, focused, window, cx)
                     },
                     move |bounds, prepared, window, cx| {
-                        super::paint::paint(&prepared, bounds, window, cx);
+                        // An ended screen keeps the columns it was drawn at: ones past the edge
+                        // covered the panel beside it (Mac mini 12/22).
+                        let mask = gpui_kit::ContentMask { bounds };
+                        window.with_content_mask(Some(mask), |window| {
+                            super::paint::paint(&prepared, bounds, window, cx);
+                        });
                         window.handle_input(&focus, ElementInputHandler::new(bounds, this), cx);
                     },
                 )

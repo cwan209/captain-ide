@@ -212,10 +212,10 @@ impl PlanPage {
         )
     }
 
-    /// Something to read or write in the comment column. An empty one took half of a narrow
+    /// Something to act on in the comment column. An empty or a settled one took half of a narrow
     /// window from the plan (Mac mini 12/22, 900 px).
     pub(super) fn has_talk(&self) -> bool {
-        !self.data.threads.is_empty()
+        cards(&self.data).iter().any(|c| !c.resolved)
             || self.notice.is_some()
             || !matches!(self.drafting, Draft::Comment)
     }
@@ -334,21 +334,35 @@ impl PlanPage {
                 },
                 c.quote
             )))
-            .children(c.comments.iter().enumerate().map(|(i, (who, body))| {
-                // Replies sit under the first comment, as in the popover's thread.
-                div()
-                    .text_sm()
-                    .when(i > 0, |d| {
-                        d.ml_2()
-                            .pl_2()
-                            .border_l_2()
-                            .border_color(Tone::Border.hsla(cx))
-                    })
-                    .child(crate::ui::marks::styled(
-                        &tf!("{who}：{body}", "{who}: {body}"),
-                        cx,
-                    ))
-            }))
+            // A settled thread is one line; a click opens all of it at its words.
+            .when(c.resolved, |d| {
+                let first = c.comments.first();
+                d.children(first.map(|(who, body)| {
+                    let line = body.lines().next().unwrap_or_default();
+                    div()
+                        .text_xs()
+                        .text_color(muted)
+                        .truncate()
+                        .child(tf!("{who}：{line}", "{who}: {line}"))
+                }))
+            })
+            .children(c.comments.iter().filter(|_| !c.resolved).enumerate().map(
+                |(i, (who, body))| {
+                    // Replies sit under the first comment, as in the popover's thread.
+                    div()
+                        .text_sm()
+                        .when(i > 0, |d| {
+                            d.ml_2()
+                                .pl_2()
+                                .border_l_2()
+                                .border_color(Tone::Border.hsla(cx))
+                        })
+                        .child(crate::ui::marks::styled(
+                            &tf!("{who}：{body}", "{who}: {body}"),
+                            cx,
+                        ))
+                },
+            ))
             .captain_menu(Rc::new(menu), pick)
             .into_any_element()
     }
