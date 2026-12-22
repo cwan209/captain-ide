@@ -40,6 +40,8 @@ use crate::ui::tone::Tone;
 use crate::ui::{open_path, parts};
 use crate::views::failed;
 
+mod notice;
+
 #[allow(missing_debug_implementations)] // holds entities
 pub struct CaptainPanel {
     store: Entity<Store>,
@@ -723,16 +725,6 @@ impl Render for CaptainPanel {
         } else {
             self.chat_view(empty, cx)
         };
-        let notice = self.notice.clone().map(|(text, failed)| {
-            let tone = if failed { Tone::Caution } else { Tone::Muted };
-            div()
-                .id("captain-notice")
-                .test_support()
-                .aria_label(SharedString::from(text.clone()))
-                .text_sm()
-                .text_color(tone.hsla(cx))
-                .child(text)
-        });
         v_flex()
             .id("captain-panel")
             .size_full()
@@ -783,7 +775,7 @@ impl Render for CaptainPanel {
             .children(card)
             .child(body)
             .children(self.run_view(cx))
-            .children(notice)
+            .children(self.notice_line(cx))
             .child(self.input_view(cx))
     }
 }
