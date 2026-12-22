@@ -5,12 +5,13 @@ use std::path::Path;
 use std::sync::Arc;
 
 use captain_adapters::claude_code::role_prompt::{TaskLanguage, task_language};
-use captain_adapters::{LaunchKind, LaunchPlan, Place, SandboxSpec, SpawnSpec};
+use captain_adapters::{LaunchKind, LaunchPlan, Place, RunPolicy, SandboxSpec, SpawnSpec};
 use captain_core::{Confidence, CreateRunParams, Run, RunRole, RunState, StartedParams};
 use captain_protocol::{CaptainError, ErrorCode, Id, IdKind};
 use tokio::sync::oneshot;
 
 use super::super::policy::{with_follow_up_rules, with_role_rules, with_trial_rules};
+use crate::domains::build_caches;
 use crate::domains::git::NOT_CHINESE_REPO;
 use crate::domains::git::land::{
     NO_ORIGIN_REPO, ORIGIN_PUSH_LEADER, ORIGIN_PUSH_WORKER, has_no_origin,
@@ -55,6 +56,15 @@ impl Drop for Preparing<'_> {
     }
 }
 
+/// Adds a paragraph to what the role's prompt says.
+fn add_prompt(policy: &mut RunPolicy, text: &str) {
+    let p = &mut policy.append_prompt;
+    *p = Some(
+        p.take()
+            .map_or_else(|| text.to_owned(), |a| format!("{a}\n\n{text}")),
+    );
+}
+
 impl Runs {
     pub fn is_preparing(&self, task_id: &str) -> bool {
         lock(&self.st).preparing.iter().any(|t| t == task_id)
@@ -94,6 +104,9 @@ impl Runs {
                 .cloned(),
             git_common_dir,
             push_dirs: push_dir.map(|d| vec![d]),
+            // The two roles that build. A leader reads, and Captain works in no repository.
+            extra_write: matches!(role, RunRole::Worker | RunRole::Verifier)
+                .then(|| build_caches::writable(Path::new(&sb.user_home))),
             allowed_domains: sb.allowed_domains.clone(),
             secret_files: None,
             allow_escape: None,
@@ -365,11 +378,7 @@ impl Runs {
             && let (Some(t), Some(w)) = (&req.task_id, &self.worktrees)
             && w.repo_writes_chinese(t).await == Some(false)
         {
-            let p = &mut spec.policy.append_prompt;
-            *p = Some(p.take().map_or_else(
-                || NOT_CHINESE_REPO.to_owned(),
-                |a| format!("{a}\n\n{NOT_CHINESE_REPO}"),
-            ));
+            add_prompt(&mut spec.policy, NOT_CHINESE_REPO);
         }
         // How to push depends on whether there is anywhere to push to.
         if matches!(req.role, RunRole::Worker | RunRole::Leader)
@@ -385,11 +394,10 @@ impl Runs {
                 (false, RunRole::Leader) => ORIGIN_PUSH_LEADER,
                 (false, _) => ORIGIN_PUSH_WORKER,
             };
-            let p = &mut spec.policy.append_prompt;
-            *p = Some(
-                p.take()
-                    .map_or_else(|| text.to_owned(), |a| format!("{a}\n\n{text}")),
-            );
+            add_prompt(&mut spec.policy, text);
+        }
+        if req.role == RunRole::Worker && req.trial.is_none() && spec.sandbox.is_some() {
+            add_prompt(&mut spec.policy, build_caches::INSIDE_FIRST);
         }
         let plan = match adapter.plan(&spec) {
             Ok(p) => p,

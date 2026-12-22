@@ -147,6 +147,9 @@ pub struct SandboxSpec {
     pub git_common_dir: Option<String>,
     /// Git directories of local origins the run pushes to.
     pub push_dirs: Option<Vec<String>>,
+    /// Other places a run may write, whatever else it may not: the caches its build tools share.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_write: Option<Vec<String>>,
     pub allowed_domains: Vec<String>,
     pub secret_files: Option<Vec<String>>,
     pub allow_escape: Option<bool>,

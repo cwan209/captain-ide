@@ -166,6 +166,7 @@ pub fn fs_rules(s: &SandboxSpec) -> FsRules {
             deny_write.push(join(dir, &["config"]));
         }
     }
+    allow_write.extend(s.extra_write.iter().flatten().cloned());
     deny_write.extend(read_only.iter().cloned());
     FsRules {
         secrets,
@@ -311,6 +312,7 @@ mod tests {
             claude_config_dir: None,
             git_common_dir: Some("/Users/l/code/app/.git".into()),
             push_dirs: None,
+            extra_write: None,
             allowed_domains: Vec::new(),
             secret_files: None,
             allow_escape: None,
@@ -439,6 +441,14 @@ mod tests {
             paths + r.secret_dirs.len()
         );
         assert!(p.contains(r#"(subpath "/h\"))"#));
+    }
+
+    #[test]
+    fn caches_are_writable_also_for_a_run_that_changes_nothing_else() {
+        let mut s = spec();
+        s.read_only_dirs = Some(vec!["/w".into()]);
+        s.extra_write = Some(vec!["/Users/l/go/pkg/mod".into()]);
+        assert_eq!(fs_rules(&s).allow_write, ["/Users/l/go/pkg/mod"]);
     }
 
     #[test]

@@ -14,6 +14,7 @@ use captain_adapters::SandboxSpec;
 use captain_adapters::claude_code::launch::ENV_ALLOWLIST;
 use captain_adapters::claude_code::sandbox::seatbelt_profile;
 
+use crate::domains::build_caches;
 use crate::domains::proc::{self, Spec};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,6 +102,9 @@ impl Jail {
                     .map(|d| canonical(Path::new(d))),
                 git_common_dir: p.git_common_dir.as_deref().map(|g| canonical(Path::new(g))),
                 push_dirs: None,
+                extra_write: host
+                    .get("HOME")
+                    .map(|h| build_caches::writable(Path::new(&canonical(Path::new(h))))),
                 // Seatbelt here confines files only; network stays open (see seatbelt_profile).
                 allowed_domains: Vec::new(),
                 secret_files: None,
