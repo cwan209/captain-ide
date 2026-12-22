@@ -33,7 +33,7 @@ The installer checks the release signature, then puts everything under `~/.capta
 Captain.app; it starts the daemon if it isn't running. Upgrade later with `capi upgrade`.
 
 Since v0.3.0 the macOS release includes Captain.app. On v0.2.0 (CLI and daemon only), run
-`capi upgrade` to get it.
+`capi self-update` to get it; that is what `capi upgrade` was called then.
 
 Agents start like your own Claude Code: your settings, skills, plugins and MCP servers load, and
 they run in auto permission mode. Change this in settings (`⌘,`) or with `agents.userMcp`,

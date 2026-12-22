@@ -111,6 +111,7 @@ fn tool_call(name: &str, answers: Vec<String>, s: Summary) -> AgentEvent {
         summary: s.summary,
         ok: s.ok,
         refs: s.refs,
+        opened_pr: s.opened_pr,
     }
 }
 

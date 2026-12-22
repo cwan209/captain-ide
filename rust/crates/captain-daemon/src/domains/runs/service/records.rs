@@ -1,19 +1,50 @@
 //! Store access for runs and asks, and the read-only queries.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use captain_core::domains::asks::{DismissParams, RerouteParams};
-use captain_core::domains::runs::RunPage;
+use captain_core::domains::runs::{RunPage, worker_in_the_way};
 use captain_core::{
-    Ask, AskKind, Confidence, CreateAskParams, CreateRunParams, Run, RunListParams, RunRecord,
-    RunRole, RunState, TouchParams, TransitionParams, UpdateRunParams,
+    Ask, AskKind, Confidence, Core, CreateAskParams, CreateRunParams, Run, RunListParams,
+    RunRecord, RunRole, RunState, TaskIntent, TouchParams, TransitionParams, UpdateRunParams,
 };
 use captain_protocol::{CaptainError, ErrorCode};
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::run_control::RunChanged;
+use crate::run_control::{RunChanged, StartRunRequest};
 
 use super::{Runs, conflict};
+
+/// The task and the tasks above it that are done, cancelled, paused or archived.
+fn halted(c: &Core, task_id: &str) -> Result<HashSet<String>, CaptainError> {
+    let mut out = HashSet::new();
+    let mut seen = HashSet::new();
+    let mut at = Some(task_id.to_owned());
+    while let Some(id) = at.take() {
+        let t = c.task_get(&id)?.task.task;
+        if !seen.insert(t.id.clone()) {
+            break;
+        }
+        let open = matches!(t.intent, TaskIntent::Todo | TaskIntent::Verify);
+        if !open || t.archived_at.is_some() {
+            out.insert(t.id);
+        }
+        at = t.parent_id;
+    }
+    Ok(out)
+}
+
+/// The start was overtaken: another run has the task, or the person stopped the task meanwhile.
+/// Nothing to tell anyone.
+#[must_use]
+pub fn overtaken(e: &CaptainError) -> bool {
+    worker_in_the_way(e).is_some()
+        || e.body
+            .data
+            .as_ref()
+            .is_some_and(|d| d.get("haltedBy").is_some())
+}
 
 impl Runs {
     // ---- core access -------------------------------------------------------------------------
@@ -34,10 +65,26 @@ impl Runs {
         self.rt.bus.emit(&RunChanged(rec.run.clone()));
     }
 
+    /// What holds a start's task back now; `None` for runs that do not work on it.
+    pub(super) fn halted_above(
+        &self,
+        req: &StartRunRequest,
+    ) -> Result<Option<HashSet<String>>, CaptainError> {
+        match &req.task_id {
+            Some(t) if matches!(req.role, RunRole::Worker | RunRole::Leader) => {
+                self.store.query(|c| halted(c, t)).map(Some)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// `halted`: what [`Self::halted_above`] said when the start began. The person may cancel or
+    /// pause the task while its worktree is made; there is no row yet for that to stop.
     pub(super) fn create(
         &self,
         p: &CreateRunParams,
         actor: &str,
+        halted_before: Option<&HashSet<String>>,
     ) -> Result<RunRecord, CaptainError> {
         let rec = self
             .store
@@ -47,6 +94,14 @@ impl Runs {
                 // N5, 12/22). A trial variant has a worktree of its own.
                 if let (RunRole::Worker, Some(task), None) = (p.role, &p.task_id, &p.trial) {
                     c.check_no_worker(task, false)?;
+                }
+                if let (Some(before), Some(task)) = (halted_before, &p.task_id)
+                    && let Some(id) = halted(c, task)?.difference(before).next()
+                {
+                    return Err(conflict(format!(
+                        "task {id} was finished or paused while its run was starting"
+                    ))
+                    .with_data(json!({ "haltedBy": id })));
                 }
                 c.run_create(ctx, p)
             })?

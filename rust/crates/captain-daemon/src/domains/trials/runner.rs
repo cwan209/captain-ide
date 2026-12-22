@@ -47,6 +47,9 @@ const OVER_BUDGET_SHARE: f64 = 0.98;
 /// How long a stopped variant gets to report its cost: 10 s in 100 ms steps.
 const WIND_DOWN_POLLS: u32 = 100;
 
+/// Of Claude's error message, what a variant's row keeps.
+pub(super) const MAX_SAID: usize = 500;
+
 /// The verdict of a variant whose worker ended without changing anything since the trial's base.
 pub const NO_CHANGES: &str =
     "the variant changed nothing: no commit or file differs from the trial's start";
@@ -114,7 +117,10 @@ impl Trials {
     // ---- following runs ----------------------------------------------------------------------
 
     pub(crate) fn on_run_changed(self: &Arc<Self>, run: &Run) {
-        let ended = run.state == RunState::Idle || run.state.is_terminal();
+        // `errored` too: Claude has given up on the turn and waits at its prompt, and nobody
+        // writes to a variant. Left running, it held the whole trial (exploratory P23, 12/22).
+        let ended =
+            matches!(run.state, RunState::Idle | RunState::Errored) || run.state.is_terminal();
         if !ended {
             // The person answered a variant's question: it works again.
             if run.state == RunState::Working && self.set_asked(&run.id, false) {
@@ -227,19 +233,28 @@ impl Trials {
         let full = self.trial(trial_id)?;
         let row = Self::row(&full, k)?.clone();
         let run = self.store.query(|c| c.run_get(run_id))?.run;
-        let budget_hit = self
+        let (budget_hit, error) = self
             .lock()
             .variants
             .get(&(trial_id.to_owned(), k))
-            .is_some_and(|l| l.budget_hit);
+            .map_or((false, None), |l| (l.budget_hit, l.error.clone()));
         let cap = budget::per_variant_cap(full.trial.budget_usd, full.variants.len());
         let outcome = classify(state_at_end, budget_hit, run.cost_usd, cap);
         if outcome != TrialOutcome::Finished {
+            let why = error.filter(|_| outcome == TrialOutcome::Failed);
             return self
-                .end_variant(trial_id, k, outcome, TrialCommands::None, None)
+                .end_variant_with(trial_id, k, outcome, TrialCommands::None, None, why)
                 .await;
         }
         let path = Path::new(&row.worktree_path);
+        let (task_id, base) = (&full.trial.task_id, &full.trial.base_sha);
+        if let Err(e) = self
+            .worktrees
+            .settle_variant(task_id, path, &row.branch, base)
+            .await
+        {
+            tracing::warn!(trial = trial_id, variant = k, error = %e, "a variant's commits may not be on its branch");
+        }
         if let Err(e) = self.worktrees.commit_leftovers(path).await {
             tracing::warn!(trial = trial_id, variant = k, error = %e, "could not commit a variant's leftover work");
         }
@@ -433,14 +448,16 @@ impl Trials {
                     before,
                     verdict,
                     ..
-                } if verifier == verifier_run => Some((key, commands, before, verdict)),
+                } if verifier == verifier_run => {
+                    Some((key, commands, before, verdict, live.error.clone()))
+                }
                 other => {
                     live.phase = other;
                     None
                 }
             }
         };
-        let Some(((trial_id, k), commands, before, verdict)) = taken else {
+        let Some(((trial_id, k), commands, before, verdict, error)) = taken else {
             return;
         };
         let me = Arc::clone(self);
@@ -498,7 +515,10 @@ impl Trials {
                             TrialOutcome::Finished,
                             commands,
                             None,
-                            Some("the verifier ended without a verdict".into()),
+                            Some(error.map_or_else(
+                                || "the verifier ended without a verdict".to_owned(),
+                                |e| format!("the verifier ended without a verdict: {e}"),
+                            )),
                         )
                         .await
                     }

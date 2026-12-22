@@ -1,5 +1,5 @@
 // #105: a PR attaches to its task by its head branch (captain/<task>) or because the task's agent
-// named it; then the task's agents hear about it, the person's global "my PRs" ask does not
+// opened it, and not because the agent mentioned it; then the task's agents hear about it, the person's global "my PRs" ask does not
 // duplicate it, merged moves the task to verify, and news for an ended run resumes it.
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -107,11 +107,11 @@ describe.skipIf(!realDaemonAvailable())('PR auto-attach', { timeout: 90_000 }, (
     expect(await openAsks(w)).toEqual([]);
   });
 
-  test('named by the agent; news for an ended run resumes its session', async () => {
+  test('opened by the agent; news for an ended run resumes its session', async () => {
     const w = await world({
       github: { viewer: 'luke' },
       env: FAST,
-      agents: { worker: 'names-pr' },
+      agents: { worker: 'opens-pr' },
     });
     const gh = w.github;
     if (gh === null) throw new Error('no fake GitHub');
@@ -123,7 +123,7 @@ describe.skipIf(!realDaemonAvailable())('PR auto-attach', { timeout: 90_000 }, (
     const { task } = await w.capJson<{ task: Task }>`task new ${'Other feature'}`;
     const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
     await until('the PR to attach', async () =>
-      (await notes(w, task.id)).some((t) => t.includes('named by its agent')),
+      (await notes(w, task.id)).some((t) => t.includes('opened by its agent')),
     );
     await w.capJson`wait --any ${run.id}:idle --timeout 30s`;
     await w.cap`run stop ${run.id} --yes`;
@@ -137,4 +137,33 @@ describe.skipIf(!realDaemonAvailable())('PR auto-attach', { timeout: 90_000 }, (
       return resumed !== undefined && inputs(w, resumed.id).some((t) => t.includes('CI failed'));
     });
   });
+
+  test.for(['CLOSED', 'MERGED'] as const)(
+    "somebody else's PR the agent mentions leaves its task alone when it is %s",
+    async (state) => {
+      const w = await world({
+        github: { viewer: 'luke' },
+        env: FAST,
+        agents: { worker: 'names-pr' },
+      });
+      const gh = w.github;
+      if (gh === null) throw new Error('no fake GitHub');
+      await w.capJson`source add gh-mine --kind github-pr`;
+      const pr = { repo: 'acme/app', number: 9 };
+      gh.set([pr]);
+      await w.capJson`source poll gh-mine`;
+      const { task } = await w.capJson<{ task: Task }>`task new ${'Other feature'}`;
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      await w.capJson`wait --any ${run.id}:idle --timeout 30s`;
+      const intent = async () => (await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent;
+      const before = await intent();
+      gh.set([{ ...pr, state }]);
+      const { changes } = await w.capJson<{ changes: unknown[] }>`source poll gh-mine`;
+      expect(changes).toHaveLength(1);
+      await new Promise((r) => setTimeout(r, 1000));
+      expect(await intent()).toBe(before);
+      expect(await openAsks(w)).toEqual([]);
+      expect((await notes(w, task.id)).filter((t) => t.includes('PR attached'))).toEqual([]);
+    },
+  );
 });

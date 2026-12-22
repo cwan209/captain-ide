@@ -7,7 +7,7 @@ use crate::store::model::Data;
 use crate::{t, tf};
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +43,12 @@ impl Line {
     #[must_use]
     pub fn same_words(&self, other: &Self) -> bool {
         self.who == other.who && self.text == other.text
+    }
+
+    /// The same message in two reads of the history, whatever became of it in between.
+    #[must_use]
+    pub fn same_message(&self, other: &Self) -> bool {
+        self.turn == other.turn && self.at == other.at && self.same_words(other)
     }
 }
 
@@ -98,7 +104,8 @@ pub enum Sent {
     Plain,
     /// The answer to a card: it closed the question, so it is not taken back here.
     Answer,
-    /// Captain was stopped on it, but had read it (`captain.recall`: `stopped`).
+    /// Captain was stopped on it, but had read it: from the chat (`captain.recall`: `stopped`) or
+    /// with Esc in its terminal (C18, Mac mini 12/22).
     Stopped,
 }
 
@@ -137,6 +144,13 @@ pub fn lines(history: &Value) -> Vec<Line> {
             Some((id.to_owned(), outcome == "stopped"))
         })
         .collect();
+    // Each message has its own turn, so this names the one Captain was on.
+    let interrupted: HashSet<String> = page
+        .items
+        .iter()
+        .filter(|i| i.kind == "event" && i.body == "interrupted" && !i.turn_id.is_empty())
+        .map(|i| i.turn_id.clone())
+        .collect();
     let quiet = Quiet::read(&page.items);
     page.items
         .into_iter()
@@ -154,7 +168,8 @@ pub fn lines(history: &Value) -> Vec<Line> {
                 _ => return None,
             };
             let text = answer_line(body);
-            let sent = if recalled.is_some() {
+            let stopped = who == Who::You && interrupted.contains(&i.turn_id);
+            let sent = if recalled.is_some() || stopped {
                 Sent::Stopped
             } else if who == Who::You && text != body {
                 Sent::Answer
@@ -399,6 +414,20 @@ mod tests {
             ]
         );
         assert!(lines(&json!({"oops": 1})).is_empty());
+    }
+
+    #[test]
+    fn esc_in_the_terminal_marks_the_message_it_stopped() {
+        let row = |turn: &str, kind: &str, body: &str| json!({"id": format!("{turn}{kind}"), "turnId": turn, "origin": "user", "kind": kind, "body": body});
+        let ls = lines(&json!({"items": [
+            row("t_1", "user_text", "one"),
+            row("t_1", "assistant_text", "half an"),
+            row("t_1", "event", "interrupted"),
+            row("t_2", "user_text", "two"),
+            row("t_2", "event", "error (other): interrupted"),
+        ]}));
+        let sent: Vec<Sent> = ls.iter().map(|l| l.sent).collect();
+        assert_eq!(sent, [Sent::Stopped, Sent::Plain, Sent::Plain]);
     }
 
     #[test]

@@ -126,6 +126,7 @@ pub enum Act {
     },
     OpenPlan(String),
     OpenTask(String),
+    Copy(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -137,12 +138,12 @@ pub struct Button {
 }
 
 impl Button {
-    /// The key must be pressed twice unless it only opens a page: a sentence typed while a card
+    /// The key must be pressed twice unless it only opens a page or copies: a sentence typed while a card
     /// has the keys must not answer it, stop its worker or let an agent through (Luke 12/19). A
     /// click is deliberate and goes at once.
     #[must_use]
     pub const fn twice(&self) -> bool {
-        !matches!(self.act, Act::OpenPlan(_) | Act::OpenTask(_))
+        !matches!(self.act, Act::OpenPlan(_) | Act::OpenTask(_) | Act::Copy(_))
     }
 }
 
@@ -564,6 +565,8 @@ fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) -> Vec<Butt
             Act::OpenTask(n.id.clone()),
         )
     });
+    let copy = daemon_text::command(&said.text)
+        .map(|c| button('c', t!("复制命令", "Copy command"), Act::Copy(c.to_owned())));
     let paid = |key, label: &'static str, method, params| {
         button(
             key,
@@ -611,6 +614,17 @@ fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) -> Vec<Butt
             .chain(open)
             .chain([dismiss])
             .collect(),
+        Next::Deliver => [answer_with(
+            a,
+            'r',
+            t!("再试一次", "Try again"),
+            daemon_text::RETRY,
+        )]
+        .into_iter()
+        .chain(copy)
+        .chain(open)
+        .chain([dismiss])
+        .collect(),
         Next::OpenTask => {
             // Only an ask about a run has someone to read an answer.
             let label = if a.kind == "question" {
@@ -627,7 +641,12 @@ fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) -> Vec<Butt
             } else {
                 (open, answer)
             };
-            first.into_iter().chain(second).chain([dismiss]).collect()
+            first
+                .into_iter()
+                .chain(second)
+                .chain(copy)
+                .chain([dismiss])
+                .collect()
         }
     }
 }

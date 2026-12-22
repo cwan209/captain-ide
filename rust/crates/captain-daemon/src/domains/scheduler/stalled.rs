@@ -57,6 +57,8 @@ pub(super) struct Outside<'a> {
     /// Tasks the scheduler would start, had it room, and whether it has.
     pub startable: HashSet<String>,
     pub room: bool,
+    /// An agent is being started on it, and has no run yet.
+    pub preparing: &'a dyn Fn(&str) -> bool,
     pub checking: &'a dyn Fn(&str) -> bool,
     pub background: &'a dyn Fn(&str) -> bool,
     /// Whether checks start by themselves.
@@ -228,6 +230,8 @@ impl<'a> Look<'a> {
                 .any(|r| r.role == RunRole::Leader && at_work(r))
         };
         if above.iter().any(on_hold)
+            || (self.out.preparing)(&t.id)
+            || above.iter().any(|p| (self.out.preparing)(&p.task.id))
             || self.at_work_on(&t.id)
             || above.iter().any(|p| leader_at_work(p))
             || self.has_card(n, &above)

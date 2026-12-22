@@ -127,6 +127,29 @@ impl Outbox {
         }
     }
 
+    /// A call's answer. One that can't be sent becomes an error: the client waits for a frame with
+    /// this id, for good if none comes.
+    fn answer(&self, id: u64, method: &str, result: Result<Value, ErrorBody>) {
+        let frame = match result {
+            Ok(result) => json!({ "t": "res", "id": id, "ok": true, "result": result }),
+            Err(error) => json!({ "t": "res", "id": id, "ok": false, "error": error }),
+        };
+        match encode_frame(&frame) {
+            Ok(b) => self.bytes(b),
+            Err(e) => {
+                tracing::error!(error = %e, method, "could not send an answer");
+                let error = CaptainError::new(
+                    e.code(),
+                    format!(
+                        "the answer to {method} is too large to send: {}",
+                        e.body.message
+                    ),
+                );
+                self.frame(&json!({ "t": "res", "id": id, "ok": false, "error": error.body }));
+            }
+        }
+    }
+
     fn terminal(&self, kind: TerminalFrameType, payload: &[u8]) {
         match encode_terminal_frame(kind, payload) {
             Ok(b) => self.bytes(b),
@@ -294,11 +317,7 @@ pub async fn serve_transport<R: ChunkReader, W: FrameWriter>(
                     }
                     Err(e) => Err(*e.body),
                 };
-            let frame = match answer {
-                Ok(result) => json!({ "t": "res", "id": id, "ok": true, "result": result }),
-                Err(error) => json!({ "t": "res", "id": id, "ok": false, "error": error }),
-            };
-            req_outbox.frame(&frame);
+            req_outbox.answer(id, &method, answer);
         }
     });
 

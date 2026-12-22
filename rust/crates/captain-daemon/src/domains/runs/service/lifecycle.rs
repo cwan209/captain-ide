@@ -38,6 +38,7 @@ impl Runs {
             st.probing.remove(run_id);
             st.plans.remove(run_id);
             st.requests.remove(run_id);
+            st.stopping.remove(run_id);
             (
                 st.resuming.remove(run_id),
                 st.queued.remove(run_id).unwrap_or_default(),
@@ -158,7 +159,9 @@ impl Runs {
                 .is_some_and(|p| p.kind == LaunchKind::Headless);
         // While the person has the terminal, automatic messages wait for the hand-back (§6.2);
         // the person's own still go, as anything they type there would.
-        let held = held_for_takeover(run.taken_over, origin);
+        // Behind words of the person's that still wait for the terminal, theirs keep their order.
+        let held = held_for_takeover(run.taken_over, origin)
+            || (origin == Origin::User && lock(&self.st).holding.contains(&run.id));
         if held
             || (matches!(run.state, RunState::Queued | RunState::Starting) && !headless_starting)
         {
@@ -197,6 +200,7 @@ impl Runs {
         };
         let actions = adapter.send(&ctx, text, msg_id, from).unwrap_or_default();
         let at_prompt = |s: &ScreenProbe| adapter.is_at_input_prompt(s);
+        let aside = origin == Origin::User && self.set_draft_aside(&run.id, &adapter).await;
         for action in &actions {
             if self.sup.deliver(&run.id, action, &at_prompt).await == DeliverResult::Delivered {
                 tracing::info!(run_id = run.id, msg_id, "delivered");
@@ -209,11 +213,23 @@ impl Runs {
                         .or_default()
                         .push((text.to_owned(), false));
                 }
+                if aside {
+                    self.bring_draft_back(&run.id, &adapter).await;
+                }
                 return SendOutcome::Delivered;
             }
         }
         if self.ending(&run.id) {
             return self.undelivered_at_end(run, text, origin).await;
+        }
+        if origin == Origin::User && plan.kind != LaunchKind::Headless {
+            let m = Queued {
+                text: text.to_owned(),
+                msg_id: msg_id.to_owned(),
+                origin,
+            };
+            self.hold(&run.id, m, aside);
+            return SendOutcome::Queued;
         }
         let short: String = text.chars().take(200).collect();
         self.needs_user(
@@ -223,6 +239,10 @@ impl Runs {
             None,
         );
         SendOutcome::AskedUser
+    }
+
+    pub fn is_stopping(&self, run_id: &str) -> bool {
+        lock(&self.st).stopping.contains(run_id)
     }
 
     /// The run ended, or is being ended because its work is done, while the message waited for its
@@ -323,7 +343,7 @@ impl Runs {
         }
     }
 
-    async fn flush_queued(&self, run_id: &str) {
+    pub(super) async fn flush_queued(&self, run_id: &str) {
         let typed = {
             let st = lock(&self.st);
             let Some(q) = st.queued.get(run_id) else {
@@ -420,8 +440,12 @@ impl Runs {
         if run.state.is_terminal() {
             return Ok(run);
         }
-        if opts.finished {
-            lock(&self.st).finishing.insert(run.id.clone());
+        {
+            let mut st = lock(&self.st);
+            st.stopping.insert(run.id.clone());
+            if opts.finished {
+                st.finishing.insert(run.id.clone());
+            }
         }
         let adapter = self.adapter(&run.adapter)?;
         let exit_actions = self.plan_of(&run.id).map_or_else(Vec::new, |plan| {

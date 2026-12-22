@@ -129,6 +129,10 @@ impl RunsOptions {
             keyframe_every,
             fake_agent,
             safe_mode: false,
+            scheduled: SchedulerConfig::from(cfg).enabled,
+            start_again: cfg
+                .test_ms("CAPTAIN_TEST_START_AGAIN_MS")
+                .map(Duration::from_millis),
         }
     }
 }
@@ -168,7 +172,13 @@ impl RunsDomain {
         backend: Arc<dyn crate::supervisor::Backend>,
         opts: RunsOptions,
     ) -> Result<Arc<Self>, CaptainError> {
-        for e in agent_setup::AgentConfig::load(&opts.home).errors {
+        let problems: std::collections::BTreeSet<String> =
+            agent_setup::AgentConfig::load(&opts.home)
+                .errors
+                .into_iter()
+                .chain(super::workspace_config::load(&opts.home).errors)
+                .collect();
+        for e in problems {
             tracing::warn!(
                 error = e,
                 "config.json has problems; those sections are ignored"
@@ -592,6 +602,10 @@ impl RunControl for RunsDomain {
         Box::pin(self.write(run_id, text, words, origin))
     }
 
+    fn is_stopping(&self, run_id: &str) -> bool {
+        self.runs.is_stopping(run_id)
+    }
+
     fn is_follow_up(&self, run_id: &str) -> bool {
         self.runs.is_follow_up(run_id)
     }
@@ -600,8 +614,24 @@ impl RunControl for RunsDomain {
         self.runs.had_background_work(run_id)
     }
 
-    fn starts_held(&self) -> bool {
-        self.runs.starts_held()
+    fn is_preparing(&self, task_id: &str) -> bool {
+        self.runs.is_preparing(task_id)
+    }
+
+    fn release_starts(&self) {
+        self.runs.release_starts();
+    }
+
+    fn start_waits(&self, task_id: Option<&str>) -> bool {
+        self.runs.start_waits(task_id)
+    }
+
+    fn starts_one(&self) -> bool {
+        self.runs.starts_one()
+    }
+
+    fn next_start(&self) -> Option<std::time::Instant> {
+        self.runs.next_start()
     }
 
     fn is_awaiting_approval(&self, ask_id: &str) -> bool {

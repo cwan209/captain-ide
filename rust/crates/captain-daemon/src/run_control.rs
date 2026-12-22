@@ -142,10 +142,35 @@ pub trait RunControl: Send + Sync {
         false
     }
 
-    /// Whether starting another agent is pointless for now, and the person knows. Not under the
-    /// store lock. Default: never.
-    fn starts_held(&self) -> bool {
+    /// Whether a start of an agent on the task is under way but has no run yet: checking out its
+    /// worktree and installing the dependencies can take minutes. Default: none.
+    fn is_preparing(&self, _task_id: &str) -> bool {
         false
+    }
+
+    /// Whether the run was told to stop and has not ended yet. Not under the store lock. Default:
+    /// never.
+    fn is_stopping(&self, _run_id: &str) -> bool {
+        false
+    }
+
+    /// Lifts the hold below if the person closed its card. Not under the store lock.
+    fn release_starts(&self) {}
+
+    /// Whether no agent may start for now, because agents end as soon as they start: on the task,
+    /// or without one on any. Default: never.
+    fn start_waits(&self, _task_id: Option<&str>) -> bool {
+        false
+    }
+
+    /// Whether to try one start only, to see if agents work again. Default: no.
+    fn starts_one(&self) -> bool {
+        false
+    }
+
+    /// When a start that waits may be tried. Default: none waits.
+    fn next_start(&self) -> Option<std::time::Instant> {
+        None
     }
 
     /// The person answered the trust card of a run held at the trust check: start it again (#342).

@@ -1,9 +1,9 @@
-//! PR auto-attach (§12, #105): which PRs a task's agent named, and which branch is a task's.
+//! PR auto-attach (§12, #105): which PRs are a task's own.
 
 use std::sync::Arc;
 
 use captain_core::domains::tasks::{LogParams, TaskPatch, UpdateParams};
-use captain_core::domains::wiki::{ArtifactAddParams, ArtifactListParams};
+use captain_core::domains::wiki::ArtifactAddParams;
 use captain_core::{AddWatchParams, AskKind, CreateAskParams, Task, TaskIntent, Watch};
 use captain_protocol::CaptainError;
 use serde_json::{Value, json};
@@ -106,8 +106,8 @@ pub type VerifyFn =
     Arc<dyn Fn(String) -> BoxFuture<'static, Result<(), CaptainError>> + Send + Sync>;
 
 /// PR auto-attach (§12, #105): a PR becomes its task's when its head branch is the task's
-/// (`captain/<task>`, seen by the github-pr source) or when the task's agent names it at the end
-/// of a turn. Attaching logs it on the task (Links show it) and subscribes the task to it. Merged
+/// (`captain/<task>`, seen by the github-pr source) or when the task's agent opened it. A PR its
+/// agent only mentions is not its own. Attaching logs it on the task (Links show it) and subscribes the task to it. Merged
 /// moves the task to verify; closed unmerged blocks it and asks the person. All code, no LLM.
 pub struct PrLinks {
     store: Arc<Store>,
@@ -155,44 +155,26 @@ impl PrLinks {
         Ok(())
     }
 
-    /// The end of an agent's turn: PRs it named attach to its task.
-    pub fn on_turn_ended(&self, run_id: &str, text: &str) -> Result<(), CaptainError> {
+    /// A run opened a PR itself: it is its task's, whatever its branch is called. A PR it only
+    /// mentions is not: that one closing would block the task, and merging would finish it.
+    pub fn on_opened(&self, run_id: &str, url: &str) -> Result<(), CaptainError> {
         let Some(task_id) = self.store.query(|c| c.run_get(run_id))?.run.task_id else {
             return Ok(());
         };
-        let prs = prs_in(text);
-        if prs.is_empty() {
-            return Ok(());
-        }
-        // A leader names its subtasks' PRs when it sums up: they stay theirs, or its page would
-        // list each twice and claim PRs the plan says it does not open.
-        let known = self.store.query(|c| {
-            let mut root = c.task_get(&task_id)?.task.task;
-            while let Some(p) = root.parent_id.clone() {
-                root = c.task_get(&p)?.task.task;
-            }
-            c.artifact_list(&ArtifactListParams {
-                root_id: Some(root.id),
-                kind: Some("pr".into()),
-                ..ArtifactListParams::default()
-            })
-        })?;
-        for (key, url) in prs {
-            if known.iter().any(|a| a.ref_ == url && a.task_id != task_id) {
-                continue;
-            }
-            self.attach(&task_id, &key, &url, "named by its agent")?;
+        for (key, url) in prs_in(url) {
+            self.attach(&task_id, &key, &url, "opened by its agent")?;
         }
         Ok(())
     }
 
-    /// Tasks this PR is attached to: they hold the subscription attach made for it.
+    /// Tasks this PR is attached to: they hold the subscription attach made for it. One an agent
+    /// made to follow somebody else's PR does not count.
     pub fn tasks_of(&self, key: &str) -> Result<Vec<String>, CaptainError> {
         Ok(self
             .store
             .query(|c| c.watch_list(None))?
             .into_iter()
-            .filter(|w| is_attach_watch(w, key))
+            .filter(|w| w.created_by == "system" && is_attach_watch(w, key))
             .filter_map(|w| w.task_id)
             .collect())
     }

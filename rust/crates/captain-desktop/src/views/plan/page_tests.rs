@@ -65,13 +65,20 @@ pub(super) fn plan() -> PlanData {
 pub(super) fn open(
     cx: &mut TestAppContext,
 ) -> (WindowHandle<Root>, Entity<PlanPage>, Entity<Store>) {
+    open_at("t_0001", cx)
+}
+
+pub(super) fn open_at(
+    task: &'static str,
+    cx: &mut TestAppContext,
+) -> (WindowHandle<Root>, Entity<PlanPage>, Entity<Store>) {
     cx.update(gpui_kit::init);
     let shell = cx.update(|cx| nav::install(|_| Store::fake(Data::default()), cx));
     let mut page = None;
     let handle = cx.open_window(
         size(px(1200.), px(800.)),
         |window, cx: &mut Context<Root>| {
-            let view = cx.new(|cx| PlanPage::new("t_0001", window, cx));
+            let view = cx.new(|cx| PlanPage::new(task, window, cx));
             page = Some(view.clone());
             Root::new(view, window, cx)
         },
@@ -160,13 +167,20 @@ fn commenting_with_nothing_selected_says_what_to_do(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn send_back_needs_a_note_and_goes_to_captain(cx: &mut TestAppContext) {
-    let (handle, _, store) = open(cx);
+    let (handle, page, store) = open(cx);
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         window.click("plan-send-back", cx);
         window.render_frame(cx);
         // Not the comment box's "select text to comment" (Mac mini 12/21).
-        assert_eq!(window.find("plan-draft").placeholder(), Some("要改什么？"));
+        let hint = page
+            .read(cx)
+            .draft
+            .read(cx)
+            .presentation()
+            .placeholder()
+            .to_string();
+        assert_eq!(hint, "要改什么？");
         window.input("先补回滚方案", cx);
         window.click("plan-submit", cx);
     })

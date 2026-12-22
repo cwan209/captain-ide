@@ -26,7 +26,9 @@ pub struct Setup {
 impl Setup {
     pub fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let (ws, home) = (dir.path().join("ws"), dir.path().join("home"));
+        // macOS keeps its temp directory behind a symlink, and the daemon names the real path.
+        let root = dir.path().canonicalize().unwrap();
+        let (ws, home) = (root.join("ws"), root.join("home"));
         init_repo(&ws);
         let rt = runtime_with(&home, &[("CAPTAIN_AUTO_PR", "1"), ("CAPTAIN_SANDBOX", "0")]);
         let st = store(&rt);
@@ -88,9 +90,13 @@ impl Setup {
         self.ship.current(t).unwrap().intent
     }
 
-    pub fn asks(&self) -> Vec<String> {
+    fn cards(&self) -> Vec<captain_core::Ask> {
         let asks = self.st.query(|c| c.ask_list(&AskListParams::default()));
-        asks.unwrap().items.into_iter().map(|a| a.body).collect()
+        asks.unwrap().items
+    }
+
+    pub fn asks(&self) -> Vec<String> {
+        self.cards().into_iter().map(|a| a.body).collect()
     }
 
     fn started(&self) -> Vec<StartRunRequest> {
@@ -199,6 +205,7 @@ async fn a_conflict_goes_back_to_a_worker_and_in_the_end_to_the_person() {
     assert_eq!(asks.len(), 1);
     assert!(asks[0].contains("conflicts in same.txt. An agent already tried to fix it 3 time(s)."));
     assert!(asks[0].contains("Nothing is lost"), "{}", asks[0]);
+    assert!(s.cards()[0].options.is_empty());
     assert_eq!(s.on_main("same.txt"), "a");
 }
 

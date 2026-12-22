@@ -7,7 +7,7 @@ use std::ops::Range;
 use captain_client::CallOptions;
 use gpui_kit::base::MarkdownExtensions;
 use gpui_kit::base::text::TextView;
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::component::text::{RangeHighlight, TextViewState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -23,17 +23,18 @@ use super::data::{Field, PlanData};
 use super::fetch::{apply, reads};
 use super::labels::{Shown, shown_plain};
 use super::popover::Pop;
-use super::table::ops::Edit;
 use super::table::{TableEvent, TaskTable};
 use crate::app::nav;
 use crate::store::Store;
+use crate::store::live::Reply;
+use crate::t;
 use crate::ui::diagram::with_diagrams;
+use crate::ui::kept;
 use crate::ui::menu::{Menu, MenuExt as _};
 use crate::ui::tone::Tone;
 use crate::ui::typing::sends;
 use crate::views::asks::view::Cards;
 use crate::views::problem::was_offline;
-use crate::{t, tf};
 
 /// How long a notice that something worked stays up.
 const NOTICE_FADES: std::time::Duration = std::time::Duration::from_secs(6);
@@ -42,7 +43,7 @@ pub struct PlanPage {
     pub(super) task: String,
     pub(super) data: PlanData,
     /// (root, sum of the store's event counts) last read: reads again when either moves.
-    seen: Option<(String, u64)>,
+    pub(super) seen: Option<(String, u64)>,
     pub(super) doc: Entity<TextViewState>,
     shown: String,
     /// `shown` as the rendered page reads it; selections and highlights map through it.
@@ -50,12 +51,12 @@ pub struct PlanPage {
     highlights_stale: bool,
     /// The last selection, kept while the person clicks into the comment box.
     pub(super) pending: Option<Range<usize>>,
-    pub(super) draft: Entity<InputState>,
+    pub(super) draft: Entity<TextareaState>,
     pub(super) drafting: Draft,
     /// The comment popover, when open, and where the click that opened it was.
     pub(super) pop: Option<Pop>,
     pub(super) pop_at: Option<Point<Pixels>>,
-    pub(super) pop_input: Entity<InputState>,
+    pub(super) pop_input: Entity<TextareaState>,
     /// The thread's list, and how many comments it showed: a new one scrolls it to the bottom.
     pub(super) pop_scroll: ScrollHandle,
     pub(super) pop_seen: usize,
@@ -65,6 +66,8 @@ pub struct PlanPage {
     pub(super) notice: Option<(String, bool)>,
     /// Bumped by every notice, so a fading one only clears itself if nothing replaced it.
     said: u64,
+    /// A box's text is on its way to the daemon; it leaves the box when that worked.
+    pub(super) sending: Option<Draft>,
     pub(super) source: bool,
     /// The person opened the folded brief (`fold.rs`).
     unfolded: bool,
@@ -81,6 +84,14 @@ pub struct PlanPage {
     _enter: Subscription,
     _pop_enter: Subscription,
     _table: Subscription,
+    _kept: [Subscription; 2],
+}
+
+/// A box that grows with its text: a pasted list or code keeps its lines (12/22).
+fn several_lines(window: &mut Window, cx: &mut Context<TextareaState>) -> TextareaState {
+    TextareaState::new(window, cx)
+        .auto_grow(1, 8)
+        .submit_on_enter(true)
 }
 
 impl std::fmt::Debug for PlanPage {
@@ -97,7 +108,7 @@ impl PlanPage {
         let store = nav::store(cx);
         let sub = cx.observe(&store, |p, _, cx| p.sync(cx));
         let draft = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t!(
+            several_lines(window, cx).placeholder(t!(
                 "选中计划里的文字，写评论",
                 "Select plan text to comment"
             ))
@@ -109,7 +120,7 @@ impl PlanPage {
             }
         });
         let pop_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t!("写评论，回车发送", "Comment, Enter sends"))
+            several_lines(window, cx).placeholder(t!("写评论，回车发送", "Comment, Enter sends"))
         });
         let pop_enter = cx.subscribe_in(
             &pop_input,
@@ -120,7 +131,12 @@ impl PlanPage {
                 }
             },
         );
-        let table = cx.new(|cx| TaskTable::new(window, cx));
+        let task = task.into();
+        let kept = [
+            kept::keep(format!("plan {task} box"), &draft, window, cx),
+            kept::keep(format!("plan {task} comment"), &pop_input, window, cx),
+        ];
+        let table = cx.new(|cx| TaskTable::new(&task, window, cx));
         let on_table = cx.subscribe_in(
             &table,
             window,
@@ -128,13 +144,16 @@ impl PlanPage {
                 TableEvent::Edit(e) => {
                     // The last edit's notice must not stand for this one while it runs.
                     p.notice = None;
-                    p.run_edit(e.clone(), cx);
+                    p.run_edit(e.clone(), None, window, cx);
+                }
+                TableEvent::Typed(e, typed) => {
+                    p.notice = None;
+                    p.run_edit(e.clone(), Some(typed.clone()), window, cx);
                 }
                 TableEvent::Notice(text, bad) => p.say((text.clone(), *bad), cx),
                 TableEvent::Comment(id) => p.start(Draft::Node(id.clone()), window, cx),
             },
         );
-        let task = task.into();
         let mut page = Self {
             asks: cx.new(|cx| Cards::of_plan(task.clone(), cx)),
             task,
@@ -155,6 +174,7 @@ impl PlanPage {
             down_at: None,
             notice: None,
             said: 0,
+            sending: None,
             source: false,
             unfolded: false,
             folded: None,
@@ -165,6 +185,7 @@ impl PlanPage {
             _enter: enter,
             _pop_enter: pop_enter,
             _table: on_table,
+            _kept: kept,
         };
         page.sync(cx);
         page
@@ -184,7 +205,7 @@ impl PlanPage {
     }
 
     /// Reads the tree again when the store's state moved, as the TUI's `Feed` does.
-    fn sync(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn sync(&mut self, cx: &mut Context<Self>) {
         if self.store.read(cx).data().connected {
             self.notice.take_if(|(text, _)| was_offline(text));
         }
@@ -240,7 +261,7 @@ impl PlanPage {
             .flatten();
         if md != self.shown || folded != self.folded {
             self.folded = folded;
-            self.shown = md.to_owned();
+            let before = std::mem::replace(&mut self.shown, md.to_owned());
             // Titles, briefs and acceptance are plain words; only the plan's prose is Markdown.
             let mut plain: Vec<Range<usize>> = self
                 .data
@@ -271,11 +292,8 @@ impl PlanPage {
             }
             self.doc.update(cx, |s, cx| s.set_text(&text, cx));
             self.pending = None;
-            // The words a new comment was about may have moved; a thread finds its words again.
-            if matches!(self.pop, Some(Pop::New(_))) {
-                self.pop = None;
-                self.drafting = Draft::Comment;
-            }
+            // The words a new comment is about may have moved; a thread finds its words again.
+            self.follow_words(&before, cx);
         }
         self.highlights_stale = true;
         self.follow_thread();
@@ -346,76 +364,31 @@ impl PlanPage {
             .call(a.call.method, &a.call.params, &opts, cx);
         cx.spawn(async move |this, cx| {
             let r = reply.await;
-            let _ = this.update(cx, |p, cx| {
-                p.say(
-                    match &r {
-                        Ok(_) => (a.ok.clone(), false),
-                        Err(e) => (refusal(&a, e), true),
-                    },
-                    cx,
-                );
-                // A fake or slow store may not bump: read again so the page shows the result.
-                p.seen = None;
-                p.sync(cx);
-                cx.notify();
-            });
+            let _ = this.update(cx, |p, cx| p.ran(&a, &r, cx));
         })
         .detach();
     }
 
-    /// Sends a task table edit's calls one after another, stopping at the first refusal. A refusal
-    /// after the first step says the edit stopped halfway, so the person knows to look.
-    fn run_edit(&mut self, e: Edit, cx: &mut Context<Self>) {
-        let store = self.store.clone();
-        cx.spawn(async move |this, cx| {
-            let mut steps = e.steps.clone();
-            let mut outcome = None;
-            let mut i = 0;
-            while let Some(a) = steps.get(i).cloned() {
-                let total = steps.len();
-                let opts = CallOptions {
-                    confirmed: a.call.confirmed,
-                    ..CallOptions::default()
-                };
-                let reply = cx.update(|cx| {
-                    store
-                        .read(cx)
-                        .call(a.call.method, &a.call.params, &opts, cx)
-                });
-                let answer = reply.await;
-                // The new task's id, once it exists, carries the waits it takes over.
-                if let (Ok(v), "task.create") = (&answer, a.call.method)
-                    && let Some(id) = v["task"]["id"].as_str()
-                {
-                    steps.extend(e.wires.calls(id));
-                }
-                if let Err(err) = answer {
-                    let why = refusal(&a, &err);
-                    outcome = Some((
-                        if i == 0 {
-                            why
-                        } else {
-                            tf!(
-                                "做到第 {} 步（共 {total} 步）停了：{why}",
-                                "Stopped at step {} of {total}: {why}",
-                                i + 1
-                            )
-                        },
-                        true,
-                    ));
-                    break;
-                }
-                i += 1;
-            }
-            let ok = e.steps.last().map(|a| a.ok.clone()).unwrap_or_default();
-            let _ = this.update(cx, |p, cx| {
-                p.say(outcome.unwrap_or((ok, false)), cx);
-                p.seen = None;
-                p.sync(cx);
-                cx.notify();
-            });
-        })
-        .detach();
+    /// Says how an action went and reads the page again.
+    pub(super) fn ran(&mut self, a: &Action, r: &Reply, cx: &mut Context<Self>) {
+        self.say(
+            match r {
+                Ok(_) => (a.ok.clone(), false),
+                Err(e) => (refusal(a, e), true),
+            },
+            cx,
+        );
+        // A fake or slow store may not bump: read again so the page shows the result.
+        self.seen = None;
+        self.sync(cx);
+        cx.notify();
+    }
+
+    /// Reads the tree again though the store did not move: a slow store may not have yet.
+    pub(super) fn reread(&mut self, cx: &mut Context<Self>) {
+        self.seen = None;
+        self.sync(cx);
+        cx.notify();
     }
 
     /// Opens and closes the task's own brief; nothing while there is nothing to fold.

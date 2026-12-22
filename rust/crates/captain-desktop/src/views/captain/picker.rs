@@ -36,6 +36,8 @@ pub struct Picker {
     input: Entity<TextareaState>,
     /// What the list shows; empty when it is closed.
     found: Vec<Target>,
+    /// How many more there are than the list has room for.
+    more: usize,
     typed: String,
     selected: usize,
     /// The person went up or down in the list.
@@ -55,6 +57,7 @@ impl Picker {
             store,
             input,
             found: Vec::new(),
+            more: 0,
             typed: String::new(),
             selected: 0,
             moved: false,
@@ -92,9 +95,12 @@ impl Picker {
             typed.clone_into(&mut self.typed);
         }
         self.read_prs(cx);
-        let found = mention::find(self.store.read(cx).data(), &self.prs, &self.typed);
-        if found != self.found {
+        let mut found = mention::find(self.store.read(cx).data(), &self.prs, &self.typed);
+        let more = found.len().saturating_sub(mention::MAX);
+        found.truncate(mention::MAX);
+        if found != self.found || more != self.more {
             self.found = found;
+            self.more = more;
             cx.notify();
         }
     }
@@ -306,6 +312,22 @@ impl Render for Picker {
                 .map(|(i, t)| self.row(i, t, cx))
                 .collect();
             let muted = Tone::Muted.hsla(cx);
+            let more = (self.more > 0).then(|| {
+                let text = SharedString::from(tf!(
+                    "还有 {} 个，打几个字来找",
+                    "{} more; type to find them",
+                    self.more
+                ));
+                div()
+                    .id("captain-at-more")
+                    .test_support()
+                    .aria_label(text.clone())
+                    .px_2()
+                    .py_1()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(text)
+            });
             d.child(deferred(
                 h_flex()
                     .absolute()
@@ -325,7 +347,8 @@ impl Render for Picker {
                             .border_color(muted.opacity(0.5))
                             .bg(Tone::Background.hsla(cx))
                             .shadow_lg()
-                            .children(rows),
+                            .children(rows)
+                            .children(more),
                     ),
             ))
         })

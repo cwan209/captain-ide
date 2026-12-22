@@ -1,7 +1,7 @@
 //! No key approves the plan while the person types or has words they did not send.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::TextareaState;
 use gpui_kit::test::{TestEventExt as _, TestInput, TestWindowExt as _};
 use gpui_kit::{
     App, AppContext as _, Bounds, ElementInputHandler, Entity, Focusable as _, TestAppContext,
@@ -85,7 +85,7 @@ impl Page {
 }
 
 /// Types `text` into `input` the way an input method shows letters it has not turned into words.
-fn compose(input: &Entity<InputState>, text: &str, window: &mut Window, cx: &mut App) {
+fn compose(input: &Entity<TextareaState>, text: &str, window: &mut Window, cx: &mut App) {
     assert!(input.read(cx).focus_handle(cx).is_focused(window));
     let handler = ElementInputHandler::new(Bounds::default(), input.clone());
     let end = text.encode_utf16().count();
@@ -93,7 +93,7 @@ fn compose(input: &Entity<InputState>, text: &str, window: &mut Window, cx: &mut
 }
 
 /// What the input method does when the person picks the words.
-fn commit(input: &Entity<InputState>, text: &str, window: &mut Window, cx: &mut App) {
+fn commit(input: &Entity<TextareaState>, text: &str, window: &mut Window, cx: &mut App) {
     let handler = ElementInputHandler::new(Bounds::default(), input.clone());
     TestInput::new(handler, window).commit_text(text, cx);
 }
@@ -261,5 +261,98 @@ fn cmd_enter_in_a_questions_answer_only_answers(cx: &mut TestAppContext) {
     let answer = calls(cx, &p.store, "ask.answer");
     assert_eq!(answer.len(), 1);
     assert_eq!(answer[0].params["text"], "四个");
+    assert_eq!(p.approved(cx), 0);
+}
+
+/// With the daemon gone, the words were lost (12/22): they leave a box once they went through.
+#[gpui_kit::test]
+fn words_that_were_not_sent_stay_in_the_box(cx: &mut TestAppContext) {
+    use captain_protocol::{CaptainError, ErrorCode};
+    let answer = |p: &Page, cx: &mut TestAppContext, up: bool| {
+        cx.update(|cx| {
+            p.store.update(cx, |s, _| {
+                s.answer_with(move |_, _| {
+                    if up {
+                        Ok(serde_json::json!({}))
+                    } else {
+                        Err(CaptainError::new(ErrorCode::DaemonUnavailable, "gone"))
+                    }
+                });
+            });
+        });
+    };
+    let p = Page::new(cx);
+    answer(&p, cx, false);
+    p.open_comment(cx);
+    p.window(cx, |w, cx| w.input("五次吧", cx));
+    p.press(cx, "enter");
+    let boxed = |cx: &mut TestAppContext| {
+        cx.update(|cx| p.view.read(cx).pop_input.read(cx).value().to_string())
+    };
+    assert_eq!(boxed(cx), "五次吧");
+    assert!(!p.notice(cx).is_empty(), "and the page says why");
+    answer(&p, cx, true);
+    p.press(cx, "enter");
+    assert_eq!(calls(cx, &p.store, "comment.add").len(), 2);
+    assert_eq!(boxed(cx), "");
+    assert!(cx.update(|cx| p.view.read(cx).pop.is_none()));
+
+    let p = Page::new(cx);
+    answer(&p, cx, false);
+    p.window(cx, |w, cx| w.click("plan-send-back", cx));
+    p.window(cx, |w, cx| w.input("先别做", cx));
+    p.press(cx, SEND);
+    let left = cx.update(|cx| p.view.read(cx).draft.read(cx).value().to_string());
+    assert_eq!(left, "先别做");
+    p.press(cx, SEND);
+    assert_eq!(calls(cx, &p.store, "ask.answer").len(), 2, "sent again");
+    assert_eq!(p.approved(cx), 0);
+}
+
+/// The page built again (a language switch) gives the words back, and they still hold approval.
+#[gpui_kit::test]
+fn unsent_words_survive_the_page_being_built_again(cx: &mut TestAppContext) {
+    let p = Page::new(cx);
+    p.open_comment(cx);
+    p.window(cx, |w, cx| w.input("五次吧", cx));
+    p.window(cx, |w, cx| w.click("table-add", cx));
+    p.window(cx, |w, cx| w.input("写文档", cx));
+    let view = p
+        .handle
+        .update(cx, |root, window, cx| {
+            let view = cx.new(|cx| PlanPage::new("t_0001", window, cx));
+            *root = Root::new(view.clone(), window, cx);
+            view
+        })
+        .unwrap();
+    let p = Page { view, ..p };
+    cx.run_until_parked();
+    cx.update(|cx| p.view.update(cx, |v, cx| v.show(plan(), cx)));
+    cx.run_until_parked();
+    p.leave_box(cx);
+    p.press(cx, SEND);
+    assert_eq!(p.approved(cx), 0);
+    assert!(p.notice(cx).contains("评论框"), "{}", p.notice(cx));
+    p.window(cx, |w, _| {
+        assert_eq!(w.find("table-add").value(), Some("写文档"));
+    });
+    p.open_comment(cx);
+    p.press(cx, "enter");
+    let add = calls(cx, &p.store, "comment.add");
+    assert_eq!(add[0].params["body"], "五次吧");
+}
+
+/// A comment written on several lines arrives on several lines (12/22).
+#[gpui_kit::test]
+fn a_comment_keeps_its_lines(cx: &mut TestAppContext) {
+    let p = Page::new(cx);
+    p.open_comment(cx);
+    p.window(cx, |w, cx| w.input("- 五次", cx));
+    p.press(cx, "shift-enter");
+    p.window(cx, |w, cx| w.input("- 写日志", cx));
+    assert!(calls(cx, &p.store, "comment.add").is_empty());
+    p.press(cx, SEND);
+    let add = calls(cx, &p.store, "comment.add");
+    assert_eq!(add[0].params["body"], "- 五次\n- 写日志");
     assert_eq!(p.approved(cx), 0);
 }

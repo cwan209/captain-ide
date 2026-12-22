@@ -26,6 +26,7 @@ const CTRL_X = String.fromCharCode(0x18);
 const ESC = '\u001b';
 const UP = '\u001b[A';
 const CTRL_U = '\u0015';
+const CTRL_S = '\u0013';
 /** Claude Code closes its LSP plugin recommendation on its own after this long. */
 const LSP_DIALOG_MS = 30_000;
 
@@ -38,7 +39,7 @@ interface Input {
   /** `paste`: a bracketed paste into the terminal, which Claude takes as the person typing. */
   via: 'prompt' | 'stdin' | 'paste' | 'socket';
   /** UserPromptSubmit already fired: typed mid-turn, it went into the queue (Claude 2.1.353). */
-  submitted?: boolean;
+  submitted?: Promise<unknown>;
 }
 
 /** A headless interrupt (control_request) unwinds the current turn. */
@@ -77,6 +78,9 @@ class FakeAgent {
   private interruptRequested = false;
   /** `raw_keys`: the message of the running turn, until the turn has put anything out. */
   private unanswered: string | null = null;
+  /** `raw_keys`: text left unsent in the input box, and text Ctrl-S set aside. */
+  private draft = '';
+  private stashed = '';
   private costUsd = 0;
   private readonly args: ClaudeArgs;
   private readonly script: Script;
@@ -142,7 +146,7 @@ class FakeAgent {
   say(text: string, stopReason: 'end_turn' | null = null): void {
     this.out(`${text}\n`);
     this.unanswered = null;
-    if (this.script.raw_keys) this.out(this.script.prompt);
+    if (this.script.raw_keys) this.showPrompt();
     this.claudeLog({
       type: 'assistant',
       message: {
@@ -340,13 +344,26 @@ class FakeAgent {
   // --- input ---------------------------------------------------------------------------------
 
   private push(input: Input): void {
+    // What was in the box goes with what is typed into it.
+    if (this.draft && input.via !== 'socket') input.text = `${this.draft}${input.text}`;
+    if (input.via === 'paste' && (this.draft || this.stashed)) {
+      this.draft = '';
+      // Claude brings it back by itself, except a command or a shell line.
+      if (!/^[/!]/.test(this.stashed)) [this.draft, this.stashed] = [this.stashed, ''];
+      this.log({ t: 'box', box: this.draft, aside: this.stashed });
+      setTimeout(() => {
+        this.drawBox();
+      }, 50);
+    }
     this.log({ t: 'input', text: input.text, via: input.via });
     // Claude 2.1.353 takes what is typed mid-turn into its own queue and fires UserPromptSubmit at
     // once (~1 ms), not when the queued message is used (Mac mini r4, #651).
     if (this.inTurn && !this.headless && input.via !== 'socket' && this.script.auto_hooks) {
-      input.submitted = true;
       this.claudeLog({ type: 'queue-operation', operation: 'enqueue', content: input.text });
-      void this.hook('UserPromptSubmit', { prompt: input.text, permission_mode: 'default' });
+      input.submitted = this.hook('UserPromptSubmit', {
+        prompt: input.text,
+        permission_mode: 'default',
+      });
     }
     this.inputs.push(input);
     const w = this.waiter;
@@ -357,12 +374,20 @@ class FakeAgent {
   /** `raw_keys`: a key that acts on the input box; false for text. */
   private boxKey(chunk: string): boolean {
     if (chunk.startsWith(CTRL_U)) {
-      this.out(this.script.prompt);
+      this.showPrompt();
+      return true;
+    }
+    if (chunk === CTRL_S) {
+      // Claude 2.1.355: swaps one way only, so text already set aside would be lost.
+      if (this.draft) [this.stashed, this.draft] = [this.draft, ''];
+      else [this.draft, this.stashed] = [this.stashed, ''];
+      this.log({ t: 'stash', box: this.draft, aside: this.stashed });
+      this.drawBox();
       return true;
     }
     if (chunk === UP) {
-      const back = this.inputs.filter((i) => i.submitted === true);
-      this.inputs.splice(0, Infinity, ...this.inputs.filter((i) => i.submitted !== true));
+      const back = this.inputs.filter((i) => i.submitted !== undefined);
+      this.inputs.splice(0, Infinity, ...this.inputs.filter((i) => i.submitted === undefined));
       for (const i of back)
         this.claudeLog({ type: 'queue-operation', operation: 'popAll', content: i.text });
       this.log({ t: 'pulled_back', texts: back.map((i) => i.text) });
@@ -379,6 +404,19 @@ class FakeAgent {
   private status(state: 'working' | 'idle'): void {
     if (this.script.raw_keys && !this.headless)
       this.out(`\u001b]7501;state=${state}:app=claude-code\u0007`);
+  }
+
+  /** The input box as Claude draws it: the hint, a rule, the text, a rule; the cursor at its end. */
+  private drawBox(): void {
+    const rule = '─'.repeat(40);
+    const hint = this.stashed ? '· draft stashed' : '';
+    this.out(`\u001b[2J\u001b[H${hint}\n${rule}\n> ${this.draft}\n${rule}`);
+    this.out(`\u001b[3;${3 + this.draft.length}H`);
+  }
+
+  private showPrompt(): void {
+    if (this.draft || this.stashed) this.drawBox();
+    else this.out(this.script.prompt);
   }
 
   private fillBox(text: string): void {
@@ -548,7 +586,10 @@ class FakeAgent {
         if (next.text.trim() === '/exit') {
           throw new ExitRequest(0);
         }
-        if (this.script.auto_hooks && next.submitted !== true)
+        // The hook decides whether the message is used at all, so its turn waits for it. Without
+        // this an empty turn's Stop could overtake it and leave the run working for good.
+        if (next.submitted !== undefined) await next.submitted;
+        else if (this.script.auto_hooks)
           await this.hook('UserPromptSubmit', { prompt: next.text, permission_mode: 'default' });
         this.inTurn = true;
         mkdirSync(dirname(this.transcriptPath()), { recursive: true });
@@ -558,12 +599,12 @@ class FakeAgent {
         );
         this.claudeLog({
           type: 'user',
-          ...(next.submitted === true ? { promptSource: 'queued' } : {}),
+          ...(next.submitted !== undefined ? { promptSource: 'queued' } : {}),
           message: { role: 'user', content: next.text },
         });
         this.unanswered = next.text;
         this.status('working');
-        if (this.script.raw_keys) this.out(this.script.prompt);
+        if (this.script.raw_keys) this.showPrompt();
         if (this.headless) this.openInput = next;
         // `sh` steps can act on what they were sent (captain-exec.yaml runs it).
         process.env['FAKE_AGENT_INPUT'] = next.text;
@@ -660,7 +701,11 @@ class FakeAgent {
       try {
         // With a prompt, the steps are the answer to it: that turn starts first, as in Claude.
         // Headless runs get their first message on stdin, and the steps answer that one.
-        const first = this.args.prompt !== null || this.headless ? await this.nextInput() : null;
+        // A session resumed without one waits at its prompt.
+        const resumed = this.args.resume !== null;
+        const waits = this.args.prompt !== null || this.headless || resumed;
+        if (resumed && this.args.prompt === null && !this.headless) this.out(this.script.prompt);
+        const first = waits ? await this.nextInput() : null;
         // An interactive session's prompt opens its first turn just as a headless first message
         // does: a script that branches must see it, not wait for a second message (v2 Captain).
         if (first && !this.headless) this.openInput = first;
@@ -676,7 +721,7 @@ class FakeAgent {
       }
       for (;;) {
         try {
-          this.out(this.script.prompt);
+          this.showPrompt();
           const input = await this.nextInput();
           if (input && this.badModel()) await this.refuseModel();
           else if (input) await this.stop(this.script.reply.replaceAll('{input}', input.text));
@@ -873,6 +918,10 @@ class FakeAgent {
 
   private async step(step: Step): Promise<void> {
     if ('print' in step) this.say(step.print);
+    else if ('draft' in step) {
+      this.draft = step.draft;
+      this.drawBox();
+    } else if ('screen' in step) this.out(`\u001b[2J\u001b[H${step.screen}`);
     else if ('sleep' in step) await this.pause(durationMs(step.sleep));
     else if ('emit' in step) await this.hook(step.emit.hook, step.emit.payload ?? {});
     else if ('spend' in step) {
@@ -885,7 +934,7 @@ class FakeAgent {
     else if ('wait_input' in step) {
       const { contains, timeout } = step.wait_input;
       const deadline = timeout === undefined ? null : Date.now() + durationMs(timeout);
-      this.out(this.script.prompt);
+      this.showPrompt();
       for (;;) {
         const left = deadline === null ? undefined : Math.max(0, deadline - Date.now());
         const input = await this.nextInput(left);
@@ -896,13 +945,13 @@ class FakeAgent {
         if (contains === undefined || input.text.includes(contains)) return;
         // Not what this step waits for: answer it like a short turn and keep waiting.
         await this.stop('ok');
-        this.out(this.script.prompt);
+        this.showPrompt();
       }
     } else if ('branch' in step) {
       // A turn that is open and not yet branched on is matched first, so a headless script can
       // branch on the message that started the process.
       const open = this.openInput;
-      if (!open) this.out(this.script.prompt);
+      if (!open) this.showPrompt();
       const input = open ?? (await this.nextInput());
       this.openInput = null;
       const text = input?.text ?? '';

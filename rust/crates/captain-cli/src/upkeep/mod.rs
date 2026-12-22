@@ -80,11 +80,16 @@ pub const DAEMON_USAGE: &str =
 /// `capi daemon <verb>` other than `run`. Exit codes as TS: 0 ok, 1 launchctl failed, 2 usage,
 /// 6 not running.
 #[allow(clippy::too_many_lines)] // one arm per verb, as TS
-pub fn daemon_verb(verb: &str, ctx: &mut Ctx<'_>) -> Result<i32, CaptainError> {
+pub fn daemon_verb(verb: &str, ctx: &mut Ctx<'_>, g: &GlobalOpts) -> Result<i32, CaptainError> {
     let l = layout::install_layout(&ctx.env);
     let sock = l.home.join("captaind.sock");
     if verb == "status" {
         let alive = probe_daemon(&ctx.env);
+        if g.json {
+            let data = json!({"running": alive, "socket": sock.display().to_string()});
+            print_result(ctx.out, &data, true, None);
+            return Ok(if alive { 0 } else { 6 });
+        }
         say(
             ctx.out,
             &format!(
@@ -93,6 +98,10 @@ pub fn daemon_verb(verb: &str, ctx: &mut Ctx<'_>) -> Result<i32, CaptainError> {
                 sock.display()
             ),
         );
+        if !alive && let Some((reason, hint)) = captain_client::start_failure(&l.home) {
+            say(ctx.out, &format!("it could not start: {reason}"));
+            say(ctx.out, &hint);
+        }
         return Ok(if alive { 0 } else { 6 });
     }
     if verb == "logs" {
@@ -145,7 +154,7 @@ pub fn daemon_verb(verb: &str, ctx: &mut Ctx<'_>) -> Result<i32, CaptainError> {
                 home: l.home.clone(),
                 logs_dir: logs,
                 // launchd's default PATH lacks claude, Homebrew git…; agents inherit this one.
-                path: ctx.env.get("PATH").unwrap_or("/usr/bin:/bin").to_owned(),
+                path: launchd::daemon_path(&ctx.env),
                 extra_env: launchd::plist_extra_env(&ctx.env, &before),
             });
             std::fs::write(&plist, content).map_err(|e| {
@@ -360,7 +369,11 @@ pub fn run_uninstall(
     }
     if plan.launchd {
         // Stops the daemon too: bootout sends SIGTERM and unloads it.
-        daemon_verb("uninstall", ctx)?;
+        daemon_verb("uninstall", ctx, g)?;
+    }
+    let home = layout::install_layout(&ctx.env).home;
+    if let Some(pid) = uninstall::stop_daemon(&home, Duration::from_secs(60))? {
+        say(ctx.out, &format!("stopped captaind (pid {pid})"));
     }
     for p in &plan.remove {
         uninstall::remove_tree(p)

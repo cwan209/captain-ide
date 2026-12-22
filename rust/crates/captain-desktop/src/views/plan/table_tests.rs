@@ -107,19 +107,6 @@ fn scissors_split_a_task_in_two(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn merge_from_the_menu_asks_then_runs_every_step(cx: &mut TestAppContext) {
-    let (h, _, store) = open_table(cx);
-    act(cx, h, |w, cx| w.right_click("table-row-t_0002", cx));
-    act(cx, h, |w, cx| w.press("m", cx));
-    assert!(methods(cx, &store).is_empty(), "asks first");
-    act(cx, h, |w, cx| w.press("enter", cx));
-    assert_eq!(methods(cx, &store), ["task.update", "task.delete"]);
-    let del = calls(cx, &store, "task.delete");
-    assert!(del[0].confirmed);
-    assert_eq!(del[0].params["id"], "t_0003");
-}
-
-#[gpui_kit::test]
 fn new_task_box_and_task_below(cx: &mut TestAppContext) {
     let (h, _, store) = open_table(cx);
     act(cx, h, |w, cx| w.click("table-add", cx));
@@ -253,4 +240,34 @@ fn a_done_notice_fades_and_a_new_edit_clears_the_old_one(cx: &mut TestAppContext
         .advance_clock(std::time::Duration::from_secs(7));
     cx.run_until_parked();
     assert_eq!(notice(cx), None);
+}
+
+/// With the daemon gone the new title was lost (12/22): it goes back where it was typed.
+#[gpui_kit::test]
+fn an_edit_that_was_refused_opens_again_with_its_words(cx: &mut TestAppContext) {
+    use captain_protocol::{CaptainError, ErrorCode};
+    let (h, page, store) = open_table(cx);
+    cx.update(|cx| {
+        store.update(cx, |s, _| {
+            s.answer_with(|_, _| Err(CaptainError::new(ErrorCode::DaemonUnavailable, "gone")));
+        });
+    });
+    act(cx, h, |w, cx| w.click("table-addline-t_0003", cx));
+    act(cx, h, |w, cx| {
+        w.input("有单元测试", cx);
+        w.press("enter", cx);
+    });
+    act(cx, h, |w, _| {
+        assert_eq!(w.find("table-editor").value(), Some("有单元测试"));
+    });
+    assert!(cx.update(|cx| page.read(cx).table.read(cx).unsent(cx)));
+    act(cx, h, |w, cx| w.press("escape", cx));
+    act(cx, h, |w, cx| w.click("table-add", cx));
+    act(cx, h, |w, cx| {
+        w.input("写文档", cx);
+        w.press("enter", cx);
+    });
+    act(cx, h, |w, _| {
+        assert_eq!(w.find("table-add").value(), Some("写文档"));
+    });
 }

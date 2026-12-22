@@ -24,10 +24,7 @@ fn answer(method: &str, state: &str) -> Value {
               {"variant": 1, "model": "haiku", "outcome": "finished", "costUsd": 0.1,
                "verify": {"verdict": "pass", "passed": 3, "total": 3}},
               {"variant": 2, "model": "sonnet", "effort": "medium", "outcome": "finished", "costUsd": 0.2,
-               "verify": {"verdict": "partial", "passed": 2, "total": 3, "summary": "misses the empty list"}}],
-            "baseline": {"branch": "captain/t_1", "sha": "0123456789ab",
-              "diff": {"files": 2, "insertions": 10, "deletions": 1},
-              "verdict": {"verdict": "pass", "passed": 3, "total": 3}}}),
+               "verify": {"verdict": "partial", "passed": 2, "total": 3, "summary": "misses the empty list"}}]}),
         "trial.start" => {
             json!({"estimate": {"totalUsd": 0.4, "samples": 5}, "trial": {"id": "tr_2"}})
         }
@@ -40,14 +37,32 @@ fn answer(method: &str, state: &str) -> Value {
     }
 }
 
+/// The same trial on a task that has its own work, shown as #0.
+fn on_done_task(method: &str) -> Value {
+    let mut v = answer(method, "done");
+    if method == "trial.show" {
+        v["baseline"] = json!({"branch": "captain/t_1", "sha": "0123456789ab",
+            "diff": {"files": 2, "insertions": 10, "deletions": 1},
+            "verdict": {"verdict": "pass", "passed": 3, "total": 3}});
+    }
+    v
+}
+
 fn open(
     cx: &mut TestAppContext,
     state: &'static str,
 ) -> (WindowHandle<Root>, Entity<TrialPage>, Log) {
+    open_with(cx, move |method| answer(method, state))
+}
+
+fn open_with(
+    cx: &mut TestAppContext,
+    reply: impl Fn(&str) -> Value + 'static,
+) -> (WindowHandle<Root>, Entity<TrialPage>, Log) {
     cx.update(gpui_kit::init);
     let store = cx.new(|_| {
         let mut s = Store::fake(Data::default());
-        s.answer_with(move |method, _| Ok(answer(method, state)));
+        s.answer_with(move |method, _| Ok(reply(method)));
         s
     });
     let mut page = None;
@@ -97,6 +112,20 @@ fn shows_variants_with_the_suggestion(cx: &mut TestAppContext) {
         // The cheapest pass is suggested up top, with its own pick button.
         assert_eq!(window.find("trial-banner").label(), Some("☆ #1 haiku"));
         assert!(window.find("banner-pick").visible());
+    })
+    .unwrap();
+}
+
+/// Exploratory P24: every pick was refused there, yet the buttons and the suggestion stayed.
+#[gpui_kit::test]
+fn a_task_with_its_own_work_offers_no_pick(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_with(cx, on_done_task);
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("variant-1").visible());
+        for id in ["pick-1", "pick-2", "banner-pick", "trial-banner"] {
+            assert!(window.try_find(id).is_none(), "{id}");
+        }
         // The task's own work comes first as #0.
         assert_eq!(
             window.find("variant-0").label(),
@@ -108,7 +137,7 @@ fn shows_variants_with_the_suggestion(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn ticking_the_original_and_a_variant_diffs_against_the_original(cx: &mut TestAppContext) {
-    let (handle, _, log) = open(cx, "done");
+    let (handle, _, log) = open_with(cx, on_done_task);
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         window.click("diff-0", cx);
@@ -219,4 +248,81 @@ fn a_variant_diff_opens_in_the_diff_view(cx: &mut TestAppContext) {
     .unwrap();
     cx.run_until_parked();
     assert!(cx.update(|cx| page.read(cx).state().diff.is_none()));
+}
+
+/// A pick the daemon refused opens its reason again, as written (12/22).
+#[gpui_kit::test]
+fn a_reason_that_was_not_sent_is_kept(cx: &mut TestAppContext) {
+    use captain_protocol::{CaptainError, ErrorCode};
+    let (handle, _, store) = open(cx, "done");
+    cx.update(|cx| {
+        store.update(cx, |s, _| {
+            s.answer_with(|method, _| match method {
+                "trial.pick" => Err(CaptainError::new(ErrorCode::DaemonUnavailable, "gone")),
+                _ => Ok(answer(method, "done")),
+            });
+        });
+    });
+    let click = |id: &'static str, cx: &mut TestAppContext| {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click(id, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    click("pick-1", cx);
+    click("pick-confirm", cx);
+    click("pick-confirm", cx);
+    let picks: Vec<_> = calls(cx, &store)
+        .into_iter()
+        .filter(|c| c.0 == "trial.pick")
+        .map(|c| c.1)
+        .collect();
+    assert_eq!(picks.len(), 2);
+    assert_eq!(picks[0], picks[1], "with the same reason");
+}
+
+/// Exploratory P22: two evals of one task, the pick box open on one while the tab moves to the
+/// other. Nothing may be picked there but what is chosen there.
+#[gpui_kit::test]
+fn moving_to_another_eval_closes_the_pick_box(cx: &mut TestAppContext) {
+    let (handle, page, log) = open(cx, "done");
+    cx.update(|cx| {
+        log.update(cx, |s, _| {
+            s.answer_with(|method, params| {
+                Ok(match method {
+                    "trial.list" => json!({"items": [{"id": "tr_1", "state": "done"},
+                        {"id": "tr_2", "state": "done"}]}),
+                    "trial.show" => {
+                        let mut v = answer(method, "done");
+                        v["trial"] = params["trialId"].clone();
+                        v
+                    }
+                    _ => answer(method, "done"),
+                })
+            });
+        });
+        page.update(cx, |p, cx| p.open("t_1", true, "改 CSS", cx));
+    });
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("pick-1", cx);
+        window.render_frame(cx);
+        assert!(window.find("pick-confirm").visible());
+        window.click("trial-prev", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| assert_eq!(page.read(cx).state().picking, None));
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("pick-2", cx);
+        window.render_frame(cx);
+        window.click("pick-cancel", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!methods(cx, &log).contains(&"trial.pick".to_owned()));
 }

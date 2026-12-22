@@ -7,7 +7,7 @@ use captain_core::TaskIntent;
 use captain_core::domains::worktrees::MergedParams;
 use captain_protocol::CaptainError;
 
-use super::{IntegrationMode, MergeProblem, Worktrees, lock_for};
+use super::{IntegrationMode, MergeProblem, OnBranch, Worktrees, lock_for};
 use crate::domain::BoxFuture;
 use crate::domains::git::land::has_no_origin;
 
@@ -79,6 +79,15 @@ impl Worktrees {
         })
     }
 
+    /// Why a finished subtask's work is not on its branch, the only thing that is merged. One with
+    /// a PR of its own gets a card when that is delivered.
+    async fn stray_work(&self, task_id: &str) -> Result<Option<String>, CaptainError> {
+        Ok(match self.settle_branch(task_id).await? {
+            OnBranch::Stray(why) if !self.is_pr_unit(&self.task(task_id)?)? => Some(why),
+            _ => None,
+        })
+    }
+
     async fn do_integrate(&self, parent_id: &str) -> Result<Vec<MergeProblem>, CaptainError> {
         if self.mode() == IntegrationMode::Direct {
             return Ok(Vec::new());
@@ -103,6 +112,7 @@ impl Worktrees {
             if !self.branch_exists(repo_p, &child.branch).await {
                 continue;
             }
+            let stray = self.stray_work(&child.task_id).await?;
             let contained = self
                 .raw(
                     repo_p,
@@ -114,10 +124,14 @@ impl Worktrees {
                     ],
                 )
                 .await;
-            if contained.code == 0 {
+            if stray.is_none() && contained.code == 0 {
                 continue;
             }
-            match self.merge_one(parent_path, &child.branch).await {
+            let failed = match stray {
+                Some(why) => Some((Vec::new(), why)),
+                None => self.merge_one(parent_path, &child.branch).await,
+            };
+            match failed {
                 None => {
                     let sha = self.g(parent_path, &["rev-parse", "HEAD"]).await?;
                     let p = MergedParams {

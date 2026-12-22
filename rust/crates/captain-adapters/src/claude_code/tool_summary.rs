@@ -13,6 +13,11 @@ const MAX_SUMMARY: usize = 160;
 
 static PR_URL: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+").ok());
+/// `gh pr create` run as a command, not named in an argument: at the start of the line or after a
+/// separator, with variables set before it if need be.
+static PR_CREATE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(r"(?m)(?:^|[;&|(])\s*(?:\w+=\S*\s+)*gh\s+pr\s+(?:create|new)(?:\s|$)").ok()
+});
 static SPACES: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\s+").ok());
 
 #[derive(Debug, Clone, PartialEq)]
@@ -20,6 +25,8 @@ pub struct Summary {
     pub summary: String,
     pub ok: Option<bool>,
     pub refs: Option<Vec<Ref>>,
+    /// The PR the call opened.
+    pub opened_pr: Option<String>,
 }
 
 fn s<'a>(v: Option<&'a Value>, key: &str) -> Option<&'a str> {
@@ -60,12 +67,29 @@ fn response_text(resp: Option<&Value>) -> String {
     }
 }
 
+/// The PR a call that worked opened. `gh pr create` prints its URL; output with several says
+/// nothing about which one is new.
+fn opened_pr(name: &str, input: Option<&Value>, refs: &[Ref]) -> Option<String> {
+    let creates = if name == "Bash" {
+        let command = s(input, "command")?;
+        PR_CREATE.as_ref().is_some_and(|re| re.is_match(command))
+    } else {
+        name.starts_with("mcp__") && name.ends_with("create_pull_request")
+    };
+    let mut prs = refs.iter().filter(|r| r.kind == RefKind::Pr);
+    match (creates, prs.next(), prs.next()) {
+        (true, Some(pr), None) => Some(pr.value.clone()),
+        _ => None,
+    }
+}
+
 #[must_use]
 pub fn summarize_tool(name: &str, input: Option<&Value>, response: Option<&Value>) -> Summary {
     let inp = input.filter(|v| v.is_object());
     let mut subject = [
         "command",
         "file_path",
+        "notebook_path",
         "path",
         "pattern",
         "url",
@@ -108,7 +132,13 @@ pub fn summarize_tool(name: &str, input: Option<&Value>, response: Option<&Value
         let flag = |k: &str, v: bool| o.and_then(|o| o.get(k)) == Some(&Value::Bool(v));
         !(flag("is_error", true) || flag("success", false) || flag("interrupted", true))
     });
+    let opened_pr = if ok == Some(true) {
+        opened_pr(name, inp, &refs)
+    } else {
+        None
+    };
     Summary {
+        opened_pr,
         summary: subject.map_or_else(|| name.to_owned(), |s| format!("{name}: {}", one_line(&s))),
         ok,
         refs: (!refs.is_empty()).then_some(refs),
@@ -128,5 +158,48 @@ pub fn summarize_tool_failure(name: &str, input: Option<&Value>, error: &str) ->
         },
         ok: Some(false),
         refs: base.refs,
+        opened_pr: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn opened(name: &str, command: &str, out: &Value) -> Option<String> {
+        summarize_tool(name, Some(&json!({ "command": command })), Some(out)).opened_pr
+    }
+
+    #[test]
+    fn only_the_call_that_opened_a_pr_says_so() {
+        let url = "https://github.com/acme/app/pull/9";
+        let out = json!({ "stdout": format!("{url}\n"), "interrupted": false });
+        let mine = Some(url.to_owned());
+        for command in [
+            "gh pr create --fill",
+            "git push -u origin x && gh pr create --title a --body b",
+            "cd app\nGH_PAGER=cat gh pr new -f",
+        ] {
+            assert_eq!(opened("Bash", command, &out), mine, "{command}");
+        }
+        assert_eq!(opened("mcp__github__create_pull_request", "", &out), mine);
+        for command in [
+            "gh pr view 9",
+            "echo 'never use gh pr create'",
+            "gh pr created",
+        ] {
+            assert_eq!(opened("Bash", command, &out), None, "{command}");
+        }
+        assert_eq!(opened("Read", "gh pr create", &out), None);
+        let two = json!({ "stdout": format!("{url} https://github.com/acme/app/pull/3") });
+        assert_eq!(opened("Bash", "gh pr create; gh pr list", &two), None);
+        assert_eq!(
+            opened("Bash", "gh pr create", &json!({ "stdout": "" })),
+            None
+        );
+        let failed = json!({ "stdout": url, "is_error": true });
+        assert_eq!(opened("Bash", "gh pr create", &failed), None);
     }
 }

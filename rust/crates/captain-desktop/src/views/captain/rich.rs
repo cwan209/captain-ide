@@ -11,7 +11,9 @@
 pub use gui::{extensions, image_source};
 
 use std::fmt::Write as _;
+use std::ops::Range;
 
+use super::mention::{self, Link};
 use super::refs::Known;
 use super::{commands, path_links};
 
@@ -19,6 +21,9 @@ use super::{commands, path_links};
 const TAGS: &[&str] = &[
     "b", "del", "em", "i", "ins", "kbd", "mark", "q", "s", "strong", "sub", "sup", "u",
 ];
+
+/// Longer than any tag or address in one: each `<` of a long line must not read all of it (C23).
+const MAX_TAG: usize = 4096;
 
 /// `<mark color="…">` names, as highlighter tones readable on light and dark backgrounds.
 const MARKS: &[(&str, &str)] = &[
@@ -109,9 +114,50 @@ fn sanitize_line(line: &str, known: &Known) -> String {
     let mut written = String::with_capacity(line.len());
     let out = &mut written;
     let links = path_links::Line::new(line, known);
-    let at = |rest: &str| line.len() - rest.len();
-    let mut rest = line;
+    let mut from = 0;
+    for l in titled(line, known) {
+        sanitize_part(line, from..l.range.start, &links, out);
+        // Titles are words: `<b>` or a backtick in one is not Markdown (Mac mini 12/22).
+        out.push('[');
+        for c in l.label.chars() {
+            if "\\[]<`*~".contains(c) {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+        let _ = write!(out, "]({})", l.url);
+        from = l.range.end;
+    }
+    sanitize_part(line, from..line.len(), &links, out);
+    crate::ui::marks::keep_names(&known.with_states(&written))
+}
+
+/// The links on the line that name a task by its title, outside code.
+fn titled<'a>(line: &'a str, known: &Known) -> Vec<Link<'a>> {
+    let mut links = mention::links(line);
+    links.retain(|l| {
+        known.is_title(l.url, &l.label) && {
+            let code = crate::ui::marks::code_spans(line);
+            !code
+                .iter()
+                .any(|c| c.start < l.range.start && c.end >= l.range.end)
+        }
+    });
+    links
+}
+
+fn sanitize_part(line: &str, part: Range<usize>, links: &path_links::Line<'_>, out: &mut String) {
+    let to = part.end;
+    let mut rest = &line[part];
+    let at = |rest: &str| to - rest.len();
     while let Some(ix) = rest.find(['`', '<']) {
+        // Escaped already, as Captain writes a title it copied: a second backslash would show.
+        let slashes = rest[..ix].len() - rest[..ix].trim_end_matches('\\').len();
+        if slashes % 2 == 1 {
+            links.prose(at(rest), &rest[..=ix], out);
+            rest = &rest[ix + 1..];
+            continue;
+        }
         links.prose(at(rest), &rest[..ix], out);
         rest = &rest[ix..];
         if rest.starts_with('`') {
@@ -126,7 +172,8 @@ fn sanitize_line(line: &str, known: &Known) -> String {
             rest = &rest[end..];
             continue;
         }
-        let end = rest.find('>').map(|e| e + 1);
+        let end = rest.bytes().take(MAX_TAG).position(|b| b == b'>');
+        let end = end.map(|e| e + 1);
         if let Some((tag, e)) = end.and_then(|e| allowed(&rest[..e]).map(|t| (t, e))) {
             out.push_str(&tag);
             rest = &rest[e..];
@@ -136,7 +183,6 @@ fn sanitize_line(line: &str, known: &Known) -> String {
         }
     }
     links.prose(at(rest), rest, out);
-    crate::ui::marks::keep_names(&known.with_states(&written))
 }
 
 /// The tag as it goes to the parser, if it may: `<u>`, `</u>`, `<mark color="blue">`, an
@@ -301,6 +347,22 @@ mod tests {
     }
 
     #[test]
+    fn a_title_in_a_task_link_is_words() {
+        let tasks = [("t_0a1b2c3d", "Fix <b>x</b> and `y")];
+        let known = Known::new(tasks.into_iter());
+        let link = "[Fix <b>x</b> and `y](captain://task/t_0a1b2c3d)";
+        assert_eq!(
+            super::sanitize(&format!("see {link} or `z`"), &known),
+            "see [Fix \\<b>x\\</b> and \\`y](captain://task/t_0a1b2c3d) or `z`"
+        );
+        let known = Known::new([("t_0a1b2c3d", "a <i>")].into_iter());
+        let code = "`[a <i>](captain://task/t_0a1b2c3d)`";
+        assert_eq!(super::sanitize(code, &known), code);
+        // Captain copied it with its escapes.
+        assert_eq!(sanitize(r"Fix \<b> and \`y"), r"Fix \<b> and \`y");
+    }
+
+    #[test]
     fn mark_colours_map_to_the_set_and_red_or_green_do_not_pass() {
         assert_eq!(
             sanitize("<mark color=\"blue\">x</mark>"),
@@ -343,5 +405,33 @@ mod tests {
         assert_eq!(path("/tmp/a.png").as_deref(), Some("/tmp/a.png"));
         assert_eq!(path("file:///tmp/a.png").as_deref(), Some("/tmp/a.png"));
         assert_eq!(path("https://example.com/a.png"), None);
+    }
+
+    #[test]
+    fn a_line_of_a_hundred_thousand_characters_is_read_at_once() {
+        let mut known = Known::new([("t_0123456789abcdef", "修好登录页")].into_iter());
+        known.read_addresses("https://github.com/o/r/pull/12");
+        let began = std::time::Instant::now();
+        // Data, folders, names, addresses, open tags, underscores: each had its own way to be slow.
+        for unit in [
+            "字",
+            "aGk/",
+            "a/b/c-d",
+            "修好登录页",
+            "#12 ",
+            "a.rs ",
+            "https://a.b/c,",
+            "<a",
+            "x/__y__/",
+        ] {
+            let line = unit.repeat(100_000 / unit.chars().count());
+            let shown = super::sanitize(&line, &known);
+            assert!(shown.len() >= line.len(), "{unit}");
+            assert!(
+                began.elapsed().as_secs() < 20,
+                "{unit}: {:?}",
+                began.elapsed()
+            );
+        }
     }
 }

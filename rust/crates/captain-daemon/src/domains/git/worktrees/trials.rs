@@ -9,10 +9,7 @@ use serde_json::json;
 
 use super::pin::{check_registered, check_registered_as, pin_repo};
 use super::saved::Snapshot;
-use super::{
-    EnsuredWorktree, Worktrees, branch_of, clear_stale_dir, is_trial_branch, lock_for,
-    mkdir_private, validation,
-};
+use super::{EnsuredWorktree, Worktrees, branch_of, is_trial_branch, lock_for, validation};
 
 fn cleaned_up(branch: &str) -> CaptainError {
     CaptainError::new(
@@ -149,6 +146,7 @@ impl Worktrees {
         let own_live = rec
             .as_ref()
             .is_some_and(|r| r.removed_at.is_none() && r.path == path)
+            && !self.unfinished(Path::new(&path))
             && self.is_worktree(Path::new(&path)).await;
         if own_live {
             let dirty = self.dirty_files(Path::new(&path)).await?;
@@ -191,15 +189,13 @@ impl Worktrees {
         if self.branch_exists(repo_p, &branch).await {
             self.g(repo_p, &["branch", "-D", &branch]).await?;
         }
-        self.g(repo_p, &["worktree", "prune"]).await?;
-        clear_stale_dir(Path::new(&path))?;
-        mkdir_private(&self.d.worktrees_dir)?;
+        self.make_room(repo_p, Path::new(&path)).await?;
         if self.is_worktree(from_path).await {
             let from = from_path.to_string_lossy();
             self.g(repo_p, &["worktree", "move", &from, &path]).await?;
             self.removed(from_path).await;
         } else {
-            self.g(repo_p, &["worktree", "add", "--quiet", &path, from_branch])
+            self.add_worktree(repo_p, Path::new(&path), &[&path, from_branch])
                 .await?;
         }
         // Renaming a branch checked out in a worktree moves that worktree's HEAD with it.
@@ -236,6 +232,7 @@ impl Worktrees {
             .store()
             .command_as("system", |c, ctx| c.worktree_record(ctx, &p))?
             .worktree;
+        self.made(Path::new(path))?;
         Ok(EnsuredWorktree {
             path: rec.path,
             branch: rec.branch,
@@ -348,9 +345,7 @@ impl Worktrees {
         sha: &str,
     ) -> Result<(), CaptainError> {
         let repo_p = Path::new(repo);
-        self.g(repo_p, &["worktree", "prune"]).await?;
-        clear_stale_dir(Path::new(path))?;
-        mkdir_private(&self.d.worktrees_dir)?;
+        self.make_room(repo_p, Path::new(path)).await?;
         if self.branch_exists(repo_p, branch).await {
             return Err(CaptainError::new(
                 ErrorCode::Conflict,
@@ -358,11 +353,8 @@ impl Worktrees {
             )
             .with_hint("pick or clean up the earlier trial first"));
         }
-        self.g(
-            repo_p,
-            &["worktree", "add", "--quiet", "-b", branch, path, sha],
-        )
-        .await?;
+        self.add_worktree(repo_p, Path::new(path), &["-b", branch, path, sha])
+            .await?;
         // As for a task's worktree: the admin directory must be this one's, not one an agent made
         // ahead of it.
         if let Err(e) = check_registered(Path::new(path), repo_p) {
@@ -372,6 +364,7 @@ impl Worktrees {
             let _ = self.raw(repo_p, &["branch", "-D", branch]).await;
             return Err(CaptainError::new(ErrorCode::Conflict, e));
         }
+        self.made(Path::new(path))?;
         // Like a task's worktree (#346): hooks and dependencies, so a variant does not install
         // them itself from inside its sandbox (dogfood r4: pnpm then put a 160 MB `.pnpm-store`
         // in the worktree, and the trial counted its 8k files as the variant's changes).

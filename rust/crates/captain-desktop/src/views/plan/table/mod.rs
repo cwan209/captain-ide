@@ -4,6 +4,7 @@
 //! `rows`, `ops` and `shape` decide everything without GPUI, so they are tested on Linux; `view`,
 //! `cells` and `menu` draw it.
 
+pub mod merge;
 pub mod ops;
 pub mod rows;
 pub mod shape;
@@ -15,4 +16,4 @@ mod menu;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod view;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
-pub use view::{TableEvent, TaskTable};
+pub use view::{TableEvent, TaskTable, Typed};

@@ -234,8 +234,10 @@ impl Worktrees {
 
     /// Archive: every live worktree of the subtree goes; rows stay with their branches. What was
     /// uncommitted is kept (`save_dirty`) or given up by the person, so git's own check is off.
+    /// Commits are kept either way.
     pub async fn remove_subtree(&self, state: &SubtreeWorktrees) -> Result<usize, CaptainError> {
         for w in &state.live {
+            self.keep_commits(w).await?;
             self.remove(Path::new(&w.path), true).await?;
             self.store()
                 .command_as("system", |c, ctx| c.worktree_removed(ctx, &w.task_id))?;
@@ -334,7 +336,16 @@ impl Worktrees {
             .filter(|n| !self.is_plain_dir_of(n))
             .map(|n| self.path_for(&n))
             .filter(|p| !known.contains(p))
+            .filter(|p| !self.is_retried(Path::new(p)))
             .collect())
+    }
+
+    /// Half-made for a task that still exists: its next start clears it, so nobody need look.
+    fn is_retried(&self, path: &Path) -> bool {
+        self.unfinished(path)
+            && path
+                .file_name()
+                .is_some_and(|n| self.task(&n.to_string_lossy()).is_ok())
     }
 
     /// `name` is a top-level task without a repository: the directory is its tree's (§15.2).
@@ -366,7 +377,7 @@ pub(super) fn refused(dirty: &[DirtyDir]) -> CaptainError {
     .with_data(json!({ "dirtyWorktrees": dirty }))
 }
 
-fn remove_all(path: &Path) -> Result<(), CaptainError> {
+pub(super) fn remove_all(path: &Path) -> Result<(), CaptainError> {
     match std::fs::remove_dir_all(path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),

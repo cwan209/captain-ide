@@ -2,17 +2,21 @@
 //! for Captain's arguments, or crashes (exploratory test U17, 12/22). The task sat in todo with no
 //! card, and only the run's exit code showed it.
 //!
-//! The next start would most likely end the same way, so there is one card for all of it and
-//! Captain starts nothing else until an agent works again. What did not get to work then starts by
-//! itself: a run that ended like this has not taken its task.
+//! A run that ended like this has not taken its task, so the scheduler starts the task again:
+//! `start_again.rs` says when. The person gets one card once it is more than a passing failure, or
+//! when nothing but they would start it again.
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::time::Instant;
 
-use captain_core::{Ask, AskKind, AskListParams, AskState, CreateAskParams, Run, RunRole};
+use captain_core::{
+    Ask, AskKind, AskListParams, AskState, CreateAskParams, Run, RunRole, TaskPhase,
+};
 use captain_protocol::CaptainError;
 
-use super::Runs;
+use super::start_again::Tell;
+use super::{Runs, lock};
 use crate::run_control::short_id;
 use crate::supervisor::ExitInfo;
 use crate::supervisor::backend::{Backend, MuxBackend};
@@ -22,6 +26,8 @@ pub const ENDED_AT_START: &str = "process:exit_at_start";
 
 /// How the card starts: how the daemon finds its own again, and what the desktop app reads.
 const LEAD: &str = "Claude ended right after it started ";
+/// What only the card says that stops every other start.
+const HELD: &str = "Captain starts no other agent";
 
 /// Of the end of the run's log, enough for an error and the screen around it.
 const LOG_TAIL: u64 = 16 * 1024;
@@ -37,7 +43,7 @@ fn is_ours(a: &Ask) -> bool {
     a.kind == AskKind::Stuck && a.author == "system" && a.body.starts_with(LEAD)
 }
 
-/// The last line the program printed.
+/// What the program said last: its last line about an error, else its last line.
 fn last_words(log: &Path) -> Option<String> {
     let mut f = std::fs::File::open(log).ok()?;
     let len = f.metadata().ok()?.len();
@@ -48,7 +54,11 @@ fn last_words(log: &Path) -> Option<String> {
     let mut screen = MuxBackend.screen(500, 50, 0);
     screen.write(&bytes);
     let text = screen.text(50);
-    let line = text.lines().rev().map(str::trim).find(|l| !l.is_empty())?;
+    let lines = || text.lines().rev().map(str::trim).filter(|l| !l.is_empty());
+    // A crash prints its error first and a stack and a version after it.
+    let line = lines()
+        .find(|l| l.to_ascii_lowercase().contains("error"))
+        .or_else(|| lines().next())?;
     Some(line.chars().take(MAX_WORDS).collect())
 }
 
@@ -69,11 +79,45 @@ impl Runs {
         Ok(open)
     }
 
-    /// Whether agents end as soon as they start, and the person has been told and not said to
-    /// go on (by closing the card).
+    /// The person closed the card that holds the other starts: go on.
+    pub fn release_starts(&self) {
+        if lock(&self.start_again).is_held()
+            && self.early_exit_cards().is_ok_and(|open| open.is_empty())
+        {
+            lock(&self.start_again).reset();
+        }
+    }
+
+    /// Whether no agent may start for now: on the task, or without one on any.
     #[must_use]
-    pub fn starts_held(&self) -> bool {
-        self.early_exit_cards().is_ok_and(|open| !open.is_empty())
+    pub fn start_waits(&self, task: Option<&str>) -> bool {
+        lock(&self.start_again).waits(task, Instant::now())
+    }
+
+    /// Whether only one start is to be tried for now.
+    #[must_use]
+    pub fn starts_one(&self) -> bool {
+        lock(&self.start_again).is_held()
+    }
+
+    /// When a start that waits may be tried again.
+    #[must_use]
+    pub fn next_start(&self) -> Option<Instant> {
+        lock(&self.start_again).next(Instant::now())
+    }
+
+    /// Whether the scheduler starts the run's task again by itself.
+    fn starts_again(&self, run: &Run) -> bool {
+        let Some(id) = &run.task_id else { return false };
+        self.opts.scheduled
+            && match run.role {
+                RunRole::Leader => true,
+                RunRole::Worker => self
+                    .store
+                    .query(|c| c.task_get(id))
+                    .is_ok_and(|t| t.task.task.phase == TaskPhase::Approved),
+                RunRole::Verifier | RunRole::Captain => false,
+            }
     }
 
     pub(super) fn on_early_exit(&self, run: &Run, info: ExitInfo) {
@@ -81,9 +125,32 @@ impl Runs {
         if run.trial_id.is_some() {
             return;
         }
+        let task = run.task_id.as_deref().unwrap_or_default();
+        let mut tell = lock(&self.start_again).failed(task, Instant::now());
+        tracing::warn!(run_id = run.id, ?tell, "an agent ended at its start");
+        let again = self.starts_again(run);
+        if tell == Tell::Nothing && !again {
+            tell = Tell::Alone;
+        }
+        // A verifier's end has a card of its own, on the check.
+        if tell == Tell::Nothing || (tell == Tell::Alone && run.role == RunRole::Verifier) {
+            return;
+        }
         match self.early_exit_cards() {
-            Ok(open) if open.is_empty() => {}
-            Ok(_) => return,
+            Ok(open) => {
+                let held = |a: &Ask| a.body.contains(HELD);
+                if open
+                    .iter()
+                    .any(|a| held(a) || (tell == Tell::Alone && a.task_id == run.task_id))
+                {
+                    return;
+                }
+                if tell == Tell::Held {
+                    for a in open {
+                        self.dismiss(&a.id, "another task's agent ended the same way");
+                    }
+                }
+            }
             Err(e) => tracing::warn!(error = %e, "could not look for the card of an early exit"),
         }
         let title = run.task_id.as_deref().and_then(|id| {
@@ -104,18 +171,20 @@ impl Runs {
             || "It printed nothing.".to_owned(),
             |w| format!("Its last words: {w}"),
         );
-        let next = match (&run.task_id, run.role) {
-            (Some(id), RunRole::Worker) => {
-                format!("start the task again (`capi run start {}`)", short_id(id))
-            }
-            (Some(_), _) => "close this card".to_owned(),
-            (None, _) => "send Captain a message".to_owned(),
+        let next = match &run.task_id {
+            _ if tell == Tell::Held => format!(
+                "Agents on two tasks in a row ended like this. {HELD} until one works; now and then it tries one again. Fix it (`capi doctor` checks Claude), then close this card to go on at once."
+            ),
+            _ if again => "Captain tries it again by itself, after longer and longer pauses; other tasks go on. `capi doctor` checks Claude.".to_owned(),
+            Some(id) => format!(
+                "Fix it (`capi doctor` checks Claude), then start the task again (`capi run start {}`).",
+                short_id(id)
+            ),
+            None => "Fix it (`capi doctor` checks Claude), then send Captain a message.".to_owned(),
         };
         let p = CreateAskParams {
             // Not on the run: its cards close when it ends, and it has.
-            body: format!(
-                "{LEAD}{on} ({how}), before it did anything.\n{words}\nCaptain starts no other agent until this works. Fix it (`capi doctor` checks Claude), then {next}."
-            ),
+            body: format!("{LEAD}{on} ({how}), before it did anything.\n{words}\n{next}"),
             task_id: run.task_id.clone(),
             kind: Some(AskKind::Stuck),
             route_to: Some("user".into()),
@@ -129,10 +198,20 @@ impl Runs {
         }
     }
 
-    /// An agent works, or a new daemon tries again: starts are no longer held.
-    pub(super) fn close_early_exit(&self, why: &str) {
+    /// An agent works: the cards about its task are over, and so is the one that holds the others.
+    pub(super) fn agent_works(&self, run: &Run) {
+        lock(&self.start_again).works(run.task_id.as_deref().unwrap_or_default());
         for a in self.early_exit_cards().unwrap_or_default() {
-            self.dismiss(&a.id, why);
+            if a.task_id == run.task_id || a.body.contains(HELD) {
+                self.dismiss(&a.id, "an agent works again");
+            }
+        }
+    }
+
+    /// A new daemon tries them all again.
+    pub(super) fn close_early_exits(&self) {
+        for a in self.early_exit_cards().unwrap_or_default() {
+            self.dismiss(&a.id, "Captain restarted: trying again");
         }
     }
 }
@@ -155,6 +234,12 @@ mod tests {
             last_words(&log),
             Some(format!("error: unknown option {option}"))
         );
+        std::fs::write(
+            &log,
+            "Error: no such file\r\n    at main\r\nNode.js v22\r\n",
+        )
+        .unwrap();
+        assert_eq!(last_words(&log), Some("Error: no such file".into()));
         std::fs::write(&log, "").unwrap();
         assert_eq!(last_words(&log), None);
         assert_eq!(last_words(&d.path().join("none")), None);

@@ -311,6 +311,32 @@ fn age(ms: i64) -> String {
     }
 }
 
+/// A `config.json` that is not a JSON object: every setting in it is ignored, which nothing else on
+/// screen says.
+pub(super) fn config_check(home: &Path) -> Option<Check> {
+    let path = home.join("config.json");
+    let why = match std::fs::read_to_string(&path) {
+        Ok(raw) => match serde_json::from_str::<Value>(&raw) {
+            Ok(Value::Object(_)) => return None,
+            Ok(_) => "not a JSON object".to_owned(),
+            Err(e) => e.to_string(),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => e.to_string(),
+    };
+    Some(
+        Check::new(
+            "config",
+            CheckStatus::Fail,
+            format!(
+                "all settings are ignored: {} is broken ({why})",
+                path.display()
+            ),
+        )
+        .fix("correct the file; agents ask before more calls until then"),
+    )
+}
+
 /// How old the newest daily DB backup is (§5.7), from `db.backups`: a schedule that stopped
 /// working warns.
 #[must_use]
@@ -359,6 +385,35 @@ pub fn db_backup_check(backups: &Value, now_ms: i64) -> Option<Check> {
     Some(if stale { c.fix("capi db backup") } else { c })
 }
 
+/// Connectors agents cannot use now, each with its reason (an expired sign-in says how to sign in
+/// again). `None` without connectors, or from a daemon that answers in another shape.
+#[must_use]
+pub fn connectors_check(list: &Value) -> Option<Check> {
+    let items = list.get("items")?.as_array()?;
+    let text = |c: &Value, key: &str| c.get(key).and_then(Value::as_str).map(str::to_owned);
+    let broken: Vec<String> = items
+        .iter()
+        .filter(|c| text(c, "state").as_deref() == Some("error"))
+        .filter_map(|c| {
+            let why = text(c, "lastError").unwrap_or_else(|| "error".into());
+            Some(format!("{}: {why}", text(c, "name")?))
+        })
+        .collect();
+    if items.is_empty() {
+        return None;
+    }
+    Some(if broken.is_empty() {
+        Check::new(
+            "connectors",
+            CheckStatus::Ok,
+            format!("no errors in {}", items.len()),
+        )
+    } else {
+        Check::new("connectors", CheckStatus::Warn, broken.join("; "))
+            .fix("see the Connectors page; an expired sign-in: capi connector login <name>")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -381,6 +436,19 @@ mod tests {
         assert_eq!(status("2.1.346 (Claude Code)"), CheckStatus::Ok);
         assert_eq!(status("2.2.0"), CheckStatus::Ok);
         assert_eq!(status("dev build"), CheckStatus::Ok);
+    }
+
+    #[test]
+    fn a_config_that_is_not_json_is_a_problem() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(config_check(d.path()), None);
+        let write = |s: &str| std::fs::write(d.path().join("config.json"), s).unwrap();
+        write(r#"{"agents":{}}"#);
+        assert_eq!(config_check(d.path()), None);
+        for broken in [r#"{"agents":{},}"#, "[]"] {
+            write(broken);
+            assert_eq!(config_check(d.path()).unwrap().status, CheckStatus::Fail);
+        }
     }
 
     #[test]

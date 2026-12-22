@@ -9,6 +9,7 @@ use serde_json::{Map, Value};
 use tokio_util::sync::CancellationToken;
 
 use crate::caller::Caller;
+use crate::config::DaemonConfig;
 use crate::domain::{Call, CallOptions, Registry};
 use crate::permissions::authorize;
 use crate::runtime::{Phase, Runtime};
@@ -123,11 +124,7 @@ impl Dispatcher {
             );
         }
         if phase == Phase::SafeMode && method == "run.start" {
-            return Err(CaptainError::new(
-                ErrorCode::DaemonUnavailable,
-                "daemon is in safe mode after repeated crashes: it starts no runs",
-            )
-            .with_hint("read its log in ~/.captain/logs, then `capi daemon restart`"));
+            return Err(safe_mode(&self.rt.config));
         }
         let mut params = if params.is_null() {
             Value::Object(Map::new())
@@ -307,6 +304,19 @@ fn fits(root: &Value, schema: &Value, value: &Value) -> bool {
             })
         });
     required_ok && consts_ok
+}
+
+/// Why no run starts now, and where this daemon's own log is (`CAPTAIN_HOME` may be anywhere).
+#[must_use]
+pub fn safe_mode(config: &DaemonConfig) -> CaptainError {
+    CaptainError::new(
+        ErrorCode::DaemonUnavailable,
+        "daemon is in safe mode after repeated crashes: it starts no runs",
+    )
+    .with_hint(format!(
+        "read its log in {}, then `capi daemon restart`",
+        config.home.join("logs").display()
+    ))
 }
 
 #[cfg(test)]

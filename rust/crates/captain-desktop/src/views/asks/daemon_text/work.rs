@@ -1,5 +1,6 @@
 //! Tasks that could not start, be checked, merge or be delivered.
 
+use super::unfinished::unfinished;
 use super::{Next, Said, between, reason, some};
 use crate::{t, tf};
 
@@ -19,6 +20,9 @@ const PASSED: &str = " passed verification. ";
 const PUSH: &str = "Could not push ";
 const NO_PR: &str = ", but gh could not open a PR: ";
 const NO_HOST: &str = "There is no PR host, so Captain ";
+const UNDELIVERED: &str = "Captain could not deliver it: ";
+/// The answer that has the daemon deliver the work again.
+pub const RETRY: &str = "Try again";
 const REWRITTEN: &str = " was rewritten while the task ran.";
 const BACK: &str = "merging would bring them back: ";
 const ALSO_ADDS: &str = "that this work also adds: ";
@@ -137,9 +141,22 @@ fn bullets(files: &str) -> String {
     lines.join("\n")
 }
 
+/// The command a card ends in, for its copy button.
+#[must_use]
+pub fn command(text: &str) -> Option<&str> {
+    text.lines().last().filter(|l| l.starts_with("git -C "))
+}
+
 /// The tree is done, by a pass or by the person accepting it, but its work did not leave Captain.
 fn delivery(rest: &str) -> Option<Said> {
-    let text = if rest.starts_with(PUSH) {
+    let mut next = Next::Deliver;
+    let text = if let Some(why) = rest.strip_prefix(UNDELIVERED) {
+        let why = reason(why.split_once(KEPT).map_or(why, |(w, _)| w));
+        tf!(
+            "任务做完了，但代码没能交付：{why}。代码还在任务的分支上。",
+            "The work is done, but it could not be delivered: {why}. It is still on the task's branch."
+        )
+    } else if rest.starts_with(PUSH) {
         let why = reason(rest.split_once(" to origin: ")?.1);
         tf!(
             "任务做完了，但代码没能推到 GitHub：{why}。",
@@ -175,6 +192,8 @@ fn delivery(rest: &str) -> Option<Said> {
                 "任务做完了，单独检查也通过，但和先合入主分支的改动放在一起后，`{command}` 不通过，所以没有合入。重新打开任务，写清楚怎么处理。\n```\n{output}\n```",
                 "The work is done and passed on its own, but together with what landed first `{command}` fails, so it is not merged. Reopen the task and say what to do.\n```\n{output}\n```"
             )
+        } else if let Some(text) = unfinished(why) {
+            text
         } else if let Some((_, back)) = what
             .contains(REWRITTEN)
             .then(|| what.split_once(BACK))
@@ -194,20 +213,21 @@ fn delivery(rest: &str) -> Option<Said> {
             }
         } else if what.contains("has uncommitted changes") {
             tf!(
-                "任务做完了，但仓库里有你没提交的改动，Captain 不会碰它们，所以没有合并。{warn}先提交或 stash，再运行：{by_hand}",
-                "The work is done, but the repository has uncommitted changes, which Captain never touches, so it is not merged.{warn} Commit or stash them, then run:{by_hand}"
+                "任务做完了，但仓库里有你没提交的改动，Captain 不会碰它们，所以没有合并。{warn}先提交或 stash，再点「再试一次」，或者自己运行：{by_hand}",
+                "The work is done, but the repository has uncommitted changes, which Captain never touches, so it is not merged.{warn} Commit or stash them, then click “Try again”, or run:{by_hand}"
             )
         } else if what.contains("is on ") {
             tf!(
-                "任务做完了，但仓库现在不在主分支上，Captain 没有合并。{warn}可以自己运行：{by_hand}",
-                "The work is done, but the repository is not on its main branch, so Captain did not merge it.{warn} To merge it yourself, run:{by_hand}"
+                "任务做完了，但仓库现在不在主分支上，Captain 没有合并。{warn}切回主分支后点「再试一次」，或者自己运行：{by_hand}",
+                "The work is done, but the repository is not on its main branch, so Captain did not merge it.{warn} Switch back and click “Try again”, or run:{by_hand}"
             )
         } else if let Some(files) = mine {
             tf!(
-                "任务做完了，但仓库目录里有些没进 git 的文件，和任务新加的文件重名：{files}。先把它们移走，再运行：{by_hand}",
-                "The work is done, but the repository has files that are not in git and that the work also adds: {files}. Move them away, then run:{by_hand}"
+                "任务做完了，但仓库目录里有些没进 git 的文件，和任务新加的文件重名：{files}。先把它们移走，再点「再试一次」，或者自己运行：{by_hand}",
+                "The work is done, but the repository has files that are not in git and that the work also adds: {files}. Move them away, then click “Try again”, or run:{by_hand}"
             )
         } else if let Some(files) = between(why, SAME_LINES, KEPT) {
+            next = Next::OpenTask;
             let files = files.split_once(AGENT_TRIED).map_or(files, |(f, _)| f);
             let files = bullets(files.trim_end_matches('.'));
             tf!(
@@ -216,12 +236,12 @@ fn delivery(rest: &str) -> Option<Said> {
             )
         } else {
             tf!(
-                "任务做完了，但主分支在这期间往前走了，Captain 没能把两边合到一起。代码还在任务的分支上，可以自己合并：{by_hand}",
-                "The work is done, but the main branch has moved on since and Captain could not combine the two. The work is still on the task's branch; to merge it yourself, run:{by_hand}"
+                "任务做完了，但主分支在这期间往前走了，Captain 没能把两边合到一起。代码还在任务的分支上，可以再试一次，或者自己合并：{by_hand}",
+                "The work is done, but the main branch has moved on since and Captain could not combine the two. The work is still on the task's branch. Try again, or merge it yourself:{by_hand}"
             )
         }
     };
-    some(t!("没能交付", "Not delivered"), text, Next::OpenTask)
+    some(t!("没能交付", "Not delivered"), text, next)
 }
 
 #[cfg(test)]

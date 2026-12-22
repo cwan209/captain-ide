@@ -136,6 +136,9 @@ fn sends_match() {
             plan: &plan,
         };
         let want = &g["sends"][name];
+        // Rust only types the person's words; TS fell back to the inbox, which speaks as another
+        // session.
+        let typed = json!([want["user"][0]]);
         let user = cc.send(
             &ctx,
             "hello\nworld \u{1b}[201~ done",
@@ -144,7 +147,7 @@ fn sends_match() {
         );
         assert_eq!(
             serde_json::to_value(user.unwrap()).unwrap(),
-            want["user"],
+            typed,
             "{name} user"
         );
         let relay = cc.send(&ctx, "[agent] run ended", "m_2", MessageSource::Relay);
@@ -208,7 +211,13 @@ fn translation_matches_in_sequence() {
             plan,
         };
         let got = serde_json::to_value(cc.translate(&raw(&case["raw"]), &ctx)).unwrap();
-        assert_eq!(got, case["events"], "signal #{i}: {}", case["raw"]);
+        let mut want = case["events"].clone();
+        // Rust-only: the card for a notebook edit names the file and the cell.
+        if case["raw"]["data"]["tool_name"] == "NotebookEdit" {
+            want[0]["detail"] =
+                json!("NotebookEdit: /n.ipynb\n\nReplaces cell (not named).\n\nprint(1)");
+        }
+        assert_eq!(got, want, "signal #{i}: {}", case["raw"]);
     }
 }
 

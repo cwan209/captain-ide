@@ -48,6 +48,10 @@ fn is_task_id(s: &str) -> bool {
 /// The hex digits of a short id: the last ones of the full id, as the daemon prints it.
 const SHORT: usize = 8;
 
+/// Longer than any `owner/repo#12`. Without an end, each character of a long run of data would
+/// read the rest of it again (C23).
+const MAX_NAME: usize = 256;
+
 /// The full id `id` stands for, if exactly one task has it.
 #[must_use]
 pub fn full_id<'a>(id: &str, tasks: impl Iterator<Item = &'a str>) -> Option<&'a str> {
@@ -182,6 +186,16 @@ impl Known {
         }
     }
 
+    /// Whether a link to `url` that says `label` names the task by its title: words, whatever
+    /// marks they hold.
+    #[must_use]
+    pub fn is_title(&self, url: &str, label: &str) -> bool {
+        task_id(url)
+            .and_then(|id| full_id(id, self.ids.iter().map(String::as_str)))
+            .and_then(|id| self.names.get(id))
+            .is_some_and(|title| title == label.trim())
+    }
+
     /// Where `text`, whole, leads.
     #[must_use]
     pub fn exact(&self, text: &str) -> Option<String> {
@@ -212,8 +226,12 @@ impl Known {
         // Ids, PRs and tickets are ASCII: bytes and characters count the same.
         let word: String = text[i..]
             .iter()
+            .take(MAX_NAME + 1)
             .take_while(|c| c.is_ascii_alphanumeric() || "_-./#".contains(**c))
             .collect();
+        if word.len() > MAX_NAME {
+            return None;
+        }
         let word = word.trim_end_matches(['.', '-', '/', '#']);
         let end = i + word.len();
         if word.is_empty() || !ends_word(text, end) {

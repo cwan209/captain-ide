@@ -7,7 +7,7 @@ use gpui_kit::{Context, Entity};
 use serde_json::json;
 use std::time::Duration;
 
-use super::super::chat::{self, Who};
+use super::super::chat::{self, Line, Who};
 use super::super::links::Links;
 use super::super::refs::Known;
 use super::super::{attach, rich};
@@ -51,26 +51,24 @@ impl CaptainPanel {
                 };
                 let before = this.chat.len();
                 this.step = chat::last_step(&page);
-                let mut old = std::mem::take(&mut this.chat).into_iter();
-                let mut pending = this.pending.take();
+                let mut old = std::collections::VecDeque::from(std::mem::take(&mut this.chat));
                 // Unchanged messages keep their laid-out Markdown: new states start empty, and a
                 // list of empty states scrolled "to the bottom" ended up at the top.
                 for l in chat::lines(&page) {
-                    let md = match old.next() {
-                        Some((o, md)) if o == l => md,
-                        _ if pending.as_ref().is_some_and(|(p, _)| p.same_words(&l)) => {
-                            match pending.take() {
-                                Some((_, md)) => md,
-                                None => markdown(&l.text, &this.links.known, cx),
-                            }
-                        }
-                        _ => markdown(&l.text, &this.links.known, cx),
+                    // The oldest ones leave a full page as new ones come.
+                    let had = old.iter().position(|(o, _)| o.same_message(&l));
+                    let md = match had.and_then(|at| old.drain(..=at).next_back()) {
+                        Some((_, md)) => md,
+                        None => this
+                            .arrived(&l)
+                            .unwrap_or_else(|| markdown(&l.text, &this.links.known, cx)),
                     };
                     this.chat.push((l, md));
                 }
+                this.made.read(&page);
+                this.sync_made(cx);
                 this.desk.read(page);
-                // Not in the history yet: still shown until it is.
-                this.pending = pending;
+                this.rows = None;
                 this.sync_links(cx);
                 // Captain answered even if it never reported working.
                 if this.chat.len() > before
@@ -82,6 +80,13 @@ impl CaptainPanel {
             });
         })
         .detach();
+    }
+
+    /// A message on its way that the history now has as `line`: its Markdown is laid out already.
+    /// Captain takes messages in order, so one sent before it that is not there never will be.
+    fn arrived(&mut self, line: &Line) -> Option<Entity<TextViewState>> {
+        let at = self.pending.iter().position(|(p, _)| p.same_words(line))?;
+        self.pending.drain(..=at).next_back().map(|(_, md)| md)
     }
 
     pub(in super::super) fn links(&mut self) -> &mut Links {

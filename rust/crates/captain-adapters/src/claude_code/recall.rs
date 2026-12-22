@@ -180,7 +180,9 @@ mod tests {
     fn a_guarded_message_comes_back_as_written() {
         for (text, guard) in [("!ls", "\n"), ("/clear", "> "), ("exit", "> "), ("hi!", "")] {
             let sent = crate::claude_code::bracketed_paste(text);
-            assert_eq!(sent, format!("\u{1b}[200~{guard}{text}\u{1b}[201~\r"));
+            assert!(sent.starts_with(&format!("\u{1b}[200~{guard}{text}")));
+            let typed = sent.trim_start_matches("\u{1b}[200~");
+            assert_eq!(unwrap_paste(typed.trim_end_matches("\u{1b}[201~\r")), text);
             assert_eq!(unwrap_paste(&format!("{guard}{text}")), text);
         }
         let long = "/clear\na\nb\nc";

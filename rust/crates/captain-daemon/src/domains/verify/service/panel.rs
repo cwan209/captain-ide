@@ -21,7 +21,7 @@ impl Verify {
         task_id: &str,
         models: Vec<String>,
         brief: String,
-        (retried, since): (bool, i64),
+        (retried, since, worded): (bool, i64, i64),
         judge: Option<Run>,
     ) -> BoxFuture<'static, Result<Vec<String>, CaptainError>> {
         let me = Arc::clone(self);
@@ -30,6 +30,7 @@ impl Verify {
             let place = me.worktrees.place(&task_id).await?;
             me.merge_finished_kids(&task_id, &place).await;
             let before = me.worktrees.state_of(&place).await;
+            let seq = me.log_head();
             let id = me.next_panel.fetch_add(1, Ordering::Relaxed);
             me.saved.set(
                 &task_id,
@@ -39,9 +40,11 @@ impl Verify {
                     runs: Vec::new(),
                     before: Some(before.clone()),
                     since: Some(since),
+                    seq: Some(seq),
+                    by: None,
+                    worded: Some(worded),
                 },
             );
-            let seq = me.log_head();
             me.lock().in_flight.insert(
                 task_id.clone(),
                 Flight::Panel(Box::new(Panel {
@@ -56,6 +59,7 @@ impl Verify {
                     started: Instant::now(),
                     seq,
                     since,
+                    worded,
                     starting: true,
                     busy: HashSet::new(),
                 })),
@@ -88,7 +92,7 @@ impl Verify {
                             return Ok(started);
                         }
                         me.lock().in_flight.remove(&task_id);
-                        me.saved.done(&task_id, id);
+                        me.over(&task_id, id, true);
                         return Err(err);
                     }
                     // Verifiers already started still count; the panel is just smaller.
@@ -98,6 +102,8 @@ impl Verify {
                 }
             }
             me.drop_withdrawn(&task_id)?;
+            // One started after the text changed was not stopped with the others.
+            me.stop_reworded(&task_id)?;
             // Verifiers that answered while the rest were starting are judged now.
             let last = {
                 let mut st = me.lock();

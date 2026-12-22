@@ -47,6 +47,16 @@ const PASS_METHODS: [&str; 8] = [
     "logging/setLevel",
 ];
 
+/// Every notification a client may send (MCP 2025-11-25 and earlier; later versions send fewer). By
+/// whole name: a prefix would let through names a server could read as another method.
+const PASS_NOTIFICATIONS: [&str; 5] = [
+    "notifications/initialized",
+    "notifications/cancelled",
+    "notifications/progress",
+    "notifications/roots/list_changed",
+    "notifications/tasks/status",
+];
+
 /// Why one JSON-RPC message may not reach the server, or `None` when it may.
 fn refusal(msg: &Value, approved: &[String]) -> Option<String> {
     let Some(obj) = msg.as_object() else {
@@ -78,7 +88,7 @@ fn refusal(msg: &Value, approved: &[String]) -> Option<String> {
             None => Some("tools/call without a tool name".into()),
         };
     }
-    if PASS_METHODS.contains(&method) || method.starts_with("notifications/") {
+    if PASS_METHODS.contains(&method) || PASS_NOTIFICATIONS.contains(&method) {
         return None;
     }
     Some(format!(

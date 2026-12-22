@@ -87,6 +87,17 @@ fn to_json<T: Serialize>(v: &T) -> Result<Value, CaptainError> {
     serde_json::to_value(v).map_err(|e| CaptainError::new(ErrorCode::Internal, e.to_string()))
 }
 
+/// Core's hint names `--stop-runs`, which only an archive takes; a delete has no such option.
+fn live_runs_hint(e: CaptainError) -> CaptainError {
+    let hint = e.body.hint.as_deref().unwrap_or_default();
+    if !hint.contains("--stop-runs") {
+        return e;
+    }
+    e.with_hint(
+        "stop them first: `capi run stop <run> --yes`, or `capi task archive <task> --stop-runs --yes`",
+    )
+}
+
 fn forbidden(msg: &str, hint: &str) -> CaptainError {
     CaptainError::new(ErrorCode::Forbidden, msg).with_hint(hint)
 }
@@ -303,7 +314,13 @@ impl Tasks {
                     .await?;
             }
         }
-        let out = self.store.command(call, |c, ctx| c.task_update(ctx, &p))?;
+        if p.patch.intent.is_some() {
+            decided::refuse_while_stopping(&self.rt, &call.caller)?;
+        }
+        let out = self.store.command(call, |c, ctx| {
+            decided::refuse_undoing(c, &call.caller, &p.id, p.patch.intent)?;
+            c.task_update(ctx, &p)
+        })?;
         // `changed` is core's own; the protocol result is the task alone (TS strips it).
         Ok(json!({ "task": out.task }))
     }
@@ -434,9 +451,13 @@ impl Tasks {
             ),
             extra: Map::new(),
         };
+        if !dry && !all_branches {
+            self.worktrees.keep_subtree_commits(&state).await?;
+        }
         let r = self
             .store
-            .command(call, |c, ctx| c.task_delete(ctx, &core_p))?;
+            .command(call, |c, ctx| c.task_delete(ctx, &core_p))
+            .map_err(live_runs_hint)?;
         let runs_dir = &self.rt.config.runs_dir;
         let bytes_freed = cleanup::bytes_of(&r.log_paths, runs_dir);
         if !dry {
@@ -731,6 +752,7 @@ impl Domain for Tasks {
 }
 
 mod archive;
+mod decided;
 pub mod inherit;
 pub mod input;
 mod moves;

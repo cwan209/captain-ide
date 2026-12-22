@@ -1,0 +1,8 @@
+# A worker that opens a PR itself, from a branch that is not its task's (#105 auto-attach).
+reply: 'Worker: {input}'
+steps:
+  - tool:
+      name: Bash
+      input: { command: 'gh pr create --fill' }
+      run: 'echo https://github.com/acme/app/pull/9'
+  - stop: 'Opened a PR for review.'

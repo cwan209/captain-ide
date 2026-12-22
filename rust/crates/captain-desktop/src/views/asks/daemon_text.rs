@@ -9,7 +9,10 @@
 
 mod access;
 mod runs;
+mod unfinished;
 mod work;
+
+pub use work::{RETRY, command};
 
 use crate::store::model::Ask;
 
@@ -21,6 +24,8 @@ pub enum Next {
         leader: bool,
     },
     Verify,
+    /// Deliver the finished work again: the answer [`work::RETRY`].
+    Deliver,
     /// One of the answers the ask offers, or one typed.
     Choose,
     OpenTask,

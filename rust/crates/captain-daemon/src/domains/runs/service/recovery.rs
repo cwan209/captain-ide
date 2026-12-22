@@ -24,6 +24,8 @@ impl Runs {
 
     /// Daemon shutdown: every run goes, but as a crash would take it (§7.5, #246).
     pub async fn stop_for_shutdown(&self) {
+        // First, so that a run let out of the start queue now is not missed below.
+        self.sup.close();
         lock(&self.st).shutdown_stops.extend(self.sup.active());
         self.sup.stop_all().await;
     }
@@ -165,7 +167,8 @@ impl Runs {
             // Idle is lossless only if nothing ran on in the background (Mac mini, 12/15).
             let background = self.had_background_work(&run.id) || killed_children.contains(&run.id);
             let lossless = self.was_idle(&run.id, was) && !background;
-            let quiet = lossless && self.nothing_to_act_on(&run);
+            let quiet = lossless
+                && (self.nothing_to_act_on(&run) || Self::handed_over(&run, task.as_ref()));
             let brief = task
                 .as_ref()
                 .map(|t| task_brief(&t.title, &t.brief, &t.acceptance))
@@ -240,7 +243,10 @@ impl Runs {
                     }
                     // The note from the restart before, about the run now resumed again (#677).
                     self.close_resume_notes(&run, "a later restart resumed it again");
-                    if !lossless {
+                    // Its turn had already ended in an error: no step was cut. Resumed, it goes on,
+                    // or fails again and says why on a card of its own.
+                    let cut = was != RunState::Errored || background;
+                    if !lossless && cut {
                         ask(if was == RunState::Idle {
                             format!(
                                 "Run {} was idle with background work running when the Captain daemon stopped. Its session was resumed as {}; the background processes are gone.",
@@ -528,7 +534,7 @@ impl Runs {
     pub async fn reconcile(&self) -> Value {
         // An upgrade or a new PATH may be what fixes it.
         if !self.opts.safe_mode {
-            self.close_early_exit("Captain restarted: trying again");
+            self.close_early_exits();
         }
         let spooled = super::spool::take_spool(&self.opts.spool_dir);
         let replayed = spooled.len();

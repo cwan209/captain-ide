@@ -2,9 +2,11 @@
 //! dependency pickers. Each turns into calls ([`super::forms`], [`super::pick`]) that go to
 //! `send`; the page runs them through the store. Ids are `form-*` and `pick-*` for the driver.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::component::Disableable as _;
+use gpui_kit::component::dialog::Dialog;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -12,18 +14,20 @@ use gpui_kit::{
     AnyElement, App, Entity, SharedString, Subscription, TestSupportExt as _, Window, div,
 };
 
+use super::form_state::{self, FormSend, FormState, close};
 use super::forms::{
     EFFORTS, Edit, MODELS, child, edit_problem, rerun, rerun_default, rerun_title, save,
 };
 use super::menu::calls::{Call, Pick};
 use super::pick::{choices, chosen};
+use crate::store::Store;
 use crate::store::model::{Data, Node};
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::ui::typing::sends;
 use crate::{t, tf};
 
-/// Where a dialog's calls go, in order.
+/// Where a pick's calls go, in order.
 pub type Send = Rc<dyn Fn(Vec<Call>, &mut Window, &mut App)>;
 
 fn label(text: &str, cx: &App) -> AnyElement {
@@ -34,7 +38,7 @@ fn label(text: &str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// Sends a form and closes it, or leaves it open when it is not ready to send.
+/// Sends a form, unless it is not ready to send.
 type Submit = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// Enter in one of the form's one-line boxes is its OK button. The dialog's own Enter only closes,
@@ -59,14 +63,14 @@ fn enter_submits(
         .collect()
 }
 
-fn footer(ok: &'static str, cx: &App, submit: &Submit) -> AnyElement {
-    let submit = Rc::clone(submit);
+fn footer(ok: &'static str, state: &Entity<FormState>, cx: &App, submit: &Submit) -> AnyElement {
+    let (submit, state) = (Rc::clone(submit), state.clone());
     h_flex()
         .justify_end()
         .gap_2()
         .child(
             parts::secondary("form-cancel", t!("取消", "Cancel"), cx)
-                .on_click(|_, window, cx| window.close_dialog(cx)),
+                .on_click(move |_, window, cx| close(&state, window, cx)),
         )
         .child(parts::primary("form-ok", ok).on_click(move |_, window, cx| submit(window, cx)))
         .into_any_element()
@@ -74,16 +78,40 @@ fn footer(ok: &'static str, cx: &App, submit: &Submit) -> AnyElement {
 
 /// The problem line under a form, while there is one.
 fn problem(text: Option<&'static str>, cx: &App) -> Option<AnyElement> {
-    text.map(|t| {
-        div()
-            .id("form-problem")
-            .test_support()
-            .aria_label(t)
-            .text_xs()
-            .text_color(Tone::Text.hsla(cx))
-            .child(t)
-            .into_any_element()
-    })
+    text.map(|t| line("form-problem", t.into(), Tone::Text, cx))
+}
+
+/// Why the last try failed, while the form waits for another.
+fn refused(state: &Entity<FormState>, cx: &App) -> Option<AnyElement> {
+    let why = state.read(cx).refused.clone()?;
+    Some(line("form-refused", why.into(), Tone::NeedsYou, cx))
+}
+
+fn line(id: &'static str, text: SharedString, tone: Tone, cx: &App) -> AnyElement {
+    div()
+        .id(id)
+        .test_support()
+        .aria_label(text.clone())
+        .text_xs()
+        .text_color(tone.hsla(cx))
+        .child(text)
+        .into_any_element()
+}
+
+/// A form's dialog: Enter outside its boxes does nothing, and a click beside it closes it only
+/// while nothing was typed.
+fn form(dialog: Dialog, typed: bool, state: &Entity<FormState>) -> Dialog {
+    let state = state.clone();
+    dialog
+        .on_ok(|_, _, _| false)
+        .overlay_closable(!typed)
+        .on_close(move |_, _, cx| state.update(cx, |s, _| s.closed()))
+}
+
+/// `n` as the daemon last told it.
+fn now(store: &Entity<Store>, n: &Node, cx: &App) -> Node {
+    let data = store.read(cx).data();
+    data.node(&n.id).unwrap_or(n).clone()
 }
 
 fn input(window: &mut Window, cx: &mut App, value: &str, hint: &str) -> Entity<InputState> {
@@ -105,56 +133,70 @@ fn textarea(window: &mut Window, cx: &mut App, value: &str) -> Entity<TextareaSt
 }
 
 /// 换模型重跑…: one field, prefilled with the model that ran last.
-pub fn open_rerun(d: &Data, n: &Node, send: Send, window: &mut Window, cx: &mut App) {
-    let model = input(window, cx, &rerun_default(d, n), "haiku / sonnet / opus");
-    let title = rerun_title(d, n);
-    let (d, n, typed) = (d.clone(), n.clone(), model.clone());
+pub fn open_rerun(
+    store: &Entity<Store>,
+    n: &Node,
+    send: FormSend,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let d = store.read(cx).data();
+    let (before, title) = (rerun_default(d, n), rerun_title(d, n));
+    let model = input(window, cx, &before, "haiku / sonnet / opus");
+    let state = form_state::new(cx);
+    let (store, n, typed, waits) = (store.clone(), n.clone(), model.clone(), state.clone());
     let submit: Submit = Rc::new(move |window, cx| {
-        let calls = rerun(&d, &n, &typed.read(cx).value());
-        if calls.is_empty() {
-            return;
+        // As it is now: a try that failed halfway has already stopped or reopened it.
+        let n = now(&store, &n, cx);
+        let calls = rerun(store.read(cx).data(), &n, &typed.read(cx).value());
+        if !calls.is_empty() {
+            form_state::send(&waits, calls, &send, window, cx);
         }
-        window.close_dialog(cx);
-        send(calls, window, cx);
     });
     let enter = enter_submits(&[&model], &submit, window, cx);
     window.open_dialog(cx, move |dialog, _, cx| {
         let _ = &enter;
         let hint = tf!("常用：{}", "Common: {}", MODELS.join(" / "));
-        dialog
+        let typed = model.read(cx).value().as_ref() != before;
+        form(dialog, typed, &state)
             .title(title)
             .child(
                 v_flex()
                     .gap_1()
                     .child(label(t!("模型", "Model"), cx))
                     .child(Input::new(&model).id("form-model"))
-                    .child(label(&hint, cx)),
+                    .child(label(&hint, cx))
+                    .children(refused(&state, cx)),
             )
-            .on_ok(|_, _, _| false)
-            .footer(footer(t!("重跑", "Rerun"), cx, &submit))
+            .footer(footer(t!("重跑", "Rerun"), &state, cx, &submit))
     });
 }
 
 /// 加子任务…: the child's title.
-pub fn open_child(n: &Node, send: Send, window: &mut Window, cx: &mut App) {
+pub fn open_child(n: &Node, send: FormSend, window: &mut Window, cx: &mut App) {
     let title = input(window, cx, "", t!("子任务标题", "Subtask title"));
     let parent = n.clone();
     let heading = tf!("「{}」下加子任务", "Add a subtask under “{}”", n.title);
-    let typed = title.clone();
+    let state = form_state::new(cx);
+    let (typed, waits) = (title.clone(), state.clone());
     let submit: Submit = Rc::new(move |window, cx| {
         if let Some(call) = child(&parent, &typed.read(cx).value()) {
-            window.close_dialog(cx);
-            send(vec![call], window, cx);
+            form_state::send(&waits, vec![call], &send, window, cx);
         }
     });
     let enter = enter_submits(&[&title], &submit, window, cx);
     window.open_dialog(cx, move |dialog, _, cx| {
         let _ = &enter;
-        dialog
+        let typed = !title.read(cx).value().trim().is_empty();
+        form(dialog, typed, &state)
             .title(heading.clone())
-            .child(Input::new(&title).id("form-title"))
-            .on_ok(|_, _, _| false)
-            .footer(footer(t!("添加", "Add"), cx, &submit))
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(Input::new(&title).id("form-title"))
+                    .children(refused(&state, cx)),
+            )
+            .footer(footer(t!("添加", "Add"), &state, cx, &submit))
     });
 }
 
@@ -179,8 +221,15 @@ impl EditFields {
 }
 
 /// 编辑…: title, brief, acceptance, model and effort in one form; saves only what changed,
-/// against the version the form opened on.
-pub fn open_edit(n: &Node, send: Send, window: &mut Window, cx: &mut App) {
+/// against the version the form opened on. If someone else wrote the task since, the form says so
+/// and the next save goes over that, in the fields the person changed.
+pub fn open_edit(
+    store: &Entity<Store>,
+    n: &Node,
+    send: FormSend,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let e = Edit::of(n);
     let f = Rc::new(EditFields {
         title: input(window, cx, &e.title, t!("标题", "Title")),
@@ -197,25 +246,34 @@ pub fn open_edit(n: &Node, send: Send, window: &mut Window, cx: &mut App) {
         ),
         effort: input(window, cx, &e.effort, t!("空 = 默认", "empty = default")),
     });
-    let (node, opened) = (n.clone(), n.version);
+    let node = n.clone();
+    let against = Rc::new(Cell::new(n.version));
+    let state = form_state::new(cx);
     let efforts = tf!("思考力度：{}", "Effort: {}", EFFORTS.join(" / "));
     let heading = tf!("编辑「{}」", "Edit “{}”", node.title);
-    let typed = Rc::clone(&f);
+    let (typed, waits, store) = (Rc::clone(&f), state.clone(), store.clone());
+    let (saved, seen) = (node.clone(), Rc::clone(&against));
     let submit: Submit = Rc::new(move |window, cx| {
         let e = typed.read(cx);
         if edit_problem(&e).is_some() {
             return;
         }
-        window.close_dialog(cx);
-        if let Some(call) = save(&node, opened, &e) {
-            send(vec![call], window, cx);
+        match save(&saved, seen.get(), &e) {
+            Some(call) => form_state::send(&waits, vec![call], &send, window, cx),
+            None => close(&waits, window, cx),
         }
     });
     let enter = enter_submits(&[&f.title, &f.model, &f.effort], &submit, window, cx);
     window.open_dialog(cx, move |dialog, _, cx| {
         let _ = &enter;
-        let now = f.read(cx);
-        dialog
+        let e = f.read(cx);
+        let failed = state.read(cx).refused.is_some();
+        // Only once the form says so: a first save must not go over changes nobody saw.
+        if failed {
+            against.set(now(&store, &node, cx).version.max(against.get()));
+        }
+        let moved = failed && against.get() != node.version;
+        form(dialog, e != Edit::of(&node), &state)
             .title(heading.clone())
             .w(gpui_kit::px(560.))
             .child(
@@ -250,10 +308,17 @@ pub fn open_edit(n: &Node, send: Send, window: &mut Window, cx: &mut App) {
                                     .child(Input::new(&f.effort).id("form-effort")),
                             ),
                     )
-                    .children(problem(edit_problem(&now), cx)),
+                    .children(problem(edit_problem(&e), cx))
+                    .children(refused(&state, cx))
+                    .children(moved.then(|| {
+                        let text = t!(
+                            "你写的时候这个任务被改过。再点保存，你改的几栏会盖掉那边的",
+                            "The task was changed while you wrote. Save again and the fields you changed replace what is there"
+                        );
+                        line("form-moved", text.into(), Tone::Text, cx)
+                    })),
             )
-            .on_ok(|_, _, _| false)
-            .footer(footer(t!("保存", "Save"), cx, &submit))
+            .footer(footer(t!("保存", "Save"), &state, cx, &submit))
     });
 }
 

@@ -1,7 +1,8 @@
 //! 👍 and 👀 on messages in the chat (Luke 12/22: "加入点赞功能 instead of replying ok", "还有👁",
 //! "我要的是这个眼睛": a 👀 pill, as in a group chat).
+//! With 👎 and ❓ for what the person would otherwise type (Luke 12/22, "还有什么别的小气泡可以加的").
 //! A thumbs-up is a message like any other, so Captain gets it and can act on it: the person's is
-//! a quote of Captain's message with 👍 under it, Captain's is a reply of only 👍. The chat puts
+//! a quote of Captain's message with 👍, 👎 or ❓ under it, Captain's is a reply of only 👍. The chat puts
 //! both on the message they are about. 👀 is no message: Captain has read this one.
 
 use std::collections::{HashMap, HashSet};
@@ -11,43 +12,57 @@ use serde::Deserialize as _;
 use serde_json::Value;
 
 use super::chat::{Line, Page, Sent, Who};
+use super::made;
 use crate::store::model::unix_seconds;
 
 pub const THUMB: &str = "👍";
 pub const EYES: &str = "👀";
+pub const DONE: &str = "✅";
+pub const DOWN: &str = "👎";
+pub const UNCLEAR: &str = "❓";
+
+/// What the person can put on Captain's messages, in the order it is offered.
+pub const GIVEN: [&str; 3] = [THUMB, DOWN, UNCLEAR];
 
 /// Only a thumbs-up, whatever its skin tone.
 #[must_use]
 pub fn is_thumb(text: &str) -> bool {
+    is_only(THUMB, text)
+}
+
+fn is_only(mark: &str, text: &str) -> bool {
     let tone = |c: char| matches!(c, '\u{1F3FB}'..='\u{1F3FF}' | '\u{FE0F}');
     text.trim()
-        .strip_prefix(THUMB)
+        .strip_prefix(mark)
         .is_some_and(|rest| rest.chars().all(tone))
 }
 
-/// The quote of Captain's message that this one, from the person, gives a thumbs-up.
+/// The quote of Captain's message that this one, from the person, puts a mark on, and the mark.
 #[must_use]
-pub fn given(text: &str) -> Option<&str> {
+pub fn given(text: &str) -> Option<(&str, &'static str)> {
     let (quote, rest) = text.trim().split_once("\n\n")?;
     let captain = quote.starts_with("> Captain: ") && !quote.contains('\n');
-    (captain && is_thumb(rest)).then_some(quote)
+    let mark = GIVEN.into_iter().find(|m| is_only(m, rest))?;
+    captain.then_some((quote, mark))
 }
 
-/// Which line each thumbs-up in `lines` belongs on: its own place → the message's. One whose
+/// Which line each mark in `lines` belongs on: its own place → the message's and the mark. One whose
 /// message is not there (an older page) is left out and shows as a message. `quote` is a
 /// message's quote: of two that start the same the newer one gets the mark, the quote does not
 /// tell them apart.
 #[must_use]
-pub fn thumbs(lines: &[&Line], quote: impl Fn(&Line) -> Option<String>) -> HashMap<usize, usize> {
+pub fn placed(
+    lines: &[&Line],
+    quote: impl Fn(&Line) -> Option<String>,
+) -> HashMap<usize, (usize, &'static str)> {
     let mut on = HashMap::new();
     for (i, line) in lines.iter().enumerate() {
         let before = &lines[..i];
         let target = match line.who {
             // One that was stopped shows as a message: Captain had read it.
-            Who::You if line.sent == Sent::Plain => given(&line.text).and_then(|q| {
-                before
-                    .iter()
-                    .rposition(|l| l.who == Who::Captain && quote(l).as_deref() == Some(q))
+            Who::You if line.sent == Sent::Plain => given(&line.text).and_then(|(q, mark)| {
+                let on = |l: &&Line| l.who == Who::Captain && quote(l).as_deref() == Some(q);
+                Some((before.iter().rposition(on)?, mark))
             }),
             Who::Captain if is_thumb(&line.text) => {
                 let theirs = |l: &&Line| l.who == Who::You && given(&l.text).is_none();
@@ -55,6 +70,7 @@ pub fn thumbs(lines: &[&Line], quote: impl Fn(&Line) -> Option<String>) -> HashM
                     .iter()
                     .rposition(|l| theirs(l) && l.turn == line.turn)
                     .or_else(|| before.iter().rposition(theirs))
+                    .map(|to| (to, THUMB))
             }
             _ => None,
         };
@@ -92,6 +108,8 @@ fn seen(history: &Value, rest: &Rest) -> HashSet<String> {
                     seen.insert(turn.to_owned());
                 }
             }
+            // A task Captain created for it: the answer is still to come.
+            "event" if made::created(&i.kind, &i.body).is_some() => {}
             // Answered, stopped or taken back. What came before it went into the same prompt or
             // was lost with an earlier session: nothing will answer it either.
             "assistant_text" | "event" => {
@@ -271,9 +289,9 @@ mod tests {
         }
     }
 
-    fn on(lines: &[Line]) -> Vec<(usize, usize)> {
+    fn on(lines: &[Line]) -> Vec<(usize, (usize, &'static str))> {
         let lines: Vec<&Line> = lines.iter().collect();
-        let mut on: Vec<_> = thumbs(&lines, |l| Some(format!("> Captain: {}", l.text)))
+        let mut on: Vec<_> = placed(&lines, |l| Some(format!("> Captain: {}", l.text)))
             .into_iter()
             .collect();
         on.sort_unstable();
@@ -288,7 +306,15 @@ mod tests {
         for no in ["", "👍 好", "👍👍", "ok"] {
             assert!(!is_thumb(no), "{no}");
         }
-        assert_eq!(given("> Captain: Done.\n\n👍"), Some("> Captain: Done."));
+        assert_eq!(
+            given("> Captain: Done.\n\n👍"),
+            Some(("> Captain: Done.", THUMB))
+        );
+        assert_eq!(given("> Captain: Done.\n\n👎").map(|g| g.1), Some(DOWN));
+        assert_eq!(
+            given("> Captain: Done.\n\n❓\u{FE0F}").map(|g| g.1),
+            Some(UNCLEAR)
+        );
         for no in ["👍", "> 我: x\n\n👍", "> Captain: Done.\n\n👍 go"] {
             assert_eq!(given(no), None, "{no}");
         }
@@ -305,9 +331,12 @@ mod tests {
             line(Who::You, "t_4", "> Captain: Done.\n\n👍"),
             line(Who::You, "t_5", "> Captain: long gone\n\n👍"),
         ];
-        assert_eq!(on(&lines), [(2, 0), (5, 4)]);
+        assert_eq!(on(&lines), [(2, (0, THUMB)), (5, (4, THUMB))]);
         lines[5].sent = Sent::Stopped;
-        assert_eq!(on(&lines), [(2, 0)]);
+        assert_eq!(on(&lines), [(2, (0, THUMB))]);
+        lines[6].text = "> Captain: Done.\n\n👎".into();
+        assert_eq!(on(&lines), [(2, (0, THUMB)), (6, (4, DOWN))]);
+        lines.truncate(6);
         assert!(on(&lines[2..3]).is_empty());
     }
 

@@ -257,6 +257,14 @@ fn first_diff(path: &str, a: &Value, b: &Value) -> Option<String> {
     }
 }
 
+/// Where Rust differs on purpose: the whole message, so any other difference at the same step still
+/// fails. The recordings stay what TS did.
+const MEANT: [&str; 2] = [
+    // An archived blocker holds nothing back (exploratory W2, 12/22): `archived_blocker.rs`.
+    r#"fuzz-3.json: step 117 q:tasks.tree [{}]: .ok.nodes[5].displayState: TS "todo" vs Rust "ready""#,
+    r#"fuzz-3.json: step 134 q:tasks.get [{"id":"t_0000000000000000000000000000101a"}]: .ok.task.displayState: TS "todo" vs Rust "ready""#,
+];
+
 fn replay(file: &Path) -> Vec<String> {
     let golden: Value = serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
     let mut c = core();
@@ -333,14 +341,12 @@ fn rust_core_matches_ts_core() {
     let mut report = String::new();
     let mut total = 0;
     for f in &files {
-        let fails = replay(f);
+        let name = f.file_name().unwrap().to_string_lossy();
+        let mut fails = replay(f);
+        fails.retain(|line| !MEANT.contains(&format!("{name}: {line}").as_str()));
         total += fails.len();
         for line in fails.iter().take(15) {
-            let _ = writeln!(
-                report,
-                "{}: {line}",
-                f.file_name().unwrap().to_string_lossy()
-            );
+            let _ = writeln!(report, "{name}: {line}");
         }
         if fails.len() > 15 {
             let _ = writeln!(report, "  … and {} more", fails.len() - 15);

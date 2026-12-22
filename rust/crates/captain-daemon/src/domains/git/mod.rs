@@ -2,8 +2,11 @@
 //! integration of finished subtasks and the draft PR of a finished tree.
 
 pub mod cmd;
+mod fast_forward;
 pub mod integration;
 pub mod land;
+mod leftover;
+mod moved;
 pub mod outputs;
 pub mod repo_guard;
 pub mod send_back;

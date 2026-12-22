@@ -13,6 +13,7 @@ use captain_core::{
 };
 use captain_protocol::CaptainError;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 /// Criteria met, as "2/3". A verdict that failed on the goal alone may count every criterion as
 /// met; "fail (3/3)" reads as a contradiction, so it has no score.
@@ -35,7 +36,11 @@ impl Verify {
         Ok(())
     }
 
-    pub(super) async fn judged(&self, task_id: &str, flight: &Panel) -> Result<(), CaptainError> {
+    pub(super) async fn judged(
+        self: &Arc<Self>,
+        task_id: &str,
+        flight: &Panel,
+    ) -> Result<(), CaptainError> {
         let task = self.store.query(|c| c.task_get(task_id))?.task.task;
         let worker = self.worker_of(&task.id)?;
         let verdicts: Vec<Verdict> = flight
@@ -109,7 +114,11 @@ impl Verify {
             };
             return self.failed(&task, &combined, worker.as_ref()).await;
         }
-        self.pass(&task.id, flight.since)
+        if !self.pass(&task.id, flight.since, flight.worded)? {
+            self.check_reworded(&task.id, &flight.models, flight.since)
+                .await?;
+        }
+        Ok(())
     }
 
     pub(super) fn set_intent(&self, task: &Task, intent: TaskIntent) -> Result<(), CaptainError> {

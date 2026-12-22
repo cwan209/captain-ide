@@ -17,7 +17,7 @@ const AGAIN: &str = " It tries again when another subtask finishes";
 
 impl Integration {
     /// Merges `parent`'s finished subtasks; what stops that is told on a card.
-    pub(super) async fn integrate(&self, parent: &str) {
+    pub(in crate::domains::git) async fn integrate(&self, parent: &str) {
         let res = self.worktrees.integrate(parent).await;
         if let Err(e) = &res {
             tracing::error!(task = parent, error = %e, "merging into a parent branch failed");

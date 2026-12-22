@@ -863,7 +863,8 @@ CREATE VIRTUAL TABLE wiki_fts USING fts5(title, body, content='wiki_pages');
   之后每小时检查一次：最新一份比间隔（默认 1440 分钟，`CAPTAIN_DB_BACKUP_EVERY_MIN`）旧或没有就备份。不用 24 小时的定时器，
   因为笔记本睡眠会让它漂移，每天重启的 daemon 也永远等不到。`CAPTAIN_DB_BACKUP=0` 关掉定时（测试模式默认关，`=1` 打开）。
 - 迁移前备份 `captain-v<原 schema 版本>-premigrate-<时间>.db`（§7.2 第 1 步）：只在已有数据库（`user_version > 0`）
-  有待执行的迁移时做。此时没有别的事在跑，所以用同步的 `VACUUM INTO`，同样校验后 rename；只留最新 3 份。
+  有待执行的迁移时做。此时没有别的事在跑，所以用同步的 `VACUUM INTO`，同样校验后 rename；迁移成功后只留最新 3 份。迁移失败时不清理旧备份，
+  数据库没变就把刚做的这份删掉：launchd 会反复重启，否则几次失败就把更早的备份全挤掉。
 - 方法：`db.backup`（`capi db backup`，只有用户能调：agent 连发几次就能把旧备份全挤掉）立刻备份，返回路径、大小、时间和被删掉的旧文件；
   `db.backups`（`capi db backups`，用户和 Captain 可读）列出备份和定时设置。`capi doctor` 显示最新每日备份的年龄，超过两个间隔就警告。
 - **恢复（手动，不做命令）**：恢复会丢掉备份之后的所有事件，必须是人有意为之。
@@ -874,6 +875,8 @@ CREATE VIRTUAL TABLE wiki_fts USING fts5(title, body, content='wiki_pages');
   3. `cp ~/.captain/backups/captain-<时间>.db ~/.captain/captain.db`。
   4. 启动 daemon（`capi daemon start`）。它按正常启动走：备份比当前版本旧就先做迁移前备份再迁移；对账把备份里还在跑的 run 标成 `interrupted`。
   降级时 daemon 因 schema 更新而拒绝启动，错误提示里直接给出备份目录和上面的完整步骤（安装包里没有本文档），恢复一份 `premigrate` 备份即可。
+  `captain.db` 不见了或是空文件、而 `backups/` 里有备份时，daemon 也拒绝启动并给出同样的步骤：当成新安装启动的话，
+  一周的每日备份就会用空库挤掉所有好的备份。想从头开始就先把 `backups/` 移走。
   daemon 正常退出时最后做 `wal_checkpoint(TRUNCATE)` 并关闭数据库，所以停下后单独的 `captain.db` 就是完整的；
   被强杀或崩溃时不是，复制时三个文件要一起。
 
@@ -1114,7 +1117,8 @@ prompt。能做什么只由任务状态决定，不猜消息是提问还是派�
 - 任务跑着时人改写了主分支（amend、reset），任务分支上还有主分支已经去掉的提交：不合并，出卡片列出这些提交，并给出只合入任务
   自己提交的命令。靠任务起点和主分支的 reflog 判断；任务自己合入后又被撤销的提交不算。
 - 重新打开时写的要求（用户写的，或 Captain 转达的）记在任务历史里。验收者把其中每条要求都算作一条完成条件，即使
-  acceptance 没写；对已完成任务的提问不算。
+  acceptance 没写；对已完成任务的提问不算。没做完时发给 agent 的消息也一样。acceptance 原文不改，桌面版在「完成条件」下面
+  列出这些消息。
 - `verify`、`blocked`、已归档：不恢复，返回 conflict。
 - 消息总是送到该任务同角色的当前 run（在跑的，否则最新结束的），所以写给旧 run 的消息不会丢，也不会另起第二个。
 - 恢复不了：开新会话，首条消息是任务 brief、去哪里看之前做了什么、以及用户的消息，并要求它说明自己是新会话。不留 ask。
@@ -1222,6 +1226,9 @@ curl -fsSL https://<发布地址>/install.sh | sh -s -- --no-desktop   # 不装 
     → 用 **CLI 里写死的同一把公钥**验签（单测保证和 install.sh 的 `PUBKEY` 一致）→ 解压 → 运行**包里自带的** `install.sh --from`，
     所以升级和全新安装走完全相同的步骤（codesign、spawn-helper 权限、切 `current`、重新注册 launchd）。build hash 没变就什么都不做。
     保留上一个 build 便于回滚，更早的删掉。`v0.1.0-pre.1` 包里没有 install.sh，不能被 self-update 装，只能用 install.sh 装一次。
+  - 包里还有 `SCHEMA`（这个 build 能打开的最新数据库版本）。目标版本打不开现在的数据库时，动手前就拒绝，并给出先换回哪份备份的步骤；
+    v0.3.2 及更早的正式版没有这个文件，按版本号判断。直接运行旧版自带的 install.sh 不经过这个检查。
+  - 下载时信任系统里装的根证书（和 `curl` 一样），公司网络用自己的证书检查 HTTPS 时也能用；装不装仍只看发布包的签名。下载失败时提示手动下载加 `--from`。
   - **不降级**（2026-12-19）：签名只覆盖 tarball 字节，tag 来自未签名的 release 列表，所以重放一个更老的已签名包也能过验签。
     release 包里现在带 `VERSION`（tag，`build-rust.ts --version`，release.ts 传入）和 `PLATFORM`（`darwin-arm64`），都在签名范围内；
     装好后留在 `daemon/<hash>/VERSION`。self-update 以包里的 `VERSION` 为准（semver 比较，`0.2.0-pre.3 < 0.2.0 < 0.3.0-pre.1`）：
@@ -1232,7 +1239,7 @@ curl -fsSL https://<发布地址>/install.sh | sh -s -- --no-desktop   # 不装 
   - **和 §7.6 的差距（如实）**：daemon 还没有 drain 模式。现在的做法是：有存活 run 时拒绝升级，`--force` 才继续；升级会重启 daemon，
     run 按崩溃恢复（§7.5）的路径用 `--resume` 接上，不是无损的 drain。drain 留到后面做。
   - `cap daemon install` 现在会保留旧 plist 里的 `CAPTAIN_WORKSPACE`，否则不带 `--workspace` 重跑 install.sh 或 self-update 会把 workspace 丢掉。
-  - `uninstall`：停 daemon、删 LaunchAgent、删 install.sh 写的 shim（按内容识别，同名的别人的 `cap`/`capi` 不碰）、删 `daemon/` 和
+  - `uninstall`：停 daemon（不管是 launchd、终端还是 Captain.app 启动的；没停下来就什么都不删）、删 LaunchAgent、删 install.sh 写的 shim（按内容识别，同名的别人的 `cap`/`capi` 不碰）、删 `daemon/` 和
     `runtime/`；数据目录（DB、run 日志、worktree、checkpoint）默认保留，`--purge` 才删，删之前列出会丢的 worktree。没有 `--yes` 只列清单不动手。
   - `doctor`：逐项检查并给出修复命令，`--json` 给 agent 用，有失败时退出码 1。检查项：安装/checkout、node-pty `spawn-helper` 执行位、
     原生模块 codesign（macOS）、用安装的 Node 真加载两个原生模块并开一个 pty、daemon 是否在跑（safe mode、build hash 不一致）、
@@ -1863,6 +1870,8 @@ Captain 不单独收提醒，而是在人的下一条消息下面附一行 `[sys
   12/16 真机验收后改：verifier 不再用 dontAsk（它连沙箱里的命令也拒，Haiku 被拒就不记结论退出）。现在 Bash 在沙箱里不问就跑、不许出沙箱重试
   （`sandboxEscape: false`），没有编辑工具；"不改代码"由 daemon 机械检查：开始前和结论后比对 worktree 的 HEAD + `git status --porcelain`，
   变了结论作废并发 `stuck`。一组 verifier 都没给结论时自动重来一次，第二次还没有才 `stuck`。顶层任务 PASS 也自动 done（Luke 12/16 定）。
+  验收中有人改了任务的完成条件或 brief（探索 V2，12/22）：停掉正在验收的 verifier，它的结论不算，按新内容重新验收一次；
+  还在跑 verify 命令时改的，命令跑完后 verifier 直接拿新内容。同时改了状态的，按状态走，不自动重验。
   第二轮真机验收后：verifier 回到 dontAsk（不问人），沙箱里的普通命令照跑；带 `$VAR`、`$?`、`$(…)`、循环的命令 Claude 不按沙箱放行，会被拒，brief 里写明不要用。
   leader 去掉沙箱自动放行（`sandboxAutoAllow: false`）：只有 allow 列表里的命令能跑（之前 dontAsk + 沙箱放行让 `capi … | python3` 也能跑）。
   子任务全部 done 且自动验收开着时，daemon 自己把顶层任务设成 verify 并起 verifier，leader 只收到通知（Haiku leader 曾因一条命令被拒，以为设不了 verify，树卡了 13 分钟）。
@@ -2014,8 +2023,10 @@ CREATE TABLE watch_state (         -- 每个条目的上次快照
 **通用层负责的事**（每种数据源都自动获得）：
 - 调度：按 `interval_sec`，加 10% 抖动；单次超时；失败指数退避，进入 `error` 时只发一条 ask，不刷屏。
 - 只在有订阅或有 widget 用到时才轮询；没人用的源自动暂停。
-- 去重：同一个 `observationKey` 永远只发一次。比如同一个 sha 上 CI 反复失败只算一次。
+- 去重：同一个 `observationKey` 永远只发一次。比如同一个 sha 上 CI 重跑又失败只算一次；
+  失败后通过、再失败，是新的事（key 加 `#2`），会再发。
 - 首次是基线：新加的源或订阅，第一轮只记快照，不发事件。
+  已有的源后来多跟一个 PR：上次轮询之前写的评论和 review 只记不发，当前状态（CI、冲突）照发。
 - 离线回来只看净变化：中间状态不逐条重放。
 - 事件 actor 是 `source:<id>`，写进 events 表，`capi events tail --type 'pr.*'` 可查。
 
@@ -2138,8 +2149,9 @@ capi watch list --task t_9c1d --json
   启动时补处理已记录但没路由的变化，再投递没发出去的消息，发出后删掉。run 正在排队、启动中或被人接管时，消息留在这里等，不进 run 的内存队列。
 
 **实现说明（M3 #105 第一部分，`subscriptions/prLinks.ts`）**：
-- PR 自动挂接：github-pr 的变化带上 `headRef`；head 分支是 `captain/<task>` 的 PR 自动挂到该任务；agent 一轮结束时的最后一条
-  消息里出现的 PR 链接，挂到这个 run 的任务。挂接 = 给任务加一条订阅（`itemKey` 等于这个 PR，`ci_failed/changes_requested/conflict/commented`
+- PR 自动挂接：github-pr 的变化带上 `headRef`；head 分支是 `captain/<task>` 的 PR 自动挂到该任务；agent 自己开的 PR
+  （`gh pr create` 或 GitHub MCP 的 `create_pull_request` 成功，输出里正好一个 PR 链接）挂到这个 run 的任务。
+  只在消息里提到的 PR 不算：它关闭或合并和这个任务无关（Rust，v0.3.2 之后；以前会挂上）。挂接 = 给任务加一条订阅（`itemKey` 等于这个 PR，`ci_failed/changes_requested/conflict/commented`
   → `wake_run` + `wake_leader`）+ 在任务历史记一条 note（TUI 的 Links 从这里读到）。不加新表：挂没挂看任务有没有这条订阅。
 - 挂在任务上的 PR，全局的"我的 PR"订阅不再给人发同一件事（任务自己处理）。
 - `pr.merged` → 任务改成 verify；`pr.closed`（未合并）→ blocked + 给人一条 ask。由代码执行，没用 `set_task` 动作（不改协议）。
@@ -2158,7 +2170,9 @@ capi watch list --task t_9c1d --json
 
 ## 15. 配置
 
-`~/.captain/config.json`（zod 校验，报错具体到字段；daemon 监听文件变化热加载非结构性字段）：
+`~/.captain/config.json`（zod 校验，报错具体到字段；daemon 监听文件变化热加载非结构性字段）。整个文件不是合法 JSON，或
+`agents` 这段读不出来时，写日志，`capi doctor` 报错（只查 JSON 语法），`agents.permissionMode` 按更严的 `acceptEdits` 算：
+写错一个逗号不能让 agent 拿到比原来更宽的权限。
 
 ```json
 {
@@ -2309,6 +2323,8 @@ app 里做。
 一个 daemon 只管一个工作区（v1 决定，review 指出初稿这里自相矛盾）。daemon 通过 launchd 启动时没有用户
 shell 的 `PATH`，所以 `claude.bin` 必须是绝对路径；`capi daemon install` 用 `which claude` 填好，并把用户
 shell 的 `PATH` 记进 plist 的 `EnvironmentVariables`（agent 要用 git、gh、node 等）。
+由 Claude 会话执行安装时，该会话自己加的目录（`~/.claude/` 下两层及更深，如 `rm-guard/<hash>`；`~/.claude/local` 除外）不记进去；
+每次安装或升级都重写这一项，所以旧 plist 里已有的也会被清掉。
 
 ## 16. 里程碑（先做最小能用的）
 

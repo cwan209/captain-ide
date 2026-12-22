@@ -33,7 +33,33 @@ pub(super) struct Prepared {
     plan: LaunchPlan,
 }
 
+/// Marks a task as being prepared until dropped, also when its request is.
+struct Preparing<'a> {
+    runs: &'a Runs,
+    task: String,
+}
+
+impl<'a> Preparing<'a> {
+    fn new(runs: &'a Runs, task: String) -> Self {
+        lock(&runs.st).preparing.push(task.clone());
+        Self { runs, task }
+    }
+}
+
+impl Drop for Preparing<'_> {
+    fn drop(&mut self) {
+        let mut st = lock(&self.runs.st);
+        if let Some(i) = st.preparing.iter().position(|t| *t == self.task) {
+            st.preparing.swap_remove(i);
+        }
+    }
+}
+
 impl Runs {
+    pub fn is_preparing(&self, task_id: &str) -> bool {
+        lock(&self.st).preparing.iter().any(|t| t == task_id)
+    }
+
     // ---- start -------------------------------------------------------------------------------
 
     /// `trial`: a trial variant (§21.2) reaches nothing outside its worktree, so it gets no
@@ -154,7 +180,13 @@ impl Runs {
         actor: &str,
         restart: Option<Restart>,
     ) -> Result<Run, CaptainError> {
-        let p = self.prepare(req, actor, restart).await?;
+        if req.role != RunRole::Captain {
+            lock(&self.start_again).started(std::time::Instant::now());
+        }
+        let p = {
+            let _on = req.task_id.clone().map(|t| Preparing::new(self, t));
+            self.prepare(req, actor, restart).await?
+        };
         // Captain in its terminal skips the gate (V2-RUST §5): the person waits on it, and its cwd
         // is the workspace, not a worktree whose trust another start is writing.
         if !(p.run.role == RunRole::Captain && p.interactive) {
@@ -182,6 +214,7 @@ impl Runs {
             .cloned()
             .ok_or_else(|| validation(format!("unknown adapter {adapter_id}")))?;
 
+        let halted = self.halted_above(&req)?;
         let mut session_ref = uuid_v4();
         let mut cwd = req.cwd.clone();
         if let Some(resume) = &req.resume {
@@ -236,6 +269,7 @@ impl Runs {
                 trial: req.trial.clone(),
             },
             actor,
+            halted.as_ref(),
         )?;
         if req.follow_up {
             lock(&self.st).follow_ups.insert(id.clone());
@@ -252,6 +286,11 @@ impl Runs {
             (Some(t), Some(w)) => w.is_plain(t).unwrap_or(false),
             _ => false,
         };
+        // Read at each start, so also reported here: the file may have been broken since the daemon's.
+        let agent_config = super::agent_setup::AgentConfig::load(&self.opts.home);
+        for e in &agent_config.errors {
+            tracing::warn!(run = %id, error = e, "config.json has problems");
+        }
         let mut captain_env = BTreeMap::from([
             ("CAPTAIN_RUN_ID".to_owned(), id.clone()),
             ("CAPTAIN_RUN_TOKEN".to_owned(), token.clone()),
@@ -301,7 +340,7 @@ impl Runs {
                         p
                     }
                 },
-                &super::agent_setup::AgentConfig::load(&self.opts.home),
+                &agent_config,
                 &self.opts.home,
                 req.role,
                 &token,
@@ -416,6 +455,11 @@ impl Runs {
                 }
                 r
             }
+            // The row stays queued, for the next daemon.
+            Err(e) if self.rt.shutdown.is_cancelled() => {
+                self.started(&id, false);
+                return Err(e);
+            }
             Err(e) => {
                 self.started(&id, false);
                 // No process was ever created. queued → killed is the only way out of `queued`;
@@ -456,7 +500,7 @@ impl Runs {
                 return self.get(&id);
             }
         };
-        let started = self.store.command_as("system", |c, ctx| {
+        let started = match self.store.command_as("system", |c, ctx| {
             c.run_started(
                 ctx,
                 &StartedParams {
@@ -470,19 +514,9 @@ impl Runs {
                     session_ref: Some(session_ref),
                 },
             )
-        });
-        let started = match started {
+        }) {
             Ok(s) => s,
-            Err(e) => {
-                // Stopped while its process came up: the row says killed, so nobody else ends it.
-                let stop = supervisor::StopOptions {
-                    force: true,
-                    ..Default::default()
-                };
-                self.sup.stop(&id, stop).await;
-                let killed = self.get(&id)?.state.is_terminal();
-                return Err(if killed { self.stopped_early(&id) } else { e });
-            }
+            Err(e) => return Err(self.end_unwanted(&id, e).await),
         };
         self.changed(&started.run);
         let early = lock(&self.st).early_exits.remove(&id);
@@ -499,11 +533,42 @@ impl Runs {
         self.get(&id)
     }
 
+    /// The run was stopped while its process was being spawned: its row can't go on, so the
+    /// process must not either. It would work on unseen, its cost uncounted.
+    async fn end_unwanted(&self, id: &str, why: CaptainError) -> CaptainError {
+        let force = supervisor::StopOptions {
+            force: true,
+            ..supervisor::StopOptions::default()
+        };
+        self.sup.stop(id, force).await;
+        if self.get(id).is_ok_and(|r| r.state.is_terminal()) {
+            return self.stopped_early(id);
+        }
+        self.transition(
+            id,
+            RunState::Killed,
+            Confidence::Certain,
+            "spawn_failed",
+            None,
+        );
+        self.never_launched(id);
+        why
+    }
+
     fn stopped_early(&self, id: &str) -> CaptainError {
-        self.started(id, false);
-        lock(&self.st).plans.remove(id);
+        self.never_launched(id);
         conflict(format!("run {id} was stopped before it started"))
             .with_data(serde_json::json!({ STOPPED_EARLY: true }))
+    }
+
+    /// A run that gets no process: the next in the queue may go, and nothing of it is kept.
+    fn never_launched(&self, id: &str) {
+        self.started(id, false);
+        let mut st = lock(&self.st);
+        st.plans.remove(id);
+        st.requests.remove(id);
+        st.queued.remove(id);
+        st.early_exits.remove(id);
     }
 
     /// Wait for the previous start, then hold the gate until this run is done starting.

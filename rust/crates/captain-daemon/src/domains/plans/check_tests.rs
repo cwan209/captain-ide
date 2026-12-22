@@ -5,7 +5,7 @@ use crate::domain::CallOptions;
 use crate::testkit::{Harness, RunCall, settle};
 use serde_json::json;
 
-async fn split(h: &Harness) -> (String, String) {
+pub(super) async fn split(h: &Harness) -> (String, String) {
     let root = h
         .ok(
             "task.create",
@@ -27,7 +27,7 @@ async fn split(h: &Harness) -> (String, String) {
     (root, child)
 }
 
-fn starts(h: &Harness) -> Vec<StartRunRequest> {
+pub(super) fn starts(h: &Harness) -> Vec<StartRunRequest> {
     h.runs
         .calls()
         .into_iter()
@@ -38,7 +38,7 @@ fn starts(h: &Harness) -> Vec<StartRunRequest> {
         .collect()
 }
 
-fn checker(run_id: &str, task: &str) -> Caller {
+pub(super) fn checker(run_id: &str, task: &str) -> Caller {
     Caller {
         token: None,
         actor: format!("run:{run_id}"),
@@ -52,13 +52,13 @@ fn checker(run_id: &str, task: &str) -> Caller {
     }
 }
 
-async fn run_state(h: &Harness, run_id: &str, state: RunState) {
+pub(super) async fn run_state(h: &Harness, run_id: &str, state: RunState) {
     let run = h.store.query(|c| c.run_get(run_id)).unwrap().run;
     h.rt.bus.emit(&RunChanged(Run { state, ..run }));
     settle().await;
 }
 
-fn notes(h: &Harness, task: &str) -> Vec<String> {
+pub(super) fn notes(h: &Harness, task: &str) -> Vec<String> {
     h.store
         .query(|c| {
             c.task_history(&captain_core::domains::tasks::HistoryParams {

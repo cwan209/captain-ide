@@ -1,11 +1,13 @@
 //! Shared pieces every page uses: light or dark ([`appearance`]), Chinese or English
 //! ([`language`]), colour meanings ([`tone`]), code and bullets in short texts ([`marks`]),
-//! code colours (`syntax`), right-click menus ([`menu`]) and buttons, cards, rows and empty states (`parts`).
+//! code colours (`syntax`), things that keep moving (`motion`), right-click menus ([`menu`]) and buttons, cards, rows and empty states (`parts`).
 
 pub mod appearance;
 pub mod diagram;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod diff_mode;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod kept;
 #[cfg(test)]
 mod lang_scan;
 pub mod language;
@@ -15,6 +17,10 @@ pub mod launch;
 mod launch_scan;
 pub mod marks;
 pub mod menu;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod motion;
+#[cfg(test)]
+mod motion_scan;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod open_path;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]

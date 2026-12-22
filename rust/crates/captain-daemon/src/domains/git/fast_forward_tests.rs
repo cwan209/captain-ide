@@ -1,0 +1,224 @@
+use std::sync::Arc;
+
+use super::*;
+use crate::domains::git::land::{Landing, RETRIED, land};
+use crate::domains::git::worktrees::WorktreeDeps;
+use crate::domains::proc;
+use crate::testkit::{init_repo, runtime_at, sh_git, store};
+
+const FILES: usize = 6;
+
+struct World {
+    _dir: tempfile::TempDir,
+    ws: PathBuf,
+    home: PathBuf,
+    prev: String,
+    sha: String,
+}
+
+/// `next` changes, deletes and adds files over `main`; writing its files takes 0.3 s each, as an
+/// LFS download would, until [`World::filter_gone`].
+fn world() -> World {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("ws");
+    init_repo(&ws);
+    std::fs::write(ws.join(".gitattributes"), "*.bin filter=slow\n").unwrap();
+    for i in 0..FILES {
+        std::fs::write(ws.join(format!("m{i}.bin")), format!("old {i}\n")).unwrap();
+    }
+    std::fs::write(ws.join("gone.txt"), "going\n").unwrap();
+    std::fs::write(ws.join("place"), "a file\n").unwrap();
+    commit(&ws, "old");
+    sh_git(&ws, &["checkout", "-q", "-b", "next"]);
+    for i in 0..FILES {
+        std::fs::write(ws.join(format!("m{i}.bin")), format!("new version {i}\n")).unwrap();
+    }
+    std::fs::remove_file(ws.join("gone.txt")).unwrap();
+    std::fs::remove_file(ws.join("place")).unwrap();
+    std::fs::create_dir_all(ws.join("place/deep")).unwrap();
+    std::fs::write(ws.join("place/deep/a.bin"), "new file\n").unwrap();
+    std::fs::write(ws.join("added.txt"), "new file\n").unwrap();
+    commit(&ws, "new");
+    let sha = sh_git(&ws, &["rev-parse", "HEAD"]);
+    sh_git(&ws, &["checkout", "-q", "main"]);
+    let w = World {
+        prev: sh_git(&ws, &["rev-parse", "HEAD"]),
+        home: dir.path().join("home"),
+        _dir: dir,
+        ws,
+        sha,
+    };
+    w.filter();
+    w
+}
+
+fn commit(ws: &Path, msg: &str) {
+    sh_git(ws, &["add", "-A"]);
+    sh_git(ws, &["commit", "-q", "-m", msg]);
+}
+
+impl World {
+    /// A new daemon each time: nothing is remembered but what is on disk.
+    fn wt(&self, timeout_s: &str) -> Arc<Worktrees> {
+        let mut env = proc::host_env();
+        env.insert("CAPTAIN_GIT_WRITE_TIMEOUT_S".into(), timeout_s.into());
+        Worktrees::new(WorktreeDeps {
+            store: store(&runtime_at(&self.home)),
+            workspace: self.ws.clone(),
+            worktrees_dir: self.home.join("worktrees"),
+            git_env: Some(env),
+            on_removed: None,
+            integration: None,
+        })
+    }
+
+    async fn land(&self, wt: &Worktrees) -> Landing {
+        land(wt, &self.ws, "next", &self.sha, "main").await
+    }
+
+    fn status(&self) -> String {
+        sh_git(
+            &self.ws,
+            &["status", "--porcelain", "--untracked-files=all"],
+        )
+    }
+
+    fn is_as_before(&self) {
+        assert_eq!(self.status(), "");
+        assert_eq!(sh_git(&self.ws, &["rev-parse", "HEAD"]), self.prev);
+        assert!(!self.ws.join(".git/index.lock").exists());
+        assert!(self.ws.join("place").is_file());
+        assert_eq!(self.wt("60").cut_off(), Vec::<PathBuf>::new());
+    }
+
+    async fn halfway(&self) {
+        let m1 = self.ws.join("m1.bin");
+        while !std::fs::read(&m1).is_ok_and(|b| b.starts_with(b"new")) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    fn filter(&self) {
+        let slow = r#"sh -c 'c=$(cat); case "$c" in new*) sleep 0.3 ;; esac; echo "$c"'"#;
+        sh_git(&self.ws, &["config", "filter.slow.smudge", slow]);
+    }
+
+    /// Only the merge has to be slow, and it has read its config by now. Comparing would run the
+    /// filter too, which a sandboxed git may refuse.
+    fn filter_gone(&self) {
+        sh_git(&self.ws, &["config", "--unset", "filter.slow.smudge"]);
+    }
+
+    /// The daemon is gone and its git with it, in the middle of the files.
+    async fn killed(&self) -> Arc<Worktrees> {
+        let wt = self.wt("60");
+        let moving = tokio::spawn({
+            let (wt, ws) = (Arc::clone(&wt), self.ws.clone());
+            let (prev, sha) = (self.prev.clone(), self.sha.clone());
+            async move { wt.fast_forward(&ws, &prev, &sha).await }
+        });
+        self.halfway().await;
+        self.filter_gone();
+        let pid = wt.moving_file(&self.ws).with_extension("pid");
+        let pid = std::fs::read_to_string(pid).unwrap().parse().unwrap();
+        crate::supervisor::proc_tree::signal_group(pid, nix::sys::signal::Signal::SIGKILL);
+        moving.abort();
+        let _ = moving.await;
+        assert!(self.ws.join(".git/index.lock").exists());
+        self.wt("60")
+    }
+}
+
+#[tokio::test]
+async fn a_merge_that_takes_too_long_leaves_the_checkout_as_it_was() {
+    let w = world();
+    let wt = w.wt("1");
+    let (landing, ()) = tokio::join!(w.land(&wt), async {
+        w.halfway().await;
+        w.filter_gone();
+    });
+    let Landing::Blocked(why) = landing else {
+        panic!("landed")
+    };
+    assert!(why.contains("took too long"), "{why}");
+    assert!(why.ends_with("merge --no-edit next"), "{why}");
+    w.is_as_before();
+    assert!(matches!(w.land(&w.wt("60")).await, Landing::Merged(..)));
+    assert_eq!(w.status(), "");
+}
+
+#[tokio::test]
+async fn a_daemon_that_stops_ends_its_git_and_the_next_one_lands_the_work() {
+    let w = world();
+    let wt = w.wt("60");
+    let half = tokio::time::timeout(Duration::from_millis(700), w.land(&wt)).await;
+    assert!(half.is_err());
+    w.filter_gone();
+    assert_eq!(wt.cut_off(), std::slice::from_ref(&w.ws));
+    w.wt("60").put_right(&w.ws).await.unwrap();
+    w.is_as_before();
+    assert!(matches!(w.land(&w.wt("60")).await, Landing::Merged(..)));
+}
+
+#[tokio::test]
+async fn a_lock_left_behind_is_named_and_never_removed() {
+    let w = world();
+    let wt = w.killed().await;
+    let before = w.status();
+    let Landing::Blocked(why) = w.land(&wt).await else {
+        panic!("landed")
+    };
+    let lock = w.ws.join(".git/index.lock");
+    assert!(
+        why.contains(&format!("run: rm {}", lock.display())),
+        "{why}"
+    );
+    assert!(why.ends_with(RETRIED), "{why}");
+    assert!(lock.exists());
+    assert_eq!(w.status(), before);
+    std::fs::remove_file(lock).unwrap();
+    wt.put_right(&w.ws).await.unwrap();
+    w.is_as_before();
+}
+
+#[tokio::test]
+async fn what_the_person_changed_meanwhile_stays() {
+    let w = world();
+    w.filter_gone();
+    // There before, and empty: the beginning of any file.
+    std::fs::write(w.ws.join("added.txt"), "").unwrap();
+    let args = ["merge", "--ff-only", &w.sha];
+    let wt = w.wt("60");
+    assert_ne!(git(&w.ws, &args, &wt.git_options(&w.ws)).await.code, 0);
+    let out = wt.fast_forward(&w.ws, &w.prev, &w.sha).await.unwrap();
+    assert_ne!(out.code, 0);
+    assert_eq!(w.status(), "?? added.txt");
+    std::fs::remove_file(w.ws.join("added.txt")).unwrap();
+
+    w.filter();
+    let wt = w.killed().await;
+    std::fs::remove_file(w.ws.join(".git/index.lock")).unwrap();
+    std::fs::write(w.ws.join("m0.bin"), "mine\n").unwrap();
+    // Cut off in the middle of writing one, and before writing another.
+    std::fs::write(w.ws.join("m1.bin"), "new ver").unwrap();
+    let _ = std::fs::remove_file(w.ws.join("m2.bin"));
+    let left = wt.put_right(&w.ws).await.unwrap_err();
+    assert_eq!(left, Left::Changed(vec!["m0.bin".into()]));
+    assert_eq!(w.status(), "M m0.bin");
+    assert_eq!(std::fs::read(w.ws.join("m0.bin")).unwrap(), b"mine\n");
+}
+
+/// D9: a stale lock on the branch. Git has written everything by the time it finds it.
+#[tokio::test]
+async fn a_branch_that_cannot_move_leaves_nothing_staged() {
+    let w = world();
+    let lock = w.ws.join(".git/refs/heads/main.lock");
+    std::fs::write(&lock, "").unwrap();
+    let out = w.land(&w.wt("60")).await;
+    assert!(
+        matches!(&out, Landing::Blocked(why) if why.contains("git refused") && why.contains("main.lock")),
+        "{out:?}"
+    );
+    std::fs::remove_file(&lock).unwrap();
+    w.is_as_before();
+}

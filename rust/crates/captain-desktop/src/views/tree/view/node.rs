@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, ClickEvent, Context, SharedString, TestSupportExt as _, div, px};
+use gpui_kit::{AnyElement, App, ClickEvent, Context, SharedString, TestSupportExt as _, div, px};
 
 use super::TreeView;
 use crate::ui::menu::MenuExt as _;
@@ -66,7 +66,7 @@ impl TreeView {
             .when(detail == Detail::Full, |d| {
                 d.child(Self::meta_row(item, cx))
             });
-        self.hang_menu(el, item)
+        self.hang_menu(el, item, cx)
     }
 
     fn title_row(item: &Item, detail: Detail, cx: &Context<Self>) -> impl IntoElement {
@@ -136,22 +136,34 @@ impl TreeView {
                     .text_color(Tone::Muted.hsla(cx))
                     .child(item.status.label()),
             );
-        self.hang_menu(el, item)
+        self.hang_menu(el, item, cx)
     }
 
     /// Hangs the host's task menu on `el`, when there is one and the task is known.
-    fn hang_menu<E>(&self, el: E, item: &Item) -> AnyElement
+    fn hang_menu<E>(&self, el: E, item: &Item, cx: &Context<Self>) -> AnyElement
     where
         E: InteractiveElement + ParentElement + Styled + IntoElement + 'static,
     {
-        let menu = self.menu.as_ref().and_then(|hook| {
-            let n = self.data.node(&item.id)?;
-            hook(&self.data, n)
-        });
-        match menu {
-            Some((menu, pick)) => el.captain_menu(Rc::new(menu), pick).into_any_element(),
-            None => el.into_any_element(),
-        }
+        let known = self.data.node(&item.id).is_some();
+        let Some(hook) = self.menu.clone().filter(|_| known) else {
+            return el.into_any_element();
+        };
+        let (me, id) = (cx.weak_entity(), item.id.clone());
+        let ask = move |cx: &App| {
+            let view = me.upgrade()?;
+            let data = &view.read(cx).data;
+            hook(data, data.node(&id)?)
+        };
+        let menu = ask.clone();
+        el.captain_menu_with(
+            Rc::new(move |cx| Rc::new(menu(cx).map(|(m, _)| m).unwrap_or_default())),
+            Rc::new(move |picked, window, cx| {
+                if let Some((_, pick)) = ask(cx) {
+                    pick(picked, window, cx);
+                }
+            }),
+        )
+        .into_any_element()
     }
 }
 

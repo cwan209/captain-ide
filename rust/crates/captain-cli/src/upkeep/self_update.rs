@@ -101,12 +101,20 @@ pub trait Fetch {
     fn get(&self, url: &str) -> Result<Vec<u8>, String>;
 }
 
+/// Trusts what the system trusts, as curl does: a company network that inspects HTTPS answers with
+/// certificates of its own root, which only the system's store knows. What gets installed is still
+/// decided by the package signature.
 #[derive(Debug)]
 pub struct Https;
 
 impl Fetch for Https {
     fn get(&self, url: &str) -> Result<Vec<u8>, String> {
-        let mut res = ureq::get(url)
+        let tls = ureq::tls::TlsConfig::builder()
+            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+            .build();
+        let agent: ureq::Agent = ureq::Agent::config_builder().tls_config(tls).build().into();
+        let mut res = agent
+            .get(url)
             .header("accept", "application/vnd.github+json")
             .header("user-agent", "captain-self-update")
             .call()
@@ -252,6 +260,15 @@ fn internal(msg: impl Into<String>) -> CaptainError {
     CaptainError::new(ErrorCode::Internal, msg)
 }
 
+/// A failed download, with the way that needs no network from us.
+fn network(msg: impl Into<String>) -> CaptainError {
+    let asset = asset_name();
+    internal(msg).with_hint(format!(
+        "or download {asset} and {asset}.sig from https://github.com/{REPO}/releases into one folder, \
+         then run: {CLI_NAME} upgrade --from {asset}"
+    ))
+}
+
 fn io_err(what: &Path, e: &std::io::Error) -> CaptainError {
     internal(format!("{}: {e}", what.display()))
 }
@@ -349,11 +366,11 @@ fn update_in(
         let asset = asset_name();
         let base = format!("https://github.com/{REPO}/releases/download/{tag}");
         (d.say)(&format!("downloading {asset} from release {tag}"));
-        let bytes = d.fetch.get(&format!("{base}/{asset}")).map_err(internal)?;
+        let bytes = d.fetch.get(&format!("{base}/{asset}")).map_err(network)?;
         let sig = d
             .fetch
             .get(&format!("{base}/{asset}.sig"))
-            .map_err(internal)?;
+            .map_err(network)?;
         let sshsig = d.fetch.get(&format!("{base}/{asset}.sshsig")).ok();
         (
             bytes,
@@ -456,6 +473,10 @@ fn update_in(
         ));
         return Ok(Outcome::AlreadyCurrent(installed.hash.clone()));
     }
+    schema::check(
+        &layout.home,
+        schema::build_schema(&top, new_version.as_deref()),
+    )?;
     let shown = |v: Option<&str>, h: &str| {
         v.map_or_else(|| format!("build {h}"), |v| format!("{v} (build {h})"))
     };
@@ -533,6 +554,7 @@ fn update_in(
 }
 
 mod releases;
+mod schema;
 mod source_build;
 pub use releases::{Release, latest_tag, parse_version, pick_newest, pick_release};
 #[cfg(test)]

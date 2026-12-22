@@ -10,6 +10,7 @@ use serde::Serialize;
 
 use super::Env;
 use super::desktop_app::{app_path, is_our_app};
+use super::foreground;
 use super::layout::{CLI_NAME, LEGACY_CLI_NAMES, install_layout, is_our_shim};
 
 pub const UNINSTALL_USAGE: &str = "capi uninstall [--purge] --yes   (preview with --dry-run)";
@@ -23,6 +24,8 @@ pub struct UninstallPlan {
     /// Worktrees under the data directory: agents' uncommitted work goes with `--purge`.
     pub worktrees: Vec<PathBuf>,
     pub launchd: bool,
+    /// The daemon running on this home, whoever started it: launchd, a terminal or Captain.app.
+    pub daemon_pid: Option<u32>,
 }
 
 #[must_use]
@@ -72,6 +75,7 @@ pub fn plan_uninstall(env: &Env, purge: bool, macos: bool) -> UninstallPlan {
         keep,
         worktrees,
         launchd: macos,
+        daemon_pid: foreground::daemon_pid(&l.home),
     }
 }
 
@@ -120,6 +124,8 @@ pub fn describe(plan: &UninstallPlan, purge: bool) -> Vec<String> {
     let mut out = Vec::new();
     if plan.launchd {
         out.push("would stop the daemon and remove its LaunchAgent".to_owned());
+    } else if let Some(pid) = plan.daemon_pid {
+        out.push(format!("would stop the daemon (pid {pid})"));
     }
     out.extend(
         plan.remove
@@ -127,7 +133,7 @@ pub fn describe(plan: &UninstallPlan, purge: bool) -> Vec<String> {
             .map(|p| format!("would remove {}", p.display())),
     );
     out.extend(plan.keep.iter().map(|p| format!("would keep   {p}")));
-    if plan.remove.is_empty() && !plan.launchd {
+    if plan.remove.is_empty() && !plan.launchd && plan.daemon_pid.is_none() {
         out.push("nothing to remove: Captain is not installed here".into());
     }
     if purge && !plan.worktrees.is_empty() {
@@ -151,6 +157,27 @@ pub fn confirm_error(plan: &UninstallPlan, purge: bool) -> CaptainError {
         if purge { " --purge" } else { "" }
     ))
     .with_data(data)
+}
+
+/// Stop a daemon that launchd does not manage (started in a terminal, or by Captain.app when there
+/// was no `LaunchAgent`). Once `capi` is gone nothing could stop it, and its agents would go on
+/// spending: so while it still runs, nothing is removed.
+pub fn stop_daemon(home: &Path, wait: Duration) -> Result<Option<u32>, CaptainError> {
+    let Some(pid) = foreground::daemon_pid(home) else {
+        return Ok(None);
+    };
+    match foreground::stop(pid, wait) {
+        Ok(foreground::Stopped::Exited(pid)) => Ok(Some(pid)),
+        Ok(foreground::Stopped::Stopping(pid)) => Err(CaptainError::new(
+            ErrorCode::Conflict,
+            format!("captaind (pid {pid}) is still stopping its agents: nothing was removed"),
+        )
+        .with_hint("run the same command again in a minute")),
+        Err(e) => Err(CaptainError::new(
+            ErrorCode::Internal,
+            format!("kill {pid}: {e}"),
+        )),
+    }
 }
 
 /// rm -r that survives a process still writing into the tree (a daemon that outlived the launchd

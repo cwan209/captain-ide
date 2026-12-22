@@ -184,3 +184,50 @@ fn the_sidebar_edge_drags_to_resize_within_bounds(cx: &mut TestAppContext) {
     });
     assert!((width(&app, cx) - 520.).abs() < 1., "{}", width(&app, cx));
 }
+
+/// Switching the language builds every page again, and half-written text went with the old ones
+/// (12/22). What was sent or cancelled does not come back.
+#[gpui_kit::test]
+fn unsent_words_survive_the_pages_being_built_again(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    let again = |cx: &mut TestAppContext| {
+        cx.update(|cx| cx.set_global(captain_desktop::ui::language::Switched));
+        cx.run_until_parked();
+    };
+    let write = |cx: &mut TestAppContext, id: &'static str, text: &str| {
+        app.window(cx, |w, cx| w.click(id, cx));
+        app.window(cx, |w, cx| w.input(text, cx));
+    };
+    app.go(cx, Route::NewTask);
+    write(cx, "new-task-description", "清理旧分支");
+    app.go(cx, Route::NeedsYou);
+    write(cx, "ask-a_1-1", "别动生产库");
+    again(cx);
+    // The button opens the box with the words still in it.
+    let answer = |cx: &mut TestAppContext| {
+        app.window(cx, |w, cx| w.click("ask-a_1-1", cx));
+        app.window(cx, |w, cx| w.press("enter", cx));
+        let last = app.calls(cx).pop().expect("sent");
+        last.params["message"].as_str().unwrap_or("").to_owned()
+    };
+    assert_eq!(answer(cx), "别动生产库");
+    again(cx);
+    assert_eq!(answer(cx), "", "sent words do not come back");
+    write(cx, "ask-a_1-1", "算了");
+    app.window(cx, |w, cx| w.press("escape", cx));
+    again(cx);
+    assert_eq!(answer(cx), "", "nor cancelled ones");
+    app.go(cx, Route::NewTask);
+    app.window(cx, |w, cx| w.press("secondary-enter", cx));
+    let sent = app.calls(cx);
+    assert!(
+        sent.iter()
+            .any(|c| c.params.to_string().contains("清理旧分支")),
+        "{sent:?}"
+    );
+    again(cx);
+    app.go(cx, Route::NewTask);
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("new-task-description").value().unwrap_or(""), "");
+    });
+}

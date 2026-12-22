@@ -6,7 +6,7 @@
 mod support;
 
 use captain_desktop::store::FakeCall;
-use captain_desktop::store::model::Run;
+use captain_desktop::store::model::{Node, Run};
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 use serde_json::{Value, json};
@@ -157,4 +157,66 @@ fn a_message_sent_during_an_answer_is_marked_once_captain_rested(cx: &mut TestAp
     history(cx, &app, &rows, 3, "working");
     assert!(has(&app, "captain-seen-1", cx));
     assert!(has(&app, "captain-seen-3", cx));
+}
+
+#[gpui_kit::test]
+fn a_thumbs_down_and_a_question_mark_go_on_captains_message(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    let mut rows = vec![
+        row("t_1", "user_text", "修一下登录"),
+        row("t_1", "assistant_text", "要我现在开始吗？"),
+    ];
+    history(cx, &app, &rows, 1, "done");
+    let said = |mark: &str| format!("> Captain: 要我现在开始吗？\n\n{mark}");
+    for (id, given, mark) in [
+        ("captain-down-1", "captain-downed-1", "👎"),
+        ("captain-unclear-1", "captain-uncleared-1", "❓"),
+    ] {
+        click(&app, id, cx);
+        let calls = app.calls(cx);
+        assert!(calls.iter().any(|c| c.params["text"] == said(mark)));
+        assert!(has(&app, given, cx), "{mark}");
+        assert!(!has(&app, "captain-msg-2", cx));
+    }
+    // Captain's words to it follow, and both marks stay on their message.
+    rows.push(row("t_2", "user_text", &said("👎")));
+    rows.push(row("t_2", "assistant_text", "哪里不对？"));
+    rows.push(row("t_3", "user_text", &said("❓")));
+    history(cx, &app, &rows, 2, "done");
+    assert!(has(&app, "captain-downed-1", cx) && has(&app, "captain-uncleared-1", cx));
+    assert!(has(&app, "captain-thumb-1", cx) && has(&app, "captain-msg-2", cx));
+    assert!(!has(&app, "captain-msg-3", cx));
+}
+
+#[gpui_kit::test]
+fn a_message_is_done_once_its_task_is(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    let rows = [
+        row("t_1", "user_text", "修一下登录"),
+        row("t_1", "event", "task t_login created"),
+        row("t_1", "assistant_text", "开了一个任务。"),
+    ];
+    let task = |intent: &str, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            app.store.update(cx, |s, cx| {
+                let mut d = s.data().clone();
+                d.nodes.retain(|n| n.id != "t_login");
+                d.nodes.push(Node {
+                    id: "t_login".into(),
+                    intent: intent.into(),
+                    ..Node::default()
+                });
+                s.set_data(d, cx);
+            });
+        });
+        cx.run_until_parked();
+    };
+    task("todo", cx);
+    history(cx, &app, &rows, 1, "done");
+    assert!(has(&app, "captain-seen-0", cx) && !has(&app, "captain-done-0", cx));
+    task("done", cx);
+    assert!(has(&app, "captain-done-0", cx) && !has(&app, "captain-seen-0", cx));
+    // Opened again: not done any more.
+    task("todo", cx);
+    assert!(!has(&app, "captain-done-0", cx));
 }

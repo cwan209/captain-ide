@@ -5,11 +5,11 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 
-use crate::backup::{BackupInfo, backup_before_migrate};
+use crate::backup::{BackupInfo, backup_before_migrate, list_backups, prune_premigrate};
 use crate::error::{ErrorExt, OrInternal, err, internal};
 use crate::sql::Obj;
 use crate::{Core, Result};
-use captain_protocol::ErrorCode;
+use captain_protocol::{CaptainError, ErrorCode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Migration {
@@ -60,7 +60,8 @@ pub const MIGRATIONS: &[Migration] = &[
 #[derive(Debug, Clone, Default)]
 pub struct OpenOptions {
     /// Where to copy an existing database before migrations change it (§7.2 step 1). Without it no
-    /// copy is made (tests, `:memory:`).
+    /// copy is made (tests, `:memory:`). A missing or empty database is refused when there are
+    /// backups in it.
     pub backups_dir: Option<PathBuf>,
     /// The time to stamp that copy with (ISO-8601 UTC); now when absent.
     pub now: Option<String>,
@@ -96,21 +97,70 @@ pub(crate) fn migrate(conn: &mut Connection, migrations: &[Migration]) -> Result
     Ok((from, from.max(latest)))
 }
 
-/// Every step of a restore, for a person whose daemon no longer starts: an install ships no design
-/// doc to point to. The -wal belongs to the old captain.db: left behind it is applied to the
+/// Every step of a restore of `backup`, for a person whose daemon does not start: an install ships
+/// no design doc to point to. The -wal belongs to the old captain.db: left behind it is applied to the
 /// restored copy (no effect, or a malformed database); deleted, the replaced database loses its
 /// newest changes.
-fn restore_steps(db: Option<&str>, backups: &Path) -> String {
-    let db = db.unwrap_or("captain.db");
+fn restore_steps(db: &str, backup: &str) -> String {
     format!(
-        "upgrade captain, or restore a backup made by this version (everything after it is lost): \
-         1. quit the Captain app (it would start the daemon again), then capi daemon stop; \
+        "1. quit the Captain app (it would start the daemon again), then capi daemon stop; \
          2. move \"{db}\", \"{db}-wal\" and \"{db}-shm\" (those that exist) together into a new folder, \
          leaving and deleting none of them; \
-         3. copy the backup from \"{}\" to \"{db}\"; \
-         4. capi daemon start",
-        backups.display()
+         3. copy {backup} to \"{db}\"; \
+         4. capi daemon start"
     )
+}
+
+/// A missing or empty database beside backups of one is an accident (a cleanup tool, a half-done
+/// restore), not a new install. Started empty, the daemon shows no tasks and says nothing, and
+/// after a week its daily backups of the empty database have replaced every good one.
+fn refuse_lost_database(path: &Path, backups: &Path) -> Result<()> {
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > 0) {
+        return Ok(());
+    }
+    let Some(newest) = list_backups(backups).into_iter().next() else {
+        return Ok(());
+    };
+    let db = path.display().to_string();
+    Err(err(
+        ErrorCode::NotFound,
+        format!("the database \"{db}\" is missing or empty, but there are backups of it"),
+    )
+    .hint(format!(
+        "restore the newest one (everything after {} is lost): {}. To start empty on purpose, move \"{}\" away",
+        newest.at,
+        restore_steps(&db, &format!("\"{}\"", newest.path.display())),
+        backups.display()
+    )))
+}
+
+/// The daemon is restarted after this error and would copy the database again each time, so the
+/// copy just taken goes when it holds nothing the database itself does not: the failed migration
+/// was rolled back. One that got part of the way keeps its copy, the only one of the old schema.
+fn migration_failed(
+    conn: &Connection,
+    copy: &BackupInfo,
+    from: i64,
+    to: i64,
+    e: &CaptainError,
+) -> CaptainError {
+    let now = schema_version(conn).ok();
+    let kept = if now == Some(from) {
+        let _ = std::fs::remove_file(&copy.path);
+        format!("the database is unchanged (v{from})")
+    } else {
+        format!("the database from before is in \"{}\"", copy.path.display())
+    };
+    err(
+        e.code(),
+        format!(
+            "upgrading the database from v{from} to v{to} failed: {}",
+            e.body.message
+        ),
+    )
+    .hint(format!(
+        "{kept}; install the version you had before with capi upgrade --version <tag> --allow-downgrade"
+    ))
 }
 
 /// Only the user reads the database: it holds every task, message and secret reference.
@@ -126,6 +176,9 @@ impl Core {
     ///
     /// Returns the copy taken before migrating, if one was.
     pub fn open(path: &Path, opts: &OpenOptions) -> Result<(Self, Option<BackupInfo>)> {
+        if let Some(backups) = &opts.backups_dir {
+            refuse_lost_database(path, backups)?;
+        }
         let conn = Connection::open(path).or_internal()?;
         // Before anything is written: SQLite gives the -wal and -shm files the database's mode.
         private_file(path)?;
@@ -167,16 +220,33 @@ impl Core {
             && from < latest
         {
             let now = opts.now.clone().unwrap_or_else(crate::now_iso);
-            backup = Some(backup_before_migrate(&conn, dir, from, &now, None)?);
+            backup = Some(backup_before_migrate(&conn, dir, from, &now)?);
         }
         if let Err(e) = migrate(&mut conn, migrations) {
             if e.code() == ErrorCode::VersionMismatch
                 && let Some(dir) = &opts.backups_dir
             {
                 return Err(err(ErrorCode::VersionMismatch, e.body.message)
-                    .hint(restore_steps(conn.path(), dir)));
+                    .hint(format!(
+                        "upgrade captain, or restore a backup made by this version (everything after it is lost): {}",
+                        restore_steps(
+                            conn.path().unwrap_or("captain.db"),
+                            &format!("the backup from \"{}\"", dir.display())
+                        )
+                    )));
+            }
+            if let Some(b) = &backup {
+                return Err(migration_failed(&conn, b, from, latest, &e));
             }
             return Err(e);
+        }
+        if let (Some(dir), Some(_)) = (&opts.backups_dir, &backup) {
+            prune_premigrate(dir);
+        }
+        if from < latest {
+            // `capi upgrade` reads the schema version from the file itself, which has it only once
+            // the -wal is written back. A busy reader is no reason not to start.
+            let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
         }
         Ok((Self::with_conn(conn), backup))
     }

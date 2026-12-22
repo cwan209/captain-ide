@@ -7,6 +7,7 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
+use super::same_file;
 use crate::types::SandboxSpec;
 
 /// Top-level entries of the Captain home an agent may never write (worktrees/ is the exception).
@@ -59,7 +60,11 @@ pub fn is_captain_secret(home: &Path, p: &Path) -> bool {
     CAPTAIN_HOME_READ_DENY
         .iter()
         .chain(&CAPTAIN_HOME_READ_DENY_DIRS)
-        .any(|e| p.starts_with(home.join(e)))
+        .any(|e| same_file::is_in(p, &home.join(e)))
+        || same_file::is_other_name_below(
+            p,
+            CAPTAIN_HOME_READ_DENY_DIRS.map(|d| home.join(d)).to_vec(),
+        )
 }
 
 /// Files in the person's home that would run code or change Claude for everyone if written.

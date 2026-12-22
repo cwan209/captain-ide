@@ -34,9 +34,9 @@ enum Msg {
     /// The seq of the last change of one commit, and its changes.
     Observed(i64, Vec<Observed>),
     Polled,
-    TurnEnded {
+    PrOpened {
         run_id: String,
-        text: String,
+        url: String,
     },
 }
 
@@ -120,8 +120,8 @@ impl SubscriptionsDomain {
                     tracing::warn!(error = %err, "retiring stale PR asks failed");
                 }
             }
-            Msg::TurnEnded { run_id, text } => {
-                if let Err(err) = self.links.on_turn_ended(&run_id, &text) {
+            Msg::PrOpened { run_id, url } => {
+                if let Err(err) = self.links.on_opened(&run_id, &url) {
                     tracing::warn!(error = %err, "PR auto-attach failed");
                 }
             }
@@ -178,15 +178,15 @@ impl Domain for SubscriptionsDomain {
         let on_polled = bus.on(move |_: &SourcePolled| {
             let _ = t.send(Msg::Polled);
         });
-        let on_turn = bus.on(move |m: &AgentEventMsg| {
-            if let AgentEvent::TurnEnded {
-                last_message: Some(text),
+        let on_opened = bus.on(move |m: &AgentEventMsg| {
+            if let AgentEvent::ToolCall {
+                opened_pr: Some(url),
                 ..
             } = &m.event
             {
-                let _ = tx.send(Msg::TurnEnded {
+                let _ = tx.send(Msg::PrOpened {
                     run_id: m.run_id.clone(),
-                    text: text.clone(),
+                    url: url.clone(),
                 });
             }
         });
@@ -205,7 +205,7 @@ impl Domain for SubscriptionsDomain {
             }
         });
         let mut r = self.running.lock().unwrap_or_else(PoisonError::into_inner);
-        r.subs = vec![on_events, on_polled, on_turn];
+        r.subs = vec![on_events, on_polled, on_opened];
         r.tasks = vec![worker, escalator];
         drop(r);
         Box::pin(async { Ok(()) })
