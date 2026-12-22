@@ -72,6 +72,7 @@ mod pages {
         new_task(&mut cx, &mut run);
         connectors(&mut cx, &mut run);
         home(&mut cx, &mut run);
+        archive(&mut cx, &mut run);
         problems(&mut cx, &mut run);
 
         let failures = compare_all(&run.shots, &run.out);
@@ -148,6 +149,14 @@ mod pages {
         run.label(cx, "id:problem-0", "右边的卡片看不出要我做什么");
     }
 
+    /// The archive with one row's question open.
+    fn archive(cx: &mut HeadlessAppContext, run: &mut Run) {
+        run.go(cx, Route::Archive);
+        run.line(cx, "click id:delete-t_old2");
+        run.find(cx, "id:armed-t_old2");
+        run.shot(cx, "l-01-archive");
+    }
+
     fn home_data() -> Data {
         let node = |id: &str, parent: Option<&str>, title: &str, state: &str| Node {
             id: id.into(),
@@ -217,6 +226,21 @@ mod pages {
                 "authorizeUrl": "https://auth.example.com/authorize?client_id=captain&state=x",
                 "expiresAt": "2026-12-20T05:00:00Z",
             }),
+            "task.tree" => {
+                let old = |id: &str, parent: Option<&str>, title: &str, at: &str, usd: f64| {
+                    json!({"id": id, "title": title, "parentId": parent, "displayState": "done",
+                        "archivedAt": at, "badges": {"costUsd": usd}})
+                };
+                // Another year, so the date does not depend on the day the test runs.
+                json!({"deps": [], "nodes": [
+                    old("t_old1", None, "清理旧的 worktree", "2025-12-20T04:00:00Z", 0.41),
+                    old("t_kid1", Some("t_old1"), "列出没人用的目录", "2025-12-20T04:00:00Z", 0.),
+                    old("t_old2", None, "试一下新的图表库", "2025-12-18T04:00:00Z", 1.12),
+                    old("t_old3", None, "修 README 里的死链接", "2025-12-16T04:00:00Z", 0.06),
+                ]})
+            }
+            "task.delete" => json!({"tasks": 1, "runs": 5, "bytesFreed": 0, "dirtyWorktrees": [],
+                "unmergedBranches": ["b"], "openPrs": [], "repo": "/w/captain-ide"}),
             _ => json!({}),
         }
     }
