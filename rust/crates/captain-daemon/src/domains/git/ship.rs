@@ -32,6 +32,7 @@ use crate::runtime::Runtime;
 use crate::store::Store;
 use units::Base;
 
+mod cards;
 mod landing;
 mod open_pr;
 mod stack;
@@ -424,6 +425,7 @@ impl Domain for ShipTrees {
         let me = Arc::clone(&self);
         let sub = self.rt.bus.on(move |c: &Committed| me.on_committed(c));
         *self.sub.lock().unwrap_or_else(PoisonError::into_inner) = Some(sub);
+        self.watch_cards();
         let pending = self.saved.load();
         if !pending.is_empty() {
             tokio::spawn(Arc::clone(&self).finish_landings(pending.into_keys().collect()));

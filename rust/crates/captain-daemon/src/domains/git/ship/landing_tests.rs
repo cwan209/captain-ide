@@ -248,6 +248,36 @@ async fn a_dirty_main_checkout_is_left_alone_and_the_branch_too() {
     assert!(s.asks()[0].contains("has uncommitted changes"));
 }
 
+#[tokio::test]
+async fn a_card_closes_once_the_person_merged_the_work_or_the_task_is_open_again() {
+    let s = Setup::new();
+    let a = s.work("a", "a.txt", "a\n").await;
+    let b = s.work("b", "b.txt", "b\n").await;
+    std::fs::write(s.ws.join("README.md"), "mine\n").unwrap();
+    s.pass(&a).await;
+    s.pass(&b).await;
+    let open = || {
+        let p = AskListParams {
+            state: Some(captain_core::AskState::Open),
+            ..AskListParams::default()
+        };
+        let asks = s.st.query(|c| c.ask_list(&p)).unwrap().items;
+        asks.into_iter()
+            .filter_map(|x| x.task_id)
+            .collect::<Vec<_>>()
+    };
+    s.ship.close_settled_cards().await.unwrap();
+    assert_eq!(open().len(), 2);
+    let branch = format!("captain/{}", a.id);
+    sh_git(&s.ws, &["stash", "-q"]);
+    sh_git(&s.ws, &["merge", "-q", "--no-edit", &branch]);
+    s.ship.close_settled_cards().await.unwrap();
+    assert_eq!(open(), std::slice::from_ref(&b.id));
+    set_intent(&s.st, &b.id, TaskIntent::Todo);
+    s.ship.close_settled_cards().await.unwrap();
+    assert!(open().is_empty());
+}
+
 /// A daemon stopped while a tree waited for its turn or ran its commands: nothing else would ever
 /// land it.
 #[tokio::test]
