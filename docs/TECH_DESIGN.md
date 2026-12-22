@@ -875,6 +875,8 @@ CREATE VIRTUAL TABLE wiki_fts USING fts5(title, body, content='wiki_pages');
   3. `cp ~/.captain/backups/captain-<时间>.db ~/.captain/captain.db`。
   4. 启动 daemon（`capi daemon start`）。它按正常启动走：备份比当前版本旧就先做迁移前备份再迁移；对账把备份里还在跑的 run 标成 `interrupted`。
   降级时 daemon 因 schema 更新而拒绝启动，错误提示里直接给出备份目录和上面的完整步骤（安装包里没有本文档），恢复一份 `premigrate` 备份即可。
+  `captain.db` 不见了或是空文件、而 `backups/` 里有备份时，daemon 也拒绝启动并给出同样的步骤：当成新安装启动的话，
+  一周的每日备份就会用空库挤掉所有好的备份。想从头开始就先把 `backups/` 移走。
   daemon 正常退出时最后做 `wal_checkpoint(TRUNCATE)` 并关闭数据库，所以停下后单独的 `captain.db` 就是完整的；
   被强杀或崩溃时不是，复制时三个文件要一起。
 

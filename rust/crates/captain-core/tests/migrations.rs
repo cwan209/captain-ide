@@ -242,6 +242,38 @@ fn retried_failing_migrations_keep_the_older_backups() {
 }
 
 #[test]
+fn a_lost_database_with_backups_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("captain.db");
+    let backups = dir.path().join("backups");
+    let opts = OpenOptions {
+        backups_dir: Some(backups.clone()),
+        ..OpenOptions::default()
+    };
+    // A new install: nothing there at all.
+    let (core, _) = Core::open(&path, &opts).unwrap();
+    let (backup, _) = core
+        .backup(&backups, "2026-12-22T00:00:00.000Z", None)
+        .unwrap();
+    core.close().unwrap();
+
+    let refused = || {
+        let e = Core::open(&path, &opts).unwrap_err();
+        let hint = e.body.hint.unwrap();
+        assert!(hint.contains(backup.path.to_str().unwrap()), "{hint}");
+        assert!(hint.contains("captain.db-wal"), "{hint}");
+    };
+    fs::remove_file(&path).unwrap();
+    refused();
+    assert!(!path.exists());
+    fs::write(&path, b"").unwrap();
+    refused();
+
+    fs::copy(&backup.path, &path).unwrap();
+    Core::open(&path, &opts).unwrap();
+}
+
+#[test]
 fn database_files_are_private() {
     use std::os::unix::fs::PermissionsExt as _;
     let dir = tempfile::tempdir().unwrap();
