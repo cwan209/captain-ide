@@ -2123,6 +2123,8 @@ capi watch list --task t_9c1d --json
   `CAPTAIN_COALESCE_S`（60）、`CAPTAIN_WAKE_MIN_INTERVAL_S`（300）。投递时 run 已结束 → 转成 ask（M3 再做 resume）。
 - 连续 3 次轮询失败 → `error`，只发一条 ask；之后按指数退避（最长 1 小时）继续重试。手动 `capi source poll` 的失败直接报错，不计数。
 - agent 只能订阅自己的任务（worker 本任务、leader 子树），不能建全局订阅。
+- 重启不丢消息（Rust，`subscriptions/outbox.rs`）：等着投递的消息和「事件处理到第几条」存在 `$CAPTAIN_HOME/source-news.json`。
+  启动时补处理已记录但没路由的变化，再投递没发出去的消息，发出后删掉。run 正在排队、启动中或被人接管时，消息留在这里等，不进 run 的内存队列。
 
 **实现说明（M3 #105 第一部分，`subscriptions/prLinks.ts`）**：
 - PR 自动挂接：github-pr 的变化带上 `headRef`；head 分支是 `captain/<task>` 的 PR 自动挂到该任务；agent 一轮结束时的最后一条
