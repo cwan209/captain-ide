@@ -28,6 +28,7 @@ use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::git::Worktrees;
 use crate::domains::git::worktrees::TaskPlace;
+use crate::domains::tasks::input::check_model;
 use crate::domains::verify::verifier_model;
 use crate::run_control::{RunChanged, StartRunRequest, StopOptions, git_writes, short_id};
 use crate::runtime::Runtime;
@@ -681,6 +682,7 @@ impl Domain for PlanCheck {
                         "plan.check has no dry run: it starts a reviewer",
                     ));
                 }
+                p.model.as_deref().map_or(Ok(()), check_model)?;
                 me.check(&p.id, p.model, &call.caller.actor).await
             }
         })?;

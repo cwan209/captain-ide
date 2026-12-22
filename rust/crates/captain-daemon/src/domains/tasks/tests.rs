@@ -604,3 +604,43 @@ async fn a_deadlock_refusal_names_tasks_by_title() {
         assert!(!e.message.contains(id.as_str().unwrap()), "{}", e.message);
     }
 }
+
+/// Exploratory testing 12/22 (X5, X8, X9, X11, X12): each of these was taken, and failed later or
+/// broke a terminal.
+#[tokio::test]
+async fn what_could_not_run_is_refused_when_it_is_set() {
+    let h = Harness::new(true).await;
+    let t = h
+        .ok(
+            "task.create",
+            json!({"title": "\u{1b}[31mfix\u{7}\nlogin ", "brief": "b"}),
+        )
+        .await["task"]
+        .clone();
+    assert_eq!(t["title"], "fix login");
+    let long = "x".repeat(100_000);
+    for (bad, says) in [
+        (json!({"title": " \u{200b}"}), "a task needs a title"),
+        (json!({"model": "sonet"}), "did you mean sonnet?"),
+        (json!({"model": ""}), "a model is one word"),
+        (json!({"effort": "banana"}), "there is no effort"),
+        (json!({"brief": long.clone() + "x"}), "too long to start"),
+        // Alone it fits; with the brief the task already has it does not.
+        (json!({"acceptance": long}), "too long to start"),
+    ] {
+        let set = json!({"id": t["id"], "expectVersion": t["version"], "patch": bad});
+        let e = h.user("task.update", set).await.unwrap_err();
+        assert_eq!(e.code, ErrorCode::Validation);
+        assert!(e.message.contains(says), "{}", e.message);
+        assert!(e.hint.is_some());
+        let mut new = json!({"title": "n", "brief": "b"});
+        new.as_object_mut()
+            .unwrap()
+            .extend(bad.as_object().unwrap().clone());
+        let e = h.user("task.create", new).await.unwrap_err();
+        assert!(e.message.contains(says), "{}", e.message);
+    }
+    let set = json!({"id": t["id"], "expectVersion": t["version"],
+        "patch": {"model": "gpt-9", "effort": "max"}});
+    assert_eq!(h.ok("task.update", set).await["task"]["model"], "gpt-9");
+}
