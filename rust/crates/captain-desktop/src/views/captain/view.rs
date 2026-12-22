@@ -20,6 +20,7 @@ use super::attach;
 use super::bubbles::{self, OnLink, Thinking};
 use super::chat::{self, Line, Sent, Who};
 use super::mode::{self, Switch};
+use super::quote::{self, QuoteBar};
 use super::recall::{self, OnRecall};
 use super::rich;
 use super::run_block::{OnRun, Run};
@@ -44,6 +45,8 @@ pub struct CaptainPanel {
     input: Entity<TextareaState>,
     /// The images that go with the message being written.
     tray: Entity<Tray>,
+    /// The message quoted above it.
+    quote: Entity<QuoteBar>,
     pub wide: bool,
     /// The real terminal instead of the conversation.
     terminal: bool,
@@ -137,6 +140,7 @@ impl CaptainPanel {
             pane: None,
             input,
             tray,
+            quote: cx.new(|_| QuoteBar::default()),
             wide: false,
             terminal: false,
             chat: Vec::new(),
@@ -324,6 +328,7 @@ impl CaptainPanel {
                 &shown,
                 thinking.as_ref(),
                 &back,
+                &quote::on_quote(&self.quote, &self.input),
                 &self.on_run,
                 &self.on_link,
                 cx,
@@ -513,6 +518,7 @@ impl CaptainPanel {
 
     /// A message back in the box, its images too.
     fn put_back(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let message = self.quote.update(cx, |q, cx| q.put_back(message, cx));
         let text = self.tray.update(cx, |t, cx| t.put_back(message, cx));
         self.input.update(cx, |s, cx| {
             let value = recall::back_in_box(&text, &s.value());
@@ -533,6 +539,7 @@ impl CaptainPanel {
         if text.is_empty() {
             return;
         }
+        let text = self.quote.update(cx, |q, cx| q.take(&text, cx));
         // A live Captain gets the words in its terminal; with none, captain.send starts one.
         let d = self.store.read(cx).data();
         let (method, params) = trust::route(d, captain_run(d), &text);
@@ -628,6 +635,7 @@ impl CaptainPanel {
                     .test_support()
                     .aria_label(t!("跟 Captain 说", "Talk to Captain"))
                     .p_2()
+                    .child(self.quote.clone())
                     .child(self.tray.clone())
                     .child(
                         h_flex()

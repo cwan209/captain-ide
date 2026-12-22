@@ -20,7 +20,7 @@ pub(super) fn apply(
         Req::List { task } => match result {
             Ok(v) => s.set_list(task, TrialState::list_of(&v)),
             Err(e) => {
-                s.list_failed(e.body.message);
+                s.list_failed(crate::views::problem::reason(&e));
                 Vec::new()
             }
         },
@@ -84,7 +84,7 @@ pub(super) fn apply(
                 s.after_write()
             }
             Err(e) => {
-                s.notice = Some(Notice::Error(e.body.message));
+                s.notice = Some(Notice::Error(crate::views::problem::reason(&e)));
                 Vec::new()
             }
         },
@@ -106,7 +106,7 @@ fn diff(
     };
     match (path, result) {
         (Some(p), r) => {
-            d.part(p, r.as_ref().map_err(|e| e.body.message.clone()));
+            d.part(p, r.as_ref().map_err(crate::views::problem::reason));
             Vec::new()
         }
         (None, Ok(v)) => {
@@ -129,7 +129,7 @@ fn diff(
             state.notice = Some(Notice::Error(tf!(
                 "看不了 diff：{}",
                 "Cannot show the diff: {}",
-                e.body.message
+                crate::views::problem::reason(&e)
             )));
             Vec::new()
         }

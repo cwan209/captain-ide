@@ -149,7 +149,7 @@ impl ReportTab {
                 }
                 t.report = Some(match result {
                     Ok(v) => Report::parse(&v),
-                    Err(e) => Err(e.body.message),
+                    Err(e) => Err(crate::views::problem::reason(&e)),
                 });
                 if std::mem::take(&mut t.due) {
                     t.changed(cx);
