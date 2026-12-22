@@ -20,6 +20,7 @@ use super::leader_guide::leader_brief;
 use super::stuck::{clear_start_failure, raise_start_failure, start_blocked};
 use super::unsplit::left_before_split;
 use crate::domains::runs::ended_for_restart;
+use crate::domains::runs::service::overtaken;
 use crate::domains::text::utf16_prefix;
 use crate::domains::verify::Verify;
 use crate::run_control::{StartRunRequest, StopOptions, short_id};
@@ -630,6 +631,8 @@ impl Leaders {
         let started = self.start_inner(root, extra).await;
         match started {
             Ok(()) => true,
+            // The person finished or paused the task meanwhile.
+            Err(err) if overtaken(&err) => false,
             Err(err) => {
                 self.lock()
                     .failed

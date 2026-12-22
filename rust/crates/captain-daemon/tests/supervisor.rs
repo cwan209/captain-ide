@@ -279,3 +279,39 @@ async fn pty_run_types_at_its_prompt_and_answers_terminal_queries() {
     let log = std::fs::read_to_string(dir.path().join("r_1/output.log")).unwrap();
     assert!(log.contains("got:hello"), "{log}");
 }
+
+/// Exploratory test D15 (12/22): the start queue let an agent out while the daemon was stopping; it
+/// was in no list of what to end, and the daemon waited for it for good.
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_outlives_a_stop_that_overlaps_its_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let (sup, _) = supervisor(dir.path());
+    let pids = dir.path().join("pids");
+    let script = format!("echo $$ >> {}; exec sleep 60", pids.display());
+    let starts: Vec<_> = (0..24u64)
+        .map(|n| {
+            let (sup, plan) = (sup.clone(), plan(&script, &format!("s{n}")));
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(n * 2)).await;
+                sup.start(&format!("r{n}"), &plan).await.is_ok()
+            })
+        })
+        .collect();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    sup.stop_all().await;
+    let mut started = 0;
+    for s in starts {
+        started += usize::from(s.await.unwrap());
+    }
+    assert!(started < 24, "the stop came too late to overlap");
+    assert!(sup.start("late", &plan(&script, "late")).await.is_err());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    for pid in std::fs::read_to_string(&pids).unwrap_or_default().lines() {
+        let alive = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", pid])
+            .output()
+            .unwrap();
+        let stat = String::from_utf8_lossy(&alive.stdout).trim().to_owned();
+        assert!(stat.is_empty() || stat.starts_with('Z'), "{pid} is {stat}");
+    }
+}

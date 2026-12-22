@@ -182,6 +182,7 @@ impl Runs {
             .cloned()
             .ok_or_else(|| validation(format!("unknown adapter {adapter_id}")))?;
 
+        let halted = self.halted_above(&req)?;
         let mut session_ref = uuid_v4();
         let mut cwd = req.cwd.clone();
         if let Some(resume) = &req.resume {
@@ -236,6 +237,7 @@ impl Runs {
                 trial: req.trial.clone(),
             },
             actor,
+            halted.as_ref(),
         )?;
         if req.follow_up {
             lock(&self.st).follow_ups.insert(id.clone());
@@ -399,6 +401,11 @@ impl Runs {
             ..
         } = p;
         let id = run.id.clone();
+        // Stopped while it waited for the gate or its worktree (exploratory test D12, 12/22):
+        // `stop_run` found no process to end, so none may start.
+        if self.get(&id)?.state != RunState::Queued {
+            return self.never_launched(&id);
+        }
         if let Some(task) = &task_id {
             self.trust_tree(task, &plan).await;
         }
@@ -410,6 +417,11 @@ impl Runs {
                     self.sup.set_direct_input(&id, true);
                 }
                 r
+            }
+            // The row stays queued, for the next daemon.
+            Err(e) if self.rt.shutdown.is_cancelled() => {
+                self.started(&id, false);
+                return Err(e);
             }
             Err(e) => {
                 self.started(&id, false);
@@ -451,7 +463,7 @@ impl Runs {
                 return self.get(&id);
             }
         };
-        let started = self.store.command_as("system", |c, ctx| {
+        let started = match self.store.command_as("system", |c, ctx| {
             c.run_started(
                 ctx,
                 &StartedParams {
@@ -465,7 +477,10 @@ impl Runs {
                     session_ref: Some(session_ref),
                 },
             )
-        })?;
+        }) {
+            Ok(s) => s,
+            Err(e) => return self.end_unwanted(&id, &e).await,
+        };
         self.changed(&started.run);
         let early = lock(&self.st).early_exits.remove(&id);
         if let Some(info) = early {
@@ -479,6 +494,38 @@ impl Runs {
             self.spawn_flush(&id);
         }
         self.get(&id)
+    }
+
+    /// The run was stopped while its process was being spawned: its row can't go on, so the
+    /// process must not either. It would work on unseen, its cost uncounted.
+    async fn end_unwanted(&self, id: &str, why: &CaptainError) -> Result<Run, CaptainError> {
+        tracing::info!(run_id = id, error = %why, "stopped while starting; ending its process");
+        let force = supervisor::StopOptions {
+            force: true,
+            ..supervisor::StopOptions::default()
+        };
+        self.sup.stop(id, force).await;
+        self.transition(
+            id,
+            RunState::Killed,
+            Confidence::Certain,
+            "spawn_failed",
+            None,
+        );
+        self.never_launched(id)
+    }
+
+    /// A run stopped before it had a process: the next in the queue may go, and nothing of it is
+    /// kept.
+    fn never_launched(&self, id: &str) -> Result<Run, CaptainError> {
+        self.started(id, false);
+        let mut st = lock(&self.st);
+        st.plans.remove(id);
+        st.requests.remove(id);
+        st.queued.remove(id);
+        st.early_exits.remove(id);
+        drop(st);
+        self.get(id)
     }
 
     /// Wait for the previous start, then hold the gate until this run is done starting.

@@ -22,6 +22,8 @@ impl Runs {
 
     /// Daemon shutdown: every run goes, but as a crash would take it (§7.5, #246).
     pub async fn stop_for_shutdown(&self) {
+        // First, so that a run let out of the start queue now is not missed below.
+        self.sup.close();
         lock(&self.st).shutdown_stops.extend(self.sup.active());
         self.sup.stop_all().await;
     }
