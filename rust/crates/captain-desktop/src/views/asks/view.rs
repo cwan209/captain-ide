@@ -285,7 +285,8 @@ impl Cards {
         let Some(t) = self.typing.take() else {
             return;
         };
-        if let Some(send) = card::submit(&t.ask_id, t.kind, text) {
+        let send = card::submit(self.store.read(cx).data(), &t.ask_id, t.kind, text);
+        if let Some(send) = send {
             self.send(send, None, cx);
         }
         cx.notify();
@@ -296,8 +297,16 @@ impl Cards {
         cx.notify();
     }
 
-    /// One of a card's buttons; its key shows on hover, not in the label (Luke 12/21).
-    fn button(c: &Card, i: usize, b: &card::Button, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// One of a card's buttons; its key shows on hover, not in the label (Luke 12/21). Not while
+    /// the person types an answer under the card: the keys go to the box then, and the tip of the
+    /// button just pressed covered the box's placeholder (Mac mini 12/22).
+    fn button(
+        c: &Card,
+        i: usize,
+        b: &card::Button,
+        tips: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let id = &c.ask_id;
         let (card, act) = (c.clone(), b.act.clone());
         let key = b.key.to_ascii_uppercase();
@@ -324,27 +333,38 @@ impl Cards {
                 key.to_string(),
             )
         };
-        parts::with_keys(
-            SharedString::from(format!("ask-{id}-{i}-keys")),
-            parts::secondary(
-                SharedString::from(format!("ask-{id}-{i}")),
-                b.label.clone(),
-                cx,
-            )
-            .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
-                // The second half of a double click: the card it was meant for may be gone and the
-                // next one's button under the pointer.
-                if ev.click_count() > 1 {
-                    return;
-                }
-                this.act(&card, &act, window, cx);
-            })),
-            tip,
-            Kbd::label(cap),
+        let button = parts::secondary(
+            SharedString::from(format!("ask-{id}-{i}")),
+            b.label.clone(),
+            cx,
         )
+        .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+            // The second half of a double click: the card it was meant for may be gone and the
+            // next one's button under the pointer.
+            if ev.click_count() > 1 {
+                return;
+            }
+            this.act(&card, &act, window, cx);
+        }));
+        let keys = SharedString::from(format!("ask-{id}-{i}-keys"));
+        if tips {
+            parts::with_keys(keys, button, tip, Kbd::label(cap))
+        } else {
+            div().id(keys).flex_none().child(button)
+        }
     }
 
     /// `current` marks the card the keys act on, while the cards have the keys (`keys`).
+    /// A card's buttons, without key tips while the person types an answer under it.
+    fn buttons(&self, c: &Card, cx: &mut Context<Self>) -> Div {
+        let tips = self.typing.as_ref().is_none_or(|t| t.ask_id != c.ask_id);
+        let mut buttons = h_flex().flex_wrap().gap_2().pt_1();
+        for (i, b) in c.buttons.iter().enumerate() {
+            buttons = buttons.child(Self::button(c, i, b, tips, cx));
+        }
+        buttons
+    }
+
     fn card_element(
         &self,
         c: &Card,
@@ -371,10 +391,7 @@ impl Cards {
             }
             cx.notify();
         });
-        let mut buttons = h_flex().flex_wrap().gap_2().pt_1();
-        for (i, b) in c.buttons.iter().enumerate() {
-            buttons = buttons.child(Self::button(c, i, b, cx));
-        }
+        let buttons = self.buttons(c, cx);
         let typing = self.typing.as_ref().filter(|t| t.ask_id == id).map(|t| {
             h_flex()
                 .gap_2()

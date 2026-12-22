@@ -1,9 +1,9 @@
 //! The app around the frame: native menus (the Edit menu makes ⌘C/⌘V/⌘Z work in every text
-//! field, as macOS users expect), ⌘N, ⌘K, ⌘J, quit, the 显示 menu (dark, light or follow macOS), the
+//! field, as macOS users expect), ⌘N, ⌘K, ⌘J, ⇧⌘R, quit, the 显示 menu (dark, light or follow macOS), the
 //! 语言 menu (Chinese, English or follow macOS), and the window keeping its place between runs.
 
 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
-use gpui_kit::{App, KeyBinding, Menu, MenuItem, OsAction, actions};
+use gpui_kit::{App, KeyBinding, Menu, MenuItem, OsAction, Window, actions};
 
 use crate::t;
 use crate::ui::appearance::{self, Appearance};
@@ -20,6 +20,7 @@ actions!(
         Settings,
         SwitchTerminal,
         Quit,
+        ReportProblem,
         DarkMode,
         LightMode,
         SystemMode,
@@ -30,9 +31,16 @@ actions!(
 );
 
 #[cfg(target_os = "macos")]
-pub const KEYS: [&str; 5] = ["cmd-n", "cmd-k", "cmd-q", "cmd-,", "cmd-j"];
+pub const KEYS: [&str; 6] = ["cmd-n", "cmd-k", "cmd-q", "cmd-,", "cmd-j", "cmd-shift-r"];
 #[cfg(not(target_os = "macos"))]
-pub const KEYS: [&str; 5] = ["ctrl-n", "ctrl-k", "ctrl-q", "ctrl-,", "ctrl-j"];
+pub const KEYS: [&str; 6] = [
+    "ctrl-n",
+    "ctrl-k",
+    "ctrl-q",
+    "ctrl-,",
+    "ctrl-j",
+    "ctrl-shift-r",
+];
 
 /// Menus, app-level keys and their handlers. Call after `nav::install`.
 pub fn install(cx: &mut App) {
@@ -42,6 +50,7 @@ pub fn install(cx: &mut App) {
         KeyBinding::new(KEYS[2], Quit, None),
         KeyBinding::new(KEYS[3], Settings, None),
         KeyBinding::new(KEYS[4], SwitchTerminal, None),
+        KeyBinding::new(KEYS[5], ReportProblem, None),
     ]);
     cx.on_action(|_: &NewTask, cx| nav::go(Route::NewTask, cx));
     cx.on_action(|_: &Settings, cx| nav::go(Route::Settings, cx));
@@ -53,16 +62,20 @@ pub fn install(cx: &mut App) {
     cx.on_action(|_: &Chinese, cx| speak(Language::Chinese, cx));
     cx.on_action(|_: &English, cx| speak(Language::English, cx));
     cx.on_action(|_: &SystemLanguage, cx| speak(Language::System, cx));
-    cx.on_action(|_: &Search, cx| {
-        // The front window; the first one when none is active (headless tests, a just-opened app).
-        if let Some(handle) = cx.active_window().or_else(|| cx.windows().first().copied()) {
-            // Deferred: the key that fired this is still being handled inside that window.
-            cx.defer(move |cx| {
-                let _ = handle.update(cx, |_, window, cx| super::palette::open(window, cx));
-            });
-        }
-    });
+    cx.on_action(|_: &Search, cx| in_window(cx, super::palette::open));
+    cx.on_action(|_: &ReportProblem, cx| in_window(cx, crate::views::problems::compose::open));
     set_menus(cx);
+}
+
+/// Runs `f` in the front window; the first one when none is active (headless tests, a just-opened
+/// app).
+fn in_window(cx: &mut App, f: fn(&mut Window, &mut App)) {
+    if let Some(handle) = cx.active_window().or_else(|| cx.windows().first().copied()) {
+        // Deferred: the key that fired this is still being handled inside that window.
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| f(window, cx));
+        });
+    }
 }
 
 fn choose(a: Appearance, cx: &mut App) {
@@ -83,6 +96,7 @@ fn set_menus(cx: &mut App) {
     cx.set_menus([
         Menu::new("Captain").items([
             MenuItem::action(t!("设置…", "Settings…"), Settings),
+            MenuItem::action(t!("报告问题…", "Report a Problem…"), ReportProblem),
             MenuItem::separator(),
             MenuItem::action(t!("退出 Captain", "Quit Captain"), Quit),
         ]),

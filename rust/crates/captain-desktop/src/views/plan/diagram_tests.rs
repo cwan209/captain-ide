@@ -107,10 +107,10 @@ fn a_block_that_does_not_parse_stays_code(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_wheel_scrolls_the_page_and_a_sideways_swipe_only_the_diagram(cx: &mut TestAppContext) {
     let (handle, page, _) = open(cx);
-    let chain: Vec<String> = (0..14)
-        .map(|i| format!("n{i}[第 {i} 步处理请求]"))
+    let row: Vec<String> = (0..14)
+        .map(|i| format!("a --> n{i}[第 {i} 步处理请求]"))
         .collect();
-    let wide = format!("```mermaid\nflowchart LR\n{}\n```", chain.join(" --> "));
+    let wide = format!("```mermaid\nflowchart TD\n{}\n```", row.join("\n"));
     let tail = "\n\n后面还有很多段落。".repeat(40);
     let mut d = plan();
     if let Some(doc) = d.doc.as_mut() {

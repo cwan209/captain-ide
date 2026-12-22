@@ -4,7 +4,7 @@
 //! matches the TS daemon, so the daemon keeps it and the clients word it in Chinese, with what the
 //! person can do here. An ask this file does not know shows as written.
 
-use crate::store::model::{Ask, Data};
+use crate::store::model::{Ask, Data, WORKER_BLOCKED};
 use crate::{t, tf};
 
 /// The tail a person's note follows in a plan review body (`NOTE_MARK` in `plans/reviews.rs`).
@@ -28,10 +28,6 @@ pub fn voided(d: &Data, id: &str) -> bool {
         .any(|a| a.task_id.as_deref() == Some(id) && is_void(a))
 }
 
-/// The worker-handover ask (`scheduler/worker_handover.rs`, #623).
-const HANDOVER: &str = " ended its turn twice without handing the task over or asking anything.";
-/// The same ask when the worker set its task blocked itself.
-const BLOCKED: &str = " set the task blocked: it could not finish it.";
 const LAST_WORDS: &str = "Its last words:\n";
 const DECIDE: &str = "\nDecide: ";
 
@@ -39,13 +35,25 @@ const DECIDE: &str = "\nDecide: ";
 /// its task blocked.
 #[must_use]
 pub fn is_handover(a: &Ask) -> bool {
-    a.body.contains(HANDOVER) || is_blocked(a)
+    a.worker_stopped()
 }
 
 /// True for the ask a worker leaves when it set its task blocked.
 #[must_use]
 pub fn is_blocked(a: &Ask) -> bool {
-    a.body.contains(BLOCKED)
+    a.body.contains(WORKER_BLOCKED)
+}
+
+/// What a stopped worker said last, between the daemon's frame and its `capi` advice (ids and
+/// commands are for agents).
+#[must_use]
+pub fn last_words(a: &Ask) -> &str {
+    a.body
+        .split_once(LAST_WORDS)
+        .map_or("", |(_, rest)| {
+            rest.rsplit_once(DECIDE).map_or(rest, |(l, _)| l)
+        })
+        .trim()
 }
 
 /// The body in the person's words, or `None` to show it as written.
@@ -53,15 +61,8 @@ pub fn is_blocked(a: &Ask) -> bool {
 pub fn person_text(a: &Ask) -> Option<String> {
     let b = a.body.as_str();
     if is_handover(a) {
-        // Its last words, between the daemon's frame and its `capi` advice (ids and commands are
-        // for agents).
-        let last = b
-            .split_once(LAST_WORDS)
-            .map_or("", |(_, rest)| {
-                rest.rsplit_once(DECIDE).map_or(rest, |(l, _)| l)
-            })
-            .trim();
-        if b.contains(BLOCKED) {
+        let last = last_words(a);
+        if is_blocked(a) {
             return Some(tf!(
                 "任务没完成，worker 卡住了。它说：\n{last}\n\n告诉它怎么继续就「回复它」（A）；这样就够了就「交给验收」（V）；不要它了就「停止」（S）。",
                 "Not done: the worker is blocked. It says:\n{last}\n\nTo tell it how to go on, “Reply” (A); if this is enough, “Hand to verify” (V); if you don't want it, “Stop” (S)."
