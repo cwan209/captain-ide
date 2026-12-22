@@ -15,6 +15,12 @@ impl Scheduler {
         self.config.enabled
     }
 
+    /// Whether it is starting agents right now. It does so one after another, and a checkout or an
+    /// install takes minutes: the others wait their turn.
+    pub(super) fn is_starting(&self) -> bool {
+        self.passing.try_lock().is_err()
+    }
+
     /// Workers that may still start now.
     pub(super) fn free_slots(&self, active: &[RunRecord]) -> usize {
         let workers = active

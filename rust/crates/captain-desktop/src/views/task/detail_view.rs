@@ -51,7 +51,7 @@ pub struct DetailPanel {
     done_open: bool,
     /// Shown under the verdict line; `None` = folded.
     verdicts: Option<Verdicts>,
-    /// What the task was reopened for, and the history events it was read at.
+    /// What the person asked for later, and the history events it was read at.
     requests: String,
     requests_at: Option<u64>,
     /// The store's `connects` when the detail was last set.
@@ -348,11 +348,11 @@ impl DetailPanel {
         ))
     }
 
-    /// The brief, the done-when, and what it was reopened for.
+    /// The brief, the done-when, and what the person asked for after that.
     fn sections(&self, x: &Detail, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let asked = t!(
-            "重新打开后的要求（也算完成条件）",
-            "Asked on reopening (counts too)"
+            "你后来的要求（和完成条件不一样时，按这里的算）",
+            "Asked later (wins over the criteria)"
         );
         [
             (

@@ -80,9 +80,19 @@ fn excerpt(text: &str) -> Option<String> {
 /// A line without the marks that make it a heading, a quote or a list item.
 fn clean(line: &str) -> String {
     let line = line.trim_start_matches(['#', '>', ' ']);
+    if let Some(row) = line.strip_prefix('|') {
+        return cells(row);
+    }
     let bullet = ["- ", "* ", "+ "].iter().find_map(|b| line.strip_prefix(b));
     // A link to an image, not the image again.
     bullet.unwrap_or(line).replace("![", "[")
+}
+
+/// A table's row as words; the line under its header has none.
+fn cells(row: &str) -> String {
+    let cells = row.trim_end_matches('|').split('|').map(str::trim);
+    let said = |c: &&str| !c.trim_matches(['-', ':']).is_empty();
+    cells.filter(said).collect::<Vec<_>>().join(" · ")
 }
 
 /// Where to cut the line: after [`MAX_CHARS`], before the word or after the link that is there.
@@ -185,10 +195,14 @@ impl QuoteBar {
         message(self.quote.as_deref(), text)
     }
 
-    /// A message back in the box: its quote returns here, the rest to the caller.
+    /// A message back in the box: its quote returns here, the rest to the caller. With another
+    /// quote here already, which belongs to what was written since, it stays in the words.
     pub fn put_back<'a>(&mut self, message: &'a str, cx: &mut Context<Self>) -> &'a str {
         let (quote, rest) = split(message);
         if let Some(q) = quote {
+            if self.quote.as_deref().is_some_and(|here| here != q) {
+                return message;
+            }
             self.quote = Some(q.to_owned());
             cx.notify();
         }
@@ -286,6 +300,10 @@ mod tests {
         assert_eq!(captain("> Captain: old\n\nnew"), "> Captain: new");
         assert_eq!(captain("![a.png](/t/a.png)"), "> Captain: 🖼 a.png");
         assert_eq!(of(Who::You, "```\n```"), None);
+        assert_eq!(
+            captain("| 名称 | 数量 |\n| :--- | ---: |\n| 登录 | 3 |"),
+            "> Captain: 名称 · 数量 登录 · 3"
+        );
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 pub mod approval;
 pub mod context_log;
+mod draft;
 mod gh_read;
 mod input;
 mod jq_read;
@@ -123,14 +124,12 @@ impl Adapter for ClaudeCode {
             return Ok(vec![inbox(format!("{text}\n\n{INBOX_REPLY_NOTE}"))]);
         }
         // The person's words are typed into the terminal, which Claude records as the human's
-        // turn. With a dialog open it is not at a prompt: the inbox still carries the words.
-        Ok(vec![
-            SendAction::Pty {
-                bytes: bracketed_paste(text),
-                require_input_prompt: true,
-            },
-            inbox(text.to_owned()),
-        ])
+        // turn. Never the inbox instead: there Captain took "yes, start" for another session's
+        // word and refused it, even after "it is me" (exploratory test 12/22). They wait instead.
+        Ok(vec![SendAction::Pty {
+            bytes: bracketed_paste(text),
+            require_input_prompt: true,
+        }])
     }
 
     fn interrupt(&self, ctx: &RunContext<'_>) -> Option<SendAction> {
@@ -166,6 +165,14 @@ impl Adapter for ClaudeCode {
 
     fn dismiss_popup(&self, screen: &ScreenProbe) -> Option<&'static str> {
         screen::popup_dismiss_keys(screen)
+    }
+
+    fn draft_aside_keys(&self, screen: &ScreenProbe) -> Option<&'static str> {
+        draft::aside_keys(screen)
+    }
+
+    fn draft_back_keys(&self, screen: &ScreenProbe) -> Option<&'static str> {
+        draft::back_keys(screen)
     }
 
     fn recall_keys(&self) -> Option<crate::types::RecallKeys> {
