@@ -1,16 +1,16 @@
 //! The Captain panel: the conversation with Captain (#601) or, one click away, its real terminal
 //! (its pty takes typing directly, no take-over); an input box under it for whole messages
 //! (Chinese always works there) and a title with its state, model, context and spend. Home shows
-//! it on the right; t!("放大", "Enlarge") gives it the whole page.
+//! it, with the Needs-you cards to its right.
 
 use captain_client::{CallOptions, ClientOptions, Env};
-use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Entity, ExternalPaths, Focusable as _, ScrollEvent, ScrollHandle, SharedString,
-    Subscription, TestSupportExt as _, Window, div, px,
+    AnyElement, Entity, ExternalPaths, FocusHandle, Focusable as _, ScrollEvent, ScrollHandle,
+    SharedString, Subscription, TestSupportExt as _, Window, div, px,
 };
 use serde_json::json;
 use std::sync::Arc;
@@ -20,6 +20,7 @@ use super::attach;
 use super::bubbles::{self, OnLink, Thinking};
 use super::chat::{self, Line, Sent, Who};
 use super::follow;
+use super::input_box;
 use super::links::{self, Links};
 use super::mode::{self, Switch};
 use super::picker::{self, Picker};
@@ -55,7 +56,6 @@ pub struct CaptainPanel {
     quote: Entity<QuoteBar>,
     /// The list `@` opens above the box.
     picker: Entity<Picker>,
-    pub wide: bool,
     /// The real terminal instead of the conversation.
     terminal: bool,
     /// The conversation, each line with its Markdown laid out.
@@ -115,11 +115,11 @@ impl CaptainPanel {
                 ))
         });
         let subs = vec![
-            cx.observe(&store, |this, store, cx| {
+            cx.observe_in(&store, window, |this, store, window, cx| {
                 if chat::reports_working(store.read(cx).data()) {
                     this.sent_at = None;
                 }
-                this.sync_pane(cx);
+                this.sync_terminal(window, cx);
                 this.sync_chat(cx);
                 this.sync_links(cx);
                 cx.notify();
@@ -153,7 +153,6 @@ impl CaptainPanel {
             tray,
             quote: cx.new(|_| QuoteBar::default()),
             picker,
-            wide: false,
             terminal: false,
             chat: Vec::new(),
             chat_at: None,
@@ -192,16 +191,53 @@ impl CaptainPanel {
         }
     }
 
-    /// Shows the terminal or the conversation, ready to type in. With no terminal on screen (no
-    /// Captain running, or the trust card in its place) the input box gets the keys.
+    /// Shows the terminal or the conversation, ready to type in.
     fn show(&mut self, terminal: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.terminal = terminal;
-        let held = trust::trust_ask(self.store.read(cx).data()).is_some();
-        let focus = match &self.pane {
-            Some((_, pane)) if terminal && !held => pane.read(cx).focus_handle().clone(),
-            _ => self.input.read(cx).focus_handle(cx),
-        };
-        window.focus(&focus, cx);
+        self.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Follows Captain's run and keeps the keys on what is on screen: the terminal being typed in
+    /// may go with its run or under the trust card, and the box being typed in goes when the
+    /// terminal comes back.
+    fn sync_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let in_pane = self
+            .pane
+            .as_ref()
+            .is_some_and(|(_, p)| p.read(cx).focus_handle().contains_focused(window, cx));
+        let in_box = self.input.read(cx).focus_handle(cx).is_focused(window);
+        self.sync_pane(cx);
+        let shown = self.shown_pane(cx);
+        if shown.is_some() && in_box && !self.input.read(cx).value().is_empty() {
+            // Half a message: its rest must not go to the terminal.
+            self.terminal = false;
+        } else if in_box || in_pane && !shown.is_some_and(|p| p.contains_focused(window, cx)) {
+            self.focus(window, cx);
+        }
+    }
+
+    /// The terminal when it is on screen and takes typing: not with no Captain running, nor a
+    /// headless one, nor with the trust card in its place.
+    fn shown_pane(&self, cx: &Context<Self>) -> Option<FocusHandle> {
+        let d = self.store.read(cx).data();
+        let headless = d.captain.as_ref().is_some_and(|c| c.mode == "headless");
+        let typable = self.terminal && !headless && trust::trust_ask(d).is_none();
+        let (_, pane) = self.pane.as_ref().filter(|_| typable)?;
+        Some(pane.read(cx).focus_handle().clone())
+    }
+
+    /// The keys go to the terminal when it is on screen, else to the input box.
+    fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let to = self
+            .shown_pane(cx)
+            .unwrap_or_else(|| self.input.read(cx).focus_handle(cx));
+        window.focus(&to, cx);
+    }
+
+    /// A terminal supplied by the owner for `run`: a fake store has no daemon to attach to.
+    pub fn put_pane(&mut self, run: String, pane: Entity<TermPane>, cx: &mut Context<Self>) {
+        self.pane = Some((run, pane));
         cx.notify();
     }
 
@@ -441,6 +477,7 @@ impl CaptainPanel {
         if self.pane.as_ref().map(|(r, _)| r) == run.as_ref() {
             return;
         }
+        self.pane = None;
         // No daemon behind a fake store (tests): no terminal to attach.
         if !self.store.read(cx).is_live() {
             return;
@@ -546,6 +583,12 @@ impl CaptainPanel {
         .detach();
     }
 
+    /// Images wait at the input box, so it comes back if the terminal hid it.
+    fn drop_files(&mut self, files: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+        self.tray.update(cx, |t, cx| t.add_files(files.paths(), cx));
+        self.show(false, window, cx);
+    }
+
     /// A message back in the box, its images too.
     fn put_back(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
         let message = self.quote.update(cx, |q, cx| q.put_back(message, cx));
@@ -556,8 +599,9 @@ impl CaptainPanel {
             s.set_value(picker::content(&value), window, cx);
             // Setting it puts the cursor in front.
             s.set_selections(vec![(end..end, false)], cx);
-            s.focus(window, cx);
         });
+        // Not into a box the terminal has hidden meanwhile.
+        self.focus(window, cx);
     }
 
     /// The input box's message, whole, into Captain's terminal as the person's own words.
@@ -642,14 +686,6 @@ fn markdown(text: &str, known: &Known, cx: &mut Context<CaptainPanel>) -> Entity
     md
 }
 
-fn wide_label(wide: bool) -> &'static str {
-    if wide {
-        t!("缩小", "Shrink")
-    } else {
-        t!("放大", "Enlarge")
-    }
-}
-
 /// `Captain ◐ 在忙`; held at Claude's trust check it says what it waits for instead.
 fn heading(state: State, held: bool) -> String {
     let state = match state {
@@ -659,41 +695,6 @@ fn heading(state: State, held: bool) -> String {
         State::Off => t!("· 未启动", "· Not started"),
     };
     format!("Captain {state}")
-}
-
-impl CaptainPanel {
-    /// The images waiting to go, above the box and the button that adds more.
-    fn input_view(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        div()
-                    .id("captain-input")
-                    .test_support()
-                    .aria_label(t!("跟 Captain 说", "Talk to Captain"))
-                    .p_2()
-                    .child(self.quote.clone())
-                    .child(self.tray.clone())
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .items_end()
-                            .child(Picker::around(
-                                &self.picker,
-                                Textarea::new(&self.input).token(picker::token(&self.store)).on_paste({
-                                    let tray = self.tray.clone();
-                                    move |item, _, cx| tray.update(cx, |t, cx| t.paste(item, cx))
-                                }),
-                            ))
-                            .child(
-                                parts::secondary("captain-image", t!("图片", "Image"), cx)
-                                    .tooltip(t!(
-                                        "加图片：也可以直接 ⌘V 粘贴截图，或把图片拖进来",
-                                        "Add images. You can also paste a screenshot with ⌘V or drop images here"
-                                    ))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.tray.update(cx, |_, cx| Tray::pick(cx));
-                                    })),
-                            ),
-                    )
-    }
 }
 
 impl Render for CaptainPanel {
@@ -740,9 +741,7 @@ impl Render for CaptainPanel {
             .bg(Tone::Surface.hsla(cx))
             .drag_over::<ExternalPaths>(|s, _, _, cx| s.bg(Tone::Series(0).hsla(cx).opacity(0.12)))
             .on_drag_move(super::tray::wake_mouse)
-            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
-                this.tray.update(cx, |t, cx| t.add_files(paths.paths(), cx));
-            }))
+            .on_drop(cx.listener(Self::drop_files))
             .child(
                 h_flex()
                     .id("captain-title")
@@ -771,20 +770,23 @@ impl Render for CaptainPanel {
                         ),
                         mode::tip(self.terminal),
                         parts::key(shell::KEYS[4]),
-                    ))
-                    .child(
-                        parts::secondary("captain-wide", wide_label(self.wide), cx).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.wide = !this.wide;
-                                cx.notify();
-                            }),
-                        ),
-                    ),
+                    )),
             )
             .children(card)
             .child(body)
             .children(self.run_view(cx))
             .children(self.notice_line(cx))
-            .child(self.input_view(cx))
+            // The terminal takes typing itself, so it gets the box's room too (Luke 12/22); an
+            // unsent draft waits in `input`, `tray` and `quote`.
+            .when(self.shown_pane(cx).is_none(), |v| {
+                v.child(input_box::render(
+                    &self.input,
+                    &self.tray,
+                    &self.quote,
+                    &self.picker,
+                    &self.store,
+                    cx,
+                ))
+            })
     }
 }

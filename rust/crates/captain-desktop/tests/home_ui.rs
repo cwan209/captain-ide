@@ -34,7 +34,7 @@ fn with_nothing_waiting_captain_gets_the_width(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn captain_panel_titles_its_state_and_widens_to_the_page(cx: &mut TestAppContext) {
+fn captain_panel_titles_its_state_beside_the_cards(cx: &mut TestAppContext) {
     use captain_desktop::store::model::{Captain, CaptainRun, Run};
     let mut data = support::sample();
     data.captain = Some(Captain {
@@ -67,10 +67,6 @@ fn captain_panel_titles_its_state_and_widens_to_the_page(cx: &mut TestAppContext
         assert!(captain.right() <= tasks.left(), "{captain:?} vs {tasks:?}");
         assert!(captain.size.width > tasks.size.width);
     });
-    app.window(cx, |w, cx| w.click("captain-wide", cx));
-    app.window(cx, |w, _| assert!(w.try_find("home-needs-you").is_none()));
-    app.window(cx, |w, cx| w.click("captain-wide", cx));
-    app.window(cx, |w, _| assert!(w.try_find("home-needs-you").is_some()));
 }
 
 #[gpui_kit::test]
