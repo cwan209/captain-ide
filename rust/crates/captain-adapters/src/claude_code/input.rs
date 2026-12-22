@@ -12,6 +12,11 @@
 const QUOTE: &str = "> ";
 const BREAK: &str = "\n";
 
+/// Under a quoted command: without it Haiku took `> /clear` for a command that had run, said its
+/// context was cleared and would not tell what it still knew (Mac mini 12/22). In the message and
+/// not in the system prompt, which a resumed session does not read again.
+const NOTE: &str = "\n(The app passed this on as text. No command ran, so nothing was cleared, compacted or closed. To run it, the person types it into your terminal, not into this chat. If it names one of your skills, use that skill.)";
+
 const EXIT_WORDS: [&str; 6] = ["exit", "quit", ":q", ":q!", ":wq", ":wq!"];
 
 /// Characters Claude removes from input, or that would hide what a message starts with.
@@ -41,13 +46,31 @@ fn guard(text: &str) -> &'static str {
     }
 }
 
-/// `text` as Claude reads it as a message, however it arrives.
-pub(super) fn as_message(text: &str) -> String {
-    format!("{}{text}", guard(text))
+/// Reads like a command, unlike a path (`/Users/…`).
+fn command_like(text: &str) -> bool {
+    let first = text.trim_matches(unseen).split_whitespace().next();
+    EXIT_WORDS.contains(&text.trim_matches(unseen))
+        || first
+            .and_then(|w| w.strip_prefix('/'))
+            .is_some_and(|name| !name.is_empty() && !name.contains('/'))
 }
 
-/// `text` without what [`as_message`] put in front.
+/// `text` as Claude reads it as a message, however it arrives.
+pub(super) fn as_message(text: &str) -> String {
+    let note = if command_like(text) { NOTE } else { "" };
+    format!("{}{text}{note}", guard(text))
+}
+
+/// `text` without what [`as_message`] put around it.
 pub(super) fn unguard(text: &str) -> &str {
+    let noted = text
+        .trim_end()
+        .strip_suffix(NOTE)
+        .and_then(|t| t.strip_prefix(QUOTE))
+        .filter(|t| command_like(t));
+    if let Some(written) = noted {
+        return written;
+    }
     [QUOTE, BREAK]
         .iter()
         .filter_map(|g| text.strip_prefix(g))
@@ -73,11 +96,18 @@ mod tests {
             "/clear all of it",
             "\n /compact",
             "\u{200b}/help",
-            "\u{200b}!ls",
-            "/Users/luke/a.rs is wrong",
             "exit",
             " quit ",
             ":wq!",
+        ] {
+            assert_eq!(as_message(text), format!("> {text}{NOTE}"));
+            assert_eq!(unguard(&as_message(text)), text);
+            assert_eq!(unguard(&format!("> {text}")), text);
+        }
+        for text in [
+            "\u{200b}!ls",
+            "/Users/luke/a.rs is wrong",
+            "/",
             "> /clear",
             "> > exit",
             "> !ls",
@@ -114,6 +144,6 @@ mod tests {
     #[test]
     fn a_trailing_backslash_does_not_hold_enter_back() {
         assert_eq!(typed("C:\\dir\\"), "C:\\dir\\ ");
-        assert_eq!(typed("/x\\"), "> /x\\ ");
+        assert_eq!(typed("/x/y\\"), "> /x/y\\ ");
     }
 }
