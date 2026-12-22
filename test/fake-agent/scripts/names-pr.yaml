@@ -1,4 +1,4 @@
-# A worker that opened a PR elsewhere and names it at the end of its turn (#105 auto-attach).
+# A worker that mentions somebody else's PR at the end of its turn.
 reply: 'Worker: {input}'
 steps:
-  - stop: 'Opened https://github.com/acme/app/pull/9 for review.'
+  - stop: 'Done. It builds on https://github.com/acme/app/pull/9.'

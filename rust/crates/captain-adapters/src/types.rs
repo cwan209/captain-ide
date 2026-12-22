@@ -456,6 +456,10 @@ pub enum AgentEvent {
         ok: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         refs: Option<Vec<Ref>>,
+        /// The PR this call opened, as opposed to those its output mentions (`refs`). For the
+        /// daemon only: not part of the event's recorded shape.
+        #[serde(skip)]
+        opened_pr: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
     TurnEnded {

@@ -175,9 +175,13 @@ impl H {
     }
 
     fn watch(&self, v: Value) {
+        self.watch_as("user", v);
+    }
+
+    fn watch_as(&self, actor: &str, v: Value) {
         let p: captain_core::AddWatchParams = serde_json::from_value(v).unwrap();
         self.store
-            .command_as("user", |c, ctx| c.watch_add(ctx, &p))
+            .command_as(actor, |c, ctx| c.watch_add(ctx, &p))
             .unwrap();
     }
 
@@ -347,9 +351,13 @@ async fn a_pr_closed_unmerged_blocks_its_task_and_asks() {
     let msg = crate::run_control::AgentEventMsg {
         run_id: run.id.clone(),
         ts: h.rt.clock.now_iso(),
-        event: captain_adapters::AgentEvent::TurnEnded {
-            last_message: Some(format!("Opened {URL} for review.")),
-            background_work: false,
+        event: captain_adapters::AgentEvent::ToolCall {
+            name: "Bash".into(),
+            answers: None,
+            summary: "Bash: gh pr create".into(),
+            ok: Some(true),
+            refs: None,
+            opened_pr: Some(URL.into()),
         },
     };
     h.rt.bus.emit(&msg);
@@ -549,32 +557,30 @@ async fn a_storm_asks_once_and_wakes_no_one() {
     )));
 }
 
-/// Mac mini 12/22: a leader summed up its subtasks' PRs, and each was listed on the top-level task
-/// a second time.
 #[tokio::test(start_paused = true)]
-async fn a_leader_naming_a_subtasks_pr_does_not_make_it_its_own() {
+async fn a_pr_an_agent_only_mentions_or_follows_leaves_its_task_alone() {
     let h = H::new().await;
-    let root = create(&h.store, json!({"title": "root", "noRepo": true}));
-    let sub = create(&h.store, json!({"title": "sub", "parentId": root.id}));
-    let leader = live_run(&h.store, Some(&root.id), RunRole::Leader);
-    let links = crate::domains::subscriptions::PrLinks::new(Arc::clone(&h.store), None);
-    crate::domains::subscriptions::pr_links::record_pr(&h.store, &sub.id, URL);
-    let other = "https://github.com/acme/app/pull/99";
-    links
-        .on_turn_ended(&leader.id, &format!("Done: {URL} and {other}"))
-        .unwrap();
-    let prs = h
-        .store
-        .query(|c| {
-            c.artifact_list(&captain_core::domains::wiki::ArtifactListParams {
-                task_id: Some(root.id.clone()),
-                root_id: None,
-                kind: Some("pr".into()),
-            })
-        })
-        .unwrap();
-    let urls: Vec<&str> = prs.iter().map(|a| a.ref_.as_str()).collect();
-    assert_eq!(urls, [other]);
+    let t = create(&h.store, json!({"title": "fix", "noRepo": true}));
+    let run = live_run(&h.store, Some(&t.id), RunRole::Worker);
+    let before = h.task(&t.id).intent;
+    h.rt.bus.emit(&crate::run_control::AgentEventMsg {
+        run_id: run.id.clone(),
+        ts: h.rt.clock.now_iso(),
+        event: captain_adapters::AgentEvent::TurnEnded {
+            last_message: Some(format!("This builds on {URL}.")),
+            background_work: false,
+        },
+    });
+    h.watch_as(
+        &format!("run:{}", run.id),
+        json!({"taskId": t.id, "match": {"itemKey": {"eq": "acme/app#12"}}, "actions": [{"do": "wake_run"}]}),
+    );
+    for (kind, key) in [("pr.closed", "closed"), ("pr.merged", "merged")] {
+        h.observe(&[], &[("acme/app#12", change(kind, key, key, json!({})))]);
+        wait().await;
+    }
+    assert_eq!(h.task(&t.id).intent, before);
+    assert!(h.open_asks().is_empty());
 }
 
 fn ci_failed(head: &str) -> Value {
