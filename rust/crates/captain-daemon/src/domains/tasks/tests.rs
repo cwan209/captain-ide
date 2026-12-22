@@ -125,7 +125,7 @@ async fn archive_keeps_uncommitted_work_and_delete_says_it_goes() {
     assert_eq!(e.code, ErrorCode::Forbidden);
     assert_eq!(
         e.data.unwrap()["dirtyWorktrees"],
-        json!([{"taskId": id, "path": w.path, "files": ["wip.txt"]}])
+        json!([{"taskId": id, "title": "root", "path": w.path, "files": ["wip.txt"]}])
     );
     h.ok("task.unarchive", json!({"id": id})).await;
     for _ in 0..200 {

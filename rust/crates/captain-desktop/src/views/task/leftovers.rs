@@ -5,7 +5,7 @@
 
 use captain_protocol::CaptainError;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::menu::calls::Call;
 use crate::store::model::Data;
@@ -37,43 +37,35 @@ impl Left {
 /// What the daemon refused to throw away; `None` when `e` is some other failure.
 #[must_use]
 pub fn of(e: &CaptainError, d: &Data) -> Option<Vec<Left>> {
-    let mut left = parse(e.body.data.as_ref()?);
-    for l in &mut left {
-        if let Some(n) = d.node(&l.task_id) {
-            l.title.clone_from(&n.title);
-        }
-    }
-    (!left.is_empty()).then_some(left)
-}
-
-/// The `dirtyWorktrees` of a refusal or of a delete's dry run. The caller knows the titles; a task
-/// it does not find is an archived one, which the store leaves out.
-#[must_use]
-pub fn parse(v: &Value) -> Vec<Left> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
-    struct Lost {
+    struct Refusal {
         dirty_worktrees: Vec<Dirty>,
     }
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Dirty {
         task_id: String,
+        /// Not sent by a daemon older than the app.
+        #[serde(default)]
+        title: Option<String>,
         files: Vec<String>,
     }
-    Lost::deserialize(v).map_or_else(
-        |_| Vec::new(),
-        |l| {
-            l.dirty_worktrees
-                .into_iter()
-                .map(|w| Left {
-                    task_id: w.task_id,
-                    title: t!("已归档的子任务", "An archived subtask").to_owned(),
-                    files: w.files,
-                })
-                .collect()
-        },
-    )
+    let r = Refusal::deserialize(e.body.data.as_ref()?).ok()?;
+    let left: Vec<Left> = r
+        .dirty_worktrees
+        .into_iter()
+        .map(|w| Left {
+            title: w
+                .title
+                .or_else(|| d.node(&w.task_id).map(|n| n.title.clone()))
+                // The store leaves archived tasks out.
+                .unwrap_or_else(|| t!("已归档的子任务", "An archived subtask").to_owned()),
+            task_id: w.task_id,
+            files: w.files,
+        })
+        .collect();
+    (!left.is_empty()).then_some(left)
 }
 
 /// The dialog's words for the refused `call`.
@@ -145,6 +137,7 @@ mod tests {
             "dirtyWorktrees": [
                 {"taskId": "t_1", "path": "/h/.captain/worktrees/t_1", "files": files},
                 {"taskId": "t_gone", "path": "/h/.captain/worktrees/t_gone", "files": ["a"]},
+                {"taskId": "t_old", "title": "旧子任务", "path": "/h/w/t_old", "files": ["b"]},
             ]
         }));
         let left = of(&e, &data()).unwrap_or_default();
@@ -152,6 +145,7 @@ mod tests {
         assert_eq!(left[0].lines().len(), 9);
         assert_eq!(left[0].lines()[8], "还有 2 个文件");
         assert_eq!(left[1].title, "已归档的子任务");
+        assert_eq!(left[2].title, "旧子任务");
         let other = CaptainError::new(ErrorCode::Conflict, "busy");
         assert_eq!(of(&other, &data()), None);
     }

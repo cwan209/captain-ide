@@ -5,6 +5,7 @@
 mod support;
 
 use captain_desktop::app::routes::Route;
+use captain_protocol::{CaptainError, ErrorCode};
 use gpui_kit::TestAppContext;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use serde_json::json;
@@ -17,11 +18,19 @@ fn daemon(method: &str, params: &serde_json::Value) -> serde_json::Value {
             {"id": "t_old", "title": "旧任务", "displayState": "done", "archivedAt": at},
             {"id": "t_kid", "title": "旧子任务", "parentId": "t_old", "displayState": "done", "archivedAt": at},
         ], "deps": []}),
-        "task.delete" => json!({"tasks": 2, "runs": 1, "bytesFreed": 0,
-            "dirtyWorktrees": [{"taskId": "t_kid", "path": "/w/t_kid", "files": ["README.md"]}],
-            "unmergedBranches": ["b"], "openPrs": [], "repo": "/w/captain-ide"}),
+        "task.delete" => would_go(&[]),
         _ => json!({}),
     }
+}
+
+/// A delete's answer, checked against the protocol: a made-up shape here once hid that the page
+/// read the wrong one.
+fn would_go(dirty: &[&str]) -> serde_json::Value {
+    let v = json!({"tasks": 2, "runs": 1, "bytesFreed": 0, "dirtyWorktrees": dirty,
+        "unmergedBranches": ["b"], "openPrs": [], "repo": "/w/captain-ide"});
+    let api = captain_protocol::Api::get().unwrap();
+    api.check_result("task.delete", &v).unwrap();
+    v
 }
 
 #[gpui_kit::test]
@@ -41,11 +50,7 @@ fn restore_and_two_step_delete(cx: &mut TestAppContext) {
         let armed = w.find("armed-t_old").label().unwrap_or_default().to_owned();
         assert_eq!(
             armed,
-            "会删掉 2 个任务（仓库 captain-ide）、1 次运行和它们的日志；注意：1 个任务有没提交的改动，会一起删掉，1 个分支未合并"
-        );
-        assert_eq!(
-            w.find("armed-files-t_kid").label(),
-            Some("旧子任务: README.md")
+            "会删掉 2 个任务（仓库 captain-ide）、1 次运行和它们的日志；注意：1 个分支未合并"
         );
     });
     let deletes = |app: &support::TestApp, cx: &mut TestAppContext| {
@@ -61,7 +66,11 @@ fn restore_and_two_step_delete(cx: &mut TestAppContext) {
     let both = deletes(&app, cx);
     assert_eq!(both.len(), 2);
     assert!(both[1].confirmed && !both[1].dry_run);
-    assert_eq!(both[1].params["force"], true);
+    assert_eq!(
+        both[1].params,
+        json!({"id": "t_old"}),
+        "never forced unasked"
+    );
     app.window(cx, |w, _| {
         assert_eq!(
             w.find("archive-notice").label(),
@@ -75,4 +84,57 @@ fn restore_and_two_step_delete(cx: &mut TestAppContext) {
         .filter(|c| c.method == "task.unarchive")
         .collect();
     assert_eq!(restored[0].params["id"], "t_old");
+}
+
+#[gpui_kit::test]
+fn a_delete_names_the_uncommitted_files_before_they_go(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            let mut previewed = false;
+            s.answer_with(move |m, p| {
+                if m != "task.delete" || p["force"] == true {
+                    return Ok(daemon(m, p));
+                }
+                if !std::mem::replace(&mut previewed, true) {
+                    return Ok(would_go(&["/h/worktrees/t_kid"]));
+                }
+                Err(
+                    CaptainError::new(ErrorCode::Forbidden, "1 worktree(s) …").with_data(
+                        json!({"dirtyWorktrees": [{"taskId": "t_kid", "title": "旧子任务",
+                        "path": "/h/worktrees/t_kid", "files": ["README.md"]}]}),
+                    ),
+                )
+            });
+        });
+    });
+    app.go(cx, Route::Archive);
+    app.window(cx, |w, cx| w.click("delete-t_old", cx));
+    app.window(cx, |w, cx| {
+        let armed = w.find("armed-t_old").label().unwrap_or_default().to_owned();
+        assert!(armed.contains("1 个任务有没提交的改动"), "{armed}");
+        w.click("delete-t_old", cx);
+    });
+    app.window(cx, |w, cx| {
+        assert_eq!(
+            w.find("leftovers-t_kid").label(),
+            Some("旧子任务: README.md")
+        );
+        assert!(w.try_find("archive-notice").is_none());
+        assert!(w.try_find("leftovers-look").is_none(), "it has no page");
+        w.click("leftovers-discard", cx);
+    });
+    let last = app
+        .calls(cx)
+        .into_iter()
+        .rfind(|c| c.method == "task.delete");
+    let last = last.unwrap();
+    assert_eq!(last.params, json!({"id": "t_old", "force": true}));
+    assert!(last.confirmed);
+    app.window(cx, |w, _| {
+        assert_eq!(
+            w.find("archive-notice").label(),
+            Some("已彻底删除「旧任务」")
+        );
+    });
 }

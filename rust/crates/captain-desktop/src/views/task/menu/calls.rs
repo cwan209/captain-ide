@@ -111,7 +111,10 @@ pub fn confirm(d: &Data, n: &Node, item: Item) -> Option<Confirm> {
     };
     // The store does not know archived subtasks, so `kids` leaves them out; a delete does not.
     let archived = if kids > 0 || n.parent_id.is_none() {
-        t!("已归档的子任务也会一起删掉。", "Archived subtasks go too. ")
+        t!(
+            "如果有已归档的子任务，也会一起删掉。",
+            "Any archived subtasks go too. "
+        )
     } else {
         ""
     };

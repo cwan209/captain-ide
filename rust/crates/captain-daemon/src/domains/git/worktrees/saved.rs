@@ -123,6 +123,7 @@ impl Worktrees {
         let args = ["diff-tree", "-r", "-z", "--name-only", &parent, &sha];
         let files = self.g(repo, &args).await?;
         Ok(Some(DirtyDir {
+            title: self.task(task_id)?.title,
             task_id: task_id.to_owned(),
             path: path.to_owned(),
             files: files

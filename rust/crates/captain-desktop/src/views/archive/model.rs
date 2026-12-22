@@ -4,7 +4,6 @@
 use serde_json::Value;
 
 use crate::store::model::Node;
-use crate::views::task::leftovers::{self, Left};
 use crate::{t, tf};
 
 /// An archived main task: the root and its subtree, depth-first.
@@ -59,18 +58,10 @@ pub enum Act {
     Restore(String),
     /// `task.delete` as a dry run, to show what would go.
     Preview(String),
-    /// `task.delete` with force, confirmed.
+    /// `task.delete`, confirmed. The daemon refuses while there is uncommitted work, and names it.
     Delete(String),
-}
-
-/// A delete that waits for its second press.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Armed {
-    pub id: String,
-    /// What the dry run said would go.
-    pub text: String,
-    /// The uncommitted files that go with it.
-    pub left: Vec<Left>,
+    /// The same with force, once the person has seen which files go.
+    Discard(String),
 }
 
 /// The page's state between daemon answers.
@@ -78,7 +69,8 @@ pub struct Armed {
 pub struct Archive {
     pub entries: Vec<Entry>,
     pub selected: Option<String>,
-    pub armed: Option<Armed>,
+    /// Armed for deletion: root id and what the dry run said would go.
+    pub armed: Option<(String, String)>,
     /// The last result, and whether it was an error.
     pub notice: Option<(String, bool)>,
 }
@@ -90,7 +82,7 @@ impl Archive {
         if self.selected.as_deref().is_some_and(|id| !has(id)) {
             self.selected = None;
         }
-        if self.armed.as_ref().is_some_and(|a| !has(&a.id)) {
+        if self.armed.as_ref().is_some_and(|(id, _)| !has(id)) {
             self.armed = None;
         }
         self.entries = entries;
@@ -105,35 +97,13 @@ impl Archive {
     /// deletes.
     pub fn delete(&mut self, id: &str) -> Act {
         match self.armed.take() {
-            Some(a) if a.id == id => Act::Delete(id.to_owned()),
+            Some((armed, _)) if armed == id => Act::Delete(id.to_owned()),
             _ => Act::Preview(id.to_owned()),
         }
     }
 
     pub fn armed_with(&mut self, id: &str, dry_run: &Value) {
-        self.armed = Some(Armed {
-            id: id.to_owned(),
-            text: summary(dry_run),
-            left: self.left(id, dry_run),
-        });
-    }
-
-    fn left(&self, id: &str, dry_run: &Value) -> Vec<Left> {
-        let entry = self.entries.iter().find(|e| e.root.id == id);
-        let title = |task: &str| {
-            let e = entry?;
-            std::iter::once(&e.root)
-                .chain(e.kids.iter().map(|(_, k)| k))
-                .find(|n| n.id == task)
-                .map(|n| n.title.clone())
-        };
-        let mut left = leftovers::parse(dry_run);
-        for l in &mut left {
-            if let Some(t) = title(&l.task_id) {
-                l.title = t;
-            }
-        }
-        left
+        self.armed = Some((id.to_owned(), summary(dry_run)));
     }
 
     /// Esc: takes an armed delete back. Returns whether there was one, so Esc closes the page only
@@ -166,14 +136,8 @@ pub fn summary(r: &Value) -> String {
     let warn: Vec<String> = [
         (
             "dirtyWorktrees",
-            t!(
-                "个任务有没提交的改动，会一起删掉",
-                "with uncommitted changes, which go too"
-            ),
-            t!(
-                "个任务有没提交的改动，会一起删掉",
-                "with uncommitted changes, which go too"
-            ),
+            t!("个任务有没提交的改动", "with uncommitted changes"),
+            t!("个任务有没提交的改动", "with uncommitted changes"),
         ),
         (
             "unmergedBranches",

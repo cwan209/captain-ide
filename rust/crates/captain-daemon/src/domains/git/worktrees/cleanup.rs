@@ -56,6 +56,7 @@ impl Worktrees {
         if task.parent_id.is_none() && task.no_repo && exists(Path::new(&own)) {
             out.plain = Some(DirtyDir {
                 task_id: task.id.clone(),
+                title: task.title.clone(),
                 files: plain_files(Path::new(&own), 20),
                 path: own,
             });
@@ -85,6 +86,7 @@ impl Worktrees {
                 let files = self.dirty_files(Path::new(&w.path)).await?;
                 if !files.is_empty() {
                     out.dirty.push(DirtyDir {
+                        title: self.task(&w.task_id)?.title,
                         task_id: w.task_id.clone(),
                         path: w.path.clone(),
                         files,
