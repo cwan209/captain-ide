@@ -271,3 +271,191 @@ fn an_edit_that_was_refused_opens_again_with_its_words(cx: &mut TestAppContext) 
         assert_eq!(w.find("table-add").value(), Some("写文档"));
     });
 }
+
+/// The tree is read again with `change` made to it, as after an edit from elsewhere.
+fn elsewhere(
+    cx: &mut TestAppContext,
+    page: &Entity<PlanPage>,
+    change: impl FnOnce(&mut super::data::PlanData),
+) {
+    cx.update(|cx| {
+        page.update(cx, |p, cx| {
+            let mut d = p.data.clone();
+            change(&mut d);
+            p.show(d, cx);
+        });
+    });
+    cx.run_until_parked();
+}
+
+fn notice(cx: &mut TestAppContext, page: &Entity<PlanPage>) -> Option<String> {
+    cx.update(|cx| page.read(cx).notice.clone()).map(|(n, _)| n)
+}
+
+#[gpui_kit::test]
+fn a_line_edit_follows_its_line_when_another_is_put_above_it(cx: &mut TestAppContext) {
+    let (h, page, store) = open_table(cx);
+    act(cx, h, |w, cx| w.click("table-line-t_0002-1", cx));
+    act(cx, h, |w, cx| w.input("有单元测试", cx));
+    elsewhere(cx, &page, |d| {
+        d.nodes[1].acceptance = "- 新来的\n- 返回 200\n- 有测试".into();
+    });
+    act(cx, h, |w, cx| w.press("enter", cx));
+    let up = calls(cx, &store, "task.update");
+    assert_eq!(
+        up[0].params["patch"]["acceptance"],
+        "- 新来的\n- 返回 200\n- 有单元测试"
+    );
+}
+
+#[gpui_kit::test]
+fn an_edit_of_a_line_that_is_gone_becomes_a_new_line(cx: &mut TestAppContext) {
+    let (h, page, store) = open_table(cx);
+    act(cx, h, |w, cx| w.click("table-line-t_0002-1", cx));
+    act(cx, h, |w, cx| w.input("有单元测试", cx));
+    elsewhere(cx, &page, |d| {
+        d.nodes[1].acceptance = "- 返回 200\n- 别人写的".into();
+    });
+    assert!(notice(cx, &page).is_some_and(|n| n.contains("「有测试」")));
+    act(cx, h, |w, cx| w.press("enter", cx));
+    let up = calls(cx, &store, "task.update");
+    assert_eq!(
+        up[0].params["patch"]["acceptance"],
+        "- 返回 200\n- 别人写的\n- 有单元测试"
+    );
+}
+
+#[gpui_kit::test]
+fn a_title_changed_elsewhere_is_not_undone_unseen(cx: &mut TestAppContext) {
+    let (h, page, store) = open_table(cx);
+    // Opened and left as it was: Enter must not put the old title back.
+    act(cx, h, |w, cx| w.click("table-title-t_0003", cx));
+    elsewhere(cx, &page, |d| d.nodes[2].title = "网页".into());
+    act(cx, h, |w, cx| w.press("enter", cx));
+    assert!(calls(cx, &store, "task.update").is_empty());
+    // Typed over: the person is told what it says now.
+    act(cx, h, |w, cx| w.click("table-title-t_0003", cx));
+    act(cx, h, |w, cx| w.input("前端页面", cx));
+    elsewhere(cx, &page, |d| d.nodes[2].title = "网站".into());
+    assert!(notice(cx, &page).is_some_and(|n| n.contains("「网站」")));
+    // Deleted: the words are in the notice.
+    elsewhere(cx, &page, |d| {
+        d.nodes.remove(2);
+    });
+    assert!(notice(cx, &page).is_some_and(|n| n.contains("前端页面")));
+}
+
+#[gpui_kit::test]
+fn a_half_written_comment_stays_with_its_task(cx: &mut TestAppContext) {
+    let (h, _, store) = open_table(cx);
+    act(cx, h, |w, cx| w.click("table-talk-t_0002", cx));
+    act(cx, h, |w, cx| w.input("给后端的话", cx));
+    act(cx, h, |w, cx| w.click("table-talk-t_0003", cx));
+    act(cx, h, |w, cx| w.input("给前端的话", cx));
+    act(cx, h, |w, cx| w.press("enter", cx));
+    // The other comment is still unsent, so no key approves the plan.
+    act(cx, h, |w, cx| w.press("ctrl-enter", cx));
+    assert!(calls(cx, &store, "plan.approve").is_empty());
+    act(cx, h, |w, cx| w.click("table-talk-t_0002", cx));
+    act(cx, h, |w, cx| w.press("enter", cx));
+    let sent: Vec<_> = calls(cx, &store, "comment.add")
+        .iter()
+        .map(|c| (c.params["taskId"].clone(), c.params["body"].clone()))
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            ("t_0003".into(), "给前端的话".into()),
+            ("t_0002".into(), "给后端的话".into())
+        ]
+    );
+}
+
+#[gpui_kit::test]
+fn a_task_that_changed_under_the_question_is_not_deleted(cx: &mut TestAppContext) {
+    let (h, page, store) = open_table(cx);
+    act(cx, h, |w, cx| w.right_click("table-row-t_0003", cx));
+    act(cx, h, |w, cx| w.press("d", cx));
+    elsewhere(cx, &page, |d| {
+        d.nodes.push(node("t_0004", Some("t_0003"), "新子任务"));
+    });
+    act(cx, h, |w, cx| w.press("enter", cx));
+    assert!(calls(cx, &store, "task.delete").is_empty());
+    assert!(notice(cx, &page).is_some_and(|n| n.contains("没有动「前端」")));
+}
+
+#[gpui_kit::test]
+fn a_task_added_to_a_running_plan_starts_when_the_person_says_so(cx: &mut TestAppContext) {
+    let (h, page, store) = open_table(cx);
+    elsewhere(cx, &page, |d| {
+        d.nodes[0].phase = "approved".into();
+        d.nodes[1].phase = "approved".into();
+    });
+    act(cx, h, |w, cx| w.click("table-add", cx));
+    act(cx, h, |w, cx| {
+        w.input("写文档", cx);
+        w.press("enter", cx);
+    });
+    assert_eq!(calls(cx, &store, "task.create")[0].params["phase"], "draft");
+    // 前端 is such a draft: its row menu starts it.
+    act(cx, h, |w, cx| w.right_click("table-row-t_0003", cx));
+    act(cx, h, |w, cx| w.press("g", cx));
+    let go = calls(cx, &store, "plan.approve");
+    assert_eq!(go.len(), 1, "{go:?}");
+    assert_eq!(go[0].params["id"], "t_0003");
+}
+
+/// Answers a split's calls; `refused` is the one method the daemon says no to.
+fn refuse(cx: &mut TestAppContext, store: &Entity<Store>, refused: &'static [&'static str]) {
+    use captain_protocol::{CaptainError, ErrorCode};
+    cx.update(|cx| {
+        store.update(cx, |s, _| {
+            s.answer_with(move |m, _| {
+                if refused.contains(&m) {
+                    Err(CaptainError::new(ErrorCode::Conflict, "stale"))
+                } else if m == "task.create" {
+                    Ok(serde_json::json!({"task": {"id": "t_00ff"}}))
+                } else {
+                    Ok(serde_json::json!({}))
+                }
+            });
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn a_split_refused_halfway_takes_its_new_task_away(cx: &mut TestAppContext) {
+    let (h, page, store) = open_table(cx);
+    refuse(cx, &store, &["task.update"]);
+    act(cx, h, |w, cx| w.click("table-split-t_0002-1", cx));
+    assert_eq!(
+        methods(cx, &store),
+        ["task.create", "task.update", "task.delete"]
+    );
+    let del = calls(cx, &store, "task.delete");
+    assert!(del[0].params["id"] == "t_00ff" && del[0].confirmed);
+    assert!(notice(cx, &page).is_some_and(|n| n.starts_with("没有拆")));
+    // It can't be taken away either: the notice says what is left.
+    refuse(cx, &store, &["task.update", "task.delete"]);
+    act(cx, h, |w, cx| w.click("table-split-t_0002-1", cx));
+    assert!(notice(cx, &page).is_some_and(|n| n.contains("重复的验收条")));
+}
+
+#[gpui_kit::test]
+fn a_split_carries_the_waits_it_can(cx: &mut TestAppContext) {
+    let (h, page, store) = open_table(cx);
+    elsewhere(cx, &page, |d| {
+        d.nodes.push(node("t_0004", Some("t_0001"), "文档"));
+        for id in ["t_0003", "t_0004"] {
+            d.deps.push(super::data::Dep {
+                blocker_id: "t_0002".into(),
+                blocked_id: id.into(),
+            });
+        }
+    });
+    refuse(cx, &store, &["task.addDep"]);
+    act(cx, h, |w, cx| w.click("table-split-t_0002-1", cx));
+    assert_eq!(calls(cx, &store, "task.addDep").len(), 2);
+    assert!(calls(cx, &store, "task.delete").is_empty());
+    assert!(notice(cx, &page).is_some_and(|n| n.contains("等待关系没接到")));
+}

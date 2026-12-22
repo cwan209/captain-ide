@@ -236,21 +236,27 @@ impl TaskTable {
         let mut col = v_flex().w_full().min_w_0().gap_0p5();
         for (i, l) in r.lines.iter().enumerate() {
             let (tid, text) = (r.id.clone(), l.text.clone());
-            let body: AnyElement = if self.editing == Some(Target::Line(r.id.clone(), i)) {
-                div().flex_1().child(self.editor()).into_any_element()
-            } else {
-                div()
-                    .id(SharedString::from(format!("table-line-{}-{i}", r.id)))
-                    .test_support()
-                    .flex_1()
-                    .min_w_0()
-                    .cursor_text()
-                    .child(crate::ui::marks::styled(&l.text, cx))
-                    .on_click(cx.listener(move |t, _, window, cx| {
-                        t.start(Target::Line(tid.clone(), i), &text, window, cx);
-                    }))
-                    .into_any_element()
-            };
+            let body: AnyElement =
+                if self.editing == Some(Target::Line(r.id.clone(), i, l.text.clone())) {
+                    div().flex_1().child(self.editor()).into_any_element()
+                } else {
+                    div()
+                        .id(SharedString::from(format!("table-line-{}-{i}", r.id)))
+                        .test_support()
+                        .flex_1()
+                        .min_w_0()
+                        .cursor_text()
+                        .child(crate::ui::marks::styled(&l.text, cx))
+                        .on_click(cx.listener(move |t, _, window, cx| {
+                            t.start(
+                                Target::Line(tid.clone(), i, text.clone()),
+                                &text,
+                                window,
+                                cx,
+                            );
+                        }))
+                        .into_any_element()
+                };
             let tid = r.id.clone();
             col = col.child(
                 h_flex()

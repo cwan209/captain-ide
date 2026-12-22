@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, SharedString, TestSupportExt as _, div};
 
 use super::comments::Draft;
-use super::model::bar;
+use super::model::{bar, waits_for_reply};
 use super::page::PlanPage;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
@@ -29,12 +29,7 @@ impl PlanPage {
     /// Its writer is at work with a comment of the person's unanswered: about 20 seconds passed
     /// after sending one with nothing on the page moving (Mac mini 12/22).
     fn answering(&self, cx: &Context<Self>) -> Option<String> {
-        let waits = self
-            .data
-            .threads
-            .iter()
-            .any(|t| !t.resolved() && t.comments.last().is_some_and(|c| c.author == "user"));
-        if !waits {
+        if !waits_for_reply(&self.data) {
             return None;
         }
         let d = self.store.read(cx).data();
