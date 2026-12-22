@@ -22,6 +22,8 @@ use crate::run_control::short_id;
 use crate::runtime::Runtime;
 use crate::store::Store;
 
+mod route;
+
 #[derive(Debug)]
 pub struct Asks {
     rt: Arc<Runtime>,
@@ -113,7 +115,7 @@ impl Asks {
         let run_task = call.caller.run.as_ref().and_then(|r| r.task_id.clone());
         let task_id = p.task_id.or(run_task);
         let route_to = match p.route_to {
-            Some(r) => r,
+            Some(r) => self.reachable(&call.caller, task_id.as_deref(), r)?,
             None => self.default_route(&call.caller, task_id.as_deref())?,
         };
         // The person already has the sandbox's own card for this host (#636): a second card
@@ -438,7 +440,9 @@ impl Domain for Asks {
             Ok(serde_json::json!({ "ask": me.decide(call, &p)? }))
         })?;
         let me = Arc::clone(&self);
-        reg.sync("ask.route", move |p: RouteParams, call: &Call| {
+        reg.sync("ask.route", move |mut p: RouteParams, call: &Call| {
+            let task = me.store.query(|c| c.ask_get(&p.id))?.ask.task_id;
+            p.route_to = me.reachable(&call.caller, task.as_deref(), p.route_to)?;
             me.store.command(call, |c, ctx| c.ask_route(ctx, &p))
         })?;
         let me = Arc::clone(&self);
