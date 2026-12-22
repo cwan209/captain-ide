@@ -602,11 +602,7 @@ impl Focusable for Cards {
 fn key_hint(id: &str, again: Option<String>, cx: &mut Context<Cards>) -> impl IntoElement {
     let armed = again.is_some();
     let text = again.unwrap_or_else(|| {
-        t!(
-            "⌨ 按键作用在这张卡 · ] 换下一张",
-            "⌨ Keys act here · ] next"
-        )
-        .to_owned()
+        t!("按键作用在这张卡 · ] 换下一张", "Keys act here · ] next").to_owned()
     });
     div()
         .id(SharedString::from(format!("ask-{id}-current")))

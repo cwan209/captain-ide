@@ -95,6 +95,7 @@ impl Runs {
         killed_children: &HashSet<String>,
     ) -> RecoveryReport {
         let mut report = RecoveryReport::default();
+        let mut quiet_starts = Vec::new();
         for InterruptedRun { run: rec, was } in items {
             let run = rec.run;
             let ask = |body: String| {
@@ -161,12 +162,15 @@ impl Runs {
             }
             // Idle is lossless only if nothing ran on in the background (Mac mini, 12/15).
             let background = self.had_background_work(&run.id) || killed_children.contains(&run.id);
-            let lossless = was == RunState::Idle && !background;
+            let lossless = self.was_idle(&run.id, was) && !background;
+            let quiet = lossless && self.nothing_to_act_on(&run);
             let brief = task
                 .as_ref()
                 .map(|t| task_brief(&t.title, &t.brief, &t.acceptance))
                 .unwrap_or_default();
-            let note = if lossless {
+            let note = if quiet {
+                ""
+            } else if lossless {
                 RESUME_NOTE_LOSSLESS
             } else if was == RunState::Idle {
                 RESUME_NOTE_BACKGROUND
@@ -193,12 +197,23 @@ impl Runs {
                 trial: run_trial(run.trial_id.as_ref(), run.variant),
                 follow_up: false,
             };
-            match self.start_run(req, "system").await {
+            let started = if quiet {
+                let checked = self.rt.clock.now_iso();
+                self.prepare(req, "system", None).await.map(|p| {
+                    let next = p.run.clone();
+                    self.note_quiet_resume(&next.id, &checked);
+                    quiet_starts.push((p, brief.clone()));
+                    next
+                })
+            } else {
+                self.start_run(req, "system").await
+            };
+            match started {
                 Ok(next) => {
                     if next.state == RunState::Exited {
                         // Gone before start_run even returned: the session could not be opened.
                         self.resume_failed(next.clone(), brief).await;
-                    } else {
+                    } else if !quiet {
                         let deadline = self.rt.clock.now_ms() + self.opts.resume_grace_ms;
                         lock(&self.st)
                             .resuming
@@ -233,7 +248,7 @@ impl Runs {
                         });
                         report.lossy.push(next.id.clone());
                     }
-                    tracing::info!(from = run.id, to = next.id, %was, "run resumed after daemon restart");
+                    tracing::info!(from = run.id, to = next.id, %was, quiet, "run resumed after daemon restart");
                 }
                 Err(e) => {
                     ask(format!(
@@ -245,6 +260,7 @@ impl Runs {
                 }
             }
         }
+        self.start_quietly(quiet_starts);
         report
     }
 
@@ -335,13 +351,21 @@ impl Runs {
             let id = rec.run.id.clone();
             if rec.run.state == RunState::Queued {
                 // Never spawned (the daemon stopped between the row and the spawn).
-                self.transition(
+                let after = self.transition(
                     &id,
                     RunState::Killed,
                     Confidence::Certain,
                     "reconciler:never_started",
                     None,
                 );
+                // A leader still waiting for its quiet resume: this daemon resumes it instead.
+                if let Some(run) = after.filter(|_| self.was_idle(&id, RunState::Queued)) {
+                    out.push(InterruptedRun {
+                        run,
+                        was: RunState::Queued,
+                    });
+                    continue;
+                }
                 tracing::warn!(run_id = id, "queued run dropped at daemon restart");
                 continue;
             }

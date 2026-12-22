@@ -1,0 +1,95 @@
+//! An idle leader with nothing to act on is resumed after a daemon restart without a message: its
+//! session waits at its prompt as it did before. Told to "continue", each one spent a turn finding
+//! out there was nothing to do, at every restart (v0.3.2 check: 50 turns, $2.38). Their processes
+//! start one after another once the daemon is ready, so the person need not wait for them.
+
+use captain_core::{AskKind, Run, RunRole, RunState};
+
+use super::start::Prepared;
+use super::{Runs, lock};
+use crate::clock::{iso_from_ms, ms_from_iso};
+use crate::runtime::Phase;
+
+impl Runs {
+    /// Between turns when the daemon stopped: `idle`, or resumed quietly and not up again yet. Only
+    /// a quiet resume leaves a turn's end in the directory of a run that has had no session.
+    pub(super) fn was_idle(&self, run_id: &str, was: RunState) -> bool {
+        match was {
+            RunState::Idle => true,
+            RunState::Queued | RunState::Starting => self.last_turn_end(run_id).is_some(),
+            _ => false,
+        }
+    }
+
+    /// A leader whose last turn saw everything there is. When that turn ended must be known.
+    pub(super) fn nothing_to_act_on(&self, run: &Run) -> bool {
+        if run.role != RunRole::Leader || run.task_id.is_none() {
+            return false;
+        }
+        let Some(end) = self.last_turn_end(&run.id).and_then(|at| ms_from_iso(&at)) else {
+            return false;
+        };
+        // News waits this long before it is sent, so what came right before the turn's end may
+        // have died with the daemon, unsent.
+        let settle = i64::try_from(self.opts.news_settle.as_millis()).unwrap_or(0);
+        let since = iso_from_ms(end - settle);
+        self.store
+            .query(|c| c.leader_has_news(run, &since))
+            .is_ok_and(|news| !news)
+    }
+
+    /// The new run has seen what the old one had, up to now: the next restart looks from here.
+    pub(super) fn note_quiet_resume(&self, run_id: &str, checked: &str) {
+        if let Err(e) = std::fs::create_dir_all(self.sup.run_dir(run_id)) {
+            tracing::warn!(run_id, error = %e, "run directory not made");
+        }
+        self.note_turn_end(run_id, false, checked);
+    }
+
+    /// Starts the processes of quietly resumed runs, one at a time, once the daemon serves.
+    pub(super) fn start_quietly(&self, runs: Vec<(Prepared, String)>) {
+        let Some(me) = self.me().filter(|_| !runs.is_empty()) else {
+            return;
+        };
+        tokio::spawn(async move {
+            let mut phase = me.rt.watch_phase();
+            let _ = phase.wait_for(|p| *p != Phase::Starting).await;
+            for (prepared, brief) in runs {
+                let run = prepared.run.clone();
+                me.enter_gate(&run.id).await;
+                // Stopping: the row stays queued, and the next daemon resumes it.
+                if me.rt.shutdown.is_cancelled() {
+                    me.started(&run.id, false);
+                    return;
+                }
+                // Stopped while it waited (its task was finished).
+                if me
+                    .get(&run.id)
+                    .map_or(true, |r| r.state != RunState::Queued)
+                {
+                    me.started(&run.id, false);
+                    continue;
+                }
+                let deadline = me.rt.clock.now_ms() + me.opts.resume_grace_ms;
+                lock(&me.st)
+                    .resuming
+                    .insert(run.id.clone(), (deadline, brief));
+                if let Err(e) = me.launch(prepared).await {
+                    lock(&me.st).resuming.remove(&run.id);
+                    tracing::error!(run_id = run.id, error = %e, "quiet resume failed");
+                    me.ask(
+                        &run.id,
+                        run.task_id.clone(),
+                        AskKind::Interrupted,
+                        format!(
+                            "Run {} was idle when the Captain daemon stopped; resuming it failed. Start it again.",
+                            run.id
+                        ),
+                        None,
+                    );
+                    me.reroute_from_leader(&run.id);
+                }
+            }
+        });
+    }
+}

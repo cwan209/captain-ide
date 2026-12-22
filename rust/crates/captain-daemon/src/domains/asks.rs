@@ -300,12 +300,14 @@ impl Asks {
     /// A run held at the trust check starts again; any other run hears the person's answer.
     fn start_or_tell(&self, run_id: Option<String>, text: String) {
         let Some(run_id) = run_id else { return };
+        let up = self.carrying_on(&run_id);
         let rt = Arc::clone(&self.rt);
         tokio::spawn(async move {
             let rc = rt.run_control();
             if rc.start_again_after_trust(&run_id).await {
                 return;
             }
+            let run_id = up.unwrap_or(run_id);
             // An ended run has nobody to tell; that is not worth a warning.
             if let Err(e) = rc.send_to_run(&run_id, &text, Origin::User).await
                 && e.body.code != ErrorCode::Conflict
@@ -315,15 +317,17 @@ impl Asks {
         });
     }
 
+    fn carrying_on(&self, run_id: &str) -> Option<String> {
+        let up = self.store.query(|c| c.run_carrying_on(run_id)).ok()?;
+        up.map(|r| r.id)
+    }
+
+    /// The run may have been resumed as a new one since (a daemon restart): that one waits for
+    /// the message now, and the old row would take it nowhere.
     fn tell_run(&self, run_id: Option<String>, text: String, origin: Origin) {
-        let Some(run_id) = run_id else { return };
-        let Ok(run) = self.store.query(|c| c.run_get(&run_id)) else {
+        let Some(run_id) = run_id.and_then(|r| self.carrying_on(&r)) else {
             return;
         };
-        let state = run.run.state;
-        if !state.is_live() && state != captain_core::RunState::Queued {
-            return;
-        }
         let rt = Arc::clone(&self.rt);
         tokio::spawn(async move {
             if let Err(e) = rt.run_control().send_to_run(&run_id, &text, origin).await {
