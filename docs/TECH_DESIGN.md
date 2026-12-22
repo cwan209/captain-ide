@@ -3120,7 +3120,7 @@ capi trial stats --size M --since 30d --json   # 历史汇总：按 模型 × ef
     `~/.claude`、`~/.claude.json`、shell 的 rc 文件、`~/.gitconfig`、`~/.ssh`，仓库的 `.git/hooks` 和 `.git/config`；
   - Write/Edit 不在沙箱里跑，由 PreToolUse hook（`--keep-out`）挡：解析真实路径后，`~/.captain` 下除自己的工作目录外都拒绝，包括别的任务的 worktree（12/22）。
   - 写权限只给该 run 的 cwd（worktree）、临时目录和仓库的公共 `.git`（worktree 的 commit 写在这里）；
-  - worker、verifier 和 daemon 自己跑的检查命令还能写 Go、Cargo、npm、pnpm、Yarn、pip、uv 的缓存目录（`domains/build_caches.rs`），所以普通构建和测试不出卡片
+  - worker、verifier 和 daemon 自己跑的检查命令还能写 Go、Cargo、npm、Yarn、pip、uv 的缓存目录（`domains/build_caches.rs`），所以普通构建和测试不出卡片
     （Luke 12/22）。只放缓存数据，不放程序目录（`~/.cargo/bin`、`~/go/bin`、`~/.npm/_npx`）和配置。代价：这些缓存和用户自己的构建共用，恶意 agent 可以往里放改过的包；
   - worker 还能写任务文字（标题、说明、验收标准，含上级任务）里点名的其他 no-repo 任务的 Artifacts 文件夹（按路径、文件夹名或任务号；Luke 12/22）。
     每次启动前 daemon 先把整个文件夹复制到 `~/.captain/backups/folders/`，留 30 天，位置记在任务历史里；有 agent 正在里面工作、超过 1 万个文件或 2 GB、
