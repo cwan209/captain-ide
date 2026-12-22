@@ -418,6 +418,39 @@ fn with_worker(intent: &str, state: &str) -> captain_desktop::store::model::Data
 }
 
 #[gpui_kit::test]
+fn a_running_task_has_a_stop_button_that_asks_first(cx: &mut TestAppContext) {
+    let app = support::open(cx, with_worker("todo", "working"));
+    app.go(
+        cx,
+        Route::Task {
+            id: "t_b".into(),
+            tab: TaskTab::Work,
+        },
+    );
+    let stops = |cx: &mut TestAppContext| {
+        app.calls(cx)
+            .iter()
+            .filter(|c| c.method == "run.stop")
+            .count()
+    };
+    app.window(cx, |w, cx| w.click("task-stop", cx));
+    assert_eq!(stops(cx), 0, "it asks first");
+    app.window(cx, |w, cx| w.press("enter", cx));
+    cx.run_until_parked();
+    assert_eq!(stops(cx), 1);
+    // Nothing runs on this one.
+    let app = support::open(cx, with_worker("done", "exited"));
+    app.go(
+        cx,
+        Route::Task {
+            id: "t_b".into(),
+            tab: TaskTab::Work,
+        },
+    );
+    app.window(cx, |w, _| assert!(w.try_find("task-stop").is_none()));
+}
+
+#[gpui_kit::test]
 fn a_finished_task_takes_a_question_or_is_reopened_with_one(cx: &mut TestAppContext) {
     let app = support::open(cx, with_worker("done", "exited"));
     app.go(cx, Route::task("t_b"));

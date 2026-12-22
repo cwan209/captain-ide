@@ -140,6 +140,21 @@ impl Run {
     pub fn awaits_input(&self) -> bool {
         matches!(self.agent_status.as_deref(), Some("idle" | "done"))
     }
+
+    /// Claude's own word that it is in a turn.
+    #[must_use]
+    pub fn reports_working(&self) -> bool {
+        self.agent_status.as_deref() == Some("working")
+    }
+
+    /// In a turn, by its own word; by the run's state while it has said nothing.
+    #[must_use]
+    pub fn at_work(&self) -> bool {
+        match self.agent_status.as_deref() {
+            Some(s) => s == "working",
+            None => matches!(self.state.as_str(), "working" | "starting"),
+        }
+    }
 }
 
 /// Captain's status line in the sidebar: its pane is a real terminal, with no room of its own for

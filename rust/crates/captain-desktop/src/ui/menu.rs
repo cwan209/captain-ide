@@ -127,7 +127,7 @@ impl Menu {
 }
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
-pub use attach::{MenuExt, Pick};
+pub use attach::{MenuExt, Pick, choose};
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod attach {
@@ -149,7 +149,9 @@ mod attach {
     /// What runs when an item is picked (after its confirmation, if it has one).
     pub type Pick = Rc<dyn Fn(&'static str, &mut Window, &mut App)>;
 
-    fn run(item: &Item, pick: &Pick, window: &mut Window, cx: &mut App) {
+    /// Picks an item, asking first if it wants that: what a click on its row does, and what a button
+    /// for the same thing calls.
+    pub fn choose(item: &Item, pick: &Pick, window: &mut Window, cx: &mut App) {
         let Some(question) = item.confirm.clone() else {
             pick(item.id, window, cx);
             return;
@@ -210,7 +212,7 @@ mod attach {
                     cx.stop_propagation();
                     // Closes the menu if it is open (the key came through its focus).
                     window.dispatch_action(Box::new(Cancel), cx);
-                    run(item, &keys_pick, window, cx);
+                    choose(item, &keys_pick, window, cx);
                 }
             })
             .context_menu(move |mut popup, _, _| {
@@ -226,7 +228,7 @@ mod attach {
                                     .accessibility_label(label)
                                     .disabled(item.disabled)
                                     .on_click(move |_, window, cx| {
-                                        run(&clicked, &pick, window, cx);
+                                        choose(&clicked, &pick, window, cx);
                                     }),
                             )
                         }
