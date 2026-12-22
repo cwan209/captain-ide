@@ -1,0 +1,11 @@
+# A leader that keeps a small task whole: it writes the plan's prose, submits it and waits (exploratory
+# test Y2, 12/22: once approved, nothing ever started).
+reply: 'Leader: {input}'
+steps:
+  - sh: |
+      set -e
+      J="node $FAKE_AGENT_DIR/jget.ts"
+      V=$(capi task get "$CAPTAIN_TASK_ID" --json | $J data.task.version)
+      capi plan prose "$CAPTAIN_TASK_ID" --prose "One small change, kept whole." --expect-version "$V" --json
+      capi plan submit "$CAPTAIN_TASK_ID" --json
+  - stop: 'The plan is ready for your review.'

@@ -13,6 +13,7 @@ pub mod leader_questions;
 pub mod leaders;
 mod split;
 pub mod stuck;
+mod unsplit;
 pub mod worker_handover;
 
 use std::collections::{HashMap, HashSet};
@@ -187,15 +188,11 @@ impl Scheduler {
             }
             let mut out = Vec::new();
             for n in c.task_nodes()?.into_values() {
-                let fresh = match &n.current_run_id {
-                    None => true,
-                    Some(run) => c.reopened_since_run(&n.task.id, run)?,
-                };
                 let eligible = n.ready
                     && !taken.contains(n.task.id.as_str())
                     && (n.task.parent_id.is_some()
                         || (n.child_count == 0 && c.approved_from_draft(&n.task.id)?))
-                    && fresh
+                    && unsplit::not_taken(c, &n)?
                     && failed.get(&n.task.id) != Some(&n.task.version)
                     && !start_blocked(c, &n.task.id, &n.task.updated_at)?
                     // Its variants compete for it until one is picked (§21.2).

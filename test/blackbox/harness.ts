@@ -128,7 +128,8 @@ export interface DaemonHandle {
   pid(): number | null;
   /** SIGKILL, as the chaos tests do; `start()` brings it back (launchd's job in production). */
   kill9(): Promise<void>;
-  start(): Promise<void>;
+  /** `env`: changes from this start on, as a restart with other settings. */
+  start(env?: Readonly<Record<string, string>>): Promise<void>;
   stop(): Promise<void>;
   /** Daemon stdout/stderr so far, for failure messages. */
   output(): string;
@@ -410,7 +411,8 @@ function realHandle(env: Readonly<Record<string, string>>, cwd: string): DaemonH
     kind: 'real',
     pid: () => child?.pid ?? null,
     output: () => output,
-    async start() {
+    async start(change = {}) {
+      env = { ...env, ...change };
       const [prog, args] = daemonCommand();
       const c = spawn(prog, args, {
         env,
