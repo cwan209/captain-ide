@@ -2,14 +2,17 @@
 
 pub mod approval;
 pub mod context_log;
-pub mod gh_read;
+mod gh_read;
 pub mod launch;
+mod read_only;
 pub mod recall;
 pub mod role_prompt;
 pub mod sandbox;
 pub mod screen;
 pub mod session_log;
 pub mod settings;
+mod shell_read;
+mod shell_words;
 pub mod tool_summary;
 pub mod translate;
 
@@ -185,12 +188,10 @@ impl Adapter for ClaudeCode {
 
     fn asks_only_to_read(&self, signal: &str, payload: &serde_json::Value) -> bool {
         signal == "PermissionRequest"
-            && payload.get("tool_name").and_then(|t| t.as_str()) == Some("Bash")
             && payload
-                .get("tool_input")
-                .and_then(|i| i.get("command"))
-                .and_then(|c| c.as_str())
-                .is_some_and(gh_read::only_reads)
+                .get("tool_name")
+                .and_then(|t| t.as_str())
+                .is_some_and(|tool| read_only::only_reads(tool, payload.get("tool_input")))
     }
 
     fn exact_call(&self, signal: &str, payload: &serde_json::Value) -> Option<String> {
