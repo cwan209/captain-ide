@@ -19,6 +19,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::buttons::Bar;
 use super::model::{Data, Node, icon_of};
+pub use crate::text::fit;
 use std::fmt::Write as _;
 
 mod buttons;
@@ -831,28 +832,6 @@ fn task_line(
         Span::raw(" ".repeat(pad)),
         Span::styled(right, dim()),
     ])
-}
-
-/// Cut to `w` cells, with … when cut.
-#[must_use]
-pub fn fit(s: &str, w: usize) -> String {
-    if s.width() <= w {
-        return s.to_owned();
-    }
-    let mut out = String::new();
-    let mut used = 0;
-    for c in s.chars() {
-        let cw = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
-        if used + cw + 1 > w {
-            break;
-        }
-        out.push(c);
-        used += cw;
-    }
-    if w > 0 {
-        out.push('…');
-    }
-    out
 }
 
 /// The 🙋 list under the tasks, with a count per kind; returns row y → ask id for clicks.
