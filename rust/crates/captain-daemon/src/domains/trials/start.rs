@@ -2,11 +2,12 @@
 //! worktree and branch per variant from the same commit, and start a headless worker in each.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use captain_adapters::{Origin, RunPolicy};
 use captain_core::domains::runs::{RunListParams, RunTrial};
 use captain_core::domains::trials::{CreateTrialParams, NewTrialVariant, VariantRunParams};
-use captain_core::{AskKind, CreateAskParams, RunRole, Size, TrialState};
+use captain_core::{AskKind, CreateAskParams, RunRole, Size, TaskIntent, TrialState};
 use captain_protocol::{CaptainError, ErrorCode, Role};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -17,6 +18,10 @@ use super::{Live, Phase, Trials, last_try_number, variant_branch, variant_path};
 use crate::clock::iso_from_ms;
 use crate::domain::Call;
 use crate::run_control::{StartRunRequest, short_id};
+
+/// How long a finished task's worker gets to exit, in 100 ms polls: past the 5 s a stop waits before
+/// it kills.
+const WORKER_EXIT_POLLS: u32 = 100;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -274,6 +279,7 @@ impl Trials {
         r: &Resolved,
         actor: &str,
     ) -> Result<Value, CaptainError> {
+        self.await_finished_worker(task_id).await?;
         self.refuse_busy(task_id)?;
         let (repo, base_sha) = self.worktrees.trial_base(task_id).await?;
         let snapshot = self.store.query(|c| c.task_brief(task_id))?.brief;
@@ -414,6 +420,35 @@ impl Trials {
                 self.end_unstarted(trial_id, k, &e.to_string()).await;
             }
         }
+    }
+
+    /// The scheduler stops a finished task's worker just after the task is done, so an Eval started
+    /// in that moment was refused over a run already on its way out (CI 12/22). Wait for it. A
+    /// session answering the person about the finished task is not on its way out.
+    async fn await_finished_worker(&self, task_id: &str) -> Result<(), CaptainError> {
+        for _ in 0..WORKER_EXIT_POLLS {
+            let leaving = self.store.query(|c| {
+                let intent = c.task_get(task_id)?.task.task.intent;
+                if !matches!(intent, TaskIntent::Done | TaskIntent::Cancelled) {
+                    return Ok(Vec::new());
+                }
+                Ok(c.run_list(&RunListParams {
+                    task_id: Some(task_id.to_owned()),
+                    live: Some(true),
+                    ..RunListParams::default()
+                })?
+                .items)
+            })?;
+            if !leaving.iter().any(|r| {
+                r.role == RunRole::Worker
+                    && r.trial_id.is_none()
+                    && !self.rt.run_control().is_follow_up(&r.id)
+            }) {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Ok(())
     }
 
     /// One trial per task at a time, and none next to a normal run of it.
