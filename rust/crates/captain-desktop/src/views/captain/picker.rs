@@ -269,8 +269,8 @@ pub fn token(
         let blue = Tone::Series(0).hsla(cx);
         let fill = if c.is_selected() { 0.4 } else { 0.18 };
         // Lower than the line, so that chips on two lines do not touch; a little narrower than the
-        // row, or a long one leaves an empty line in front of it.
-        h_flex().h(c.line_height()).child(
+        // row, or a long one leaves an empty line in front of it. The gap is for two in a row.
+        h_flex().h(c.line_height()).px(px(1.5)).child(
             InputToken::label(label)
                 .h(c.line_height() - px(4.))
                 .max_w((c.available_width() - px(12.)).max(px(60.)))
