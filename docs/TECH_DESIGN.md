@@ -906,7 +906,7 @@ CREATE TABLE branch_leases (       -- 任务分支的唯一持有者（§14.4、
 | 前提 | 子树里没有活跃 run（否则退出码 7 校验失败，加 `--stop-runs` 先停掉） | 同左；另外 UI 要求先归档再删除，CLI 要 `--yes` |
 | 界面 | 从首页、Needs you、任务树里消失；首页筛选“已归档”能看到并搜索 | 彻底消失 |
 | DB | 写 `archived_at`；子树里未回答的 ask 关掉（状态 `dismissed`）；订阅停用；分支租约释放 | 硬删除子树的所有行（见下） |
-| worktree | 删除（`git worktree remove`）。未提交的改动存到 `refs/captain/saved/<task>`，恢复任务时放回 worktree，仍是未提交；分支在归档期间动过就改放到分支 `captain/<task>-saved-<sha>`。存不了的（worktree 里另有一个仓库、改过的 submodule）拒绝并列出来，`--force` 才丢（v2 12/22 改：原来一律拒绝） | 删除。有未提交改动的（包括归档时存下的）拒绝并列出来，`--force` 才删 |
+| worktree | 删除（`git worktree remove`）。未提交的改动存到 `refs/captain/saved/<task>`，恢复任务时放回 worktree，仍是未提交；分支在归档期间动过就改放到分支 `captain/<task>-saved-<sha>`。存不了的（worktree 里另有一个仓库、改过的 submodule、submodule 里没推送的提交）拒绝并列出来，`--force` 才丢（v2 12/22 改：原来一律拒绝） | 删除。有未提交改动的（包括归档时存下的）拒绝并列出来，`--force` 才删 |
 | 本地分支 `captain/<task>` | 保留（便宜，恢复后还要用） | 都保留；未合并的在摘要里列出。`--delete-branches` 才删（合并的、未合并的都删）。v2 12/19 改：原来合并的直接删，在 Luke 的真仓库里删分支失败留下了要处理的清理任务 |
 | run 日志、关键帧、settings 文件 | 保留（回放要用） | 删除 |
 | 浏览器 profile（§20.2） | 关掉浏览器，保留 profile | 删除 |
