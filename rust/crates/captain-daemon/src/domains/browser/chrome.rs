@@ -179,12 +179,15 @@ pub fn launch(l: &Launch<'_>) -> Result<Chrome, CaptainError> {
     if let Some(rules) = host_rules {
         args.push(format!("--host-resolver-rules={rules}"));
     }
-    if !headed {
+    if headed {
+        // A window at start would take the person's keyboard focus; `new_tab` opens it behind.
+        args.push("--no-startup-window".into());
+    } else {
         args.push("--headless=new".into());
         args.push("--hide-scrollbars".into());
         args.push("--mute-audio".into());
+        args.push("about:blank".into());
     }
-    args.push("about:blank".into());
     let log_file = std::fs::File::create(log).map_err(|e| io_err("log", &e))?;
     let log_err = log_file.try_clone().map_err(|e| io_err("log", &e))?;
     let mut cmd = Command::new(exe);
