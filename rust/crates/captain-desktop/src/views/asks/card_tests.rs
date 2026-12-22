@@ -373,3 +373,21 @@ fn a_task_that_could_not_start_offers_to_try_again_instead_of_an_answer_nobody_r
     assert!(c.buttons[0].twice, "it starts a paid run");
     assert_eq!(c.buttons[1].act, Act::OpenTask("t_1".into()));
 }
+
+#[test]
+fn a_refused_browser_host_is_allowed_with_a_button_instead_of_typing_yes() {
+    let body = "Allow agents to use the shared browser on example.com for this task tree? An agent was refused it: agents may act only on localhost and the tree's allowed hosts. Answer \"yes\" to allow it (as `capi browser allow t_1 example.com` would); anything else declines.";
+    let d = data(vec![ask("a_1", Some("t_1"), "question", body)]);
+    let c = card(&d, &d.loose_asks[0]);
+    assert_eq!((c.label, keys(&c).as_str()), ("要你允许", "yn"));
+    let answers: Vec<_> = c
+        .buttons
+        .iter()
+        .map(|b| match &b.act {
+            Act::Call(s) => s.call.params["text"].clone(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(answers, [json!("yes"), json!("no")]);
+    assert!(c.buttons[0].twice);
+}
