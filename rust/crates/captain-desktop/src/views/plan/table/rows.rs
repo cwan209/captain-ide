@@ -170,18 +170,21 @@ fn cells(n: &PlanNode, from: &Inherited, default_model: Option<&str>) -> (Cell, 
 #[must_use]
 pub fn code_in(brief: &str) -> String {
     let mut out = String::new();
-    let mut inside = false;
+    let mut block: Option<String> = None;
     for line in brief.lines() {
         let fence = line.trim_start().starts_with("```");
-        if inside || fence {
-            out.push_str(line);
-            out.push('\n');
-        }
-        if fence {
-            inside = !inside;
-            if !inside {
-                out.push('\n');
+        match block.as_mut() {
+            Some(b) => {
+                b.push_str(line);
+                b.push('\n');
+                if fence {
+                    // Only here: a fence that is never closed is no block.
+                    out.push_str(&block.take().unwrap_or_default());
+                    out.push('\n');
+                }
             }
+            None if fence => block = Some(format!("{line}\n")),
+            None => {}
         }
     }
     out
