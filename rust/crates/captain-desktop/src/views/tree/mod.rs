@@ -2,7 +2,6 @@
 //! and home embed. Data, layout maths and navigation are platform-free; the GPUI view joins later.
 
 pub mod camera;
-pub mod items;
 pub mod layout;
 pub mod model;
 pub mod nav;
@@ -12,3 +11,5 @@ pub mod shape;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod view;
 pub mod viewport;
+
+pub mod items;
