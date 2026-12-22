@@ -72,6 +72,8 @@ mod tests {
             title: String::new(),
             path: vec![],
             body: vec![],
+            checks: vec![],
+            details: String::new(),
             buttons: vec![
                 b('y', Act::Text(TextKind::Answer)),
                 b('n', Act::OpenTask("t".into())),
