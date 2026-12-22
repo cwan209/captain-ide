@@ -141,8 +141,8 @@ pub fn daemon_refusal(e: &CaptainError) -> String {
         );
     }
     tf!(
-        "daemon 不让跑：{}",
-        "The daemon refused to run it: {}",
-        e.body.message
+        "没跑起来：{}",
+        "Couldn't run it: {}",
+        crate::views::problem::reason(e)
     )
 }

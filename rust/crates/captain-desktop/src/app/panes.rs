@@ -221,7 +221,12 @@ impl Workspace {
                             v.get("outcome").and_then(Value::as_str).unwrap_or("ok")
                         )
                         .into(),
-                        Err(e) => tf!("发送失败：{}", "Send failed: {}", e.body.message).into(),
+                        Err(e) => tf!(
+                            "发送失败：{}",
+                            "Send failed: {}",
+                            crate::views::problem::reason(&e)
+                        )
+                        .into(),
                     });
                 }
                 cx.notify();

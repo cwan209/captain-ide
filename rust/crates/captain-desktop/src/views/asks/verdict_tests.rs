@@ -1,0 +1,90 @@
+use super::*;
+
+/// The shape Luke's card had, with made-up names: one paragraph, a failure older than the change.
+const OLD: &str = "Verification of \"Turn on (beta) flags\" partial (2/3):\nCriterion 2 does not hold as written: the repository-wide formatter check flags 5 files this branch does not touch (flags/shop/banner.tf, modules/flag/variables.tf, modules/segment/variables.tf), so it is a pre-existing failure, not the change; shop.tf itself passes. The plan was not run here (no network, e.g. for providers). Criteria 1 and 3 hold: v1.2 is on.";
+
+#[test]
+fn an_old_paragraph_opens_with_one_sentence_and_folds_the_rest() {
+    let r = read(OLD);
+    assert!(
+        r.lead
+            .starts_with("Criterion 2 does not hold as written: the repository-wide")
+    );
+    assert!(r.lead.ends_with("does not touch…"), "{}", r.lead);
+    assert!(r.lead.chars().count() <= LEAD + 1);
+    assert_eq!(r.score.as_deref(), Some("3 条完成条件里 2 条通过。"));
+    assert!(r.checks.is_empty() && !r.unsure);
+    let lines: Vec<&str> = r.details.lines().collect();
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert_eq!(
+        lines[1],
+        "The plan was not run here (no network, e.g. for providers)."
+    );
+    assert!(!r.lead.contains("Verification of") && !r.details.contains("Verification of"));
+}
+
+#[test]
+fn a_line_per_criterion_comes_failures_first() {
+    let r = read(
+        "Verification of \"Add login\" partial (1/3):\nThe login test fails.\n- [pass] page exists\n- [unchecked] deploys: no network\n- [fail] tests pass:\n  2 of 14 fail\nDetails: `cargo test`\nlogin::wrong_password",
+    );
+    assert_eq!(r.lead, "The login test fails.");
+    let marks: Vec<_> = r.checks.iter().map(|c| c.mark).collect();
+    assert_eq!(marks, [Mark::Fail, Mark::Unchecked, Mark::Pass]);
+    assert_eq!(r.checks[0].text, "tests pass: 2 of 14 fail");
+    assert_eq!(r.details, "`cargo test`\nlogin::wrong_password");
+    assert_eq!((r.score, r.unsure), (None, false));
+}
+
+#[test]
+fn nothing_failed_only_when_the_lines_account_for_every_criterion() {
+    let body = |score: &str, summary: &str| {
+        read(&format!(
+            "Verification of \"t\" partial ({score}):\n{summary}"
+        ))
+    };
+    let s = "Could not open the page.\n- [pass] builds\n- [unchecked] opens: no network";
+    assert!(body("1/2", s).unsure);
+    assert!(!body("1/3", s).unsure);
+    assert!(!body("1/2", &format!("Goal not reached: {s}")).unsure);
+    assert!(!body("1/2", &format!("{s}\n- [FAIL] lint")).unsure);
+}
+
+#[test]
+fn a_failed_command_and_disagreeing_verifiers_read_short() {
+    let r = read("Verification of \"t\" fail:\n`make lint` failed:\nbad line 3\n(exit code 2)");
+    assert_eq!(r.lead, "`make lint` failed:");
+    assert_eq!(r.score, None);
+    assert!(r.details.contains("exit code 2"));
+    let r = read(
+        "Verifiers disagree on \"t\":\n- haiku: pass 2/2: all 2 criteria hold\n- opus: partial 1/2: No tests.\n- [fail] tests\nDecide: `capi task set t_1 --intent done`, or send it back to the worker.",
+    );
+    let lines: Vec<&str> = r.checks.iter().map(|c| c.text.as_str()).collect();
+    assert_eq!(lines, ["opus 1/2", "haiku 2/2"]);
+    assert!(!r.details.contains("capi"));
+}
+
+#[test]
+fn a_long_criterion_is_cut_and_the_whole_text_is_behind_the_click() {
+    let long = "很长的理由".repeat(40);
+    let r = read(&format!(
+        "Verification of \"t\" fail (0/1):\n不行。\n- [fail] 测试：{long}"
+    ));
+    assert!(r.checks[0].text.ends_with('…'));
+    assert!(r.details.contains(&long));
+}
+
+#[test]
+fn a_long_question_keeps_its_start_and_its_last_sentence() {
+    assert_eq!(squeeze("Which database?"), None);
+    let long = format!(
+        "First.\n{}\nWhich one do you want?",
+        "Some more words. ".repeat(60)
+    );
+    let s = squeeze(&long).unwrap_or_default();
+    assert!(
+        s.starts_with("First.\n") && s.ends_with("Which one do you want?"),
+        "{s}"
+    );
+    assert!(s.chars().count() < 500, "{s}");
+}
