@@ -220,3 +220,36 @@ fn a_variant_diff_opens_in_the_diff_view(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(cx.update(|cx| page.read(cx).state().diff.is_none()));
 }
+
+/// A pick the daemon refused opens its reason again, as written (12/22).
+#[gpui_kit::test]
+fn a_reason_that_was_not_sent_is_kept(cx: &mut TestAppContext) {
+    use captain_protocol::{CaptainError, ErrorCode};
+    let (handle, _, store) = open(cx, "done");
+    cx.update(|cx| {
+        store.update(cx, |s, _| {
+            s.answer_with(|method, _| match method {
+                "trial.pick" => Err(CaptainError::new(ErrorCode::DaemonUnavailable, "gone")),
+                _ => Ok(answer(method, "done")),
+            });
+        });
+    });
+    let click = |id: &'static str, cx: &mut TestAppContext| {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click(id, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    click("pick-1", cx);
+    click("pick-confirm", cx);
+    click("pick-confirm", cx);
+    let picks: Vec<_> = calls(cx, &store)
+        .into_iter()
+        .filter(|c| c.0 == "trial.pick")
+        .map(|c| c.1)
+        .collect();
+    assert_eq!(picks.len(), 2);
+    assert_eq!(picks[0], picks[1], "with the same reason");
+}
