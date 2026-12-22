@@ -40,6 +40,8 @@ pub struct Sidebar {
     unseen: Unseen,
     /// How the last menu pick went: the text, and whether it failed.
     notice: Option<(String, bool)>,
+    /// The task a failure is about: once it is archived or deleted, the failure is over.
+    notice_about: Option<String>,
     /// The task row under the pointer: only it shows its cost.
     hovered: Option<String>,
     _subs: Vec<Subscription>,
@@ -50,7 +52,12 @@ impl Sidebar {
         let (store, nav) = (nav::store(cx), nav::navigator(cx));
         let subs = vec![
             cx.observe(&store, |this, store, cx| {
-                this.unseen.update(store.read(cx).data());
+                let data = store.read(cx).data();
+                this.unseen.update(data);
+                if (this.notice_about.as_ref()).is_some_and(|id| data.node(id).is_none()) {
+                    this.notice_about = None;
+                    this.notice = None;
+                }
                 cx.notify();
             }),
             cx.observe(&nav, |this, nav, cx| {
@@ -69,27 +76,38 @@ impl Sidebar {
             rows: Rows::default(),
             unseen,
             notice: None,
+            notice_about: None,
             hovered: None,
             _subs: subs,
         }
     }
 
-    fn notice(&self, cx: &App) -> Option<impl IntoElement> {
+    fn notice(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
         self.notice.clone().map(|(text, err)| {
-            div()
-                .id("sidebar-notice")
-                .test_support()
-                .aria_label(SharedString::from(text.clone()))
-                .px_3()
-                .text_xs()
-                .text_color(if err { Tone::Caution } else { Tone::Muted }.hsla(cx))
-                .child(text)
+            parts::closable(
+                "sidebar-notice",
+                div()
+                    .id("sidebar-notice")
+                    .test_support()
+                    .aria_label(SharedString::from(text.clone()))
+                    .px_3()
+                    .text_xs()
+                    .text_color(if err { Tone::Caution } else { Tone::Muted }.hsla(cx))
+                    .child(text),
+                err,
+                cx.listener(|this, _, _, cx| {
+                    this.notice = None;
+                    cx.notify();
+                }),
+                cx,
+            )
         })
     }
 
     /// Shows how a menu pick went. It goes after a while (#604: it read as the task's state long
-    /// after the fact); a failure stays until the next pick.
-    pub fn say(&mut self, text: String, failed: bool, cx: &mut Context<Self>) {
+    /// after the fact); a failure stays until it is closed, the next pick, or its task is gone.
+    pub fn say(&mut self, task: &str, text: String, failed: bool, cx: &mut Context<Self>) {
+        self.notice_about = failed.then(|| task.to_owned());
         self.notice = Some((text.clone(), failed));
         cx.notify();
         if failed || browser::is_pending(&text) {
@@ -307,8 +325,9 @@ impl Sidebar {
             }
             let menu = Rc::new(ui_menu(d, n));
             let this = cx.entity().downgrade();
+            let about = id.clone();
             let say: super::menu::Say = Rc::new(move |text, failed, cx| {
-                let _ = this.update(cx, |s, cx| s.say(text, failed, cx));
+                let _ = this.update(cx, |s, cx| s.say(&about, text, failed, cx));
             });
             let (store, menu_id) = (self.store.clone(), id.clone());
             out.push(

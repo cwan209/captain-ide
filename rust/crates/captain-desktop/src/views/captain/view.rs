@@ -719,13 +719,22 @@ impl Render for CaptainPanel {
         };
         let notice = self.notice.clone().map(|(text, failed)| {
             let tone = if failed { Tone::Caution } else { Tone::Muted };
-            div()
-                .id("captain-notice")
-                .test_support()
-                .aria_label(SharedString::from(text.clone()))
-                .text_sm()
-                .text_color(tone.hsla(cx))
-                .child(text)
+            parts::closable(
+                "captain-notice",
+                div()
+                    .id("captain-notice")
+                    .test_support()
+                    .aria_label(SharedString::from(text.clone()))
+                    .text_sm()
+                    .text_color(tone.hsla(cx))
+                    .child(text),
+                failed,
+                cx.listener(|this, _, _, cx| {
+                    this.notice = None;
+                    cx.notify();
+                }),
+                cx,
+            )
         });
         v_flex()
             .id("captain-panel")
