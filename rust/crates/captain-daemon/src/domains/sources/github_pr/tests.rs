@@ -295,3 +295,31 @@ fn approval_merge_and_close() {
         ]
     );
 }
+
+#[test]
+fn a_review_that_is_only_comments_on_the_code_is_news() {
+    let review = |id: u64, by: &str, state: &str, inline: Value| {
+        json!({"databaseId": id, "url": "r", "body": "", "state": state, "authorAssociation": "MEMBER",
+               "author": {"login": by}, "comments": {"nodes": inline}})
+    };
+    let line = json!([{"path": "a.ts", "line": 3, "body": "leaks", "replyTo": null}]);
+    let reply = json!([{"path": "a.ts", "line": null, "body": "ok", "replyTo": {"id": "x"}}]);
+    let p = item(pr(json!({"reviews": {"nodes": [
+        review(1, "bob", "COMMENTED", line.clone()),
+        review(2, "bob", "COMMENTED", json!([])),
+        review(3, "bob", "COMMENTED", reply.clone()),
+        review(4, "bob", "APPROVED", line.clone()),
+        // The gh login: the person's own review counts, an agent's answer in a thread does not.
+        review(5, "luke", "COMMENTED", line.clone()),
+        review(6, "luke", "COMMENTED", reply),
+        review(7, "luke", "PENDING", line),
+    ]}})));
+    let news = diff(true, &p);
+    let keys: Vec<&str> = news.iter().map(|c| c.observation_key.as_str()).collect();
+    assert_eq!(keys, ["review@1", "review@3", "review@4", "review@5"]);
+    let v = serde_json::to_value(&p.comments[0]).unwrap();
+    assert_eq!(
+        v["inline"],
+        json!([{"path": "a.ts", "line": 3, "body": "leaks", "reply": false}])
+    );
+}

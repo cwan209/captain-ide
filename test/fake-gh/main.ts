@@ -11,13 +11,21 @@ import { StateSchema, type CommentSchema, type FakePrSchema } from './state.ts';
 
 function node(pr: z.infer<typeof FakePrSchema>, viewer: string) {
   const url = `https://github.com/${pr.repo}/pull/${pr.number}`;
+  const inline = (c: z.infer<typeof CommentSchema>['inline'][number]) => ({
+    path: c.path,
+    line: c.line,
+    body: c.body,
+    replyTo: c.reply ? { id: 'PRRC_1' } : null,
+  });
   const comment = (c: z.infer<typeof CommentSchema>) => ({
     databaseId: c.id,
     url: `${url}#issuecomment-${c.id}`,
     body: c.body,
     authorAssociation: c.association,
     author: { login: c.author },
-    ...(c.review === undefined ? {} : { state: c.review }),
+    ...(c.review === undefined
+      ? {}
+      : { state: c.review, comments: { nodes: c.inline.map(inline) } }),
   });
   return {
     number: pr.number,

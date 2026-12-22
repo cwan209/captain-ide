@@ -44,6 +44,17 @@ impl Config {
 
 const TRUSTED_ASSOCIATIONS: [&str; 3] = ["OWNER", "MEMBER", "COLLABORATOR"];
 
+/// A comment on a line of the code, as part of a review.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InlineComment {
+    pub path: String,
+    /// None when the line is no longer in the diff, or the comment is on the whole file.
+    pub line: Option<u64>,
+    pub body: String,
+    /// An answer in a thread that was already there.
+    pub reply: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrComment {
@@ -58,6 +69,23 @@ pub struct PrComment {
     /// Reviews only: `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`…
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
+    /// Reviews only: its comments on the code.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inline: Vec<InlineComment>,
+}
+
+impl PrComment {
+    /// Whether it says anything. A review with no text and no comments on the code is only a
+    /// verdict, which `reviewDecision` covers. GitHub also makes a review of every answer in a
+    /// thread: one by the gh login itself is an agent answering its reviewer, not news for it.
+    fn says_something(&self, viewer: &str) -> bool {
+        self.kind != "review"
+            || !self.body.trim().is_empty()
+            || self
+                .inline
+                .iter()
+                .any(|c| !c.reply || self.author != viewer)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,7 +144,8 @@ const PR_FIELDS: &str = "
   repository { nameWithOwner }
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
   comments(last: 20) { nodes { databaseId url body authorAssociation author { login } } }
-  reviews(last: 20) { nodes { databaseId url body state authorAssociation author { login } } }";
+  reviews(last: 20) { nodes { databaseId url body state authorAssociation author { login }
+    comments(first: 10) { nodes { path line body replyTo { id } } } } }";
 
 /// The exact query shape the source sends (the fake gh in test/fake-gh parses it).
 #[must_use]
@@ -170,6 +199,15 @@ fn nodes<'a>(v: &'a Value, key: &str) -> &'a [Value] {
         .map_or(&[], Vec::as_slice)
 }
 
+fn inline_comment(v: &Value) -> InlineComment {
+    InlineComment {
+        path: str_or(v, "path", ""),
+        line: v.get("line").and_then(Value::as_u64),
+        body: str_or(v, "body", ""),
+        reply: v.get("replyTo").is_some_and(|r| !r.is_null()),
+    }
+}
+
 fn to_item(node: &Value, viewer: &str, trusted_logins: &HashSet<&str>) -> Option<PrItem> {
     let number = node.get("number")?.as_u64()?;
     let url = node.get("url")?.as_str()?.to_owned();
@@ -191,6 +229,12 @@ fn to_item(node: &Value, viewer: &str, trusted_logins: &HashSet<&str>) -> Option
             let Some(id) = c.get("databaseId").and_then(Value::as_u64) else {
                 continue;
             };
+            let state = c.get("state").and_then(Value::as_str);
+            // The login's own review it has not submitted yet: nobody else can see it, and it
+            // keeps its id when it is submitted, so reporting it now would hide it then.
+            if state == Some("PENDING") {
+                continue;
+            }
             let author = login(c);
             let association = str_or(c, "authorAssociation", "NONE");
             comments.push(PrComment {
@@ -202,10 +246,11 @@ fn to_item(node: &Value, viewer: &str, trusted_logins: &HashSet<&str>) -> Option
                 url: str_or(c, "url", ""),
                 body: str_or(c, "body", ""),
                 state: if kind == "review" {
-                    c.get("state").and_then(Value::as_str).map(str::to_owned)
+                    state.map(str::to_owned)
                 } else {
                     None
                 },
+                inline: nodes(c, "comments").iter().map(inline_comment).collect(),
             });
         }
     }
@@ -460,8 +505,7 @@ pub fn diff(seen_before: bool, next: &PrItem) -> Vec<Change> {
         _ => {}
     }
     for c in &next.comments {
-        // A review with no text is a verdict, covered by reviewDecision above.
-        if c.kind == "review" && c.body.trim().is_empty() {
+        if !c.says_something(&next.viewer) {
             continue;
         }
         let mut extra = Map::new();
