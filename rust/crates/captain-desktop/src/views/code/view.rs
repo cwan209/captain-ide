@@ -11,7 +11,7 @@ use gpui_kit::component::diff::{Diff, DiffMode, DiffSide, DiffState};
 use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{Entity, SharedString, Subscription, TestSupportExt as _, div, px};
+use gpui_kit::{App, Entity, SharedString, Subscription, TestSupportExt as _, div, px};
 use serde_json::Value;
 
 use super::grammars;
@@ -21,10 +21,9 @@ use super::tree::language;
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
-use crate::ui::parts;
+use crate::ui::diff_mode;
 use crate::ui::tone::Tone;
 use crate::views::Call;
-use crate::views::task::editor;
 use crate::{t, tf};
 use captain_client::CallOptions;
 
@@ -63,8 +62,6 @@ pub struct CodeView {
     mode: DiffMode,
     /// Task events seen when the diff was last asked for: new commits arrive as task events.
     seen: u64,
-    /// How the last "open in editor" went.
-    notice: Option<(String, Tone)>,
     /// The file last clicked: a slower reply for an earlier click must not replace it.
     selected: Option<String>,
     /// Diffs built lately, newest last, so going back to a file is instant.
@@ -100,7 +97,6 @@ impl CodeView {
             shown: Shown::Nothing,
             mode: DiffMode::Split,
             seen: task_events(store.read(cx)),
-            notice: None,
             selected: None,
             built: Vec::new(),
             prefetching: false,
@@ -161,7 +157,6 @@ impl CodeView {
     }
 
     fn open_file(&mut self, path: String, cx: &mut Context<Self>) {
-        self.notice = None;
         let task = self.task_id.clone();
         self.selected = Some(path.clone());
         if self.state.is_plain(&task) {
@@ -210,10 +205,12 @@ impl CodeView {
         );
     }
 
-    /// The open file in the person's editor, at the selected line, else the top line in view,
-    /// else the first change (new-file numbering: that is what is on disk).
-    fn open_in_editor(&mut self, cx: &mut Context<Self>) {
-        let (path, line) = match &self.shown {
+    /// The open file and the line to open it at in the person's editor: the selected line, else
+    /// the top line in view, else the first change (new-file numbering: that is what is on disk).
+    /// `None` when no file is open. The task page's editor button asks.
+    #[must_use]
+    pub fn editor_target(&self, cx: &App) -> Option<(String, Option<u32>)> {
+        match &self.shown {
             Shown::Patch {
                 path, state, first, ..
             } => {
@@ -235,31 +232,16 @@ impl CodeView {
                     })
                     .and_then(|n| u32::try_from(n).ok())
                     .or(*first);
-                (path.clone(), line)
+                Some((path.clone(), line))
             }
-            Shown::Text { path, .. } => (path.clone(), None),
-            _ => return,
-        };
-        let task = editor::open(&nav::store(cx), &self.task_id, Some(path), line, cx);
-        cx.spawn(async move |this, cx| {
-            let notice = task.await;
-            this.update(cx, |this, cx| {
-                this.notice = Some(notice);
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+            Shown::Text { path, .. } => Some((path.clone(), None)),
+            _ => None,
+        }
     }
 
-    fn toggle_mode(&mut self, cx: &mut Context<Self>) {
-        self.mode = if self.mode == DiffMode::Split {
-            DiffMode::Unified
-        } else {
-            DiffMode::Split
-        };
+    fn set_mode(&mut self, mode: DiffMode, cx: &mut Context<Self>) {
+        self.mode = mode;
         if let Shown::Patch { state, .. } = &self.shown {
-            let mode = self.mode;
             state.update(cx, |s, cx| s.set_mode(mode, cx));
         }
         cx.notify();
@@ -379,40 +361,17 @@ impl CodeView {
         }
     }
 
-    /// Above the open file: how the last open-in-editor went, the editor button, the diff mode.
-    fn header(&self, mode_label: &'static str, cx: &mut Context<Self>) -> impl IntoElement {
-        let patch = matches!(self.shown, Shown::Patch { .. });
-        h_flex()
-            .p_1()
-            .gap_1()
-            .justify_end()
-            .children(self.notice.clone().map(|(text, tone)| {
-                div()
-                    .id("code-editor-notice")
-                    .test_support()
-                    .aria_label(text.clone())
-                    .flex_1()
-                    .min_w_0()
-                    .px_2()
-                    .text_xs()
-                    .truncate()
-                    .text_color(tone.hsla(cx))
-                    .child(text)
-            }))
-            .child(
-                parts::secondary("code-editor", t!("在编辑器打开此文件", "Open file in editor"), cx)
-                    .tooltip(t!(
-                        "在你的编辑器里打开这个文件：停在点过的行号那一行，没点就停在看到的位置",
-                        "Open this file in your editor at the line number you clicked, else where you are"
-                    ))
-                    .on_click(cx.listener(|this, _, _, cx| this.open_in_editor(cx))),
-            )
-            .when(patch, |d| {
-                d.child(
-                    parts::secondary("code-mode", mode_label, cx)
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_mode(cx))),
-                )
-            })
+    /// Above an open diff: side by side or unified.
+    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.entity().downgrade();
+        h_flex().p_1().justify_end().child(diff_mode::switch(
+            ["code-split", "code-unified"],
+            self.mode,
+            cx,
+            move |mode, cx| {
+                let _ = view.update(cx, |this, cx| this.set_mode(mode, cx));
+            },
+        ))
     }
 
     fn detail(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -473,21 +432,15 @@ impl CodeView {
                 )
                 .into_any_element(),
         };
-        let label = if self.mode == DiffMode::Split {
-            t!("统一视图", "Unified")
-        } else {
-            t!("并排视图", "Side by side")
-        };
         v_flex()
             .flex_1()
             // Without it a long diff line widens the column past the window and pushes the
-            // mode button out of sight.
+            // view switch out of sight.
             .min_w_0()
             .h_full()
-            .when(
-                matches!(self.shown, Shown::Patch { .. } | Shown::Text { .. }),
-                |d| d.child(self.header(label, cx)),
-            )
+            .when(matches!(self.shown, Shown::Patch { .. }), |d| {
+                d.child(self.header(cx))
+            })
             .child(body)
     }
 }
