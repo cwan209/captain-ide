@@ -1225,6 +1225,8 @@ curl -fsSL https://<发布地址>/install.sh | sh -s -- --no-desktop   # 不装 
     → 用 **CLI 里写死的同一把公钥**验签（单测保证和 install.sh 的 `PUBKEY` 一致）→ 解压 → 运行**包里自带的** `install.sh --from`，
     所以升级和全新安装走完全相同的步骤（codesign、spawn-helper 权限、切 `current`、重新注册 launchd）。build hash 没变就什么都不做。
     保留上一个 build 便于回滚，更早的删掉。`v0.1.0-pre.1` 包里没有 install.sh，不能被 self-update 装，只能用 install.sh 装一次。
+  - 包里还有 `SCHEMA`（这个 build 能打开的最新数据库版本）。目标版本打不开现在的数据库时，动手前就拒绝，并给出先换回哪份备份的步骤；
+    v0.3.2 及更早的正式版没有这个文件，按版本号判断。直接运行旧版自带的 install.sh 不经过这个检查。
   - 下载时信任系统里装的根证书（和 `curl` 一样），公司网络用自己的证书检查 HTTPS 时也能用；装不装仍只看发布包的签名。下载失败时提示手动下载加 `--from`。
   - **不降级**（2026-12-19）：签名只覆盖 tarball 字节，tag 来自未签名的 release 列表，所以重放一个更老的已签名包也能过验签。
     release 包里现在带 `VERSION`（tag，`build-rust.ts --version`，release.ts 传入）和 `PLATFORM`（`darwin-arm64`），都在签名范围内；

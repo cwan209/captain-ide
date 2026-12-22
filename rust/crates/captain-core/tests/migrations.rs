@@ -113,6 +113,10 @@ fn v12_database_migrates_like_ts() {
     .unwrap();
     let backup = backup.expect("a premigrate backup");
     assert_eq!(backup.schema_version, Some(12));
+    // In the file itself while it is open: `capi upgrade` reads it there.
+    let header = fs::read(&path).unwrap();
+    let latest = i32::try_from(TS_LAST).unwrap();
+    assert_eq!(header[60..64], latest.to_be_bytes());
     assert!(backup.path.starts_with(&backups) && backup.path.exists());
 
     let tables = Value::Object(
@@ -172,18 +176,16 @@ fn closing_leaves_everything_in_the_database_file() {
     let path = dir.path().join("captain.db");
     let wal = dir.path().join("captain.db-wal");
     let (core, _) = Core::open(&path, &OpenOptions::default()).unwrap();
-    assert!(fs::metadata(&wal).unwrap().len() > 0);
     // A second connection (the online backup, a read-only tool) keeps SQLite from tidying up on
     // close by itself.
     let other = Connection::open(&path).unwrap();
-    let _: i64 = other
-        .query_row("SELECT count(*) FROM tasks", [], |r| r.get(0))
-        .unwrap();
+    other.execute_batch("CREATE TABLE newest (x)").unwrap();
+    assert!(fs::metadata(&wal).unwrap().len() > 0);
     core.close().unwrap();
     assert_eq!(fs::metadata(&wal).unwrap().len(), 0);
     let alone = dir.path().join("alone.db");
     fs::copy(&path, &alone).unwrap();
-    assert_eq!(schema(&alone), schema(&path));
+    assert!(schema(&alone).to_string().contains("newest"));
     drop(other);
 
     let (core, _) = Core::open(&path, &OpenOptions::default()).unwrap();

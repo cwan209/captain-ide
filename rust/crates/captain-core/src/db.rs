@@ -243,6 +243,11 @@ impl Core {
         if let (Some(dir), Some(_)) = (&opts.backups_dir, &backup) {
             prune_premigrate(dir);
         }
+        if from < latest {
+            // `capi upgrade` reads the schema version from the file itself, which has it only once
+            // the -wal is written back. A busy reader is no reason not to start.
+            let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+        }
         Ok((Self::with_conn(conn), backup))
     }
 

@@ -24,6 +24,7 @@ import {
   chmodSync,
   cpSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -127,6 +128,11 @@ if (!values['no-ui']) {
 
 writeFileSync(join(stage, 'BUILD_HASH'), `${hash}\n`);
 writeFileSync(join(stage, 'PLATFORM'), `${plat.os}-${plat.arch}\n`);
+// The newest database schema this build opens: self-update refuses a build too old for the home's.
+const schema = Math.max(
+  ...readdirSync(join(root, 'rust/crates/captain-core/migrations')).map((f) => parseInt(f, 10)),
+);
+writeFileSync(join(stage, 'SCHEMA'), `${String(schema)}\n`);
 if (values.version !== undefined) writeFileSync(join(stage, 'VERSION'), `${values.version}\n`);
 // `self-update` runs the install.sh inside the tarball it has just verified, so an update and a
 // fresh install take the same steps, and the script is covered by the signature.

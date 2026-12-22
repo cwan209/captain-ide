@@ -74,6 +74,9 @@ pub fn install_layout(env: &Env) -> InstallLayout {
 pub const VERSION_FILE: &str = "VERSION";
 /// `darwin-arm64`: the platform the tarball was built for, as in [`asset_name`].
 pub const PLATFORM_FILE: &str = "PLATFORM";
+/// The newest database schema the build opens (`21`), so self-update can refuse one that would not
+/// start on this home's database. Releases up to v0.3.2 have none.
+pub const SCHEMA_FILE: &str = "SCHEMA";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstalledBuild {
