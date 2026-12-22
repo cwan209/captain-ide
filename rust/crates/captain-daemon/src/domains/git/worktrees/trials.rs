@@ -11,7 +11,8 @@ use serde_json::json;
 use super::pin::{check_registered, check_registered_as, pin_repo};
 use super::saved::Snapshot;
 use super::{
-    EnsuredWorktree, Worktrees, branch_of, is_trial_branch, lock_for, same_path, validation,
+    EnsuredWorktree, OnBranch, Worktrees, branch_of, is_trial_branch, lock_for, same_path,
+    validation,
 };
 
 fn cleaned_up(branch: &str) -> CaptainError {
@@ -167,6 +168,11 @@ impl Worktrees {
         if !self.unpushed_submodules(dir, base_sha).await?.is_empty() {
             return Ok(false);
         }
+        // Somebody's branch checked out there is not the variant's work (exploratory G35).
+        let (OnBranch::Yes | OnBranch::Moved(_)) = self.settle(dir, dir, branch, base_sha).await?
+        else {
+            return Ok(false);
+        };
         let work = if self.dirty_files(dir).await?.is_empty() {
             self.g(dir, &["rev-parse", "HEAD"]).await?
         } else {

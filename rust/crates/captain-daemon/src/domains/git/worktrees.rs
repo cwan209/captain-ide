@@ -639,6 +639,7 @@ mod cleanup;
 mod exclude;
 mod language;
 mod left_out;
+mod made_here;
 mod making;
 mod merge;
 pub use merge::CatchUp;

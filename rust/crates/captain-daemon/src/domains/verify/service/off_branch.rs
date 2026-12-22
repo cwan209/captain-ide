@@ -29,7 +29,7 @@ impl Verify {
             passed: None,
             total: None,
             summary: format!(
-                "Nothing was checked: {why}. Only {} is delivered. Finish or abort what is under way, put the work on that branch, and leave it checked out.",
+                "Nothing was checked: {why}. Only {} is delivered. Finish or abort what is under way, put this task's own work on that branch (nobody else's commits; nothing, if it changed nothing), and leave it checked out.",
                 branch_of(&task.id)
             ),
         })?;
