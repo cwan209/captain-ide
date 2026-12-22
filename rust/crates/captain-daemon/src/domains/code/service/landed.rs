@@ -9,6 +9,9 @@ use captain_protocol::CaptainError;
 
 use super::{Code, DiffFile};
 
+/// From, to, the files in between, and a note when some of the task's work is left out.
+type Merged = (String, String, Vec<DiffFile>, Option<String>);
+
 /// The desktop app shows this note in the person's language: keep the two alike.
 pub const SINCE_MERGE: &str = "merged before: only what changed since then is shown";
 
@@ -23,7 +26,7 @@ impl Code {
         repo: &str,
         rec: &WorktreeRecord,
         merged: &str,
-    ) -> Result<(String, String, Vec<DiffFile>, Option<String>), CaptainError> {
+    ) -> Result<Merged, CaptainError> {
         let task = self.store.query(|c| c.task_get(&rec.task_id))?.task.task;
         if task.parent_id.is_some() {
             let (base, head, note) = self.merged_range(repo, rec, merged).await?;
@@ -43,6 +46,65 @@ impl Code {
             files.retain(|f| own.contains(&f.path));
         }
         Ok((base.clone(), merged.to_owned(), files, None))
+    }
+
+    /// The work of a tree that is on the default branch but not on record as landed yet: checking
+    /// the files out comes in between and takes seconds. Until then the record says nothing, or
+    /// names the landing before, whose diff lacks the work just done (Mac mini 12/23).
+    pub(super) async fn landing(
+        &self,
+        repo: &str,
+        rec: &WorktreeRecord,
+    ) -> Result<Option<Merged>, CaptainError> {
+        let task = self.store.query(|c| c.task_get(&rec.task_id))?.task.task;
+        if task.parent_id.is_some() || task.intent != TaskIntent::Done {
+            return Ok(None);
+        }
+        let tip = format!("refs/heads/{}", rec.branch);
+        let tip = self.raw(repo, &["rev-parse", "--verify", &tip], None).await;
+        let tip = tip.stdout.trim();
+        let since = rec.merged_sha.as_deref().unwrap_or(&rec.base_sha);
+        if tip.is_empty() || tip == since {
+            return Ok(None);
+        }
+        let into = self
+            .worktrees
+            .compared_with(Path::new(repo), &rec.task_id)
+            .await?;
+        if !self.contains(repo, tip, &into).await {
+            return Ok(None);
+        }
+        // A branch only brought up to date is on the default branch too, with nothing of its own.
+        let news = self.shas(repo, since, tip, false).await?;
+        let mut work = Vec::new();
+        for sha in self.store.query(|c| c.task_commits(&rec.task_id))? {
+            if news.contains(&sha.sha) {
+                work.push(sha.sha);
+            }
+        }
+        if work.is_empty() {
+            return Ok(None);
+        }
+        let mut show = vec!["show", "--format=", "--name-only", "-z", "--no-renames"];
+        show.extend(work.iter().map(String::as_str));
+        let names = self.g(repo, &show).await?;
+        let mut own: HashSet<String> = names
+            .split('\0')
+            .map(|f| f.trim_start_matches('\n').to_owned())
+            .collect();
+        let mut landings = self.worktrees.landings(rec).await?;
+        if let (true, Some(merged)) = (landings.is_empty(), &rec.merged_sha) {
+            // Merged by hand, so none is on record.
+            landings.push((rec.base_sha.clone(), merged.clone()));
+        }
+        for (from, to) in &landings {
+            let part = self.list_files(repo, &[from, to], false).await?;
+            own.extend(part.into_iter().map(|f| f.path));
+        }
+        let base = landings.first().map_or(&rec.base_sha, |(from, _)| from);
+        let mut files = self.list_files(repo, &[base, tip], false).await?;
+        files.retain(|f| own.contains(&f.path));
+        Ok(Some((base.clone(), tip.to_owned(), files, None)))
     }
 
     /// What a merged subtask changed: from, to, and a note when some of it is left out. Merged
@@ -349,5 +411,41 @@ mod tests {
             files(&d),
             [("a.txt".to_owned(), 1), ("b.txt".to_owned(), 1)]
         );
+    }
+
+    /// The default branch moves some seconds before the landing is on record: the first time the
+    /// diff was empty then, the second time it showed the landing before.
+    #[tokio::test]
+    async fn a_landing_not_on_record_yet_shows_the_work_just_done() {
+        let h = Harness::new(true).await;
+        let id = create(&h.store, json!({"title": "solo"})).id;
+        let w = h.domains.worktrees.ensure(&id).await.unwrap();
+        let path = Path::new(&w.path);
+        let land = async |file: &str| {
+            commit_file(path, file, "1\n");
+            h.domains.worktrees.scan_commits(&id, None).await.unwrap();
+            set_intent(&h.store, &id, TaskIntent::Done);
+            let head = sh_git(path, &["rev-parse", "HEAD"]);
+            sh_git(path, &["update-ref", "refs/heads/main", &head]);
+            head
+        };
+        let diff = async || h.ok("code.diff", json!({"taskId": id})).await;
+        let head = land("a.txt").await;
+        assert_eq!(files(&diff().await), [("a.txt".to_owned(), 1)]);
+        let p = MergedParams {
+            task_id: id.clone(),
+            merged_sha: head,
+        };
+        h.store
+            .command_as("system", |c, ctx| c.worktree_merged(ctx, &p))
+            .unwrap();
+        assert_eq!(files(&diff().await), [("a.txt".to_owned(), 1)]);
+
+        set_intent(&h.store, &id, TaskIntent::Todo);
+        land("b.txt").await;
+        let d = diff().await;
+        let both = [("a.txt".to_owned(), 1), ("b.txt".to_owned(), 1)];
+        assert_eq!(files(&d), both, "{d}");
+        assert_eq!(d["view"], "merged");
     }
 }

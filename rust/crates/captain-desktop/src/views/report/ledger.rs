@@ -53,129 +53,105 @@ pub fn live(r: &Report) -> bool {
     r.runs.iter().any(|x| x.ended_at.is_none())
 }
 
-fn kind_phrase(k: Kind) -> &'static str {
+/// What a stretch was, in words a person says; `None` is a kind this build does not know.
+#[must_use]
+pub fn kind_phrase(k: Option<Kind>) -> &'static str {
     match k {
-        Kind::Llm => t!("模型在想", "the model thinking"),
-        Kind::Tool => t!("在跑命令", "running commands"),
-        Kind::Subagent => t!("子 agent 在干活", "subagents working"),
-        Kind::WaitPerson => t!("在等你回答", "waiting for you"),
-        Kind::Captain => t!("Captain 在处理", "Captain handling it"),
-        Kind::Idle => t!("空闲", "idle"),
+        Some(Kind::Llm) => t!("模型在想", "the model thinking"),
+        Some(Kind::Tool) => t!("在跑命令", "running commands"),
+        Some(Kind::Subagent) => t!("子 agent 在干活", "subagents working"),
+        Some(Kind::WaitPerson) => t!("在等你回答", "waiting for you"),
+        Some(Kind::Captain) => t!("Captain 在处理", "Captain handling it"),
+        Some(Kind::Idle) => t!("空闲", "idle"),
+        None => t!("其他", "other"),
     }
 }
 
-/// One sentence that answers "what happened": how long, how much, and what the working time
-/// went on. Empty when no run has done anything yet. It never says "finished": a stopped task has a
-/// report too.
+/// What the agents did themselves: working time without the waits for a person.
 #[must_use]
-pub fn takeaway(r: &Report) -> String {
-    let Some(root) = r.root() else {
-        return String::new();
-    };
-    let t = &root.subtree;
-    let work = active_ms(t);
-    if work == 0 {
-        return String::new();
+pub fn worked_ms(t: &Totals) -> u64 {
+    active_ms(t).saturating_sub(t.wait_person_ms)
+}
+
+/// What happened, in two lines: how long and how much, then what the working time went on. `None`
+/// when no run has done anything yet. It never says "finished": a stopped task has a report too.
+#[must_use]
+pub fn takeaway(r: &Report) -> Option<(String, String)> {
+    let t = &r.root()?.subtree;
+    if active_ms(t) == 0 {
+        return None;
     }
     let cost = money(super::costs::total(r), t.cost_is_estimate);
-    let mut out = if live(r) {
+    let head = if live(r) {
         tf!(
-            "已经跑了 {}，花了 {cost}。",
-            "Running for {} so far, {cost} spent. ",
+            "已经跑了 {}，花了 {cost}",
+            "Running for {} so far, {cost} spent",
             dur(t.wall_ms)
         )
     } else {
         tf!(
-            "用了 {}，花了 {cost}。",
-            "Took {}, cost {cost}. ",
+            "用了 {}，花了 {cost}",
+            "Took {}, cost {cost}",
             dur(t.wall_ms)
         )
     };
+    let work = worked_ms(t);
     let mut top = split(t, false);
+    top.retain(|(k, ms)| *k != Kind::WaitPerson && pct(*ms, work) >= 10);
     top.sort_by_key(|a| std::cmp::Reverse(a.1));
     let parts: Vec<String> = top
         .iter()
         .take(2)
-        .filter(|(_, ms)| pct(*ms, work) >= 10)
-        .map(|(k, ms)| tf!("{}% 是{}", "{}% {}", pct(*ms, work), kind_phrase(*k)))
+        .map(|(k, ms)| tf!("{}% 是{}", "{}% {}", pct(*ms, work), kind_phrase(Some(*k))))
         .collect();
+    let mut more = String::new();
     if !parts.is_empty() {
-        out.push_str(&tf!(
+        more.push_str(&tf!(
             "干活的 {} 里，{}。",
             "Of {} working time, {}. ",
             dur(work),
             parts.join(t!("，", ", "))
         ));
     }
+    if t.wait_person_ms > 0 {
+        more.push_str(&tf!(
+            "另有 {} 在等你。",
+            "Another {} went on waiting for you. ",
+            dur(t.wait_person_ms)
+        ));
+    }
     if t.idle_ms > work && waiting_for_subtasks_ms(r) * 2 >= t.idle_ms {
-        out.push_str(t!(
+        more.push_str(t!(
             "负责人多数时间在等子任务，这是正常的等待。",
             "The leader spent most of its time waiting for subtasks, which is normal."
         ));
     }
-    out.trim_end().to_owned()
+    Some((head, more.trim_end().to_owned()))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Figure {
-    pub label: String,
-    pub value: String,
-    pub sub: String,
-}
-
-/// 总时长 · 干活时间 · 花费 · Tokens.
+/// 总时长 · 干活时间 · 等你回答 · 花费, as label and value.
 #[must_use]
-pub fn figures(r: &Report) -> Vec<Figure> {
+pub fn figures(r: &Report) -> Vec<(&'static str, String)> {
     let Some(root) = r.root() else {
         return Vec::new();
     };
     let t = &root.subtree;
-    let idle = if t.idle_ms == 0 {
-        t!("没有空闲", "No idle time").to_owned()
-    } else if waiting_for_subtasks_ms(r) * 2 >= t.idle_ms {
-        tf!(
-            "各 agent 另有空闲共 {}（多是等子任务）",
-            "Plus {} idle, all agents added up (mostly waiting for subtasks)",
-            dur(t.idle_ms)
-        )
-    } else {
-        tf!(
-            "各 agent 另有空闲共 {}",
-            "Plus {} idle, all agents added up",
-            dur(t.idle_ms)
-        )
-    };
-    let tk = tokens(&t.tokens);
     vec![
-        Figure {
-            label: t!("总时长", "Total time").into(),
-            value: dur(t.wall_ms),
-            sub: if live(r) {
-                t!("还在跑", "Still running").into()
+        (t!("总时长", "Total time"), dur(t.wall_ms)),
+        (t!("干活时间", "Working time"), dur(worked_ms(t))),
+        (
+            t!("等你回答", "Waiting for you"),
+            if t.wait_person_ms == 0 {
+                t!("没有", "None").into()
             } else {
-                tf!("{} 个运行", "{} runs", t.runs)
+                dur(t.wait_person_ms)
             },
-        },
-        Figure {
-            label: t!("干活时间", "Working time").into(),
-            value: dur(active_ms(t)),
-            sub: idle,
-        },
-        Figure {
-            label: t!("花费", "Cost").into(),
-            // With the plan checks, as the task page counts it: the two showed different sums.
-            value: money(super::costs::total(r), t.cost_is_estimate),
-            sub: if t.cost_is_estimate {
-                t!("按 token 估算", "Estimated from tokens").into()
-            } else {
-                t!("实际花费", "Actual cost").into()
-            },
-        },
-        Figure {
-            label: "Tokens".into(),
-            value: if tk.is_empty() { "—".into() } else { tk },
-            sub: t!("读进 → 写出", "Read → written").into(),
-        },
+        ),
+        // With the plan checks, as the task page counts it: the two showed different sums.
+        (
+            t!("花费", "Cost"),
+            money(super::costs::total(r), t.cost_is_estimate),
+        ),
     ]
 }
 

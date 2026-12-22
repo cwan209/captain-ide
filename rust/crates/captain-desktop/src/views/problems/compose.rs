@@ -102,9 +102,9 @@ fn show(problem: Problem, picture: RgbaImage, window: &mut Window, cx: &mut App)
     let compose = cx.new(|cx| Compose::new(problem, picture, window, cx));
     let weak = compose.downgrade();
     shelf::shelf(cx).update(cx, |s, _| s.open = Some(weak));
-    let w = compose.read(cx).shown.0;
-    window.open_dialog(cx, move |dialog, _, _| {
+    window.open_dialog(cx, move |dialog, window, cx| {
         let me = compose.clone();
+        let w = fit(&compose.read(cx).picture, window).0;
         dialog
             .title(t!("报告问题", "Report a problem"))
             .w(px(w + 50.))
@@ -171,6 +171,20 @@ impl Compose {
             saving: false,
             notice: None,
             _sub: sub,
+        }
+    }
+
+    /// Keeps the picture whole when the window changes size, or the sentence and the buttons under
+    /// it leave the window.
+    fn refit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = fit(&self.picture, window);
+        if shown != self.shown {
+            self.shown = shown;
+            let old = std::mem::replace(
+                &mut self.small,
+                shrink(&self.picture, shown, window.scale_factor()),
+            );
+            cx.drop_image(old, Some(window));
         }
     }
 
@@ -299,7 +313,8 @@ impl Compose {
 }
 
 impl Render for Compose {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.refit(window, cx);
         let muted = Tone::Muted.hsla(cx);
         let small = |text: String| div().text_xs().text_color(muted).child(text);
         v_flex()
