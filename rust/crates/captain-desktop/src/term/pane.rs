@@ -38,6 +38,8 @@ mod menu;
 mod status;
 mod tab_keys;
 
+pub use links::tell_cmd;
+
 /// Parsing budget per turn: a flooding pane yields to typing in the others after this long.
 const PARSE_BUDGET: Duration = Duration::from_millis(6);
 const SCROLLBACK: usize = 10_000;
@@ -523,6 +525,7 @@ impl Render for TermPane {
         let find = self.render_find(cx);
         let status = self.render_status(cx);
         let diag = self.render_diag();
+        self.sync_link(window);
         let pointer = self.shared.borrow().link.is_some();
         let (menu, pick) = (self.menu(), Self::menu_pick(cx));
         div()
@@ -536,7 +539,6 @@ impl Render for TermPane {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
             .on_scroll(cx.listener(Self::scroll))
-            .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))

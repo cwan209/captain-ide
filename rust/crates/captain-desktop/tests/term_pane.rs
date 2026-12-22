@@ -11,7 +11,8 @@ use captain_desktop::term::source::Source;
 use captain_desktop::ui::open_path::OpenWith;
 use captain_desktop::ui::tone::Tone;
 use gpui_kit::{
-    AppContext as _, Context, Entity, Modifiers, MouseButton, TestAppContext, WindowHandle,
+    AppContext as _, Context, Entity, InputEvent as _, Modifiers, ModifiersChangedEvent,
+    MouseButton, TestAppContext, WindowHandle,
     base::Root,
     point, px, size,
     test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _},
@@ -102,6 +103,75 @@ fn cmd_click_opens_web_links_only(cx: &mut TestAppContext) {
     })
     .unwrap();
     assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/x"));
+}
+
+/// The app's frame as far as this matters: something else to focus, and the terminal beside it.
+struct Beside {
+    other: gpui_kit::FocusHandle,
+    pane: Entity<TermPane>,
+}
+
+impl gpui_kit::Render for Beside {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::prelude::*;
+        captain_desktop::term::pane::tell_cmd(gpui_kit::div().id("frame"))
+            .size_full()
+            .child(gpui_kit::div().id("other").track_focus(&self.other))
+            .child(self.pane.clone())
+    }
+}
+
+#[gpui_kit::test]
+fn cmd_underlines_the_link_under_a_resting_pointer_with_the_focus_elsewhere(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let mut pane = None;
+    let win = cx.open_window(
+        size(px(800.), px(400.)),
+        |window, cx: &mut Context<Root>| {
+            let connect: Connect = Box::new(|_, _| Ok(Source::fed()));
+            let term = cx.new(|cx| TermPane::new("test".into(), connect, cx));
+            pane = Some(term.clone());
+            let other = cx.focus_handle();
+            window.focus(&other, cx);
+            Root::new(cx.new(|_| Beside { other, pane: term }), window, cx)
+        },
+    );
+    let pane = pane.unwrap();
+    cx.update_window(win.into(), |_, w, cx| w.render_frame(cx))
+        .unwrap();
+    let out = b"https://a.b/c\r\n".to_vec();
+    pane.update(cx, |p, cx| p.feed(TermEvent::Output(out), cx));
+    cx.run_until_parked();
+    let mut with = |platform: bool| {
+        cx.update_window(win.into(), |_, w, cx| {
+            let (at, cell) = {
+                let sh = pane.read(cx).shared.borrow();
+                (sh.origin, sh.cell)
+            };
+            w.pointer_move(at + point(cell.width * 3.5, cell.height * 0.5), None, cx);
+            // Not `change_modifiers`: it draws a frame itself, and the redraw is what is tested.
+            let ev = ModifiersChangedEvent {
+                modifiers: Modifiers {
+                    platform,
+                    ..Modifiers::default()
+                },
+                capslock: w.capslock(),
+            };
+            w.dispatch_event(ev.to_platform_input(), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| pane.read(cx).shared.borrow().link.is_some())
+    };
+    assert!(!with(false));
+    assert!(with(true), "⌘ down");
+    assert!(!with(false), "⌘ up");
 }
 
 #[gpui_kit::test]

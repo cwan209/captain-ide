@@ -6,9 +6,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    App, ClipboardItem, Modifiers, ModifiersChangedEvent, Pixels, Point, SharedString, Window,
-};
+use gpui_kit::{App, ClipboardItem, Modifiers, Pixels, Point, SharedString, Window};
 
 use super::TermPane;
 use crate::term::link;
@@ -27,6 +25,14 @@ impl std::fmt::Debug for Roots {
 
 /// How long a notice about an opened file stays over the program's last row.
 const NOTICE_FOR: Duration = Duration::from_secs(5);
+
+/// Redraws the window as ⌘ goes down or up. For the element around the whole app: GPUI tells only
+/// the focused element and what holds it, and the pointer may rest on a link in a terminal that
+/// does not have the focus.
+#[must_use]
+pub fn tell_cmd<E: InteractiveElement>(frame: E) -> E {
+    frame.on_modifiers_changed(|_, window, _| window.refresh())
+}
 
 impl TermPane {
     /// The folders a relative path in the output is looked for in, first one first. Without it
@@ -62,13 +68,9 @@ impl TermPane {
         changed
     }
 
-    /// ⌘ goes down or up with the pointer resting on a link.
-    pub(super) fn modifiers_changed(
-        &mut self,
-        ev: &ModifiersChangedEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// The hovered link as the pane is drawn: ⌘ may go down or up, and output may scroll, with
+    /// the pointer at rest.
+    pub(super) fn sync_link(&mut self, window: &Window) {
         let pos = window.mouse_position();
         let inside = {
             let sh = self.shared.borrow();
@@ -80,13 +82,11 @@ impl TermPane {
                 && at.y < sh.cell.height * f32::from(rows)
         };
         let mods = if inside {
-            ev.modifiers
+            window.modifiers()
         } else {
             Modifiers::default()
         };
-        if self.hover_link(pos, mods) {
-            cx.notify();
-        }
+        self.hover_link(pos, mods);
     }
 
     /// ⌘-click: opens what is under the pointer. True if there was something: the program then
