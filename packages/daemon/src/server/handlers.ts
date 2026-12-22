@@ -112,6 +112,8 @@ export const PENDING: readonly MethodName[] = [
   'task.openPr',
   // Comments on a diff (1.42) are Rust only.
   'comment.review',
+  // Plans in parts (1.44) are Rust only.
+  'plan.setParts',
 ];
 
 export interface HandlerDeps {

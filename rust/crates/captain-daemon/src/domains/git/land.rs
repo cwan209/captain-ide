@@ -11,7 +11,7 @@ use std::path::Path;
 
 use super::cmd::{GitOptions, git};
 use super::fast_forward::Left;
-use super::worktrees::Worktrees;
+use super::worktrees::{Worktrees, untracked_added};
 
 /// What landing did.
 #[derive(Debug, PartialEq, Eq)]
@@ -110,15 +110,21 @@ pub(super) async fn ready(
         return Err(half_done(repo, branch, base, &left));
     }
     let opts = worktrees.git_options(repo);
-    let mine = untracked_in_the_way(repo, branch, base, &opts).await;
+    // Ignored files (`.env`) too: by default git replaces those without a word, and their content is
+    // in no commit (exploratory G1, 12/22). `--no-overwrite-ignore` stops only a fast-forward, not
+    // the merge the person may have to make by hand, so the card names them.
+    let range = format!("refs/heads/{base}...refs/heads/{branch}");
+    let mine = untracked_added(repo, &range, &opts).await;
     let (start, mut kept) = (no_host(base), kept(branch, base));
     let merge = by_hand(repo, branch);
     if !mine.is_empty() {
         let _ = write!(kept, " {}", also_adds(repo, &mine));
     }
-    let head = ["symbolic-ref", "--quiet", "--short", "HEAD"];
+    // Not `--short`: with a tag of the same name git prints `heads/main` (exploratory G37).
+    let head = ["symbolic-ref", "--quiet", "HEAD"];
     let head = Box::pin(git(repo, &head, &opts)).await;
     let on = head.stdout.trim();
+    let on = on.strip_prefix("refs/heads/").unwrap_or(on);
     if head.code != 0 || on != base {
         let on = if on.is_empty() { "a detached HEAD" } else { on };
         return Err(format!(
@@ -154,41 +160,6 @@ fn also_adds(repo: &Path, files: &[String]) -> String {
         repo.display(),
         files.join(", ")
     )
-}
-
-/// Files in `repo`'s checkout that git does not track and that `branch` adds, ignored ones (`.env`)
-/// too: by default git replaces those without a word, and their content is in no commit
-/// (exploratory G1, 12/22). `--no-overwrite-ignore` stops only a fast-forward, not the merge the
-/// person may have to make by hand, so the card names them.
-async fn untracked_in_the_way(
-    repo: &Path,
-    branch: &str,
-    base: &str,
-    opts: &GitOptions,
-) -> Vec<String> {
-    let range = format!("refs/heads/{base}...refs/heads/{branch}");
-    let added = [
-        "diff",
-        "--no-renames",
-        "--name-only",
-        "--diff-filter=A",
-        "-z",
-        &range,
-    ];
-    let added = Box::pin(git(repo, &added, opts)).await;
-    let mut found = Vec::new();
-    for f in added.stdout.split('\0').filter(|f| !f.is_empty()) {
-        // A link that points nowhere is a file here too.
-        if std::fs::symlink_metadata(repo.join(f)).is_err() {
-            continue;
-        }
-        let tracked = ["--literal-pathspecs", "ls-files", "-z", "--", f];
-        let tracked = Box::pin(git(repo, &tracked, opts)).await;
-        if tracked.code == 0 && tracked.stdout.is_empty() {
-            found.push(f.to_owned());
-        }
-    }
-    found
 }
 
 /// The files git names (one per line, after a tab) when it will not write over them.
@@ -284,7 +255,11 @@ pub(super) async fn published(
     if worktrees.local_origin_dir(repo).await.is_some() {
         let push = Box::pin(git(
             repo,
-            &["push", "origin", &format!("{base}:{base}")],
+            &[
+                "push",
+                "origin",
+                &format!("refs/heads/{base}:refs/heads/{base}"),
+            ],
             &GitOptions {
                 network: true,
                 ..worktrees.git_options(repo)
@@ -367,6 +342,28 @@ mod tests {
         assert_eq!(head_of(&ws, "main"), head_of(&ws, "captain/t"));
         assert!(note.contains(&before), "{note}");
         assert!(ws.join("new.txt").exists());
+    }
+
+    /// Exploratory G37 (12/22): a short name means the tag to git, not the branch.
+    #[tokio::test]
+    async fn tags_named_like_the_branches_change_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (wt, ws) = setup(dir.path());
+        sh_git(&ws, &["checkout", "-q", "main"]);
+        let origin = dir.path().join("origin.git");
+        let at = origin.to_str().unwrap();
+        sh_git(dir.path(), &["init", "-q", "--bare", at]);
+        sh_git(&ws, &["remote", "add", "origin", at]);
+        sh_git(&ws, &["tag", "main"]);
+        sh_git(&ws, &["tag", "captain/t", "main"]);
+        let sha = head_of(&ws, "refs/heads/captain/t");
+        let out = land(&wt, &ws, "captain/t", &sha, "main").await;
+        assert!(
+            matches!(&out, Landing::Merged(n, _) if n.contains("Pushed main")),
+            "{out:?}"
+        );
+        assert_eq!(head_of(&ws, "refs/heads/main"), sha);
+        assert_eq!(head_of(&origin, "refs/heads/main"), sha);
     }
 
     #[tokio::test]

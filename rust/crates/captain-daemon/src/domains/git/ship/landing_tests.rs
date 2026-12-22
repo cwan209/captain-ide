@@ -191,7 +191,7 @@ async fn a_conflict_goes_back_to_a_worker_and_in_the_end_to_the_person() {
         let last = starts.last().unwrap();
         assert_eq!(last.role, RunRole::Worker);
         assert!(
-            last.brief.contains("Run `git merge main`"),
+            last.brief.contains("Run `git merge refs/heads/main`"),
             "{}",
             last.brief
         );

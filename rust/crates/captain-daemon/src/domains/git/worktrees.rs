@@ -635,6 +635,7 @@ fn percent_decode(s: &str) -> String {
 }
 
 mod artifacts;
+mod aside;
 mod cleanup;
 mod exclude;
 mod language;
@@ -643,6 +644,7 @@ mod made_here;
 mod making;
 mod merge;
 mod own_work;
+pub(super) use aside::untracked_added;
 pub use merge::CatchUp;
 pub use own_work::OwnWork;
 mod pin;
