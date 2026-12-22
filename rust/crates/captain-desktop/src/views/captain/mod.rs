@@ -2,6 +2,8 @@
 //! box under it, and a title with its state, model, context and today's spend.
 
 pub mod attach;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod avatar;
 pub mod chat;
 mod commands;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
