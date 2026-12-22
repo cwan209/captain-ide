@@ -8,6 +8,8 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::domains::tasks::input::{check_effort, check_model};
+
 /// Most variants one trial may run (§21.4).
 pub const MAX_VARIANTS: usize = 4;
 
@@ -123,6 +125,8 @@ pub fn parse_variants(items: &[String]) -> Result<Vec<VariantSpec>, CaptainError
                 "variant \"{item}\" is not model or model:effort"
             )));
         }
+        check_model(model)?;
+        effort.map_or(Ok(()), check_effort)?;
         out.push(VariantSpec {
             model: model.to_owned(),
             effort: effort.map(str::to_owned),
@@ -174,6 +178,7 @@ pub fn resolve(
         }
     };
     let variants = parse_variants(&listed)?;
+    verifier.map_or(Ok(()), check_model)?;
     let budget_usd = budget_usd
         .or_else(|| preset.and_then(|p| p.budget_usd))
         .ok_or_else(|| {

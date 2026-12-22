@@ -7,22 +7,34 @@
 //   node scripts/mac/check.ts 950 --bless     # render the screenshot baselines again; no status
 //
 // One check runs at a time (a run slot's `mac-check` lock, test/runs), first come first served, at low
-// priority and on part of the cores, because Luke works on this machine. The checkout and its build
-// (--dir, default ~/repos/captain-mac-check) stay between checks; the Mac's cleanup job deletes the build
-// once it sat idle for half an hour, and the next check compiles all of it again (11 minutes with --full).
+// priority and on part of the cores, because Luke works on this machine. The checkout
+// (--dir, default ~/repos/captain-mac-check) stays; its build, up to 16 GB, is deleted when no other
+// check waits. A check does not start, or stops between steps, when the disk runs low.
 //
 // It runs the commit's own code as this user, so it takes commits of this repository only, never a
 // fork's PR. It kills nothing but the commands it started.
 import { execFileSync, spawn } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statfsSync,
+  writeFileSync,
+} from 'node:fs';
 import { availableParallelism, homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { acquireRun } from '../../test/runs/runs.ts';
 import { RELEASE_REPO } from '../release/ci-run.ts';
 import {
+  BUILD_BYTES,
   cargoSteps,
   cleanEnv,
+  diskProblem,
   driverProblems,
   pullHead,
   scopeOf,
@@ -69,6 +81,15 @@ function status(state: 'pending' | 'success' | 'failure' | 'error', description:
     ...['-X', 'POST', `repos/${RELEASE_REPO}/statuses/${sha}`, '-f', `state=${state}`],
     ...['-f', `context=${context}`, '-f', `description=${description.slice(0, 140)}`],
   );
+}
+
+const build = join(dir, 'rust', 'target');
+
+/** Throws when the disk has no room for `need` more bytes. */
+function needDisk(need: number): void {
+  const fs = statfsSync(homedir());
+  const problem = diskProblem(fs.bavail * fs.bsize, need);
+  if (problem !== '') throw new Error(problem);
 }
 
 /** Check the commit out, refusing one GitHub has only from a fork. */
@@ -135,6 +156,8 @@ let failed: string[] = [];
 const started = Date.now();
 try {
   status('pending', 'running on the Mac mini');
+  // A build left by the check before this one is already on the disk.
+  needDisk(existsSync(build) ? 0 : BUILD_BYTES.check);
   checkout();
   const what = scope();
   say(`${sha}: ${what.label}; logs and screenshots in ${report}`);
@@ -145,6 +168,7 @@ try {
     // The driver writes its screenshots and recording to the directory it runs in.
     const cwd = step.stdin === undefined ? join(dir, 'rust') : join(report, 'real');
     mkdirSync(cwd, { recursive: true });
+    needDisk(0);
     const t = Date.now();
     say(`${step.name}: ${step.cmd.join(' ')}`);
     // The driver opens a real window, which other tests on this Mac do too: one at a time.
@@ -182,6 +206,12 @@ try {
   say(`error: ${why}`);
   status('error', why.split('\n')[0] ?? 'could not run');
 } finally {
+  // The next check in line builds on this one's objects; with none, they only fill the disk.
+  const queue = join(slot.root, 'slots', 'mac-check.queue');
+  if (!existsSync(queue) || readdirSync(queue).length === 0) {
+    rmSync(build, { recursive: true, force: true });
+    say(`deleted the build in ${build}`);
+  }
   await slot.release();
 }
 say(

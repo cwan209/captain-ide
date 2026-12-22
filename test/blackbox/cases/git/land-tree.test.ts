@@ -154,6 +154,15 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
         return asks.some((a) => a.body.includes('uncommitted changes'));
       });
       expect(sha(w.repo, 'main')).toBe(before);
+
+      // The person does what the card says: it closes by itself.
+      execFileSync('git', ['stash', '-q'], { cwd: w.repo });
+      execFileSync('git', ['merge', '-q', '--no-edit', `captain/${task.id}`], { cwd: w.repo });
+      await until('the card to close', async () => {
+        const open = (await w.capJson<{ items: Ask[] }>`ask list --state open`).items;
+        return open.length === 0;
+      });
+      expect((await notes(w, task.id)).join('\n')).toContain('Merged by hand: ');
     });
   },
 );

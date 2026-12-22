@@ -45,18 +45,6 @@ pub struct TreesParams {
     pub route_to: Option<String>,
 }
 
-/// The answer becomes the task's model as it is, so a sentence would only fail again.
-fn check_model_answer(text: &str) -> Result<(), CaptainError> {
-    let model = text.trim();
-    if model.is_empty() || model.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err(
-            CaptainError::new(ErrorCode::Validation, "answer with the model's name alone")
-                .with_hint("for example: sonnet"),
-        );
-    }
-    Ok(())
-}
-
 impl Asks {
     #[must_use]
     pub fn new(rt: Arc<Runtime>, store: Arc<Store>) -> Arc<Self> {
@@ -185,7 +173,8 @@ impl Asks {
         let for_model =
             before.state == AskState::Open && super::runs::service::asks_for_model(&before);
         if for_model {
-            check_model_answer(&p.text)?;
+            // The answer becomes the task's model as it is, so a sentence would only fail again.
+            super::tasks::input::check_model(p.text.trim())?;
         }
         let ask = self
             .store

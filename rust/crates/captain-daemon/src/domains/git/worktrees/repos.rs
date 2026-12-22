@@ -297,7 +297,8 @@ impl Worktrees {
             return Err(validation(format!(
                 "{} has no commit on its default branch to start a worktree from",
                 repo.display()
-            )));
+            ))
+            .with_hint("make a first commit there, then start the task again"));
         }
         Ok(r.stdout.trim().to_owned())
     }

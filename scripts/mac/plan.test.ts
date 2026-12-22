@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { cargoSteps, cleanEnv, driverProblems, macCheckPassed, pullHead, scopeOf } from './plan.ts';
+import {
+  BUILD_BYTES,
+  cargoSteps,
+  cleanEnv,
+  diskProblem,
+  driverProblems,
+  macCheckPassed,
+  pullHead,
+  scopeOf,
+} from './plan.ts';
 
 const opts = { jobs: 4, screens: '/r/screens', bless: false };
 const names = (answer: string) => cargoSteps(scopeOf(answer), opts).map((s) => s.name);
@@ -46,5 +55,11 @@ describe('Mac mini check', () => {
     expect(macCheckPassed(with_('mac-mini', 'success'))).toBe(false);
     expect(macCheckPassed(with_('mac-mini-full', 'pending'))).toBe(false);
     expect(macCheckPassed({})).toBe(false);
+  });
+
+  it('leaves room on the disk', () => {
+    expect(diskProblem(30e9, BUILD_BYTES.check)).toBe('');
+    expect(diskProblem(20e9, BUILD_BYTES.check)).toMatch(/20\.0 GB free.*26\.0 GB needed/);
+    expect(diskProblem(9e9, 0)).not.toBe('');
   });
 });

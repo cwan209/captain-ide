@@ -35,12 +35,17 @@ pub fn open_repo(d: &Data, n: &Node, send: Send, window: &mut Window, cx: &mut A
     let heading = tf!("「{}」在哪个仓库里做？", "Which repo is “{}” in?", n.title);
     let body = cx.new(|cx| RepoPick::new(d, n, send, window, cx));
     window.open_dialog(cx, move |dialog, _, cx| {
-        dialog.title(heading.clone()).child(body.clone()).footer(
-            h_flex().justify_end().child(
-                parts::secondary("form-cancel", t!("取消", "Cancel"), cx)
-                    .on_click(|_, window, cx| window.close_dialog(cx)),
-            ),
-        )
+        // Enter while searching closed the dialog with nothing picked.
+        dialog
+            .title(heading.clone())
+            .on_ok(|_, _, _| false)
+            .child(body.clone())
+            .footer(
+                h_flex().justify_end().child(
+                    parts::secondary("form-cancel", t!("取消", "Cancel"), cx)
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                ),
+            )
     });
 }
 
