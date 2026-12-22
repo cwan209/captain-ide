@@ -220,6 +220,41 @@ fn a_delete_that_would_lose_work_asks_first(cx: &mut TestAppContext) {
     });
 }
 
+/// Exploratory V7: the changes of a deleted subtask shipped, and nothing said so.
+#[gpui_kit::test]
+fn a_delete_that_leaves_changes_behind_says_how_to_take_them_out(cx: &mut TestAppContext) {
+    use serde_json::json;
+    let undo = "git -C /h/.captain/worktrees/t_a revert --no-edit -m 1 0a1b2c3d4e5f";
+    let app = support::open(cx, support::sample());
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(move |m, _| {
+                Ok(if m == "task.delete" {
+                    json!({"stillShips": {
+                        "taskId": "t_a", "title": "登录", "branch": "captain/t_a", "undo": undo
+                    }})
+                } else {
+                    json!({})
+                })
+            });
+        });
+    });
+    app.window(cx, |w, cx| w.right_click("task-t_b", cx));
+    app.window(cx, |w, cx| support::click_label(w, "删除…", cx));
+    app.window(cx, |w, cx| support::click_label(w, "彻底删除", cx));
+    app.window(cx, |w, cx| {
+        assert_eq!(w.find("ships-undo").label(), Some(undo));
+        assert_eq!(
+            w.find("sidebar-notice").label(),
+            Some("已彻底删除「写测试」")
+        );
+        w.click("ships-copy", cx);
+    });
+    app.window(cx, |w, _| assert!(w.try_find("ships-undo").is_none()));
+    let copied = cx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(copied.as_deref(), Some(undo));
+}
+
 #[gpui_kit::test]
 fn a_failure_can_be_closed_and_goes_with_its_task(cx: &mut TestAppContext) {
     use captain_protocol::{CaptainError, ErrorCode};

@@ -32,7 +32,15 @@ import {
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { BUILD_BYTES, cleanEnv, diskProblem, macCheckPassed, STATUS } from '../mac/plan.ts';
+import { makeRoom } from '../mac/kept-build.ts';
+import {
+  BUILD_BYTES,
+  cleanEnv,
+  diskProblem,
+  macCheckPassed,
+  RESERVE,
+  STATUS,
+} from '../mac/plan.ts';
 import { RELEASE_REPO, releaseRunProblems } from './ci-run.ts';
 
 const root = resolve(import.meta.dirname, '../..');
@@ -86,6 +94,7 @@ if (values['publish-signed']) {
 
 if (rust) {
   requireMacCheck();
+  if (makeRoom(BUILD_BYTES.release + RESERVE)) process.stdout.write('deleted the kept build\n');
   const fs = statfsSync(root);
   const problem = diskProblem(fs.bavail * fs.bsize, BUILD_BYTES.release);
   if (problem !== '') throw new Error(problem);

@@ -8,6 +8,7 @@
 //! there fails here instead of quietly bringing the raw English back.
 
 mod access;
+mod machine;
 mod runs;
 mod standing;
 mod stray;
@@ -41,6 +42,8 @@ pub enum Next {
     Decide,
     /// Captain waits until the card is closed.
     GoOn,
+    /// Nothing: the card is for reading.
+    Read,
     /// Messages to Captain, for the person to send once more.
     SendAgain,
     /// Sign in there.
@@ -80,6 +83,7 @@ pub fn said(a: &Ask) -> Option<Said> {
         .or_else(|| unanswered::unanswered(b))
         .or_else(|| work::work(b))
         .or_else(|| runs::runs(b))
+        .or_else(|| machine::machine(b))
         .or_else(|| access::yes_or_no(b))
 }
 

@@ -1,5 +1,5 @@
 // Build the v2 install tarball (docs/proposals/V2-RUST.md §7, R7): the single Rust `capi` (the
-// daemon is `capi daemon run`, the TUI and its mux are the same binary), the browser UI next to it,
+// daemon is `capi daemon run`), the browser UI next to it,
 // install.sh, and BUILD_HASH. No Node and no native modules: the tarball runs on its own.
 //
 //   node scripts/release/build-rust.ts [--out dist/release] [--target <rust triple>] [--no-ui]

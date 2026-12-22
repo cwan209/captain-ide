@@ -3,6 +3,7 @@
 > 范围：`test/blackbox/cases/` 全部 70 个文件、197 个用例（`describe.each` 展开后 216 个），对照
 > `docs/proposals/V2-RUST.md`、`design/DECISIONS.md`、TECH_DESIGN §9.5 / §11。基线 main `b168143`（之后合入 #237 `dfe5522`，新增 `tui-v2/captain-term` 1 个用例，表里已补）。
 > 实测：Rust daemon + Rust capi（`CAPTAIN_BLACKBOX_IMPL=rust CAPTAIN_BLACKBOX_CLI=rust CAPTAIN_BLACKBOX_REAL=1`），Linux 容器。
+> 12/22：Rust TUI 已删除，表里的 `tui-v2/` 用例也一起删了，留在表里备查。
 
 ## 0. 结论先说
 

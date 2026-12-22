@@ -347,8 +347,8 @@ fn a_worker_that_did_not_hand_over_reads_in_chinese_with_its_last_words_and_thre
     let Act::Call(verify) = &c.buttons[0].act else {
         panic!("{:?}", c.buttons[0].act)
     };
-    assert_eq!(verify.call.method, "task.update");
-    assert_eq!(verify.call.params["patch"]["intent"], "verify");
+    assert_eq!(verify.call.method, "task.verify");
+    assert_eq!(verify.call.params, json!({"id": "t_2"}));
     assert_eq!(verify.after.as_ref().map(|a| a.method), Some("ask.dismiss"));
     let Act::Call(stop) = &c.buttons[2].act else {
         panic!("{:?}", c.buttons[2].act)
