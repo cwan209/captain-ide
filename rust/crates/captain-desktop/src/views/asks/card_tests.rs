@@ -400,10 +400,14 @@ fn only_a_command_leaving_the_sandbox_can_be_allowed_for_the_task() {
         card(&d, a)
     };
     assert_eq!(keys(&of("a_1")), "ytn");
-    // Only Captain's mark is put in words: the purpose and the command stay as written.
+    let c = of("a_1");
     assert_eq!(
-        of("a_1").body.concat(),
-        "⚠ 能改到任务文件夹以外的东西：Clear the cache\n\nuv cache clean"
+        (c.body.concat().as_str(), c.outside),
+        ("Clear the cache", true)
+    );
+    assert_eq!(
+        (c.command.as_str(), c.details.as_str()),
+        ("uv cache clean", "")
     );
     let Act::Call(send) = &of("a_1").buttons[1].act else {
         panic!("a call")

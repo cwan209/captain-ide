@@ -4,6 +4,7 @@
 pub mod card;
 pub mod daemon_text;
 pub mod keys;
+pub mod quiet;
 pub mod verdict;
 pub mod wording;
 

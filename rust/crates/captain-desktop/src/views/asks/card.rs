@@ -5,7 +5,7 @@
 use serde_json::{Value, json};
 
 use super::daemon_text::{self, Next, Said};
-use super::{verdict, wording};
+use super::{quiet, verdict, wording};
 use crate::store::model::{Ask, Data, Node};
 use crate::views::Call;
 use crate::{t, tf};
@@ -165,7 +165,11 @@ pub struct Card {
     pub body: Vec<String>,
     /// A failed check, criterion by criterion.
     pub checks: Vec<verdict::Check>,
-    /// The evidence, folded until clicked.
+    /// What a permission runs, short; under the body.
+    pub command: String,
+    /// It can change things outside the task's folder.
+    pub outside: bool,
+    /// The evidence, a whole command or git's own words: folded until clicked.
     pub details: String,
     pub buttons: Vec<Button>,
 }
@@ -199,6 +203,7 @@ pub fn card(d: &Data, a: &Ask) -> Card {
         .unwrap_or_else(|| body(a, kind));
     let mut report = report.unwrap_or_default();
     let mut buttons = buttons;
+    let (shown, wish) = quiet::shorten(a, kind, shown, &mut report.details);
     if let Some(s) = stopped {
         let words = tf!(
             "worker 最后说：\n{}",
@@ -225,6 +230,8 @@ pub fn card(d: &Data, a: &Ask) -> Card {
         path: node.map(|n| path(d, n)).unwrap_or_default(),
         body: shown,
         checks: report.checks,
+        command: wish.command,
+        outside: wish.outside,
         details: report.details,
         buttons,
     }
@@ -371,11 +378,12 @@ fn body(a: &Ask, kind: Kind) -> Vec<String> {
         return lines;
     }
     if kind == Kind::TerminalPermission {
-        // Why and where go first: a clipped card cut exactly that off (Mac mini 12/17).
-        return match a.body.rfind("\n\n") {
-            Some(cut) => vec![terminal_why(&a.body[cut + 2..]), a.body[..cut].to_owned()],
-            None => vec![terminal_why(&a.body)],
-        };
+        // Why and where go first: a clipped card cut exactly that off (Mac mini 12/17). What it
+        // wants follows, see `quiet::shorten`.
+        return vec![terminal_why(quiet::in_terminal(&a.body).1)];
+    }
+    if kind == Kind::Permission {
+        return Vec::new();
     }
     vec![wording::person_text(a).unwrap_or_else(|| a.body.clone())]
 }
@@ -439,21 +447,14 @@ fn permission_buttons(d: &Data, a: &Ask, node: Option<&Node>) -> Vec<Button> {
             },
             json!({"id": a.id, "decision": "allow"}),
         ),
-        button(
-            'n',
-            t!("拒绝并说明", "Deny with reason"),
-            Act::Text(TextKind::Deny),
-        ),
+        button('n', t!("拒绝…", "Deny…"), Act::Text(TextKind::Deny)),
     ];
     if for_task {
         out.insert(
             1,
             allow_button(
                 't',
-                t!(
-                    "这个任务里都允许这条命令",
-                    "Allow this command for the whole task"
-                ),
+                t!("这个任务里都允许", "Allow for this task"),
                 json!({"id": a.id, "decision": "allow", "scope": "task"}),
             ),
         );

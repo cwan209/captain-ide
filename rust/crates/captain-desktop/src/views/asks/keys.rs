@@ -56,6 +56,8 @@ mod tests {
             path: vec![],
             body: vec![],
             checks: vec![],
+            command: String::new(),
+            outside: false,
             details: String::new(),
             buttons: vec![
                 b('y', Act::Text(TextKind::Answer)),

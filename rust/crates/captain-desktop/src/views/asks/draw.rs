@@ -12,6 +12,7 @@ use gpui_kit::{
 
 use super::body;
 use super::card::{self, Act, Card, Kind};
+use super::quiet::columns;
 use super::texts::Texts;
 use super::view::{Cards, inline};
 use crate::t;
@@ -35,7 +36,14 @@ impl Cards {
         let id = &c.ask_id;
         let (card, pressed) = (c.clone(), b.clone());
         let closes = matches!(&b.act, Act::Call(s) if s.call.method == "ask.dismiss");
-        let tip = if closes {
+        let for_task =
+            matches!(&b.act, Act::Call(s) if s.call.params["scope"].as_str() == Some("task"));
+        let tip = if for_task {
+            t!(
+                "这个任务再要跑同一条命令时，不再问你",
+                "This task may run this same command again without asking"
+            )
+        } else if closes {
             t!("关掉这张卡片，不回答", "Closes this card without an answer")
         } else {
             t!("按数字键直接选", "Press the number to choose")
@@ -45,7 +53,7 @@ impl Cards {
         // The first one is what the asker suggests, or the plain yes.
         let button = match (i == 0 && c.kind != Kind::Note, long) {
             (true, false) => parts::primary(name, b.label.clone()),
-            (false, false) => parts::secondary(name, b.label.clone(), cx),
+            (false, false) => parts::lesser(name, b.label.clone(), cx),
             (main, true) => parts::wrapping(name, b.label.clone(), main, cx),
         }
         .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
@@ -83,8 +91,10 @@ impl Cards {
         let own = split < c.buttons.len();
         let tips = own || self.box_of(&c.ask_id).is_none();
         // Offered answers stand one under the other, as a list to choose from.
-        let offered = c.buttons.iter().filter(|b| is_answer(b)).count();
-        let list = c.kind == Kind::Question && offered > 0;
+        // A 再试一次 or a yes and a no are plain buttons.
+        let offered = || c.buttons.iter().filter(|b| is_answer(b));
+        let list = c.kind == Kind::Question
+            && (offered().count() > 2 || offered().any(|b| columns(&b.label) > SHORT));
         let mut row = h_flex().flex_wrap().gap_2().pt_1();
         for i in shown {
             let b = &c.buttons[i];
@@ -242,8 +252,9 @@ impl Cards {
         let fold = SharedString::from(format!("ask-{id}-fold"));
         let edge = match (open, c.kind) {
             (true, Kind::Note) => Tone::Muted.hsla(cx),
-            // Red: it waits on the person, and it is the one the numbers answer.
-            (true, _) => Tone::NeedsYou.hsla(cx).opacity(0.7),
+            // Brighter, not red: the ring in the heading says that it waits (Luke 12/22: a red
+            // frame around every card was noise). It is the one the numbers answer.
+            (true, _) => Tone::Text.hsla(cx).opacity(0.35),
             (false, _) => Tone::Border.hsla(cx),
         };
         v_flex()
@@ -341,11 +352,9 @@ fn is_answer(b: &card::Button) -> bool {
     matches!(&b.act, Act::Call(s) if s.call.method == "ask.answer")
 }
 
+/// Offered answers no wider than this can stand beside each other, when there are two.
+const SHORT: usize = 14;
+
 /// A button label wider than this gets a row of its own and wraps: an offered answer can be a
 /// whole sentence. In Latin letters, so a card at its narrowest still holds a short one.
 const ONE_LINE: usize = 32;
-
-/// About how wide `s` is, in Latin letters: a Chinese one takes two.
-fn columns(s: &str) -> usize {
-    s.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum()
-}
