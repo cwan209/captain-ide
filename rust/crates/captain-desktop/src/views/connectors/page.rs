@@ -176,10 +176,7 @@ impl Page {
             Act::SetTools(name, text) => {
                 let tools = tool_list(&text);
                 if tools.is_empty() {
-                    (
-                        tf!("{name}：不允许任何工具", "{name}: no tools allowed"),
-                        None,
-                    )
+                    (tf!("{name}：只能读取", "{name}: reads only"), None)
                 } else {
                     (
                         tf!("{name}：允许 {}", "{name}: allows {}", tools.join(", ")),
