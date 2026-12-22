@@ -279,7 +279,7 @@ fn a_failed_check_reads_line_by_line_and_unfolds(cx: &mut TestAppContext) {
     app.window(cx, |w, _| {
         assert_eq!(
             w.find("ask-a_v-details").label(),
-            Some("retry.rs 里没有计数")
+            Some("重试没有上限。\n\nretry.rs 里没有计数")
         );
     });
     app.window(cx, |w, cx| w.click("ask-a_v-0", cx));

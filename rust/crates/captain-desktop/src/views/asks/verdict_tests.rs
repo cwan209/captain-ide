@@ -28,12 +28,30 @@ fn a_line_per_criterion_comes_failures_first() {
     let r = read(
         "Verification of \"Add login\" partial (1/3):\nThe login test fails.\n- [pass] page exists\n- [unchecked] deploys: no network\n- [fail] tests pass:\n  2 of 14 fail\nDetails: `cargo test`\nlogin::wrong_password",
     );
-    assert_eq!(r.lead, "The login test fails.");
+    assert_eq!(r.lead, "3 条里有 1 条没过，1 条没查成。");
     let marks: Vec<_> = r.checks.iter().map(|c| c.mark).collect();
     assert_eq!(marks, [Mark::Fail, Mark::Unchecked, Mark::Pass]);
     assert_eq!(r.checks[0].text, "tests pass: 2 of 14 fail");
-    assert_eq!(r.details, "`cargo test`\nlogin::wrong_password");
+    assert_eq!(
+        r.details,
+        "The login test fails.\n\n`cargo test`\nlogin::wrong_password"
+    );
     assert_eq!((r.score, r.unsure), (None, false));
+}
+
+/// The verifier's own sentence stays when the lines leave something out, or the goal was missed.
+#[test]
+fn counts_replace_the_sentence_only_when_they_tell_the_whole_result() {
+    let lead = |score: &str, said: &str| {
+        read(&format!(
+            "Verification of \"t\" partial ({score}):\n{said}\n- [pass] builds\n- [fail] tests: one fails"
+        ))
+        .lead
+    };
+    assert_eq!(lead("1/2", "A test fails."), "2 条里有 1 条没过。");
+    assert_eq!(lead("1/3", "A test fails."), "A test fails.");
+    let goal = "Goal not reached: nothing was deleted.";
+    assert_eq!(lead("1/2", goal), goal);
 }
 
 #[test]
