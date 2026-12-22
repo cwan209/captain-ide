@@ -162,6 +162,8 @@ pub struct Card {
     pub title: String,
     /// The main task and the parents above the task, outermost first (empty on a main task).
     pub path: Vec<String>,
+    /// Which version of an eval asks, `#1 haiku`: two of one task had the same card.
+    pub version: Option<String>,
     pub body: Vec<String>,
     /// A failed check, criterion by criterion.
     pub checks: Vec<verdict::Check>,
@@ -183,6 +185,7 @@ pub fn cards(d: &Data) -> Vec<Card> {
 
 #[must_use]
 pub fn card(d: &Data, a: &Ask) -> Card {
+    let a = &*quiet::without_trial(a);
     let kind = Kind::of(d, a);
     let node = a.task_id.as_deref().and_then(|t| d.node(t));
     let said = daemon_text::said(a);
@@ -228,6 +231,7 @@ pub fn card(d: &Data, a: &Ask) -> Card {
         label: asker(d, a, kind).unwrap_or(label),
         title: node.map_or_else(|| "Captain".to_owned(), |n| n.title.clone()),
         path: node.map(|n| path(d, n)).unwrap_or_default(),
+        version: quiet::version(d, a),
         body: shown,
         checks: report.checks,
         command: wish.command,

@@ -5,7 +5,8 @@
 mod support;
 
 use captain_desktop::app::routes::{Route, TaskTab};
-use captain_desktop::store::model::Data;
+use captain_desktop::store::model::{Ask, Data, Run};
+use captain_desktop::views::asks::held;
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 use support::{TestApp, open, wait};
@@ -144,4 +145,46 @@ fn a_number_typed_to_captain_answers_nothing(cx: &mut TestAppContext) {
     wait(cx, 3100);
     assert_eq!(answers(&app, cx), 0);
     assert!(shows(&app, cx, "ask-a_1"));
+}
+
+/// Two versions of one eval had the same card, with an internal id in front of the question
+/// (Mac mini 12/23), and the eval page could only open the whole list.
+#[gpui_kit::test]
+fn a_page_points_at_the_card_of_one_version_of_an_eval(cx: &mut TestAppContext) {
+    let mut d = support::sample();
+    d.ask_trees.clear();
+    d.loose_asks.clear();
+    for (n, model) in [(1, "haiku"), (2, "sonnet")] {
+        let run = format!("r_{n}");
+        d.runs.insert(
+            run.clone(),
+            Run {
+                id: run.clone(),
+                model: model.into(),
+                variant: Some(n),
+                ..Run::default()
+            },
+        );
+        d.loose_asks.push(Ask {
+            id: format!("a_v{n}"),
+            task_id: Some("t_a".into()),
+            run_id: Some(run),
+            kind: "question".into(),
+            body: "[trial tr_4d70406c] 用哪个端口？".into(),
+            state: "open".into(),
+            ..Ask::default()
+        });
+    }
+    let app = open(cx, d);
+    app.go(cx, Route::Settings);
+    assert!(!shows(&app, cx, "tray"));
+    cx.update(|cx| held::show("a_v2", cx));
+    wait(cx, 600);
+    assert!(shows(&app, cx, "tray"));
+    assert_eq!(app.route(cx), Route::Settings);
+    assert_eq!(label(&app, cx, "ask-a_v1-version"), "#1 haiku");
+    assert_eq!(label(&app, cx, "ask-a_v2-version"), "#2 sonnet");
+    // The second card is the open one, though the first comes before it.
+    assert_eq!(label(&app, cx, "ask-a_v2-body"), "用哪个端口？");
+    assert!(!shows(&app, cx, "ask-a_v1-body"));
 }

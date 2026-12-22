@@ -3,8 +3,10 @@
 //! Whatever is left out is one click away, and a command never loses its end unseen: what stands
 //! there says that there is more.
 
+use std::borrow::Cow;
+
 use super::card::{ANSWER_IN_TERMINAL, Kind, OUTSIDE_SANDBOX};
-use crate::store::model::Ask;
+use crate::store::model::{Ask, Data};
 use crate::{t, tf};
 
 /// A sentence wider than this ends at its first clause.
@@ -57,6 +59,29 @@ pub fn shorten(
         *details = words;
     }
     (shown, Wish::default())
+}
+
+/// The ask without the `[trial tr_…]` the daemon puts before what a version of an eval asks:
+/// [`version`] says it in the person's words.
+#[must_use]
+pub fn without_trial(a: &Ask) -> Cow<'_, Ask> {
+    let rest = a
+        .body
+        .strip_prefix("[trial ")
+        .and_then(|b| b.split_once("] "));
+    rest.map_or(Cow::Borrowed(a), |(_, body)| {
+        Cow::Owned(Ask {
+            body: body.to_owned(),
+            ..a.clone()
+        })
+    })
+}
+
+/// Which version of an eval asks, numbered as on the eval page.
+#[must_use]
+pub fn version(d: &Data, a: &Ask) -> Option<String> {
+    let run = d.runs.get(a.run_id.as_ref()?)?;
+    Some(format!("#{} {}", run.variant?, run.model))
 }
 
 /// Takes the text of a permission apart: `[mark]what it is for`, a blank line, what runs.

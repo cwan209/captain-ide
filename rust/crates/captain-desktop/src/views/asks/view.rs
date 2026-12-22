@@ -69,6 +69,7 @@ pub struct Cards {
     leavings: usize,
     /// The last card that came back which this list has turned to, and the box it is to open.
     backs: usize,
+    wants: usize,
     reopen: Option<(Card, TextKind)>,
     pub(super) texts: Texts,
     pub(super) in_view: InView,
@@ -89,7 +90,7 @@ impl Cards {
     pub fn new(under: Option<String>, cx: &mut Context<Self>) -> Self {
         let store = nav::store(cx);
         let answers = answers(cx);
-        let backs = answers.read(cx).backs;
+        let (backs, wants) = (answers.read(cx).backs, answers.read(cx).wants);
         let subs = vec![
             cx.observe(&store, |_, _, cx| cx.notify()),
             cx.observe(&answers, |this, answers, cx| {
@@ -103,6 +104,12 @@ impl Cards {
                         this.shut = false;
                         this.leaving = None;
                     }
+                }
+                if this.wants != a.wants {
+                    this.wants = a.wants;
+                    this.current = Some(a.wanted.clone());
+                    this.shut = false;
+                    this.grows(cx);
                 }
                 cx.notify();
             }),
@@ -119,6 +126,7 @@ impl Cards {
             leaving: None,
             leavings: 0,
             backs,
+            wants,
             reopen: None,
             texts: Texts::default(),
             in_view: InView::default(),

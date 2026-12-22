@@ -40,6 +40,8 @@ pub struct Frame {
     tray_open: bool,
     /// The tray had something to show when last looked at.
     trayful: bool,
+    /// Cards that pages asked for so far.
+    wants: usize,
     /// The page the tray was last set for.
     slot: String,
     /// Most recent last.
@@ -56,10 +58,18 @@ impl Frame {
         let (store, nav) = (nav::store(cx), nav::navigator(cx));
         let problems = shelf::shelf(cx);
         let tray = cx.new(Tray::new);
+        let answers = held::answers(cx);
         let subs = vec![
             cx.observe_in(&tray, window, |this, _, window, cx| this.look(window, cx)),
             cx.subscribe_in(&tray, window, |this, _, _: &tray::Closed, window, cx| {
                 this.set_tray(false, window, cx);
+            }),
+            cx.observe_in(&answers, window, |this, answers, window, cx| {
+                // A page points at a card (`held::show`).
+                let wants = answers.read(cx).wants;
+                if std::mem::replace(&mut this.wants, wants) != wants {
+                    this.set_tray(true, window, cx);
+                }
             }),
             cx.observe(&store, |_, _, cx| cx.notify()),
             cx.observe(&problems, |_, _, cx| cx.notify()),
@@ -77,6 +87,7 @@ impl Frame {
             tray,
             tray_open: false,
             trayful: false,
+            wants: answers.read(cx).wants,
             slot: String::new(),
             pages: Vec::new(),
             sidebar_w: cx

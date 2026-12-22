@@ -196,6 +196,15 @@ impl Cards {
                             .text_color(edge.hsla(cx))
                             .child(c.label),
                     )
+                    .children(c.version.clone().map(|v| {
+                        div()
+                            .id(SharedString::from(format!("ask-{id}-version")))
+                            .test_support()
+                            .aria_label(SharedString::from(v.clone()))
+                            .flex_none()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(v)
+                    }))
                     .child(
                         div()
                             .flex_1()
