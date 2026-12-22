@@ -8,8 +8,10 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Entity, SharedString, Subscription, TestSupportExt as _, Window, div,
+    AnyElement, App, Entity, Pixels, ScrollHandle, SharedString, Size, Subscription,
+    TestSupportExt as _, Window, canvas, div, px, size,
 };
+use std::collections::HashMap;
 
 use super::rows::Rows;
 use super::unseen::Unseen;
@@ -42,6 +44,11 @@ pub struct Sidebar {
     hovered: Option<String>,
     /// The row right-clicked last: its name would cover the menu's first entries.
     pressed: Option<String>,
+    scroll: ScrollHandle,
+    /// The room the task list has, as last laid out.
+    room: Size<Pixels>,
+    /// How far each tree on screen is open, 0 to 1, as last drawn.
+    shares: HashMap<String, f32>,
     _subs: Vec<Subscription>,
 }
 
@@ -80,6 +87,10 @@ impl Sidebar {
             notice_about: None,
             hovered: None,
             pressed: None,
+            scroll: ScrollHandle::new(),
+            // A first guess, so that the first frame is nearly right.
+            room: size(px(crate::app::sidebar_width::DEFAULT - 16.), px(600.)),
+            shares: HashMap::new(),
             _subs: subs,
         }
     }
@@ -132,7 +143,7 @@ impl Sidebar {
         let store = self.store.read(cx);
         let d = store.data();
         if d.node(id).is_some() {
-            self.rows.select(d, id);
+            self.rows.go(d, id);
             let root = d.root_of(id).to_owned();
             self.unseen.seen(&root);
         }
@@ -215,18 +226,36 @@ impl Sidebar {
                 cx,
             ))
     }
+
+    /// Takes the room of the scrolled part each time it is laid out, and draws again when it
+    /// changed: how many lines a title needs and which rows are in view depend on it.
+    fn measured(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let (this, before) = (cx.entity().downgrade(), self.room);
+        canvas(
+            move |bounds, window, cx| {
+                if bounds.size != before {
+                    // A redraw asked for while drawing is dropped.
+                    window.defer(cx, move |_, cx| {
+                        let _ = this.update(cx, |s, cx| {
+                            s.room = bounds.size;
+                            cx.notify();
+                        });
+                    });
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_full()
+    }
 }
 
 impl Render for Sidebar {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let route = self.nav.read(cx).current().clone();
         let waiting = self.store.read(cx).data().asks().count();
-        let current = match &route {
-            Route::Task { id, .. } | Route::Tree { id } => Some(id.clone()),
-            _ => None,
-        };
         let home = route == Route::Home;
-        let tasks = self.tasks(current, cx);
+        let tasks = self.tasks(&route, window, cx);
         v_flex()
             .id("sidebar-list")
             .size_full()
@@ -273,7 +302,27 @@ impl Render for Sidebar {
                         }
                     }),
             )
-            .child(tasks)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.measured(cx))
+                    .child(
+                        div()
+                            .id("sidebar-scroll")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .child(
+                                div()
+                                    .relative()
+                                    .w_full()
+                                    .h(px(tasks.height))
+                                    .children(tasks.rows),
+                            ),
+                    ),
+            )
             .children(self.notice(cx))
             .child(Self::pages(&route, cx))
     }

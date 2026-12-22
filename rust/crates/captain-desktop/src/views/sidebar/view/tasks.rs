@@ -1,34 +1,286 @@
-//! The sidebar's task rows.
+//! The sidebar's task rows, each placed by its own height: a main task has up to two lines of
+//! title and a bar with one part per subtask, a subtask one line. Opening a tree moves the edge
+//! its rows come out from under.
 
-use std::ops::Range;
 use std::rc::Rc;
 
-use gpui_kit::component::h_flex;
+use gpui_kit::component::{Icon, IconName, h_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, div, px, uniform_list};
+use gpui_kit::{
+    AnyElement, App, FontWeight, Hsla, MouseButton, SharedString, TestSupportExt as _, TextRun,
+    Window, div, px, radians,
+};
 
+use super::super::rollup::Rollup;
+use super::super::rows::{Line, Row};
 use super::Sidebar;
 use crate::app::nav;
 use crate::app::routes::Route;
 use crate::store::model::{Data, Node};
 use crate::t;
-use crate::ui::menu::MenuExt as _;
+use crate::ui::menu::MenuExt;
 use crate::ui::tone::Tone;
+use crate::ui::{motion, parts, progress};
 use crate::views::sidebar::menu;
-use crate::views::status::Status;
-use crate::views::status_mark::StatusMark;
+use crate::views::status_mark::{StatusMark, steps};
 use crate::views::task::menu::Item;
 use crate::views::task::rows;
 
-/// A row to draw, by id: the list asks for its rows after the store was read.
+const TITLE: f32 = 14.;
+const META: f32 = 12.;
+const LINE: f32 = 22.;
+/// Left and right of a row, and between its parts.
+const SIDE: f32 = 10.;
+const GAP: f32 = 9.;
+const MARK: f32 = 14.;
+const TRIANGLE: f32 = 18.;
+const BAR: f32 = 4.;
+/// A subtask's row, and what a main task's has around its title: over it, under it, and over and
+/// under its bar.
+const SUBTASK: f32 = 32.;
+const MAIN_PAD: f32 = 8.;
+const BAR_PAD: f32 = 7.;
+/// Deeper subtasks stay at this indent, or their titles have no room left.
+const DEEPEST: u8 = 6;
+
+/// Where a row is in what scrolls.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Place {
+    y: f32,
+    height: f32,
+}
+
+impl Place {
+    const fn new(y: f32, height: f32) -> Self {
+        Self { y, height }
+    }
+}
+
+pub(super) struct Tasks {
+    /// The rows in view.
+    pub(super) rows: Vec<AnyElement>,
+    pub(super) height: f32,
+}
+
+/// A row to draw, by id: it is made after the store was read.
 struct Shown {
     id: String,
     depth: usize,
     has_children: bool,
     open: bool,
+    place: Place,
+    /// How much of its height is out from under a moving edge.
+    visible: f32,
 }
 
 impl Sidebar {
+    /// The task list. Only the rows in view are made: with hundreds of tasks the others took most
+    /// of every key press (12/22).
+    pub(super) fn tasks(
+        &mut self,
+        route: &Route,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Tasks {
+        self.open_trees(window, cx);
+        let d = self.store.read(cx).data();
+        let width = f32::from(self.room.width);
+        let lines = self.rows.lines(
+            d,
+            &mut |r| self.height(d, r, width, window),
+            &mut |id, open| {
+                let now = self.shares.get(id).copied();
+                now.unwrap_or(if open { 1. } else { 0. })
+            },
+        );
+        let height = lines.last().map_or(LINE, Line::bottom);
+        let current = match route {
+            Route::Task { id, .. } | Route::Tree { id } => Some(id.as_str()),
+            _ => None,
+        };
+        // The list may have become shorter than it is scrolled; GPUI sees to that after this.
+        let view = f32::from(self.room.height);
+        let top = -f32::from(self.scroll.offset().y);
+        let top = top.min(height - view).max(0.);
+        let shown: Vec<Shown> = (lines.iter())
+            .filter(|l| l.bottom() > top && l.y < top + view)
+            .map(|l| Shown {
+                id: l.row.node.id.clone(),
+                depth: l.row.depth,
+                has_children: l.row.has_children,
+                open: l.row.open,
+                place: Place::new(l.y, l.height),
+                visible: l.shown,
+            })
+            .collect();
+        let rows = if lines.is_empty() {
+            let none = div()
+                .px(px(SIDE))
+                .text_sm()
+                .text_color(Tone::Muted.hsla(cx))
+                .child(t!("还没有任务", "No tasks yet"));
+            vec![none.into_any_element()]
+        } else {
+            let below = Rollup::new(d);
+            let row = |r: &Shown| self.task_row(r, &below, current, cx);
+            shown.iter().filter_map(row).collect()
+        };
+        Tasks { rows, height }
+    }
+
+    /// Moves every tree on screen towards open or shut. One that shuts keeps its rows until it is.
+    fn open_trees(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut trees = Vec::new();
+        let d = self.store.read(cx).data();
+        self.rows.lines(d, &mut |_| 0., &mut |id, open| {
+            trees.push((id.to_owned(), open));
+            let out = open || self.shares.get(id).is_some_and(|s| *s > 0.);
+            if out { 1. } else { 0. }
+        });
+        self.shares = (trees.into_iter())
+            .map(|(id, open)| {
+                let at = SharedString::from(format!("open-{id}"));
+                let share = motion::fill(at, if open { 1. } else { 0. }, window, cx);
+                (id, share)
+            })
+            .collect();
+    }
+
+    fn height(&self, d: &Data, r: &Row, width: f32, window: &Window) -> f32 {
+        if r.depth > 0 {
+            return SUBTASK;
+        }
+        let bar = if r.has_children { BAR_PAD + BAR } else { 0. };
+        MAIN_PAD + self.title_lines(d, r, width, window) * LINE + bar + MAIN_PAD
+    }
+
+    /// One or two. The cost under the pointer is left out: a row must not grow when pointed at.
+    fn title_lines(&self, d: &Data, r: &Row, width: f32, window: &Window) -> f32 {
+        let mut room = width - 2. * SIDE - MARK - GAP;
+        let meta = rows::meta(d, r.node, false).join(" · ");
+        if !meta.is_empty() {
+            room -= measure(&meta, META, FontWeight::NORMAL, window) + GAP;
+        }
+        if self.unseen.is_new(&r.node.id) {
+            // Its text, its padding and its border.
+            room -= measure(just_done(), META, FontWeight::NORMAL, window) + 10. + GAP;
+        }
+        if r.has_children {
+            room -= TRIANGLE + GAP;
+        }
+        let title = measure(&r.node.title, TITLE, FontWeight::MEDIUM, window);
+        if title > room - 1. { 2. } else { 1. }
+    }
+
+    fn task_row(
+        &self,
+        row: &Shown,
+        below: &Rollup,
+        current: Option<&str>,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let d = self.store.read(cx).data();
+        let n = d.node(&row.id)?;
+        let id = n.id.clone();
+        let status = below.status(d, n);
+        let main = row.depth == 0;
+        let open_id = id.clone();
+        let hovered = self.hovered.as_deref() == Some(id.as_str());
+        let two = main && row.place.height > 2. * MAIN_PAD + 2. * LINE;
+        let head = h_flex()
+            .items_start()
+            .gap(px(GAP))
+            .child(div().mt(px((LINE - MARK) / 2.)).child(StatusMark::new(
+                SharedString::from(format!("mark-{id}")),
+                status,
+            )))
+            .child(self.title(n, two))
+            .when(self.unseen.is_new(&id), |h| {
+                h.child(
+                    div()
+                        .flex_none()
+                        .text_size(px(META))
+                        .px_1()
+                        .rounded_sm()
+                        .border_1()
+                        .border_color(Tone::Border.hsla(cx))
+                        .text_color(Tone::Muted.hsla(cx))
+                        .child(just_done()),
+                )
+            })
+            .children(Self::meta(d, n, hovered, cx))
+            .when(row.has_children, |h| {
+                h.child(self.triangle(&id, row.open, cx))
+            });
+        let line = div()
+            .id(SharedString::from(format!("task-{id}")))
+            .test_support()
+            .aria_label(SharedString::from(format!(
+                "{} · {}",
+                n.title,
+                status.label()
+            )))
+            .w_full()
+            .h(px(row.place.height))
+            .pl(px(indent(row.depth)))
+            .pr(px(SIDE))
+            .pt(px(if main {
+                MAIN_PAD
+            } else {
+                (SUBTASK - LINE) / 2.
+            }))
+            .rounded_md()
+            .cursor_pointer()
+            .text_size(px(TITLE))
+            .line_height(px(LINE))
+            .hover(|s| s.bg(Tone::Selected.hsla(cx).opacity(0.5)))
+            .on_click(cx.listener(move |_, _, _, cx| nav::go(Route::task(open_id.clone()), cx)))
+            .when(current == Some(id.as_str()), |l| {
+                l.bg(Tone::Selected.hsla(cx))
+            })
+            .child(head)
+            .when(main && row.has_children, |l| {
+                let bar = SharedString::from(format!("bar-{id}"));
+                l.child(
+                    div()
+                        .pt(px(BAR_PAD))
+                        .pl(px(MARK + GAP))
+                        .child(progress::segments(bar, steps(d, &id), px(BAR))),
+                )
+            });
+        let line = self.with_menu(&id, Self::pointed(&id, line, cx), cx);
+        Some(
+            div()
+                .absolute()
+                .left_0()
+                .w_full()
+                .top(px(row.place.y))
+                .h(px(row.visible))
+                .overflow_hidden()
+                .child(line)
+                .into_any_element(),
+        )
+    }
+
+    fn title(&self, n: &Node, two_lines: bool) -> impl IntoElement + use<> {
+        div()
+            .id(SharedString::from(format!("title-{}", n.id)))
+            .flex_1()
+            .min_w_0()
+            .map(|t| {
+                if two_lines {
+                    t.whitespace_normal().line_clamp(2).text_ellipsis()
+                } else {
+                    t.truncate()
+                }
+            })
+            .when(n.parent_id.is_none(), |t| t.font_weight(FontWeight::MEDIUM))
+            .when(self.pressed.as_deref() != Some(n.id.as_str()), |t| {
+                t.tooltip(parts::whole(n.title.clone()))
+            })
+            .child(n.title.clone())
+    }
+
     /// What the task page's own tree list used to show after a title (Luke 12/21: one tree, here).
     fn meta(d: &Data, n: &Node, hovered: bool, cx: &App) -> Option<AnyElement> {
         let meta = rows::meta(d, n, hovered);
@@ -39,17 +291,19 @@ impl Sidebar {
                 .test_support()
                 .aria_label(SharedString::from(text.clone()))
                 .flex_none()
-                .text_xs()
+                .text_size(px(META))
                 .text_color(Tone::Muted.hsla(cx))
                 .child(text)
                 .into_any_element()
         })
     }
 
-    /// The disclosure triangle: folds the task's tree without leaving the page.
-    fn triangle(id: &str, open: bool, kids: bool, cx: &Context<Self>) -> impl IntoElement {
+    /// The disclosure triangle: folds the task's tree without leaving the page. It turns as the
+    /// tree opens.
+    fn triangle(&self, id: &str, open: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
         let fold_id = id.to_owned();
-        div()
+        let turned = self.shares.get(id).copied().unwrap_or(0.);
+        h_flex()
             .id(SharedString::from(format!("fold-{id}")))
             .test_support()
             .aria_label(if open {
@@ -57,169 +311,101 @@ impl Sidebar {
             } else {
                 t!("展开", "Expand")
             })
-            .w(px(12.))
+            .flex_none()
+            .justify_center()
+            .w(px(TRIANGLE))
+            .h(px(LINE))
+            .rounded_sm()
             .text_color(Tone::Muted.hsla(cx))
-            .when(kids, |t| {
-                t.child(if open { "▾" } else { "▸" }).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        let store = this.store.read(cx);
-                        this.rows.toggle(store.data(), &fold_id);
-                        cx.notify();
-                    },
-                ))
-            })
+            .hover(|s| s.text_color(Tone::Text.hsla(cx)))
+            .child(
+                Icon::new(IconName::ChevronRight)
+                    .size(px(12.))
+                    .rotate(radians(turned * std::f32::consts::FRAC_PI_2)),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                let store = this.store.read(cx);
+                this.rows.toggle(store.data(), &fold_id);
+                cx.notify();
+            }))
     }
 
-    /// A right click hides the row's tooltip until the pointer comes back.
-    fn hide_name<E: InteractiveElement>(line: E, id: &str, cx: &Context<Self>) -> E {
-        let id = id.to_owned();
+    /// The row under the pointer shows its cost, and a right click hides its name's tooltip until
+    /// the pointer comes back.
+    fn pointed<E>(id: &str, line: E, cx: &Context<Self>) -> E
+    where
+        E: StatefulInteractiveElement,
+    {
+        let (pressed, over_id) = (id.to_owned(), id.to_owned());
         line.on_mouse_down(
-            gpui_kit::MouseButton::Right,
+            MouseButton::Right,
             cx.listener(move |this, _, _, cx| {
-                this.pressed = Some(id.clone());
+                this.pressed = Some(pressed.clone());
                 cx.notify();
             }),
         )
+        .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+            if *over {
+                this.pressed = None;
+                this.hovered = Some(over_id.clone());
+            } else if this.hovered.as_deref() == Some(over_id.as_str()) {
+                this.hovered = None;
+            }
+            cx.notify();
+        }))
     }
 
-    /// The task list. Only the rows in view are made: with hundreds of tasks the others took most
-    /// of every key press (12/22).
-    pub(super) fn tasks(&self, current: Option<String>, cx: &Context<Self>) -> AnyElement {
-        let shown: Vec<Shown> = (self.rows.rows(self.store.read(cx).data()).iter())
-            .map(|r| Shown {
-                id: r.node.id.clone(),
-                depth: r.depth,
-                has_children: r.has_children,
-                open: r.open,
-            })
-            .collect();
-        if shown.is_empty() {
-            return div()
-                .id("sidebar-tasks")
-                .flex_1()
-                .px_3()
-                .text_sm()
-                .text_color(Tone::Muted.hsla(cx))
-                .child(t!("还没有任务", "No tasks yet"))
-                .into_any_element();
-        }
-        uniform_list(
-            "sidebar-tasks",
-            shown.len(),
-            cx.processor(move |this, range: Range<usize>, _, cx| {
-                this.task_rows(&shown[range], current.as_deref(), cx)
+    fn with_menu<E>(&self, id: &str, line: E, cx: &Context<Self>) -> impl IntoElement + use<E>
+    where
+        E: MenuExt + Element,
+    {
+        let this = cx.entity().downgrade();
+        let about = id.to_owned();
+        let say: menu::Say = Rc::new(move |text, failed, cx| {
+            let _ = this.update(cx, |s, cx| s.say(&about, text, failed, cx));
+        });
+        let (store, menu_id) = (self.store.clone(), id.to_owned());
+        line.captain_menu_with(
+            menu::of(&self.store, id),
+            Rc::new(move |picked, window, cx| {
+                if let Some(item) = Item::from_id(picked) {
+                    menu::pick(&say, &store, &menu_id, item, window, cx);
+                }
             }),
         )
-        .flex_1()
-        .min_h_0()
-        .into_any_element()
     }
+}
 
-    fn task_rows(
-        &self,
-        shown: &[Shown],
-        current: Option<&str>,
-        cx: &Context<Self>,
-    ) -> Vec<AnyElement> {
-        let store = self.store.read(cx);
-        let d = store.data();
-        let mut out = Vec::new();
-        for row in shown {
-            let Some(n) = d.node(&row.id) else { continue };
-            let status = Status::of(d, n);
-            let id = n.id.clone();
-            let open_id = id.clone();
-            let mut line = h_flex()
-                .id(SharedString::from(format!("task-{id}")))
-                .test_support()
-                .aria_label(SharedString::from(format!(
-                    "{} · {}",
-                    n.title,
-                    status.label()
-                )))
-                .pl(px(12.
-                    + 14.
-                        * f32::from(
-                            u16::try_from(row.depth).unwrap_or(u16::MAX),
-                        )))
-                .pr_2()
-                .py_1()
-                .gap_1()
-                .rounded_md()
-                .cursor_pointer()
-                .hover(|s| s.bg(Tone::Selected.hsla(cx)))
-                .on_click(
-                    cx.listener(move |_, _, _, cx| nav::go(Route::task(open_id.clone()), cx)),
-                );
-            if current == Some(id.as_str()) {
-                line = line.bg(Tone::Selected.hsla(cx));
-            }
-            let triangle = Self::triangle(&id, row.open, row.has_children, cx);
-            line = line
-                .child(triangle)
-                .child(div().w(px(14.)).child(StatusMark::new(
-                    SharedString::from(format!("mark-{id}")),
-                    status,
-                )))
-                .child(
-                    div()
-                        .id(SharedString::from(format!("title-{id}")))
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .when(self.pressed.as_deref() != Some(id.as_str()), |d| {
-                            d.tooltip(crate::ui::parts::whole(n.title.clone()))
-                        })
-                        .child(n.title.clone()),
-                );
-            let hovered = self.hovered.as_deref() == Some(id.as_str());
-            let hover_id = id.clone();
-            line = Self::hide_name(line, &id, cx)
-                .on_hover(cx.listener(move |this, over: &bool, _, cx| {
-                    if *over {
-                        this.pressed = None;
-                        this.hovered = Some(hover_id.clone());
-                    } else if this.hovered.as_deref() == Some(hover_id.as_str()) {
-                        this.hovered = None;
-                    }
-                    cx.notify();
-                }))
-                .children(Self::meta(d, n, hovered, cx));
-            if self.unseen.is_new(&id) {
-                line = line.child(
-                    div()
-                        .text_xs()
-                        .px_1()
-                        .rounded_sm()
-                        .border_1()
-                        .border_color(Tone::Border.hsla(cx))
-                        .text_color(Tone::Muted.hsla(cx))
-                        .child(t!("刚完成", "Just done")),
-                );
-            }
-            let menu = menu::of(&self.store, &id);
-            let this = cx.entity().downgrade();
-            let about = id.clone();
-            let say: menu::Say = Rc::new(move |text, failed, cx| {
-                let _ = this.update(cx, |s, cx| s.say(&about, text, failed, cx));
-            });
-            let (store, menu_id) = (self.store.clone(), id.clone());
-            // The list lays a row out as wide as its text; held to the list, a long title gets its “…”.
-            out.push(
-                div()
-                    .w_full()
-                    .child(line.w_full().captain_menu_with(
-                        menu,
-                        Rc::new(move |picked, window, cx| {
-                            if let Some(item) = Item::from_id(picked) {
-                                menu::pick(&say, &store, &menu_id, item, window, cx);
-                            }
-                        }),
-                    ))
-                    .into_any_element(),
-            );
-        }
-        out
+fn just_done() -> &'static str {
+    t!("刚完成", "Just done")
+}
+
+fn indent(depth: usize) -> f32 {
+    let deep = u8::try_from(depth).unwrap_or(DEEPEST).min(DEEPEST);
+    if deep == 0 {
+        SIDE
+    } else {
+        32. + 16. * f32::from(deep - 1)
     }
+}
+
+/// How wide `text` is on one line. GPUI remembers what it laid out in the last frame.
+fn measure(text: &str, size: f32, weight: FontWeight, window: &Window) -> f32 {
+    let mut font = window.text_style().font();
+    font.weight = weight;
+    // A title may hold a line break, which one line of text may not.
+    let text = text.replace(['\n', '\r'], " ");
+    let run = TextRun {
+        len: text.len(),
+        font,
+        color: Hsla::default(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = window
+        .text_system()
+        .shape_line(text.into(), px(size), &[run], None);
+    f32::from(line.width).ceil()
 }

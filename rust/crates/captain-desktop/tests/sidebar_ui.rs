@@ -5,8 +5,64 @@
 mod support;
 
 use captain_desktop::app::routes::Route;
-use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AppContext as _, TestAppContext};
+
+/// One frame of a 60 Hz screen.
+fn frame(app: &support::TestApp, cx: &mut TestAppContext) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_micros(16_667));
+    cx.update_window(app.handle.into(), |_, window, cx| {
+        window.simulate_next_frame(cx);
+    })
+    .expect("window open");
+    cx.run_until_parked();
+}
+
+/// Lets what moves come to rest.
+fn settle(app: &support::TestApp, cx: &mut TestAppContext) {
+    app.window(cx, |_, _| ());
+    for _ in 0..90 {
+        frame(app, cx);
+    }
+}
+
+/// Top and height of `id` on screen.
+fn place(app: &support::TestApp, cx: &mut TestAppContext, id: &'static str) -> (f32, f32) {
+    app.window(cx, |w, _| {
+        let b = w.find(id).bounds();
+        (f32::from(b.origin.y), f32::from(b.size.height))
+    })
+}
+
+#[gpui_kit::test]
+fn a_folded_tree_says_that_something_in_it_waits(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    app.window(cx, |w, cx| w.click("fold-t_root", cx));
+    settle(&app, cx);
+    app.window(cx, |w, _| {
+        assert!(w.try_find("task-t_a").is_none());
+        let label = w.find("task-t_root").label().map(str::to_owned);
+        assert_eq!(label.as_deref(), Some("重写登录流程 · 等你处理"));
+    });
+}
+
+#[gpui_kit::test]
+fn a_long_main_title_takes_two_lines_and_pointing_at_it_moves_nothing(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    let mut long = support::node("t_long", None, &"把优惠券规则搬过去".repeat(5), "todo");
+    long.badges.cost_usd = 1.5;
+    data.nodes.push(long);
+    let short = support::node("t_short", None, "整理文档", "todo");
+    data.nodes.push(short);
+    let app = support::open(cx, data);
+    let (_, one) = place(&app, cx, "task-t_short");
+    let long = place(&app, cx, "task-t_long");
+    assert!((long.1 - one - 22.).abs() < 0.5, "{one} {}", long.1);
+    app.window(cx, |w, cx| w.hover("task-t_long", cx));
+    settle(&app, cx);
+    assert_eq!(place(&app, cx, "task-t_long"), long);
+}
 
 #[gpui_kit::test]
 fn tasks_open_their_page_and_the_current_tree_unfolds(cx: &mut TestAppContext) {
@@ -28,6 +84,7 @@ fn tasks_open_their_page_and_the_current_tree_unfolds(cx: &mut TestAppContext) {
     // Opening the other main task folds the first back up and unfolds the other.
     app.window(cx, |w, cx| w.click("task-t_other", cx));
     assert_eq!(app.route(cx), Route::task("t_other"));
+    settle(&app, cx);
     app.window(cx, |w, _| {
         assert!(w.try_find("task-t_a").is_none());
         assert!(w.try_find("task-t_o1").is_some());
@@ -35,9 +92,11 @@ fn tasks_open_their_page_and_the_current_tree_unfolds(cx: &mut TestAppContext) {
     // The triangle folds without leaving the page.
     app.window(cx, |w, cx| w.click("fold-t_other", cx));
     assert_eq!(app.route(cx), Route::task("t_other"));
+    settle(&app, cx);
     app.window(cx, |w, _| assert!(w.try_find("task-t_o1").is_none()));
     // A page reached from elsewhere unfolds its tree here too.
     app.go(cx, Route::task("t_b"));
+    settle(&app, cx);
     app.window(cx, |w, _| assert!(w.try_find("task-t_a").is_some()));
 }
 
