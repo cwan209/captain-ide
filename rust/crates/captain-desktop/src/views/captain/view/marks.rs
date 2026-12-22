@@ -2,8 +2,10 @@
 
 use std::sync::Arc;
 
+use captain_client::CallOptions;
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::{Context, Entity, Window};
+use serde_json::{Value, json};
 
 use super::super::bubbles::{Marks, OnMark};
 use super::super::chat::{self, Line};
@@ -20,6 +22,9 @@ impl CaptainPanel {
         let lines: Vec<&Line> = shown.iter().map(|(l, _)| l).collect();
         let on = marks::placed(&lines, quote::quote);
         let working = chat::thinking(self.store.read(cx).data(), false);
+        let done = self
+            .made
+            .done(&lines, &on, &self.store.read(cx).data().nodes);
         let mut out = Marks::new(Self::on_mark(cx), quote::on_quote(&self.quote, &self.input));
         let mut left = Vec::new();
         for (i, message) in shown.iter().enumerate() {
@@ -30,7 +35,10 @@ impl CaptainPanel {
                 .into_iter()
                 .filter(|m| on.values().any(|to| *to == (i, *m)))
                 .collect();
-            if given.is_empty() && self.desk.sees(&message.0, working) {
+            // The strongest one alone: done and 👍 both say it was seen.
+            if done.contains(&i) {
+                given = vec![marks::DONE];
+            } else if given.is_empty() && self.desk.sees(&message.0, working) {
                 given.push(marks::EYES);
             }
             out.on.push(given);
@@ -38,6 +46,30 @@ impl CaptainPanel {
         }
         *shown = left;
         out
+    }
+
+    /// The task list leaves archived tasks out, and what they were for stays done.
+    pub(super) fn sync_made(&mut self, cx: &mut Context<Self>) {
+        let left = self.made.left(&self.store.read(cx).data().nodes);
+        for id in left {
+            let task = self.store.read(cx).call(
+                "task.get",
+                &json!({ "id": id }),
+                &CallOptions::default(),
+                cx,
+            );
+            cx.spawn(async move |this, cx| {
+                // One that was deleted has no state, and its message no ✅.
+                let Ok(reply) = task.await else { return };
+                let intent = reply.pointer("/task/intent").and_then(Value::as_str);
+                let intent = intent.map(str::to_owned);
+                let _ = this.update(cx, |this, cx| {
+                    this.made.told(id, intent);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
     }
 
     fn on_mark(cx: &Context<Self>) -> OnMark {

@@ -20,6 +20,7 @@ use super::chat::{self, Line};
 use super::follow;
 use super::input_box;
 use super::links::{self, Links};
+use super::made::Made;
 use super::marks::Desk;
 use super::mode::{self, Switch};
 use super::picker::Picker;
@@ -86,8 +87,10 @@ pub struct CaptainPanel {
     on_recall: OnRecall,
     /// The message being taken back, until the daemon answers.
     recalling: Option<String>,
-    /// The person's messages Captain is on: 👁.
+    /// The person's messages Captain is on: 👀.
     desk: Desk,
+    /// The tasks those led to: ✅.
+    made: Made,
     on_link: OnLink,
     links: Links,
     /// The store's `connects` when the terminal was last looked at.
@@ -141,6 +144,7 @@ impl CaptainPanel {
                 this.sync_terminal(window, cx);
                 this.sync_chat(cx);
                 this.sync_links(cx);
+                this.sync_made(cx);
                 cx.notify();
             }),
             cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| {
@@ -189,6 +193,7 @@ impl CaptainPanel {
             on_recall,
             recalling: None,
             desk: Desk::default(),
+            made: Made::default(),
             on_link,
             links: Links::default(),
             _subs: subs,

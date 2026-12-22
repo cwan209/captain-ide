@@ -114,7 +114,7 @@ fn is_outcome(text: &str) -> bool {
 
 /// Words that only close a turn. In a Chinese chat Captain wrote "好的。" for the "ok" it is asked
 /// for, three times in two tasks (real Claude, 12/22).
-fn is_bare_ok(body: &str) -> bool {
+pub(super) fn is_bare_ok(body: &str) -> bool {
     let t = body.trim().trim_end_matches(['.', '。', '!', '！']);
     let zh = ["好", "好的", "收到", "知道了", "明白"]; // lang: as-is
     zh.contains(&t)
