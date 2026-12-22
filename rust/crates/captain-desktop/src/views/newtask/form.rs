@@ -68,6 +68,29 @@ impl Repos {
     }
 }
 
+/// With more repositories than this the page shows a search box and only this many buttons.
+pub const REPOS_SHOWN: usize = 12;
+
+/// The repositories to show as buttons for what is typed in the search box, and how many more
+/// match. The picked one always shows, or a search would hide what the task will use.
+#[must_use]
+pub fn shown_repos(names: &[String], query: &str, picked: &RepoChoice) -> (Vec<String>, usize) {
+    let query = query.trim().to_lowercase();
+    let is_picked = |n: &String| matches!(picked, RepoChoice::Existing(p) if p == n);
+    let mut shown = Vec::new();
+    let (mut matched, mut more) = (0, 0);
+    for name in names {
+        let hit = name.to_lowercase().contains(&query);
+        matched += usize::from(hit);
+        if is_picked(name) || (hit && matched <= REPOS_SHOWN) {
+            shown.push(name.clone());
+        } else if hit {
+            more += 1;
+        }
+    }
+    (shown, more)
+}
+
 /// The fields a message can point at, so the page puts it under the right one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Field {
