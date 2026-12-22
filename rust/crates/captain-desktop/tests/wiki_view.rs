@@ -288,3 +288,56 @@ fn an_unsaved_edit_survives_the_page_being_built_again(cx: &mut TestAppContext) 
     again(cx);
     app.window(cx, |w, _| assert!(w.try_find("wiki-save").is_none()));
 }
+
+#[gpui_kit::test]
+fn a_page_made_or_changed_elsewhere_shows_up_while_reading(cx: &mut TestAppContext) {
+    let app = open(cx, Some(W2));
+    let look = |cx: &mut TestAppContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(4));
+        cx.run_until_parked();
+    };
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(|method, params| {
+                let mut out = answer(method, params)?;
+                match method {
+                    "wiki.list" => {
+                        let mut new = page("w_3", "刚写的", "current");
+                        new["updatedAt"] = json!("2026-12-22T00:00:00Z");
+                        out["items"].as_array_mut().unwrap().push(new);
+                    }
+                    "wiki.show" => out["page"]["title"] = json!("改过的标题"),
+                    _ => {}
+                }
+                Ok(out)
+            });
+        });
+    });
+    // Words not searched yet are not searched for.
+    app.window(cx, |w, cx| {
+        w.click("wiki-search", cx);
+        w.input("数据", cx);
+    });
+    look(cx);
+    app.window(cx, |w, _| {
+        assert_eq!(w.find(("wiki-row", 0usize)).label(), Some("刚写的"));
+        assert_eq!(w.find("wiki-title").label(), Some("改过的标题"));
+    });
+    let calls = app.calls(cx);
+    assert!(calls.iter().all(|c| c.method != "wiki.search"));
+    // Out of sight, or while editing, nothing is asked of the open page.
+    let shows = |cx: &mut TestAppContext| {
+        let calls = app.calls(cx);
+        calls.iter().filter(|c| c.method == "wiki.show").count()
+    };
+    app.window(cx, |w, cx| w.click("wiki-edit", cx));
+    let before = shows(cx);
+    look(cx);
+    assert_eq!(shows(cx), before);
+    app.go(cx, Route::Home);
+    let all = app.calls(cx).len();
+    look(cx);
+    let after = app.calls(cx);
+    assert!(after[all..].iter().all(|c| !c.method.starts_with("wiki.")));
+}
