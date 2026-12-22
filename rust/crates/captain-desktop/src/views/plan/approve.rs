@@ -26,7 +26,19 @@ impl PlanPage {
         if ev.is_held || in_box(window) || self.checking(cx) || self.reworking(cx) {
             return;
         }
-        self.approve_by_key(b.approve, cx);
+        if self.swapped() > 0 {
+            self.hand_over_by_key(cx);
+        } else {
+            self.approve_by_key(b.approve, cx);
+        }
+    }
+
+    /// ⌘↵ presses the main button, and with decisions to change that is 交给负责人改.
+    fn hand_over_by_key(&mut self, cx: &mut Context<Self>) {
+        match self.unsent(cx) {
+            Some(why) => self.say((why.to_owned(), true), cx),
+            None => self.hand_over(cx),
+        }
     }
 
     /// The approve button. A mouse click is deliberate; Enter or Space on it is a key like ⌘↵.

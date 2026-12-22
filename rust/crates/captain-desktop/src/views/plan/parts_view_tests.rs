@@ -7,6 +7,7 @@ use gpui_kit::{
 };
 
 use super::page::PlanPage;
+use super::page_tests::calls;
 use crate::app::nav;
 use crate::demo::plan;
 use crate::store::Store;
@@ -56,6 +57,83 @@ fn the_goal_comes_first_and_each_decision_has_its_code(cx: &mut TestAppContext) 
             !shows("###") && !shows("**") && !shows("Alternative"),
             "{texts:?}"
         );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn picking_the_other_choice_shows_its_code_and_goes_to_the_writer(cx: &mut TestAppContext) {
+    let (handle, page, store) = open_demo(1200., 2400., cx);
+    let shows = |cx: &mut TestAppContext, words: &str| {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            gpui_kit::base::test_support::texts(window)
+                .iter()
+                .any(|x| x.text().contains(words))
+        })
+        .unwrap()
+    };
+    assert!(shows(cx, "SAFE.contains") && !shows(cx, "rsplit"));
+    let click = |cx: &mut TestAppContext, id: &'static str| {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.click(id, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    click(cx, "plan-swap-1");
+    assert!(shows(cx, "rsplit") && !shows(cx, "SAFE.contains"));
+    // Back and forth sends nothing.
+    click(cx, "plan-swap-1");
+    assert!(shows(cx, "SAFE.contains"));
+    click(cx, "plan-swap-1");
+    assert!(calls(cx, &store, "ask.answer").is_empty());
+    // ⌘↵ is the main button's key: it must not approve over a pick.
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("plan-approve").is_none());
+        let focus = page.read(cx).focus_handle();
+        window.focus(&focus, cx);
+        window.render_frame(cx);
+        let mac = cfg!(target_os = "macos");
+        window.press(if mac { "cmd-enter" } else { "ctrl-enter" }, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(calls(cx, &store, "plan.approve").is_empty());
+    let sent = calls(cx, &store, "ask.answer");
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(
+        sent[0].params["text"],
+        "这几个决定换一下：\n- 把「能重试的调用写成一张表」换成「按名字猜（get、list 开头的都重试）」"
+    );
+}
+
+/// P18 (12/22): at 700 by 600 the bar with a long note left nothing of the plan on screen.
+#[gpui_kit::test]
+fn a_small_window_still_shows_the_plan(cx: &mut TestAppContext) {
+    let (handle, page, _) = open_demo(700., 600., cx);
+    cx.update(|cx| {
+        page.update(cx, |p, cx| {
+            let mut d = p.data.clone();
+            let note = "请看看这里的拆分。".repeat(60);
+            d.reviews[0].body = format!("请审核\nSend it back to Captain\n---\n{note}");
+            p.show(d, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let bar = window.find("plan-bar").bounds();
+        assert!(bar.size.height <= px(242.), "{bar:?}");
+        let goal = window.find("plan-goal").bounds();
+        assert!(
+            goal.top() >= bar.bottom() && goal.bottom() < px(600.),
+            "{goal:?}"
+        );
+        let approve = window.find("plan-approve").bounds();
+        assert!(approve.bottom() <= bar.bottom(), "{approve:?}");
     })
     .unwrap();
 }

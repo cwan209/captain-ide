@@ -75,6 +75,8 @@ pub struct PlanPage {
     pub(super) folded: Option<Range<usize>>,
     /// Decisions whose code shows in full, `true` for the other choice's.
     pub(super) all_code: HashSet<(usize, bool)>,
+    /// Decisions the person wants the other way, by their words (`swaps.rs`).
+    pub(super) swaps: Vec<String>,
     /// Lets ⌘↵ reach the page while nothing inside it has focus.
     pub(super) focus: FocusHandle,
     pub(super) store: Entity<Store>,
@@ -184,6 +186,7 @@ impl PlanPage {
             unfolded: false,
             folded: None,
             all_code: HashSet::new(),
+            swaps: Vec::new(),
             focus: cx.focus_handle(),
             store,
             table,
@@ -317,6 +320,9 @@ impl PlanPage {
 
     /// Says how an action went and reads the page again.
     pub(super) fn ran(&mut self, a: &Action, r: &Reply, cx: &mut Context<Self>) {
+        if a.call.method == "ask.answer" && r.is_ok() {
+            self.swaps.clear();
+        }
         self.say(
             match r {
                 Ok(_) => (a.ok.clone(), false),

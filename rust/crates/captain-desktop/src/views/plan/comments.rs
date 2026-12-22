@@ -87,7 +87,8 @@ impl PlanPage {
                 .reviews
                 .iter()
                 .find(|a| a.id == ask)
-                .and_then(|a| send_back(a, &text))
+                .filter(|_| !text.trim().is_empty())
+                .and_then(|a| send_back(a, &self.with_swaps(&text)))
                 .ok_or(t!(
                     "要求修改要写一句为什么",
                     "Requesting changes needs a sentence on why"

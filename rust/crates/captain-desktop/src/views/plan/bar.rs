@@ -3,8 +3,9 @@
 
 use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, SharedString, TestSupportExt as _, div};
+use gpui_kit::{AnyElement, Context, SharedString, TestSupportExt as _, div, relative};
 
+use super::actions::Action;
 use super::comments::Draft;
 use super::model::{bar, waits_for_reply};
 use super::page::PlanPage;
@@ -123,7 +124,6 @@ impl PlanPage {
             b.lines.insert(1, asked_line(asked, wait));
         }
         let red = if wait { Tone::Muted } else { Tone::NeedsYou }.hsla(cx);
-        let approve = b.approve.clone();
         let ask = b.ask_id.clone();
         let mut lines = b.lines.iter();
         let head = lines.next().cloned().unwrap_or_default();
@@ -133,6 +133,9 @@ impl PlanPage {
                 .test_support()
                 .aria_label(SharedString::from(b.lines.join("\n")))
                 .w_full()
+                .flex_none()
+                // A long note scrolls in here: in a small window it left no room for the plan (P18).
+                .max_h(relative(0.4))
                 .px_5()
                 .py_3()
                 .gap_4()
@@ -141,7 +144,10 @@ impl PlanPage {
                 .border_color(red)
                 .child(
                     v_flex()
+                        .id("plan-bar-text")
                         .flex_1()
+                        .max_h_full()
+                        .overflow_y_scroll()
                         // Long lines wrap here; the buttons keep their size and stay on screen.
                         .min_w_0()
                         .gap_1()
@@ -156,19 +162,7 @@ impl PlanPage {
                             matches!(self.drafting, Draft::SendBack(_)).then(|| self.composer(cx)),
                         ),
                 )
-                .child(parts::with_keys(
-                    "plan-approve-keys",
-                    parts::primary("plan-approve", t!("批准并开始", "Approve and start"))
-                        .disabled(wait)
-                        .on_click(cx.listener(move |p, ev, _, cx| {
-                            p.approve_pressed(approve.clone(), ev, cx);
-                        })),
-                    t!(
-                        "批准这份计划，开始跑",
-                        "Approve this plan and start the run"
-                    ),
-                    parts::key(APPROVE_KEY),
-                ))
+                .child(self.main_button(b.approve.clone(), wait, cx))
                 .children(b.can_send_back.then(|| {
                     parts::secondary("plan-send-back", t!("要求修改", "Request changes"), cx)
                         .flex_none()
@@ -178,6 +172,44 @@ impl PlanPage {
                 }))
                 .into_any_element(),
         )
+    }
+
+    /// 批准并开始; with decisions to change, handing those over comes first. Approving would start
+    /// the plan as it is written and drop the picks without a word.
+    fn main_button(&self, approve: Action, wait: bool, cx: &mut Context<Self>) -> AnyElement {
+        let n = self.swapped();
+        if n > 0 {
+            let label = tf!(
+                "交给负责人改 {n} 处",
+                "Send the leader changes to make: {n}"
+            );
+            return parts::with_keys(
+                "plan-hand-over-keys",
+                parts::primary("plan-hand-over", label)
+                    .disabled(wait)
+                    .on_click(cx.listener(|p, _, _, cx| p.hand_over(cx))),
+                t!(
+                    "负责人改好后会再交上来；想直接批准，先点「不改了」",
+                    "The leader changes the plan and submits it again; to approve as it is, press “Keep it” first"
+                ),
+                parts::key(APPROVE_KEY),
+            )
+            .into_any_element();
+        }
+        parts::with_keys(
+            "plan-approve-keys",
+            parts::primary("plan-approve", t!("批准并开始", "Approve and start"))
+                .disabled(wait)
+                .on_click(cx.listener(move |p, ev, _, cx| {
+                    p.approve_pressed(approve.clone(), ev, cx);
+                })),
+            t!(
+                "批准这份计划，开始跑",
+                "Approve this plan and start the run"
+            ),
+            parts::key(APPROVE_KEY),
+        )
+        .into_any_element()
     }
 }
 

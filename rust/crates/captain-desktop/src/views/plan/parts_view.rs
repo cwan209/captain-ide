@@ -101,13 +101,24 @@ impl PlanPage {
         let Some(d) = self.parts().and_then(|p| p.decisions.get(i)).cloned() else {
             return div().into_any_element();
         };
+        let on = self.is_swapped(&d);
         card(cx)
             .id(SharedString::from(format!("plan-decision-{i}")))
             .test_support()
+            .when(on, |c| c.border_color(Tone::Caution.hsla(cx)))
             .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .children(self.part(What::Choice(i), cx)),
+                h_flex()
+                    .items_start()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .when(on, |d| d.opacity(0.5))
+                            .children(self.part(What::Choice(i), cx)),
+                    )
+                    .children(self.swap_button(i, &d, cx)),
             )
             .child(
                 div()
@@ -115,17 +126,46 @@ impl PlanPage {
                     .text_color(muted)
                     .children(self.part(What::Why(i), cx)),
             )
-            .children(self.code(i, false, &d, cx))
+            // Of the two, the code of the choice that is on.
+            .children((!on).then(|| self.code(i, false, &d, cx)).flatten())
             .children(self.part(What::Alternative(i), cx).map(|a| {
+                let (label, tone) = if on {
+                    (t!("想改成：", "Change to:"), Tone::Text.hsla(cx))
+                } else {
+                    (t!("另一个选择：", "Alternative:"), muted)
+                };
                 h_flex()
                     .items_start()
                     .gap_1()
                     .text_sm()
-                    .text_color(muted)
-                    .child(div().flex_none().child(t!("另一个选择：", "Alternative:")))
+                    .text_color(tone)
+                    .child(div().flex_none().child(label))
                     .child(div().min_w_0().child(a))
             }))
+            .children(on.then(|| self.code(i, true, &d, cx)).flatten())
             .into_any_element()
+    }
+
+    /// 换成…, and back. Only while the plan waits for the person and can go back to its writer.
+    fn swap_button(&self, i: usize, d: &Decision, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let to = d.alternative.as_deref()?;
+        if !self.can_swap(cx) {
+            return None;
+        }
+        let label = if self.is_swapped(d) {
+            t!("不改了", "Keep it")
+        } else {
+            t!("换成另一个", "Switch")
+        };
+        let choice = d.choice.clone();
+        Some(
+            parts::secondary(SharedString::from(format!("plan-swap-{i}")), label, cx)
+                .xsmall()
+                .flex_none()
+                .tooltip(tf!("换成「{to}」", "Go with “{to}” instead"))
+                .on_click(cx.listener(move |p, _, _, cx| p.swap(&choice, cx)))
+                .into_any_element(),
+        )
     }
 
     /// The few lines that show what a choice means, its file above them.
