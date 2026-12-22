@@ -10,8 +10,9 @@ use serde_json::{Map, Value, json};
 use crate::types::SandboxSpec;
 
 /// Top-level entries of the Captain home an agent may never write (worktrees/ is the exception).
-const CAPTAIN_HOME_ENTRIES: [&str; 20] = [
+const CAPTAIN_HOME_ENTRIES: [&str; 21] = [
     "user.key",
+    "tokens.json",
     "config.json",
     "connectors.json",
     "captain.db",
@@ -35,8 +36,11 @@ const CAPTAIN_HOME_ENTRIES: [&str; 20] = [
 ];
 
 /// Files of the Captain home an agent may never read (Bash or the Read tool).
-const CAPTAIN_HOME_READ_DENY: [&str; 5] = [
+const CAPTAIN_HOME_READ_DENY: [&str; 7] = [
     "user.key",
+    "tokens.json",
+    // The address and token the desktop app sends problem reports with.
+    "desktop-problem-endpoint.json",
     "bin/captain-keychain",
     "captain.db",
     "captain.db-wal",
