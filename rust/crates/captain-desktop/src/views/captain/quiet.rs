@@ -99,9 +99,15 @@ fn is_outcome(text: &str) -> bool {
         || text.starts_with("Question ")
 }
 
+/// Words that only close a turn. In a Chinese chat Captain wrote "好的。" for the "ok" it is asked
+/// for, three times in two tasks (real Claude, 12/22).
 fn is_bare_ok(body: &str) -> bool {
     let t = body.trim().trim_end_matches(['.', '。', '!', '！']);
-    t.eq_ignore_ascii_case("ok") || t == "好" // lang: as-is
+    let zh = ["好", "好的", "收到", "知道了", "明白"]; // lang: as-is
+    zh.contains(&t)
+        || ["ok", "okay", "noted"]
+            .iter()
+            .any(|w| t.eq_ignore_ascii_case(w))
 }
 
 #[cfg(test)]
@@ -145,7 +151,9 @@ mod tests {
     #[test]
     fn routine_news_signed_off_with_ok_stays_out() {
         let created = "Task t_1 \"x\" was created by the person, by hand. No reply needed.";
-        assert!(reply_to("agent", created, NOISE).is_empty());
+        for noise in [NOISE, "ok", "Noted.", "好的。", "没有新消息。\n\n好的。"] {
+            assert!(reply_to("agent", created, noise).is_empty(), "{noise}");
+        }
         // No sign-off: Captain may mean it for the person.
         let kept = "Two tasks now do the same work.";
         assert_eq!(reply_to("agent", created, kept), [kept]);
