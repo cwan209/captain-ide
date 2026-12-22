@@ -1,10 +1,22 @@
 // A task must not stand still in silence (health review 12/22, exploratory D4): when nothing works
 // on it, checks it or waits for it and no card says so, the daemon files one. Rust only.
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { checkInvariants } from '../../invariants.ts';
-import { node, release, setIntent, sleep, until, workers, working } from './live-tree.ts';
+import {
+  approve,
+  approvedTree,
+  node,
+  release,
+  setIntent,
+  sleep,
+  until,
+  workers,
+  working,
+} from './live-tree.ts';
 
 afterEach(closeAllWorlds);
 
@@ -13,7 +25,7 @@ const openAsks = async (w: World) =>
 
 const start = (verifier = 'verify-pass') =>
   world({
-    agents: { worker: 'gated-commit', verifier },
+    agents: { worker: 'gated-commit', leader: 'idle', verifier },
     env: {
       CAPTAIN_AUTO_VERIFY: '1',
       CAPTAIN_SCHEDULER: '1',
@@ -46,6 +58,25 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
   'a task that stands still',
   { timeout: 120_000 },
   () => {
+    // Exploratory R3 (12/22): one card per subtask while the dependencies of the first were being
+    // installed, which may take 10 minutes.
+    test('agents whose worktrees take long to prepare, and those behind them: no card', async () => {
+      const w = await start();
+      writeFileSync(
+        join(w.home, 'config.json'),
+        JSON.stringify({ setup: { repos: { [w.repo]: ['sleep 4'] } } }),
+      );
+      const { root, kids } = await approvedTree(w, ['A', 'B', 'C']);
+      await approve(w, root);
+      let told: string[] = [];
+      await until('all workers', async () => {
+        told = told.concat((await openAsks(w)).map((a) => a.body));
+        const now = await Promise.all(Object.values(kids).map((t) => working(w, t.id)));
+        return now.every(Boolean);
+      });
+      expect(told).toEqual([]);
+    }, 60_000);
+
     test('its worker died: one card, which closes when it is started again', async () => {
       const w = await start();
       const id = await startedTask(w);

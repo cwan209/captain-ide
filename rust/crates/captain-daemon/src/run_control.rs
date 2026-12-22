@@ -142,6 +142,12 @@ pub trait RunControl: Send + Sync {
         false
     }
 
+    /// Whether a start of an agent on the task is under way but has no run yet: checking out its
+    /// worktree and installing the dependencies can take minutes. Default: none.
+    fn is_preparing(&self, _task_id: &str) -> bool {
+        false
+    }
+
     /// Whether starting another agent is pointless for now, and the person knows. Not under the
     /// store lock. Default: never.
     fn starts_held(&self) -> bool {
