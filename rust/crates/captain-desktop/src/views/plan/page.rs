@@ -53,6 +53,10 @@ pub struct PlanPage {
     pub(super) pending: Option<Range<usize>>,
     pub(super) draft: Entity<TextareaState>,
     pub(super) drafting: Draft,
+    /// What the words in the column's box are for, also while the box is away.
+    pub(super) draft_for: Option<Draft>,
+    /// Words written for another task and not sent, back in the box when its 💬 is clicked.
+    pub(super) put_by: Vec<(Draft, String)>,
     /// The comment popover, when open, and where the click that opened it was.
     pub(super) pop: Option<Pop>,
     pub(super) pop_at: Option<Point<Pixels>>,
@@ -166,6 +170,8 @@ impl PlanPage {
             pending: None,
             draft,
             drafting: Draft::Comment,
+            draft_for: None,
+            put_by: Vec::new(),
             pop: None,
             pop_at: None,
             pop_input,
