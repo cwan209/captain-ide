@@ -458,6 +458,7 @@ pub fn assemble(rt: &Arc<Runtime>) -> Result<(Daemon, Arc<Store>), CaptainError>
         crate::domains::browser::BrowserOptions::from_config(&rt.config),
     ));
     let connectors = connectors(rt, &store)?;
+    connectors.plug_cards(Arc::clone(&store));
     runs.runs.plug_mcp_servers(
         Arc::clone(&connectors) as Arc<dyn crate::domains::runs::agent_setup::McpServerSource>
     );
@@ -484,7 +485,9 @@ fn connectors(rt: &Arc<Runtime>, store: &Arc<Store>) -> Result<Arc<Connectors>, 
             use subtle::ConstantTimeEq;
             let rec = tokens.query(|c| c.run_by_token(token)).ok()??;
             let same: bool = rec.run_token.as_bytes().ct_eq(token.as_bytes()).into();
-            (same && rec.run.state.is_live()).then(|| role_of(rec.run.role))
+            // A trial variant reaches nothing outside its worktree (§21.2), whatever it was given.
+            (same && rec.run.state.is_live() && rec.run.trial_id.is_none())
+                .then(|| role_of(rec.run.role))
         }),
     ))
 }

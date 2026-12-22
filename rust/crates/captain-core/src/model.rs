@@ -94,7 +94,12 @@ string_enum!(CaptainMessageKind {
 });
 string_enum!(CommentField {
     Title = "title", Brief = "brief", Acceptance = "acceptance", PlanProse = "plan_prose", Node = "node",
+    Code = "code",
 });
+string_enum!(
+    /// Which version of a file a diff line number counts in.
+    CodeSide { Old = "old", New = "new" }
+);
 string_enum!(CommentThreadState { Open = "open", Resolved = "resolved", Orphaned = "orphaned" });
 string_enum!(SourceKindName { GithubPr = "github-pr" });
 string_enum!(SourceState { Ok = "ok", Error = "error", Backoff = "backoff" });
@@ -404,6 +409,17 @@ pub struct CommentAnchor {
     pub end: usize,
 }
 
+/// The diff lines a `code` thread was written on, numbered as in the diff the person read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeSpot {
+    pub path: String,
+    pub side: CodeSide,
+    pub line: u32,
+    /// Last line, inclusive.
+    pub end_line: u32,
+}
+
 /// A thread anchored to quoted text (§5.5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -412,6 +428,9 @@ pub struct CommentThread {
     pub task_id: String,
     pub root_id: String,
     pub field: CommentField,
+    /// Only on a `code` thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<CodeSpot>,
     pub quote: String,
     pub prefix: String,
     pub suffix: String,

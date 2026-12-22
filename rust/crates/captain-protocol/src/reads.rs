@@ -52,7 +52,28 @@ const WRITE_OR_NOUN: &str = "\
 /// A call that hands over a secret is no plain read: the person still decides.
 const SECRET: &str = "\
     secret secrets password passwords passcode credential credentials token tokens otp apikey \
-    apikeys";
+    apikeys cookie cookies localstorage sessionstorage dsn connectionstring connectionstrings \
+    keychain jwt env dotenv kubeconfig";
+
+/// The same, said in two words: `get_connection_string`, `getLocalStorage`.
+const SECRET_PAIRS: [(&str, &str); 16] = [
+    ("connection", "string"),
+    ("connection", "strings"),
+    ("connection", "uri"),
+    ("connection", "url"),
+    ("database", "url"),
+    ("local", "storage"),
+    ("session", "storage"),
+    ("storage", "state"),
+    ("environment", "variable"),
+    ("environment", "variables"),
+    ("api", "key"),
+    ("api", "keys"),
+    ("private", "key"),
+    ("private", "keys"),
+    ("access", "key"),
+    ("access", "keys"),
+];
 
 /// Longer than any address a person would call a lookup; past it, it may be carrying data out.
 const MAX_URL: usize = 512;
@@ -95,7 +116,7 @@ pub fn plain_url(url: &str) -> bool {
 pub fn mcp_reads(tool: &str, args: Option<&Value>) -> bool {
     let words = words(tool);
     let any = |list: &str| words.iter().any(|w| listed(list, w));
-    if any(SECRET) || args::asks_for_a_change(args) {
+    if hands_over_a_secret(&words) || args::asks_for_a_change(args) {
         return false;
     }
     let statements = match args::statements(&words, args) {
@@ -112,6 +133,15 @@ pub fn mcp_reads(tool: &str, args: Option<&Value>) -> bool {
                 || !(listed(WRITE, w) || listed(WRITE_OR_NOUN, w))
         });
     runs_it || name_reads(&words)
+}
+
+fn hands_over_a_secret(words: &[String]) -> bool {
+    words.iter().any(|w| listed(SECRET, w))
+        || words.windows(2).any(|two| {
+            SECRET_PAIRS
+                .iter()
+                .any(|(a, b)| two[0] == *a && two[1] == *b)
+        })
 }
 
 /// A name reads when its verb does and stands where the verb goes: first, after the product's own

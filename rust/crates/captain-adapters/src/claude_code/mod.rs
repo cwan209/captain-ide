@@ -4,6 +4,7 @@ pub mod approval;
 pub mod context_log;
 mod gh_read;
 mod input;
+mod jq_read;
 pub mod launch;
 pub mod models;
 mod read_only;
@@ -182,12 +183,22 @@ impl Adapter for ClaudeCode {
         recall::box_has_text(screen)
     }
 
-    fn asks_only_to_read(&self, signal: &str, payload: &serde_json::Value) -> bool {
+    fn asks_only_to_read(
+        &self,
+        signal: &str,
+        payload: &serde_json::Value,
+        captain_home: &std::path::Path,
+    ) -> bool {
+        let input = payload.get("tool_input");
+        let cwd = payload.get("cwd").and_then(|c| c.as_str());
         signal == "PermissionRequest"
             && payload
                 .get("tool_name")
                 .and_then(|t| t.as_str())
-                .is_some_and(|tool| read_only::only_reads(tool, payload.get("tool_input")))
+                .is_some_and(|tool| {
+                    read_only::only_reads(tool, input)
+                        && !read_only::opens_captain_files(tool, input, cwd, captain_home)
+                })
     }
 
     fn exact_call(&self, signal: &str, payload: &serde_json::Value) -> Option<String> {

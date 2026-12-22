@@ -135,6 +135,8 @@ pub struct GitOptions {
     pub index: Option<PathBuf>,
     /// Gets git's pid (see [`Spec::pid_file`]).
     pub pid_file: Option<PathBuf>,
+    /// The repository's config may be an agent's: no remote is contacted, whatever it says.
+    pub no_transport: bool,
 }
 
 /// Arguments every daemon git call starts with; public for the test that pins them.
@@ -184,6 +186,10 @@ fn git_env(opts: &GitOptions) -> BTreeMap<String, String> {
             "GIT_COMMON_DIR".into(),
             common_dir.to_string_lossy().into_owned(),
         );
+    }
+    if opts.no_transport {
+        // A list of the allowed ones, over any `protocol.*.allow`; no protocol has this name.
+        env.insert("GIT_ALLOW_PROTOCOL".into(), "none".into());
     }
     if let Some(index) = &opts.index {
         env.insert(

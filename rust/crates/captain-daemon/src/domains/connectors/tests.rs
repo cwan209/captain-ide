@@ -16,6 +16,8 @@ use serde_json::json;
 
 use super::*;
 
+mod sign_in;
+
 #[derive(Debug, Clone)]
 struct Seen {
     path: String,
@@ -32,7 +34,8 @@ struct Remote {
     valid: Mutex<String>,
     refuse_initialize: AtomicBool,
     drop_stream: AtomicBool,
-    /// A misbehaving authorization server: "http-token", "redirect-token" or "huge-register".
+    /// A misbehaving authorization server: "http-token", "redirect-token" or "huge-register";
+    /// for refreshes only: "ended", "down", "slow" or "slow-ended".
     oauth_quirk: Mutex<String>,
 }
 
@@ -161,6 +164,9 @@ async fn remote_handler(State(r): State<Arc<Remote>>, req: Request) -> Response 
             [("location", format!("{base}/elsewhere/token"))],
         )
             .into_response(),
+        "/as/token" if body.contains("grant_type=refresh_token") && !quirk.is_empty() => {
+            sign_in::refresh_answer(&quirk).await
+        }
         "/as/token" => {
             let n = r.issued.fetch_add(1, Ordering::SeqCst) + 1;
             *r.valid.lock().unwrap() = format!("at-{n}");

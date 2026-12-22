@@ -11,13 +11,21 @@ import { StateSchema, type CommentSchema, type FakePrSchema } from './state.ts';
 
 function node(pr: z.infer<typeof FakePrSchema>, viewer: string) {
   const url = `https://github.com/${pr.repo}/pull/${pr.number}`;
+  const inline = (c: z.infer<typeof CommentSchema>['inline'][number]) => ({
+    path: c.path,
+    line: c.line,
+    body: c.body,
+    replyTo: c.reply ? { id: 'PRRC_1' } : null,
+  });
   const comment = (c: z.infer<typeof CommentSchema>) => ({
     databaseId: c.id,
     url: `${url}#issuecomment-${c.id}`,
     body: c.body,
     authorAssociation: c.association,
     author: { login: c.author },
-    ...(c.review === undefined ? {} : { state: c.review }),
+    ...(c.review === undefined
+      ? {}
+      : { state: c.review, comments: { nodes: c.inline.map(inline) } }),
   });
   return {
     number: pr.number,
@@ -65,7 +73,12 @@ function main(): number {
         ? {
             pullRequests: {
               nodes: state.prs
-                .filter((p) => p.state === 'OPEN' && (p.author ?? state.viewer) === state.viewer)
+                .filter(
+                  (p) =>
+                    p.state === 'OPEN' &&
+                    (p.author ?? state.viewer) === state.viewer &&
+                    !state.gone.includes(p.repo),
+                )
                 .map((p) => node(p, state.viewer)),
             },
           }
@@ -74,12 +87,31 @@ function main(): number {
   };
   const alias =
     /(p\d+): repository\(owner: "([^"]+)", name: "([^"]+)"\) \{ pullRequest\(number: (\d+)\)/g;
+  const errors: { type: string; path: string[]; message: string }[] = [];
   for (const m of body.query.matchAll(alias)) {
-    const pr = state.prs.find((p) => p.repo === `${m[2]}/${m[3]}` && p.number === Number(m[4]));
-    data[m[1] ?? ''] = { pullRequest: pr === undefined ? null : node(pr, state.viewer) };
+    const [, name = '', owner, repo, number] = m;
+    const at = `${owner}/${repo}`;
+    if (state.gone.includes(at)) {
+      data[name] = null;
+      const message = `Could not resolve to a Repository with the name '${at}'.`;
+      errors.push({ type: 'NOT_FOUND', path: [name], message });
+      continue;
+    }
+    const pr = state.prs.find((p) => p.repo === at && p.number === Number(number));
+    data[name] = { pullRequest: pr === undefined ? null : node(pr, state.viewer) };
+    if (pr === undefined) {
+      const message = `Could not resolve to a PullRequest with the number of ${number}.`;
+      errors.push({ type: 'NOT_FOUND', path: [name, 'pullRequest'], message });
+    }
   }
-  process.stdout.write(JSON.stringify({ data }));
-  return 0;
+  if (errors.length === 0) {
+    process.stdout.write(JSON.stringify({ data }));
+    return 0;
+  }
+  // What gh 2.89 does with data and errors: prints both, repeats the errors on stderr, exits 1.
+  process.stdout.write(JSON.stringify({ data, errors }));
+  process.stderr.write(`gh: ${errors.map((e) => e.message).join('\n')}\n`);
+  return 1;
 }
 
 const flag = (args: readonly string[], name: string) => {
