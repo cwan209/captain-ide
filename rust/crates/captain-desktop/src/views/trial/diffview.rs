@@ -9,6 +9,7 @@ use gpui_kit::{AnyElement, Context, Entity, IntoElement, TestSupportExt as _, di
 use super::page::TrialPage;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::views::code::grammars::with_languages;
 use crate::{t, tf};
 
 /// Tall enough for a screenful of patch; the tab itself scrolls past it.
@@ -49,6 +50,7 @@ impl TrialPage {
         }
         match DiffFile::parse(&patch) {
             Ok(files) => {
+                let files = with_languages(files);
                 self.diff_ui.state = Some(cx.new(|cx| DiffState::new(files, cx).with_mode(mode)));
             }
             Err(e) => {

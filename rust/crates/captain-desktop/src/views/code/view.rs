@@ -14,6 +14,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Entity, SharedString, Subscription, TestSupportExt as _, div, px};
 use serde_json::Value;
 
+use super::grammars;
 use super::model::{Body, ReadResult, Row, diff_call, parse, read_call};
 use super::state::CodeState;
 use super::tree::language;
@@ -365,6 +366,7 @@ impl CodeView {
             editor: editor @ None,
         } = &mut self.shown
         {
+            grammars::register();
             let lang = language(path).unwrap_or("text");
             let text = text.clone();
             *editor = Some(cx.new(|cx| {

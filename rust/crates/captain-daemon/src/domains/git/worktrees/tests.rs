@@ -23,14 +23,14 @@ fn build_junk_is_only_caches() {
     }
 }
 
-struct Fx {
-    tmp: tempfile::TempDir,
-    store: Arc<Store>,
-    wt: Arc<Worktrees>,
+pub(super) struct Fx {
+    pub(super) tmp: tempfile::TempDir,
+    pub(super) store: Arc<Store>,
+    pub(super) wt: Arc<Worktrees>,
     problems: Arc<Mutex<Vec<MergeProblem>>>,
 }
 
-fn fx() -> Fx {
+pub(super) fn fx() -> Fx {
     let dir = tempfile::tempdir().unwrap();
     let ws = dir.path().join("ws");
     init_repo(&ws);
@@ -235,7 +235,7 @@ async fn inspect_dirty_merged_and_orphans() {
     let e = Worktrees::refuse_dirty(&s, false).unwrap_err();
     assert_eq!(e.code(), ErrorCode::Forbidden);
     assert!(Worktrees::refuse_dirty(&s, true).is_ok());
-    assert_eq!(f.wt.remove_subtree(&s, true).await.unwrap(), 1);
+    assert_eq!(f.wt.remove_subtree(&s).await.unwrap(), 1);
     assert!(!Path::new(&w.path).exists());
     // A stray directory is an orphan; a no-repo tree's dir is not.
     let stray = f.wt.path_for("t_stray");
