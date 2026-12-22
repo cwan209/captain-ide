@@ -11,6 +11,8 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use url::Url;
 
+use super::shown::shown;
+
 /// A failure talking to a remote server; its text ends up in `lastError` or a sign-in page.
 pub type OAuthError = String;
 
@@ -22,11 +24,11 @@ const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 /// An endpoint the daemon may send codes, refresh tokens or client secrets to: https, or http on
 /// this machine (a local test server). Anything else would put them on the wire in clear.
 pub fn endpoint(u: &str, what: &str) -> Result<Url, OAuthError> {
-    let url = Url::parse(u).map_err(|e| format!("{what}: {u}: {e}"))?;
+    let url = Url::parse(u).map_err(|e| format!("{what}: {}: {e}", shown(u)))?;
     match url.scheme() {
         "https" => Ok(url),
         "http" if is_loopback(&url) => Ok(url),
-        _ => Err(format!("{what}: {u}: must be an https address")),
+        _ => Err(format!("{what}: {}: must be an https address", shown(u))),
     }
 }
 

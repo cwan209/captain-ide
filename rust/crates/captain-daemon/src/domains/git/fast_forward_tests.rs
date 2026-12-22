@@ -146,6 +146,13 @@ impl World {
         sh_git(&self.ws, &["config", "filter.slow.smudge", slow]);
     }
 
+    /// The files after `m1.bin` do not come at all: for what must hit git in the middle, however
+    /// slow this machine is (on a loaded one git was done before the signal reached it).
+    fn stuck(&self) {
+        let filter = r#"sh -c 'c=$(cat); case "$c" in *[01]) ;; new\ version*) sleep 60 ;; esac; echo "$c"'"#;
+        sh_git(&self.ws, &["config", "filter.slow.smudge", filter]);
+    }
+
     /// Only the merge has to be slow, and it has read its config by now. Comparing would run the
     /// filter too, which a sandboxed git may refuse.
     fn filter_gone(&self) {
@@ -154,6 +161,7 @@ impl World {
 
     /// The daemon is gone and its git with it, in the middle of the files.
     async fn killed(&self) -> Arc<Worktrees> {
+        self.stuck();
         let wt = self.wt("60");
         let moving = tokio::spawn({
             let (wt, ws) = (Arc::clone(&wt), self.ws.clone());
@@ -193,6 +201,7 @@ async fn a_merge_that_takes_too_long_leaves_the_checkout_as_it_was() {
 #[tokio::test]
 async fn a_daemon_that_stops_ends_its_git_and_the_next_one_lands_the_work() {
     let w = plain();
+    w.stuck();
     let wt = w.wt("60");
     tokio::select! {
         out = w.land(&wt) => panic!("{out:?}"),
@@ -318,12 +327,14 @@ async fn preparing_that_takes_too_long_or_is_cut_off_changes_nothing() {
     assert!(why.contains("took too long"), "{why}");
     w.is_as_before();
 
+    w.stuck();
     let wt = w.wt("60");
     let begun = w.staged(&wt).join("m1.bin");
     tokio::select! {
         out = w.land(&wt) => panic!("{out:?}"),
         () = w.written(&begun) => {}
     }
+    w.filter_gone();
     assert_eq!(wt.cut_off(), std::slice::from_ref(&w.ws));
     w.wt("60").put_right(&w.ws).await.unwrap();
     w.is_as_before();

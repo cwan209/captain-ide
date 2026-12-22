@@ -124,8 +124,8 @@ impl Req {
         matches!(self, Self::Estimate { .. })
     }
 
-    /// Writes the person asked for on purpose (they saw the estimate, typed the reason, pressed
-    /// stop twice): sent as confirmed so the daemon does not ask again.
+    /// Writes the person asked for on purpose (they saw the estimate, or let 撤销
+    /// run out): sent as confirmed so the daemon does not ask again.
     #[must_use]
     pub fn confirmed(&self) -> bool {
         matches!(
