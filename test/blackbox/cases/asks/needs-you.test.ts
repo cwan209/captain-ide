@@ -76,10 +76,15 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, 
 
     const bash = await openAsk(w, '--route-to user');
     const [summary, ...rest] = bash.body.split('\n');
-    expect(summary).toMatch(/^⚠ OUTSIDE SANDBOX · Bash: curl/);
-    // The whole command, both lines, and what the agent says it is for.
+    // What the agent says it is for, then the whole command, both lines, once (Luke 12/22). The
+    // frozen TS adapter still leads with the command.
+    expect(summary).toMatch(
+      IMPL === 'rust'
+        ? /^⚠ OUTSIDE SANDBOX · Install the tool$/
+        : /^⚠ OUTSIDE SANDBOX · Bash: curl/,
+    );
     expect(rest.join('\n')).toContain('| sh -s -- --prefix /usr/local');
-    expect(rest.join('\n')).toContain('(Install the tool)');
+    if (IMPL === 'rust') expect(bash.body.match(/curl -fsS/g)).toHaveLength(1);
     await w.capJson`ask decide ${bash.id} --decision deny`;
 
     const write = await openAsk(w, '--route-to user');
