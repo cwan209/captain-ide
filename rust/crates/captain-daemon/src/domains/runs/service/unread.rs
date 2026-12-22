@@ -2,12 +2,13 @@
 //! to the run that carries on. They were in memory only, and Claude does not bring its own input
 //! queue back on `--resume` (2.1.356): a restart lost them, and nobody was told (12/22).
 //!
-//! In doubt a message is given again: the agent has the conversation and sees that it did it.
+//! A message Claude takes from its queue starts a turn that no hook announces, so its log says
+//! whether that turn is over. In doubt a message is given again: the agent has the conversation and sees that it did it.
 
 use std::path::PathBuf;
 
-use captain_adapters::Origin;
 use captain_adapters::claude_code::recall::same_message;
+use captain_adapters::{InputState, Origin};
 use captain_core::Run;
 use serde::{Deserialize, Serialize};
 
@@ -210,10 +211,10 @@ impl Runs {
             let Ok(run) = me.get(&id) else { return };
             let (log, _) = me.log_tail(&run, None).await;
             let mut st = lock(&me.st);
-            st.drop_sent(&id, |s| me.read(&run, &log, s));
+            st.drop_sent(&id, |s| me.dealt_with(&run, &log, s, true));
             // Behind another message in the queue: not read before a later turn's end.
             for s in st.unread.get_mut(&id).into_iter().flatten() {
-                if s.stage == Stage::Used {
+                if s.stage == Stage::Used && me.state_of(&run, &log, s) == InputState::Queued {
                     s.stage = Stage::InQueue;
                 }
             }
@@ -221,16 +222,26 @@ impl Runs {
         });
     }
 
-    /// Whether the agent has read a message, by its session log, else by what its hooks said.
-    fn read(&self, run: &Run, log: &str, s: &Sent) -> bool {
+    fn state_of(&self, run: &Run, log: &str, s: &Sent) -> InputState {
+        self.adapter(&run.adapter).map_or(InputState::Unknown, |a| {
+            a.message_state(log, &s.message.text, &s.at)
+        })
+    }
+
+    /// Whether the agent needs a message no more, by its session log, else by what its hooks said.
+    /// `idle`: the run read as idle, so a turn on this message is one nobody knows of. In any other
+    /// state the run is resumed as cut off, and has the message in its conversation.
+    fn dealt_with(&self, run: &Run, log: &str, s: &Sent, idle: bool) -> bool {
         // Unannounced, its turn never began, or was cut off as it did.
         if s.stage == Stage::Sending || !s.busy {
             return false;
         }
-        self.adapter(&run.adapter)
-            .ok()
-            .and_then(|a| a.was_read(log, &s.message.text, &s.at))
-            .unwrap_or(s.stage == Stage::Used)
+        match self.state_of(run, log, s) {
+            InputState::Unknown => s.stage == Stage::Used,
+            InputState::Queued => false,
+            InputState::Working { .. } => !idle,
+            InputState::Done => true,
+        }
     }
 
     /// What a run that ended had been given and not read, for the run started in its place.
@@ -246,23 +257,30 @@ impl Runs {
             .collect()
     }
 
+    fn kept(&self, run_id: &str) -> Option<Kept> {
+        let text = std::fs::read(self.unread_file(run_id)).ok()?;
+        serde_json::from_slice(&text)
+            .inspect_err(|e| tracing::warn!(run_id, error = %e, "unread messages cannot be read"))
+            .ok()
+    }
+
+    /// The texts Captain's ended run may not have dealt with, oldest first.
+    pub fn maybe_unread(&self, run_id: &str) -> Vec<String> {
+        let kept = self.kept(run_id).unwrap_or_default();
+        let sent = kept.sent.into_iter().map(|s| s.message);
+        sent.chain(kept.queued).map(|m| m.text).collect()
+    }
+
     /// What `run`, which an earlier daemon ran, had not read when that daemon stopped.
-    pub(super) async fn left_unread(&self, run: &Run) -> Vec<Queued> {
-        let Ok(text) = std::fs::read(self.unread_file(&run.id)) else {
+    pub(super) async fn left_unread(&self, run: &Run, idle: bool) -> Vec<Queued> {
+        let Some(kept) = self.kept(&run.id) else {
             return Vec::new();
-        };
-        let kept: Kept = match serde_json::from_slice(&text) {
-            Ok(k) => k,
-            Err(e) => {
-                tracing::warn!(run_id = run.id, error = %e, "unread messages cannot be read");
-                return Vec::new();
-            }
         };
         let (log, _) = self.log_tail(run, None).await;
         let left: Vec<Queued> = kept
             .sent
             .into_iter()
-            .filter(|s| !self.read(run, &log, s))
+            .filter(|s| !self.dealt_with(run, &log, s, idle))
             .map(|s| s.message)
             .chain(kept.queued)
             .collect();
