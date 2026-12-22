@@ -5,7 +5,7 @@ pub mod attach;
 pub mod chat;
 mod commands;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
-mod links;
+pub mod links;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod mode;
 mod path_links;
