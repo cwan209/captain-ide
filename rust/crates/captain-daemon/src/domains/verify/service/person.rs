@@ -9,7 +9,7 @@ use captain_core::domains::tasks::{HistoryParams, TaskTreeParams};
 use captain_core::{Ask, AskKind, AskListParams, AskState, Core};
 use captain_protocol::CaptainError;
 
-use crate::domains::policies::typed_input::TYPED_MARK;
+use crate::domains::policies::typed_input::{RELAY_MARK, TYPED_MARK};
 use crate::domains::text::clip;
 
 /// The task's own evidence lines, and the person's words to the agents of its tree.
@@ -44,7 +44,7 @@ pub(super) fn notes(c: &Core, task_id: &str) -> Result<Notes, CaptainError> {
             if let Some(e) = text.strip_prefix("evidence:").filter(|_| own) {
                 evidence.push(format!("- {}", e.trim()));
             } else if let Some(n) = text.strip_prefix("note: ")
-                && n.starts_with(TYPED_MARK)
+                && (n.starts_with(TYPED_MARK) || n.starts_with(RELAY_MARK))
             {
                 person.push(format!("- {on}{n}"));
             }
@@ -66,17 +66,28 @@ pub(super) fn notes(c: &Core, task_id: &str) -> Result<Notes, CaptainError> {
     })
 }
 
+/// Every log line of the task. All pages: they come oldest first, so one page of a busy task
+/// ended before the message that reopened it.
 fn logged(c: &Core, task_id: &str) -> Result<Vec<String>, CaptainError> {
-    Ok(c.task_history(&HistoryParams {
-        id: task_id.to_owned(),
-        limit: Some(200),
-        cursor: None,
-    })?
-    .items
-    .into_iter()
-    .filter(|i| i.kind == "task.logged")
-    .map(|i| i.text)
-    .collect())
+    let mut out = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = c.task_history(&HistoryParams {
+            id: task_id.to_owned(),
+            limit: Some(500),
+            cursor,
+        })?;
+        out.extend(
+            page.items
+                .into_iter()
+                .filter(|i| i.kind == "task.logged")
+                .map(|i| i.text),
+        );
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            return Ok(out);
+        }
+    }
 }
 
 /// The task's asks the person answered, oldest first. A leader's answer is the agents deciding
@@ -147,7 +158,7 @@ fn one_line(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::domains::policies::typed_input::TYPED_MARK;
+    use crate::domains::policies::typed_input::{RELAY_MARK, TYPED_MARK};
     use crate::testkit::Harness;
     use serde_json::json;
 
@@ -191,6 +202,29 @@ mod tests {
         let b = brief(&h, &plain);
         assert!(!b.contains("told the agents directly"), "{b}");
         assert!(!b.contains("\n\n\n"), "{b}");
+    }
+
+    /// A reopened task has a long history: the request that reopened it is at its end, and a check
+    /// of the old criteria alone passed without it.
+    #[tokio::test]
+    async fn a_request_late_in_a_busy_history_is_quoted_and_must_hold() {
+        let h = Harness::new(true).await;
+        let t = task(&h, None).await;
+        for n in 0..520 {
+            let p = json!({"id": t, "kind": "note", "text": format!("step {n}")});
+            h.ok("task.log", p).await;
+        }
+        for text in [
+            format!("{TYPED_MARK} worker r_1 (message): also add --json"),
+            format!("{RELAY_MARK} worker r_1: and a README"),
+        ] {
+            h.ok("task.log", json!({"id": t, "kind": "note", "text": text}))
+                .await;
+        }
+        let b = brief(&h, &t);
+        assert!(b.contains("also add --json"), "{b}");
+        assert!(b.contains("and a README"), "{b}");
+        assert!(b.contains("counts as one more acceptance criterion"), "{b}");
     }
 
     /// #658: the person's answer to a child worker's question reaches the parent's verifier.

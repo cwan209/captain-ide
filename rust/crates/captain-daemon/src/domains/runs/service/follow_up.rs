@@ -17,6 +17,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 
 use super::{Runs, conflict, lock, task_brief};
 use crate::domains::git::worktrees::CatchUp;
+use crate::domains::policies::typed_input::note_relayed_request;
 use crate::run_control::{Resume, SendOutcome, StartRunRequest, StopOptions};
 
 /// An idle follow-up is ended after this long: the next message resumes it again.
@@ -158,6 +159,25 @@ impl Runs {
         // it would read as the person directing a session at work, which is never reminded to
         // hand its task over.
         Ok((SendOutcome::Queued, run.id))
+    }
+
+    /// A message to this run is a request to its reopened task, not a word to an agent at work.
+    #[must_use]
+    pub fn reopens(&self, r: &str) -> bool {
+        self.get(r).is_ok_and(|run| {
+            !run.state.is_live()
+                && self
+                    .answers_for(&run)
+                    .is_ok_and(|t| t.is_some_and(|t| t.intent == TaskIntent::Todo))
+        })
+    }
+
+    /// Puts such a request from Captain on the task, for its verifier. The person's own words are
+    /// noted as they always are (`policies/typed_input.rs`).
+    pub fn note_request(&self, r: &str, text: &str) {
+        if let Ok(run) = self.get(r) {
+            note_relayed_request(&self.store, &run, text);
+        }
     }
 
     /// The task of a run that may be written to after it ended, if this message may do that.

@@ -10,7 +10,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use captain_core::domains::tasks::LogParams;
-use captain_core::{Run, RunRole};
+use captain_core::{Run, RunRole, TaskIntent};
 use captain_protocol::CaptainError;
 use tokio::sync::mpsc;
 
@@ -23,6 +23,10 @@ use crate::store::Store;
 
 /// Starts every such note, so the verify brief and the leader can pick them out of the history.
 pub const TYPED_MARK: &str = "the person typed in the terminal of";
+
+/// Starts the note of a message Captain sent to a task that was reopened: the person's request, in
+/// Captain's words.
+pub const RELAY_MARK: &str = "Captain passed on a request to";
 
 const MAX_CHARS: usize = 2_000;
 
@@ -54,6 +58,15 @@ impl TypedInputNotes {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Such a message is only answered: it asks nothing of the work.
+    fn about_finished(&self, run: &Run) -> bool {
+        run.task_id.as_deref().is_some_and(|id| {
+            self.store.query(|c| c.task_get(id)).is_ok_and(|t| {
+                matches!(t.task.task.intent, TaskIntent::Done | TaskIntent::Cancelled)
+            })
+        })
+    }
+
     async fn on_typed(&self, m: &PersonTyped) {
         if !m.sent && !worth_noting(&m.text) {
             return;
@@ -61,7 +74,13 @@ impl TypedInputNotes {
         let Ok(run) = self.store.query(|c| c.run_get(&m.run_id)).map(|r| r.run) else {
             return;
         };
-        let how = if m.sent { "message" } else { "take-over" };
+        let how = if !m.sent {
+            "take-over"
+        } else if self.about_finished(&run) {
+            "question about the finished task"
+        } else {
+            "message"
+        };
         note_person_words(&self.store, &run, &m.text, how);
         // A worker the person is still directing is not ready to be judged (#343).
         if let (RunRole::Worker, Some(task)) = (run.role, run.task_id.as_deref())
@@ -91,6 +110,20 @@ pub fn note_person_words(store: &Store, run: &Run, text: &str, how: &str) {
     if text.is_empty() || run.role == RunRole::Captain {
         return;
     }
+    let mark = format!("{TYPED_MARK} {} {} ({how})", run.role.as_str(), run.id);
+    log_words(store, "user", task_id, &mark, text);
+}
+
+/// Logs a request Captain sent to a reopened task: the verifier never saw it, and passed the old
+/// work.
+pub fn note_relayed_request(store: &Store, run: &Run, text: &str) {
+    if let Some(task_id) = run.task_id.as_deref() {
+        let mark = format!("{RELAY_MARK} {} {}", run.role.as_str(), run.id);
+        log_words(store, "system", task_id, &mark, text.trim());
+    }
+}
+
+fn log_words(store: &Store, actor: &str, task_id: &str, mark: &str, text: &str) {
     let mut said: String = text.chars().take(MAX_CHARS).collect();
     if said.len() < text.len() {
         said.push('…');
@@ -98,14 +131,10 @@ pub fn note_person_words(store: &Store, run: &Run, text: &str, how: &str) {
     let p = LogParams {
         id: task_id.to_owned(),
         kind: "note".into(),
-        text: format!(
-            "{TYPED_MARK} {} {} ({how}): {said}",
-            run.role.as_str(),
-            run.id
-        ),
+        text: format!("{mark}: {said}"),
     };
-    if let Err(err) = store.command_as("user", |c, ctx| c.task_log(ctx, &p)) {
-        tracing::warn!(task = task_id, error = %err, "could not note what the person said");
+    if let Err(err) = store.command_as(actor, |c, ctx| c.task_log(ctx, &p)) {
+        tracing::warn!(task = task_id, error = %err, "could not note what was said");
     }
 }
 
