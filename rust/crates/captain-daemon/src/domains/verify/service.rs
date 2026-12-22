@@ -27,6 +27,7 @@ mod changed;
 mod findings;
 mod judge;
 mod leader;
+mod left_out;
 mod not_checked;
 mod panel;
 mod person;
@@ -124,6 +125,17 @@ pub struct VerifyOut {
     pub verdict: Option<Verdict>,
     pub verifier_run_id: Option<String>,
     pub verifier_run_ids: Vec<String>,
+}
+
+impl VerifyOut {
+    /// Nothing was checked.
+    const fn none() -> Self {
+        Self {
+            verdict: None,
+            verifier_run_id: None,
+            verifier_run_ids: Vec::new(),
+        }
+    }
 }
 
 /// The verifiers of one verification and what each has said so far.
@@ -320,6 +332,11 @@ impl Verify {
         let worker = self.worker_of(&task.id)?;
         let place = self.worktrees.place(&task.id).await?;
         self.merge_finished_kids(&task.id, &place).await;
+        if self.work_left_out(task).await? {
+            self.lock().in_flight.remove(&task.id);
+            self.saved.forget(&task.id);
+            return Ok(VerifyOut::none());
+        }
         let (base_sha, repo) = match &place {
             TaskPlace::Git { base_sha, repo, .. } => (Some(base_sha.clone()), Some(repo.clone())),
             TaskPlace::Plain { .. } => (None, None),
@@ -353,11 +370,7 @@ impl Verify {
         self.drop_withdrawn(&task.id)?;
         if !matches!(self.lock().in_flight.get(&task.id), Some(Flight::Commands(s)) if *s == since)
         {
-            return Ok(VerifyOut {
-                verdict: None,
-                verifier_run_id: None,
-                verifier_run_ids: Vec::new(),
-            });
+            return Ok(VerifyOut::none());
         }
         if !commands.is_empty() {
             let failed = results.iter().find(|r| !r.ok);
