@@ -142,3 +142,19 @@ fn cancel_names_the_tasks_that_wait_on_it_and_the_runs_it_stops() {
     let c = confirm(&d, get(&d, "t_2"), Item::Cancel).unwrap_or_else(|| unreachable!());
     assert!(c.text.contains("1 个运行会被停掉"), "{}", c.text);
 }
+
+#[test]
+fn a_top_level_task_waiting_on_it_is_not_promised_to_start() {
+    let mut d = tree();
+    d.nodes
+        .push(crate::views::task::fixtures::get(&tree(), "t_1").clone());
+    if let Some(n) = d.nodes.last_mut() {
+        n.id = "t_9".into();
+        n.title = "Y".into();
+    }
+    d.deps.push(crate::views::task::fixtures::dep("t_1", "t_9"));
+    let c = confirm(&d, get(&d, "t_1"), Item::Cancel).unwrap_or_else(|| unreachable!());
+    assert!(c.text.contains("「Y」 在等它"), "{}", c.text);
+    assert!(!c.text.contains("直接开始"), "{}", c.text);
+    assert!(c.text.contains("启动运行"), "{}", c.text);
+}
