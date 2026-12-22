@@ -508,3 +508,45 @@ fn a_stopped_worker_can_go_on_and_a_paused_task_has_no_box(cx: &mut TestAppConte
     app.set_data(cx, with_worker("blocked", "killed"));
     app.window(cx, |w, _| assert!(w.try_find("term-input").is_none()));
 }
+
+/// With the daemon gone the message was lost: it comes back into its box (12/22).
+#[gpui_kit::test]
+fn a_message_that_was_not_sent_comes_back_into_the_box(cx: &mut TestAppContext) {
+    use captain_protocol::{CaptainError, ErrorCode};
+    let app = support::open(cx, with_worker("done", "exited"));
+    app.go(cx, Route::task("t_b"));
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            let mut tries = 0;
+            s.answer_with(move |method, _| {
+                if method == "run.send" {
+                    tries += 1;
+                }
+                if method == "run.send" && tries == 1 {
+                    return Err(CaptainError::new(ErrorCode::DaemonUnavailable, "gone"));
+                }
+                Ok(serde_json::json!({}))
+            });
+        });
+    });
+    app.window(cx, |w, cx| {
+        w.click("term-input", cx);
+        w.input("清了多少？", cx);
+    });
+    app.window(cx, |w, cx| w.press("enter", cx));
+    // Typing goes on behind it, and Enter sends the whole.
+    app.window(cx, |w, cx| w.input("急", cx));
+    app.window(cx, |w, cx| w.press("enter", cx));
+    app.window(cx, |w, cx| w.press("enter", cx));
+    let sent: Vec<_> = app
+        .calls(cx)
+        .into_iter()
+        .filter(|c| c.method == "run.send")
+        .map(|c| c.params["text"].clone())
+        .collect();
+    assert_eq!(
+        sent,
+        ["清了多少？", "清了多少？急"],
+        "the box is empty after"
+    );
+}

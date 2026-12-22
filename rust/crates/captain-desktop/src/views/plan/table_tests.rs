@@ -107,19 +107,6 @@ fn scissors_split_a_task_in_two(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn merge_from_the_menu_asks_then_runs_every_step(cx: &mut TestAppContext) {
-    let (h, _, store) = open_table(cx);
-    act(cx, h, |w, cx| w.right_click("table-row-t_0002", cx));
-    act(cx, h, |w, cx| w.press("m", cx));
-    assert!(methods(cx, &store).is_empty(), "asks first");
-    act(cx, h, |w, cx| w.press("enter", cx));
-    assert_eq!(methods(cx, &store), ["task.update", "task.delete"]);
-    let del = calls(cx, &store, "task.delete");
-    assert!(del[0].confirmed);
-    assert_eq!(del[0].params["id"], "t_0003");
-}
-
-#[gpui_kit::test]
 fn new_task_box_and_task_below(cx: &mut TestAppContext) {
     let (h, _, store) = open_table(cx);
     act(cx, h, |w, cx| w.click("table-add", cx));

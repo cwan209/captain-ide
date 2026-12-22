@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::super::actions::{Action, action};
 use super::super::data::{PlanData, PlanNode};
+use super::merge::Merge;
 use super::rows::{Line, children, join, lines};
 use crate::{t, tf};
 
@@ -17,6 +18,8 @@ pub struct Edit {
     pub ask: Option<String>,
     /// Waits for the task a `task.create` step makes, sent once its id is known.
     pub wires: Wires,
+    /// Set on a merge: its steps are decided again when it is sent (`merge.rs`).
+    pub merges: Option<Merge>,
 }
 
 /// Waits to add around a task that does not exist yet.
@@ -53,6 +56,7 @@ impl From<Action> for Edit {
             steps: vec![a],
             ask,
             wires: Wires::default(),
+            merges: None,
         }
     }
 }

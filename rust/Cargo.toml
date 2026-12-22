@@ -36,14 +36,14 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 base64 = "0.22"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 uuid = { version = "1", features = ["v7"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "http2"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "rustls-tls-native-roots", "stream", "http2"] }
 url = "2"
 bytes = "1"
 tower = { version = "0.5", features = ["util"] }
 nix = { version = "0.30", features = ["signal", "process", "user"] }
 ed25519-dalek = "2"
 semver = "1"
-ureq = "3"
+ureq = { version = "3", features = ["platform-verifier"] }
 portable-pty = "0.9"
 # Hands Chrome its CDP pipe on fds 3 and 4 (--remote-debugging-pipe): no debugging port an agent could reach.
 command-fds = { version = "0.3", features = ["tokio"] }

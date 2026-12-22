@@ -208,10 +208,16 @@ struct Keyframes {
     stopped: bool,
 }
 
+fn stopping() -> CaptainError {
+    CaptainError::new(ErrorCode::DaemonUnavailable, "the daemon is stopping")
+}
+
 struct State {
     runs: HashMap<String, Arc<Managed>>,
     /// sessionRef → run: one live process per session, the only lock Claude has (spike §4).
     sessions: HashMap<String, String>,
+    /// The daemon is stopping: no process may start any more.
+    closed: bool,
 }
 
 pub struct Supervisor {
@@ -244,6 +250,7 @@ impl Supervisor {
             state: Mutex::new(State {
                 runs: HashMap::new(),
                 sessions: HashMap::new(),
+                closed: false,
             }),
             next_sink: AtomicU64::new(1),
         })
@@ -275,6 +282,9 @@ impl Supervisor {
     ) -> Result<StartResult, CaptainError> {
         {
             let st = lock(&self.state);
+            if st.closed {
+                return Err(stopping());
+            }
             if st.runs.contains_key(run_id) {
                 return Err(internal(format!("run {run_id} already has a process")));
             }
@@ -327,11 +337,20 @@ impl Supervisor {
             last_record: Mutex::new(None),
             record_write: tokio::sync::Mutex::new(()),
         });
-        {
+        let closed = {
             let mut st = lock(&self.state);
-            st.runs.insert(run_id.to_owned(), Arc::clone(&m));
-            st.sessions
-                .insert(plan.session_ref.clone(), run_id.to_owned());
+            if !st.closed {
+                st.runs.insert(run_id.to_owned(), Arc::clone(&m));
+                st.sessions
+                    .insert(plan.session_ref.clone(), run_id.to_owned());
+            }
+            st.closed
+        };
+        if closed {
+            // Spawned while the stop began, after it had listed what to end. Left alive, the
+            // daemon would wait for it for good (exploratory test D15, 12/22).
+            signal_group(pid, Signal::SIGKILL);
+            return Err(stopping());
         }
         if let Io::Pty(_) = &m.io {
             let waiter = Arc::clone(&m);
@@ -856,8 +875,14 @@ impl Supervisor {
             .and_then(|f| *f)
     }
 
-    /// Daemon shutdown: every run goes.
+    /// From here on no process starts. What runs now is in [`Self::active`], and nothing joins it.
+    pub fn close(&self) {
+        lock(&self.state).closed = true;
+    }
+
+    /// Daemon shutdown: every run goes, and none starts after it.
     pub async fn stop_all(&self) {
+        self.close();
         let ids = self.active();
         let stops = ids.iter().map(|id| {
             self.stop(

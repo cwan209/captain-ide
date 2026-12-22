@@ -1222,6 +1222,7 @@ curl -fsSL https://<发布地址>/install.sh | sh -s -- --no-desktop   # 不装 
     → 用 **CLI 里写死的同一把公钥**验签（单测保证和 install.sh 的 `PUBKEY` 一致）→ 解压 → 运行**包里自带的** `install.sh --from`，
     所以升级和全新安装走完全相同的步骤（codesign、spawn-helper 权限、切 `current`、重新注册 launchd）。build hash 没变就什么都不做。
     保留上一个 build 便于回滚，更早的删掉。`v0.1.0-pre.1` 包里没有 install.sh，不能被 self-update 装，只能用 install.sh 装一次。
+  - 下载时信任系统里装的根证书（和 `curl` 一样），公司网络用自己的证书检查 HTTPS 时也能用；装不装仍只看发布包的签名。下载失败时提示手动下载加 `--from`。
   - **不降级**（2026-12-19）：签名只覆盖 tarball 字节，tag 来自未签名的 release 列表，所以重放一个更老的已签名包也能过验签。
     release 包里现在带 `VERSION`（tag，`build-rust.ts --version`，release.ts 传入）和 `PLATFORM`（`darwin-arm64`），都在签名范围内；
     装好后留在 `daemon/<hash>/VERSION`。self-update 以包里的 `VERSION` 为准（semver 比较，`0.2.0-pre.3 < 0.2.0 < 0.3.0-pre.1`）：
@@ -1232,7 +1233,7 @@ curl -fsSL https://<发布地址>/install.sh | sh -s -- --no-desktop   # 不装 
   - **和 §7.6 的差距（如实）**：daemon 还没有 drain 模式。现在的做法是：有存活 run 时拒绝升级，`--force` 才继续；升级会重启 daemon，
     run 按崩溃恢复（§7.5）的路径用 `--resume` 接上，不是无损的 drain。drain 留到后面做。
   - `cap daemon install` 现在会保留旧 plist 里的 `CAPTAIN_WORKSPACE`，否则不带 `--workspace` 重跑 install.sh 或 self-update 会把 workspace 丢掉。
-  - `uninstall`：停 daemon、删 LaunchAgent、删 install.sh 写的 shim（按内容识别，同名的别人的 `cap`/`capi` 不碰）、删 `daemon/` 和
+  - `uninstall`：停 daemon（不管是 launchd、终端还是 Captain.app 启动的；没停下来就什么都不删）、删 LaunchAgent、删 install.sh 写的 shim（按内容识别，同名的别人的 `cap`/`capi` 不碰）、删 `daemon/` 和
     `runtime/`；数据目录（DB、run 日志、worktree、checkpoint）默认保留，`--purge` 才删，删之前列出会丢的 worktree。没有 `--yes` 只列清单不动手。
   - `doctor`：逐项检查并给出修复命令，`--json` 给 agent 用，有失败时退出码 1。检查项：安装/checkout、node-pty `spawn-helper` 执行位、
     原生模块 codesign（macOS）、用安装的 Node 真加载两个原生模块并开一个 pty、daemon 是否在跑（safe mode、build hash 不一致）、
@@ -2311,6 +2312,8 @@ app 里做。
 一个 daemon 只管一个工作区（v1 决定，review 指出初稿这里自相矛盾）。daemon 通过 launchd 启动时没有用户
 shell 的 `PATH`，所以 `claude.bin` 必须是绝对路径；`capi daemon install` 用 `which claude` 填好，并把用户
 shell 的 `PATH` 记进 plist 的 `EnvironmentVariables`（agent 要用 git、gh、node 等）。
+由 Claude 会话执行安装时，该会话自己加的目录（`~/.claude/` 下两层及更深，如 `rm-guard/<hash>`；`~/.claude/local` 除外）不记进去；
+每次安装或升级都重写这一项，所以旧 plist 里已有的也会被清掉。
 
 ## 16. 里程碑（先做最小能用的）
 

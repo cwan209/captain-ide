@@ -341,3 +341,34 @@ fn a_long_option_wraps_inside_its_card(cx: &mut TestAppContext) {
         Some(json!(long))
     );
 }
+
+/// With the daemon gone the reason was lost: the box stays until it went through (12/22).
+#[gpui_kit::test]
+fn a_reason_that_was_not_sent_stays_in_its_box(cx: &mut TestAppContext) {
+    use captain_protocol::{CaptainError, ErrorCode};
+    let app = open(cx, support::sample());
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            let mut tries = 0;
+            s.answer_with(move |_, _| {
+                tries += 1;
+                if tries == 1 {
+                    Err(CaptainError::new(ErrorCode::DaemonUnavailable, "gone"))
+                } else {
+                    Ok(json!({}))
+                }
+            });
+        });
+    });
+    app.window(cx, |w, cx| w.click("ask-a_1-1", cx));
+    app.window(cx, |w, cx| w.input("别动生产库", cx));
+    app.window(cx, |w, cx| w.press("enter", cx));
+    app.window(cx, |w, _| assert!(w.try_find("ask-a_1-input").is_some()));
+    // The button again keeps what is written.
+    app.window(cx, |w, cx| w.click("ask-a_1-1", cx));
+    app.window(cx, |w, cx| w.press("enter", cx));
+    let calls = app.calls(cx);
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1].params["message"], "别动生产库");
+    app.window(cx, |w, _| assert!(w.try_find("ask-a_1-input").is_none()));
+}

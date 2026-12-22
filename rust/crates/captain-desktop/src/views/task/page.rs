@@ -162,8 +162,8 @@ impl TaskPage {
             d.set_width(side, cx);
         });
         let input = cx.new(|cx| {
-            let on_send: OnSend = Box::new(move |text, _, cx| {
-                let _ = page.update(cx, |p, cx| p.send_input(&text, false, cx));
+            let on_send: OnSend = Box::new(move |text, window, cx| {
+                let _ = page.update(cx, |p, cx| p.send_input(text, false, window, cx));
             });
             TermInput::new(agent_hint(), on_send, window, cx)
         });
@@ -435,17 +435,21 @@ impl TaskPage {
         let task = run(&self.store, calls, cx);
         cx.spawn(async move |this, cx| {
             let notice = task.await;
-            let _ = this.update(cx, |this, cx| {
-                let failed = notice.as_ref().is_some_and(|(_, t)| *t == Tone::NeedsYou);
-                if failed {
-                    this.plan_asked = None;
-                }
-                this.notice = notice.map(|(text, tone)| (text.into(), tone));
-                cx.notify();
-                this.fade_notice(cx);
-            });
+            let _ = this.update(cx, |this, cx| this.ran(notice, cx));
         })
         .detach();
+    }
+
+    /// Shows how calls ended. Whether they failed.
+    fn ran(&mut self, notice: Option<(String, Tone)>, cx: &mut Context<Self>) -> bool {
+        let failed = notice.as_ref().is_some_and(|(_, t)| *t == Tone::NeedsYou);
+        if failed {
+            self.plan_asked = None;
+        }
+        self.notice = notice.map(|(text, tone)| (text.into(), tone));
+        cx.notify();
+        self.fade_notice(cx);
+        failed
     }
 
     /// The task's code in the person's editor (`super::editor`), at the file the code tab shows:
@@ -492,16 +496,32 @@ impl TaskPage {
         )
     }
 
-    pub(super) fn send_input(&mut self, text: &str, reopen: bool, cx: &mut Context<Self>) {
-        let (Some(talk), Some(pane)) = (self.talk(cx), &self.pane) else {
-            return;
-        };
+    /// Sends the box's message; one that did not go through comes back into the box (12/22).
+    pub(super) fn send_input(
+        &mut self,
+        text: String,
+        reopen: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let data = self.store.read(cx).data();
-        let Some(node) = data.node(&self.opened) else {
+        let (Some(talk), Some(pane), Some(node)) =
+            (self.talk(cx), &self.pane, data.node(&self.opened))
+        else {
+            self.input.update(cx, |i, cx| i.put_back(&text, window, cx));
             return;
         };
-        let calls = talk::calls(talk, node, &pane.run, text, reopen);
-        self.run_calls(calls, cx);
+        let calls = talk::calls(talk, node, &pane.run, &text, reopen);
+        let sent = run(&self.store, calls, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let notice = sent.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.ran(notice, cx) {
+                    this.input.update(cx, |i, cx| i.put_back(&text, window, cx));
+                }
+            });
+        })
+        .detach();
     }
 
     /// R's plan tab and E's report and trial tabs, pointed at the selected task.

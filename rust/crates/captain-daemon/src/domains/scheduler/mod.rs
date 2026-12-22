@@ -25,7 +25,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use captain_core::domains::runs::worker_in_the_way;
 use captain_core::{RunRole, RunState, TaskNode};
 use captain_protocol::CaptainError;
 use serde_json::Value;
@@ -39,6 +38,7 @@ pub use worker_handover::WorkerHandover;
 
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
+use crate::domains::runs::service::overtaken;
 use crate::events::Committed;
 use crate::run_control::StartRunRequest;
 use crate::runtime::Runtime;
@@ -208,9 +208,9 @@ impl Scheduler {
                     tracing::warn!(task = task.task.id, error = %err, "could not close a start failure");
                 }
             }
-            // Someone started it between the pick and now: that is what this pass wanted.
-            Err(err) if worker_in_the_way(&err).is_some() => {
-                tracing::info!(task = task.task.id, error = %err, "already started");
+            // Someone started, cancelled or paused it between the pick and now.
+            Err(err) if overtaken(&err) => {
+                tracing::info!(task = task.task.id, error = %err, "not started: overtaken");
             }
             Err(err) => {
                 // A task that can't start (bad model, git failure) must not block the rest of the

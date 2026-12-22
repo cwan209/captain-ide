@@ -35,6 +35,7 @@ mod never_started;
 mod popups;
 pub use failed_turn::{asks_for_model, not_started_on};
 pub use network::host_of as network_host;
+pub use records::overtaken;
 mod program_status;
 mod quiet_resume;
 mod recall;

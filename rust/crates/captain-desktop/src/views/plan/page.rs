@@ -27,6 +27,7 @@ use super::table::ops::Edit;
 use super::table::{TableEvent, TaskTable};
 use crate::app::nav;
 use crate::store::Store;
+use crate::store::live::Reply;
 use crate::ui::diagram::with_diagrams;
 use crate::ui::menu::{Menu, MenuExt as _};
 use crate::ui::tone::Tone;
@@ -65,6 +66,8 @@ pub struct PlanPage {
     pub(super) notice: Option<(String, bool)>,
     /// Bumped by every notice, so a fading one only clears itself if nothing replaced it.
     said: u64,
+    /// A box's text is on its way to the daemon; it leaves the box when that worked.
+    pub(super) sending: Option<Draft>,
     pub(super) source: bool,
     /// The person opened the folded brief (`fold.rs`).
     unfolded: bool,
@@ -155,6 +158,7 @@ impl PlanPage {
             down_at: None,
             notice: None,
             said: 0,
+            sending: None,
             source: false,
             unfolded: false,
             folded: None,
@@ -353,26 +357,32 @@ impl PlanPage {
             .call(a.call.method, &a.call.params, &opts, cx);
         cx.spawn(async move |this, cx| {
             let r = reply.await;
-            let _ = this.update(cx, |p, cx| {
-                p.say(
-                    match &r {
-                        Ok(_) => (a.ok.clone(), false),
-                        Err(e) => (refusal(&a, e), true),
-                    },
-                    cx,
-                );
-                // A fake or slow store may not bump: read again so the page shows the result.
-                p.seen = None;
-                p.sync(cx);
-                cx.notify();
-            });
+            let _ = this.update(cx, |p, cx| p.ran(&a, &r, cx));
         })
         .detach();
+    }
+
+    /// Says how an action went and reads the page again.
+    pub(super) fn ran(&mut self, a: &Action, r: &Reply, cx: &mut Context<Self>) {
+        self.say(
+            match r {
+                Ok(_) => (a.ok.clone(), false),
+                Err(e) => (refusal(a, e), true),
+            },
+            cx,
+        );
+        // A fake or slow store may not bump: read again so the page shows the result.
+        self.seen = None;
+        self.sync(cx);
+        cx.notify();
     }
 
     /// Sends a task table edit's calls one after another, stopping at the first refusal. A refusal
     /// after the first step says the edit stopped halfway, so the person knows to look.
     fn run_edit(&mut self, e: Edit, cx: &mut Context<Self>) {
+        if let Some(m) = e.merges {
+            return self.run_merge(m, cx);
+        }
         let store = self.store.clone();
         cx.spawn(async move |this, cx| {
             let mut steps = e.steps.clone();
@@ -423,6 +433,13 @@ impl PlanPage {
             });
         })
         .detach();
+    }
+
+    /// Reads the tree again though the store did not move: a slow store may not have yet.
+    pub(super) fn reread(&mut self, cx: &mut Context<Self>) {
+        self.seen = None;
+        self.sync(cx);
+        cx.notify();
     }
 
     /// Opens and closes the task's own brief; nothing while there is nothing to fold.
