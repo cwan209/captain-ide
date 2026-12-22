@@ -63,6 +63,8 @@ pub fn shown_plain(md: &str, plain: &[Range<usize>]) -> Shown {
             }
             None if plain.is_empty() => out.text.push_str(raw),
             None => {
+                let code = crate::ui::marks::code_spans(line);
+                let dash = bullet(line);
                 for (i, ch) in raw.char_indices() {
                     let at = src + i;
                     let inside = plain.iter().any(|r| r.contains(&at));
@@ -71,8 +73,14 @@ pub fn shown_plain(md: &str, plain: &[Range<usize>]) -> Shown {
                     let hard_break = ch == '\n'
                         && inside
                         && !md[..at].ends_with('\n')
-                        && md[at + 1..].chars().next().is_some_and(|c| c != '\n');
-                    if (ch.is_ascii_punctuation() && inside) || hard_break {
+                        && md[at + 1..].chars().next().is_some_and(|c| c != '\n')
+                        && md[at + 1..]
+                            .lines()
+                            .next()
+                            .is_none_or(|l| bullet(l).is_none());
+                    // `code` and "- " bullets are what agents write and nobody means literally.
+                    let mark = dash == Some(i) || code.iter().any(|c| c.contains(&i));
+                    if (ch.is_ascii_punctuation() && inside && !mark) || hard_break {
                         out.swaps.push(Swap {
                             src: at,
                             src_len: 0,
@@ -88,6 +96,13 @@ pub fn shown_plain(md: &str, plain: &[Range<usize>]) -> Shown {
         src += raw.len();
     }
     out
+}
+
+/// Where a line's `- ` bullet is. A dash alone under a line would make that line a heading.
+fn bullet(line: &str) -> Option<usize> {
+    let at = line.len() - line.trim_start().len();
+    let rest = line[at..].strip_prefix("- ")?;
+    (!rest.trim().is_empty()).then_some(at)
 }
 
 /// The Chinese for a whole line `plan.get` writes, if it is one. In English the file's own words
@@ -264,6 +279,15 @@ mod tests {
                 "at {src}"
             );
         }
+    }
+
+    #[test]
+    fn code_and_bullets_in_plain_text_are_formatted() {
+        let md = "x:\n- 跑 `a_b *c*`\n- `odd\n-\n";
+        let s = shown_plain(md, std::slice::from_ref(&(0..md.len())));
+        assert_eq!(s.text, "x\\:\n- 跑 `a_b *c*`\n- \\`odd\\\n\\-\n");
+        let at = md.find("c*").unwrap_or_default();
+        assert_eq!(s.to_source(s.to_shown(at)), at);
     }
 
     #[test]

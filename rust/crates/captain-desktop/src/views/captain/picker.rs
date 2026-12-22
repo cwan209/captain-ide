@@ -1,28 +1,34 @@
 //! `@` in Captain's input box: a list above it of tasks and pull requests to name (Luke 12/22).
 //! What is picked stands in the box as a chip and is sent as a link ([`mention`]).
 //!
-//! `@` is ordinary text too, so the list opens only when something matches, a space or Esc closes
-//! it, and Enter picks only once the person typed a name or moved in the list. While a Chinese
+//! `@` is ordinary text too, so the list opens only while something matches, Esc closes it,
+//! and Enter picks only once the person typed a name or moved in the list. While a Chinese
 //! input method is composing, every key is its own.
 
 use gpui_kit::component::input::{
-    Enter, Escape, IndentInline, InlineToken, InputContent, MoveDown, MoveUp, TextareaState,
+    Enter, Escape, IndentInline, InlineToken, InlineTokenContext, InputContent, InputToken,
+    MoveDown, MoveUp, TextareaState,
 };
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Div, Entity, Focusable as _, SharedString, Subscription, TestSupportExt as _,
-    Window, deferred, div,
+    AnyElement, App, Div, Entity, Focusable as _, SharedString, Subscription, TestSupportExt as _,
+    Window, deferred, div, px,
 };
 use serde_json::json;
 
 use captain_client::CallOptions;
 
 use super::mention::{self, Target};
+use super::refs;
 use crate::store::Store;
 use crate::tf;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::views::status::Status;
+
+/// Leads a pull request in the list and in its chip, where a task has its state's shape.
+const PR: &str = "PR";
 
 #[allow(missing_debug_implementations)] // holds entities
 pub struct Picker {
@@ -154,9 +160,6 @@ impl Picker {
                 return;
             }
             s.set_selections(vec![(end..end, false)], cx);
-            if !value[cursor..].starts_with(char::is_whitespace) {
-                s.insert(" ", window, cx);
-            }
             s.focus(window, cx);
         });
     }
@@ -218,7 +221,7 @@ impl Picker {
         let muted = Tone::Muted.hsla(cx);
         let (mark, tone, state) = match t.status {
             Some(s) => (s.shape(), s.tone().hsla(cx), s.label()),
-            None => ("PR", muted, "PR"),
+            None => (PR, muted, PR),
         };
         parts::row(
             SharedString::from(format!("captain-at-{i}")),
@@ -249,6 +252,34 @@ fn chip(label: &str, url: &str, text: String) -> InlineToken {
     InlineToken::new(url.to_owned(), text).with_label(label.to_owned())
 }
 
+/// Draws a chip: led by its task's state as it is now, or `PR`, and clearly not text.
+pub fn token(
+    store: &Entity<Store>,
+) -> impl Fn(&InlineTokenContext, &mut Window, &mut App) -> Div + use<> {
+    let store = store.clone();
+    move |c, _, cx| {
+        let d = store.read(cx).data();
+        let id = refs::task_id(c.token().id());
+        let mark = id.map_or(Some(PR), |id| {
+            let id = refs::full_id(id, d.nodes.iter().map(|n| n.id.as_str()))?;
+            Some(Status::of(d, d.node(id)?).shape())
+        });
+        let label = c.token().label();
+        let label = mark.map_or_else(|| label.to_string(), |m| format!("{m} {label}"));
+        let blue = Tone::Series(0).hsla(cx);
+        let fill = if c.is_selected() { 0.4 } else { 0.18 };
+        // Lower than the line, so that chips on two lines do not touch; a little narrower than the
+        // row, or a long one leaves an empty line in front of it.
+        h_flex().h(c.line_height()).child(
+            InputToken::label(label)
+                .h(c.line_height() - px(4.))
+                .max_w((c.available_width() - px(12.)).max(px(60.)))
+                .bg(blue.opacity(fill))
+                .border_color(blue.opacity(0.6)),
+        )
+    }
+}
+
 /// A message back in the box, its links chips again.
 #[must_use]
 pub fn content(text: &str) -> InputContent {
@@ -274,6 +305,7 @@ impl Render for Picker {
                 .enumerate()
                 .map(|(i, t)| self.row(i, t, cx))
                 .collect();
+            let muted = Tone::Muted.hsla(cx);
             d.child(deferred(
                 h_flex()
                     .absolute()
@@ -290,9 +322,9 @@ impl Render for Picker {
                             .p_1()
                             .rounded_lg()
                             .border_1()
-                            .border_color(Tone::Border.hsla(cx))
-                            .bg(Tone::Surface.hsla(cx))
-                            .shadow_md()
+                            .border_color(muted.opacity(0.5))
+                            .bg(Tone::Background.hsla(cx))
+                            .shadow_lg()
                             .children(rows),
                     ),
             ))

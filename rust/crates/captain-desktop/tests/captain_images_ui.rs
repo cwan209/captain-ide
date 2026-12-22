@@ -135,6 +135,38 @@ fn a_file_dropped_on_the_conversation_joins_the_message(cx: &mut TestAppContext)
     });
 }
 
+/// The person types, switches to Finder with ⌘Tab and drags an image in: the last input this window
+/// saw is a key, and the drag itself reaches it only as file-drop events.
+#[gpui_kit::test]
+fn a_file_dropped_right_after_typing_joins_the_message(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("drop.png");
+    std::fs::write(&file, png()).unwrap();
+    let app = support::open(cx, support::sample());
+    app.window(cx, |w, cx| {
+        w.click("captain-input", cx);
+        w.press("a", cx);
+        assert!(w.last_input_was_keyboard());
+    });
+    let position = app.window(cx, |w, cx| {
+        let position = w.find("captain-title").bounds().center();
+        let entered = FileDropEvent::Entered {
+            position,
+            paths: ExternalPaths([file].into_iter().collect()),
+        };
+        w.dispatch_event(entered.to_platform_input(), cx);
+        position
+    });
+    app.window(cx, |w, cx| {
+        w.dispatch_event(FileDropEvent::Submit { position }.to_platform_input(), cx);
+    });
+    cx.run_until_parked();
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("captain-image-0").label(), Some("图片 drop.png"));
+    });
+}
+
 #[gpui_kit::test]
 fn copied_text_still_pastes_as_text(cx: &mut TestAppContext) {
     let app = support::open(cx, support::sample());

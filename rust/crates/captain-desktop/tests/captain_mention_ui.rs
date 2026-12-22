@@ -70,7 +70,7 @@ fn a_task_and_a_pull_request_are_named_by_link(cx: &mut TestAppContext) {
     app.window(cx, |w, cx| w.click("captain-at-0", cx));
     cx.run_until_parked();
     press(&app, "enter", cx);
-    let text = format!("先做[写测试](captain://task/t_b) 再看 [#12 feat: retry]({PR})");
+    let text = format!("先做[写测试](captain://task/t_b)再看 [#12 feat: retry]({PR} \"task t_a\")");
     assert_eq!(sent(&app, cx), [text]);
 }
 
@@ -120,8 +120,7 @@ fn a_chip_goes_whole_and_comes_back_a_chip(cx: &mut TestAppContext) {
     press(&app, "tab", cx);
     // Not sent: the message is back in the box.
     press(&app, "enter", cx);
-    // One Backspace for the space, one for the whole chip.
-    press(&app, "backspace", cx);
+    // One Backspace for the whole chip.
     press(&app, "backspace", cx);
     typed(&app, "好", cx);
     press(&app, "enter", cx);

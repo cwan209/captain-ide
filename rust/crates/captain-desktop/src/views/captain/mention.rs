@@ -1,6 +1,6 @@
 //! What `@` in Captain's input box finds, and how it is written: a plain Markdown link, the form
 //! Captain writes too, so the task or pull request is named by its id and nobody has to search.
-//! `[Fix login](captain://task/t_…)`, `[#12 Fix login](https://github.com/o/r/pull/12)`.
+//! `[Fix login](captain://task/t_…)`, `[#12 Fix login](https://github.com/o/r/pull/12 "task t_…")`.
 
 use std::collections::HashSet;
 use std::ops::Range;
@@ -13,6 +13,9 @@ use crate::store::model::Data;
 use crate::views::status::Status;
 use crate::views::task::pr_track::pr_key;
 
+/// Characters typed after the `@` before it is taken for ordinary text.
+const MAX_TYPED: usize = 40;
+
 /// Rows in the list: what fits above the box without hiding the conversation.
 const MAX: usize = 7;
 
@@ -24,6 +27,8 @@ pub struct Target {
     pub url: String,
     /// Tells two of the same name apart: the main task, or the task a pull request is of.
     pub of: String,
+    /// The task a pull request is of, by id; empty for a task.
+    task: String,
     /// A task's state; none for a pull request.
     pub status: Option<Status>,
     /// Short enough to be typed: a task's id, a pull request's number.
@@ -32,15 +37,20 @@ pub struct Target {
 }
 
 impl Target {
-    /// The Markdown that goes into the message.
+    /// The Markdown that goes into the message. A pull request says which task it is of: Captain
+    /// acts on tasks, and could not tell from the address (seen with real Claude 12/22).
     #[must_use]
     pub fn link(&self) -> String {
-        refs::link(&self.label, &self.url)
+        if self.task.is_empty() {
+            return refs::link(&self.label, &self.url);
+        }
+        refs::link(&self.label, &format!("{} \"task {}\"", self.url, self.task))
     }
 }
 
 /// The `@…` the cursor is at the end of. A letter or digit before the `@` makes it part of a word
-/// (`luke@example.com`), and a space ends it, so ordinary text closes the list by itself.
+/// (`luke@example.com`). Titles have spaces, so a space does not end it: ordinary text closes the
+/// list by matching nothing.
 #[must_use]
 pub fn query(text: &str, cursor: usize) -> Option<(Range<usize>, &str)> {
     let before = text.get(..cursor)?;
@@ -50,7 +60,10 @@ pub fn query(text: &str, cursor: usize) -> Option<(Range<usize>, &str)> {
         .chars()
         .next_back()
         .is_some_and(|c| c.is_ascii_alphanumeric() || "_-./".contains(c));
-    (!in_word && !typed.contains(char::is_whitespace)).then_some((at..cursor, typed))
+    let name = !typed.starts_with(char::is_whitespace)
+        && !typed.contains('\n')
+        && typed.chars().count() <= MAX_TYPED;
+    (!in_word && name).then_some((at..cursor, typed))
 }
 
 /// The tasks and pull requests `typed` names, the best first; for a bare `@`, the latest ones.
@@ -102,6 +115,7 @@ fn tasks(d: &Data) -> impl Iterator<Item = Target> + '_ {
             .and_then(|p| d.node(p))
             .map(|p| p.title.clone())
             .unwrap_or_default(),
+        task: String::new(),
         status: Some(Status::of(d, n)),
         number: n.id.to_lowercase(),
         changed: n.updated_at.clone().unwrap_or_default(),
@@ -143,6 +157,7 @@ pub fn prs(listed: &Value, d: &Data) -> Vec<Target> {
                     .to_owned(),
                 url: format!("https://github.com/{repo}/pull/{number}"),
                 of,
+                task: p.task_id,
                 status: None,
                 number: number.to_owned(),
                 changed: p.created_at,
@@ -176,18 +191,18 @@ pub fn links(text: &str) -> Vec<Link<'_>> {
                     continue;
                 };
                 let rest = &text[i + 1..];
-                let url = rest
-                    .strip_prefix('(')
-                    .and_then(|r| r.split_once(')'))
-                    .map(|(url, _)| url)
-                    .filter(|u| u.starts_with(TASK) || pr_key(u).is_some());
+                let to = rest.strip_prefix('(').and_then(|r| r.split_once(')'));
+                // The address, and maybe a title after it.
+                let to = to
+                    .map(|(to, _)| (to, to.split(' ').next().unwrap_or(to)))
+                    .filter(|(_, url)| url.starts_with(TASK) || pr_key(url).is_some());
                 // An image's text is not a chip, nor is an empty one.
-                if let Some(url) = url
+                if let Some((to, url)) = to
                     && !label.trim().is_empty()
                     && !text[..start].ends_with('!')
                 {
                     out.push(Link {
-                        range: start..i + 1 + url.len() + 2,
+                        range: start..i + 1 + to.len() + 2,
                         label,
                         url,
                     });
@@ -249,16 +264,11 @@ mod tests {
         assert_eq!(q("看一下@登录"), Some((9, "登录")));
         assert_eq!(q("看＠12"), Some((3, "12")));
         assert_eq!(q("(@fix"), Some((1, "fix")));
-        for t in [
-            "luke@example.com",
-            "npm i a/@b",
-            "@bob hello",
-            "@ x",
-            "hi",
-            "@a\n",
-        ] {
+        for t in ["luke@example.com", "npm i a/@b", "@ x", "hi", "@a\n"] {
             assert_eq!(q(t), None, "{t}");
         }
+        assert_eq!(q("@fix login"), Some((0, "fix login")));
+        assert_eq!(q("@a very long line of text that names nothing"), None);
         // Only what is before the cursor counts.
         assert_eq!(query("@fix it", 4), Some((0..4, "fix")));
         assert_eq!(query("字", 1), None);
@@ -276,6 +286,7 @@ mod tests {
             f("LOGIN"),
             ["#12 feat: login", "#120 Fix login", "Fix login"]
         );
+        assert_eq!(f("fix login"), ["#120 Fix login", "Fix login"]);
         assert_eq!(f("12"), ["#12 feat: login", "#120 Fix login"]);
         assert_eq!(f("#120"), ["#120 Fix login"]);
         assert_eq!(f("登录"), ["写登录测试"]);
@@ -289,7 +300,13 @@ mod tests {
                 "Fix login"
             ]
         );
-        assert!(f("types/node").is_empty());
+        for text in ["types/node", "bob hello", "fix login please"] {
+            assert!(f(text).is_empty(), "{text}");
+        }
+        assert_eq!(
+            prs[0].link(),
+            r#"[#12 feat: login](https://github.com/o/r/pull/12 "task t_0000aaaa11112222")"#
+        );
         assert_eq!(find(&d, &prs, "测试")[0].of, "Fix login");
     }
 
@@ -301,7 +318,7 @@ mod tests {
         };
         let link = find(&d, &[], "ui")[0].link();
         assert_eq!(link, "[\\[ui\\] a\\\\b](captain://task/t_1)");
-        let text = format!("看 {link}，和 [#12 x](https://github.com/o/r/pull/12)");
+        let text = format!("看 {link}，和 [#12 x](https://github.com/o/r/pull/12 \"task t_2\")");
         let got = links(&text);
         assert_eq!(got.len(), 2);
         assert_eq!(
@@ -309,7 +326,11 @@ mod tests {
             ("[ui] a\\b", "captain://task/t_1")
         );
         assert_eq!(&text[got[0].range.clone()], link);
-        assert_eq!(got[1].label, "#12 x");
+        assert_eq!(
+            (got[1].label.as_str(), got[1].url),
+            ("#12 x", "https://github.com/o/r/pull/12")
+        );
+        assert!(text[got[1].range.clone()].ends_with("t_2\")"));
         for other in [
             "[a](https://a.b)",
             "![a](captain://task/t_1)",

@@ -13,7 +13,11 @@ const CANNOT: &str = "无法"; // lang: as-is
 pub fn offline(error: Option<&str>) -> (String, Option<String>) {
     let Some(e) = error else {
         return (
-            t!("正在连接 captaind…", "Connecting to captaind…").to_owned(),
+            t!(
+                "正在连接 Captain 后台…",
+                "Connecting to the Captain daemon…"
+            )
+            .to_owned(),
             None,
         );
     };
@@ -21,28 +25,28 @@ pub fn offline(error: Option<&str>) -> (String, Option<String>) {
         return (e.to_owned(), None);
     } else if e.starts_with("capi daemon") || e.starts_with(CANNOT) || e.starts_with("Cannot") {
         t!(
-            "未连接：captaind 启动失败",
-            "Offline: captaind failed to start"
+            "未连接：Captain 后台启动失败",
+            "Offline: the Captain daemon failed to start"
         )
     } else if e.contains("not running") {
         t!(
-            "未连接：captaind 没在运行",
-            "Offline: captaind is not running"
+            "未连接：Captain 后台没在运行",
+            "Offline: the Captain daemon is not running"
         )
     } else if e.contains("protocol") || e.contains("version") {
         t!(
-            "未连接：captaind 版本不一致，请更新 Captain",
-            "Offline: captaind version mismatch, update Captain"
+            "未连接：后台版本不一致，请更新 Captain",
+            "Offline: daemon version mismatch, update Captain"
         )
     } else if e.contains("permission") || e.contains("EACCES") {
         t!(
-            "未连接：没有权限连 captaind",
-            "Offline: no permission to reach captaind"
+            "未连接：没有权限连 Captain 后台",
+            "Offline: no permission to reach the Captain daemon"
         )
     } else {
         t!(
-            "未连接：和 captaind 的连接断了",
-            "Offline: lost the connection to captaind"
+            "未连接：和 Captain 后台的连接断了",
+            "Offline: lost the connection to the Captain daemon"
         )
     };
     (short.to_owned(), Some(e.to_owned()))
@@ -77,11 +81,11 @@ mod tests {
 
     #[test]
     fn says_what_it_means_without_paths() {
-        assert_eq!(offline(None).0, "正在连接 captaind…");
+        assert_eq!(offline(None).0, "正在连接 Captain 后台…");
         let (s, d) = offline(Some(
             "captaind is not running (ENOENT at /Users/x/.captain/captaind.sock)",
         ));
-        assert_eq!(s, "未连接：captaind 没在运行");
+        assert_eq!(s, "未连接：Captain 后台没在运行");
         assert!(d.is_some_and(|d| d.contains("ENOENT")));
         assert_eq!(offline(Some("正在启动 captaind…")).0, "正在启动 captaind…");
         assert_eq!(
@@ -89,11 +93,11 @@ mod tests {
                 "capi daemon start 失败：Bootstrap failed（captaind is not running …）"
             ))
             .0,
-            "未连接：captaind 启动失败"
+            "未连接：Captain 后台启动失败"
         );
         assert_eq!(
             offline(Some("captaind closed the connection")).0,
-            "未连接：和 captaind 的连接断了"
+            "未连接：和 Captain 后台的连接断了"
         );
         assert!(!offline(Some("anything at /Users/x/y")).0.contains("/Users"));
     }

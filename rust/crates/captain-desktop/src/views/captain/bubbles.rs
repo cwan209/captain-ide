@@ -16,7 +16,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Entity, ObjectFit, SharedString, TestSupportExt as _, base::text::TextView,
+    AnyElement, App, Entity, ObjectFit, SharedString, StyleRefinement, TestSupportExt as _,
+    base::text::{TextView, TextViewStyle, editor_host::RenderContext},
     div, img, px, relative,
 };
 
@@ -26,6 +27,7 @@ use super::quote::{self, OnQuote};
 use super::recall::Recall;
 use super::rich;
 use super::run_block::{self, OnRun};
+use crate::ui::diagram::with_diagrams;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
@@ -130,9 +132,17 @@ fn hover_group(i: usize) -> SharedString {
     SharedString::from(format!("captain-msg-group-{i}"))
 }
 
+/// The theme's quote line is its border colour, near black on a dark bubble (Mac mini 12/22).
+fn text_style(cx: &App) -> TextViewStyle {
+    RenderContext::from_app(cx)
+        .style()
+        .clone()
+        .with_blockquote_style(StyleRefinement::default().border_color(Tone::Muted.hsla(cx)))
+}
+
 /// Under a bubble: its time at the sender's edge, 引用 next to it.
 fn foot(who: Who, time: AnyElement, quote: AnyElement) -> AnyElement {
-    let row = h_flex().w_full().px_1().gap_2();
+    let row = h_flex().w_full().px_1().pt_1().gap_2();
     match who {
         Who::You => row.justify_end().child(quote).child(time),
         Who::Captain => row.child(time).child(quote),
@@ -195,10 +205,11 @@ fn message(
                 .when(!words.is_empty(), |b| {
                     b.child(
                         TextView::new(md)
-                            .markdown_extensions(run_block::extend(
+                            .style(text_style(cx))
+                            .markdown_extensions(with_diagrams(run_block::extend(
                                 rich::extensions(),
                                 Arc::clone(on_run),
-                            ))
+                            )))
                             .image_source(rich::image_source)
                             .on_link_click(move |url, ev, _, cx| {
                                 if !ev.is_right_click() {
@@ -290,7 +301,7 @@ fn placeholder(thinking: &Thinking, cx: &App) -> AnyElement {
                         ),
                 )
                 .children(thinking.step.clone().map(|step| {
-                    let label = SharedString::from(tf!("刚做完：{}", "Just did: {}", step));
+                    let label = SharedString::from(tf!("刚才：{}", "Just now: {}", step));
                     div()
                         .id("captain-step")
                         .test_support()

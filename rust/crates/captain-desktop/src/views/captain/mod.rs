@@ -3,6 +3,7 @@
 
 pub mod attach;
 pub mod chat;
+mod commands;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod links;
 pub mod mention;
@@ -11,6 +12,7 @@ pub mod mode;
 mod path_links;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod picker;
+mod quiet;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod quote;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]

@@ -1,0 +1,197 @@
+use serde_json::json;
+
+use super::*;
+use crate::domain::CallOptions;
+use crate::testkit::{Harness, RunCall, settle};
+
+/// A draft root whose leader writes the plan; returns the leader and the root's id.
+async fn planning(h: &Harness) -> (crate::caller::Caller, String) {
+    let root = h
+        .ok(
+            "task.create",
+            json!({"title": "Shop", "brief": "b", "acceptance": "a", "phase": "draft"}),
+        )
+        .await["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    (h.agent(RunRole::Leader, Some(&root)), root)
+}
+
+fn run_of(c: &crate::caller::Caller) -> String {
+    c.run.as_ref().unwrap().id.clone()
+}
+
+fn sent(h: &Harness) -> Vec<String> {
+    h.runs
+        .calls()
+        .into_iter()
+        .filter_map(|c| match c {
+            RunCall::Send(_, t) => Some(t),
+            _ => None,
+        })
+        .collect()
+}
+
+async fn questions(h: &Harness, root: &str) -> Vec<serde_json::Value> {
+    h.ok("ask.list", json!({"taskId": root})).await["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|a| a["kind"] == "question")
+        .cloned()
+        .collect()
+}
+
+/// The words Luke photographed (12/22), without the project's names.
+const PLAN_AND_QUESTIONS: &str = "I resubmitted the plan.\n\nThe plan is waiting for your approval in Needs you. Your two questions from before are still open:\n- Move PRs: is it fine to keep the four file moves as four small PRs?\n- Opening the PRs: who opens one PR per subtask branch, Captain or you?";
+
+#[tokio::test]
+async fn a_submitted_plan_does_not_hide_the_leaders_questions() {
+    let h = Harness::new(true).await;
+    let (leader, root) = planning(&h).await;
+    h.call_as(
+        &leader,
+        "plan.submit",
+        json!({"id": root}),
+        CallOptions::default(),
+    )
+    .await
+    .unwrap();
+    let net = &h.domains.leader_questions;
+    net.on_turn_ended(&run_of(&leader), PLAN_AND_QUESTIONS)
+        .await
+        .unwrap();
+    // Told first, so the person gets one card per question with answers to click.
+    assert!(questions(&h, &root).await.is_empty());
+    let told = sent(&h);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].starts_with("[questions not asked]") && told[0].contains("--options"));
+    // A leader that does not is taken at its word, once.
+    for _ in 0..2 {
+        net.on_turn_ended(&run_of(&leader), "The questions above still stand.")
+            .await
+            .unwrap();
+    }
+    let filed = questions(&h, &root).await;
+    assert_eq!(filed.len(), 1);
+    assert!(
+        filed[0]["body"]
+            .as_str()
+            .unwrap()
+            .contains("four small PRs")
+    );
+    assert_eq!(sent(&h).len(), 1);
+}
+
+#[tokio::test]
+async fn a_leader_that_asks_on_cards_or_settles_leaves_nothing_to_file() {
+    let h = Harness::new(true).await;
+    let (leader, root) = planning(&h).await;
+    let (net, run) = (&h.domains.leader_questions, run_of(&leader));
+    net.on_turn_ended(&run, "Postgres or SQLite?")
+        .await
+        .unwrap();
+    net.on_turn_ended(&run, "Settled.").await.unwrap();
+    assert!(questions(&h, &root).await.is_empty());
+
+    net.on_turn_ended(&run, "Postgres or SQLite?")
+        .await
+        .unwrap();
+    h.call_as(
+        &leader,
+        "ask.create",
+        json!({"body": "Which database?", "taskId": root, "routeTo": "user",
+               "options": ["Postgres", "SQLite"]}),
+        CallOptions::default(),
+    )
+    .await
+    .unwrap();
+    // Repeating it while its card is open neither files nor nags.
+    for _ in 0..2 {
+        net.on_turn_ended(&run, "Postgres or SQLite?")
+            .await
+            .unwrap();
+    }
+    assert_eq!(questions(&h, &root).await.len(), 1);
+    assert_eq!(sent(&h).len(), 2);
+}
+
+#[tokio::test]
+async fn a_question_closed_unanswered_is_the_leaders_to_settle() {
+    let h = Harness::new(true).await;
+    let (leader, root) = planning(&h).await;
+    let ask = h
+        .call_as(
+            &leader,
+            "ask.create",
+            json!({"body": "Which database?", "taskId": root, "routeTo": "user"}),
+            CallOptions::default(),
+        )
+        .await
+        .unwrap()["ask"]["id"]
+        .clone();
+    h.ok("ask.dismiss", json!({"id": ask})).await;
+    settle().await;
+    let told = sent(&h);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("Which database?") && told[0].contains("do not ask it again"));
+}
+
+#[test]
+fn approving_the_plan_is_not_a_second_question() {
+    assert!(asks_beyond_approval(PLAN_AND_QUESTIONS));
+    assert!(!asks_beyond_approval(
+        "The plan is ready. Do you approve it?"
+    ));
+    assert!(!asks_beyond_approval("计划已提交，请你批准。"));
+    assert!(asks_beyond_approval("计划已提交，请你批准。\n用哪个域名？"));
+}
+
+#[test]
+fn questions_and_requests_but_not_reports() {
+    assert!(asks_the_person("Done with step 1.\n\nShould I merge it?"));
+    assert!(asks_the_person("需要你确认一下方案"));
+    assert!(asks_the_person("Please approve the two drafts."));
+    assert!(!asks_the_person(
+        "Which one? I asked earlier.\n\nAll done now."
+    ));
+    assert!(!asks_the_person("新建并批准了两个子任务"));
+    assert!(!asks_the_person("交给你决定的事已经转交"));
+    assert!(!asks_the_person("不需要你处理"));
+    assert!(!asks_the_person("在需要你决定时转交给你"));
+    assert!(asks_the_person("现在需要你决定用哪个库"));
+    assert!(!asks_the_person(
+        "Nothing needs you; let me know if you want changes."
+    ));
+    assert!(!asks_the_person(
+        "I will ask if you need to decide, let me know"
+    ));
+}
+
+#[test]
+fn a_relayed_status_or_an_offer_to_go_on_asks_nothing() {
+    // The lead passing on a worker's progress, ending on an offer (Mac mini 12/19).
+    assert!(!asks_the_person(
+        "worker 汇报：参数解析写完了，测试在跑。\n\n要我继续盯着吗？"
+    ));
+    assert!(!asks_the_person(
+        "Tests pass on the worker's branch. Shall I continue?"
+    ));
+    assert!(!asks_the_person("Step 2 is done. Anything else?"));
+    // The worker's own question, quoted: the lead answers those itself or routes them.
+    assert!(!asks_the_person(
+        "worker 说：「用 clap 还是手写解析？」我让它用 clap。"
+    ));
+    assert!(!asks_the_person(
+        "Worker update:\n> Should I add a CHANGELOG?\nTold it yes."
+    ));
+    // A real question to the person still counts, next to an offer too.
+    assert!(asks_the_person(
+        "要加一个子任务补 CHANGELOG，还是去掉这条要求？"
+    ));
+    assert!(asks_the_person(
+        "Should I merge it, or wait for review? Shall I continue?"
+    ));
+    assert!(asks_the_person("参数解析写完了。要不要也支持 --json？"));
+}

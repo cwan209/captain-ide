@@ -334,7 +334,8 @@ fn click_message(
     };
     app.window(cx, |w, cx| {
         let b = w.find(id).bounds();
-        let at = gpui_kit::point(b.left() + gpui_kit::px(40.), b.center().y);
+        // The first line of the text, whatever stands under the bubble.
+        let at = gpui_kit::point(b.left() + gpui_kit::px(40.), b.top() + gpui_kit::px(18.));
         w.change_modifiers(cmd, cx);
         w.pointer_move(at, None, cx);
         w.pointer_down(at, gpui_kit::MouseButton::Left, cx);
@@ -476,6 +477,7 @@ fn a_name_in_a_captain_message_opens_what_it_names(cx: &mut TestAppContext) {
         item("t2", "[Dark mode](captain://task/t_0000abcd) is done, look"),
         item("t3", "acme/site#12 is ready for review"),
         item("t4", "[Gone task](captain://task/t_0000dead) is done, look"),
+        item("t5", "Start it with:\n`npm run dev`"),
     ]});
     let set = |cx: &mut TestAppContext,
                change: &dyn Fn(&mut captain_desktop::store::model::Data)| {
@@ -510,6 +512,10 @@ fn a_name_in_a_captain_message_opens_what_it_names(cx: &mut TestAppContext) {
             title: "Add dark mode".into(),
             ..Node::default()
         });
+    });
+    // The command stood alone on its line: it has a ▶.
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("run-block-17").label(), Some("npm run dev"));
     });
     for message in ["captain-msg-0", "captain-msg-1"] {
         app.go(cx, Route::Home);

@@ -1,6 +1,7 @@
 //! Chat or terminal in the Captain panel, and ⌘J asking for the switch from anywhere. The key is
 //! app-level (`app::shell`) and has no window, so it leaves a [`Wanted`] that the panel takes:
-//! at once when Home is showing, or as Home is built when it was not.
+//! at once when Home is showing, or as Home is built when it was not. The new-task page leaves its
+//! message for Captain the same way.
 
 use gpui_kit::{App, BorrowAppContext as _, Global};
 
@@ -8,13 +9,15 @@ use crate::app::nav;
 use crate::app::routes::Route;
 use crate::t;
 
-/// What ⌘J asked for, until the panel takes it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What the panel was asked for from outside it, until it takes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Switch {
     /// Pressed on Home: the other view.
     Toggle,
     /// Pressed on another page, where the panel is out of sight: the terminal, whatever it showed.
     Terminal,
+    /// A new task's words: shows the chat and sends them there as the person's message.
+    Say(String),
 }
 
 #[derive(Debug, Default)]
@@ -36,9 +39,15 @@ pub fn ask(cx: &mut App) {
     });
 }
 
+/// Goes Home and has the panel send `text` to Captain.
+pub fn say(text: String, cx: &mut App) {
+    nav::go(Route::Home, cx);
+    cx.set_global(Wanted(Some(Switch::Say(text))));
+}
+
 /// Taken once. Reads before it writes: writing notifies the panel that calls this.
 pub fn take(cx: &mut App) -> Option<Switch> {
-    let wanted = cx.try_global::<Wanted>()?.0?;
+    let wanted = cx.try_global::<Wanted>()?.0.clone()?;
     cx.set_global(Wanted(None));
     Some(wanted)
 }

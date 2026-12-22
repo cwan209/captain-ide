@@ -7,8 +7,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, IntoElement, TestSupportExt as _, div, px};
 
 use super::page::TrialPage;
-use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::ui::{diff_mode, parts};
+use crate::views::code::grammars::with_languages;
 use crate::{t, tf};
 
 /// Tall enough for a screenful of patch; the tab itself scrolls past it.
@@ -49,6 +50,7 @@ impl TrialPage {
         }
         match DiffFile::parse(&patch) {
             Ok(files) => {
+                let files = with_languages(files);
                 self.diff_ui.state = Some(cx.new(|cx| DiffState::new(files, cx).with_mode(mode)));
             }
             Err(e) => {
@@ -62,12 +64,7 @@ impl TrialPage {
         }
     }
 
-    fn toggle_diff_mode(&mut self, cx: &mut Context<Self>) {
-        let next = if self.diff_ui.mode.unwrap_or(DiffMode::Split) == DiffMode::Split {
-            DiffMode::Unified
-        } else {
-            DiffMode::Split
-        };
+    fn set_diff_mode(&mut self, next: DiffMode, cx: &mut Context<Self>) {
         self.diff_ui.mode = Some(next);
         self.diff_ui.key.clear();
         self.sync_diff(cx);
@@ -86,7 +83,7 @@ fn muted(text: String, cx: &Context<TrialPage>) -> AnyElement {
 pub(super) fn render(page: &TrialPage, cx: &mut Context<TrialPage>) -> Option<AnyElement> {
     let d = page.state.diff.as_ref().filter(|d| d.a != 0)?;
     let ui = &page.diff_ui;
-    let split = ui.mode.unwrap_or(DiffMode::Split) == DiffMode::Split;
+    let view = cx.entity().downgrade();
     let head = h_flex()
         .gap_2()
         .child(div().text_lg().child(tf!("改动 {}", "Changes {}", d.title)))
@@ -99,18 +96,14 @@ pub(super) fn render(page: &TrialPage, cx: &mut Context<TrialPage>) -> Option<An
             )
         })
         .child(div().flex_1())
-        .child(
-            parts::secondary(
-                "diff-mode",
-                if split {
-                    t!("统一视图", "Unified")
-                } else {
-                    t!("并排视图", "Side by side")
-                },
-                cx,
-            )
-            .on_click(cx.listener(|p, _, _, cx| p.toggle_diff_mode(cx))),
-        )
+        .child(diff_mode::switch(
+            ["diff-split", "diff-unified"],
+            ui.mode.unwrap_or(DiffMode::Split),
+            cx,
+            move |mode, cx| {
+                let _ = view.update(cx, |p, cx| p.set_diff_mode(mode, cx));
+            },
+        ))
         .child(
             parts::secondary("diff-close", t!("关闭", "Close"), cx).on_click(cx.listener(
                 |p, _, _, cx| {
