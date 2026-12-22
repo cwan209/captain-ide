@@ -213,7 +213,13 @@ fn an_ended_run_shows_its_last_screen_and_exit_code(cx: &mut TestAppContext) {
     use captain_desktop::views::task::replay;
     let (win, pane) = open(cx, "");
     let keyframe = (b"\x1b[2J\x1b[Hall tests passed".to_vec(), 80, 24);
-    for ev in replay::events(Some(keyframe), b"\r\nbye".to_vec(), "exited", Some(3)) {
+    for ev in replay::events(
+        Some(keyframe),
+        b"\r\nbye".to_vec(),
+        "exited",
+        Some(3),
+        false,
+    ) {
         pane.update(cx, |p, cx| p.feed(ev, cx));
     }
     cx.run_until_parked();

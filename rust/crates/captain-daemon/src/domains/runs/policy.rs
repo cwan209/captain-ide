@@ -45,9 +45,13 @@ pub const DANGEROUS_BASH: &[&str] = &[
     "Bash(sh -s*)",
     "Bash(bash -s*)",
     "Bash(rm -rf /)",
-    "Bash(rm -rf /*)",
-    "Bash(rm -rf ~*)",
-    "Bash(rm -rf $HOME*)",
+    // Exact, never `/*` or `~*`: in a rule `*` matches the rest of any path, so those refused every
+    // cleanup of a cache without asking (Mac mini 12/22). The sandbox stops such a delete, and
+    // outside it the person sees the whole command on a card first.
+    "Bash(rm -rf ~)",
+    "Bash(rm -rf ~/)",
+    "Bash(rm -rf $HOME)",
+    "Bash(rm -rf $HOME/)",
     "Bash(security *)",
     "Bash(launchctl *)",
     "Bash(crontab *)",
@@ -255,6 +259,12 @@ mod tests {
         let deny = p.deny_rules.unwrap();
         assert!(deny.contains(&"Bash(git worktree *)".to_owned()));
         assert!(deny.contains(&"Bash(*--no-verify*)".to_owned()));
+        // A cache outside the worktree is the person's call, on a card.
+        let rm: Vec<_> = deny.iter().filter(|r| r.contains("rm -rf")).collect();
+        assert!(
+            !rm.is_empty() && rm.iter().all(|r| !r.contains('*')),
+            "{rm:?}"
+        );
         assert_eq!(p.sandbox_escape, Some(true));
         assert_eq!(p.allowed_tools.as_deref(), Some(&owned(WORKER_TOOLS)[..]));
         assert_eq!(

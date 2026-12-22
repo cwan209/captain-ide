@@ -6,10 +6,18 @@ use captain_adapters::Origin;
 use captain_core::domains::runs::RunListParams;
 use captain_core::domains::tasks::{TaskPatch, UpdateParams};
 use captain_core::{
-    AskKind, CreateAskParams, Run, RunRole, Task, TaskIntent, Verdict, VerdictResult, VerdictStage,
+    AskKind, CreateAskParams, Run, RunRole, RunState, Task, TaskIntent, Verdict, VerdictResult,
+    VerdictStage,
 };
 use captain_protocol::CaptainError;
 use std::collections::HashSet;
+
+/// Criteria met, as "2/3". A verdict that failed on the goal alone may count every criterion as
+/// met; "fail (3/3)" reads as a contradiction, so it has no score.
+fn score_of(v: &Verdict) -> Option<String> {
+    let (p, t) = (v.passed?, v.total?);
+    (v.result == VerdictResult::Pass || p < t).then(|| format!("{p}/{t}"))
+}
 
 impl Verify {
     /// A verifier changed the worktree it was judging: its verdict counts for nothing.
@@ -144,10 +152,7 @@ impl Verify {
                     .as_ref()
                     .and_then(|r| self.store.query(|c| c.run_get(r)).ok())
                     .map_or_else(|| "?".to_owned(), |r| r.run.model);
-                let score = match (v.passed, v.total) {
-                    (Some(p), Some(t)) => format!(" {p}/{t}"),
-                    _ => String::new(),
-                };
+                let score = score_of(v).map_or_else(String::new, |s| format!(" {s}"));
                 format!("- {model}: {}{score}: {}", v.result.as_str(), v.summary)
             })
             .collect::<Vec<_>>()
@@ -160,10 +165,7 @@ impl Verify {
         verdict: &Verdict,
         worker: Option<&Run>,
     ) -> Result<(), CaptainError> {
-        let score = match (verdict.passed, verdict.total) {
-            (Some(p), Some(t)) => format!(" ({p}/{t})"),
-            _ => String::new(),
-        };
+        let score = score_of(verdict).map_or_else(String::new, |s| format!(" ({s})"));
         let head = format!(
             "Verification of \"{}\" {}{score}",
             task.title,
@@ -227,6 +229,7 @@ impl Verify {
         match self.store.query(|c| c.run_get(run_id)) {
             // A judging leader leads on; only verifier sessions end with their verdict.
             Ok(r) if r.run.state.is_live() && r.run.role == RunRole::Verifier => {
+                self.wind_down(run_id).await;
                 let opts = StopOptions {
                     finished: true,
                     ..StopOptions::default()
@@ -256,5 +259,67 @@ impl Verify {
             .items
             .into_iter()
             .find(|r| r.role == RunRole::Worker))
+    }
+}
+
+/// How long a verifier may take to end its turn by itself after its verdict (usually ~1.5 s),
+/// then how long an interrupted one gets to report, in 100 ms polls.
+const SETTLE_POLLS: u32 = 20;
+const INTERRUPT_POLLS: u32 = 30;
+
+impl Verify {
+    fn working(&self, run_id: &str) -> bool {
+        self.store
+            .query(|c| c.run_get(run_id))
+            .is_ok_and(|g| g.run.state == RunState::Working)
+    }
+
+    /// A headless verifier reports its cost only in the result that ends its turn; a stop that
+    /// closes stdin and SIGTERMs it 5 s later loses that cost for good (Mac mini 12/22: a verifier
+    /// still writing after its verdict was killed and its run stayed at no cost). Let it end the
+    /// turn, else interrupt it, which ends the turn with the cost, as trials do.
+    async fn wind_down(&self, run_id: &str) {
+        for _ in 0..SETTLE_POLLS {
+            if !self.working(run_id) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        match self.rt.run_control().interrupt_run(run_id).await {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(err) => {
+                tracing::warn!(run = run_id, error = %err, "could not interrupt a verifier");
+                return;
+            }
+        }
+        for _ in 0..INTERRUPT_POLLS {
+            if !self.working(run_id) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Mac mini 12/22: a verdict that failed on the goal read "fail (3/3)".
+    #[test]
+    fn a_full_score_is_left_out_of_a_failed_check() {
+        let score = |result: &str, passed: i64| {
+            let v: Verdict = serde_json::from_value(json!({
+                "id": "v", "taskId": "t", "runId": null, "verifierRunId": null, "stage": "verifier",
+                "result": result, "summary": "s", "passed": passed, "total": 3, "createdAt": "a"
+            }))
+            .unwrap();
+            score_of(&v)
+        };
+        assert_eq!(score("pass", 3).as_deref(), Some("3/3"));
+        assert_eq!(score("partial", 2).as_deref(), Some("2/3"));
+        assert_eq!(score("fail", 3), None);
     }
 }

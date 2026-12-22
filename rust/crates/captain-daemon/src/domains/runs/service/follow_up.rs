@@ -16,6 +16,7 @@ use captain_core::{Run, RunRole, RunState, Task, TaskIntent, TaskPhase};
 use captain_protocol::{CaptainError, ErrorCode};
 
 use super::{Runs, conflict, lock, task_brief};
+use crate::domains::git::worktrees::CatchUp;
 use crate::run_control::{Resume, SendOutcome, StartRunRequest, StopOptions};
 
 /// An idle follow-up is ended after this long: the next message resumes it again.
@@ -55,6 +56,30 @@ fn note(task: &Task, role: RunRole, origin: Origin, text: &str) -> String {
     format!(
         "[captain] This task is open again (todo). If this session was read-only before, it no longer is. {job}\n\n{who} writes:\n{text}"
     )
+}
+
+/// What the agent is told about its branch, brought up to date before it works again.
+fn caught_up(up: &CatchUp, role: RunRole) -> String {
+    match up {
+        CatchUp::Merged(base) => format!(
+            "[captain] Other work landed on {base} since this task was done: Captain merged it into this branch."
+        ),
+        CatchUp::Conflicts(base, files) => {
+            let who = if role == RunRole::Leader {
+                "Give a subtask the job to run"
+            } else {
+                "Before anything else run"
+            };
+            let files = if files.is_empty() {
+                String::new()
+            } else {
+                format!(" (conflicts in {})", files.join(", "))
+            };
+            format!(
+                "[captain] Other work landed on {base} since this task was done, and it does not merge into this branch by itself{files}. {who} `git merge {base}`, keep both sides' work and commit: the branch cannot land otherwise."
+            )
+        }
+    }
 }
 
 /// The first message of a new session, when the old one cannot be resumed.
@@ -153,6 +178,15 @@ impl Runs {
         Ok(open.then_some(task))
     }
 
+    /// Best effort: the message goes out either way.
+    async fn catch_up(&self, task: &str) -> Option<CatchUp> {
+        let w = self.worktrees.as_ref()?;
+        w.catch_up(task).await.unwrap_or_else(|err| {
+            tracing::warn!(task, error = %err, "could not bring a reopened branch up to date");
+            None
+        })
+    }
+
     async fn revive(
         self: &Arc<Self>,
         prev: &Run,
@@ -167,7 +201,12 @@ impl Runs {
             )
             .with_hint("read its log in ~/.captain/logs, then `capi daemon restart`"));
         }
-        let note = note(task, prev.role, origin, text);
+        let mut note = note(task, prev.role, origin, text);
+        if !finished(task.intent)
+            && let Some(up) = self.catch_up(&task.id).await
+        {
+            note = format!("{}\n\n{note}", caught_up(&up, prev.role));
+        }
         let brief = fresh_brief(task, &note);
         let resumable = prev.session_ref.is_some()
             && Path::new(&prev.cwd).is_dir()

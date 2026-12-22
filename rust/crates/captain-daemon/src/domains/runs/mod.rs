@@ -314,6 +314,9 @@ impl RunsDomain {
         let Some(run) = &call.caller.run else {
             return Err(forbidden("run.signal is for agent runs only"));
         };
+        if let Some(reply) = self.runs.allow_unasked(&run.id, &p.event, &p.payload) {
+            return Ok(json!({ "reply": reply }));
+        }
         let events = self
             .runs
             .ingest_hook(&run.id, &p.event, p.payload, Some(p.at));

@@ -54,6 +54,11 @@ pub fn task_news(what: &str, intent: &str, actor: &str, by: &str) -> String {
             "Task {what} was paused by the person (blocked): its runs and its subtasks' stop and nothing in it starts until they set it back to todo. That is their choice: no reply needed, and do not ask them about it."
         );
     }
+    if intent == "blocked" && actor.starts_with("run:") {
+        return format!(
+            "Task {what} is now blocked (by {by}): it is not done. The person gets the worker's reason on a card in Needs you: do not ask them about it again."
+        );
+    }
     format!("Task {what} is now {intent} (by {by}).")
 }
 
@@ -90,6 +95,9 @@ mod tests {
         assert!(paused.contains("paused by the person"), "{paused}");
         assert!(paused.contains("no reply needed"));
         let agent = task_news("t_1 \"x\"", "blocked", "run:r_1", "run r_1");
-        assert_eq!(agent, "Task t_1 \"x\" is now blocked (by run r_1).");
+        assert!(agent.contains("is now blocked (by run r_1): it is not done"));
+        assert!(agent.contains("do not ask them about it again"));
+        let done = task_news("t_1 \"x\"", "done", "run:r_1", "run r_1");
+        assert_eq!(done, "Task t_1 \"x\" is now done (by run r_1).");
     }
 }

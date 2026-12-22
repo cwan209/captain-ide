@@ -454,11 +454,11 @@ impl Render for DetailPanel {
             h_flex()
                 .gap_1()
                 // The verdict badge under it carries its own mark: two ✓ stacked read twice.
-                .children(x.evidence.is_none().then(|| {
-                    div()
-                        .text_color(x.status.tone().hsla(cx))
-                        .child(x.status.shape())
-                }))
+                .children(
+                    x.evidence
+                        .is_none()
+                        .then(|| crate::views::status_mark::mark(x.status, cx)),
+                )
                 .child(
                     self.with_menu(
                         div()

@@ -16,7 +16,7 @@ use serde_json::json;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::bubbles;
+use super::bubbles::{self, Thinking};
 use super::chat::{self, Line, Sent, Who};
 use super::recall::{self, OnRecall};
 use super::rich;
@@ -46,6 +46,9 @@ pub struct CaptainPanel {
     chat: Vec<(Line, Entity<TextViewState>)>,
     /// The store's count of Captain events the conversation was last read at.
     chat_at: Option<u64>,
+    /// The news count a `captain.history` read on its way was asked at; news meanwhile is read
+    /// again after it (#844).
+    chat_reading: Option<u64>,
     scroll: ScrollHandle,
     /// Keep the newest message in view; off once the person scrolls up to read, and a reply
     /// arriving then does not yank them down. Their own send or scrolling back down turns it on.
@@ -55,6 +58,10 @@ pub struct CaptainPanel {
     notice: Option<(String, bool)>,
     /// When the person last sent a message that Captain has not yet reported working on.
     sent_at: Option<Instant>,
+    /// Since when Captain has been working, as far as this panel saw it.
+    busy_since: Option<Instant>,
+    /// The last thing Captain did in the turn it is in.
+    step: Option<String>,
     /// The command the person last ran from a ▶ in the conversation.
     run: Option<Run>,
     on_run: OnRun,
@@ -120,11 +127,14 @@ impl CaptainPanel {
             terminal: false,
             chat: Vec::new(),
             chat_at: None,
+            chat_reading: None,
             scroll: ScrollHandle::new(),
             follow: true,
             pending: None,
             notice: None,
             sent_at: None,
+            busy_since: None,
+            step: None,
             run: None,
             on_run,
             on_recall,
@@ -152,16 +162,31 @@ impl CaptainPanel {
             return;
         }
         self.chat_at = Some(at);
+        // One read at a time: two in flight could land out of order, and an older page without
+        // Captain's newest reply then replaced the newer one until the next news (#844). A read
+        // that ends sees `chat_at` moved and reads again.
+        if self.chat_reading.is_some() {
+            return;
+        }
+        self.chat_reading = Some(at);
         let params = json!({"limit": 100});
         let task =
             self.store
                 .read(cx)
                 .call("captain.history", &params, &CallOptions::default(), cx);
         cx.spawn(async move |this, cx| {
-            // A failed read keeps the last conversation: the terminal view has it all anyway.
-            let Ok(page) = task.await else { return };
+            let reply = task.await;
             let _ = this.update(cx, |this, cx| {
+                this.chat_reading = None;
+                // News arrived during the read: this page may predate it.
+                if this.chat_at != Some(at) {
+                    this.chat_at = None;
+                    this.sync_chat(cx);
+                }
+                // A failed read keeps the last conversation: the terminal view has it all anyway.
+                let Ok(page) = reply else { return };
                 let before = this.chat.len();
+                this.step = chat::last_step(&page);
                 let mut old = std::mem::take(&mut this.chat).into_iter();
                 let mut pending = this.pending.take();
                 // Unchanged messages keep their laid-out Markdown: new states start empty, and a
@@ -198,8 +223,38 @@ impl CaptainPanel {
         chat::thinking(self.store.read(cx).data(), just_sent)
     }
 
+    /// Starts and stops the clock in Captain's empty bubble; it ticks only while Captain works.
+    fn sync_clock(&mut self, cx: &mut Context<Self>) {
+        if !self.thinking(cx) {
+            self.busy_since = None;
+            return;
+        }
+        if self.busy_since.is_some() {
+            return;
+        }
+        let since = Instant::now();
+        self.busy_since = Some(since);
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let ticking = this.update(cx, |this, cx| {
+                    cx.notify();
+                    this.busy_since == Some(since)
+                });
+                if !matches!(ticking, Ok(true)) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
     fn chat_view(&self, empty: String, cx: &Context<Self>) -> AnyElement {
-        let thinking = self.thinking(cx);
+        let thinking = self.busy_since.map(|at| Thinking {
+            text: chat::thinking_text(at.elapsed()),
+            step: self.step.clone(),
+            hint: chat::thinking_hint(at.elapsed()),
+        });
         let shown: Vec<&(Line, Entity<TextViewState>)> =
             self.chat.iter().chain(self.pending.iter()).collect();
         if shown.is_empty() {
@@ -222,12 +277,12 @@ impl CaptainPanel {
         let bubbles = {
             let lines: Vec<&Line> = shown.iter().map(|(l, _)| l).collect();
             let back = recall::Recall {
-                at: chat::recallable(&lines, thinking),
+                at: chat::recallable(&lines, thinking.is_some()),
                 shown: &lines,
                 busy: self.recalling.is_some(),
                 on: &self.on_recall,
             };
-            bubbles::conversation(&shown, thinking, &back, &self.on_run, cx)
+            bubbles::conversation(&shown, thinking.as_ref(), &back, &self.on_run, cx)
         };
         v_flex()
             .id("captain-chat")
@@ -480,6 +535,7 @@ fn heading(state: State, held: bool) -> String {
 
 impl Render for CaptainPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_clock(cx);
         if self.follow && !self.terminal {
             // Each frame, with this frame's layout: Markdown grows after it first lays out.
             self.scroll.scroll_to_bottom();

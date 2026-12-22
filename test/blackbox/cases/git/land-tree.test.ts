@@ -63,6 +63,41 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       expect(asks.filter((a) => a.body.includes('no PR host'))).toEqual([]);
     });
 
+    // Luke 12/21: a message with 重新打开并发送 has a finished task's agent change more. Main had moved
+    // on, so the second landing was refused and the change stayed on its branch (Mac mini 12/22).
+    test('reopened after other work landed: its branch catches up and lands again', async () => {
+      const w = await world({
+        ...opts,
+        agents: { worker: 'commit-more', verifier: 'verify-pass' },
+      });
+      const first = await finish(w, 'First');
+      const landed = async (t: Task, n: number) =>
+        (await notes(w, t.id)).filter((x) => x.includes('merged captain/')).length === n;
+      await until('the first landing', () => landed(first, 1));
+      const second = await finish(w, 'Second');
+      await until('the second landing', () => landed(second, 1));
+
+      const [run] = (await w.capJson<{ items: Run[] }>`run list --limit 200`).items.filter(
+        (r) => r.taskId === first.id && r.role === 'worker',
+      );
+      const { task } = await w.capJson<{ task: Task }>`task get ${first.id}`;
+      await w.capJson`task set ${first.id} --intent todo --expect-version ${task.version}`;
+      await w.capJson`run send ${run?.id ?? ''} --text ${'one more'}`;
+      await until('it to land again', () => landed(first, 2));
+      expect(sha(w.repo, 'main')).toBe(sha(w.repo, `captain/${first.id}`));
+      const files = execFileSync('git', ['ls-tree', '--name-only', 'main'], {
+        cwd: w.repo,
+        encoding: 'utf8',
+      });
+      expect(files).toContain(`${second.id}.txt`);
+      const log = execFileSync('git', ['log', '--format=%s', 'main'], {
+        cwd: w.repo,
+        encoding: 'utf8',
+      });
+      expect(log.split('\n').filter((l) => l === `work on ${first.id}`)).toHaveLength(2);
+      expect((await w.capJson<{ items: Ask[] }>`ask list --state open`).items).toEqual([]);
+    });
+
     test('uncommitted changes in the main checkout: main untouched, the person is asked', async () => {
       const w = await world(opts);
       const before = sha(w.repo, 'main');

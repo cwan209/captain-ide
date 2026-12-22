@@ -1,0 +1,8 @@
+# A worker whose task needs something it may not do: sets the task blocked and says why.
+- sh: |
+    set -e
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    TASK=$(capi whoami --json | $J data.taskId)
+    VERSION=$(capi task get "$TASK" --json | $J data.task.version)
+    capi task set "$TASK" --intent blocked --expect-version "$VERSION" --json
+- stop: 'You denied the cache clean, so nothing was freed.'
