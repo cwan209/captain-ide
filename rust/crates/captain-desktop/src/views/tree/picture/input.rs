@@ -88,6 +88,7 @@ impl TreeView {
     fn pan(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
         let scene = self.scene();
         self.camera.pan(dx, dy, &scene);
+        self.direct = true;
         cx.notify();
     }
 
@@ -103,6 +104,7 @@ impl TreeView {
                 f32::from(ev.position.y) - o.y,
             );
             self.zoom(if dy > 0. { NOTCH } else { 1. / NOTCH }, Some(at), cx);
+            self.direct = true;
         }
         cx.stop_propagation();
     }

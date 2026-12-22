@@ -110,6 +110,13 @@ pub fn glide<T: SpringTarget>(
     spring(id.into(), to, GLIDE, window, cx)
 }
 
+/// Puts the value `id` at `at` without any travel; the next [`glide`] or [`fill`] of the same `id`
+/// starts there. For what the pointer moves itself, which must not lag behind it, and for
+/// something new that comes out of something else.
+pub fn place(id: impl Into<ElementId>, at: f32, window: &mut Window, cx: &mut App) -> f32 {
+    spring(id.into(), at, GLIDE.with_travel(false), window, cx)
+}
+
 /// [`glide`] for a share of a whole, 0 to 1: how far a bar is filled now.
 pub fn fill(id: impl Into<ElementId>, to: f32, window: &mut Window, cx: &mut App) -> f32 {
     spring(id.into(), to.clamp(0., 1.), FILL, window, cx)

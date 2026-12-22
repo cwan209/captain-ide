@@ -7,12 +7,13 @@
 //! the next card, `F` or a double-click beside the cards shows everything, `+`/`-` zoom.
 
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Entity, FocusHandle, Focusable, Global, MouseButton, Pixels, Point, Subscription,
+    App, Context, Entity, FocusHandle, Focusable, Global, Pixels, Point, Subscription,
     TestSupportExt as _, Window, div,
 };
 
@@ -28,16 +29,21 @@ use crate::t;
 use crate::ui::tone::Tone;
 use crate::views::asks::view::Cards;
 use crate::views::sidebar::menu::Say;
+use crate::views::status::Status;
 use crate::views::task::detail_view::DetailPanel;
 
 mod input;
 mod overlay;
+mod scene;
 
 /// The task that was last asked for and whose tree has not shown it yet.
 #[derive(Default)]
 struct Wanted(Option<String>);
 
 impl Global for Wanted {}
+
+/// How long the dot of a finished task runs.
+const RUN: Duration = Duration::from_millis(700);
 
 /// What is drawn for the current data, worked out once per change and not once per frame.
 struct Picture {
@@ -53,6 +59,12 @@ struct Drag {
     moved: bool,
 }
 
+/// A task that just got done: a dot runs from it along its lines.
+struct Dot {
+    from: String,
+    key: usize,
+}
+
 pub struct TreeView {
     data: Data,
     root: String,
@@ -61,7 +73,14 @@ pub struct TreeView {
     /// The opened task the camera aims at; the whole tree when none.
     looking: Option<String>,
     camera: Camera,
+    /// The next frame shows a move of the pointer itself, so the camera may not lag behind it.
+    direct: bool,
+    hover: Option<String>,
     picture: Option<Rc<Picture>>,
+    /// Where each box was last drawn: what opens comes out of there.
+    drawn: HashMap<String, Rect>,
+    dots: Vec<Dot>,
+    dots_made: usize,
     drag: Option<Drag>,
     focus: FocusHandle,
     /// The picture's place in the window at the last paint.
@@ -112,7 +131,12 @@ impl TreeView {
             selected: None,
             looking: None,
             camera: Camera::default(),
+            direct: false,
+            hover: None,
             picture: None,
+            drawn: HashMap::new(),
+            dots: Vec::new(),
+            dots_made: 0,
             drag: None,
             focus: cx.focus_handle(),
             area: Rc::new(Cell::new(Rect::default())),
@@ -135,14 +159,37 @@ impl TreeView {
 
     /// New data from the store. What the person chose and opened stays while its task is there.
     fn set_data(&mut self, data: Data, cx: &mut Context<Self>) {
-        self.picture = None;
+        let before = self.picture.take();
         let gone = |id: &String| data.node(id).is_none();
         self.opened.retain(|id| !gone(id));
         self.looking.take_if(|id| gone(id));
         self.data = data;
+        let now = self.picture();
+        for item in before.iter().flat_map(|p| &p.items) {
+            let done = |i: &&Item| i.id == item.id && i.status == Status::Done;
+            if item.status != Status::Done && now.items.iter().any(|i| done(&i)) {
+                self.run_dot(item.id.clone(), cx);
+            }
+        }
         let chosen = self.selected.take();
         self.choose(chosen.filter(|id| self.data.node(id).is_some()), cx);
         cx.notify();
+    }
+
+    fn run_dot(&mut self, from: String, cx: &mut Context<Self>) {
+        self.dots_made += 1;
+        let key = self.dots_made;
+        self.dots.push(Dot { from, key });
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(RUN + Duration::from_millis(100))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.dots.retain(|d| d.key != key);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Items and places for the data, what is open and the area's width.
@@ -297,7 +344,7 @@ impl Picture {
 }
 
 impl Render for TreeView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.picture();
         let empty = p.items.is_empty();
         let picture = if empty {
@@ -307,15 +354,7 @@ impl Render for TreeView {
                 .child(t!("这里还没有任务", "No tasks here yet"))
                 .into_any_element()
         } else {
-            div()
-                .id("tree-canvas")
-                .test_support()
-                .size_full()
-                .on_scroll(cx.listener(Self::wheel))
-                .on_mouse_down(MouseButton::Left, cx.listener(Self::drag_start))
-                .on_mouse_move(cx.listener(Self::drag_move))
-                .on_click(cx.listener(Self::click_beside))
-                .into_any_element()
+            self.draw(&p, window, cx).into_any_element()
         };
         div()
             .id("tree")
