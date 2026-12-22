@@ -600,6 +600,15 @@ impl RunControl for RunsDomain {
         Box::pin(self.runs.start_again_after_trust(run_id))
     }
 
+    fn model_chosen<'a>(
+        &'a self,
+        run_id: &'a str,
+        model: &'a str,
+        actor: &'a str,
+    ) -> BoxFuture<'a, Result<(), CaptainError>> {
+        Box::pin(self.runs.start_on_model(run_id, model, actor))
+    }
+
     fn network_decided<'a>(&'a self, ask: &'a captain_core::Ask) -> BoxFuture<'a, ()> {
         Box::pin(self.runs.on_network_decided(ask))
     }
