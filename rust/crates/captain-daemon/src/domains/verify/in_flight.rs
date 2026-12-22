@@ -26,6 +26,10 @@ pub struct Saved {
     /// The worktree's state when they started (see `Worktrees::state_of`).
     #[serde(default)]
     pub before: Option<String>,
+    /// The event log's head when the task was handed over: a status change after it withdraws the
+    /// check. None in a file an older daemon wrote.
+    #[serde(default)]
+    pub since: Option<i64>,
 }
 
 #[derive(Debug)]
@@ -143,6 +147,7 @@ mod tests {
                 models: vec!["haiku".into()],
                 runs: vec![],
                 before: Some("abc".into()),
+                since: Some(7),
             },
         );
         f.add_run("t1", 3, "r_1");
