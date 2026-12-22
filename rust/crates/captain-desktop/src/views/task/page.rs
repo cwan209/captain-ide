@@ -44,6 +44,7 @@ use crate::term::source::Source;
 use crate::term::splits::TermSplits;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::views::asks::view::Cards;
 use crate::views::code::view::CodeView;
 use crate::views::plan::PlanPage;
 use crate::views::report::page::ReportTab;
@@ -113,6 +114,8 @@ pub struct TaskPage {
     /// The right column's saved width when the page opened ([`side_width`]).
     side: f32,
     links: Entity<LinksPanel>,
+    /// What this task and those under it wait on the person for.
+    asks: Entity<Cards>,
     pane: Option<Pane>,
     input: Entity<TermInput>,
     notice: Option<(SharedString, Tone)>,
@@ -179,6 +182,7 @@ impl TaskPage {
             detail,
             side,
             links,
+            asks: cx.new(|cx| Cards::new(Some(id.to_owned()), cx)),
             pane: None,
             input,
             notice: None,
@@ -712,7 +716,8 @@ impl TaskPage {
                     .child(title),
             )
             .children(review_bar)
-            .child(div().flex_1().child(term))
+            .children(Cards::section(&self.asks, cx))
+            .child(div().flex_1().min_h_0().child(term))
             .children(
                 self.talk(cx)
                     .map(|t| talk_view::view(t, &self.input, &cx.entity(), cx)),
