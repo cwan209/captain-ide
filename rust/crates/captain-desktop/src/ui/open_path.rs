@@ -1,18 +1,20 @@
 //! Opens what a click on text means (`ui::paths`): an address in the browser, a file in the
 //! person's editor (`captain_client::editor`), at its line and in its project's window.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use captain_client::Env;
 use captain_client::editor::{self, Target as Code};
+use captain_client::{CallOptions, Env};
 use gpui_kit::{App, AppContext as _, Global, Task};
+use serde_json::json;
 
 use super::launch::{Job, Launcher, launcher};
-use super::paths::{Found, PathRef, Target, resolve};
+use super::paths::{Found, Made, PathRef, Target, path, resolve};
 use super::tone::Tone;
 use crate::app::nav;
-use crate::views::task::editor::{no_editor, shown_name};
+use crate::views::problem;
+use crate::views::task::editor::{Dir, no_editor, shown_name};
 use crate::{t, tf};
 
 /// What starts the editor, replaced in tests: they must not open one on the machine they run on.
@@ -73,18 +75,50 @@ pub fn open(target: Target, roots: Vec<PathBuf>, cx: &App) -> Task<Option<(Strin
     })
 }
 
-/// Opens what a task made, by its full path. The path came from an agent, so it never goes to the
-/// system's default app, which would run a script: a file opens in the editor, a folder in Finder.
-pub fn open_made(path: &str, cx: &App) -> Task<Option<(String, Tone)>> {
-    if Path::new(path).is_dir() {
-        cx.reveal_path(Path::new(path));
+/// Opens what a task made. The path came from an agent, so it never goes to the system's default
+/// app, which would run a script: a file opens in the editor, a folder in Finder.
+pub fn open_made(made: &Made, cx: &mut App) -> Task<Option<(String, Tone)>> {
+    if made.path.starts_with(['/', '~']) {
+        return open_in(&made.path, None, cx);
+    }
+    // Only the daemon knows where the task works, or worked before its worktree was cleaned up.
+    let params = json!({"taskId": made.task_id});
+    let asked = nav::store(cx).update(cx, |s, cx| {
+        s.call("code.dir", &params, &CallOptions::default(), cx)
+    });
+    let name = made.path.clone();
+    cx.spawn(
+        async move |cx| match asked.await.map(serde_json::from_value) {
+            Ok(Ok(Dir { path, .. })) => {
+                let root = PathBuf::from(path);
+                cx.update(|cx| open_in(&name, Some(root), cx)).await
+            }
+            Ok(Err(e)) => Some((format!("code.dir: {e}"), Tone::NeedsYou)),
+            Err(e) => Some((
+                tf!(
+                    "打不开 {name}：{}",
+                    "Can't open {name}: {}",
+                    problem::reason(&e)
+                ),
+                Tone::NeedsYou,
+            )),
+        },
+    )
+}
+
+fn open_in(name: &str, root: Option<PathBuf>, cx: &App) -> Task<Option<(String, Tone)>> {
+    let full = root.as_ref().map_or_else(|| name.into(), |r| r.join(name));
+    if full.is_dir() {
+        cx.reveal_path(&full);
         return Task::ready(None);
     }
-    let file = PathRef {
-        path: path.to_owned(),
+    let whole = PathRef {
+        path: name.to_owned(),
         line: None,
     };
-    open(Target::File(vec![file]), Vec::new(), cx)
+    // `test/out.log:12` when no file has that very name.
+    let refs = [Some(whole), path(name)].into_iter().flatten().collect();
+    open(Target::File(refs), root.into_iter().collect(), cx)
 }
 
 fn missing(refs: &[PathRef]) -> String {

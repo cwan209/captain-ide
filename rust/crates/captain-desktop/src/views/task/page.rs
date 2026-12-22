@@ -427,8 +427,8 @@ impl TaskPage {
                 cx,
             ),
             LinkEvent::Task(id) => nav::go(Route::task(id.clone()), cx),
-            LinkEvent::File(path) => {
-                let opened = open_path::open_made(path, cx);
+            LinkEvent::File(made) => {
+                let opened = open_path::open_made(made, cx);
                 cx.spawn(async move |this, cx| {
                     if let Some((text, tone)) = opened.await {
                         let _ = this.update(cx, |p, cx| p.say(text, tone == Tone::NeedsYou, cx));
