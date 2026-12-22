@@ -623,6 +623,16 @@ async fn proxy_passes_lifecycle_listing_notifications_and_answers() {
         let (status, _, up) = through(&t, port, body).await;
         assert_eq!((status, up), (200, 1), "{body}");
     }
+    // Known notifications by their whole name only.
+    for name in [
+        "notifications/other",
+        "notifications/../tools/call",
+        "notifications/",
+    ] {
+        let body = json!({"jsonrpc": "2.0", "method": name, "params": {"name": "send"}});
+        let (_, _, up) = through(&t, port, &body.to_string()).await;
+        assert_eq!(up, 0, "{name}");
+    }
     // No tool that writes is approved by default.
     let (_, v, up) = through(
         &t,
