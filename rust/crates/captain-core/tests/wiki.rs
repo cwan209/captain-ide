@@ -298,7 +298,10 @@ fn the_persons_answer_to_a_question_becomes_a_decision() {
     let shown = c.wiki_show(&wid).unwrap();
     assert_eq!(shown.page.kind, "decision");
     assert_eq!(shown.page.author, "user");
-    assert_eq!(shown.page.title, "Postgres or SQLite for the cache?");
+    assert_eq!(
+        shown.page.title,
+        "Postgres or SQLite for the cache? · SQLite: one less service"
+    );
     assert!(shown.page.body.contains("SQLite: one less service"));
     // Read by people: no run or ask ids.
     assert!(shown.page.body.starts_with("**问题**"));

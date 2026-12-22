@@ -13,6 +13,8 @@ pub enum Status {
     Idle,
     Verifying,
     PlanCheck,
+    /// A draft whose plan is being written right now.
+    Planning,
     Failed,
     Blocked,
     Draft,
@@ -53,10 +55,16 @@ impl Status {
         }
         match n.display_state.as_str() {
             // A parent's leader idles while its children work, so only a leaf counts as idle.
-            "running" if n.child_count == 0 && d.run_of(n).is_some_and(|r| r.state == "idle") => {
+            // A message from Claude's queue starts a turn with the run still `idle`.
+            "running"
+                if n.child_count == 0
+                    && d.run_of(n)
+                        .is_some_and(|r| r.state == "idle" && !r.reports_working()) =>
+            {
                 Self::Idle
             }
             "running" => Self::Running,
+            "draft" if d.run_of(n).is_some_and(|r| live(r) && r.at_work()) => Self::Planning,
             "draft" => Self::Draft,
             "failed" => Self::Failed,
             "blocked" => Self::Blocked,
@@ -88,6 +96,7 @@ impl Status {
             Self::Idle => "◐",
             Self::Verifying => "◎",
             Self::PlanCheck => "◈",
+            Self::Planning => "◍",
             Self::Failed => "✕",
             Self::Blocked => "◷",
             Self::Draft => "◌",
@@ -109,6 +118,7 @@ impl Status {
             Self::Idle => t!("空闲", "Idle"),
             Self::Verifying => t!("验收中", "Verifying"),
             Self::PlanCheck => t!("计划检查中", "Checking plan"),
+            Self::Planning => t!("写计划中", "Writing plan"),
             Self::Failed => t!("失败", "Failed"),
             Self::Blocked => t!("等待中", "Waiting"),
             Self::Draft => t!("草稿", "Draft"),

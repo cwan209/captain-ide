@@ -85,7 +85,7 @@ impl Kind {
             Self::Note => t!("重启后接着跑了", "Resumed after restart"),
             Self::Question => t!("问你", "Asks you"),
             Self::Blocked => t!("任务没完成", "Not done"),
-            Self::Handover => t!("worker 没交接", "Worker didn't hand over"),
+            Self::Handover => t!("agent 停下来了", "The agent stopped"),
         }
     }
 }
@@ -517,14 +517,21 @@ fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
             .into_iter()
             .chain([answer, dismiss(t!("不处理", "Dismiss"))])
             .collect(),
-        Kind::Interrupted => vec![
-            dismiss(t!("知道了", "Got it")),
-            button(
-                'a',
-                t!("给它留话", "Leave it a note"),
-                Act::Text(TextKind::Answer),
-            ),
-        ],
+        Kind::Interrupted => node
+            .map(|n| {
+                let open = t!("打开任务", "Open task");
+                button('o', open, Act::OpenTask(n.id.clone()))
+            })
+            .into_iter()
+            .chain([
+                dismiss(t!("知道了", "Got it")),
+                button(
+                    'a',
+                    t!("给它留话", "Leave it a note"),
+                    Act::Text(TextKind::Answer),
+                ),
+            ])
+            .collect(),
         Kind::Note => vec![dismiss(t!("知道了", "Got it"))],
         Kind::Blocked | Kind::Handover => {
             handover_buttons(a, node, dismiss(t!("不处理", "Dismiss")))
@@ -679,7 +686,7 @@ fn handover_buttons(a: &Ask, node: Option<&Node>, dismiss: Button) -> Vec<Button
             Act::Call(Send {
                 // Two presses (or a click) are the person's confirmation, as with the task
                 // menu's stop: the daemon refuses an unconfirmed run.stop (#648).
-                label: t!("停止 worker", "Stop worker").into(),
+                label: t!("停止 agent", "Stop agent").into(),
                 call: Call::new("run.stop", json!({"id": r})).confirmed(),
                 after: Some(Call::new("ask.dismiss", json!({"id": a.id}))),
             }),

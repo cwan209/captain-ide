@@ -44,6 +44,8 @@ pub struct Cards {
     store: Entity<Store>,
     /// Show only the asks of this task and the tasks under it, on that task's page.
     under: Option<String>,
+    /// The daemon answered when the store last changed.
+    connected: bool,
     /// Only the questions about the whole tree `under` is in, beside its plan.
     questions: bool,
     typing: Option<Typing>,
@@ -63,10 +65,21 @@ pub struct Cards {
 impl Cards {
     pub fn new(under: Option<String>, cx: &mut Context<Self>) -> Self {
         let store = nav::store(cx);
-        let subs = vec![cx.observe(&store, |_, _, cx| cx.notify())];
+        let subs = vec![cx.observe(&store, |this, store, cx| {
+            // "Not connected" says nothing once the daemon is back (Mac mini 12/22: it still hung
+            // under the next card two minutes later).
+            let connected = store.read(cx).data().connected;
+            if connected && !std::mem::replace(&mut this.connected, connected) {
+                this.notice = None;
+            }
+            this.connected = connected;
+            cx.notify();
+        })];
+        let connected = store.read(cx).data().connected;
         Self {
             store,
             under,
+            connected,
             questions: false,
             typing: None,
             notice: None,

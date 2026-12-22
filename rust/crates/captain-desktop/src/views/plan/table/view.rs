@@ -199,7 +199,7 @@ impl TaskTable {
                 t!("任务 · 下面是验收条", "Task · done-when below"),
             ))
             .child(cell(SIZE_W, t!("大小", "Size")))
-            .child(cell(MODEL_W, t!("模型 · 强度", "Model · effort")))
+            .child(cell(MODEL_W, t!("模型 · 思考力度", "Model · effort")))
             .child(cell(WAITS_W, t!("等这些做完", "Waits for")))
             .child(div().flex_1())
             .child(cell(TALK_W, "💬"))

@@ -101,7 +101,7 @@ fn planning_line(secs: Option<u64>, status: Option<&str>) -> String {
         _ => "",
     };
     tf!(
-        "leader 正在写计划{}。{}写好后子任务会出现在侧栏，到「计划」页审阅、批准后才运行。",
+        "负责人正在写计划{}。{}写好后子任务会出现在侧栏，到「计划」页审阅、批准后才运行。",
         "The leader is writing the plan{}. {}The subtasks show in the sidebar when it's done; review and approve it on the Plan page before anything runs.",
         since,
         doing
@@ -140,7 +140,7 @@ pub fn plan_request(root: &Node) -> Call {
         "run.start",
         json!({"taskId": root.id, "role": "leader"}),
         t!(
-            "leader 已开始写计划：写好后在「计划」页和「等你」里审",
+            "负责人已开始写计划：写好后在「计划」页和「等你」里审",
             "The leader is writing the plan: review it on the Plan page and in Needs you when it's done"
         ),
     )
@@ -220,7 +220,7 @@ pub fn view(
                     )
                     .to_string(),
                     Some(
-                        parts::primary("task-plan-ask", t!("让 leader 做计划", "Have the leader plan it"))
+                        parts::primary("task-plan-ask", t!("让负责人做计划", "Have the leader plan it"))
                             .on_click(move |_, _, cx| on_plan(cx)),
                     ),
                 ),

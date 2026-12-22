@@ -292,10 +292,21 @@ pub(crate) fn record_decision(tx: &mut Tx<'_>, ask: &Ask, answer: &str) -> Resul
         .lines()
         .find(|l| !l.trim().is_empty())
         .unwrap_or("Decision");
-    let mut title: String = first.trim().chars().take(80).collect();
-    if first.trim().chars().count() > 80 {
-        title.push('…');
-    }
+    // Lists show titles alone: a question without its answer says nothing was decided (Mac mini
+    // 12/22).
+    let cut = |s: &str, max: usize| {
+        let s = s.trim();
+        let mut out: String = s.chars().take(max).collect();
+        if s.chars().count() > max {
+            out.push('…');
+        }
+        out
+    };
+    let said = answer.lines().find(|l| !l.trim().is_empty());
+    let title = match said {
+        Some(a) => format!("{} · {}", cut(first, 80), cut(a, 40)),
+        None => cut(first, 80),
+    };
     // The task may be gone by now (an ask outlives a deleted task only as history, but be safe).
     let task_id = ask.task_id.clone().filter(|t| {
         crate::domains::tasks::find_task(tx.conn, t)

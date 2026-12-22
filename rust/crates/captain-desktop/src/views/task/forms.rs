@@ -136,7 +136,7 @@ pub fn edit_problem(e: &Edit) -> Option<&'static str> {
     let effort = e.effort.trim();
     if !effort.is_empty() && !EFFORTS.contains(&effort) {
         return Some(t!(
-            "effort 只能是 low / medium / high / xhigh / max，或留空用默认",
+            "思考力度只能是 low / medium / high / xhigh / max，或留空用默认",
             "effort must be low / medium / high / xhigh / max, or empty for the default"
         ));
     }

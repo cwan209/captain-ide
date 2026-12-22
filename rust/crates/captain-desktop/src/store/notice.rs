@@ -87,7 +87,10 @@ mod tests {
         ));
         assert_eq!(s, "未连接：Captain 后台没在运行");
         assert!(d.is_some_and(|d| d.contains("ENOENT")));
-        assert_eq!(offline(Some("正在启动 captaind…")).0, "正在启动 captaind…");
+        assert_eq!(
+            offline(Some("正在启动 Captain 后台…")).0,
+            "正在启动 Captain 后台…"
+        );
         assert_eq!(
             offline(Some(
                 "capi daemon start 失败：Bootstrap failed（captaind is not running …）"

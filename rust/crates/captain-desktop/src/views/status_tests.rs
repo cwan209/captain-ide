@@ -68,11 +68,41 @@ fn asks_win_then_options_then_verifiers_then_idle_leaves() {
 }
 
 #[test]
+fn an_agent_at_work_never_reads_idle_or_draft() {
+    let draft = node("d", "draft", 0);
+    let leaf = node("leaf", "running", 0);
+    let mut d = Data {
+        nodes: vec![draft.clone(), leaf.clone()],
+        ..Data::default()
+    };
+    d.runs.extend([
+        run("r_d", "d", "leader", "idle"),
+        run("r_leaf", "leaf", "worker", "idle"),
+    ]);
+    assert_eq!(Status::of(&d, &draft), Status::Draft);
+    assert_eq!(Status::of(&d, &leaf), Status::Idle);
+    for r in d.runs.values_mut() {
+        r.agent_status = Some("working".into());
+    }
+    assert_eq!(Status::of(&d, &draft), Status::Planning);
+    assert_eq!(Status::of(&d, &leaf), Status::Running);
+    if let Some(r) = d.runs.get_mut("r_d") {
+        (r.state, r.agent_status) = ("working".into(), None);
+    }
+    assert_eq!(Status::of(&d, &draft), Status::Planning);
+    // It handed the plan in and stopped.
+    if let Some(r) = d.runs.get_mut("r_d") {
+        r.agent_status = Some("done".into());
+    }
+    assert_eq!(Status::of(&d, &draft), Status::Draft);
+}
+
+#[test]
 fn only_needs_you_is_red_and_only_done_is_green() {
     use Status::*;
     let all = [
-        NeedsYou, Running, Idle, Verifying, PlanCheck, Failed, Blocked, Draft, Todo, Done,
-        Cancelled, Option, Archived,
+        NeedsYou, Running, Idle, Verifying, PlanCheck, Planning, Failed, Blocked, Draft, Todo,
+        Done, Cancelled, Option, Archived,
     ];
     for s in all {
         let want = match s {

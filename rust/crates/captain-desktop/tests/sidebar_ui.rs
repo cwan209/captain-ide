@@ -89,7 +89,7 @@ fn a_task_right_click_runs_the_shared_task_menu(cx: &mut TestAppContext) {
     // The form opens right here (#670), not only the task's page.
     app.window(cx, |w, cx| w.right_click("task-t_b", cx));
     app.window(cx, |w, cx| {
-        support::click_label(w, "编辑标题、brief、验收、模型…", cx);
+        support::click_label(w, "编辑标题、说明、完成条件、模型…", cx);
     });
     app.window(cx, |w, _| assert!(w.try_find("form-ok").is_some()));
 }

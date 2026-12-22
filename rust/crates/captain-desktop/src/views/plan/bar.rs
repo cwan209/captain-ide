@@ -33,6 +33,50 @@ impl PlanPage {
         })
     }
 
+    /// Its writer is at work with a comment of the person's unanswered: about 20 seconds passed
+    /// after sending one with nothing on the page moving (Mac mini 12/22).
+    fn answering(&self, cx: &Context<Self>) -> Option<String> {
+        let waits = self
+            .data
+            .threads
+            .iter()
+            .any(|t| !t.resolved() && t.comments.last().is_some_and(|c| c.author == "user"));
+        if !waits {
+            return None;
+        }
+        let d = self.store.read(cx).data();
+        let root = d.node(&self.data.root_id)?;
+        let leader = root
+            .leader_run_id
+            .as_ref()
+            .and_then(|id| d.runs.get(id))
+            .is_some_and(|r| r.ended_at.is_none() && r.at_work());
+        if leader {
+            return Some(
+                t!(
+                    "负责人正在处理你的评论，等它停下来再批准",
+                    "The leader is working on your comments; approve once it stops"
+                )
+                .to_owned(),
+            );
+        }
+        Some(
+            if crate::views::captain::chat::reports_working(d) {
+                t!(
+                    "Captain 正在工作，会处理你的评论",
+                    "Captain is at work and will take up your comments"
+                )
+            } else {
+                // The daemon gathers comments for 8 seconds before it hands them over.
+                t!(
+                    "你的评论还没有回复；发出几秒后会一起交给写计划的 agent",
+                    "No reply to your comments yet; they go to the plan's writer together after a few seconds"
+                )
+            }
+            .to_owned(),
+        )
+    }
+
     /// Its leader is still changing the plan: right after an answer the bar offered the old plan for
     /// approval, with no word of the change under way (Mac mini 12/22).
     fn reworking(&self, cx: &Context<Self>) -> bool {
@@ -40,7 +84,7 @@ impl PlanPage {
         self.data.root().is_some_and(|r| r.phase == "draft")
             && d.node(&self.data.root_id)
                 .and_then(|n| d.runs.get(n.leader_run_id.as_ref()?))
-                .is_some_and(|r| r.ended_at.is_none() && r.state == "working")
+                .is_some_and(|r| r.ended_at.is_none() && r.at_work())
     }
 
     /// The questions shown under the bar: only while the plan is a draft. Once it runs, the task
@@ -73,7 +117,11 @@ impl PlanPage {
                 .to_owned(),
             );
         }
-        if self.reworking(cx) && !checking {
+        let answering = self.answering(cx);
+        if let Some(line) = answering.clone().filter(|_| !checking) {
+            b.lines.insert(1, line);
+        }
+        if answering.is_none() && self.reworking(cx) && !checking {
             b.lines.insert(
                 1,
                 t!(

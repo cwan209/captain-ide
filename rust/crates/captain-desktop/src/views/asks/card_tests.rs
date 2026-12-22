@@ -153,7 +153,7 @@ fn each_kind_gets_its_buttons_and_daemon_text_reads_in_chinese() {
         vec![
             (Kind::PlanReview, "p".into()),
             (Kind::VerifyFail, "atx".into()),
-            (Kind::Interrupted, "xa".into()),
+            (Kind::Interrupted, "oxa".into()),
             (Kind::Question, "ax".into()),
             (Kind::Void, "tax".into()),
         ]
@@ -316,7 +316,7 @@ fn a_run_that_carried_on_after_a_restart_is_a_quiet_note_without_ids() {
     assert_eq!(
         summary,
         vec![
-            ("a_2", Kind::Interrupted, "xa".into()),
+            ("a_2", Kind::Interrupted, "oxa".into()),
             ("a_1", Kind::Note, "x".into()),
         ]
     );

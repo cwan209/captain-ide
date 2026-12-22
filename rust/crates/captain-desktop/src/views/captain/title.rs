@@ -81,9 +81,9 @@ pub fn title(c: Option<&Captain>, reports_working: bool) -> Title {
 pub fn empty_text(d: &Data) -> String {
     if !d.connected {
         return t!(
-            "没连上 Captain 后台（captaind）。它起来后这里会自动连上；一直连不上就在终端跑 \
+            "没连上 Captain 后台。它起来后这里会自动连上；一直连不上就在终端跑 \
              `capi daemon status` 看看。",
-            "Not connected to the Captain daemon (captaind). This connects by itself once it is \
+            "Not connected to the Captain daemon. This connects by itself once it is \
              up; if it never does, run `capi daemon status` in a terminal."
         )
         .to_owned();

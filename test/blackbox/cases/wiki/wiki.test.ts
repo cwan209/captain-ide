@@ -157,7 +157,7 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')('wiki and artifacts', (
     expect(shown.page).toMatchObject({
       kind: 'decision',
       author: 'user',
-      title: 'Postgres or SQLite for the cache?',
+      title: 'Postgres or SQLite for the cache? · SQLite: one less service',
     });
     expect(shown.page.body).toContain('SQLite: one less service');
     expect(shown.links.map((l) => l.id)).toEqual([leaf.id]);

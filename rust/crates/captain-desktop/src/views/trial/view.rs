@@ -252,7 +252,7 @@ impl Render for TrialPage {
             div().into_any_element()
         } else if s.list.is_empty() && s.task.is_some() {
             muted(
-                t!("这个任务还没跑过评测。同一个任务交给几个模型 / effort 各跑一遍，按同一套验收比较，再选一个。", "This task has no evals yet. Run the same task with several models / efforts, compare them against the same acceptance, then pick one."),
+                t!("这个任务还没跑过评测。同一个任务交给几个模型或思考力度各跑一遍，按同一套验收比较，再选一个。", "This task has no evals yet. Run the same task with several models / efforts, compare them against the same acceptance, then pick one."),
                 cx,
             )
             .into_any_element()

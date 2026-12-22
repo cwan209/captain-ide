@@ -222,7 +222,7 @@ fn stopping_a_worker_that_did_not_hand_over_is_confirmed_and_closes_the_card(
     }];
     let app = open(cx, data);
     app.window(cx, |w, _| {
-        assert_eq!(w.find("ask-a_h").label(), Some("worker 没交接 · 加重试"));
+        assert_eq!(w.find("ask-a_h").label(), Some("agent 停下来了 · 加重试"));
     });
     // The keys: s arms, s again stops (a paid run must not stop on a stray key).
     app.window(cx, |w, cx| w.click("ask-a_h", cx));
