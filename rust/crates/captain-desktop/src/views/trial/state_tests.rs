@@ -195,83 +195,73 @@ fn parents_and_bad_typed_variants_are_refused() {
     assert!(matches!(r.as_deref(), Ok([Req::Estimate { .. }])));
 }
 
-#[test]
-fn pick_needs_a_reason_and_a_finished_trial() {
-    let mut s = opened();
-    assert_eq!(s.suggested_reason(1), "验收全过里最便宜的");
-    assert_eq!(s.suggested_reason(2), "");
-    assert!(s.pick("x").is_err(), "no variant chosen");
-    assert!(s.start_pick(1));
-    assert!(s.pick("  ").is_err());
-    let r = s.pick(" 最便宜 ");
-    assert_eq!(
-        r,
-        Ok(Req::Pick {
-            trial: "tr_2".into(),
-            variant: 1,
-            reason: "最便宜".into()
-        })
-    );
-    s.reply(
-        &Req::Show {
-            trial: "tr_2".into(),
-        },
-        ok(show("running")),
-    );
-    assert!(s.pick("x").is_err());
+fn show_req(trial: &str) -> Req {
+    Req::Show {
+        trial: trial.into(),
+    }
 }
 
 #[test]
-fn the_pick_box_closes_when_the_tab_moves_to_another_trial() {
+fn a_pick_gives_its_own_reason_and_needs_a_finished_trial() {
     let mut s = opened();
-    assert!(s.start_pick(1));
+    assert_eq!(s.pick(9), None, "no such variant");
+    let best = s.pick(1);
+    let reason = |r: Option<Req>| match r {
+        Some(Req::Pick { trial, reason, .. }) => (trial, reason),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(reason(best.clone()).1, "验收全过里最便宜的");
+    // It shows as picked at once, so there is nothing more to pick until it is taken back.
+    let picked = |s: &TrialState| s.on_screen().and_then(|t| t.picked_variant);
+    assert_eq!(picked(&s), Some(1));
+    assert_eq!(s.pick(2), None);
+    s.let_go(&best.expect("picked"));
+    assert_eq!(picked(&s), None);
+    let (trial, why) = reason(s.pick(2));
+    assert_eq!(trial, "tr_2");
+    assert_eq!(why, "在评测页选的：验收 通过，花费 $0.20");
+    let mut s = opened();
+    s.reply(&show_req("tr_2"), ok(show("running")));
+    assert_eq!(s.pick(1), None);
+}
+
+/// P22: variant numbers repeat in every trial.
+#[test]
+fn a_held_pick_stays_on_its_own_trial() {
+    let mut s = opened();
+    let held = s.pick(1).expect("picked");
     let next = s.step(false);
-    assert_eq!(s.picking, None);
     // tr_1 is not read yet: the cards on screen are still tr_2's.
-    assert!(!s.start_pick(1));
+    assert_eq!(s.pick(2), None);
     let mut other = show("done");
     other["trial"] = json!("tr_1");
     s.reply(&next[0], ok(other));
-    assert!(s.start_pick(1));
-    assert!(matches!(s.pick("x"), Ok(Req::Pick { trial, .. }) if trial == "tr_1"));
+    assert_eq!(s.on_screen().and_then(|t| t.picked_variant), None);
+    // Its answer says nothing about the trial on screen, nor about another task.
+    assert!(s.reply(&held, ok(json!({}))).is_empty());
+    assert_eq!(s.shown.as_ref().and_then(|t| t.picked_variant), None);
+    assert!(matches!(s.pick(1), Some(Req::Pick { trial, .. }) if trial == "tr_1"));
 }
 
 #[test]
-fn a_trial_started_elsewhere_closes_the_pick_box() {
+fn leaving_the_task_does_not_forget_a_held_pick() {
     let mut s = opened();
-    assert!(s.start_pick(1));
-    // The same trial read again keeps it open.
-    s.reply(
-        &Req::Show {
-            trial: "tr_2".into(),
-        },
-        ok(show("done")),
-    );
-    assert!(s.picking.is_some());
-    let list =
-        json!({"items": [{"id": "tr_3", "state": "running"}, {"id": "tr_2", "state": "done"}]});
-    let next = s.reply(&Req::List { task: "t_1".into() }, ok(list));
-    let mut new = show("running");
-    new["trial"] = json!("tr_3");
-    s.reply(&next[0], ok(new));
-    assert_eq!(s.picking, None);
+    let held = s.pick(1).expect("picked");
+    s.open("t_2", true);
+    s.open("t_1", true);
+    s.shown = opened().shown;
+    assert!(s.holds(&held));
+    assert_eq!(s.pick(2), None);
 }
 
 #[test]
-fn a_failed_pick_opens_its_box_again_only_on_its_own_trial() {
-    let refused = || Err(CaptainError::new(ErrorCode::Conflict, "live run"));
-    let pick = Req::Pick {
-        trial: "tr_2".into(),
-        variant: 1,
-        reason: "cheapest".into(),
-    };
+fn a_refused_pick_brings_the_buttons_back() {
     let mut s = opened();
-    s.reply(&pick, refused());
-    assert_eq!(s.picking.as_ref().map(|p| p.variant), Some(1));
-    let mut moved = opened();
-    moved.step(false);
-    moved.reply(&pick, refused());
-    assert_eq!(moved.picking, None);
+    let pick = s.pick(1).expect("picked");
+    s.busy = pick.busy();
+    let refused = Err(CaptainError::new(ErrorCode::Conflict, "live run"));
+    assert!(s.reply(&pick, refused).is_empty());
+    assert_eq!((s.busy, s.pick(2).is_some()), (None, true));
 }
 
 #[test]
@@ -291,25 +281,15 @@ fn a_pick_in_an_older_trial_stays_on_it() {
 }
 
 #[test]
-fn stop_takes_two_presses() {
+fn stop_takes_one_press_while_the_eval_runs() {
     let mut s = opened();
-    assert!(s.stop().is_empty(), "nothing running");
-    s.reply(
-        &Req::Show {
-            trial: "tr_2".into(),
-        },
-        ok(show("running")),
-    );
-    assert!(s.stop().is_empty());
-    assert!(s.stop_armed());
-    s.disarm();
-    assert!(s.stop().is_empty());
-    assert_eq!(
-        s.stop(),
-        [Req::Stop {
-            trial: "tr_2".into()
-        }]
-    );
+    assert_eq!(s.stop(), None, "nothing running");
+    s.reply(&show_req("tr_2"), ok(show("running")));
+    let stop = s.stop().expect("running");
+    assert_eq!(stop.params(), json!({"trialId": "tr_2"}));
+    assert!(s.stopping());
+    s.let_go(&stop);
+    assert!(!s.stopping());
 }
 
 #[test]

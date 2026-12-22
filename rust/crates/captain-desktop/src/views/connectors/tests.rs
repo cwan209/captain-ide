@@ -133,3 +133,17 @@ fn add_selects_the_new_one_and_errors_say_what_failed() {
     );
     assert!(p.pending.is_none());
 }
+
+#[test]
+fn adding_without_a_name_or_an_address_says_which() {
+    let mut p = Page::default();
+    for (name, url, missing) in [
+        ("", " ", "名字和地址还没填"),
+        ("", "https://x.dev", "名字还没填"),
+        ("x", "", "地址还没填"),
+    ] {
+        assert_eq!(p.add(name.into(), url.into()), None);
+        assert_eq!(p.notice, Some((missing.into(), true)));
+    }
+    assert!(p.add("x".into(), "https://x.dev".into()).is_some());
+}

@@ -170,7 +170,7 @@ export const BUILD_BYTES = { check: 16 * GB, release: 6 * GB } as const;
 /** Free space a kept build must leave: enough for any other job here, the nightly's 23 GB above all. */
 export const KEPT_FREE = 25 * GB;
 /** Cargo never deletes what older commits left in a build: past this, start over. */
-const KEPT_MAX = 24 * GB;
+const KEPT_MAX = 40 * GB;
 
 /**
  * Whether a check leaves its build of `size` bytes for the next one: a cold build costs minutes, a
