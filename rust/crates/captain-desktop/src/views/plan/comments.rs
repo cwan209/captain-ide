@@ -164,6 +164,9 @@ impl PlanPage {
             Draft::Comment => self.comment_selection(window, cx),
             Draft::Reply(id) => self.open_thread(id, None, window, cx),
             d => {
+                if !self.pop_gives_way(window, cx) {
+                    return;
+                }
                 self.close_pop(window, cx);
                 // One box serves both: its placeholder still said to select text and comment
                 // while the person was sending the plan back (Mac mini 12/21).

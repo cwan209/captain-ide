@@ -23,18 +23,17 @@ use super::data::{Field, PlanData};
 use super::fetch::{apply, reads};
 use super::labels::{Shown, shown_plain};
 use super::popover::Pop;
-use super::table::ops::Edit;
 use super::table::{TableEvent, TaskTable};
 use crate::app::nav;
 use crate::store::Store;
 use crate::store::live::Reply;
+use crate::t;
 use crate::ui::diagram::with_diagrams;
 use crate::ui::menu::{Menu, MenuExt as _};
 use crate::ui::tone::Tone;
 use crate::ui::typing::sends;
 use crate::views::asks::view::Cards;
 use crate::views::problem::was_offline;
-use crate::{t, tf};
 
 /// How long a notice that something worked stays up.
 const NOTICE_FADES: std::time::Duration = std::time::Duration::from_secs(6);
@@ -43,7 +42,7 @@ pub struct PlanPage {
     pub(super) task: String,
     pub(super) data: PlanData,
     /// (root, sum of the store's event counts) last read: reads again when either moves.
-    seen: Option<(String, u64)>,
+    pub(super) seen: Option<(String, u64)>,
     pub(super) doc: Entity<TextViewState>,
     shown: String,
     /// `shown` as the rendered page reads it; selections and highlights map through it.
@@ -131,7 +130,11 @@ impl PlanPage {
                 TableEvent::Edit(e) => {
                     // The last edit's notice must not stand for this one while it runs.
                     p.notice = None;
-                    p.run_edit(e.clone(), cx);
+                    p.run_edit(e.clone(), None, window, cx);
+                }
+                TableEvent::Typed(e, typed) => {
+                    p.notice = None;
+                    p.run_edit(e.clone(), Some(typed.clone()), window, cx);
                 }
                 TableEvent::Notice(text, bad) => p.say((text.clone(), *bad), cx),
                 TableEvent::Comment(id) => p.start(Draft::Node(id.clone()), window, cx),
@@ -188,7 +191,7 @@ impl PlanPage {
     }
 
     /// Reads the tree again when the store's state moved, as the TUI's `Feed` does.
-    fn sync(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn sync(&mut self, cx: &mut Context<Self>) {
         if self.store.read(cx).data().connected {
             self.notice.take_if(|(text, _)| was_offline(text));
         }
@@ -244,7 +247,7 @@ impl PlanPage {
             .flatten();
         if md != self.shown || folded != self.folded {
             self.folded = folded;
-            self.shown = md.to_owned();
+            let before = std::mem::replace(&mut self.shown, md.to_owned());
             // Titles, briefs and acceptance are plain words; only the plan's prose is Markdown.
             let mut plain: Vec<Range<usize>> = self
                 .data
@@ -275,11 +278,8 @@ impl PlanPage {
             }
             self.doc.update(cx, |s, cx| s.set_text(&text, cx));
             self.pending = None;
-            // The words a new comment was about may have moved; a thread finds its words again.
-            if matches!(self.pop, Some(Pop::New(_))) {
-                self.pop = None;
-                self.drafting = Draft::Comment;
-            }
+            // The words a new comment is about may have moved; a thread finds its words again.
+            self.follow_words(&before, cx);
         }
         self.highlights_stale = true;
         self.follow_thread();
@@ -368,64 +368,6 @@ impl PlanPage {
         self.seen = None;
         self.sync(cx);
         cx.notify();
-    }
-
-    /// Sends a task table edit's calls one after another, stopping at the first refusal. A refusal
-    /// after the first step says the edit stopped halfway, so the person knows to look.
-    fn run_edit(&mut self, e: Edit, cx: &mut Context<Self>) {
-        if let Some(m) = e.merges {
-            return self.run_merge(m, cx);
-        }
-        let store = self.store.clone();
-        cx.spawn(async move |this, cx| {
-            let mut steps = e.steps.clone();
-            let mut outcome = None;
-            let mut i = 0;
-            while let Some(a) = steps.get(i).cloned() {
-                let total = steps.len();
-                let opts = CallOptions {
-                    confirmed: a.call.confirmed,
-                    ..CallOptions::default()
-                };
-                let reply = cx.update(|cx| {
-                    store
-                        .read(cx)
-                        .call(a.call.method, &a.call.params, &opts, cx)
-                });
-                let answer = reply.await;
-                // The new task's id, once it exists, carries the waits it takes over.
-                if let (Ok(v), "task.create") = (&answer, a.call.method)
-                    && let Some(id) = v["task"]["id"].as_str()
-                {
-                    steps.extend(e.wires.calls(id));
-                }
-                if let Err(err) = answer {
-                    let why = refusal(&a, &err);
-                    outcome = Some((
-                        if i == 0 {
-                            why
-                        } else {
-                            tf!(
-                                "做到第 {} 步（共 {total} 步）停了：{why}",
-                                "Stopped at step {} of {total}: {why}",
-                                i + 1
-                            )
-                        },
-                        true,
-                    ));
-                    break;
-                }
-                i += 1;
-            }
-            let ok = e.steps.last().map(|a| a.ok.clone()).unwrap_or_default();
-            let _ = this.update(cx, |p, cx| {
-                p.say(outcome.unwrap_or((ok, false)), cx);
-                p.seen = None;
-                p.sync(cx);
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     /// Reads the tree again though the store did not move: a slow store may not have yet.

@@ -39,10 +39,32 @@ pub enum Target {
     Child(String),
 }
 
+impl Target {
+    fn task(&self) -> &str {
+        match self {
+            Self::Title(id)
+            | Self::Line(id, _)
+            | Self::NewLine(id)
+            | Self::After(id)
+            | Self::Child(id) => id,
+        }
+    }
+}
+
+/// Words typed for an edit, to go back where they were typed if it is refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Typed {
+    /// The cell; `None` is the box that adds a task.
+    pub target: Option<Target>,
+    pub text: String,
+}
+
 /// What the table asks of the page around it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TableEvent {
     Edit(Edit),
+    /// An edit that was typed.
+    Typed(Edit, Typed),
     /// A notice for the page's notice line: (text, is an error).
     Notice(String, bool),
     /// The person wants to comment on this task.
@@ -93,7 +115,8 @@ impl TaskTable {
                 if sends(ev, s, window, cx) {
                     let text = s.read(cx).value().to_string();
                     if let Some(a) = add_top(&t.data, &text) {
-                        cx.emit(TableEvent::Edit(a.into()));
+                        let typed = Typed { target: None, text };
+                        cx.emit(TableEvent::Typed(a.into(), typed));
                         s.update(cx, |s, cx| s.set_value("", window, cx));
                     }
                 }
@@ -115,16 +138,10 @@ impl TaskTable {
     pub fn set(&mut self, data: PlanData, cx: &mut Context<Self>) {
         self.rows = rows(&data);
         self.data = data;
-        let gone = match &self.editing {
-            Some(
-                Target::Title(id)
-                | Target::Line(id, _)
-                | Target::NewLine(id)
-                | Target::After(id)
-                | Target::Child(id),
-            ) => self.data.node(id).is_none(),
-            None => false,
-        };
+        let gone = self
+            .editing
+            .as_ref()
+            .is_some_and(|t| self.data.node(t.task()).is_none());
         if gone {
             self.editing = None;
         }
@@ -175,10 +192,39 @@ impl TaskTable {
             Target::Child(id) => node(id).and_then(|n| split(&n, &text)),
         };
         if let Some(a) = edit {
-            cx.emit(TableEvent::Edit(a.into()));
+            let typed = Typed {
+                target: Some(target),
+                text,
+            };
+            cx.emit(TableEvent::Typed(a.into(), typed));
         }
         self.editor.update(cx, |s, cx| s.set_value("", window, cx));
         cx.notify();
+    }
+
+    /// Opens the box `typed` came from with its words again. Not when the person has gone on to
+    /// type something else there, or its task is gone.
+    pub(in crate::views::plan) fn put_back(
+        &mut self,
+        typed: Typed,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(target) = typed.target else {
+            let free = self.add.read(cx).value().trim().is_empty();
+            if free {
+                self.add
+                    .update(cx, |s, cx| s.set_value(typed.text, window, cx));
+            }
+            return free;
+        };
+        if self.editing.is_some() || self.data.node(target.task()).is_none() {
+            return false;
+        }
+        self.start(target, &typed.text, window, cx);
+        // Not what the cell holds: the words still count as not kept.
+        self.before.clear();
+        true
     }
 
     fn cancel(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {

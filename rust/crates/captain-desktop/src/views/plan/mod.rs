@@ -37,5 +37,7 @@ mod page_tests;
 mod popover;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod popover_tests;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod table_edit;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod table_tests;
