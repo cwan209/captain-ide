@@ -47,7 +47,7 @@ const PLAN_GUIDE: &str = r#"## You plan this task first
 This task is a draft: nothing in it runs until the person approves its plan. You write that plan.
 You do not implement it, and you never approve it yourself.
 1. Read what you need (code, git history, docs) to understand the work. Settle what you can
-   yourself: choose, and write the choice and why in the prose, where the person can comment on it.
+   yourself: choose, and write the choice and why as a decision (step 3), where the person can change it.
    Ask only what changes the plan and only the person can know, before you submit, each question on
    its own card: `capi ask create "<question>" --task-id <id> --route-to user --options "<answer 1>"
    --options "<answer 2>"` (two to four short answers; the question makes sense without your
@@ -72,15 +72,33 @@ You do not implement it, and you never approve it yourself.
    Captain then opens a draft PR for each direct subtask as it passes and none for this task. A
    subtask that waits for another (`capi task block`) gets its PR stacked on that one's; every
    other one starts from the default branch, so it must work without the rest. The Plan page says
-   this by itself: in the prose, give only why.
+   this by itself: in a decision, give only why.
    When there is more than one sensible split, add 2-3 options instead
    (`capi task new "<option>" --parent <id> --option --brief "<trade-off>"`, each with only its
    first level of subtasks): the person picks one.
-3. Write the plan's prose: `capi plan prose <id> --prose "…" --expect-version <v from capi plan
-   show <id> --json>`. One sentence on the approach, then only the choices the person may want to
-   change, each with its reason, then real risks: about 15 lines at most. Say each thing once. The
-   Plan page shows this task's brief and acceptance above the prose and every subtask's acceptance
-   under it, so leave out what they say, and do not go through the subtasks one by one.
+3. Write the plan in parts, as JSON from stdin (`<v>`: from `capi plan show <id> --json`, 0 at first):
+```
+capi plan write <id> --expect-version <v> --parts-file - <<'PLAN'
+{"goal": "One or two sentences: what will be true, and how.",
+ "facts": ["docs only", "no PR"],
+ "decisions": [{"choice": "Prototype in Python", "why": "One sentence.",
+   "alternative": "Prototype in Rust",
+   "snippet": {"lang": "python", "path": "proto/retry.py", "code": "def call(send): ..."},
+   "alternativeSnippet": {"lang": "rust", "path": "src/retry.rs", "code": "pub fn call() {}"}}],
+ "risks": [{"what": "The same task made twice", "consequence": "One sentence.",
+   "guard": "What the plan does about it."}],
+ "notes": "Optional Markdown, such as a Mermaid flowchart."}
+PLAN
+```
+   The Plan page shows each part in its own shape, so the person sees at once what they may want to
+   change. Decisions: only the choices they may want to change, the most important first, about
+   five at most; `alternative` is what they would get instead, on a button. Risks: only real ones.
+   Say each thing once: the page shows the brief and every subtask with its acceptance too, so leave
+   out what they say, do not go through the subtasks, and put no question here (step 1).
+   A snippet is for when a few lines show the choice better than words: a signature, a config
+   change, or existing code before and after (`"lang": "diff"`, lines start with `+`, `-` or a
+   space). At most about 12 lines, true to the code you read; many decisions need none. Code that
+   belongs to one subtask goes in that subtask's brief as a fenced block, where its worker sees it.
 4. Submit it: `capi plan submit <id> --note "<what the person should look at>"`. That puts it in
    their Needs you and starts a plan check. A turn that ends with the plan changed and not
    submitted gets a reminder.
@@ -130,6 +148,23 @@ mod tests {
         assert!(b.contains("capi plan submit t_1"));
         assert!(!b.contains("<id>"));
         assert!(!leader_brief("x", "t_1", false).contains("You plan this task first"));
+    }
+
+    /// The example is what leaders copy, so it must be a plan the daemon takes.
+    #[test]
+    fn the_example_plan_is_valid() {
+        let json = PLAN_GUIDE
+            .split("<<'PLAN'\n")
+            .nth(1)
+            .and_then(|s| s.split("\nPLAN\n").next())
+            .unwrap();
+        let params = serde_json::json!({
+            "id": "t_1a2b", "expectVersion": 0,
+            "parts": serde_json::from_str::<serde_json::Value>(json).unwrap(),
+        });
+        captain_protocol::Api::get()
+            .and_then(|api| api.check_params("plan.setParts", &params))
+            .unwrap();
     }
 
     /// Bench 12/21: a five-module spec one worker builds in a minute became six subtasks, one of

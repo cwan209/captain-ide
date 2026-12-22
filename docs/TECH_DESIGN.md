@@ -804,6 +804,13 @@ CREATE TABLE comments (
   worker，否则最近的 leader，否则 Captain；8 秒内的几条合成一条消息，以人的身份送达（#148）。agent 和 plan.check 的评论不送。
   打回计划时附上未解决的评论；已批准任务的 `task.brief` 带「Open comments」一节，agent 开工就能看到。
 
+**分块的计划（Luke 12/22，协议 1.44.0，迁移 0023，只有 Rust）**：负责人用 `plan.setParts`（`capi plan write`）交
+`parts` = 目标、事实、决定（理由、另一个选项、代码片段）、风险（后果、对策）、其他说明，存在 `plans.parts`（JSON）。
+
+- `prose` 由 `parts` 逐字生成并一起存下，所以 PLAN.md、评论定位（`field = plan_prose`）和只认散文的客户端都不用改。
+- `plan.setProse` 会清掉 `parts`：旧计划、手写的计划没有 `parts`，界面照旧显示散文。
+- 要人回答的问题仍然是 ask，任务仍然在树里；任务的代码片段写在它的 brief 里（代码块），worker 也看得到。
+
 **代码 diff 上的评论（Luke 12/22，协议 1.42.0，迁移 0022，只有 Rust）**：同一套线程，`field = code`，多一个 `code`
 = `{path, side, line, endLine}`（评论时那份 diff 里的行号），`quote` 存那几行原文。
 

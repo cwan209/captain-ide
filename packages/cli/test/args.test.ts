@@ -6,7 +6,11 @@ import { buildCommands } from '../src/commands.ts';
 import { shellSplit } from './support.ts';
 
 const table = buildCommands(METHODS);
-const noFiles = { readFile: () => 'FILE CONTENT', readStdin: () => 'STDIN CONTENT' };
+// A `.json` file is a plan in parts, the one file argument that is not plain text.
+const noFiles = {
+  readFile: (path: string) => (path.endsWith('.json') ? '{"goal":"Ship it"}' : 'FILE CONTENT'),
+  readStdin: () => 'STDIN CONTENT',
+};
 
 function parse(line: string): { method: string; params: unknown } {
   const words = shellSplit(line);
