@@ -2,7 +2,7 @@
 //! only the new side's lines exist on disk.
 
 /// A hunk header's first old and new line numbers.
-fn hunk_starts(header: &str) -> Option<(u32, u32)> {
+pub(super) fn hunk_starts(header: &str) -> Option<(u32, u32)> {
     let side = |sign: char| {
         header
             .split_whitespace()
