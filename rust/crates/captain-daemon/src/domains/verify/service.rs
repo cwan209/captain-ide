@@ -42,6 +42,7 @@ use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::asks::Asks;
 use crate::domains::git::Worktrees;
 use crate::domains::git::worktrees::TaskPlace;
+use crate::domains::tasks::input::check_models;
 use crate::domains::workspace_config;
 use crate::events::Committed;
 use crate::run_control::RunChanged;
@@ -267,6 +268,7 @@ impl Verify {
     ) -> Result<VerifyOut, CaptainError> {
         let task = self.store.query(|c| c.task_get(id))?.task.task;
         let models = verifier_models(model, verifiers, &self.model)?;
+        check_models(models.iter().map(String::as_str))?;
         {
             let mut st = self.lock();
             if st.in_flight.contains_key(&task.id) {

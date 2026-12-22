@@ -1,7 +1,8 @@
-//! 👍 and 👁 on messages in the chat (Luke 12/22: "加入点赞功能 instead of replying ok", "还有👁").
+//! 👍 and 👀 on messages in the chat (Luke 12/22: "加入点赞功能 instead of replying ok", "还有👁",
+//! "我要的是这个眼睛": a 👀 pill, as in a group chat).
 //! A thumbs-up is a message like any other, so Captain gets it and can act on it: the person's is
 //! a quote of Captain's message with 👍 under it, Captain's is a reply of only 👍. The chat puts
-//! both on the message they are about. 👁 is no message: Captain is on this one now.
+//! both on the message they are about. 👀 is no message: Captain has read this one.
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -13,6 +14,7 @@ use super::chat::{Line, Page, Sent, Who};
 use crate::store::model::unix_seconds;
 
 pub const THUMB: &str = "👍";
+pub const EYES: &str = "👀";
 
 /// Only a thumbs-up, whatever its skin tone.
 #[must_use]
@@ -108,11 +110,70 @@ fn seen(history: &Value, rest: &Rest) -> HashSet<String> {
     seen
 }
 
+/// A message without an answer of its own, so far.
+struct Open<'a> {
+    turn: &'a str,
+    person: bool,
+    /// An earlier turn was answered after this one was sent.
+    passed: bool,
+    /// Captain rested since, so it is not waiting any more.
+    rested: bool,
+}
+
+/// The turns of the person's messages that Captain has certainly read, whatever it does now. This
+/// comes from the history alone, so the 👀 is still there after a restart.
+///
+/// Claude can take a message sent while it works into the answer it is writing, and that turn then
+/// never gets its own. So one that was there when an earlier turn was answered is read too, once
+/// Captain went on to a later one or rested. One left behind without such an answer was lost with
+/// its session, for all the history says, and gets nothing.
+fn read_ones(history: &Value, rest: &Rest) -> HashSet<String> {
+    let Ok(page) = Page::deserialize(history) else {
+        return HashSet::new();
+    };
+    let mut open: Vec<Open<'_>> = Vec::new();
+    let mut read = HashSet::new();
+    for i in &page.items {
+        let turn = i.turn_id.as_str();
+        let person = i.origin == "user";
+        let answer = i.kind == "assistant_text";
+        if i.kind == "user_text" {
+            let rested = rest.now() || !unix_seconds(&i.created_at).is_none_or(|at| rest.open(at));
+            open.push(Open {
+                turn,
+                person,
+                passed: false,
+                rested,
+            });
+        } else if answer || i.kind == "tool_call" {
+            if person {
+                read.insert(turn.to_owned());
+            }
+            if let Some(at) = open.iter().position(|o| o.turn == turn) {
+                // It takes them in order. An answered one stays out, one at work stays in.
+                for o in open.drain(..at + usize::from(answer)) {
+                    if o.passed && o.person {
+                        read.insert(o.turn.to_owned());
+                    }
+                }
+            }
+            if answer {
+                for o in &mut open {
+                    o.passed = true;
+                }
+            }
+        }
+    }
+    let left = open.iter().filter(|o| o.person && o.passed && o.rested);
+    read.extend(left.map(|o| o.turn.to_owned()));
+    read
+}
+
 /// Shorter than this Captain only went from one message to the next that waited.
 const RESTED: Duration = Duration::from_secs(1);
 
 /// When Captain last rested. Claude can take a message sent while it works into the answer it is
-/// writing, and nothing in the history says so: the message looked unread, and got the 👁 of the
+/// writing, and nothing in the history says so: the message looked unread, and got the 👀 of the
 /// next one (Mac mini 12/22). A Captain that rested has nothing left from before.
 #[derive(Debug, Default)]
 struct Rest {
@@ -138,44 +199,59 @@ impl Rest {
         }
     }
 
+    fn now(&self) -> bool {
+        self.since.is_some()
+    }
+
     /// Whether a message sent then can still be on Captain's desk.
     fn open(&self, at: i64) -> bool {
         at >= self.until
     }
 }
 
-/// Which of the person's messages Captain is on, as far as the panel can tell.
+/// Which of the person's messages Captain is on or has read, as far as the panel can tell.
 #[derive(Debug, Default)]
 pub struct Desk {
     rest: Rest,
     history: Value,
-    seen: HashSet<String>,
+    /// Only while Captain works.
+    on: HashSet<String>,
+    read: HashSet<String>,
 }
 
 impl Desk {
     pub fn read(&mut self, history: Value) {
         self.history = history;
-        self.seen = seen(&self.history, &self.rest);
+        self.look();
     }
 
     /// Told at every change whether Captain rests, with the time now, also in seconds since 1970.
     pub fn observe(&mut self, rests: bool, now: Instant, unix: i64) {
-        let before = self.rest.until;
+        let before = (self.rest.until, self.rest.now());
         self.rest.observe(rests, now, unix);
-        if self.rest.until != before {
-            self.seen = seen(&self.history, &self.rest);
+        if (self.rest.until, self.rest.now()) != before {
+            self.look();
         }
     }
 
     /// Told when the person sends a message.
     pub fn sent(&mut self) {
         self.rest.sent();
-        self.seen = seen(&self.history, &self.rest);
+        self.look();
+    }
+
+    fn look(&mut self) {
+        self.on = seen(&self.history, &self.rest);
+        self.read = read_ones(&self.history, &self.rest);
     }
 
     #[must_use]
-    pub fn sees(&self, line: &Line) -> bool {
-        line.who == Who::You && self.seen.contains(&line.turn)
+    pub fn sees(&self, line: &Line, working: bool) -> bool {
+        line.who == Who::You
+            // Only what Captain had read can be stopped; the rest is taken back and gone.
+            && (line.sent == Sent::Stopped
+                || self.read.contains(&line.turn)
+                || working && self.on.contains(&line.turn))
     }
 }
 
@@ -258,16 +334,18 @@ mod tests {
         assert!(rest.open(120));
     }
 
-    fn seen_in(rows: &[(&str, &str, &str)]) -> Vec<String> {
+    fn page(rows: &[(&str, &str, &str)]) -> Value {
         let items: Vec<Value> = rows
             .iter()
             .map(|(turn, origin, kind)| {
                 json!({"turnId": turn, "origin": origin, "kind": kind, "body": "x"})
             })
             .collect();
-        let mut seen: Vec<_> = seen(&json!({ "items": items }), &Rest::default())
-            .into_iter()
-            .collect();
+        json!({ "items": items })
+    }
+
+    fn seen_in(rows: &[(&str, &str, &str)]) -> Vec<String> {
+        let mut seen: Vec<_> = seen(&page(rows), &Rest::default()).into_iter().collect();
         seen.sort_unstable();
         seen
     }
@@ -295,5 +373,37 @@ mod tests {
         assert_eq!(seen_in(&[ask, next, ("t_2", "user", "tool_call")]), ["t_2"]);
         // Two in one prompt: the newer one's answer covers both.
         assert!(seen_in(&[ask, next, ("t_2", "user", "assistant_text")]).is_empty());
+    }
+
+    #[test]
+    fn a_message_captain_read_stays_marked() {
+        let user = |turn, kind| (turn, "user", kind);
+        let (ask, next) = (user("t_1", "user_text"), user("t_2", "user_text"));
+        let (did, said) = (user("t_1", "tool_call"), user("t_1", "assistant_text"));
+        let working = Rest::default();
+        let mut resting = Rest::default();
+        resting.observe(true, Instant::now(), 100);
+        let read = |rows: &[(&str, &str, &str)], rest: &Rest| {
+            let mut read: Vec<_> = read_ones(&page(rows), rest).into_iter().collect();
+            read.sort_unstable();
+            read
+        };
+        assert!(read(&[ask], &working).is_empty());
+        assert!(read(&[ask], &resting).is_empty(), "not taken yet");
+        assert_eq!(read(&[ask, did], &working), ["t_1"]);
+        assert_eq!(read(&[ask, said], &resting), ["t_1"]);
+        // Sent during the first: waits, or went into that answer. A rest or a later turn tells.
+        assert_eq!(read(&[ask, next, said], &working), ["t_1"]);
+        assert_eq!(read(&[ask, next, said], &resting), ["t_1", "t_2"]);
+        let later = [user("t_3", "user_text"), user("t_3", "tool_call")];
+        let went_on = [&[ask, next, said][..], &later].concat();
+        assert_eq!(read(&went_on, &working), ["t_1", "t_2", "t_3"]);
+        // Nothing was answered after it: lost with its session, for all we know.
+        let lost = [&[ask, said, next][..], &later].concat();
+        assert_eq!(read(&lost, &resting), ["t_1", "t_3"]);
+        // An answer from before this page passes them too, and an agent's news is not marked.
+        let old = ("t_0", "agent", "assistant_text");
+        let news = ("t_4", "agent", "user_text");
+        assert_eq!(read(&[ask, news, old], &resting), ["t_1"]);
     }
 }

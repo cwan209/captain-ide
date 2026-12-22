@@ -116,6 +116,14 @@ function pr(
     return 0;
   }
   if (args[1] === 'create' && head !== undefined) {
+    // As GitHub does; a `gh` that outlived a killed daemon can meet the next daemon's PR.
+    const open = state.prs.find((p) => p.repo === repo && p.headRef === head && p.state === 'OPEN');
+    if (open !== undefined) {
+      process.stderr.write(
+        `a pull request for branch "${head}" already exists:\n${url(open.number)}\n`,
+      );
+      return 1;
+    }
     const number = Math.max(0, ...state.prs.map((p) => p.number)) + 1;
     const raw = JSON.parse(readFileSync(stateFile, 'utf8')) as { prs: unknown[] };
     raw.prs.push({

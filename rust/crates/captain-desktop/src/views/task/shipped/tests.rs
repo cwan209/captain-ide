@@ -40,6 +40,20 @@ fn a_landing_without_a_pr_host_says_where_it_went() {
 }
 
 #[test]
+fn work_merged_by_hand_no_longer_needs_the_person() {
+    let s = read(&[
+        note(
+            "There is no PR host, so Captain merges finished work into main itself, but /r has uncommitted changes.",
+        ),
+        note("Merged by hand: captain/t_1 is on main now."),
+    ]);
+    let (text, tone, branch) = s.outcome.expect("outcome");
+    assert!(text.contains("main"), "{text}");
+    assert_eq!(tone, Tone::Success);
+    assert_eq!(branch.as_deref(), Some("captain/t_1"));
+}
+
+#[test]
 fn prs_from_notes_join_the_pr_group_once() {
     let s = read(&[
         note("PR attached (opened by Captain, draft): https://github.com/o/r/pull/7"),

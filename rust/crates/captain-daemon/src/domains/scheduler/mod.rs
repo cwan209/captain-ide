@@ -507,7 +507,7 @@ mod tests {
             "{news}"
         );
         assert!(news.contains("\"a\" is now done."));
-        assert!(news.contains("Every subtask is done. Check the result against this task's acceptance, then set it to verify."));
+        assert!(news.contains("Every subtask is done or cancelled. Check the result against this task's acceptance, then set it to verify."));
         assert!(news.contains(&format!("- {a} \"a\": done")));
         assert!(news.contains("No open asks for you."));
     }

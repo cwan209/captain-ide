@@ -4,6 +4,7 @@ pub mod approval;
 pub mod context_log;
 mod gh_read;
 pub mod launch;
+pub mod models;
 mod read_only;
 pub mod recall;
 pub mod role_prompt;

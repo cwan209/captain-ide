@@ -63,6 +63,11 @@ daemon:domains/git/worktrees/repos.rs | is not a git repository | workspace /x i
 daemon:domains/git/worktrees/repos.rs | is in Captain's home, not a repository | /x is in Captain's home, not a repository to work in
 daemon:domains/git/worktrees/repos.rs | has no commit on its default branch | /x has no commit on its default branch to start a worktree from
 daemon:domains/git/worktrees.rs | exists but is not a worktree of this repository | /x exists but is not a worktree of this repository
+daemon:domains/tasks/input.rs | there is no model " | there is no model "sonet"; did you mean sonnet?
+daemon:domains/tasks/input.rs | there is no effort " | there is no effort "banana"
+daemon:domains/tasks/input.rs | a model is one word | a model is one word, its name alone
+daemon:domains/tasks/input.rs | a task needs a title | a task needs a title
+daemon:domains/tasks/input.rs | too long to start an agent with | the brief and acceptance criteria are too long to start an agent with: 2000 KB, at most 100 KB
 daemon:dispatch.rs | safe mode | daemon is in safe mode after repeated crashes: it starts no runs
 "#;
 

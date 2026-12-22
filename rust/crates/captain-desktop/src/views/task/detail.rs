@@ -4,6 +4,7 @@
 use super::menu::is_live;
 use super::repo::Place;
 use crate::store::model::{Ask, Data, Node, Run, usd};
+use crate::views::score;
 use crate::views::status::Status;
 use crate::{t, tf};
 
@@ -97,16 +98,7 @@ fn verdict(d: &Data, n: &Node) -> Option<String> {
         );
     }
     let got = n.verdict.as_ref()?;
-    let score = match (got.passed, got.total) {
-        (Some(p), Some(t)) => format!(" {p}/{t}"),
-        _ => String::new(),
-    };
-    let stage = if got.stage == "commands" && got.result != "pass" {
-        t!(" 检查", " checks")
-    } else {
-        ""
-    };
-    Some(format!("{}{score}{stage}", got.result.to_uppercase()))
+    Some(score::words(&got.result, got.passed, got.total))
 }
 
 /// `批次 2 · 关键`, for a subtask the scheduler placed.
@@ -125,6 +117,9 @@ fn wave(n: &Node) -> Option<String> {
 /// newest run on this task).
 fn judged_by(d: &Data, n: &Node) -> Option<String> {
     let v = n.verdict.as_ref()?;
+    if score::accepted(&v.result, v.passed, v.total) {
+        return Some(t!("你", "you").into());
+    }
     if v.stage == "commands" {
         return Some(t!("检查命令", "check commands").into());
     }

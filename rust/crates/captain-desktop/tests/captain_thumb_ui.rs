@@ -1,4 +1,4 @@
-//! Headless tests of 👍 and 👁 in Captain's chat: what a click sends, where the marks show and
+//! Headless tests of 👍 and 👀 in Captain's chat: what a click sends, where the marks show and
 //! how a thumbs-up is taken back. Real frame, fake store.
 #![cfg(any(target_os = "macos", captain_desktop_linux))]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -119,14 +119,28 @@ fn captain_marks_the_persons_message(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_captain_that_stopped_sees_nothing(cx: &mut TestAppContext) {
+fn what_captain_read_stays_marked_after_the_answer(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    let mut rows = vec![row("t_1", "user_text", "有几个任务？")];
+    history(cx, &app, &rows, 1, "working");
+    assert!(has(&app, "captain-seen-0", cx));
+    let place = |cx: &mut TestAppContext| app.window(cx, |w, _| w.find("captain-time-0").bounds());
+    let marked = place(cx);
+    rows.push(row("t_1", "assistant_text", "三个。"));
+    history(cx, &app, &rows, 2, "done");
+    assert!(has(&app, "captain-seen-0", cx));
+    assert_eq!(place(cx).size, marked.size);
+}
+
+#[gpui_kit::test]
+fn a_captain_that_does_nothing_has_seen_nothing(cx: &mut TestAppContext) {
     let app = support::open(cx, support::sample());
     history(cx, &app, &[row("t_1", "user_text", "在吗")], 1, "done");
     assert!(!has(&app, "captain-seen-0", cx));
 }
 
 #[gpui_kit::test]
-fn a_message_from_before_captain_rested_is_not_marked_seen(cx: &mut TestAppContext) {
+fn a_message_sent_during_an_answer_is_marked_once_captain_rested(cx: &mut TestAppContext) {
     let app = support::open(cx, support::sample());
     let old = "2026-12-01T00:00:00Z";
     let mut rows = vec![
@@ -134,10 +148,13 @@ fn a_message_from_before_captain_rested_is_not_marked_seen(cx: &mut TestAppConte
         row_at(old, "t_2", "user_text", "按时间排"),
         row_at(old, "t_1", "assistant_text", "都在这里。"),
     ];
-    history(cx, &app, &rows, 1, "done");
+    history(cx, &app, &rows, 1, "working");
+    assert!(has(&app, "captain-seen-0", cx));
+    history(cx, &app, &rows, 2, "done");
+    assert!(has(&app, "captain-seen-1", cx));
     std::thread::sleep(std::time::Duration::from_millis(1100));
     rows.push(row("t_3", "user_text", "谁在跑？"));
-    history(cx, &app, &rows, 2, "working");
-    assert!(!has(&app, "captain-seen-1", cx));
+    history(cx, &app, &rows, 3, "working");
+    assert!(has(&app, "captain-seen-1", cx));
     assert!(has(&app, "captain-seen-3", cx));
 }

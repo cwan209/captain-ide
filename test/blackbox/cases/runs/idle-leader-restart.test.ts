@@ -153,6 +153,38 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       expect(inputs(w, 'Captain restarted and your session was resumed')).toBeGreaterThan(0);
     });
 
+    // Mac mini 12/22: recording the resumed leader changed the task, so handing it over failed on
+    // its version, at every restart, and the leader was woken each time to do it itself.
+    test('a tree whose last subtask closed right before the restart is verified', async () => {
+      const w = await world({
+        agents: { leader: 'answers-each', worker: 'idle', verifier: 'busy-long' },
+        env: {
+          CAPTAIN_SCHEDULER: '1',
+          CAPTAIN_AUTO_VERIFY: '1',
+          CAPTAIN_SCHEDULER_SETTLE_MS: '1500',
+        },
+      });
+      const { child, leader } = await ledTree(w, 'Cache');
+      const { task } = await w.capJson<{ task: Task }>`task get ${child.id}`;
+      await w.capJson`task set ${child.id} --intent cancelled --expect-version ${task.version}`;
+      await w.daemon.kill9();
+      await w.daemon.start();
+      const root = child.parentId ?? '';
+      const intent = async () => (await w.capJson<{ task: Task }>`task get ${root}`).task.intent;
+      await until('the hand-over', async () => (await intent()) === 'verify', 20_000);
+
+      // Restarted while it is checked: that is not the leader's to do again.
+      const next = await carriedOn(w, leader);
+      await w.capJson`wait --any ${next?.id ?? ''}:idle --timeout 30s`;
+      await quiet();
+      await w.daemon.stop();
+      await w.daemon.start();
+      await quiet();
+      await quiet();
+      expect(await intent()).toBe('verify');
+      expect(inputs(w, 'then set it to verify')).toBe(0);
+    });
+
     test('a leader in the middle of a turn is told its step may not have finished', async () => {
       const w = await world({
         agents: { leader: 'busy-long', worker: 'idle' },

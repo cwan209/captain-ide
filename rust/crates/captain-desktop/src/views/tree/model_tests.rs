@@ -38,7 +38,7 @@ fn items_are_depth_first_without_archived_nodes() {
     assert_eq!(it[3].parent, None);
     assert_eq!(it[0].progress, Some((1, 2)));
     assert_eq!(it[0].meta, "~$0.25");
-    assert_eq!(it[1].meta, "PASS 2/2 · sonnet");
+    assert_eq!(it[1].meta, "通过 2/2 · sonnet");
     assert_eq!(it[1].status, Status::Done);
     assert_eq!(it[2].progress, None);
     // Only dependencies between shown items survive.

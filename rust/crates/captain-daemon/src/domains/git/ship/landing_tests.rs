@@ -13,18 +13,18 @@ use crate::testkit::{
     FakeRuns, RunCall, commit_file, create, init_repo, runtime_with, set_intent, sh_git, store,
 };
 
-struct Setup {
+pub struct Setup {
     _dir: tempfile::TempDir,
-    ws: PathBuf,
-    home: PathBuf,
-    st: Arc<Store>,
-    wt: Arc<Worktrees>,
+    pub ws: PathBuf,
+    pub home: PathBuf,
+    pub st: Arc<Store>,
+    pub wt: Arc<Worktrees>,
     runs: Arc<FakeRuns>,
-    ship: Arc<ShipTrees>,
+    pub ship: Arc<ShipTrees>,
 }
 
 impl Setup {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let (ws, home) = (dir.path().join("ws"), dir.path().join("home"));
         init_repo(&ws);
@@ -59,14 +59,20 @@ impl Setup {
     }
 
     /// A top-level task cut from main as it is now, with one commit.
-    async fn work(&self, title: &str, file: &str, text: &str) -> Task {
+    pub async fn work(&self, title: &str, file: &str, text: &str) -> Task {
         let t = create(&self.st, json!({"title": title}));
         let w = self.wt.ensure(&t.id).await.unwrap();
         commit_file(Path::new(&w.path), file, text);
         t
     }
 
-    async fn pass(&self, t: &Task) {
+    pub async fn pass(&self, t: &Task) {
+        self.passed(t);
+        self.ship.ship(&t.id).await.unwrap();
+    }
+
+    /// Done and verified, with nothing shipped yet.
+    pub fn passed(&self, t: &Task) {
         set_intent(&self.st, &t.id, TaskIntent::Done);
         let v: RecordVerdictParams = serde_json::from_value(json!({
             "taskId": t.id, "runId": null, "verifierRunId": null, "stage": "verifier",
@@ -76,14 +82,13 @@ impl Setup {
         self.st
             .command_as("system", |c, ctx| c.verdict_record(ctx, &v))
             .unwrap();
-        self.ship.ship(&t.id).await.unwrap();
     }
 
     fn intent(&self, t: &Task) -> TaskIntent {
         self.ship.current(t).unwrap().intent
     }
 
-    fn asks(&self) -> Vec<String> {
+    pub fn asks(&self) -> Vec<String> {
         let asks = self.st.query(|c| c.ask_list(&AskListParams::default()));
         asks.unwrap().items.into_iter().map(|a| a.body).collect()
     }
@@ -112,7 +117,7 @@ impl Setup {
         }
     }
 
-    fn on_main(&self, file: &str) -> String {
+    pub fn on_main(&self, file: &str) -> String {
         sh_git(&self.ws, &["show", &format!("main:{file}")])
     }
 
@@ -248,29 +253,32 @@ async fn a_dirty_main_checkout_is_left_alone_and_the_branch_too() {
     assert!(s.asks()[0].contains("has uncommitted changes"));
 }
 
-/// A daemon stopped while a tree waited for its turn or ran its commands: nothing else would ever
-/// land it.
 #[tokio::test]
-async fn a_landing_cut_short_by_a_restart_is_finished() {
+async fn a_card_closes_once_the_person_merged_the_work_or_the_task_is_open_again() {
     let s = Setup::new();
     let a = s.work("a", "a.txt", "a\n").await;
-    let v: RecordVerdictParams = serde_json::from_value(json!({
-        "taskId": a.id, "runId": null, "verifierRunId": null, "stage": "verifier",
-        "result": "pass", "summary": "ok"
-    }))
-    .unwrap();
-    s.st.command_as("system", |c, ctx| c.verdict_record(ctx, &v))
-        .unwrap();
-    set_intent(&s.st, &a.id, TaskIntent::Done);
-    s.ship.saved.set(&a.id, Saved::default());
-    crate::domain::Domain::start(Arc::clone(&s.ship))
-        .await
-        .unwrap();
-    for _ in 0..100 {
-        if !s.home.join("landing-in-flight.json").exists() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    assert_eq!(s.on_main("a.txt"), "a");
+    let b = s.work("b", "b.txt", "b\n").await;
+    std::fs::write(s.ws.join("README.md"), "mine\n").unwrap();
+    s.pass(&a).await;
+    s.pass(&b).await;
+    let open = || {
+        let p = AskListParams {
+            state: Some(captain_core::AskState::Open),
+            ..AskListParams::default()
+        };
+        let asks = s.st.query(|c| c.ask_list(&p)).unwrap().items;
+        asks.into_iter()
+            .filter_map(|x| x.task_id)
+            .collect::<Vec<_>>()
+    };
+    s.ship.close_settled_cards().await.unwrap();
+    assert_eq!(open().len(), 2);
+    let branch = format!("captain/{}", a.id);
+    sh_git(&s.ws, &["stash", "-q"]);
+    sh_git(&s.ws, &["merge", "-q", "--no-edit", &branch]);
+    s.ship.close_settled_cards().await.unwrap();
+    assert_eq!(open(), std::slice::from_ref(&b.id));
+    set_intent(&s.st, &b.id, TaskIntent::Todo);
+    s.ship.close_settled_cards().await.unwrap();
+    assert!(open().is_empty());
 }
