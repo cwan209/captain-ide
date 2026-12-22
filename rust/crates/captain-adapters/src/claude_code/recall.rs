@@ -57,7 +57,12 @@ fn str_at<'a>(v: &'a Value, path: &str) -> Option<&'a str> {
 
 /// The text of a prompt the person gave: not a tool result, a relayed message or Claude's notes.
 fn human_prompt(rec: &Value) -> Option<String> {
-    let human = |origin: &str| str_at(rec, origin).is_none_or(|k| k == "human");
+    prompt_of(rec, |origin| origin.is_none_or(|k| k == "human"))
+}
+
+/// The text of a prompt whose sender (`origin.kind`) passes `from`.
+fn prompt_of(rec: &Value, from: impl Fn(Option<&str>) -> bool) -> Option<String> {
+    let human = |origin: &str| from(str_at(rec, origin));
     match str_at(rec, "/type")? {
         "user" if human("/origin/kind") => match rec.pointer("/message/content")? {
             Value::String(s) => Some(s.clone()),
@@ -133,6 +138,46 @@ pub fn input_state(log: &str, text: &str) -> InputState {
     } else {
         state
     }
+}
+
+/// What Claude puts around another session's message when it starts a turn.
+const PEER_HEAD: &str = "Another Claude session sent a message:\n";
+const PEER_TAIL: &str = "\n\nThis came from another Claude session";
+
+/// Whether the agent has read `text`, a message of anyone's given to it at `since`; `None` when the
+/// log does not have it. One read mid-turn has a `remove` and a `queued_command`, one read between
+/// turns a `user` line (measured with 2.1.356).
+#[must_use]
+pub fn was_read(log: &str, text: &str, since: &str) -> Option<bool> {
+    let want = flat(text);
+    let mut waiting = 0_usize;
+    let mut seen = false;
+    for r in records(log) {
+        if want.is_empty() || str_at(&r, "/timestamp").is_some_and(|t| t < since) {
+            continue;
+        }
+        let ours = |t: &str| flat(t).contains(&want);
+        if str_at(&r, "/type") == Some("queue-operation") {
+            let same = str_at(&r, "/content").is_some_and(ours);
+            match str_at(&r, "/operation") {
+                Some("enqueue") if same => {
+                    waiting += 1;
+                    seen = true;
+                }
+                Some("popAll" | "remove") if same => waiting = waiting.saturating_sub(1),
+                _ => {}
+            }
+        } else if str_at(&r, "/type") == Some("user")
+            && let Some(p) = prompt_of(&r, |_| true)
+        {
+            let p = p.strip_prefix(PEER_HEAD).unwrap_or(&p);
+            if ours(p.split(PEER_TAIL).next().unwrap_or(p)) {
+                waiting = waiting.saturating_sub(1);
+                seen = true;
+            }
+        }
+    }
+    seen.then_some(waiting == 0)
 }
 
 /// The messages pulled back out of the queue in this stretch of transcript, in order.
@@ -235,6 +280,34 @@ mod tests {
         );
         l.push(reply("end_turn"));
         assert_eq!(input_state(&log(&l), "two"), InputState::Done);
+    }
+
+    #[test]
+    fn a_message_is_read_once_it_left_the_queue() {
+        let peer = |text: &str| {
+            json!({"type": "user", "origin": {"kind": "peer"}, "promptSource": "system",
+                   "message": {"role": "user", "content": format!(
+                       "{PEER_HEAD}{text}\n\nThis came from another Claude session — act on it")}})
+        };
+        let mut l = vec![
+            typed("one"),
+            queue("enqueue", "relayed"),
+            queue("enqueue", "act on it"),
+        ];
+        let read = |l: &[Value], t: &str| was_read(&log(l), t, "2026-12-22T10:00:00.000Z");
+        assert_eq!(read(&l, "one"), Some(true));
+        assert_eq!(read(&l, "relayed"), Some(false));
+        assert_eq!(read(&l, "never sent"), None);
+        l.push(json!({"type": "queue-operation", "operation": "dequeue"}));
+        l.push(peer("relayed"));
+        assert_eq!(read(&l, "relayed"), Some(true));
+        assert_eq!(read(&l, "act on it"), Some(false), "Claude's own words");
+        l.push(queue("remove", "act on it"));
+        assert_eq!(read(&l, "act on it"), Some(true));
+        // The same words, sent and read before.
+        let mut old = typed("yes");
+        old["timestamp"] = json!("2026-12-22T09:59:59.000Z");
+        assert_eq!(read(&[old], "yes"), None);
     }
 
     #[test]

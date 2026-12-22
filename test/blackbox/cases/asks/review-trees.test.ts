@@ -68,7 +68,6 @@ describe.skipIf(!realDaemonAvailable())(
         result: 'fail',
       });
 
-      // Walking the review in `capi tui` (], }, t, x) is tui-v2/review-trees.test.ts.
       expect((await checkInvariants(w)).violations).toEqual([]);
     });
   },

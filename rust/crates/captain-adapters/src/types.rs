@@ -483,6 +483,11 @@ pub enum AgentEvent {
         message: String,
         retryable: bool,
     },
+    /// The account has used up a limit, which resets at this time (ms since 1970).
+    #[serde(rename_all = "camelCase")]
+    LimitUsedUp {
+        resets_at: i64,
+    },
     Interrupted,
     SessionEnded {
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -674,6 +679,11 @@ pub trait Adapter: Send + Sync {
     /// Where the newest message with this text is, from the session log (or its tail).
     fn input_state(&self, _log: &str, _text: &str) -> InputState {
         InputState::Unknown
+    }
+    /// Whether the agent has read `text`, sent at `since` (ISO time) from anyone, by its session
+    /// log; `None` when that does not have it.
+    fn was_read(&self, _log: &str, _text: &str, _since: &str) -> Option<bool> {
+        None
     }
     /// Messages pulled back out of the queue in this stretch of the session log.
     fn pulled_back(&self, _log: &str) -> Vec<String> {

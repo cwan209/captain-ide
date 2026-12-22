@@ -1,7 +1,7 @@
 import headless from '@xterm/headless';
 import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { REPO_ROOT, capiCommand, type World } from './harness.ts';
+import { capiCommand, type World } from './harness.ts';
 
 const { Terminal } = headless;
 const RELAY = fileURLToPath(new URL('./pty-relay.py', import.meta.url));
@@ -37,7 +37,7 @@ const MODERN_WIDTHS = {
 
 /**
  * `capi <argv>` in a real pseudo-terminal, read back through a headless xterm: what a person would
- * see in iTerm2, as text. For the TUI and `capi run attach`, which refuse to run without a TTY.
+ * see in iTerm2, as text. For `capi run attach`, which refuses to run without a TTY.
  */
 export interface PtyCapi {
   /** The visible screen, one line per row, trailing spaces trimmed. */
@@ -66,7 +66,6 @@ export function ptyCapi(
     env: {
       ...w.env,
       TERM: 'xterm-256color',
-      CAPTAIN_TUI_ENTRY: `${REPO_ROOT}/packages/tui/dist/capi-tui.mjs`,
       ...env,
     },
     size,

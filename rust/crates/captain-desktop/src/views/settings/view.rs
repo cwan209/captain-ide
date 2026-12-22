@@ -10,6 +10,7 @@ use gpui_kit::{AnyView, App, Context, SharedString, TestSupportExt as _, Window,
 use super::{Settings, config_path, ensure_file};
 use crate::app::routes::Route;
 use crate::ui::launch::{Job, launcher};
+use crate::ui::mono;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
@@ -113,12 +114,10 @@ impl Render for SettingsPage {
         if let Some(p) = &s.problem {
             notes = notes.child(div().text_color(Tone::NeedsYou.hsla(cx)).child(p.clone()));
         }
-        if !s.other.is_empty() {
-            notes = notes.child(div().text_sm().text_color(Tone::Muted.hsla(cx)).child(tf!(
-                "文件里还有：{}（这里不显示内容）",
-                "The file also has: {} (contents not shown here)",
-                s.other.join(", ")
-            )));
+        if s.exists && s.problem.is_none() {
+            // Not explained above: still there, as the file has it, without what may be secret.
+            let lines = s.lines.iter().map(|l| div().child(l.text.clone()));
+            notes = notes.child(v_flex().text_sm().font_family(mono(cx)).children(lines));
         }
         if let Some(n) = &self.notice {
             notes = notes.child(

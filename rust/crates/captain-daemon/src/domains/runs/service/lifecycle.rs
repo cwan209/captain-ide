@@ -5,6 +5,7 @@ use captain_core::{Ask, AskKind, Confidence, Run, RunRole, RunState};
 use captain_protocol::CaptainError;
 
 use crate::run_control::{SendOutcome, StopOptions};
+use crate::runtime::Phase;
 use crate::supervisor::{self, DeliverResult, ExitInfo};
 
 use super::early_exit::ENDED_AT_START;
@@ -32,6 +33,7 @@ impl Runs {
             }
         }
         self.started(run_id, false);
+        let left = self.leave_for_next(run_id);
         let (resuming, queued, retry, finished) = {
             let mut st = lock(&self.st);
             st.last_output.remove(run_id);
@@ -55,7 +57,7 @@ impl Runs {
         // crash (§7.5): the row stays as it was, so the next daemon's reconcile marks it
         // interrupted and resumes it. Ended here as `killed`, nothing ever did (#246). A run that
         // was being stopped because its work is done ends normally.
-        if lock(&self.st).shutdown_stops.remove(run_id) && !finished {
+        if left {
             tracing::info!(run_id, "run left for the next daemon to resume");
             return;
         }
@@ -85,19 +87,14 @@ impl Runs {
         }
         // Still in Claude's own input queue when it ended, or never handed to it: the person's
         // words would be lost (#651). A run started in its place gets them.
-        let mut waiting: Vec<Queued> = lock(&self.st)
-            .unread
-            .remove(run_id)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(text, _)| Queued {
-                text,
-                msg_id: uuid_v4(),
-                origin: Origin::User,
-            })
-            .collect();
+        let mut waiting = self.take_unread(run_id);
         waiting.extend(queued);
+        self.passed_on(run_id);
         if !replaced {
+            // Whoever stopped the run knows what it was told; a crash is news to them.
+            if info.stopped_by_us {
+                waiting.retain(|m| m.origin == Origin::User);
+            }
             self.hand_back(run_id, std::mem::take(&mut waiting));
         }
         // A leader started again keeps its asks: restart_after_trust moves them to the new run.
@@ -153,6 +150,11 @@ impl Runs {
         }
         let msg_id = uuid_v4();
         tracing::info!(run_id = run.id, ?origin, msg_id, "send");
+        let m = Queued {
+            text: text.to_owned(),
+            msg_id,
+            origin,
+        };
         let headless_starting = run.state == RunState::Starting
             && self
                 .plan_of(&run.id)
@@ -167,27 +169,27 @@ impl Runs {
         {
             // Before the session there is no inbox: SessionStart flushes. A held message waits for
             // the hand-back, which flushes too.
-            lock(&self.st)
-                .queued
-                .entry(run.id.clone())
-                .or_default()
-                .push(Queued {
-                    text: text.to_owned(),
-                    msg_id,
-                    origin,
-                });
+            self.queue(&run.id, vec![m]);
             return Ok(SendOutcome::Queued);
         }
-        Ok(self.deliver(&run, text, &msg_id, origin).await)
+        Ok(self.deliver(&run, m).await)
     }
 
     /// Only the person's own messages may reach the agent as the person (#132): the adapter types
     /// them into the terminal. Everything else goes where the agent sees it as relayed, and never
     /// falls back to typing, which would let Captain or another agent speak as the person.
-    async fn deliver(&self, run: &Run, text: &str, msg_id: &str, origin: Origin) -> SendOutcome {
+    async fn deliver(&self, run: &Run, m: Queued) -> SendOutcome {
         let (Ok(adapter), Some(plan)) = (self.adapter(&run.adapter), self.plan_of(&run.id)) else {
+            self.sent(&run.id, &m.msg_id, false);
             return SendOutcome::AskedUser;
         };
+        let (text, msg_id, origin) = (m.text.as_str(), m.msg_id.as_str(), m.origin);
+        let busy = matches!(run.state, RunState::Working | RunState::WaitingPermission);
+        {
+            let mut st = lock(&self.st);
+            self.sending(&mut st, &run.id, &m, busy);
+            self.save_unread(&st, &run.id);
+        }
         let from = if origin == Origin::User {
             MessageSource::User
         } else {
@@ -204,30 +206,22 @@ impl Runs {
         for action in &actions {
             if self.sup.deliver(&run.id, action, &at_prompt).await == DeliverResult::Delivered {
                 tracing::info!(run_id = run.id, msg_id, "delivered");
-                if origin == Origin::User
-                    && matches!(run.state, RunState::Working | RunState::WaitingPermission)
-                {
-                    lock(&self.st)
-                        .unread
-                        .entry(run.id.clone())
-                        .or_default()
-                        .push((text.to_owned(), false));
-                }
+                self.sent(&run.id, msg_id, true);
                 if aside {
                     self.bring_draft_back(&run.id, &adapter).await;
                 }
                 return SendOutcome::Delivered;
             }
         }
+        // It stays on disk for the next daemon.
+        if self.rt.shutdown.is_cancelled() {
+            return SendOutcome::Queued;
+        }
+        self.sent(&run.id, msg_id, false);
         if self.ending(&run.id) {
             return self.undelivered_at_end(run, text, origin).await;
         }
         if origin == Origin::User && plan.kind != LaunchKind::Headless {
-            let m = Queued {
-                text: text.to_owned(),
-                msg_id: msg_id.to_owned(),
-                origin,
-            };
             self.hold(&run.id, m, aside);
             return SendOutcome::Queued;
         }
@@ -261,15 +255,25 @@ impl Runs {
         }
         if let (Some(me), Ok(run)) = (self.me(), self.get(run_id)) {
             tokio::spawn(async move {
+                let mut phase = me.rt.watch_phase();
+                let _ = phase.wait_for(|p| *p != Phase::Starting).await;
                 for m in waiting {
-                    me.undelivered_at_end(&run, &m.text, m.origin).await;
+                    if m.origin == Origin::Agent {
+                        me.tell_captain(&run, "This message was sent to", &m.text)
+                            .await;
+                    } else {
+                        me.undelivered_at_end(&run, &m.text, m.origin).await;
+                    }
                 }
             });
         }
     }
 
     pub(super) fn take_queued(&self, run_id: &str) -> Vec<Queued> {
-        lock(&self.st).queued.remove(run_id).unwrap_or_default()
+        let mut st = lock(&self.st);
+        let q = st.queued.remove(run_id).unwrap_or_default();
+        self.save_unread(&st, run_id);
+        q
     }
 
     /// A message the run ended before taking (desktop dogfood #632: sent as the verifier passed and
@@ -287,8 +291,17 @@ impl Runs {
             ?origin,
             "the run ended before a message reached it"
         );
-        if origin != Origin::User || run.role == RunRole::Captain {
-            return SendOutcome::AskedUser;
+        if origin == Origin::User {
+            self.tell_captain(run, "The person wrote this to", text)
+                .await;
+        }
+        SendOutcome::AskedUser
+    }
+
+    /// Captain can reopen the work, or say it again to the run that follows.
+    async fn tell_captain(&self, run: &Run, what: &str, text: &str) {
+        if run.role == RunRole::Captain {
+            return;
         }
         let title = run
             .task_id
@@ -296,43 +309,11 @@ impl Runs {
             .and_then(|t| self.store.query(|c| c.task_get(t)).ok())
             .map_or_else(String::new, |t| format!(" of \"{}\"", t.task.task.title));
         let note = format!(
-            "The person wrote this to the {}{title}, but the run ended before it reached it:\n\n{text}",
+            "{what} the {}{title}, but the run ended before it reached it:\n\n{text}",
             run.role.as_str()
         );
         if let Err(e) = self.rt.run_control().relay_to_captain(&note).await {
             tracing::warn!(run_id = run.id, error = %e, "could not pass an undelivered message to Captain");
-        }
-        SendOutcome::AskedUser
-    }
-
-    /// A prompt the agent submitted. Between turns it starts a turn: the person's messages in it
-    /// reached the agent. Mid-turn Claude only queued it, and fired the hook at once (Mac mini r4,
-    /// #651): it is taken once that turn ends, when Claude uses its queue.
-    pub(super) fn took_input(&self, run_id: &str, prompt: &str, mid_turn: bool) {
-        let mut st = lock(&self.st);
-        if let Some(v) = st.unread.get_mut(run_id) {
-            for (m, queued) in v.iter_mut() {
-                if prompt.contains(m.trim()) {
-                    *queued = true;
-                }
-            }
-            if !mid_turn {
-                v.retain(|(_, queued)| !queued);
-            }
-            if v.is_empty() {
-                st.unread.remove(run_id);
-            }
-        }
-    }
-
-    /// A turn ended: what Claude had queued is used now.
-    pub(super) fn queue_used(&self, run_id: &str) {
-        let mut st = lock(&self.st);
-        if let Some(v) = st.unread.get_mut(run_id) {
-            v.retain(|(_, queued)| !queued);
-            if v.is_empty() {
-                st.unread.remove(run_id);
-            }
         }
     }
 
@@ -380,14 +361,26 @@ impl Runs {
             if !wait.is_empty() {
                 st.queued.insert(run_id.to_owned(), wait);
             }
+            for m in &go {
+                self.sending(&mut st, run_id, m, false);
+            }
+            self.save_unread(&st, run_id);
             go
         };
-        for m in q {
+        let mut q = q.into_iter();
+        while let Some(m) = q.next() {
             let Ok(run) = self.get(run_id) else { return };
             if !run.state.is_live() {
+                if !self.rt.shutdown.is_cancelled() {
+                    self.hand_back(run_id, std::iter::once(m).chain(q).collect());
+                }
                 return;
             }
-            self.deliver(&run, &m.text, &m.msg_id, m.origin).await;
+            let (msg_id, typed) = (m.msg_id.clone(), m.origin == Origin::User);
+            self.deliver(&run, m).await;
+            if typed && !q.as_slice().is_empty() {
+                self.until_submitted(run_id, &msg_id).await;
+            }
         }
     }
 
@@ -434,7 +427,9 @@ impl Runs {
                 "user:stop",
                 None,
             );
-            self.hand_back(&run.id, self.take_queued(&run.id));
+            let mut waiting = self.take_queued(&run.id);
+            waiting.retain(|m| m.origin == Origin::User);
+            self.hand_back(&run.id, waiting);
             return self.get(&run.id);
         }
         if run.state.is_terminal() {

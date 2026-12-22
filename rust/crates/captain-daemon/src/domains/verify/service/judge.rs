@@ -203,7 +203,10 @@ impl Verify {
         // task that a person checks again (TUI `t`) and that no longer holds reopens too: left
         // done, the failed check reached nobody who would act on it (Mac mini 12/17).
         let now = self.store.query(|c| c.task_get(&task.id))?.task.task;
-        if matches!(now.intent, TaskIntent::Verify | TaskIntent::Done) {
+        if matches!(
+            now.intent,
+            TaskIntent::Verify | TaskIntent::Done | TaskIntent::Blocked
+        ) {
             self.set_intent(&now, TaskIntent::Todo)?;
         }
         // Nothing for the worker to fix when criteria only could not be checked: whoever has the ask

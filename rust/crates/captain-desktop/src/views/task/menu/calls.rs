@@ -128,8 +128,8 @@ pub fn confirm(d: &Data, n: &Node, item: Item) -> Option<Confirm> {
         ),
         Item::Cancel => ask(
             tf!(
-                "取消{what}？{}{}",
-                "Cancel {what}? {}{}",
+                "取消{what}？{}{}{}",
+                "Cancel {what}? {}{}{}",
                 if lives > 0 {
                     tf!(
                         "正在进行的 {lives} 个运行会被停掉。",
@@ -138,6 +138,7 @@ pub fn confirm(d: &Data, n: &Node, item: Item) -> Option<Confirm> {
                 } else {
                     String::new()
                 },
+                merged(n),
                 waiting(d, n)
             ),
             t!("取消任务", "Cancel task"),
@@ -158,9 +159,12 @@ pub fn confirm(d: &Data, n: &Node, item: Item) -> Option<Confirm> {
         ),
         Item::Delete => Some(Confirm {
             text: tf!(
-                "彻底删除{what}{stops}？{archived}不能恢复。",
-                "Delete {what}{stops} for good? {archived}This cannot be undone."
-            ),
+                "彻底删除{what}{stops}？{archived}删掉的任务和记录不能恢复。{}",
+                "Delete {what}{stops} for good? {archived}The task and its history can't be restored. {}",
+                merged(n)
+            )
+            .trim_end()
+            .to_owned(),
             button: t!("彻底删除", "Delete for good"),
             // With live runs the daemon refuses the dry run; the runs are stopped first anyway.
             preview: (lives == 0).then(|| Call {
@@ -170,6 +174,18 @@ pub fn confirm(d: &Data, n: &Node, item: Item) -> Option<Confirm> {
         }),
         _ => None,
     }
+}
+
+/// A finished subtask's changes are in its parent's branch already (V7). Whether these are is only
+/// known to the daemon, which says so afterwards (`still_ships`).
+fn merged(n: &Node) -> &'static str {
+    if n.parent_id.is_none() || (n.intent != "done" && n.verdict.is_none()) {
+        return "";
+    }
+    t!(
+        "已经合进上级任务的改动不会撤掉。",
+        "Changes already merged into its parent task stay. "
+    )
 }
 
 /// Tasks that wait on `n` (#670): cancelling it lets them start without it, so say so. A subtask
