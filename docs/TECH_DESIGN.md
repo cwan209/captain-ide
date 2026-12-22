@@ -3076,7 +3076,7 @@ capi trial stats --size M --since 30d --json   # 历史汇总：按 模型 × ef
 
 ### 21.6 和其他部分怎么接
 
-- 清理（§5.9）：`pick` 之后，未选中变体的 worktree 立即删除，分支保留 7 天再删；删除任务时连 trial 一起删。
+- 清理（§5.9）：`pick` 之后，未选中变体的 worktree 立即删除，分支保留 7 天再删；同一任务之前评测留下的 worktree 也一起删，分支留着；删除任务时连 trial 一起删。
 - 成本：trial 的花费单独汇总，首页 Captain 状态里显示今天的实验花费。
 - 代码位置：protocol `methods/trial.ts`；core `domains/runs/trials.ts`；daemon `orchestration/trials.ts`（发起、分预算、收集结果）；
   ui `features/task-detail/TrialCompare`。
