@@ -156,6 +156,14 @@ fn delivery(rest: &str) -> Option<Said> {
             .split_once("git -C ")
             .map(|(_, c)| format!("\ngit -C {c}"))
             .unwrap_or_default();
+        // Files the merge would replace, on whichever card: git may not ask first.
+        let mine = between(why, ALSO_ADDS, ". Move them away");
+        let warn = mine.map_or_else(String::new, |files| {
+            tf!(
+                "仓库目录里还有没进 git 的文件会被合并覆盖，先把它们移走：{files}。",
+                " Merging would also replace files of yours that are not in git, so move them away first: {files}."
+            )
+        });
         // "the work is on the branch …" comes after what went wrong.
         let what = why.split_once(KEPT).map_or(why, |(w, _)| w);
         // First: what the command printed may hold any of the other markers.
@@ -167,15 +175,15 @@ fn delivery(rest: &str) -> Option<Said> {
             )
         } else if what.contains("has uncommitted changes") {
             tf!(
-                "任务做完了，但仓库里有你没提交的改动，Captain 不会碰它们，所以没有合并。先提交或 stash，再运行：{by_hand}",
-                "The work is done, but the repository has uncommitted changes, which Captain never touches, so it is not merged. Commit or stash them, then run:{by_hand}"
+                "任务做完了，但仓库里有你没提交的改动，Captain 不会碰它们，所以没有合并。{warn}先提交或 stash，再运行：{by_hand}",
+                "The work is done, but the repository has uncommitted changes, which Captain never touches, so it is not merged.{warn} Commit or stash them, then run:{by_hand}"
             )
         } else if what.contains("is on ") {
             tf!(
-                "任务做完了，但仓库现在不在主分支上，Captain 没有合并。可以自己运行：{by_hand}",
-                "The work is done, but the repository is not on its main branch, so Captain did not merge it. To merge it yourself, run:{by_hand}"
+                "任务做完了，但仓库现在不在主分支上，Captain 没有合并。{warn}可以自己运行：{by_hand}",
+                "The work is done, but the repository is not on its main branch, so Captain did not merge it.{warn} To merge it yourself, run:{by_hand}"
             )
-        } else if let Some(files) = between(why, ALSO_ADDS, ". Move them away") {
+        } else if let Some(files) = mine {
             tf!(
                 "任务做完了，但仓库目录里有些没进 git 的文件，和任务新加的文件重名：{files}。先把它们移走，再运行：{by_hand}",
                 "The work is done, but the repository has files that are not in git and that the work also adds: {files}. Move them away, then run:{by_hand}"
