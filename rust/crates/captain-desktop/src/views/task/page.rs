@@ -124,6 +124,8 @@ pub struct TaskPage {
     pane: Option<Pane>,
     input: Entity<TermInput>,
     notice: Option<(SharedString, Tone)>,
+    /// The notice why a file from the links did not open.
+    not_opened: Option<SharedString>,
     /// The tree Captain was asked to plan from here and when, while that request stands.
     plan_asked: Option<(String, Instant)>,
     /// The store's task news when the links were last fetched.
@@ -198,6 +200,7 @@ impl TaskPage {
             pane: None,
             input,
             notice: None,
+            not_opened: None,
             plan_asked: None,
             links_at: None,
             connects: 0,
@@ -242,6 +245,10 @@ impl TaskPage {
             _ => {
                 self.away = true;
                 self.tabs.focused = None;
+                // Said about one click; the next visit is about something else.
+                let missed = self.not_opened.take();
+                self.notice
+                    .take_if(|(text, _)| Some(&*text) == missed.as_ref());
             }
         }
     }
@@ -445,7 +452,10 @@ impl TaskPage {
                 let opened = open_path::open_made(made, cx);
                 cx.spawn(async move |this, cx| {
                     if let Some((text, tone)) = opened.await {
-                        let _ = this.update(cx, |p, cx| p.say(text, tone == Tone::NeedsYou, cx));
+                        let _ = this.update(cx, |p, cx| {
+                            p.not_opened = Some(text.clone().into());
+                            p.say(text, tone == Tone::NeedsYou, cx);
+                        });
                     }
                 })
                 .detach();

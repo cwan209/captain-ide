@@ -143,7 +143,7 @@ pub fn segments_of(input: &RunInput, now: i64) -> Vec<Seg> {
                     SegmentKind::Llm,
                     s,
                     end,
-                    "工作中（没读到会话日志，未细分）",
+                    "工作中（具体步骤没有记录）",
                 ));
             }
         }

@@ -2,7 +2,9 @@
 //! agent's answers under the comment, and a bar for those written but not sent. The diff draws
 //! each one where [`Notes::marks`] puts it, through [`Notes::card`].
 
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use captain_client::CallOptions;
 use gpui_kit::component::diff::{DiffLineRange, DiffSide};
@@ -45,6 +47,10 @@ pub struct Notes {
     pub(super) notice: Option<(SharedString, bool)>,
     /// The task was open when last looked at.
     open: bool,
+    /// The box is to be in sight in the next frame that has it.
+    pub(super) reveal: Rc<Cell<bool>>,
+    /// The cards under the file's header in sight in the last frame.
+    pub(super) header_cards: Rc<RefCell<HashSet<String>>>,
     /// Bumped by every change, so the diff finds the comments' lines only then.
     version: u64,
 }
@@ -97,6 +103,8 @@ impl Notes {
             busy: false,
             notice: None,
             open: false,
+            reveal: Rc::default(),
+            header_cards: Rc::default(),
             version: 0,
         };
         // Leaving the page is no reason to lose a comment half written.
@@ -111,6 +119,11 @@ impl Notes {
     #[must_use]
     pub const fn version(&self) -> u64 {
         self.version
+    }
+
+    /// Scrolls to the open box, if there is one.
+    pub(super) fn reveal(&self) {
+        self.reveal.set(self.writing.is_some());
     }
 
     #[must_use]
@@ -229,6 +242,10 @@ impl Notes {
             &input,
             window,
             |this, input, ev: &InputEvent, window, cx| {
+                // The box grows with its words.
+                if matches!(ev, InputEvent::Change) {
+                    this.reveal.set(true);
+                }
                 if !matches!(ev, InputEvent::PressEnter { shift: true, .. })
                     && sends(ev, input, window, cx)
                 {
@@ -243,6 +260,7 @@ impl Notes {
         });
         self.input = Some((input, sub));
         self.writing = Some(w);
+        self.reveal.set(true);
         self.notice = None;
         self.changed(cx);
     }

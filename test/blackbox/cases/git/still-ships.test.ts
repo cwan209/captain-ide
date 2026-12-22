@@ -8,6 +8,15 @@ import { approve, approvedTree, node, until } from '../m3/live-tree.ts';
 
 afterEach(closeAllWorlds);
 
+// The person runs the command with their own git identity; CI's runner has none.
+const PERSON = {
+  ...process.env,
+  GIT_AUTHOR_NAME: 't',
+  GIT_AUTHOR_EMAIL: 't@example.com',
+  GIT_COMMITTER_NAME: 't',
+  GIT_COMMITTER_EMAIL: 't@example.com',
+};
+
 interface StillShips {
   taskId: string;
   branch: string;
@@ -58,7 +67,7 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
         history.filter((i) => i.text.includes('ship with it. To take them out: ')),
       ).toHaveLength(1);
       expect(files()).toContain(`${a}.txt`);
-      execFileSync('sh', ['-c', seen.data.stillShips.undo], { stdio: 'pipe' });
+      execFileSync('sh', ['-c', seen.data.stillShips.undo], { env: PERSON, stdio: 'pipe' });
       expect(files()).not.toContain(`${a}.txt`);
     });
   },

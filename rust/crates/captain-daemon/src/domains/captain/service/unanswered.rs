@@ -133,7 +133,7 @@ pub(super) fn told(why: &str, cut: &[CaptainMessage]) -> String {
         ""
     };
     format!(
-        "{why} while you were working, so your last turn may have been cut off. You may not have answered or handled these messages yet, oldest first:\n\n{}\n\nCheck what you already did about them before you act: a command may have run although you never saw its result (look with `capi`). Do nothing twice, and leave out what you already answered. Then deal with the rest.{answer}",
+        "{why} while you were working, so your last turn may have been cut off. You may not have answered or handled these messages yet, oldest first:\n\n{}\n\nCheck what you already did about them before you act: a command may have run although you never saw its result (look with `capi`). Do nothing twice. Nobody saw what you wrote after that moment: if your last turn answered one of these, give that answer again. Leave out what you answered before it, and deal with the rest.{answer}",
         list(cut)
     )
 }
