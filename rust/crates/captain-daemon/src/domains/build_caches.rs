@@ -4,16 +4,18 @@
 //!
 //! Only the cached data, never a directory of programs (`~/.cargo/bin`, `~/go/bin`, `~/.npm/_npx`)
 //! or of settings: a file there would run, or change how things run, in the person's own terminal.
+//! pnpm is not here for that reason: it uses its store only when it may write the folder above, where
+//! its global programs are. Shut out, it keeps a store in the project, and the build still works.
 //! Agents get no variable that moves a cache (`GOCACHE`, `CARGO_HOME`), so these are the places.
 
 use std::path::Path;
 
 /// Told to a worker that runs in the sandbox. Without it, one that expects a build to be blocked asks
 /// to leave the sandbox before it has tried.
-pub const INSIDE_FIRST: &str = "Builds, tests and package installs work inside your sandbox: the caches of Go, Cargo, npm, pnpm, Yarn, pip and uv are writable there. Run every command inside the sandbox first, and ask to run it outside only when you saw it blocked there.";
+pub const INSIDE_FIRST: &str = "Builds, tests and package installs work inside your sandbox: the caches of Go, Cargo, npm, Yarn, pip and uv are writable there. Run every command inside the sandbox first, and ask to run it outside only when you saw it blocked there.";
 
 /// Below the home directory.
-const IN_HOME: [&str; 14] = [
+const IN_HOME: [&str; 12] = [
     "go/pkg/mod",
     "go/pkg/sumdb",
     ".cargo/registry",
@@ -25,22 +27,19 @@ const IN_HOME: [&str; 14] = [
     ".cargo/.global-cache-journal",
     ".npm/_cacache",
     ".npm/_logs",
-    ".yarn/berry/cache",
-    "Library/pnpm/store",
-    ".local/share/pnpm/store",
+    ".yarn/berry",
     // uv keeps it there on macOS too.
     ".cache/uv",
 ];
 
 /// Below the directory the system gives caches.
-const IN_CACHES: [&str; 7] = [
+const IN_CACHES: [&str; 6] = [
     "go-build",
     "golangci-lint",
     "goimports",
     "staticcheck",
     "pip",
     "Yarn",
-    "pnpm",
 ];
 
 /// The directories and files agents and verify commands may write. A place that is a link is left
