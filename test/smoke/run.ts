@@ -1,13 +1,13 @@
 // Real-machine smoke test (docs/TECH_DESIGN.md §17.9). Installs Captain from scratch beside the
-// person's real one, then walks the critical user journeys in `capi tui` (a real pty) with real
-// Claude Code, a screenshot after every step, a light check of the browser version, and an
-// independent Claude that judges each step from the screenshots alone. See test/smoke/README.md.
+// person's real one, then walks the critical user journeys with real Claude Code: in the desktop
+// app's real window (a screenshot after every step), through `capi`, or both. An independent Claude
+// then judges each step from the evidence alone. See test/smoke/README.md.
 //
-//   node test/smoke/run.ts [--cli | --desktop] [--impl rust|ts] [--launchd] [--release <tag>] [--keep] [--headed]
-//                          [--video] [--report-issue]
+//   node test/smoke/run.ts [--desktop] [--cli] [--impl rust|ts] [--launchd] [--release <tag>] [--keep]
+//                          [--report-issue]
 //
 // Runs in a §13 slot (test/runs/runs.ts, docs/proposals/V2-RUST.md §13): its own id, Captain home,
-// web port and HOME under ~/.captain-runs, at most four at once. The daemon runs in the foreground
+// web port and HOME under ~/.captain-runs, at most six at once. The daemon runs in the foreground
 // (`capi daemon run`), killed at the end; only `--launchd` registers it with launchd, under a label
 // that carries the run id, and that takes the launchd lock (one such run at a time).
 //
@@ -25,11 +25,8 @@ import {
 import { homedir, userInfo } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs, promisify } from 'node:util';
-import { chromium, type Page } from '@playwright/test';
 import { z } from 'zod';
 import { sshsig } from '../../scripts/release/sshsig.ts';
-import { muxProcesses } from '../blackbox/mux.ts';
-import { ptyProcess } from '../blackbox/pty.ts';
 import {
   acquireRun,
   collectGarbage,
@@ -39,14 +36,10 @@ import {
   grantTrust,
   type Run,
 } from '../runs/runs.ts';
-import { runWebCheck } from './journey.ts';
-import { runTuiJourney } from './journey-tui.ts';
-import { runTuiJourneyV2, TUI_V2_SIZE } from './journey-tui-v2.ts';
 import { runCliJourney } from './journey-cli.ts';
 import { runDesktopJourney } from './journey-desktop.ts';
 import { reportIssue, writeReport } from './report.ts';
 import { Recorder } from './steps.ts';
-import { showTerminal } from './termshot.ts';
 import { disagreements, verify, type VerifyOutcome } from './verify.ts';
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..');
@@ -64,11 +57,10 @@ const { values } = parseArgs({
     'verifier-model': { type: 'string', default: 'haiku' },
     claude: { type: 'string', default: 'claude' },
     keep: { type: 'boolean', default: false },
-    headed: { type: 'boolean', default: false },
+    // Which journeys: the desktop app's (macOS), capi's, or with both flags one after the other on
+    // the same install. Neither flag means the desktop app.
     cli: { type: 'boolean', default: false },
-    // macOS: the desktop tier (journey-desktop.ts) instead of the TUI journeys.
     desktop: { type: 'boolean', default: false },
-    video: { type: 'boolean', default: false },
     'no-verify': { type: 'boolean', default: false },
     'report-issue': { type: 'boolean', default: false },
   },
@@ -82,8 +74,9 @@ const die = (msg: string): never => {
 
 if (values.impl !== 'rust' && values.impl !== 'ts') die('--impl rust|ts');
 const rust = values.impl === 'rust';
-if (values.desktop && (values.cli || !rust || process.platform !== 'darwin'))
-  die('--desktop needs macOS and --impl rust, and not --cli');
+const tier = { desktop: values.desktop || !values.cli, cli: values.cli };
+if (tier.desktop && (!rust || process.platform !== 'darwin'))
+  die('the desktop app needs macOS and --impl rust; use --cli for the capi journeys alone');
 const realHome = homedir();
 const isMac = process.platform === 'darwin';
 if (values.launchd && !isMac) die('--launchd needs macOS');
@@ -196,8 +189,8 @@ async function buildTarball(): Promise<{ tarball: string; pubkey: string; out: s
   const dir = join(R().side, 'build');
   mkdirSync(dir, { recursive: true });
   const script = rust ? 'scripts/release/build-rust.ts' : 'scripts/release/build.ts';
-  // Captain.app takes a release GPUI build; only the desktop tier looks at it.
-  const desktop = rust && !values.desktop ? ['--no-desktop'] : [];
+  // Captain.app takes a release GPUI build; only the desktop journey looks at it.
+  const desktop = rust && !tier.desktop ? ['--no-desktop'] : [];
   const r = await run(process.execPath, [join(REPO_ROOT, script), '--out', dir, ...desktop], {
     cwd: REPO_ROOT,
     maxBuffer: 64 * 1024 * 1024,
@@ -226,75 +219,6 @@ function sh(cmd: string, args: readonly string[], env: NodeJS.ProcessEnv): Promi
       else rej(new Error(`${cmd} exited ${String(code)}\n${out}`));
     });
   });
-}
-
-/**
- * The full tier (TECH_DESIGN §9.5): the journeys in `capi tui` in a real pty, a screenshot of the
- * terminal after each step, then a light check of the browser version.
- */
-async function fullJourney(rec: Recorder, restartDaemon: () => Promise<string>): Promise<void> {
-  const executablePath = process.env['PW_CHROMIUM_PATH'];
-  const browser = await chromium.launch({
-    headless: !values.headed,
-    ...(executablePath === undefined ? {} : { executablePath }),
-  });
-  try {
-    // The TUI's screenshots: its screen drawn into a page sized to the terminal (160×45 cells for
-    // v1, 200×50 for v2, whose task page takes only part of the window).
-    const size = rust ? TUI_V2_SIZE : { cols: 160, rows: 45 };
-    const shots = await browser.newContext({
-      viewport: rust ? { width: 1780, height: 1090 } : { width: 1420, height: 980 },
-    });
-    const shotPage = await shots.newPage();
-    const { sc, parentId } = await (rust ? runTuiJourneyV2 : runTuiJourney)(rec, {
-      capi,
-      workerModel: values['worker-model'],
-      restartDaemon,
-      startTui: () =>
-        ptyProcess(capiPath(), ['tui'], {
-          cwd: R().workspace,
-          env: cliEnv({ TERM: 'xterm-256color', LANG: 'en_US.UTF-8' }),
-          size,
-        }),
-      showTui: (tui) => {
-        rec.attachPage(
-          tui === undefined ? undefined : shotPage,
-          tui === undefined ? undefined : () => showTerminal(shotPage, tui.term),
-        );
-      },
-    });
-    await shots.close();
-
-    let loginUrl = '';
-    if (rec.passed('daemon-up'))
-      loginUrl = (await capi(['open', '--print']).catch(() => '')).trim();
-    const viewport = { width: 1440, height: 900 };
-    let context = await browser.newContext({
-      viewport,
-      ...(values.video ? { recordVideo: { dir: R().reportDir, size: viewport } } : {}),
-    });
-    let page: Page;
-    try {
-      page = await context.newPage();
-    } catch (e) {
-      // Recording needs Playwright's own ffmpeg build, which may not be downloaded; the test itself
-      // does not, so carry on without a video rather than fail every step.
-      if (!values.video) throw e;
-      log(`smoke: no video (${e instanceof Error ? e.message.split('\n')[0] : String(e)})`);
-      await context.close();
-      context = await browser.newContext({ viewport });
-      page = await context.newPage();
-    }
-    rec.attachPage(page);
-    try {
-      await runWebCheck(rec, { capi, page }, loginUrl, { id: parentId, title: sc.parentTitle });
-    } finally {
-      rec.attachPage(undefined);
-      await context.close();
-    }
-  } finally {
-    await browser.close();
-  }
 }
 
 /**
@@ -358,31 +282,21 @@ function stopDaemon(child: ChildProcess): Promise<string> {
   });
 }
 
-/**
- * v2's `capi tui` leaves its mux server running on purpose (detach and come back), detached from
- * the test's pty. Hand it and its panes to the run, which stops their process groups on release.
- * Must run while the pid file still exists: `capi uninstall --purge` deletes the home with it.
- */
-function adoptMux(): void {
-  for (const pid of muxProcesses(join(R().home, 'mux', 'sock'))) R().ownProcess(pid);
-}
-
 async function main(): Promise<number> {
   const startedAt = Date.now();
   await collectGarbage(values.root, log);
   slot = await acquireRun({
-    kind: values.cli ? 'smoke-cli' : values.desktop ? 'smoke-desktop' : 'smoke',
+    kind: tier.desktop ? 'smoke-desktop' : 'smoke-cli',
     root: values.root,
     // Opening a GUI window takes the Mac's desktop lock (test/runs): one windowed test at a time.
     exclusive: [
       ...(values.launchd ? (['launchd'] as const) : []),
-      ...(values.desktop ? (['desktop'] as const) : []),
+      ...(tier.desktop ? (['desktop'] as const) : []),
     ],
     log,
   });
   const release = async () => {
     if (values.keep) return;
-    adoptMux();
     await R().release();
   };
   for (const sig of ['SIGINT', 'SIGTERM'] as const)
@@ -401,7 +315,7 @@ async function smoke(startedAt: number): Promise<number> {
   await prepare();
   log(`smoke: run ${R().id}, report in ${reportDir}`);
   const rec = new Recorder(reportDir, log);
-  const mode = `${values.release === undefined ? 'this checkout' : `release ${values.release}`}, ${rust ? 'Rust (v2)' : 'TS (v1)'}, daemon ${values.launchd ? 'under launchd' : 'in the foreground'}, ${values.cli ? 'CLI only (quick tier)' : values.desktop ? 'desktop app (desktop tier)' : 'TUI + light web check (full tier)'}`;
+  const mode = `${values.release === undefined ? 'this checkout' : `release ${values.release}`}, ${rust ? 'Rust (v2)' : 'TS (v1)'}, daemon ${values.launchd ? 'under launchd' : 'in the foreground'}, ${[...(tier.desktop ? ['desktop app'] : []), ...(tier.cli ? ['capi'] : [])].join(' + ')}`;
   let daemon: ChildProcess | undefined;
 
   let tarball: { tarball: string; pubkey: string } | undefined;
@@ -516,27 +430,41 @@ async function smoke(startedAt: number): Promise<number> {
     daemon = startDaemon();
     return `${stopped}; started it again (pid ${String(daemon.pid ?? '?')})`;
   };
-  if (values.cli) {
-    await runCliJourney(rec, { capi, workerModel: values['worker-model'] });
-  } else if (values.desktop) {
+  // Under launchd a clean stop is the only one that lasts: launchd restarts a daemon that was killed.
+  const stopForApp = async (): Promise<string> => {
+    if (!values.launchd) return daemon === undefined ? 'no daemon was running' : stopDaemon(daemon);
+    const said = await capi(['daemon', 'stop']);
+    // It answers before the daemon has let go of its agents and exited.
+    for (let i = 0; i < 40; i++) {
+      if (
+        !(await capi(['status']).then(
+          () => true,
+          () => false,
+        ))
+      )
+        break;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    return `$ capi daemon stop\n${said}`;
+  };
+  if (tier.desktop) {
     await runDesktopJourney(rec, {
       fakeHome: R().fakeHome,
       captainHome,
       socketDir: R().side,
       env: cliEnv(daemonEnv()),
       restartDaemon,
-      stopDaemon: values.launchd
-        ? undefined
-        : async () => (daemon === undefined ? 'no daemon was running' : stopDaemon(daemon)),
+      stopDaemon: stopForApp,
+      launchd: values.launchd,
       capi,
       ownProcess: (pid) => {
         R().ownProcess(pid);
       },
       log,
     });
-  } else {
-    await fullJourney(rec, restartDaemon);
   }
+  // After the desktop journey, which wants an empty Captain for its first screenshot.
+  if (tier.cli) await runCliJourney(rec, { capi, workerModel: values['worker-model'] });
 
   // Cost of the whole run as Captain itself accounts it.
   let cost = '';
@@ -556,7 +484,6 @@ async function smoke(startedAt: number): Promise<number> {
       },
       ['install'],
       async (ctx) => {
-        adoptMux();
         try {
           // A foreground daemon is the test's own: stop it the way launchd would, then uninstall.
           if (daemon !== undefined) ctx.note(await stopDaemon(daemon));

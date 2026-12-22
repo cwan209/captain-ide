@@ -7,6 +7,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 /// One verification as the next daemon needs it.
@@ -45,10 +46,10 @@ pub struct Saved {
 }
 
 #[derive(Debug)]
-pub struct InFlightFile {
+pub struct InFlightFile<T = Saved> {
     path: PathBuf,
     /// Writes in the order the map changed: two writers must not swap snapshots.
-    map: Mutex<HashMap<String, Saved>>,
+    map: Mutex<HashMap<String, T>>,
 }
 
 impl InFlightFile {
@@ -57,66 +58,12 @@ impl InFlightFile {
         Self::named(home, "verify-in-flight.json")
     }
 
-    /// The same for other work a restart must finish (`git/ship/landing.rs`).
-    #[must_use]
-    pub fn named(home: &Path, file: &str) -> Self {
-        Self {
-            path: home.join(file),
-            map: Mutex::new(HashMap::new()),
-        }
-    }
-
-    /// What the last daemon left; becomes this daemon's starting state.
-    pub fn load(&self) -> HashMap<String, Saved> {
-        let read = std::fs::read(&self.path).ok().and_then(|b| {
-            serde_json::from_slice::<HashMap<String, Saved>>(&b)
-                .inspect_err(|e| {
-                    tracing::warn!(file = %self.path.display(), error = %e, "in-flight file unreadable; ignored");
-                })
-                .ok()
-        });
-        let loaded = read.unwrap_or_default();
-        loaded.clone_into(&mut self.map.lock().unwrap_or_else(PoisonError::into_inner));
-        loaded
-    }
-
-    /// Change one task's entry and write the whole file.
-    pub fn update(&self, f: impl FnOnce(&mut HashMap<String, Saved>)) {
-        let mut map = self.map.lock().unwrap_or_else(PoisonError::into_inner);
-        let before = map.clone();
-        f(&mut map);
-        if *map == before {
-            return;
-        }
-        if let Err(e) = write_private(&self.path, &map) {
-            // The work itself goes on; only a restart in the middle of it is not covered.
-            tracing::warn!(file = %self.path.display(), error = %e, "could not save work in flight");
-        }
-    }
-
-    pub fn get(&self, task_id: &str) -> Option<Saved> {
-        let map = self.map.lock().unwrap_or_else(PoisonError::into_inner);
-        map.get(task_id).cloned()
-    }
-
-    pub fn set(&self, task_id: &str, saved: Saved) {
-        self.update(|m| {
-            m.insert(task_id.to_owned(), saved);
-        });
-    }
-
     /// Forget a task's verification, unless a newer panel has taken its place.
     pub fn done(&self, task_id: &str, panel: u64) {
         self.update(|m| {
             if m.get(task_id).is_some_and(|s| s.panel == panel) {
                 m.remove(task_id);
             }
-        });
-    }
-
-    pub fn forget(&self, task_id: &str) {
-        self.update(|m| {
-            m.remove(task_id);
         });
     }
 
@@ -129,7 +76,63 @@ impl InFlightFile {
     }
 }
 
-fn write_private(path: &Path, map: &HashMap<String, Saved>) -> std::io::Result<()> {
+impl<T: Clone + PartialEq + Serialize + DeserializeOwned> InFlightFile<T> {
+    /// The same for other work a restart must finish (`git/ship/landing.rs`, `trials/picking.rs`).
+    #[must_use]
+    pub fn named(home: &Path, file: &str) -> Self {
+        Self {
+            path: home.join(file),
+            map: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// What the last daemon left; becomes this daemon's starting state.
+    pub fn load(&self) -> HashMap<String, T> {
+        let read = std::fs::read(&self.path).ok().and_then(|b| {
+            serde_json::from_slice::<HashMap<String, T>>(&b)
+                .inspect_err(|e| {
+                    tracing::warn!(file = %self.path.display(), error = %e, "in-flight file unreadable; ignored");
+                })
+                .ok()
+        });
+        let loaded = read.unwrap_or_default();
+        loaded.clone_into(&mut self.map.lock().unwrap_or_else(PoisonError::into_inner));
+        loaded
+    }
+
+    /// Change one task's entry and write the whole file.
+    pub fn update(&self, f: impl FnOnce(&mut HashMap<String, T>)) {
+        let mut map = self.map.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = map.clone();
+        f(&mut map);
+        if *map == before {
+            return;
+        }
+        if let Err(e) = write_private(&self.path, &map) {
+            // The work itself goes on; only a restart in the middle of it is not covered.
+            tracing::warn!(file = %self.path.display(), error = %e, "could not save work in flight");
+        }
+    }
+
+    pub fn get(&self, task_id: &str) -> Option<T> {
+        let map = self.map.lock().unwrap_or_else(PoisonError::into_inner);
+        map.get(task_id).cloned()
+    }
+
+    pub fn set(&self, task_id: &str, saved: T) {
+        self.update(|m| {
+            m.insert(task_id.to_owned(), saved);
+        });
+    }
+
+    pub fn forget(&self, task_id: &str) {
+        self.update(|m| {
+            m.remove(task_id);
+        });
+    }
+}
+
+fn write_private<T: Serialize>(path: &Path, map: &HashMap<String, T>) -> std::io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt as _;
     if map.is_empty() {
         return match std::fs::remove_file(path) {

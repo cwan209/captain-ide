@@ -900,6 +900,10 @@
                   }
                 ]
               },
+              "textCut": {
+                "const": true,
+                "type": "boolean"
+              },
               "title": {
                 "maxLength": 200,
                 "minLength": 1,
@@ -1061,6 +1065,11 @@
           },
           "includeArchived": {
             "type": "boolean"
+          },
+          "maxText": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
           },
           "rootId": {
             "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
@@ -1312,6 +1321,10 @@
                       "type": "null"
                     }
                   ]
+                },
+                "textCut": {
+                  "const": true,
+                  "type": "boolean"
                 },
                 "title": {
                   "maxLength": 200,

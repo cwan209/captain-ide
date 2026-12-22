@@ -17,6 +17,11 @@ use crate::{t, tf};
 
 /// Events come in bursts (a run's hooks, a tree materializing): one refetch per burst.
 const DEBOUNCE: Duration = Duration::from_millis(60);
+/// Runs per read, the most `run.list` gives at once.
+pub const RUNS_PAGE: usize = 500;
+/// Characters of each brief and acceptance the list of all tasks carries: enough for the folded
+/// text on a task's page, which reads the rest ([`super::Store::load_text`]).
+const LIST_TEXT: usize = 1000;
 const TOPICS: [&str; 4] = ["task", "run", "ask", "captain"];
 
 /// The live connection, shared so calls go out on it.
@@ -262,13 +267,23 @@ fn refresh(conn: &Connection, data: &mut Data, dirty: Dirty) -> Result<(), Capta
         loose: Vec<Ask>,
     }
     if dirty.tree {
-        let tree: Tree = call(conn, "task.tree", &json!({"depth": 32}))?;
+        let tree: Tree = call(
+            conn,
+            "task.tree",
+            &json!({"depth": 32, "maxText": LIST_TEXT}),
+        )?;
         data.nodes = tree.nodes;
         data.deps = tree.deps;
     }
     if dirty.runs {
-        let runs: Runs = call(conn, "run.list", &json!({"limit": 500}))?;
-        data.runs = runs.items.into_iter().map(|r| (r.id.clone(), r)).collect();
+        let runs: Runs = call(conn, "run.list", &json!({"limit": RUNS_PAGE}))?;
+        let mut items = runs.items;
+        if items.len() == RUNS_PAGE {
+            // A leader starts first and works longest: 500 newer runs must not hide it.
+            let live = json!({"limit": RUNS_PAGE, "live": true});
+            items.extend(call::<Runs>(conn, "run.list", &live)?.items);
+        }
+        data.runs = items.into_iter().map(|r| (r.id.clone(), r)).collect();
     }
     if dirty.captain {
         let mut c = call::<Captain>(conn, "captain.status", &json!({}))?;

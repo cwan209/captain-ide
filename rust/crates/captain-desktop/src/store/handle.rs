@@ -3,16 +3,17 @@
 //! in `render` and `cx.observe(&store, …)` to re-render; tests build a [`Store::fake`] instead.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use captain_client::{CallOptions, Env};
 use captain_protocol::{CaptainError, ErrorCode};
 use gpui_kit::{App, AppContext as _, Context, EventEmitter, Task};
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use super::live::{Live, Reply};
-use super::model::Data;
+use super::live::{Live, RUNS_PAGE, Reply};
+use super::model::{Data, Node, Run};
 use crate::t;
 
 /// Emitted after `data` changed (also notifies observers).
@@ -43,6 +44,12 @@ enum Backend {
 
 pub struct Store {
     data: Data,
+    /// Tasks whose own runs were read ([`Store::load_runs`]), and the count of run events then.
+    runs_read: HashMap<String, u64>,
+    /// The version of each task whose whole text is being read or was, and what came
+    /// ([`Store::load_text`]).
+    texts_read: HashMap<String, u64>,
+    texts: HashMap<String, Node>,
     backend: Backend,
     _pump: Task<()>,
 }
@@ -71,6 +78,9 @@ impl Store {
         });
         Self {
             data: Data::default(),
+            runs_read: HashMap::new(),
+            texts_read: HashMap::new(),
+            texts: HashMap::new(),
             backend: Backend::Live(live),
             _pump: pump,
         }
@@ -82,6 +92,9 @@ impl Store {
     pub fn fake(data: Data) -> Self {
         Self {
             data,
+            runs_read: HashMap::new(),
+            texts_read: HashMap::new(),
+            texts: HashMap::new(),
             backend: Backend::Fake(Rc::default()),
             _pump: Task::ready(()),
         }
@@ -98,7 +111,89 @@ impl Store {
         &self.data
     }
 
-    pub fn set_data(&mut self, data: Data, cx: &mut Context<Self>) {
+    /// Reads the runs of `task` itself, for its page, when the newest runs may leave some out.
+    /// Again after each run event: an older run changes too.
+    pub fn load_runs(&mut self, task: &str, cx: &mut Context<Self>) {
+        #[derive(serde::Deserialize)]
+        struct Runs {
+            items: Vec<Run>,
+        }
+        let bump = self.data.news("run");
+        if self.data.runs.len() < RUNS_PAGE || self.runs_read.get(task) == Some(&bump) {
+            return;
+        }
+        self.runs_read.insert(task.to_owned(), bump);
+        let params = json!({"taskId": task, "limit": RUNS_PAGE});
+        let reply = self.call("run.list", &params, &CallOptions::default(), cx);
+        let task = task.to_owned();
+        cx.spawn(async move |this, cx| {
+            let runs = reply
+                .await
+                .ok()
+                .and_then(|v| serde_json::from_value::<Runs>(v).ok());
+            let _ = this.update(cx, |s, cx| {
+                let Some(runs) = runs else {
+                    // Read again at the next change.
+                    s.runs_read.remove(&task);
+                    return;
+                };
+                let mut data = s.data.clone();
+                data.runs
+                    .extend(runs.items.into_iter().map(|r| (r.id.clone(), r)));
+                s.set_data(data, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// The task with its whole brief and acceptance; the list may hold only their start.
+    pub fn read_task(&self, id: &str, cx: &App) -> Task<Result<Node, CaptainError>> {
+        #[derive(serde::Deserialize)]
+        struct Got {
+            task: Node,
+        }
+        let reply = self.call("task.get", &json!({"id": id}), &CallOptions::default(), cx);
+        cx.background_spawn(async move {
+            serde_json::from_value::<Got>(reply.await?)
+                .map(|g| g.task)
+                .map_err(|e| CaptainError::new(ErrorCode::Internal, format!("task.get: {e}")))
+        })
+    }
+
+    /// Reads the whole texts of `task` for its page when the list holds only their start.
+    pub fn load_text(&mut self, task: &str, cx: &mut Context<Self>) {
+        let Some(version) = self
+            .data
+            .node(task)
+            .filter(|n| n.text_cut)
+            .map(|n| n.version)
+        else {
+            return;
+        };
+        if self.texts_read.get(task) == Some(&version) {
+            return;
+        }
+        self.texts_read.insert(task.to_owned(), version);
+        let reply = self.read_task(task, cx);
+        let task = task.to_owned();
+        cx.spawn(async move |this, cx| {
+            let got = reply.await;
+            let _ = this.update(cx, |s, cx| {
+                let Ok(node) = got else {
+                    // Read again at the next change.
+                    s.texts_read.remove(&task);
+                    return;
+                };
+                s.texts.insert(task, node);
+                s.set_data(s.data.clone(), cx);
+            });
+        })
+        .detach();
+    }
+
+    pub fn set_data(&mut self, mut data: Data, cx: &mut Context<Self>) {
+        data.keep_runs(&self.data, &self.runs_read);
+        data.fill_texts(&self.texts);
         if data != self.data {
             self.data = data;
             cx.emit(Changed);

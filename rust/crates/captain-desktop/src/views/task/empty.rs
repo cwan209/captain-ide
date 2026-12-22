@@ -204,8 +204,11 @@ pub fn review_bar(
             .border_b_1()
             .border_color(Tone::Border.hsla(cx))
             .child(
+                // Wraps: in a narrow window it pushed the button out (Mac mini 12/22).
                 div()
                     .flex_1()
+                    .min_w_0()
+                    .whitespace_normal()
                     .text_sm()
                     .text_color(Tone::Muted.hsla(cx))
                     .child(line),

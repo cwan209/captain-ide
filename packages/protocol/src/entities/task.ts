@@ -104,6 +104,11 @@ export const TaskNodeSchema = TaskSchema.extend({
   badges: TaskBadgesSchema,
   /** The task's newest verdict (§5.3); null when it was never verified. Since 1.5.0. */
   verdict: VerdictBriefSchema.nullable(),
+  /**
+   * `task.tree` with `maxText` shortened brief or acceptance (1.43.0): only their start is here.
+   * `task.get` has all of it. Never save such a text back.
+   */
+  textCut: z.literal(true).optional(),
 });
 export type TaskNode = z.infer<typeof TaskNodeSchema>;
 

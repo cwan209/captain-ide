@@ -106,3 +106,20 @@ fn editor_entry_is_on_i_for_every_task_drafts_included() {
     assert_eq!(Item::from_id("editor"), Some(Item::Editor));
     assert_eq!(action(&d, get(&d, "t_3"), Item::Editor), Action::OpenEditor);
 }
+
+#[test]
+fn move_and_dep_are_greyed_when_the_picker_would_have_nothing_to_pick() {
+    // #670: a lone top-level task listed only itself.
+    let mut d = tree();
+    d.nodes.retain(|n| n.id == "t_1");
+    let lone = entries(&d, get(&d, "t_1"));
+    for item in [Item::Move, Item::Dep] {
+        let e = lone.iter().find(|e| e.item == item);
+        assert!(e.is_some_and(|e| e.disabled.is_some()), "{item:?}");
+    }
+    assert_eq!(by_key(&d, get(&d, "t_1"), 'm'), None);
+    // A subtask has its siblings and parents to choose from.
+    let d = tree();
+    assert_eq!(by_key(&d, get(&d, "t_3"), 'm'), Some(Item::Move));
+    assert_eq!(by_key(&d, get(&d, "t_3"), 'l'), Some(Item::Dep));
+}

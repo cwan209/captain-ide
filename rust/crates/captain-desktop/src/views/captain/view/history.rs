@@ -5,12 +5,14 @@ use gpui_kit::component::text::TextViewState;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Entity};
 use serde_json::json;
+use std::collections::VecDeque;
 use std::time::Duration;
 
+use super::super::bubbles::OnOldest;
 use super::super::chat::{self, Line, Who};
 use super::super::links::Links;
 use super::super::refs::Known;
-use super::super::{attach, rich};
+use super::super::{attach, pages, rich};
 use super::CaptainPanel;
 
 impl CaptainPanel {
@@ -31,7 +33,7 @@ impl CaptainPanel {
         }
         self.chat_reading = Some(at);
         self.links.read_prs(&self.store, cx);
-        let params = json!({"limit": 100});
+        let params = json!({"limit": pages::NEWEST});
         let task =
             self.store
                 .read(cx)
@@ -49,37 +51,90 @@ impl CaptainPanel {
                 let Ok(page) = reply else {
                     return super::super::read_again::read_chat_again(at, cx);
                 };
-                let before = this.chat.len();
-                this.step = chat::last_step(&page);
-                let mut old = std::collections::VecDeque::from(std::mem::take(&mut this.chat));
-                // Unchanged messages keep their laid-out Markdown: new states start empty, and a
-                // list of empty states scrolled "to the bottom" ended up at the top.
-                for l in chat::lines(&page) {
-                    // The oldest ones leave a full page as new ones come.
-                    let had = old.iter().position(|(o, _)| o.same_message(&l));
-                    let md = match had.and_then(|at| old.drain(..=at).next_back()) {
-                        Some((_, md)) => md,
-                        None => this
-                            .arrived(&l)
-                            .unwrap_or_else(|| markdown(&l.text, &this.links.known, cx)),
-                    };
-                    this.chat.push((l, md));
-                }
-                this.made.read(&page);
-                this.sync_made(cx);
-                this.desk.read(page);
-                this.rows = None;
-                this.sync_links(cx);
-                // Captain answered even if it never reported working.
-                if this.chat.len() > before
-                    && this.chat.last().is_some_and(|(l, _)| l.who == Who::Captain)
-                {
-                    this.sent_at = None;
-                }
-                cx.notify();
+                this.pages.newest(page);
+                this.show_pages(cx);
             });
         })
         .detach();
+    }
+
+    /// Lays out what the pages say, and reads on when that is not enough.
+    fn show_pages(&mut self, cx: &mut Context<Self>) {
+        let joined = self.pages.joined();
+        let newest = self.chat.last().map(|(l, _)| l.clone());
+        self.step = chat::last_step(&joined);
+        let mut old = VecDeque::from(std::mem::take(&mut self.chat));
+        // Unchanged messages keep their laid-out Markdown: new states start empty, and a
+        // list of empty states scrolled "to the bottom" ended up at the top.
+        for l in chat::lines(&joined) {
+            let had = old.iter().position(|(o, _)| o.same_message(&l));
+            let md = match had.and_then(|at| old.drain(..=at).next_back()) {
+                Some((_, md)) => md,
+                None => self
+                    .arrived(&l)
+                    .unwrap_or_else(|| markdown(&l.text, &self.links.known, cx)),
+            };
+            self.chat.push((l, md));
+        }
+        self.made.read(&joined);
+        self.sync_made(cx);
+        self.desk.read(joined);
+        self.rows = None;
+        self.sync_links(cx);
+        // Captain answered even if it never reported working.
+        if self.chat.last().is_some_and(|(l, _)| {
+            l.who == Who::Captain && !newest.is_some_and(|before| before.same_message(l))
+        }) {
+            self.sent_at = None;
+        }
+        self.read_older(cx);
+        cx.notify();
+    }
+
+    /// Reads the page before the ones known, if its messages are wanted.
+    fn read_older(&mut self, cx: &mut Context<Self>) {
+        if self.older_reading.is_some() {
+            return;
+        }
+        let Some(at) = self.pages.next(self.chat.len()) else {
+            return;
+        };
+        self.older_reading = Some(at.clone());
+        let params = json!({"cursor": at, "limit": pages::OLDER});
+        let store = self.store.read(cx);
+        let task = store.call("captain.history", &params, &CallOptions::default(), cx);
+        cx.spawn(async move |this, cx| {
+            let reply = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.older_reading = None;
+                // Asked for again the next time the oldest messages are drawn.
+                if let Ok(page) = reply {
+                    this.pages.older(&at, page);
+                    this.show_pages(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// What to do once the person is at the oldest message, unless it is the first one.
+    pub(super) fn on_oldest(&self, cx: &Context<Self>) -> Option<OnOldest> {
+        if !self.pages.has_older() || self.older_reading.is_some() {
+            return None;
+        }
+        let me = cx.weak_entity();
+        Some(Box::new(move |cx| {
+            let me = me.clone();
+            // The list is being laid out: not in the middle of it.
+            cx.defer(move |cx| {
+                let _ = me.update(cx, |this, cx| {
+                    if this.older_reading.is_none() {
+                        this.pages.want_more(this.chat.len());
+                        this.read_older(cx);
+                    }
+                });
+            });
+        }))
     }
 
     /// A message on its way that the history now has as `line`: its Markdown is laid out already.

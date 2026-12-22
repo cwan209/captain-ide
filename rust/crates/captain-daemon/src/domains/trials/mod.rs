@@ -10,6 +10,7 @@ pub mod budget;
 pub mod carry_on;
 pub mod cleanup;
 pub mod pick;
+mod picking;
 pub mod runner;
 pub mod service;
 pub mod start;

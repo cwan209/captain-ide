@@ -257,6 +257,13 @@ impl TaskPage {
             return;
         }
         self.seen |= here;
+        if !self.away {
+            let id = self.opened.clone();
+            self.store.update(cx, |s, cx| {
+                s.load_runs(&id, cx);
+                s.load_text(&id, cx);
+            });
+        }
         let next = data.node(&self.opened).map(|n| detail(&data, n));
         self.detail.update(cx, |p, cx| p.set(next, cx));
         if data.connected {

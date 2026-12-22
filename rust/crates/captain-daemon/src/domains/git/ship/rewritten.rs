@@ -82,6 +82,16 @@ impl ShipTrees {
         }
         // One rebase leaves them all behind only if they are one line of history.
         let one_line = dropped.iter().all(|d| back.iter().any(|(sha, _)| sha == d));
+        // An edited message, or a rebase onto what someone else pushed, drops commits but not their
+        // changes: everyday work, and nothing for the merge to bring back (exploratory G34).
+        let tips = if one_line { &dropped[..1] } else { &dropped };
+        let mut adds = false;
+        for old in tips {
+            adds = adds || self.brings_back(repo, old, &main).await;
+        }
+        if !adds {
+            return Ok(None);
+        }
         let how = if one_line {
             let place = self.worktrees.place(&task.id).await?;
             // The rebase makes the merge a fast-forward, where git can keep ignored files safe.
@@ -102,6 +112,22 @@ impl ShipTrees {
             names.join(", "),
             kept(branch, base),
         )))
+    }
+
+    /// Whether merging `old` into `main` would change anything there.
+    async fn brings_back(&self, repo: &Path, old: &str, main: &str) -> bool {
+        let opts = self.worktrees.git_options(repo);
+        let merged = ["merge-tree", "--write-tree", main, old];
+        let merged = Box::pin(git(repo, &merged, &opts)).await;
+        if merged.code == 0 {
+            let tree = format!("{main}^{{tree}}");
+            let now = Box::pin(git(repo, &["rev-parse", &tree], &opts)).await;
+            return now.code != 0 || merged.stdout.trim() != now.stdout.trim();
+        }
+        // They conflict (main went on in the same lines), or git is older than 2.38: then each old
+        // commit must be in main under another name.
+        let same = Box::pin(git(repo, &["cherry", main, old], &opts)).await;
+        same.code != 0 || same.stdout.lines().any(|l| !l.starts_with('-'))
     }
 }
 

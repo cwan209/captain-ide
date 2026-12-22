@@ -217,10 +217,16 @@ fn a_written_plan_is_reachable_over_its_leaders_live_terminal(cx: &mut TestAppCo
             ..Run::default()
         },
     );
-    let app = support::open(cx, data);
+    let app = support::open_wide(cx, data, 800.);
     app.go(cx, Route::task("t_root"));
     // The leader idles after submitting and its terminal fills the column (Mac mini 12/21).
     app.window(cx, |w, _| {
+        // Its button stays in the column in a narrow window too.
+        let (title, button) = (
+            w.find("term-title").bounds(),
+            w.find("task-plan-review").bounds(),
+        );
+        assert!(button.right() <= title.right(), "{button:?} in {title:?}");
         assert!(w.try_find("term-pane").is_some());
         assert!(w.try_find("term-draft-bar").is_some());
     });

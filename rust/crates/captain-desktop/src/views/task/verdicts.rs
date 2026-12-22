@@ -136,7 +136,7 @@ mod tests {
         // The newest is the badge, which names its judge; an older one by another judge says so.
         assert_eq!(r[0].head, "通过 6/6 · 3 分钟前");
         assert!(r[0].pass);
-        assert_eq!(r[0].summary, "all 6 criteria hold");
+        assert_eq!(r[0].summary, "6 条完成条件都满足");
         assert_eq!(r[1].head, "没过 · 检查命令 · 1 小时前");
         assert!(rows(&json!({}), &d, now).is_empty());
     }

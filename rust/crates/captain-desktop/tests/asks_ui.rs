@@ -281,6 +281,12 @@ fn a_failed_check_reads_line_by_line_and_unfolds(cx: &mut TestAppContext) {
             w.find("ask-a_v-details").label(),
             Some("重试没有上限。\n\nretry.rs 里没有计数")
         );
+        // Under the buttons, so opening it moved none of them out of a narrow window.
+        let (button, evidence) = (
+            w.find("ask-a_v-0").bounds(),
+            w.find("ask-a_v-details").bounds(),
+        );
+        assert!(button.bottom() <= evidence.top(), "{button:?} {evidence:?}");
     });
     app.window(cx, |w, cx| w.click("ask-a_v-0", cx));
     let calls = app.calls(cx);
@@ -391,4 +397,35 @@ fn an_answer_keeps_its_lines(cx: &mut TestAppContext) {
     app.window(cx, |w, cx| w.press("enter", cx));
     let sent = app.calls(cx).pop().expect("sent");
     assert_eq!(sent.params["message"], "a: 1\n  b: 2\nc: 3");
+}
+
+#[gpui_kit::test]
+fn a_long_option_wraps_inside_its_card(cx: &mut TestAppContext) {
+    let long = "Move every coupon rule into the new module, keep the old names as aliases for one \
+                release, and print a warning whenever somebody still imports them from the old place";
+    let mut data = support::sample();
+    data.loose_asks = vec![Ask {
+        id: "a_4".into(),
+        task_id: Some("t_a".into()),
+        kind: "question".into(),
+        body: "Which way?".into(),
+        options: vec!["Leave it".into(), long.into()],
+        state: "open".into(),
+        ..Ask::default()
+    }];
+    let app = open(cx, data);
+    app.window(cx, |w, _| {
+        let card = w.find("ask-a_4").bounds();
+        let (short, wrapped) = (w.find("ask-a_4-0").bounds(), w.find("ask-a_4-1").bounds());
+        assert_eq!(w.find("ask-a_4-1").label(), Some(long));
+        assert!(wrapped.right() <= card.right(), "{wrapped:?} in {card:?}");
+        assert!(wrapped.size.height > short.size.height, "{wrapped:?}");
+        assert!(short.size.width < px(200.), "{short:?}");
+    });
+    app.window(cx, |w, cx| w.click("ask-a_4-1", cx));
+    let calls = app.calls(cx);
+    assert_eq!(
+        calls.last().map(|c| c.params["text"].clone()),
+        Some(json!(long))
+    );
 }

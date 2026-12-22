@@ -1,6 +1,7 @@
 //! The Captain chat stays on its newest message when the panel's width changes under it.
 
 #![cfg(any(target_os = "macos", captain_desktop_linux))]
+#![allow(clippy::expect_used)]
 
 mod support;
 
@@ -169,4 +170,85 @@ fn a_new_message_does_not_move_what_is_being_read(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let newest = laid_out(&app, cx, 40).last().map(|(i, _)| *i);
     assert_eq!(newest, Some(39));
+}
+
+/// A history of 1,000 rows with a message in every tenth and tool calls between them, given out a
+/// page at a time as the daemon does.
+fn long_history(app: &support::TestApp, cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        app.store.update(cx, |s, cx| {
+            s.answer_with(move |m, p| {
+                if m != "captain.history" {
+                    return Ok(serde_json::json!({}));
+                }
+                let end: usize = p["cursor"]
+                    .as_str()
+                    .map_or(1000, |c| c[2..].parse().expect("a cursor it gave"));
+                let limit = p["limit"].as_u64().expect("a limit");
+                let start = end.saturating_sub(usize::try_from(limit).expect("small"));
+                let items: Vec<_> = (start..end)
+                    .map(|n| {
+                        let kind = match n % 20 {
+                            0 => "user_text",
+                            10 => "assistant_text",
+                            _ => "tool_call",
+                        };
+                        serde_json::json!({"id": format!("m_{n}"), "runId": "r_1",
+                            "turnId": format!("t_{}", n / 20), "origin": "user", "kind": kind,
+                            "body": format!("Row {n}."), "ok": null,
+                            "createdAt": "2026-12-22T00:00:00Z"})
+                    })
+                    .collect();
+                let cursor = (start > 0).then(|| format!("m_{start}"));
+                Ok(serde_json::json!({"items": items, "nextCursor": cursor}))
+            });
+            let mut d = s.data().clone();
+            d.bumps.insert("captain".into(), 1);
+            s.set_data(d, cx);
+        });
+    });
+    cx.run_until_parked();
+}
+
+/// The words of the messages laid out, with where each begins.
+fn words(app: &support::TestApp, cx: &mut TestAppContext) -> Vec<(String, gpui_kit::Pixels)> {
+    app.window(cx, |w, _| {
+        (0..100)
+            .filter_map(|i| {
+                let message = w.try_find(format!("captain-msg-{i}"))?;
+                Some((message.label()?.to_owned(), message.bounds().origin.y))
+            })
+            .collect()
+    })
+}
+
+#[gpui_kit::test]
+fn scrolling_up_reads_older_messages_to_the_first(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    long_history(&app, cx);
+    // The newest hundred rows hold only ten messages; more were read without being asked.
+    let count = |cx: &mut TestAppContext| words(&app, cx).len();
+    assert!(count(cx) > 5);
+    let mut seen = std::collections::HashSet::new();
+    let mut moved = 0;
+    for _ in 0..200 {
+        let before = words(&app, cx);
+        seen.extend(before.iter().map(|(text, _)| text.clone()));
+        if before.iter().any(|(text, _)| text == "你：Row 0.") {
+            break;
+        }
+        scroll(&app, cx, 200.);
+        // What was in view moved with the wheel and did not jump as older ones came above it.
+        let after = words(&app, cx);
+        let both = before
+            .iter()
+            .find_map(|(t, y)| Some((*y, after.iter().find(|(a, _)| a == t)?.1)));
+        let (was, is) = both.expect("some of the same messages are still in view");
+        if (is - was - gpui_kit::px(200.)).abs() > gpui_kit::px(16.) {
+            moved += 1;
+        }
+    }
+    assert_eq!(seen.len(), 100, "every message came by");
+    // At the very top the wheel has nowhere left to go.
+    assert!(moved <= 1, "{moved} jumps");
 }

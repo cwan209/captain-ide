@@ -16,6 +16,9 @@ const CUT_SHORT: &str = " was cut short by a daemon restart";
 const CUT_SHORT_WHY: &str = " and could not be finished or started again (";
 const PICK: &str = " did not carry on from it: ";
 const PICK_END: &str = " Its branch holds the picked work";
+const PICK_CUT: &str = "Captain stopped while variant ";
+const PICK_CUT_WHY: &str = "could not finish it now: ";
+const PICK_CUT_END: &str = " Nothing was deleted.";
 const PASSED: &str = " passed verification. ";
 const PUSH: &str = "Could not push ";
 const NO_PR: &str = ", but gh could not open a PR: ";
@@ -85,6 +88,17 @@ pub(super) fn work(b: &str) -> Option<Said> {
             tf!(
                 "你选的那份评测结果已经在任务的分支上，但任务没能接着走：{why}。\n在任务页看一眼，标为完成或重新选。",
                 "The eval result you picked is on the task's branch, but the task did not go on: {why}.\nLook at the task page and mark it done, or pick again."
+            ),
+            Next::OpenTask,
+        );
+    }
+    if b.starts_with(PICK_CUT) {
+        let why = reason(between(b, PICK_CUT_WHY, PICK_CUT_END)?);
+        return some(
+            t!("评测选到一半断了", "Pick cut short"),
+            tf!(
+                "选定评测结果时 Captain 停了，重启后也没能接着做完：{why}。\n没有删掉任何东西。到任务的评测页重新选一次。",
+                "Captain stopped while you were picking an eval result and could not finish it after the restart: {why}.\nNothing was deleted. Pick it again on the task's eval page."
             ),
             Next::OpenTask,
         );
