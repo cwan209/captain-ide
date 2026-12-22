@@ -175,8 +175,6 @@ impl Render for TreePage {
                     .id("tree-notice")
                     .test_support()
                     .aria_label(SharedString::from(text.clone()))
-                    .px_3()
-                    .py_1()
                     .text_sm()
                     .text_color(tone.hsla(cx))
                     .child(text),
@@ -187,6 +185,8 @@ impl Render for TreePage {
                 }),
                 cx,
             )
+            .px_3()
+            .py_1()
         });
         div()
             .size_full()

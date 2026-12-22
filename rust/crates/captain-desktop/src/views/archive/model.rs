@@ -4,6 +4,7 @@
 use serde_json::Value;
 
 use crate::store::model::Node;
+use crate::views::task::leftovers::{self, Left};
 use crate::{t, tf};
 
 /// An archived main task: the root and its subtree, depth-first.
@@ -62,13 +63,22 @@ pub enum Act {
     Delete(String),
 }
 
+/// A delete that waits for its second press.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Armed {
+    pub id: String,
+    /// What the dry run said would go.
+    pub text: String,
+    /// The uncommitted files that go with it.
+    pub left: Vec<Left>,
+}
+
 /// The page's state between daemon answers.
 #[derive(Debug, Default)]
 pub struct Archive {
     pub entries: Vec<Entry>,
     pub selected: Option<String>,
-    /// Armed for deletion: root id and what the dry run said would go.
-    pub armed: Option<(String, String)>,
+    pub armed: Option<Armed>,
     /// The last result, and whether it was an error.
     pub notice: Option<(String, bool)>,
 }
@@ -80,7 +90,7 @@ impl Archive {
         if self.selected.as_deref().is_some_and(|id| !has(id)) {
             self.selected = None;
         }
-        if self.armed.as_ref().is_some_and(|(id, _)| !has(id)) {
+        if self.armed.as_ref().is_some_and(|a| !has(&a.id)) {
             self.armed = None;
         }
         self.entries = entries;
@@ -95,13 +105,35 @@ impl Archive {
     /// deletes.
     pub fn delete(&mut self, id: &str) -> Act {
         match self.armed.take() {
-            Some((armed, _)) if armed == id => Act::Delete(id.to_owned()),
+            Some(a) if a.id == id => Act::Delete(id.to_owned()),
             _ => Act::Preview(id.to_owned()),
         }
     }
 
     pub fn armed_with(&mut self, id: &str, dry_run: &Value) {
-        self.armed = Some((id.to_owned(), summary(dry_run)));
+        self.armed = Some(Armed {
+            id: id.to_owned(),
+            text: summary(dry_run),
+            left: self.left(id, dry_run),
+        });
+    }
+
+    fn left(&self, id: &str, dry_run: &Value) -> Vec<Left> {
+        let entry = self.entries.iter().find(|e| e.root.id == id);
+        let title = |task: &str| {
+            let e = entry?;
+            std::iter::once(&e.root)
+                .chain(e.kids.iter().map(|(_, k)| k))
+                .find(|n| n.id == task)
+                .map(|n| n.title.clone())
+        };
+        let mut left = leftovers::parse(dry_run);
+        for l in &mut left {
+            if let Some(t) = title(&l.task_id) {
+                l.title = t;
+            }
+        }
+        left
     }
 
     /// Esc: takes an armed delete back. Returns whether there was one, so Esc closes the page only
@@ -119,29 +151,48 @@ impl Archive {
     }
 }
 
-/// `会删掉 2 个任务（仓库 x）、1 个 run 和它们的日志；注意：…` from a `task.delete` dry run.
+/// `会删掉 2 个任务（仓库 x）、1 次运行和它们的日志；注意：…` from a `task.delete` dry run. Repositories
+/// and folders go by name, not by path.
 #[must_use]
 pub fn summary(r: &Value) -> String {
     let n = |k: &str| r.get(k).and_then(Value::as_u64).unwrap_or(0);
     let len = |k: &str| r.get(k).and_then(Value::as_array).map_or(0, Vec::len);
+    let name = |p: &str| {
+        p.trim_end_matches('/')
+            .rsplit('/')
+            .next()
+            .map(str::to_owned)
+    };
     let warn: Vec<String> = [
         (
             "dirtyWorktrees",
             t!(
                 "个任务有没提交的改动，会一起删掉",
-                "tasks with uncommitted changes, which go too"
+                "with uncommitted changes, which go too"
+            ),
+            t!(
+                "个任务有没提交的改动，会一起删掉",
+                "with uncommitted changes, which go too"
             ),
         ),
-        ("unmergedBranches", t!("个分支未合并", "unmerged branches")),
-        ("openPrs", t!("个 PR 还开着", "open PRs")),
+        (
+            "unmergedBranches",
+            t!("个分支未合并", "unmerged branch"),
+            t!("个分支未合并", "unmerged branches"),
+        ),
+        (
+            "openPrs",
+            t!("个 PR 还开着", "open PR"),
+            t!("个 PR 还开着", "open PRs"),
+        ),
     ]
     .iter()
-    .filter(|(k, _)| len(k) > 0)
-    .map(|(k, what)| format!("{} {what}", len(k)))
+    .filter(|(k, ..)| len(k) > 0)
+    .map(|(k, one, many)| format!("{} {}", len(k), if len(k) == 1 { one } else { many }))
     .collect();
     let place = match (
-        r.get("repo").and_then(Value::as_str),
-        r.get("dir").and_then(Value::as_str),
+        r.get("repo").and_then(Value::as_str).and_then(name),
+        r.get("dir").and_then(Value::as_str).and_then(name),
     ) {
         (Some(repo), _) => tf!("（仓库 {repo}）", " (repo {repo})"),
         (None, Some(dir)) => tf!("（无仓库，目录 {dir}）", " (no repo, folder {dir})"),
@@ -152,11 +203,12 @@ pub fn summary(r: &Value) -> String {
     } else {
         tf!("；注意：{}", "; note: {}", warn.join(t!("，", ", ")))
     };
+    let (tasks, runs) = (n("tasks"), n("runs"));
+    let s = |n: u64| if n == 1 { "" } else { "s" };
+    let (ts, rs) = (s(tasks), s(runs));
     tf!(
-        "会删掉 {} 个任务{place}、{} 次运行和它们的日志{warn}",
-        "Deletes {} tasks{place}, {} runs and their logs{warn}",
-        n("tasks"),
-        n("runs")
+        "会删掉 {tasks} 个任务{place}、{runs} 次运行和它们的日志{warn}",
+        "Deletes {tasks} task{ts}{place}, {runs} run{rs} and the logs{warn}"
     )
 }
 

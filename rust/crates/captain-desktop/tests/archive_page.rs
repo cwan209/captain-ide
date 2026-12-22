@@ -17,8 +17,9 @@ fn daemon(method: &str, params: &serde_json::Value) -> serde_json::Value {
             {"id": "t_old", "title": "旧任务", "displayState": "done", "archivedAt": at},
             {"id": "t_kid", "title": "旧子任务", "parentId": "t_old", "displayState": "done", "archivedAt": at},
         ], "deps": []}),
-        "task.delete" => json!({"tasks": 2, "runs": 1, "bytesFreed": 0, "dirtyWorktrees": [],
-            "unmergedBranches": ["b"], "openPrs": [], "repo": "captain-ide"}),
+        "task.delete" => json!({"tasks": 2, "runs": 1, "bytesFreed": 0,
+            "dirtyWorktrees": [{"taskId": "t_kid", "path": "/w/t_kid", "files": ["README.md"]}],
+            "unmergedBranches": ["b"], "openPrs": [], "repo": "/w/captain-ide"}),
         _ => json!({}),
     }
 }
@@ -40,7 +41,11 @@ fn restore_and_two_step_delete(cx: &mut TestAppContext) {
         let armed = w.find("armed-t_old").label().unwrap_or_default().to_owned();
         assert_eq!(
             armed,
-            "会删掉 2 个任务（仓库 captain-ide）、1 次运行和它们的日志；注意：1 个分支未合并"
+            "会删掉 2 个任务（仓库 captain-ide）、1 次运行和它们的日志；注意：1 个任务有没提交的改动，会一起删掉，1 个分支未合并"
+        );
+        assert_eq!(
+            w.find("armed-files-t_kid").label(),
+            Some("旧子任务: README.md")
         );
     });
     let deletes = |app: &support::TestApp, cx: &mut TestAppContext| {
