@@ -107,20 +107,31 @@ fn answered(c: &Core, task_id: &str) -> Result<Vec<Ask>, CaptainError> {
         .collect())
 }
 
-/// Questions an agent asked that the person answered in words.
+/// Questions an agent asked, and failed checks, that the person answered in words. Without the
+/// second the check they answered ran again without their answer and failed the same way (#578).
 fn answers(asks: &[Ask]) -> Vec<String> {
     asks.iter()
-        .filter(|a| matches!(a.kind, AskKind::Question | AskKind::Stuck))
+        .filter(|a| {
+            matches!(
+                a.kind,
+                AskKind::Question | AskKind::Stuck | AskKind::VerifyFail
+            )
+        })
         .filter_map(|a| {
             let answer = a
                 .answer
                 .as_deref()
                 .map(one_line)
                 .filter(|s| !s.is_empty())?;
-            Some(format!(
-                "an agent asked: {} The person answered: {answer}",
-                one_line(&a.body)
-            ))
+            let body = one_line(&a.body);
+            Some(if a.kind == AskKind::VerifyFail {
+                format!(
+                    "an earlier check reported: {} The person answered: {answer}",
+                    clip(&body, 600)
+                )
+            } else {
+                format!("an agent asked: {body} The person answered: {answer}")
+            })
         })
         .collect()
 }
@@ -281,6 +292,10 @@ mod tests {
         let b = brief(&h, &t);
         assert!(b.contains("is not the work's failure"), "{b}");
         assert!(b.contains("never estimate its result by hand"), "{b}");
+        // Nor is a failure that was there before the change, once shown (Luke 12/22).
+        assert!(b.contains("`git diff --name-only abc`"), "{b}");
+        assert!(b.contains("When you did not show it"), "{b}");
+        assert!(b.contains("- [unchecked] <the criterion"), "{b}");
     }
 
     /// Luke 12/21: "free disk space" passed though the sandbox had stopped every command, because

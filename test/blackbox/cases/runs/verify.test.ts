@@ -128,7 +128,14 @@ describe.skipIf(!realDaemonAvailable())('verify', { timeout: 120_000 }, () => {
     expect((await getTask(w, task.id)).intent).toBe('todo');
     const worker = (await w.capJson<{ run: Run }>`run get ${run.id}`).run;
     expect(['idle', 'working']).toContain(worker.state);
-    await w.cap`run stop ${run.id} --yes`;
+
+    // The person takes it as it is (#578): a pass that keeps what the check found, and done.
+    expect(ask?.options).toEqual(['Accept as is']);
+    await w.capJson`ask answer ${ask?.id ?? ''} --text ${'Accept as is'}`;
+    await until('the task to be done', async () => (await getTask(w, task.id)).intent === 'done');
+    const accepted = (await verdicts(w, task.id))[0];
+    expect(accepted).toMatchObject({ result: 'pass', passed: 1, total: 2, verifierRunId: null });
+    expect(accepted?.summary).toMatch(/Accepted as is by the person[^]*README not updated/);
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 
