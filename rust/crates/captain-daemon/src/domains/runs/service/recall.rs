@@ -48,18 +48,9 @@ impl Runs {
                 "there is a newer message: take that one back first",
             ));
         }
-        Ok(Some(q.remove(i).text))
-    }
-
-    /// The agent will not use this message: it is not lost words to pass on when the run ends.
-    pub fn forget_unread(&self, run_id: &str, text: &str) {
-        let mut st = lock(&self.st);
-        if let Some(v) = st.unread.get_mut(run_id) {
-            v.retain(|(t, _)| !same_message(t, text) && !same_message(text, t));
-            if v.is_empty() {
-                st.unread.remove(run_id);
-            }
-        }
+        let text = q.remove(i).text;
+        self.save_unread(&st, run_id);
+        Ok(Some(text))
     }
 
     /// Where the agent's own log has the message, given a moment to be written.
@@ -193,7 +184,7 @@ impl Runs {
     }
 
     /// The run's session log from byte `from` (default: its tail), and the log's size.
-    async fn log_tail(&self, run: &Run, from: Option<u64>) -> (String, u64) {
+    pub(super) async fn log_tail(&self, run: &Run, from: Option<u64>) -> (String, u64) {
         let empty = (String::new(), from.unwrap_or(0));
         let (Ok(adapter), Some(session)) = (self.adapter(&run.adapter), run.session_ref.as_deref())
         else {

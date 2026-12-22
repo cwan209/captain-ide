@@ -110,6 +110,10 @@ impl Adapter for FakeAgent {
     fn recall_keys(&self) -> Option<captain_adapters::RecallKeys> {
         self.inner.recall_keys()
     }
+    fn message_state(&self, log: &str, text: &str, since: &str) -> captain_adapters::InputState {
+        self.inner.message_state(log, text, since)
+    }
+
     fn input_state(&self, log: &str, text: &str) -> captain_adapters::InputState {
         self.inner.input_state(log, text)
     }

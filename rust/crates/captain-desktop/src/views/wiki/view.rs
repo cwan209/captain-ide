@@ -7,8 +7,8 @@ use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Entity, SharedString, Subscription, TestSupportExt as _, Window, base::text::TextView,
-    div, px,
+    App, Entity, SharedString, Subscription, Task, TestSupportExt as _, Window,
+    base::text::TextView, div, px,
 };
 use serde_json::{Value, json};
 
@@ -38,15 +38,17 @@ pub fn page(route: &Route, window: &mut Window, cx: &mut App) -> gpui_kit::AnyVi
 
 #[allow(missing_debug_implementations)] // holds entities, which are not Debug
 pub struct WikiView {
-    slug: Option<String>,
-    search: Entity<InputState>,
-    items: Vec<Item>,
-    shown: Option<Shown>,
-    body: Option<Entity<TextViewState>>,
+    pub(super) slug: Option<String>,
+    pub(super) search: Entity<InputState>,
+    pub(super) items: Vec<Item>,
+    pub(super) shown: Option<Shown>,
+    pub(super) body: Option<Entity<TextViewState>>,
+    /// What the list was last asked for; the search box may hold words not searched yet.
+    pub(super) query: String,
     /// Why the list or the page could not be read; shown in place, muted.
     error: Option<SharedString>,
     /// Editing the open page: the draft and its text box.
-    editing: Option<(Draft, Entity<TextareaState>)>,
+    pub(super) editing: Option<(Draft, Entity<TextareaState>)>,
     /// The last save's outcome, in words.
     notice: Option<SharedString>,
     /// After a crossed save: the newer version someone else saved, shown under the editor.
@@ -54,6 +56,8 @@ pub struct WikiView {
     /// Keeps the draft as it is typed, while editing.
     typing: Option<Subscription>,
     _subs: Vec<Subscription>,
+    /// Looks for changes made elsewhere; dropped with the page.
+    _watch: Task<()>,
 }
 
 fn crossed_notice() -> SharedString {
@@ -103,6 +107,8 @@ impl WikiView {
             theirs: None,
             typing: None,
             _subs: subs,
+            query: String::new(),
+            _watch: Self::watch(cx),
         };
         this.resume(window, cx);
         this.load_list(cx);
@@ -146,8 +152,8 @@ impl WikiView {
     }
 
     fn load_list(&mut self, cx: &mut Context<Self>) {
-        let query = self.search.read(cx).value().to_string();
-        let call = list_call(&query, None);
+        self.query = self.search.read(cx).value().to_string();
+        let call = list_call(&self.query, None);
         let searching = call.method == "wiki.search";
         Self::call(
             call.method,
@@ -175,15 +181,17 @@ impl WikiView {
             &json!({"id": slug}),
             cx,
             move |this, reply, cx| match reply.and_then(shown) {
-                Ok(s) => {
-                    let body = super::model::readable_body(&s.page.body);
-                    this.body = Some(cx.new(|cx| TextViewState::markdown(&body, cx)));
-                    remember_title(&slug, &s.page.summary.title, cx);
-                    this.shown = Some(s);
-                }
+                Ok(s) => this.show(&slug, s, cx),
                 Err(e) => this.error = Some(crate::views::problem::reason(&e).into()),
             },
         );
+    }
+
+    pub(super) fn show(&mut self, slug: &str, s: Shown, cx: &mut Context<Self>) {
+        let body = super::model::readable_body(&s.page.body);
+        self.body = Some(cx.new(|cx| TextViewState::markdown(&body, cx)));
+        remember_title(slug, &s.page.summary.title, cx);
+        self.shown = Some(s);
     }
 
     /// Reads the page again and then opens the editor on that version, so an edit made elsewhere
@@ -471,6 +479,9 @@ impl WikiView {
             .children(banner)
             .child(
                 div()
+                    .id("wiki-title")
+                    .test_support()
+                    .aria_label(SharedString::from(p.title.clone()))
                     .text_xl()
                     .text_color(Tone::Text.hsla(cx))
                     .child(p.title.clone()),

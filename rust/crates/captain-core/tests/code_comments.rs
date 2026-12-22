@@ -22,6 +22,8 @@ fn on(line: u32, end_line: u32, side: CodeSide) -> CodeCommentInput {
             end_line,
         },
         quote: "let n = 3;".into(),
+        prefix: "fn a() {".into(),
+        suffix: "}".into(),
         body: "why?".into(),
     }
 }
@@ -64,6 +66,7 @@ fn kept_with_their_lines_never_orphaned_and_replayed() {
         assert_eq!(t.field, CommentField::Code);
         assert_eq!(t.state, CommentThreadState::Open);
         assert!(t.anchor.is_none());
+        assert_eq!((t.prefix.as_str(), t.suffix.as_str()), ("fn a() {", "}"));
     }
     let one = ThreadIdParams {
         thread_id: all[0].id.clone(),

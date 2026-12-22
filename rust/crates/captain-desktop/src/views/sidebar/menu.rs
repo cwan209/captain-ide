@@ -27,6 +27,7 @@ use crate::views::task::menu::Item;
 use crate::views::task::menu::calls::{Action, Call, Form, action, ui_menu};
 use crate::views::task::repo_view::open_repo;
 use crate::views::task::run::{Outcome, outcome};
+use crate::views::task::still_ships_view;
 
 /// Where a pick's outcome goes: the text, and whether it failed.
 pub type Say = Rc<dyn Fn(String, bool, &mut App)>;
@@ -166,6 +167,12 @@ fn run(
                         run(say.clone(), store.clone(), calls, None, window, cx);
                     });
                     leftovers_view::open(left, &call, send, window, cx);
+                });
+            }
+            Outcome::Ships(text, ships, call) => {
+                cx.update(|cx| say(text, false, cx));
+                let _ = cx.update_window(window, |_, window, cx| {
+                    still_ships_view::open(&ships, &call, window, cx);
                 });
             }
             Outcome::Quiet => {}

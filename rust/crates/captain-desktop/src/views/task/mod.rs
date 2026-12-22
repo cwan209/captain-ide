@@ -16,6 +16,7 @@ pub mod rows;
 pub mod sequence;
 pub mod shipped;
 pub mod side_width;
+pub mod still_ships;
 pub mod talk;
 pub mod verdicts;
 
@@ -42,5 +43,7 @@ pub mod page;
 pub mod repo_view;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod run;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod still_ships_view;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod talk_view;

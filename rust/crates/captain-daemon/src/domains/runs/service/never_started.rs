@@ -44,6 +44,7 @@ impl Runs {
             from,
             note: Some(RESUME_NOTE_LOSSY.to_owned()),
         });
+        let left = self.left_unread(run, false).await;
         match self.prepare(req, "system", None).await {
             Ok(prepared) => {
                 let next = prepared.run.clone();
@@ -55,6 +56,7 @@ impl Runs {
                 if run.role == RunRole::Leader {
                     self.reroute_leader(&run.id, &next.id);
                 }
+                self.queue(&next.id, left);
                 report.resumed.push(next.id);
                 later.push(Later {
                     prepared,
@@ -75,8 +77,10 @@ impl Runs {
                     None,
                 );
                 report.asked.push(run.id.clone());
+                self.hand_back(&run.id, left);
             }
         }
+        self.passed_on(&run.id);
         true
     }
 }

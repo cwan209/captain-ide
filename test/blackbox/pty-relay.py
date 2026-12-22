@@ -1,6 +1,6 @@
 """Run a command in a pseudo-terminal of a given size and relay bytes both ways.
 
-The black-box TUI tests need a real TTY for `capi tui` and `capi run attach`. Node needs a native
+The black-box tests need a real TTY for `capi run attach`. Node needs a native
 module for that (node-pty), which only core and daemon may use, so this stdlib script does it:
 stdin -> pty, pty -> stdout, exit with the child's code.
 

@@ -279,7 +279,7 @@ impl Runs {
         if let Some(r) = &restart
             && !r.carry.is_empty()
         {
-            lock(&self.st).queued.insert(id.clone(), r.carry.clone());
+            self.queue(&id, r.carry.clone());
         }
 
         let plain_place = match (&req.task_id, &self.worktrees) {
@@ -568,6 +568,7 @@ impl Runs {
         st.plans.remove(id);
         st.requests.remove(id);
         st.queued.remove(id);
+        self.save_unread(&st, id);
         st.early_exits.remove(id);
     }
 
