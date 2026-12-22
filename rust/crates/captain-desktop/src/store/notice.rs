@@ -28,6 +28,11 @@ pub fn offline(error: Option<&str>) -> (String, Option<String>) {
             "未连接：Captain 后台启动失败",
             "Offline: the Captain daemon failed to start"
         )
+    } else if e.contains(" is too large to send") {
+        t!(
+            "任务数据太大，读不出来",
+            "The task data is too large to load"
+        )
     } else if e.contains("not running") {
         t!(
             "未连接：Captain 后台没在运行",
@@ -102,6 +107,11 @@ mod tests {
             offline(Some("captaind closed the connection")).0,
             "未连接：和 Captain 后台的连接断了"
         );
+        let (s, d) = offline(Some(
+            "the answer to task.tree is too large to send: frame of 17000000 bytes exceeds 16777216",
+        ));
+        assert_eq!(s, "任务数据太大，读不出来");
+        assert!(d.is_some_and(|d| d.contains("task.tree")));
         assert!(!offline(Some("anything at /Users/x/y")).0.contains("/Users"));
     }
 }

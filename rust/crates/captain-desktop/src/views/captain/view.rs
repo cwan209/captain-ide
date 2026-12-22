@@ -9,23 +9,26 @@ use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Entity, ExternalPaths, FocusHandle, Focusable as _, ScrollEvent, ScrollHandle,
-    SharedString, Subscription, TestSupportExt as _, Window, div, px,
+    AnyElement, Entity, ExternalPaths, FocusHandle, Focusable as _, SharedString, Subscription,
+    TestSupportExt as _, Window, div,
 };
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::bubbles::{self, OnLink, Thinking};
+use super::bubbles::{self, OnLink, Shown, Thinking};
 use super::chat::{self, Line};
-use super::follow;
+use super::draft::{self, Draft};
 use super::input_box;
 use super::links::{self, Links};
+use super::list::{List, Row};
+use super::made::Made;
 use super::marks::Desk;
 use super::mode::{self, Switch};
 use super::picker::Picker;
 use super::quote::QuoteBar;
 use super::recall::{self, OnRecall};
-use super::run_block::{OnRun, Run};
+use super::run_block::{Command, OnRun, Run};
 use super::title::{State, empty_text, title};
 use super::tray::Tray;
 use super::trust;
@@ -55,6 +58,8 @@ pub struct CaptainPanel {
     tray: Entity<Tray>,
     /// The message quoted above it.
     quote: Entity<QuoteBar>,
+    /// What is written and not sent, kept across a restart.
+    draft: Draft,
     /// The list `@` opens above the box.
     picker: Entity<Picker>,
     /// The real terminal instead of the conversation.
@@ -66,10 +71,10 @@ pub struct CaptainPanel {
     /// The news count a `captain.history` read on its way was asked at; news meanwhile is read
     /// again after it (#844).
     chat_reading: Option<u64>,
-    scroll: ScrollHandle,
-    /// Keep the newest message in view; off once the person scrolls up to read, and a reply
-    /// arriving then does not yank them down. Their own send or scrolling back down turns it on.
-    follow: bool,
+    list: List,
+    /// What the list shows of `chat` and `pending`, until something changes it: a redraw for a
+    /// key typed does not go through the whole conversation.
+    rows: Option<Rc<[Row]>>,
     /// The person's messages from Enter until `captain.history` has them, shown at once. There are
     /// several while a dialog in the terminal holds Captain up.
     pending: Vec<(Line, Entity<TextViewState>)>,
@@ -86,8 +91,10 @@ pub struct CaptainPanel {
     on_recall: OnRecall,
     /// The message being taken back, until the daemon answers.
     recalling: Option<String>,
-    /// The person's messages Captain is on: 👁.
+    /// The person's messages Captain is on: 👀.
     desk: Desk,
+    /// The tasks those led to: ✅.
+    made: Made,
     on_link: OnLink,
     links: Links,
     /// The store's `connects` when the terminal was last looked at.
@@ -127,7 +134,7 @@ impl CaptainPanel {
                     "Message Captain, ⇧Enter: new line"
                 ))
         });
-        let subs = vec![
+        let mut subs = vec![
             cx.observe_in(&store, window, |this, store, window, cx| {
                 if store.read(cx).data().connected {
                     this.notice.take_if(|(text, _)| was_offline(text));
@@ -141,6 +148,8 @@ impl CaptainPanel {
                 this.sync_terminal(window, cx);
                 this.sync_chat(cx);
                 this.sync_links(cx);
+                this.sync_made(cx);
+                this.rows = None;
                 cx.notify();
             }),
             cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| {
@@ -165,20 +174,27 @@ impl CaptainPanel {
             let _ = me.update(cx, |_, cx| Self::open_link(url, cx));
         });
         let picker = cx.new(|cx| Picker::new(store.clone(), input.clone(), cx));
+        let quote = cx.new(|_| QuoteBar::default());
+        subs.extend([
+            cx.observe(&input, |this, _, cx| this.keep_draft(cx)),
+            cx.observe(&tray, |this, _, cx| this.keep_draft(cx)),
+            cx.observe(&quote, |this, _, cx| this.keep_draft(cx)),
+        ]);
         let mut this = Self {
             store,
             pane: None,
             input,
             tray,
-            quote: cx.new(|_| QuoteBar::default()),
+            quote,
+            draft: Draft::default(),
             picker,
             terminal: false,
             chat: Vec::new(),
             chat_at: None,
             chat_reading: None,
             connects: 0,
-            scroll: ScrollHandle::new(),
-            follow: true,
+            list: List::new(cx),
+            rows: None,
             pending: Vec::new(),
             notice: None,
             sent_at: None,
@@ -189,10 +205,12 @@ impl CaptainPanel {
             on_recall,
             recalling: None,
             desk: Desk::default(),
+            made: Made::default(),
             on_link,
             links: Links::default(),
             _subs: subs,
         };
+        this.fill(&draft::load(cx), window, cx);
         this.sync_pane(cx);
         this.sync_chat(cx);
         // ⌘J or a new task on another page built this one.
@@ -207,6 +225,7 @@ impl CaptainPanel {
             Some(Switch::Say(text)) => {
                 self.show(false, window, cx);
                 self.send_text(text, window, cx);
+                self.list.to_end(cx);
             }
             None => {}
         }
@@ -293,15 +312,15 @@ impl CaptainPanel {
         .detach();
     }
 
-    fn chat_view(&self, empty: String, cx: &Context<Self>) -> AnyElement {
+    fn chat_view(&mut self, empty: String, cx: &mut Context<Self>) -> AnyElement {
         let thinking = self.busy_since.map(|at| Thinking {
             text: chat::thinking_text(at.elapsed()),
             step: self.step.clone(),
             hint: chat::thinking_hint(at.elapsed()),
         });
-        let mut shown: Vec<_> = self.chat.iter().chain(&self.pending).collect();
-        let marks = self.take_marks(&mut shown, cx);
-        if shown.is_empty() {
+        let rows = self.rows(cx);
+        self.list.sync(&rows, thinking.is_some(), cx);
+        if rows.is_empty() {
             let text = if self.pane.is_some() {
                 t!("还没有对话。在下面说一句话；Captain 的全部输出在「终端」里。", "No conversation yet. Say something below; all of Captain's output is under “Terminal”.").to_owned()
             } else {
@@ -318,44 +337,22 @@ impl CaptainPanel {
                 .child(text)
                 .into_any_element();
         }
-        let bubbles = {
-            let lines: Vec<&Line> = shown.iter().map(|(l, _)| l).collect();
-            let back = recall::Recall {
-                at: chat::recallable(&lines, thinking.is_some()),
-                shown: &lines,
-                busy: self.recalling.is_some(),
-                on: &self.on_recall,
-            };
-            bubbles::conversation(
-                &shown,
-                thinking.as_ref(),
-                &back,
-                &marks,
-                &self.on_run,
-                &self.on_link,
-                cx,
-            )
+        let lines: Vec<&Line> = rows.iter().map(|r| &r.line).collect();
+        let at = chat::recallable(&lines, thinking.is_some());
+        let back = recall::Recall {
+            at: at.map(|i| (i, lines[i].text.clone())),
+            messages: lines.len(),
+            busy: self.recalling.is_some(),
+            on: Arc::clone(&self.on_recall),
         };
-        v_flex()
-            .id("captain-chat")
-            .test_support()
-            .flex_1()
-            .min_h_0()
-            .p_3()
-            .gap_3()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
-                let dy = ev.delta.pixel_delta(px(20.)).y;
-                if dy > px(0.) {
-                    this.follow = false;
-                } else if follow::at_end(&this.scroll) {
-                    this.follow = true;
-                }
-                cx.notify();
-            }))
-            .children(bubbles)
-            .into_any_element()
+        self.list.render(Shown {
+            marks: self.on_marks(cx),
+            rows,
+            thinking,
+            back,
+            on_run: Arc::clone(&self.on_run),
+            on_link: Arc::clone(&self.on_link),
+        })
     }
 
     /// Captain held at Claude's trust check: the card, with its yes one click away.
@@ -453,7 +450,7 @@ impl CaptainPanel {
     }
 
     /// Runs a block's command in Captain's workspace; a new one replaces (and stops) the last.
-    fn start_run(&mut self, cmd: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn start_run(&mut self, cmd: Command, window: &mut Window, cx: &mut Context<Self>) {
         let d = self.store.read(cx).data();
         let dir = d
             .runs
@@ -501,7 +498,6 @@ fn heading(state: State, held: bool) -> String {
 impl Render for CaptainPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_clock(cx);
-        follow::each_frame(&self.scroll, &mut self.follow, !self.terminal);
         let d = self.store.read(cx).data();
         let t = title(d.captain.as_ref(), chat::reports_working(d));
         let held = trust::trust_ask(self.store.read(cx).data()).cloned();

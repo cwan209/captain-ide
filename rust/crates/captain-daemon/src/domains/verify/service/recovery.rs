@@ -11,8 +11,8 @@ use std::time::Instant;
 
 impl Verify {
     /// Tasks an agent handed over whose check the last daemon had not saved yet when it stopped
-    /// (exploratory D5, 12/22), or could not start. One that was judged since, or that somebody was
-    /// asked about, waits for that instead; so does one the person set to verify.
+    /// (exploratory D5, 12/22), or could not start, or judged without acting on it (R1). One that
+    /// somebody was asked about waits for that instead; so does one the person set to verify.
     pub(super) fn missed_handovers(&self, pending: &HashMap<String, Saved>) -> Vec<Seen> {
         if !self.auto {
             return Vec::new();
@@ -83,17 +83,13 @@ impl Verify {
             self.saved.forget(task_id);
             return self.note_dropped(task_id);
         }
-        let verdicts: HashMap<String, Verdict> = self
-            .store
-            .query(|c| c.verdict_list(task_id))?
-            .into_iter()
-            .filter_map(|v| {
-                let r = v.verifier_run_id.clone()?;
-                saved.runs.contains(&r).then_some((r, v))
-            })
-            .collect();
-        let answered =
-            !saved.runs.is_empty() && saved.runs.iter().all(|r| verdicts.contains_key(r));
+        let (runs, verdicts) = self.answers(task_id, &saved)?;
+        let worded = saved.worded.unwrap_or(since);
+        if !runs.is_empty() && self.reworded(task_id, worded)? {
+            self.saved.forget(task_id);
+            return self.check_reworded(task_id, &saved.models, since).await;
+        }
+        let answered = !runs.is_empty() && runs.iter().all(|r| verdicts.contains_key(r));
         if answered {
             let place = self.worktrees.place(task_id).await?;
             let unchanged = match &saved.before {
@@ -107,7 +103,7 @@ impl Verify {
                 );
                 let panel = Panel {
                     id: 0,
-                    runs: saved.runs,
+                    runs,
                     verdicts,
                     silent: HashSet::new(),
                     models: saved.models,
@@ -117,11 +113,16 @@ impl Verify {
                     started: Instant::now(),
                     seq: i64::MAX,
                     since,
+                    worded,
                     starting: false,
                     busy: HashSet::new(),
                 };
                 let out = self.judged(task_id, &panel).await;
-                self.saved.forget(task_id);
+                // Changed at the last moment, it is being checked again under an entry of its own.
+                let again = self.is_checking(task_id);
+                if !again && (out.is_ok() || !self.stopping()) {
+                    self.saved.forget(task_id);
+                }
                 return out;
             }
         }
@@ -135,6 +136,59 @@ impl Verify {
             .await
             .map(|_| ())
     }
+
+    /// The panel's verifiers, as far as they are known, and what they answered.
+    fn answers(
+        &self,
+        task_id: &str,
+        saved: &Saved,
+    ) -> Result<(Vec<String>, HashMap<String, Verdict>), CaptainError> {
+        let mut runs = saved.runs.clone();
+        let given = self.store.query(|c| {
+            let late = match saved.seq {
+                Some(seq) => verdicts_since(c, task_id, seq)?,
+                None => HashSet::new(),
+            };
+            Ok::<_, CaptainError>((c.verdict_list(task_id)?, late))
+        })?;
+        let (all, late) = given;
+        let mut verdicts = HashMap::new();
+        for v in all {
+            let Some(run) = v.verifier_run_id.clone() else {
+                continue;
+            };
+            let known = runs.contains(&run);
+            if known || late.contains(&v.id) {
+                if !known {
+                    runs.push(run.clone());
+                }
+                verdicts.insert(run, v);
+            }
+        }
+        // Somebody on the panel had not started yet.
+        if runs.len() > saved.runs.len() && runs.len() < saved.models.len() {
+            runs.clear();
+        }
+        Ok((runs, verdicts))
+    }
+}
+
+/// The verdicts recorded on a task after event `seq`.
+fn verdicts_since(c: &Core, task_id: &str, seq: i64) -> Result<HashSet<String>, CaptainError> {
+    let events = c.read_events(&ReadEventsParams {
+        since: seq,
+        limit: Some(10_000),
+        entity: Some("task".into()),
+        entity_id: Some(task_id.to_owned()),
+        ..ReadEventsParams::default()
+    })?;
+    let id =
+        |e: &captain_core::Event| Some(e.payload.get("verdict")?.get("id")?.as_str()?.to_owned());
+    Ok(events
+        .iter()
+        .filter(|e| e.kind == "task.verdict_recorded")
+        .filter_map(id)
+        .collect())
 }
 
 /// The event that put a task in verify, if an agent or Captain did it and nothing came of it.
@@ -151,8 +205,6 @@ fn unanswered_handover(c: &Core, task_id: &str) -> Result<Option<i64>, CaptainEr
         let to = e.payload.get("after").and_then(|a| a.get("intent"));
         if e.kind == "task.updated" && to.is_some() {
             handed = (to.is_some_and(|i| i == "verify") && e.actor != "user").then_some(e);
-        } else if e.kind == "task.verdict_recorded" {
-            handed = None;
         }
     }
     let Some(handed) = handed else {

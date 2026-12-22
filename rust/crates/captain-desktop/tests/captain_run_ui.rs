@@ -5,6 +5,7 @@
 
 mod support;
 
+use captain_desktop::views::captain::run_block;
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 
@@ -169,4 +170,19 @@ fn a_diagram_shrinks_or_turns_to_fit_a_narrow_window(cx: &mut TestAppContext) {
     let narrow = drawn(cx, 480.);
     assert!(wide.width > wide.height, "{wide:?}");
     assert!(narrow.height > narrow.width, "{narrow:?}");
+}
+
+/// `/bin/sh` as the login shell: `shopt` and `[[` are not its own.
+#[test]
+fn a_bash_block_runs_in_bash() {
+    let code = "shopt -s nullglob\n[[ -n $BASH_VERSION ]] && echo \"it's $PWD\" \"${CAPTAIN_RUN-gone}\"\nexit 3";
+    let a = run_block::argv(&run_block::command("bash", code).unwrap(), "/", "/bin/sh");
+    let out = std::process::Command::new(&a[0])
+        .args(&a[1..])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(said, format!("$ {code}\nit's / gone\n"));
+    assert_eq!(out.status.code(), Some(3));
 }

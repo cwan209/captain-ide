@@ -115,6 +115,30 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       expect((await checkInvariants(w)).violations).toEqual([]);
     });
 
+    // Exploratory V2 (12/22): the check passed against the old text and the task landed.
+    test.each([
+      ['criteria', '--acceptance'],
+      ['brief', '--brief'],
+    ])('a new %s during the check: verified again before it lands', async (_what, flag) => {
+      const w = await start('commit-task');
+      const id = await running(w, 'Reworded');
+      await checked(w, id);
+      const [first] = await runs(w, id, 'verifier');
+      const { version } = await node(w, id);
+      await w.capJson`task set ${id} ${flag} ${'file exists and is not empty'} --expect-version ${version}`;
+      await checked(w, id, 2);
+      expect(await intent(w, id)).toBe('verify');
+      expect(onMain(w)).not.toContain(`${id}.txt`);
+      const old = (await runs(w, id, 'verifier')).find((r) => r.id === first?.id);
+      expect(['exited', 'killed']).toContain(old?.state);
+      open(w, `verify-${id}`);
+      await until('it to land', () => Promise.resolve(onMain(w).includes(`${id}.txt`)));
+      expect(await intent(w, id)).toBe('done');
+      expect(await runs(w, id, 'verifier')).toHaveLength(2);
+      expect((await w.capJson<{ items: Ask[] }>`ask list --state open`).items).toEqual([]);
+      expect((await checkInvariants(w)).violations).toEqual([]);
+    });
+
     test('set back to todo during the check: it stays todo and nothing lands', async () => {
       const w = await start('commit-task');
       const id = await running(w, 'Not yet');

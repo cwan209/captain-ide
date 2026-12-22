@@ -12,7 +12,7 @@ use captain_protocol::CaptainError;
 use serde_json::{Value, json};
 
 use super::checks::{
-    Check, CheckStatus, claude_hooks_check, claude_trust_file, claude_version_check,
+    Check, CheckStatus, claude_hooks_check, claude_trust_file, claude_version_check, config_check,
     connectors_check, db_backup_check, global_claude_hooks, home_check, on_path, short,
     workspace_check, workspace_trust_check,
 };
@@ -186,6 +186,15 @@ pub fn run_checks(d: &Deps<'_>) -> Vec<Check> {
                 format!("answers but status failed: {e}"),
             )),
         }
+    } else if let Some((reason, hint)) = captain_client::start_failure(&l.home) {
+        checks.push(
+            Check::new(
+                "daemon",
+                CheckStatus::Fail,
+                format!("could not start: {reason}"),
+            )
+            .fix(hint),
+        );
     } else {
         let fix = if !d.macos {
             format!("run it in the foreground: {CLI_NAME} daemon run")
@@ -262,6 +271,8 @@ pub fn run_checks(d: &Deps<'_>) -> Vec<Check> {
             });
         }
     }
+
+    checks.extend(config_check(&l.home));
 
     // 5. PATH: our command first, nothing else with its name; leftovers of the old name.
     let path_var = d.env.get("PATH");

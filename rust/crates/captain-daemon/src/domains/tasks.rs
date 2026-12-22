@@ -314,7 +314,13 @@ impl Tasks {
                     .await?;
             }
         }
-        let out = self.store.command(call, |c, ctx| c.task_update(ctx, &p))?;
+        if p.patch.intent.is_some() {
+            decided::refuse_while_stopping(&self.rt, &call.caller)?;
+        }
+        let out = self.store.command(call, |c, ctx| {
+            decided::refuse_undoing(c, &call.caller, &p.id, p.patch.intent)?;
+            c.task_update(ctx, &p)
+        })?;
         // `changed` is core's own; the protocol result is the task alone (TS strips it).
         Ok(json!({ "task": out.task }))
     }
@@ -746,6 +752,7 @@ impl Domain for Tasks {
 }
 
 mod archive;
+mod decided;
 pub mod inherit;
 pub mod input;
 mod moves;

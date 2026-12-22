@@ -23,7 +23,7 @@ pub(super) fn config(h: &Harness, cfg: &serde_json::Value) {
     std::fs::write(h.rt.config.home.join("config.json"), cfg.to_string()).unwrap();
 }
 
-fn started(h: &Harness) -> Vec<StartRunRequest> {
+pub(super) fn started(h: &Harness) -> Vec<StartRunRequest> {
     h.runs
         .calls()
         .into_iter()

@@ -68,6 +68,11 @@ pub fn avatar(who: Who, group: usize, cx: &App) -> AnyElement {
     }
 }
 
+/// The room of one, beside the messages after a run's first.
+pub fn space() -> AnyElement {
+    div().flex_none().w(px(SIZE)).into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
     use super::initial;

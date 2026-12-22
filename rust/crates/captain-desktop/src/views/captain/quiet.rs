@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::chat::Item;
-use super::marks::{given, is_thumb};
+use super::marks::{THUMB, given, is_thumb};
 
 /// How the daemon's own upkeep messages to Captain begin (`Captain::nudge_check`,
 /// `Captain::rotate`, and up to v0.3.0, so in older histories, the reply style check). Nothing in
@@ -45,7 +45,7 @@ impl Quiet {
                 }
                 ("user", "user_text") => {
                     person_at = Some(at);
-                    if is_thumb(&i.body) || given(&i.body).is_some() {
+                    if is_thumb(&i.body) || given(&i.body).is_some_and(|(_, m)| m == THUMB) {
                         q.thumbed.insert(i.turn_id.clone());
                     }
                 }
@@ -114,7 +114,7 @@ fn is_outcome(text: &str) -> bool {
 
 /// Words that only close a turn. In a Chinese chat Captain wrote "好的。" for the "ok" it is asked
 /// for, three times in two tasks (real Claude, 12/22).
-fn is_bare_ok(body: &str) -> bool {
+pub(super) fn is_bare_ok(body: &str) -> bool {
     let t = body.trim().trim_end_matches(['.', '。', '!', '！']);
     let zh = ["好", "好的", "收到", "知道了", "明白"]; // lang: as-is
     zh.contains(&t)
@@ -225,6 +225,10 @@ mod tests {
         let news = "Task t_1 \"x\" is now done (by run r_1).";
         assert!(reply_to("agent", news, "👍").is_empty());
         assert_eq!(reply_to("user", "以后都用中文", "👍").len(), 2);
+        // A 👎 or ❓ asks for words: whatever comes back shows.
+        for asks in ["> Captain: 开始吗？\n\n👎", "> Captain: 开始吗？\n\n❓"] {
+            assert_eq!(reply_to("user", asks, "好的。").len(), 2);
+        }
         let theirs = "> Captain: 开始吗？\n\n👍";
         for nothing in ["👍", "ok", "好的。"] {
             assert_eq!(reply_to("user", theirs, nothing), [theirs], "{nothing}");

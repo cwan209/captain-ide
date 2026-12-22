@@ -7,4 +7,4 @@ coverage/
 .captain-dev/
 test-results/
 playwright-report/
-rust/target/
+rust/target

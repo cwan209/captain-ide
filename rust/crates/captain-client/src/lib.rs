@@ -9,7 +9,7 @@ pub mod editor;
 pub mod env;
 pub mod terminal;
 
-pub use control::{CallOptions, ClientOptions, Connection, Subscription};
+pub use control::{CallOptions, ClientOptions, Connection, Subscription, start_failure};
 pub use env::{Credential, Env};
 pub use terminal::{TermEvent, TerminalConnection};
 

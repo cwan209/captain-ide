@@ -311,34 +311,35 @@ fn a_held_key_is_one_press(cx: &mut TestAppContext) {
     assert_eq!(app.calls(cx).len(), 1);
 }
 
+/// Seen in the real app 12/22: the command could not be copied, and once the person had cleared
+/// the way there was nothing to press.
 #[gpui_kit::test]
-fn a_long_option_wraps_inside_its_card(cx: &mut TestAppContext) {
-    let long = "Move every coupon rule into the new module, keep the old names as aliases for one \
-                release, and print a warning whenever somebody still imports them from the old place";
+fn work_that_did_not_land_is_copied_or_tried_again(cx: &mut TestAppContext) {
     let mut data = support::sample();
     data.loose_asks = vec![Ask {
-        id: "a_4".into(),
-        task_id: Some("t_a".into()),
-        kind: "question".into(),
-        body: "Which way?".into(),
-        options: vec!["Leave it".into(), long.into()],
+        id: "a_l".into(),
+        task_id: Some("t_root".into()),
+        kind: "event".into(),
+        body: "Task t_root \"重写登录流程\" passed verification. There is no PR host, so Captain merges finished work into main itself, but /w has uncommitted changes, which Captain never touches. Nothing is lost: the work is on the branch captain/t_root. New tasks start without it until it is in main. Commit or stash your changes, then run: git -C /w merge --no-edit captain/t_root".into(),
         state: "open".into(),
         ..Ask::default()
     }];
     let app = open(cx, data);
+    app.window(cx, |w, cx| w.click("ask-a_l-1", cx));
+    let copied = cx.read_from_clipboard().and_then(|c| c.text());
+    assert_eq!(
+        copied.as_deref(),
+        Some("git -C /w merge --no-edit captain/t_root")
+    );
     app.window(cx, |w, _| {
-        let card = w.find("ask-a_4").bounds();
-        let (short, wrapped) = (w.find("ask-a_4-0").bounds(), w.find("ask-a_4-1").bounds());
-        assert_eq!(w.find("ask-a_4-1").label(), Some(long));
-        assert!(wrapped.right() <= card.right(), "{wrapped:?} in {card:?}");
-        assert!(wrapped.size.height > short.size.height, "{wrapped:?}");
-        assert!(short.size.width < px(200.), "{short:?}");
+        assert_eq!(w.find("asks-notice").label(), Some("已复制"));
     });
-    app.window(cx, |w, cx| w.click("ask-a_4-1", cx));
+    assert!(app.calls(cx).is_empty());
+    app.window(cx, |w, cx| w.click("ask-a_l-0", cx));
     let calls = app.calls(cx);
     assert_eq!(
-        calls.last().map(|c| c.params["text"].clone()),
-        Some(json!(long))
+        (calls[0].method.as_str(), &calls[0].params),
+        ("ask.answer", &json!({"id": "a_l", "text": "Try again"}))
     );
 }
 
@@ -371,4 +372,60 @@ fn a_reason_that_was_not_sent_stays_in_its_box(cx: &mut TestAppContext) {
     assert_eq!(calls.len(), 2);
     assert_eq!(calls[1].params["message"], "别动生产库");
     app.window(cx, |w, _| assert!(w.try_find("ask-a_1-input").is_none()));
+}
+
+/// A pasted answer lost its line breaks (12/22). ⇧↵ is one too, and sends nothing.
+#[gpui_kit::test]
+fn an_answer_keeps_its_lines(cx: &mut TestAppContext) {
+    let app = open(cx, support::sample());
+    app.window(cx, |w, cx| w.click("ask-a_1-1", cx));
+    let tall = |cx: &mut TestAppContext| {
+        app.window(cx, |w, _| {
+            f32::from(w.find("ask-a_1-input").bounds().size.height)
+        })
+    };
+    // As tall as the one-line boxes beside it, until there is more than a line.
+    assert!((tall(cx) - 32.).abs() < 0.1, "{}", tall(cx));
+    app.window(cx, |w, cx| {
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("a: 1\n  b: 2".into()));
+        w.press("secondary-v", cx);
+    });
+    assert!(tall(cx) > 50., "{}", tall(cx));
+    app.window(cx, |w, cx| w.press("shift-enter", cx));
+    assert!(app.calls(cx).is_empty());
+    app.window(cx, |w, cx| w.input("c: 3", cx));
+    app.window(cx, |w, cx| w.press("enter", cx));
+    let sent = app.calls(cx).pop().expect("sent");
+    assert_eq!(sent.params["message"], "a: 1\n  b: 2\nc: 3");
+}
+
+#[gpui_kit::test]
+fn a_long_option_wraps_inside_its_card(cx: &mut TestAppContext) {
+    let long = "Move every coupon rule into the new module, keep the old names as aliases for one \
+                release, and print a warning whenever somebody still imports them from the old place";
+    let mut data = support::sample();
+    data.loose_asks = vec![Ask {
+        id: "a_4".into(),
+        task_id: Some("t_a".into()),
+        kind: "question".into(),
+        body: "Which way?".into(),
+        options: vec!["Leave it".into(), long.into()],
+        state: "open".into(),
+        ..Ask::default()
+    }];
+    let app = open(cx, data);
+    app.window(cx, |w, _| {
+        let card = w.find("ask-a_4").bounds();
+        let (short, wrapped) = (w.find("ask-a_4-0").bounds(), w.find("ask-a_4-1").bounds());
+        assert_eq!(w.find("ask-a_4-1").label(), Some(long));
+        assert!(wrapped.right() <= card.right(), "{wrapped:?} in {card:?}");
+        assert!(wrapped.size.height > short.size.height, "{wrapped:?}");
+        assert!(short.size.width < px(200.), "{short:?}");
+    });
+    app.window(cx, |w, cx| w.click("ask-a_4-1", cx));
+    let calls = app.calls(cx);
+    assert_eq!(
+        calls.last().map(|c| c.params["text"].clone()),
+        Some(json!(long))
+    );
 }

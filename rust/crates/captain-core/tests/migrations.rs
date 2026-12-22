@@ -113,6 +113,10 @@ fn v12_database_migrates_like_ts() {
     .unwrap();
     let backup = backup.expect("a premigrate backup");
     assert_eq!(backup.schema_version, Some(12));
+    // In the file itself while it is open: `capi upgrade` reads it there.
+    let header = fs::read(&path).unwrap();
+    let latest = i32::try_from(TS_LAST).unwrap();
+    assert_eq!(header[60..64], latest.to_be_bytes());
     assert!(backup.path.starts_with(&backups) && backup.path.exists());
 
     let tables = Value::Object(
@@ -172,23 +176,101 @@ fn closing_leaves_everything_in_the_database_file() {
     let path = dir.path().join("captain.db");
     let wal = dir.path().join("captain.db-wal");
     let (core, _) = Core::open(&path, &OpenOptions::default()).unwrap();
-    assert!(fs::metadata(&wal).unwrap().len() > 0);
     // A second connection (the online backup, a read-only tool) keeps SQLite from tidying up on
     // close by itself.
     let other = Connection::open(&path).unwrap();
-    let _: i64 = other
-        .query_row("SELECT count(*) FROM tasks", [], |r| r.get(0))
-        .unwrap();
+    other.execute_batch("CREATE TABLE newest (x)").unwrap();
+    assert!(fs::metadata(&wal).unwrap().len() > 0);
     core.close().unwrap();
     assert_eq!(fs::metadata(&wal).unwrap().len(), 0);
     let alone = dir.path().join("alone.db");
     fs::copy(&path, &alone).unwrap();
-    assert_eq!(schema(&alone), schema(&path));
+    assert!(schema(&alone).to_string().contains("newest"));
     drop(other);
 
     let (core, _) = Core::open(&path, &OpenOptions::default()).unwrap();
     core.close().unwrap();
     assert!(!wal.exists());
+}
+
+#[test]
+fn retried_failing_migrations_keep_the_older_backups() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("captain.db");
+    let backups = dir.path().join("backups");
+    // Up to 0021, which adds one column; later migrations must not change what this test does.
+    let upto = |n: usize| Some(&MIGRATIONS[..n]);
+    let before = OpenOptions {
+        migrations: upto(20),
+        ..OpenOptions::default()
+    };
+    Core::open(&path, &before).unwrap().0.close().unwrap();
+    // 0021 adds this column: it fails until the column is gone.
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch("ALTER TABLE tasks ADD COLUMN pr_per_subtask INTEGER")
+        .unwrap();
+    fs::create_dir(&backups).unwrap();
+    let old = [15, 16, 17].map(|v| format!("captain-v{v}-premigrate-20261201T0000{v}Z.db"));
+    for name in &old {
+        fs::write(backups.join(name), b"an older copy").unwrap();
+    }
+    let list = || {
+        let mut names: Vec<String> = fs::read_dir(&backups)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    };
+    let at = |second: u32| OpenOptions {
+        backups_dir: Some(backups.clone()),
+        now: Some(format!("2026-12-22T00:00:{second:02}.000Z")),
+        migrations: upto(21),
+    };
+    for second in 0..4 {
+        let e = Core::open(&path, &at(second)).unwrap_err();
+        assert!(e.body.message.contains("to v21 failed"), "{e:?}");
+        assert!(e.body.hint.unwrap().contains("unchanged"));
+        assert_eq!(list(), old);
+    }
+    conn.execute_batch("ALTER TABLE tasks DROP COLUMN pr_per_subtask")
+        .unwrap();
+    Core::open(&path, &at(5)).unwrap();
+    let names = list();
+    assert_eq!(names.len(), 3, "{names:?}");
+    assert!(!names.contains(&old[0]), "{names:?}");
+}
+
+#[test]
+fn a_lost_database_with_backups_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("captain.db");
+    let backups = dir.path().join("backups");
+    let opts = OpenOptions {
+        backups_dir: Some(backups.clone()),
+        ..OpenOptions::default()
+    };
+    // A new install: nothing there at all.
+    let (core, _) = Core::open(&path, &opts).unwrap();
+    let (backup, _) = core
+        .backup(&backups, "2026-12-22T00:00:00.000Z", None)
+        .unwrap();
+    core.close().unwrap();
+
+    let refused = || {
+        let e = Core::open(&path, &opts).unwrap_err();
+        let hint = e.body.hint.unwrap();
+        assert!(hint.contains(backup.path.to_str().unwrap()), "{hint}");
+        assert!(hint.contains("captain.db-wal"), "{hint}");
+    };
+    fs::remove_file(&path).unwrap();
+    refused();
+    assert!(!path.exists());
+    fs::write(&path, b"").unwrap();
+    refused();
+
+    fs::copy(&backup.path, &path).unwrap();
+    Core::open(&path, &opts).unwrap();
 }
 
 #[test]

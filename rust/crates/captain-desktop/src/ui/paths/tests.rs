@@ -121,3 +121,26 @@ fn only_an_existing_regular_file_resolves_and_the_nearest_project_wins() {
     assert_eq!(r("src/gone.rs"), None);
     assert_eq!(r("src/Evil.app"), None, "a folder never opens");
 }
+
+/// A pasted blob froze the window, and again each time it was opened (C23).
+#[test]
+fn a_long_run_without_spaces_is_read_once() {
+    let find = |text: &str| {
+        let chars: Vec<char> = text.chars().collect();
+        next_path(&chars, 0).map(|(r, p)| (chars[r].iter().collect::<String>(), p.path))
+    };
+    let began = std::time::Instant::now();
+    for unit in ["字", "aGk/", "a.rs字"] {
+        let blob = unit.repeat(100_000 / unit.chars().count());
+        assert_eq!(find(&blob), None, "{unit}: data, not a path");
+        let after = find(&format!("{blob} src/a.rs."));
+        assert_eq!(after, Some(("src/a.rs".into(), "src/a.rs".into())));
+    }
+    assert!(began.elapsed().as_secs() < 10, "{:?}", began.elapsed());
+    let long = format!("{}a.rs", "folder/".repeat(300));
+    assert_eq!(find(&long), Some((long.clone(), long)));
+    assert_eq!(
+        find("看/tmp/a.md就行"),
+        Some(("/tmp/a.md".into(), "/tmp/a.md".into()))
+    );
+}

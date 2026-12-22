@@ -62,7 +62,7 @@ impl Verify {
         }
         if let Err(err) = self.hand_to_leader(task_id, &leader, brief).await {
             self.lock().in_flight.remove(task_id);
-            self.saved.done(task_id, id);
+            self.over(task_id, id, true);
             return Err(err);
         }
         Ok(Some(leader.id))

@@ -35,6 +35,22 @@ pub struct Spec<'a> {
     pub timeout: Duration,
     /// Keep only this many trailing bytes of each stream (0: keep all).
     pub tail: usize,
+    /// How long the group gets to clean up after itself (SIGTERM) before it is killed, for a
+    /// program that leaves a mess when it dies at once. `None`: killed at once.
+    pub grace: Option<Duration>,
+    /// Gets the child's pid once it runs, for a later daemon to find what this one left running.
+    pub pid_file: Option<&'a Path>,
+}
+
+/// Asks a group to end when the call is dropped (the daemon stops) before its child ended.
+struct EndOnDrop(Option<Pid>);
+
+impl Drop for EndOnDrop {
+    fn drop(&mut self) {
+        if let Some(group) = self.0 {
+            let _ = killpg(group, Signal::SIGTERM);
+        }
+    }
 }
 
 /// The daemon's own environment, as the base a caller filters.
@@ -57,7 +73,7 @@ pub async fn run(spec: Spec<'_>) -> Output {
         .stderr(Stdio::piped())
         // Its own group, so a timeout reaches what a shell command started too.
         .process_group(0)
-        .kill_on_drop(true);
+        .kill_on_drop(spec.grace.is_none());
     if let Some(cwd) = spec.cwd {
         cmd.current_dir(cwd);
     }
@@ -72,7 +88,16 @@ pub async fn run(spec: Spec<'_>) -> Output {
             };
         }
     };
-    let pid = child.id();
+    let group = child
+        .id()
+        .and_then(|p| i32::try_from(p).ok())
+        .map(Pid::from_raw);
+    let mut end = EndOnDrop(group.filter(|_| spec.grace.is_some()));
+    if let (Some(file), Some(pid)) = (spec.pid_file, group)
+        && let Err(e) = std::fs::write(file, pid.to_string())
+    {
+        tracing::warn!(file = %file.display(), error = %e, "could not note a child's pid");
+    }
     if let (Some(input), Some(mut stdin)) = (spec.stdin, child.stdin.take()) {
         let input = input.to_owned();
         tokio::spawn(async move {
@@ -86,12 +111,13 @@ pub async fn run(spec: Spec<'_>) -> Output {
     let tail = spec.tail;
     let read_out = async move { read_all(out_pipe.as_mut(), tail).await };
     let read_err = async move { read_all(err_pipe.as_mut(), tail).await };
-    let waited = tokio::time::timeout(spec.timeout, async {
+    let mut ended = Box::pin(async {
         let (o, e, status) = tokio::join!(read_out, read_err, child.wait());
         (o, e, status)
-    })
-    .await;
+    });
+    let waited = tokio::time::timeout(spec.timeout, &mut ended).await;
     if let Ok((stdout, stderr, status)) = waited {
+        end.0 = None;
         return Output {
             code: status.ok().and_then(|s| s.code()).unwrap_or(1),
             stdout,
@@ -99,10 +125,19 @@ pub async fn run(spec: Spec<'_>) -> Output {
             timed_out: false,
         };
     }
-    if let Some(pid) = pid.and_then(|p| i32::try_from(p).ok()) {
-        // Already gone is fine.
-        let _ = killpg(Pid::from_raw(pid), Signal::SIGKILL);
+    if let Some(group) = group {
+        if let Some(grace) = spec.grace {
+            let _ = killpg(group, Signal::SIGTERM);
+            // Still reading: a closed pipe would kill it at the first word it says about ending.
+            let _ = tokio::time::timeout(grace, &mut ended).await;
+        }
+        drop(ended);
+        // Whatever is left of the group; already gone is fine.
+        let _ = killpg(group, Signal::SIGKILL);
+        // Reaped, so that nobody takes the zombie for a process still at work.
+        let _ = child.wait().await;
     }
+    end.0 = None;
     Output {
         code: TIMED_OUT,
         stdout: String::new(),
@@ -163,6 +198,37 @@ mod tests {
         assert!(o.timed_out);
         assert_eq!(o.code, TIMED_OUT);
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[tokio::test]
+    async fn with_a_grace_the_child_cleans_up_after_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let (lock, pid) = (dir.path().join("lock"), dir.path().join("pid"));
+        let script = format!(
+            "trap 'echo ending >&2; rm {0}; exit 1' TERM; touch {0}; while :; do sleep 0.1; done",
+            lock.display()
+        );
+        // Git cleans up after a closed pipe too; a shell just dies of it.
+        let quiet = format!("exec 2>/dev/null; {script}");
+        let spec = |script| Spec {
+            grace: Some(Duration::from_secs(5)),
+            pid_file: Some(&pid),
+            ..sh(script, 500)
+        };
+        assert!(run(spec(&script)).await.timed_out);
+        assert!(!lock.exists());
+        let n: i32 = std::fs::read_to_string(&pid).unwrap().parse().unwrap();
+        assert!(nix::sys::signal::kill(Pid::from_raw(n), None).is_err());
+        // The same when the caller goes away, as at a daemon stop.
+        let dropped = tokio::time::timeout(Duration::from_millis(300), run(spec(&quiet))).await;
+        assert!(dropped.is_err());
+        for _ in 0..50 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            if !lock.exists() {
+                return;
+            }
+        }
+        panic!("the child was not asked to end");
     }
 
     #[tokio::test]

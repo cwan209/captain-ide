@@ -5,13 +5,13 @@
 use std::collections::HashSet;
 
 use captain_client::CallOptions;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, Entity, FocusHandle, Focusable, KeyDownEvent, SharedString,
-    Stateful, Subscription, TestSupportExt as _, Window, div, px, relative,
+    AnyElement, App, ClickEvent, ClipboardItem, Div, Entity, FocusHandle, Focusable, KeyDownEvent,
+    SharedString, Stateful, Subscription, TestSupportExt as _, Window, div, px, relative,
 };
 
 use super::body;
@@ -21,9 +21,10 @@ use super::texts::Texts;
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
+use crate::ui::kept;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
-use crate::ui::typing::sends;
+use crate::ui::typing::{one_line_tall, sends};
 use crate::views::captain::links;
 use crate::views::failed;
 use crate::{t, tf};
@@ -35,10 +36,10 @@ const NOTICE_FOR: std::time::Duration = std::time::Duration::from_secs(6);
 struct Typing {
     ask_id: String,
     kind: TextKind,
-    state: Entity<InputState>,
+    state: Entity<TextareaState>,
     /// Sent and not answered yet: the box stays until it went through.
     sending: bool,
-    _sub: Subscription,
+    _subs: [Subscription; 2],
 }
 
 #[allow(missing_debug_implementations)] // holds entities
@@ -64,6 +65,11 @@ pub struct Cards {
     unfolded: HashSet<String>,
     texts: Texts,
     _subs: Vec<Subscription>,
+}
+
+/// The name a card's written words are kept under.
+fn kept_as(ask_id: &str, kind: TextKind) -> String {
+    format!("ask {ask_id} {kind:?}")
 }
 
 impl Cards {
@@ -171,10 +177,25 @@ impl Cards {
                 cx,
             ),
             Act::OpenTask(task) => nav::go(Route::task(task.clone()), cx),
+            Act::Copy(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                self.notice = Some((t!("已复制", "Copied").to_owned(), false));
+                cx.notify();
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(NOTICE_FOR).await;
+                    let _ = this.update(cx, Self::clear_notice);
+                })
+                .detach();
+            }
         }
     }
 
     fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // The box says Esc cancels; nothing listened (12/22).
+        if ev.keystroke.key == "escape" && self.typing_shown(cx).is_some() {
+            cx.stop_propagation();
+            return self.cancel(cx);
+        }
         let m = &ev.keystroke.modifiers;
         if m.control || m.alt || m.platform || m.function || self.typing_shown(cx).is_some() {
             return;
@@ -275,7 +296,7 @@ impl Cards {
                     // Refused or not connected: the words stay to be sent again (12/22).
                     t.sending = false;
                     if reply.is_ok() {
-                        this.typing = None;
+                        this.close_box(cx);
                     }
                 }
                 if reply.is_ok()
@@ -297,15 +318,18 @@ impl Cards {
             // A sent note goes after a while; a failure stays until the next call.
             if reply.is_ok() {
                 cx.background_executor().timer(NOTICE_FOR).await;
-                let _ = this.update(cx, |this, cx| {
-                    if this.notice.as_ref().is_some_and(|(_, err)| !err) {
-                        this.notice = None;
-                        cx.notify();
-                    }
-                });
+                let _ = this.update(cx, Self::clear_notice);
             }
         })
         .detach();
+    }
+
+    /// A failure stays.
+    fn clear_notice(&mut self, cx: &mut Context<Self>) {
+        if self.notice.as_ref().is_some_and(|(_, err)| !err) {
+            self.notice = None;
+            cx.notify();
+        }
     }
 
     /// A link in a card's text; the notice line says how it went when nothing shows it.
@@ -341,7 +365,13 @@ impl Cards {
             TextKind::Deny => t!("理由（可以不写）", "Reason (optional)"),
             TextKind::Answer => t!("你的回答", "Your answer"),
         };
-        let state = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
+        let state = cx.new(|cx| {
+            // A pasted list or code keeps its lines (12/22).
+            TextareaState::new(window, cx)
+                .auto_grow(1, 8)
+                .submit_on_enter(true)
+                .placeholder(hint)
+        });
         let sub = cx.subscribe_in(
             &state,
             window,
@@ -352,13 +382,14 @@ impl Cards {
                 }
             },
         );
+        let kept = kept::keep(kept_as(ask_id, kind), &state, window, cx);
         window.focus(&state.read(cx).focus_handle(cx), cx);
         self.typing = Some(Typing {
             ask_id: ask_id.to_owned(),
             kind,
             state,
             sending: false,
-            _sub: sub,
+            _subs: [sub, kept],
         });
         cx.notify();
     }
@@ -374,7 +405,7 @@ impl Cards {
                 let ask = t.ask_id.clone();
                 self.send(send, None, Some(ask), cx);
             }
-            None => self.typing = None,
+            None => self.close_box(cx),
         }
         cx.notify();
     }
@@ -397,8 +428,15 @@ impl Cards {
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
-        self.typing = None;
+        self.close_box(cx);
         cx.notify();
+    }
+
+    /// Closes the box with its words sent or dropped.
+    fn close_box(&mut self, cx: &mut Context<Self>) {
+        if let Some(t) = self.typing.take() {
+            kept::forget(&kept_as(&t.ask_id, t.kind), cx);
+        }
     }
 
     /// One of a card's buttons; its key shows on hover, not in the label (Luke 12/21). Not while
@@ -521,7 +559,7 @@ impl Cards {
                             "Write a reason or answer; Enter sends"
                         ))
                         .flex_1()
-                        .child(Input::new(&t.state)),
+                        .child(one_line_tall(&t.state)),
                 )
                 .child(
                     parts::secondary(

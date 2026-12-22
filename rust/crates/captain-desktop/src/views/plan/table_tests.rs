@@ -241,3 +241,33 @@ fn a_done_notice_fades_and_a_new_edit_clears_the_old_one(cx: &mut TestAppContext
     cx.run_until_parked();
     assert_eq!(notice(cx), None);
 }
+
+/// With the daemon gone the new title was lost (12/22): it goes back where it was typed.
+#[gpui_kit::test]
+fn an_edit_that_was_refused_opens_again_with_its_words(cx: &mut TestAppContext) {
+    use captain_protocol::{CaptainError, ErrorCode};
+    let (h, page, store) = open_table(cx);
+    cx.update(|cx| {
+        store.update(cx, |s, _| {
+            s.answer_with(|_, _| Err(CaptainError::new(ErrorCode::DaemonUnavailable, "gone")));
+        });
+    });
+    act(cx, h, |w, cx| w.click("table-addline-t_0003", cx));
+    act(cx, h, |w, cx| {
+        w.input("有单元测试", cx);
+        w.press("enter", cx);
+    });
+    act(cx, h, |w, _| {
+        assert_eq!(w.find("table-editor").value(), Some("有单元测试"));
+    });
+    assert!(cx.update(|cx| page.read(cx).table.read(cx).unsent(cx)));
+    act(cx, h, |w, cx| w.press("escape", cx));
+    act(cx, h, |w, cx| w.click("table-add", cx));
+    act(cx, h, |w, cx| {
+        w.input("写文档", cx);
+        w.press("enter", cx);
+    });
+    act(cx, h, |w, _| {
+        assert_eq!(w.find("table-add").value(), Some("写文档"));
+    });
+}

@@ -52,7 +52,7 @@ impl PlanPage {
     /// Why no key approves now: text on this page that was not sent, and where it is.
     fn unsent(&self, cx: &Context<Self>) -> Option<&'static str> {
         let written = |s: &str| !s.trim().is_empty();
-        if self.pop.is_some() && written(&self.pop_input.read(cx).value()) {
+        if written(&self.pop_input.read(cx).value()) {
             return Some(t!(
                 "没有批准：评论框里还有没发出的话，先发出去或删掉",
                 "Not approved: the comment box holds unsent text; send or delete it first"

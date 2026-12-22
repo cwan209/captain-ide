@@ -1,0 +1,192 @@
+//! What someone else decided about a task holds against the agent that was at work on it. A worker
+//! gets a few seconds before it is stopped; handing over in that time turned "cancelled" back into
+//! "verify", and the work was checked and merged (exploratory V1, 12/22).
+
+use captain_core::{Core, Event, ReadEventsParams, TaskIntent};
+use captain_protocol::{CaptainError, ErrorCode, Role};
+
+use crate::caller::Caller;
+use crate::runtime::Runtime;
+
+/// Refuses a change of status by a run that was told to stop. It has a few seconds to exit, and
+/// work it finishes in them stays on the task's branch.
+pub(super) fn refuse_while_stopping(rt: &Runtime, caller: &Caller) -> Result<(), CaptainError> {
+    match &caller.run {
+        Some(run) if rt.run_control().is_stopping(&run.id) => Err(CaptainError::new(
+            ErrorCode::Conflict,
+            "this run is being stopped: it changes no task's status any more",
+        )
+        .with_hint("end your turn; what you committed stays on the task's branch")),
+        _ => Ok(()),
+    }
+}
+
+fn events(c: &Core, entity: &str, id: &str, limit: i64) -> Result<Vec<Event>, CaptainError> {
+    c.read_events(&ReadEventsParams {
+        limit: Some(limit),
+        entity: Some(entity.into()),
+        entity_id: Some(id.into()),
+        ..ReadEventsParams::default()
+    })
+}
+
+/// The event that gave the task the status it has now.
+fn last_set(c: &Core, task_id: &str) -> Result<Option<Event>, CaptainError> {
+    let intent = |e: &Event, side: &str| {
+        let v = e.payload.get(side)?.get("intent")?;
+        v.as_str().map(str::to_owned)
+    };
+    Ok(events(c, "task", task_id, 10_000)?
+        .into_iter()
+        .rev()
+        .find(|e| {
+            e.kind == "task.updated"
+                && intent(e, "after").is_some()
+                && intent(e, "before") != intent(e, "after")
+        }))
+}
+
+/// Refuses an agent's change of status away from one that is not its to undo. Called in the same
+/// step as the change, so a decision made just before it counts.
+pub(super) fn refuse_undoing(
+    c: &Core,
+    caller: &Caller,
+    task_ref: &str,
+    to: Option<TaskIntent>,
+) -> Result<(), CaptainError> {
+    let Some(run) = caller
+        .run
+        .as_ref()
+        .filter(|_| matches!(caller.kind, Role::Worker | Role::Leader))
+    else {
+        return Ok(());
+    };
+    let task = c.task_get(task_ref)?.task.task;
+    if to.is_none_or(|to| to == task.intent) {
+        return Ok(());
+    }
+    let own = run.task_id.as_deref() == Some(task.id.as_str());
+    let settled = match task.intent {
+        TaskIntent::Cancelled | TaskIntent::Blocked => true,
+        // A leader reopens a finished subtask to have a conflict or a gap dealt with.
+        TaskIntent::Done => own,
+        TaskIntent::Todo | TaskIntent::Verify => false,
+    };
+    let Some(set) = settled
+        .then(|| last_set(c, &task.id))
+        .transpose()?
+        .flatten()
+    else {
+        return Ok(());
+    };
+    // The daemon's own moves are bookkeeping, not decisions.
+    if set.actor == "system" {
+        return Ok(());
+    }
+    let by_agent = set.actor.starts_with("run:");
+    let holds = if own {
+        // A run started after the decision was started to go on in spite of it.
+        let since = events(c, "run", &run.id, 1)?.first().map(|e| e.seq);
+        set.actor != caller.actor && since.is_none_or(|s| s < set.seq)
+    } else {
+        !by_agent
+    };
+    if !holds {
+        return Ok(());
+    }
+    let state = task.intent.as_str();
+    let who = if by_agent { "its leader" } else { "the person" };
+    Err(CaptainError::new(
+        ErrorCode::Conflict,
+        format!("{who} set this task to {state}, and that holds"),
+    )
+    .with_hint(
+        "leave the status as it is and end your turn; what you committed stays on the task's branch",
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use captain_core::RunRole;
+    use captain_protocol::{ErrorBody, ErrorCode};
+    use serde_json::{Value, json};
+
+    use crate::caller::Caller;
+    use crate::domain::CallOptions;
+    use crate::testkit::Harness;
+
+    async fn task(h: &Harness, title: &str, parent: Option<&str>) -> String {
+        let mut p = json!({"title": title, "brief": "b", "acceptance": "a"});
+        if let Some(parent) = parent {
+            p["parentId"] = json!(parent);
+        }
+        let t = h.ok("task.create", p).await;
+        t["task"]["id"].as_str().unwrap().to_owned()
+    }
+
+    async fn set(h: &Harness, by: &Caller, id: &str, to: &str) -> Result<Value, ErrorBody> {
+        let v = h.ok("task.get", json!({"id": id})).await["task"]["version"].clone();
+        let p = json!({"id": id, "expectVersion": v, "patch": {"intent": to}});
+        h.call_as(by, "task.update", p, CallOptions::default())
+            .await
+    }
+
+    #[tokio::test]
+    async fn a_worker_at_work_cannot_undo_what_the_person_decided() {
+        let h = Harness::new(true).await;
+        for state in ["cancelled", "blocked", "done"] {
+            let t = task(&h, state, None).await;
+            let w = h.agent(RunRole::Worker, Some(&t));
+            set(&h, &Caller::user(), &t, state).await.unwrap();
+            let e = set(&h, &w, &t, "verify").await.unwrap_err();
+            assert_eq!(e.code, ErrorCode::Conflict);
+            assert!(
+                e.message
+                    .contains(&format!("the person set this task to {state}"))
+            );
+            // Once the person takes it back, the worker may hand over.
+            set(&h, &Caller::user(), &t, "todo").await.unwrap();
+            set(&h, &w, &t, "verify").await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_worker_started_after_the_decision_hands_over() {
+        let h = Harness::new(true).await;
+        let t = task(&h, "paused, then started by hand", None).await;
+        set(&h, &Caller::user(), &t, "blocked").await.unwrap();
+        let w = h.agent(RunRole::Worker, Some(&t));
+        set(&h, &w, &t, "verify").await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_worker_takes_back_its_own_blocked_but_not_its_leaders_cancel() {
+        let h = Harness::new(true).await;
+        let root = task(&h, "root", None).await;
+        let kid = task(&h, "kid", Some(&root)).await;
+        let lead = h.agent(RunRole::Leader, Some(&root));
+        let w = h.agent(RunRole::Worker, Some(&kid));
+        set(&h, &w, &kid, "blocked").await.unwrap();
+        set(&h, &w, &kid, "todo").await.unwrap();
+        set(&h, &lead, &kid, "cancelled").await.unwrap();
+        let e = set(&h, &w, &kid, "verify").await.unwrap_err();
+        assert!(e.message.contains("its leader set this task to cancelled"));
+    }
+
+    #[tokio::test]
+    async fn a_leader_reopens_a_finished_subtask_but_not_a_cancelled_one() {
+        let h = Harness::new(true).await;
+        let root = task(&h, "root", None).await;
+        let kid = task(&h, "kid", Some(&root)).await;
+        let lead = h.agent(RunRole::Leader, Some(&root));
+        set(&h, &Caller::user(), &kid, "done").await.unwrap();
+        set(&h, &lead, &kid, "todo").await.unwrap();
+        // Its own call to cancel it is its own to take back.
+        set(&h, &lead, &kid, "cancelled").await.unwrap();
+        set(&h, &lead, &kid, "todo").await.unwrap();
+        for state in ["cancelled", "blocked"] {
+            set(&h, &Caller::user(), &kid, state).await.unwrap();
+            assert!(set(&h, &lead, &kid, "todo").await.is_err());
+        }
+    }
+}

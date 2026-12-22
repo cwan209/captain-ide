@@ -180,6 +180,9 @@ impl Runs {
         actor: &str,
         restart: Option<Restart>,
     ) -> Result<Run, CaptainError> {
+        if req.role != RunRole::Captain {
+            lock(&self.start_again).started(std::time::Instant::now());
+        }
         let p = {
             let _on = req.task_id.clone().map(|t| Preparing::new(self, t));
             self.prepare(req, actor, restart).await?
@@ -283,6 +286,11 @@ impl Runs {
             (Some(t), Some(w)) => w.is_plain(t).unwrap_or(false),
             _ => false,
         };
+        // Read at each start, so also reported here: the file may have been broken since the daemon's.
+        let agent_config = super::agent_setup::AgentConfig::load(&self.opts.home);
+        for e in &agent_config.errors {
+            tracing::warn!(run = %id, error = e, "config.json has problems");
+        }
         let mut captain_env = BTreeMap::from([
             ("CAPTAIN_RUN_ID".to_owned(), id.clone()),
             ("CAPTAIN_RUN_TOKEN".to_owned(), token.clone()),
@@ -332,7 +340,7 @@ impl Runs {
                         p
                     }
                 },
-                &super::agent_setup::AgentConfig::load(&self.opts.home),
+                &agent_config,
                 &self.opts.home,
                 req.role,
                 &token,

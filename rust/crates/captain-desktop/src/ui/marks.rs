@@ -39,18 +39,23 @@ pub fn name_marks(line: &str) -> Vec<usize> {
             .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
     };
     let mut at = 0;
+    // Kept on the way: read back from every word, a long line took minutes (C23).
+    let mut in_address = false;
     while at < b.len() {
         if !word(at) {
+            // None inside a character.
+            if let Some(c) = line.get(at..).and_then(|rest| rest.chars().next()) {
+                in_address = !c.is_whitespace() && (in_address || line[at..].starts_with("://"));
+            }
             at += 1;
             continue;
         }
         let end = (at..b.len()).find(|i| !word(*i)).unwrap_or(b.len());
         let w = &line[at..end];
-        let token = line[..at].rfind(char::is_whitespace).map_or(0, |i| i + 1);
         if w.len() > 4
             && w.starts_with("__")
             && w.ends_with("__")
-            && !line[token..at].contains("://")
+            && !in_address
             && !code.iter().any(|c| c.contains(&at))
         {
             out.extend([at, at + 1, end - 2, end - 1]);

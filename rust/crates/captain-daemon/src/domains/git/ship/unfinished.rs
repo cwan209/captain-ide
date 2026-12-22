@@ -30,7 +30,7 @@ use crate::domains::workspace_config::PullRequestMode;
 /// The note on each task the card names, so that it is named once.
 const NAMED_NOTE: &str = "Not delivered when an earlier Captain stopped:";
 /// What `ShipTrees::ask` writes into every card about a finished task.
-const CARD_MARK: &str = " passed verification. ";
+pub(super) const CARD_MARK: &str = " passed verification. ";
 
 impl ShipTrees {
     pub(super) fn begun(&self, task_id: &str) {

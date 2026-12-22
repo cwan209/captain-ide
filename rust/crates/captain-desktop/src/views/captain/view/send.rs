@@ -50,6 +50,7 @@ impl CaptainPanel {
     fn drop_pending(&mut self, text: &str) {
         if let Some(at) = self.pending.iter().rposition(|(p, _)| p.text == text) {
             self.pending.remove(at);
+            self.rows = None;
         }
     }
 
@@ -69,6 +70,16 @@ impl CaptainPanel {
         if marks::given(message).is_some() {
             return; // a click, not words
         }
+        self.fill(message, window, cx);
+        // Not into a box the terminal has hidden meanwhile.
+        self.focus(window, cx);
+    }
+
+    /// Puts a message, as it is sent, in the box: its quote, words and images.
+    pub(super) fn fill(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if message.is_empty() {
+            return;
+        }
         let message = self.quote.update(cx, |q, cx| q.put_back(message, cx));
         let text = self.tray.update(cx, |t, cx| t.put_back(message, cx));
         self.input.update(cx, |s, cx| {
@@ -78,8 +89,14 @@ impl CaptainPanel {
             // Setting it puts the cursor in front.
             s.set_selections(vec![(end..end, false)], cx);
         });
-        // Not into a box the terminal has hidden meanwhile.
-        self.focus(window, cx);
+    }
+
+    /// The box's message, written down as it would be sent.
+    pub(super) fn keep_draft(&mut self, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).value();
+        let with_images = self.tray.read(cx).message(&text);
+        let whole = self.quote.read(cx).message(&with_images);
+        self.draft.keep(whole, cx);
     }
 
     /// The input box's message, whole, into Captain's terminal as the person's own words.
@@ -94,6 +111,7 @@ impl CaptainPanel {
         let text = self.quote.update(cx, |q, cx| q.take(&text, cx));
         self.input.update(cx, |s, cx| s.set_value("", window, cx));
         self.send_text(text, window, cx);
+        self.list.to_end(cx);
     }
 
     pub(super) fn send_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -111,7 +129,7 @@ impl CaptainPanel {
         };
         let md = markdown(&line.text, &self.links.known, cx);
         self.pending.push((line, md));
-        self.follow = true;
+        self.rows = None;
         // Clears the thinking bubble of a Captain that never reports working.
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SENT_GRACE).await;

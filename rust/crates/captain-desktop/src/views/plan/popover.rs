@@ -5,13 +5,12 @@
 
 use std::ops::Range;
 
-use gpui_kit::component::input::Input;
 use gpui_kit::component::text::CaretAffinity;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, Bounds, Context, KeyDownEvent, MouseUpEvent, Pixels, Point, ScrollHandle,
-    SharedString, TestSupportExt as _, Window, anchored, deferred, div, point, px,
+    Anchor, AnyElement, App, Bounds, Context, KeyDownEvent, MouseUpEvent, Pixels, Point,
+    ScrollHandle, SharedString, TestSupportExt as _, Window, anchored, deferred, div, point, px,
 };
 
 use super::actions::toggle_resolved;
@@ -21,6 +20,7 @@ use super::model::{Card, cards};
 use super::page::PlanPage;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::ui::typing::one_line_tall;
 use crate::{t, tf};
 
 /// What the popover shows.
@@ -61,8 +61,9 @@ impl PlanPage {
             cx.notify();
             return;
         }
-        self.pending = Some(range.clone());
-        self.show_pop(Pop::New(range), Draft::Comment, at, window, cx);
+        if self.show_pop(Pop::New(range.clone()), Draft::Comment, at, window, cx) {
+            self.pending = Some(range);
+        }
     }
 
     /// Opens a thread where its words are, or at `at` when they are not on screen.
@@ -76,6 +77,54 @@ impl PlanPage {
         self.show_pop(Pop::Thread(id.clone()), Draft::Reply(id), at, window, cx);
     }
 
+    /// The open box holds words that were not sent. Only 取消 and Esc drop them (exploratory test
+    /// 12/22: a click beside the box did).
+    pub(super) fn pop_written(&self, cx: &App) -> bool {
+        self.pop.is_some() && !self.pop_input.read(cx).value().trim().is_empty()
+    }
+
+    /// Whether the open box may make way for another. If not, the box says why.
+    pub(super) fn pop_gives_way(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.pop_written(cx) {
+            return true;
+        }
+        let why = t!(
+            "这里还有没发出的话，先发出去或点「取消」",
+            "This box holds unsent text; send it or press Cancel first"
+        );
+        self.say((why.to_owned(), true), cx);
+        cx.defer_in(window, |p, window, cx| {
+            p.pop_input.update(cx, |s, cx| s.focus(window, cx));
+        });
+        false
+    }
+
+    /// The plan changed under a new comment's box: it follows its words. Words that are gone close
+    /// an empty box; a written one stays, and its text goes to the words selected next.
+    pub(super) fn follow_words(&mut self, before: &str, cx: &App) {
+        let Some(Pop::New(r)) = &self.pop else {
+            return;
+        };
+        let now = self.data.doc.as_ref().map_or("", |d| d.markdown.as_str());
+        let words = before.get(r.clone()).filter(|w| !w.is_empty());
+        let found = words.and_then(|w| {
+            let at = now
+                .match_indices(w)
+                .map(|(at, _)| at)
+                .min_by_key(|at| at.abs_diff(r.start))?;
+            Some(at..at + w.len())
+        });
+        if found.is_none() && !self.pop_written(cx) {
+            self.pop = None;
+            self.drafting = Draft::Comment;
+            return;
+        }
+        self.pending.clone_from(&found);
+        self.pop = Some(Pop::New(found.unwrap_or_default()));
+    }
+
+    /// Whether it opened: a box with unsent words does not make way for another thread. A new
+    /// comment's words move along to another selection.
     fn show_pop(
         &mut self,
         pop: Pop,
@@ -83,10 +132,17 @@ impl PlanPage {
         at: Option<Point<Pixels>>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        if self.pop.as_ref() != Some(&pop) {
-            self.pop_input
-                .update(cx, |s, cx| s.set_value("", window, cx));
+    ) -> bool {
+        let moves = matches!((&self.pop, &pop), (Some(Pop::New(_)), Pop::New(_)));
+        if self.pop.as_ref() != Some(&pop) && !moves {
+            if !self.pop_gives_way(window, cx) {
+                return false;
+            }
+            // Words left from before the page was built again (`ui::kept`) go to this box.
+            if self.pop.is_some() {
+                self.pop_input
+                    .update(cx, |s, cx| s.set_value("", window, cx));
+            }
         }
         self.pop = Some(pop);
         self.pop_seen = 0;
@@ -100,6 +156,7 @@ impl PlanPage {
             p.pop_input.update(cx, |s, cx| s.focus(window, cx));
         });
         cx.notify();
+        true
     }
 
     pub(super) fn close_pop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -222,7 +279,11 @@ impl PlanPage {
                     p.close_pop(window, cx);
                 }
             }))
-            .on_mouse_down_out(cx.listener(|p, _, window, cx| p.close_pop(window, cx)))
+            .on_mouse_down_out(cx.listener(|p, _, window, cx| {
+                if !p.pop_written(cx) {
+                    p.close_pop(window, cx);
+                }
+            }))
             .child(
                 // Only the thread shrinks when the box is full; the quote, box and buttons keep
                 // their height (the quote was cut in half).
@@ -238,9 +299,12 @@ impl PlanPage {
                     .map(|c| Self::comments(c, &self.pop_scroll, cx)),
             )
             .child(
-                div()
-                    .flex_none()
-                    .child(Input::new(&self.pop_input).id("plan-pop-input")),
+                div().flex_none().child(
+                    div()
+                        .id("plan-pop-input")
+                        .test_support()
+                        .child(one_line_tall(&self.pop_input)),
+                ),
             )
             .child(div().flex_none().child(self.pop_buttons(card.as_ref(), cx)))
             .children(self.notice_line(cx));
@@ -320,6 +384,9 @@ impl PlanPage {
                 };
                 parts::secondary("plan-pop-resolve", label, cx).on_click(cx.listener(
                     move |p, _, window, cx| {
+                        if !p.pop_gives_way(window, cx) {
+                            return;
+                        }
                         p.run(toggle_resolved(&t), cx);
                         p.close_pop(window, cx);
                     },

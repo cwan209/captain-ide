@@ -39,7 +39,7 @@ interface Input {
   /** `paste`: a bracketed paste into the terminal, which Claude takes as the person typing. */
   via: 'prompt' | 'stdin' | 'paste' | 'socket';
   /** UserPromptSubmit already fired: typed mid-turn, it went into the queue (Claude 2.1.353). */
-  submitted?: boolean;
+  submitted?: Promise<unknown>;
 }
 
 /** A headless interrupt (control_request) unwinds the current turn. */
@@ -359,9 +359,11 @@ class FakeAgent {
     // Claude 2.1.353 takes what is typed mid-turn into its own queue and fires UserPromptSubmit at
     // once (~1 ms), not when the queued message is used (Mac mini r4, #651).
     if (this.inTurn && !this.headless && input.via !== 'socket' && this.script.auto_hooks) {
-      input.submitted = true;
       this.claudeLog({ type: 'queue-operation', operation: 'enqueue', content: input.text });
-      void this.hook('UserPromptSubmit', { prompt: input.text, permission_mode: 'default' });
+      input.submitted = this.hook('UserPromptSubmit', {
+        prompt: input.text,
+        permission_mode: 'default',
+      });
     }
     this.inputs.push(input);
     const w = this.waiter;
@@ -384,8 +386,8 @@ class FakeAgent {
       return true;
     }
     if (chunk === UP) {
-      const back = this.inputs.filter((i) => i.submitted === true);
-      this.inputs.splice(0, Infinity, ...this.inputs.filter((i) => i.submitted !== true));
+      const back = this.inputs.filter((i) => i.submitted !== undefined);
+      this.inputs.splice(0, Infinity, ...this.inputs.filter((i) => i.submitted === undefined));
       for (const i of back)
         this.claudeLog({ type: 'queue-operation', operation: 'popAll', content: i.text });
       this.log({ t: 'pulled_back', texts: back.map((i) => i.text) });
@@ -584,7 +586,10 @@ class FakeAgent {
         if (next.text.trim() === '/exit') {
           throw new ExitRequest(0);
         }
-        if (this.script.auto_hooks && next.submitted !== true)
+        // The hook decides whether the message is used at all, so its turn waits for it. Without
+        // this an empty turn's Stop could overtake it and leave the run working for good.
+        if (next.submitted !== undefined) await next.submitted;
+        else if (this.script.auto_hooks)
           await this.hook('UserPromptSubmit', { prompt: next.text, permission_mode: 'default' });
         this.inTurn = true;
         mkdirSync(dirname(this.transcriptPath()), { recursive: true });
@@ -594,7 +599,7 @@ class FakeAgent {
         );
         this.claudeLog({
           type: 'user',
-          ...(next.submitted === true ? { promptSource: 'queued' } : {}),
+          ...(next.submitted !== undefined ? { promptSource: 'queued' } : {}),
           message: { role: 'user', content: next.text },
         });
         this.unanswered = next.text;
@@ -696,7 +701,11 @@ class FakeAgent {
       try {
         // With a prompt, the steps are the answer to it: that turn starts first, as in Claude.
         // Headless runs get their first message on stdin, and the steps answer that one.
-        const first = this.args.prompt !== null || this.headless ? await this.nextInput() : null;
+        // A session resumed without one waits at its prompt.
+        const resumed = this.args.resume !== null;
+        const waits = this.args.prompt !== null || this.headless || resumed;
+        if (resumed && this.args.prompt === null && !this.headless) this.out(this.script.prompt);
+        const first = waits ? await this.nextInput() : null;
         // An interactive session's prompt opens its first turn just as a headless first message
         // does: a script that branches must see it, not wait for a second message (v2 Captain).
         if (first && !this.headless) this.openInput = first;

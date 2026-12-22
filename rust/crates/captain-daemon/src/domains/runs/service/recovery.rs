@@ -167,7 +167,8 @@ impl Runs {
             // Idle is lossless only if nothing ran on in the background (Mac mini, 12/15).
             let background = self.had_background_work(&run.id) || killed_children.contains(&run.id);
             let lossless = self.was_idle(&run.id, was) && !background;
-            let quiet = lossless && self.nothing_to_act_on(&run);
+            let quiet = lossless
+                && (self.nothing_to_act_on(&run) || Self::handed_over(&run, task.as_ref()));
             let brief = task
                 .as_ref()
                 .map(|t| task_brief(&t.title, &t.brief, &t.acceptance))
@@ -533,7 +534,7 @@ impl Runs {
     pub async fn reconcile(&self) -> Value {
         // An upgrade or a new PATH may be what fixes it.
         if !self.opts.safe_mode {
-            self.close_early_exit("Captain restarted: trying again");
+            self.close_early_exits();
         }
         let spooled = super::spool::take_spool(&self.opts.spool_dir);
         let replayed = spooled.len();

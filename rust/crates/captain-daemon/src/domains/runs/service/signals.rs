@@ -125,7 +125,7 @@ impl Runs {
             if run.state == RunState::Starting
                 && moved.as_ref().is_some_and(|r| r.run.state.is_live())
             {
-                self.close_early_exit("an agent works again");
+                self.agent_works(&run);
             }
             if moved.is_none() {
                 self.touch(&id, Some(signal), None);
