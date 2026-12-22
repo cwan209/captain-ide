@@ -362,6 +362,10 @@ pub fn run_uninstall(
         // Stops the daemon too: bootout sends SIGTERM and unloads it.
         daemon_verb("uninstall", ctx)?;
     }
+    let home = layout::install_layout(&ctx.env).home;
+    if let Some(pid) = uninstall::stop_daemon(&home, Duration::from_secs(60))? {
+        say(ctx.out, &format!("stopped captaind (pid {pid})"));
+    }
     for p in &plan.remove {
         uninstall::remove_tree(p)
             .map_err(|e| CaptainError::new(ErrorCode::Internal, format!("{}: {e}", p.display())))?;

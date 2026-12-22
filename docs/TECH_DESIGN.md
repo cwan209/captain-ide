@@ -1220,7 +1220,7 @@ curl -fsSL https://<发布地址>/install.sh | sh -s -- --no-desktop   # 不装 
   - **和 §7.6 的差距（如实）**：daemon 还没有 drain 模式。现在的做法是：有存活 run 时拒绝升级，`--force` 才继续；升级会重启 daemon，
     run 按崩溃恢复（§7.5）的路径用 `--resume` 接上，不是无损的 drain。drain 留到后面做。
   - `cap daemon install` 现在会保留旧 plist 里的 `CAPTAIN_WORKSPACE`，否则不带 `--workspace` 重跑 install.sh 或 self-update 会把 workspace 丢掉。
-  - `uninstall`：停 daemon、删 LaunchAgent、删 install.sh 写的 shim（按内容识别，同名的别人的 `cap`/`capi` 不碰）、删 `daemon/` 和
+  - `uninstall`：停 daemon（不管是 launchd、终端还是 Captain.app 启动的；没停下来就什么都不删）、删 LaunchAgent、删 install.sh 写的 shim（按内容识别，同名的别人的 `cap`/`capi` 不碰）、删 `daemon/` 和
     `runtime/`；数据目录（DB、run 日志、worktree、checkpoint）默认保留，`--purge` 才删，删之前列出会丢的 worktree。没有 `--yes` 只列清单不动手。
   - `doctor`：逐项检查并给出修复命令，`--json` 给 agent 用，有失败时退出码 1。检查项：安装/checkout、node-pty `spawn-helper` 执行位、
     原生模块 codesign（macOS）、用安装的 Node 真加载两个原生模块并开一个 pty、daemon 是否在跑（safe mode、build hash 不一致）、
