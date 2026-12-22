@@ -124,7 +124,7 @@ fn score_in(s: &str) -> Option<(usize, usize)> {
 }
 
 /// `- [fail] text`; also without the dash, in capitals or bold, as models vary.
-fn check_line(line: &str) -> Option<Check> {
+pub(in crate::views) fn check_line(line: &str) -> Option<Check> {
     let l = line.trim_start().trim_start_matches(['-', '*', ' ']);
     let (word, rest) = l.strip_prefix('[')?.split_once(']')?;
     let mark = match word.to_ascii_lowercase().as_str() {

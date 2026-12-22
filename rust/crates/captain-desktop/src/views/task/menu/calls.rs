@@ -172,24 +172,39 @@ pub fn confirm(d: &Data, n: &Node, item: Item) -> Option<Confirm> {
     }
 }
 
-/// Tasks that wait on `n` (#670): cancelling it lets them start without it, so say so.
+/// Tasks that wait on `n` (#670): cancelling it lets them start without it, so say so. A subtask
+/// then starts by itself; a top-level task only if it was approved from a draft (scheduler
+/// `startable`), which the app can't see, so for those it says how to start one by hand.
 fn waiting(d: &Data, n: &Node) -> String {
-    let names: Vec<String> = d
+    let (subtasks, roots): (Vec<&Node>, Vec<&Node>) = d
         .deps
         .iter()
         .filter(|x| x.blocker_id == n.id)
         .filter_map(|x| d.node(&x.blocked_id))
         .filter(|b| !matches!(b.intent.as_str(), "done" | "cancelled"))
-        .map(|b| tf!("「{}」", "“{}”", b.title))
-        .collect();
-    if names.is_empty() {
-        return String::new();
+        .partition(|b| b.parent_id.is_some());
+    let names = |v: &[&Node]| {
+        v.iter()
+            .map(|b| tf!("「{}」", "“{}”", b.title))
+            .collect::<Vec<_>>()
+            .join(t!("、", ", "))
+    };
+    let mut out = String::new();
+    if !subtasks.is_empty() {
+        out += &tf!(
+            "{} 在等它：取消后不再等它，直接开始。",
+            "{} wait for it: once it is cancelled they stop waiting and start.",
+            names(&subtasks)
+        );
     }
-    tf!(
-        "{} 在等它：取消后不再等它，直接开始。",
-        "{} wait for it: once it is cancelled they stop waiting and start.",
-        names.join(t!("、", ", "))
-    )
+    if !roots.is_empty() {
+        out += &tf!(
+            "{} 在等它：取消后不再等它，但顶层任务不一定自己开始，没开始就右键「启动运行」。",
+            "{} wait for it: once it is cancelled they stop waiting, but a top-level task may not start by itself; if it doesn't, use Start run in its menu.",
+            names(&roots)
+        );
+    }
+    out
 }
 
 /// What `item` does on `n`, once confirmed.

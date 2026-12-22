@@ -194,5 +194,9 @@ fn a_task_that_ran_without_a_plan_says_so() {
     d.nodes[0].phase = "draft".into();
     assert_eq!(no_plan(&d), None, "it may still get a plan");
     d.nodes[0].phase = "approved".into();
+    let mut written = d.clone();
+    let plan = written.doc.as_mut().and_then(|p| p.plan.as_mut());
+    plan.unwrap_or_else(|| unreachable!()).prose = "先写测试".into();
+    assert_eq!(no_plan(&written), None, "one task, with a written plan");
     assert!(no_plan(&d).is_some_and(|l| l.contains("没有另外做计划")));
 }

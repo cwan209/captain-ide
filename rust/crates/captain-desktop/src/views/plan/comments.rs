@@ -78,6 +78,10 @@ impl PlanPage {
                 .find(|t| t.id == id)
                 .and_then(|t| reply(t, &text))
                 .ok_or(t!("回复是空的", "The reply is empty")),
+            Draft::SendBack(ask) if !self.data.reviews.iter().any(|a| a.id == ask) => Err(t!(
+                "没发出：这份计划已经不在等你审阅",
+                "Not sent: this plan no longer waits for your review"
+            )),
             Draft::SendBack(ask) => self
                 .data
                 .reviews
@@ -387,18 +391,24 @@ impl PlanPage {
                 }
                 let _ = open.update(cx, |p, cx| p.open_thread(id.clone(), None, window, cx));
             })
-            .child(div().text_xs().text_color(muted).child(tf!(
-                "{}「{}」",
-                "{} “{}”",
-                if c.orphaned {
-                    t!("原文找不到了 · ", "original text gone · ")
-                } else if c.resolved {
-                    t!("已解决 · ", "resolved · ")
-                } else {
-                    ""
-                },
-                c.quote
-            )))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .when(c.resolved, gpui_kit::Styled::truncate)
+                    .child(tf!(
+                        "{}「{}」",
+                        "{} “{}”",
+                        if c.orphaned {
+                            t!("原文找不到了 · ", "original text gone · ")
+                        } else if c.resolved {
+                            t!("已解决 · ", "resolved · ")
+                        } else {
+                            ""
+                        },
+                        c.quote
+                    )),
+            )
             // A settled thread is one line; a click opens all of it at its words.
             .when(c.resolved, |d| {
                 let first = c.comments.first();
