@@ -7,12 +7,12 @@ use captain_core::{Verdict, VerdictResult};
 
 /// The shape of a summary, as the brief asks for it.
 pub(super) const SHAPE: &str = "The person reads the summary on a small card, so keep this shape, one line each, in the language the acceptance criteria are written in (the words in brackets stay English):\n\n\
-<which criteria do not hold or could not be checked: one sentence, at most 20 words, without the reasons>\n\
+<what does not hold or could not be checked: one sentence, at most 25 words>\n\
 - [fail] <the criterion in a few words>: <why, one short sentence>\n\
 - [unchecked] <the criterion in a few words>: <why it could not be checked>\n\
 - [pass] <the criterion in a few words>\n\
 Details: <what shows it: commands, files, output; notes>\n\n\
-One `- [...]` line for every criterion. Say each thing once: the reason on its criterion's line, the paths, numbers and output under Details. Do not repeat the task's title or the score. When every criterion holds and there is nothing to remark, the whole summary is: all N criteria hold. Pass it in single quotes, with ’ for an apostrophe, so line breaks and backticks stay as they are.";
+One `- [...]` line for every criterion; the paths, numbers and reasoning go under Details, once. Do not repeat the task's title or the score. When every criterion holds and there is nothing to remark, the whole summary is: all N criteria hold. Pass it in single quotes, with ’ for an apostrophe, so line breaks and backticks stay as they are.";
 
 /// How many criteria the acceptance text lists, when it is nothing but numbered or dashed
 /// items (and the lines that continue them). A verifier split three criteria into
