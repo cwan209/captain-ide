@@ -32,17 +32,20 @@ impl Captain {
         }
         let answer = ask.answer.clone().unwrap_or_default();
         let id = short_id(&ask.id);
+        // The question, quoted: the card is gone once answered, and the chat showed a bare
+        // "Answer to your question: yes" that nobody could place (Luke 12/22).
+        let asked = quote(&ask.body);
         // The person's answer reaches Captain as the person's own words (#132); anyone else's
         // stays tagged, so it can't grant what only the person can.
         let p = if by == "user" {
             Pending {
                 origin: Origin::User,
-                text: format!("Answer to your question {id}:\n{answer}"),
+                text: format!("Answer to your question {id}:\n{asked}{answer}"),
             }
         } else {
             Pending {
                 origin: Origin::Agent,
-                text: format!("Answer to your question {id} from {by}:\n{answer}"),
+                text: format!("Answer to your question {id} from {by}:\n{asked}{answer}"),
             }
         };
         self.hear(p).await;
@@ -63,5 +66,40 @@ impl Captain {
             Ok((_, run, _)) => tracing::info!(run, "answer delivered to Captain"),
             Err(e) => tracing::warn!(error = %e, "answer to Captain not delivered"),
         }
+    }
+}
+
+/// Longest question kept in the quote, in characters.
+const QUOTE_CHARS: usize = 80;
+
+/// `> <first line of the question>\n`, cut to [`QUOTE_CHARS`]; empty when there is none.
+fn quote(question: &str) -> String {
+    let Some(first) = question
+        .lines()
+        .map(|l| l.trim().trim_start_matches(['#', '>', ' ']).trim())
+        .find(|l| !l.is_empty())
+    else {
+        return String::new();
+    };
+    let mut short: String = first.chars().take(QUOTE_CHARS).collect();
+    if first.chars().count() > QUOTE_CHARS || question.trim().lines().count() > 1 {
+        short.push('…');
+    }
+    format!("> {short}\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::quote;
+
+    #[test]
+    fn the_quote_is_the_questions_first_line_cut_short() {
+        assert_eq!(quote("Which database?"), "> Which database?\n");
+        assert_eq!(
+            quote("## Which database?\nSQLite is local."),
+            "> Which database?…\n"
+        );
+        assert_eq!(quote(&"x".repeat(100)), format!("> {}…\n", "x".repeat(80)));
+        assert_eq!(quote("  \n"), "");
     }
 }
