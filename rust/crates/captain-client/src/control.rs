@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -125,6 +125,16 @@ fn unavailable(message: impl Into<String>) -> CaptainError {
     CaptainError::new(ErrorCode::DaemonUnavailable, message).with_hint(UNAVAILABLE_HINT)
 }
 
+/// Written by a daemon that could not start (captain-daemon `StartFailure`), beside its socket, and
+/// removed by one that did: the reason on the first line, what to do about it below. launchd keeps
+/// restarting such a daemon, so "start it" alone would send the person in circles.
+#[must_use]
+pub fn start_failure(home: &Path) -> Option<(String, String)> {
+    let text = std::fs::read_to_string(home.join("captaind.start-error")).ok()?;
+    let (reason, hint) = text.split_once('\n').unwrap_or((&text, ""));
+    (!reason.is_empty()).then(|| (reason.to_owned(), hint.trim().to_owned()))
+}
+
 /// A live control connection. Cheap to share across threads by reference.
 #[derive(Debug)]
 pub struct Connection {
@@ -154,10 +164,21 @@ pub(crate) fn open_socket(opts: &ClientOptions) -> Result<UnixStream, CaptainErr
             std::io::ErrorKind::PermissionDenied => "EACCES".to_owned(),
             k => format!("{k}"),
         };
-        unavailable(format!(
-            "captaind is not running ({code} at {})",
-            path.display()
-        ))
+        let message = format!("captaind is not running ({code} at {})", path.display());
+        match path.parent().and_then(start_failure) {
+            Some((reason, hint)) => {
+                let e = CaptainError::new(
+                    ErrorCode::DaemonUnavailable,
+                    format!("{message}: it could not start: {reason}"),
+                );
+                if hint.is_empty() {
+                    e
+                } else {
+                    e.with_hint(hint)
+                }
+            }
+            None => unavailable(message),
+        }
     })?;
     stream
         .set_read_timeout(Some(opts.connect_timeout))
