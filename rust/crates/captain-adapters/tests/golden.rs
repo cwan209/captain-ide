@@ -33,13 +33,18 @@ fn plan_named(g: &Value, name: &str) -> LaunchPlan {
 
 /// Rust-only since the TS adapter froze: the shared browser's profiles (`<home>/browser`, §20.4)
 /// are closed to agents, `/auto-mode-setup` is off (auto mode, 12/20), and a run that may not leave
-/// its sandbox has a `PreToolUse` hook that refuses extra network hosts. The prompts' paragraph on
-/// the browser is tested in `role_prompt.rs`. Taken out of the Rust plan so the rest still matches
+/// its sandbox has a `PreToolUse` hook that refuses extra network hosts. The file tools have one that
+/// keeps them out of Captain's folder, and two more files there are closed. The prompts' paragraph
+/// on the browser is tested in `role_prompt.rs`. Taken out of the Rust plan so the rest still matches
 /// TS byte for byte.
 fn without_rust_only(mut plan: Value) -> Value {
-    let is_browser = |v: &Value| {
-        v.as_str()
-            .is_some_and(|s| s.ends_with("/.captain/browser") || s.contains("/.captain/browser/**"))
+    let is_new = |v: &Value| {
+        v.as_str().is_some_and(|s| {
+            s.ends_with("/.captain/browser")
+                || s.contains("/.captain/browser/**")
+                || s.contains("/.captain/tokens.json")
+                || s.contains("/.captain/desktop-problem-endpoint.json")
+        })
     };
     for a in plan["args"].as_array_mut().into_iter().flatten() {
         let Some(text) = a.as_str().filter(|t| t.contains("`capi browser`")) else {
@@ -70,13 +75,23 @@ fn without_rust_only(mut plan: Value) -> Value {
         if locked && let Some(h) = settings.get_mut("hooks").and_then(Value::as_object_mut) {
             h.shift_remove("PreToolUse");
         }
+        if let Some(hooks) = settings
+            .pointer_mut("/hooks/PreToolUse")
+            .and_then(Value::as_array_mut)
+        {
+            hooks.retain(|h| {
+                h.pointer("/hooks/0/command")
+                    .and_then(Value::as_str)
+                    .is_none_or(|c| !c.contains(" --keep-out "))
+            });
+        }
         for path in [
             "/sandbox/filesystem/denyRead",
             "/sandbox/filesystem/denyWrite",
             "/permissions/deny",
         ] {
             if let Some(a) = settings.pointer_mut(path).and_then(Value::as_array_mut) {
-                a.retain(|v| !is_browser(v));
+                a.retain(|v| !is_new(v));
             }
         }
         f["content"] = json!(format!(
@@ -193,7 +208,13 @@ fn translation_matches_in_sequence() {
             plan,
         };
         let got = serde_json::to_value(cc.translate(&raw(&case["raw"]), &ctx)).unwrap();
-        assert_eq!(got, case["events"], "signal #{i}: {}", case["raw"]);
+        let mut want = case["events"].clone();
+        // Rust-only: the card for a notebook edit names the file and the cell.
+        if case["raw"]["data"]["tool_name"] == "NotebookEdit" {
+            want[0]["detail"] =
+                json!("NotebookEdit: /n.ipynb\n\nReplaces cell (not named).\n\nprint(1)");
+        }
+        assert_eq!(got, want, "signal #{i}: {}", case["raw"]);
     }
 }
 

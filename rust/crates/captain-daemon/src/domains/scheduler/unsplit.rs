@@ -11,6 +11,7 @@ use captain_protocol::CaptainError;
 
 use super::Leaders;
 use super::leaders::alive;
+use crate::domains::runs::service::early_exit::never_worked;
 
 /// The leader runs of a task whose approved plan is the task itself and that no worker has taken
 /// yet. `None`: not such a task. One that lost its subtasks after they were approved is not: a
@@ -48,12 +49,14 @@ fn planned_whole(c: &Core, n: &TaskNode) -> Result<Option<Vec<Run>>, CaptainErro
 }
 
 /// Whether the task's work may start: no run took it yet, or a person reopened it since (#254).
-/// A leader that only planned it did not take it.
+/// A leader that only planned it did not take it, nor did a run that ended before its first turn.
 pub(super) fn not_taken(c: &Core, n: &TaskNode) -> Result<bool, CaptainError> {
     let Some(run) = &n.current_run_id else {
         return Ok(true);
     };
-    Ok(c.reopened_since_run(&n.task.id, run)? || planned_whole(c, n)?.is_some())
+    Ok(never_worked(&c.run_get(run)?.run)
+        || c.reopened_since_run(&n.task.id, run)?
+        || planned_whole(c, n)?.is_some())
 }
 
 /// The recorded leader was gone before the tree had any of its subtasks: it only planned a task

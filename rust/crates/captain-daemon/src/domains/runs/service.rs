@@ -26,6 +26,7 @@ use crate::supervisor::{self, ExitInfo, Supervisor, SupervisorHooks};
 use super::{agent_setup, spool};
 
 mod approvals;
+pub mod early_exit;
 mod failed_turn;
 mod follow_up;
 mod lifecycle;

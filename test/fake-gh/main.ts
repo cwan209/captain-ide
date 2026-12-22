@@ -21,11 +21,12 @@ function node(pr: z.infer<typeof FakePrSchema>, viewer: string) {
     databaseId: c.id,
     url: `${url}#issuecomment-${c.id}`,
     body: c.body,
+    createdAt: c.at,
     authorAssociation: c.association,
     author: { login: c.author },
     ...(c.review === undefined
       ? {}
-      : { state: c.review, comments: { nodes: c.inline.map(inline) } }),
+      : { state: c.review, submittedAt: c.at, comments: { nodes: c.inline.map(inline) } }),
   });
   return {
     number: pr.number,

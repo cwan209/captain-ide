@@ -201,9 +201,7 @@ impl Domain for SubscriptionsDomain {
         let escalator = tokio::spawn(async move {
             loop {
                 tokio::time::sleep(me.escalate_every).await;
-                if let Err(err) = me.service.escalate().await {
-                    tracing::warn!(error = %err, "escalation check failed");
-                }
+                me.service.escalate().await;
             }
         });
         let mut r = self.running.lock().unwrap_or_else(PoisonError::into_inner);

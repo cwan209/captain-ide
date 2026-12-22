@@ -47,13 +47,25 @@ pub struct McpHook<'a> {
     pub reads: bool,
 }
 
+/// What `capi hook PreToolUse` decides about the tools that write files. They do not run in the
+/// sandbox, and auto mode approves them without asking.
+#[derive(Debug, Clone, Copy, Default)]
+pub enum Writes<'a> {
+    #[default]
+    Unchecked,
+    /// Only below this directory (Captain: its drafts).
+    OnlyIn(&'a str),
+    /// Not below Captain's folder, but for the run's own directory.
+    KeepOut { captain_home: &'a str, own: &'a str },
+}
+
 #[must_use]
 pub fn build_settings(
     cap_path: &str,
     sandbox: Option<&SandboxSpec>,
     claude_ai_connectors: bool,
     mcp: McpHook<'_>,
-    writes_only_in: Option<&str>,
+    writes: Writes<'_>,
 ) -> Value {
     let cap = shell_quote(cap_path);
     let mut hooks = Map::new();
@@ -114,17 +126,26 @@ pub fn build_settings(
             }],
         }));
     }
-    // Auto mode approves every file edit in the working directory without its classifier. A role
-    // that may write only in one place (Captain: its drafts) keeps that limit through this hook.
-    if let Some(dir) = writes_only_in {
+    let flags = match writes {
+        Writes::Unchecked => None,
+        Writes::OnlyIn(dir) => Some(format!("--writes-only {}", shell_quote(dir))),
+        Writes::KeepOut { captain_home, own } => Some(format!(
+            "--keep-out {} {}",
+            shell_quote(captain_home),
+            shell_quote(own)
+        )),
+    };
+    if let Some(flags) = flags {
         pre.push(json!({
             "matcher": "Write|Edit|MultiEdit|NotebookEdit",
             "hooks": [{
                 "type": "command",
-                "command": format!("{cap} hook PreToolUse --writes-only {}", shell_quote(dir)),
+                "command": format!("{cap} hook PreToolUse {flags}"),
                 "timeout": HOOK_TIMEOUT_S,
             }],
         }));
+    }
+    if matches!(writes, Writes::OnlyIn(_)) {
         // The same role's Bash runs `capi` with text in it: backticks and `$(` there are run by
         // the shell, whatever an allow rule approved (#752).
         pre.push(json!({
@@ -172,7 +193,7 @@ mod tests {
         let own = ["jira".to_owned(), "slack".to_owned()];
         let hook = |gate, reads| {
             let mcp = McpHook { gate, reads };
-            let s = build_settings("/bin/capi", None, false, mcp, None);
+            let s = build_settings("/bin/capi", None, false, mcp, Writes::Unchecked);
             let pre = &s["hooks"]["PreToolUse"];
             [&pre[0]["matcher"], &pre[0]["hooks"][0]["command"]]
                 .map(|v| v.as_str().unwrap_or_default().to_owned())
@@ -193,7 +214,7 @@ mod tests {
             None,
             false,
             McpHook::default(),
-            Some("/h/drafts"),
+            Writes::OnlyIn("/h/drafts"),
         );
         let pre = s["hooks"]["PreToolUse"].as_array().unwrap();
         assert_eq!(pre.len(), 2);
@@ -206,6 +227,15 @@ mod tests {
         assert_eq!(
             pre[1]["hooks"][0]["command"],
             "'/bin/capi' hook PreToolUse --plain-bash"
+        );
+        let (captain_home, own) = ("/h", "/h/worktrees/t");
+        let keep = Writes::KeepOut { captain_home, own };
+        let s = build_settings("/bin/capi", None, false, McpHook::default(), keep);
+        let pre = s["hooks"]["PreToolUse"].as_array().unwrap();
+        assert_eq!(pre.len(), 1);
+        assert_eq!(
+            pre[0]["hooks"][0]["command"],
+            "'/bin/capi' hook PreToolUse --keep-out '/h' '/h/worktrees/t'"
         );
     }
 }

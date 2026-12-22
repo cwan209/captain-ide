@@ -123,6 +123,31 @@ pub fn short(s: &str, n: usize) -> String {
     }
 }
 
+/// The oldest Claude Code Captain was tried with. An older one may refuse the arguments Captain
+/// starts it with, and end at once (exploratory test U17, 12/22).
+const OLDEST_CLAUDE: [u32; 3] = [2, 1, 346];
+
+/// `said`: the first line of `claude --version`, "2.1.353 (Claude Code)".
+#[must_use]
+pub fn claude_version_check(path: &str, said: &str) -> Check {
+    let version: Option<Vec<u32>> = said
+        .split_whitespace()
+        .next()
+        .and_then(|v| v.split('.').map(|n| n.parse().ok()).collect());
+    if version.is_some_and(|v| v.as_slice() < OLDEST_CLAUDE.as_slice()) {
+        let [a, b, c] = OLDEST_CLAUDE;
+        return Check::new(
+            "claude",
+            CheckStatus::Warn,
+            format!(
+                "{path} {said} is older than {a}.{b}.{c}, the oldest one Captain was tried with: agents may end as soon as they start"
+            ),
+        )
+        .fix("claude update".to_owned());
+    }
+    Check::new("claude", CheckStatus::Ok, format!("{path} {said}"))
+}
+
 #[must_use]
 pub fn claude_hooks_check(hooks: &[GlobalHook]) -> Check {
     if hooks.is_empty() {
@@ -346,6 +371,16 @@ mod tests {
         std::fs::write(&file, serde_json::to_vec(projects).unwrap()).unwrap();
         let ws = ws.display().to_string();
         (dir, file, ws)
+    }
+
+    #[test]
+    fn an_old_claude_is_flagged_and_an_unknown_version_is_not() {
+        let status = |said: &str| claude_version_check("/bin/claude", said).status;
+        assert_eq!(status("1.0.3 (Claude Code)"), CheckStatus::Warn);
+        assert_eq!(status("2.1.99 (Claude Code)"), CheckStatus::Warn);
+        assert_eq!(status("2.1.346 (Claude Code)"), CheckStatus::Ok);
+        assert_eq!(status("2.2.0"), CheckStatus::Ok);
+        assert_eq!(status("dev build"), CheckStatus::Ok);
     }
 
     #[test]

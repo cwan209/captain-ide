@@ -78,6 +78,26 @@ describe.skipIf(!realDaemonAvailable())('PR events are not lost', { timeout: 90_
     expect(await poll(w)).toEqual([]);
   });
 
+  test('following one more PR does not turn its old comments into cards', async () => {
+    const { w, gh } = await watching();
+    const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+    const said = { author: 'bob', association: 'MEMBER' };
+    const comments = [
+      { ...said, id: 1, body: 'Why this way?', at: ago(48) },
+      { ...said, id: 2, body: 'Looks odd.', review: 'COMMENTED', at: ago(24) },
+    ];
+    const lib = { repo: 'other/lib', number: 9, author: 'bob', checks: 'FAILURE', comments };
+    gh.set([lib]);
+    await poll(w);
+    await w.capJson`source set gh-mine --config ${{ prs: ['other/lib#9'] }}`;
+    // Its state now is worth knowing, what was said days ago is not.
+    expect(await poll(w)).toEqual(['other/lib#9 pr.opened', 'other/lib#9 pr.ci_failed']);
+    expect(await cards(w)).toHaveLength(1);
+    gh.set([{ ...lib, comments: [...comments, { ...said, id: 3, body: 'Ping.', at: ago(0) }] }]);
+    expect(await poll(w)).toEqual(['other/lib#9 pr.commented']);
+    expect(await cards(w)).toHaveLength(2);
+  });
+
   test.for(['SIGTERM', 'SIGKILL'] as const)(
     'news polled just before a %s reaches the worker after the restart, once',
     async (how) => {

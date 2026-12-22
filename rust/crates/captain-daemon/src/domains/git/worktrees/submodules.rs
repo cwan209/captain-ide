@@ -55,13 +55,96 @@ fn links(out: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// A submodule commit a task's branch points at that is on no remote of the submodule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnpushedLink {
+    pub path: String,
+    pub sha: String,
+    /// The checkout that has the commit, to push it from.
+    pub from: PathBuf,
+}
+
 impl Worktrees {
-    /// The submodules of a live worktree holding commits that are on no remote of theirs, sorted.
-    pub(super) async fn unpushed_submodules(
-        &self,
-        dir: &Path,
-        base_sha: &str,
-    ) -> Result<Vec<String>, CaptainError> {
+    /// The submodule commits `task_id`'s branch would bring to the default branch that nobody else
+    /// could fetch. One no checkout here has is not listed: it was never made here.
+    pub async fn unpushed_links(&self, task_id: &str) -> Result<Vec<UnpushedLink>, CaptainError> {
+        let Some(rec) = self.record_of(task_id)? else {
+            return Ok(Vec::new());
+        };
+        let repo = Path::new(&rec.repo);
+        let at = async |rev: &str| {
+            let r = self.raw(repo, &["ls-tree", "-r", "-z", rev]).await;
+            links(&r.stdout)
+        };
+        let mut new = at(&format!("refs/heads/{}", rec.branch)).await;
+        if new.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut known = at(&rec.base_sha).await;
+        known.extend(at(&self.default_ref(repo).await).await);
+        new.retain(|(_, sha)| !known.iter().any(|(_, k)| k == sha));
+        let mut dirs: Vec<PathBuf> = vec![repo.to_path_buf()];
+        for w in self.store().query(|c| c.worktrees_in_subtree(task_id))? {
+            if w.removed_at.is_none() && Path::new(&w.path).is_dir() {
+                dirs.push(PathBuf::from(w.path));
+            }
+        }
+        let mut out = Vec::new();
+        for (path, sha) in new {
+            let mut from = None;
+            let mut pushed = false;
+            for dir in &dirs {
+                for (name, sub) in self.submodules_in(dir).await? {
+                    match self.on_a_remote(&sub, &sha).await {
+                        Some(true) => pushed = true,
+                        Some(false) if from.is_none() => from = Some(dir.join(name)),
+                        _ => {}
+                    }
+                }
+            }
+            if let (Some(from), false) = (from, pushed) {
+                out.push(UnpushedLink { path, sha, from });
+            }
+        }
+        Ok(out)
+    }
+
+    /// `None` when the submodule's repository does not have the commit.
+    async fn on_a_remote(&self, sub: &Path, sha: &str) -> Option<bool> {
+        let opts = self.submodule_options(sub);
+        let commit = format!("{sha}^{{commit}}");
+        let has = Box::pin(git(sub, &["cat-file", "-e", &commit], &opts)).await;
+        if has.code != 0 {
+            return None;
+        }
+        let args = [
+            "rev-list",
+            "--max-count=1",
+            sha,
+            "--not",
+            "--remotes",
+            "--tags",
+        ];
+        let r = Box::pin(git(sub, &args, &opts)).await;
+        Some(r.code == 0 && r.stdout.trim().is_empty())
+    }
+
+    /// Agents can write such a repository's config, and a missing object would make git run the
+    /// transport it names: none runs.
+    fn submodule_options(&self, repo: &Path) -> GitOptions {
+        GitOptions {
+            pin: Some(GitPin::At {
+                git_dir: repo.to_path_buf(),
+                work_tree: None,
+                common_dir: repo.to_path_buf(),
+            }),
+            no_transport: true,
+            ..self.git_options(repo)
+        }
+    }
+
+    /// The submodules checked out in `dir`: name and repository.
+    async fn submodules_in(&self, dir: &Path) -> Result<Vec<(String, PathBuf)>, CaptainError> {
         let mut repos = Vec::new();
         if let Some(GitPin::At { git_dir, .. }) = self.git_options(dir).pin {
             repositories(&git_dir.join("modules"), "", MAX_DEPTH, &mut repos);
@@ -74,6 +157,16 @@ impl Worktrees {
                 repos.push((path, own));
             }
         }
+        Ok(repos)
+    }
+
+    /// The submodules of a live worktree holding commits that are on no remote of theirs, sorted.
+    pub(super) async fn unpushed_submodules(
+        &self,
+        dir: &Path,
+        base_sha: &str,
+    ) -> Result<Vec<String>, CaptainError> {
+        let repos = self.submodules_in(dir).await?;
         if repos.is_empty() {
             return Ok(Vec::new());
         }
@@ -97,17 +190,7 @@ impl Worktrees {
 
     /// Fetched tags count as pushed: a submodule moved to a release is often on no branch.
     async fn has_unpushed(&self, repo: &Path, base: &[String]) -> bool {
-        let opts = GitOptions {
-            pin: Some(GitPin::At {
-                git_dir: repo.to_path_buf(),
-                work_tree: None,
-                common_dir: repo.to_path_buf(),
-            }),
-            // Agents can write this repository's config, and a missing object would make git run
-            // the transport it names.
-            no_transport: true,
-            ..self.git_options(repo)
-        };
+        let opts = self.submodule_options(repo);
         let head = ["rev-parse", "--verify", "--quiet", "HEAD"];
         let born = Box::pin(git(repo, &head, &opts)).await.code == 0;
         let mut args = vec!["rev-list", "--max-count=1", "--ignore-missing"];
