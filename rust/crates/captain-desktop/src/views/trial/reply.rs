@@ -44,7 +44,7 @@ pub(super) fn apply(
                 let started = v.get("trial").is_some_and(|t| !t.is_null());
                 s.notice = Some(Notice::Info(if started {
                     t!(
-                        "评测开始了：每个变体一个 worktree，跑完在这里比较",
+                        "评测开始了：每个变体在自己的文件夹里做，跑完在这里比较",
                         "Eval started: one worktree per variant; compare them here when done"
                     )
                     .into()
@@ -77,7 +77,7 @@ pub(super) fn apply(
                     }
                     let branch = v.get("branch").and_then(Value::as_str).unwrap_or("");
                     tf!(
-                        "选好了：任务现在用 {branch}，其他变体的 worktree 已清理",
+                        "选好了：任务现在用 {branch}，其他变体的文件已清理",
                         "Picked: the task now uses {branch}; the other variants' worktrees were cleaned up"
                     )
                 }));

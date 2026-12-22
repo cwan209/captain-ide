@@ -170,8 +170,8 @@ impl Form {
                 errs.push((
                     field,
                     t!(
-                        "直接跑要马上批准，这一项不能空",
-                        "Run now needs approval right away; this field cannot be empty"
+                        "直接跑不会先给你看计划，所以这里要写：agent 照它做，做完照它检查",
+                        "Run now starts without showing you a plan, so write this: the agent works from it and is checked against it"
                     )
                     .to_owned(),
                 ));

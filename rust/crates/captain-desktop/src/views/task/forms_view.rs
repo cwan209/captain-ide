@@ -165,7 +165,7 @@ pub fn open_edit(n: &Node, send: Send, window: &mut Window, cx: &mut App) {
         effort: input(window, cx, &e.effort, t!("空 = 默认", "empty = default")),
     });
     let (node, opened) = (n.clone(), n.version);
-    let efforts = tf!("effort：{}", "effort: {}", EFFORTS.join(" / "));
+    let efforts = tf!("思考力度：{}", "Effort: {}", EFFORTS.join(" / "));
     window.open_dialog(cx, move |dialog, _, cx| {
         let (f2, node, send) = (Rc::clone(&f), node.clone(), Rc::clone(&send));
         let now = f.read(cx);

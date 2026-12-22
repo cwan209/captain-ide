@@ -65,13 +65,13 @@ impl Item {
             Self::Start => t!("启动运行", "Start run"),
             Self::Stop => t!("停止运行", "Stop run"),
             Self::Rerun => t!("换模型重跑…", "Rerun with another model…"),
-            Self::Verify => t!("验收（跑 verifier）", "Verify (run verifier)"),
+            Self::Verify => t!("开始验收", "Verify (run verifier)"),
             Self::Child => t!("加子任务…", "Add subtask…"),
             Self::Eval => t!("评测模型…", "Eval models…"),
             Self::Browser => t!("打开浏览器", "Open browser"),
             Self::Editor => t!("在编辑器中打开代码", "Open code in editor"),
             Self::Edit => t!(
-                "编辑标题、brief、验收、模型…",
+                "编辑标题、说明、完成条件、模型…",
                 "Edit title, brief, acceptance, model…"
             ),
             Self::Move => t!("移到别的任务下…", "Move under another task…"),

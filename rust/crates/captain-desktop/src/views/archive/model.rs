@@ -150,7 +150,7 @@ pub fn summary(r: &Value) -> String {
         tf!("；注意：{}", "; note: {}", warn.join(t!("，", ", ")))
     };
     tf!(
-        "会删掉 {} 个任务{place}、{} 个 run 和它们的日志{warn}",
+        "会删掉 {} 个任务{place}、{} 次运行和它们的日志{warn}",
         "Deletes {} tasks{place}, {} runs and their logs{warn}",
         n("tasks"),
         n("runs")

@@ -280,14 +280,20 @@ pub fn superseded_banner(p: &Summary) -> Option<(String, Option<String>)> {
 }
 
 /// A page body as shown. Decision pages written before 12/20 open with
-/// `**Question** (run:r_…, a_…):` and `**Answer** (user, time):`: the ids and the English go.
+/// `**Question** (run:r_…, a_…):` and `**Answer** (user, time):`: the ids and the English go. Since
+/// then the daemon heads them `**问题**` and `**回答**（time）`: they follow the app's language, and the
+/// time, a machine's, goes too (the page says when it changed).
 #[must_use]
 pub fn readable_body(body: &str) -> String {
     body.lines()
         .map(|l| {
-            if l.starts_with("**Question** (") && l.ends_with("):") {
+            if l == "**问题**" // lang: as-is
+                || (l.starts_with("**Question** (") && l.ends_with("):"))
+            {
                 t!("**问题**", "**Question**")
-            } else if l.starts_with("**Answer** (") && l.ends_with("):") {
+            } else if l.starts_with("**回答**（") // lang: as-is
+                || (l.starts_with("**Answer** (") && l.ends_with("):"))
+            {
                 t!("**回答**", "**Answer**")
             } else {
                 l

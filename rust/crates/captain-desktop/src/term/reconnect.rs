@@ -148,7 +148,7 @@ fn reattach(
             Ok(None) => {
                 let _ = events.send_blocking(TermEvent::Error(
                     t!(
-                        "run 已结束，没有接上的新 run",
+                        "这次运行已结束，没有接上的新运行",
                         "The run ended; no new run to attach to"
                     )
                     .into(),

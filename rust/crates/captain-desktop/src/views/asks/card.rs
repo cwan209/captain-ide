@@ -436,14 +436,21 @@ fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
             .into_iter()
             .chain([answer, dismiss(t!("不处理", "Dismiss"))])
             .collect(),
-        Kind::Interrupted => vec![
-            dismiss(t!("知道了", "Got it")),
-            button(
-                'a',
-                t!("给它留话", "Leave it a note"),
-                Act::Text(TextKind::Answer),
-            ),
-        ],
+        Kind::Interrupted => node
+            .map(|n| {
+                let open = t!("打开任务", "Open task");
+                button('o', open, Act::OpenTask(n.id.clone()))
+            })
+            .into_iter()
+            .chain([
+                dismiss(t!("知道了", "Got it")),
+                button(
+                    'a',
+                    t!("给它留话", "Leave it a note"),
+                    Act::Text(TextKind::Answer),
+                ),
+            ])
+            .collect(),
         Kind::Note => vec![dismiss(t!("知道了", "Got it"))],
         Kind::Blocked | Kind::Handover => {
             handover_buttons(a, node, dismiss(t!("不处理", "Dismiss")))

@@ -52,7 +52,7 @@ impl NewTaskPage {
         let brief = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(3, 10)
-                .placeholder(t!("brief：背景、范围、怎么做（先做计划时可以留空，交给 leader 拆）", "brief: background, scope, approach (may be left empty when planning first; the leader splits it)"))
+                .placeholder(t!("说明：背景、范围、怎么做（先做计划时可以留空，由负责人来拆）", "brief: background, scope, approach (may be left empty when planning first; the leader splits it)"))
         });
         let acceptance = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -354,7 +354,7 @@ impl NewTaskPage {
     fn texts(&self, run: bool, cx: &App) -> gpui_kit::Div {
         let (brief_hint, accept_hint) = if run {
             (
-                t!("brief（直接跑必须写）", "Brief (required for Run now)"),
+                t!("说明（直接跑必须写）", "Brief (required for Run now)"),
                 t!(
                     "验收标准（直接跑必须写）",
                     "Acceptance (required for Run now)"
@@ -477,7 +477,7 @@ impl Render for NewTaskPage {
             .child(Self::choice(
                 "mode-run",
                 t!(
-                    "直接跑（马上批准，worker 开工）",
+                    "直接跑（马上批准，agent 开工）",
                     "Run now (approved at once, a worker starts)"
                 ),
                 run,
@@ -544,7 +544,7 @@ impl Render for NewTaskPage {
             .child(self.texts(run, cx))
             .child(label(t!("模型", "Model"), cx))
             .child(models)
-            .child(label(t!("effort", "Effort"), cx))
+            .child(label(t!("思考力度", "Effort"), cx))
             .child(efforts)
     }
 }

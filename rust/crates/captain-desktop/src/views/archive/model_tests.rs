@@ -47,7 +47,7 @@ fn delete_needs_a_preview_then_a_confirm_on_the_same_entry() {
     let (_, s) = a.armed.clone().unwrap();
     assert_eq!(
         s,
-        "会删掉 4 个任务（仓库 captain-ide）、1 个 run 和它们的日志；注意：1 个分支未合并"
+        "会删掉 4 个任务（仓库 captain-ide）、1 次运行和它们的日志；注意：1 个分支未合并"
     );
     // Another entry's delete starts over with its own preview.
     assert_eq!(a.delete("lone"), Act::Preview("lone".into()));
@@ -83,6 +83,6 @@ fn a_no_repo_tree_says_which_directory_goes() {
     );
     assert_eq!(
         s,
-        "会删掉 1 个任务（无仓库，目录 /tmp/x）、0 个 run 和它们的日志；注意：1 个工作区有未提交改动，2 个 PR 还开着"
+        "会删掉 1 个任务（无仓库，目录 /tmp/x）、0 次运行和它们的日志；注意：1 个工作区有未提交改动，2 个 PR 还开着"
     );
 }

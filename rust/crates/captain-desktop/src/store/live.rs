@@ -115,7 +115,7 @@ impl Live {
             .ok_or_else(|| {
                 CaptainError::new(
                     ErrorCode::DaemonUnavailable,
-                    t!("还没连上 captaind", "Not connected to captaind yet"),
+                    t!("还没连上 Captain 后台", "Not connected to captaind yet"),
                 )
             })?;
         conn.start_call(method, params, opts)
@@ -145,7 +145,7 @@ fn run(env: &Env, tx: &async_channel::Sender<Data>, shared: &Shared) {
                 if !tried_start && super::start::should_start(env, &e) {
                     tried_start = true;
                     message = match super::start::start_daemon(env) {
-                        Ok(()) => t!("正在启动 captaind…", "Starting captaind…").to_owned(),
+                        Ok(()) => t!("正在启动 Captain 后台…", "Starting captaind…").to_owned(),
                         Err(why) => {
                             start_failed = Some(why.clone());
                             why
@@ -212,7 +212,10 @@ fn session(
                 return Err(conn.closed().unwrap_or_else(|| {
                     CaptainError::new(
                         ErrorCode::DaemonUnavailable,
-                        t!("和 captaind 的连接断了", "Lost the connection to captaind"),
+                        t!(
+                            "和 Captain 后台的连接断了",
+                            "Lost the connection to the Captain daemon"
+                        ),
                     )
                 }));
             }

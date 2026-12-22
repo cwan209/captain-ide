@@ -260,7 +260,7 @@ fn draft_without_a_plan_starts_its_leader_to_write_it(cx: &mut TestAppContext) {
         assert!(w.try_find("task-plan-ask").is_none());
         let line = w.find("term-draft-line");
         let line = line.label().unwrap_or("");
-        assert!(line.contains("leader"), "{line}");
+        assert!(line.contains("负责人"), "{line}");
     });
     let asks = app
         .calls(cx)

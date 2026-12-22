@@ -125,23 +125,23 @@ pub fn person_text(a: &Ask) -> Option<String> {
 fn interrupted(b: &str) -> &'static str {
     if b.contains("safe mode") {
         t!(
-            "captaind 连续崩溃，进了安全模式，这个任务的 agent 没有被接着跑。查清崩溃原因后重启 captaind。",
-            "captaind crashed repeatedly and went into safe mode; this task's agent was not resumed. Find the cause of the crashes, then restart captaind."
+            "Captain 后台连续崩溃，进了安全模式，这个任务的 agent 没有接着跑。查清崩溃原因后重启后台。",
+            "Captain's background service crashed repeatedly and is in safe mode, so this task's agent was not resumed. Find the cause of the crashes, then restart it."
         )
     } else if b.contains("resuming it failed") || b.contains("cannot be resumed") {
         t!(
-            "captaind 重启时这个任务的 agent 正在工作，重启后没能接着跑。需要重新启动它。",
-            "This task's agent was working when captaind restarted and could not be resumed. Start it again."
+            "Captain 重启时这个任务的 agent 正在工作，重启后没能接着跑。需要重新启动它。",
+            "This task's agent was working when Captain restarted and could not be resumed. Start it again."
         )
     } else if b.contains("background processes are gone") {
         t!(
-            "captaind 重启时这个任务的 agent 正在后台跑东西。会话已经接上，但后台进程没了，留意它是否需要重跑。",
-            "This task's agent was running something in the background when captaind restarted. The session is back, but the background processes are gone; check whether they need to run again."
+            "Captain 重启时这个任务的 agent 正在后台跑东西。会话已经接上，但后台进程没了，留意它是否需要重跑。",
+            "This task's agent was running something in the background when Captain restarted. The session is back, but the background processes are gone; check whether they need to run again."
         )
     } else {
         t!(
-            "captaind 重启时这个任务的 agent 正在工作。会话已经接上继续跑，但当时那一步可能没做完，留意一下结果。",
-            "This task's agent was working when captaind restarted. The session is back and running, but that step may not have finished; check the result."
+            "Captain 重启时这个任务的 agent 正在工作。会话已经接上继续跑，但当时那一步可能没做完，留意一下结果。",
+            "This task's agent was working when Captain restarted. The session is back and running, but that step may not have finished; check the result."
         )
     }
 }
