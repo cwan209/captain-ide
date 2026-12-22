@@ -11,7 +11,6 @@ pub mod flow;
 pub mod nav;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod page;
-pub mod shape;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod picture;
 pub mod shape;
