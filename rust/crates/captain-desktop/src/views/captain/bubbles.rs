@@ -4,6 +4,7 @@
 //! 有一个空的 message，然后上面再转"), not a mark on the person's own message. Every message says
 //! when under its bubble, small and muted; hovering it gives the full date and time.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -23,11 +24,13 @@ use gpui_kit::{
 
 use super::attach::{self, Saved};
 use super::chat::{self, Line, Who};
+use super::marks::THUMB;
 use super::quote::{self, OnQuote};
 use super::recall::Recall;
 use super::rich;
 use super::run_block::{self, OnRun};
 use crate::ui::diagram::with_diagrams;
+use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
@@ -44,12 +47,98 @@ pub struct Thinking {
     pub hint: Option<&'static str>,
 }
 
+/// What stands beside the messages' times, by their place in the conversation.
+#[allow(missing_debug_implementations)] // holds closures
+pub struct Marks {
+    /// Those with a thumbs-up from the other side.
+    pub thumbs: HashSet<usize>,
+    /// Those of the person that Captain is on.
+    pub seen: HashSet<usize>,
+    on_thumb: OnQuote,
+    on_quote: OnQuote,
+}
+
+impl Marks {
+    #[must_use]
+    pub fn new(on_thumb: OnQuote, on_quote: OnQuote) -> Self {
+        Self {
+            thumbs: HashSet::new(),
+            seen: HashSet::new(),
+            on_thumb,
+            on_quote,
+        }
+    }
+
+    /// Message `i`'s mark: 👍 on one of Captain's is a button, seen on hover until it is given.
+    fn of(&self, i: usize, line: &Line, cx: &App) -> Option<AnyElement> {
+        let thumbed = self.thumbs.contains(&i);
+        if line.who == Who::You {
+            let (id, mark, says) = if thumbed {
+                (
+                    "captain-liked",
+                    THUMB,
+                    t!("Captain 收到了", "Captain says OK"),
+                )
+            } else if self.seen.contains(&i) {
+                let says = t!(
+                    "Captain 看到了，正在处理",
+                    "Captain has seen this and is on it"
+                );
+                ("captain-seen", "👁", says)
+            } else {
+                return None;
+            };
+            return Some(
+                div()
+                    .id(SharedString::from(format!("{id}-{i}")))
+                    .test_support()
+                    .aria_label(says)
+                    .text_sm()
+                    .child(mark)
+                    .tooltip(move |window, cx| Tooltip::new(says).build(window, cx))
+                    .into_any_element(),
+            );
+        }
+        quote::quote(line)?;
+        let (on, line) = (Arc::clone(&self.on_thumb), line.clone());
+        let (id, tip) = if thumbed {
+            (
+                "captain-thumbed",
+                t!(
+                    "你点了赞，再点一次撤回",
+                    "You gave this a thumbs-up; click again to take it back"
+                ),
+            )
+        } else {
+            (
+                "captain-thumb",
+                t!(
+                    "点赞，等于回一句「好的」",
+                    "Thumbs-up: the same as replying “OK”"
+                ),
+            )
+        };
+        let button = parts::secondary(SharedString::from(format!("{id}-{i}")), THUMB, cx)
+            .xsmall()
+            .tooltip(tip)
+            .on_click(move |_, window, cx| on(&line, window, cx));
+        Some(
+            div()
+                .when(!thumbed, |d| {
+                    d.opacity(0.).group_hover(hover_group(i), |s| s.opacity(1.))
+                })
+                .child(button)
+                .into_any_element(),
+        )
+    }
+}
+
 /// The bubbles, grouped by sender, oldest first; with `thinking`, Captain's empty bubble last.
 pub fn conversation(
     shown: &[&(Line, Entity<TextViewState>)],
     thinking: Option<&Thinking>,
     back: &Recall<'_>,
-    on_quote: &OnQuote,
+    marks: &Marks,
     on_run: &OnRun,
     on_link: &OnLink,
     cx: &App,
@@ -59,8 +148,9 @@ pub fn conversation(
     for (i, (line, md)) in shown.iter().map(|m| (&m.0, &m.1)).enumerate() {
         // The person's message on its way has no time yet: it is now.
         let at = line.at.unwrap_or(now);
-        let quote = quote::button(i, line, hover_group(i), on_quote, cx);
-        let foot = foot(line.who, stamp(i, at, now, cx), quote);
+        let quote = quote::button(i, line, hover_group(i), &marks.on_quote, cx);
+        let mark = marks.of(i, line, cx);
+        let foot = foot(line.who, stamp(i, at, now, cx), mark, quote);
         let bubble = v_flex()
             .w_full()
             .gap_1()
@@ -142,12 +232,12 @@ fn text_style(cx: &App) -> TextViewStyle {
         .with_blockquote_style(StyleRefinement::default().border_color(Tone::Muted.hsla(cx)))
 }
 
-/// Under a bubble: its time at the sender's edge, 引用 next to it.
-fn foot(who: Who, time: AnyElement, quote: AnyElement) -> AnyElement {
+/// Under a bubble: its time at the sender's edge, then its mark and 引用.
+fn foot(who: Who, time: AnyElement, mark: Option<AnyElement>, quote: AnyElement) -> AnyElement {
     let row = h_flex().w_full().px_1().pt_1().gap_2();
     match who {
-        Who::You => row.justify_end().child(quote).child(time),
-        Who::Captain => row.child(time).child(quote),
+        Who::You => row.justify_end().child(quote).children(mark).child(time),
+        Who::Captain => row.child(time).children(mark).child(quote),
     }
     .into_any_element()
 }

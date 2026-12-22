@@ -10,6 +10,7 @@ mod follow;
 mod input_box;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod links;
+pub mod marks;
 pub mod mention;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod mode;

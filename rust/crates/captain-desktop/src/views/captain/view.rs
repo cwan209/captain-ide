@@ -12,6 +12,7 @@ use gpui_kit::{
     AnyElement, Entity, ExternalPaths, FocusHandle, Focusable as _, ScrollEvent, ScrollHandle,
     SharedString, Subscription, TestSupportExt as _, Window, div, px,
 };
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -22,7 +23,7 @@ use super::input_box;
 use super::links::{self, Links};
 use super::mode::{self, Switch};
 use super::picker::Picker;
-use super::quote::{self, QuoteBar};
+use super::quote::QuoteBar;
 use super::recall::{self, OnRecall};
 use super::run_block::{OnRun, Run};
 use super::title::{State, empty_text, title};
@@ -39,6 +40,7 @@ use crate::ui::{open_path, parts};
 use crate::views::failed;
 
 mod history;
+mod marks;
 mod notice;
 mod send;
 
@@ -82,6 +84,8 @@ pub struct CaptainPanel {
     on_recall: OnRecall,
     /// The message being taken back, until the daemon answers.
     recalling: Option<String>,
+    /// The turns of the person's messages Captain is on: 👁.
+    seen: HashSet<String>,
     on_link: OnLink,
     links: Links,
     _subs: Vec<Subscription>,
@@ -166,6 +170,7 @@ impl CaptainPanel {
             on_run,
             on_recall,
             recalling: None,
+            seen: HashSet::new(),
             on_link,
             links: Links::default(),
             _subs: subs,
@@ -276,8 +281,8 @@ impl CaptainPanel {
             step: self.step.clone(),
             hint: chat::thinking_hint(at.elapsed()),
         });
-        let shown: Vec<&(Line, Entity<TextViewState>)> =
-            self.chat.iter().chain(self.pending.iter()).collect();
+        let mut shown: Vec<_> = self.chat.iter().chain(&self.pending).collect();
+        let marks = self.take_marks(&mut shown, cx);
         if shown.is_empty() {
             let text = if self.pane.is_some() {
                 t!("还没有对话。在下面说一句话；Captain 的全部输出在「终端」里。", "No conversation yet. Say something below; all of Captain's output is under “Terminal”.").to_owned()
@@ -307,7 +312,7 @@ impl CaptainPanel {
                 &shown,
                 thinking.as_ref(),
                 &back,
-                &quote::on_quote(&self.quote, &self.input),
+                &marks,
                 &self.on_run,
                 &self.on_link,
                 cx,

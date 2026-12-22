@@ -103,8 +103,8 @@ pub enum Sent {
 }
 
 #[derive(Deserialize)]
-struct Page {
-    items: Vec<Item>,
+pub(super) struct Page {
+    pub(super) items: Vec<Item>,
 }
 
 #[derive(Deserialize)]
