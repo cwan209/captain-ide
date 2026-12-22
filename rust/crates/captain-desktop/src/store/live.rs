@@ -181,6 +181,7 @@ fn session(
         .call("system.status", &json!({}), &CallOptions::default())
         .ok()
         .and_then(|s| s.get("buildHash")?.as_str().map(str::to_owned));
+    data.connects += 1;
     data.connected = true;
     data.loaded = true;
     data.error = None;
