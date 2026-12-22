@@ -6,7 +6,8 @@
 use std::collections::HashMap;
 
 use super::costs::{Part, breakdown, run_parts};
-use super::ledger::active_ms;
+use super::fmt::{dur, pct, small_money};
+use super::ledger::{active_ms, kind_phrase};
 use super::model::{Kind, Report, Run, Totals};
 use super::timeline::{Lane, layout};
 
@@ -250,6 +251,38 @@ fn total(r: &Report) -> Vec<Bar> {
     let parts: Vec<(Part, f64)> = breakdown(r).iter().map(|s| (s.part, s.usd)).collect();
     out.extend(money(&parts, parts.iter().map(|p| p.1).sum()));
     out
+}
+
+/// One entry under the total bar: what, and `1m00s · 50%`.
+#[must_use]
+pub fn legend(l: &List, m: Mode) -> Vec<(What, &'static str, String)> {
+    let shown = |b: &&Bar| b.place(m).alpha > 0.0;
+    let (ms, usd) = l
+        .total
+        .iter()
+        .filter(shown)
+        .fold((0, 0.0), |(ms, usd), b| match b.what {
+            What::Sum(_, x) => (ms + x, usd),
+            What::Money(_, x) => (ms, usd + x),
+            _ => (ms, usd),
+        });
+    l.total
+        .iter()
+        .filter(shown)
+        .filter_map(|b| match b.what {
+            What::Sum(k, x) => Some((
+                b.what,
+                kind_phrase(Some(k)),
+                format!("{} · {}%", dur(x), pct(x, ms)),
+            )),
+            What::Money(p, x) => Some((
+                b.what,
+                Part::name(p),
+                format!("{} · {}", small_money(x), super::costs::pct(x / usd)),
+            )),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The rows: runs in tree order, then the plan checks. `now_ms` ends a live run's line.
