@@ -71,7 +71,9 @@ pub enum Open {
     Wiki(String),
     /// A PR or a hosted report: the system browser.
     Url(String),
-    /// A local path or plain text: shown, and copyable.
+    /// A file on this machine, in the person's editor.
+    File(String),
+    /// Plain text: shown, and copyable.
     Text(String),
 }
 
@@ -87,7 +89,10 @@ pub struct Row {
 fn group_names() -> [(&'static str, &'static [&'static str]); 4] {
     [
         ("Pull request", &["pr"]),
-        (t!("计划和报告", "Plans and reports"), &["plan", "report"]),
+        (
+            t!("计划、报告和文件", "Plans, reports and files"),
+            &["plan", "report"],
+        ),
         ("Wiki", &["wiki"]),
         (t!("证据", "Evidence"), &["evidence"]),
     ]
@@ -99,6 +104,8 @@ fn open_of(a: &Artifact) -> Open {
         Open::Wiki(r.clone())
     } else if r.starts_with("https://") || r.starts_with("http://") {
         Open::Url(r.clone())
+    } else if r.starts_with('/') {
+        Open::File(r.clone())
     } else {
         Open::Text(r.clone())
     }

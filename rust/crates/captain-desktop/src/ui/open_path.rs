@@ -1,7 +1,7 @@
 //! Opens what a click on text means (`ui::paths`): an address in the browser, a file in the
 //! person's editor (`captain_client::editor`), at its line and in its project's window.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use captain_client::Env;
@@ -71,6 +71,20 @@ pub fn open(target: Target, roots: Vec<PathBuf>, cx: &App) -> Task<Option<(Strin
             None => (missing(&refs), Tone::NeedsYou),
         })
     })
+}
+
+/// Opens what a task made, by its full path. The path came from an agent, so it never goes to the
+/// system's default app, which would run a script: a file opens in the editor, a folder in Finder.
+pub fn open_made(path: &str, cx: &App) -> Task<Option<(String, Tone)>> {
+    if Path::new(path).is_dir() {
+        cx.reveal_path(Path::new(path));
+        return Task::ready(None);
+    }
+    let file = PathRef {
+        path: path.to_owned(),
+        line: None,
+    };
+    open(Target::File(vec![file]), Vec::new(), cx)
 }
 
 fn missing(refs: &[PathRef]) -> String {

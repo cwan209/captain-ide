@@ -1,17 +1,22 @@
 //! What the chat's links lead to: the names the app knows (`refs`), kept up to date with the
 //! store, and what a click opens.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+
 use captain_client::CallOptions;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, Task};
 use serde_json::json;
 
+use super::path_links::paths_in;
 use super::refs::{self, Known};
 use super::view::CaptainPanel;
 use crate::app::nav;
 use crate::app::routes::Route;
 use crate::store::Store;
 use crate::tf;
+use crate::ui::paths::{PathRef, resolve};
 use crate::ui::tone::Tone;
 use crate::ui::{open_path, paths};
 use crate::views::status::Status;
@@ -24,6 +29,21 @@ pub struct Links {
     prs: Vec<String>,
     /// The store's count of artifact events `prs` was last read at.
     prs_at: Option<u64>,
+    /// The paths in the chat that are files.
+    files: BTreeSet<String>,
+    /// What `files` was last looked up for.
+    looked_up: Option<LookUp>,
+    /// Replaced, and so dropped, by a newer look-up.
+    looking: Option<Task<()>>,
+}
+
+/// Paths as written in the chat, and the folders they may start in. The number of messages is in
+/// it so that a new one looks again: Captain may have made a file it named before.
+#[derive(Debug, PartialEq, Eq)]
+struct LookUp {
+    paths: BTreeMap<String, PathRef>,
+    roots: Vec<PathBuf>,
+    messages: usize,
 }
 
 impl Links {
@@ -47,9 +67,48 @@ impl Links {
         for text in chat {
             known.read_addresses(text);
         }
+        known.only_files(self.files.clone());
         let changed = known != self.known;
         self.known = known;
         changed
+    }
+
+    /// Looks up which paths in the chat are files, off the UI thread, if that may have changed. A
+    /// file named in passing that is nowhere stays plain text.
+    pub fn read_files<'a>(
+        &mut self,
+        chat: impl Iterator<Item = &'a str>,
+        cx: &mut Context<CaptainPanel>,
+    ) {
+        let mut messages = 0;
+        let paths = chat.inspect(|_| messages += 1).flat_map(paths_in).collect();
+        let look_up = LookUp {
+            paths,
+            roots: open_path::captain_roots(cx),
+            messages,
+        };
+        if self.looked_up.as_ref() == Some(&look_up) {
+            return;
+        }
+        let (paths, roots) = (look_up.paths.clone(), look_up.roots.clone());
+        self.looked_up = Some(look_up);
+        let found = cx.background_spawn(async move {
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            paths
+                .into_iter()
+                .filter(|(_, p)| {
+                    resolve(std::slice::from_ref(p), &roots, home.as_deref()).is_some()
+                })
+                .map(|(written, _)| written)
+                .collect::<BTreeSet<_>>()
+        });
+        self.looking = Some(cx.spawn(async move |this, cx| {
+            let found = found.await;
+            let _ = this.update(cx, |this, cx| {
+                this.links().files = found;
+                this.sync_links(cx);
+            });
+        }));
     }
 
     /// Asks the daemon for the tasks' pull requests again if there may be new ones.

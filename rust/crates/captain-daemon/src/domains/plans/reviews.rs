@@ -10,6 +10,9 @@
 //! That net first reminds Captain to write the prose and submit, and files only the next time
 //! its turn ends without a change: filed straight away, the review reached the person with no
 //! prose and no plan check, and the planning stage looked skipped (Luke 12/20).
+//! A planner with an open question to the person is waiting, not forgetting: the net holds until
+//! it is answered, else the approval card stood beside the question over an empty plan (Mac mini
+//! 12/22).
 //! Answering a review instead of approving it is "send back": the note goes to Captain, the tree
 //! stays a draft until it submits again.
 
@@ -180,8 +183,10 @@ impl PlanReviews {
     /// plan): a changed, unsubmitted draft of its own gets a reminder the first time and its
     /// review the next. Returns the reminders to send.
     fn file_missing(&self, leader: Option<&str>) -> Result<Vec<String>, CaptainError> {
-        let due: Vec<DraftTree> = self.store.query(|c| {
+        let (due, waiting): (Vec<DraftTree>, Vec<String>) = self.store.query(|c| {
             let mut due = Vec::new();
+            let mut waiting = Vec::new();
+            let asked = asked_trees(c)?;
             for tree in draft_roots(c)?.into_values() {
                 if planner(c, &tree.root.task.id)?.as_deref() != leader {
                     continue;
@@ -202,14 +207,22 @@ impl PlanReviews {
                 if last_closed.is_some_and(|t| *t > tree.changed_at) {
                     continue;
                 }
+                if asked.contains(&tree.root.task.id) {
+                    waiting.push(tree.root.task.id);
+                    continue;
+                }
                 due.push(tree);
             }
-            Ok(due)
+            Ok((due, waiting))
         })?;
         let mut reminders = Vec::new();
         let mut files = Vec::new();
         {
             let mut reminded = self.reminded.lock().unwrap_or_else(PoisonError::into_inner);
+            // Once answered, the plan gets its own reminder before the net files it.
+            for id in &waiting {
+                reminded.remove(id);
+            }
             for tree in due {
                 if reminded.get(&tree.root.task.id) == Some(&tree.changed_at) {
                     reminded.remove(&tree.root.task.id);
@@ -522,6 +535,21 @@ impl PlanReviews {
             tracing::warn!(error = %err, "could not close approval questions");
         }
     }
+}
+
+/// Top-level tasks of the trees with an open question to the person.
+fn asked_trees(c: &Core) -> Result<HashSet<String>, CaptainError> {
+    let nodes = c.task_nodes()?;
+    Ok(c.ask_list(&AskListParams {
+        state: Some(AskState::Open),
+        limit: Some(500),
+        ..AskListParams::default()
+    })?
+    .items
+    .into_iter()
+    .filter(|a| a.kind == AskKind::Question && a.route_to == "user")
+    .filter_map(|a| top_of(&nodes, nodes.get(a.task_id.as_ref()?)?))
+    .collect())
 }
 
 /// Every plan review of a task, newest first.

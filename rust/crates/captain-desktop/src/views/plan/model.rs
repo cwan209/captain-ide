@@ -56,7 +56,7 @@ pub fn bar(d: &PlanData) -> Option<Bar> {
         ));
     } else if !s.missing.is_empty() {
         lines.push(tf!(
-            "{} 个缺 brief 或完成条件：{}",
+            "{} 个缺说明或完成条件：{}",
             "{} missing a brief or done-when: {}",
             s.missing.len(),
             s.missing.join(t!("、", ", "))

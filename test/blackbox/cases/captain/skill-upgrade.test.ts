@@ -18,6 +18,9 @@ const CURRENT = readFileSync(
   join(REPO_ROOT, 'rust/crates/captain-daemon/src/domains/captain/task_sizing.md'),
   'utf8',
 );
+/** Added 12/22 (a plan-first message from the New task page is a go-ahead); taken out first. */
+const PAGE_GO =
+  / {2}A message that starts with "新任务，先做计划"[\s\S]*?and the person reviews it\.\n/;
 /** Added after the prose step; skills.rs takes it out the same way. */
 const ONE_PER_LINE =
   '  Several criteria are a numbered list, one per line ("1. …", a line break, "2. …"), never\n  several on one line.\n';
@@ -61,7 +64,9 @@ const WITHOUT_TALK = (() => {
   const start = OWN_PLANS.indexOf('## Talk it through first');
   const end = OWN_PLANS.indexOf("## The person's", start);
   if (start < 0 || end < 0) throw new Error('task_sizing.md lost the talk-first section');
+  if (!PAGE_GO.test(OWN_PLANS)) throw new Error('task_sizing.md lost the New task page rule');
   return `${OWN_PLANS.slice(0, start)}${OWN_PLANS.slice(end)}`
+    .replace(PAGE_GO, '')
     .replace('started now),\n  with no talk first.', 'started now).')
     .replace('"write the plan": the complex', '"plan it": the complex')
     .replace(' If the scope is still unclear, talk it through\n  first as above.', '');

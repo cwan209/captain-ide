@@ -76,6 +76,13 @@ fn selecting_plan_text_comments_and_highlights_it(cx: &mut TestAppContext) {
                 .find_by_label("最多重试 3 次：为什么是 3 次？")
                 .visible()
         );
+        // It is on its way: the bar says so until someone answers.
+        let bar = window
+            .find("plan-bar")
+            .label()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(bar.contains("评论"), "{bar}");
     })
     .unwrap();
 }

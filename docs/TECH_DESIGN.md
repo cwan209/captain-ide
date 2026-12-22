@@ -2263,8 +2263,18 @@ daemon 的代理按 run token 查角色（不在 connector 的 roles 里就 403�
 在别的设备上点授权时，浏览器跳到的是那台设备自己的 127.0.0.1，daemon 收不到；这时把浏览器停下的地址粘回 app（或
 `capi connector complete '<url>'`），daemon 用 state 对上发起的登录再换 token。登录链接 30 分钟有效。
 connector 以人的身份登录，所以它的工具默认**每次都要审批**（进 Needs you），建 issue、改页面这类写操作不会悄悄
-发出去；只有在 connector 的 `autoApprove` 里列出的工具（如 `searchJiraIssuesUsingJql`）才免审批。config.json
+发出去；只有在 connector 的 `autoApprove` 里列出的工具才免审批。只读的调用例外（12/22，见下），不用列。config.json
 里手写的 server 自带 token 和 scope，仍然整台免审批。
+**读取不用问（Luke 12/22："All the read access should be allowed"）**。判断在 `captain_protocol::reads`，三处共用：
+`capi hook PreToolUse`（worker 带 `--mcp-reads`，不问人的角色带 `--user-mcp`）、daemon 对 PermissionRequest 的回答、connector 代理。
+WebSearch、普通 http(s) 地址的 WebFetch、名字读得出是查询的 MCP 工具（`get_…`、`search…`）直接放行；跑 SQL 的工具看语句本身，
+只有一条且只含已知只读词和函数的才算读。分不清的按写处理：worker 走原来的分类器或卡片，其他角色拒绝。名字里带
+secret / password / token 的工具也不算普通读取。hook 看不到 MCP 的 `readOnlyHint`，所以按名字判断：一个名字叫 `get_x`
+却会改东西的工具会被放行。leader 和 verifier 因此有了 WebFetch、WebSearch；Captain 没有，查资料是任务的事。
+Claude 仍然发来 PermissionRequest 的，由 daemon 再判一次（`claude_code/read_only.rs`、`shell_read.rs`）：读文件，以及沙箱外每个词都认识的
+只读命令（`df`、`du`、`ls`、`ps`、`docker ps`、`kubectl get`、对外网的 `curl` GET、`gh pr view`…，可以用 `&&`、`;` 和过滤管道连起来）。
+重定向、命令替换、没列出的参数一律照旧弹卡。沙箱外打印文件（`cat`）和 `git` 也照旧弹卡：前者只可能多读到 Captain 自己的密钥，
+后者会执行目录配置里写的程序。放密钥、密码的文件不算普通读取，但这只影响已经弹出来的请求：agent 用 Read 读 `~/.ssh` 本来就不问，不为此加卡（Luke 12/22："不加"）。
 同名时 config.json 的条目优先。这偏离了 §2「配置文件，不做设置 UI」：OAuth 必须走浏览器，Luke 12/15 选了在
 app 里做。
 
@@ -2685,6 +2695,8 @@ main ──●──────────────────────
 - 每个子任务一个 PR（Luke 12/22，协议 1.41.0，顶层任务的 `prPerSubtask`，默认关）：直接子任务各开一个草稿 PR，顶层任务自己不开。
   子任务分支从默认分支切；有 `task block` 的从它等的那个子任务的分支切，PR 叠在那个 PR 上。完成的子任务仍合进顶层任务的本地分支，
   只用来给 leader 和最后的验证看整体，不推送。两个子任务冲突时问 leader 谁先谁后，不自动把父分支合进去，否则别的子任务会混进它的 PR。
+  下层 PR 合并后（看到 `pr.merged` 时，或上层子任务完成时），daemon 把默认分支合进上层分支并把 PR 改成对默认分支。合并以两个分支分开的那个提交为基准，
+  所以 squash 合并也不会让下层的改动重新出现；从不改写已推送的提交，真有冲突就问 leader。
 - 顶层分支对 main 的 PR 由 leader 用 `gh pr create` 开（leader 锁死后仍放行）。`config.json` 里 `git.integration: "direct"` 退回 #58 的行为。
 
 **数据**

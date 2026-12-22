@@ -1,10 +1,12 @@
 //! The artifacts list: every task's (route `Artifacts`, the library's 成品 shelf) or one task's and its subtasks' (embedded
 //! in the task page's link column). Rows open where the artifact lives: a wiki page in the app, a
-//! PR or report in the browser; a local path is shown as text.
+//! PR or report in the browser, a file in the person's editor.
 
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyView, App, SharedString, Subscription, TestSupportExt as _, Window, div};
+use gpui_kit::{
+    AnyView, App, ClickEvent, SharedString, Subscription, TestSupportExt as _, Window, div,
+};
 use serde_json::{Value, json};
 
 use super::model::{Artifact, Open, Row, calls, groups, outputs_only, parse_list, refresh_on};
@@ -12,6 +14,7 @@ use crate::app::nav;
 use crate::app::routes::Route;
 use crate::store::Store;
 use crate::t;
+use crate::ui::open_path;
 use crate::ui::tone::Tone;
 use crate::views::Call;
 use crate::views::library::Shelf;
@@ -98,7 +101,7 @@ impl ArtifactsView {
         }
     }
 
-    fn row(group: &str, i: usize, r: Row, cx: &App) -> impl IntoElement {
+    fn row(group: &str, i: usize, r: Row, cx: &Context<Self>) -> impl IntoElement {
         let label: SharedString = r.label.into();
         let notes = r.notes.join(" · ");
         let open = r.open.clone();
@@ -129,7 +132,7 @@ impl ArtifactsView {
                         .child(notes),
                 )
             })
-            .on_click(move |_, _, cx| match &open {
+            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| match &open {
                 Open::Wiki(id) => nav::go(
                     Route::Wiki {
                         slug: Some(id.clone()),
@@ -137,8 +140,19 @@ impl ArtifactsView {
                     cx,
                 ),
                 Open::Url(url) => cx.open_url(url),
+                Open::File(path) => {
+                    let opened = open_path::open_made(path, cx);
+                    cx.spawn(async move |this, cx| {
+                        let failed = opened.await.filter(|(_, tone)| *tone == Tone::NeedsYou);
+                        let _ = this.update(cx, |this, cx| {
+                            this.error = failed.map(|(text, _)| text.into());
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                }
                 Open::Text(_) => {}
-            })
+            }))
     }
 }
 

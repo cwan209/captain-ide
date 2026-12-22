@@ -23,6 +23,8 @@ use serde_json::{Value, json};
 use crate::app::Ctx;
 use crate::args::GlobalOpts;
 
+use super::hook_mcp::Rest;
+
 const BUDGET: Duration = Duration::from_secs(1);
 /// `PermissionRequest` waits for the person's decision in Captain (§8.2). The daemon gives up first
 /// (24 h less a minute); this only bounds a daemon that hangs. Below the 24 h hook timeout in the
@@ -90,7 +92,13 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
                 .get(2)
                 .map(|s| s.split(',').filter(|n| !n.is_empty()).collect())
                 .unwrap_or_default();
-            if let Some(out) = super::hook_mcp::output(&payload, &own) {
+            if let Some(out) = super::hook_mcp::output(&payload, Rest::Refused { own: &own }) {
+                let _ = ctx.out.write_all(out.as_bytes());
+            }
+            return Ok(0);
+        }
+        if args.get(1).is_some_and(|a| a == "--mcp-reads") {
+            if let Some(out) = super::hook_mcp::output(&payload, Rest::Claude) {
                 let _ = ctx.out.write_all(out.as_bytes());
             }
             return Ok(0);

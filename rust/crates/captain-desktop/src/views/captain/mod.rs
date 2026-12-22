@@ -7,14 +7,20 @@ mod commands;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod follow;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod input_box;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod links;
 pub mod mention;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod mode;
 mod path_links;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod picker;
 mod quiet;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod quote;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod read_again;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod recall;
 pub mod refs;

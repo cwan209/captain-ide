@@ -21,6 +21,7 @@ use crate::views::task::forms_view::{Send, open_child, open_edit, open_pick, ope
 use crate::views::task::leftovers_view;
 use crate::views::task::menu::Item;
 use crate::views::task::menu::calls::{Action, Call, Form, action};
+use crate::views::task::repo_view::open_repo;
 use crate::views::task::run::{Outcome, outcome};
 
 /// Where a pick's outcome goes: the text, and whether it failed.
@@ -48,6 +49,7 @@ pub fn pick(
         Action::Form(Form::Rerun) => open_rerun(&data, &n, send, window, cx),
         Action::Form(Form::Child) => open_child(&n, send, window, cx),
         Action::Form(Form::Edit) => open_edit(&n, send, window, cx),
+        Action::Form(Form::Repo) => open_repo(&data, &n, send, window, cx),
         Action::Pick(p) => open_pick(&data, &n, p, send, window, cx),
         Action::OpenBrowser => {
             let settings = Settings::load(&config_path(&Env::from_process().captain_home()));

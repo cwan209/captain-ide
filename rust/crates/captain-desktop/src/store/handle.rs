@@ -132,7 +132,10 @@ impl Store {
                     rx.recv().unwrap_or_else(|_| {
                         Err(CaptainError::new(
                             ErrorCode::DaemonUnavailable,
-                            t!("和 captaind 的连接断了", "Lost the connection to captaind"),
+                            t!(
+                                "和 Captain 后台的连接断了",
+                                "Lost the connection to the Captain daemon"
+                            ),
                         ))
                     })
                 }),

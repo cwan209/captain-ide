@@ -66,7 +66,7 @@ fn typed_variants() {
     assert!(split_variants("a b c d e").is_err());
     assert_eq!(
         split_variants("opus:high:x"),
-        Err("看不懂「opus:high:x」：写成 模型 或 模型:effort".into())
+        Err("看不懂「opus:high:x」：写成 模型 或 模型:思考力度".into())
     );
 }
 

@@ -34,7 +34,7 @@ fn with_nothing_waiting_captain_gets_the_width(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn captain_panel_titles_its_state_and_widens_to_the_page(cx: &mut TestAppContext) {
+fn captain_panel_titles_its_state_beside_the_cards(cx: &mut TestAppContext) {
     use captain_desktop::store::model::{Captain, CaptainRun, Run};
     let mut data = support::sample();
     data.captain = Some(Captain {
@@ -67,10 +67,6 @@ fn captain_panel_titles_its_state_and_widens_to_the_page(cx: &mut TestAppContext
         assert!(captain.right() <= tasks.left(), "{captain:?} vs {tasks:?}");
         assert!(captain.size.width > tasks.size.width);
     });
-    app.window(cx, |w, cx| w.click("captain-wide", cx));
-    app.window(cx, |w, _| assert!(w.try_find("home-needs-you").is_none()));
-    app.window(cx, |w, cx| w.click("captain-wide", cx));
-    app.window(cx, |w, _| assert!(w.try_find("home-needs-you").is_some()));
 }
 
 #[gpui_kit::test]
@@ -373,6 +369,7 @@ fn a_path_in_a_captain_message_opens_in_the_editor(cx: &mut TestAppContext) {
         item("t2", "src/gone.rs is not there now"),
         item("t3", "https://a.b/c is the pull request"),
         item("t4", "[run this now](vscode://x) for a look"),
+        item("t5", "[the file that went away](src/gone.rs)"),
     ]});
     cx.update(|cx| {
         cx.set_global(OpenWith(std::sync::Arc::new(|f| {
@@ -398,8 +395,13 @@ fn a_path_in_a_captain_message_opens_in_the_editor(cx: &mut TestAppContext) {
         click("captain-msg-0").as_deref(),
         Some("opened foo.rs Some(81)")
     );
+    // Named in passing and nowhere to be found: not a link, so the old notice stays.
     assert_eq!(
         click("captain-msg-1").as_deref(),
+        Some("opened foo.rs Some(81)")
+    );
+    assert_eq!(
+        click("captain-msg-4").as_deref(),
         Some("找不到文件 src/gone.rs")
     );
     let refused = click("captain-msg-3");

@@ -24,7 +24,7 @@ fn groups_in_order_and_leaves_out_empty_ones() {
     let title = |id: &str| (id == "t_2").then(|| "写测试".to_owned());
     let g = groups("t_1", &made(), &used, &title);
     let titles: Vec<&str> = g.iter().map(|x| x.title).collect();
-    assert_eq!(titles, ["PR", "计划和报告", "Wiki", "证据"]);
+    assert_eq!(titles, ["PR", "计划、报告和文件", "Wiki", "证据"]);
     let pr = &g[0].links[0];
     assert_eq!(pr.open, Open::Url("https://github.com/o/r/pull/7".into()));
     assert_eq!(pr.pr.as_deref(), Some("https://github.com/o/r/pull/7"));
@@ -73,4 +73,19 @@ fn pr_status_reads_in_words_and_only_stuck_is_red() {
         json!({"pr": "https://x/pull/1"})
     );
     assert_eq!(fetches("t_1")[0].1, json!({"rootId": "t_1"}));
+}
+
+#[test]
+fn a_file_a_task_made_opens_and_a_bare_name_does_not() {
+    let made: Vec<Artifact> = parse(&json!({"items": [
+        {"id": "af_1", "taskId": "t_1", "kind": "report", "ref": "/w/Artifacts/x/story.md",
+         "title": "story.md", "state": "final"},
+        {"id": "af_2", "taskId": "t_1", "kind": "report", "ref": "story.md", "state": "final"}
+    ]}));
+    let g = groups("t_1", &made, &[], &|_| None);
+    let opens: Vec<&Open> = g[0].links.iter().map(|l| &l.open).collect();
+    assert_eq!(
+        opens,
+        [&Open::File("/w/Artifacts/x/story.md".into()), &Open::None]
+    );
 }

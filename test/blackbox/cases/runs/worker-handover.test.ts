@@ -161,6 +161,21 @@ describe.skipIf(!realDaemonAvailable())('worker handover', { timeout: 90_000 }, 
             .displayState === 'blocked',
       );
       expect(inputsOf(w, run.id).some((t) => t.includes('is still todo'))).toBe(false);
+
+      // Mac mini 12/22: a restart closed the card, and the resumed worker, idle, never raised it
+      // again: the task stayed blocked with nobody asked.
+      const body = (await stuck())[0]?.body;
+      await w.daemon.stop();
+      await w.daemon.start();
+      const resumed = async () =>
+        (await w.capJson<{ items: Run[] }>`run list --limit 100`).items.find(
+          (r) => r.resumedFrom === run.id,
+        );
+      await until('the worker resumed', async () => (await resumed()) !== undefined);
+      await until('its card', async () => (await stuck()).length === 1);
+      expect((await stuck())[0]).toMatchObject({ routeTo: 'user', runId: (await resumed())?.id });
+      expect((await stuck())[0]?.body).toContain('nothing was freed');
+      expect((await stuck())[0]?.body).not.toBe(body);
     },
   );
 

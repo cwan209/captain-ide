@@ -55,6 +55,8 @@ pub enum Open {
     Wiki(String),
     /// Another task's page in this app.
     Task(String),
+    /// A file on this machine, in the person's editor.
+    File(String),
     /// Nothing to open: shown as text.
     None,
 }
@@ -83,7 +85,10 @@ pub struct Group {
 fn group_names() -> [(&'static str, &'static [&'static str]); 4] {
     [
         ("PR", &["pr"]),
-        (t!("计划和报告", "Plans and reports"), &["plan", "report"]),
+        (
+            t!("计划、报告和文件", "Plans, reports and files"),
+            &["plan", "report"],
+        ),
         ("Wiki", &["wiki"]),
         (t!("证据", "Evidence"), &["evidence"]),
     ]
@@ -113,6 +118,8 @@ pub fn groups(
                         Open::Wiki(a.target.clone())
                     } else if is_url(&a.target) {
                         Open::Url(a.target.clone())
+                    } else if a.target.starts_with('/') {
+                        Open::File(a.target.clone())
                     } else {
                         Open::None
                     };

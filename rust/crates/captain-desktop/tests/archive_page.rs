@@ -40,7 +40,7 @@ fn restore_and_two_step_delete(cx: &mut TestAppContext) {
         let armed = w.find("armed-t_old").label().unwrap_or_default().to_owned();
         assert_eq!(
             armed,
-            "会删掉 2 个任务（仓库 captain-ide）、1 个 run 和它们的日志；注意：1 个分支未合并"
+            "会删掉 2 个任务（仓库 captain-ide）、1 次运行和它们的日志；注意：1 个分支未合并"
         );
     });
     let deletes = |app: &support::TestApp, cx: &mut TestAppContext| {

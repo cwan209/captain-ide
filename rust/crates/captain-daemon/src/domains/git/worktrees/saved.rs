@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use captain_core::domains::tasks::LogParams;
+use captain_core::domains::worktrees::CommitsChangedParams;
 use captain_protocol::CaptainError;
 
 use super::super::cmd::{GitOptions, git_ok};
@@ -119,12 +120,16 @@ impl Worktrees {
             return Ok(None);
         };
         let parent = format!("{sha}^");
-        let args = ["diff-tree", "-r", "--name-only", &parent, &sha];
+        let args = ["diff-tree", "-r", "-z", "--name-only", &parent, &sha];
         let files = self.g(repo, &args).await?;
         Ok(Some(DirtyDir {
             task_id: task_id.to_owned(),
             path: path.to_owned(),
-            files: files.lines().map(str::to_owned).collect(),
+            files: files
+                .split('\0')
+                .filter(|f| !f.is_empty())
+                .map(str::to_owned)
+                .collect(),
         }))
     }
 
@@ -200,6 +205,7 @@ impl Worktrees {
         match self.apply(dir, &sha).await {
             Ok(true) => {
                 self.drop_saved(repo, task_id).await;
+                self.tell_changed(task_id);
                 tracing::info!(task_id, "uncommitted work brought back");
                 return;
             }
@@ -208,6 +214,21 @@ impl Worktrees {
         }
         if let Err(e) = self.set_aside(task_id, repo).await {
             tracing::error!(task_id, error = %e, "uncommitted work is still under its ref");
+        }
+    }
+
+    /// The unarchive's own event came before the files did: without this one, an open code tab
+    /// kept a list without them.
+    fn tell_changed(&self, task_id: &str) {
+        let p = CommitsChangedParams {
+            task_id: task_id.to_owned(),
+            added: 0,
+        };
+        let told = self
+            .store()
+            .command_as("system", |c, ctx| c.task_commits_changed(ctx, &p));
+        if let Err(e) = told {
+            tracing::warn!(task_id, error = %e, "clients not told of work brought back");
         }
     }
 

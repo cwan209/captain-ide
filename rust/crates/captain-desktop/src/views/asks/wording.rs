@@ -28,6 +28,8 @@ pub fn voided(d: &Data, id: &str) -> bool {
         .any(|a| a.task_id.as_deref() == Some(id) && is_void(a))
 }
 
+/// Added to either when the person had denied the worker a permission.
+const DENIED: &str = " The person had denied it a permission.";
 const LAST_WORDS: &str = "Its last words:\n";
 const DECIDE: &str = "\nDecide: ";
 
@@ -62,26 +64,29 @@ pub fn person_text(a: &Ask) -> Option<String> {
     let b = a.body.as_str();
     if is_handover(a) {
         let last = last_words(a);
-        if is_blocked(a) {
-            return Some(tf!(
-                "任务没完成，worker 卡住了。它说：\n{last}\n\n告诉它怎么继续就「回复它」（A）；这样就够了就「交给验收」（V）；不要它了就「停止」（S）。",
-                "Not done: the worker is blocked. It says:\n{last}\n\nTo tell it how to go on, “Reply” (A); if this is enough, “Hand to verify” (V); if you don't want it, “Stop” (S)."
-            ));
-        }
-        return Some(tf!(
-            "worker 两次停下来，既没把任务交给验收，也没提问。它最后说：\n{last}\n\n活干完了就「交给验收」（V）；缺什么就「回复它」（A）；不要它了就「停止」（S）。",
-            "The worker stopped twice without handing the task to verify or asking anything. Its last words:\n{last}\n\nIf the work is done, “Hand to verify” (V); if something is missing, “Reply” (A); if you don't want it, “Stop” (S)."
-        ));
+        // What to do about it is on the buttons, so the text does not say it again.
+        let head = if b.contains(DENIED) {
+            t!(
+                "你没允许它要的权限，它就停在这里了。它说：",
+                "You did not allow what it asked for, so it stopped here. It says:"
+            )
+        } else if is_blocked(a) {
+            t!("agent 卡住了。它说：", "The agent is stuck. It says:")
+        } else {
+            t!(
+                "agent 停下来了，没说做没做完。它最后说：",
+                "The agent stopped without saying whether it is done. Its last words:"
+            )
+        };
+        return Some(format!("{head}\n{last}"));
     }
     if b.contains(VOID) {
         return Some(
             t!(
-                "验收作废：验收进行中这个任务的工作区变了（提交或文件跟开始时不一样，verifier 或 worker 改的），\
-                 所以这次结论不算数。看一眼工作区有没有不该有的改动，然后点「重新验收」（T）。",
-                "Acceptance void: this task's workspace changed while acceptance ran (commits or \
-                 files differ from the start, changed by the verifier or the worker), so this \
-                 verdict does not count. Check the workspace for changes that should not be there, \
-                 then click “Re-check” (T)."
+                "检查过程中任务的文件变了，所以这次结论不算数。看一眼有没有不该有的改动，\
+                 再点「重新验收」。",
+                "The task's files changed while they were being checked, so this verdict does not \
+                 count. Look for changes that should not be there, then click “Re-check”."
             )
             .into(),
         );
@@ -126,23 +131,23 @@ pub fn person_text(a: &Ask) -> Option<String> {
 fn interrupted(b: &str) -> &'static str {
     if b.contains("safe mode") {
         t!(
-            "captaind 连续崩溃，进了安全模式，这个任务的 agent 没有被接着跑。查清崩溃原因后重启 captaind。",
-            "captaind crashed repeatedly and went into safe mode; this task's agent was not resumed. Find the cause of the crashes, then restart captaind."
+            "Captain 后台连续崩溃，进了安全模式，这个任务的 agent 没有接着跑。查清崩溃原因后重启后台。",
+            "Captain's background service crashed repeatedly and is in safe mode, so this task's agent was not resumed. Find the cause of the crashes, then restart it."
         )
     } else if b.contains("resuming it failed") || b.contains("cannot be resumed") {
         t!(
-            "captaind 重启时这个任务的 agent 正在工作，重启后没能接着跑。需要重新启动它。",
-            "This task's agent was working when captaind restarted and could not be resumed. Start it again."
+            "Captain 重启时这个任务的 agent 正在工作，重启后没能接着跑。需要重新启动它。",
+            "This task's agent was working when Captain restarted and could not be resumed. Start it again."
         )
     } else if b.contains("background processes are gone") {
         t!(
-            "captaind 重启时这个任务的 agent 正在后台跑东西。会话已经接上，但后台进程没了，留意它是否需要重跑。",
-            "This task's agent was running something in the background when captaind restarted. The session is back, but the background processes are gone; check whether they need to run again."
+            "Captain 重启时这个任务的 agent 正在后台跑东西。会话已经接上，但后台进程没了，留意它是否需要重跑。",
+            "This task's agent was running something in the background when Captain restarted. The session is back, but the background processes are gone; check whether they need to run again."
         )
     } else {
         t!(
-            "captaind 重启时这个任务的 agent 正在工作。会话已经接上继续跑，但当时那一步可能没做完，留意一下结果。",
-            "This task's agent was working when captaind restarted. The session is back and running, but that step may not have finished; check the result."
+            "Captain 重启时这个任务的 agent 正在工作。会话已经接上继续跑，但当时那一步可能没做完，留意一下结果。",
+            "This task's agent was working when Captain restarted. The session is back and running, but that step may not have finished; check the result."
         )
     }
 }

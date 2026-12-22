@@ -44,7 +44,14 @@ async fn every_kind_of_change_comes_back_uncommitted() {
     assert!(!p.exists());
     let state = f.wt.inspect(&t.id).await.unwrap();
     assert_eq!(state.saved.len(), 1);
-    assert_eq!(state.saved[0].files.len(), 5, "{:?}", state.saved);
+    let names = [
+        "README.md",
+        "gone.txt",
+        "run.sh",
+        "staged.txt",
+        "新 dir/[a] b.bin",
+    ];
+    assert_eq!(state.saved[0].files, names);
 
     assert!(f.wt.ensure(&t.id).await.unwrap().created);
     assert_eq!(sh_git(p, &["rev-parse", "HEAD"]), head, "nothing committed");
@@ -64,7 +71,11 @@ async fn every_kind_of_change_comes_back_uncommitted() {
         .mode();
     assert_eq!(mode & 0o111, 0o111);
     assert!(!p.join("__pycache__").exists());
-    assert_eq!(f.wt.dirty_files(p).await.unwrap().len(), 5);
+    let mut dirty = f.wt.dirty_files(p).await.unwrap();
+    dirty.sort();
+    assert_eq!(dirty, names);
+    let changed = |c: &captain_core::Core| c.count_events_by("task.commits_changed", "system");
+    assert_eq!(f.wt.store().query(changed).unwrap(), 1);
     assert!(sh_git(p, &["diff", "--cached", "--name-only"]).is_empty());
     assert!(!f.wt.has_saved(&t.id).await.unwrap(), "the ref goes");
 }

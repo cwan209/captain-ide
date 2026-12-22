@@ -78,7 +78,7 @@ fn keys() -> [(&'static str, &'static str, &'static str); 15] {
         ),
         (
             "setup.auto",
-            t!("自动装 worktree 依赖", "Install worktree dependencies"),
+            t!("开工前自动装依赖", "Install worktree dependencies"),
             t!("是", "Yes"),
         ),
         (
@@ -119,7 +119,7 @@ fn keys() -> [(&'static str, &'static str, &'static str); 15] {
         (
             "terminal.keyframeEveryMin",
             t!("回放关键帧间隔（分钟）", "Replay keyframe interval (min)"),
-            t!("daemon 默认", "daemon default"),
+            t!("自动", "automatic"),
         ),
         (
             "replyStyle",

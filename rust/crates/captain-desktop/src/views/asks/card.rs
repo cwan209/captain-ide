@@ -85,7 +85,7 @@ impl Kind {
             Self::Note => t!("重启后接着跑了", "Resumed after restart"),
             Self::Question => t!("问你", "Asks you"),
             Self::Blocked => t!("任务没完成", "Not done"),
-            Self::Handover => t!("worker 没交接", "Worker didn't hand over"),
+            Self::Handover => t!("agent 停下来了", "The agent stopped"),
         }
     }
 }
@@ -215,7 +215,7 @@ pub fn card(d: &Data, a: &Ask) -> Card {
         ask_id: a.id.clone(),
         task_id: a.task_id.clone(),
         kind,
-        label,
+        label: asker(d, a, kind).unwrap_or(label),
         title: node.map_or_else(|| "Captain".to_owned(), |n| n.title.clone()),
         path: node.map(|n| path(d, n)).unwrap_or_default(),
         body: shown,
@@ -223,6 +223,18 @@ pub fn card(d: &Data, a: &Ask) -> Card {
         details: report.details,
         buttons,
     }
+}
+
+/// Who asks, on an agent's own question: "asks you" alone left it open (Luke 12/22).
+fn asker(d: &Data, a: &Ask, kind: Kind) -> Option<&'static str> {
+    if kind != Kind::Question || a.kind != "question" {
+        return None;
+    }
+    if a.author == "captain" {
+        return Some(t!("Captain 问你", "Captain asks you"));
+    }
+    let run = d.runs.get(a.run_id.as_ref()?)?;
+    (run.role == "leader").then(|| t!("负责人问你", "The leader asks you"))
 }
 
 fn allow_button(key: char, label: &'static str, params: serde_json::Value) -> Button {
@@ -507,14 +519,21 @@ fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
             .into_iter()
             .chain([answer, dismiss(t!("不处理", "Dismiss"))])
             .collect(),
-        Kind::Interrupted => vec![
-            dismiss(t!("知道了", "Got it")),
-            button(
-                'a',
-                t!("给它留话", "Leave it a note"),
-                Act::Text(TextKind::Answer),
-            ),
-        ],
+        Kind::Interrupted => node
+            .map(|n| {
+                let open = t!("打开任务", "Open task");
+                button('o', open, Act::OpenTask(n.id.clone()))
+            })
+            .into_iter()
+            .chain([
+                dismiss(t!("知道了", "Got it")),
+                button(
+                    'a',
+                    t!("给它留话", "Leave it a note"),
+                    Act::Text(TextKind::Answer),
+                ),
+            ])
+            .collect(),
         Kind::Note => vec![dismiss(t!("知道了", "Got it"))],
         Kind::Blocked | Kind::Handover => {
             handover_buttons(a, node, dismiss(t!("不处理", "Dismiss")))
@@ -669,7 +688,7 @@ fn handover_buttons(a: &Ask, node: Option<&Node>, dismiss: Button) -> Vec<Button
             Act::Call(Send {
                 // Two presses (or a click) are the person's confirmation, as with the task
                 // menu's stop: the daemon refuses an unconfirmed run.stop (#648).
-                label: t!("停止 worker", "Stop worker").into(),
+                label: t!("停止 agent", "Stop agent").into(),
                 call: Call::new("run.stop", json!({"id": r})).confirmed(),
                 after: Some(Call::new("ask.dismiss", json!({"id": a.id}))),
             }),

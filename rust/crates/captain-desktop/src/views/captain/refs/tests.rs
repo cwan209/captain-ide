@@ -43,11 +43,11 @@ fn tasks_link_by_title_and_by_either_id() {
     );
     assert_eq!(
         show("t_1a2b3c4d"),
-        format!("[t_1a2b3c4d](captain://task/{A})")
+        format!("[Fix login](captain://task/{A})")
     );
     assert_eq!(
         show("`t_1a2b3c4d`"),
-        format!("[`t_1a2b3c4d`](captain://task/{A})")
+        format!("[Fix login](captain://task/{A})")
     );
 }
 

@@ -106,7 +106,7 @@ fn approve_refusal_names_each_node() {
     ]}));
     assert_eq!(
         refusal(&c, &e),
-        "批准被拒：「后端」缺 brief；依赖成环，永远开始不了"
+        "批准被拒：「后端」缺说明；依赖成环，永远开始不了"
     );
     let other = check(&d.nodes[1]);
     assert_eq!(

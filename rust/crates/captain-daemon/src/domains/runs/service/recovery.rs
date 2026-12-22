@@ -8,6 +8,7 @@ use captain_core::{
 use serde_json::Value;
 
 use super::super::reaper::stuck_runs;
+use crate::domains::scheduler::worker_handover::carried_over;
 use crate::run_control::StartRunRequest;
 use crate::supervisor;
 
@@ -118,11 +119,11 @@ impl Runs {
             // So is what it was stuck on, or blocked on in its terminal (#678: they stayed open
             // while the resumed run worked on). Still blocked, the resumed run is asked again.
             self.close_blocked_asks(&run.id);
-            for a in self
+            let stuck = self
                 .store
                 .query(|c| c.ask_open_stuck_of_run(&run.id))
-                .unwrap_or_default()
-            {
+                .unwrap_or_default();
+            for a in &stuck {
                 self.dismiss(&a.id, "its run was interrupted by a Captain restart");
             }
             let task = run
@@ -206,6 +207,15 @@ impl Runs {
                     report.resumed.push(next.id.clone());
                     if run.role == RunRole::Leader {
                         self.reroute_leader(&run.id, &next.id);
+                    }
+                    // Its task still waits on the person for what the worker stopped at.
+                    if let Some(t) = task.as_ref().filter(|_| next.state != RunState::Exited) {
+                        for body in stuck
+                            .iter()
+                            .filter_map(|a| carried_over(&a.body, t.intent, &run.id, &next.id))
+                        {
+                            self.ask(&next.id, Some(t.id.clone()), AskKind::Stuck, body, None);
+                        }
                     }
                     // The note from the restart before, about the run now resumed again (#677).
                     self.close_resume_notes(&run, "a later restart resumed it again");

@@ -643,6 +643,8 @@ mod pin;
 mod pr_units;
 mod prepare;
 mod repos;
+mod restack;
+pub use restack::Restacked;
 mod saved;
 mod scan;
 mod state;

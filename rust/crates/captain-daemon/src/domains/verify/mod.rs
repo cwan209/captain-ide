@@ -4,6 +4,7 @@ pub mod in_flight;
 pub mod language;
 pub mod service;
 pub mod shell;
+pub mod uncommitted;
 
 pub use service::Verify;
 

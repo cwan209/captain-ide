@@ -260,7 +260,7 @@ fn draft_without_a_plan_starts_its_leader_to_write_it(cx: &mut TestAppContext) {
         assert!(w.try_find("task-plan-ask").is_none());
         let line = w.find("term-draft-line");
         let line = line.label().unwrap_or("");
-        assert!(line.contains("leader"), "{line}");
+        assert!(line.contains("负责人"), "{line}");
     });
     let asks = app
         .calls(cx)
@@ -415,6 +415,39 @@ fn with_worker(intent: &str, state: &str) -> captain_desktop::store::model::Data
         },
     );
     data
+}
+
+#[gpui_kit::test]
+fn a_running_task_has_a_stop_button_that_asks_first(cx: &mut TestAppContext) {
+    let app = support::open(cx, with_worker("todo", "working"));
+    app.go(
+        cx,
+        Route::Task {
+            id: "t_b".into(),
+            tab: TaskTab::Work,
+        },
+    );
+    let stops = |cx: &mut TestAppContext| {
+        app.calls(cx)
+            .iter()
+            .filter(|c| c.method == "run.stop")
+            .count()
+    };
+    app.window(cx, |w, cx| w.click("task-stop", cx));
+    assert_eq!(stops(cx), 0, "it asks first");
+    app.window(cx, |w, cx| w.press("enter", cx));
+    cx.run_until_parked();
+    assert_eq!(stops(cx), 1);
+    // Nothing runs on this one.
+    let app = support::open(cx, with_worker("done", "exited"));
+    app.go(
+        cx,
+        Route::Task {
+            id: "t_b".into(),
+            tab: TaskTab::Work,
+        },
+    );
+    app.window(cx, |w, _| assert!(w.try_find("task-stop").is_none()));
 }
 
 #[gpui_kit::test]

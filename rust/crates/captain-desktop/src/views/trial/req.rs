@@ -98,7 +98,7 @@ impl Req {
     pub fn busy(&self) -> Option<&'static str> {
         match self {
             Self::Start { .. } => Some(t!(
-                "正在开评测：给每个变体建 worktree、起 agent，可能要几十秒…",
+                "正在开评测：给每个变体准备文件夹、起 agent，可能要几十秒…",
                 "Starting the eval: creating a worktree and agent per variant, may take tens of seconds…"
             )),
             Self::Pick { .. } => Some(t!(

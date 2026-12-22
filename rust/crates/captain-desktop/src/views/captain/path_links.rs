@@ -64,7 +64,7 @@ impl<'a> Line<'a> {
             out.push_str(span);
         } else if let Some(dest) = self.known.exact(inner) {
             link(span, &dest, out);
-        } else if paths::path(inner).is_some() {
+        } else if paths::path(inner).is_some() && self.known.is_file(inner) {
             link(span, inner, out);
         } else {
             out.push_str(span);
@@ -80,7 +80,8 @@ impl<'a> Line<'a> {
             let shown: String = chars[r.clone()].iter().collect();
             let from = at + chars[..r.start].iter().map(|c| c.len_utf8()).sum::<usize>();
             // `[a.md]: …` defines a reference: its text is not prose.
-            if self.free(&(from..from + shown.len())) && !in_brackets(&chars, &r) {
+            let there = dest.is_some() || self.known.is_file(&shown);
+            if there && self.free(&(from..from + shown.len())) && !in_brackets(&chars, &r) {
                 link(&shown, dest.as_deref().unwrap_or(&shown), out);
             } else {
                 out.push_str(&shown);
@@ -99,6 +100,23 @@ impl<'a> Line<'a> {
             (n, p) => n.or(p),
         }
     }
+}
+
+/// Every path in `text` that could become a link, as written there, with where it may lead.
+#[cfg(any(target_os = "macos", captain_desktop_linux, test))]
+#[must_use]
+pub fn paths_in(text: &str) -> Vec<(String, paths::PathRef)> {
+    let spans = text.split('`').map(str::trim);
+    let mut found: Vec<_> = spans
+        .filter_map(|s| Some((s.to_owned(), paths::path(s)?)))
+        .collect();
+    let chars: Vec<char> = text.chars().collect();
+    let mut from = 0;
+    while let Some((r, path)) = paths::next_path(&chars, from) {
+        found.push((chars[r.clone()].iter().collect(), path));
+        from = r.end;
+    }
+    found
 }
 
 fn in_brackets(chars: &[char], r: &Range<usize>) -> bool {
@@ -138,6 +156,21 @@ fn open_code_span(line: &str) -> bool {
 mod tests {
     use super::super::refs::Known;
     use super::super::rich;
+
+    #[test]
+    fn only_files_that_exist_link() {
+        let text = "`package.json` and src/a.rs:3, not src/b.rs or `no such.md`";
+        let found: Vec<String> = super::paths_in(text).into_iter().map(|p| p.0).collect();
+        for path in ["package.json", "src/a.rs:3", "src/b.rs"] {
+            assert!(found.iter().any(|f| f == path), "{path}: {found:?}");
+        }
+        let mut known = Known::default();
+        known.only_files(["src/a.rs:3".to_owned()].into());
+        assert_eq!(
+            rich::sanitize(text, &known),
+            "`package.json` and [src/a.rs:3](src/a.rs:3), not src/b.rs or `no such.md`"
+        );
+    }
 
     fn sanitize(text: &str) -> String {
         rich::sanitize(text, &Known::default())

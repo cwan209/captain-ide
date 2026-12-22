@@ -156,7 +156,7 @@ impl PlanPage {
             // Words and replies are written in the popover; the column box never shows these.
             Draft::Comment | Draft::Reply(_) => "",
             Draft::SendBack(_) => t!(
-                "要求修改：说一句要改什么，写计划的 agent（通常是这棵树的 leader）会改好再交上来",
+                "要求修改：说一句要改什么，写计划的负责人会改好再交上来",
                 "Request changes: say what to change; the agent that wrote the plan (usually the tree's leader) revises it and sends it back"
             ),
             Draft::Node(_) => t!("评论整个节点", "Comment on the whole node"),

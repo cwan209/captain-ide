@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use captain_client::{CallOptions, ClientOptions, Env};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyView, App, Context, Entity, FocusHandle, SharedString, Subscription,
@@ -42,7 +42,7 @@ use crate::term::input_box::{OnSend, TermInput};
 use crate::term::pane::{Connect, TermPane};
 use crate::term::source::Source;
 use crate::term::splits::TermSplits;
-use crate::ui::parts;
+use crate::ui::open_path;
 use crate::ui::tone::Tone;
 use crate::views::asks::view::Cards;
 use crate::views::code::view::CodeView;
@@ -52,6 +52,7 @@ use crate::views::sidebar::menu::Say;
 use crate::views::trial::page::TrialPage;
 
 mod notice;
+mod tab_bar;
 
 /// The page for a `Route::Task` (registered in `app/pages.rs`).
 pub fn page(route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
@@ -212,6 +213,10 @@ impl TaskPage {
         match route {
             Route::Task { id, tab } if *id == self.opened => {
                 self.tab = *tab;
+                // Files change without any event; someone who opens the tab wants today's list.
+                if let (TaskTab::Code, Some(code)) = (*tab, &self.tabs.code) {
+                    code.update(cx, |c, cx| c.refresh(true, cx));
+                }
                 if std::mem::take(&mut self.away) {
                     // Its tree may have been archived while another page was up.
                     self.data_changed(cx);
@@ -431,6 +436,15 @@ impl TaskPage {
                 cx,
             ),
             LinkEvent::Task(id) => nav::go(Route::task(id.clone()), cx),
+            LinkEvent::File(path) => {
+                let opened = open_path::open_made(path, cx);
+                cx.spawn(async move |this, cx| {
+                    if let Some((text, tone)) = opened.await {
+                        let _ = this.update(cx, |p, cx| p.say(text, tone == Tone::NeedsYou, cx));
+                    }
+                })
+                .detach();
+            }
         }
     }
 
@@ -568,63 +582,6 @@ impl TaskPage {
                 v.into_any_element()
             }
         }
-    }
-
-    fn tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let sel = self.selected(cx);
-        h_flex()
-            .id("task-tabs")
-            .gap_1()
-            .px_2()
-            .py_1()
-            .border_b_1()
-            .border_color(Tone::Border.hsla(cx))
-            .children(TaskTab::ALL.map(|t| {
-                let id = sel.clone();
-                let id_ = SharedString::from(format!("tab-{t:?}").to_lowercase());
-                let b = if t == self.tab {
-                    parts::primary(id_, t.label())
-                } else {
-                    parts::quiet(id_, t.label())
-                };
-                b.on_click(move |_, _, cx| {
-                    nav::go(
-                        Route::Task {
-                            id: id.clone(),
-                            tab: t,
-                        },
-                        cx,
-                    );
-                })
-            }))
-            // The last call's outcome sits in the tab bar, so it never pushes the panes down
-            // (a row that appears above them moved the tree under the pointer).
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .children(self.notice_line(cx)),
-            )
-            .child(
-                parts::secondary(
-                    "task-editor",
-                    t!("在编辑器打开", "Open in editor"),
-                    cx,
-                )
-                .tooltip(t!(
-                    "用你的编辑器打开这个任务的代码；代码页里开着文件时，停在那个文件你点过或看到的那一行",
-                    "Open this task's code in your editor; with a file open in the Code tab, at the line you clicked or are looking at"
-                ))
-                .on_click(cx.listener(|this, _, _, cx| this.open_in_editor(cx))),
-            )
-            .child({
-                let id = sel.clone();
-                // A plain button, not a ghost: in the terminal every key goes to the agent, so
-                // this is the way to the diagram from here (#604).
-                parts::secondary("task-tree", t!("任务树图", "Task tree"), cx)
-                    .tooltip(t!("这棵任务树的方框图", "Box diagram of this task tree"))
-                    .on_click(move |_, _, cx| nav::go(Route::Tree { id: id.clone() }, cx))
-            })
     }
 
     fn work(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {

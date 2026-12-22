@@ -92,7 +92,7 @@ pub fn split_variants(s: &str) -> Result<Vec<String>, String> {
         !parts.all(ok)
     }) {
         return Err(tf!(
-            "看不懂「{bad}」：写成 模型 或 模型:effort",
+            "看不懂「{bad}」：写成 模型 或 模型:思考力度",
             "Cannot read “{bad}”: write model or model:effort"
         ));
     }

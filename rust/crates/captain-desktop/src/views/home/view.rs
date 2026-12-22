@@ -37,8 +37,6 @@ impl Home {
         let subs = vec![
             // A card coming or going shows or hides the column.
             cx.observe(&store, |_, _, cx| cx.notify()),
-            // "放大" gives Captain the whole page.
-            cx.observe(&captain, |_, _, cx| cx.notify()),
             // Coming back to Home gives the cards the keys again.
             cx.observe_in(&nav::navigator(cx), window, |this, nav, window, cx| {
                 if *nav.read(cx).current() == Route::Home {
@@ -60,7 +58,6 @@ const SIDE_W: f32 = 420.;
 impl Render for Home {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let waiting = self.cards.read(cx).cards(cx).len();
-        let wide = self.captain.read(cx).wide;
         let captain = div()
             .h_full()
             .flex_1()
@@ -88,6 +85,6 @@ impl Render for Home {
         gpui_kit::component::h_flex()
             .size_full()
             .child(captain)
-            .when(!wide && waiting > 0, |h| h.child(side))
+            .when(waiting > 0, |h| h.child(side))
     }
 }

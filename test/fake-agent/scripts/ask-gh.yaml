@@ -1,4 +1,4 @@
-# Two requests to leave the sandbox: a GitHub lookup (allowed without a card), then a write.
+# Requests that only read (allowed without a card), then a write.
 - permission:
     tool: Bash
     input:
@@ -7,6 +7,9 @@
         description: Fetch PR metadata,
         dangerouslyDisableSandbox: true,
       }
+- permission: { tool: Bash, input: { command: 'df -h | head -5', dangerouslyDisableSandbox: true } }
+- permission: { tool: Read, input: { file_path: '/etc/hosts' } }
+- permission: { tool: mcp__warehouse__run_query, input: { sql: 'select count(*) from t' } }
 - permission:
     tool: Bash
     input:

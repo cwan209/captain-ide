@@ -35,6 +35,8 @@ pub fn tuned(theme: &HighlightTheme) -> HighlightTheme {
         syntax.number = colour("#0329CC");
         syntax.keyword = colour("#0329CC");
         syntax.string = colour("#035706");
+        // Red by default, on an added line's green too.
+        syntax.string_special = syntax.string;
         syntax.property = colour("#0A5263");
     }
     t
@@ -109,7 +111,13 @@ mod tests {
                     let line = theme.background.blend(side.opacity(0.12));
                     let fill = line.blend(side.opacity(0.3));
                     for name in [
-                        "boolean", "constant", "number", "string", "keyword", "property",
+                        "boolean",
+                        "constant",
+                        "number",
+                        "string",
+                        "string.special",
+                        "keyword",
+                        "property",
                     ] {
                         let c = theme.highlight_theme.style.syntax.style(name);
                         let c = c.and_then(|s| s.color).unwrap_or(theme.foreground);

@@ -45,7 +45,9 @@ describe.skipIf(!realDaemonAvailable())('leader', { timeout: 120_000 }, () => {
     const args = (start?.['args'] ?? []) as string[];
     // Rust adds the tools that load the person's skills and MCP tools (Luke 12/21, #701).
     expect(args[args.indexOf('--tools') + 1]).toBe(
-      IMPL === 'rust' ? 'Bash,Read,Grep,Glob,Skill,ToolSearch' : 'Bash,Read,Grep,Glob',
+      IMPL === 'rust'
+        ? 'Bash,Read,Grep,Glob,Skill,ToolSearch,WebFetch,WebSearch'
+        : 'Bash,Read,Grep,Glob',
     );
     expect(args[args.indexOf('--permission-mode') + 1]).toBe(IMPL === 'rust' ? 'auto' : 'dontAsk');
     // Its Bash is open except the dangerous list; its read-only worktree is the sandbox's job.
