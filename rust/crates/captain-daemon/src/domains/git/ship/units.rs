@@ -1,0 +1,209 @@
+//! One PR per subtask (`Task.pr_per_subtask`): what each subtask's PR is based on, and that the
+//! top-level task opens none. Which commits a subtask's branch holds is `worktrees/pr_units.rs`.
+
+use std::path::Path;
+use std::sync::PoisonError;
+use std::time::Duration;
+
+use captain_core::domains::wiki::ArtifactListParams;
+use captain_core::{Task, TaskIntent, TaskTreeParams};
+use captain_protocol::CaptainError;
+
+use super::ShipTrees;
+use crate::domains::git::land::has_no_origin;
+use crate::domains::git::worktrees::branch_of;
+use crate::domains::workspace_config::PullRequestMode;
+
+pub(super) const PARENT_NOTE: &str =
+    "No PR for this task itself: each of its subtasks has its own, as its plan says.";
+
+/// How long a subtask waits for the PR below its own, which opens when that subtask is done: the
+/// moment this one may start.
+const BELOW_WAIT: Duration = Duration::from_secs(60);
+
+/// What a PR is opened against.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct Base {
+    pub branch: String,
+    /// The PR (or the branch without one) this one is stacked on.
+    pub below: Option<String>,
+    /// Other subtasks' branches this one also contains.
+    pub also: Vec<String>,
+}
+
+impl Base {
+    /// What a reviewer must know before merging, on top of the PR text; empty when it stands alone.
+    pub fn note(&self) -> String {
+        let mut out = String::new();
+        if let Some(below) = &self.below {
+            out.push_str(&format_note(&format!(
+                "Stacked on {below}: this PR shows only its own changes. Merge that one first, then point this PR at the default branch."
+            )));
+        }
+        if !self.also.is_empty() {
+            out.push_str(&format_note(&format!(
+                "It also contains the work of {}, and shows it until that is merged.",
+                self.also.join(", ")
+            )));
+        }
+        out
+    }
+}
+
+fn format_note(s: &str) -> String {
+    format!("> {s}\n\n")
+}
+
+impl ShipTrees {
+    pub(super) async fn send(
+        &self,
+        task: &Task,
+        repo: &str,
+        mode: PullRequestMode,
+    ) -> Result<Option<String>, CaptainError> {
+        let repo_p = Path::new(repo);
+        if task.parent_id.is_some() {
+            return self.push_unit(task, repo_p, mode).await;
+        }
+        if self.units_have_prs(task, repo_p).await? {
+            self.note(&task.id, PARENT_NOTE.to_owned())?;
+            return Ok(None);
+        }
+        self.push(task, repo, mode).await
+    }
+
+    /// A finished subtask's own PR. With nowhere to push, its work lands with the whole tree.
+    async fn push_unit(
+        &self,
+        task: &Task,
+        repo_p: &Path,
+        mode: PullRequestMode,
+    ) -> Result<Option<String>, CaptainError> {
+        if has_no_origin(&self.worktrees, repo_p).await {
+            return Ok(None);
+        }
+        let branch = branch_of(&task.id);
+        let base = self.base_of(task, repo_p).await?;
+        if !self.has_commits(repo_p, &branch, &base.branch).await {
+            self.note(
+                &task.id,
+                format!(
+                    "Nothing to open a PR for: {branch} has no commits beyond {}.",
+                    base.branch
+                ),
+            )?;
+            return Ok(None);
+        }
+        if let Err(why) = self.push_branch(repo_p, &branch).await {
+            self.ask(task, &why)?;
+            return Ok(None);
+        }
+        self.open_pr(task, repo_p, &branch, &base, mode).await
+    }
+
+    /// The branch a task's PR goes against: the default branch, or for a subtask with its own PR
+    /// the branch of the subtask it waits for, until that one's PR is merged.
+    pub(super) async fn base_of(&self, task: &Task, repo_p: &Path) -> Result<Base, CaptainError> {
+        let default = self.worktrees.default_branch(repo_p).await;
+        let mut base = Base::default();
+        if self.worktrees.is_pr_unit(task)? {
+            for below in self.worktrees.stacked_on(repo_p, task).await? {
+                let branch = branch_of(&below.id);
+                self.settled(&below.id).await;
+                if !self.has_commits(repo_p, &branch, &default).await
+                    || self.pr_of(repo_p, &branch, "merged").await.is_some()
+                {
+                    continue;
+                }
+                if base.below.is_some() {
+                    base.also.push(branch);
+                    continue;
+                }
+                let pr = self.pr_of(repo_p, &branch, "open").await;
+                // GitHub needs the base branch; without a PR it may not have been pushed.
+                if pr.is_none()
+                    && let Err(why) = self.push_branch(repo_p, &branch).await
+                {
+                    tracing::warn!(
+                        task = task.id,
+                        below = below.id,
+                        why,
+                        "no branch to stack on"
+                    );
+                    base.also.push(branch);
+                    continue;
+                }
+                base.below = Some(pr.unwrap_or_else(|| branch.clone()));
+                base.branch = branch;
+            }
+        }
+        if base.below.is_none() {
+            base.branch = default;
+        }
+        Ok(base)
+    }
+
+    /// Waits while `id`'s own PR is being opened.
+    async fn settled(&self, id: &str) {
+        let end = tokio::time::Instant::now() + BELOW_WAIT;
+        while tokio::time::Instant::now() < end
+            && self
+                .in_flight
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains(id)
+        {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+
+    /// The top-level task's subtasks went out as PRs, so it opens none. Not so where there is no
+    /// PR host: nothing went anywhere, and the tree lands as a whole.
+    async fn units_have_prs(&self, root: &Task, repo_p: &Path) -> Result<bool, CaptainError> {
+        if root.pr_per_subtask != Some(true) || has_no_origin(&self.worktrees, repo_p).await {
+            return Ok(false);
+        }
+        let tree = self.store.query(|c| {
+            c.task_tree(&TaskTreeParams {
+                root_id: Some(root.id.clone()),
+                depth: Some(1),
+                ..TaskTreeParams::default()
+            })
+        })?;
+        let split = tree
+            .nodes
+            .iter()
+            .any(|n| n.task.id != root.id && n.task.intent != TaskIntent::Cancelled);
+        if !split || self.worktrees.local_origin_dir(repo_p).await.is_none() {
+            return Ok(split);
+        }
+        let prs = self.store.query(|c| {
+            c.artifact_list(&ArtifactListParams {
+                root_id: Some(root.id.clone()),
+                kind: Some("pr".into()),
+                ..ArtifactListParams::default()
+            })
+        })?;
+        Ok(!prs.is_empty())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_note_names_what_to_merge_first() {
+        assert_eq!(Base::default().note(), "");
+        let b = Base {
+            branch: "captain/t_1".into(),
+            below: Some("https://github.com/a/b/pull/1".into()),
+            also: vec!["captain/t_2".into()],
+        };
+        assert!(
+            b.note()
+                .starts_with("> Stacked on https://github.com/a/b/pull/1:")
+        );
+        assert!(b.note().contains("contains the work of captain/t_2"));
+    }
+}

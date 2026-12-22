@@ -44,6 +44,8 @@ export const taskMethods = defineMethods('task', {
        * Its tree runs in a plain directory, without worktrees, branches, commits or PRs.
        */
       noRepo: z.boolean().optional(),
+      /** Top-level only (1.41.0): each direct subtask gets its own draft PR, the task itself none. */
+      prPerSubtask: z.boolean().optional(),
     }),
     result: z.object({ task: TaskSchema }),
     mutates: true,

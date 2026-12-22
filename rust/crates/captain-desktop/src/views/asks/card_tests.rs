@@ -64,14 +64,14 @@ fn permission_allows_on_a_double_key_denies_with_a_reason_and_routes_to_a_live_l
     assert_eq!(c.buttons[1].act, Act::Text(TextKind::Deny));
     // A reason is optional for a deny, required for an answer.
     assert_eq!(
-        submit("a_1", TextKind::Deny, "  不许 ").map(|c| c.call.params),
+        submit(&Data::default(), "a_1", TextKind::Deny, "  不许 ").map(|c| c.call.params),
         Some(json!({"id": "a_1", "decision": "deny", "message": "不许"}))
     );
     assert_eq!(
-        submit("a_1", TextKind::Deny, "").map(|c| c.call.params),
+        submit(&Data::default(), "a_1", TextKind::Deny, "").map(|c| c.call.params),
         Some(json!({"id": "a_1", "decision": "deny"}))
     );
-    assert_eq!(submit("a_1", TextKind::Answer, " "), None);
+    assert_eq!(submit(&Data::default(), "a_1", TextKind::Answer, " "), None);
 
     d.nodes[0].leader_run_id = Some("r_lead".into());
     d.runs.insert(
@@ -186,6 +186,42 @@ fn a_failed_check_is_accepted_with_the_daemon_s_words() {
     };
     assert_eq!(s.call.method, "ask.answer");
     assert_eq!(s.call.params, json!({"id": "a_2", "text": "Accept as is"}));
+}
+
+/// Mac mini 12/22: a failed check and its worker setting the task blocked gave two red cards.
+#[test]
+fn a_worker_that_stops_after_a_failed_check_shares_its_card() {
+    let stuck = ask(
+        "a_3",
+        Some("t_2"),
+        "stuck",
+        "Worker r_1 on \"子任务\" (t_2) set the task blocked: it could not finish it. Its last words:\n缺一个密钥。\nDecide: tell the worker how to go on.",
+    );
+    let d = data(vec![
+        ask(
+            "a_2",
+            Some("t_2"),
+            "verify_fail",
+            "Verification of \"子任务\" partial (1/2):\n页面打不开。\n- [pass] 能编译\n- [fail] 页面能打开：报错\nDetails: exit 1",
+        ),
+        stuck.clone(),
+    ]);
+    let cs = cards(&d);
+    assert_eq!((cs.len(), d.asks().count()), (1, 1));
+    let c = &cs[0];
+    assert_eq!((c.kind, keys(c).as_str()), (Kind::VerifyFail, "atx"));
+    assert!(c.body[1].starts_with("worker 也停下来了"), "{:?}", c.body);
+    assert_eq!(c.details, "worker 最后说：\n缺一个密钥。\n\nexit 1");
+    let close = Some(Call::new("ask.dismiss", json!({"id": "a_3"})));
+    for b in &c.buttons[1..] {
+        assert!(matches!(&b.act, Act::Call(s) if s.after == close), "{b:?}");
+    }
+    let sent = submit(&d, "a_2", TextKind::Answer, "用测试密钥");
+    assert_eq!(sent.and_then(|s| s.after), close);
+    // Without a failed check, or on another task, it has its own card.
+    assert_eq!(cards(&data(vec![stuck.clone()]))[0].kind, Kind::Blocked);
+    let other = ask("a_4", Some("t_1"), "verify_fail", "tests failed");
+    assert_eq!(cards(&data(vec![other, stuck])).len(), 2);
 }
 
 #[test]

@@ -17,12 +17,14 @@ use gpui_kit::{
 use super::body;
 use super::card::{self, Act, Card, Kind, Send, TextKind};
 use super::keys::{self, Press};
+use super::texts::Texts;
 use super::verdict;
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::views::captain::links;
 use crate::views::failed;
 use crate::{t, tf};
 
@@ -54,6 +56,7 @@ pub struct Cards {
     armed: Option<(String, char)>,
     /// Cards whose folded text is shown.
     unfolded: HashSet<String>,
+    texts: Texts,
     _subs: Vec<Subscription>,
 }
 
@@ -71,6 +74,7 @@ impl Cards {
             current: None,
             armed: None,
             unfolded: HashSet::new(),
+            texts: Texts::default(),
             _subs: subs,
         }
     }
@@ -247,6 +251,20 @@ impl Cards {
         .detach();
     }
 
+    /// A link in a card's text; the notice line says how it went when nothing shows it.
+    pub(super) fn open_link(url: &str, cx: &mut Context<Self>) {
+        let opened = links::open(url, cx);
+        cx.spawn(async move |this, cx| {
+            if let Some((text, tone)) = opened.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.notice = Some((text, tone == Tone::NeedsYou));
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     fn open_input(
         &mut self,
         ask_id: &str,
@@ -286,7 +304,8 @@ impl Cards {
         let Some(t) = self.typing.take() else {
             return;
         };
-        if let Some(send) = card::submit(&t.ask_id, t.kind, text) {
+        let send = card::submit(self.store.read(cx).data(), &t.ask_id, t.kind, text);
+        if let Some(send) = send {
             self.send(send, None, cx);
         }
         cx.notify();
@@ -297,8 +316,16 @@ impl Cards {
         cx.notify();
     }
 
-    /// One of a card's buttons; its key shows on hover, not in the label (Luke 12/21).
-    fn button(c: &Card, i: usize, b: &card::Button, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// One of a card's buttons; its key shows on hover, not in the label (Luke 12/21). Not while
+    /// the person types an answer under the card: the keys go to the box then, and the tip of the
+    /// button just pressed covered the box's placeholder (Mac mini 12/22).
+    fn button(
+        c: &Card,
+        i: usize,
+        b: &card::Button,
+        tips: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let id = &c.ask_id;
         let (card, act) = (c.clone(), b.act.clone());
         let key = b.key.to_ascii_uppercase();
@@ -325,32 +352,44 @@ impl Cards {
                 key.to_string(),
             )
         };
-        parts::with_keys(
-            SharedString::from(format!("ask-{id}-{i}-keys")),
-            parts::secondary(
-                SharedString::from(format!("ask-{id}-{i}")),
-                b.label.clone(),
-                cx,
-            )
-            .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
-                // The second half of a double click: the card it was meant for may be gone and the
-                // next one's button under the pointer.
-                if ev.click_count() > 1 {
-                    return;
-                }
-                this.act(&card, &act, window, cx);
-            })),
-            tip,
-            Kbd::label(cap),
+        let button = parts::secondary(
+            SharedString::from(format!("ask-{id}-{i}")),
+            b.label.clone(),
+            cx,
         )
+        .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+            // The second half of a double click: the card it was meant for may be gone and the
+            // next one's button under the pointer.
+            if ev.click_count() > 1 {
+                return;
+            }
+            this.act(&card, &act, window, cx);
+        }));
+        let keys = SharedString::from(format!("ask-{id}-{i}-keys"));
+        if tips {
+            parts::with_keys(keys, button, tip, Kbd::label(cap))
+        } else {
+            div().id(keys).flex_none().child(button)
+        }
     }
 
     /// `current` marks the card the keys act on, while the cards have the keys (`keys`).
+    /// A card's buttons, without key tips while the person types an answer under it.
+    fn buttons(&self, c: &Card, cx: &mut Context<Self>) -> Div {
+        let tips = self.typing.as_ref().is_none_or(|t| t.ask_id != c.ask_id);
+        let mut buttons = h_flex().flex_wrap().gap_2().pt_1();
+        for (i, b) in c.buttons.iter().enumerate() {
+            buttons = buttons.child(Self::button(c, i, b, tips, cx));
+        }
+        buttons
+    }
+
     fn card_element(
         &self,
         c: &Card,
         current: bool,
         keys: bool,
+        texts: &mut Texts,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = c.ask_id.clone();
@@ -371,10 +410,7 @@ impl Cards {
             }
             cx.notify();
         });
-        let mut buttons = h_flex().flex_wrap().gap_2().pt_1();
-        for (i, b) in c.buttons.iter().enumerate() {
-            buttons = buttons.child(Self::button(c, i, b, cx));
-        }
+        let buttons = self.buttons(c, cx);
         let typing = self.typing.as_ref().filter(|t| t.ask_id == id).map(|t| {
             h_flex()
                 .gap_2()
@@ -454,7 +490,7 @@ impl Cards {
                     .whitespace_normal()
                     .child(t)
             }))
-            .child(body::body(c, open, toggle, cx))
+            .child(body::body(c, open, toggle, texts, cx))
             .child(buttons)
             .children(typing)
             .into_any_element()
@@ -466,13 +502,22 @@ impl Render for Cards {
         let cards = self.cards(cx);
         let keys = self.focus.is_focused(window);
         let notice = self.notice.clone().map(|(text, err)| {
-            div()
-                .id("asks-notice")
-                .test_support()
-                .aria_label(SharedString::from(text.clone()))
-                .text_sm()
-                .text_color(if err { Tone::Caution } else { Tone::Muted }.hsla(cx))
-                .child(text)
+            parts::closable(
+                "asks-notice",
+                div()
+                    .id("asks-notice")
+                    .test_support()
+                    .aria_label(SharedString::from(text.clone()))
+                    .text_sm()
+                    .text_color(if err { Tone::Caution } else { Tone::Muted }.hsla(cx))
+                    .child(text),
+                err,
+                cx.listener(|this, _, _, cx| {
+                    this.notice = None;
+                    cx.notify();
+                }),
+                cx,
+            )
         });
         let empty = cards.is_empty();
         let at = self
@@ -480,11 +525,14 @@ impl Render for Cards {
             .as_deref()
             .and_then(|c| cards.iter().position(|x| x.ask_id == c))
             .unwrap_or(0);
+        let mut texts = std::mem::take(&mut self.texts);
         let elements: Vec<AnyElement> = cards
             .iter()
             .enumerate()
-            .map(|(i, c)| self.card_element(c, i == at, keys, cx))
+            .map(|(i, c)| self.card_element(c, i == at, keys, &mut texts, cx))
             .collect();
+        texts.sweep();
+        self.texts = texts;
         v_flex()
             .id("asks")
             .track_focus(&self.focus)

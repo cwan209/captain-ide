@@ -44,7 +44,7 @@ impl ShipTrees {
     /// change its task at all (`dispatch.rs`).
     pub async fn open_for_worker(&self, p: &Params) -> Result<Opened, CaptainError> {
         let task = self.store.query(|c| c.task_get(&p.id))?.task.task;
-        if task.parent_id.is_some() {
+        if task.parent_id.is_some() && !self.worktrees.is_pr_unit(&task)? {
             return Err(refuse(
                 format!(
                     "{} is a subtask: it has no PR of its own",
@@ -91,14 +91,14 @@ impl ShipTrees {
         p: &Params,
     ) -> Result<Opened, CaptainError> {
         let branch = branch_of(&task.id);
-        let default = self.worktrees.default_ref(repo_p).await;
-        let base = default.strip_prefix("refs/heads/").unwrap_or(&default);
         if has_no_origin(&self.worktrees, repo_p).await {
             return Err(refuse(
                 "this repository has no origin, so there is nowhere to open a PR",
                 "commit and hand the task over: Captain lands it on the default branch once it passes",
             ));
         }
+        let base = self.base_of(task, repo_p).await?;
+        let (stack, base) = (base.note(), base.branch.as_str());
         if !self.has_commits(repo_p, &branch, base).await {
             return Err(refuse(
                 format!("{branch} has no commits beyond {base}"),
@@ -126,6 +126,7 @@ impl ShipTrees {
                 Some(b) => b.clone(),
                 None => self.body(task)?,
             };
+            let body = format!("{stack}{body}");
             let new = NewPr {
                 branch: &branch,
                 base,

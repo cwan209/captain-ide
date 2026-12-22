@@ -57,6 +57,11 @@ fn every_named_language_has_a_grammar() {
             grammar.as_ref().is_some_and(LanguageConfig::has_grammar),
             "{path} → {name:?}: no grammar compiled in"
         );
+        // A grammar with an empty query is as grey as none (GraphQL, Mac mini 12/22).
+        assert!(
+            grammar.is_some_and(|g| !g.highlights.trim().is_empty()),
+            "{path} → {name:?}: no highlight query"
+        );
     }
 }
 
@@ -113,6 +118,23 @@ fn dockerfiles_and_xml_are_coloured() {
     assert!(got.contains(&"FROM") && got.contains(&"RUN"), "{got:?}");
     let got = coloured("xml", "<a b=\"c\"><!-- d --></a>");
     assert!(got.contains(&"a") && got.contains(&"b"), "{got:?}");
+}
+
+#[test]
+fn graphql_is_coloured() {
+    let got = coloured(
+        "graphql",
+        "# note\ntype Flag implements Node {\n  id: ID!\n  on(env: String = \"live\", n: Int = 3): Boolean @old\n}\n",
+    );
+    for want in [
+        "# note", "type", "Flag", "id", "ID", "env", "\"live\"", "3", "Boolean",
+    ] {
+        assert!(got.contains(&want), "{want:?} not coloured: {got:?}");
+    }
+    let got = coloured("graphql", "query Get { flag(id: 1, on: true) { name } }");
+    for want in ["query", "Get", "flag", "true", "name"] {
+        assert!(got.contains(&want), "{want:?} not coloured: {got:?}");
+    }
 }
 
 #[test]

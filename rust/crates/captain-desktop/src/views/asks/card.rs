@@ -181,6 +181,7 @@ pub fn card(d: &Data, a: &Ask) -> Card {
         Some(s) => said_buttons(d, a, s, node),
         None => buttons(d, a, kind, node),
     };
+    let stopped = d.stopped_after(a).filter(|_| kind == Kind::VerifyFail);
     let report = (kind == Kind::VerifyFail && said.is_none()).then(|| verdict::read(&a.body));
     let label = match (&said, &report) {
         (Some(s), _) => s.label,
@@ -189,9 +190,27 @@ pub fn card(d: &Data, a: &Ask) -> Card {
     };
     let shown = said
         .map(|s| vec![s.text])
-        .or_else(|| report.as_ref().map(|r| lead(r, a)))
+        .or_else(|| report.as_ref().map(|r| lead(r, a, stopped.is_some())))
         .unwrap_or_else(|| body(a, kind));
-    let report = report.unwrap_or_default();
+    let mut report = report.unwrap_or_default();
+    let mut buttons = buttons;
+    if let Some(s) = stopped {
+        let words = tf!(
+            "worker 最后说：\n{}",
+            "The worker's last words:\n{}",
+            wording::last_words(s)
+        );
+        report.details = if report.details.is_empty() {
+            words
+        } else {
+            format!("{words}\n\n{}", report.details)
+        };
+        for b in &mut buttons {
+            if let Act::Call(call) = &mut b.act {
+                closes_stopped(call, s);
+            }
+        }
+    }
     Card {
         ask_id: a.id.clone(),
         task_id: a.task_id.clone(),
@@ -222,6 +241,13 @@ fn allow_button(key: char, label: &'static str, params: serde_json::Value) -> Bu
     button(key, label, Act::Call(send(label, "ask.decide", params)))
 }
 
+/// Whatever settles a failed check settles the ask of its worker that stopped: left open, that
+/// one would come up as a new card.
+fn closes_stopped(send: &mut Send, stopped: &Ask) {
+    send.after
+        .get_or_insert_with(|| Call::new("ask.dismiss", json!({"id": stopped.id})));
+}
+
 /// The ask after `current` (`]`), wrapping to the first; the first when nothing is current.
 #[must_use]
 pub fn next(d: &Data, current: Option<&str>) -> Option<String> {
@@ -233,7 +259,19 @@ pub fn next(d: &Data, current: Option<&str>) -> Option<String> {
 
 /// The call for what was typed into a card's input; `None` when there is nothing to send.
 #[must_use]
-pub fn submit(ask_id: &str, kind: TextKind, text: &str) -> Option<Send> {
+pub fn submit(d: &Data, ask_id: &str, kind: TextKind, text: &str) -> Option<Send> {
+    let mut send = typed(ask_id, kind, text)?;
+    let stopped = d
+        .asks()
+        .find(|a| a.id == ask_id)
+        .and_then(|a| d.stopped_after(a));
+    if let Some(s) = stopped {
+        closes_stopped(&mut send, s);
+    }
+    Some(send)
+}
+
+fn typed(ask_id: &str, kind: TextKind, text: &str) -> Option<Send> {
     let text = text.trim();
     match kind {
         TextKind::Deny => {
@@ -279,7 +317,7 @@ fn path(d: &Data, n: &Node) -> Vec<String> {
 }
 
 /// What does not hold, and what the person can do about it.
-fn lead(r: &verdict::Report, a: &Ask) -> Vec<String> {
+fn lead(r: &verdict::Report, a: &Ask, stopped: bool) -> Vec<String> {
     let todo = match (r.unsure, accepts(a)) {
         (true, true) => t!(
             "没有哪条没过，只是查不了。要不要就这样接受，由你定。",
@@ -291,10 +329,18 @@ fn lead(r: &verdict::Report, a: &Ask) -> Vec<String> {
         ),
         (_, false) => t!("回答说要怎么改。", "Answer with what to change."),
     };
+    let todo = if stopped {
+        tf!(
+            "worker 也停下来了，它的话在证据里。{todo}",
+            "The worker stopped too; what it said is with the evidence. {todo}"
+        )
+    } else {
+        todo.to_owned()
+    };
     let todo = match &r.score {
         Some(s) if crate::ui::language::english() => format!("{s} {todo}"),
         Some(s) => format!("{s}{todo}"),
-        None => todo.to_owned(),
+        None => todo,
     };
     [r.lead.clone(), todo]
         .into_iter()

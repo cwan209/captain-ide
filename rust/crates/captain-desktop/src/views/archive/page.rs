@@ -227,13 +227,22 @@ impl Render for ArchivePage {
                 .child(t!("没有归档的任务", "No archived tasks"))
         });
         let notice = self.state.notice.clone().map(|(text, error)| {
-            div()
-                .id("archive-notice")
-                .test_support()
-                .aria_label(SharedString::from(text.clone()))
-                .text_sm()
-                .text_color(if error { Tone::Caution } else { Tone::Muted }.hsla(cx))
-                .child(text)
+            parts::closable(
+                "archive-notice",
+                div()
+                    .id("archive-notice")
+                    .test_support()
+                    .aria_label(SharedString::from(text.clone()))
+                    .text_sm()
+                    .text_color(if error { Tone::Caution } else { Tone::Muted }.hsla(cx))
+                    .child(text),
+                error,
+                cx.listener(|this, _, _, cx| {
+                    this.state.notice = None;
+                    cx.notify();
+                }),
+                cx,
+            )
         });
         v_flex()
             .id("archive")

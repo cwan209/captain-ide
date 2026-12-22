@@ -165,24 +165,27 @@ impl Worktrees {
         Ok(problems)
     }
 
+    /// The person's identity when git has one, else `-c` arguments for a plain Captain one: a merge
+    /// must not fail for want of user.name on a fresh machine.
+    pub(super) async fn ident(&self, cwd: &Path) -> Vec<String> {
+        let ident = self.raw(cwd, &["var", "GIT_COMMITTER_IDENT"]).await;
+        if ident.code == 0 {
+            return Vec::new();
+        }
+        [
+            "-c",
+            "user.name=Captain",
+            "-c",
+            "user.email=captain@localhost",
+        ]
+        .map(str::to_owned)
+        .to_vec()
+    }
+
     /// One `git merge --no-ff`; `None` when it merged, else the conflicting files and git's output
     /// (the merge is aborted).
     async fn merge_one(&self, cwd: &Path, branch: &str) -> Option<(Vec<String>, String)> {
-        // The person's identity when git has one, else a plain Captain one: the merge must not
-        // fail for want of user.name on a fresh machine.
-        let ident = self.raw(cwd, &["var", "GIT_COMMITTER_IDENT"]).await;
-        let mut args: Vec<String> = if ident.code == 0 {
-            vec![]
-        } else {
-            [
-                "-c",
-                "user.name=Captain",
-                "-c",
-                "user.email=captain@localhost",
-            ]
-            .map(str::to_owned)
-            .to_vec()
-        };
+        let mut args = self.ident(cwd).await;
         args.extend([
             "merge".into(),
             "--no-ff".into(),

@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use super::attach;
 use super::bubbles::{self, OnLink, Thinking};
 use super::chat::{self, Line, Sent, Who};
+use super::follow;
 use super::links::{self, Links};
 use super::mode::{self, Switch};
 use super::quote::{self, QuoteBar};
@@ -38,6 +39,8 @@ use crate::term::source::Source;
 use crate::ui::tone::Tone;
 use crate::ui::{open_path, parts};
 use crate::views::failed;
+
+mod notice;
 
 #[allow(missing_debug_implementations)] // holds entities
 pub struct CaptainPanel {
@@ -376,7 +379,7 @@ impl CaptainPanel {
                 let dy = ev.delta.pixel_delta(px(20.)).y;
                 if dy > px(0.) {
                     this.follow = false;
-                } else if this.scroll.offset().y <= -this.scroll.max_offset().y + px(40.) {
+                } else if follow::at_end(&this.scroll) {
                     this.follow = true;
                 }
                 cx.notify();
@@ -687,10 +690,7 @@ impl CaptainPanel {
 impl Render for CaptainPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_clock(cx);
-        if self.follow && !self.terminal {
-            // Each frame, with this frame's layout: Markdown grows after it first lays out.
-            self.scroll.scroll_to_bottom();
-        }
+        follow::each_frame(&self.scroll, &mut self.follow, !self.terminal);
         let d = self.store.read(cx).data();
         let t = title(d.captain.as_ref(), chat::reports_working(d));
         let held = trust::trust_ask(self.store.read(cx).data()).cloned();
@@ -725,16 +725,6 @@ impl Render for CaptainPanel {
         } else {
             self.chat_view(empty, cx)
         };
-        let notice = self.notice.clone().map(|(text, failed)| {
-            let tone = if failed { Tone::Caution } else { Tone::Muted };
-            div()
-                .id("captain-notice")
-                .test_support()
-                .aria_label(SharedString::from(text.clone()))
-                .text_sm()
-                .text_color(tone.hsla(cx))
-                .child(text)
-        });
         v_flex()
             .id("captain-panel")
             .size_full()
@@ -785,7 +775,7 @@ impl Render for CaptainPanel {
             .children(card)
             .child(body)
             .children(self.run_view(cx))
-            .children(notice)
+            .children(self.notice_line(cx))
             .child(self.input_view(cx))
     }
 }

@@ -9,19 +9,27 @@
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
-const TASK: &str = "captain://task/";
+use super::mention::links as links_in;
+
+pub(super) const TASK: &str = "captain://task/";
 
 /// `[title](captain://task/<id>)`, for any title.
 #[must_use]
 pub fn task_link(title: &str, id: &str) -> String {
+    link(title, &format!("{TASK}{id}"))
+}
+
+/// `[title](url)`, for any title.
+#[must_use]
+pub fn link(title: &str, url: &str) -> String {
     let mut text = String::with_capacity(title.len());
     for c in title.chars() {
         if matches!(c, '[' | ']' | '\\') {
             text.push('\\');
         }
-        text.push(if c == '\n' { ' ' } else { c });
+        text.push(if c.is_control() { ' ' } else { c });
     }
-    format!("[{text}]({TASK}{id})")
+    format!("[{text}]({url})")
 }
 
 /// The task id in a link's destination, as written: it may be the short form.
@@ -66,6 +74,8 @@ pub struct Known {
     prs: BTreeMap<(String, u64), String>,
     /// `ABC` → `https://site/browse/`.
     tickets: BTreeMap<String, String>,
+    /// The shape of each task's state, by its full id.
+    states: HashMap<String, &'static str>,
 }
 
 impl Known {
@@ -90,6 +100,32 @@ impl Known {
             .titles
             .sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.cmp(b)));
         known
+    }
+
+    /// Remembers how a task stands.
+    pub fn stands(&mut self, id: &str, shape: &'static str) {
+        self.states.insert(id.to_owned(), shape);
+    }
+
+    /// `line` with each task link led by its task's state: `[✓ Fix login](captain://task/…)`.
+    #[must_use]
+    pub fn with_states(&self, line: &str) -> String {
+        let mut out = String::with_capacity(line.len());
+        let mut done = 0;
+        for l in links_in(line) {
+            let shape = task_id(l.url)
+                .and_then(|id| full_id(id, self.ids.iter().map(String::as_str)))
+                .and_then(|id| self.states.get(id));
+            if let Some(shape) = shape {
+                let text = l.range.start + 1;
+                out.push_str(&line[done..text]);
+                out.push_str(shape);
+                out.push(' ');
+                done = text;
+            }
+        }
+        out.push_str(&line[done..]);
+        out
     }
 
     /// Remembers the addresses of pull requests and tickets in `text`.

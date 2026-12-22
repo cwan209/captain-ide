@@ -264,13 +264,22 @@ impl Render for TrialPage {
                 Notice::Info(t) => (t, Tone::Muted),
                 Notice::Error(t) => (t, Tone::Caution),
             };
-            div()
-                .id("trial-notice")
-                .test_support()
-                .aria_label(SharedString::from(text.clone()))
-                .text_sm()
-                .text_color(t.hsla(cx))
-                .child(text)
+            parts::closable(
+                "trial-notice",
+                div()
+                    .id("trial-notice")
+                    .test_support()
+                    .aria_label(SharedString::from(text.clone()))
+                    .text_sm()
+                    .text_color(t.hsla(cx))
+                    .child(text),
+                t == Tone::Caution,
+                cx.listener(|this, _, _, cx| {
+                    this.state.notice = None;
+                    cx.notify();
+                }),
+                cx,
+            )
         });
         let launch = s.launch.clone();
         let busy = s.busy;
