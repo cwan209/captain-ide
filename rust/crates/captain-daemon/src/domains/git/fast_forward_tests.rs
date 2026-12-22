@@ -172,8 +172,10 @@ async fn a_merge_that_takes_too_long_leaves_the_checkout_as_it_was() {
 async fn a_daemon_that_stops_ends_its_git_and_the_next_one_lands_the_work() {
     let w = plain();
     let wt = w.wt("60");
-    let half = tokio::time::timeout(Duration::from_millis(700), w.land(&wt)).await;
-    assert!(half.is_err());
+    tokio::select! {
+        out = w.land(&wt) => panic!("{out:?}"),
+        () = w.halfway() => {}
+    }
     w.filter_gone();
     assert_eq!(wt.cut_off(), std::slice::from_ref(&w.ws));
     w.wt("60").put_right(&w.ws).await.unwrap();
@@ -294,8 +296,11 @@ async fn preparing_that_takes_too_long_or_is_cut_off_changes_nothing() {
     w.is_as_before();
 
     let wt = w.wt("60");
-    let half = tokio::time::timeout(Duration::from_millis(900), w.land(&wt)).await;
-    assert!(half.is_err());
+    let begun = w.staged(&wt).join("m1.bin");
+    tokio::select! {
+        out = w.land(&wt) => panic!("{out:?}"),
+        () = w.written(&begun) => {}
+    }
     assert_eq!(wt.cut_off(), std::slice::from_ref(&w.ws));
     w.wt("60").put_right(&w.ws).await.unwrap();
     w.is_as_before();
