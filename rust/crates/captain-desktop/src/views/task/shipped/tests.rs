@@ -25,6 +25,11 @@ fn a_landing_without_a_pr_host_says_where_it_went() {
         "{text}"
     );
     assert_eq!(tone, Tone::Success);
+    // A landing after other work says so at its end.
+    let after = format!(
+        "{LANDED}. Other work had landed on main first: merged it into the branch, and the verify commands passed again (make)"
+    );
+    assert_eq!(read(&[note(&after)]).outcome, s.outcome);
     assert_eq!(branch.as_deref(), Some("captain/t_01a2"));
     assert!(s.prs.is_empty());
     let g = merge(Vec::new(), &s);
@@ -89,6 +94,7 @@ fn failures_need_the_person() {
     for n in [
         "Could not push captain/t_1 to origin: denied",
         "Pushed captain/t_1, but gh could not open a PR: no auth",
+        "There is no PR host, so Captain merges finished work into main itself, but main kept getting new commits while Captain was merging.",
         "There is no PR host, so Captain merges a finished tree into main itself, but /r has uncommitted changes.",
     ] {
         let (_, tone, _) = read(&[note(n)]).outcome.expect(n);

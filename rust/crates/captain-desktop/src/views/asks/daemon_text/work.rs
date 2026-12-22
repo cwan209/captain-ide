@@ -19,6 +19,12 @@ const PASSED: &str = " passed verification. ";
 const PUSH: &str = "Could not push ";
 const NO_PR: &str = ", but gh could not open a PR: ";
 const NO_HOST: &str = "There is no PR host, so Captain ";
+const ALSO_ADDS: &str = "that this work also adds: ";
+const SAME_LINES: &str = "that landed there first: conflicts in ";
+const TOGETHER: &str = "together with the other work that landed there first, `";
+const AGENT_TRIED: &str = " An agent already tried to fix it ";
+const KEPT: &str = " Nothing is lost: ";
+const OUTPUT: &str = "The command said:\n";
 const PR_CLOSED: &str = " was closed without merging; the task is blocked.";
 
 pub(super) fn work(b: &str) -> Option<Said> {
@@ -103,11 +109,7 @@ fn merge(b: &str) -> Option<Said> {
     };
     let files = what.trim().trim_end_matches('.');
     let why = match files.strip_prefix("conflicts in ") {
-        Some(list) => list
-            .split(", ")
-            .map(|f| format!("- {f}"))
-            .collect::<Vec<_>>()
-            .join("\n"),
+        Some(list) => bullets(list),
         None => reason(files.trim_start_matches("git said: ")),
     };
     let tried = if tried.is_empty() {
@@ -126,6 +128,11 @@ fn merge(b: &str) -> Option<Said> {
         ),
         Next::OpenTask,
     )
+}
+
+fn bullets(files: &str) -> String {
+    let lines: Vec<String> = files.split(", ").map(|f| format!("- {f}")).collect();
+    lines.join("\n")
 }
 
 /// The tree is done, by a pass or by the person accepting it, but its work did not leave Captain.
@@ -149,22 +156,42 @@ fn delivery(rest: &str) -> Option<Said> {
             .split_once("git -C ")
             .map(|(_, c)| format!("\ngit -C {c}"))
             .unwrap_or_default();
-        if why.contains("has uncommitted changes") {
+        // "the work is on the branch …" comes after what went wrong.
+        let what = why.split_once(KEPT).map_or(why, |(w, _)| w);
+        // First: what the command printed may hold any of the other markers.
+        if let Some(command) = between(why, TOGETHER, "` fails.") {
+            let output = why.split_once(OUTPUT).map_or("", |(_, o)| o.trim());
             tf!(
-                "任务做完了，但仓库里有没提交的改动，Captain 没敢合并。先提交或 stash，再运行：{by_hand}",
-                "The work is done, but the repository has uncommitted changes, so Captain did not merge it. Commit or stash them, then run:{by_hand}"
+                "任务做完了，单独检查也通过，但和先合入主分支的改动放在一起后，`{command}` 不通过，所以没有合入。重新打开任务，写清楚怎么处理。\n```\n{output}\n```",
+                "The work is done and passed on its own, but together with what landed first `{command}` fails, so it is not merged. Reopen the task and say what to do.\n```\n{output}\n```"
             )
-        } else if why.contains("is on ") {
+        } else if what.contains("has uncommitted changes") {
+            tf!(
+                "任务做完了，但仓库里有你没提交的改动，Captain 不会碰它们，所以没有合并。先提交或 stash，再运行：{by_hand}",
+                "The work is done, but the repository has uncommitted changes, which Captain never touches, so it is not merged. Commit or stash them, then run:{by_hand}"
+            )
+        } else if what.contains("is on ") {
             tf!(
                 "任务做完了，但仓库现在不在主分支上，Captain 没有合并。可以自己运行：{by_hand}",
                 "The work is done, but the repository is not on its main branch, so Captain did not merge it. To merge it yourself, run:{by_hand}"
             )
-        } else {
-            t!(
-                "任务做完了，但主分支在这期间往前走了，不能直接合并。需要你自己把任务的分支合进去。",
-                "The work is done, but the main branch has moved on since, so it cannot be merged directly. Merge the task's branch yourself."
+        } else if let Some(files) = between(why, ALSO_ADDS, ". Move them away") {
+            tf!(
+                "任务做完了，但仓库目录里有些没进 git 的文件，和任务新加的文件重名：{files}。先把它们移走，再运行：{by_hand}",
+                "The work is done, but the repository has files that are not in git and that the work also adds: {files}. Move them away, then run:{by_hand}"
             )
-            .to_owned()
+        } else if let Some(files) = between(why, SAME_LINES, KEPT) {
+            let files = files.split_once(AGENT_TRIED).map_or(files, |(f, _)| f);
+            let files = bullets(files.trim_end_matches('.'));
+            tf!(
+                "任务做完了，但它和先合入主分支的另一个任务改了同样的地方：\n{files}\nagent 没能解决。重新打开任务，写清楚保留哪边；或者自己合并：{by_hand}",
+                "The work is done, but another task that landed first changed the same lines:\n{files}\nAn agent could not settle it. Reopen the task and say which side to keep, or merge it yourself:{by_hand}"
+            )
+        } else {
+            tf!(
+                "任务做完了，但主分支在这期间往前走了，Captain 没能把两边合到一起。代码还在任务的分支上，可以自己合并：{by_hand}",
+                "The work is done, but the main branch has moved on since and Captain could not combine the two. The work is still on the task's branch; to merge it yourself, run:{by_hand}"
+            )
         }
     };
     some(t!("没能交付", "Not delivered"), text, Next::OpenTask)
