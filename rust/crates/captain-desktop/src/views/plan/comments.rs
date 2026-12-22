@@ -5,12 +5,13 @@
 
 use std::rc::Rc;
 
-use gpui_kit::component::input::Input;
+use captain_client::CallOptions;
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{AnyElement, Context, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
-use super::actions::{comment, comment_node, reply, send_back, toggle_resolved};
+use super::actions::{Action, comment, comment_node, reply, send_back, toggle_resolved};
 use super::anchor::quote_at;
 use super::model::{Card, cards};
 use super::page::PlanPage;
@@ -42,6 +43,9 @@ impl PlanPage {
     /// A box's text went in: a comment on the selection, a reply, a node comment or a
     /// send-back note.
     pub(super) fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sending.is_some() {
+            return;
+        }
         let in_pop = matches!(self.drafting, Draft::Comment | Draft::Reply(_));
         let input = if in_pop {
             self.pop_input.clone()
@@ -89,27 +93,70 @@ impl PlanPage {
         };
         match action {
             Err(why) => self.notice = Some((why.to_owned(), true)),
-            Ok(a) => {
-                self.run(a, cx);
-                if let Draft::SendBack(ask) = &self.drafting {
-                    // Answered: a second ⌘↵ before the page reads that must not approve the plan
-                    // just sent back. A refusal reads the page again.
-                    self.data.reviews.retain(|r| r.id != *ask);
-                }
-                input.update(cx, |s, cx| s.set_value("", window, cx));
-                if matches!(self.drafting, Draft::Reply(_)) {
-                    // The thread stays open: Captain's answer lands under the reply.
-                } else {
-                    self.close_pop(window, cx);
-                    self.pending = None;
-                    self.drafting = Draft::Comment;
-                    gpui_kit::base::TextSelection::clear(window, cx);
-                    // The box that had focus is gone: ⌘↵ must still reach the page (#591).
-                    window.focus(&self.focus, cx);
-                }
-            }
+            Ok(a) => self.send_text(a, &input, text, window, cx),
         }
         cx.notify();
+    }
+
+    /// Sends what a box holds. The box keeps it until the daemon took it: with the daemon gone the
+    /// words were lost (exploratory test 12/22).
+    fn send_text(
+        &mut self,
+        a: Action,
+        input: &Entity<InputState>,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sending = Some(self.drafting.clone());
+        let opts = CallOptions {
+            confirmed: a.call.confirmed,
+            ..CallOptions::default()
+        };
+        let reply = self
+            .store
+            .read(cx)
+            .call(a.call.method, &a.call.params, &opts, cx);
+        let input = input.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let r = reply.await;
+            let _ = this.update_in(cx, |p, window, cx| {
+                if let (Some(draft), true) = (p.sending.take(), r.is_ok()) {
+                    p.sent(&draft, &input, &text, window, cx);
+                }
+                p.ran(&a, &r, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// `text` went out of `input`: empties it, and closes the box if it is still the one open.
+    fn sent(
+        &mut self,
+        draft: &Draft,
+        input: &Entity<InputState>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Draft::SendBack(ask) = draft {
+            // Answered: a ⌘↵ before the page reads that must not approve the plan just sent back.
+            self.data.reviews.retain(|r| r.id != *ask);
+        }
+        // Words typed since are the next message.
+        if input.read(cx).value().as_ref() != text {
+            return;
+        }
+        input.update(cx, |s, cx| s.set_value("", window, cx));
+        // After a reply the thread stays open: Captain's answer lands under it.
+        if self.drafting == *draft && !matches!(draft, Draft::Reply(_)) {
+            self.close_pop(window, cx);
+            self.pending = None;
+            self.drafting = Draft::Comment;
+            gpui_kit::base::TextSelection::clear(window, cx);
+            // The box that had focus is gone: ⌘↵ must still reach the page (#591).
+            window.focus(&self.focus, cx);
+        }
     }
 
     pub(super) fn start(&mut self, d: Draft, window: &mut Window, cx: &mut Context<Self>) {

@@ -141,6 +141,9 @@ impl TrialPage {
             cx.spawn(async move |this, cx| {
                 let result = task.await;
                 let _ = this.update(cx, |page, cx| {
+                    if let (Err(_), Req::Pick { variant, .. }) = (&result, &req) {
+                        page.picking.get_or_insert(*variant);
+                    }
                     let next = page.state.reply(&req, result);
                     page.sync_diff(cx);
                     page.send(next, cx);
@@ -164,15 +167,15 @@ impl TrialPage {
         self.send(reqs, cx);
     }
 
-    pub(super) fn confirm_pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn confirm_pick(&mut self, cx: &mut Context<Self>) {
         let Some(v) = self.picking else {
             return;
         };
         let reason = self.reason.read(cx).value().to_string();
         match self.state.pick(v, &reason) {
             Ok(req) => {
+                // The reason stays in its box: a pick that fails opens it again.
                 self.picking = None;
-                self.reason.update(cx, |i, cx| i.set_value("", window, cx));
                 self.send(vec![req], cx);
             }
             Err(e) => {
