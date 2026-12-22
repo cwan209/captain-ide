@@ -7,6 +7,7 @@ use captain_core::{CleanupItemKind, CleanupJob};
 use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::json;
 
+use super::super::cmd::git_ok_untrimmed;
 use super::pin::refs;
 use super::state::{is_build_junk, plain_files};
 use super::{
@@ -35,13 +36,12 @@ impl Worktrees {
             return Ok(Vec::new());
         }
         let mut args = self.no_filters(path).await;
-        args.extend(["status", "--porcelain=v1", "--untracked-files=all"].map(str::to_owned));
-        let out = self.g(path, &refs(&args)).await?;
-        Ok(out
-            .lines()
-            .filter(|l| !(l.starts_with("?? ") && is_build_junk(l.get(3..).unwrap_or(""))))
-            .map(|l| l.get(3..).unwrap_or("").to_owned())
-            .collect())
+        args.extend(["status", "--porcelain=v1", "-z", "--untracked-files=all"].map(str::to_owned));
+        // As git wrote it: the first line can start with a space (` M README.md`), and `-z` keeps
+        // names with spaces or Chinese readable instead of quoting them.
+        let (args, opts) = (refs(&args), self.git_options(path));
+        let out = Box::pin(git_ok_untrimmed(path, &args, &opts)).await?;
+        Ok(status_files(&out))
     }
 
     pub async fn inspect(&self, task_ref: &str) -> Result<SubtreeWorktrees, CaptainError> {
@@ -356,4 +356,23 @@ fn remove_all(path: &Path) -> Result<(), CaptainError> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(internal(format!("rm {}: {e}", path.display()))),
     }
+}
+
+/// The files `git status --porcelain=v1 -z` names, build junk left out. A renamed or copied file
+/// is one entry followed by its old name.
+fn status_files(out: &str) -> Vec<String> {
+    let mut files = Vec::new();
+    let mut entries = out.split('\0');
+    while let Some(e) = entries.next() {
+        let (Some(state), Some(file)) = (e.get(..2), e.get(3..)) else {
+            continue;
+        };
+        if state.contains(['R', 'C']) {
+            entries.next();
+        }
+        if !(state == "??" && is_build_junk(file)) {
+            files.push(file.to_owned());
+        }
+    }
+    files
 }

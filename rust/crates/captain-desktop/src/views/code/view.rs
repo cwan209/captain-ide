@@ -17,7 +17,7 @@ use serde_json::Value;
 use super::editor_line::{line_in_view, new_line_for_old};
 use super::grammars;
 use super::model::{Body, ReadResult, Row, diff_call, parse, read_call};
-use super::state::CodeState;
+use super::state::{CodeState, STALE};
 use super::tree::language;
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
@@ -69,6 +69,8 @@ pub struct CodeView {
     built: Vec<Built>,
     /// A patch is being fetched ahead.
     prefetching: bool,
+    /// The list will be asked for again shortly.
+    later: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -101,6 +103,7 @@ impl CodeView {
             selected: None,
             built: Vec::new(),
             prefetching: false,
+            later: false,
             _subs: subs,
         };
         this.refresh(false, cx);
@@ -139,10 +142,22 @@ impl CodeView {
     }
 
     /// `force`: the person clicked; files can change outside Captain (a commit, a file added
-    /// by hand) without any task event, so the list is asked again then (#684).
-    fn refresh(&mut self, force: bool, cx: &mut Context<Self>) {
+    /// by hand) without any task event, so the list is asked again then (#684),
+    /// or opened the tab. Otherwise a list asked for a moment ago is asked again once it is
+    /// [`STALE`], so the last of several quick events is never missed.
+    pub fn refresh(&mut self, force: bool, cx: &mut Context<Self>) {
         let now = Instant::now();
         if !force && !self.state.wants_diff(&self.task_id, now) {
+            if !std::mem::replace(&mut self.later, true) {
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(STALE).await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.later = false;
+                        this.refresh(true, cx);
+                    });
+                })
+                .detach();
+            }
             return;
         }
         self.state.asked(&self.task_id, now);
