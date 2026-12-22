@@ -39,6 +39,7 @@ impl Verify {
                     runs: Vec::new(),
                     before: Some(before.clone()),
                     since: Some(since),
+                    by: None,
                 },
             );
             let seq = me.log_head();

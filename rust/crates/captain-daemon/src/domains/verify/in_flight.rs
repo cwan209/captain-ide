@@ -31,6 +31,9 @@ pub struct Saved {
     /// check. None in a file an older daemon wrote.
     #[serde(default)]
     pub since: Option<i64>,
+    /// Who asked for it, for a plan check (`plans/check/restart.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
 }
 
 #[derive(Debug)]
@@ -160,6 +163,7 @@ mod tests {
                 runs: vec![],
                 before: Some("abc".into()),
                 since: Some(7),
+                by: None,
             },
         );
         f.add_run("t1", 3, "r_1");

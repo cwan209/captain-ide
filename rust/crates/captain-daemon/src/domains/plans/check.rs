@@ -19,6 +19,8 @@ use captain_core::{
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
 
+mod restart;
+
 pub use super::check_text::checker_brief;
 use super::check_text::{checked_quote, count, findings_hint, open_findings, retry_note};
 use super::reshape::{RESHAPE_LABEL, ReshapeInput, what};
@@ -29,6 +31,7 @@ use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::git::Worktrees;
 use crate::domains::git::worktrees::TaskPlace;
 use crate::domains::tasks::input::check_model;
+use crate::domains::verify::in_flight::InFlightFile;
 use crate::domains::verify::verifier_model;
 use crate::run_control::{RunChanged, StartRunRequest, StopOptions, git_writes, short_id};
 use crate::runtime::Runtime;
@@ -141,6 +144,8 @@ pub struct PlanCheck {
     reviews: Arc<PlanReviews>,
     on_submit: bool,
     state: Mutex<State>,
+    /// Checks not finished yet, for the next daemon (`restart.rs`).
+    saved: InFlightFile,
 }
 
 impl PlanCheck {
@@ -152,6 +157,7 @@ impl PlanCheck {
         reviews: Arc<PlanReviews>,
     ) -> Arc<Self> {
         let on_submit = rt.config.flag("CAPTAIN_PLAN_CHECK_ON_SUBMIT");
+        let saved = InFlightFile::named(&rt.config.home, "plan-check-in-flight.json");
         Arc::new(Self {
             rt,
             store,
@@ -159,6 +165,7 @@ impl PlanCheck {
             reviews,
             on_submit,
             state: Mutex::new(State::default()),
+            saved,
         })
     }
 
@@ -267,6 +274,7 @@ impl PlanCheck {
         self.lock().starting.remove(&task.task.id);
         let (run, check) = started?;
         let used = check.model.clone();
+        self.save(&check);
         self.lock().by_run.insert(run.id.clone(), check);
         self.note(
             &task.task.id,
@@ -449,6 +457,10 @@ impl PlanCheck {
         if run.state != RunState::Idle && !run.state.is_terminal() {
             return;
         }
+        // The daemon is stopping and takes the checker with it: the next one starts it again.
+        if self.rt.shutdown.is_cancelled() {
+            return;
+        }
         let Some(check) = self.lock().by_run.remove(&run.id) else {
             return;
         };
@@ -484,15 +496,15 @@ impl PlanCheck {
             req.purpose = Some(RunPurpose::PlanCheck);
             req.cwd = Some(run.cwd.clone());
             req.policy = Some(checker_policy());
-            let again = self.rt.run_control().start_run(req, "system").await?;
-            self.lock().by_run.insert(
-                again.id.clone(),
-                Check {
-                    run_id: again.id,
-                    retried: true,
-                    ..check
-                },
-            );
+            let started = self.rt.run_control().start_run(req, "system").await;
+            let again = started.inspect_err(|_| self.saved.forget(&check.task_id))?;
+            let check = Check {
+                run_id: again.id.clone(),
+                retried: true,
+                ..check
+            };
+            self.save(&check);
+            self.lock().by_run.insert(again.id, check);
             return Ok(());
         }
         self.finish(
@@ -512,6 +524,8 @@ impl PlanCheck {
         if check.reshape {
             return;
         }
+        self.saved.forget(&check.task_id);
+        let requester = self.requester_now(&check.requester);
         // The dock drops ids from system lines: the title is what a person reads there.
         let title = self
             .store
@@ -519,7 +533,7 @@ impl PlanCheck {
             .map(|t| t.task.task.title)
             .unwrap_or_default();
         let head = format!("Plan check of \"{title}\" ({}): {text}", check.task_id);
-        let from_run = check.requester.strip_prefix("run:");
+        let from_run = requester.strip_prefix("run:");
         // The draft's leader writes its plan (Luke 12/21): it acts on the findings as Captain
         // does on its own drafts.
         let planner = self
@@ -530,9 +544,9 @@ impl PlanCheck {
         let own = (from_run.is_none() || by_planner) && self.captain_draft(&check.task_id);
         let hint = findings_hint(&check.task_id);
         let rc = Arc::clone(&self.rt);
-        if check.requester == "captain" || own {
+        if requester == "captain" || own {
             let message = if own {
-                let who = if check.requester == "captain" || by_planner {
+                let who = if requester == "captain" || by_planner {
                     ""
                 } else {
                     "The person ran this check on your draft. "
@@ -556,7 +570,7 @@ impl PlanCheck {
             });
             return;
         }
-        let Some(to) = check.requester.strip_prefix("run:").map(str::to_owned) else {
+        let Some(to) = requester.strip_prefix("run:").map(str::to_owned) else {
             return;
         };
         let message = format!("[captain] {head}\n{hint} Nothing in the tree was changed.");
@@ -634,6 +648,11 @@ fn check_of<'a>(st: &'a State, run_id: &str) -> Result<&'a Check, CaptainError> 
 /// against the person's words (#256), so their words come first.
 fn own_draft_steps(check: &Check, who: &str) -> String {
     let root = &check.task_id;
+    if check.findings == 0 && !check.done {
+        return format!(
+            "{who}The check did not finish, so having no findings does not mean the plan is fine. Tell the person that."
+        );
+    }
     if check.findings == 0 {
         return format!("{who}No findings: nothing to change, and no need to reply.");
     }
@@ -709,6 +728,10 @@ impl Domain for PlanCheck {
             .bus
             .on(move |RunChanged(run): &RunChanged| me.on_run_changed(run));
         self.lock().sub = Some(sub);
+        let pending = self.saved.load();
+        if !pending.is_empty() {
+            tokio::spawn(Arc::clone(&self).check_again(pending));
+        }
         Box::pin(async { Ok(()) })
     }
 
