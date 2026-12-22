@@ -9,6 +9,8 @@
 
 mod access;
 mod runs;
+mod standing;
+mod undelivered;
 mod unfinished;
 mod work;
 
@@ -33,6 +35,10 @@ pub enum Next {
     YesNo,
     /// An allow or a deny, which the card has anyway.
     Decide,
+    /// Captain waits until the card is closed.
+    GoOn,
+    /// Sign in there.
+    Connectors,
     /// Only the agent's terminal can answer it.
     Terminal,
 }
@@ -63,7 +69,9 @@ pub fn said(a: &Ask) -> Option<Said> {
     if a.kind == "permission" {
         return runs::waits_in_terminal(b).or_else(|| access::permission(a));
     }
-    work::work(b)
+    // First: some start like the shapes in `work`.
+    standing::standing(b)
+        .or_else(|| work::work(b))
         .or_else(|| runs::runs(b))
         .or_else(|| access::yes_or_no(b))
 }
