@@ -9,6 +9,7 @@
 
 mod access;
 mod runs;
+mod unfinished;
 mod work;
 
 pub use work::{RETRY, command};
