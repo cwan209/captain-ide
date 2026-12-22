@@ -293,6 +293,22 @@ mod tests {
         );
     }
 
+    /// Mac mini 12/22: three criteria came back as four or five.
+    #[tokio::test]
+    async fn the_brief_says_how_many_criteria_a_plain_list_holds() {
+        let h = Harness::new(true).await;
+        let p = json!({"title": "t", "brief": "b", "acceptance": "1. builds\n2. tests pass"});
+        let t = h.ok("task.create", p).await["task"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(brief(&h, &t).contains("lists 2 acceptance criteria: --total is 2. "));
+        let typed = format!("{TYPED_MARK} worker r_1 (message): also add --json");
+        h.ok("task.log", json!({"id": t, "kind": "note", "text": typed}))
+            .await;
+        assert!(brief(&h, &t).contains("--total is 2, plus one for each"));
+    }
+
     /// Bench 12/21: a verifier with no network could not install ruff, counted line widths by
     /// hand and returned partial.
     #[tokio::test]

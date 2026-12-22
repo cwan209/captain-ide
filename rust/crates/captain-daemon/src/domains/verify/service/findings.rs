@@ -14,6 +14,26 @@ pub(super) const SHAPE: &str = "The person reads the summary on a small card, so
 Details: <what shows it: commands, files, output; notes>\n\n\
 One `- [...]` line for every criterion; the paths, numbers and reasoning go under Details, once. Do not repeat the task's title or the score. When every criterion holds and there is nothing to remark, the whole summary is: all N criteria hold. Pass it in single quotes, with ’ for an apostrophe, so line breaks and backticks stay as they are.";
 
+/// How many criteria the acceptance text lists, when it is nothing but numbered or dashed
+/// items (and the lines that continue them). A verifier split three criteria into
+/// four or five (Mac mini 12/22), and the score on the card was out of the wrong total.
+pub(super) fn listed(acceptance: &str) -> Option<usize> {
+    let item = |l: &str| {
+        let l = l.trim_start_matches(['-', '*', '•']);
+        let n = l.trim_start_matches(|c: char| c.is_ascii_digit());
+        l.starts_with(' ') || (n.len() < l.len() && n.starts_with(['.', ')', '、']))
+    };
+    let lines: Vec<&str> = acceptance
+        .lines()
+        .map(str::trim_end)
+        .filter(|l| !l.trim().is_empty())
+        .collect();
+    let top = lines.iter().filter(|l| !l.starts_with([' ', '\t']));
+    let items = top.clone().filter(|l| item(l)).count();
+    // Prose, or a list under headings: the verifier reads those itself.
+    (items > 1 && items == top.count()).then_some(items)
+}
+
 /// A criterion nobody could check is not a pass, and not the work's failure either.
 pub(super) const UNCHECKED: &str = "[unchecked] is only for a criterion that neither a check nor reading the work and its evidence can settle. It does not count as met, so the result is partial, and the person decides.";
 
@@ -56,6 +76,23 @@ mod tests {
             "result": result, "summary": summary, "passed": passed, "total": 2, "createdAt": "a"
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn a_plain_list_is_counted_and_anything_else_is_left_to_the_verifier() {
+        assert_eq!(
+            listed("1. builds\n2. tests pass\n   on Linux\n3) docs"),
+            Some(3)
+        );
+        assert_eq!(
+            listed("- builds\n  - with no warning\n\n- tests pass"),
+            Some(2)
+        );
+        assert_eq!(listed("1、能编译\n2、测试通过"), Some(2));
+        assert_eq!(listed("It builds and the tests pass."), None);
+        assert_eq!(listed("Backend:\n- builds\n- tests pass"), None);
+        assert_eq!(listed("3 files changed\n- builds"), None);
+        assert_eq!(listed(""), None);
     }
 
     #[test]
