@@ -30,6 +30,7 @@ use crate::views::task::forms_view::Send;
 use crate::views::task::leftovers::{self, Left};
 use crate::views::task::leftovers_view;
 use crate::views::task::menu::calls::Call;
+use crate::views::task::{still_ships, still_ships_view};
 use crate::{t, tf};
 
 pub struct ArchivePage {
@@ -133,6 +134,7 @@ impl ArchivePage {
             ),
         };
         let task = nav::store(cx).read(cx).call(method, &params, &opts, cx);
+        let sent = Call::new(method, params, "");
         let window = window.window_handle();
         cx.spawn(async move |this, cx| {
             let res = task.await;
@@ -145,6 +147,11 @@ impl ArchivePage {
                 });
                 return;
             }
+            // A dry run may say it too; nothing is deleted yet then.
+            let ships = match (&act, &res) {
+                (Act::Delete(_) | Act::Discard(_), Ok(v)) => still_ships::of(v),
+                _ => None,
+            };
             let _ = this.update(cx, |p, cx| {
                 // After a failure nothing changed here, and a reload that fails too would replace
                 // why this one did (Mac mini: "Loading archive failed" after a restore).
@@ -169,6 +176,11 @@ impl ArchivePage {
                 }
                 cx.notify();
             });
+            if let Some(ships) = ships {
+                let _ = cx.update_window(window, |_, window, cx| {
+                    still_ships_view::open(&ships, &sent, window, cx);
+                });
+            }
         })
         .detach();
     }
