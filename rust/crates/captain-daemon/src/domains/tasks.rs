@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use captain_core::domains::comments::{ReplyParams, ThreadIdParams};
-use captain_core::domains::plans::SetProseParams;
+use captain_core::domains::plans::{SetPartsParams, SetProseParams};
 use captain_core::domains::tasks::{
     AddDepParams, ApproveParams, DeleteParams, HistoryParams, LogParams, TaskTreeParams,
     UpdateParams,
@@ -698,6 +698,7 @@ impl Domain for Tasks {
             me.store.query(|c| c.plan_get(&p.id))
         })?;
         sync_cmd!(reg, self, "plan.setProse", SetProseParams, plan_set_prose);
+        sync_cmd!(reg, self, "plan.setParts", SetPartsParams, plan_set_parts);
         let me = Arc::clone(&self);
         reg.sync("plan.pick", move |p: ApproveParams, call: &Call| {
             me.refuse_own(call, &p.id, true)?;

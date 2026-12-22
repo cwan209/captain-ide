@@ -1,5 +1,5 @@
 {
-  "protocol": "1.42.0",
+  "protocol": "1.44.0",
   "methods": {
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
@@ -467,6 +467,13 @@
       "summary": "Pick one plan option: its subtasks move up under the planned task, the other options are archived (still readable).",
       "examples": [
         "capi plan pick t_8b2e --expect-version 0"
+      ],
+      "hidden": false
+    },
+    "plan.setParts": {
+      "summary": "Write the plan in parts: goal, decisions (each with its reason and the alternative), risks. Replaces the prose, which is made from them. Tasks stay in the tree and questions are asks.",
+      "examples": [
+        "capi plan write t_7f3a --parts-file plan.json --expect-version 0"
       ],
       "hidden": false
     },

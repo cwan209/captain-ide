@@ -1,0 +1,80 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+//! A plan in parts (protocol 1.44): kept as parts, readable as prose, commentable on its words.
+
+use captain_core::domains::comments::AddCommentParams;
+use captain_core::domains::plans::{SetPartsParams, SetProseParams};
+use captain_core::domains::tasks::TaskCreateParams;
+use captain_core::{CommentField, Core, Ctx};
+use serde_json::json;
+
+fn ctx() -> Ctx {
+    Ctx::new("user", "2026-12-22T12:00:00.000Z")
+}
+
+fn task(core: &mut Core) -> String {
+    let p = TaskCreateParams {
+        title: "t".into(),
+        ..TaskCreateParams::default()
+    };
+    core.task_create(&ctx(), &p).unwrap().result.task.id
+}
+
+fn parts(id: &str, version: i64) -> SetPartsParams {
+    serde_json::from_value(json!({
+        "id": id,
+        "expectVersion": version,
+        "parts": {
+            "goal": "Retry what is safe",
+            "decisions": [{
+                "choice": "Python", "why": "quick", "alternative": "Rust",
+                "snippet": {"lang": "py", "code": "if not ok:\n    return f()"}
+            }]
+        }
+    }))
+    .unwrap()
+}
+
+#[test]
+fn parts_are_kept_and_their_words_can_be_commented_on() {
+    let mut core = Core::open_in_memory().unwrap();
+    let id = task(&mut core);
+    let plan = core
+        .plan_set_parts(&ctx(), &parts(&id, 0))
+        .unwrap()
+        .result
+        .plan;
+    assert_eq!(plan.version, 1);
+    let view = core.plan_get(&id).unwrap();
+    assert_eq!(view.plan.as_ref(), Some(&plan));
+    assert_eq!(plan.parts.unwrap().decisions[0].choice, "Python");
+    assert!(view.markdown.contains("## Plan\n\nRetry what is safe\n"));
+
+    let c: AddCommentParams = serde_json::from_value(json!({
+        "taskId": id, "field": CommentField::PlanProse,
+        "quote": "if not ok:\n    return f()", "body": "log it too"
+    }))
+    .unwrap();
+    let thread = core.comment_add(&ctx(), &c).unwrap().result.thread;
+    assert!(thread.anchor.is_some(), "found in the code of a decision");
+
+    assert_eq!(core.check_state().unwrap().replay, Vec::<String>::new());
+
+    let stale = core.plan_set_parts(&ctx(), &parts(&id, 0)).unwrap_err();
+    assert_eq!(stale.body.code.as_str(), "conflict");
+}
+
+#[test]
+fn prose_replaces_the_parts() {
+    let mut core = Core::open_in_memory().unwrap();
+    let id = task(&mut core);
+    core.plan_set_parts(&ctx(), &parts(&id, 0)).unwrap();
+    let p = SetProseParams {
+        id: id.clone(),
+        prose: "by hand".into(),
+        expect_version: 1,
+    };
+    core.plan_set_prose(&ctx(), &p).unwrap();
+    let plan = core.plan_get(&id).unwrap().plan.unwrap();
+    assert_eq!((plan.prose.as_str(), plan.parts), ("by hand", None));
+    assert_eq!(core.check_state().unwrap().replay, Vec::<String>::new());
+}
