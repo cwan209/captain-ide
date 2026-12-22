@@ -1,0 +1,265 @@
+//! No key approves the plan while the person types or has words they did not send.
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use gpui_kit::component::input::InputState;
+use gpui_kit::test::{TestEventExt as _, TestInput, TestWindowExt as _};
+use gpui_kit::{
+    App, AppContext as _, Bounds, ElementInputHandler, Entity, Focusable as _, TestAppContext,
+    Window, WindowHandle, base::Root,
+};
+
+use super::page::PlanPage;
+use super::page_tests::{calls, open, plan};
+use super::popover::Pop;
+use crate::store::Store;
+use crate::store::model::{Ask, Data, Node};
+
+const SEND: &str = if cfg!(target_os = "macos") {
+    "cmd-enter"
+} else {
+    "ctrl-enter"
+};
+
+struct Page {
+    handle: WindowHandle<Root>,
+    view: Entity<PlanPage>,
+    store: Entity<Store>,
+}
+
+impl Page {
+    fn new(cx: &mut TestAppContext) -> Self {
+        let (handle, view, store) = open(cx);
+        Self {
+            handle,
+            view,
+            store,
+        }
+    }
+
+    fn window(&self, cx: &mut TestAppContext, f: impl FnOnce(&mut Window, &mut App)) {
+        cx.update_window(self.handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            f(window, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+
+    fn press(&self, cx: &mut TestAppContext, key: &str) {
+        self.window(cx, |w, cx| w.press(key, cx));
+    }
+
+    /// Clicks the page's plain text, so no box has the keyboard.
+    fn leave_box(&self, cx: &mut TestAppContext) {
+        self.window(cx, |w, cx| {
+            let focus = self.view.read(cx).focus_handle();
+            w.focus(&focus, cx);
+        });
+    }
+
+    fn approved(&self, cx: &mut TestAppContext) -> usize {
+        calls(cx, &self.store, "plan.approve").len()
+    }
+
+    fn notice(&self, cx: &mut TestAppContext) -> String {
+        let mut said = String::new();
+        self.window(cx, |w, _| {
+            said = w
+                .try_find("plan-notice")
+                .and_then(|n| n.label().map(str::to_owned))
+                .unwrap_or_default();
+        });
+        said
+    }
+
+    fn open_comment(&self, cx: &mut TestAppContext) {
+        self.window(cx, |w, cx| {
+            self.view.update(cx, |p, cx| {
+                let md = &p.data.doc.as_ref().unwrap().markdown;
+                let at = md.find("重试三次").unwrap();
+                p.open_new(at..at + "重试三次".len(), None, w, cx);
+            });
+        });
+        assert!(cx.update(|cx| matches!(self.view.read(cx).pop, Some(Pop::New(_)))));
+    }
+}
+
+/// Types `text` into `input` the way an input method shows letters it has not turned into words.
+fn compose(input: &Entity<InputState>, text: &str, window: &mut Window, cx: &mut App) {
+    assert!(input.read(cx).focus_handle(cx).is_focused(window));
+    let handler = ElementInputHandler::new(Bounds::default(), input.clone());
+    let end = text.encode_utf16().count();
+    TestInput::new(handler, window).compose_text(None, text, Some(end..end), cx);
+}
+
+/// What the input method does when the person picks the words.
+fn commit(input: &Entity<InputState>, text: &str, window: &mut Window, cx: &mut App) {
+    let handler = ElementInputHandler::new(Bounds::default(), input.clone());
+    TestInput::new(handler, window).commit_text(text, cx);
+}
+
+#[gpui_kit::test]
+fn cmd_enter_sends_the_request_for_changes(cx: &mut TestAppContext) {
+    let p = Page::new(cx);
+    p.window(cx, |w, cx| w.click("plan-send-back", cx));
+    p.window(cx, |w, cx| w.input("先别做，换成 pytest", cx));
+    p.press(cx, SEND);
+    let answer = calls(cx, &p.store, "ask.answer");
+    assert_eq!(answer.len(), 1);
+    assert_eq!(answer[0].params["text"], "先别做，换成 pytest");
+    // Pressed twice: the plan just sent back is not approved by the second.
+    p.press(cx, SEND);
+    assert_eq!(p.approved(cx), 0);
+}
+
+#[gpui_kit::test]
+fn cmd_enter_sends_the_comment(cx: &mut TestAppContext) {
+    let p = Page::new(cx);
+    p.open_comment(cx);
+    p.window(cx, |w, cx| w.input("先别开始，我有意见", cx));
+    p.press(cx, SEND);
+    let add = calls(cx, &p.store, "comment.add");
+    assert_eq!(add.len(), 1);
+    assert_eq!(add[0].params["body"], "先别开始，我有意见");
+    // The same press, still held down.
+    p.window(cx, |w, cx| w.key_down(SEND, true, cx));
+    assert_eq!(p.approved(cx), 0);
+    p.press(cx, SEND);
+    assert_eq!(
+        p.approved(cx),
+        1,
+        "nothing left unsent: a new press approves"
+    );
+}
+
+#[gpui_kit::test]
+fn cmd_enter_in_an_empty_box_approves_nothing(cx: &mut TestAppContext) {
+    let p = Page::new(cx);
+    p.window(cx, |w, cx| w.click("plan-send-back", cx));
+    p.press(cx, SEND);
+    assert_eq!(p.approved(cx), 0);
+    assert!(p.notice(cx).contains("要写一句为什么"));
+}
+
+#[gpui_kit::test]
+fn cmd_enter_while_composing_neither_sends_nor_approves(cx: &mut TestAppContext) {
+    let p = Page::new(cx);
+    p.window(cx, |w, cx| w.click("plan-send-back", cx));
+    let draft = cx.update(|cx| p.view.read(cx).draft.clone());
+    p.window(cx, |w, cx| compose(&draft, "xianbie", w, cx));
+    p.press(cx, SEND);
+    assert!(calls(cx, &p.store, "ask.answer").is_empty());
+    p.window(cx, |w, cx| commit(&draft, "先别做", w, cx));
+    p.press(cx, SEND);
+    let answer = calls(cx, &p.store, "ask.answer");
+    assert_eq!(answer.len(), 1);
+    assert_eq!(answer[0].params["text"], "先别做");
+
+    let p = Page::new(cx);
+    p.open_comment(cx);
+    let input = cx.update(|cx| p.view.read(cx).pop_input.clone());
+    p.window(cx, |w, cx| compose(&input, "xianbie", w, cx));
+    p.press(cx, SEND);
+    assert!(calls(cx, &p.store, "comment.add").is_empty());
+    // Composing counts as unsent text too.
+    p.leave_box(cx);
+    p.press(cx, SEND);
+    assert_eq!(p.approved(cx), 0);
+}
+
+#[gpui_kit::test]
+fn unsent_text_holds_back_every_key_and_says_why(cx: &mut TestAppContext) {
+    let p = Page::new(cx);
+    p.window(cx, |w, cx| w.click("plan-send-back", cx));
+    p.window(cx, |w, cx| w.input("先别做", cx));
+    p.leave_box(cx);
+    p.press(cx, SEND);
+    assert_eq!(p.approved(cx), 0);
+    assert!(p.notice(cx).contains("没有批准"), "{}", p.notice(cx));
+    // Opening a comment hides the box; its words still count.
+    p.open_comment(cx);
+    p.leave_box(cx);
+    p.press(cx, SEND);
+    assert_eq!(p.approved(cx), 0);
+    assert!(p.notice(cx).contains("要求修改"), "{}", p.notice(cx));
+    // Cancel drops the words, and the key approves again.
+    p.window(cx, |w, cx| w.click("plan-send-back", cx));
+    p.window(cx, |w, cx| w.click("plan-cancel", cx));
+    p.press(cx, SEND);
+    assert_eq!(p.approved(cx), 1);
+}
+
+#[gpui_kit::test]
+fn enter_on_the_approve_button_waits_for_unsent_text(cx: &mut TestAppContext) {
+    let p = Page::new(cx);
+    p.window(cx, |w, cx| w.click("plan-send-back", cx));
+    p.window(cx, |w, cx| w.input("先别做", cx));
+    let mut reached = false;
+    for _ in 0..40 {
+        p.window(cx, |w, cx| {
+            w.focus_next(cx);
+            w.render_frame(cx);
+            reached = w.find("plan-approve").focused() == Some(true);
+        });
+        if reached {
+            break;
+        }
+    }
+    assert!(reached, "Tab reaches the approve button");
+    p.press(cx, "enter");
+    p.press(cx, "space");
+    assert_eq!(p.approved(cx), 0);
+    assert!(p.notice(cx).contains("没有批准"), "{}", p.notice(cx));
+    // A click on the button is deliberate.
+    p.window(cx, |w, cx| w.click("plan-approve", cx));
+    assert_eq!(p.approved(cx), 1);
+}
+
+#[gpui_kit::test]
+fn cmd_enter_in_the_task_table_only_edits_it(cx: &mut TestAppContext) {
+    let p = Page::new(cx);
+    p.window(cx, |w, cx| w.click("table-add", cx));
+    p.window(cx, |w, cx| w.input("写文档", cx));
+    p.leave_box(cx);
+    p.press(cx, SEND);
+    assert!(p.notice(cx).contains("任务表"), "{}", p.notice(cx));
+    p.window(cx, |w, cx| w.click("table-add", cx));
+    p.press(cx, SEND);
+    assert_eq!(calls(cx, &p.store, "task.create").len(), 1);
+    assert_eq!(p.approved(cx), 0);
+}
+
+#[gpui_kit::test]
+fn cmd_enter_in_a_questions_answer_only_answers(cx: &mut TestAppContext) {
+    let p = Page::new(cx);
+    let data = Data {
+        nodes: vec![Node {
+            id: "t_0001".into(),
+            ..Node::default()
+        }],
+        loose_asks: vec![Ask {
+            id: "a_0002".into(),
+            task_id: Some("t_0001".into()),
+            kind: "question".into(),
+            body: "One PR or four?".into(),
+            state: "open".into(),
+            ..Ask::default()
+        }],
+        ..Data::default()
+    };
+    cx.update(|cx| p.store.update(cx, |s, cx| s.set_data(data, cx)));
+    cx.run_until_parked();
+    cx.update(|cx| p.view.update(cx, |p, cx| p.show(plan(), cx)));
+    p.window(cx, |w, cx| w.click("ask-a_0002-0", cx));
+    p.window(cx, |w, cx| w.input("四个", cx));
+    p.leave_box(cx);
+    p.press(cx, SEND);
+    assert_eq!(p.approved(cx), 0);
+    assert!(p.notice(cx).contains("回答还没发出"), "{}", p.notice(cx));
+    p.window(cx, |w, cx| w.click("ask-a_0002-input", cx));
+    p.press(cx, SEND);
+    let answer = calls(cx, &p.store, "ask.answer");
+    assert_eq!(answer.len(), 1);
+    assert_eq!(answer[0].params["text"], "四个");
+    assert_eq!(p.approved(cx), 0);
+}

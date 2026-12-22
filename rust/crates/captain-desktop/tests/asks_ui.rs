@@ -10,7 +10,7 @@ use captain_desktop::app::routes::{Route, TaskTab};
 use captain_desktop::store::model::{Ask, Data, Run};
 use captain_desktop::store::{FakeCall, Store};
 use captain_desktop::views::asks::view::Cards;
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
 use gpui_kit::{
     AppContext as _, Context, Entity, TestAppContext, Window, WindowHandle, base::Root, px, size,
 };
@@ -288,4 +288,19 @@ fn a_failed_check_reads_line_by_line_and_unfolds(cx: &mut TestAppContext) {
         (calls[0].method.as_str(), &calls[0].params),
         ("ask.answer", &json!({"id": "a_v", "text": "Accept as is"}))
     );
+}
+
+/// Twice means two presses: a letter held down repeats by itself.
+#[gpui_kit::test]
+fn a_held_key_is_one_press(cx: &mut TestAppContext) {
+    let app = open(cx, support::sample());
+    app.window(cx, |w, cx| w.click("ask-a_1", cx));
+    app.window(cx, |w, cx| w.key_down("y", false, cx));
+    for _ in 0..3 {
+        app.window(cx, |w, cx| w.key_down("y", true, cx));
+    }
+    assert!(app.calls(cx).is_empty());
+    app.window(cx, |w, cx| w.key_up("y", cx));
+    app.window(cx, |w, cx| w.press("y", cx));
+    assert_eq!(app.calls(cx).len(), 1);
 }
