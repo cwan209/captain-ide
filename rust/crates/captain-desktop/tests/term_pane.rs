@@ -358,6 +358,34 @@ fn an_ended_run_shows_its_last_screen_and_exit_code(cx: &mut TestAppContext) {
     });
 }
 
+/// A full screen can't wrap: an ended one was cut for good by a narrow pane (Mac mini 12/22).
+#[gpui_kit::test]
+fn an_ended_full_screen_shrinks_its_text_instead_of_losing_columns(cx: &mut TestAppContext) {
+    use captain_desktop::views::task::replay;
+    let (win, pane) = open(cx, "");
+    let line = format!("start{}end", "-".repeat(132));
+    let screen = format!("\x1b[?1049h\x1b[2J\x1b[5;1H{line}").into_bytes();
+    let cell = |cx: &mut TestAppContext| {
+        cx.update_window(win.into(), |_, w, cx| w.render_frame(cx))
+            .unwrap();
+        cx.update(|cx| f32::from(pane.read(cx).shared.borrow().cell.height))
+    };
+    let usual = cell(cx);
+    // In one update, as the task page does: no layout falls between the screen and its end.
+    pane.update(cx, |p, cx| {
+        for ev in replay::events(Some((screen, 140, 20)), Vec::new(), "exited", Some(0), true) {
+            p.feed(ev, cx);
+        }
+    });
+    cx.run_until_parked();
+    assert!(cell(cx) < usual, "the text did not shrink");
+    cx.update(|cx| {
+        let sh = pane.read(cx).shared.borrow();
+        assert!(sh.screen.size().0 >= 140);
+        assert!(sh.screen.text(24).contains(&line), "{}", sh.screen.text(24));
+    });
+}
+
 /// The sizes a pane's connect was called with.
 type Asked = std::rc::Rc<std::cell::RefCell<Vec<(u16, u16)>>>;
 

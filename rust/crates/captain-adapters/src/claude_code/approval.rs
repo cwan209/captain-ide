@@ -105,6 +105,23 @@ pub fn approval_content(tool: &str, input: Option<&Value>) -> String {
     }
 }
 
+/// The summary already shows a call's one argument whole, such as the path of a Read: its JSON
+/// below would only say it twice (Mac mini 12/22).
+fn said_by(tool: &str, summary: &str, input: Option<&Value>) -> bool {
+    // For any other tool the argument's name is part of what the person judges.
+    if !matches!(tool, "Read" | "Glob" | "Grep" | "WebSearch") {
+        return false;
+    }
+    let Some(args) = input.and_then(Value::as_object) else {
+        return false;
+    };
+    let mut values = args.values();
+    matches!(
+        (values.next(), values.next()),
+        (Some(Value::String(v)), None) if !v.is_empty() && summary.ends_with(&format!(": {v}"))
+    )
+}
+
 /// What the agent says a Bash command is for, on one line and short enough not to push the command
 /// itself out of view.
 fn purpose(input: Option<&Value>) -> Option<String> {
@@ -127,6 +144,8 @@ pub fn approval_body(tool: &str, input: Option<&Value>, summary: &str) -> String
     // The person approves what runs, so they must see all of it, however long.
     let content = if tool == "Bash" {
         full.to_owned()
+    } else if said_by(tool, summary, input) {
+        String::new()
     } else {
         cap(full)
     };
@@ -205,6 +224,20 @@ mod tests {
             approval_body("Bash", Some(&input), "Bash: cd x &&"),
             "Bash\n\ncd x &&\nrm -rf y"
         );
+    }
+
+    #[test]
+    fn a_lone_argument_the_summary_shows_is_not_repeated() {
+        let mut input = json!({ "file_path": "/a/b.md" });
+        assert_eq!(
+            approval_body("Read", Some(&input), "Read: /a/b.md"),
+            "Read: /a/b.md"
+        );
+        // Shortened, or with more to judge, all of it shows.
+        assert!(approval_body("Read", Some(&input), "Read: /a/…").contains("file_path"));
+        assert!(approval_body("Odd", Some(&input), "Odd: /a/b.md").contains("file_path"));
+        input["limit"] = json!(5);
+        assert!(approval_body("Read", Some(&input), "Read: /a/b.md").contains("limit"));
     }
 
     #[test]
