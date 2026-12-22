@@ -3,6 +3,8 @@
 //! the same secrets are also denied to them with permission rules. Measured on the Mac mini with
 //! Claude Code 2.1.347 (docs/spikes/M2-sandbox.md); the keychain is NOT closed (§22.8).
 
+use std::path::Path;
+
 use serde_json::{Map, Value, json};
 
 use crate::types::SandboxSpec;
@@ -46,6 +48,15 @@ const CAPTAIN_HOME_READ_DENY: [&str; 5] = [
 // `browser`: the shared browser's profiles hold cookies of whatever the person signed in to (§20.4).
 const CAPTAIN_HOME_READ_DENY_DIRS: [&str; 6] =
     ["secrets", "runs", "spool", "logs", "backups", "browser"];
+
+/// Whether resolved path `p` is, or is in, a file no agent may read. `home` is resolved too.
+#[must_use]
+pub fn is_captain_secret(home: &Path, p: &Path) -> bool {
+    CAPTAIN_HOME_READ_DENY
+        .iter()
+        .chain(&CAPTAIN_HOME_READ_DENY_DIRS)
+        .any(|e| p.starts_with(home.join(e)))
+}
 
 /// Files in the person's home that would run code or change Claude for everyone if written.
 const HOME_WRITE_DENY: [&str; 13] = [
