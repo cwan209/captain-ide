@@ -49,6 +49,27 @@ fn page_shows_terminal_and_tabs_and_no_second_tree(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_task_that_waits_has_its_card_and_buttons_on_its_page(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    let ask = data.loose_asks.pop().expect("a permission card");
+    let task = ask.task_id.clone().expect("on a task");
+    data.loose_asks = vec![ask];
+    let app = support::open(cx, data);
+    app.go(cx, Route::task(task));
+    app.window(cx, |w, _| assert!(w.try_find("task-asks").is_some()));
+    app.go(cx, Route::task("t_b"));
+    app.window(cx, |w, _| assert!(w.try_find("task-asks").is_none()));
+    // The parent's page shows it too.
+    app.go(cx, Route::task("t_root"));
+    app.window(cx, |w, _| assert!(w.try_find("task-asks").is_some()));
+    app.window(cx, |w, cx| w.click("ask-a_1-0", cx));
+    assert_eq!(
+        app.calls(cx).last().map(|c| c.params["id"].clone()),
+        Some("a_1".into())
+    );
+}
+
+#[gpui_kit::test]
 fn tree_button_opens_the_diagram(cx: &mut TestAppContext) {
     let app = open_task(cx, "t_b");
     app.window(cx, |w, cx| w.click("task-tree", cx));

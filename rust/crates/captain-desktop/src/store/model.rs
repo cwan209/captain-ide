@@ -339,6 +339,18 @@ impl Data {
     }
 
     #[must_use]
+    pub fn is_under(&self, id: &str, top: &str) -> bool {
+        let mut cur = Some(id);
+        while let Some(c) = cur {
+            if c == top {
+                return true;
+            }
+            cur = self.node(c).and_then(|n| n.parent_id.as_deref());
+        }
+        false
+    }
+
+    #[must_use]
     pub fn root_of<'a>(&'a self, id: &'a str) -> &'a str {
         let mut cur = id;
         while let Some(p) = self.node(cur).and_then(|n| n.parent_id.as_deref()) {
