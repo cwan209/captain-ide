@@ -26,6 +26,7 @@ use super::quote::{self, OnQuote};
 use super::recall::Recall;
 use super::rich;
 use super::run_block::{self, OnRun};
+use crate::ui::diagram::with_diagrams;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
@@ -195,10 +196,10 @@ fn message(
                 .when(!words.is_empty(), |b| {
                     b.child(
                         TextView::new(md)
-                            .markdown_extensions(run_block::extend(
+                            .markdown_extensions(with_diagrams(run_block::extend(
                                 rich::extensions(),
                                 Arc::clone(on_run),
-                            ))
+                            )))
                             .image_source(rich::image_source)
                             .on_link_click(move |url, ev, _, cx| {
                                 if !ev.is_right_click() {
