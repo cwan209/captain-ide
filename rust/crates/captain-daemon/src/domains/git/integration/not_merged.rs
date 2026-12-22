@@ -1,0 +1,138 @@
+//! Merging finished subtasks into their parent's branch can fail before git gets to a conflict: the
+//! repository was moved, the parent's branch was deleted. It was a line in daemon.log, while the
+//! next subtask started without that work. The person gets one card, closed by the next merge that
+//! goes through.
+
+use captain_core::domains::asks::DismissParams;
+use captain_core::{Ask, AskKind, AskListParams, AskState, CreateAskParams, TaskIntent};
+use captain_protocol::CaptainError;
+
+use super::Integration;
+use crate::run_control::short_id;
+
+/// How the card starts and goes on: how the daemon finds its own again, and what the desktop app
+/// reads.
+const LEAD: &str = "Captain could not merge the finished subtasks of \"";
+const AGAIN: &str = " It tries again when another subtask finishes";
+
+impl Integration {
+    /// Merges `parent`'s finished subtasks; what stops that is told on a card.
+    pub(super) async fn integrate(&self, parent: &str) {
+        let res = self.worktrees.integrate(parent).await;
+        if let Err(e) = &res {
+            tracing::error!(task = parent, error = %e, "merging into a parent branch failed");
+        }
+        if let Err(e) = self.tell(parent, res.err().as_ref()) {
+            tracing::error!(task = parent, error = %e, "could not tell that a merge failed");
+        }
+    }
+
+    fn tell(&self, parent: &str, failed: Option<&CaptainError>) -> Result<(), CaptainError> {
+        let open = self.cards(parent)?;
+        let Some(err) = failed else {
+            return self.close(open, "merged");
+        };
+        let task = self.store.query(|c| c.task_get(parent))?.task.task;
+        if task.archived_at.is_some()
+            || matches!(task.intent, TaskIntent::Done | TaskIntent::Cancelled)
+        {
+            return Ok(());
+        }
+        let body = format!(
+            "{LEAD}{}\" into its branch: {}.{AGAIN} and before the task is verified. Until then subtasks that start now lack that work. Once the cause is fixed, `capi task verify {}` does both.",
+            task.title,
+            err.body.message.trim().trim_end_matches('.'),
+            short_id(&task.id)
+        );
+        if open.iter().any(|a| a.body == body) {
+            return Ok(());
+        }
+        self.close(open, "failed again")?;
+        let p = CreateAskParams {
+            body,
+            task_id: Some(task.id),
+            kind: Some(AskKind::Stuck),
+            route_to: Some("user".into()),
+            ..CreateAskParams::default()
+        };
+        self.store
+            .command_as("system", |c, ctx| c.ask_create(ctx, &p))?;
+        Ok(())
+    }
+
+    fn cards(&self, parent: &str) -> Result<Vec<Ask>, CaptainError> {
+        let mut open = self
+            .store
+            .query(|c| {
+                c.ask_list(&AskListParams {
+                    task_id: Some(parent.to_owned()),
+                    state: Some(AskState::Open),
+                    limit: Some(200),
+                    ..AskListParams::default()
+                })
+            })?
+            .items;
+        open.retain(|a| {
+            a.kind == AskKind::Stuck && a.author == "system" && a.body.starts_with(LEAD)
+        });
+        Ok(open)
+    }
+
+    fn close(&self, asks: Vec<Ask>, why: &str) -> Result<(), CaptainError> {
+        for a in asks {
+            let p = DismissParams {
+                id: a.id,
+                reason: Some(why.to_owned()),
+            };
+            self.store
+                .command_as("system", |c, ctx| c.ask_dismiss(ctx, &p))?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use captain_core::{AskListParams, AskState};
+    use serde_json::json;
+
+    use crate::testkit::{Harness, commit_file, create, set_intent};
+    use captain_core::TaskIntent;
+
+    #[tokio::test]
+    async fn a_merge_that_cannot_run_is_one_card_until_it_does() {
+        let h = Harness::new(true).await;
+        let root = create(&h.store, json!({"title": "root"}));
+        h.domains.worktrees.ensure(&root.id).await.unwrap();
+        let kid = create(&h.store, json!({"title": "kid", "parentId": root.id}));
+        let wk = h.domains.worktrees.ensure(&kid.id).await.unwrap();
+        commit_file(std::path::Path::new(&wk.path), "a.txt", "a\n");
+        // The listener is not what this tests: finish the subtask where it can't merge.
+        let away = h.dir.path().join("moved");
+        std::fs::rename(&h.ws, &away).unwrap();
+        set_intent(&h.store, &kid.id, TaskIntent::Done);
+        let open = || {
+            h.store
+                .query(|c| {
+                    c.ask_list(&AskListParams {
+                        task_id: Some(root.id.clone()),
+                        state: Some(AskState::Open),
+                        ..AskListParams::default()
+                    })
+                })
+                .unwrap()
+                .items
+        };
+        let integ = &h.domains.integration;
+        for _ in 0..2 {
+            integ.integrate(&root.id).await;
+            let cards = open();
+            assert_eq!(cards.len(), 1, "{cards:?}");
+            assert_eq!(cards[0].route_to, "user");
+            assert!(cards[0].body.starts_with(super::LEAD), "{}", cards[0].body);
+        }
+        std::fs::rename(&away, &h.ws).unwrap();
+        integ.integrate(&root.id).await;
+        assert!(open().is_empty(), "{:?}", open());
+    }
+}

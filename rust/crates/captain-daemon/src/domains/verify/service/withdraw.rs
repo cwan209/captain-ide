@@ -10,6 +10,7 @@ use captain_core::domains::tasks::{LogParams, TaskPatch, UpdateParams};
 use captain_core::{Core, ReadEventsParams, Task, TaskIntent};
 use captain_protocol::CaptainError;
 
+use super::not_checked::Failed;
 use super::{Flight, Verify};
 
 /// Whether `task_id`'s status was set to anything but verify after event `since`.
@@ -118,6 +119,7 @@ impl Verify {
         tokio::spawn(async move {
             if let Err(err) = me.verify_since(&task, None, None, seq).await {
                 tracing::error!(task, error = %err, "automatic verification failed to start");
+                me.not_checked(&task, Failed::ToStart, &err);
             }
         });
         Ok(())

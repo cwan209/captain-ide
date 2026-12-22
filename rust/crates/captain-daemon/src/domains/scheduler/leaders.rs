@@ -363,7 +363,7 @@ impl Leaders {
                     self.note(
                         &root.task.id,
                         format!(
-                            "Every subtask of {} \"{}\" is done. Check it against its acceptance, then set it to verify.",
+                            "Every subtask of {} \"{}\" is done or cancelled. Check it against its acceptance, then set it to verify.",
                             short_id(&mid.task.id),
                             mid.task.title
                         ),
@@ -378,10 +378,13 @@ impl Leaders {
                 && failed_check.is_none()
                 && self.lock().told_done.insert(root.task.id.clone())
             {
-                if self.verify.is_none() || root.task.intent != TaskIntent::Todo {
+                if root.task.intent == TaskIntent::Verify {
+                    // Being checked already. This daemon has not handed it over itself when it
+                    // started after that: the leader was then told to do it, at every restart.
+                } else if self.verify.is_none() || root.task.intent != TaskIntent::Todo {
                     self.note(
                         &root.task.id,
-                        "Every subtask is done. Check the result against this task's acceptance, then set it to verify.".into(),
+                        "Every subtask is done or cancelled. Check the result against this task's acceptance, then set it to verify.".into(),
                     );
                 } else {
                     // Done by the daemon, not left to the leader: on the Mac mini (12/16) a Haiku
@@ -481,9 +484,15 @@ impl Leaders {
         } else {
             format!("{} \"{}\"", short_id(&task.task.id), task.task.title)
         };
+        // Not the version this pass began with: recording the leader that a restart resumed has
+        // moved it on since, and the tree was then never handed over (Mac mini, 12/22).
+        let expect_version = self
+            .store
+            .query(|c| c.task_get(&task.task.id))
+            .map_or(task.task.version, |g| g.task.task.version);
         let p = UpdateParams {
             id: task.task.id.clone(),
-            expect_version: task.task.version,
+            expect_version,
             patch: TaskPatch {
                 intent: Some(TaskIntent::Verify),
                 ..TaskPatch::default()
@@ -494,7 +503,7 @@ impl Leaders {
             .command_as("system", |c, ctx| c.task_update(ctx, &p))
         {
             Ok(_) => match &self.verify {
-                Some(v) => v.verify(&task.task.id, None, None).await.map(|_| ()),
+                Some(v) => v.verify_or_tell(&task.task.id).await.map(|_| ()),
                 None => Ok(()),
             },
             Err(e) => Err(e),
@@ -502,13 +511,13 @@ impl Leaders {
         match res {
             Ok(()) => self.note(
                 root_id,
-                format!("Every subtask of {which} is done. Captain set it to verify and started its verifier against its acceptance; you will hear the result. If it fails, decide what to change."),
+                format!("Every subtask of {which} is done or cancelled. Captain set it to verify and started its verifier against its acceptance; you will hear the result. If it fails, decide what to change."),
             ),
             Err(err) => {
                 tracing::warn!(task = task.task.id, error = %err, "could not hand a finished tree to verification");
                 self.note(
                     root_id,
-                    format!("Every subtask of {which} is done. Check the result against its acceptance, then set it to verify."),
+                    format!("Every subtask of {which} is done or cancelled. Check the result against its acceptance, then set it to verify."),
                 );
             }
         }

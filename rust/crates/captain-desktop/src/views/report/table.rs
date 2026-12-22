@@ -23,7 +23,7 @@ const COST_W: f32 = 130.0;
 const TOKENS_W: f32 = 110.0;
 const TOOLS_W: f32 = 120.0;
 /// The columns above, their gaps, and 180 for the task's name.
-const TABLE_W: f32 = 960.0;
+pub(super) const TABLE_W: f32 = 960.0;
 const STEPS: usize = 5;
 
 fn cell(w: f32) -> gpui_kit::Div {

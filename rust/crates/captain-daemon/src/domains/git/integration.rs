@@ -23,6 +23,8 @@ use crate::run_control::{RunChanged, short_id};
 use crate::runtime::Runtime;
 use crate::store::Store;
 
+mod not_merged;
+
 /// How often a conflicting subtask goes back to a worker before a person or leader is asked.
 /// Two: one fix, and one more for a sibling that landed while the first fix was being verified.
 pub const MAX_CONFLICT_FIXES: usize = 2;
@@ -90,9 +92,7 @@ impl Integration {
                 }
             }
             for parent in parents {
-                if let Err(e) = me.worktrees.integrate(&parent).await {
-                    tracing::error!(task = parent, error = %e, "merging into a parent branch failed");
-                }
+                me.integrate(&parent).await;
             }
         });
     }

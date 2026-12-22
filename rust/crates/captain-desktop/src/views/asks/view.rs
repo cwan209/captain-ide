@@ -136,7 +136,7 @@ impl Cards {
                 .test_support()
                 .flex_none()
                 // The terminal under it stays readable when a card is long.
-                .max_h(relative(0.45))
+                .max_h(relative(if me.unfolded.is_empty() { 0.45 } else { 0.6 }))
                 .overflow_y_scroll()
                 .p_2()
                 .child(this.clone())
@@ -309,14 +309,8 @@ impl Cards {
         cx: &mut Context<Self>,
     ) {
         let hint = match kind {
-            TextKind::Deny => t!(
-                "为什么拒绝（可以不写），回车发出，Esc 取消",
-                "Why deny (optional); Enter sends, Esc cancels"
-            ),
-            TextKind::Answer => t!(
-                "你的回答，回车发出，Esc 取消",
-                "Your answer; Enter sends, Esc cancels"
-            ),
+            TextKind::Deny => t!("理由（可以不写）", "Reason (optional)"),
+            TextKind::Answer => t!("你的回答", "Your answer"),
         };
         let state = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
         let sub = cx.subscribe_in(
@@ -625,11 +619,7 @@ impl Focusable for Cards {
 fn key_hint(id: &str, again: Option<String>, cx: &mut Context<Cards>) -> impl IntoElement {
     let armed = again.is_some();
     let text = again.unwrap_or_else(|| {
-        t!(
-            "按键作用在这张卡 · ] 换下一张",
-            "Keys act on this card · ] next card"
-        )
-        .to_owned()
+        t!("按键作用在这张卡 · ] 换下一张", "Keys act here · ] next").to_owned()
     });
     div()
         .id(SharedString::from(format!("ask-{id}-current")))

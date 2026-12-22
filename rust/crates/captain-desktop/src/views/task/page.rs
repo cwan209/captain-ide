@@ -81,8 +81,8 @@ struct Tabs {
 /// A function, not a const: it follows the app's language.
 fn agent_hint() -> &'static str {
     t!(
-        "在这里输入，发给 Claude（中文、多行都行）：回车发送，⇧回车换行",
-        "Type here to send to Claude (several lines are fine): Enter sends, ⇧Enter for a new line"
+        "发给这个 Claude，⇧回车换行",
+        "Message this Claude, ⇧Enter: new line"
     )
 }
 

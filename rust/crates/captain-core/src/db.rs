@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::Connection;
 
 use crate::backup::{BackupInfo, backup_before_migrate};
-use crate::error::{ErrorExt, OrInternal, err};
+use crate::error::{ErrorExt, OrInternal, err, internal};
 use crate::sql::Obj;
 use crate::{Core, Result};
 use captain_protocol::ErrorCode;
@@ -95,6 +95,23 @@ pub(crate) fn migrate(conn: &mut Connection, migrations: &[Migration]) -> Result
     Ok((from, from.max(latest)))
 }
 
+/// Every step of a restore, for a person whose daemon no longer starts: an install ships no design
+/// doc to point to. The -wal belongs to the old captain.db: left behind it is applied to the
+/// restored copy (no effect, or a malformed database); deleted, the replaced database loses its
+/// newest changes.
+fn restore_steps(db: Option<&str>, backups: &Path) -> String {
+    let db = db.unwrap_or("captain.db");
+    format!(
+        "upgrade captain, or restore a backup made by this version (everything after it is lost): \
+         1. quit the Captain app (it would start the daemon again), then capi daemon stop; \
+         2. move \"{db}\", \"{db}-wal\" and \"{db}-shm\" (those that exist) together into a new folder, \
+         leaving and deleting none of them; \
+         3. copy the backup from \"{}\" to \"{db}\"; \
+         4. capi daemon start",
+        backups.display()
+    )
+}
+
 /// Only the user reads the database: it holds every task, message and secret reference.
 fn private_file(path: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
@@ -155,14 +172,29 @@ impl Core {
             if e.code() == ErrorCode::VersionMismatch
                 && let Some(dir) = &opts.backups_dir
             {
-                return Err(err(ErrorCode::VersionMismatch, e.body.message).hint(format!(
-                        "upgrade captain, or stop it and restore a backup made by this version from {} (docs/TECH_DESIGN.md §5.7)",
-                        dir.display()
-                    )));
+                return Err(err(ErrorCode::VersionMismatch, e.body.message)
+                    .hint(restore_steps(conn.path(), dir)));
             }
             return Err(e);
         }
         Ok((Self::with_conn(conn), backup))
+    }
+
+    /// Move everything from the -wal into the database file and close it, so that `captain.db`
+    /// alone is complete once the daemon has stopped and no old -wal can meet a restored backup.
+    pub fn close(self) -> Result<()> {
+        // Closing checkpoints too, but only as the last connection and without reporting a failure.
+        let busy: bool = self
+            .conn
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
+            .or_internal()?;
+        self.conn.close().map_err(|(_, e)| internal(e))?;
+        if busy {
+            return Err(internal(
+                "another program has the database open: captain.db-wal still holds changes",
+            ));
+        }
+        Ok(())
     }
 
     /// The schema version of the open database (`PRAGMA user_version`).

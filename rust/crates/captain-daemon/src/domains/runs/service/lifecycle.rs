@@ -1,7 +1,5 @@
 //! A run's exit, messages to it, and stopping it.
 
-use std::sync::Arc;
-
 use captain_adapters::{LaunchKind, MessageSource, Origin, RunContext, ScreenProbe};
 use captain_core::{Ask, AskKind, Confidence, Run, RunRole, RunState};
 use captain_protocol::CaptainError;
@@ -63,7 +61,10 @@ impl Runs {
         // the run itself asked: an answer is only ever sent to that run (desktop dogfood #638). A
         // run started again in its place (trust, failed resume) may still want its answers.
         let own = format!("run:{run_id}");
-        let replaced = retry.is_some() || resuming.is_some();
+        // `resuming` stays set after a resume that worked: only an early end is a failed one.
+        let failed_resume = resuming
+            .filter(|(deadline, _)| !info.stopped_by_us && self.rt.clock.now_ms() < *deadline);
+        let replaced = retry.is_some() || failed_resume.is_some();
         let stale: Vec<Ask> = self
             .store
             .query(|c| {
@@ -78,17 +79,22 @@ impl Runs {
         for a in stale {
             self.dismiss(&a.id, "the run ended");
         }
-        // Still in Claude's own input queue when it ended: the person's words would be lost (#651).
-        let unread = lock(&self.st).unread.remove(run_id).unwrap_or_default();
-        if !unread.is_empty()
-            && !replaced
-            && let (Some(me), Ok(run)) = (self.me(), self.get(run_id))
-        {
-            tokio::spawn(async move {
-                for (text, _) in unread {
-                    me.undelivered_at_end(&run, &text, Origin::User).await;
-                }
-            });
+        // Still in Claude's own input queue when it ended, or never handed to it: the person's
+        // words would be lost (#651). A run started in its place gets them.
+        let mut waiting: Vec<Queued> = lock(&self.st)
+            .unread
+            .remove(run_id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(text, _)| Queued {
+                text,
+                msg_id: uuid_v4(),
+                origin: Origin::User,
+            })
+            .collect();
+        waiting.extend(queued);
+        if !replaced {
+            self.hand_back(run_id, std::mem::take(&mut waiting));
         }
         // A leader started again keeps its asks: restart_after_trust moves them to the new run.
         if retry.is_none() {
@@ -114,18 +120,11 @@ impl Runs {
             Some(info.exit_code.map(i64::from)),
         );
         let Some(me) = self.me() else { return };
-        if let Some((deadline, brief)) = resuming
-            && !info.stopped_by_us
-            && self.rt.clock.now_ms() < deadline
-            && let Ok(run) = self.get(run_id)
-        {
-            let me = Arc::clone(&me);
-            tokio::spawn(async move { me.resume_failed(run, brief).await });
-        }
-        if let Some(start) = retry
-            && let Ok(run) = self.get(run_id)
-        {
-            tokio::spawn(async move { me.restart_after_trust(run, start, queued).await });
+        let Ok(run) = self.get(run_id) else { return };
+        if let Some(start) = retry {
+            tokio::spawn(async move { me.restart_after_trust(run, start, waiting).await });
+        } else if let Some((_, brief)) = failed_resume {
+            tokio::spawn(async move { me.resume_failed(run, brief, waiting).await });
         }
     }
 
@@ -223,6 +222,24 @@ impl Runs {
         lock(&self.st).finishing.contains(run_id)
             || !self.sup.has(run_id)
             || self.get(run_id).map_or(true, |r| !r.state.is_live())
+    }
+
+    /// Messages of a run that ended, or never started, before it got them, with none in its place.
+    pub(super) fn hand_back(&self, run_id: &str, waiting: Vec<Queued>) {
+        if waiting.is_empty() {
+            return;
+        }
+        if let (Some(me), Ok(run)) = (self.me(), self.get(run_id)) {
+            tokio::spawn(async move {
+                for m in waiting {
+                    me.undelivered_at_end(&run, &m.text, m.origin).await;
+                }
+            });
+        }
+    }
+
+    pub(super) fn take_queued(&self, run_id: &str) -> Vec<Queued> {
+        lock(&self.st).queued.remove(run_id).unwrap_or_default()
     }
 
     /// A message the run ended before taking (desktop dogfood #632: sent as the verifier passed and
@@ -387,6 +404,7 @@ impl Runs {
                 "user:stop",
                 None,
             );
+            self.hand_back(&run.id, self.take_queued(&run.id));
             return self.get(&run.id);
         }
         if run.state.is_terminal() {

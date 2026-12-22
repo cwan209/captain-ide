@@ -140,6 +140,18 @@ describe.skipIf(IMPL === 'ts' || !realDaemonAvailable())('MCP server', { timeout
     const tree = await w.capJson<{ nodes: Task[] }>`task tree ${mine.task.id}`;
     const child = tree.nodes.find((n) => n.title === 'Child from MCP');
     expect(child?.parentId).toBe(mine.task.id);
+
+    // The scope check reads the same call the handler runs, and the top level is outside a scope.
+    const refused = [
+      call(5, 'run_start', { id: mine.task.id, taskId: other.task.id }),
+      call(6, 'task_move', { id: child?.id, expectVersion: child?.version, newParentId: null }),
+    ];
+    for (const body of refused) {
+      expect((await rpc(url, t.bearer, body)).json?.result?.isError).toBe(true);
+    }
+    const after = await w.capJson<{ nodes: Task[] }>`task tree ${mine.task.id}`;
+    expect(after.nodes.some((n) => n.id === child?.id)).toBe(true);
+
     const created = await w.capJson<{ events: { type: string; actor: string }[] }>`events tail`;
     expect(created.events.some((e) => e.actor === `token:${t.token.id}`)).toBe(true);
   });

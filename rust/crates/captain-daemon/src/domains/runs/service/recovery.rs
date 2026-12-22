@@ -13,7 +13,7 @@ use crate::run_control::StartRunRequest;
 use crate::supervisor;
 
 use super::{
-    InterruptedRun, RESUME_NOTE_BACKGROUND, RESUME_NOTE_LOSSLESS, RESUME_NOTE_LOSSY,
+    InterruptedRun, Queued, RESUME_NOTE_BACKGROUND, RESUME_NOTE_LOSSLESS, RESUME_NOTE_LOSSY,
     RecoveryReport, Runs, lock, run_trial, task_brief,
 };
 
@@ -206,7 +206,7 @@ impl Runs {
                 Ok(next) => {
                     if next.state == RunState::Exited {
                         // Gone before start_run even returned: the session could not be opened.
-                        self.resume_failed(next.clone(), brief).await;
+                        self.resume_failed(next.clone(), brief, Vec::new()).await;
                     } else if !quiet {
                         let deadline = self.rt.clock.now_ms() + self.opts.resume_grace_ms;
                         lock(&self.st)
@@ -292,7 +292,8 @@ impl Runs {
     }
 
     /// The session could not be resumed (gone, corrupt): start fresh from the brief, and say so.
-    pub(super) async fn resume_failed(&self, run: Run, brief: String) {
+    /// What was `waiting` for the run goes to the new one.
+    pub(super) async fn resume_failed(&self, run: Run, brief: String, waiting: Vec<Queued>) {
         tracing::warn!(
             run_id = run.id,
             "resumed run exited at once; starting a fresh session"
@@ -316,7 +317,19 @@ impl Runs {
         // The person just wrote to it and is looking at its terminal, where the new session says
         // it is new: no card in Needs you.
         let written_to = lock(&self.st).written_to.remove(&run.id);
-        match Box::pin(self.start_run(req, "system")).await {
+        let started = Box::pin(self.start_run(req, "system")).await;
+        match &started {
+            Ok(fresh) => {
+                for m in waiting {
+                    if let Err(e) = self.send_to_run(&fresh.id, &m.text, m.origin).await {
+                        tracing::warn!(run_id = fresh.id, error = %e, "the fresh run ended before a message reached it");
+                        self.hand_back(&fresh.id, vec![m]);
+                    }
+                }
+            }
+            Err(_) => self.hand_back(&run.id, waiting),
+        }
+        match started {
             Ok(fresh) if written_to => self.lead(&fresh),
             Ok(fresh) => self.ask(
                 &fresh.id,

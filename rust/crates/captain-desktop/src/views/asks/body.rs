@@ -3,7 +3,7 @@
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, SharedString, TestSupportExt as _, Window, div};
+use gpui_kit::{AnyElement, App, ClickEvent, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::card::{Card, Kind};
 use super::texts::Texts;
@@ -11,6 +11,9 @@ use super::verdict::{self, Check};
 use super::view::Cards;
 use crate::t;
 use crate::ui::tone::Tone;
+
+/// The most a card's unfolded evidence takes before it scrolls.
+const EVIDENCE_H: f32 = 180.;
 
 /// Draws `c`'s body; `open` shows the folded part, `toggle` folds and unfolds it.
 pub fn body(
@@ -103,6 +106,9 @@ pub fn body(
                     .id(SharedString::from(format!("ask-{id}-details")))
                     .test_support()
                     .aria_label(SharedString::from(c.details.clone()))
+                    // Long evidence scrolls in its own box: the buttons under it stay in reach.
+                    .max_h(px(EVIDENCE_H))
+                    .overflow_y_scroll()
                     .gap_1()
                     .pt_1()
                     .border_t_1()
