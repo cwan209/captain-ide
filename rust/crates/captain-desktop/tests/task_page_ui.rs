@@ -100,6 +100,11 @@ fn ended_run_replays_without_an_input_box(cx: &mut TestAppContext) {
         assert!(w.try_find("term-pane").is_some());
         assert!(w.try_find("term-empty").is_none());
         assert!(w.try_find("term-input").is_none());
+        // Its status strip lies under the last line, not over it (Mac mini 12/22).
+        let (pane, screen) = (w.find("term-pane").bounds(), w.find("term-screen").bounds());
+        let strip = w.find("term-status").bounds();
+        assert!(screen.bottom() <= strip.top(), "{screen:?} {strip:?}");
+        assert_eq!(strip.bottom(), pane.bottom());
         // No daemon here: the replay says it could not read the run, and that the run ended.
         assert_eq!(w.find("term-status").label(), Some("已结束"));
     });

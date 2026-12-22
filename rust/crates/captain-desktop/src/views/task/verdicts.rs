@@ -5,6 +5,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::store::model::{Data, ago, unix_seconds};
+use crate::views::score;
 use crate::{t, tf};
 
 /// At most this many verdicts are listed: older ones were overruled by the newer.
@@ -25,7 +26,7 @@ struct Item {
 /// One verdict as the panel draws it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerdictRow {
-    /// `PASS 6/6 · 验收者 opus · 3 分钟前`.
+    /// `通过 6/6 · 验收者 opus · 3 分钟前`.
     pub head: String,
     pub pass: bool,
     /// What the verifier (or the failing command) said.
@@ -51,12 +52,8 @@ pub fn rows(v: &Value, d: &Data, now_s: i64) -> Vec<VerdictRow> {
         .into_iter()
         .take(SHOWN)
         .map(|i| {
-            let score = match (i.passed, i.total) {
-                (Some(p), Some(n)) => format!(" {p}/{n}"),
-                _ => String::new(),
-            };
             let who = who_judged(&i, d);
-            let mut head = format!("{}{score}", i.result.to_uppercase());
+            let mut head = score::words(&i.result, i.passed, i.total);
             // The newest is the badge above, which already names its judge; an older row names
             // its own only when another one judged it (coordinator 12/21: say it once).
             match &first_who {
@@ -74,7 +71,7 @@ pub fn rows(v: &Value, d: &Data, now_s: i64) -> Vec<VerdictRow> {
             VerdictRow {
                 head,
                 pass: i.result == "pass",
-                summary: i.summary.trim().to_owned(),
+                summary: score::summary(&i.summary),
             }
         })
         .collect()
@@ -82,6 +79,9 @@ pub fn rows(v: &Value, d: &Data, now_s: i64) -> Vec<VerdictRow> {
 
 /// `检查命令`, or `验收者 opus` from the verifier run's model.
 fn who_judged(i: &Item, d: &Data) -> String {
+    if score::accepted(&i.result, i.passed, i.total) {
+        return t!("你", "you").to_owned();
+    }
     if i.stage == "commands" {
         return t!("检查命令", "check commands").to_owned();
     }
@@ -134,10 +134,10 @@ mod tests {
         let now = unix_seconds("2026-12-21T06:03:00Z").unwrap_or_default();
         let r = rows(&v, &d, now);
         // The newest is the badge, which names its judge; an older one by another judge says so.
-        assert_eq!(r[0].head, "PASS 6/6 · 3 分钟前");
+        assert_eq!(r[0].head, "通过 6/6 · 3 分钟前");
         assert!(r[0].pass);
         assert_eq!(r[0].summary, "all 6 criteria hold");
-        assert_eq!(r[1].head, "FAIL · 检查命令 · 1 小时前");
+        assert_eq!(r[1].head, "没过 · 检查命令 · 1 小时前");
         assert!(rows(&json!({}), &d, now).is_empty());
     }
 }

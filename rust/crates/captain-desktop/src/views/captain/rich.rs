@@ -136,7 +136,7 @@ fn sanitize_line(line: &str, known: &Known) -> String {
         }
     }
     links.prose(at(rest), rest, out);
-    known.with_states(&written)
+    crate::ui::marks::keep_names(&known.with_states(&written))
 }
 
 /// The tag as it goes to the parser, if it may: `<u>`, `</u>`, `<mark color="blue">`, an
@@ -269,6 +269,19 @@ mod tests {
 
     fn sanitize(text: &str) -> String {
         super::sanitize(text, &Known::default())
+    }
+
+    #[test]
+    fn a_python_name_keeps_its_underscores() {
+        assert_eq!(sanitize("see __main__ here"), r"see \_\_main\_\_ here");
+        // A file is a link; its address reads the escapes away again.
+        assert_eq!(
+            sanitize("see __main__.py"),
+            r"see [\_\_main\_\_.py](\_\_main\_\_.py)"
+        );
+        assert_eq!(sanitize("`__init__`, **b**"), "`__init__`, **b**");
+        assert_eq!(sanitize("<https://a.b/__x__/c>"), "<https://a.b/__x__/c>");
+        assert_eq!(sanitize("a __two words__ b"), "a __two words__ b");
     }
 
     #[test]

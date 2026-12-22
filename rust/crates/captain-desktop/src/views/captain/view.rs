@@ -112,8 +112,8 @@ impl CaptainPanel {
                 .auto_grow(1, 6)
                 .submit_on_enter(true)
                 .placeholder(t!(
-                    "在这里输入，发给 Captain（中文也行）：回车发送，Shift+回车换行",
-                    "Type here to send to Captain; Enter sends, Shift+Enter starts a new line"
+                    "发给 Captain，⇧回车换行",
+                    "Message Captain, ⇧Enter: new line"
                 ))
         });
         let subs = vec![

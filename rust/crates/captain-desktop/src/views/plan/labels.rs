@@ -76,10 +76,15 @@ pub fn shown_plain(md: &str, plain: &[Range<usize>]) -> Shown {
                 out.text.push_str(&to);
                 out.text.push_str(&raw[line.len()..]);
             }
-            None if plain.is_empty() => out.text.push_str(raw),
+            None if plain.is_empty() && !raw.contains("__") => out.text.push_str(raw),
             None => {
                 let code = crate::ui::marks::code_spans(line);
                 let dash = bullet(line);
+                let names = if fenced {
+                    Vec::new()
+                } else {
+                    crate::ui::marks::name_marks(line)
+                };
                 for (i, ch) in raw.char_indices() {
                     let at = src + i;
                     let inside = plain.iter().any(|r| r.contains(&at));
@@ -95,7 +100,10 @@ pub fn shown_plain(md: &str, plain: &[Range<usize>]) -> Shown {
                             .is_none_or(|l| bullet(l).is_none());
                     // `code` and "- " bullets are what agents write and nobody means literally.
                     let mark = dash == Some(i) || code.iter().any(|c| c.contains(&i));
-                    if (ch.is_ascii_punctuation() && inside && !mark) || hard_break {
+                    if (ch.is_ascii_punctuation() && inside && !mark)
+                        || names.contains(&i)
+                        || hard_break
+                    {
                         out.swaps.push(Swap {
                             src: at,
                             src_len: 0,
@@ -152,7 +160,7 @@ fn facts(line: &str) -> Option<String> {
                 "draft" => Some("草稿".to_owned()),             // lang: as-is
                 _ => word("size ", "大小 ") // lang: as-is
                     .or_else(|| word("model ", "模型 ")) // lang: as-is
-                    .or_else(|| word("effort ", "强度 ")) // lang: as-is
+                    .or_else(|| word("effort ", "思考力度 ")) // lang: as-is
                     .or_else(|| word("batch ", "批次 ")) // lang: as-is
                     .or_else(|| word("after: ", "排在这些之后：")), // lang: as-is
             }
@@ -235,6 +243,16 @@ fn map(swaps: &[Swap], at: usize, side: impl Fn(&Swap) -> (usize, usize, usize, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_python_name_in_the_prose_keeps_its_underscores() {
+        let md = "改 __main__.py 和 `__init__`\n";
+        let s = shown(md);
+        assert_eq!(s.text, "改 \\_\\_main\\_\\_.py 和 `__init__`\n");
+        let at = md.find("和").unwrap_or_default();
+        assert_eq!(s.to_source(s.to_shown(at)), at);
+        assert_eq!(&s.text[s.to_shown(at)..][..3], "和");
+    }
 
     const MD: &str =
         "# 登录\n\n## Plan\n\n先做后端\n\n## Tasks\n\n### 1 后端\n\n**Done when**\n\n能登录\n";
