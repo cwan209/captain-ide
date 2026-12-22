@@ -165,7 +165,8 @@ fn the_page_can_ask_which_file_to_open_in_the_editor(cx: &mut TestAppContext) {
     with(cx, h, |w, cx| w.click(("code-row", 0usize), cx));
     let (file, line) = editor_target(cx).unwrap();
     assert_eq!(file, "src/a.rs");
-    assert!(line.is_some_and(|n| n >= 2), "{line:?}");
+    // Not scrolled: the first change, line 2.
+    assert_eq!(line, Some(2));
     // The page has the one editor button; the diff keeps only its view switch.
     with(cx, h, |w, _| assert!(w.try_find("code-editor").is_none()));
 }
