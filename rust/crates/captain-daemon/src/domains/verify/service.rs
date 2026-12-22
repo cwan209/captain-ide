@@ -35,6 +35,7 @@ mod person;
 mod record;
 mod recovery;
 mod rework;
+mod settle;
 mod withdraw;
 
 use super::in_flight::{InFlightFile, Saved};
@@ -52,7 +53,6 @@ use crate::events::Committed;
 use crate::run_control::RunChanged;
 use crate::runtime::Runtime;
 use crate::store::Store;
-use not_checked::Failed;
 
 /// Failed verifier checks on one task before its next failure goes to the person, not the leader.
 pub const MAX_FAILED_CHECKS: usize = 3;
@@ -225,6 +225,8 @@ pub struct Verify {
     state: Mutex<State>,
     trials: OnceLock<Arc<crate::domains::trials::Trials>>,
     saved: InFlightFile,
+    /// Held while a verdict is acted on; stopping waits for it.
+    acting: tokio::sync::RwLock<()>,
 }
 
 impl Verify {
@@ -255,6 +257,7 @@ impl Verify {
             state: Mutex::new(State::default()),
             trials: OnceLock::new(),
             saved,
+            acting: tokio::sync::RwLock::default(),
         })
     }
 
@@ -315,7 +318,7 @@ impl Verify {
                 st.in_flight.remove(&task.id);
             }
             drop(st);
-            self.saved.done(&task.id, 0);
+            self.over(&task.id, 0, out.is_err());
         }
         if out.is_ok() {
             self.close_not_checked(&task.id);
@@ -612,43 +615,6 @@ impl Verify {
         }
     }
 
-    /// One verifier has answered (or gone quiet): stop it, and act once the whole panel has.
-    fn settle(self: &Arc<Self>, task_id: &str, panel: u64, run_id: &str) {
-        let me = Arc::clone(self);
-        let task_id = task_id.to_owned();
-        let run_id = run_id.to_owned();
-        tokio::spawn(async move {
-            if let Err(err) = me.settle_inner(&task_id, panel, &run_id).await {
-                tracing::error!(task = task_id, error = %err, "acting on a verdict failed");
-                me.not_checked(&task_id, Failed::ToFinish, &err);
-            }
-        });
-    }
-
-    async fn settle_inner(
-        self: &Arc<Self>,
-        task_id: &str,
-        panel: u64,
-        run_id: &str,
-    ) -> Result<(), CaptainError> {
-        self.stop_quietly(run_id).await;
-        let flight = {
-            let mut st = self.lock();
-            match st.in_flight.get(task_id) {
-                Some(Flight::Panel(p)) if p.id == panel && !p.starting && p.answered() => {
-                    let p = (**p).clone();
-                    st.in_flight.remove(task_id);
-                    p
-                }
-                _ => return Ok(()),
-            }
-        };
-        let out = self.act_on(task_id, flight).await;
-        // A new panel started in its place has its own entry; that one stays.
-        self.saved.done(task_id, panel);
-        out
-    }
-
     /// The whole panel has answered: check the worktree, retry once if needed, else judge.
     async fn act_on(self: &Arc<Self>, task_id: &str, flight: Panel) -> Result<(), CaptainError> {
         let place = self.worktrees.place(task_id).await?;
@@ -763,7 +729,7 @@ impl Domain for Verify {
 
     fn stop(self: Arc<Self>) -> BoxFuture<'static, ()> {
         self.lock().subs.clear();
-        Box::pin(async {})
+        Box::pin(async move { self.finish_acting().await })
     }
 }
 

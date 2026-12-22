@@ -167,7 +167,8 @@ impl Runs {
             // Idle is lossless only if nothing ran on in the background (Mac mini, 12/15).
             let background = self.had_background_work(&run.id) || killed_children.contains(&run.id);
             let lossless = self.was_idle(&run.id, was) && !background;
-            let quiet = lossless && self.nothing_to_act_on(&run);
+            let quiet = lossless
+                && (self.nothing_to_act_on(&run) || Self::handed_over(&run, task.as_ref()));
             let brief = task
                 .as_ref()
                 .map(|t| task_brief(&t.title, &t.brief, &t.acceptance))

@@ -31,6 +31,10 @@ pub struct Saved {
     /// check. None in a file an older daemon wrote.
     #[serde(default)]
     pub since: Option<i64>,
+    /// The event log's head when the panel was put together: a verdict after it is the panel's,
+    /// also from a verifier that answered before it could be added to `runs`.
+    #[serde(default)]
+    pub seq: Option<i64>,
 }
 
 #[derive(Debug)]
@@ -160,6 +164,7 @@ mod tests {
                 runs: vec![],
                 before: Some("abc".into()),
                 since: Some(7),
+                seq: Some(8),
             },
         );
         f.add_run("t1", 3, "r_1");

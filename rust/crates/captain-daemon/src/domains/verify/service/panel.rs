@@ -30,6 +30,7 @@ impl Verify {
             let place = me.worktrees.place(&task_id).await?;
             me.merge_finished_kids(&task_id, &place).await;
             let before = me.worktrees.state_of(&place).await;
+            let seq = me.log_head();
             let id = me.next_panel.fetch_add(1, Ordering::Relaxed);
             me.saved.set(
                 &task_id,
@@ -39,9 +40,9 @@ impl Verify {
                     runs: Vec::new(),
                     before: Some(before.clone()),
                     since: Some(since),
+                    seq: Some(seq),
                 },
             );
-            let seq = me.log_head();
             me.lock().in_flight.insert(
                 task_id.clone(),
                 Flight::Panel(Box::new(Panel {
@@ -88,7 +89,7 @@ impl Verify {
                             return Ok(started);
                         }
                         me.lock().in_flight.remove(&task_id);
-                        me.saved.done(&task_id, id);
+                        me.over(&task_id, id, true);
                         return Err(err);
                     }
                     // Verifiers already started still count; the panel is just smaller.

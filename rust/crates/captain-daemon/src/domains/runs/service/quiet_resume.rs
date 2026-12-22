@@ -1,10 +1,10 @@
-//! An idle leader with nothing to act on is resumed after a daemon restart without a message: its
+//! An idle agent with nothing to act on is resumed after a daemon restart without a message: its
 //! session waits at its prompt as it did before. Told to "continue", each one spent a turn finding
 //! out there was nothing to do, at every restart (v0.3.2 check: 50 turns, $2.38). Their processes
 //! start one after another once the daemon is ready, so the person need not wait for them. So do
 //! the runs a stop kept from starting (`never_started.rs`).
 
-use captain_core::{AskKind, Run, RunRole, RunState};
+use captain_core::{AskKind, Run, RunRole, RunState, Task, TaskIntent};
 
 use super::start::Prepared;
 use super::{Runs, lock};
@@ -29,6 +29,14 @@ impl Runs {
             RunState::Queued | RunState::Starting => self.last_turn_end(run_id).is_some(),
             _ => false,
         }
+    }
+
+    /// A worker that handed its task over waits for the verdict. Told to continue, it handed the
+    /// same work over again, also when the verdict had just made it done, and that was checked
+    /// again (12/22).
+    pub(super) fn handed_over(run: &Run, task: Option<&Task>) -> bool {
+        run.role == RunRole::Worker
+            && task.is_some_and(|t| matches!(t.intent, TaskIntent::Verify | TaskIntent::Done))
     }
 
     /// A leader whose last turn saw everything there is. When that turn ended must be known.

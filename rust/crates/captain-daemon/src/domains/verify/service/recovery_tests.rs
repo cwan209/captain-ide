@@ -3,7 +3,7 @@ use std::sync::Arc;
 use captain_core::{AskKind, CreateAskParams, RunRole};
 use serde_json::json;
 
-use super::super::tests::{record, task, until};
+use super::super::tests::{intent, record, task, until};
 use super::*;
 use crate::caller::Caller;
 use crate::domain::{CallOptions, Domain as _};
@@ -72,6 +72,7 @@ async fn one_that_was_judged_or_asked_about_is_left_alone() {
     };
     let fail = json!({"result": "fail", "passed": 0, "total": 1, "summary": "no"});
     record(&h, &of(&judged), &judged, fail).await;
+    until(|| intent(&h, &judged) == TaskIntent::Todo).await;
     let p = CreateAskParams {
         kind: Some(AskKind::Stuck),
         route_to: Some("user".into()),
@@ -84,4 +85,57 @@ async fn one_that_was_judged_or_asked_about_is_left_alone() {
         .unwrap();
     let missed = h.domains.verify.missed_handovers(&HashMap::new());
     assert!(missed.is_empty(), "{missed:?}");
+}
+
+/// The verifier the harness started for `id`, and what a restart would find saved about it.
+async fn under_check(h: &Harness, id: &str) -> (String, Saved) {
+    let worker = h.agent(RunRole::Worker, Some(id));
+    handed_over(h, id, Some(&worker)).await;
+    let saved = || h.domains.verify.saved.get(id);
+    until(|| saved().is_some_and(|s| !s.runs.is_empty())).await;
+    let saved = saved().unwrap();
+    (saved.runs[0].clone(), saved)
+}
+
+fn pass() -> serde_json::Value {
+    json!({"result": "pass", "passed": 1, "total": 1, "summary": "ok"})
+}
+
+/// Exploratory R1.
+#[tokio::test]
+async fn a_verdict_that_comes_as_the_daemon_stops_is_left_to_the_next_one() {
+    let h = Harness::with_vars(&[("CAPTAIN_AUTO_VERIFY", "1")]).await;
+    let id = task(&h).await;
+    let (run, _) = under_check(&h, &id).await;
+    h.rt.shutdown.cancel();
+    record(&h, &run, &id, pass()).await;
+    Arc::clone(&h.domains.verify).stop().await;
+    let now = || intent(&h, &id);
+    assert_eq!(now(), TaskIntent::Verify);
+    let saved = h.domains.verify.saved.get(&id).expect("still noted");
+
+    h.domains.verify.lock().in_flight.clear();
+    h.domains.verify.recover_one(&id, saved).await.unwrap();
+    assert_eq!(now(), TaskIntent::Done);
+    assert!(h.domains.verify.saved.get(&id).is_none());
+    assert_eq!(verifiers(&h), 1);
+}
+
+/// A verifier can answer before its start returned to the panel.
+#[tokio::test]
+async fn a_verdict_from_a_verifier_not_yet_noted_counts() {
+    let h = Harness::with_vars(&[("CAPTAIN_AUTO_VERIFY", "1")]).await;
+    let id = task(&h).await;
+    let (run, mut saved) = under_check(&h, &id).await;
+    h.rt.shutdown.cancel();
+    record(&h, &run, &id, pass()).await;
+    saved.runs.clear();
+    let answers = |s: &Saved| h.domains.verify.answers(&id, s).unwrap();
+    assert_eq!(answers(&saved).0, std::slice::from_ref(&run));
+    // Another verifier had not started, or the verdict is from an earlier panel.
+    let mut two = saved.clone();
+    two.models.push("other".into());
+    assert!(answers(&two).0.is_empty());
+    saved.seq = Some(h.domains.verify.log_head());
+    assert!(answers(&saved).0.is_empty());
 }
