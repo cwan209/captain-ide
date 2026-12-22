@@ -128,19 +128,19 @@ fn merge(b: &str) -> Option<Said> {
     )
 }
 
-/// The tree passed, but its work did not leave Captain.
+/// The tree is done, by a pass or by the person accepting it, but its work did not leave Captain.
 fn delivery(rest: &str) -> Option<Said> {
     let text = if rest.starts_with(PUSH) {
         let why = reason(rest.split_once(" to origin: ")?.1);
         tf!(
-            "验收过了，但代码没能推到 GitHub：{why}。",
-            "It passed, but the code could not be pushed to GitHub: {why}."
+            "任务做完了，但代码没能推到 GitHub：{why}。",
+            "The work is done, but the code could not be pushed to GitHub: {why}."
         )
     } else if let Some((_, why)) = rest.split_once(NO_PR) {
         let why = reason(why);
         tf!(
-            "验收过了，代码也推上去了，但 PR 没开成：{why}。",
-            "It passed and the code is pushed, but the PR could not be opened: {why}."
+            "任务做完了，代码也推上去了，但 PR 没开成：{why}。",
+            "The work is done and the code is pushed, but the PR could not be opened: {why}."
         )
     } else {
         let why = rest.strip_prefix(NO_HOST)?;
@@ -151,18 +151,18 @@ fn delivery(rest: &str) -> Option<Said> {
             .unwrap_or_default();
         if why.contains("has uncommitted changes") {
             tf!(
-                "验收过了，但仓库里有没提交的改动，Captain 没敢合并。先提交或 stash，再运行：{by_hand}",
-                "It passed, but the repository has uncommitted changes, so Captain did not merge it. Commit or stash them, then run:{by_hand}"
+                "任务做完了，但仓库里有没提交的改动，Captain 没敢合并。先提交或 stash，再运行：{by_hand}",
+                "The work is done, but the repository has uncommitted changes, so Captain did not merge it. Commit or stash them, then run:{by_hand}"
             )
         } else if why.contains("is on ") {
             tf!(
-                "验收过了，但仓库现在不在主分支上，Captain 没有合并。可以自己运行：{by_hand}",
-                "It passed, but the repository is not on its main branch, so Captain did not merge it. To merge it yourself, run:{by_hand}"
+                "任务做完了，但仓库现在不在主分支上，Captain 没有合并。可以自己运行：{by_hand}",
+                "The work is done, but the repository is not on its main branch, so Captain did not merge it. To merge it yourself, run:{by_hand}"
             )
         } else {
             t!(
-                "验收过了，但主分支在这期间往前走了，不能直接合并。需要你自己把任务的分支合进去。",
-                "It passed, but the main branch has moved on since, so it cannot be merged directly. Merge the task's branch yourself."
+                "任务做完了，但主分支在这期间往前走了，不能直接合并。需要你自己把任务的分支合进去。",
+                "The work is done, but the main branch has moved on since, so it cannot be merged directly. Merge the task's branch yourself."
             )
             .to_owned()
         }
