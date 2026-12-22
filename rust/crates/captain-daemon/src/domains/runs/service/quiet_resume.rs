@@ -10,6 +10,7 @@ use captain_protocol::CaptainError;
 use super::start::Prepared;
 use super::{Runs, lock};
 use crate::clock::{iso_from_ms, ms_from_iso};
+use crate::domains::scheduler::handover_told::{self, Told};
 use crate::runtime::{Phase, private_dir};
 
 /// A run whose row is there and whose process waits for the daemon to be ready.
@@ -37,6 +38,22 @@ impl Runs {
     /// again (12/22).
     pub(super) fn handed_over(run: &Run, task: Option<&Task>) -> bool {
         run.role == RunRole::Worker && task.is_some_and(|t| t.intent == TaskIntent::Verify)
+    }
+
+    /// A worker that stopped without handing over, after its reminder, or that asked something:
+    /// whoever knows of it has the next word. Told to continue, it only stopped once more.
+    pub(super) fn waits_for_word(&self, run: &Run) -> bool {
+        if run.role != RunRole::Worker {
+            return false;
+        }
+        if handover_told::read(&self.sup.run_dir(&run.id)) == Told::Reported {
+            return true;
+        }
+        run.task_id.as_deref().is_some_and(|t| {
+            self.store
+                .query(|c| handover_told::has_open_question(c, run, t))
+                .unwrap_or(false)
+        })
     }
 
     /// A leader whose last turn saw everything there is. When that turn ended must be known.
