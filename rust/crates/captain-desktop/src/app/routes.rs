@@ -69,6 +69,10 @@ pub enum Route {
     NewTask,
     /// The problems noted with 报告问题.
     Problems,
+    /// A Markdown file on this Mac, by its full path.
+    Reader {
+        path: String,
+    },
     Settings,
     /// A task's page at one tab.
     Task {
@@ -114,6 +118,7 @@ impl Route {
             Self::NeedsYou => "needs-you".into(),
             Self::NewTask => "new-task".into(),
             Self::Problems => "problems".into(),
+            Self::Reader { path } => format!("reader-{path}"),
             Self::Settings => "settings".into(),
             Self::Task { id, tab } => format!("task-{id}-{tab:?}").to_lowercase(),
             Self::Wiki { slug: None } => "wiki".into(),
@@ -143,6 +148,7 @@ impl Route {
             Self::Wiki { slug: Some(_) } => {
                 format!("{} › {}", library::name(), t!("页面", "Page"))
             }
+            Self::Reader { .. } => t!("文件", "File").to_owned(),
             // The fixed pages: their last crumb is their name.
             fixed => fixed
                 .crumbs(&Data::default())
@@ -170,6 +176,9 @@ impl Route {
             Self::NeedsYou => fixed(t!("等你处理", "Needs you"), &mut out),
             Self::NewTask => fixed(t!("新任务", "New task"), &mut out),
             Self::Problems => fixed(t!("问题报告", "Problem reports"), &mut out),
+            Self::Reader { path } => {
+                fixed(path.rsplit('/').next().unwrap_or(path), &mut out);
+            }
             Self::Settings => fixed(t!("设置", "Settings"), &mut out),
             Self::Task { id, .. } => {
                 let mut chain = Vec::new();
@@ -324,6 +333,11 @@ mod tests {
             slug: Some("内部系统".into()),
         };
         assert_eq!(wiki.kind(), "资料 › 页面");
+        let file = Route::Reader {
+            path: "/work/秘密.md".into(),
+        };
+        assert_eq!(file.kind(), "文件");
+        assert_eq!(file.crumbs(&Data::default())[1].0, "秘密.md");
         assert_eq!(Route::Home.kind(), "主页");
         assert_eq!(Route::Settings.kind(), "设置");
     }
