@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::place::Near;
 use crate::views::Call;
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
@@ -34,6 +35,8 @@ pub struct Draft {
     #[serde(flatten)]
     pub at: Spot,
     pub quote: String,
+    #[serde(flatten)]
+    pub near: Near,
     pub body: String,
 }
 
@@ -51,6 +54,8 @@ pub struct Thread {
     pub id: String,
     pub state: String,
     pub quote: String,
+    #[serde(flatten)]
+    pub near: Near,
     pub code: Option<Spot>,
     pub comments: Vec<Comment>,
 }
@@ -72,62 +77,6 @@ pub fn threads(reply: &Value) -> Vec<Thread> {
         .filter_map(|t| Thread::deserialize(t).ok())
         .filter(|t| t.code.is_some())
         .collect()
-}
-
-/// One side's lines in a patch: (line number, text).
-fn lines(patch: &str, side: Side) -> Vec<(u32, &str)> {
-    let mut at: Option<(u32, u32)> = None;
-    let mut out = Vec::new();
-    for l in patch.lines() {
-        if let Some(header) = l.strip_prefix("@@ ") {
-            at = super::editor_line::hunk_starts(header);
-            continue;
-        }
-        let Some((old, new)) = at.as_mut() else {
-            continue;
-        };
-        let (in_old, in_new) = match l.chars().next() {
-            Some(' ') => (true, true),
-            Some('-') => (true, false),
-            Some('+') => (false, true),
-            _ => continue,
-        };
-        match side {
-            Side::Old if in_old => out.push((*old, &l[1..])),
-            Side::New if in_new => out.push((*new, &l[1..])),
-            _ => {}
-        }
-        *old += u32::from(in_old);
-        *new += u32::from(in_new);
-    }
-    out
-}
-
-/// The text of the lines a comment is on, to find them again.
-#[must_use]
-pub fn quote(patch: &str, at: &Spot) -> String {
-    lines(patch, at.side)
-        .into_iter()
-        .filter(|(n, _)| (at.line..=at.end_line).contains(n))
-        .map(|(_, t)| t)
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// The last of the commented lines as the diff numbers them now: the same text on the same side,
-/// nearest to where it was. `None` when the agent changed those lines or the diff no longer
-/// shows them.
-#[must_use]
-pub fn place(patch: &str, at: &Spot, quote: &str) -> Option<u32> {
-    let all = lines(patch, at.side);
-    // Not `lines()`: a commented empty line is one line of text, not none.
-    let want: Vec<&str> = quote.split('\n').map(str::trim_end).collect();
-    all.windows(want.len())
-        .filter(|w| w.windows(2).all(|p| p[0].0 + 1 == p[1].0))
-        .filter(|w| w.iter().zip(&want).all(|((_, t), q)| t.trim_end() == *q))
-        .map(|w| w[0].0)
-        .min_by_key(|n| n.abs_diff(at.line))
-        .map(|first| first + u32::try_from(want.len() - 1).unwrap_or(0))
 }
 
 /// How many comments a file has, sent or not; resolved ones are done with.
@@ -161,7 +110,8 @@ pub fn send_call(task: &str, drafts: &[Draft]) -> Call {
         .iter()
         .map(|d| {
             json!({"path": d.at.path, "side": d.at.side, "line": d.at.line,
-                "endLine": d.at.end_line, "quote": clip(&d.quote), "body": d.body.trim()})
+                "endLine": d.at.end_line, "quote": clip(&d.quote),
+                "prefix": d.near.prefix, "suffix": d.near.suffix, "body": d.body.trim()})
         })
         .collect();
     Call::new(

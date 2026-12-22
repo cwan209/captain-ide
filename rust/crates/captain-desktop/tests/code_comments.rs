@@ -163,7 +163,8 @@ fn enter_sends_one_comment_with_its_line_and_code(cx: &mut TestAppContext) {
         p.sent(cx, "comment.review"),
         [
             json!({"taskId": "t_a", "comments": [{"path": "src/a.rs", "side": "new", "line": 2,
-            "endLine": 2, "quote": "new", "body": "叫别的名字"}]})
+            "endLine": 2, "quote": "new",
+            "prefix": "keep", "suffix": "more", "body": "叫别的名字"}]})
         ]
     );
     assert!(!p.shows(cx, "code-note-new"));

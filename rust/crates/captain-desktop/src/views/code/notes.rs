@@ -12,7 +12,8 @@ use gpui_kit::{App, Context, Entity, SharedString, Subscription, Window};
 use serde_json::{Value, json};
 
 use super::editor_line::new_line_for_old;
-use super::review::{Draft, Drafts, Side, Spot, Thread, quote, send_call, threads};
+use super::place::{Near, near, quote};
+use super::review::{Draft, Drafts, Side, Spot, Thread, send_call, threads};
 use crate::app::nav;
 use crate::t;
 use crate::ui::typing::sends;
@@ -21,7 +22,7 @@ use crate::views::{Call, failed};
 /// What the one text box is for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Writing {
-    New(Spot, String),
+    New(Spot, String, Near),
     Draft(u64),
     Reply(String),
 }
@@ -181,7 +182,8 @@ impl Notes {
     ) {
         let at = spot(range, patch);
         let q = quote(patch, &at);
-        self.open(Writing::New(at, q), "", window, cx);
+        let around = near(patch, &at, &q);
+        self.open(Writing::New(at, q, around), "", window, cx);
     }
 
     pub(super) fn open(
@@ -268,10 +270,11 @@ impl Notes {
             }
             // Emptied while editing: the comment stays as it was; 删掉 deletes.
             _ if text.is_empty() => return None,
-            Writing::New(at, quote) => Draft {
+            Writing::New(at, quote, near) => Draft {
                 id: 0,
                 at,
                 quote,
+                near,
                 body: text,
             },
             Writing::Draft(id) => {
