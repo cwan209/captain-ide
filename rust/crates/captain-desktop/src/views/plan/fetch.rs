@@ -52,7 +52,7 @@ fn parse<T: DeserializeOwned>(method: &str, v: Value) -> Result<T, CaptainError>
 pub fn apply(d: &mut PlanData, part: Part, result: Result<Value, CaptainError>) {
     match result.and_then(|v| fill(d, part, v)) {
         Ok(()) => d.error = None,
-        Err(e) => d.error = Some(e.body.message),
+        Err(e) => d.error = Some(crate::views::problem::reason(&e)),
     }
 }
 
@@ -133,7 +133,7 @@ mod tests {
             Part::Doc,
             Err(CaptainError::new(ErrorCode::Internal, "gone")),
         );
-        assert_eq!(d.error.as_deref(), Some("gone"));
+        assert_eq!(d.error.as_deref(), Some("Captain 内部出错：gone"));
         assert!(d.doc.is_some());
         // Not the snapshot's shape: refused, not half-parsed.
         apply(&mut d, Part::Threads, Ok(json!({"nope": 1})));

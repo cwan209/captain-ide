@@ -11,6 +11,7 @@
 pub use gui::{extensions, image_source};
 
 use super::path_links;
+use super::refs::Known;
 
 /// Inline tags that mean the same in the panel as they read in the terminal.
 const TAGS: &[&str] = &[
@@ -33,10 +34,10 @@ pub fn has_image(text: &str) -> bool {
 }
 
 /// The message with every `<` that does not open an allowed tag or an autolink escaped, and
-/// `<mark>` colours mapped to [`MARKS`], file paths made links (`path_links`). Code (fenced or in backticks) is left alone: tags are
-/// not read there.
+/// `<mark>` colours mapped to [`MARKS`], what it names made links (`path_links`, `refs`).
+/// Code is otherwise left alone: tags are not read there.
 #[must_use]
-pub fn sanitize(text: &str) -> String {
+pub fn sanitize(text: &str, known: &Known) -> String {
     let mut out = String::with_capacity(text.len());
     let mut fence: Option<String> = None;
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
@@ -75,10 +76,10 @@ pub fn sanitize(text: &str) -> String {
         let next_has_text = lines.get(ix + 1).is_some_and(|n| !n.trim().is_empty());
         match line.strip_suffix('\n') {
             Some(body) if next_has_text && !body.trim().is_empty() && !is_callout_marker(body) => {
-                sanitize_line(body.trim_end(), &mut out);
+                sanitize_line(body.trim_end(), known, &mut out);
                 out.push_str("  \n");
             }
-            _ => sanitize_line(line, &mut out),
+            _ => sanitize_line(line, known, &mut out),
         }
     }
     out
@@ -90,8 +91,8 @@ fn is_callout_marker(line: &str) -> bool {
     t.starts_with('>') && t[1..].trim_start().starts_with("[!") && t.ends_with(']')
 }
 
-fn sanitize_line(line: &str, out: &mut String) {
-    let links = path_links::Line::new(line);
+fn sanitize_line(line: &str, known: &Known, out: &mut String) {
+    let links = path_links::Line::new(line, known);
     let at = |rest: &str| line.len() - rest.len();
     let mut rest = line;
     while let Some(ix) = rest.find(['`', '<']) {
@@ -248,6 +249,10 @@ mod gui {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sanitize(text: &str) -> String {
+        super::sanitize(text, &Known::default())
+    }
 
     #[test]
     fn allowed_tags_pass_and_everything_else_shows_as_written() {

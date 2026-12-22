@@ -13,7 +13,7 @@ const GOAL_RULE: &str = "One check comes before the criteria: did the work do wh
 /// criterion about the PR as unmet for that alone (Luke 12/22). `opens_later`: Captain opens this
 /// task's PR once it passes.
 fn pull_request(prs: &[String], opens_later: bool) -> String {
-    const NO_GH: &str = "`gh` does not work in your sandbox (a TLS or network error says nothing about the PR); `capi source pr <url>` has its state once Captain has polled it, and no data there is not the work's failure.";
+    const NO_GH: &str = "`gh` does not work in your sandbox (a TLS or network error says nothing about the PR); `capi source pr <url>` has its state once Captain has polled it, and no data there is not the work's failure. Leave both out of the summary: not being able to look says nothing the person needs.";
     if !prs.is_empty() {
         return format!(
             "- Captain opened this pull request from the task's branch, so it exists: {}. {NO_GH}",
