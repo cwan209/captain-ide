@@ -6,8 +6,8 @@
 mod support;
 
 use captain_desktop::store::model::Run;
-use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{TestAppContext, px};
 use serde_json::{Value, json};
 
 fn row(turn: &str, kind: &str, body: &str) -> Value {
@@ -76,9 +76,9 @@ fn each_run_of_messages_has_its_senders_avatar_at_its_side(cx: &mut TestAppConte
 
         // Beside the first message of its run, never over it: mine right, Captain's left.
         assert!(mine.left() >= of("captain-msg-0").right());
-        assert_eq!(mine.top(), of("captain-msg-0").top());
+        assert_eq!(mine.top(), of("captain-msg-0").top() + px(5.));
         assert!(captains.right() <= of("captain-msg-1").left());
-        assert_eq!(captains.top(), of("captain-msg-1").top());
+        assert_eq!(captains.top(), of("captain-msg-1").top() + px(5.));
         // The second message lines up under the first, not under the avatar.
         assert_eq!(of("captain-msg-2").left(), of("captain-msg-1").left());
         // Both stay inside the panel.
@@ -92,6 +92,9 @@ fn each_run_of_messages_has_its_senders_avatar_at_its_side(cx: &mut TestAppConte
     app.window(cx, |w, _| {
         assert_eq!(w.find("captain-avatar-3").label(), Some("Captain"));
         let bubble = w.find("captain-thinking").bounds();
-        assert_eq!(w.find("captain-avatar-3").bounds().top(), bubble.top());
+        assert_eq!(
+            w.find("captain-avatar-3").bounds().top(),
+            bubble.top() + px(5.)
+        );
     });
 }

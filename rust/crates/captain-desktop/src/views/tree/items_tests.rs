@@ -1,0 +1,102 @@
+use serde_json::json;
+
+use super::*;
+
+pub(crate) fn data() -> Data {
+    let nodes = serde_json::from_value(json!([
+        {"id": "t_1", "title": "网络重试", "parentId": null, "displayState": "running",
+         "childCount": 2, "badges": {"done": 1, "total": 2, "costUsd": 0.25,
+         "costIsEstimate": true, "running": 1, "failed": 0, "asksForUser": 0, "ownCostUsd": 0.0}},
+        {"id": "t_2", "title": "退避", "parentId": "t_1", "displayState": "done",
+         "verdict": {"stage": "agent", "result": "pass", "passed": 2, "total": 2},
+         "model": "sonnet"},
+        {"id": "t_3", "title": "测试", "parentId": "t_1", "displayState": "running"},
+        {"id": "t_4", "title": "旧的", "parentId": "t_1", "displayState": "done",
+         "archivedAt": "2026-12-19T00:00:00Z"},
+        {"id": "t_5", "title": "另一棵", "displayState": "draft", "someNewField": 1},
+    ]))
+    .unwrap();
+    let deps = serde_json::from_value(json!([
+        {"blockerId": "t_2", "blockedId": "t_3"}, {"blockerId": "t_9", "blockedId": "t_3"},
+    ]))
+    .unwrap();
+    Data {
+        nodes,
+        deps,
+        ..Data::default()
+    }
+}
+
+fn open(ids: &[&str]) -> HashSet<String> {
+    ids.iter().map(|s| (*s).to_owned()).collect()
+}
+
+fn ids(items: &[Item]) -> Vec<&str> {
+    items.iter().map(|i| i.id.as_str()).collect()
+}
+
+#[test]
+fn a_tree_shows_its_parts_without_archived_ones() {
+    let d = data();
+    let it = items(&d, "t_1", &open(&[]));
+    assert_eq!(ids(&it), ["t_1", "t_2", "t_3"]);
+    assert_eq!((it[0].parent, it[1].parent), (None, Some(0)));
+    assert_eq!(it[0].progress, Some((1, 2)));
+    assert_eq!(it[0].meta, "~$0.25");
+    assert_eq!(it[1].meta, "通过 2/2 · sonnet");
+    assert_eq!(it[1].status, Status::Done);
+    // Only waits between shown items survive.
+    assert_eq!(waits(&d, &it), [(1, 2)]);
+    assert!(items(&d, "t_404", &open(&[])).is_empty());
+}
+
+/// Main task m with a (a1, a2) and b (b1); a2 waits on b1; a1 asks something.
+fn nested() -> Data {
+    let mut d = Data {
+        nodes: serde_json::from_value(json!([
+            {"id": "m"}, {"id": "a", "parentId": "m"}, {"id": "a1", "parentId": "a"},
+            {"id": "a2", "parentId": "a"}, {"id": "b", "parentId": "m"}, {"id": "b1", "parentId": "b"},
+        ]))
+        .unwrap(),
+        deps: serde_json::from_value(json!([{"blockerId": "b1", "blockedId": "a2"}])).unwrap(),
+        ..Data::default()
+    };
+    d.loose_asks = serde_json::from_value(json!([
+        {"id": "q", "taskId": "a1", "state": "open", "kind": "question"}
+    ]))
+    .unwrap();
+    d
+}
+
+#[test]
+fn a_task_opens_in_place_and_says_what_waits_inside_while_shut() {
+    let d = nested();
+    let shut = items(&d, "m", &open(&[]));
+    assert_eq!(ids(&shut), ["m", "a", "b"]);
+    assert_eq!((shut[1].kids, shut[1].needs_inside), (2, true));
+    assert!(!shut[2].needs_inside && !shut[0].needs_inside);
+    let it = items(&d, "m", &open(&["a", "m"]));
+    assert_eq!(ids(&it), ["m", "a", "a1", "a2", "b"]);
+    assert!(it[1].open && !it[1].needs_inside && !it[0].open);
+    // The wait between a2 and b1 is one between their branches.
+    assert_eq!(waits(&d, &it), [(4, 1)]);
+    assert_eq!(chain(&d, "a2"), ["a"]);
+    assert!(chain(&d, "a").is_empty() && chain(&d, "m").is_empty());
+    assert_eq!(nests(&d, "m"), ["a", "b"]);
+}
+
+#[test]
+fn a_parent_loop_in_bad_data_still_ends() {
+    let d = Data {
+        nodes: serde_json::from_value(json!([
+            {"id": "b", "parentId": "c"}, {"id": "c", "parentId": "b"},
+        ]))
+        .unwrap(),
+        deps: serde_json::from_value(json!([{"blockerId": "b", "blockedId": "c"}])).unwrap(),
+        ..Data::default()
+    };
+    let it = items(&d, "b", &open(&["b", "c"]));
+    assert_eq!(it.len(), 2);
+    let _ = (waits(&d, &it), chain(&d, "b"));
+    assert_eq!(nests(&d, "b"), ["c"]);
+}

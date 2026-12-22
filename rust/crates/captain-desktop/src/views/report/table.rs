@@ -8,9 +8,9 @@ use gpui_kit::{
     AnyElement, App, Entity, IntoElement, SharedString, TestSupportExt as _, div, px, relative,
 };
 
-use super::chart::kind_tone;
 use super::fmt::dur;
 use super::ledger::{Row, Step, slowest, steps_caption};
+use super::list_view::kind_tone;
 use super::model::Report;
 use super::page::ReportTab;
 use crate::ui::tone::Tone;

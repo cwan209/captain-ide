@@ -6,8 +6,8 @@ use super::model::ReportRun;
 const FIXED: &[(&str, &str)] = &[
     ("启动 agent", "Starting the agent"),
     (
-        "工作中（没读到会话日志，未细分）",
-        "Working (no session log, not split)",
+        "工作中（具体步骤没有记录）",
+        "Working (no record of its steps)",
     ),
     ("空闲", "Idle"),
     (

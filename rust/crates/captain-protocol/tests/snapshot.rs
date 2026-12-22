@@ -121,6 +121,18 @@ fn validation_messages_say_the_rule_in_words() {
     );
 }
 
+// Mac mini 12/23: one decision too many, and the leader got its whole plan back.
+#[test]
+fn a_long_value_is_not_quoted_back() {
+    let one = json!({"choice": "x".repeat(100), "why": "y"});
+    let parts = json!({"goal": "g", "decisions": vec![one; 40]});
+    let said = issues(
+        "plan.setParts",
+        &json!({"id": "t_1a2b", "parts": parts, "expectVersion": 0}),
+    );
+    assert_eq!(said, ["value has more than 10 items"]);
+}
+
 #[test]
 fn every_param_pattern_has_words() {
     fn walk(v: &serde_json::Value, out: &mut Vec<String>) {

@@ -14,10 +14,11 @@ use gpui_kit::{
 
 use super::costs_view::heading;
 use super::fmt::{dur, pct};
-use super::ledger::{Figure, Open, figures, rows, split, takeaway};
+use super::ledger::{Open, rows, split};
+use super::list_view::kind_tone;
 use super::model::{Kind, Report};
 use super::page::ReportTab;
-use super::summary::{HintRow, detail, hints};
+use super::summary::{detail, hints};
 use super::timeline::{Lane, Timeline};
 use crate::ui::tone::Tone;
 use crate::{t, tf};
@@ -31,19 +32,6 @@ const CAPTION_W: f32 = 220.0;
 /// Widest a bar's tooltip gets; longer lines wrap.
 const TIP_W: f32 = 360.0;
 const LANE_H: f32 = 18.0;
-
-/// One colour per kind, none red or green; idle is the quiet grey.
-#[must_use]
-pub fn kind_tone(kind: Option<Kind>) -> Tone {
-    match kind {
-        Some(Kind::Llm) => Tone::Series(2),
-        Some(Kind::Tool) => Tone::Series(1),
-        Some(Kind::Subagent) => Tone::Series(0),
-        Some(Kind::WaitPerson) => Tone::Series(3),
-        Some(Kind::Captain) => Tone::Series(4),
-        Some(Kind::Idle) | None => Tone::Series(5),
-    }
-}
 
 #[derive(Debug, IntoElement)]
 pub struct ReportChart {
@@ -164,51 +152,6 @@ fn share_bar(r: &Report, with_idle: bool, tab: &Entity<ReportTab>, cx: &App) -> 
         .child(bar)
         .child(legend)
         .into_any_element()
-}
-
-fn figure(f: &Figure, cx: &App) -> impl IntoElement {
-    v_flex()
-        .flex_1()
-        .min_w(px(0.0))
-        .gap_1()
-        .p_3()
-        .rounded_lg()
-        .bg(Tone::Surface.hsla(cx))
-        .child(muted(f.label.clone(), cx))
-        .child(
-            div()
-                .text_xl()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(f.value.clone()),
-        )
-        .child(muted(f.sub.clone(), cx))
-}
-
-fn hint_card(i: usize, h: HintRow, cx: &App) -> impl IntoElement {
-    h_flex()
-        .id(SharedString::from(format!("hint-{i}")))
-        .test_support()
-        .aria_label(SharedString::from(h.text.clone()))
-        .gap_3()
-        .items_start()
-        .p_3()
-        .rounded_lg()
-        .border_1()
-        .border_color(Tone::Border.hsla(cx))
-        .child(
-            div()
-                .text_color(if h.warn { Tone::Caution } else { Tone::Muted }.hsla(cx))
-                .child(if h.warn { "⚠" } else { "ℹ" }),
-        )
-        // Long hints wrap instead of running off the page.
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .text_sm()
-                .child(crate::ui::marks::styled(&h.text, cx)),
-        )
-        .children(h.saving.map(|s| muted(s, cx)))
 }
 
 fn axis(t: &Timeline, cx: &App) -> impl IntoElement {
@@ -337,38 +280,10 @@ fn lane(r: &Report, i: usize, l: &Lane, same_task: bool, cx: &App) -> impl IntoE
         )
 }
 
-/// The task's title and the sentence that says what happened.
-fn head(r: &Report, cx: &App) -> Option<impl IntoElement> {
-    r.root().map(|root| {
-        let line = takeaway(r);
-        v_flex()
-            .gap_2()
-            .child(
-                div()
-                    .text_lg()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(root.title.clone()),
-            )
-            .when(!line.is_empty(), |d| {
-                d.child(
-                    div()
-                        .id("report-takeaway")
-                        .test_support()
-                        .aria_label(SharedString::from(line.clone()))
-                        .text_sm()
-                        .text_color(Tone::Muted.hsla(cx))
-                        .child(line),
-                )
-            })
-    })
-}
-
 impl RenderOnce for ReportChart {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let r = &self.report;
         let t = &self.timeline;
-        let head = head(r, cx);
-        let figs = figures(r);
         let lanes: Vec<_> = t
             .lanes
             .iter()
@@ -378,7 +293,6 @@ impl RenderOnce for ReportChart {
                 lane(r, i, l, same, cx).into_any_element()
             })
             .collect();
-        let hint_rows = hints(r);
         let table_rows = rows(r, &self.open);
         v_flex()
             .id("report")
@@ -387,30 +301,17 @@ impl RenderOnce for ReportChart {
             .py_5()
             .gap_6()
             .overflow_y_scroll()
-            .children(head)
-            .when(!figs.is_empty(), |d| {
-                d.child(
-                    h_flex()
-                        .gap_3()
-                        .children(figs.iter().map(|f| figure(f, cx))),
-                )
-            })
+            .children(super::summary_view::head(r, cx))
+            .child(super::summary_view::tiles(r, cx))
+            .children(super::summary_view::hints(
+                &hints(r),
+                self.open.is_open("hints", false),
+                &self.tab,
+                cx,
+            ))
             .child(share_bar(r, self.with_idle, &self.tab, cx))
             .children((window.viewport_size().width < px(WIDE)).then(|| scroll_note(cx)))
             .children(super::costs_view::costs(r, &self.open, &self.tab, cx))
-            .when(!hint_rows.is_empty(), |d| {
-                d.child(
-                    v_flex()
-                        .gap_2()
-                        .child(heading(t!("可以优化的地方", "Could be better")))
-                        .children(
-                            hint_rows
-                                .into_iter()
-                                .enumerate()
-                                .map(|(i, h)| hint_card(i, h, cx)),
-                        ),
-                )
-            })
             .when(!table_rows.is_empty(), |d| {
                 d.child(
                     v_flex()

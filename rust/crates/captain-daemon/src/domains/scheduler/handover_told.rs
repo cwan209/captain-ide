@@ -1,0 +1,75 @@
+//! What a quiet worker has been told (`worker_handover.rs`), kept in its run's directory. It was in
+//! memory only: after every daemon restart the worker, told to continue, was reminded again, stopped
+//! again, and left one more card, or told its leader once more (Mac mini 12/22).
+
+use std::path::Path;
+
+use captain_core::{AskListParams, AskState, Core, Run};
+use captain_protocol::CaptainError;
+use serde::{Deserialize, Serialize};
+
+use crate::runtime::private_dir;
+
+const FILE: &str = "handover.json";
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Told {
+    #[default]
+    Nothing,
+    Reminded,
+    /// Whoever leads its tree knows that it stopped.
+    Reported,
+}
+
+#[must_use]
+pub fn read(run_dir: &Path) -> Told {
+    std::fs::read(run_dir.join(FILE))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+/// Not kept, it is only said once more after a restart.
+pub fn write(run_dir: &Path, told: Told) {
+    let written = private_dir(run_dir)
+        .map_err(|e| e.to_string())
+        .and_then(|()| serde_json::to_vec(&told).map_err(|e| e.to_string()))
+        .and_then(|b| std::fs::write(run_dir.join(FILE), b).map_err(|e| e.to_string()));
+    if let Err(error) = written {
+        tracing::warn!(dir = %run_dir.display(), error, "what a worker was told is not kept for a restart");
+    }
+}
+
+/// The run that carries on after a restart has been told what the one before it was.
+pub fn carry(from: &Path, to: &Path) {
+    let told = read(from);
+    if told != Told::Nothing {
+        write(to, told);
+    }
+}
+
+/// Whether an ask of `run`'s own is still open on its task, also one from before a restart: the run
+/// that carries on waits for the same answer.
+pub fn has_open_question(c: &Core, run: &Run, task_id: &str) -> Result<bool, CaptainError> {
+    let open = c
+        .ask_list(&AskListParams {
+            task_id: Some(task_id.to_owned()),
+            state: Some(AskState::Open),
+            limit: Some(200),
+            ..AskListParams::default()
+        })?
+        .items;
+    let mut next = Some(run.clone());
+    while let Some(r) = next {
+        let author = format!("run:{}", r.id);
+        if open.iter().any(|a| a.author == author) {
+            return Ok(true);
+        }
+        next = match (&r.resumed_from, open.is_empty()) {
+            (Some(from), false) => Some(c.run_get(from)?.run),
+            _ => None,
+        };
+    }
+    Ok(false)
+}

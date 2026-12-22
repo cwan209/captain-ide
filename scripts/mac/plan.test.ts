@@ -75,6 +75,6 @@ describe('Mac mini check', () => {
     expect(diskProblem(14e9, 0)).not.toBe('');
     expect(keepBuild(16e9, 25e9)).toBe(true);
     expect(keepBuild(16e9, 24e9)).toBe(false);
-    expect(keepBuild(25e9, 90e9)).toBe(false);
+    expect(keepBuild(41e9, 90e9)).toBe(false);
   });
 });

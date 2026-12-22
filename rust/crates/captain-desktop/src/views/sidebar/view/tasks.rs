@@ -95,7 +95,7 @@ impl Sidebar {
         );
         let height = lines.last().map_or(LINE, Line::bottom);
         let current = match route {
-            Route::Task { id, .. } | Route::Tree { id } => Some(id.as_str()),
+            Route::Task { id, .. } => Some(id.as_str()),
             _ => None,
         };
         // The list may have become shorter than it is scrolled; GPUI sees to that after this.
@@ -234,7 +234,10 @@ impl Sidebar {
             .text_size(px(TITLE))
             .line_height(px(LINE))
             .hover(|s| s.bg(Tone::Selected.hsla(cx).opacity(0.5)))
-            .on_click(cx.listener(move |_, _, _, cx| nav::go(Route::task(open_id.clone()), cx)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let to = Route::opening(this.store.read(cx).data(), &open_id);
+                nav::go(to, cx);
+            }))
             .when(current == Some(id.as_str()), |l| {
                 l.bg(Tone::Selected.hsla(cx))
             })

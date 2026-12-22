@@ -10,13 +10,18 @@ pub mod costs_view;
 pub mod fmt;
 pub mod ledger;
 pub mod list;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod list_view;
 pub mod model;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod page;
 pub mod summary;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod summary_view;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod table;
 pub mod timeline;
+pub mod tips;
 
 #[cfg(test)]
 mod layout_tests;
@@ -26,3 +31,5 @@ mod ledger_tests;
 mod list_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tips_tests;

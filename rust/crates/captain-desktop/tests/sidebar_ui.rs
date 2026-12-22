@@ -4,7 +4,7 @@
 
 mod support;
 
-use captain_desktop::app::routes::Route;
+use captain_desktop::app::routes::{Route, TaskTab};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, TestAppContext};
 
@@ -82,8 +82,12 @@ fn tasks_open_their_page_and_the_current_tree_unfolds(cx: &mut TestAppContext) {
         assert!(w.try_find("task-t_o1").is_none());
     });
     // Opening the other main task folds the first back up and unfolds the other.
+    let tree = Route::Task {
+        id: "t_other".into(),
+        tab: TaskTab::Tree,
+    };
     app.window(cx, |w, cx| w.click("task-t_other", cx));
-    assert_eq!(app.route(cx), Route::task("t_other"));
+    assert_eq!(app.route(cx), tree);
     settle(&app, cx);
     app.window(cx, |w, _| {
         assert!(w.try_find("task-t_a").is_none());
@@ -91,7 +95,7 @@ fn tasks_open_their_page_and_the_current_tree_unfolds(cx: &mut TestAppContext) {
     });
     // The triangle folds without leaving the page.
     app.window(cx, |w, cx| w.click("fold-t_other", cx));
-    assert_eq!(app.route(cx), Route::task("t_other"));
+    assert_eq!(app.route(cx), tree);
     settle(&app, cx);
     app.window(cx, |w, _| assert!(w.try_find("task-t_o1").is_none()));
     // A page reached from elsewhere unfolds its tree here too.
@@ -218,7 +222,6 @@ fn a_right_click_takes_the_name_away_from_the_menu(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_delete_that_would_lose_work_asks_first(cx: &mut TestAppContext) {
-    use captain_desktop::app::routes::TaskTab;
     use captain_protocol::{CaptainError, ErrorCode};
     use serde_json::json;
     let app = support::open(cx, support::sample());
