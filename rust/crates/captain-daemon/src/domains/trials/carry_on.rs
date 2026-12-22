@@ -119,13 +119,13 @@ pub async fn refuse_own_work(
     full: &TrialFull,
     k: i64,
 ) -> Result<(), CaptainError> {
-    let (Some(own), Some(row)) = (original(store, worktrees, full).await, full.variant(k)) else {
+    let (Some(_), Some(row)) = (original(store, worktrees, full).await, full.variant(k)) else {
         return Ok(());
     };
     // A pick that went through in git but was not recorded: the task's work is the variant's.
-    if !worktrees
-        .branch_exists(Path::new(&own.repo), &row.branch)
-        .await
+    if worktrees
+        .is_half_adopted(&full.trial.task_id, &row.branch)
+        .await?
     {
         return Ok(());
     }
@@ -275,19 +275,35 @@ fn out_of_draft(store: &Store, task_id: &str) -> Result<(), CaptainError> {
 /// task sat as it was). A card in Needs you says what is left to do by hand.
 pub fn did_not_carry_on(store: &Store, task_id: &str, trial_id: &str, k: i64, err: &CaptainError) {
     let task = short_id(task_id);
+    let body = format!(
+        "Trial {} variant {k} was picked, but task {task} did not carry on from it: {}. Its branch holds the picked work; check the task (capi task get {task}) and set its intent yourself, or pick again.",
+        short_id(trial_id),
+        err.body.message
+    );
+    tell(store, task_id, body);
+}
+
+/// Captain stopped in the middle of a pick and the next one could not finish it.
+pub fn pick_cut_off(store: &Store, task_id: &str, trial_id: &str, k: i64, err: &CaptainError) {
+    let body = format!(
+        "Captain stopped while variant {k} of trial {} was being picked, and could not finish it now: {}. Nothing was deleted. Pick it again in the trial of task {}.",
+        short_id(trial_id),
+        err.body.message,
+        short_id(task_id)
+    );
+    tell(store, task_id, body);
+}
+
+fn tell(store: &Store, task_id: &str, body: String) {
     let p = CreateAskParams {
-        body: format!(
-            "Trial {} variant {k} was picked, but task {task} did not carry on from it: {}. Its branch holds the picked work; check the task (capi task get {task}) and set its intent yourself, or pick again.",
-            short_id(trial_id),
-            err.body.message
-        ),
+        body,
         task_id: Some(task_id.to_owned()),
         kind: Some(AskKind::Stuck),
         route_to: Some("user".into()),
         ..CreateAskParams::default()
     };
     if let Err(e) = store.command_as("system", |c, ctx| c.ask_create(ctx, &p)) {
-        tracing::warn!(error = %e, "could not tell the person the task did not carry on");
+        tracing::warn!(error = %e, "could not tell the person about a pick");
     }
 }
 

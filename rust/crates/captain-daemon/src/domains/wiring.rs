@@ -177,6 +177,8 @@ impl TaskDomains {
             Arc::clone(&self.check) as Arc<dyn Domain>,
             Arc::clone(&self.reshape) as Arc<dyn Domain>,
             Arc::clone(&self.verify) as Arc<dyn Domain>,
+            // Finishes a pick cut off by a stop: its task must be done, or todo, before the scheduler looks.
+            Arc::clone(&self.trial_picks) as Arc<dyn Domain>,
             Arc::clone(&self.scheduler) as Arc<dyn Domain>,
             Arc::clone(&self.watchdog) as Arc<dyn Domain>,
             Arc::clone(&self.finished) as Arc<dyn Domain>,
@@ -185,7 +187,6 @@ impl TaskDomains {
             Arc::clone(&self.code) as Arc<dyn Domain>,
             Arc::clone(&self.code_comments) as Arc<dyn Domain>,
             Arc::clone(&self.reply_style) as Arc<dyn Domain>,
-            Arc::clone(&self.trial_picks) as Arc<dyn Domain>,
             Arc::clone(&self.trials) as Arc<dyn Domain>,
             Arc::clone(&self.typed_input) as Arc<dyn Domain>,
             Arc::clone(&self.report) as Arc<dyn Domain>,
