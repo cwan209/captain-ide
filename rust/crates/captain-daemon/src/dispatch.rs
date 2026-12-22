@@ -36,8 +36,9 @@ fn refuse_trial_writes(caller: &Caller, method: &str, mutates: bool) -> Result<(
     .with_hint("do the work in this directory, commit it, and end your turn"))
 }
 
-/// What a session answering about a finished task may still call: its own signals.
-const FOLLOW_UP_WRITES: [&str; 2] = ["run.signal", "run.heartbeat"];
+/// What a session answering about a finished task may still call: its own signals, and the answer
+/// to a question the person asked in a comment thread.
+const FOLLOW_UP_WRITES: [&str; 3] = ["run.signal", "run.heartbeat", "comment.reply"];
 
 /// A follow-up only answers (`runs/service/follow_up.rs`): the task stays as the person left it.
 fn refuse_follow_up_writes(

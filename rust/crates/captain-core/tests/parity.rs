@@ -302,6 +302,9 @@ fn replay(file: &Path) -> Vec<String> {
                         if k == "asks" {
                             r.remove("options");
                         }
+                        if k == "comment_threads" {
+                            r.remove("code");
+                        }
                         Value::Object(r)
                     })
                     .collect();

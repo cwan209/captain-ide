@@ -803,6 +803,16 @@ CREATE TABLE comments (
   worker，否则最近的 leader，否则 Captain；8 秒内的几条合成一条消息，以人的身份送达（#148）。agent 和 plan.check 的评论不送。
   打回计划时附上未解决的评论；已批准任务的 `task.brief` 带「Open comments」一节，agent 开工就能看到。
 
+**代码 diff 上的评论（Luke 12/22，协议 1.42.0，迁移 0022，只有 Rust）**：同一套线程，`field = code`，多一个 `code`
+= `{path, side, line, endLine}`（评论时那份 diff 里的行号），`quote` 存那几行原文。
+
+- 用 `comment.review` 一次写一条或几条：全部写入或全部不写，合成**一条**消息发给做这个任务的 agent（有子任务的发给负责人，否则
+  发给 worker；run 已结束就接着原会话恢复，同 §7.5.1）。还没有 agent 时进下一个 agent 的 brief。
+- 任务已完成、已取消或正在验收：先退回 todo 再发，做完重新验收，评论原文记在任务上给验收用。任务暂停且没有活着的 agent：拒绝，什么都不写。
+- agent 在线程里回复并标解决（`comment.reply` / `comment.resolve`）。人在线程里再回复只当提问，不会重开任务；只读会话因此允许调用 `comment.reply`。
+- daemon 不判断代码是否还在：diff 归 git 管，由界面用 `quote` 在当前 diff 里重新定位。计划页不显示这类线程。
+- 不发到 GitHub。
+
 ### 5.6 Wiki 与产物
 
 ```sql

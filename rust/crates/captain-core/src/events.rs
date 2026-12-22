@@ -334,7 +334,7 @@ fn apply(conn: &Connection, e: &Event) -> Result<()> {
             insert_row(
                 conn,
                 "comment_threads",
-                &to_columns(obj(p, "thread")?, comments::THREAD_COLUMNS)?,
+                &comments::thread_columns(obj(p, "thread")?)?,
             )?;
             insert_row(
                 conn,
