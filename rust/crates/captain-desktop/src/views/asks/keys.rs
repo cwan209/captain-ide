@@ -1,5 +1,5 @@
 //! One-key answers on the Needs-you cards, platform-free: `]` moves to the next card, a button's
-//! letter runs it on the current card. A key marked `twice` (allow, re-verify) only arms on the
+//! letter runs it on the current card. A letter that does more than open a page only arms on the
 //! first press, so a key meant for another pane can't let an agent through (Luke 12/19).
 
 use super::card::Card;
@@ -12,7 +12,8 @@ pub enum Press {
     Arm { ask_id: String, key: char },
     /// Run button `button` of card `card` (indexes into the slice given).
     Run { card: usize, button: usize },
-    /// Not a key of the cards.
+    /// Not a key of the cards. Whoever keeps the armed key drops it: in "say yes", the letters
+    /// between two of the same key are typing, not a second press.
     Ignore,
 }
 
@@ -43,7 +44,7 @@ pub fn press(
         return Press::Ignore;
     };
     let again = armed.is_some_and(|(id, k)| *id == card.ask_id && *k == ch);
-    if card.buttons[button].twice && !again {
+    if card.buttons[button].twice() && !again {
         return Press::Arm {
             ask_id: card.ask_id.clone(),
             key: ch,
@@ -55,14 +56,13 @@ pub fn press(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::views::asks::card::{Act, Button, Kind};
+    use crate::views::asks::card::{Act, Button, Kind, TextKind};
 
     fn card(id: &str) -> Card {
-        let b = |key, twice| Button {
+        let b = |key, act| Button {
             key,
             label: "x".into(),
-            act: Act::OpenTask("t".into()),
-            twice,
+            act,
         };
         Card {
             ask_id: id.into(),
@@ -74,7 +74,10 @@ mod tests {
             body: vec![],
             checks: vec![],
             details: String::new(),
-            buttons: vec![b('y', true), b('n', false)],
+            buttons: vec![
+                b('y', Act::Text(TextKind::Answer)),
+                b('n', Act::OpenTask("t".into())),
+            ],
         }
     }
 

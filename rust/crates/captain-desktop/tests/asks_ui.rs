@@ -142,6 +142,26 @@ fn keys_answer_the_current_card_and_allow_needs_two_presses(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn a_sentence_typed_at_the_cards_answers_nothing(cx: &mut TestAppContext) {
+    let app = open(cx, support::sample());
+    app.window(cx, |w, cx| w.click("ask-a_1", cx));
+    for key in [
+        "y", "e", "s", "space", "n", "o", "t", "space", "y", "e", "t",
+    ] {
+        app.window(cx, |w, cx| w.press(key, cx));
+    }
+    assert!(app.calls(cx).is_empty());
+    app.window(cx, |w, _| assert!(w.try_find("ask-a_1-input").is_none()));
+}
+
+#[gpui_kit::test]
+fn a_double_click_answers_once(cx: &mut TestAppContext) {
+    let app = open(cx, support::sample());
+    app.window(cx, |w, cx| w.double_click("ask-a_1-0", cx));
+    assert_eq!(app.calls(cx).len(), 1);
+}
+
+#[gpui_kit::test]
 fn a_multiple_choice_question_shows_its_text_and_opens_the_terminal(cx: &mut TestAppContext) {
     let mut data = support::sample();
     data.loose_asks = vec![Ask {

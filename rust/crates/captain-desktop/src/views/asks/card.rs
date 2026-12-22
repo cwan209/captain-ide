@@ -134,9 +134,16 @@ pub struct Button {
     pub key: char,
     pub label: String,
     pub act: Act,
-    /// The key must be pressed twice: it allows an agent or starts a paid run, and a key meant for
-    /// another pane must not do that (Luke 12/19). A click is deliberate and goes at once.
-    pub twice: bool,
+}
+
+impl Button {
+    /// The key must be pressed twice unless it only opens a page: a sentence typed while a card
+    /// has the keys must not answer it, stop its worker or let an agent through (Luke 12/19). A
+    /// click is deliberate and goes at once.
+    #[must_use]
+    pub const fn twice(&self) -> bool {
+        !matches!(self.act, Act::OpenPlan(_) | Act::OpenTask(_))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -199,12 +206,8 @@ pub fn card(d: &Data, a: &Ask) -> Card {
     }
 }
 
-/// An allow, pressed twice: the command runs at once.
 fn allow_button(key: char, label: &'static str, params: serde_json::Value) -> Button {
-    Button {
-        twice: true,
-        ..button(key, label, Act::Call(send(label, "ask.decide", params)))
-    }
+    button(key, label, Act::Call(send(label, "ask.decide", params)))
 }
 
 /// The ask after `current` (`]`), wrapping to the first; the first when nothing is current.
@@ -357,8 +360,53 @@ fn button(key: char, label: impl Into<String>, act: Act) -> Button {
         key,
         label: label.into(),
         act,
-        twice: false,
     }
+}
+
+/// Allow or deny a command. "Once" only stands beside the wider allow: alone it adds nothing.
+fn permission_buttons(d: &Data, a: &Ask, node: Option<&Node>) -> Vec<Button> {
+    let for_task = a.task_id.is_some() && a.body.starts_with(OUTSIDE_SANDBOX);
+    let mut out = vec![
+        allow_button(
+            'y',
+            if for_task {
+                t!("允许这一次", "Allow once")
+            } else {
+                t!("允许", "Allow")
+            },
+            json!({"id": a.id, "decision": "allow"}),
+        ),
+        button(
+            'n',
+            t!("拒绝并说明", "Deny with reason"),
+            Act::Text(TextKind::Deny),
+        ),
+    ];
+    if for_task {
+        out.insert(
+            1,
+            allow_button(
+                't',
+                t!(
+                    "这个任务里都允许这条命令",
+                    "Allow this command for the whole task"
+                ),
+                json!({"id": a.id, "decision": "allow", "scope": "task"}),
+            ),
+        );
+    }
+    if let Some(leader) = node.and_then(|n| leader_for(d, n)) {
+        out.push(button(
+            'r',
+            t!("转给负责人", "Pass to leader"),
+            Act::Call(send(
+                t!("转给负责人", "Pass to leader"),
+                "ask.route",
+                json!({"id": a.id, "routeTo": format!("leader:{leader}")}),
+            )),
+        ));
+    }
+    out
 }
 
 fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
@@ -369,10 +417,16 @@ fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
             Act::Call(send(label, "ask.dismiss", json!({"id": a.id}))),
         )
     };
-    let answer = button('a', t!("回答", "Answer"), Act::Text(TextKind::Answer));
-    let reverify = node.map(|n| Button {
-        twice: true,
-        ..button(
+    // Beside offered answers, "Answer" read as one more of them (Mac mini 12/22).
+    let own = if a.options.is_empty() {
+        t!("回答", "Answer")
+    } else {
+        t!("自己写…", "Write your own…")
+    };
+    let answer = button('a', own, Act::Text(TextKind::Answer));
+
+    let reverify = node.map(|n| {
+        button(
             't',
             t!("重新验收", "Verify again"),
             Act::Call(send(
@@ -383,42 +437,7 @@ fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
         )
     });
     match kind {
-        Kind::Permission => {
-            let mut out = vec![
-                allow_button(
-                    'y',
-                    t!("允许", "Allow"),
-                    json!({"id": a.id, "decision": "allow"}),
-                ),
-                button(
-                    'n',
-                    t!("拒绝并说明", "Deny with reason"),
-                    Act::Text(TextKind::Deny),
-                ),
-            ];
-            if a.task_id.is_some() && a.body.starts_with(OUTSIDE_SANDBOX) {
-                out.insert(
-                    1,
-                    allow_button(
-                        't',
-                        t!("本任务内都允许这条命令", "Allow this command for this task"),
-                        json!({"id": a.id, "decision": "allow", "scope": "task"}),
-                    ),
-                );
-            }
-            if let Some(leader) = node.and_then(|n| leader_for(d, n)) {
-                out.push(button(
-                    'r',
-                    t!("转给负责人", "Pass to leader"),
-                    Act::Call(send(
-                        t!("转给负责人", "Pass to leader"),
-                        "ask.route",
-                        json!({"id": a.id, "routeTo": format!("leader:{leader}")}),
-                    )),
-                ));
-            }
-            out
-        }
+        Kind::Permission => permission_buttons(d, a, node),
         Kind::TerminalPermission | Kind::TerminalQuestion => match (&a.run_id, &a.task_id) {
             (Some(run), Some(task)) => vec![button(
                 'y',
@@ -478,10 +497,8 @@ fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) -> Vec<Butt
             Act::OpenTask(n.id.clone()),
         )
     });
-    // Starts a paid run: a stray key must not.
-    let paid = |key, label: &'static str, method, params| Button {
-        twice: true,
-        ..button(
+    let paid = |key, label: &'static str, method, params| {
+        button(
             key,
             label,
             Act::Call(Send {
@@ -494,10 +511,7 @@ fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) -> Vec<Butt
         Next::Decide => buttons(d, a, Kind::Permission, node),
         Next::Terminal => buttons(d, a, Kind::TerminalPermission, node),
         Next::YesNo => vec![
-            Button {
-                twice: true,
-                ..answer_with(a, 'y', t!("允许", "Allow"), "yes")
-            },
+            answer_with(a, 'y', t!("允许", "Allow"), "yes"),
             answer_with(a, 'n', t!("不允许", "Don't allow"), "no"),
         ],
         Next::Start { leader } => {
@@ -551,10 +565,8 @@ fn failed_buttons(
     dismiss: Button,
 ) -> Vec<Button> {
     // Finishes the task and ships it: a stray key must not.
-    let accept = accepts(a).then(|| Button {
-        twice: true,
-        ..answer_with(a, 'y', t!("就这样接受", "Accept as is"), verdict::ACCEPT)
-    });
+    let accept =
+        accepts(a).then(|| answer_with(a, 'y', t!("就这样接受", "Accept as is"), verdict::ACCEPT));
     accept
         .into_iter()
         .chain([answer])
@@ -602,9 +614,8 @@ fn handover_buttons(a: &Ask, node: Option<&Node>, dismiss: Button) -> Vec<Button
             }),
         )
     });
-    let stop = a.run_id.as_ref().map(|r| Button {
-        twice: true,
-        ..button(
+    let stop = a.run_id.as_ref().map(|r| {
+        button(
             's',
             t!("停止", "Stop"),
             Act::Call(Send {
