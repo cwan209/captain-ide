@@ -208,7 +208,13 @@ fn translation_matches_in_sequence() {
             plan,
         };
         let got = serde_json::to_value(cc.translate(&raw(&case["raw"]), &ctx)).unwrap();
-        assert_eq!(got, case["events"], "signal #{i}: {}", case["raw"]);
+        let mut want = case["events"].clone();
+        // Rust-only: the card for a notebook edit names the file and the cell.
+        if case["raw"]["data"]["tool_name"] == "NotebookEdit" {
+            want[0]["detail"] =
+                json!("NotebookEdit: /n.ipynb\n\nReplaces cell (not named).\n\nprint(1)");
+        }
+        assert_eq!(got, want, "signal #{i}: {}", case["raw"]);
     }
 }
 
