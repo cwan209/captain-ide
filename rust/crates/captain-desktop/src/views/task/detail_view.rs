@@ -16,7 +16,7 @@ use gpui_kit::{
     Window, div,
 };
 
-use super::detail::{Detail, Evidence, TaskRef, folded, is_long, line_chars};
+use super::detail::{Detail, Evidence, TaskRef, folded, from_last_round, is_long, line_chars};
 use super::detail_card::{pill, tiles};
 use super::verdicts::{self, VerdictRow};
 use super::{requests, shipped};
@@ -42,6 +42,15 @@ enum Verdicts {
     Failed,
 }
 
+/// What the panel reads from the task's history.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct FromHistory {
+    /// What the person asked for later.
+    requests: String,
+    /// Reopened after its newest verdict (Y25).
+    old_verdict: bool,
+}
+
 /// The detail block; `id`s are `detail-*` for the driver.
 pub struct DetailPanel {
     store: Entity<Store>,
@@ -50,8 +59,8 @@ pub struct DetailPanel {
     done_open: bool,
     /// Shown under the verdict line; `None` = folded.
     verdicts: Option<Verdicts>,
-    /// What the person asked for later, and the history events it was read at.
-    requests: String,
+    /// What the task's history says, and the history events it was read at.
+    read: FromHistory,
     requests_at: Option<u64>,
     /// The store's `connects` when the detail was last set.
     connects: u64,
@@ -79,7 +88,7 @@ impl DetailPanel {
             brief_open: false,
             done_open: false,
             verdicts: None,
-            requests: String::new(),
+            read: FromHistory::default(),
             requests_at: None,
             connects: 0,
             requests_open: false,
@@ -132,7 +141,7 @@ impl DetailPanel {
             self.brief_open = false;
             self.done_open = false;
             self.verdicts = None;
-            self.requests.clear();
+            self.read = FromHistory::default();
             self.requests_at = None;
             self.requests_open = false;
         }
@@ -146,7 +155,11 @@ impl DetailPanel {
         if refetch {
             self.fetch_verdicts(cx);
         }
-        let logged = self.store.read(cx).data().news("task.logged");
+        // A reopening and a verdict change what the history says about the verdict too.
+        let data = self.store.read(cx).data();
+        let logged = data.news("task.logged")
+            + data.news("task.updated")
+            + data.news("task.verdict_recorded");
         if self.detail.is_some() && self.requests_at != Some(logged) {
             self.requests_at = Some(logged);
             self.fetch_requests(cx);
@@ -175,11 +188,14 @@ impl DetailPanel {
                     break;
                 }
             }
-            let text = requests::text(&requests::requests(&history));
+            let read = FromHistory {
+                requests: requests::text(&requests::requests(&history)),
+                old_verdict: shipped::verdict_is_old(&history),
+            };
             let _ = this.update(cx, |this, cx| {
                 let same = this.detail.as_ref().is_some_and(|d| d.id == id);
-                if same && this.requests != text {
-                    this.requests = text;
+                if same && this.read != read {
+                    this.read = read;
                     cx.notify();
                 }
             });
@@ -364,7 +380,12 @@ impl DetailPanel {
                 &x.acceptance,
                 self.done_open,
             ),
-            ("detail-requests", asked, &self.requests, self.requests_open),
+            (
+                "detail-requests",
+                asked,
+                &self.read.requests,
+                self.requests_open,
+            ),
         ]
         .into_iter()
         .filter_map(|(id, head, body, open)| Self::section(self.chars, id, head, body, open, cx))
@@ -449,7 +470,7 @@ impl DetailPanel {
         let tone = match kind {
             Evidence::Pass => Tone::Success,
             Evidence::Bad => Tone::Caution,
-            Evidence::Checking => Tone::Muted,
+            Evidence::Checking | Evidence::Old => Tone::Muted,
         };
         if kind == Evidence::Checking {
             return div()
@@ -464,7 +485,11 @@ impl DetailPanel {
         } else {
             "▾"
         };
-        let sign = if kind == Evidence::Pass { "✓" } else { "⚠" };
+        let sign = match kind {
+            Evidence::Pass => "✓",
+            Evidence::Old => "↺",
+            _ => "⚠",
+        };
         let by = by.map_or_else(String::new, |b| tf!("{b} 判定", "by {b}"));
         let head = h_flex()
             .id("detail-evidence")
@@ -579,7 +604,12 @@ impl Render for DetailPanel {
                 )
                 .into_any_element(),
         ];
-        if let Some((kind, text)) = &x.evidence {
+        let evidence = if self.read.old_verdict {
+            from_last_round(x.evidence.clone())
+        } else {
+            x.evidence.clone()
+        };
+        if let Some((kind, text)) = &evidence {
             rows.push(self.verdict(*kind, text, x.judged_by.as_deref(), cx));
         }
         rows.extend(tiles(&x.tiles, cx));

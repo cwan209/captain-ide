@@ -154,3 +154,15 @@ fn a_fold_never_leaves_half_a_code_span() {
     let text = "1. ok\n2. 可以按 `python3 -m notes search milk --tag home` 查";
     assert_eq!(super::folded(text, 2, 12), "1. ok\n2. 可以按…");
 }
+
+#[test]
+fn a_verdict_from_before_a_reopening_reads_as_the_last_rounds() {
+    let pass = Some((Evidence::Pass, "通过 1/1".to_owned()));
+    let (kind, text) = from_last_round(pass).unwrap_or_else(|| unreachable!());
+    assert_eq!(kind, Evidence::Old);
+    assert_eq!(text, "上一轮：通过 1/1（之后重新打开了）");
+    // A check running now is this round's.
+    let checking = Some((Evidence::Checking, "验收中…".to_owned()));
+    assert_eq!(from_last_round(checking.clone()), checking);
+    assert_eq!(from_last_round(None), None);
+}
