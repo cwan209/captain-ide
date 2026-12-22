@@ -91,7 +91,8 @@ impl PlanPage {
             return (self.reworking(cx) && !checking).then(|| in_work(cx));
         };
         // Approving now would start a plan its leader is about to replace.
-        let wait = checking || self.reworking(cx);
+        let approving = self.approving(cx);
+        let wait = checking || self.reworking(cx) || approving;
         if checking {
             // Nothing for the person to do yet, so nothing red asks them to.
             let head = t!(
@@ -112,7 +113,9 @@ impl PlanPage {
         if let Some(line) = answering.clone().filter(|_| !checking) {
             b.lines.insert(1, line);
         }
-        if self.reworking(cx) && !checking {
+        if approving {
+            t!("已批准，马上开始", "Approved, starting now").clone_into(&mut b.lines[0]);
+        } else if self.reworking(cx) && !checking {
             t!(
                 "负责人还在改这份计划，它停下来后就能批准",
                 "The leader is still changing this plan; you can approve once it stops"
@@ -163,7 +166,7 @@ impl PlanPage {
                         ),
                 )
                 .child(self.main_button(b.approve.clone(), wait, cx))
-                .children(b.can_send_back.then(|| {
+                .children((b.can_send_back && !approving).then(|| {
                     parts::secondary("plan-send-back", t!("要求修改", "Request changes"), cx)
                         .flex_none()
                         .on_click(cx.listener(move |p, _, window, cx| {

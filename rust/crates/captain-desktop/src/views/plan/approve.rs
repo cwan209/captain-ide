@@ -1,16 +1,75 @@
 //! The keys that approve the plan, and when they must not: typing "not yet, use pytest" and ⌘↵
 //! approved the plan and started it, with the words left in the box (exploratory test 12/22).
 
-use gpui_kit::{ClickEvent, Context, KeyDownEvent, Window};
+use captain_client::CallOptions;
+use gpui_kit::{App, ClickEvent, Context, Global, KeyDownEvent, Window};
 
-use super::actions::Action;
+use super::actions::{Action, refusal};
 use super::comments::Draft;
 use super::model::bar;
 use super::page::PlanPage;
+use crate::app::strip;
 use crate::t;
 use crate::ui::typing::in_box;
 
+/// The plan whose approval waits for 撤销 or for the daemon. It belongs to the app: on a page made
+/// anew in those seconds the button would offer the same approval again.
+#[derive(Default)]
+struct Approving(Option<String>);
+
+impl Global for Approving {}
+
+/// The approval of `root` is over: taken back, or answered. Another plan's stays.
+fn settled(root: &str, cx: &mut App) {
+    if cx.default_global::<Approving>().0.as_deref() == Some(root) {
+        cx.set_global(Approving(None));
+    }
+    cx.refresh_windows();
+}
+
 impl PlanPage {
+    /// This plan was approved a moment ago and nothing has started yet.
+    pub(super) fn approving(&self, cx: &App) -> bool {
+        cx.try_global::<Approving>()
+            .is_some_and(|a| a.0.as_ref() == Some(&self.data.root_id))
+    }
+
+    /// Approves once the strip's time is up. Agents that started cannot be taken back, so 撤销 has
+    /// to come before the daemon hears of it.
+    fn approve(&mut self, a: Action, cx: &mut Context<Self>) {
+        if self.approving(cx) {
+            return;
+        }
+        let root = self.data.root_id.clone();
+        let (sent, undone) = (root.clone(), root.clone());
+        let store = self.store.clone();
+        let page = cx.weak_entity();
+        // Outside this update: what the strip held until now goes out first, and may be this page's.
+        cx.defer(move |cx| {
+            let act = move |cx: &mut App| {
+                let opts = CallOptions::default();
+                let reply = store
+                    .read(cx)
+                    .call(a.call.method, &a.call.params, &opts, cx);
+                cx.spawn(async move |cx| {
+                    let r = reply.await;
+                    cx.update(|cx| {
+                        settled(&sent, cx);
+                        // Not on the page: the person may be elsewhere by now.
+                        if let Err(e) = &r {
+                            strip::failed(refusal(&a, e), cx);
+                        }
+                        let _ = page.update(cx, PlanPage::reread);
+                    });
+                })
+            };
+            let text = t!("已批准，马上开始", "Approved, starting now");
+            strip::hold(text, act, move |cx| settled(&undone, cx), cx);
+            cx.set_global(Approving(Some(root)));
+            cx.refresh_windows();
+        });
+    }
+
     /// ⌘↵ (Ctrl+↵ off macOS) approves while the review bar shows, as its button says. In a text
     /// box it sends that box instead (the boxes' own Enter), and a held key repeats nothing: the
     /// repeat of the ⌘↵ that sent a box would land here.
@@ -23,7 +82,12 @@ impl PlanPage {
             return;
         };
         cx.stop_propagation();
-        if ev.is_held || in_box(window) || self.checking(cx) || self.reworking(cx) {
+        if ev.is_held
+            || in_box(window)
+            || self.checking(cx)
+            || self.reworking(cx)
+            || self.approving(cx)
+        {
             return;
         }
         if self.swapped() > 0 {
@@ -41,7 +105,8 @@ impl PlanPage {
         }
     }
 
-    /// The approve button. A mouse click is deliberate; Enter or Space on it is a key like ⌘↵.
+    /// The approve button. A mouse click is deliberate, so a comment without a reply does not stop
+    /// it; words written and not sent do. Enter or Space on it is a key like ⌘↵.
     pub(super) fn approve_pressed(&mut self, a: Action, ev: &ClickEvent, cx: &mut Context<Self>) {
         // The second half of a double click: it was refused, in red, after the first had approved.
         if ev.click_count() > 1 {
@@ -49,15 +114,17 @@ impl PlanPage {
         }
         if ev.is_keyboard() {
             self.approve_by_key(a, cx);
+        } else if let Some(why) = self.unsent(cx) {
+            self.say((why.to_owned(), true), cx);
         } else {
-            self.run(a, cx);
+            self.approve(a, cx);
         }
     }
 
     fn approve_by_key(&mut self, a: Action, cx: &mut Context<Self>) {
         match self.unsent(cx).or_else(|| self.unanswered()) {
             Some(why) => self.say((why.to_owned(), true), cx),
-            None => self.run(a, cx),
+            None => self.approve(a, cx),
         }
     }
 

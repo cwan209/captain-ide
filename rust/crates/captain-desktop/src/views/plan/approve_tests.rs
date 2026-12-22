@@ -10,7 +10,7 @@ use gpui_kit::{
 
 use super::data::{Comment, Field, Thread};
 use super::page::PlanPage;
-use super::page_tests::{calls, open, plan};
+use super::page_tests::{calls, open, pass, plan, sent};
 use super::popover::Pop;
 use crate::store::Store;
 use crate::store::model::{Ask, Data, Node};
@@ -244,9 +244,9 @@ fn enter_on_the_approve_button_waits_for_unsent_text(cx: &mut TestAppContext) {
     p.press(cx, "space");
     assert_eq!(p.approved(cx), 0);
     assert!(p.notice(cx).contains("没有批准"), "{}", p.notice(cx));
-    // A click on the button is deliberate.
+    // The mouse waits too since the 12/22 design; before, a click approved over the words.
     p.window(cx, |w, cx| w.click("plan-approve", cx));
-    assert_eq!(p.approved(cx), 1);
+    assert_eq!(p.approved(cx), 0);
 }
 
 #[gpui_kit::test]
@@ -422,5 +422,36 @@ fn a_comment_keeps_its_lines(cx: &mut TestAppContext) {
     p.press(cx, SEND);
     let add = calls(cx, &p.store, "comment.add");
     assert_eq!(add[0].params["body"], "- 五次\n- 写日志");
+    assert_eq!(p.approved(cx), 0);
+}
+
+#[gpui_kit::test]
+fn an_approval_can_be_taken_back_for_three_seconds(cx: &mut TestAppContext) {
+    let p = Page::new(cx);
+    p.window(cx, |w, cx| w.click("plan-approve", cx));
+    pass(cx, 2900);
+    assert!(sent(cx, &p.store, "plan.approve").is_empty());
+    p.window(cx, |w, cx| {
+        let bar = w.find("plan-bar").label().unwrap_or_default().to_string();
+        assert!(bar.starts_with("已批准，马上开始"), "{bar}");
+        // Pressing it again approves nothing twice.
+        w.click("plan-approve", cx);
+    });
+    cx.update(crate::app::strip::undo);
+    assert_eq!(p.approved(cx), 0);
+    p.window(cx, |w, cx| {
+        let bar = w.find("plan-bar").label().unwrap_or_default().to_string();
+        assert!(bar.starts_with("计划等你批准"), "{bar}");
+        w.click("plan-approve", cx);
+    });
+    assert_eq!(p.approved(cx), 1);
+}
+
+#[gpui_kit::test]
+fn the_mouse_does_not_approve_over_a_half_written_comment(cx: &mut TestAppContext) {
+    let p = Page::new(cx);
+    p.open_comment(cx);
+    p.window(cx, |w, cx| w.input("五次吧", cx));
+    p.window(cx, |w, cx| w.click("plan-approve", cx));
     assert_eq!(p.approved(cx), 0);
 }
