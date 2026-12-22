@@ -92,21 +92,21 @@ async fn a_pass_never_finishes_a_task_that_moved_or_has_open_work() {
     set(&h, &id, "verify").await;
     let since = v.log_head();
     set(&h, &id, "todo").await;
-    v.pass(&id, since).unwrap();
+    v.pass(&id, since, since).unwrap();
     assert_eq!(intent(&h, &id), TaskIntent::Todo);
     // Handed over again since: that is another check's to finish.
     set(&h, &id, "verify").await;
-    v.pass(&id, since).unwrap();
+    v.pass(&id, since, since).unwrap();
     assert_eq!(intent(&h, &id), TaskIntent::Verify);
 
     let kid = child(&h, &id).await;
     assert_eq!(intent(&h, &id), TaskIntent::Todo);
     set(&h, &id, "verify").await;
-    v.pass(&id, v.log_head()).unwrap();
+    v.pass(&id, v.log_head(), v.log_head()).unwrap();
     assert_eq!(intent(&h, &id), TaskIntent::Todo, "its subtask is open");
     set(&h, &kid, "done").await;
     set(&h, &id, "verify").await;
-    v.pass(&id, v.log_head()).unwrap();
+    v.pass(&id, v.log_head(), v.log_head()).unwrap();
     assert_eq!(intent(&h, &id), TaskIntent::Done);
     // Added a moment after: core reopens the done task.
     child(&h, &id).await;

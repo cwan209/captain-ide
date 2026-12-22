@@ -1865,6 +1865,8 @@ Captain 不单独收提醒，而是在人的下一条消息下面附一行 `[sys
   12/16 真机验收后改：verifier 不再用 dontAsk（它连沙箱里的命令也拒，Haiku 被拒就不记结论退出）。现在 Bash 在沙箱里不问就跑、不许出沙箱重试
   （`sandboxEscape: false`），没有编辑工具；"不改代码"由 daemon 机械检查：开始前和结论后比对 worktree 的 HEAD + `git status --porcelain`，
   变了结论作废并发 `stuck`。一组 verifier 都没给结论时自动重来一次，第二次还没有才 `stuck`。顶层任务 PASS 也自动 done（Luke 12/16 定）。
+  验收中有人改了任务的完成条件或 brief（探索 V2，12/22）：停掉正在验收的 verifier，它的结论不算，按新内容重新验收一次；
+  还在跑 verify 命令时改的，命令跑完后 verifier 直接拿新内容。同时改了状态的，按状态走，不自动重验。
   第二轮真机验收后：verifier 回到 dontAsk（不问人），沙箱里的普通命令照跑；带 `$VAR`、`$?`、`$(…)`、循环的命令 Claude 不按沙箱放行，会被拒，brief 里写明不要用。
   leader 去掉沙箱自动放行（`sandboxAutoAllow: false`）：只有 allow 列表里的命令能跑（之前 dontAsk + 沙箱放行让 `capi … | python3` 也能跑）。
   子任务全部 done 且自动验收开着时，daemon 自己把顶层任务设成 verify 并起 verifier，leader 只收到通知（Haiku leader 曾因一条命令被拒，以为设不了 verify，树卡了 13 分钟）。

@@ -83,6 +83,11 @@ impl Verify {
             self.saved.forget(task_id);
             return self.note_dropped(task_id);
         }
+        let worded = saved.worded.unwrap_or(since);
+        if !saved.runs.is_empty() && self.reworded(task_id, worded)? {
+            self.saved.forget(task_id);
+            return self.check_reworded(task_id, &saved.models, since).await;
+        }
         let verdicts: HashMap<String, Verdict> = self
             .store
             .query(|c| c.verdict_list(task_id))?
@@ -117,11 +122,15 @@ impl Verify {
                     started: Instant::now(),
                     seq: i64::MAX,
                     since,
+                    worded,
                     starting: false,
                     busy: HashSet::new(),
                 };
                 let out = self.judged(task_id, &panel).await;
-                self.saved.forget(task_id);
+                // Changed at the last moment, it is being checked again under an entry of its own.
+                if !self.is_checking(task_id) {
+                    self.saved.forget(task_id);
+                }
                 return out;
             }
         }
