@@ -121,7 +121,10 @@ fn changes_since(
         }
         let item: PrItem = serde_json::from_value(p.item.clone())
             .map_err(|e| CaptainError::new(ErrorCode::Internal, e.to_string()))?;
-        let known = Before::new(before.map(|b| &b.snapshot), polled_at);
+        let known = Before {
+            reported: before.map(|b| b.seen_keys.clone()).unwrap_or_default(),
+            ..Before::new(before.map(|b| &b.snapshot), polled_at)
+        };
         for change in github_pr::diff(&known, &item) {
             changes.push(ObservedChange {
                 item_key: p.key.clone(),

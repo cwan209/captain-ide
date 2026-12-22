@@ -49,6 +49,31 @@ describe.skipIf(!realDaemonAvailable())('PR events are not lost', { timeout: 90_
     expect(await cards(w)).toEqual([expect.stringContaining('PR acme/app#7: CI failed')]);
   });
 
+  test('CI that fails again on the same commit after passing is reported again', async () => {
+    const { w, gh } = await watching();
+    const pr = { repo: 'acme/app', number: 7, headSha: 'aaaaaaa1' };
+    const ci = async (checks: string, headSha = pr.headSha) => {
+      gh.set([{ ...pr, headSha, checks }]);
+      return poll(w);
+    };
+    await ci('PENDING');
+    expect(await ci('FAILURE')).toEqual(['acme/app#7 pr.ci_failed']);
+    // A re-run that fails too is the same news.
+    expect(await ci('PENDING')).toEqual([]);
+    expect(await ci('FAILURE')).toEqual([]);
+    expect(await ci('SUCCESS')).toEqual(['acme/app#7 pr.ci_passed']);
+    expect(await cards(w)).toEqual([]);
+    expect(await ci('FAILURE')).toEqual(['acme/app#7 pr.ci_failed']);
+    expect(await cards(w)).toHaveLength(1);
+    // The second pass closes the second card.
+    expect(await ci('SUCCESS')).toEqual(['acme/app#7 pr.ci_passed']);
+    expect(await cards(w)).toEqual([]);
+    // Another commit, then a force-push back to the first one.
+    expect(await ci('FAILURE', 'bbbbbbb2')).toEqual(['acme/app#7 pr.ci_failed']);
+    expect(await ci('FAILURE')).toEqual(['acme/app#7 pr.ci_failed']);
+    expect(await ci('FAILURE')).toEqual([]);
+  });
+
   test('a review that is only comments on the code is reported, with their text', async () => {
     const { w, gh } = await watching();
     const pr = { repo: 'acme/app', number: 7 };

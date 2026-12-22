@@ -19,6 +19,8 @@ pub struct Before {
     pub comments: HashSet<(String, String)>,
     /// When the source last polled, in ms.
     pub polled_at: Option<i64>,
+    /// The facts already reported, oldest first.
+    pub reported: Vec<String>,
 }
 
 impl Before {
@@ -34,6 +36,26 @@ impl Before {
             seen: snapshot.is_some(),
             comments,
             polled_at,
+            reported: Vec::new(),
+        }
+    }
+
+    /// The key of a CI result. The same result as the last one reported has its key, so a failing
+    /// re-run is no news; one that was reported before that (failed, passed, failed again; or a
+    /// force-push back) gets a key of its own.
+    pub(super) fn ci_key(&self, result: &str, sha: &str) -> String {
+        let key = format!("{result}@{sha}");
+        let fact = |k: &str| k.split('#').next().unwrap_or(k).to_owned();
+        let last = self
+            .reported
+            .iter()
+            .rfind(|k| k.starts_with("ci_failed@") || k.starts_with("ci_passed@"));
+        if let Some(last) = last.filter(|k| fact(k) == key) {
+            return last.clone();
+        }
+        match self.reported.iter().filter(|k| fact(k) == key).count() {
+            0 => key,
+            n => format!("{key}#{}", n + 1),
         }
     }
 
@@ -46,5 +68,35 @@ impl Before {
                 .and_then(ms_from_iso)
                 .zip(self.polled_at)
                 .is_some_and(|(at, polled)| at < polled - CLOCK_MARGIN_MS)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_ci_result_is_new_when_it_differs_from_the_last_one() {
+        let mut b = Before::default();
+        let mut poll = |result: &str, sha: &str| {
+            let key = b.ci_key(result, sha);
+            let new = !b.reported.contains(&key);
+            if new {
+                b.reported.push(key);
+                b.reported.push("comment@1".into());
+            }
+            new
+        };
+        assert!(poll("ci_failed", "a"));
+        assert!(!poll("ci_failed", "a"));
+        assert!(poll("ci_passed", "a"));
+        assert!(poll("ci_failed", "a"));
+        assert!(!poll("ci_failed", "a"));
+        assert!(poll("ci_passed", "a"));
+        assert!(poll("ci_failed", "a"));
+        assert!(poll("ci_failed", "b"));
+        // A force-push back.
+        assert!(poll("ci_failed", "a"));
+        assert!(!poll("ci_failed", "a"));
     }
 }
