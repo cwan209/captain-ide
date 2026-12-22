@@ -90,6 +90,36 @@ export const taskMethods = defineMethods('task', {
     },
   }),
 
+  openPr: method({
+    summary:
+      "Push a top-level task's branch and open a draft PR from it, or push new commits to the PR it already has. Runs in the daemon with the person's git and gh logins, so an agent needs neither in its sandbox. A worker may do this for its own task only.",
+    params: z.object({
+      id: IdRefSchema,
+      /** Default: the task's title. */
+      title: z.string().min(1).max(256).optional(),
+      /** Markdown. Default: the task's brief and acceptance criteria. */
+      body: z.string().max(60_000).optional(),
+    }),
+    result: z.object({
+      url: z.string(),
+      /** false: the branch already had an open PR, which now has the new commits. */
+      created: z.boolean(),
+      branch: z.string(),
+      base: z.string(),
+    }),
+    mutates: true,
+    perm: { user: 'any', worker: 'own_task' },
+    cli: {
+      path: ['task', 'pr'],
+      positional: ['id'],
+      fileArgs: ['body'],
+      examples: [
+        'capi task pr t_9c1d --title "Add login page" --body-file /tmp/pr.md',
+        'capi task pr t_9c1d',
+      ],
+    },
+  }),
+
   update: method({
     summary: 'Change task fields. Requires the version you read (CAS); conflict exits 4.',
     params: z.object({ id: IdRefSchema, expectVersion: ExpectVersion, patch: TaskPatchSchema }),

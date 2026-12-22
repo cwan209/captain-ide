@@ -174,7 +174,8 @@ pub fn read(items: &[Item]) -> Shipped {
         {
             out.prs.push(NotedPr {
                 url,
-                draft: note.starts_with("PR attached (opened by Captain, draft)"),
+                draft: note.starts_with("PR attached (opened by Captain, draft)")
+                    || note.starts_with("PR attached (opened by its worker, draft)"),
             });
         }
     }
