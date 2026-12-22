@@ -53,7 +53,7 @@ fn permission_allows_on_a_double_key_denies_with_a_reason_and_routes_to_a_live_l
     assert_eq!(c.path, vec!["主任务".to_owned()]);
     assert_eq!(keys(&c), "yn");
     let allow = &c.buttons[0];
-    assert!(allow.twice);
+    assert!(allow.twice());
     let Act::Call(call) = &allow.act else {
         panic!("{allow:?}")
     };
@@ -161,7 +161,7 @@ fn each_kind_gets_its_buttons_and_daemon_text_reads_in_chinese() {
     assert_eq!(cs[0].buttons[0].act, Act::OpenPlan("t_1".into()));
     assert_eq!(cs[0].body, vec!["计划草稿「写示例」等你审。".to_owned()]);
     assert_eq!(cs[1].body[0], "verdict FAIL 3/5 检查");
-    assert!(cs[1].buttons[0].twice);
+    assert!(cs[1].buttons[0].twice());
     assert!(!cs[2].body[0].contains("r_1"), "{:?}", cs[2].body);
     assert_eq!((cs[3].title.as_str(), cs[3].path.len()), ("Captain", 0));
     assert!(cs[4].body[0].starts_with("验收作废"));
@@ -293,7 +293,7 @@ fn a_worker_that_did_not_hand_over_reads_in_chinese_with_its_last_words_and_thre
     let Act::Call(stop) = &c.buttons[2].act else {
         panic!("{:?}", c.buttons[2].act)
     };
-    assert_eq!((stop.call.method, c.buttons[2].twice), ("run.stop", true));
+    assert_eq!((stop.call.method, c.buttons[2].twice()), ("run.stop", true));
     assert!(
         stop.call.confirmed,
         "the daemon refuses an unconfirmed run.stop"
@@ -344,7 +344,7 @@ fn a_question_with_options_gets_a_button_for_each_then_answer_and_dismiss() {
     let c = card(&d, &d.loose_asks[0]);
     assert_eq!(keys(&c), "12ax");
     assert_eq!(c.buttons[1].label, "SQLite");
-    assert!(!c.buttons[1].twice);
+    assert!(c.buttons[1].twice(), "it answers the agent");
     let Act::Call(call) = &c.buttons[1].act else {
         panic!("{:?}", c.buttons[1])
     };
@@ -370,8 +370,9 @@ fn a_task_that_could_not_start_offers_to_try_again_instead_of_an_answer_nobody_r
         Call::new("run.start", json!({"taskId": "t_1", "role": "leader"}))
     );
     assert_eq!(again.after.as_ref().map(|c| c.method), Some("ask.dismiss"));
-    assert!(c.buttons[0].twice, "it starts a paid run");
+    assert!(c.buttons[0].twice(), "it starts a paid run");
     assert_eq!(c.buttons[1].act, Act::OpenTask("t_1".into()));
+    assert!(!c.buttons[1].twice(), "it only opens a page");
 }
 
 #[test]
@@ -389,5 +390,5 @@ fn a_refused_browser_host_is_allowed_with_a_button_instead_of_typing_yes() {
         })
         .collect();
     assert_eq!(answers, [json!("yes"), json!("no")]);
-    assert!(c.buttons[0].twice);
+    assert!(c.buttons[0].twice());
 }

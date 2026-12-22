@@ -36,6 +36,6 @@ fn a_stale_write_says_to_look_again() {
     let step = s.answer(Err(&err("task t_3 is at version 5, not 3")));
     assert_eq!(
         step,
-        Step::Failed("改不了：任务刚被别处改过，看一眼最新内容再试".into())
+        Step::Failed("改不了：刚被别处改过，看一眼最新内容再试".into())
     );
 }

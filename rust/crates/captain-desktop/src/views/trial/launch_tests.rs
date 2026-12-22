@@ -79,5 +79,5 @@ fn daily_cap_refusal_has_its_own_words() {
         "24 小时内的评测额度用完了（还剩 $0.25），不跑"
     );
     let other = CaptainError::new(ErrorCode::Conflict, "not a leaf");
-    assert_eq!(daemon_refusal(&other), "daemon 不让跑：not a leaf");
+    assert_eq!(daemon_refusal(&other), "没跑起来：not a leaf");
 }

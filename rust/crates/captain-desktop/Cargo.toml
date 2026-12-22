@@ -67,6 +67,9 @@ gpui-kit = { version = "=1.0.0", features = [
 tree-sitter-containerfile = "0.9.2"
 tree-sitter-hcl = "1.1.0"
 tree-sitter-xml = "0.7.0"
+# 报告问题 (`problems`): the pictures it blacks out (gpui's own image crate) and the PDF it packs.
+image = { version = "0.25", default-features = false, features = ["png"] }
+krilla = { version = "0.8.2", default-features = false, features = ["raster-images", "simple-text"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # The Dock badge (`app::dock`): GPUI has no API for it. Same versions gpui's macOS platform uses.
@@ -83,7 +86,6 @@ tempfile.workspace = true
 
 [target.'cfg(any(target_os = "macos", captain_desktop_linux))'.dev-dependencies]
 gpui-kit = { version = "=1.0.0", features = ["test-support"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
 serde_json.workspace = true
 
 # Needs the real offscreen renderer (Metal on macOS) and the driver; CI runs it in the desktop job.

@@ -1,0 +1,323 @@
+//! Why the daemon said no, in words for the person. Its messages are English with ids, because
+//! agents read them too; a page shows these words instead. A message nobody reworded stays as the
+//! daemon wrote it: raw English says more than "something went wrong".
+
+use captain_protocol::{CaptainError, ErrorCode};
+
+use crate::{t, tf};
+
+/// The reason alone, for a page that says itself what failed.
+#[must_use]
+pub fn reason(e: &CaptainError) -> String {
+    known(e).unwrap_or_else(|| e.body.message.clone())
+}
+
+/// The reason, when it is one this app has words for.
+#[must_use]
+pub fn known(e: &CaptainError) -> Option<String> {
+    let m = e.body.message.as_str();
+    // Refused at once by a daemon that answers, so "not connected" would be wrong.
+    if m.contains("safe mode") {
+        return Some(own(t!(
+            "Captain 后台连续崩溃，进了安全模式，不启动新的运行；重启后台才能恢复",
+            "the Captain daemon crashed repeatedly and is in safe mode, so it starts nothing new until it is restarted"
+        )));
+    }
+    match e.code() {
+        ErrorCode::DaemonUnavailable => {
+            return Some(own(t!(
+                "没连上 Captain 后台，连上后再试",
+                "not connected to the Captain daemon; try again once connected"
+            )));
+        }
+        ErrorCode::Internal => {
+            return Some(tf!(
+                "Captain 内部出错：{m}",
+                "Captain hit an internal error: {m}"
+            ));
+        }
+        _ => {}
+    }
+    with_place(m).or_else(|| {
+        runs(m)
+            .or_else(|| captain(m))
+            .or_else(|| tasks(m))
+            .or_else(|| trials(m))
+            .or_else(|| pages(m))
+            .or_else(|| anywhere(e.code(), m))
+            .map(own)
+    })
+}
+
+fn own(s: &str) -> String {
+    s.to_owned()
+}
+
+/// Refusals about a folder keep its path: which folder is the whole point.
+fn with_place(m: &str) -> Option<String> {
+    let before = |end: &str| m.split_once(end).map(|(p, _)| p);
+    if let Some(p) = before(" is not a git repository") {
+        let p = p.strip_prefix("workspace ").unwrap_or(p);
+        return Some(tf!("{p} 不是 git 仓库", "{p} is not a git repository"));
+    }
+    if let Some(p) = before(" is in Captain's home, not a repository") {
+        return Some(tf!(
+            "{p} 是 Captain 自己的文件夹，不能当仓库用",
+            "{p} is Captain's own folder, not a repository to work in"
+        ));
+    }
+    if let Some(p) = before(" has no commit on its default branch") {
+        return Some(tf!(
+            "{p} 的默认分支还没有提交，先提交一次再开始",
+            "{p} has no commit on its default branch yet; commit something first"
+        ));
+    }
+    before(" exists but is not a worktree of this repository").map(|p| {
+        tf!(
+            "{p} 已经存在，但不是这个仓库的工作目录",
+            "{p} already exists but does not belong to this repository"
+        )
+    })
+}
+
+fn runs(m: &str) -> Option<&'static str> {
+    let has = |s: &str| m.contains(s);
+    Some(if has(" already has a worker running") {
+        t!(
+            "这个任务已经有 agent 在做",
+            "an agent is already working on this task"
+        )
+    } else if has(" has ended and ") && has(" already has a ") {
+        t!(
+            "这个 agent 已经结束，任务由另一个 agent 接着做",
+            "this agent has ended and another one is on the task now"
+        )
+    } else if has(" has ended; nothing to take over") {
+        t!(
+            "这个 agent 已经结束，没有可接管的",
+            "this agent has ended, so there is nothing to take over"
+        )
+    } else if has(" has no live terminal") {
+        t!(
+            "这个 agent 的终端已经关了",
+            "this agent's terminal is closed"
+        )
+    } else if has(" has no session to resume") {
+        t!(
+            "找不到之前的会话，接不上；重新开始一次",
+            "its earlier session is gone, so it can't be resumed; start it again"
+        )
+    } else if has(" is already being verified") {
+        t!("这个任务正在验收", "this task is already being verified")
+    } else if m.starts_with("ask ") && has(" is already ") {
+        t!(
+            "这张卡片已经处理过了",
+            "this card has already been answered"
+        )
+    } else if has("no longer waiting for a decision on") {
+        t!(
+            "agent 已经不等这个决定了",
+            "the agent is no longer waiting for this decision"
+        )
+    } else {
+        return None;
+    })
+}
+
+fn captain(m: &str) -> Option<&'static str> {
+    let has = |s: &str| m.contains(s);
+    Some(if has("Captain is open in a terminal") {
+        t!(
+            "Captain 正在终端里开着，请在那里跟它说",
+            "Captain is open in a terminal; talk to it there"
+        )
+    } else if has("Claude has not been trusted in") || has("waits for you to trust its folder") {
+        t!(
+            "Captain 还没启动：要先信任它的文件夹",
+            "Captain has not started: trust its folder first"
+        )
+    } else if has("there is a newer message") {
+        t!(
+            "后面还有更新的消息，先撤回那一条",
+            "there is a newer message; take that one back first"
+        )
+    } else if has("has not reached Captain yet") {
+        t!(
+            "消息还没送到 Captain，过一会儿再试",
+            "the message has not reached Captain yet; try again in a moment"
+        )
+    } else if has("already answered this message") || has("turn ended before it could be stopped") {
+        t!(
+            "Captain 已经回复完了，撤不回来",
+            "Captain has already answered it"
+        )
+    } else if has("there is no message to take back")
+        || has("is not working on this message now")
+        || has("there is nothing to take back")
+    {
+        t!(
+            "现在没有可以撤回的消息",
+            "there is no message to take back right now"
+        )
+    } else if has("terminal has a question open or text typed in it") {
+        t!(
+            "Captain 的终端里有没答的问题或没发的字，先处理掉",
+            "Captain's terminal has an open question or unsent text; deal with that first"
+        )
+    } else {
+        return None;
+    })
+}
+
+fn tasks(m: &str) -> Option<&'static str> {
+    let has = |s: &str| m.contains(s);
+    Some(if has("this dependency would create a cycle") {
+        t!(
+            "这样会变成互相等，谁也开始不了",
+            "the tasks would wait for each other and none could start"
+        )
+    } else if has("would deadlock with the task tree") {
+        t!(
+            "会卡死：上级要等子任务都做完，子任务就不能再等上级",
+            "it would deadlock: a parent waits for all its subtasks, so a subtask can't wait for its parent"
+        )
+    } else if has("a task cannot block itself") {
+        t!("任务不能等自己", "a task can't wait for itself")
+    } else if has("cannot move under itself or its descendant") {
+        t!(
+            "不能移到自己或自己的子任务下面",
+            "a task can't move under itself or its own subtasks"
+        )
+    } else if has("tree already has worktrees in its repository") {
+        t!(
+            "已经在这个仓库里开工了，不能再换仓库",
+            "work has already started in its repository, so the repository can't change"
+        )
+    } else if has("tree works in no repository") {
+        t!(
+            "这个任务不在仓库里工作",
+            "this task does not work in a repository"
+        )
+    } else if has("a plan check of ") && has("running") {
+        t!(
+            "计划还在检查，等检查完再来",
+            "the plan is still being checked; wait for that to finish"
+        )
+    } else if has(" has no subtasks to check") {
+        t!(
+            "还没有子任务，没什么可检查的",
+            "there are no subtasks to check yet"
+        )
+    } else if has("no draft plan to review under") {
+        t!(
+            "没有等审阅的计划：可能已经批准了",
+            "there is no plan waiting for review; it may already be approved"
+        )
+    } else if has("a comment needs a body") {
+        t!("评论不能是空的", "a comment can't be empty")
+    } else if has("\" appears more than once in the ") {
+        t!(
+            "选中的文字出现了不止一次，多选几个字",
+            "the selected text appears more than once; select a few more words"
+        )
+    } else if has("\" is not in the task's ") {
+        t!(
+            "选中的文字已经被改掉了，重新选一次",
+            "the selected text has changed; select it again"
+        )
+    } else {
+        return None;
+    })
+}
+
+fn trials(m: &str) -> Option<&'static str> {
+    let has = |s: &str| m.contains(s);
+    Some(if has(" has subtasks") {
+        t!(
+            "这个任务有子任务，评测只能用在没有子任务的任务上",
+            "this task has subtasks; an eval runs only on a task without any"
+        )
+    } else if has(" has a live run (") {
+        t!(
+            "还有 agent 在做这个任务，先停下它",
+            "an agent is still working on this task; stop it first"
+        )
+    } else if has(" already has trial ") {
+        t!(
+            "这个任务已经有一个评测，等它跑完或先停掉",
+            "this task already has an eval; wait for it or stop it first"
+        )
+    } else if m.starts_with("trial ") && (has("wait for it to finish") || has("is still running")) {
+        t!(
+            "评测还没跑完，等它跑完或先停掉",
+            "the eval is still running; wait for it or stop it first"
+        )
+    } else if m.starts_with("trial ") && has(", not running") {
+        t!("评测已经不在跑了", "the eval is no longer running")
+    } else if m.starts_with("variant ") && has(" never ran") {
+        t!("这个变体没有跑过", "this variant never ran")
+    } else if has("cleaned up") && has("branch") {
+        t!(
+            "这个变体的代码已经清理掉了",
+            "this variant's code has been cleaned up"
+        )
+    } else if has("a pick would replace") || has("before picking again") {
+        t!(
+            "任务自己还有改动，选变体会盖掉它们；先提交或丢弃",
+            "the task has changes of its own that a pick would replace; commit or discard them first"
+        )
+    } else {
+        return None;
+    })
+}
+
+/// Files, wiki pages and artifacts.
+fn pages(m: &str) -> Option<&'static str> {
+    let has = |s: &str| m.contains(s);
+    Some(
+        if has(" has no files yet") || has(" has no worktree or branch yet") {
+            t!(
+                "这个任务还没有文件，开始之后才有",
+                "this task has no files yet; they appear once it starts"
+            )
+        } else if has("no such file: ") {
+            t!("文件已经不在了", "the file is gone")
+        } else if m.ends_with(" is not in this diff") {
+            t!("这个文件现在没有改动", "this file has no changes any more")
+        } else if m.starts_with("slug \"") && m.ends_with("\" is taken") {
+            t!(
+                "已经有同名的页面，换个名字",
+                "a page with this name already exists; pick another name"
+            )
+        } else {
+            return None;
+        },
+    )
+}
+
+/// What any call can answer; last, so a more exact reason wins.
+fn anywhere(code: ErrorCode, m: &str) -> Option<&'static str> {
+    // core `cas_load`: "task t_… is at version 5, not 4".
+    if m.contains(" is at version ") {
+        return Some(t!(
+            "刚被别处改过，看一眼最新内容再试",
+            "it was just changed elsewhere; look at the latest version and try again"
+        ));
+    }
+    if m.contains(" is archived") {
+        return Some(t!(
+            "已经归档了，先恢复再改",
+            "it is archived; restore it first"
+        ));
+    }
+    (code == ErrorCode::NotFound && m.starts_with("no ")).then(|| {
+        t!(
+            "找不到了，可能已经被删除",
+            "it is no longer there; it may have been deleted"
+        )
+    })
+}
+
+#[cfg(test)]
+#[path = "problem_tests.rs"]
+mod tests;
