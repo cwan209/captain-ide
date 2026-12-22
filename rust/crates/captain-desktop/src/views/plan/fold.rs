@@ -76,6 +76,7 @@ mod tests {
                 plan: Some(Plan {
                     prose: "标签放在文字后面".into(),
                     version: 1,
+                    parts: None,
                 }),
                 markdown: MD.into(),
                 sections: vec![

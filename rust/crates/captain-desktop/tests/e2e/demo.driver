@@ -9,7 +9,7 @@ record start demo.mp4 fps=30
 wait 800
 screenshot real-01-plan.png
 # The task table sits under the plan prose: scroll the document to it.
-scroll 300 400 0 -400
+scroll 300 400 0 -1600
 wait 300
 # Right-click a task row and set its model by the menu key.
 click id:table-row-t_00000000000000000000000000000004 right

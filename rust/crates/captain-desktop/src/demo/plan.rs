@@ -55,8 +55,102 @@ const CHILDREN: [Child; 3] = [
     ),
 ];
 
-pub const PROSE: &str =
-    "网络抖动时 capi 不要直接失败。先在 client 层加指数退避，最多重试 3 次；写操作不重试。";
+/// The plan in parts, and the text core makes of it (`plans/parts.rs`).
+pub const PROSE: &str = r#"网络抖动时 capi 不再直接失败：最多重试 3 次；写操作不重试。
+
+改 2 个文件 · 做完开一个草稿 PR
+
+### Decisions
+
+**重试放在 client 层**
+
+所有命令都走这里，改一处就够，各个命令不用知道重试。
+
+`captain-client/src/control.rs`
+
+```diff
+ pub fn call(&self, method: &str, params: &Value) -> Reply {
+-    let rx = self.start_call(method, params)?;
+-    rx.recv().unwrap_or_else(|_| Err(closed()))
++    retry(policy_for(method), || {
++        let rx = self.start_call(method, params)?;
++        rx.recv().unwrap_or_else(|_| Err(closed()))
++    })
+ }
+```
+
+Alternative: 每个命令自己重试
+
+**能重试的调用写成一张表**
+
+一眼能看出哪些会重发，漏了的默认不重试。
+
+`captain-client/src/retry.rs`
+
+```rust
+const SAFE: &[&str] = &["task.list", "task.show", "run.list"];
+
+fn policy_for(method: &str) -> Policy {
+    if SAFE.contains(&method) { Policy::Backoff(3) } else { Policy::Once }
+}
+```
+
+Alternative: 按名字猜（get、list 开头的都重试）
+
+```rust
+fn policy_for(method: &str) -> Policy {
+    let verb = method.rsplit('.').next().unwrap_or_default();
+    if matches!(verb, "get" | "list" | "show") { Policy::Backoff(3) } else { Policy::Once }
+}
+```
+
+### Risks
+
+**同一件事做两遍**
+
+表里混进了不该重试的调用，断网时会建出两个任务。
+
+每一项都写明为什么可以重发，拿不准的不放进去。"#;
+
+/// [`PROSE`] by part, as `plan.get` hands it over.
+fn parts() -> Value {
+    let block = |after: &str| {
+        let (_, rest) = PROSE.split_once(after).unwrap_or_default();
+        let code = rest.split_once("```").map_or("", |(_, r)| r);
+        let code = code.split_once('\n').map_or("", |(_, r)| r);
+        code.split_once("\n```").map_or("", |(c, _)| c)
+    };
+    json!({
+        "goal": "网络抖动时 capi 不再直接失败：最多重试 3 次；写操作不重试。",
+        "facts": ["改 2 个文件", "做完开一个草稿 PR"],
+        "decisions": [
+            {
+                "choice": "重试放在 client 层",
+                "why": "所有命令都走这里，改一处就够，各个命令不用知道重试。",
+                "alternative": "每个命令自己重试",
+                "snippet": {
+                    "lang": "diff", "path": "captain-client/src/control.rs",
+                    "code": block("control.rs"),
+                },
+            },
+            {
+                "choice": "能重试的调用写成一张表",
+                "why": "一眼能看出哪些会重发，漏了的默认不重试。",
+                "alternative": "按名字猜（get、list 开头的都重试）",
+                "snippet": {
+                    "lang": "rust", "path": "captain-client/src/retry.rs",
+                    "code": block("retry.rs"),
+                },
+                "alternativeSnippet": {"lang": "rust", "code": block("按名字猜")},
+            },
+        ],
+        "risks": [{
+            "what": "同一件事做两遍",
+            "consequence": "表里混进了不该重试的调用，断网时会建出两个任务。",
+            "guard": "每一项都写明为什么可以重发，拿不准的不放进去。",
+        }],
+    })
+}
 
 /// A fake store answering the plan page's reads for [`ROOT`]; comments it is sent are kept and
 /// listed back, so a new comment shows up as a card.
@@ -164,9 +258,10 @@ pub fn markdown() -> String {
 fn doc() -> Value {
     let mut lines = vec![format!("# {}", "给 capi 加重试")];
     let mut sections = vec![section(ROOT, "title", 0, 2)];
-    lines.extend([String::new(), "## 计划".into(), String::new()]);
+    lines.extend([String::new(), "## Plan".into(), String::new()]);
     sections.push(section(ROOT, "plan_prose", lines.len(), 0));
-    lines.extend([PROSE.into(), String::new(), "## 子任务".into()]);
+    lines.extend(PROSE.lines().map(str::to_owned));
+    lines.extend([String::new(), "## Tasks".into()]);
     for (i, (id, title, brief, acceptance, ..)) in CHILDREN.into_iter().enumerate() {
         lines.push(String::new());
         let head = format!("### {} ", i + 1);
@@ -182,7 +277,7 @@ fn doc() -> Value {
     }
     json!({
         "plan": {"rootTaskId": ROOT, "prose": PROSE, "version": 1, "approvedAt": null,
-                 "approvedBy": null},
+                 "approvedBy": null, "parts": parts()},
         "markdown": lines.join("\n") + "\n",
         "sections": sections,
     })

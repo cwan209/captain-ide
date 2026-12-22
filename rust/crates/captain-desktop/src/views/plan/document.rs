@@ -16,13 +16,15 @@ use super::anchor::spans;
 use super::data::{Field, PlanData};
 use super::labels::{Shown, plan_heading, shown_plain};
 use super::page::PlanPage;
-use super::pieces::{cut, without};
+use super::parts::{What, diff_lines, pieces};
+use crate::ui::tone::Tone;
 
 /// Laid out beyond the window's edges, so a scroll step finds the next lines ready.
 const AHEAD: f32 = 400.;
 
 #[derive(Debug)]
 struct Piece {
+    what: What,
     range: Range<usize>,
     shown: Shown,
     view: Entity<TextViewState>,
@@ -36,6 +38,13 @@ pub(super) enum Row {
     /// The button that opens the task's own brief.
     Brief,
     Piece(usize),
+    /// The top of a plan in parts: what it is for.
+    Goal,
+    Decisions,
+    Decision(usize),
+    Risks,
+    Risk(usize),
+    Notes,
     /// PLAN.md as it is in the file.
     Source,
     Tasks,
@@ -71,10 +80,6 @@ impl Document {
         cx: &mut Context<PlanPage>,
     ) {
         let md = d.doc.as_ref().map_or("", |d| d.markdown.as_str());
-        let mut ranges = cut(md);
-        if let Some(gone) = folded {
-            ranges = without(md, ranges, gone);
-        }
         // Titles, briefs and acceptance are plain words; only the plan's prose is Markdown.
         let mut plain: Vec<Range<usize>> = d
             .doc
@@ -87,7 +92,7 @@ impl Document {
             .collect();
         plain.sort_by_key(|r| r.start);
         let mut old = std::mem::take(&mut self.pieces);
-        for range in ranges {
+        for (what, range) in pieces(d, folded) {
             let within: Vec<Range<usize>> = plain
                 .iter()
                 .filter(|p| p.start < range.end && p.end > range.start)
@@ -102,7 +107,12 @@ impl Document {
                 Some(i) => old.swap_remove(i).view,
                 None => cx.new(|cx| TextViewState::markdown(&shown.text, cx).hit_testable(true)),
             };
-            self.pieces.push(Piece { range, shown, view });
+            self.pieces.push(Piece {
+                what,
+                range,
+                shown,
+                view,
+            });
         }
     }
 
@@ -131,15 +141,41 @@ impl Document {
                 .splice_focusable(start..self.rows.len() - end, focus);
         }
         self.rows = rows;
-        for (at, row) in self.rows.iter().enumerate() {
-            if matches!(row, Row::Piece(i) if changed.contains(i)) {
-                self.list.remeasure_items(at..at + 1);
+        for i in changed {
+            if let Some(row) = self.row_of(*i) {
+                self.list.remeasure_items(row..row + 1);
             }
         }
     }
 
     pub(super) fn count(&self) -> usize {
         self.pieces.len()
+    }
+
+    /// The piece that is `what`, if the plan has it.
+    pub(super) fn find(&self, what: What) -> Option<usize> {
+        self.pieces.iter().position(|p| p.what == what)
+    }
+
+    pub(super) fn all(&self, what: What) -> impl Iterator<Item = usize> {
+        let mine = move |(i, p): (usize, &Piece)| (p.what == what).then_some(i);
+        self.pieces.iter().enumerate().filter_map(mine)
+    }
+
+    /// The row that shows piece `i`.
+    fn row_of(&self, i: usize) -> Option<usize> {
+        let what = self.pieces.get(i)?.what;
+        let holds = |r: &Row| match what {
+            What::Text | What::Notes | What::Brief => *r == Row::Piece(i),
+            What::Title | What::Goal | What::Facts => *r == Row::Goal,
+            What::Choice(n)
+            | What::Why(n)
+            | What::Code(n)
+            | What::Alternative(n)
+            | What::OtherCode(n) => *r == Row::Decision(n),
+            What::Risk(n) | What::Consequence(n) | What::Guard(n) => *r == Row::Risk(n),
+        };
+        self.rows.iter().position(holds)
     }
 
     /// What each piece reads as, to tell which changed.
@@ -226,7 +262,7 @@ impl Document {
         if seen {
             return;
         }
-        if let Some(row) = self.rows.iter().position(|r| *r == Row::Piece(i)) {
+        if let Some(row) = self.row_of(i) {
             self.list.scroll_to(ListOffset {
                 item_ix: row,
                 offset_in_item: px(0.),
@@ -264,7 +300,7 @@ impl Document {
     pub(super) fn highlight(&self, marks: &[(Range<usize>, Hsla)], cx: &mut App) -> bool {
         let mut done = true;
         for p in &self.pieces {
-            let mine: Vec<(Range<usize>, Hsla)> = marks
+            let mut mine: Vec<(Range<usize>, Hsla)> = marks
                 .iter()
                 .filter(|(r, _)| r.start < p.range.end && r.end > p.range.start)
                 .map(|(r, c)| {
@@ -273,6 +309,21 @@ impl Document {
                     (p.shown.range_to_shown(&r), *c)
                 })
                 .collect();
+            if matches!(p.what, What::Code(_) | What::OtherCode(_)) {
+                let diff = diff_lines(&p.shown.text).into_iter().map(|(r, added)| {
+                    let tone = if added {
+                        Tone::DiffAdd
+                    } else {
+                        Tone::DiffDelete
+                    };
+                    (r, tone.hsla(cx))
+                });
+                // Marks may not overlap: a line with a comment shows the comment's.
+                let free: Vec<_> = diff
+                    .filter(|(r, _)| !mine.iter().any(|(m, _)| m.start < r.end && m.end > r.start))
+                    .collect();
+                mine.extend(free);
+            }
             done &= p.view.update(cx, |v, cx| {
                 if v.is_parsing() {
                     return false;

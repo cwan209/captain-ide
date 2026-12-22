@@ -26,6 +26,7 @@ pub(super) fn plan() -> PlanData {
             plan: Some(Plan {
                 prose: "先做后端，重试三次再报错".into(),
                 version: 1,
+                parts: None,
             }),
             markdown: MD.into(),
             sections: vec![

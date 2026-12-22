@@ -11,6 +11,7 @@ pub mod fetch;
 pub mod fold;
 pub mod labels;
 pub mod model;
+pub mod parts;
 pub mod pieces;
 pub mod table;
 
@@ -42,6 +43,10 @@ pub use page::PlanPage;
 mod diagram_tests;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod page_tests;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod parts_view;
+#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
+mod parts_view_tests;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod popover;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]

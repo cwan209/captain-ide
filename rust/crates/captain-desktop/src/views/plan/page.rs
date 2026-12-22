@@ -2,6 +2,7 @@
 //! the review bar, the comment column and the task table. This file holds the state; `flow.rs`,
 //! `bar.rs` and `comments.rs` draw the rest. All decisions live in the platform-free modules beside it.
 
+use std::collections::HashSet;
 use std::ops::Range;
 
 use captain_client::CallOptions;
@@ -70,6 +71,8 @@ pub struct PlanPage {
     pub(super) unfolded: bool,
     /// What is folded now, in file offsets.
     pub(super) folded: Option<Range<usize>>,
+    /// Decisions whose code shows in full, `true` for the other choice's.
+    pub(super) all_code: HashSet<(usize, bool)>,
     /// Lets ⌘↵ reach the page while nothing inside it has focus.
     pub(super) focus: FocusHandle,
     pub(super) store: Entity<Store>,
@@ -177,6 +180,7 @@ impl PlanPage {
             source: false,
             unfolded: false,
             folded: None,
+            all_code: HashSet::new(),
             focus: cx.focus_handle(),
             store,
             table,

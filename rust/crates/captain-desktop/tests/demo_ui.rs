@@ -17,7 +17,7 @@ fn open(cx: &mut TestAppContext) -> (WindowHandle<Root>, Entity<DemoApp>) {
     cx.update(gpui_kit::init);
     let mut app = None;
     let window = cx.open_window(
-        size(px(1100.), px(720.)),
+        size(px(1100.), px(2000.)),
         |window, cx: &mut Context<Root>| {
             let view = cx.new(|cx| DemoApp::new(window, cx));
             app = Some(view.clone());

@@ -48,7 +48,14 @@ mod screens {
             gpui_kit::platform::current_headless_renderer,
         );
         cx.update(gpui_kit::init);
-        cx.update(|cx| Theme::change(ThemeMode::Light, None, cx));
+        cx.update(|cx| {
+            let m = if std::env::var_os("CAPTAIN_DESKTOP_SCREENS_DARK").is_some() {
+                ThemeMode::Dark
+            } else {
+                ThemeMode::Light
+            };
+            Theme::change(m, None, cx);
+        });
         let (handle, app) = open(&mut cx);
         let mut session = Session::new();
         session.add_window(handle);
@@ -80,8 +87,8 @@ mod screens {
         run.line(&mut cx, "frame 2");
         run.shot(&mut cx, "03b-plan-thread");
         run.line(&mut cx, "key escape");
-        // The task table sits under the prose.
-        run.line(&mut cx, "scroll 300 400 0 -600");
+        // The task table sits under the decisions.
+        run.line(&mut cx, "scroll 300 400 0 -1600");
         run.shot(&mut cx, "03c-plan-table");
 
         run.line(&mut cx, "click id:tab-diff");

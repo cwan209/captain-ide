@@ -77,6 +77,8 @@ pub struct Section {
 pub struct Plan {
     pub prose: String,
     pub version: u64,
+    /// The same plan part by part (1.44.0); `None` for one written as prose.
+    pub parts: Option<super::parts::Parts>,
 }
 
 /// `plan.get`'s answer.

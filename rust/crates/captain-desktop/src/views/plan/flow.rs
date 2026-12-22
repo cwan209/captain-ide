@@ -5,6 +5,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::base::MarkdownExtensions;
+use gpui_kit::base::text::TextView;
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -52,6 +53,9 @@ impl PlanPage {
     }
 
     fn rows(&self) -> Vec<Row> {
+        if let Some(parts) = self.parts().filter(|_| !self.source) {
+            return self.part_rows(parts);
+        }
         let no_plan = super::model::no_plan(&self.data).is_some();
         let mut rows = Vec::new();
         if no_plan {
@@ -111,6 +115,12 @@ impl PlanPage {
                 .into_any_element(),
             Row::Brief => self.fold_button(cx),
             Row::Piece(i) => self.piece(*i, cx),
+            Row::Goal => self.goal(cx),
+            Row::Decisions => super::parts_view::heading(t!("决定", "Decisions")),
+            Row::Decision(i) => self.decision(*i, cx),
+            Row::Risks => super::parts_view::heading(t!("风险", "Risks")),
+            Row::Risk(i) => self.risk(*i, cx),
+            Row::Notes => super::parts_view::heading(t!("备注", "Notes")),
             Row::Source => div()
                 .font_family(crate::ui::mono(cx))
                 .text_sm()
@@ -145,11 +155,21 @@ impl PlanPage {
             .into_any_element()
     }
 
+    /// One piece of the text as Markdown shows it.
+    fn piece(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
+        self.piece_with(i, |v| v, cx)
+    }
+
     /// One piece of the text: selecting words in it opens the comment box, a click on marked ones
     /// their thread. The table has its own clicks.
-    fn piece(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn piece_with(
+        &self,
+        i: usize,
+        look: impl FnOnce(TextView) -> TextView,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let this = cx.entity().downgrade();
-        let view = self.doc.view(i).map(|v| {
+        let view = self.doc.view(i).map(look).map(|v| {
             // Task text is plain words, not HTML: `<name>` must show as written.
             v.markdown_extensions(with_diagrams(MarkdownExtensions::default().raw_html(false)))
                 .selectable(true)
