@@ -1,5 +1,5 @@
 //! `trial.pick` (§21.3, §21.6): the chosen variant's work becomes the task's own; the others'
-//! worktrees go at once and their branches 7 days later ([`super::cleanup`]). Choosing is always an
+//! worktrees go once that is recorded and their branches 7 days later ([`super::cleanup`]). Choosing is always an
 //! explicit act with a reason, and the person may change it (re-pick) while the other branches
 //! are still there.
 
@@ -81,17 +81,9 @@ pub async fn apply(
             .ok_or_else(|| {
                 conflict(format!("trial {} lost its picked variant {prev}", trial.id))
             })?;
+        // Before the earlier pick is given back: a refused pick changes nothing.
+        wt.variant_exists(&trial.task_id, &chosen.branch).await?;
         wt.release_to_variant(&trial.task_id, &back.branch).await?;
-    }
-    // The others' directories go now: nobody works in them again, and they hold disk. A failure
-    // here only leaves a directory for the orphan scan; the pick itself goes on.
-    for v in trial.variants.iter().filter(|v| v.variant != variant) {
-        let p = Path::new(&v.worktree_path);
-        if wt.is_worktree(p).await
-            && let Err(e) = wt.remove(p, true).await
-        {
-            tracing::warn!(trial = %trial.id, variant = v.variant, error = %e, "variant worktree not removed");
-        }
     }
     wt.adopt_variant(
         &trial.task_id,
@@ -100,6 +92,30 @@ pub async fn apply(
         &trial.base_sha,
     )
     .await
+}
+
+/// After the pick is recorded: the other variants' directories go, since nobody works in them again
+/// and they hold disk. What is uncommitted there goes onto the variant's branch first, which stays
+/// 7 days; a refused pick used to have deleted it already (exploratory P21, 12/22: 946 lines). A
+/// directory whose work a commit cannot hold stays.
+pub async fn clear_others(wt: &Worktrees, trial: &TrialPlace, variant: i64) {
+    for v in trial.variants.iter().filter(|v| v.variant != variant) {
+        let p = Path::new(&v.worktree_path);
+        if !wt.is_worktree(p).await {
+            continue;
+        }
+        let done = match wt.keep_on_own_branch(p, &v.branch, &trial.base_sha).await {
+            Ok(true) => wt.remove(p, true).await,
+            Ok(false) => {
+                tracing::warn!(trial = %trial.id, variant = v.variant, path = %p.display(), "variant worktree kept: its work does not fit on its branch");
+                continue;
+            }
+            Err(e) => Err(e),
+        };
+        if let Err(e) = done {
+            tracing::warn!(trial = %trial.id, variant = v.variant, error = %e, "variant worktree not removed");
+        }
+    }
 }
 
 #[cfg(test)]

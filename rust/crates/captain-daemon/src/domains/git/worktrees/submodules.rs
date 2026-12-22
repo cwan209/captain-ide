@@ -5,7 +5,6 @@
 
 use std::path::{Path, PathBuf};
 
-use captain_core::WorktreeRecord;
 use captain_protocol::CaptainError;
 
 use super::super::cmd::{GitOptions, GitPin, git};
@@ -60,9 +59,9 @@ impl Worktrees {
     /// The submodules of a live worktree holding commits that are on no remote of theirs, sorted.
     pub(super) async fn unpushed_submodules(
         &self,
-        w: &WorktreeRecord,
+        dir: &Path,
+        base_sha: &str,
     ) -> Result<Vec<String>, CaptainError> {
-        let dir = Path::new(&w.path);
         let mut repos = Vec::new();
         if let Some(GitPin::At { git_dir, .. }) = self.git_options(dir).pin {
             repositories(&git_dir.join("modules"), "", MAX_DEPTH, &mut repos);
@@ -81,7 +80,7 @@ impl Worktrees {
         // What the task started from is not its work, even when it was fetched by commit id and is
         // on no branch.
         let base = self
-            .raw(dir, &["ls-tree", "-r", "-z", &w.base_sha])
+            .raw(dir, &["ls-tree", "-r", "-z", base_sha])
             .await
             .stdout;
         let base: Vec<String> = links(&base).into_iter().map(|(_, sha)| sha).collect();
