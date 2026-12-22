@@ -1,7 +1,8 @@
 // The desktop journey's last step: with no daemon for the Captain home, opening the app starts one
-// itself (line F, store/start.rs: `capi daemon start`, else a detached `capi daemon run`) and
-// connects. Runs after the main window is closed; afterwards the app's daemon is stopped by its pid
-// and the run's own foreground daemon comes back for the rest of the smoke (uninstall).
+// itself (store/start.rs: `capi daemon start`, else a detached `capi daemon run`) and connects. Runs
+// after the main window is closed. Under launchd the app's `capi daemon start` starts the installed
+// agent, as on a person's Mac, and that daemon stays for the rest of the smoke. Otherwise the app's
+// daemon is stopped by its pid and the run's own foreground daemon comes back.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -18,8 +19,9 @@ export interface StartDeps {
   captainHome: string;
   size: string;
   capi: (args: readonly string[]) => Promise<string>;
-  /** Stops the run's own daemon; undefined when launchd owns it (the step is skipped then). */
-  stopDaemon: (() => Promise<string>) | undefined;
+  /** Stops the run's daemon and waits until nothing answers. */
+  stopDaemon: () => Promise<string>;
+  launchd: boolean;
   restartDaemon: () => Promise<string>;
   ownProcess: (pid: number) => void;
 }
@@ -53,17 +55,12 @@ export async function runDesktopAutostart(rec: Recorder, d: StartDeps): Promise<
     expect:
       'A Captain window with the title bar and sidebar and no "disconnected" / connecting notice. The evidence shows `capi status` failing before the app opened and answering after, with the daemon pid the app started.',
   };
-  const stop = d.stopDaemon;
-  if (stop === undefined) {
-    rec.skip(spec, 'launchd owns this run’s daemon');
-    return;
-  }
   let child: ChildProcess | undefined;
   let driver: Driver | undefined;
   let appDaemon = 0;
   try {
     await rec.step(spec, ['desktop-open'], async (ctx) => {
-      ctx.note(await stop());
+      ctx.note(await d.stopDaemon());
       const before = await d.capi(['status']).then(
         (s) => `answered (unexpected):\n${s}`,
         (e: unknown) => `failed as expected: ${String(e).split('\n')[0] ?? ''}`,
@@ -96,7 +93,7 @@ export async function runDesktopAutostart(rec: Recorder, d: StartDeps): Promise<
       }
       const pidFile = join(d.captainHome, 'captaind.pid');
       appDaemon = Number(readFileSync(pidFile, 'utf8').trim());
-      if (Number.isInteger(appDaemon) && appDaemon > 0) d.ownProcess(appDaemon);
+      if (!d.launchd && Number.isInteger(appDaemon) && appDaemon > 0) d.ownProcess(appDaemon);
       ctx.note(`daemon pid ${String(appDaemon)} (from ${pidFile})`);
       ctx.note(`$ capi status after\n${await d.capi(['status'])}`);
       await sleep(1_000);
@@ -115,14 +112,15 @@ export async function runDesktopAutostart(rec: Recorder, d: StartDeps): Promise<
       }
     }
     // A daemon the app started is ours to stop even when the step failed after starting it.
-    if (appDaemon === 0) {
+    if (!d.launchd && appDaemon === 0) {
       try {
         appDaemon = Number(readFileSync(join(d.captainHome, 'captaind.pid'), 'utf8').trim()) || 0;
       } catch {
         appDaemon = 0;
       }
     }
-    if (appDaemon > 0) await stopPid(appDaemon);
-    await d.restartDaemon();
+    if (!d.launchd && appDaemon > 0) await stopPid(appDaemon);
+    // Under launchd the app started it; only a failed step leaves it down.
+    if (!d.launchd || !rec.passed(spec.id)) await d.restartDaemon();
   }
 }

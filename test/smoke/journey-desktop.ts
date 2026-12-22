@@ -32,8 +32,10 @@ export interface DesktopDeps {
   socketDir: string;
   /** The environment the run's CLI gets (HOME, PATH, CAPTAIN_HOME…). */
   env: NodeJS.ProcessEnv;
-  /** Stops the run's daemon; undefined when launchd owns it. */
-  stopDaemon: (() => Promise<string>) | undefined;
+  /** Stops the run's daemon and waits until nothing answers. */
+  stopDaemon: () => Promise<string>;
+  /** launchd runs the daemon (`--launchd`), not the test. */
+  launchd: boolean;
   /** Stops and starts the run's daemon; resolves with what it did. */
   restartDaemon: () => Promise<string>;
   /** The run's `capi` (its fake HOME and Captain home). */
@@ -251,6 +253,7 @@ export async function runDesktopJourney(rec: Recorder, d: DesktopDeps): Promise<
     size: DESKTOP_SIZE,
     capi: d.capi,
     stopDaemon: d.stopDaemon,
+    launchd: d.launchd,
     restartDaemon: d.restartDaemon,
     ownProcess: d.ownProcess,
   });

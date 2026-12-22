@@ -110,9 +110,9 @@ function checkPrTurn(turn: readonly { kind: string; body: string }[]): string {
 }
 
 /**
- * The quick tier: the same journeys as the browser run, through `capi` only. No browser, no
- * screenshots; the verifier judges each step from the command output. Fast and cheap enough to run
- * after every fix; the browser run stays the full check before a merge or nightly.
+ * The journeys through `capi` only: no window, no screenshots; the verifier judges each step from
+ * the command output. Alone it is fast and cheap enough to run after every fix; nightly it follows
+ * the desktop app's journey on the same install.
  */
 export async function runCliJourney(rec: Recorder, app: InstalledCli): Promise<void> {
   const sc = newScenario();

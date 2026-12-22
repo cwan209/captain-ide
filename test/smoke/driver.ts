@@ -1,6 +1,5 @@
 // A client for gpui-kit's UI driver (GPUI_KIT_DRIVER=socket:<path>): one command per line, one JSON
-// reply per line. The desktop journey drives the real Captain.app window through it, the way the TUI
-// journeys drive `capi tui` through a pty. The driver runs only in a debug build with the `driver`
+// reply per line. The desktop journey drives the real Captain.app window through it. The driver runs only in a debug build with the `driver`
 // feature, so the smoke test builds one next to the installed (release) app.
 import { createConnection, type Socket } from 'node:net';
 import { z } from 'zod';
