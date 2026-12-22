@@ -40,13 +40,9 @@ pub struct ArtifactsView {
 
 /// How many artifact events the store has seen: a change means read the list again.
 fn events(store: &Store) -> u64 {
-    store
-        .data()
-        .bumps
-        .iter()
-        .filter(|(k, _)| refresh_on(k))
-        .map(|(_, n)| *n)
-        .sum()
+    let d = store.data();
+    let seen = d.bumps.iter().filter(|(k, _)| refresh_on(k));
+    d.connects + seen.map(|(_, n)| *n).sum::<u64>()
 }
 
 impl ArtifactsView {

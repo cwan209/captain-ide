@@ -1,6 +1,6 @@
 use captain_protocol::{CaptainError, ErrorCode};
 
-use super::{known, reason};
+use super::{known, reason, was_offline};
 use crate::ui::language::set_for_this_thread;
 
 fn has_han(s: &str) -> bool {
@@ -131,4 +131,16 @@ fn a_git_failure_says_what_git_said_not_its_command() {
     assert_eq!(of("git merge x failed (1): odd"), "git 出错：odd");
     let none = "git merge x failed (1): ";
     assert_eq!(of(none), format!("Captain 内部出错：{none}"));
+}
+
+#[test]
+fn only_the_not_connected_notice_goes_with_the_reconnect() {
+    let offline = CaptainError::new(ErrorCode::DaemonUnavailable, "captaind is not running");
+    let other = CaptainError::new(ErrorCode::Validation, "something new");
+    for english in [false, true] {
+        set_for_this_thread(Some(english));
+        assert!(was_offline(&crate::views::failed("x", &offline)));
+        assert!(!was_offline(&crate::views::failed("x", &other)));
+    }
+    set_for_this_thread(None);
 }

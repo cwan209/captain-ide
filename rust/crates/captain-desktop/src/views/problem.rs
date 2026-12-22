@@ -12,6 +12,14 @@ pub fn reason(e: &CaptainError) -> String {
     known(e).unwrap_or_else(|| e.body.message.clone())
 }
 
+/// A notice that only says the daemon was away: it stops being true once connected. In either
+/// language, because the language may change while one is shown.
+#[must_use]
+pub fn was_offline(notice: &str) -> bool {
+    notice.contains("没连上 Captain 后台，连上后再试") // lang: as-is
+        || notice.contains("onnected to the Captain daemon; try again once connected")
+}
+
 /// The reason, when it is one this app has words for.
 #[must_use]
 pub fn known(e: &CaptainError) -> Option<String> {
