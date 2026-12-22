@@ -55,7 +55,7 @@ pub struct CaptainPanel {
     /// The conversation, each line with its Markdown laid out.
     chat: Vec<(Line, Entity<TextViewState>)>,
     /// The store's count of Captain events the conversation was last read at.
-    chat_at: Option<u64>,
+    pub(super) chat_at: Option<u64>,
     /// The news count a `captain.history` read on its way was asked at; news meanwhile is read
     /// again after it (#844).
     chat_reading: Option<u64>,
@@ -198,7 +198,7 @@ impl CaptainPanel {
     }
 
     /// Reads the conversation again when Captain's events moved since the last read.
-    fn sync_chat(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn sync_chat(&mut self, cx: &mut Context<Self>) {
         let at = self
             .store
             .read(cx)
@@ -236,7 +236,9 @@ impl CaptainPanel {
                     this.sync_chat(cx);
                 }
                 // A failed read keeps the last conversation: the terminal view has it all anyway.
-                let Ok(page) = reply else { return };
+                let Ok(page) = reply else {
+                    return super::read_again::read_chat_again(at, cx);
+                };
                 let before = this.chat.len();
                 this.step = chat::last_step(&page);
                 let mut old = std::mem::take(&mut this.chat).into_iter();
