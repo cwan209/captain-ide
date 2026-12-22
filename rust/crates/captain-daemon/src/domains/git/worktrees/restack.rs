@@ -1,0 +1,256 @@
+//! A subtask's PR stacked on another one, after that one is merged (Luke 12/22). GitHub usually
+//! squashes: the default branch then has the lower PR's work as one new commit, while the upper
+//! branch still has the old commits, so its PR shows them again and often conflicts with itself.
+//! The branch is merged with the default branch as seen from where it left the lower one, which
+//! keeps exactly its own changes and never rewrites what was already pushed.
+
+use std::path::Path;
+
+use captain_core::Task;
+use captain_protocol::CaptainError;
+
+use super::{Worktrees, branch_of};
+use crate::domains::git::cmd::{GitOptions, git};
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Restacked {
+    /// The branch has the default branch's newest commit now, or had it already.
+    Done,
+    /// It does not merge: these files need a worker. Nothing changed.
+    Conflicts(Vec<String>),
+    /// Its worktree could not take the merge (uncommitted files in the way). Nothing changed.
+    Busy(String),
+}
+
+impl Worktrees {
+    /// Brings origin's default branch into `unit`'s branch after `lower`'s PR was merged there.
+    pub async fn restack(
+        &self,
+        repo: &Path,
+        unit: &Task,
+        lower: &Task,
+    ) -> Result<Restacked, CaptainError> {
+        let default = self.default_branch(repo).await;
+        let onto = format!("refs/remotes/origin/{default}");
+        let opts = GitOptions {
+            network: true,
+            ..self.git_options(repo)
+        };
+        let spec = format!("+refs/heads/{default}:{onto}");
+        let fetched = Box::pin(git(repo, &["fetch", "--quiet", "origin", &spec], &opts)).await;
+        if fetched.code != 0 {
+            return Err(super::internal(format!(
+                "could not fetch {default} from origin: {}",
+                fetched.stderr.trim()
+            )));
+        }
+        let branch = branch_of(&unit.id);
+        let full = format!("refs/heads/{branch}");
+        if self.is_ancestor(repo, &onto, &full).await {
+            return Ok(Restacked::Done);
+        }
+        let old = self.g(repo, &["rev-parse", &full]).await?;
+        let left = format!("refs/heads/{}", branch_of(&lower.id));
+        let fork = self.g(repo, &["merge-base", &old, &left]).await?;
+        let shared = self.g(repo, &["merge-base", &old, &onto]).await?;
+        // Once restacked, what it shares with the default branch is newer than where it left the
+        // lower one: from then on an ordinary merge is right.
+        let base = self
+            .is_ancestor(repo, &shared, &fork)
+            .await
+            .then_some(fork.as_str());
+        let new = match self
+            .merged_commit(repo, &old, &onto, base, &format!("Merge {default}"))
+            .await?
+        {
+            Ok(sha) => sha,
+            Err(files) => return Ok(Restacked::Conflicts(files)),
+        };
+        self.advance(repo, unit, &full, &old, &new).await
+    }
+
+    /// Moves a branch to `new`, a commit on top of it, with its files where it is checked out.
+    async fn advance(
+        &self,
+        repo: &Path,
+        unit: &Task,
+        full: &str,
+        old: &str,
+        new: &str,
+    ) -> Result<Restacked, CaptainError> {
+        let live = self
+            .record_of(&unit.id)?
+            .filter(|r| r.removed_at.is_none() && Path::new(&r.path).is_dir());
+        let Some(rec) = live else {
+            self.g(repo, &["update-ref", full, new, old]).await?;
+            return Ok(Restacked::Done);
+        };
+        let r = self
+            .raw(
+                Path::new(&rec.path),
+                &["merge", "--ff-only", "--quiet", new],
+            )
+            .await;
+        Ok(if r.code == 0 {
+            Restacked::Done
+        } else {
+            Restacked::Busy(r.stderr.trim().to_owned())
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::domains::git::worktrees::WorktreeDeps;
+    use crate::testkit::{commit_file, create, init_repo, runtime_at, sh_git, store};
+
+    struct Stack {
+        _dir: tempfile::TempDir,
+        repo: PathBuf,
+        worktrees: Arc<Worktrees>,
+        lower: Task,
+        upper: Task,
+        upper_dir: PathBuf,
+        /// Someone else's clone, where PRs are merged.
+        hub: PathBuf,
+    }
+
+    /// `lower` changed line 1 of notes.txt; `upper`, cut from it, changed the same line again.
+    async fn stack() -> Stack {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("ws");
+        init_repo(&repo);
+        commit_file(
+            &repo,
+            "notes.txt",
+            "one\ntwo\nthree\nfour\nfive\nsix\nseven\n",
+        );
+        let origin = dir.path().join("origin.git");
+        let url = origin.to_str().unwrap();
+        sh_git(dir.path(), &["clone", "-q", "--bare", "ws", url]);
+        sh_git(&repo, &["remote", "add", "origin", url]);
+        let hub = dir.path().join("hub");
+        sh_git(dir.path(), &["clone", "-q", url, "hub"]);
+        let rt = runtime_at(&dir.path().join("home"));
+        let st = store(&rt);
+        let worktrees = Worktrees::new(WorktreeDeps {
+            store: Arc::clone(&st),
+            workspace: repo.clone(),
+            worktrees_dir: dir.path().join("home/worktrees"),
+            git_env: None,
+            on_removed: None,
+            integration: None,
+        });
+        let root = create(&st, json!({"title": "root", "prPerSubtask": true}));
+        let lower = create(&st, json!({"title": "lower", "parentId": root.id}));
+        let upper = create(&st, json!({"title": "upper", "parentId": root.id}));
+        let low = worktrees.ensure(&lower.id).await.unwrap();
+        commit_file(
+            Path::new(&low.path),
+            "notes.txt",
+            "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n",
+        );
+        let dep = captain_core::domains::tasks::AddDepParams {
+            blocker_id: lower.id.clone(),
+            blocked_id: upper.id.clone(),
+        };
+        st.command_as("user", |c, ctx| c.task_add_dep(ctx, &dep))
+            .unwrap();
+        let up = worktrees.ensure(&upper.id).await.unwrap();
+        let upper_dir = PathBuf::from(&up.path);
+        commit_file(
+            &upper_dir,
+            "notes.txt",
+            "ONE!\ntwo\nthree\nfour\nfive\nsix\nseven\n",
+        );
+        let from = branch_of(&lower.id);
+        sh_git(&repo, &["push", "-q", "origin", &from]);
+        Stack {
+            _dir: dir,
+            repo,
+            worktrees,
+            lower,
+            upper,
+            upper_dir,
+            hub,
+        }
+    }
+
+    impl Stack {
+        /// GitHub's "squash and merge" of the lower PR, then `more` as someone else's commit.
+        fn squash(&self, more: Option<&str>) {
+            let from = format!("origin/{}", branch_of(&self.lower.id));
+            sh_git(&self.hub, &["fetch", "-q"]);
+            sh_git(&self.hub, &["merge", "-q", "--squash", &from]);
+            sh_git(&self.hub, &["commit", "-q", "-m", "lower (#1)"]);
+            if let Some(text) = more {
+                commit_file(&self.hub, "notes.txt", text);
+            }
+            sh_git(&self.hub, &["push", "-q", "origin", "main"]);
+        }
+
+        async fn restack(&self) -> Restacked {
+            self.worktrees
+                .restack(&self.repo, &self.upper, &self.lower)
+                .await
+                .unwrap()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_squashed_lower_pr_leaves_only_the_upper_ones_own_change() {
+        let s = stack().await;
+        s.squash(Some("ONE\ntwo\nthree\nfour\nfive\nsix\nSEVEN\n"));
+        // What a plain merge would do, and why this module exists.
+        sh_git(&s.repo, &["fetch", "-q", "origin", "main"]);
+        let head = sh_git(&s.upper_dir, &["rev-parse", "HEAD"]);
+        let plain = s
+            .worktrees
+            .merged_commit(&s.repo, &head, "FETCH_HEAD", None, "plain")
+            .await
+            .unwrap();
+        assert_eq!(plain.unwrap_err(), ["notes.txt"]);
+
+        assert_eq!(s.restack().await, Restacked::Done);
+        let diff = sh_git(&s.upper_dir, &["diff", "-U0", "origin/main", "HEAD"]);
+        assert!(diff.contains("-ONE\n+ONE!"), "{diff}");
+        assert_eq!(diff.matches("@@ ").count(), 1, "{diff}");
+        assert_eq!(sh_git(&s.upper_dir, &["status", "--porcelain"]), "");
+        // Fast-forward from what was pushed, and doing it again changes nothing.
+        let now = sh_git(&s.upper_dir, &["rev-parse", "HEAD"]);
+        sh_git(&s.upper_dir, &["merge-base", "--is-ancestor", &head, &now]);
+        assert_eq!(s.restack().await, Restacked::Done);
+        assert_eq!(sh_git(&s.upper_dir, &["rev-parse", "HEAD"]), now);
+    }
+
+    #[tokio::test]
+    async fn a_real_conflict_or_files_in_the_way_change_nothing() {
+        let s = stack().await;
+        let head = sh_git(&s.upper_dir, &["rev-parse", "HEAD"]);
+        s.squash(None);
+        // Untracked, and about to be tracked: git refuses to write over it.
+        commit_file(&s.hub, "new.txt", "theirs\n");
+        sh_git(&s.hub, &["push", "-q", "origin", "main"]);
+        std::fs::write(s.upper_dir.join("new.txt"), "mine\n").unwrap();
+        assert!(matches!(s.restack().await, Restacked::Busy(_)));
+        assert_eq!(sh_git(&s.upper_dir, &["rev-parse", "HEAD"]), head);
+
+        commit_file(
+            &s.hub,
+            "notes.txt",
+            "uno\ntwo\nthree\nfour\nfive\nsix\nseven\n",
+        );
+        sh_git(&s.hub, &["push", "-q", "origin", "main"]);
+        assert_eq!(
+            s.restack().await,
+            Restacked::Conflicts(vec!["notes.txt".into()])
+        );
+        assert_eq!(sh_git(&s.upper_dir, &["rev-parse", "HEAD"]), head);
+    }
+}

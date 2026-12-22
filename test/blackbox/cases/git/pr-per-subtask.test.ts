@@ -2,6 +2,7 @@
 // stacked on the subtask it waits for or based on the default branch, and the top-level task opens
 // none on top.
 import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
 import type { Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
@@ -94,6 +95,46 @@ describe.skipIf(IMPL === 'ts' || !realDaemonAvailable())(
       expect((w.github?.calls() ?? []).filter((x) => x[1] === 'create')).toHaveLength(3);
       const heads = execFileSync('git', ['ls-remote', '--heads', w.remote], { encoding: 'utf8' });
       expect(heads).not.toContain(root.id);
+
+      // A's PR is squashed into main: C's PR gets main merged in and goes against it.
+      const hub = join(w.home, '..', 'hub');
+      const git = (...args: string[]) =>
+        execFileSync(
+          'git',
+          ['-C', hub, '-c', 'user.name=hub', '-c', 'user.email=hub@example.com', ...args],
+          { encoding: 'utf8' },
+        );
+      execFileSync('git', ['clone', '-q', w.remote, hub]);
+      git('checkout', '-q', 'main');
+      git('merge', '-q', '--squash', `origin/captain/${a.id}`);
+      git('commit', '-q', '-m', 'A (#1)');
+      git('push', '-q', 'origin', 'main');
+      const pr = (t: Task, number: number, state: 'OPEN' | 'MERGED') => ({
+        repo: 'acme/app',
+        number,
+        headRef: `captain/${t.id}`,
+        state,
+      });
+      const numbers = new Map(creates.map((x, i) => [flag(x, '--head'), i + 1]));
+      const n = (t: Task) => numbers.get(`captain/${t.id}`) ?? 0;
+      const shown = (state: 'OPEN' | 'MERGED') =>
+        w.github?.set([pr(a, n(a), state), pr(b, n(b), 'OPEN'), pr(c, n(c), 'OPEN')]);
+      await w.capJson`source add gh-mine --kind github-pr`;
+      shown('OPEN');
+      await w.capJson`source poll gh-mine`;
+      shown('MERGED');
+      await w.capJson`source poll gh-mine`;
+      await until('the stacked PR to follow', async () =>
+        (await notes(w, c.id)).some((x) => x.includes('The PR below was merged')),
+      );
+      const edits = (w.github?.calls() ?? []).filter((x) => x[2] === 'PATCH');
+      expect(edits).toHaveLength(1);
+      expect(edits[0]?.[3]).toBe(`repos/acme/app/pulls/${n(c)}`);
+      expect(flag(edits[0] ?? [], '-f')).toBe('base=main');
+      git('fetch', '-q');
+      expect(git('diff', '--name-only', 'origin/main', `origin/captain/${c.id}`).trim()).toBe(
+        `${c.id}.txt`,
+      );
     });
   },
 );
