@@ -129,6 +129,10 @@ impl RunsOptions {
             keyframe_every,
             fake_agent,
             safe_mode: false,
+            scheduled: SchedulerConfig::from(cfg).enabled,
+            start_again: cfg
+                .test_ms("CAPTAIN_TEST_START_AGAIN_MS")
+                .map(Duration::from_millis),
         }
     }
 }
@@ -608,8 +612,20 @@ impl RunControl for RunsDomain {
         self.runs.is_preparing(task_id)
     }
 
-    fn starts_held(&self) -> bool {
-        self.runs.starts_held()
+    fn release_starts(&self) {
+        self.runs.release_starts();
+    }
+
+    fn start_waits(&self, task_id: Option<&str>) -> bool {
+        self.runs.start_waits(task_id)
+    }
+
+    fn starts_one(&self) -> bool {
+        self.runs.starts_one()
+    }
+
+    fn next_start(&self) -> Option<std::time::Instant> {
+        self.runs.next_start()
     }
 
     fn is_awaiting_approval(&self, ask_id: &str) -> bool {

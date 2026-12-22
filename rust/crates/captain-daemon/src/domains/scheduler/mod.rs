@@ -149,6 +149,11 @@ impl Scheduler {
             tokio::time::sleep(me.config.settle).await;
             if me.pokes.load(Ordering::Relaxed) == n {
                 me.pass().await;
+                // No event says that a pause is over.
+                if let Some(at) = me.rt.run_control().next_start() {
+                    tokio::time::sleep_until(at.into()).await;
+                    me.poke();
+                }
             }
         });
     }
@@ -156,6 +161,7 @@ impl Scheduler {
     /// One dispatch pass.
     pub async fn pass(&self) {
         let _one = self.passing.lock().await;
+        self.rt.run_control().release_starts();
         if let Err(err) = self.leaders.pass().await {
             tracing::error!(error = %err, "leader pass failed");
         }
@@ -187,20 +193,25 @@ impl Scheduler {
 
     /// The tasks a pass would start now, in order.
     pub fn pick(&self) -> Result<Vec<TaskNode>, CaptainError> {
-        if self.rt.run_control().starts_held() {
+        let rc = self.rt.run_control();
+        if rc.start_waits(None) {
             return Ok(Vec::new());
         }
-        self.store.query(|c| {
+        let most = if rc.starts_one() { 1 } else { usize::MAX };
+        let (mut ready, free) = self.store.query(|c| {
             let active = c.runs_active()?;
             let free = self.free_slots(&active);
-            if free == 0 {
-                return Ok(Vec::new());
-            }
-            let mut out = self.startable(c, &active)?;
-            out.sort_by(priority);
-            out.truncate(free);
-            Ok(out)
-        })
+            let ready = if free == 0 {
+                Vec::new()
+            } else {
+                self.startable(c, &active)?
+            };
+            Ok::<_, CaptainError>((ready, free))
+        })?;
+        ready.retain(|n| !rc.start_waits(Some(&n.task.id)));
+        ready.sort_by(priority);
+        ready.truncate(free.min(most));
+        Ok(ready)
     }
 
     async fn dispatch(&self, task: &TaskNode) {
@@ -211,6 +222,11 @@ impl Scheduler {
             let model = model.unwrap_or_else(|| self.rt.config.default_model.clone());
             let mut req = StartRunRequest::new(&task.task.id, RunRole::Worker, brief, model);
             req.effort = effort;
+            // The person may have chosen them for the start that failed.
+            if let Some(run) = self.store.query(|c| unsplit::failed_start(c, task))? {
+                req.model = run.model;
+                req.effort = run.effort;
+            }
             self.rt.run_control().start_run(req, "system").await
         }
         .await;

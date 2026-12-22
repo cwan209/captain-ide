@@ -34,6 +34,7 @@ mod panel;
 mod person;
 mod record;
 mod recovery;
+mod reworded;
 mod rework;
 mod withdraw;
 
@@ -162,6 +163,9 @@ struct Panel {
     /// The event log's head when the task was handed over: a status change after it withdraws the
     /// check (withdraw.rs). Earlier than `seq` by the verify commands, and kept by a retry.
     since: i64,
+    /// The event log's head when `brief` was written: criteria or a brief changed after it are not
+    /// what these verifiers judge (reworded.rs). A retry reuses the brief and keeps this.
+    worded: i64,
     /// Still starting the rest of the panel. Starts wait on each other (the start gate), so a fast
     /// verifier can answer before its peer exists; judging then would count one verdict as the
     /// panel's.
@@ -208,6 +212,8 @@ enum Seen {
     Restored(Vec<String>, i64),
     /// The task's status is no longer verify.
     Moved(String),
+    /// Its criteria or brief changed.
+    Reworded(String),
 }
 
 #[derive(Debug)]
@@ -413,6 +419,9 @@ impl Verify {
                 });
             }
         }
+        // The commands can take minutes: the verifier judges the task as it reads now.
+        let worded = self.log_head();
+        let task = &self.store.query(|c| c.task_get(&task.id))?.task.task;
         let mut brief = self.brief(task, base_sha.as_deref(), &commands)?;
         if let Some(b) = &base_sha {
             let found = sections(&self.worktrees, &task.id, place.path(), b).await;
@@ -422,7 +431,7 @@ impl Verify {
         }
         let judge = self.leaf_judge(task)?;
         let runs = self
-            .start_panel(&task.id, models, brief, (false, since), judge)
+            .start_panel(&task.id, models, brief, (false, since, worded), judge)
             .await?;
         Ok(VerifyOut {
             verdict: None,
@@ -497,24 +506,7 @@ impl Verify {
                         out.push(Seen::Restored(ids, seq));
                     }
                 }
-                "task.updated" => {
-                    let intent = j
-                        .get("payload")
-                        .and_then(|p| p.get("after"))
-                        .and_then(|a| a.get("intent"))
-                        .and_then(Value::as_str);
-                    match intent {
-                        // An agent handing its task over starts a verification; a person setting
-                        // verify does not (they may be about to judge it themselves, or will run
-                        // `capi task verify`).
-                        Some("verify") if self.auto && actor.starts_with("run:") => {
-                            let seq = i64::try_from(e.seq).unwrap_or(i64::MAX);
-                            out.push(Seen::HandedOver(e.entity_id.clone(), seq));
-                        }
-                        Some("verify") | None => {}
-                        Some(_) => out.push(Seen::Moved(e.entity_id.clone())),
-                    }
-                }
+                "task.updated" => out.extend(self.updated(&e.entity_id, e.seq, actor, j)),
                 _ => {}
             }
         }
@@ -537,6 +529,7 @@ impl Verify {
                 }
                 Seen::Restored(tasks, seq) => self.on_restored(tasks, seq),
                 Seen::Moved(task) => self.drop_withdrawn(&task).map(|_| ()),
+                Seen::Reworded(task) => self.stop_reworded(&task),
             };
             if let Err(err) = res {
                 tracing::warn!(error = %err, "could not act on a verification event");
@@ -676,15 +669,17 @@ impl Verify {
             {
                 tracing::error!(task = task_id, branch = kept.branch, error = %err, "could not tell of a change undone");
             }
-            self.start_panel(
-                task_id,
-                flight.models,
-                flight.brief,
-                (true, flight.since),
-                None,
-            )
-            .await?;
-            return Ok(());
+            if !self.reworded(task_id, flight.worded)? {
+                let kept = (true, flight.since, flight.worded);
+                self.start_panel(task_id, flight.models, flight.brief, kept, None)
+                    .await?;
+                return Ok(());
+            }
+        }
+        if self.reworded(task_id, flight.worded)? {
+            return self
+                .check_reworded(task_id, &flight.models, flight.since)
+                .await;
         }
         if !flight.silent.is_empty() && !flight.retried {
             // Haiku sometimes ends its turn without the one command that matters; once more, fresh.
@@ -692,14 +687,9 @@ impl Verify {
                 task = task_id,
                 "verifier ended without a verdict; starting it again"
             );
-            self.start_panel(
-                task_id,
-                flight.models,
-                flight.brief,
-                (true, flight.since),
-                None,
-            )
-            .await?;
+            let kept = (true, flight.since, flight.worded);
+            self.start_panel(task_id, flight.models, flight.brief, kept, None)
+                .await?;
             return Ok(());
         }
         self.judged(task_id, &flight).await

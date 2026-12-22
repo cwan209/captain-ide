@@ -192,6 +192,7 @@ impl Worktrees {
                 stdin: None,
                 timeout: TIMEOUT,
                 tail: TAIL,
+                ..Spec::default()
             })
             .await;
             if out.code != 0 || out.timed_out {

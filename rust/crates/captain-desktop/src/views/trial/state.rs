@@ -28,6 +28,15 @@ pub enum Notice {
     Error(String),
 }
 
+/// The pick box is open: which variant, of which trial. Variant numbers repeat in every trial of
+/// a task, so the number alone would name another trial's work once the tab moves (exploratory
+/// P22, 12/22: the wrong variant landed on main).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picking {
+    pub trial: String,
+    pub variant: u32,
+}
+
 /// A list read is out; a change meanwhile reads again when it is answered, so the last change
 /// of a burst (a worker ending) is never lost.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +56,8 @@ pub struct TrialState {
     /// The trial the person moved to, when not the newest.
     chosen: Option<String>,
     pub shown: Option<TrialView>,
+    /// The variant whose pick reason is being typed.
+    pub picking: Option<Picking>,
     pub presets: Option<Presets>,
     pub stats: Option<Stats>,
     pub launch: Option<Launch>,
@@ -144,6 +155,8 @@ impl TrialState {
         };
         self.chosen = Some(id.clone());
         self.diff = None;
+        self.picking = None;
+        self.stop_armed = false;
         vec![Req::Show { trial: id }]
     }
 
@@ -302,13 +315,35 @@ impl TrialState {
         }
     }
 
-    /// # Errors
-    /// Why it can't be picked now.
-    pub fn pick(&self, variant: u32, reason: &str) -> Result<Req, String> {
-        let t = self
+    /// Opens the pick box on a variant of the trial on screen. Not while another trial is being
+    /// read: the cards still there are not the trial the header names.
+    pub fn start_pick(&mut self, variant: u32) -> bool {
+        self.picking = self
             .shown
             .as_ref()
-            .ok_or(t!("还没有评测", "No evals yet"))?;
+            .filter(|t| self.current().is_none_or(|c| c.id == t.trial))
+            .map(|t| Picking {
+                trial: t.trial.clone(),
+                variant,
+            });
+        self.picking.is_some()
+    }
+
+    /// The pick the open box asks for.
+    ///
+    /// # Errors
+    /// Why it can't be picked now.
+    pub fn pick(&self, reason: &str) -> Result<Req, String> {
+        let (t, variant) = self
+            .shown
+            .as_ref()
+            .zip(self.picking.as_ref())
+            .filter(|(t, p)| t.trial == p.trial)
+            .map(|(t, p)| (t, p.variant))
+            .ok_or(t!(
+                "先点一个变体的「选这个」",
+                "Press Pick this on a variant first"
+            ))?;
         if t.state == "running" {
             return Err(t!(
                 "还有变体在跑：跑完（或停掉）再选",
@@ -435,9 +470,13 @@ impl TrialState {
         }
     }
 
-    pub(super) fn after_write(&mut self) -> Vec<Req> {
-        // A new trial is the newest: show it, not the one moved to before.
+    /// A new trial is the newest: show it, not the one moved to before.
+    pub(super) fn started(&mut self) -> Vec<Req> {
         self.chosen = None;
+        self.after_write()
+    }
+
+    pub(super) fn after_write(&mut self) -> Vec<Req> {
         self.diff = None;
         let mut out = vec![Req::Presets];
         out.extend(self.read_list());
@@ -463,6 +502,9 @@ impl TrialState {
         // "Eval started…" is stale once it has ended (Mac mini 12/21); errors stay.
         if ended && matches!(self.notice, Some(Notice::Info(_))) {
             self.notice = None;
+        }
+        if self.picking.as_ref().is_some_and(|p| p.trial != t.trial) {
+            self.picking = None;
         }
         self.shown = Some(t);
         if moved {

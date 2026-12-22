@@ -55,7 +55,7 @@ pub(super) fn apply(
                     )
                     .into()
                 }));
-                s.after_write()
+                s.started()
             }
             Err(e) => {
                 s.notice = Some(Notice::Error(super::launch::daemon_refusal(&e)));
@@ -84,6 +84,13 @@ pub(super) fn apply(
                 s.after_write()
             }
             Err(e) => {
+                // Opens again with the reason still in it, unless the tab has moved on.
+                if let Req::Pick { trial, variant, .. } = req
+                    && s.picking.is_none()
+                    && s.shown.as_ref().is_some_and(|t| t.trial == *trial)
+                {
+                    s.start_pick(*variant);
+                }
                 s.notice = Some(Notice::Error(crate::views::problem::reason(&e)));
                 Vec::new()
             }

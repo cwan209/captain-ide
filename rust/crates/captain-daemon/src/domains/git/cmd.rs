@@ -45,7 +45,62 @@ const OFFLINE: [&str; 6] = [
     "-c",
     "core.askPass=",
 ];
+/// For calls that only read: one that takes longer hangs.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+/// Talking to a remote: a first push of a large branch, or a login that waits for a person.
+const NETWORK_TIMEOUT: Duration = Duration::from_secs(300);
+/// Writing files takes as long as the repository is large and its filters are slow (Git LFS
+/// downloads during a checkout), and a git cut off in the middle leaves half of them (exploratory
+/// G16, 12/22). So this is only for a git that hangs for good. `CAPTAIN_GIT_WRITE_TIMEOUT_S`
+/// changes it.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(1800);
+/// How long an interrupted git gets to drop its lock and what it half made.
+const GRACE: Duration = Duration::from_secs(20);
+/// The commands that write files or the index.
+const WRITERS: [&str; 10] = [
+    "add",
+    "checkout",
+    "checkout-index",
+    "commit",
+    "merge",
+    "read-tree",
+    "reset",
+    "restore",
+    "switch",
+    "worktree",
+];
+
+/// The command in git's arguments, past its own options.
+fn command_of<'a>(args: &[&'a str]) -> &'a str {
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match *a {
+            "-c" | "-C" => {
+                it.next();
+            }
+            a if a.starts_with('-') => {}
+            a => return a,
+        }
+    }
+    ""
+}
+
+fn timeout_for(args: &[&str], opts: &GitOptions, env: &BTreeMap<String, String>) -> Duration {
+    if let Some(t) = opts.timeout {
+        return t;
+    }
+    if WRITERS.contains(&command_of(args)) {
+        return env
+            .get("CAPTAIN_GIT_WRITE_TIMEOUT_S")
+            .and_then(|s| s.parse().ok())
+            .map_or(WRITE_TIMEOUT, Duration::from_secs);
+    }
+    if opts.network {
+        NETWORK_TIMEOUT
+    } else {
+        DEFAULT_TIMEOUT
+    }
+}
 
 /// Where git finds the repository for one call, from the daemon's records rather than from the
 /// directory it runs in.
@@ -78,6 +133,8 @@ pub struct GitOptions {
     pub network: bool,
     /// An index file other than the worktree's own, to stage into without changing it.
     pub index: Option<PathBuf>,
+    /// Gets git's pid (see [`Spec::pid_file`]).
+    pub pid_file: Option<PathBuf>,
     /// The repository's config may be an agent's: no remote is contacted, whatever it says.
     pub no_transport: bool,
 }
@@ -152,16 +209,32 @@ pub async fn git(cwd: &Path, args: &[&str], opts: &GitOptions) -> Output {
             timed_out: false,
         };
     }
-    proc::run(Spec {
+    let env = git_env(opts);
+    let timeout = timeout_for(args, opts, &env);
+    let started = std::time::Instant::now();
+    let out = proc::run(Spec {
         program: "git",
         args: full_args(args, opts),
         cwd: Some(cwd),
-        env: git_env(opts),
+        env,
         stdin: None,
-        timeout: opts.timeout.unwrap_or(DEFAULT_TIMEOUT),
+        timeout,
         tail: 0,
+        grace: Some(GRACE),
+        pid_file: opts.pid_file.as_deref(),
     })
-    .await
+    .await;
+    let took = started.elapsed();
+    if took > DEFAULT_TIMEOUT {
+        tracing::warn!(
+            cwd = %cwd.display(),
+            command = command_of(args),
+            seconds = took.as_secs(),
+            timed_out = out.timed_out,
+            "slow git command"
+        );
+    }
+    out
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -259,7 +332,7 @@ pub async fn run_gh(args: &[&str], opts: &GhOptions<'_>) -> Output {
         env,
         stdin: Some(opts.input.unwrap_or("")),
         timeout: opts.timeout.unwrap_or(DEFAULT_TIMEOUT),
-        tail: 0,
+        ..Spec::default()
     })
     .await
 }
@@ -319,6 +392,33 @@ mod tests {
         assert_eq!(
             git_env(&opts).get("GIT_COMMON_DIR").map(String::as_str),
             Some("/r/.git")
+        );
+    }
+
+    #[test]
+    fn only_a_git_that_writes_gets_long() {
+        let env = BTreeMap::new();
+        let of = |args: &[&str], network| {
+            let opts = GitOptions {
+                network,
+                ..GitOptions::default()
+            };
+            timeout_for(args, &opts, &env)
+        };
+        assert_eq!(of(&["status", "merge"], false), DEFAULT_TIMEOUT);
+        assert_eq!(
+            of(&["-c", "user.name=add", "merge", "x"], false),
+            WRITE_TIMEOUT
+        );
+        assert_eq!(
+            of(&["--literal-pathspecs", "add", "-u"], false),
+            WRITE_TIMEOUT
+        );
+        assert_eq!(of(&["push", "origin", "x"], true), NETWORK_TIMEOUT);
+        let env = BTreeMap::from([("CAPTAIN_GIT_WRITE_TIMEOUT_S".into(), "2".into())]);
+        assert_eq!(
+            timeout_for(&["worktree", "add"], &GitOptions::default(), &env),
+            Duration::from_secs(2)
         );
     }
 

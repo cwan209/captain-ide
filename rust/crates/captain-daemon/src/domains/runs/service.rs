@@ -45,6 +45,8 @@ mod recovery;
 mod safe_mode;
 mod signals;
 mod start;
+mod start_again;
+use start_again::StartAgain;
 
 /// Starts of one request at a trust dialog before the person is asked instead (#173).
 const MAX_TRUST_STARTS: u32 = 3;
@@ -170,6 +172,10 @@ pub struct RunsOptions {
     /// Crash loop: nothing is resumed; each interrupted run gets an ask and waits for the next
     /// normal start.
     pub safe_mode: bool,
+    /// Whether the scheduler starts agents by itself.
+    pub scheduled: bool,
+    /// Tests: the first pause before a start that failed at once is tried again.
+    pub start_again: Option<Duration>,
 }
 
 impl RunsOptions {
@@ -280,6 +286,8 @@ pub struct Runs {
     /// mini, two runs 0.4 s apart). The next spawn waits until the previous agent's session has
     /// started and the settle pause has passed, it has exited, or the gate's timeout has passed.
     gate: Arc<Semaphore>,
+    /// Never held over a store call: it is asked under the store lock too.
+    start_again: Mutex<StartAgain>,
     /// Held while a message resumes an ended run.
     reviving: tokio::sync::Mutex<()>,
     /// The connectors' proxy servers, once the connectors domain plugs them in.
@@ -403,6 +411,7 @@ impl Runs {
                 });
             }
         }
+        let start_again = opts.start_again;
         Arc::new_cyclic(|me: &Weak<Runs>| {
             let mut so = supervisor::SupervisorOptions::new(
                 opts.runs_dir.clone(),
@@ -435,6 +444,7 @@ impl Runs {
                 opts,
                 st: Mutex::new(State::default()),
                 gate: Arc::new(Semaphore::new(1)),
+                start_again: Mutex::new(StartAgain::new(start_again)),
                 reviving: tokio::sync::Mutex::new(()),
                 mcp_proxy: std::sync::OnceLock::new(),
                 me: me.clone(),
