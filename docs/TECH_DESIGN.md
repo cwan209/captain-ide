@@ -1837,6 +1837,7 @@ Captain 不单独收提醒，而是在人的下一条消息下面附一行 `[sys
   消息里写明这是它自己的草稿、人还没审：同意的意见直接改树（验收、brief、`capi task block`、拆分），回复写改了什么并 resolve；
   不同意或只能由人定的，回复理由、留着不关；最后几行告诉人改了什么、还剩什么。不再 `plan submit`（评审卡还在 Needs you 里，再提交会再触发检查）。
   人自己拆的树仍按原样：人发起的检查不发给 Captain，Captain 被请去检查时只总结给人、不改树。角色提示和 task-sizing skill 同步写明这些，并要求顶层任务也写验收（它的 verifier 只查这些）。
+  草稿任务（自己或上面任何一层是草稿）只有人能直接 `run.start`；agent 和外部令牌一律拒绝，Captain 只能给顶层草稿启动 leader 写计划（12/22）。
   agent 限额（§10.4）改：Captain 的 actor 是固定的 `captain`，原来“一辈子最多建 8 个任务”会把 Captain 永久锁死，一套方案又要 10–20 个草稿；
   现在 Captain 建草稿不计数（人批准前什么都不跑），已批准任务按每小时计。worker / leader 不变。
 - worker 完成后 `capi task verify` → 起一个 headless verifier run（便宜模型）检查验收，写 `verdicts`；FAIL 生成 `asks(kind='verify_fail')`。
