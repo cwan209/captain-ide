@@ -94,7 +94,7 @@ const DRIVER_REPLIES = [
   '模型 → sonnet',
   '只重试幂等调用」：能不能和第 1 步合并？',
   '现在等「client 层加指数退避」做完',
-  '已批准，马上开始',
+  '已批准，开始按计划跑',
 ];
 
 export function driverProblems(replies: string): string[] {

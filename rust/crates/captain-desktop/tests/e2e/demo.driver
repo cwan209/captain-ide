@@ -39,6 +39,7 @@ wait 600
 find label:"没有批准：你的评论还没有回复。等回复，或者用鼠标点「批准并开始」"
 click id:plan-approve
 wait 600
+# Its label starts with 已批准，马上开始; `find label:` wants all of one.
 find id:plan-bar
 # 撤销 is over after 3 seconds; then the approval goes out.
 wait 3500
