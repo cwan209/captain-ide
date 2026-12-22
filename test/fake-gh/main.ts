@@ -94,7 +94,10 @@ function pr(
   const head = flag(args, '--head');
   const url = (n: number) => `https://github.com/${repo}/pull/${n}`;
   if (args[1] === 'list') {
-    const found = state.prs.filter((p) => p.repo === repo && p.headRef === head);
+    const wanted = (flag(args, '--state') ?? 'open').toUpperCase();
+    const found = state.prs.filter(
+      (p) => p.repo === repo && p.headRef === head && (wanted === 'ALL' || p.state === wanted),
+    );
     process.stdout.write(JSON.stringify(found.map((p) => ({ url: url(p.number) }))));
     return 0;
   }

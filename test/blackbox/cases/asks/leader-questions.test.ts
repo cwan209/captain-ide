@@ -82,4 +82,32 @@ describe.skipIf(!realDaemonAvailable())('leader questions', { timeout: 60_000 },
     await new Promise((r) => setTimeout(r, 1_500));
     expect((await open()).map((a) => [a.kind, a.routeTo])).toEqual([['verify_fail', 'user']]);
   });
+
+  // Rust only: in the TS daemon the leader's own open review silences the net.
+  test.skipIf(IMPL !== 'rust')(
+    'a question left beside a submitted plan becomes a card with answers, once',
+    async () => {
+      const w = await world({ agents: { leader: 'leader-plan-questions' } });
+      const { task: root } = await w.capJson<{
+        task: Task;
+      }>`task new ${'Split store'} --phase draft --brief ${'b'} --acceptance ${'a'}`;
+      const { run } = await w.capJson<{ run: Run }>`run start ${root.id} --role leader`;
+      const open = async () =>
+        (await w.capJson<{ items: Ask[] }>`ask list --task-id ${root.id} --state open`).items;
+      await until('the question on a card', async () =>
+        (await open()).some((a) => a.kind === 'question'),
+      );
+      await w.capJson`wait --any ${run.id}:idle --timeout 20s`;
+      await new Promise((r) => setTimeout(r, 1_500));
+      const asks = await open();
+      expect(asks.map((a) => a.kind).sort()).toEqual(['plan_review', 'question']);
+      const question = asks.find((a) => a.kind === 'question');
+      expect(question).toMatchObject({ options: ['One', 'Four'], runId: run.id, routeTo: 'user' });
+
+      await w.capJson`ask answer ${question?.id ?? ''} --text ${'Four'}`;
+      await until('the leader to hear the answer', async () =>
+        Promise.resolve(inputs(w, run.id).some((t) => t.includes('Four'))),
+      );
+    },
+  );
 });

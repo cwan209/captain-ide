@@ -168,7 +168,7 @@ impl CaptainPanel {
         };
         this.sync_pane(cx);
         this.sync_chat(cx);
-        // ⌘J on another page built this one.
+        // ⌘J or a new task on another page built this one.
         this.take_switch(window, cx);
         this
     }
@@ -177,6 +177,10 @@ impl CaptainPanel {
         match mode::take(cx) {
             Some(Switch::Toggle) => self.show(!self.terminal, window, cx),
             Some(Switch::Terminal) => self.show(true, window, cx),
+            Some(Switch::Say(text)) => {
+                self.show(false, window, cx);
+                self.send_text(text, window, cx);
+            }
             None => {}
         }
     }
@@ -556,10 +560,14 @@ impl CaptainPanel {
             return;
         }
         let text = self.quote.update(cx, |q, cx| q.take(&text, cx));
+        self.input.update(cx, |s, cx| s.set_value("", window, cx));
+        self.send_text(text, window, cx);
+    }
+
+    fn send_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         // A live Captain gets the words in its terminal; with none, captain.send starts one.
         let d = self.store.read(cx).data();
         let (method, params) = trust::route(d, captain_run(d), &text);
-        self.input.update(cx, |s, cx| s.set_value("", window, cx));
         self.sent_at = Some(Instant::now());
         let line = Line {
             who: Who::You,
@@ -730,6 +738,7 @@ impl Render for CaptainPanel {
             .size_full()
             .bg(Tone::Surface.hsla(cx))
             .drag_over::<ExternalPaths>(|s, _, _, cx| s.bg(Tone::Series(0).hsla(cx).opacity(0.12)))
+            .on_drag_move(super::tray::wake_mouse)
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.tray.update(cx, |t, cx| t.add_files(paths.paths(), cx));
             }))

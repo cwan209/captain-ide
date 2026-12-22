@@ -152,7 +152,7 @@ fn each_kind_gets_its_buttons_and_daemon_text_reads_in_chinese() {
         summary,
         vec![
             (Kind::PlanReview, "p".into()),
-            (Kind::VerifyFail, "tax".into()),
+            (Kind::VerifyFail, "atx".into()),
             (Kind::Interrupted, "xa".into()),
             (Kind::Question, "ax".into()),
             (Kind::Void, "tax".into()),
@@ -160,11 +160,32 @@ fn each_kind_gets_its_buttons_and_daemon_text_reads_in_chinese() {
     );
     assert_eq!(cs[0].buttons[0].act, Act::OpenPlan("t_1".into()));
     assert_eq!(cs[0].body, vec!["计划草稿「写示例」等你审。".to_owned()]);
-    assert_eq!(cs[1].body[0], "verdict FAIL 3/5 检查");
-    assert!(cs[1].buttons[0].twice());
+    assert_eq!(cs[1].body, ["tests failed", "回答说要怎么改。"]);
+    assert!(cs[1].buttons[1].twice());
     assert!(!cs[2].body[0].contains("r_1"), "{:?}", cs[2].body);
     assert_eq!((cs[3].title.as_str(), cs[3].path.len()), ("Captain", 0));
     assert!(cs[4].body[0].starts_with("验收作废"));
+}
+
+#[test]
+fn a_failed_check_is_accepted_with_the_daemon_s_words() {
+    let mut a = ask(
+        "a_2",
+        Some("t_2"),
+        "verify_fail",
+        "Verification of \"子任务\" partial (1/2):\n页面打不开，没法看。\n- [pass] 能编译\n- [unchecked] 页面能打开：没有网络",
+    );
+    a.options = vec![verdict::ACCEPT.into()];
+    let c = &cards(&data(vec![a]))[0];
+    assert_eq!((c.label, keys(c).as_str()), ("没法全部验收", "yatx"));
+    assert!(c.body[1].starts_with("没有哪条没过"), "{:?}", c.body);
+    assert_eq!(c.checks.len(), 2);
+    assert!(c.buttons[0].twice());
+    let Act::Call(s) = &c.buttons[0].act else {
+        panic!("{:?}", c.buttons[0]);
+    };
+    assert_eq!(s.call.method, "ask.answer");
+    assert_eq!(s.call.params, json!({"id": "a_2", "text": "Accept as is"}));
 }
 
 #[test]
