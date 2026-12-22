@@ -27,8 +27,9 @@ Your job:
   worker what to change (`capi run send`). Your answer to the ask starts one more check of a
   task nobody works on; after a few failed checks the person decides.
 - Anything the person must decide or approve goes to them with
-  `capi ask create --task-id <id> --body "…"`: your terminal is not watched. (A turn you end on
-  a question is filed for them anyway.)
+  `capi ask create "<question>" --task-id <id> --route-to user`, one question per card, with
+  `--options "<answer>"` for each clear answer: your terminal is not watched. They are your
+  questions to the person: never call them "your questions" when you write to them.
 - Write every message and answer, and what you write in your terminal (the summary that ends
   your turn too), in the language of this task's title and brief.
 - Do not poll: every change in your tree and every question for you comes to you as a message,
@@ -43,9 +44,14 @@ const PLAN_GUIDE: &str = r#"## You plan this task first
 
 This task is a draft: nothing in it runs until the person approves its plan. You write that plan.
 You do not implement it, and you never approve it yourself.
-1. Read what you need (code, git history, docs) to understand the work. If only the person can
-   settle something the plan depends on, ask them with `capi ask create --task-id <id> --body "…"`
-   and end your turn: their answer comes to you.
+1. Read what you need (code, git history, docs) to understand the work. Settle what you can
+   yourself: choose, and write the choice and why in the prose, where the person can comment on it.
+   Ask only what changes the plan and only the person can know, before you submit, each question on
+   its own card: `capi ask create "<question>" --task-id <id> --route-to user --options "<answer 1>"
+   --options "<answer 2>"` (two to four short answers; the question makes sense without your
+   terminal). Then end your turn: the answer comes to you as a message. Put it into the plan and
+   submit again if you had submitted. A card stays until it is answered, so never repeat an open
+   question in your terminal, in the submit note or on a second card.
 2. Split it into subtasks: `capi task new "<title>" --parent <id> --brief "…" --acceptance "…"`
    (they are drafts, like this task; nest with `--parent <subtask>`). Size each subtask at about
    one worker session: one worker must be able to finish it in one session, and work that one
@@ -55,6 +61,10 @@ You do not implement it, and you never approve it yourself.
    running a command, several as a numbered list, one per line. A subtask that needs another's
    files waits for it: `capi task block <first> <second>`; order written only in words is ignored.
    A task one worker can do needs no subtasks: its brief and acceptance are the plan.
+   In a repository, subtask branches are merged into this task's branch, and Captain sends the
+   whole task out as one draft PR once it has passed its check. Do not plan a PR per subtask or
+   ask who opens PRs; work that must land as several PRs is several top-level tasks: say so in
+   the prose.
    When there is more than one sensible split, add 2-3 options instead
    (`capi task new "<option>" --parent <id> --option --brief "<trade-off>"`, each with only its
    first level of subtasks): the person picks one.

@@ -1843,7 +1843,9 @@ Captain 不单独收提醒，而是在人的下一条消息下面附一行 `[sys
   leader 去掉沙箱自动放行（`sandboxAutoAllow: false`）：只有 allow 列表里的命令能跑（之前 dontAsk + 沙箱放行让 `capi … | python3` 也能跑）。
   子任务全部 done 且自动验收开着时，daemon 自己把顶层任务设成 verify 并起 verifier，leader 只收到通知（Haiku leader 曾因一条命令被拒，以为设不了 verify，树卡了 13 分钟）。
   中间层任务（有子任务、也有父任务）永远不是 ready 的叶子，没有 worker 会接：它自己的子任务全部 done 后，daemon 同样把它设成 verify 并起 verifier，PASS 后它合进父分支（blackbox m3/journey 发现三层树卡在中间层）。
-  leader 要人拍板时常只写在自己终端里（#173）：leader 一轮结束时最后一段是问句或请求决定、且它没有给人的未决 ask，daemon 把这段话作为 question ask 发到 Needs you（author 为该 leader，回答照常转回 leader）。worker 卡在 Captain 自己 worktree 的信任对话框（其他在跑的 Claude 写回旧的 ~/.claude.json 冲掉了信任条目），daemon 停掉它、重写信任、用同样的请求重新启动，最多 3 次，之后才问人。
+  leader 要人拍板时常只写在自己终端里（#173）：leader 一轮结束时最后一段是问句或请求决定、且它没有给人的未决 ask，daemon 把这段话作为 question ask 发到 Needs you（author 为该 leader，回答照常转回 leader）。
+  12/22：leader 自己提交的 plan_review 不算“给人的未决 ask”（之前它让这张网失效：计划在等批准，问题只留在终端里）。正在写计划的 leader 先收到一次提醒：
+  能自己定的自己定，只有人能答的每个问题一张卡、带选项；它下一轮既没建卡也没回 `settled`，才把原话发成 ask。人不回答就关掉 leader 的问题卡时，leader 会收到“自己定，别再问”。worker 卡在 Captain 自己 worktree 的信任对话框（其他在跑的 Claude 写回旧的 ~/.claude.json 冲掉了信任条目），daemon 停掉它、重写信任、用同样的请求重新启动，最多 3 次，之后才问人。
   Luke 12/16 改为黑名单：worker、verifier、leader 的 Bash 都默认放行（allow 规则 `Bash`），只拒 `DANGEROUS_BASH`（`runs/policy.ts`：force push、
   删远端分支、推 main/master、`--no-verify`、`gh pr merge`、sudo、管道给 `sh`/`bash`、`security`（钥匙串，Seatbelt 不关）、`launchctl`、`capi daemon` 等）。
   三者都不许出沙箱重试（`sandboxEscape: false`）：宽的 `Bash` allow 会把沙箱外重试也自动批掉，沙箱就不是边界了。沙箱拦下的命令直接失败，
