@@ -12,14 +12,16 @@ use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, Entity, FocusHandle, Focusable, Global, Subscription, TestSupportExt as _,
-    Window, div,
+    App, Context, Entity, FocusHandle, Focusable, Global, MouseButton, Pixels, Point, Subscription,
+    TestSupportExt as _, Window, div,
 };
 
 use super::camera::{Camera, Scene};
 use super::flow::{Layout, layout};
-use super::items::{Item, chain, items, waits};
+use super::items::{Item, chain, items, nests, waits};
 use super::shape::{Flow, HEAD, Rect};
+use crate::app::nav;
+use crate::app::routes::Route;
 use crate::store::model::Data;
 use crate::store::{Changed, Store};
 use crate::t;
@@ -27,6 +29,9 @@ use crate::ui::tone::Tone;
 use crate::views::asks::view::Cards;
 use crate::views::sidebar::menu::Say;
 use crate::views::task::detail_view::DetailPanel;
+
+mod input;
+mod overlay;
 
 /// The task that was last asked for and whose tree has not shown it yet.
 #[derive(Default)]
@@ -42,6 +47,12 @@ struct Picture {
     width: f32,
 }
 
+/// A press on the picture that may become a drag.
+struct Drag {
+    last: Point<Pixels>,
+    moved: bool,
+}
+
 pub struct TreeView {
     data: Data,
     root: String,
@@ -51,6 +62,7 @@ pub struct TreeView {
     looking: Option<String>,
     camera: Camera,
     picture: Option<Rc<Picture>>,
+    drag: Option<Drag>,
     focus: FocusHandle,
     /// The picture's place in the window at the last paint.
     area: Rc<Cell<Rect>>,
@@ -101,6 +113,7 @@ impl TreeView {
             looking: None,
             camera: Camera::default(),
             picture: None,
+            drag: None,
             focus: cx.focus_handle(),
             area: Rc::new(Cell::new(Rect::default())),
             detail,
@@ -184,7 +197,9 @@ impl TreeView {
         let scene = self.scene();
         let p = self.picture();
         if let Some(r) = p.handle(id) {
-            self.camera.show(r, 0., &scene);
+            // The least move that keeps it beside its details.
+            let covered = overlay::covers(scene.area.0);
+            self.camera.show(r, covered, &scene);
         }
     }
 
@@ -203,6 +218,38 @@ impl TreeView {
         self.look(Some(id.to_owned()), cx);
     }
 
+    fn fold(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.opened.remove(id);
+        self.picture = None;
+        self.choose(None, cx);
+        let above = chain(&self.data, id).pop();
+        self.look(above, cx);
+    }
+
+    fn toggle(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.opened.contains(id) {
+            self.fold(id, cx);
+        } else if id != self.root && self.data.children(id).next().is_some() {
+            self.unfold(id, cx);
+        }
+    }
+
+    fn all_open(&self) -> bool {
+        nests(&self.data, &self.root)
+            .iter()
+            .all(|id| self.opened.contains(id))
+    }
+
+    fn toggle_all(&mut self, cx: &mut Context<Self>) {
+        if self.all_open() {
+            self.opened.clear();
+        } else {
+            self.opened = nests(&self.data, &self.root).into_iter().collect();
+        }
+        self.picture = None;
+        self.look(None, cx);
+    }
+
     /// Brings `id` into sight, wherever in the tree it is: a task with subtasks opened and filling
     /// the view, any other one chosen among those around it.
     fn show(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -217,6 +264,20 @@ impl TreeView {
         self.picture = None;
         self.look(above.last().cloned(), cx);
         self.select(id, cx);
+    }
+
+    /// What a double-click does.
+    fn enter(&mut self, id: &str, cx: &mut Context<Self>) {
+        if id != self.root && self.data.children(id).next().is_some() {
+            self.unfold(id, cx);
+        } else {
+            Self::open_page(id, cx);
+        }
+    }
+
+    /// The task's own page, at its work: this is the picture of all of it already.
+    fn open_page(id: &str, cx: &mut Context<Self>) {
+        nav::go(Route::task(id), cx);
     }
 }
 
@@ -246,7 +307,15 @@ impl Render for TreeView {
                 .child(t!("这里还没有任务", "No tasks here yet"))
                 .into_any_element()
         } else {
-            div().into_any_element()
+            div()
+                .id("tree-canvas")
+                .test_support()
+                .size_full()
+                .on_scroll(cx.listener(Self::wheel))
+                .on_mouse_down(MouseButton::Left, cx.listener(Self::drag_start))
+                .on_mouse_move(cx.listener(Self::drag_move))
+                .on_click(cx.listener(Self::click_beside))
+                .into_any_element()
         };
         div()
             .id("tree")
@@ -256,6 +325,12 @@ impl Render for TreeView {
             .relative()
             .size_full()
             .bg(Tone::Background.hsla(cx))
+            .on_key_down(cx.listener(Self::key_down))
             .child(picture)
+            .when(!empty, |d| {
+                d.child(self.zoom_buttons(cx))
+                    .children(self.path_buttons(cx))
+                    .children(self.panel(cx))
+            })
     }
 }
