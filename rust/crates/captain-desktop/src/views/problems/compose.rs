@@ -181,11 +181,12 @@ impl Compose {
         // What shows black must be black on disk, also while the button is still down.
         self.end_drag(cx);
         self.notice = None;
-        self.input
-            .read(cx)
-            .value()
-            .trim()
-            .clone_into(&mut self.problem.text);
+        let text = self.input.read(cx).value().trim().to_owned();
+        if text != self.problem.text {
+            // New words have not gone out, whatever the old ones did.
+            self.problem.sent = false;
+            self.problem.text = text;
+        }
         let files = shelf::shelf(cx).read(cx).files.clone();
         let (problem, picture, areas) = (
             self.problem.clone(),

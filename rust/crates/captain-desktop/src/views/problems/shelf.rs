@@ -17,6 +17,8 @@ use crate::ui::parts;
 #[derive(Debug)]
 pub struct Shelf {
     pub files: Problems,
+    /// Where the address to send words to is kept.
+    pub home: PathBuf,
     pub list: Vec<Problem>,
     /// The PDF of exactly these reports; gone as soon as one changes.
     pub packed: Option<PathBuf>,
@@ -30,6 +32,7 @@ impl Shelf {
         Self {
             list: files.list(),
             files,
+            home: captain_home.to_owned(),
             packed: None,
             open: None,
         }
@@ -41,6 +44,12 @@ impl Shelf {
         // An old PDF, also one of an earlier day, may hold what the person has just taken out.
         self.files.delete_pdfs();
         self.packed = None;
+        cx.notify();
+    }
+
+    /// Reads the list again after words went out; the PDF still shows the same.
+    pub fn sent(&mut self, cx: &mut Context<Self>) {
+        self.list = self.files.list();
         cx.notify();
     }
 }

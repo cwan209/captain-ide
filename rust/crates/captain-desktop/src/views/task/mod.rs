@@ -10,6 +10,7 @@ pub mod menu;
 pub mod pick;
 pub mod pr_track;
 pub mod replay;
+pub mod repo;
 pub mod requests;
 pub mod rows;
 pub mod sequence;
@@ -35,6 +36,8 @@ pub mod leftovers_view;
 pub mod links_view;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod page;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod repo_view;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod run;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]

@@ -10,6 +10,7 @@ use gpui_kit::{
 };
 
 use super::{empty_text, message};
+use crate::app::nav;
 use crate::app::routes::Route;
 use crate::t;
 use crate::ui::parts;
@@ -27,7 +28,7 @@ pub struct NewTaskPage {
     plan: bool,
     /// Submitted with nothing written.
     empty: bool,
-    _sub: Subscription,
+    _subs: [Subscription; 2],
 }
 
 impl NewTaskPage {
@@ -40,8 +41,14 @@ impl NewTaskPage {
                     "What should be done? Captain works out the title, repo and the rest"
                 ))
         });
-        // ⌘N means "let me type": no click into the only box first.
+        // ⌘N means "let me type": no click into the only box first. The page is kept between
+        // visits, so coming back to it focuses again (Mac mini 12/22: the typed words were lost).
         window.focus(&description.read(cx).focus_handle(cx), cx);
+        let back = cx.observe_in(&nav::navigator(cx), window, |this, nav, window, cx| {
+            if *nav.read(cx).current() == Route::NewTask {
+                window.focus(&this.description.read(cx).focus_handle(cx), cx);
+            }
+        });
         let sub = cx.subscribe_in(
             &description,
             window,
@@ -60,7 +67,7 @@ impl NewTaskPage {
             description,
             plan: true,
             empty: false,
-            _sub: sub,
+            _subs: [sub, back],
         }
     }
 

@@ -24,8 +24,16 @@ const AUTHOR: &str = "system";
 const PREFIX: &str = "Allow agents to use the shared browser on ";
 const AFTER_HOST: &str = " for this task tree?";
 
-/// The hint on a refusal that `browser.allow` would lift.
-pub(super) const HINT: &str = "the person was asked in Needs you to allow this host; they can also run `capi browser allow <task> <host>`";
+/// The hint on a refusal that `browser.allow` would lift. It names the ask, so an agent that cannot
+/// go on without the page waits for the answer instead of trying again.
+fn hint(ask: Option<&str>) -> String {
+    let wait = ask.map_or_else(String::new, |id| {
+        format!(" If you cannot go on without it, wait with `capi wait --any {id}:answered,dismissed --timeout 90s`.")
+    });
+    format!(
+        "the person was asked in Needs you to allow this host; they can also run `capi browser allow <task> <host>`.{wait}"
+    )
+}
 
 fn body(root: &str, host: &str) -> String {
     format!(
@@ -62,11 +70,17 @@ pub(super) fn answered_by_user(b: &Committed) -> Vec<String> {
 }
 
 impl Browser {
-    /// After refusing `host` to an agent: one open ask for the person per tree and host.
-    pub(super) fn ask_to_allow(&self, call: &Call, root: &str, host: Option<String>) {
-        let Some(host) = host else { return };
+    /// After refusing `host` to an agent: one open ask for the person per tree and host. Returns
+    /// the refusal's hint.
+    pub(super) fn ask_to_allow(&self, call: &Call, root: &str, host: Option<String>) -> String {
+        hint(self.host_ask(call, root, host).as_deref())
+    }
+
+    /// The open ask for `host`, filed if there is none.
+    fn host_ask(&self, call: &Call, root: &str, host: Option<String>) -> Option<String> {
+        let host = host?;
         if !is_agent(call) || call.opts.dry_run {
-            return;
+            return None;
         }
         // Two refusals at once must not both find no ask and file two.
         let _one = self.asking.lock().unwrap_or_else(PoisonError::into_inner);
@@ -78,11 +92,15 @@ impl Browser {
             limit: Some(500),
         };
         match self.store.query(|c| c.ask_list(&list)) {
-            Ok(page) if page.items.iter().any(|a| host_of(a) == Some(host.as_str())) => return,
-            Ok(_) => {}
+            Ok(page) => {
+                let same = |a: &Ask| host_of(a) == Some(host.as_str());
+                if let Some(a) = page.items.into_iter().find(same) {
+                    return Some(a.id);
+                }
+            }
             Err(e) => {
                 tracing::warn!(error = %e, "could not look for an open allow-host ask");
-                return;
+                return None;
             }
         }
         let p = CreateAskParams {
@@ -94,11 +112,15 @@ impl Browser {
             route_to: Some("user".into()),
             request_id: None,
         };
-        if let Err(e) = self
+        match self
             .store
             .command_as(AUTHOR, |c, ctx| c.ask_create(ctx, &p))
         {
-            tracing::warn!(error = %e, host, "could not ask the person to allow a host");
+            Ok(r) => Some(r.ask.id),
+            Err(e) => {
+                tracing::warn!(error = %e, host, "could not ask the person to allow a host");
+                None
+            }
         }
     }
 

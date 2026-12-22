@@ -20,9 +20,16 @@ pub fn register() {
             let config = LanguageConfig::new(name, grammar, vec![], highlights, "", "");
             LanguageRegistry::singleton().register(name, &config);
         };
-        if let Some(mut graphql) = LanguageRegistry::singleton().language("graphql") {
+        let registry = LanguageRegistry::singleton();
+        if let Some(mut graphql) = registry.language("graphql") {
             graphql.highlights = GRAPHQL_HIGHLIGHTS.into();
-            LanguageRegistry::singleton().register("graphql", &graphql);
+            registry.register("graphql", &graphql);
+        }
+        if let Some(mut proto) = registry.language("proto") {
+            // Left out of gpui-kit's keyword list.
+            let more = "[\"optional\" \"required\" \"stream\"] @keyword";
+            proto.highlights = format!("{}\n{more}\n", proto.highlights).into();
+            registry.register("proto", &proto);
         }
         add("hcl", tree_sitter_hcl::LANGUAGE.into(), HCL_HIGHLIGHTS);
         add(
