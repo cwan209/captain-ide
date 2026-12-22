@@ -23,7 +23,7 @@ use captain_core::domains::asks::{AnswerParams, DismissParams};
 use captain_core::domains::tasks::{HistoryParams, TaskTreeParams};
 use captain_core::{
     Ask, AskKind, AskListParams, AskState, CommentListParams, CommentThreadState, Core,
-    CreateAskParams, RunRole, RunState, TaskNode, TaskPhase,
+    CreateAskParams, RunRole, RunState, TaskIntent, TaskNode, TaskPhase,
 };
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::Deserialize;
@@ -207,7 +207,9 @@ impl PlanReviews {
                 if last_closed.is_some_and(|t| *t > tree.changed_at) {
                     continue;
                 }
-                if asked.contains(&tree.root.task.id) {
+                // Paused by 标为卡住: the pause stopped its planner mid-plan, nothing to approve yet.
+                let paused = tree.root.task.intent == TaskIntent::Blocked;
+                if paused || asked.contains(&tree.root.task.id) {
                     waiting.push(tree.root.task.id);
                     continue;
                 }

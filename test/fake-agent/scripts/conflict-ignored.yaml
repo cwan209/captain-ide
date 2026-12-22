@@ -1,0 +1,14 @@
+# conflict-task's worker, except that sent back for the merge conflict it resolves nothing and hands
+# the task over again.
+- sh: |
+    set -e
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    TASK=$(capi whoami --json | $J data.taskId)
+    if [ ! -e shared.txt ]; then
+      echo "$TASK" > shared.txt
+      git add -A
+      git -c user.name=fake -c user.email=fake@example.com commit -q -m "work on $TASK"
+    fi
+    VERSION=$(capi task get "$TASK" --json | $J data.task.version)
+    capi task set "$TASK" --intent verify --expect-version "$VERSION" --json
+- stop: 'Handed over.'

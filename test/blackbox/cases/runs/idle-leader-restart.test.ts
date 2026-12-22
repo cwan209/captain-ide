@@ -3,7 +3,10 @@
 // start. An idle leader with nothing to act on now resumes without a message, after the daemon is
 // ready; one that was working, or has news, is still told. And an answer to a question it asked before
 // reaches the run that carries it on.
-import type { Ask, Run, Task } from '@captain/protocol';
+import type { Ask, CaptainMessage, Run, Task } from '@captain/protocol';
+import { rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
 import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
@@ -138,6 +141,55 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       expect(await freshStarts(w)).toEqual([]);
     });
 
+    // Mac mini 12/22: a leader that could not reopen its session took the messages waiting for it along.
+    describe('the person writes to a leader that is not up yet', () => {
+      /** Two idle leaders after a restart; the one returned is still queued behind the other. */
+      async function restarted(w: World, before: (leader: Run) => void): Promise<Run> {
+        for (const t of ['One', 'Two']) await ledTree(w, t);
+        await quiet();
+        for (const l of await leaders(w)) before(l);
+        await w.daemon.stop();
+        await w.daemon.start();
+        const last = (await leaders(w)).find((r) => r.resumedFrom !== null && r.state === 'queued');
+        if (last === undefined) throw new Error('no queued leader');
+        return last;
+      }
+
+      test('its session is gone: the new conversation gets the message', async () => {
+        const w = await world({
+          agents: { leader: 'slow-start', worker: 'busy-long' },
+          env: { CAPTAIN_SCHEDULER: '1' },
+        });
+        const last = await restarted(w, (l) => {
+          rmSync(join(tmpdir(), 'fake-agent-transcripts', `${l.sessionRef ?? ''}.jsonl`));
+        });
+        await w.capJson`run send ${last.id} --text ${'use tabs, please'}`;
+        await until('the message', () => Promise.resolve(inputs(w, 'use tabs, please') === 1));
+        const log = w.agentLog();
+        const got = log.find(
+          (e) => e.t === 'input' && String(e['text']).includes('use tabs, please'),
+        );
+        const started = log.find((e) => e.t === 'start' && e.pid === got?.pid);
+        const fresh = (await leaders(w)).find((r) => r.id === started?.['runId']);
+        expect(fresh).toMatchObject({ taskId: last.taskId, resumedFrom: null });
+      });
+
+      test('it is stopped first: Captain gets the message', async () => {
+        const w = await world({
+          agents: { captain: 'captain', leader: 'slow-start', worker: 'busy-long' },
+          env: { CAPTAIN_SCHEDULER: '1' },
+        });
+        const last = await restarted(w, () => undefined);
+        await w.capJson`run send ${last.id} --text ${'use tabs, please'}`;
+        await w.capJson`run stop ${last.id} --yes`;
+        await until('Captain told', async () =>
+          (await w.capJson<{ items: CaptainMessage[] }>`captain history`).items.some((m) =>
+            m.body.includes('use tabs, please'),
+          ),
+        );
+      });
+    });
+
     test('news the daemon had not passed on yet still wakes the leader', async () => {
       const w = await world({
         agents: { leader: 'answers-each', worker: 'idle' },
@@ -151,6 +203,38 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       const next = await carriedOn(w, leader);
       await w.capJson`wait --any ${next?.id ?? ''}:idle --timeout 30s`;
       expect(inputs(w, 'Captain restarted and your session was resumed')).toBeGreaterThan(0);
+    });
+
+    // Mac mini 12/22: recording the resumed leader changed the task, so handing it over failed on
+    // its version, at every restart, and the leader was woken each time to do it itself.
+    test('a tree whose last subtask closed right before the restart is verified', async () => {
+      const w = await world({
+        agents: { leader: 'answers-each', worker: 'idle', verifier: 'busy-long' },
+        env: {
+          CAPTAIN_SCHEDULER: '1',
+          CAPTAIN_AUTO_VERIFY: '1',
+          CAPTAIN_SCHEDULER_SETTLE_MS: '1500',
+        },
+      });
+      const { child, leader } = await ledTree(w, 'Cache');
+      const { task } = await w.capJson<{ task: Task }>`task get ${child.id}`;
+      await w.capJson`task set ${child.id} --intent cancelled --expect-version ${task.version}`;
+      await w.daemon.kill9();
+      await w.daemon.start();
+      const root = child.parentId ?? '';
+      const intent = async () => (await w.capJson<{ task: Task }>`task get ${root}`).task.intent;
+      await until('the hand-over', async () => (await intent()) === 'verify', 20_000);
+
+      // Restarted while it is checked: that is not the leader's to do again.
+      const next = await carriedOn(w, leader);
+      await w.capJson`wait --any ${next?.id ?? ''}:idle --timeout 30s`;
+      await quiet();
+      await w.daemon.stop();
+      await w.daemon.start();
+      await quiet();
+      await quiet();
+      expect(await intent()).toBe('verify');
+      expect(inputs(w, 'then set it to verify')).toBe(0);
     });
 
     test('a leader in the middle of a turn is told its step may not have finished', async () => {

@@ -32,6 +32,7 @@ use crate::ui::menu::{Menu, MenuExt as _};
 use crate::ui::tone::Tone;
 use crate::ui::typing::sends;
 use crate::views::asks::view::Cards;
+use crate::views::problem::was_offline;
 use crate::{t, tf};
 
 /// How long a notice that something worked stays up.
@@ -184,11 +185,14 @@ impl PlanPage {
 
     /// Reads the tree again when the store's state moved, as the TUI's `Feed` does.
     fn sync(&mut self, cx: &mut Context<Self>) {
+        if self.store.read(cx).data().connected {
+            self.notice.take_if(|(text, _)| was_offline(text));
+        }
         let (root, bumps) = {
             let d = self.store.read(cx).data();
             (
                 d.root_of(&self.task).to_owned(),
-                d.bumps.values().sum::<u64>(),
+                d.connects + d.bumps.values().sum::<u64>(),
             )
         };
         if self.seen.as_ref() == Some(&(root.clone(), bumps)) {

@@ -252,7 +252,7 @@ impl Runs {
         if resumable {
             lock(&self.st).written_to.insert(next.id.clone());
             if next.state == RunState::Exited {
-                self.resume_failed(next, brief).await;
+                self.resume_failed(next, brief, Vec::new()).await;
             } else {
                 let deadline = self.rt.clock.now_ms() + self.opts.resume_grace_ms;
                 lock(&self.st)

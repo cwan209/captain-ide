@@ -145,6 +145,50 @@ fn newer_database_is_refused() {
         .unwrap();
     let err = Core::open(&path, &OpenOptions::default()).unwrap_err();
     assert_eq!(err.body.code.as_str(), "version_mismatch", "{err:?}");
+
+    // The daemon's way: the refusal itself must carry every restore step, naming all three files.
+    let opts = OpenOptions {
+        backups_dir: Some(dir.path().join("backups")),
+        ..OpenOptions::default()
+    };
+    let err = Core::open(&path, &opts).unwrap_err();
+    let hint = err.body.hint.unwrap();
+    let db = fs::canonicalize(&path).unwrap();
+    let db = db.to_str().unwrap();
+    for part in [
+        "capi daemon stop",
+        &format!("\"{db}\", \"{db}-wal\" and \"{db}-shm\""),
+        dir.path().join("backups").to_str().unwrap(),
+        "capi daemon start",
+    ] {
+        assert!(hint.contains(part), "{part} not in: {hint}");
+    }
+    assert!(!hint.contains("docs/"), "{hint}");
+}
+
+#[test]
+fn closing_leaves_everything_in_the_database_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("captain.db");
+    let wal = dir.path().join("captain.db-wal");
+    let (core, _) = Core::open(&path, &OpenOptions::default()).unwrap();
+    assert!(fs::metadata(&wal).unwrap().len() > 0);
+    // A second connection (the online backup, a read-only tool) keeps SQLite from tidying up on
+    // close by itself.
+    let other = Connection::open(&path).unwrap();
+    let _: i64 = other
+        .query_row("SELECT count(*) FROM tasks", [], |r| r.get(0))
+        .unwrap();
+    core.close().unwrap();
+    assert_eq!(fs::metadata(&wal).unwrap().len(), 0);
+    let alone = dir.path().join("alone.db");
+    fs::copy(&path, &alone).unwrap();
+    assert_eq!(schema(&alone), schema(&path));
+    drop(other);
+
+    let (core, _) = Core::open(&path, &OpenOptions::default()).unwrap();
+    core.close().unwrap();
+    assert!(!wal.exists());
 }
 
 #[test]

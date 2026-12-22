@@ -283,6 +283,10 @@ impl RunTokens for NoLiveRuns {
     fn verify(&self, _: &str, _: &str) -> Option<CallerRun> {
         None
     }
+
+    fn may_act(&self, _: &str) -> bool {
+        false
+    }
 }
 
 impl RunRegistry for NoLiveRuns {

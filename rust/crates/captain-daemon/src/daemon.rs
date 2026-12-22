@@ -19,7 +19,7 @@ use crate::runtime::{Phase, Runtime};
 use crate::server::socket::{Acquired, acquire_socket, still_owner};
 use crate::server::{ConnectionOptions, serve_connection};
 use crate::store::Store;
-use crate::web::{Web, WebDeps, start_web};
+use crate::web::{Web, WebDeps, listen};
 use captain_core::OpenOptions;
 
 /// How often the daemon checks that its socket file was not replaced by another daemon.
@@ -40,6 +40,8 @@ pub struct Daemon {
     /// Domains whose `start` is skipped in safe mode (their methods still answer).
     background: Vec<bool>,
     safe_mode: bool,
+    /// Where the person is told that the web port could not be opened.
+    store: Option<Arc<Store>>,
 }
 
 /// The control socket, bound and owned: the single-instance lock. Bind before opening the
@@ -72,6 +74,7 @@ impl Daemon {
             web: Arc::clone(&web),
             background: Vec::new(),
             safe_mode: false,
+            store: None,
         };
         d.add(Arc::new(System {
             limits: crate::domains::system::AgentLimits::default(),
@@ -104,6 +107,12 @@ impl Daemon {
     /// After a crash loop: nothing resumed or scheduled until a clean restart.
     pub fn set_safe_mode(&mut self, on: bool) -> &mut Self {
         self.safe_mode = on;
+        self
+    }
+
+    /// The store for the daemon's own Needs-you cards.
+    pub fn set_store(&mut self, store: Arc<Store>) -> &mut Self {
+        self.store = Some(store);
         self
     }
 
@@ -246,13 +255,7 @@ impl Daemon {
             ui_dir: self.rt.config.ui_dir.clone(),
             extra,
         };
-        match start_web(deps, port).await {
-            Ok(ports) => {
-                self.rt.set_web_ports(ports);
-                tracing::info!(port = ports.port, confirm_port = ?ports.confirm_port, "browser version listening");
-            }
-            Err(e) => tracing::warn!(error = %e, port, "browser version not started"),
-        }
+        listen(deps, port, self.store.clone()).await;
     }
 }
 
@@ -291,14 +294,22 @@ pub fn run_foreground(config: DaemonConfig) -> Result<i32, CaptainError> {
         let pid_file = PidFile::write(&rt.config.home);
         let (daemon, store) = assemble(&rt)?;
         let epoch = i64::try_from(rt.epoch()).unwrap_or(i64::MAX);
-        match daemon.serve_on(bound).await? {
-            Outcome::Stopped => {
+        let outcome = daemon.serve_on(bound).await;
+        match &outcome {
+            Ok(Outcome::Stopped) => {
                 // Only an orderly stop counts as clean; anything else is a crash next start.
                 let _ = store.command_as("system", |c, ctx| c.daemon_clean_exit(ctx, epoch));
                 tracing::info!("stopped");
             }
-            Outcome::AnotherDaemon => tracing::info!("another daemon is running; exiting"),
+            Ok(Outcome::AnotherDaemon) => tracing::info!("another daemon is running; exiting"),
+            Err(_) => {}
         }
+        // Tasks still hold the store, so dropping ours would not close the database. Before the pid
+        // file goes: `capi daemon stop` and people take its absence as "safe to copy captain.db".
+        if let Err(e) = store.close() {
+            tracing::warn!(error = %e, "database not closed cleanly");
+        }
+        outcome?;
         drop(pid_file);
         Ok(0)
     })
@@ -393,7 +404,9 @@ pub fn assemble(rt: &Arc<Runtime>) -> Result<(Daemon, Arc<Store>), CaptainError>
     }
 
     let mut daemon = Daemon::new(Arc::clone(rt));
-    daemon.set_safe_mode(safe_mode);
+    daemon
+        .set_safe_mode(safe_mode)
+        .set_store(Arc::clone(&store));
     let tasks = TaskDomains::build(rt, &store, AgentLimits::default());
     // First to start: spooled hooks, orphans and interrupted runs are dealt with before anything
     // schedules new work.
@@ -450,6 +463,7 @@ pub fn assemble(rt: &Arc<Runtime>) -> Result<(Daemon, Arc<Store>), CaptainError>
         crate::domains::browser::BrowserOptions::from_config(&rt.config),
     ));
     let connectors = connectors(rt, &store)?;
+    connectors.plug_cards(Arc::clone(&store));
     runs.runs.plug_mcp_servers(
         Arc::clone(&connectors) as Arc<dyn crate::domains::runs::agent_setup::McpServerSource>
     );
@@ -476,7 +490,9 @@ fn connectors(rt: &Arc<Runtime>, store: &Arc<Store>) -> Result<Arc<Connectors>, 
             use subtle::ConstantTimeEq;
             let rec = tokens.query(|c| c.run_by_token(token)).ok()??;
             let same: bool = rec.run_token.as_bytes().ct_eq(token.as_bytes()).into();
-            (same && rec.run.state.is_live()).then(|| role_of(rec.run.role))
+            // A trial variant reaches nothing outside its worktree (§21.2), whatever it was given.
+            (same && rec.run.state.is_live() && rec.run.trial_id.is_none())
+                .then(|| role_of(rec.run.role))
         }),
     ))
 }

@@ -1,6 +1,6 @@
 //! verdict.record.
 
-use super::{Flight, RecordParams, Verify};
+use super::{Flight, RecordParams, Verify, findings, person};
 use captain_core::domains::verdicts::RecordVerdictParams;
 use captain_core::{RunRole, Verdict, VerdictStage};
 use captain_protocol::{CaptainError, ErrorCode};
@@ -65,6 +65,10 @@ impl Verify {
             )
             .with_hint("record one verdict per verification"));
         }
+        let (task, notes) = self
+            .store
+            .query(|c| Ok((c.task_get(&task_id)?.task.task, person::notes(c, &task_id)?)))?;
+        findings::check_total(&task.acceptance, !notes.person.is_empty(), p.total)?;
         self.record(&RecordVerdictParams {
             run_id: self.worker_of(&task_id)?.map(|w| w.id),
             task_id,

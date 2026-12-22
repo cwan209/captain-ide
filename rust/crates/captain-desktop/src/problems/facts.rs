@@ -3,9 +3,23 @@
 use std::path::Path;
 use std::process::Command;
 
+/// What `now` and `system` answer in a screenshot run: a picture with the real clock in it never
+/// matches its baseline.
+#[cfg(feature = "driver")]
+static PINNED: std::sync::OnceLock<(&str, &str)> = std::sync::OnceLock::new();
+
+#[cfg(feature = "driver")]
+pub fn pin(now: &'static str, system: &'static str) {
+    let _ = PINNED.set((now, system));
+}
+
 /// Local time as `2026-12-22 09:41`. Asked of `date`, which knows the time zone.
 #[must_use]
 pub fn now() -> String {
+    #[cfg(feature = "driver")]
+    if let Some((now, _)) = PINNED.get() {
+        return (*now).to_owned();
+    }
     Command::new("/bin/date")
         .arg("+%Y-%m-%d %H:%M")
         .output()
@@ -38,6 +52,10 @@ pub fn app_version() -> String {
 
 #[must_use]
 pub fn system() -> String {
+    #[cfg(feature = "driver")]
+    if let Some((_, system)) = PINNED.get() {
+        return (*system).to_owned();
+    }
     plist_text(
         Path::new("/System/Library/CoreServices/SystemVersion.plist"),
         "ProductVersion",

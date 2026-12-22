@@ -15,7 +15,62 @@ const SOURCE: &str = " keeps failing to poll: ";
 const IN_TERMINAL: &str = "The agent is waiting for you in its terminal";
 const SAYS: &str = " It says: \"";
 
+const BAD_MODEL: &str = "Claude cannot use the model \"";
+const FAILED_TURN: &str = "Claude stopped with an error on \"";
+const NO_START_ON: &str = "The task could not start again on the model \"";
+const CLAUDE_SAYS: &str = "\nClaude says: ";
+
+/// An agent whose turn an API error ended, and what came of changing its model.
+fn failed_turn(b: &str) -> Option<Said> {
+    let failed = t!("运行出错", "Run failed");
+    if let Some(rest) = b.strip_prefix(BAD_MODEL) {
+        let (model, rest) = rest.split_once('"')?;
+        if rest.starts_with(" to verify ") {
+            return some(
+                failed,
+                tf!(
+                    "验收用的模型「{model}」用不了：没有这个模型，或者你的账号没有权限。停掉这次验收，换个模型再验收一次。",
+                    "The verifier's model “{model}” cannot be used: there is no such model, or your account may not use it. Stop this check and verify again with another model."
+                ),
+                Next::OpenTask,
+            );
+        }
+        return some(
+            t!("模型用不了", "Unknown model"),
+            tf!(
+                "模型「{model}」用不了：没有这个模型，或者你的账号没有权限。选一个，任务会换成它重新开始。",
+                "The model “{model}” cannot be used: there is no such model, or your account may not use it. Choose one, and the task starts again on it."
+            ),
+            Next::Choose,
+        );
+    }
+    if b.starts_with(FAILED_TURN) {
+        let said = b.split_once(CLAUDE_SAYS)?.1.trim();
+        return some(
+            failed,
+            tf!(
+                "Claude 出错停下了。问题解决后，给它留句话，它就接着做。\n{said}",
+                "Claude stopped with an error. Once the cause is gone, leave it a note and it goes on.\n{said}"
+            ),
+            Next::OpenTask,
+        );
+    }
+    let (model, rest) = b.strip_prefix(NO_START_ON)?.split_once("\": ")?;
+    let why = reason(rest.split_once(". Start it by hand.")?.0);
+    some(
+        t!("需要重新启动", "Needs a restart"),
+        tf!(
+            "模型已经换成「{model}」，但重新启动时失败了：{why}。",
+            "The model is now “{model}”, but starting again failed: {why}."
+        ),
+        Next::Start { leader: false },
+    )
+}
+
 pub(super) fn runs(b: &str) -> Option<Said> {
+    if let Some(s) = failed_turn(b) {
+        return Some(s);
+    }
     if b.starts_with("Run ") {
         return run(b);
     }

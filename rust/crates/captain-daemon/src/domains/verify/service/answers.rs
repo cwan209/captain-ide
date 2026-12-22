@@ -126,7 +126,7 @@ impl Verify {
         }
         let me = Arc::clone(self);
         tokio::spawn(async move {
-            if let Err(err) = me.verify(&task.id, None, None).await {
+            if let Err(err) = me.verify_or_tell(&task.id).await {
                 tracing::error!(task = task.id, after = why, error = %err, "re-verification failed to start");
             }
         });

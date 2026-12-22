@@ -41,7 +41,7 @@ function verifyCommands(w: World, commands: string[]): void {
 async function startWorker(w: World, title: string): Promise<{ task: Task; run: Run }> {
   const { task } = await w.capJson<{
     task: Task;
-  }>`task new ${title} --brief ${'do it'} --acceptance ${'it works'}`;
+  }>`task new ${title} --brief ${'do it'} --acceptance ${'it works\nREADME says so'}`;
   const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
   return { task, run };
 }
@@ -64,7 +64,7 @@ describe.skipIf(!realDaemonAvailable())('verify', { timeout: 120_000 }, () => {
       ]),
     );
     const judged = got.find((v) => v.stage === 'verifier');
-    expect(judged).toMatchObject({ passed: 2, total: 2, summary: 'all 2 criteria hold' });
+    expect(judged).toMatchObject({ passed: 1, total: 1, summary: 'all criteria hold' });
     expect(judged?.verifierRunId).toMatch(/^r_/);
 
     // Stopped because their work is done: a normal end, not a kill (#103 follow-up).

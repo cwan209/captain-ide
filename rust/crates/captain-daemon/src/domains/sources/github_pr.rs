@@ -10,6 +10,7 @@ use std::collections::{BTreeSet, HashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use super::known::Before;
 use super::{Change, GhOutput, Polled};
 
 /// The source's `config`.
@@ -44,6 +45,17 @@ impl Config {
 
 const TRUSTED_ASSOCIATIONS: [&str; 3] = ["OWNER", "MEMBER", "COLLABORATOR"];
 
+/// A comment on a line of the code, as part of a review.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InlineComment {
+    pub path: String,
+    /// None when the line is no longer in the diff, or the comment is on the whole file.
+    pub line: Option<u64>,
+    pub body: String,
+    /// An answer in a thread that was already there.
+    pub reply: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrComment {
@@ -55,9 +67,29 @@ pub struct PrComment {
     pub trusted: bool,
     pub url: String,
     pub body: String,
+    /// When others could see it: a review may have been written long before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
     /// Reviews only: `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`…
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
+    /// Reviews only: its comments on the code.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inline: Vec<InlineComment>,
+}
+
+impl PrComment {
+    /// Whether it says anything. A review with no text and no comments on the code is only a
+    /// verdict, which `reviewDecision` covers. GitHub also makes a review of every answer in a
+    /// thread: one by the gh login itself is an agent answering its reviewer, not news for it.
+    fn says_something(&self, viewer: &str) -> bool {
+        self.kind != "review"
+            || !self.body.trim().is_empty()
+            || self
+                .inline
+                .iter()
+                .any(|c| !c.reply || self.author != viewer)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,8 +147,9 @@ const PR_FIELDS: &str = "
   author { login }
   repository { nameWithOwner }
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
-  comments(last: 20) { nodes { databaseId url body authorAssociation author { login } } }
-  reviews(last: 20) { nodes { databaseId url body state authorAssociation author { login } } }";
+  comments(last: 20) { nodes { databaseId url body createdAt authorAssociation author { login } } }
+  reviews(last: 20) { nodes { databaseId url body state authorAssociation author { login }
+    submittedAt comments(first: 10) { nodes { path line body replyTo { id } } } } }";
 
 /// The exact query shape the source sends (the fake gh in test/fake-gh parses it).
 #[must_use]
@@ -148,7 +181,7 @@ pub fn build_query(refs: &[String], mine: bool) -> String {
 // GraphQL nodes are read leniently, as the TS zod schemas did with `.catch`: a missing or odd
 // field gets its default instead of dropping the PR.
 
-fn str_or(v: &Value, key: &str, default: &str) -> String {
+pub(super) fn str_or(v: &Value, key: &str, default: &str) -> String {
     v.get(key)
         .and_then(Value::as_str)
         .unwrap_or(default)
@@ -168,6 +201,15 @@ fn nodes<'a>(v: &'a Value, key: &str) -> &'a [Value] {
         .and_then(|c| c.get("nodes"))
         .and_then(Value::as_array)
         .map_or(&[], Vec::as_slice)
+}
+
+fn inline_comment(v: &Value) -> InlineComment {
+    InlineComment {
+        path: str_or(v, "path", ""),
+        line: v.get("line").and_then(Value::as_u64),
+        body: str_or(v, "body", ""),
+        reply: v.get("replyTo").is_some_and(|r| !r.is_null()),
+    }
 }
 
 fn to_item(node: &Value, viewer: &str, trusted_logins: &HashSet<&str>) -> Option<PrItem> {
@@ -191,6 +233,12 @@ fn to_item(node: &Value, viewer: &str, trusted_logins: &HashSet<&str>) -> Option
             let Some(id) = c.get("databaseId").and_then(Value::as_u64) else {
                 continue;
             };
+            let state = c.get("state").and_then(Value::as_str);
+            // The login's own review it has not submitted yet: nobody else can see it, and it
+            // keeps its id when it is submitted, so reporting it now would hide it then.
+            if state == Some("PENDING") {
+                continue;
+            }
             let author = login(c);
             let association = str_or(c, "authorAssociation", "NONE");
             comments.push(PrComment {
@@ -201,11 +249,15 @@ fn to_item(node: &Value, viewer: &str, trusted_logins: &HashSet<&str>) -> Option
                 association,
                 url: str_or(c, "url", ""),
                 body: str_or(c, "body", ""),
+                at: ["submittedAt", "createdAt"]
+                    .iter()
+                    .find_map(|k| c.get(*k)?.as_str().map(str::to_owned)),
                 state: if kind == "review" {
-                    c.get("state").and_then(Value::as_str).map(str::to_owned)
+                    state.map(str::to_owned)
                 } else {
                     None
                 },
+                inline: nodes(c, "comments").iter().map(inline_comment).collect(),
             });
         }
     }
@@ -259,8 +311,8 @@ pub fn refs_to_follow(cfg: &Config, previous: &[(String, Value)]) -> Vec<String>
 
 /// `gh api graphql --input -` with the query as its stdin.
 #[must_use]
-pub fn gh_request(cfg: &Config, previous: &[(String, Value)]) -> (Vec<String>, String) {
-    let query = build_query(&refs_to_follow(cfg, previous), cfg.mine);
+pub fn gh_request(cfg: &Config, refs: &[String]) -> (Vec<String>, String) {
+    let query = build_query(refs, cfg.mine);
     (
         ["api", "graphql", "--input", "-"]
             .map(str::to_owned)
@@ -269,37 +321,71 @@ pub fn gh_request(cfg: &Config, previous: &[(String, Value)]) -> (Vec<String>, S
     )
 }
 
-/// What one `gh api graphql` answered, as items keyed `owner/repo#12`.
-pub fn parse_response(out: &GhOutput, cfg: &Config) -> Result<Vec<Polled>, String> {
-    if out.code != 0 {
+/// What one `gh api graphql` answered.
+#[derive(Debug, PartialEq)]
+pub struct Answer {
+    /// The PRs it returned, keyed `owner/repo#12`.
+    pub items: Vec<Polled>,
+    /// PRs asked for by name that GitHub refused this time without saying they are gone (an
+    /// expired SSO login, a timeout): nothing is known about them, so their state must stay.
+    pub refused: Vec<String>,
+    /// GitHub's messages about the parts it left out.
+    pub errors: Vec<String>,
+}
+
+/// The errors of a GraphQL answer about the top-level field `alias`.
+fn errors_at<'a>(errors: &'a [Value], alias: &'a str) -> impl Iterator<Item = &'a Value> {
+    errors
+        .iter()
+        .filter(move |e| e.pointer("/path/0").and_then(Value::as_str) == Some(alias))
+}
+
+/// `refs` are the PRs the query named, in its order.
+pub fn parse_response(out: &GhOutput, cfg: &Config, refs: &[String]) -> Result<Answer, String> {
+    let shape = || {
+        if out.code == 0 {
+            return "unexpected GraphQL response shape".to_owned();
+        }
         let err: String = out.stderr.trim().chars().take(300).collect();
-        return Err(format!("gh api graphql failed ({}): {err}", out.code));
-    }
-    let v: Value = serde_json::from_str(&out.stdout)
-        .map_err(|_| "unexpected GraphQL response shape".to_owned())?;
-    let data = v
-        .get("data")
-        .and_then(Value::as_object)
-        .ok_or("unexpected GraphQL response shape")?;
+        format!("gh api graphql failed ({}): {err}", out.code)
+    };
+    // gh exits 1 when any part of the answer is an error, and still prints the rest: one deleted
+    // repository must not hide what happened to every other PR.
+    let v: Value = serde_json::from_str(&out.stdout).map_err(|_| shape())?;
+    let data = v.get("data").and_then(Value::as_object).ok_or_else(shape)?;
     let viewer = data
         .get("viewer")
         .and_then(|x| x.get("login"))
         .and_then(Value::as_str)
-        .ok_or("unexpected GraphQL response shape")?;
-    let errors: Vec<&str> = v
+        .ok_or_else(shape)?;
+    let errors: &[Value] = v
         .get("errors")
         .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(|e| e.get("message").and_then(Value::as_str))
-                .collect()
-        })
-        .unwrap_or_default();
-    // Errors with nothing but the viewer: every named PR failed (a typo'd repo, no access).
-    if !errors.is_empty() && data.len() <= 1 {
-        let msg: String = errors.join("; ").chars().take(300).collect();
+        .map_or(&[], Vec::as_slice);
+    let messages: Vec<String> = errors
+        .iter()
+        .filter_map(|e| e.get("message").and_then(Value::as_str))
+        .map(str::to_owned)
+        .collect();
+    let listed = data["viewer"]
+        .get("pullRequests")
+        .is_some_and(|p| !p.is_null());
+    // Nothing came back but the viewer: every named PR failed (a typo'd repo, no access).
+    if !errors.is_empty() && !listed && data.iter().all(|(k, v)| k == "viewer" || v.is_null()) {
+        let msg: String = messages.join("; ").chars().take(300).collect();
         return Err(format!("GraphQL: {msg}"));
     }
+    let refused = refs
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| {
+            let alias = format!("p{i}");
+            let mut why = errors_at(errors, &alias).peekable();
+            why.peek().is_some()
+                && !why.any(|e| e.get("type").and_then(Value::as_str) == Some("NOT_FOUND"))
+        })
+        .map(|(_, r)| r.clone())
+        .collect();
     let trusted: HashSet<&str> = cfg.trusted_logins.iter().map(String::as_str).collect();
     let mut found: Vec<&Value> = nodes(&data["viewer"], "pullRequests").iter().collect();
     for (k, v) in data {
@@ -309,7 +395,7 @@ pub fn parse_response(out: &GhOutput, cfg: &Config) -> Result<Vec<Polled>, Strin
             found.push(pr);
         }
     }
-    let mut out: Vec<Polled> = Vec::new();
+    let mut items: Vec<Polled> = Vec::new();
     for n in found {
         let Some(item) = to_item(n, viewer, &trusted) else {
             continue;
@@ -317,63 +403,71 @@ pub fn parse_response(out: &GhOutput, cfg: &Config) -> Result<Vec<Polled>, Strin
         let key = item.key();
         let snapshot = serde_json::to_value(&item).map_err(|e| e.to_string())?;
         // A PR in both "mine" and the named list: the later one wins, in the first one's place.
-        if let Some(p) = out.iter_mut().find(|p| p.key == key) {
+        if let Some(p) = items.iter_mut().find(|p| p.key == key) {
             p.item = snapshot;
         } else {
-            out.push(Polled {
+            items.push(Polled {
                 key,
                 item: snapshot,
                 version: None,
             });
         }
     }
-    Ok(out)
+    Ok(Answer {
+        items,
+        refused,
+        errors: messages,
+    })
 }
 
 fn short(sha: &str) -> &str {
     sha.get(..7).unwrap_or(sha)
 }
 
-/// Changes for one item, given whether it was in the previous snapshot. One list of facts in
-/// TS order; splitting it would only scatter the order.
+/// Changes for one item. One list of facts in TS order; splitting it would only scatter the order.
 #[must_use]
 #[allow(clippy::too_many_lines)]
-pub fn diff(seen_before: bool, next: &PrItem) -> Vec<Change> {
+pub fn diff(before: &Before, next: &PrItem) -> Vec<Change> {
+    let old = |c: &PrComment| before.is_history(c);
     let at = next.key();
     let mut changes = Vec::new();
-    let mut add = |kind: &str, key: String, summary: String, extra: Map<String, Value>| {
-        let mut data = Map::new();
-        data.insert("repo".into(), next.repo.clone().into());
-        data.insert("number".into(), next.number.into());
-        data.insert("url".into(), next.url.clone().into());
-        data.insert("sha".into(), next.head_sha.clone().into());
-        // headRef lets a `captain/<task>` branch's PR attach to its task (#105).
-        data.insert("headRef".into(), next.head_ref.clone().into());
-        data.insert("trusted".into(), true.into());
-        data.extend(extra);
-        changes.push(Change {
-            kind: kind.to_owned(),
-            observation_key: key,
-            summary: format!("PR {at}: {summary}"),
-            data,
-        });
-    };
+    let mut add =
+        |kind: &str, key: String, summary: String, old: bool, extra: Map<String, Value>| {
+            let mut data = Map::new();
+            data.insert("repo".into(), next.repo.clone().into());
+            data.insert("number".into(), next.number.into());
+            data.insert("url".into(), next.url.clone().into());
+            data.insert("sha".into(), next.head_sha.clone().into());
+            // headRef lets a `captain/<task>` branch's PR attach to its task (#105).
+            data.insert("headRef".into(), next.head_ref.clone().into());
+            data.insert("trusted".into(), true.into());
+            data.extend(extra);
+            changes.push(Change {
+                kind: kind.to_owned(),
+                observation_key: key,
+                summary: format!("PR {at}: {summary}"),
+                data,
+                old,
+            });
+        };
     let none = Map::new;
-    if !seen_before && next.state == "OPEN" {
-        add("pr.opened", "opened".into(), "opened".into(), none());
+    if !before.seen && next.state == "OPEN" {
+        add("pr.opened", "opened".into(), "opened".into(), false, none());
     }
     let sha = &next.head_sha;
     match next.checks.as_deref() {
         Some("FAILURE" | "ERROR") => add(
             "pr.ci_failed",
-            format!("ci_failed@{sha}"),
+            before.ci_key("ci_failed", sha),
             format!("CI failed on {}", short(sha)),
+            false,
             none(),
         ),
         Some("SUCCESS") => add(
             "pr.ci_passed",
-            format!("ci_passed@{sha}"),
+            before.ci_key("ci_passed", sha),
             format!("CI passed on {}", short(sha)),
+            false,
             none(),
         ),
         _ => {}
@@ -383,6 +477,7 @@ pub fn diff(seen_before: bool, next: &PrItem) -> Vec<Change> {
             "pr.conflict",
             format!("conflict@{sha}"),
             "conflicts with its base".into(),
+            false,
             none(),
         );
     }
@@ -406,6 +501,7 @@ pub fn diff(seen_before: bool, next: &PrItem) -> Vec<Change> {
                 "pr.changes_requested",
                 format!("changes_requested@{}", last.map_or(sha, |l| &l.id)),
                 format!("changes requested{}", by(last)),
+                last.is_some_and(old),
                 extra,
             );
         }
@@ -416,14 +512,14 @@ pub fn diff(seen_before: bool, next: &PrItem) -> Vec<Change> {
                 "pr.approved",
                 format!("approved@{}", last.map_or(sha, |l| &l.id)),
                 format!("approved{}", by(last)),
+                last.is_some_and(old),
                 none(),
             );
         }
         _ => {}
     }
     for c in &next.comments {
-        // A review with no text is a verdict, covered by reviewDecision above.
-        if c.kind == "review" && c.body.trim().is_empty() {
+        if !c.says_something(&next.viewer) {
             continue;
         }
         let mut extra = Map::new();
@@ -437,15 +533,18 @@ pub fn diff(seen_before: bool, next: &PrItem) -> Vec<Change> {
             "pr.commented",
             format!("{}@{}", c.kind, c.id),
             format!("new {} by @{}", c.kind, c.author),
+            // Shown by the last poll and still not reported: an older Captain chose not to.
+            old(c) || before.comments.contains(&(c.kind.clone(), c.id.clone())),
             extra,
         );
     }
     match next.state.as_str() {
-        "MERGED" => add("pr.merged", "merged".into(), "merged".into(), none()),
+        "MERGED" => add("pr.merged", "merged".into(), "merged".into(), false, none()),
         "CLOSED" => add(
             "pr.closed",
             "closed".into(),
             "closed without merging".into(),
+            false,
             none(),
         ),
         _ => {}
@@ -454,255 +553,4 @@ pub fn diff(seen_before: bool, next: &PrItem) -> Vec<Change> {
 }
 
 #[cfg(test)]
-#[allow(clippy::needless_pass_by_value)]
-mod tests {
-    use super::*;
-
-    #[allow(clippy::needless_pass_by_value)]
-    fn pr(extra: Value) -> Value {
-        let mut base = json!({
-            "number": 12, "url": "https://github.com/acme/app/pull/12", "title": "Fix it",
-            "state": "OPEN", "isDraft": false, "headRefName": "captain/t_1", "headRefOid": "abcdef1234",
-            "mergeable": "MERGEABLE", "reviewDecision": null, "author": {"login": "luke"},
-            "repository": {"nameWithOwner": "acme/app"},
-            "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "PENDING"}}}]},
-            "comments": {"nodes": []}, "reviews": {"nodes": []},
-        });
-        if let (Some(b), Some(e)) = (base.as_object_mut(), extra.as_object()) {
-            for (k, v) in e {
-                b.insert(k.clone(), v.clone());
-            }
-        }
-        base
-    }
-
-    fn ok(data: Value) -> GhOutput {
-        GhOutput {
-            code: 0,
-            stdout: json!({ "data": data }).to_string(),
-            stderr: String::new(),
-        }
-    }
-
-    fn cfg() -> Config {
-        Config::parse(&json!({})).unwrap()
-    }
-
-    fn item(v: Value) -> PrItem {
-        let polled = parse_response(
-            &ok(json!({"viewer": {"login": "luke", "pullRequests": {"nodes": [v]}}})),
-            &cfg(),
-        )
-        .unwrap();
-        serde_json::from_value(polled[0].item.clone()).unwrap()
-    }
-
-    #[test]
-    fn query_names_each_followed_pr_and_quotes_names() {
-        let q = build_query(&["acme/app#12".into(), "bad".into()], false);
-        assert!(q.starts_with("query { viewer { login } p0: repository(owner: \"acme\", name: \"app\") { pullRequest(number: 12) { ...PR } } }"));
-        assert!(q.contains("fragment PR on PullRequest {"));
-        assert!(!q.contains("p1:"));
-        assert!(build_query(&[], true).contains("pullRequests(states: OPEN, first: 50"));
-    }
-
-    #[test]
-    fn config_defaults_and_bad_refs() {
-        assert_eq!(
-            cfg(),
-            Config {
-                mine: true,
-                prs: vec![],
-                trusted_logins: vec![]
-            }
-        );
-        assert!(Config::parse(&json!({"prs": ["acme/app"]})).is_err());
-        assert!(Config::parse(&json!({"nope": 1})).is_err());
-    }
-
-    #[test]
-    fn merged_prs_keep_being_followed_until_they_report() {
-        let prev = vec![
-            ("acme/app#1".into(), json!({"state": "OPEN"})),
-            ("acme/app#2".into(), json!({"state": "MERGED"})),
-        ];
-        let c = Config::parse(&json!({"prs": ["acme/app#1", "x/y#3"]})).unwrap();
-        assert_eq!(refs_to_follow(&c, &prev), vec!["acme/app#1", "x/y#3"]);
-        let c = Config::parse(&json!({"mine": false})).unwrap();
-        assert_eq!(refs_to_follow(&c, &prev), vec!["acme/app#1"]);
-    }
-
-    #[test]
-    fn snapshot_has_the_ts_shape() {
-        let p = item(pr(json!({"comments": {"nodes": [
-            {"databaseId": 5, "url": "u", "body": "hi", "authorAssociation": "NONE", "author": {"login": "x"}}
-        ]}})));
-        let v = serde_json::to_value(&p).unwrap();
-        let keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
-        assert_eq!(
-            keys,
-            [
-                "repo",
-                "number",
-                "url",
-                "title",
-                "author",
-                "viewer",
-                "state",
-                "draft",
-                "headRef",
-                "headSha",
-                "mergeable",
-                "reviewDecision",
-                "checks",
-                "comments"
-            ]
-        );
-        assert_eq!(
-            v["comments"][0],
-            json!({"id": "5", "kind": "comment", "author": "x", "association": "NONE", "trusted": false, "url": "u", "body": "hi"})
-        );
-    }
-
-    #[test]
-    fn odd_fields_fall_back_instead_of_dropping_the_pr() {
-        let p = item(pr(
-            json!({"isDraft": "yes", "author": null, "commits": 5, "mergeable": null}),
-        ));
-        assert_eq!(
-            (p.draft, p.author.as_str(), p.checks, p.mergeable.as_str()),
-            (false, "ghost", None, "UNKNOWN")
-        );
-        // No number: not a PR.
-        let polled = parse_response(
-            &ok(json!({"viewer": {"login": "luke", "pullRequests": {"nodes": [{"url": "x"}]}}})),
-            &cfg(),
-        )
-        .unwrap();
-        assert!(polled.is_empty());
-    }
-
-    #[test]
-    fn errors_fail_the_poll_only_when_nothing_came_back() {
-        let out = GhOutput {
-            code: 0,
-            stdout: json!({"data": {"viewer": {"login": "luke"}}, "errors": [{"message": "Could not resolve"}]}).to_string(),
-            stderr: String::new(),
-        };
-        assert_eq!(
-            parse_response(&out, &cfg()).unwrap_err(),
-            "GraphQL: Could not resolve"
-        );
-        let out = GhOutput {
-            code: 0,
-            stdout: json!({"data": {"viewer": {"login": "luke"}, "p0": null, "p1": {"pullRequest": pr(json!({}))}}, "errors": [{"message": "p0"}]}).to_string(),
-            stderr: String::new(),
-        };
-        assert_eq!(parse_response(&out, &cfg()).unwrap().len(), 1);
-        let failed = GhOutput {
-            code: 4,
-            stdout: String::new(),
-            stderr: "  gh: not logged in \n".into(),
-        };
-        assert_eq!(
-            parse_response(&failed, &cfg()).unwrap_err(),
-            "gh api graphql failed (4): gh: not logged in"
-        );
-    }
-
-    #[test]
-    fn named_pr_that_is_also_mine_appears_once() {
-        let polled = parse_response(
-            &ok(json!({"viewer": {"login": "luke", "pullRequests": {"nodes": [pr(json!({}))]}}, "p0": {"pullRequest": pr(json!({"title": "later"}))}})),
-            &cfg(),
-        )
-        .unwrap();
-        assert_eq!(polled.len(), 1);
-        assert_eq!(polled[0].item["title"], "later");
-    }
-
-    fn kinds(c: &[Change]) -> Vec<(&str, &str)> {
-        c.iter()
-            .map(|c| (c.kind.as_str(), c.observation_key.as_str()))
-            .collect()
-    }
-
-    #[test]
-    fn diff_reports_each_fact_once_per_sha_or_comment() {
-        let p = item(pr(json!({
-            "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE"}}}]},
-            "mergeable": "CONFLICTING",
-            "reviewDecision": "CHANGES_REQUESTED",
-            "reviews": {"nodes": [
-                {"databaseId": 7, "url": "r", "body": "", "state": "CHANGES_REQUESTED", "authorAssociation": "MEMBER", "author": {"login": "bob"}},
-                {"databaseId": 8, "url": "r8", "body": "see line 3", "state": "COMMENTED", "authorAssociation": "NONE", "author": {"login": "eve"}}
-            ]},
-            "comments": {"nodes": [{"databaseId": 9, "url": "c", "body": "lgtm", "authorAssociation": "NONE", "author": {"login": "luke"}}]},
-        })));
-        let c = diff(false, &p);
-        assert_eq!(
-            kinds(&c),
-            [
-                ("pr.opened", "opened"),
-                ("pr.ci_failed", "ci_failed@abcdef1234"),
-                ("pr.conflict", "conflict@abcdef1234"),
-                ("pr.changes_requested", "changes_requested@7"),
-                ("pr.commented", "comment@9"),
-                ("pr.commented", "review@8"),
-            ]
-        );
-        assert_eq!(c[1].summary, "PR acme/app#12: CI failed on abcdef1");
-        assert_eq!(c[3].summary, "PR acme/app#12: changes requested by @bob");
-        assert_eq!(c[3].data["author"], "bob");
-        // The person's own comment is marked self; a stranger's review is untrusted.
-        assert_eq!(
-            (c[4].data["self"].clone(), c[4].data["trusted"].clone()),
-            (json!(true), json!(true))
-        );
-        assert_eq!(
-            (c[5].data["self"].clone(), c[5].data["trusted"].clone()),
-            (json!(false), json!(false))
-        );
-        let keys: Vec<&str> = c[5].data.keys().map(String::as_str).collect();
-        assert_eq!(
-            keys,
-            [
-                "repo",
-                "number",
-                "url",
-                "sha",
-                "headRef",
-                "trusted",
-                "author",
-                "association",
-                "commentId",
-                "commentUrl",
-                "self"
-            ]
-        );
-        assert_eq!(c[0].data["headRef"], "captain/t_1");
-    }
-
-    #[test]
-    fn approval_merge_and_close() {
-        let p = item(pr(
-            json!({"state": "MERGED", "reviewDecision": "APPROVED", "reviews": {"nodes": [
-                {"databaseId": 3, "url": "r", "body": "", "state": "APPROVED", "authorAssociation": "MEMBER", "author": {"login": "bob"}}
-            ]}}),
-        ));
-        assert_eq!(
-            kinds(&diff(true, &p)),
-            [("pr.approved", "approved@3"), ("pr.merged", "merged")]
-        );
-        let p = item(pr(
-            json!({"state": "CLOSED", "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "SUCCESS"}}}]}}),
-        ));
-        assert_eq!(
-            kinds(&diff(true, &p)),
-            [
-                ("pr.ci_passed", "ci_passed@abcdef1234"),
-                ("pr.closed", "closed")
-            ]
-        );
-    }
-}
+mod tests;

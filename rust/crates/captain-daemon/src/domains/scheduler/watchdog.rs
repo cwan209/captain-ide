@@ -1,0 +1,317 @@
+//! Raises a card for a task that stands still with nothing shown (stalled.rs has the rule). It only
+//! tells: whoever is responsible for the task's next step has the bug, and starting or checking the
+//! task from here as well would hide it and could do the work twice.
+//!
+//! A false alarm costs the person's attention, so a task must stand still through several passes in
+//! a row without anything happening to it, a tree has one such card at a time, and one the person
+//! dismissed does not come back until something in it moves. Passes are counted, not hours: a
+//! laptop that slept has not been watching.
+//!
+//! On unless `CAPTAIN_STALL_WATCH=0`; off in test mode unless `=1`. Off without the scheduler: in
+//! manual mode every start is the person's.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use captain_core::domains::asks::DismissParams;
+use captain_core::{Ask, AskKind, AskListParams, AskState, CreateAskParams};
+use captain_protocol::CaptainError;
+
+use super::Scheduler;
+use super::stalled::{Outside, Still, Why, still};
+use crate::domain::{BoxFuture, Domain, Registry};
+use crate::domains::verify::Verify;
+use crate::run_control::short_id;
+use crate::runtime::Runtime;
+use crate::store::Store;
+
+/// How the card starts: how the daemon finds its own again, and what the desktop app reads.
+const LEAD: &str = "Nothing is moving \"";
+/// Passes a task must stand still through.
+const PASSES: u32 = 4;
+/// The same when someone may be waiting on purpose.
+const SLOW_PASSES: u32 = 5 * PASSES;
+/// Other tasks of the tree named on the card.
+const MAX_OTHERS: usize = 5;
+
+pub(super) fn is_ours(a: &Ask) -> bool {
+    a.kind == AskKind::Stuck && a.author == "system" && a.body.starts_with(LEAD)
+}
+
+impl Why {
+    /// What the card says happened: also how a pass sees that an open card still holds.
+    const fn says(&self) -> &'static str {
+        match self {
+            Self::NotChecked => "it waits for its check, but no check is running.",
+            Self::NotHandedOver => {
+                "every subtask is finished, but the task itself was not checked."
+            }
+            Self::NotAdopted => {
+                "a version was picked from its trial, but the task was not finished."
+            }
+            Self::NotStarted => "it is ready to start, but no agent has started on it.",
+            Self::Ended => "its agent ended without handing it over.",
+            Self::Quiet(_) => "its agent stopped without handing it over, and nobody took it up.",
+            Self::Waiting(_) => "its agent waits for something in its terminal.",
+        }
+    }
+
+    fn next(&self, task: &str) -> String {
+        match self {
+            Self::NotChecked | Self::NotHandedOver | Self::NotAdopted => format!(
+                "Verify it (`capi task verify {task}`), or set it to done if you checked it yourself."
+            ),
+            Self::NotStarted => format!(
+                "Start it (`capi run start {task}`), or cancel it if it is no longer needed."
+            ),
+            Self::Ended => format!(
+                "Start it again (`capi run start {task}`), or verify it if the work is there (`capi task verify {task}`)."
+            ),
+            Self::Quiet(run) => format!(
+                "Tell the agent how to go on (`capi run send {} --text \"…\"`), or verify the task if the work is there (`capi task verify {task}`).",
+                short_id(run)
+            ),
+            Self::Waiting(run) => format!(
+                "Look at its terminal (`capi run attach {}`).",
+                short_id(run)
+            ),
+        }
+    }
+
+    fn run(&self) -> Option<String> {
+        match self {
+            Self::Quiet(run) | Self::Waiting(run) => Some(run.clone()),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct State {
+    /// Per task: when it last moved, and through how many passes it has stood still since.
+    seen: HashMap<String, (String, u32)>,
+    timer: Option<tokio::task::JoinHandle<()>>,
+}
+
+#[derive(Debug)]
+pub struct Watchdog {
+    rt: Arc<Runtime>,
+    store: Arc<Store>,
+    scheduler: Arc<Scheduler>,
+    verify: Arc<Verify>,
+    state: Mutex<State>,
+}
+
+impl Watchdog {
+    #[must_use]
+    pub fn new(
+        rt: Arc<Runtime>,
+        store: Arc<Store>,
+        scheduler: Arc<Scheduler>,
+        verify: Arc<Verify>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            rt,
+            store,
+            scheduler,
+            verify,
+            state: Mutex::new(State::default()),
+        })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn look(&self) -> Result<Vec<Still>, CaptainError> {
+        let rc = self.rt.run_control();
+        let held = rc.starts_held();
+        self.store.query(|c| {
+            let active = c.runs_active()?;
+            let startable = self.scheduler.startable(c, &active)?;
+            let outside = Outside {
+                startable: startable.into_iter().map(|n| n.task.id).collect(),
+                room: !held && self.scheduler.free_slots(&active) > 0,
+                checking: &|id| self.verify.is_checking(id),
+                background: &|id| rc.has_background_work(id),
+                auto_verify: self.verify.auto(),
+            };
+            still(c, &outside)
+        })
+    }
+
+    /// One look at every task: files a card for a tree that stands still, closes those that moved.
+    pub fn pass(&self) -> Result<(), CaptainError> {
+        let found = self.look()?;
+        let due = self.count(&found);
+        let mut open = self.cards(AskState::Open)?;
+        open.retain(is_ours);
+        open.retain(|a| {
+            let holds = found
+                .iter()
+                .any(|s| a.task_id.as_deref() == Some(&s.task) && a.body.contains(s.why.says()));
+            if !holds {
+                self.dismiss(a);
+            }
+            holds
+        });
+        if due.is_empty() {
+            return Ok(());
+        }
+        let told = self.cards(AskState::Dismissed)?;
+        let mut roots: Vec<&str> = Vec::new();
+        for s in &due {
+            if roots.contains(&s.root.as_str()) {
+                continue;
+            }
+            roots.push(&s.root);
+            let tree: Vec<&Still> = due.iter().filter(|o| o.root == s.root).collect();
+            let about = |a: &&Ask| {
+                tree.iter()
+                    .any(|o| a.task_id.as_deref() == Some(o.task.as_str()))
+            };
+            // Heard, and left as it is: quiet until something in the tree moves. A card of the
+            // agent's own that says why it waits counts too.
+            let heard = |a: &&Ask| {
+                (is_ours(a) || (a.run_id.is_some() && a.run_id == s.why.run()))
+                    && a.closed_by.as_deref() == Some("user")
+                    && tree
+                        .iter()
+                        .all(|o| a.answered_at.as_ref() >= Some(&o.moved))
+            };
+            if open.iter().any(|a| about(&a)) || told.iter().any(|a| about(&a) && heard(&a)) {
+                continue;
+            }
+            self.file(s, &tree[1..])?;
+        }
+        Ok(())
+    }
+
+    /// Counts this pass; the tasks that have stood still long enough.
+    fn count(&self, found: &[Still]) -> Vec<Still> {
+        let mut st = self.lock();
+        let before = std::mem::take(&mut st.seen);
+        let mut due = Vec::new();
+        for s in found {
+            let n = match before.get(&s.task) {
+                Some((moved, n)) if *moved == s.moved => n.saturating_add(1),
+                _ => 1,
+            };
+            st.seen.insert(s.task.clone(), (s.moved.clone(), n));
+            if n >= if s.slow { SLOW_PASSES } else { PASSES } {
+                due.push(s.clone());
+            }
+        }
+        due
+    }
+
+    /// The person's cards, newest first.
+    fn cards(&self, state: AskState) -> Result<Vec<Ask>, CaptainError> {
+        Ok(self
+            .store
+            .query(|c| {
+                c.ask_list(&AskListParams {
+                    state: Some(state),
+                    route_to: Some("user".into()),
+                    limit: Some(1000),
+                    ..AskListParams::default()
+                })
+            })?
+            .items)
+    }
+
+    fn dismiss(&self, a: &Ask) {
+        let p = DismissParams {
+            id: a.id.clone(),
+            reason: Some("it moves again".into()),
+        };
+        if let Err(e) = self
+            .store
+            .command_as("system", |c, ctx| c.ask_dismiss(ctx, &p))
+        {
+            tracing::warn!(ask = a.id, error = %e, "could not close the card of a task that moves again");
+        }
+    }
+
+    fn file(&self, s: &Still, others: &[&Still]) -> Result<(), CaptainError> {
+        let id = short_id(&s.task);
+        let mut body = format!(
+            "{LEAD}{}\" ({id}): {} {}",
+            s.title,
+            s.why.says(),
+            s.why.next(&id)
+        );
+        if !others.is_empty() {
+            let named: Vec<String> = others
+                .iter()
+                .take(MAX_OTHERS)
+                .map(|o| format!("\"{}\"", o.title))
+                .collect();
+            let more = others.len().saturating_sub(MAX_OTHERS);
+            let more = if more == 0 {
+                String::new()
+            } else {
+                format!(" and {more} more")
+            };
+            let also = format!(
+                "\nAlso standing still in this tree: {}{more}.",
+                named.join(", ")
+            );
+            body.push_str(&also);
+        }
+        tracing::warn!(task = s.task, why = ?s.why, "a task stands still; telling the person");
+        let p = CreateAskParams {
+            body,
+            task_id: Some(s.task.clone()),
+            run_id: s.why.run(),
+            kind: Some(AskKind::Stuck),
+            route_to: Some("user".into()),
+            ..CreateAskParams::default()
+        };
+        self.store
+            .command_as("system", |c, ctx| c.ask_create(ctx, &p))?;
+        Ok(())
+    }
+}
+
+impl Domain for Watchdog {
+    fn name(&self) -> &'static str {
+        "watchdog"
+    }
+
+    fn register(self: Arc<Self>, _reg: &mut Registry) -> Result<(), CaptainError> {
+        Ok(())
+    }
+
+    fn start(self: Arc<Self>) -> BoxFuture<'static, Result<(), CaptainError>> {
+        let cfg = &self.rt.config;
+        if cfg.flag("CAPTAIN_STALL_WATCH") && self.scheduler.enabled() {
+            let every = Duration::from_secs_f64(
+                cfg.seconds("CAPTAIN_STALL_SECONDS", 120.0) / f64::from(PASSES),
+            );
+            let me = Arc::clone(&self);
+            let timer = tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(every).await;
+                    if let Err(e) = me.pass() {
+                        tracing::warn!(error = %e, "could not look for tasks that stand still");
+                    }
+                }
+            });
+            self.lock().timer = Some(timer);
+        }
+        Box::pin(async { Ok(()) })
+    }
+
+    fn stop(self: Arc<Self>) -> BoxFuture<'static, ()> {
+        if let Some(t) = self.lock().timer.take() {
+            t.abort();
+        }
+        Box::pin(async {})
+    }
+}
+
+#[cfg(test)]
+#[path = "watchdog_tests.rs"]
+mod tests;

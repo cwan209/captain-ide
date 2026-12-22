@@ -84,6 +84,9 @@ pub struct DirtyDir {
     pub title: String,
     pub path: String,
     pub files: Vec<String>,
+    /// Some of it is commits of a submodule that are nowhere else: no commit here can hold them.
+    #[serde(skip)]
+    pub unpushed: bool,
 }
 
 /// What a subtree's worktrees look like before an archive or delete (§5.9 preview).
@@ -639,6 +642,7 @@ mod artifacts;
 mod cleanup;
 mod exclude;
 mod language;
+mod left_out;
 mod merge;
 pub use merge::CatchUp;
 mod pin;
@@ -650,15 +654,20 @@ pub use restack::Restacked;
 mod saved;
 mod scan;
 mod state;
+mod submodules;
 
 pub use artifacts::ARTIFACTS;
 pub use language::{NOT_CHINESE_REPO, has_han};
+pub use left_out::describe as describe_left_out;
 pub use pin::filter_overrides;
 pub use prepare::{SetupOf, SetupPlan};
 pub use repos::RepoOf;
 pub use state::is_build_junk;
+pub use submodules::UnpushedLink;
+pub use undo::{Kept, Undo};
 
 #[cfg(test)]
 #[allow(clippy::many_single_char_names)]
 mod tests;
 mod trials;
+mod undo;

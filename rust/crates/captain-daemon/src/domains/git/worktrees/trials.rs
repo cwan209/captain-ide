@@ -8,10 +8,18 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::json;
 
 use super::pin::{check_registered, check_registered_as, pin_repo};
+use super::saved::Snapshot;
 use super::{
     EnsuredWorktree, Worktrees, branch_of, clear_stale_dir, is_trial_branch, lock_for,
     mkdir_private, validation,
 };
+
+fn cleaned_up(branch: &str) -> CaptainError {
+    CaptainError::new(
+        ErrorCode::Conflict,
+        format!("branch {branch} is gone: its variant was cleaned up"),
+    )
+}
 
 impl Worktrees {
     /// The admin name of a picked variant's worktree, now the task's: `<task>-try-<k>`.
@@ -59,6 +67,48 @@ impl Worktrees {
         Some(dir.to_string_lossy().into_owned())
     }
 
+    /// Refuses a variant whose branch is gone.
+    pub async fn variant_exists(&self, task_id: &str, branch: &str) -> Result<(), CaptainError> {
+        let repo = match self.record_of(task_id)? {
+            Some(r) => r.repo,
+            None => self.repo_for(Some(task_id)).await?,
+        };
+        if self.branch_exists(Path::new(&repo), branch).await {
+            Ok(())
+        } else {
+            Err(cleaned_up(branch))
+        }
+    }
+
+    /// Puts everything in a variant's worktree on its branch, uncommitted files too, so that the
+    /// directory can go. False when some of it can't be: a repository inside it, commits of a
+    /// submodule that are not pushed, or a HEAD that left the branch behind.
+    pub async fn keep_on_own_branch(
+        &self,
+        dir: &Path,
+        branch: &str,
+        base_sha: &str,
+    ) -> Result<bool, CaptainError> {
+        if !self.unpushed_submodules(dir, base_sha).await?.is_empty() {
+            return Ok(false);
+        }
+        let work = if self.dirty_files(dir).await?.is_empty() {
+            self.g(dir, &["rev-parse", "HEAD"]).await?
+        } else {
+            let message = "Uncommitted work of the eval run (committed by Captain)";
+            match self.snapshot(dir, message).await? {
+                Snapshot::Commit(sha) => sha,
+                Snapshot::Unsaveable => return Ok(false),
+            }
+        };
+        let tip = format!("refs/heads/{branch}");
+        if !self.is_ancestor(dir, &tip, &work).await {
+            return Ok(false);
+        }
+        self.g(dir, &["update-ref", &tip, &work]).await?;
+        Ok(true)
+    }
+
     /// Trial pick (§21.6): the picked variant's work becomes the task's own. Its worktree moves to
     /// the task's path (or is re-made there from its branch when it was already removed) and its
     /// branch is renamed to `captain/<task>`, so integration, the code view and shipping see an
@@ -92,10 +142,7 @@ impl Worktrees {
                 // Done before: git went through, the caller's bookkeeping did not.
                 return self.record_adopted(task_id, &repo, &path, &branch, base_sha);
             }
-            return Err(CaptainError::new(
-                ErrorCode::Conflict,
-                format!("branch {from_branch} is gone: its variant was cleaned up"),
-            ));
+            return Err(cleaned_up(from_branch));
         }
         // The task's own place must be empty of work: nothing committed past the trial's base and
         // nothing uncommitted.

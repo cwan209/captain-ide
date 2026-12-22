@@ -271,6 +271,23 @@ impl TermPane {
         cx.notify();
     }
 
+    /// Connecting failed, so nothing will reach this pane until [`Self::connect_again`].
+    #[must_use]
+    pub fn missed(&self) -> bool {
+        let sh = self.shared.borrow();
+        sh.source.is_none() && sh.connect.is_none()
+    }
+
+    /// Connects at the next layout, in place of a try that failed: the pane keeps its focus and
+    /// its splits.
+    pub fn connect_again(&mut self, connect: Connect, cx: &mut Context<Self>) {
+        let mut sh = self.shared.borrow_mut();
+        sh.connect = Some(connect);
+        sh.status = None;
+        drop(sh);
+        cx.notify();
+    }
+
     #[must_use]
     pub fn focus_handle(&self) -> &FocusHandle {
         &self.focus

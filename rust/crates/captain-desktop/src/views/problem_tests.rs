@@ -1,6 +1,6 @@
 use captain_protocol::{CaptainError, ErrorCode};
 
-use super::{known, reason};
+use super::{known, reason, was_offline};
 use crate::ui::language::set_for_this_thread;
 
 fn has_han(s: &str) -> bool {
@@ -10,7 +10,7 @@ fn has_han(s: &str) -> bool {
 /// One refusal a line: the file that writes it (under `rust/crates`), the words it is known by,
 /// and a whole message.
 const WRITTEN: &str = r#"
-daemon:domains/runs/mod.rs | already has a worker running | t_1 already has a worker running (r_01a2)
+core:domains/runs/one_worker.rs | already has a worker running | t_1 already has a worker running (r_01a2)
 daemon:domains/runs/service/follow_up.rs | has ended and | run r_01a2 has ended and t_1 already has a worker running (r_01b3)
 core:domains/runs.rs | has ended; nothing to take over | run r_01a2 has ended; nothing to take over
 daemon:domains/runs/service/records.rs | has no live terminal | run r_01a2 has no live terminal
@@ -131,4 +131,16 @@ fn a_git_failure_says_what_git_said_not_its_command() {
     assert_eq!(of("git merge x failed (1): odd"), "git 出错：odd");
     let none = "git merge x failed (1): ";
     assert_eq!(of(none), format!("Captain 内部出错：{none}"));
+}
+
+#[test]
+fn only_the_not_connected_notice_goes_with_the_reconnect() {
+    let offline = CaptainError::new(ErrorCode::DaemonUnavailable, "captaind is not running");
+    let other = CaptainError::new(ErrorCode::Validation, "something new");
+    for english in [false, true] {
+        set_for_this_thread(Some(english));
+        assert!(was_offline(&crate::views::failed("x", &offline)));
+        assert!(!was_offline(&crate::views::failed("x", &other)));
+    }
+    set_for_this_thread(None);
 }

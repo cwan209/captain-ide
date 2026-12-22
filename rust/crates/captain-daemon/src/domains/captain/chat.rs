@@ -177,6 +177,13 @@ impl Chat {
         self.pending.extend(w.0);
     }
 
+    /// A [`Self::reset`] for a fresh session that is started with `wire` again: that turn waits on.
+    pub fn reset_but(&mut self, wire: &str) {
+        let again = self.pending.iter().find(|t| t.wire == wire).cloned();
+        self.reset();
+        self.pending.extend(again);
+    }
+
     /// A message taken back before Captain got it: nothing will answer it.
     pub fn take_back(&mut self, wire: &str) -> Option<String> {
         let i = self.pending.iter().rposition(|t| t.wire == wire)?;

@@ -278,6 +278,38 @@ async fn gh_failures_fail_the_poll() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_pr_github_refuses_for_a_while_is_not_reported_anew() {
+    let gh = FakeGh::new(answer(vec![pr(json!({}))]));
+    let h = H::new(&gh);
+    h.ok("source.add", json!({"name": "gh", "kind": "github-pr"}))
+        .await;
+    h.ok("source.poll", json!({"source": "gh"})).await;
+    let seen = h.ok("source.pr", json!({"pr": "acme/app#12"})).await;
+    let refused = |kind: &str| GhOutput {
+        code: 1,
+        stdout: json!({
+            "data": {"viewer": {"login": "luke", "pullRequests": {"nodes": []}}, "p0": null},
+            "errors": [{"type": kind, "path": ["p0"], "message": "no"}],
+        })
+        .to_string(),
+        stderr: "gh: no".into(),
+    };
+    gh.set(refused("FORBIDDEN"));
+    h.ok("source.poll", json!({"source": "gh"})).await;
+    // As of the poll that saw it, not of the one that could not.
+    let still = h.ok("source.pr", json!({"pr": "acme/app#12"})).await;
+    assert_eq!(still["status"], seen["status"]);
+    assert_eq!(still["polledAt"], seen["polledAt"]);
+    gh.set(answer(vec![pr(json!({}))]));
+    let back = h.ok("source.poll", json!({"source": "gh"})).await;
+    assert_eq!(back["changes"], json!([]));
+    gh.set(refused("NOT_FOUND"));
+    h.ok("source.poll", json!({"source": "gh"})).await;
+    let gone = h.ok("source.pr", json!({"pr": "acme/app#12"})).await;
+    assert_eq!(gone["found"], false);
+}
+
+#[tokio::test(start_paused = true)]
 async fn concurrent_polls_of_one_source_share_one_fetch() {
     let mut gh = FakeGh::new(answer(vec![pr(json!({}))]));
     gh.delay = Duration::from_secs(1);

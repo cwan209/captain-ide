@@ -2,6 +2,7 @@
 //! TS `packages/daemon/src/domains/runs` and the `run.*` handlers of `server/handlers.ts`.
 
 pub mod agent_setup;
+mod draft;
 pub mod fake_agent;
 pub mod log_read;
 pub mod policy;
@@ -16,7 +17,7 @@ use std::time::Duration;
 
 use captain_adapters::{Adapter, AgentEvent, ClaudeCode, Origin};
 use captain_core::domains::tasks::SetLeaderParams;
-use captain_core::{Run, RunListParams, RunRole, RunState, TaskPhase};
+use captain_core::{Run, RunListParams, RunRole, TaskPhase};
 use captain_protocol::{CaptainError, ErrorCode, Role};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -243,36 +244,11 @@ impl RunsDomain {
         p.model.as_deref().map_or(Ok(()), check_model)?;
         p.effort.as_deref().map_or(Ok(()), check_effort)?;
         let role = p.role.unwrap_or(RunRole::Worker);
-        // One worker per task at a time (Mac mini 12/16: two workers edited one worktree). A
-        // leader or verifier may join it.
+        draft::may_start(&self.store, &task, role, call.caller.kind)?;
+        // Before any work and before it counts against a limit; checked again when the row is made.
+        // A leader or verifier may join a worker.
         if role == RunRole::Worker {
-            let unfinished: Vec<RunState> = [
-                RunState::Queued,
-                RunState::Starting,
-                RunState::Working,
-                RunState::Idle,
-                RunState::WaitingPermission,
-                RunState::Errored,
-                RunState::Stuck,
-            ]
-            .to_vec();
-            let page = self.runs.list(&RunListParams {
-                task_id: Some(task.id.clone()),
-                states: Some(unfinished),
-                limit: Some(50),
-                ..RunListParams::default()
-            })?;
-            if let Some(busy) = page.items.iter().find(|r| r.role == RunRole::Worker) {
-                return Err(CaptainError::new(
-                    ErrorCode::Conflict,
-                    format!("{} already has a worker running ({})", task.id, busy.id),
-                )
-                .with_hint(format!(
-                    "talk to it with capi run send {}, or stop it first",
-                    busy.id
-                ))
-                .with_data(json!({ "runId": busy.id })));
-            }
+            self.store.query(|c| c.check_no_worker(&task.id, true))?;
         }
         if let Some(l) = &self.limits {
             l.spawn(&call.caller)?;
@@ -425,6 +401,34 @@ macro_rules! async_handler {
     }};
 }
 
+impl RunsDomain {
+    /// From the person (`Origin::User`) or Captain. `words`: what was said, without what the daemon
+    /// wrote around it.
+    async fn write(
+        &self,
+        id: &str,
+        text: &str,
+        words: &str,
+        origin: Origin,
+    ) -> Result<SendOutcome, CaptainError> {
+        let person = origin == Origin::User;
+        let request = !person && self.runs.reopens(id);
+        let (outcome, run_id) = self.runs.send_or_resume(id, text, origin).await?;
+        if request {
+            self.runs.note_request(&run_id, words);
+        }
+        // Dogfood #302/#343: noted on the task, and a check of the task stops.
+        if person {
+            self.store_rt().bus.emit(&PersonTyped {
+                run_id,
+                text: words.to_owned(),
+                sent: true,
+            });
+        }
+        Ok(outcome)
+    }
+}
+
 impl Domain for RunsDomain {
     fn name(&self) -> &'static str {
         "runs"
@@ -451,25 +455,12 @@ impl Domain for RunsDomain {
             } else {
                 Origin::Agent
             };
-            let request = call.caller.kind == Role::Captain && me.runs.reopens(&p.id);
             // The person and Captain can write to a run that ended: its session is resumed.
-            let (outcome, run_id) = if matches!(call.caller.kind, Role::User | Role::Captain) {
-                me.runs.send_or_resume(&p.id, &p.text, origin).await?
+            let outcome = if matches!(call.caller.kind, Role::User | Role::Captain) {
+                me.write(&p.id, &p.text, &p.text, origin).await?
             } else {
-                let o = me.runs.send_to_run(&p.id, &p.text, origin).await?;
-                (o, p.id.clone())
+                me.runs.send_to_run(&p.id, &p.text, origin).await?
             };
-            if request {
-                me.runs.note_request(&run_id, &p.text);
-            }
-            // Dogfood #302/#343: noted on the task, and a check of the task stops.
-            if origin == Origin::User {
-                me.store_rt().bus.emit(&PersonTyped {
-                    run_id,
-                    text: p.text.clone(),
-                    sent: true,
-                });
-            }
             Ok::<_, CaptainError>(json!({ "outcome": outcome }))
         });
         async_handler!(reg, self, "run.stop", |me, p: StopParams, call| {
@@ -591,8 +582,26 @@ impl RunControl for RunsDomain {
         Box::pin(self.runs.send_to_run(run_id, text, origin))
     }
 
+    fn write_to_agent<'a>(
+        &'a self,
+        run_id: &'a str,
+        text: &'a str,
+        words: &'a str,
+        origin: Origin,
+    ) -> BoxFuture<'a, Result<SendOutcome, CaptainError>> {
+        Box::pin(self.write(run_id, text, words, origin))
+    }
+
     fn is_follow_up(&self, run_id: &str) -> bool {
         self.runs.is_follow_up(run_id)
+    }
+
+    fn has_background_work(&self, run_id: &str) -> bool {
+        self.runs.had_background_work(run_id)
+    }
+
+    fn starts_held(&self) -> bool {
+        self.runs.starts_held()
     }
 
     fn is_awaiting_approval(&self, ask_id: &str) -> bool {
@@ -664,6 +673,12 @@ impl RunTokens for RunsDomain {
             task_id: rec.run.task_id,
             trial_id: rec.run.trial_id,
         })
+    }
+
+    fn may_act(&self, run_id: &str) -> bool {
+        self.store
+            .query(|c| c.run_get(run_id))
+            .is_ok_and(|r| !r.run.state.is_terminal())
     }
 }
 

@@ -9,6 +9,7 @@ import {
   type RunState,
 } from '@captain/protocol';
 import { CLI_IMPL, IMPL, type AgentLogEntry, type World } from './harness.ts';
+import { stalledTasks } from './stalls.ts';
 
 export interface InvariantReport {
   violations: string[];
@@ -92,6 +93,9 @@ export async function checkInvariants(w: World): Promise<InvariantReport> {
     // The frozen TS daemon and CLI have no system.checkState (a Rust test-build method).
     unchecked.push('integrity_check and replay = tables: only the Rust daemon and capi check them');
   }
+  // 5. No task stands still in silence. Last: it may wait for work that is still settling. The
+  // frozen TS daemon has the gaps the Rust one fixed.
+  if (IMPL === 'rust') violations.push(...(await stalledTasks(w)));
   return { violations, unchecked };
 }
 

@@ -122,7 +122,7 @@ impl SendBack<'_> {
 
 /// Everything logged on a task ("note: …", "evidence: …"), oldest first. All pages: a busy task's
 /// first page ends before what was logged last.
-pub(super) fn logged(store: &Store, task_id: &str) -> Result<Vec<String>, CaptainError> {
+pub(crate) fn logged(store: &Store, task_id: &str) -> Result<Vec<String>, CaptainError> {
     let mut out = Vec::new();
     let mut cursor = None;
     loop {
