@@ -21,6 +21,8 @@ pub mod state;
 mod view;
 
 #[cfg(test)]
+mod diff_tests;
+#[cfg(test)]
 mod launch_tests;
 #[cfg(test)]
 mod req_tests;

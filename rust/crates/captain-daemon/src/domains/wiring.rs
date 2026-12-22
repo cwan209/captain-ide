@@ -129,10 +129,10 @@ impl TaskDomains {
             Arc::clone(&code),
         );
         let trials = Trials::new(Arc::clone(rt), Arc::clone(store), Arc::clone(&worktrees));
-        connect(&verify, &trials, &trial_picks);
         let typed_input =
             TypedInputNotes::new(Arc::clone(rt), Arc::clone(store), Arc::clone(&verify));
         let report = Report::new(Arc::clone(rt), Arc::clone(store));
+        connect(&verify, &trials, &trial_picks, &report);
         let wiki = Wiki::new(Arc::clone(store));
         let new_repos = NewRepos::new(Arc::clone(rt), Arc::clone(store), Arc::clone(&worktrees));
         Self {
@@ -202,9 +202,11 @@ impl TaskDomains {
     }
 }
 
-/// A trial's verifiers answer to the trial, and a pick may need a check of its own.
-fn connect(verify: &Arc<Verify>, trials: &Arc<Trials>, picks: &TrialPicks) {
+/// A trial's verifiers answer to the trial, a pick may need a check of its own, and a variant cut
+/// before its bill is priced from its session log.
+fn connect(verify: &Arc<Verify>, trials: &Arc<Trials>, picks: &TrialPicks, report: &Arc<Report>) {
     verify.plug_trials(Arc::clone(trials));
+    trials.plug_report(Arc::clone(report));
     picks.plug_verify(Arc::clone(verify));
 }
 

@@ -1,7 +1,6 @@
 //! A trial's variants as cards (design A, Luke 12/21): a banner that says which one to pick and
 //! why, then one card per variant with its verdict up front and cost, time, turns and changes
-//! under it. Ticking 对比 on one card diffs it against its base; on two, the two against each
-//! other. #0, the task's own work, sits first when there is any (baseline.rs). Only a passed
+//! under it. Ticking 对比 opens the comparison under the cards (diffview.rs). #0, the task's own work, sits first when there is any (baseline.rs). Only a passed
 //! verdict is green; caution for the rest; never the needs-you red.
 
 use gpui_kit::base::Disableable as _;
@@ -206,7 +205,7 @@ impl TrialPage {
         let n = v.variant;
         let picked = t.picked_variant == Some(n);
         let suggested = t.pickable() && best(t) == Some(n);
-        let ticked = self.state.compared().contains(&n);
+        let ticked = self.state.compare.ticks().contains(&n);
         let (verdict, vl) = verdict(v);
         let (cost, cl) = cost_label(v);
         let reason = v
@@ -309,25 +308,17 @@ impl TrialPage {
             usd(t.spent_usd),
             t.verifier
         );
-        let compare_hint = match self.state.compared().as_slice() {
-            [] if t.baseline.is_some() => t!(
-                "勾一个「对比」看它的改动；勾 #0 和一个变体，看它和原来的差别。",
-                "Tick Compare on one card to see its changes; tick #0 and a variant to compare it with the original."
-            ),
-            [0] => t!(
-                "再勾一个变体，看它和原来的差别。",
-                "Tick a variant to compare it with the original."
-            ),
+        let compare_hint = match self.state.compare.ticks() {
             [] => t!(
-                "勾一个「对比」看它的改动，勾两个看两份改动的差别。",
-                "Tick Compare on one card to see its changes, on two to see how they differ."
+                "勾「对比」，看改动有什么不一样。",
+                "Tick Compare to see how the changes differ."
             ),
             [_] => t!(
-                "改动在卡片下面；再勾一个，看两份改动的差别。",
-                "The changes are below the cards; tick another to see how the two differ."
+                "再勾一个，并排看两份改动。",
+                "Tick another to see both side by side."
             ),
             _ => t!(
-                "再勾第三个会换掉先勾的那个。",
+                "再勾第三个，会换掉先勾的那个。",
                 "A third tick replaces the first one."
             ),
         };

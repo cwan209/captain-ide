@@ -95,50 +95,16 @@ pub(super) fn apply(
                 Vec::new()
             }
         },
-        Req::Diff { a, b, path, .. } => diff(s, *a, *b, path.as_deref(), result),
-    }
-}
-
-fn diff(
-    state: &mut TrialState,
-    va: u32,
-    vb: Option<u32>,
-    path: Option<&str>,
-    result: Result<Value, CaptainError>,
-) -> Vec<Req> {
-    let trial = state.shown.as_ref().map(|t| t.trial.clone());
-    // An answer for a diff the person already closed or replaced.
-    let Some(d) = state.diff.as_mut().filter(|d| d.a == va && d.b == vb) else {
-        return Vec::new();
-    };
-    match (path, result) {
-        (Some(p), r) => {
-            d.part(p, r.as_ref().map_err(crate::views::problem::reason));
-            Vec::new()
-        }
-        (None, Ok(v)) => {
-            d.pending = 0;
-            let Some(trial) = trial else {
+        Req::Diff {
+            trial, of, path, ..
+        } => {
+            // An answer for a trial the tab has left.
+            if s.shown.as_ref().is_none_or(|t| t.trial != *trial) {
                 return Vec::new();
-            };
-            d.listed(&v)
-                .into_iter()
-                .map(|p| Req::Diff {
-                    trial: trial.clone(),
-                    a: va,
-                    b: vb,
-                    path: Some(p),
-                })
-                .collect()
-        }
-        (None, Err(e)) => {
-            state.diff = None;
-            state.notice = Some(Notice::Error(tf!(
-                "看不了 diff：{}",
-                "Cannot show the diff: {}",
-                crate::views::problem::reason(&e)
-            )));
-            Vec::new()
+            }
+            let result = result.as_ref().map_err(crate::views::problem::reason);
+            s.compare.answered(*of, path.as_deref(), result);
+            s.compare_reads()
         }
     }
 }

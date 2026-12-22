@@ -48,7 +48,8 @@ fn report() -> Report {
 #[test]
 fn takeaway_says_time_cost_and_what_the_work_was() {
     let s = takeaway(&report());
-    assert!(s.starts_with("4m52s 跑完，花了 ~$0.11。"), "{s}");
+    // Not "finished": a stopped task's report said so too (P45).
+    assert!(s.starts_with("用了 4m52s，花了 ~$0.11。"), "{s}");
     // 230 s of work: 140 LLM (61%), 60 tool (26%).
     assert!(
         s.contains("干活的 3m50s 里，61% 是模型在想，26% 是在跑命令"),

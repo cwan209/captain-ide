@@ -20,7 +20,7 @@ pub use service::TrialPicks;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use captain_adapters::{AgentEvent, ErrorKind};
@@ -31,6 +31,7 @@ use serde_json::Value;
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::git::Worktrees;
+use crate::domains::report::Report;
 use crate::domains::verify::verifier_model;
 use crate::events::Committed;
 use crate::run_control::{AgentEventMsg, RunChanged};
@@ -110,6 +111,7 @@ pub struct Trials {
     pub(crate) verifier_model: String,
     pub(crate) command_timeout: Duration,
     pub(crate) state: Mutex<State>,
+    pub(crate) report: OnceLock<Arc<Report>>,
 }
 
 impl Trials {
@@ -127,7 +129,13 @@ impl Trials {
             verifier_model,
             command_timeout,
             state: Mutex::new(State::default()),
+            report: OnceLock::new(),
         })
+    }
+
+    /// Reads what a cut run spent from its session log.
+    pub fn plug_report(&self, report: Arc<Report>) {
+        let _ = self.report.set(report);
     }
 
     pub(crate) fn lock(&self) -> MutexGuard<'_, State> {

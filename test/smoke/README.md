@@ -88,7 +88,7 @@ sh ~/repos/captain-smoke/test/smoke/schedule/install.sh --remove
 
 `nightly.sh` resets that checkout to `origin/main`, installs dependencies and runs both sets of
 journeys with the daemon under launchd (`--desktop --cli --launchd --report-issue`). It needs
-`cargo` (rustup's `~/.cargo/bin` is on its PATH) and 27 GB free, opens the app's window for a few
+`cargo` (rustup's `~/.cargo/bin` is on its PATH) and 23 GB free, opens the app's window for a few
 minutes, and deletes its own builds at the end. It sends
 its result to the workflow `nightly-smoke.yml`, which keeps one `smoke-test` issue per red streak
 (the title says since when and which steps), mentions Luke in it every red night and closes it on the

@@ -9,6 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::menu::calls::Call;
+use crate::ui::paths::Made;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
@@ -56,7 +57,7 @@ pub enum Open {
     /// Another task's page in this app.
     Task(String),
     /// A file on this machine, in the person's editor.
-    File(String),
+    File(Made),
     /// Nothing to open: shown as text.
     None,
 }
@@ -118,10 +119,8 @@ pub fn groups(
                         Open::Wiki(a.target.clone())
                     } else if is_url(&a.target) {
                         Open::Url(a.target.clone())
-                    } else if a.target.starts_with('/') {
-                        Open::File(a.target.clone())
                     } else {
-                        Open::None
+                        Made::of(&a.kind, &a.target, &a.task_id).map_or(Open::None, Open::File)
                     };
                     let from = (a.task_id != task)
                         .then(|| title_of(&a.task_id).map(|t| tf!("来自「{t}」", "from “{t}”")))

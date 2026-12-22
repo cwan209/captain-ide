@@ -3,6 +3,7 @@
 
 use serde_json::{Value, json};
 
+use super::diff::Of;
 use super::launch::Spec;
 use crate::t;
 
@@ -25,13 +26,12 @@ pub enum Req {
         task: String,
         spec: Spec,
     },
-    /// One variant against its base (`b` none), against the task's own work (`b` 0) or two against
-    /// each other; with `path`, that file's
-    /// patch (`trial.diff` gives whole patches only per path, like `code.diff`).
+    /// What `of` compares: the changed files, or with `path` that file's patch (the daemon gives
+    /// whole patches only per path).
     Diff {
         trial: String,
-        a: u32,
-        b: Option<u32>,
+        task: String,
+        of: Of,
         path: Option<String>,
     },
     Pick {
@@ -53,6 +53,7 @@ impl Req {
             Self::Presets => "trial.presets",
             Self::Stats => "trial.stats",
             Self::Estimate { .. } | Self::Start { .. } => "trial.start",
+            Self::Diff { of: Of::Own, .. } => "code.diff",
             Self::Diff { .. } => "trial.diff",
             Self::Pick { .. } => "trial.pick",
             Self::Stop { .. } => "trial.stop",
@@ -66,22 +67,21 @@ impl Req {
             Self::Show { trial } | Self::Stop { trial } => json!({"trialId": trial}),
             Self::Presets | Self::Stats => json!({}),
             Self::Estimate { task, spec } | Self::Start { task, spec } => spec.params(task),
-            Self::Diff { trial, a, b, path } => {
-                let mut p = json!({"trialId": trial, "a": a});
-                if let Some(o) = p.as_object_mut() {
-                    // #0 is the task's own work, asked for by flag rather than by number.
-                    match b {
-                        Some(0) => {
-                            o.insert("original".into(), json!(true));
-                        }
-                        Some(b) => {
-                            o.insert("b".into(), json!(b));
-                        }
-                        None => {}
-                    }
-                    if let Some(path) = path {
-                        o.insert("path".into(), json!(path));
-                    }
+            Self::Diff {
+                trial,
+                task,
+                of,
+                path,
+            } => {
+                let mut p = match of {
+                    Of::Own => json!({"taskId": task}),
+                    Of::Variant(a) => json!({"trialId": trial, "a": a}),
+                    // The task's own work is asked for by flag: it has no number there.
+                    Of::Between(0, a) => json!({"trialId": trial, "a": a, "original": true}),
+                    Of::Between(a, b) => json!({"trialId": trial, "a": a, "b": b}),
+                };
+                if let (Some(o), Some(path)) = (p.as_object_mut(), path) {
+                    o.insert("path".into(), json!(path));
                 }
                 p
             }

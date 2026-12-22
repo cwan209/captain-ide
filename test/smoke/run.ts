@@ -17,6 +17,7 @@ import { generateKeyPairSync, sign } from 'node:crypto';
 import {
   copyFileSync,
   createWriteStream,
+  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -487,6 +488,11 @@ async function smoke(startedAt: number): Promise<number> {
         try {
           // A foreground daemon is the test's own: stop it the way launchd would, then uninstall.
           if (daemon !== undefined) ctx.note(await stopDaemon(daemon));
+          // launchd's daemon logs into its home, which the uninstall deletes.
+          for (const log of values.launchd ? ['captaind.out.log', 'captaind.err.log'] : []) {
+            const from = join(captainHome, 'logs', log);
+            if (existsSync(from)) copyFileSync(from, join(reportDir, log));
+          }
           ctx.note(await capi(['uninstall', '--purge', '--yes']));
         } finally {
           await launchctl(['bootout', `gui/${String(userInfo().uid)}/${label}`]);

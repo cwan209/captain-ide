@@ -23,6 +23,8 @@ pub mod search;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod shell;
 pub mod sidebar_width;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod strip;
 pub mod window_state;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]

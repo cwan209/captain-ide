@@ -5,6 +5,8 @@
 mod support;
 
 use captain_desktop::app::routes::Route;
+use captain_desktop::ui::open_path::OpenWith;
+use captain_desktop::ui::tone::Tone;
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 use serde_json::{Value, json};
@@ -46,4 +48,60 @@ fn the_outputs_shelf_leaves_wiki_pages_to_the_knowledge_shelf(cx: &mut TestAppCo
     assert_eq!(app.route(cx), Route::Wiki { slug: None });
     app.window(cx, |w, cx| w.click("library-outputs", cx));
     assert_eq!(app.route(cx), Route::Artifacts);
+}
+
+#[gpui_kit::test]
+fn a_relative_path_opens_in_the_folder_its_task_works_in(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("docs")).unwrap();
+    std::fs::write(dir.path().join("docs/report.md"), "x").unwrap();
+    let opened = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let app = support::open(cx, support::sample());
+    let (root, seen) = (dir.path().to_owned(), opened.clone());
+    cx.update(|cx| {
+        cx.set_global(OpenWith(std::sync::Arc::new(move |f| {
+            seen.lock().unwrap().push(f.file.clone());
+            (String::new(), Tone::Muted)
+        })));
+        app.store.update(cx, |s, _| {
+            s.answer_with(move |method, p| {
+                Ok(match method {
+                    "artifact.list" => json!({"items": [
+                        art(1, "t_b", "report", "docs/report.md", "报告"),
+                        art(2, "t_b", "report", "docs/gone.md", "没了"),
+                    ]}),
+                    "wiki.list" => json!({"items": []}),
+                    "code.dir" => {
+                        assert_eq!(p["taskId"], "t_b");
+                        json!({"path": root, "kind": "worktree", "taskId": "t_b", "note": null})
+                    }
+                    _ => json!({}),
+                })
+            });
+        });
+    });
+    app.go(cx, Route::Artifacts);
+    app.window(cx, |w, cx| {
+        w.click("artifact-计划、报告和文件-0", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(*opened.lock().unwrap(), [dir.path().join("docs/report.md")]);
+    app.window(cx, |w, _| {
+        assert!(w.try_find("artifact-not-opened").is_none());
+    });
+
+    app.window(cx, |w, cx| {
+        w.click("artifact-计划、报告和文件-1", cx);
+    });
+    cx.run_until_parked();
+    app.window(cx, |w, _| {
+        let said = w.find("artifact-not-opened").label().map(str::to_owned);
+        assert_eq!(said.as_deref(), Some("找不到文件 docs/gone.md"));
+    });
+    // It was about that click: gone when the person comes back.
+    app.go(cx, Route::Home);
+    app.go(cx, Route::Artifacts);
+    app.window(cx, |w, _| {
+        assert!(w.try_find("artifact-not-opened").is_none());
+    });
 }
