@@ -287,6 +287,16 @@ pub fn is_long(text: &str, lines: usize, chars: usize) -> bool {
 pub fn folded(text: &str, lines: usize, chars: usize) -> String {
     let head = text.lines().take(lines).collect::<Vec<_>>().join("\n");
     let mut out: String = head.chars().take(lines * chars).collect();
+    // Not inside a word: "saves both ta…" (Mac mini 12/22). Chinese has no spaces to go back to.
+    let mid_word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+    if mid_word(out.chars().last())
+        && mid_word(head[out.len()..].chars().next())
+        && let Some(at) = out
+            .rfind(char::is_whitespace)
+            .filter(|at| out.len() - at < 24)
+    {
+        out.truncate(at);
+    }
     out.push('…');
     out
 }

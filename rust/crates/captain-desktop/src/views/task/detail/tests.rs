@@ -138,6 +138,10 @@ fn long_texts_fold() {
     assert!(!is_long(&"字".repeat(90), 4, 18));
     assert!(is_long(&"字".repeat(91), 4, 18));
     assert!(!is_long(&"字".repeat(80), 4, 44));
+    assert_eq!(
+        folded(&"saves both tags ".repeat(9), 4, 7),
+        "saves both tags saves both…"
+    );
     assert_eq!(folded("a\nb\nc\nd\ne", 4, 18), "a\nb\nc\nd…");
     assert_eq!(folded(&"字".repeat(80), 4, 18).chars().count(), 73);
 }

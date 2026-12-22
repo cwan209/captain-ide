@@ -23,6 +23,7 @@ use super::{requests, shipped};
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
+use crate::ui::marks;
 use crate::ui::menu::{MenuExt, Pick};
 use crate::ui::tone::Tone;
 use crate::views::sidebar::menu::{self, Say};
@@ -372,9 +373,9 @@ impl DetailPanel {
             .text_color(Tone::Text.hsla(cx))
             .whitespace_normal()
             .child(if long && !open {
-                folded(body, FOLDED_LINES, chars)
+                marks::styled(&folded(body, FOLDED_LINES, chars), cx)
             } else {
-                body.to_owned()
+                marks::styled(body, cx)
             });
         let toggle = long.then(|| {
             let label = if open {
@@ -512,7 +513,7 @@ impl DetailPanel {
                                 .text_xs()
                                 .text_color(Tone::Text.hsla(cx))
                                 .whitespace_normal()
-                                .child(r.summary.clone()),
+                                .child(marks::styled(&r.summary, cx)),
                         )
                 });
                 col = col.child(v_flex().id("detail-verdicts").gap_1().children(items));
