@@ -142,6 +142,24 @@ impl Item {
         let idle = m.idle && m.view == View::Time;
         self.active_ms + if idle { self.idle_ms } else { 0 }
     }
+
+    /// The bar at `x` (0..=1) in a row `px` pixels wide. Slivers are drawn 2 px wide and can be
+    /// pointed at from a little beside them; the last bar drawn wins, as on screen.
+    #[must_use]
+    pub fn hit(&self, m: Mode, x: f64, px: f64) -> Option<usize> {
+        let slack = 1.5 / px.max(1.0);
+        let near = |by: f64| {
+            self.bars.iter().rposition(|b| {
+                let p = b.place(m);
+                p.alpha > 0.0 && x >= p.left - by && x <= p.left + p.width + by
+            })
+        };
+        let life = |i: usize| self.bars.get(i).is_some_and(|b| b.what == What::Life);
+        match near(0.0) {
+            Some(i) if !life(i) => Some(i),
+            exact => near(slack).or(exact),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
