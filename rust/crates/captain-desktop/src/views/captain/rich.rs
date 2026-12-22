@@ -10,8 +10,10 @@
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub use gui::{extensions, image_source};
 
-use super::path_links;
+use std::fmt::Write as _;
+
 use super::refs::Known;
+use super::{commands, path_links};
 
 /// Inline tags that mean the same in the panel as they read in the terminal.
 const TAGS: &[&str] = &[
@@ -34,8 +36,9 @@ pub fn has_image(text: &str) -> bool {
 }
 
 /// The message with every `<` that does not open an allowed tag or an autolink escaped, and
-/// `<mark>` colours mapped to [`MARKS`], what it names made links (`path_links`, `refs`).
-/// Code is otherwise left alone: tags are not read there.
+/// `<mark>` colours mapped to [`MARKS`], what it names made links (`path_links`, `refs`) and
+/// commands to run made shell blocks (`commands`). Code is otherwise left alone: tags are not read
+/// there.
 #[must_use]
 pub fn sanitize(text: &str, known: &Known) -> String {
     let mut out = String::with_capacity(text.len());
@@ -66,11 +69,22 @@ pub fn sanitize(text: &str, known: &Known) -> String {
                 continue;
             }
             None if opens && line.len() - trimmed.len() <= 3 => {
+                let unnamed = trimmed.trim_end() == marker;
+                let first = lines.get(ix + 1).copied().unwrap_or_default();
+                match commands::language(first).filter(|_| unnamed) {
+                    Some(lang) => {
+                        let _ = writeln!(out, "{}{lang}", line.trim_end());
+                    }
+                    None => out.push_str(line),
+                }
                 fence = Some(marker);
-                out.push_str(line);
                 continue;
             }
             None => {}
+        }
+        if let Some(cmd) = commands::alone(line) {
+            let _ = writeln!(out, "```bash\n{cmd}\n```");
+            continue;
         }
         // A chat keeps the line breaks as typed: Markdown would join two lines into one.
         let next_has_text = lines.get(ix + 1).is_some_and(|n| !n.trim().is_empty());
