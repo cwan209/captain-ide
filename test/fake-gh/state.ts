@@ -1,12 +1,20 @@
 // The fake GitHub's state file: what the test says GitHub currently shows.
 import { z } from 'zod';
 
+/** A comment on a line of the code, as part of a review. */
+const InlineSchema = z.object({
+  path: z.string(),
+  line: z.number().nullable().default(null),
+  body: z.string(),
+  reply: z.boolean().default(false),
+});
 export const CommentSchema = z.object({
   id: z.number(),
   author: z.string(),
   association: z.string().default('NONE'),
   body: z.string(),
   review: z.string().optional(),
+  inline: z.array(InlineSchema).default([]),
 });
 export const FakePrSchema = z.object({
   repo: z.string(),
