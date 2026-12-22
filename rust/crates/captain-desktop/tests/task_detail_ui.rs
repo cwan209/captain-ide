@@ -99,7 +99,7 @@ fn the_verdict_line_lists_the_verdicts(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn what_it_was_reopened_for_is_under_done_when(cx: &mut TestAppContext) {
+fn what_the_person_asked_later_is_under_done_when(cx: &mut TestAppContext) {
     let app = support::open(cx, data());
     cx.update(|cx| {
         app.store.update(cx, |s, _| {
@@ -108,7 +108,6 @@ fn what_it_was_reopened_for_is_under_done_when(cx: &mut TestAppContext) {
                     return Ok(json!({}));
                 }
                 Ok(json!({"items": [
-                    {"type": "task.updated", "actor": "user", "text": "intent: done → todo"},
                     {"type": "task.logged", "actor": "user",
                      "text": "note: the person typed in the terminal of worker r_1 (message): 再加 --json"}
                 ], "nextCursor": null}))
