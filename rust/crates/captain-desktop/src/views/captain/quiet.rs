@@ -7,9 +7,15 @@ use std::collections::{HashMap, HashSet};
 
 use super::chat::Item;
 
-/// How these messages of the daemon to Captain begin (`Captain::nudge` and, up to v0.3.0 and so
-/// in older histories, the reply style check). Nothing in the answer is ever for the person.
-const HOUSEKEEPING: [&str; 2] = ["Checkpoint time", "Reply style check on your last reply"];
+/// How the daemon's own upkeep messages to Captain begin (`Captain::nudge_check`,
+/// `Captain::rotate`, and up to v0.3.0, so in older histories, the reply style check). Nothing in
+/// the answer is for the person: "Nothing new; waiting on the person." was a fresh session's
+/// answer to the second one (real Claude, 12/22).
+const HOUSEKEEPING: [&str; 3] = [
+    "Checkpoint time",
+    "Continue from the checkpoint above",
+    "Reply style check on your last reply",
+];
 
 /// What Captain was told in each turn that is not the person's.
 #[derive(Default)]
@@ -129,7 +135,8 @@ mod tests {
     fn an_answer_to_housekeeping_never_shows() {
         let style = "Reply style check on your last reply to the person:\n- Write in Chinese.";
         let checkpoint = "Checkpoint time (it has been a while). Run `capi captain checkpoint`.";
-        for message in [style, checkpoint] {
+        let fresh = "Continue from the checkpoint above. Nothing new has arrived yet.";
+        for message in [style, checkpoint, fresh] {
             assert!(reply_to("system", message, NOISE).is_empty());
             assert!(reply_to("system", message, "Checkpoint saved.").is_empty());
         }
