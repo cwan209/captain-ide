@@ -407,16 +407,19 @@ impl Sidebar {
                 let _ = this.update(cx, |s, cx| s.say(&about, text, failed, cx));
             });
             let (store, menu_id) = (self.store.clone(), id.clone());
+            // The list lays a row out as wide as its text; held to the list, a long title gets its “…”.
             out.push(
-                line.captain_menu_with(
-                    menu,
-                    Rc::new(move |picked, window, cx| {
-                        if let Some(item) = Item::from_id(picked) {
-                            super::menu::pick(&say, &store, &menu_id, item, window, cx);
-                        }
-                    }),
-                )
-                .into_any_element(),
+                div()
+                    .w_full()
+                    .child(line.w_full().captain_menu_with(
+                        menu,
+                        Rc::new(move |picked, window, cx| {
+                            if let Some(item) = Item::from_id(picked) {
+                                super::menu::pick(&say, &store, &menu_id, item, window, cx);
+                            }
+                        }),
+                    ))
+                    .into_any_element(),
             );
         }
         out
