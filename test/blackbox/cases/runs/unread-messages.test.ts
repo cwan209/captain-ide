@@ -135,6 +135,23 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       );
     });
 
+    test('one it had just begun out of its queue is sent again', async () => {
+      const w = await world({ agents: { worker: 'captain-long' } });
+      const run = await worker(w);
+      await inState(w, run.id, 'idle');
+      await w.capJson`run send ${run.id} --text ${'take a note'}`;
+      await inState(w, run.id, 'working');
+      await w.capJson`run send ${run.id} --text ${'write a long story'}`;
+      // No hook says that Claude goes on with its queue, so the run reads as idle.
+      await inState(w, run.id, 'idle');
+      await quiet();
+      await w.daemon.stop();
+      await w.daemon.start();
+      const next = await carriedOn(w, run.id);
+      await until('it again', () => Promise.resolve(got(w, next, 'write a long story') === 1));
+      expect(got(w, next, 'take a note')).toBe(0);
+    });
+
     test('what it had read is not sent again', async () => {
       const w = await world({ agents: { worker: 'answers-each' } });
       const run = await worker(w);

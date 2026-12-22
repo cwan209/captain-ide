@@ -52,6 +52,8 @@ pub struct Page {
     pub notice: Option<(String, bool)>,
     /// The row whose whole allow-list is shown; the others show one line.
     pub tools_open: Option<String>,
+    /// The name and address just added, until the form has let go of them.
+    pub added: Option<(String, String)>,
     /// The call in flight, to read its answer.
     sent: Option<Act>,
 }
@@ -94,6 +96,18 @@ impl Page {
         self.pending.as_ref().is_some_and(|p| {
             now.duration_since(p.since) < PENDING_FOR && now.duration_since(last) >= PENDING_RELOAD
         })
+    }
+
+    /// What the add form asks for, or a notice saying what is missing.
+    pub fn add(&mut self, name: String, url: String) -> Option<Act> {
+        let missing = match (name.trim().is_empty(), url.trim().is_empty()) {
+            (false, false) => return Some(Act::Add { name, url }),
+            (true, true) => t!("名字和地址还没填", "Enter a name and an address first"),
+            (true, false) => t!("名字还没填", "Enter a name first"),
+            (false, true) => t!("地址还没填", "Enter an address first"),
+        };
+        self.notice = Some((missing.to_owned(), true));
+        None
     }
 
     /// The call an action needs.
@@ -197,17 +211,16 @@ impl Page {
                     .unwrap_or_default();
                 (tf!("{name}：给 {roles}", "{name}: for {roles}"), None)
             }
-            Act::Add { name, .. } => {
+            Act::Add { name, url } => {
                 // So the next sign-in is for the one just added.
                 self.selected = Some(name.trim().to_owned());
-                (
-                    tf!(
-                        "已添加 {}，点“登录”",
-                        "Added {}; click “Sign in”",
-                        name.trim()
-                    ),
-                    None,
-                )
+                let said = tf!(
+                    "已添加 {}，点“登录”",
+                    "Added {}; click “Sign in”",
+                    name.trim()
+                );
+                self.added = Some((name, url));
+                (said, None)
             }
             Act::Remove(name) => (tf!("已移除 {name}", "Removed {name}"), None),
         };

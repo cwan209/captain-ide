@@ -98,6 +98,31 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       expect(note).not.toContain('take a note');
     });
 
+    // Real app 12/22: stopped 0.7 s after the first of three answers, the other two never came. The
+    // run read as idle, for no hook says that Claude goes on with its queue.
+    test.each([
+      ['stop', 0],
+      ['kill9', 0],
+      ['stop', 3000],
+    ] as const)('it had just answered the first of three (%s, %i ms)', async (how, ms) => {
+      const w = await captain();
+      await hello(w);
+      await w.capJson`captain send ${'take a note'}`;
+      await until('the note started', async () => (await run(w))?.state === 'working');
+      await w.capJson`captain send ${'write a long story'}`;
+      await w.capJson`captain send ${'is CI green?'}`;
+      await until('the first answer', async () => (await answers(w)).includes('Noted.'));
+      await new Promise((r) => setTimeout(r, ms));
+
+      await w.daemon[how]();
+      await w.daemon.start();
+      await until('Captain caught up', async () => (await answers(w)).includes('Caught up.'));
+      const [note = ''] = notes(w);
+      expect(note).toContain('The person: write a long story');
+      expect(note).toContain('The person: is CI green?');
+      expect(note).not.toContain('take a note');
+    });
+
     test('an idle Captain is told nothing', async () => {
       const w = await captain();
       await hello(w);

@@ -140,3 +140,23 @@ fn long_allow_list_folds_and_chips_stay_on_the_page(cx: &mut TestAppContext) {
         assert!(open > folded * 2., "all tools shown: {open} vs {folded}");
     });
 }
+
+#[gpui_kit::test]
+fn adding_says_what_is_missing_and_empties_the_form_once_done(cx: &mut TestAppContext) {
+    let app = open(cx);
+    app.window(cx, |w, cx| w.click("add", cx));
+    app.window(cx, |w, cx| {
+        assert_eq!(w.find("notice").label(), Some("名字和地址还没填"));
+        w.click("add-name", cx);
+        w.input("linear", cx);
+        w.click("add-url", cx);
+        w.input("https://mcp.example.com/sse", cx);
+    });
+    assert!(app.calls(cx).iter().all(|c| c.method != "connector.add"));
+    app.window(cx, |w, cx| w.click("add", cx));
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("notice").label(), Some("已添加 linear，点“登录”"));
+        assert_eq!(w.find("add-name").value(), Some(""));
+        assert_eq!(w.find("add-url").value(), Some(""));
+    });
+}

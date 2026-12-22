@@ -680,10 +680,9 @@ pub trait Adapter: Send + Sync {
     fn input_state(&self, _log: &str, _text: &str) -> InputState {
         InputState::Unknown
     }
-    /// Whether the agent has read `text`, sent at `since` (ISO time) from anyone, by its session
-    /// log; `None` when that does not have it.
-    fn was_read(&self, _log: &str, _text: &str, _since: &str) -> Option<bool> {
-        None
+    /// As [`Self::input_state`], for a message from anyone, given to the agent at `since` (ISO).
+    fn message_state(&self, _log: &str, _text: &str, _since: &str) -> InputState {
+        InputState::Unknown
     }
     /// Messages pulled back out of the queue in this stretch of the session log.
     fn pulled_back(&self, _log: &str) -> Vec<String> {

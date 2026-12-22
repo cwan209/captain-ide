@@ -1,19 +1,28 @@
-//! The settings page: the config file's keys as read-only rows (a default drawn quieter) and a
-//! button that opens the file in the editor. Re-read on each visit and on t!("重新读取", "Reload"): the daemon
-//! reads the file at each use, so what is shown is what applies.
+//! The settings page: the config file's keys as read-only rows (a default drawn quieter), beside
+//! the file itself. Pointing at a row lights up its line; a row the file does not have shows what
+//! to write. Re-read on each visit and on “Reload”: the daemon reads the file at each use, so what
+//! is shown is what applies.
 
 use captain_client::Env;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyView, App, Context, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{
+    AnyElement, AnyView, App, Context, FontWeight, ScrollHandle, SharedString, TestSupportExt as _,
+    Window, div, px, relative,
+};
 
-use super::{Settings, config_path, ensure_file};
+use super::file::{HIDDEN, Line};
+use super::{Row, Settings, config_path, ensure_file};
 use crate::app::routes::Route;
+use crate::ui::appearance::{self, Appearance};
 use crate::ui::launch::{Job, launcher};
 use crate::ui::mono;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
+
+/// Below this the file stands under the rows: beside them and the panels there is no room.
+const NARROW: f32 = 1180.;
 
 pub fn page(_route: &Route, _window: &mut Window, cx: &mut App) -> AnyView {
     let env = Env::from_process();
@@ -26,130 +35,391 @@ pub fn page(_route: &Route, _window: &mut Window, cx: &mut App) -> AnyView {
 pub struct SettingsPage {
     pub settings: Settings,
     notice: Option<String>,
+    /// The file's own lines scroll, so a clicked row's line can be brought into sight.
+    file_scroll: ScrollHandle,
+    /// Only the rows that are set.
+    set_only: bool,
+    /// The row under the pointer, and the one clicked, which stays lit.
+    over: Option<&'static str>,
+    kept: Option<&'static str>,
 }
 
 impl SettingsPage {
     #[must_use]
-    pub const fn new(settings: Settings) -> Self {
+    pub fn new(settings: Settings) -> Self {
         Self {
             settings,
             notice: None,
+            file_scroll: ScrollHandle::new(),
+            set_only: false,
+            over: None,
+            kept: None,
         }
+    }
+
+    fn lit(&self) -> Option<&'static str> {
+        self.over.or(self.kept)
+    }
+
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        self.settings = Settings::load(&self.settings.path).with_editor_env(&Env::from_process());
+        self.notice = None;
+        cx.notify();
+    }
+
+    fn open_file(&mut self, cx: &mut Context<Self>) {
+        let path = &self.settings.path;
+        let opened =
+            ensure_file(path).is_ok() && launcher(cx).run(&Job::Text(path.clone())).is_ok();
+        self.notice = Some(if opened {
+            t!(
+                "已在编辑器里打开。保存后回来点「重新读取」。",
+                "Opened in the editor. Save, then come back and click “Reload”."
+            )
+            .to_owned()
+        } else {
+            tf!(
+                "没能打开编辑器，文件在 {}",
+                "Couldn't open an editor; the file is at {}",
+                path.display()
+            )
+        });
+        cx.notify();
+    }
+
+    /// What belongs to this window and is kept apart from the file.
+    fn window_group(cx: &App) -> impl IntoElement + use<> {
+        let all = [
+            (Appearance::Dark, t!("深色", "Dark"), "look-dark"),
+            (Appearance::Light, t!("浅色", "Light"), "look-light"),
+            (Appearance::System, t!("跟随系统", "System"), "look-system"),
+        ];
+        let now = appearance::current(cx);
+        v_flex()
+            .child(heading(t!("这个窗口", "This window"), cx))
+            .child(
+                h_flex()
+                    .px_3()
+                    .py_2()
+                    .gap_3()
+                    .child(div().flex_1().child(t!("颜色", "Colours")))
+                    .child(h_flex().gap_1().children(all.map(|(a, label, id)| {
+                        parts::choice(id, label, a == now, cx)
+                            .on_click(move |_, _, cx| appearance::set(a, cx))
+                    }))),
+            )
+    }
+
+    fn filter(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let set = self.settings.rows.iter().filter(|r| !r.default).count();
+        h_flex()
+            .gap_3()
+            .child(div().flex_1().text_color(Tone::Muted.hsla(cx)).child(t!(
+                "下面这些写在 config.json 里，点一行看它在文件的哪里。",
+                "These are written in config.json. Click one to see where."
+            )))
+            .child(
+                div()
+                    .id("settings-which")
+                    .flex_none()
+                    .child(parts::segmented(
+                        "settings-which-tabs",
+                        [
+                            t!("全部", "All").to_owned(),
+                            tf!("改过的 {set}", "Changed {set}"),
+                        ],
+                        usize::from(self.set_only),
+                        {
+                            let page = cx.weak_entity();
+                            move |i, _, cx| {
+                                let _ = page.update(cx, |p, cx| {
+                                    p.set_only = i == 1;
+                                    cx.notify();
+                                });
+                            }
+                        },
+                    )),
+            )
+    }
+
+    fn rows(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+        let shown = |r: &&Row| !self.set_only || !r.default;
+        let mut out = Vec::new();
+        let mut group = "";
+        for r in self.settings.rows.iter().filter(shown) {
+            if r.group != group {
+                group = r.group;
+                out.push(div().pt_4().child(heading(group, cx)).into_any_element());
+            }
+            out.push(self.row(r, cx).into_any_element());
+        }
+        if out.is_empty() {
+            out.push(
+                div()
+                    .py_6()
+                    .text_color(Tone::Muted.hsla(cx))
+                    .child(t!("都还是默认值", "Everything is at its default"))
+                    .into_any_element(),
+            );
+        }
+        out
+    }
+
+    fn row(&self, r: &Row, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let key = r.key;
+        let muted = Tone::Muted.hsla(cx);
+        let said = if r.default {
+            tf!("{}（默认）", "{} (default)", r.value)
+        } else {
+            r.value.clone()
+        };
+        parts::row(
+            SharedString::from(format!("setting-row-{key}")),
+            self.lit() == Some(key),
+            cx,
+        )
+        .test_support()
+        .aria_label(r.label)
+        .px_3()
+        .py_2()
+        .gap_3()
+        .on_hover(cx.listener(move |p, over: &bool, _, cx| {
+            if *over {
+                p.over = Some(key);
+            } else if p.over == Some(key) {
+                p.over = None;
+            }
+            cx.notify();
+        }))
+        .on_click(cx.listener(move |p, _, _, cx| {
+            p.kept = (p.kept != Some(key)).then_some(key);
+            let line = p.settings.lines.iter().position(|l| l.key == Some(key));
+            if let Some(i) = line {
+                p.file_scroll.scroll_to_item(i);
+            }
+            cx.notify();
+        }))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .child(r.label)
+                .child(div().text_sm().text_color(muted).child(r.note)),
+        )
+        .when(!r.default, |d| {
+            d.child(
+                div()
+                    .flex_none()
+                    .text_xs()
+                    .text_color(Tone::Running.hsla(cx))
+                    .child(t!("改过", "changed")),
+            )
+        })
+        .child(
+            div()
+                .id(SharedString::from(format!("setting-{key}")))
+                .test_support()
+                .aria_label(SharedString::from(said))
+                .max_w(px(260.))
+                .text_sm()
+                .text_right()
+                .font_family(mono(cx))
+                .when(r.default, |d| d.text_color(muted))
+                .child(r.value.clone()),
+        )
+    }
+
+    fn file(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let s = &self.settings;
+        let muted = Tone::Muted.hsla(cx);
+        let small = move |text: SharedString| div().text_sm().text_color(muted).child(text);
+        let lines = s.lines.iter().map(|l| self.line(l, cx)).collect::<Vec<_>>();
+        let hidden = s.lines.iter().any(|l| l.text.contains(HIDDEN));
+        v_flex()
+            .size_full()
+            .gap_3()
+            .child(
+                v_flex()
+                    .child(
+                        div()
+                            .font_family(mono(cx))
+                            .text_sm()
+                            .child(s.path.display().to_string()),
+                    )
+                    .child(small(
+                        if s.exists {
+                            t!("改文件就行，保存后马上生效。", "Edit the file; it applies once saved.")
+                        } else {
+                            t!(
+                                "还没有这个文件，全部用默认值。打开时会建一个空的。",
+                                "There is no such file yet, so everything is at its default. Opening makes an empty one."
+                            )
+                        }
+                        .into(),
+                    )),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        parts::primary("settings-open", t!("在编辑器里打开", "Open in editor"))
+                            .on_click(cx.listener(|p, _, _, cx| p.open_file(cx))),
+                    )
+                    .child(
+                        parts::secondary("settings-reload", t!("重新读取", "Reload"), cx)
+                            .on_click(cx.listener(|p, _, _, cx| p.reload(cx))),
+                    ),
+            )
+            .children(self.notice.clone().map(|n| small(n.into())))
+            .children(s.problem.clone().map(|p| {
+                div()
+                    .id("settings-problem")
+                    .test_support()
+                    .aria_label(SharedString::from(p.clone()))
+                    .text_color(Tone::NeedsYou.hsla(cx))
+                    .child(p)
+            }))
+            .when(s.exists && s.problem.is_none(), |d| {
+                d.child(
+                    v_flex()
+                        .id("settings-file")
+                        .test_support()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.file_scroll)
+                        .py_2()
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(Tone::Border.hsla(cx))
+                        .bg(Tone::Background.hsla(cx))
+                        .font_family(mono(cx))
+                        .text_sm()
+                        .children(lines),
+                )
+            })
+            .when(hidden, |d| {
+                d.child(small(
+                    t!(
+                        "「…」是这里不显示的内容，里面可能有密钥。",
+                        "“…” is not shown here: it may hold a secret."
+                    )
+                    .into(),
+                ))
+            })
+            .children(self.missing(cx))
+    }
+
+    fn line(&self, l: &Line, cx: &Context<Self>) -> AnyElement {
+        let lit = l.key.is_some() && l.key == self.lit();
+        // The indent is padding, so a long value wraps under its own key.
+        let text = l.text.trim_start();
+        #[allow(clippy::cast_precision_loss)] // a few spaces
+        let indent = (l.text.len() - text.len()) as f32 * 8.;
+        let clear = gpui_kit::transparent_black();
+        let line = div()
+            .pl(px(12. + indent))
+            .pr_3()
+            .border_l_2()
+            .border_color(if lit { Tone::Running.hsla(cx) } else { clear })
+            .child(text.to_owned());
+        if !lit {
+            return line.into_any_element();
+        }
+        line.id("settings-line-lit")
+            .test_support()
+            .aria_label(SharedString::from(text.to_owned()))
+            .bg(Tone::Selected.hsla(cx))
+            .into_any_element()
+    }
+
+    /// The lit row is not in the file: what to write to set it.
+    fn missing(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        let r = self
+            .settings
+            .rows
+            .iter()
+            .find(|r| Some(r.key) == self.lit())?;
+        r.default.then(|| {
+            v_flex()
+                .id("settings-example")
+                .test_support()
+                .aria_label(r.example)
+                .p_3()
+                .gap_1()
+                .rounded_lg()
+                .border_1()
+                .border_dashed()
+                .border_color(Tone::Border.hsla(cx))
+                .child(div().text_sm().text_color(Tone::Muted.hsla(cx)).child(t!(
+                    "现在用默认值。想改就这样写：",
+                    "At its default now. To change it, write:"
+                )))
+                .child(div().font_family(mono(cx)).text_sm().child(r.example))
+        })
     }
 }
 
-impl SettingsPage {
-    fn buttons(cx: &mut Context<Self>) -> gpui_kit::Div {
-        h_flex()
-            .gap_2()
-            .child(
-                parts::secondary("settings-reload", t!("重新读取", "Reload"), cx)
-                    .on_click(cx.listener(|p, _, _, cx| {
-                        p.settings = Settings::load(&p.settings.path)
-                            .with_editor_env(&Env::from_process());
-                        p.notice = None;
-                        cx.notify();
-                    })),
-            )
-            .child(
-                parts::primary("settings-open", t!("在编辑器里打开", "Open in editor"))
-                    .on_click(cx.listener(|p, _, _, cx| {
-                        let path = &p.settings.path;
-                        let opened = ensure_file(path).is_ok()
-                            && launcher(cx).run(&Job::Text(path.clone())).is_ok();
-                        p.notice = Some(if opened {
-                            t!("已在编辑器里打开；保存后回来点“重新读取”。改动不用重启就生效。", "Opened in the editor; save, then come back and click “Reload”. Changes apply without a restart.")
-                                .to_owned()
-                        } else {
-                            tf!("没能打开编辑器，文件在 {}", "Couldn't open an editor; the file is at {}", p.settings.path.display())
-                        });
-                        cx.notify();
-                    })),
-            )
-    }
+fn heading(text: &'static str, cx: &App) -> impl IntoElement + use<> {
+    div()
+        .pb_1()
+        .text_sm()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(Tone::Text.hsla(cx))
+        .child(text)
 }
 
 impl Render for SettingsPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let s = &self.settings;
-        let path = s.path.display().to_string();
-        let mut rows = v_flex().id("settings-rows").w_full();
-        for r in &s.rows {
-            let tone = if r.default { Tone::Muted } else { Tone::Text };
-            let value = if r.default {
-                tf!("{}（默认）", "{} (default)", r.value)
-            } else {
-                r.value.clone()
-            };
-            rows = rows.child(
-                h_flex()
-                    .gap_3()
-                    .py_1()
-                    .border_b_1()
-                    .border_color(Tone::Border.hsla(cx))
-                    .child(
-                        div()
-                            .w(px(220.))
-                            .text_color(Tone::Text.hsla(cx))
-                            .child(r.label),
-                    )
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("setting-{}", r.key)))
-                            .test_support()
-                            .aria_label(SharedString::from(value.clone()))
-                            .flex_1()
-                            .text_color(tone.hsla(cx))
-                            .child(value),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(Tone::Muted.hsla(cx))
-                            .child(r.key),
-                    ),
-            );
-        }
-        let mut notes = v_flex().gap_1();
-        if let Some(p) = &s.problem {
-            notes = notes.child(div().text_color(Tone::NeedsYou.hsla(cx)).child(p.clone()));
-        }
-        if s.exists && s.problem.is_none() {
-            // Not explained above: still there, as the file has it, without what may be secret.
-            let lines = s.lines.iter().map(|l| div().child(l.text.clone()));
-            notes = notes.child(v_flex().text_sm().font_family(mono(cx)).children(lines));
-        }
-        if let Some(n) = &self.notice {
-            notes = notes.child(
-                div()
-                    .text_sm()
-                    .text_color(Tone::Muted.hsla(cx))
-                    .child(n.clone()),
-            );
-        }
-        v_flex()
-            .id("settings")
-            .size_full()
-            .overflow_y_scroll()
-            .p_6()
-            .gap_3()
-            .max_w(px(900.))
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let narrow = window.viewport_size().width < px(NARROW);
+        let main = v_flex()
+            .w_full()
+            .max_w(px(680.))
+            .mx_auto()
+            .gap_4()
             .child(
-                h_flex()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_xl()
-                            .text_color(Tone::Text.hsla(cx))
-                            .child(t!("设置", "Settings")),
-                    )
-                    .child(Self::buttons(cx)),
+                div()
+                    .text_xl()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(t!("设置", "Settings")),
             )
-            .child(div().text_sm().text_color(Tone::Muted.hsla(cx)).child(tf!(
-                "设置就是这个文件：{path}。这里只读，改文件即可。",
-                "Settings are this file: {path}. Read-only here; edit the file."
-            )))
-            .child(rows)
-            .child(notes)
+            .child(Self::window_group(cx))
+            .child(self.filter(cx))
+            .child(
+                v_flex()
+                    .id("settings-rows")
+                    .w_full()
+                    .children(self.rows(cx)),
+            );
+        let file = self.file(cx);
+        let page = div().size_full().text_color(Tone::Text.hsla(cx));
+        // A narrow window keeps the file in sight too, below the rows: a row points at its line.
+        page.id("settings")
+            .flex()
+            .when(narrow, gpui_kit::Styled::flex_col)
+            .child(
+                div()
+                    .id("settings-main")
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .p_6()
+                    .child(main),
+            )
+            .child(
+                div()
+                    .id("settings-aside")
+                    .flex_none()
+                    .map(|d| {
+                        if narrow {
+                            d.w_full().h(relative(0.45)).border_t_1()
+                        } else {
+                            d.w(px(340.)).h_full().border_l_1()
+                        }
+                    })
+                    .border_color(Tone::Border.hsla(cx))
+                    .bg(Tone::Surface.hsla(cx))
+                    .p_4()
+                    .child(file),
+            )
     }
 }
