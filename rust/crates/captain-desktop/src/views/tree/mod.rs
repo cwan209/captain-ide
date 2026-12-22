@@ -2,6 +2,7 @@
 //! and home embed. Data, layout maths and navigation are platform-free; the GPUI view joins later.
 
 pub mod camera;
+pub mod flow;
 pub mod items;
 pub mod layout;
 pub mod model;
