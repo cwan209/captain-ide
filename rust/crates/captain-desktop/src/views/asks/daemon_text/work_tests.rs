@@ -100,6 +100,51 @@ fn the_cards_read_well() {
             ask(
                 "event",
                 None,
+                "Task t_1 \"Add login\" passed verification. There is no PR host, so Captain merges finished work into main itself, but /w/app has uncommitted changes, which Captain never touches. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. Commit or stash your changes, then run: git -C /w/app merge --no-edit captain/t_1",
+            ),
+            "\ngit -C /w/app merge --no-edit captain/t_1",
+            Next::OpenTask,
+        ),
+        (
+            ask(
+                "event",
+                None,
+                "Task t_1 \"Add login\" passed verification. There is no PR host, so Captain merges finished work into main itself, but /w/app has files that are not in git and that this work also adds: notes.txt, b.txt. Move them away first. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. Then run: git -C /w/app merge --no-edit captain/t_1",
+            ),
+            "notes.txt, b.txt",
+            Next::OpenTask,
+        ),
+        (
+            ask(
+                "event",
+                None,
+                "Task t_1 \"Add login\" passed verification. There is no PR host, so Captain merges finished work into main itself, but it changes the same lines as other work that landed there first: conflicts in src/a.rs, b.rs. An agent already tried to fix it 3 time(s). Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. Reopen the task and say which side to keep, or merge it yourself: git -C /w/app merge --no-edit captain/t_1",
+            ),
+            "\n- src/a.rs\n- b.rs\n",
+            Next::OpenTask,
+        ),
+        (
+            ask(
+                "event",
+                None,
+                "Task t_1 \"Add login\" passed verification. There is no PR host, so Captain merges finished work into main itself, but together with the other work that landed there first, `make test` fails. An agent already tried to fix it 3 time(s). Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. Reopen the task and say what to do. The command said:\n2 tests failed: the light is on fire",
+            ),
+            "```\n2 tests failed: the light is on fire\n```",
+            Next::OpenTask,
+        ),
+        (
+            ask(
+                "event",
+                None,
+                "Task t_1 \"Add login\" passed verification. There is no PR host, so Captain merges finished work into main itself, but main kept getting new commits while Captain was merging. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. To merge it: git -C /w/app merge --no-edit captain/t_1",
+            ),
+            "\ngit -C /w/app merge --no-edit captain/t_1",
+            Next::OpenTask,
+        ),
+        (
+            ask(
+                "event",
+                None,
                 "PR acme/app#7 of task t_1 was closed without merging; the task is blocked.\nhttps://github.com/acme/app/pull/7",
             ),
             "https://github.com/acme/app/pull/7",
@@ -127,7 +172,20 @@ fn the_daemon_still_writes_every_marker() {
         ("verify/service/recovery.rs", &[CUT_SHORT, CUT_SHORT_WHY]),
         ("trials/carry_on.rs", &[PICK, PICK_END]),
         ("git/ship.rs", &[PASSED, PUSH, " to origin: ", NO_PR]),
-        ("git/land.rs", &[NO_HOST]),
+        (
+            "git/land.rs",
+            &[
+                NO_HOST,
+                "has uncommitted changes",
+                "is on ",
+                ALSO_ADDS,
+                KEPT.trim(),
+            ],
+        ),
+        (
+            "git/ship/landing.rs",
+            &[SAME_LINES, TOGETHER, "` fails.", AGENT_TRIED, OUTPUT.trim()],
+        ),
         ("subscriptions/pr_links.rs", &[PR_CLOSED]),
     ]);
 }
