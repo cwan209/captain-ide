@@ -13,6 +13,7 @@ use super::{empty_text, message};
 use crate::app::nav;
 use crate::app::routes::Route;
 use crate::t;
+use crate::ui::kept;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::ui::typing::sends;
@@ -29,7 +30,7 @@ pub struct NewTaskPage {
     plan: bool,
     /// Submitted with nothing written.
     empty: bool,
-    _subs: [Subscription; 2],
+    _subs: [Subscription; 3],
 }
 
 impl NewTaskPage {
@@ -64,11 +65,12 @@ impl NewTaskPage {
                 _ => {}
             },
         );
+        let kept = kept::keep("new-task".to_owned(), &description, window, cx);
         Self {
             description,
             plan: true,
             empty: false,
-            _subs: [sub, back],
+            _subs: [sub, back, kept],
         }
     }
 

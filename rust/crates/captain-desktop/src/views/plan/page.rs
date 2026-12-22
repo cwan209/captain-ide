@@ -29,6 +29,7 @@ use crate::store::Store;
 use crate::store::live::Reply;
 use crate::t;
 use crate::ui::diagram::with_diagrams;
+use crate::ui::kept;
 use crate::ui::menu::{Menu, MenuExt as _};
 use crate::ui::tone::Tone;
 use crate::ui::typing::sends;
@@ -83,6 +84,7 @@ pub struct PlanPage {
     _enter: Subscription,
     _pop_enter: Subscription,
     _table: Subscription,
+    _kept: [Subscription; 2],
 }
 
 impl std::fmt::Debug for PlanPage {
@@ -122,7 +124,12 @@ impl PlanPage {
                 }
             },
         );
-        let table = cx.new(|cx| TaskTable::new(window, cx));
+        let task = task.into();
+        let kept = [
+            kept::keep(format!("plan {task} box"), &draft, window, cx),
+            kept::keep(format!("plan {task} comment"), &pop_input, window, cx),
+        ];
+        let table = cx.new(|cx| TaskTable::new(&task, window, cx));
         let on_table = cx.subscribe_in(
             &table,
             window,
@@ -140,7 +147,6 @@ impl PlanPage {
                 TableEvent::Comment(id) => p.start(Draft::Node(id.clone()), window, cx),
             },
         );
-        let task = task.into();
         let mut page = Self {
             asks: cx.new(|cx| Cards::of_plan(task.clone(), cx)),
             task,
@@ -172,6 +178,7 @@ impl PlanPage {
             _enter: enter,
             _pop_enter: pop_enter,
             _table: on_table,
+            _kept: kept,
         };
         page.sync(cx);
         page

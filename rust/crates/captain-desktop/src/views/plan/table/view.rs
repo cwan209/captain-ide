@@ -17,6 +17,7 @@ use super::super::edits::split;
 use super::ops::{Edit, add_after, add_line, add_top, edit_line, rename};
 use super::rows::{TaskRow, rows};
 use crate::t;
+use crate::ui::kept;
 use crate::ui::tone::Tone;
 use crate::ui::typing::sends;
 
@@ -83,6 +84,7 @@ pub struct TaskTable {
     /// 12/21: a tall menu shifted to fit the window looked like it belonged to another row).
     pub(in crate::views::plan) menu_row: Option<String>,
     _subs: Vec<Subscription>,
+    _kept: Subscription,
 }
 
 impl EventEmitter<TableEvent> for TaskTable {}
@@ -97,7 +99,7 @@ impl std::fmt::Debug for TaskTable {
 }
 
 impl TaskTable {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(plan: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let editor = cx.new(|cx| InputState::new(window, cx));
         let add = cx.new(|cx| {
             InputState::new(window, cx).placeholder(t!(
@@ -122,6 +124,7 @@ impl TaskTable {
                 }
             }),
         ];
+        let kept = kept::keep(format!("plan {plan} new task"), &add, window, cx);
         Self {
             data: PlanData::default(),
             rows: Vec::new(),
@@ -131,6 +134,7 @@ impl TaskTable {
             add,
             menu_row: None,
             _subs: subs,
+            _kept: kept,
         }
     }
 

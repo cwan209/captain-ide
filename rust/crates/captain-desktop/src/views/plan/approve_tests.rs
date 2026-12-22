@@ -309,3 +309,36 @@ fn words_that_were_not_sent_stay_in_the_box(cx: &mut TestAppContext) {
     assert_eq!(calls(cx, &p.store, "ask.answer").len(), 2, "sent again");
     assert_eq!(p.approved(cx), 0);
 }
+
+/// The page built again (a language switch) gives the words back, and they still hold approval.
+#[gpui_kit::test]
+fn unsent_words_survive_the_page_being_built_again(cx: &mut TestAppContext) {
+    let p = Page::new(cx);
+    p.open_comment(cx);
+    p.window(cx, |w, cx| w.input("五次吧", cx));
+    p.window(cx, |w, cx| w.click("table-add", cx));
+    p.window(cx, |w, cx| w.input("写文档", cx));
+    let view = p
+        .handle
+        .update(cx, |root, window, cx| {
+            let view = cx.new(|cx| PlanPage::new("t_0001", window, cx));
+            *root = Root::new(view.clone(), window, cx);
+            view
+        })
+        .unwrap();
+    let p = Page { view, ..p };
+    cx.run_until_parked();
+    cx.update(|cx| p.view.update(cx, |v, cx| v.show(plan(), cx)));
+    cx.run_until_parked();
+    p.leave_box(cx);
+    p.press(cx, SEND);
+    assert_eq!(p.approved(cx), 0);
+    assert!(p.notice(cx).contains("评论框"), "{}", p.notice(cx));
+    p.window(cx, |w, _| {
+        assert_eq!(w.find("table-add").value(), Some("写文档"));
+    });
+    p.open_comment(cx);
+    p.press(cx, "enter");
+    let add = calls(cx, &p.store, "comment.add");
+    assert_eq!(add[0].params["body"], "五次吧");
+}

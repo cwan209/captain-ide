@@ -138,8 +138,11 @@ impl PlanPage {
             if !self.pop_gives_way(window, cx) {
                 return false;
             }
-            self.pop_input
-                .update(cx, |s, cx| s.set_value("", window, cx));
+            // Words left from before the page was built again (`ui::kept`) go to this box.
+            if self.pop.is_some() {
+                self.pop_input
+                    .update(cx, |s, cx| s.set_value("", window, cx));
+            }
         }
         self.pop = Some(pop);
         self.pop_seen = 0;

@@ -165,7 +165,9 @@ impl TaskPage {
             let on_send: OnSend = Box::new(move |text, window, cx| {
                 let _ = page.update(cx, |p, cx| p.send_input(text, false, window, cx));
             });
-            TermInput::new(agent_hint(), on_send, window, cx)
+            let mut input = TermInput::new(agent_hint(), on_send, window, cx);
+            input.keep(format!("task {id}"), window, cx);
+            input
         });
         let subs = vec![
             cx.subscribe(&store, |this, _, _: &Changed, cx| this.data_changed(cx)),

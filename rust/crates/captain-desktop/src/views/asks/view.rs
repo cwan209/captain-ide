@@ -21,6 +21,7 @@ use super::texts::Texts;
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
+use crate::ui::kept;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::ui::typing::sends;
@@ -38,7 +39,7 @@ struct Typing {
     state: Entity<InputState>,
     /// Sent and not answered yet: the box stays until it went through.
     sending: bool,
-    _sub: Subscription,
+    _subs: [Subscription; 2],
 }
 
 #[allow(missing_debug_implementations)] // holds entities
@@ -64,6 +65,11 @@ pub struct Cards {
     unfolded: HashSet<String>,
     texts: Texts,
     _subs: Vec<Subscription>,
+}
+
+/// The name a card's written words are kept under.
+fn kept_as(ask_id: &str, kind: TextKind) -> String {
+    format!("ask {ask_id} {kind:?}")
 }
 
 impl Cards {
@@ -175,6 +181,11 @@ impl Cards {
     }
 
     fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // The box says Esc cancels; nothing listened (12/22).
+        if ev.keystroke.key == "escape" && self.typing_shown(cx).is_some() {
+            cx.stop_propagation();
+            return self.cancel(cx);
+        }
         let m = &ev.keystroke.modifiers;
         if m.control || m.alt || m.platform || m.function || self.typing_shown(cx).is_some() {
             return;
@@ -275,7 +286,7 @@ impl Cards {
                     // Refused or not connected: the words stay to be sent again (12/22).
                     t.sending = false;
                     if reply.is_ok() {
-                        this.typing = None;
+                        this.close_box(cx);
                     }
                 }
                 if reply.is_ok()
@@ -352,13 +363,14 @@ impl Cards {
                 }
             },
         );
+        let kept = kept::keep(kept_as(ask_id, kind), &state, window, cx);
         window.focus(&state.read(cx).focus_handle(cx), cx);
         self.typing = Some(Typing {
             ask_id: ask_id.to_owned(),
             kind,
             state,
             sending: false,
-            _sub: sub,
+            _subs: [sub, kept],
         });
         cx.notify();
     }
@@ -374,7 +386,7 @@ impl Cards {
                 let ask = t.ask_id.clone();
                 self.send(send, None, Some(ask), cx);
             }
-            None => self.typing = None,
+            None => self.close_box(cx),
         }
         cx.notify();
     }
@@ -397,8 +409,15 @@ impl Cards {
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
-        self.typing = None;
+        self.close_box(cx);
         cx.notify();
+    }
+
+    /// Closes the box with its words sent or dropped.
+    fn close_box(&mut self, cx: &mut Context<Self>) {
+        if let Some(t) = self.typing.take() {
+            kept::forget(&kept_as(&t.ask_id, t.kind), cx);
+        }
     }
 
     /// One of a card's buttons; its key shows on hover, not in the label (Luke 12/21). Not while
