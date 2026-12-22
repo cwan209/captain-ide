@@ -22,7 +22,8 @@ git fetch -q origin main
 git checkout -q --detach origin/main
 corepack pnpm install --frozen-lockfile --silent
 # The two builds (the release tarball and the app's driver build) take 7 GB (12/23), and this Mac's
-# owner needs 15 free.
+# owner needs 15 free. The Mac check keeps a build around; it goes first.
+node scripts/mac/kept-build.ts 23
 free_gb=$(($(df -Pk "$HOME" | awk 'NR == 2 { print $4 }') / 1000000))
 if [ "$free_gb" -lt 23 ]; then
   echo "smoke: only $free_gb GB free, 23 needed" >&2
