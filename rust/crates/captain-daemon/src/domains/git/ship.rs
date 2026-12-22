@@ -35,6 +35,7 @@ use units::Base;
 mod landing;
 mod open_pr;
 mod stack;
+mod unfinished;
 mod units;
 
 static PR_URL: LazyLock<Option<Regex>> =
@@ -62,7 +63,8 @@ pub struct ShipTrees {
     in_flight: Mutex<HashSet<String>>,
     /// One landing at a time per repository (`landing.rs`).
     landing: Locks,
-    /// Landings under way, for the next daemon to finish.
+    /// Tasks being pushed, opened as a PR or landed, for the next daemon to finish
+    /// (`unfinished.rs`).
     saved: InFlightFile,
     sub: Mutex<Option<Subscription>>,
 }
@@ -101,7 +103,8 @@ impl ShipTrees {
         })
     }
 
-    pub async fn ship(&self, root_id: &str) -> Result<Option<String>, CaptainError> {
+    /// What of a finished task has to go out, and how; `None` when nothing does.
+    fn due(&self, root_id: &str) -> Result<Option<(Task, String, PullRequestMode)>, CaptainError> {
         let mut mode = auto_pr(&self.rt.config);
         let task = self.store.query(|c| c.task_get(root_id))?.task.task;
         let unit = self.worktrees.is_pr_unit(&task)?;
@@ -123,7 +126,12 @@ impl ShipTrees {
         if !passed {
             return Ok(None);
         }
-        let Some(rec) = self.store.query(|c| c.worktree_for_task(root_id))? else {
+        let rec = self.store.query(|c| c.worktree_for_task(root_id))?;
+        Ok(rec.map(|r| (task, r.repo, mode)))
+    }
+
+    pub async fn ship(&self, root_id: &str) -> Result<Option<String>, CaptainError> {
+        let Some((task, repo, mode)) = self.due(root_id)? else {
             return Ok(None);
         };
         if !self
@@ -134,7 +142,18 @@ impl ShipTrees {
         {
             return Ok(None);
         }
-        let out = self.send(&task, &rec.repo, mode).await;
+        // Before the first push: from here on the next daemon finishes what this one can't.
+        self.begun(&task.id);
+        let out = self.send(&task, &repo, mode).await;
+        // A failure nobody hears of would leave the task done and its work on its branch. When not
+        // even the card can be written (the daemon is stopping), the next daemon tries again.
+        let told = match &out {
+            Ok(_) => true,
+            Err(e) => self.failed(&task, &e.body.message).is_ok(),
+        };
+        if told {
+            self.saved.forget(&task.id);
+        }
         self.in_flight
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -152,6 +171,9 @@ impl ShipTrees {
         let branch = branch_of(&task.id);
         let base = &self.worktrees.default_branch(repo_p).await;
         if !self.has_commits(repo_p, &branch, base).await {
+            if self.finish_landed(task, repo_p, &branch, base).await? {
+                return Ok(None);
+            }
             self.note(
                 &task.id,
                 format!("Nothing to open a PR for: {branch} has no commits beyond {base}."),
@@ -257,7 +279,15 @@ impl ShipTrees {
             body: &body,
             draft: mode == PullRequestMode::Draft,
         };
-        let url = match self.create_pr(repo_p, &new).await {
+        let mut created = self.create_pr(repo_p, &new).await;
+        // The `gh` of a daemon that was killed runs on, and can open the PR between the look above
+        // and here; one that timed out may have opened it too.
+        if created.is_err()
+            && let Some(url) = self.pr_of(repo_p, branch, "open").await
+        {
+            created = Ok(url);
+        }
+        let url = match created {
             Ok(url) => url,
             Err(why) => {
                 // An origin on this disk (a test setup, a bare repo) has no PRs: an ask about gh was
@@ -357,8 +387,8 @@ impl ShipTrees {
         Ok(())
     }
 
+    /// The card first: of the two, it is the one a stop in between must not lose.
     fn ask(&self, task: &Task, text: &str) -> Result<(), CaptainError> {
-        self.note(&task.id, text.to_owned())?;
         let p = CreateAskParams {
             options: Vec::new(),
             kind: Some(AskKind::Event),
@@ -374,7 +404,7 @@ impl ShipTrees {
         };
         self.store
             .command_as("system", |c, ctx| c.ask_create(ctx, &p))?;
-        Ok(())
+        self.note(&task.id, text.to_owned())
     }
 
     fn on_committed(self: &Arc<Self>, batch: &Committed) {
@@ -394,6 +424,12 @@ impl ShipTrees {
         }
         let me = Arc::clone(self);
         tokio::spawn(async move {
+            // All of them first: shipping one can take minutes, and the others wait for it.
+            for id in &done {
+                if matches!(me.due(id), Ok(Some(_))) {
+                    me.begun(id);
+                }
+            }
             for id in done {
                 if let Err(e) = super::outputs::record(&me.store, &me.worktrees, &id) {
                     tracing::warn!(task = id, error = %e, "could not list what a task made");
@@ -424,10 +460,10 @@ impl Domain for ShipTrees {
         let me = Arc::clone(&self);
         let sub = self.rt.bus.on(move |c: &Committed| me.on_committed(c));
         *self.sub.lock().unwrap_or_else(PoisonError::into_inner) = Some(sub);
-        let pending = self.saved.load();
-        if !pending.is_empty() {
-            tokio::spawn(Arc::clone(&self).finish_landings(pending.into_keys().collect()));
-        }
+        let pending = self.saved.load().into_keys().collect();
+        // Read now: what finishes from here on is this daemon's own work.
+        let done = self.finished_before(&pending);
+        tokio::spawn(Arc::clone(&self).finish_shipping(pending, done));
         Box::pin(async { Ok(()) })
     }
 

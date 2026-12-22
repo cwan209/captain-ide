@@ -51,7 +51,7 @@ pub(super) fn by_hand(repo: &Path, branch: &str) -> String {
     format!("{} merge --no-edit {branch}", git_in(repo))
 }
 
-fn git_in(repo: &Path) -> String {
+pub(super) fn git_in(repo: &Path) -> String {
     let path = repo.display().to_string();
     let plain = |c: char| c.is_alphanumeric() || "/._-+@".contains(c);
     if path.chars().all(plain) {
@@ -170,11 +170,26 @@ pub async fn land(
         ));
     }
     let now = run(vec!["rev-parse".into(), "HEAD".into()]).await;
+    let now = now.stdout.trim().to_owned();
+    let note = published(worktrees, repo, branch, base, &prev, &now).await;
+    Landing::Merged(note, now)
+}
+
+/// Once `base` moved from `prev` to `now`: brings an origin on this disk along, and says what was
+/// done.
+pub(super) async fn published(
+    worktrees: &Worktrees,
+    repo: &Path,
+    branch: &str,
+    base: &str,
+    prev: &str,
+    now: &str,
+) -> String {
     let mut note = format!(
         "No PR host: merged {branch} into {base} by fast-forward, {} → {}. Previous {base} was \
          {prev}; to undo: git -C {} reset --keep {prev}",
-        short(&prev),
-        short(now.stdout.trim()),
+        short(prev),
+        short(now),
         repo.display()
     );
     if worktrees.local_origin_dir(repo).await.is_some() {
@@ -183,7 +198,7 @@ pub async fn land(
             &["push", "origin", &format!("{base}:{base}")],
             &GitOptions {
                 network: true,
-                ..opts.clone()
+                ..worktrees.git_options(repo)
             },
         ))
         .await;
@@ -197,7 +212,7 @@ pub async fn land(
             );
         }
     }
-    Landing::Merged(note, now.stdout.trim().to_owned())
+    note
 }
 
 fn short(sha: &str) -> &str {
