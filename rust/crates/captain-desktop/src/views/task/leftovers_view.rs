@@ -49,7 +49,7 @@ pub fn open(left: Vec<Left>, call: &Call, send: Send, window: &mut Window, cx: &
                 move |_, window, cx| {
                     window.close_dialog(cx);
                     let id = id.clone();
-                    nav::go(
+                    nav::look(
                         Route::Task {
                             id,
                             tab: TaskTab::Code,

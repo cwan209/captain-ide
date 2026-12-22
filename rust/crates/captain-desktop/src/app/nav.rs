@@ -38,6 +38,12 @@ impl Nav {
         }
     }
 
+    /// Goes to `to`, and tells its page to look again when it is open already.
+    pub fn look(&mut self, to: Route, cx: &mut Context<Self>) {
+        self.history.go(to);
+        self.moved(cx);
+    }
+
     pub fn back(&mut self, cx: &mut Context<Self>) {
         if self.history.back() {
             self.moved(cx);
@@ -101,4 +107,9 @@ pub fn navigator(cx: &App) -> Entity<Nav> {
 
 pub fn go(to: Route, cx: &mut App) {
     navigator(cx).update(cx, |n, cx| n.go(to, cx));
+}
+
+/// [`Nav::look`] on the app's navigator.
+pub fn look(to: Route, cx: &mut App) {
+    navigator(cx).update(cx, |n, cx| n.look(to, cx));
 }

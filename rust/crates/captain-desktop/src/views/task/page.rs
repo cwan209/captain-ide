@@ -213,6 +213,10 @@ impl TaskPage {
         match route {
             Route::Task { id, tab } if *id == self.opened => {
                 self.tab = *tab;
+                // Files change without any event; someone who opens the tab wants today's list.
+                if let (TaskTab::Code, Some(code)) = (*tab, &self.tabs.code) {
+                    code.update(cx, |c, cx| c.refresh(true, cx));
+                }
                 if std::mem::take(&mut self.away) {
                     // Its tree may have been archived while another page was up.
                     self.data_changed(cx);
