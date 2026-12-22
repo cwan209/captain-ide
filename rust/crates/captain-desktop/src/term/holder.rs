@@ -1,6 +1,6 @@
 //! Who holds an agent's terminal. The daemon passes keys to an agent's pty only while the run is
 //! taken over (TECH_DESIGN §6.2), so a pane takes the run over at the person's first key and hands
-//! it back when they leave the pane, the same rule as the TUI's follow pane. Without this every key
+//! it back when they leave the pane. Without this every key
 //! typed into a worker's pane was silently dropped (Mac mini, 12/20).
 //!
 //! The daemon can also hand a run back by itself (a dialog it was taken over for got answered, or

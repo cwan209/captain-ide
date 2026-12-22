@@ -1,6 +1,6 @@
 //! `Route::Archive`: archived main tasks with their trees. 恢复 brings one back; 删除 first asks
-//! the daemon what a delete would take (dry run), shows it, and only the second press on the same
-//! task deletes for good; uncommitted files are then named and asked about in a dialog. The list
+//! the daemon what a delete would take (dry run), shows it under the row, and only the button
+//! there deletes for good; uncommitted files are then named and asked about in a dialog. The list
 //! is fetched with `task.tree --includeArchived` (the store's cache leaves archived tasks out) and
 //! refetched when the store sees task events.
 
@@ -10,8 +10,8 @@ use captain_client::CallOptions;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, App, Context, SharedString, Subscription, TestSupportExt as _, WeakEntity, Window,
-    div, px,
+    AnyView, App, ClickEvent, Context, FontWeight, SharedString, Subscription, TestSupportExt as _,
+    WeakEntity, Window, div, px,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -19,10 +19,11 @@ use serde_json::{Value, json};
 use super::model::{Act, Archive, entries};
 use crate::app::nav;
 use crate::app::routes::Route;
+use crate::app::strip;
 use crate::store::Changed;
 use crate::store::model::Node;
-use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::ui::{motion, parts};
 use crate::views::call::failed;
 use crate::views::problem::was_offline;
 use crate::views::task::forms_view::Send;
@@ -33,6 +34,8 @@ use crate::{t, tf};
 
 pub struct ArchivePage {
     state: Archive,
+    /// The last question asked, still drawn while it folds away.
+    asked: Option<(String, String)>,
     loaded: bool,
     _follow: Subscription,
 }
@@ -56,13 +59,14 @@ impl ArchivePage {
         // Archived elsewhere (sidebar, Captain, the tree menu): keep the list current.
         let follow = cx.subscribe(&store, |p, store, _: &Changed, cx| {
             if store.read(cx).data().connected {
-                p.state.notice.take_if(|(text, _)| was_offline(text));
+                p.state.notice.take_if(|text| was_offline(text));
             }
             Self::load(cx);
         });
         Self::load(cx);
         Self {
             state: Archive::default(),
+            asked: None,
             loaded: false,
             _follow: follow,
         }
@@ -85,7 +89,7 @@ impl ArchivePage {
                 match res {
                     Ok(v) => p.state.set(entries(&parse(&v))),
                     Err(e) => {
-                        p.state.notice = Some((failed(t!("读归档", "Loading archive"), &e), true));
+                        p.state.notice = Some(failed(t!("读归档", "Loading archive"), &e));
                     }
                 }
                 cx.notify();
@@ -146,12 +150,19 @@ impl ArchivePage {
                 // why this one did (Mac mini: "Loading archive failed" after a restore).
                 let reload = res.is_ok() && !matches!(act, Act::Preview(_));
                 match (&act, res) {
-                    (Act::Preview(id), Ok(v)) => p.state.armed_with(id, &v),
-                    (_, Ok(_)) => p.state.notice = Some((ok, false)),
-                    (Act::Restore(_), Err(e)) => {
-                        p.state.notice = Some((failed(t!("恢复", "Restore"), &e), true));
+                    (Act::Preview(id), Ok(v)) => {
+                        p.state.armed_with(id, &v);
+                        p.asked.clone_from(&p.state.armed);
                     }
-                    (_, Err(e)) => p.state.notice = Some((failed(t!("删除", "Delete"), &e), true)),
+                    (Act::Restore(id), Ok(_)) => {
+                        let id = id.clone();
+                        strip::done(ok, move |cx| archive_again(&id, cx), cx);
+                    }
+                    (_, Ok(_)) => strip::say(ok, cx),
+                    (Act::Restore(_), Err(e)) => {
+                        p.state.notice = Some(failed(t!("恢复", "Restore"), &e));
+                    }
+                    (_, Err(e)) => p.state.notice = Some(failed(t!("删除", "Delete"), &e)),
                 }
                 if reload {
                     Self::load(cx);
@@ -172,31 +183,52 @@ impl ArchivePage {
         leftovers_view::open(left, &call, discard, window, cx);
     }
 
-    fn entry(&self, i: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn entry(
+        &self,
+        i: usize,
+        now: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let e = &self.state.entries[i];
         let id = e.root.id.clone();
-        let armed = self
-            .state
-            .armed
-            .as_ref()
-            .filter(|(a, _)| *a == id)
-            .map(|(_, s)| s.clone());
-        let muted = Tone::Muted.hsla(cx);
+        let open = self.state.armed.as_ref().is_some_and(|(a, _)| *a == id);
+        let asked = self.asked.as_ref().filter(|(a, _)| *a == id);
+        let question = asked.map(|(_, sum)| Self::question(&id, sum, cx).into_any_element());
+        let question = question.map(|q| {
+            let fold = SharedString::from(format!("archive-fold-{id}"));
+            motion::fold(fold, open, window, cx, move |_, _| q)
+        });
         let (rid, did) = (id.clone(), id.clone());
         v_flex()
             .id(SharedString::from(format!("archived-{id}")))
             .test_support()
             .aria_label(SharedString::from(e.root.title.clone()))
-            .gap_1()
-            .p_3()
-            .rounded(px(6.))
-            .border_1()
+            .border_t_1()
             .border_color(Tone::Border.hsla(cx))
-            .bg(Tone::Surface.hsla(cx))
             .child(
                 h_flex()
-                    .gap_2()
-                    .child(div().flex_1().child(e.root.title.clone()))
+                    .py_3()
+                    .gap_3()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(e.root.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("archived-meta-{id}")))
+                                    .test_support()
+                                    .aria_label(SharedString::from(e.meta(now)))
+                                    .text_sm()
+                                    .text_color(Tone::Muted.hsla(cx))
+                                    .child(e.meta(now)),
+                            ),
+                    )
                     .child(
                         parts::secondary(
                             SharedString::from(format!("restore-{id}")),
@@ -211,41 +243,80 @@ impl ArchivePage {
                     .child(
                         parts::secondary(
                             SharedString::from(format!("delete-{id}")),
-                            if armed.is_some() {
-                                t!("确认彻底删除", "Confirm delete for good")
-                            } else {
-                                t!("删除", "Delete")
-                            },
+                            t!("删除", "Delete"),
                             cx,
                         )
-                        .on_click(cx.listener(move |p, _, window, cx| {
-                            let act = p.state.delete(&did);
-                            p.act(act, window, cx);
-                        })),
+                        .on_click(cx.listener(
+                            move |p, ev: &ClickEvent, window, cx| {
+                                // The rest of a double click must not take the question back.
+                                if ev.click_count() > 1 {
+                                    return;
+                                }
+                                if let Some(act) = p.state.ask(&did) {
+                                    p.act(act, window, cx);
+                                }
+                                cx.notify();
+                            },
+                        )),
                     ),
             )
-            .children(e.kids.iter().map(|(depth, k)| {
-                #[allow(clippy::cast_precision_loss)] // depths are tiny.
-                let indent = *depth as f32 * 16.;
-                div()
-                    .pl(px(indent))
-                    .text_sm()
-                    .text_color(muted)
-                    .child(format!("└ {}", k.title))
-            }))
-            .children(armed.map(|s| {
-                div()
-                    .id(SharedString::from(format!("armed-{id}")))
-                    .test_support()
-                    .aria_label(SharedString::from(s.clone()))
-                    .text_sm()
-                    .text_color(Tone::NeedsYou.hsla(cx))
-                    .child(tf!(
-                        "{s}。按“确认彻底删除”继续，删了不能恢复",
-                        "{s}. Press “Confirm delete for good” to go on; this cannot be undone"
-                    ))
-            }))
+            .children(question)
     }
+
+    /// What a delete would take, under its own row; the way back comes first. Its buttons stay
+    /// left, clear of the rows' own: when a question above folds shut the list moves up, and the
+    /// second press on a row's delete must not land on this one (Y27).
+    fn question(id: &str, sum: &str, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let text = tf!("{sum}。删了不能恢复。", "{sum}. This cannot be undone.");
+        let card = v_flex()
+            .id(SharedString::from(format!("armed-{id}")))
+            .test_support()
+            .aria_label(SharedString::from(text.clone()))
+            .w_full()
+            .px_3()
+            .py_2()
+            .gap_2()
+            .rounded_lg()
+            .bg(Tone::Surface.hsla(cx))
+            .child(text)
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        parts::secondary("delete-keep", t!("不删了", "Keep it"), cx).on_click(
+                            cx.listener(|p, _, _, cx| {
+                                p.state.armed = None;
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(
+                        parts::primary("delete-confirm", t!("彻底删除", "Delete for good"))
+                            .on_click(cx.listener(|p, _, window, cx| {
+                                if let Some(act) = p.state.confirm() {
+                                    p.act(act, window, cx);
+                                }
+                            })),
+                    ),
+            );
+        // Padding, not a margin: the fold measures this box, and a margin would be cut off.
+        div().w_full().pb_3().child(card)
+    }
+}
+
+/// 撤销 after a restore, with what the sidebar's archive sends. The page follows the store's event.
+fn archive_again(id: &str, cx: &mut App) {
+    let params = json!({"id": id, "stopRuns": true});
+    let store = nav::store(cx);
+    let sent = store
+        .read(cx)
+        .call("task.archive", &params, &CallOptions::default(), cx);
+    cx.spawn(async move |cx| {
+        if let Err(e) = sent.await {
+            cx.update(|cx| strip::failed(failed(t!("归档", "Archive"), &e), cx));
+        }
+    })
+    .detach();
 }
 
 fn parse(v: &Value) -> Vec<Node> {
@@ -258,16 +329,19 @@ fn parse(v: &Value) -> Vec<Node> {
 }
 
 impl Render for ArchivePage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = jiff::Timestamp::now().as_second();
         let list: Vec<_> = (0..self.state.entries.len())
-            .map(|i| self.entry(i, cx).into_any_element())
+            .map(|i| self.entry(i, now, window, cx).into_any_element())
             .collect();
         let empty = (self.loaded && list.is_empty()).then(|| {
             div()
+                .py_8()
+                .text_center()
                 .text_color(Tone::Muted.hsla(cx))
                 .child(t!("没有归档的任务", "No archived tasks"))
         });
-        let notice = self.state.notice.clone().map(|(text, error)| {
+        let notice = self.state.notice.clone().map(|text| {
             parts::closable(
                 "archive-notice",
                 div()
@@ -275,9 +349,9 @@ impl Render for ArchivePage {
                     .test_support()
                     .aria_label(SharedString::from(text.clone()))
                     .text_sm()
-                    .text_color(if error { Tone::Caution } else { Tone::Muted }.hsla(cx))
+                    .text_color(Tone::Caution.hsla(cx))
                     .child(text),
-                error,
+                true,
                 cx.listener(|this, _, _, cx| {
                     this.state.notice = None;
                     cx.notify();
@@ -285,19 +359,27 @@ impl Render for ArchivePage {
                 cx,
             )
         });
-        v_flex()
+        div()
             .id("archive")
             .size_full()
             .overflow_y_scroll()
-            .p_4()
-            .gap_3()
-            .child(div().text_lg().child(if self.loaded {
-                tf!("已归档（{}）", "Archived ({})", self.state.entries.len())
-            } else {
-                t!("已归档", "Archived").to_owned()
-            }))
-            .children(notice)
-            .children(empty)
-            .children(list)
+            .p_6()
+            .text_color(Tone::Text.hsla(cx))
+            .child(
+                v_flex()
+                    .w_full()
+                    .max_w(px(820.))
+                    .mx_auto()
+                    .child(
+                        div()
+                            .pb_3()
+                            .text_xl()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(t!("归档", "Archive")),
+                    )
+                    .children(notice.map(|n| div().pb_3().child(n)))
+                    .children(empty)
+                    .children(list),
+            )
     }
 }

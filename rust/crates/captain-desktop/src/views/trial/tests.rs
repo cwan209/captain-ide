@@ -115,16 +115,15 @@ fn list_and_stats() {
 }
 
 #[test]
-fn a_summary_is_one_plain_line() {
-    use super::labels::summary_line;
-    assert_eq!(summary_line("  \n"), None);
-    assert_eq!(summary_line("all 8 pass").as_deref(), Some("all 8 pass"));
+fn a_report_is_a_few_plain_lines() {
+    use super::labels::report_lines;
+    assert!(report_lines("  \n", 3).is_empty());
     assert_eq!(
-        summary_line("\u{1b}[31mFAIL\u{1b}[0m test_empty\nmore output").as_deref(),
-        Some("FAIL test_empty…")
+        report_lines("\u{1b}[31mFAIL\u{1b}[0m test_empty\n\nmore\nand more", 2),
+        ["FAIL test_empty", "more…"]
     );
     let long = "x".repeat(200);
-    assert_eq!(summary_line(&long).map(|s| s.chars().count()), Some(121));
+    assert_eq!(report_lines(&long, 3)[0].chars().count(), 121);
 }
 
 #[test]

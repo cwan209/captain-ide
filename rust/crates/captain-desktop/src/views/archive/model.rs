@@ -1,9 +1,10 @@
-//! The archive page's data and its delete flow, as the TUI's `archived.rs` has them: a delete is
-//! a dry run first (what would go), then a second, explicit confirm. Any other action disarms it.
+//! The archive page's data and its delete flow: a delete is
+//! a dry run first (what would go), then an explicit confirm. Any other action takes it back.
 
 use serde_json::Value;
 
-use crate::store::model::Node;
+use crate::store::model::{Node, unix_seconds, usd};
+use crate::views::captain::chat::stamp;
 use crate::{t, tf};
 
 /// An archived main task: the root and its subtree, depth-first.
@@ -51,6 +52,26 @@ fn under<'a>(nodes: &'a [Node], id: &'a str) -> impl Iterator<Item = &'a Node> {
         .filter(move |n| n.parent_id.as_deref() == Some(id))
 }
 
+impl Entry {
+    /// `12月20日 09:02 · 3 个任务 · $0.41`: when it was archived, how much work and what it cost.
+    #[must_use]
+    pub fn meta(&self, now: i64) -> String {
+        let at = self.root.archived_at.as_deref().and_then(unix_seconds);
+        let tasks = self.kids.len() + 1;
+        let s = if tasks == 1 { "" } else { "s" };
+        let b = &self.root.badges;
+        [
+            at.map(|at| stamp(at, now)),
+            Some(tf!("{tasks} 个任务", "{tasks} task{s}")),
+            (b.cost_usd > 0.).then(|| usd(b.cost_usd, b.cost_is_estimate)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ")
+    }
+}
+
 /// What the page asks the host to call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Act {
@@ -71,8 +92,8 @@ pub struct Archive {
     pub selected: Option<String>,
     /// Armed for deletion: root id and what the dry run said would go.
     pub armed: Option<(String, String)>,
-    /// The last result, and whether it was an error.
-    pub notice: Option<(String, bool)>,
+    /// Why the last thing asked for did not happen.
+    pub notice: Option<String>,
 }
 
 impl Archive {
@@ -93,23 +114,21 @@ impl Archive {
         Act::Restore(id.to_owned())
     }
 
-    /// The delete button (or `D`): the first press previews, a press on the same armed entry
-    /// deletes.
-    pub fn delete(&mut self, id: &str) -> Act {
+    /// The delete button: asks what would go, or takes the question back when it is open already.
+    pub fn ask(&mut self, id: &str) -> Option<Act> {
         match self.armed.take() {
-            Some((armed, _)) if armed == id => Act::Delete(id.to_owned()),
-            _ => Act::Preview(id.to_owned()),
+            Some((armed, _)) if armed == id => None,
+            _ => Some(Act::Preview(id.to_owned())),
         }
+    }
+
+    /// Delete for good: only what the open question named.
+    pub fn confirm(&mut self) -> Option<Act> {
+        self.armed.take().map(|(id, _)| Act::Delete(id))
     }
 
     pub fn armed_with(&mut self, id: &str, dry_run: &Value) {
         self.armed = Some((id.to_owned(), summary(dry_run)));
-    }
-
-    /// Esc: takes an armed delete back. Returns whether there was one, so Esc closes the page only
-    /// when nothing is armed (TUI #264).
-    pub fn disarm(&mut self) -> bool {
-        self.armed.take().is_some()
     }
 
     #[must_use]
