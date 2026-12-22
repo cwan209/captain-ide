@@ -63,6 +63,27 @@ pub fn at(text: &[char], i: usize) -> Option<(Range<usize>, Target)> {
     url_at(text, i).or_else(|| path_at(text, i))
 }
 
+/// The first path in `text` from character `from` on.
+#[must_use]
+pub fn next_path(text: &[char], from: usize) -> Option<(Range<usize>, PathRef)> {
+    let mut i = from;
+    while i < text.len() {
+        if is_delimiter(text[i]) {
+            i += 1;
+            continue;
+        }
+        let run = run_around(text, i, |c| !is_delimiter(c))?;
+        let hit = run.clone().find_map(|at| path_at(text, at));
+        if let Some((range, Target::File(mut refs))) = hit
+            && range.start >= from
+        {
+            return Some((range, refs.swap_remove(0)));
+        }
+        i = run.end;
+    }
+    None
+}
+
 fn url_at(text: &[char], i: usize) -> Option<(Range<usize>, Target)> {
     let run = run_around(text, i, |c| {
         c.is_ascii_graphic() && !matches!(c, '<' | '>' | '"' | '`' | '{' | '}' | '|' | '\\' | '^')

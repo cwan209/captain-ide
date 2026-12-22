@@ -10,6 +10,8 @@
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub use gui::{extensions, image_source};
 
+use super::path_links;
+
 /// Inline tags that mean the same in the panel as they read in the terminal.
 const TAGS: &[&str] = &[
     "b", "del", "em", "i", "ins", "kbd", "mark", "q", "s", "strong", "sub", "sup", "u",
@@ -31,7 +33,7 @@ pub fn has_image(text: &str) -> bool {
 }
 
 /// The message with every `<` that does not open an allowed tag or an autolink escaped, and
-/// `<mark>` colours mapped to [`MARKS`]. Code (fenced or in backticks) is left alone: tags are
+/// `<mark>` colours mapped to [`MARKS`], file paths made links (`path_links`). Code (fenced or in backticks) is left alone: tags are
 /// not read there.
 #[must_use]
 pub fn sanitize(text: &str) -> String {
@@ -89,9 +91,11 @@ fn is_callout_marker(line: &str) -> bool {
 }
 
 fn sanitize_line(line: &str, out: &mut String) {
+    let links = path_links::Line::new(line);
+    let at = |rest: &str| line.len() - rest.len();
     let mut rest = line;
     while let Some(ix) = rest.find(['`', '<']) {
-        out.push_str(&rest[..ix]);
+        links.prose(at(rest), &rest[..ix], out);
         rest = &rest[ix..];
         if rest.starts_with('`') {
             let ticks = rest.len() - rest.trim_start_matches('`').len();
@@ -101,7 +105,7 @@ fn sanitize_line(line: &str, out: &mut String) {
             let end = after
                 .find(close.as_str())
                 .map_or(ticks, |e| ticks + e + ticks);
-            out.push_str(&rest[..end]);
+            links.code(at(rest), &rest[..end], out);
             rest = &rest[end..];
             continue;
         }
@@ -114,7 +118,7 @@ fn sanitize_line(line: &str, out: &mut String) {
             rest = &rest[1..];
         }
     }
-    out.push_str(rest);
+    links.prose(at(rest), rest, out);
 }
 
 /// The tag as it goes to the parser, if it may: `<u>`, `</u>`, `<mark color="blue">`, an
