@@ -38,7 +38,11 @@ alacritty_terminal = "0.26.0"
 # The tree-sitter grammars colour the code tab and the diffs (file text and both diff sides); one per
 # language `views::code::tree::language` names. Each is a C build, so the list stays at common ones.
 [target.'cfg(any(target_os = "macos", captain_desktop_linux))'.dependencies]
+# test-support, in the shipped app too: `Window::render_to_image` is behind it, and that is how
+# 报告问题 takes the window's picture without asking for the screen. What else it adds is test
+# types and hooks that only a test platform reaches.
 gpui-kit = { version = "=1.0.0", features = [
+    "test-support",
     "tree-sitter-bash",
     "tree-sitter-c",
     "tree-sitter-cpp",

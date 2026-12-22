@@ -19,6 +19,7 @@ use crate::store::Store;
 use crate::term::pane::tell_cmd;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::views::problems::shelf;
 use crate::{t, tf};
 
 /// Page views kept alive for back/forward.
@@ -41,8 +42,10 @@ impl Frame {
     /// Needs `nav::install` to have run.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (store, nav) = (nav::store(cx), nav::navigator(cx));
+        let problems = shelf::shelf(cx);
         let subs = vec![
             cx.observe(&store, |_, _, cx| cx.notify()),
+            cx.observe(&problems, |_, _, cx| cx.notify()),
             cx.observe_in(&nav, window, |this, _, window, cx| this.show(window, cx)),
             cx.observe_global_in::<crate::ui::language::Switched>(window, |this, window, cx| {
                 this.rebuild(window, cx);
@@ -162,6 +165,7 @@ impl Frame {
                 }
             }));
         }
+        bar = bar.child(shelf::buttons(cx));
         if waiting > 0 {
             // Red only here: it is the one thing on the bar that waits on the person.
             let label = tf!("等你处理 {waiting}", "Needs you {waiting}");

@@ -71,6 +71,7 @@ mod pages {
         new_task(&mut cx, &mut run);
         connectors(&mut cx, &mut run);
         home(&mut cx, &mut run);
+        problems(&mut cx, &mut run);
 
         let failures = compare_all(&run.shots, &run.out);
         assert!(
@@ -132,6 +133,21 @@ mod pages {
         cx.advance_clock(std::time::Duration::from_millis(800));
         cx.run_until_parked();
         run.shot(cx, "h-05-new-task-tooltip");
+    }
+
+    /// 报告问题 with the real renderer taking the picture: the box, then the list.
+    fn problems(cx: &mut HeadlessAppContext, run: &mut Run) {
+        run.line(cx, "click id:captain-wide");
+        run.go(cx, Route::Home);
+        run.line(cx, "click id:report-problem");
+        run.line(cx, "type 右边的卡片看不出要我做什么");
+        // The box fades in on the clock.
+        cx.advance_clock(std::time::Duration::from_millis(800));
+        cx.run_until_parked();
+        run.shot(cx, "p-01-report-problem");
+        run.line(cx, "key enter");
+        run.line(cx, "click id:problem-count");
+        run.label(cx, "id:problem-0", "右边的卡片看不出要我做什么");
     }
 
     fn home_data() -> Data {
