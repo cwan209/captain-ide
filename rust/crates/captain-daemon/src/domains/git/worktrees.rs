@@ -668,6 +668,6 @@ pub use undo::{Kept, Undo};
 
 #[cfg(test)]
 #[allow(clippy::many_single_char_names)]
-mod tests;
+pub(super) mod tests;
 mod trials;
 mod undo;

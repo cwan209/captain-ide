@@ -4,6 +4,7 @@ use serde_json::json;
 
 use super::state::{is_sha, status_path};
 use super::*;
+use crate::runtime::Runtime;
 use crate::testkit::{commit_file, create, init_repo, runtime_at, set_intent, sh_git, store};
 
 #[test]
@@ -23,14 +24,15 @@ fn build_junk_is_only_caches() {
     }
 }
 
-pub(super) struct Fx {
-    pub(super) tmp: tempfile::TempDir,
-    pub(super) store: Arc<Store>,
-    pub(super) wt: Arc<Worktrees>,
+pub(in crate::domains::git) struct Fx {
+    pub(in crate::domains::git) tmp: tempfile::TempDir,
+    pub(in crate::domains::git) rt: Arc<Runtime>,
+    pub(in crate::domains::git) store: Arc<Store>,
+    pub(in crate::domains::git) wt: Arc<Worktrees>,
     problems: Arc<Mutex<Vec<MergeProblem>>>,
 }
 
-pub(super) fn fx() -> Fx {
+pub(in crate::domains::git) fn fx() -> Fx {
     let dir = tempfile::tempdir().unwrap();
     let ws = dir.path().join("ws");
     init_repo(&ws);
@@ -49,6 +51,7 @@ pub(super) fn fx() -> Fx {
     wt.set_on_merge_problem(Arc::new(move |p| p2.lock().unwrap().push(p.clone())));
     Fx {
         tmp: dir,
+        rt,
         store,
         wt,
         problems,
