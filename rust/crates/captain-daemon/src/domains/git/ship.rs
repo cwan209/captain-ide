@@ -30,8 +30,10 @@ use crate::events::Committed;
 use crate::run_control::short_id;
 use crate::runtime::Runtime;
 use crate::store::Store;
+use again::Past;
 use units::Base;
 
+mod again;
 mod cards;
 mod landing;
 mod open_pr;
@@ -264,13 +266,17 @@ impl ShipTrees {
         base: &Base,
         mode: PullRequestMode,
     ) -> Result<Option<String>, CaptainError> {
-        if let Some(known) = self.pr_of(repo_p, branch, "all").await {
-            self.note(
+        match self.past_pr(task, repo_p, branch, &base.branch).await? {
+            Past::Has { url, note } => {
+                self.note(&task.id, note)?;
+                record_pr(&self.store, &task.id, &url);
+                return Ok(Some(url));
+            }
+            Past::Needs(Some(ended)) => self.note(
                 &task.id,
-                format!("Pushed {branch}; it already has a PR: {known}"),
-            )?;
-            record_pr(&self.store, &task.id, &known);
-            return Ok(Some(known));
+                format!("{branch} has work since its last PR, so it gets a new one: {ended}."),
+            )?,
+            Past::Needs(None) => {}
         }
         let body = format!("{}{}", base.note(), self.body(task)?);
         let new = NewPr {

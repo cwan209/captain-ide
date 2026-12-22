@@ -1,0 +1,180 @@
+//! A finished task whose branch had a PR before (exploratory G24, 12/22). GitHub freezes a merged or
+//! closed PR at the commit it had then: what is pushed to the branch later is in no PR, so a
+//! reopened task's new work stayed on its branch and nobody was told. Only an open PR, or one that
+//! already holds the branch's newest commit, is this work's PR; anything newer gets another.
+
+use std::path::Path;
+
+use captain_core::Task;
+use captain_protocol::CaptainError;
+use serde::Deserialize;
+
+use super::ShipTrees;
+use crate::domains::git::cmd::{GitOptions, git, git_ok, run_gh};
+use crate::domains::git::worktrees::Restacked;
+
+/// One PR as `gh pr list --json` describes it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Pr {
+    number: u64,
+    url: String,
+    /// `OPEN`, `CLOSED` or `MERGED`.
+    state: String,
+    head_ref_oid: String,
+    base_ref_name: String,
+    #[serde(default)]
+    is_cross_repository: bool,
+}
+
+/// What a branch's earlier PRs mean for the work on it now.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Past {
+    /// This PR carries the work; what to say about it.
+    Has { url: String, note: String },
+    /// No PR does. The one before, if any, for the note.
+    Needs(Option<String>),
+}
+
+/// The PR that matters: the open one, else the newest. Not somebody's fork with the same branch
+/// name, which `gh pr list --head` returns too.
+fn newest(prs: Vec<Pr>) -> Option<Pr> {
+    prs.into_iter()
+        .filter(|p| !p.is_cross_repository)
+        .max_by_key(|p| (p.state == "OPEN", p.number))
+}
+
+impl ShipTrees {
+    /// Whether the pushed `branch` needs a (new) PR against `base`. After a merged one the branch
+    /// first gets the default branch: a squash made one new commit of the old ones, which the new
+    /// PR would otherwise show again and conflict with.
+    pub(super) async fn past_pr(
+        &self,
+        task: &Task,
+        repo_p: &Path,
+        branch: &str,
+        base: &str,
+    ) -> Result<Past, CaptainError> {
+        let Some(last) = self.last_pr(repo_p, branch).await else {
+            return Ok(Past::Needs(None));
+        };
+        let has = |note: String| {
+            Ok(Past::Has {
+                url: last.url.clone(),
+                note,
+            })
+        };
+        if last.state == "OPEN" {
+            return has(format!(
+                "Pushed {branch}; it already has a PR: {}",
+                last.url
+            ));
+        }
+        let was = last.state.to_lowercase();
+        let opts = self.worktrees.git_options(repo_p);
+        let full = format!("refs/heads/{branch}");
+        self.fetch_head(repo_p, &last).await;
+        let inside = ["merge-base", "--is-ancestor", &full, &last.head_ref_oid];
+        if Box::pin(git(repo_p, &inside, &opts)).await.code == 0 {
+            return has(format!(
+                "No new PR: everything on {branch} was in {}, which is {was}.",
+                last.url
+            ));
+        }
+        if last.state == "MERGED"
+            && last.base_ref_name == base
+            && base == self.worktrees.default_branch(repo_p).await
+        {
+            let old = Box::pin(git_ok(repo_p, &["rev-parse", &full], &opts)).await?;
+            match self
+                .worktrees
+                .follow(repo_p, task, &last.head_ref_oid)
+                .await
+            {
+                Ok(Restacked::Done) => {
+                    let onto = format!("refs/remotes/origin/{base}");
+                    let same = ["diff", "--quiet", &onto, &full, "--"];
+                    if Box::pin(git(repo_p, &same, &opts)).await.code == 0 {
+                        return has(format!(
+                            "No new PR: {base} already has everything on {branch}. The last one was {}.",
+                            last.url
+                        ));
+                    }
+                    let new = Box::pin(git_ok(repo_p, &["rev-parse", &full], &opts)).await?;
+                    if new != old
+                        && let Err(why) = self.push_branch(repo_p, branch).await
+                    {
+                        tracing::warn!(task = task.id, why, "merged default branch not pushed");
+                    }
+                }
+                // The new PR shows the conflict, and that wakes the task's agent (§14.4).
+                Ok(why) => {
+                    tracing::info!(task = task.id, ?why, "new PR without the default branch");
+                }
+                Err(e) => {
+                    tracing::warn!(task = task.id, error = %e, "new PR without the default branch");
+                }
+            }
+        }
+        Ok(Past::Needs(Some(format!("{} is {was}", last.url))))
+    }
+
+    async fn last_pr(&self, repo_p: &Path, branch: &str) -> Option<Pr> {
+        let fields = "number,url,state,headRefOid,baseRefName,isCrossRepository";
+        let args = [
+            "pr", "list", "--head", branch, "--state", "all", "--json", fields, "--limit", "50",
+        ];
+        let found = Box::pin(run_gh(&args, &self.gh(repo_p))).await;
+        if found.code != 0 {
+            return None;
+        }
+        match serde_json::from_str(&found.stdout) {
+            Ok(prs) => newest(prs),
+            Err(e) => {
+                tracing::warn!(branch, error = %e, "gh pr list answered something else");
+                None
+            }
+        }
+    }
+
+    /// The PR may have ended with commits this repository never had ("Update branch" on GitHub).
+    async fn fetch_head(&self, repo_p: &Path, pr: &Pr) {
+        let opts = GitOptions {
+            network: true,
+            ..self.worktrees.git_options(repo_p)
+        };
+        let commit = format!("{}^{{commit}}", pr.head_ref_oid);
+        if Box::pin(git(repo_p, &["cat-file", "-e", &commit], &opts))
+            .await
+            .code
+            != 0
+        {
+            let head = format!("refs/pull/{}/head", pr.number);
+            let _ = Box::pin(git(repo_p, &["fetch", "--quiet", "origin", &head], &opts)).await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_open_pr_wins_then_the_newest_and_never_a_forks() {
+        let prs = |json: &str| newest(serde_json::from_str(json).unwrap()).map(|p| p.number);
+        let pr = |n: u64, state: &str, fork: bool| {
+            format!(
+                r#"{{"number":{n},"url":"u","state":"{state}","headRefOid":"a","baseRefName":"main","isCrossRepository":{fork}}}"#
+            )
+        };
+        let (a, b, c) = (
+            pr(1, "OPEN", false),
+            pr(2, "MERGED", false),
+            pr(3, "CLOSED", false),
+        );
+        assert_eq!(prs(&format!("[{b},{a},{c}]")), Some(1));
+        assert_eq!(prs(&format!("[{b},{c}]")), Some(3));
+        assert_eq!(prs(&format!("[{}]", pr(4, "OPEN", true))), None);
+        assert_eq!(prs("[]"), None);
+    }
+}
