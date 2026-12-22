@@ -1,0 +1,15 @@
+# A leader that submits its plan and leaves its own question in the terminal beside it (Luke 12/22);
+# told to ask on a card, it does, and repeats the question all the same.
+reply: 'Leader: {input}'
+steps:
+  - sh: |
+      set -e
+      capi plan submit "$CAPTAIN_TASK_ID" --json
+  - stop: "The plan is waiting for your approval in Needs you. Your question from before is still open:\n- Moves: one PR or four?"
+  - wait_input: { contains: 'questions not asked' }
+  - sh: |
+      set -e
+      capi ask create 'Move the files in one PR or four?' --task-id "$CAPTAIN_TASK_ID" --route-to user --options 'One' --options 'Four' --json
+  - stop: 'Still open: one PR or four?'
+  - wait_input: { contains: 'Four' }
+  - stop: 'Planned as four.'

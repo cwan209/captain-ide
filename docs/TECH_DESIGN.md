@@ -1843,7 +1843,9 @@ Captain 不单独收提醒，而是在人的下一条消息下面附一行 `[sys
   leader 去掉沙箱自动放行（`sandboxAutoAllow: false`）：只有 allow 列表里的命令能跑（之前 dontAsk + 沙箱放行让 `capi … | python3` 也能跑）。
   子任务全部 done 且自动验收开着时，daemon 自己把顶层任务设成 verify 并起 verifier，leader 只收到通知（Haiku leader 曾因一条命令被拒，以为设不了 verify，树卡了 13 分钟）。
   中间层任务（有子任务、也有父任务）永远不是 ready 的叶子，没有 worker 会接：它自己的子任务全部 done 后，daemon 同样把它设成 verify 并起 verifier，PASS 后它合进父分支（blackbox m3/journey 发现三层树卡在中间层）。
-  leader 要人拍板时常只写在自己终端里（#173）：leader 一轮结束时最后一段是问句或请求决定、且它没有给人的未决 ask，daemon 把这段话作为 question ask 发到 Needs you（author 为该 leader，回答照常转回 leader）。worker 卡在 Captain 自己 worktree 的信任对话框（其他在跑的 Claude 写回旧的 ~/.claude.json 冲掉了信任条目），daemon 停掉它、重写信任、用同样的请求重新启动，最多 3 次，之后才问人。
+  leader 要人拍板时常只写在自己终端里（#173）：leader 一轮结束时最后一段是问句或请求决定、且它没有给人的未决 ask，daemon 把这段话作为 question ask 发到 Needs you（author 为该 leader，回答照常转回 leader）。
+  12/22：leader 自己提交的 plan_review 不算“给人的未决 ask”（之前它让这张网失效：计划在等批准，问题只留在终端里）。正在写计划的 leader 先收到一次提醒：
+  能自己定的自己定，只有人能答的每个问题一张卡、带选项；它下一轮既没建卡也没回 `settled`，才把原话发成 ask。人不回答就关掉 leader 的问题卡时，leader 会收到“自己定，别再问”。worker 卡在 Captain 自己 worktree 的信任对话框（其他在跑的 Claude 写回旧的 ~/.claude.json 冲掉了信任条目），daemon 停掉它、重写信任、用同样的请求重新启动，最多 3 次，之后才问人。
   Luke 12/16 改为黑名单：worker、verifier、leader 的 Bash 都默认放行（allow 规则 `Bash`），只拒 `DANGEROUS_BASH`（`runs/policy.ts`：force push、
   删远端分支、推 main/master、`--no-verify`、`gh pr merge`、sudo、管道给 `sh`/`bash`、`security`（钥匙串，Seatbelt 不关）、`launchctl`、`capi daemon` 等）。
   三者都不许出沙箱重试（`sandboxEscape: false`）：宽的 `Bash` allow 会把沙箱外重试也自动批掉，沙箱就不是边界了。沙箱拦下的命令直接失败，
@@ -2676,6 +2678,10 @@ main ──●──────────────────────
   这是本地合并，不走 PR：子任务 PR 指向父分支那一步等 #105 再说。冲突就 `merge --abort`，父分支不动；然后（12/17 Luke：worker 遇到冲突要自己修，不是停下）把子任务从 done 退回 todo，记一条 `merge conflict:` 笔记，续上它上一个 worker 的会话（没有就新开一个），告诉它 `git merge <父分支>`、两边的改动都保留、提交、重跑检查、再交 verify；重新验证 PASS 后变 done，下一次合并就干净了。同一任务最多退回 `MAX_CONFLICT_FIXES`（2）次（数笔记，重启后也算），之后或非冲突的合并失败才发 `stuck` ask（leader 或人），同一对 HEAD 只报一次。给 worker 的消息里写明冲突归它解（角色提示里"冲突不要停"和"git merge 可以"由 #105 的 PR 154 改）。
 - `task_commits`：run 变 idle 或结束时扫它任务 worktree 的 `git rev-list --first-parent --no-merges <base_sha>..HEAD`；父任务因此只记自己的提交，不记合进来的子任务。
   `capi task commits <task>` 看分支、base、merged_sha 和提交。trailer（prepare-commit-msg）没做：要改仓库配置（worktreeConfig），先不动。
+- worker 自己开 PR（Luke 12/22，协议 1.40.0 `task.openPr`，`capi task pr`）：任务要求 PR 时，worker 让 daemon 推自己顶层任务的分支 `captain/<task>`
+  并开草稿 PR；再跑一次就把新提交推到同一个 PR。限制写在代码里：只有这个分支、对默认分支、不强推、子任务和试验变体不行；整树通过后自动开 PR 时沿用已有的那个。
+  不让 worker 直接用 `gh`：gh 是 Go 程序，在 macOS 上靠系统服务 trustd 验证书，沙箱挡住这个服务，所以报 TLS 错误；
+  放开它（`enableWeakerNetworkIsolation`）会给沙箱里所有命令多开一条外传通道，不开。
 - 顶层分支对 main 的 PR 由 leader 用 `gh pr create` 开（leader 锁死后仍放行）。`config.json` 里 `git.integration: "direct"` 退回 #58 的行为。
 
 **数据**

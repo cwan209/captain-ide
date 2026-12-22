@@ -41,8 +41,9 @@ they run in auto permission mode. Change this in settings (`⌘,`) or with `agen
 
 ## How a task goes
 
-**1. Ask Captain.** Type in the Captain panel, or press `⌘N` for a new task. Choose 直接跑 (just
-run it) or 先做计划 (plan first). For anything non-trivial, Captain drafts a task tree.
+**1. Ask Captain.** Type in the Captain panel, or press `⌘N` and describe the task, with or
+without 先做计划 (plan first). Captain works out the title, repository and done-when lines, and drafts
+a task tree when there is a plan to make.
 
 **2. Review the plan.** You get the generated `PLAN.md`, with Mermaid diagrams drawn in place, next
 to the tree. Select any text to comment on it. Edit the task table (split, merge, move, change a

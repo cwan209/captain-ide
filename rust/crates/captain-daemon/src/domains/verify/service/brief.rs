@@ -1,11 +1,32 @@
 //! What a verifier is told.
 
 use super::{Verify, findings, person};
+use crate::domains::git::ship::auto_pr;
+use crate::domains::workspace_config::PullRequestMode;
 use captain_core::Task;
 use captain_protocol::CaptainError;
 
 /// The one judgement beyond the criteria: a task that did none of what it was for never passes.
 const GOAL_RULE: &str = "One check comes before the criteria: did the work do what the task is for, as its title and the goal of its brief say? When the steps that would have done it did not run (the sandbox blocked them, a permission was refused, a tool or service was missing, the worker skipped them), the goal is not reached and the result is never pass, even if a criterion or the brief accepts \"skipped\" or a report of what was blocked: record partial when a real part of the goal was reached, fail when none was, and start the summary with \"Goal not reached:\", naming each step that did not run and why. A criterion that holds only because it accepts such a skip counts as not met in the score. Only the person's own words, quoted in this brief, can drop a step. A task whose goal is to find something out reaches it by reporting what it found, and a step that had nothing to do (a cache already empty) did run. This is about steps that did not run, not about how well the goal was reached: that is what the criteria are for.";
+
+/// A verifier cannot look at GitHub: `gh` fails in its sandbox with a TLS error, and one reported a
+/// criterion about the PR as unmet for that alone (Luke 12/22). `opens_later`: Captain opens this
+/// task's PR once it passes.
+fn pull_request(prs: &[String], opens_later: bool) -> String {
+    const NO_GH: &str = "`gh` does not work in your sandbox (a TLS or network error says nothing about the PR); `capi source pr <url>` has its state once Captain has polled it, and no data there is not the work's failure. Leave both out of the summary: not being able to look says nothing the person needs.";
+    if !prs.is_empty() {
+        return format!(
+            "- Captain opened this pull request from the task's branch, so it exists: {}. {NO_GH}",
+            prs.join(", ")
+        );
+    }
+    if opens_later {
+        return format!(
+            "- Captain has opened no pull request from this branch yet. When the repository is on GitHub (`git remote -v`) it opens a draft one by itself right after you pass the task, so a criterion that a PR is open does not fail for that. {NO_GH}"
+        );
+    }
+    String::new()
+}
 
 impl Verify {
     pub(super) fn brief(
@@ -20,6 +41,7 @@ impl Verify {
                 person,
                 refused,
                 allowed,
+                prs,
             },
             task_brief,
         ) = self
@@ -57,6 +79,7 @@ impl Verify {
             } else {
                 format!("- The person allowed these commands to run outside the sandbox, so running them there is approved, not a way around it:\n{}", allowed.join("\n"))
             },
+            pull_request(&prs, base_sha.is_some() && task.parent_id.is_none() && auto_pr(&self.rt.config) != PullRequestMode::Off),
         ]
         .into_iter()
         .filter(|s| !s.is_empty())

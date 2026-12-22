@@ -108,6 +108,8 @@ export const PENDING: readonly MethodName[] = [
   'code.dir',
   // Taking back a message (1.37) is Rust only.
   'captain.recall',
+  // A worker's own PR (1.40) is Rust only.
+  'task.openPr',
 ];
 
 export interface HandlerDeps {
