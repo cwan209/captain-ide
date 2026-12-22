@@ -174,7 +174,13 @@ impl Scheduler {
             }
         };
         for task in picked {
-            self.dispatch(&task).await;
+            // Starts take their turn, seconds each. What the person cancelled, paused or archived
+            // since the pick, the task or one above it, starts no more (exploratory D23).
+            match self.still_startable(&task) {
+                Ok(true) => self.dispatch(&task).await,
+                Ok(false) => tracing::info!(task = task.task.id, "not started: no longer ready"),
+                Err(err) => tracing::error!(error = %err, "scheduler could not check a task"),
+            }
         }
     }
 

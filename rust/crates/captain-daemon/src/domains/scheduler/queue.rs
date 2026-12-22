@@ -63,4 +63,12 @@ impl Scheduler {
         }
         Ok(out)
     }
+
+    /// Whether a picked task may still start, now that its turn has come.
+    pub(super) fn still_startable(&self, task: &TaskNode) -> Result<bool, CaptainError> {
+        self.store.query(|c| {
+            let ready = self.startable(c, &c.runs_active()?)?;
+            Ok(ready.iter().any(|n| n.task.id == task.task.id))
+        })
+    }
 }

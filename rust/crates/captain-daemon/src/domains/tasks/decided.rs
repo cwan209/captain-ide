@@ -6,6 +6,20 @@ use captain_core::{Core, Event, ReadEventsParams, TaskIntent};
 use captain_protocol::{CaptainError, ErrorCode, Role};
 
 use crate::caller::Caller;
+use crate::runtime::Runtime;
+
+/// Refuses a change of status by a run that was told to stop. It has a few seconds to exit, and
+/// work it finishes in them stays on the task's branch.
+pub(super) fn refuse_while_stopping(rt: &Runtime, caller: &Caller) -> Result<(), CaptainError> {
+    match &caller.run {
+        Some(run) if rt.run_control().is_stopping(&run.id) => Err(CaptainError::new(
+            ErrorCode::Conflict,
+            "this run is being stopped: it changes no task's status any more",
+        )
+        .with_hint("end your turn; what you committed stays on the task's branch")),
+        _ => Ok(()),
+    }
+}
 
 fn events(c: &Core, entity: &str, id: &str, limit: i64) -> Result<Vec<Event>, CaptainError> {
     c.read_events(&ReadEventsParams {

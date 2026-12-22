@@ -602,6 +602,10 @@ impl RunControl for RunsDomain {
         Box::pin(self.write(run_id, text, words, origin))
     }
 
+    fn is_stopping(&self, run_id: &str) -> bool {
+        self.runs.is_stopping(run_id)
+    }
+
     fn is_follow_up(&self, run_id: &str) -> bool {
         self.runs.is_follow_up(run_id)
     }
