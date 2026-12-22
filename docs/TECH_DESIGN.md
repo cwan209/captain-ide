@@ -3092,6 +3092,7 @@ capi trial stats --size M --since 30d --json   # 历史汇总：按 模型 × ef
     （DB 和每个 run 的 mcp.json 里有明文 run token，拿到 Captain 的就能冒充 Captain；Rust v2 起）；禁止编辑 `config.json`、`connectors.json`；
   - 禁止写：`~/.captain` 下除 `worktrees/` 以外的东西（`captain.db`、`runs/`、`config.json` 等）、`~/Library/LaunchAgents`、
     `~/.claude`、`~/.claude.json`、shell 的 rc 文件、`~/.gitconfig`、`~/.ssh`，仓库的 `.git/hooks` 和 `.git/config`；
+  - Write/Edit 不在沙箱里跑，由 PreToolUse hook（`--keep-out`）挡：解析真实路径后，`~/.captain` 下除自己的工作目录外都拒绝，包括别的任务的 worktree（12/22）。
   - 写权限只给该 run 的 cwd（worktree）、临时目录和仓库的公共 `.git`（worktree 的 commit 写在这里）；
   - 只允许连接 daemon socket 这一个 Unix socket；看不到别的进程（`ps`、读别人的环境变量都被拒）；
   - 网络只放行白名单域名（默认 GitHub 和常用包仓库，`CAPTAIN_SANDBOX_DOMAINS` 追加）。
