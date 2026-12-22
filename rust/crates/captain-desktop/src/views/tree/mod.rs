@@ -4,6 +4,9 @@
 pub mod camera;
 pub mod layout;
 pub mod model;
+
+pub mod flow;
+
 pub mod nav;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod page;
