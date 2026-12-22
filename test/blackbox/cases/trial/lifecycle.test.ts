@@ -335,6 +335,26 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')(
       expect((await show(w, id)).variants[0]?.outcome).toBe('stopped');
     });
 
+    test('a turn that ends in an error ends its variant, with what Claude said', async () => {
+      // Exploratory P23 (12/22): Claude refused the model, the run sat `errored` at its prompt, and
+      // the variant showed as running for good, so nothing in the trial could be picked.
+      const w = await world({
+        agents: { worker: 'knows-models', worker_sonnet: 'trial-work', verifier: 'knows-models' },
+      });
+      const task = await leafTask(w);
+      const started =
+        await w.capJson<Started>`trial start ${task.id} --variants ${'sonnet,claude-ghost-9'} --budget ${'2'} --verifier ${'claude-ghost-9'}`;
+      const id = started.trial?.id ?? '';
+      await until('the trial to end', async () => (await show(w, id)).state === 'done', 90_000);
+      const [works, refused] = (await show(w, id)).variants;
+      expect(refused).toMatchObject({ outcome: 'failed', verify: { verdict: null } });
+      expect(refused?.verify.summary).toContain('issue with the selected model (claude-ghost-9)');
+      // The verifier's error ends its check the same way: the work is there, without a verdict.
+      expect(works).toMatchObject({ outcome: 'finished', verify: { verdict: null } });
+      expect(works?.verify.summary).toContain('issue with the selected model (claude-ghost-9)');
+      await w.capJson`trial pick ${id} --variant ${'1'} --reason ${'the only one that ran'}`;
+    });
+
     test('a running trial refuses a second one on the same task', async () => {
       const w = await world({ agents: { worker: 'trial-slow' } });
       const task = await leafTask(w);

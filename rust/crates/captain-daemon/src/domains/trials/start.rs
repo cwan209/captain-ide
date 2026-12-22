@@ -395,6 +395,7 @@ impl Trials {
                             tool_calls: 0,
                             budget_hit: false,
                             asked: false,
+                            error: None,
                         },
                     );
                 }
