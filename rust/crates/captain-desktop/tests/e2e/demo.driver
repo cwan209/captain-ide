@@ -8,8 +8,13 @@ windows
 record start demo.mp4 fps=30
 wait 800
 screenshot real-01-plan.png
-# The task table sits under the plan prose: scroll the document to it.
-scroll 300 400 0 -1600
+# The task table sits under the decisions. The list only scrolls over rows it has laid out, so
+# in steps, as a wheel does.
+scroll 300 400 0 -500
+wait 200
+scroll 300 400 0 -500
+wait 200
+scroll 300 400 0 -500
 wait 300
 # Right-click a task row and set its model by the menu key.
 click id:table-row-t_00000000000000000000000000000004 right
@@ -34,7 +39,7 @@ wait 600
 find label:"没有批准：你的评论还没有回复。等回复，或者用鼠标点「批准并开始」"
 click id:plan-approve
 wait 600
-find label:"已批准，马上开始"
+find id:plan-bar
 # 撤销 is over after 3 seconds; then the approval goes out.
 wait 3500
 # Drag a row's ⇢ onto another row: it now waits for that one.

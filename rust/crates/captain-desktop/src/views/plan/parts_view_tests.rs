@@ -187,6 +187,9 @@ fn a_settled_comment_stays_at_its_words_with_its_answer(cx: &mut TestAppContext)
         page.update(cx, |p, cx| {
             let mut d = p.data.clone();
             d.threads[0].state = "resolved".into();
+            let long = "先不改：写操作重发一次就多建一个任务。".repeat(8);
+            let last = d.threads[0].comments.last_mut().unwrap();
+            last.body = format!("{long}\n\n**第二段**：{long}\n\n{long}");
             p.show(d, cx);
         });
     });
@@ -198,7 +201,8 @@ fn a_settled_comment_stays_at_its_words_with_its_answer(cx: &mut TestAppContext)
         assert!(card.top() >= window.find("plan-goal").bounds().bottom());
         assert!(card.bottom() <= window.find("plan-decision-0").bounds().top());
         let answer = "plan-answer-ct_00000000000000000000000000000001";
-        assert!(window.try_find(answer).is_some(), "how it ended");
+        let tall = window.find(answer).bounds().size.height;
+        assert!(tall > px(40.) && tall < px(70.), "three lines: {tall:?}");
     })
     .unwrap();
 }

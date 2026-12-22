@@ -40,6 +40,13 @@ pub enum Draft {
     Node(String),
 }
 
+/// An answer as one stretch of plain words. A line limit counts for each paragraph alone: one of
+/// eight lines showed whole, cut mid-sentence twice (Mac mini 12/23).
+fn in_one(body: &str) -> String {
+    let plain = body.replace("**", "").replace('`', "");
+    plain.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 impl PlanPage {
     /// A box's text went in: a comment on the selection, a reply, a node comment or a
     /// send-back note.
@@ -464,15 +471,14 @@ impl PlanPage {
                 .child(tf!("{who}：{line}", "{who}: {line}"))
         });
         let ended = c.comments.iter().skip(1).last().map(|(who, body)| {
+            let body = in_one(body);
             div()
                 .id(SharedString::from(format!("plan-answer-{}", c.id)))
                 .test_support()
                 .text_sm()
                 .line_clamp(3)
-                .child(crate::ui::marks::styled(
-                    &tf!("{who}：{body}", "{who}: {body}"),
-                    cx,
-                ))
+                .text_ellipsis()
+                .child(tf!("{who}：{body}", "{who}: {body}"))
         });
         v_flex().gap_1().children(asked).children(ended)
     }
