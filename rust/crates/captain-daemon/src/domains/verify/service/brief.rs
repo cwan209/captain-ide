@@ -3,6 +3,7 @@
 use super::{Verify, findings, person};
 use crate::domains::git::ship::auto_pr;
 use crate::domains::git::worktrees::OwnWork;
+use crate::domains::verify::uncommitted::sections;
 use crate::domains::workspace_config::PullRequestMode;
 use captain_core::Task;
 use captain_protocol::CaptainError;
@@ -46,6 +47,26 @@ fn landed_before(own: &OwnWork) -> String {
 }
 
 impl Verify {
+    /// The brief, with what Captain found in the worktree itself.
+    pub(super) async fn brief_at(
+        &self,
+        task: &Task,
+        own: Option<&OwnWork>,
+        path: &str,
+        commands: &[String],
+    ) -> Result<String, CaptainError> {
+        let brief = self.brief(task, own, commands)?;
+        let Some(own) = own else {
+            return Ok(brief);
+        };
+        let found = sections(&self.worktrees, &task.id, path, &own.base).await;
+        Ok(if found.is_empty() {
+            brief
+        } else {
+            format!("{brief}\n\n{found}")
+        })
+    }
+
     pub(super) fn brief(
         &self,
         task: &Task,

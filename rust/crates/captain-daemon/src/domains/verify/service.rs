@@ -43,7 +43,6 @@ pub(crate) use reworded::reworded_since;
 
 use super::in_flight::{InFlightFile, Saved};
 use super::shell::{CommandResult, Jail, JailPaths, shell_command, tmp_dirs};
-use super::uncommitted::sections;
 use super::verifier_model;
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
@@ -434,13 +433,9 @@ impl Verify {
         // The commands can take minutes: the verifier judges the task as it reads now.
         let worded = self.log_head();
         let task = &self.store.query(|c| c.task_get(&task.id))?.task.task;
-        let mut brief = self.brief(task, own.as_ref(), &commands)?;
-        if let Some(own) = &own {
-            let found = sections(&self.worktrees, &task.id, place.path(), &own.base).await;
-            if !found.is_empty() {
-                brief = format!("{brief}\n\n{found}");
-            }
-        }
+        let brief = self
+            .brief_at(task, own.as_ref(), place.path(), &commands)
+            .await?;
         let judge = self.leaf_judge(task)?;
         let runs = self
             .start_panel(&task.id, models, brief, (false, since, worded), judge)
