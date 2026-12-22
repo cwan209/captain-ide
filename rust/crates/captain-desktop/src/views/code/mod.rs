@@ -6,7 +6,12 @@ pub mod editor_line;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod grammars;
 pub mod model;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod notes;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod notes_view;
 pub mod patches;
+pub mod review;
 pub mod state;
 pub mod tree;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
