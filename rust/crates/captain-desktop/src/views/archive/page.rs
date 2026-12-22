@@ -24,6 +24,7 @@ use crate::store::model::Node;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::views::call::failed;
+use crate::views::problem::was_offline;
 use crate::views::task::forms_view::Send;
 use crate::views::task::leftovers::{self, Left};
 use crate::views::task::leftovers_view;
@@ -53,7 +54,12 @@ impl ArchivePage {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let store = nav::store(cx);
         // Archived elsewhere (sidebar, Captain, the tree menu): keep the list current.
-        let follow = cx.subscribe(&store, |_, _, _: &Changed, cx| Self::load(cx));
+        let follow = cx.subscribe(&store, |p, store, _: &Changed, cx| {
+            if store.read(cx).data().connected {
+                p.state.notice.take_if(|(text, _)| was_offline(text));
+            }
+            Self::load(cx);
+        });
         Self::load(cx);
         Self {
             state: Archive::default(),

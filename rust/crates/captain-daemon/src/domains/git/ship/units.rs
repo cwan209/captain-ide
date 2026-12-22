@@ -11,7 +11,7 @@ use captain_protocol::CaptainError;
 
 use super::ShipTrees;
 use crate::domains::git::land::has_no_origin;
-use crate::domains::git::worktrees::branch_of;
+use crate::domains::git::worktrees::{branch_of, describe_left_out};
 use crate::domains::workspace_config::PullRequestMode;
 
 pub(super) const PARENT_NOTE: &str =
@@ -62,6 +62,15 @@ impl ShipTrees {
         mode: PullRequestMode,
     ) -> Result<Option<String>, CaptainError> {
         let repo_p = Path::new(repo);
+        // Checked before it was verified too; but the person can accept or finish a task by hand.
+        let left = self.worktrees.left_out(&task.id).await?;
+        if !left.is_empty() {
+            self.ask(
+                task,
+                &format!("Not merged or pushed: {}", describe_left_out(task, &left)),
+            )?;
+            return Ok(None);
+        }
         if task.parent_id.is_some() {
             return self.push_unit(task, repo_p, mode).await;
         }

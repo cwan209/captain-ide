@@ -12,6 +12,7 @@
 //! - Use the per-run inbox path from the plan; never scan the agent's own socket registry.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -671,7 +672,8 @@ pub trait Adapter: Send + Sync {
     }
     /// Whether hook `signal` asks permission for a lookup so plainly harmless that the daemon
     /// allows it without asking the person.
-    fn asks_only_to_read(&self, _signal: &str, _payload: &Value) -> bool {
+    /// Never one that names Captain's own secrets under `captain_home`.
+    fn asks_only_to_read(&self, _signal: &str, _payload: &Value, _captain_home: &Path) -> bool {
         false
     }
     /// What makes two requests to leave the sandbox the same call (the directory and the exact

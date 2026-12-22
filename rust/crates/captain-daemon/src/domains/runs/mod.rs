@@ -569,6 +569,10 @@ impl RunControl for RunsDomain {
         self.runs.is_follow_up(run_id)
     }
 
+    fn has_background_work(&self, run_id: &str) -> bool {
+        self.runs.had_background_work(run_id)
+    }
+
     fn is_awaiting_approval(&self, ask_id: &str) -> bool {
         self.runs.is_awaiting_approval(ask_id)
     }
@@ -638,6 +642,12 @@ impl RunTokens for RunsDomain {
             task_id: rec.run.task_id,
             trial_id: rec.run.trial_id,
         })
+    }
+
+    fn may_act(&self, run_id: &str) -> bool {
+        self.store
+            .query(|c| c.run_get(run_id))
+            .is_ok_and(|r| !r.run.state.is_terminal())
     }
 }
 

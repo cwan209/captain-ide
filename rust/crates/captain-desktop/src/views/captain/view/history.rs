@@ -16,14 +16,7 @@ use super::CaptainPanel;
 impl CaptainPanel {
     /// Reads the conversation again when Captain's events moved since the last read.
     pub(in super::super) fn sync_chat(&mut self, cx: &mut Context<Self>) {
-        let at = self
-            .store
-            .read(cx)
-            .data()
-            .bumps
-            .get("captain")
-            .copied()
-            .unwrap_or(0);
+        let at = self.store.read(cx).data().news("captain");
         // A fake store (tests, driver scripts) is read only once Captain has news: other pages'
         // tests count the calls their page makes.
         if self.chat_at == Some(at) || (at == 0 && !self.store.read(cx).is_live()) {

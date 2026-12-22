@@ -19,6 +19,8 @@ use serde_json::Value;
 use super::leader_guide::leader_brief;
 use super::stuck::{clear_start_failure, raise_start_failure, start_blocked};
 use super::unsplit::left_before_split;
+use crate::domains::git::integration::CONFLICT_NOTE;
+use crate::domains::git::send_back::logged;
 use crate::domains::runs::ended_for_restart;
 use crate::domains::runs::service::overtaken;
 use crate::domains::text::utf16_prefix;
@@ -75,6 +77,14 @@ impl Leaders {
             .entry(root_id.to_owned())
             .or_default()
             .push(line);
+    }
+
+    /// Its merge conflict just went back to a worker. A leader that handed the task over again took
+    /// it from that worker, and the conflict stayed (exploratory D14).
+    fn has_conflict(&self, task_id: &str) -> Result<bool, CaptainError> {
+        let mark = format!("note: {CONFLICT_NOTE}");
+        let logged = logged(&self.store, task_id)?;
+        Ok(logged.last().is_some_and(|l| l.starts_with(&mark)))
     }
 
     /// Collect what a leader should hear about; sent on the next pass, one message per leader.
@@ -144,6 +154,8 @@ impl Leaders {
                 // The person's 标为卡住 is a pause (#663): not a problem for the leader to solve.
                 let paused = if intent == "blocked" && actor == "user" {
                     " The person paused it: leave it, and its subtasks, until they set it back to todo."
+                } else if intent == "todo" && actor == "system" && self.has_conflict(entity_id)? {
+                    " Captain sent it back to a worker to resolve a merge conflict: leave it, that worker hands it over again."
                 } else {
                     ""
                 };
@@ -355,6 +367,14 @@ impl Leaders {
                 }
                 if !own.iter().all(|c| finished(c.task.intent)) {
                     self.lock().told_done.remove(&mid.task.id);
+                    continue;
+                }
+                // A worker is resolving its merge conflict and hands it over itself.
+                if self
+                    .runs_of(&mid.task.id)?
+                    .iter()
+                    .any(|r| r.role == RunRole::Worker && alive(r))
+                {
                     continue;
                 }
                 if !self.lock().told_done.insert(mid.task.id.clone()) {

@@ -7,9 +7,12 @@
 //! it those keys are all they could add, and a symlink would hide one. And `git`: it runs programs
 //! named in the configuration of whatever directory it is in, which the agent can write.
 
+use std::path::{Path, PathBuf};
+
 use captain_protocol::reads::plain_url;
 
 use super::gh_read::gh_reads;
+use super::jq_read;
 use super::shell_words::commands;
 
 /// Whether `command` does nothing but look something up.
@@ -25,6 +28,39 @@ pub fn only_reads(command: &str) -> bool {
             }
         })
     })
+}
+
+/// Every place a word of `command` may name when it runs in `cwd`: as it stands, as the value of an
+/// option, and from each directory the line changes to.
+pub(super) fn places(command: &str, cwd: &Path) -> Vec<PathBuf> {
+    let list = commands(command).unwrap_or_default();
+    let mut from = vec![cwd.to_path_buf()];
+    for c in &list {
+        if let [cd, dir] = c.words.as_slice()
+            && cd == "cd"
+            && let Some(next) = from.last().map(|d| d.join(dir))
+        {
+            from.push(next);
+        }
+    }
+    let named = |w: &str| -> Vec<String> {
+        let value = w.split_once('=').map(|(_, v)| v.to_owned());
+        let attached = w
+            .strip_prefix('-')
+            .map(|f| f.chars().skip(1).collect::<String>());
+        [Some(w.to_owned()), value, attached]
+            .into_iter()
+            .flatten()
+            .filter(|p| !p.is_empty())
+            .collect()
+    };
+    let words: Vec<String> = list
+        .iter()
+        .flat_map(|c| c.words.iter().flat_map(|w| named(w)))
+        .collect();
+    from.iter()
+        .flat_map(|d| words.iter().map(move |w| d.join(w)))
+        .collect()
 }
 
 /// `-abc` with each letter in `letters` (digits too: `-20`).
@@ -55,9 +91,10 @@ fn looks(words: &[&str]) -> bool {
         "kubectl" => kubectl_reads(args),
         "aws" => aws_reads(args),
         "find" => find_reads(args),
+        "pgrep" => pgrep_reads(args),
         // They print names and sizes, whatever the flags.
-        "ls" | "stat" | "pgrep" | "which" | "echo" | "true" | "uname" | "sw_vers" | "uptime"
-        | "whoami" | "id" | "pwd" => true,
+        "ls" | "stat" | "which" | "echo" | "true" | "uname" | "sw_vers" | "uptime" | "whoami"
+        | "id" | "pwd" => true,
         "cd" => args.len() == 1 && !flag(args[0]),
         // GNU's `--files0-from` and `-X` print lines of a file in their errors.
         "du" => all.all(|w| {
@@ -69,7 +106,14 @@ fn looks(words: &[&str]) -> bool {
         "date" => all.all(|w| *w == "-u" || w.starts_with('+')),
         "sysctl" => {
             !args.is_empty()
-                && all.all(|w| matches!(*w, "-n" | "-a") || !(flag(w) || w.contains('=')))
+                && all.all(|w| {
+                    // Linux turns the name into a path.
+                    matches!(*w, "-n" | "-a")
+                        || (!flag(w)
+                            && !w.contains("..")
+                            && w.chars()
+                                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)))
+                })
         }
         "lsof" => all.all(|w| {
             short(w, "nPtal")
@@ -114,22 +158,51 @@ fn filters(words: &[&str]) -> bool {
         ("grep" | "egrep", [flags @ .., pattern]) => {
             flags.iter().all(|f| short(f, "ivEFncowxABC")) && !flag(pattern)
         }
-        ("cut", _) => {
-            !args.is_empty()
-                && args.iter().all(|a| {
-                    a.starts_with("-d") || a.starts_with("-f") || a.starts_with("-c") || is_field(a)
-                })
+        ("cut", _) => cut_reads(args),
+        ("jq", [flags @ .., filter]) => {
+            flags.iter().all(|f| short(f, "rcsMS"))
+                && !flag(filter)
+                && jq_read::only_reshapes(filter)
         }
-        ("jq", [flags @ .., filter]) => flags.iter().all(|f| short(f, "rcsMS")) && !flag(filter),
         ("awk", [program] | ["-F", _, program]) => prints_fields(program),
         _ => false,
     }
 }
 
-/// `cut`'s separate values: a delimiter of one sign, or a list of fields.
-fn is_field(w: &str) -> bool {
-    (w.chars().count() == 1 && w != "-")
-        || w.chars().all(|c| c.is_ascii_digit() || ",-".contains(c)) && !flag(w)
+/// Options only, each with its value: a word that belongs to none is a file.
+fn cut_reads(args: &[&str]) -> bool {
+    let list = |v: &str| !v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || ",-".contains(c));
+    let sign = |v: &str| v.chars().count() == 1;
+    let mut args = args.iter();
+    let mut any = false;
+    while let Some(a) = args.next() {
+        let mut value = |attached: &str, ok: &dyn Fn(&str) -> bool| {
+            if attached.is_empty() {
+                args.next().is_some_and(|v| ok(v))
+            } else {
+                ok(attached)
+            }
+        };
+        let ok = if *a == "-s" {
+            true
+        } else if let Some(v) = a.strip_prefix("-d") {
+            value(v, &sign)
+        } else if let Some(v) = ["-f", "-c", "-b"].iter().find_map(|o| a.strip_prefix(o)) {
+            value(v, &list)
+        } else {
+            false
+        };
+        if !ok {
+            return false;
+        }
+        any = true;
+    }
+    any
+}
+
+/// Not `-F`: it names a file.
+fn pgrep_reads(args: &[&str]) -> bool {
+    args.iter().all(|a| !flag(a) || short(a, "aflinouvxPU"))
 }
 
 /// `{print $1, "x"}`: awk can also run commands and write files, but not without one of the signs
@@ -163,7 +236,7 @@ fn curl_reads(args: &[&str]) -> bool {
             "-X" | "--request" => matches!(args.next(), Some(&"GET" | &"HEAD")),
             "-H" | "--header" => args.next().is_some_and(|h| {
                 let h = h.to_ascii_lowercase();
-                HEADERS.iter().any(|p| h.starts_with(p))
+                HEADERS.iter().any(|p| h.starts_with(p)) && !h.contains(char::is_control)
             }),
             "-o" => args.next() == Some(&"/dev/null"),
             a if PLAIN.contains(&a) => true,
@@ -220,16 +293,42 @@ fn ps_reads(args: &[&str]) -> bool {
     true
 }
 
-/// Not `inspect`: it prints a container's environment, where passwords are kept.
+/// Not `inspect`: it prints a container's environment, where passwords are kept. Not `info`: it
+/// runs every plugin. `top` hands its options to `ps`, so it gets none.
 fn docker_reads(args: &[&str]) -> bool {
-    matches!(
-        args,
-        [
-            "ps" | "images" | "version" | "info" | "logs" | "top" | "port",
-            ..
-        ] | ["system", "df", ..]
-            | ["container" | "image" | "volume" | "network", "ls", ..]
-    ) || (args.first() == Some(&"stats") && args.contains(&"--no-stream"))
+    const FLAGS: &[&str] = &[
+        "--all",
+        "--digests",
+        "--filter",
+        "--follow",
+        "--format",
+        "--last",
+        "--latest",
+        "--no-stream",
+        "--no-trunc",
+        "--quiet",
+        "--since",
+        "--size",
+        "--tail",
+        "--timestamps",
+        "--until",
+        "--verbose",
+    ];
+    let rest = match args {
+        ["top", name] => return !flag(name),
+        ["stats", rest @ ..] if rest.contains(&"--no-stream") => rest,
+        ["ps" | "images" | "version" | "logs" | "port", rest @ ..]
+        | ["system", "df", rest @ ..]
+        | [
+            "container" | "image" | "volume" | "network",
+            "ls",
+            rest @ ..,
+        ] => rest,
+        _ => return false,
+    };
+    rest.iter().all(|w| {
+        !flag(w) || short(w, "aqfnlstv") || FLAGS.contains(&w.split('=').next().unwrap_or(w))
+    })
 }
 
 /// Not secrets, and not flags that name a file or another server.
@@ -296,11 +395,13 @@ fn aws_reads(args: &[&str]) -> bool {
         }
         _ => false,
     };
-    // Another server would be sent signed requests; `file://` reads a file into one.
+    // Another server would be sent signed requests; `file://` reads a file into one. Long options
+    // may be shortened, so the start of a refused one is refused too.
     verb && args.iter().all(|w| {
+        let name = w.split('=').next().unwrap_or(w);
         !["--endpoint", "--cli-", "--ca-", "--no-verify", "--debug"]
             .iter()
-            .any(|f| w.starts_with(f))
+            .any(|f| name.starts_with(f) || (flag(name) && f.starts_with(name)))
             && (!w.contains("://") || w.starts_with("s3://"))
     })
 }

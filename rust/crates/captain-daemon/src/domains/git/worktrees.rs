@@ -639,6 +639,7 @@ mod artifacts;
 mod cleanup;
 mod exclude;
 mod language;
+mod left_out;
 mod merge;
 pub use merge::CatchUp;
 mod pin;
@@ -653,6 +654,7 @@ mod state;
 
 pub use artifacts::ARTIFACTS;
 pub use language::{NOT_CHINESE_REPO, has_han};
+pub use left_out::describe as describe_left_out;
 pub use pin::filter_overrides;
 pub use prepare::{SetupOf, SetupPlan};
 pub use repos::RepoOf;
