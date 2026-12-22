@@ -28,6 +28,8 @@ pub fn voided(d: &Data, id: &str) -> bool {
         .any(|a| a.task_id.as_deref() == Some(id) && is_void(a))
 }
 
+/// Added to either when the person had denied the worker a permission.
+const DENIED: &str = " The person had denied it a permission.";
 const LAST_WORDS: &str = "Its last words:\n";
 const DECIDE: &str = "\nDecide: ";
 
@@ -62,26 +64,29 @@ pub fn person_text(a: &Ask) -> Option<String> {
     let b = a.body.as_str();
     if is_handover(a) {
         let last = last_words(a);
-        if is_blocked(a) {
-            return Some(tf!(
-                "任务没完成，worker 卡住了。它说：\n{last}\n\n告诉它怎么继续就「回复它」（A）；这样就够了就「交给验收」（V）；不要它了就「停止」（S）。",
-                "Not done: the worker is blocked. It says:\n{last}\n\nTo tell it how to go on, “Reply” (A); if this is enough, “Hand to verify” (V); if you don't want it, “Stop” (S)."
-            ));
-        }
-        return Some(tf!(
-            "worker 两次停下来，既没把任务交给验收，也没提问。它最后说：\n{last}\n\n活干完了就「交给验收」（V）；缺什么就「回复它」（A）；不要它了就「停止」（S）。",
-            "The worker stopped twice without handing the task to verify or asking anything. Its last words:\n{last}\n\nIf the work is done, “Hand to verify” (V); if something is missing, “Reply” (A); if you don't want it, “Stop” (S)."
-        ));
+        // What to do about it is on the buttons, so the text does not say it again.
+        let head = if b.contains(DENIED) {
+            t!(
+                "你没允许它要的权限，它就停在这里了。它说：",
+                "You did not allow what it asked for, so it stopped here. It says:"
+            )
+        } else if is_blocked(a) {
+            t!("agent 卡住了。它说：", "The agent is stuck. It says:")
+        } else {
+            t!(
+                "agent 停下来了，没说做没做完。它最后说：",
+                "The agent stopped without saying whether it is done. Its last words:"
+            )
+        };
+        return Some(format!("{head}\n{last}"));
     }
     if b.contains(VOID) {
         return Some(
             t!(
-                "验收作废：验收进行中这个任务的工作区变了（提交或文件跟开始时不一样，verifier 或 worker 改的），\
-                 所以这次结论不算数。看一眼工作区有没有不该有的改动，然后点「重新验收」（T）。",
-                "Acceptance void: this task's workspace changed while acceptance ran (commits or \
-                 files differ from the start, changed by the verifier or the worker), so this \
-                 verdict does not count. Check the workspace for changes that should not be there, \
-                 then click “Re-check” (T)."
+                "检查过程中任务的文件变了，所以这次结论不算数。看一眼有没有不该有的改动，\
+                 再点「重新验收」。",
+                "The task's files changed while they were being checked, so this verdict does not \
+                 count. Look for changes that should not be there, then click “Re-check”."
             )
             .into(),
         );

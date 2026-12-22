@@ -45,7 +45,7 @@ fn grouped_by_type_with_where_each_opens() {
     let title_of = |id: &str| (id == T2).then(|| "写测试".to_owned());
     let g = groups(T1, &items, &used, &title_of);
     let names: Vec<&str> = g.iter().map(|(n, _)| *n).collect();
-    assert_eq!(names, ["Pull request", "计划和报告", "Wiki", "证据"]);
+    assert_eq!(names, ["Pull request", "计划、报告和文件", "Wiki", "证据"]);
     assert_eq!(
         g[0].1[0].open,
         Open::Url("https://github.com/o/r/pull/7".into())

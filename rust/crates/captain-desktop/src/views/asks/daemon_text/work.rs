@@ -114,15 +114,15 @@ fn merge(b: &str) -> Option<Said> {
         String::new()
     } else {
         tf!(
-            "\nworker 已经试着解决过 {tried} 次。",
-            "\nTries by a worker so far: {tried}."
+            "\nagent 已经试着解决过 {tried} 次。",
+            "\nTries by an agent so far: {tried}."
         )
     };
     some(
         t!("合并冲突", "Merge conflict"),
         tf!(
-            "做完了，但合不进上一级任务的代码：\n{why}{tried}\n重新打开任务，写清楚保留哪边，worker 会接着解决。",
-            "Done, but it does not merge into the parent task's code:\n{why}{tried}\nReopen the task and say which side to keep; a worker takes it from there."
+            "做完了，但合不进上一级任务的代码：\n{why}{tried}\n重新打开任务，写清楚保留哪边，agent 会接着解决。",
+            "Done, but it does not merge into the parent task's code:\n{why}{tried}\nReopen the task and say which side to keep; an agent takes it from there."
         ),
         Next::OpenTask,
     )

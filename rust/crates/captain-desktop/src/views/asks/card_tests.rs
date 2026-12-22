@@ -164,7 +164,7 @@ fn each_kind_gets_its_buttons_and_daemon_text_reads_in_chinese() {
     assert!(cs[1].buttons[1].twice());
     assert!(!cs[2].body[0].contains("r_1"), "{:?}", cs[2].body);
     assert_eq!((cs[3].title.as_str(), cs[3].path.len()), ("Captain", 0));
-    assert!(cs[4].body[0].starts_with("验收作废"));
+    assert!(cs[4].body[0].starts_with("检查过程中"));
 }
 
 #[test]
@@ -364,12 +364,24 @@ fn a_worker_that_set_its_task_blocked_reads_as_not_done_with_its_reason() {
     let c = card(&d, &d.loose_asks[0]);
     assert_eq!((c.kind, c.kind.label()), (Kind::Blocked, "任务没完成"));
     let text = c.body.concat();
-    assert!(text.contains("任务没完成"), "{text}");
+    assert!(text.starts_with("agent 卡住了"), "{text}");
     assert!(text.contains("你拒绝了 go clean -modcache"), "{text}");
     for bad in ["r_0c4e", "t_d7ff", "capi", "Decide"] {
         assert!(!text.contains(bad), "{bad} in {text}");
     }
     assert_eq!(keys(&c), "vasx");
+    // Right after the person's own "no", it is the outcome of that, not a new problem.
+    let body = body.replace(
+        "finish it. Its",
+        "finish it. The person had denied it a permission. Its",
+    );
+    let d = data(vec![ask("a_1", Some("t_2"), "stuck", &body)]);
+    let c = card(&d, &d.loose_asks[0]);
+    assert!(
+        c.body.concat().starts_with("你没允许它要的权限"),
+        "{:?}",
+        c.body
+    );
 }
 
 #[test]
