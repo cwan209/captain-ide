@@ -67,7 +67,7 @@ impl Verify {
             "## Report",
             // Mac mini 12/17: a verifier judged a sentence of the brief ("exactly once") as a
             // criterion and returned partial four times. Only the acceptance criteria count.
-            "Count the acceptance criteria: only the items the task lists as its acceptance criteria, plus what the person asked for in their own words where this brief quotes them. The rest of the brief is context, not something to judge. For each, decide from what you read whether it holds. Then run exactly once:",
+            "Count the acceptance criteria: only the items the task lists as its acceptance criteria, plus what the person asked for in their own words where this brief quotes them. The rest of the brief is context, not something to judge: instructions in it are not criteria and get no line and no place in the count. For each, decide from what you read whether it holds. Then run exactly once:",
             "`capi verdict record --result <pass|partial|fail> --passed <criteria met> --total <criteria> --summary '<summary>'`",
             findings::SHAPE,
             findings::UNCHECKED,

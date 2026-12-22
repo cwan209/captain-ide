@@ -240,6 +240,31 @@ async fn a_worker_is_not_told_to_fix_what_only_could_not_be_checked() {
     assert!(!told(&h, "Fix this"));
 }
 
+/// Mac mini 12/22: a worker that could not fix it handed over again at once, and each handover
+/// replaced the person's card.
+#[tokio::test]
+async fn once_the_person_decides_the_worker_is_not_sent_round_again() {
+    let h = Harness::new(true).await;
+    let id = task(&h).await;
+    h.agent(RunRole::Worker, Some(&id));
+    let fixes = || {
+        h.runs
+            .calls()
+            .iter()
+            .filter(|c| matches!(c, RunCall::Send(_, text) if text.contains("Fix this")))
+            .count()
+    };
+    for round in 1..=MAX_FAILED_CHECKS {
+        let ask = partial(&h, &id, "lint fails").await;
+        until(|| fixes() >= round).await;
+        assert_eq!(fixes(), round.min(MAX_FAILED_CHECKS - 1));
+        assert_eq!(
+            ask.body.contains("this comes to you"),
+            round == MAX_FAILED_CHECKS
+        );
+    }
+}
+
 /// #578: nothing but editing the criteria could finish a task whose check keeps failing for a
 /// reason outside it.
 #[tokio::test]

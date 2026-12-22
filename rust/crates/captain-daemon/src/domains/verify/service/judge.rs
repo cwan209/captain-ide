@@ -213,8 +213,12 @@ impl Verify {
             self.set_intent(&now, TaskIntent::Todo)?;
         }
         // Nothing for the worker to fix when criteria only could not be checked: whoever has the ask
-        // decides, and a worker told to "fix this" would hand the same work over again.
-        if let Some(w) = worker.filter(|w| w.state.is_live() && !nothing_failed(verdict)) {
+        // decides, and a worker told to "fix this" would hand the same work over again. Nor once the
+        // failures went to the person: the next handover took their card away before they could
+        // answer it, six times in three minutes (Mac mini 12/22). Their answer reaches the worker.
+        if let Some(w) =
+            worker.filter(|w| w.state.is_live() && !too_many && !nothing_failed(verdict))
+        {
             let text = format!(
                 "[captain] {head}:\n{}\n\nFix this, then set the task to verify again.",
                 verdict.summary
