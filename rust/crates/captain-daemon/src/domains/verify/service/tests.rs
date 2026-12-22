@@ -208,6 +208,32 @@ async fn a_fail_reopens_the_task_and_tells_the_worker() {
     assert_eq!(intent(&h, &id), TaskIntent::Todo);
 }
 
+/// Exploratory Y16 12/22: the verifier added a sentence of the brief to the criteria.
+#[tokio::test]
+async fn a_verdict_on_more_criteria_than_the_task_lists_is_refused_and_can_be_corrected() {
+    let h = Harness::new(true).await;
+    let id = task(&h).await;
+    let out = h.ok("task.verify", json!({"id": id})).await;
+    let run = out["verifierRunId"].as_str().unwrap().to_owned();
+    let added = json!({"result": "partial", "passed": 1, "total": 2, "summary": "- [pass] works\n- [unchecked] in order"});
+    let err = h
+        .call_as(
+            &verifier(&run, &id),
+            "verdict.record",
+            added,
+            CallOptions::default(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Validation);
+    assert!(err.message.contains("1. it works"), "{}", err.message);
+    assert!(asks(&h, &id).is_empty());
+    let v = json!({"result": "pass", "passed": 1, "total": 1, "summary": "all 1 criteria hold"});
+    record(&h, &run, &id, v).await;
+    until(|| intent(&h, &id) == TaskIntent::Done).await;
+    assert_eq!(intent(&h, &id), TaskIntent::Done);
+}
+
 fn told(h: &Harness, needle: &str) -> bool {
     h.runs
         .calls()

@@ -458,12 +458,12 @@ describe.skipIf(!realDaemonAvailable() || CLI_IMPL !== 'rust')(
 
       await w.capJson`task verify ${task.id}`;
       await tui.waitFor('🔍 检查中…');
-      await tui.waitFor((s) => s.includes('证据 PASS 2/2') && !s.includes('🔍 检查中…'), 60_000);
+      await tui.waitFor((s) => s.includes('证据 PASS 1/1') && !s.includes('🔍 检查中…'), 60_000);
 
       // Again: a re-check hides the old PASS while it runs.
       await w.capJson`task verify ${task.id}`;
-      await tui.waitFor((s) => s.includes('🔍 检查中…') && !s.includes('证据 PASS 2/2'));
-      await tui.waitFor((s) => s.includes('证据 PASS 2/2'), 60_000);
+      await tui.waitFor((s) => s.includes('🔍 检查中…') && !s.includes('证据 PASS 1/1'));
+      await tui.waitFor((s) => s.includes('证据 PASS 1/1'), 60_000);
       await detach(tui);
     });
 

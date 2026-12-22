@@ -67,7 +67,7 @@ describe.skipIf(!realDaemonAvailable())('leader questions', { timeout: 60_000 },
     const w = await world({ agents: { leader: 'leader-routes', verifier: 'verify-partial' } });
     const { task: root } = await w.capJson<{
       task: Task;
-    }>`task new ${'发布 greet'} --brief ${'b'} --acceptance ${'a'}`;
+    }>`task new ${'发布 greet'} --brief ${'b'} --acceptance ${'a\nb'}`;
     await w.capJson`task new ${'参数解析'} --parent ${root.id}`;
     const { run } = await w.capJson<{ run: Run }>`run start ${root.id} --role leader`;
     await w.capJson`wait --any ${run.id}:working,idle --timeout 20s`;
@@ -90,7 +90,7 @@ describe.skipIf(!realDaemonAvailable())('leader questions', { timeout: 60_000 },
       const w = await world({ agents: { leader: 'leader-plan-questions' } });
       const { task: root } = await w.capJson<{
         task: Task;
-      }>`task new ${'Split store'} --phase draft --brief ${'b'} --acceptance ${'a'}`;
+      }>`task new ${'Split store'} --phase draft --brief ${'b'} --acceptance ${'a\nb'}`;
       const { run } = await w.capJson<{ run: Run }>`run start ${root.id} --role leader`;
       const open = async () =>
         (await w.capJson<{ items: Ask[] }>`ask list --task-id ${root.id} --state open`).items;
