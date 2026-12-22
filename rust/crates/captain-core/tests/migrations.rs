@@ -198,13 +198,14 @@ fn retried_failing_migrations_keep_the_older_backups() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("captain.db");
     let backups = dir.path().join("backups");
-    let latest = MIGRATIONS.last().unwrap().version;
+    // Up to 0021, which adds one column; later migrations must not change what this test does.
+    let upto = |n: usize| Some(&MIGRATIONS[..n]);
     let before = OpenOptions {
-        migrations: Some(&MIGRATIONS[..MIGRATIONS.len() - 1]),
+        migrations: upto(20),
         ..OpenOptions::default()
     };
     Core::open(&path, &before).unwrap().0.close().unwrap();
-    // The last migration adds this column: it fails until the column is gone.
+    // 0021 adds this column: it fails until the column is gone.
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch("ALTER TABLE tasks ADD COLUMN pr_per_subtask INTEGER")
         .unwrap();
@@ -224,14 +225,11 @@ fn retried_failing_migrations_keep_the_older_backups() {
     let at = |second: u32| OpenOptions {
         backups_dir: Some(backups.clone()),
         now: Some(format!("2026-12-22T00:00:{second:02}.000Z")),
-        ..OpenOptions::default()
+        migrations: upto(21),
     };
     for second in 0..4 {
         let e = Core::open(&path, &at(second)).unwrap_err();
-        assert!(
-            e.body.message.contains(&format!("to v{latest} failed")),
-            "{e:?}"
-        );
+        assert!(e.body.message.contains("to v21 failed"), "{e:?}");
         assert!(e.body.hint.unwrap().contains("unchanged"));
         assert_eq!(list(), old);
     }
