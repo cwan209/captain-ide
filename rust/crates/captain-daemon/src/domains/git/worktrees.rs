@@ -496,6 +496,7 @@ impl Worktrees {
         let branch = branch_of(task_id);
         if let Some(r) = &rec
             && r.removed_at.is_none()
+            && !self.unfinished(Path::new(&r.path))
             && self.is_worktree(Path::new(&r.path)).await
         {
             return Ok(EnsuredWorktree {
@@ -510,10 +511,8 @@ impl Worktrees {
             None => self.repo_for(Some(task_id)).await?,
         };
         let repo_p = Path::new(&repo);
-        // A worktree directory deleted by hand leaves a registration that blocks `worktree add`.
-        self.g(repo_p, &["worktree", "prune"]).await?;
-        clear_stale_dir(Path::new(&path))?;
-        mkdir_private(&self.d.worktrees_dir)?;
+        let path_p = Path::new(&path);
+        self.make_room(repo_p, path_p).await?;
         let base_sha = if self.branch_exists(repo_p, &branch).await {
             // Unarchived (or the row was lost): the branch holds the task's work.
             let sha = match &rec {
@@ -523,22 +522,18 @@ impl Worktrees {
                         .await?
                 }
             };
-            self.g(repo_p, &["worktree", "add", "--quiet", &path, &branch])
-                .await?;
+            self.add_worktree(repo_p, path_p, &[&path, &branch]).await?;
             sha
         } else {
             let sha = self.cut_point(&repo, task_id).await?;
-            self.g(
-                repo_p,
-                &["worktree", "add", "--quiet", "-b", &branch, &path, &sha],
-            )
-            .await?;
+            self.add_worktree(repo_p, path_p, &["-b", &branch, &path, &sha])
+                .await?;
             sha
         };
         // git names the admin directory after the path, with a number added when the name is
         // taken (an agent can make `<common>/worktrees/<future task>`): every later call pins
         // the plain name, so it must be this worktree's.
-        if let Err(e) = check_registered(Path::new(&path), repo_p) {
+        if let Err(e) = check_registered(path_p, repo_p) {
             let _ = self
                 .raw(repo_p, &["worktree", "remove", "--force", &path])
                 .await;
@@ -553,6 +548,7 @@ impl Worktrees {
         };
         self.store()
             .command_as("system", |c, ctx| c.worktree_record(ctx, &p))?;
+        self.made(path_p)?;
         self.bring_back(task_id, Path::new(&path), repo_p).await;
         self.prepare(task_id, Path::new(&path), repo_p, &base_sha)
             .await;
@@ -639,6 +635,7 @@ mod artifacts;
 mod cleanup;
 mod exclude;
 mod language;
+mod making;
 mod merge;
 pub use merge::CatchUp;
 mod pin;
