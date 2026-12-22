@@ -730,7 +730,7 @@ impl Captain {
         self.notify(
             Origin::System,
             &format!(
-                "Checkpoint time ({why}). Run `capi captain checkpoint --note \"<what the next session must know that the task tree and asks don't say>\"`. After this turn a fresh session continues from it."
+                "Checkpoint time ({why}). Run `capi captain checkpoint --note \"<what the next session must know that the task tree and asks don't say>\"`. After this turn a fresh session continues from it. Answer whatever else came with this; otherwise answer with only \"ok\"."
             ),
         )
         .await;

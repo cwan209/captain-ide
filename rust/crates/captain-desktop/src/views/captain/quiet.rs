@@ -1,0 +1,194 @@
+//! Which of Captain's closing replies say nothing to the person. Captain answers workers' and the
+//! daemon's messages too, and is told to end those turns with only "ok". It does not always: Luke
+//! got "Nothing new; waiting on the person." and "ok" under a real answer (12/22). Left out only
+//! when the message it answers cannot hold news for the person; in doubt a reply shows.
+
+use std::collections::{HashMap, HashSet};
+
+use super::chat::Item;
+
+/// How these messages of the daemon to Captain begin (`Captain::nudge` and, up to v0.3.0 and so
+/// in older histories, the reply style check). Nothing in the answer is ever for the person.
+const HOUSEKEEPING: [&str; 2] = ["Checkpoint time", "Reply style check on your last reply"];
+
+/// What Captain was told in each turn that is not the person's.
+#[derive(Default)]
+pub struct Quiet {
+    /// Turn → who wrote the message (`agent` or `system`) and what it says.
+    asked: HashMap<String, (String, String)>,
+    /// Turns in which Captain told the person something with `capi captain say`: the closing
+    /// reply there repeats it (Luke 12/22: "repeated").
+    said: HashSet<String>,
+    /// Turns during which the person wrote: Captain may answer them in that turn's reply.
+    person_wrote: HashSet<String>,
+}
+
+impl Quiet {
+    #[must_use]
+    pub fn read(items: &[Item]) -> Self {
+        let mut q = Self::default();
+        let mut person_at = None;
+        let mut asked_at: HashMap<&str, usize> = HashMap::new();
+        for (at, i) in items.iter().enumerate() {
+            match (i.origin.as_str(), i.kind.as_str()) {
+                ("captain_say", _) => {
+                    q.said.insert(i.turn_id.clone());
+                }
+                ("user", "user_text") => person_at = Some(at),
+                (_, "user_text") => {
+                    asked_at.insert(&i.turn_id, at);
+                    q.asked
+                        .insert(i.turn_id.clone(), (i.origin.clone(), i.body.clone()));
+                }
+                (_, "assistant_text") => {
+                    if let (Some(asked), Some(person)) =
+                        (asked_at.get(i.turn_id.as_str()), person_at)
+                        && person > *asked
+                    {
+                        q.person_wrote.insert(i.turn_id.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+        q
+    }
+
+    /// What of this reply the person reads; `None` when nothing in it is for them.
+    #[must_use]
+    pub fn shown<'a>(&self, i: &'a Item) -> Option<&'a str> {
+        let body = i.body.trim();
+        if !matches!(i.origin.as_str(), "agent" | "system") {
+            return Some(body);
+        }
+        // Its prompt has Captain end a turn it need not act on with "ok" (Mac mini 12/21).
+        let (words, signed_off) = match body.rsplit_once('\n') {
+            _ if is_bare_ok(body) => return None,
+            Some((words, last)) if is_bare_ok(last) => (words.trim_end(), true),
+            _ => (body, false),
+        };
+        if self.person_wrote.contains(&i.turn_id) {
+            return Some(words);
+        }
+        if self.said.contains(&i.turn_id) {
+            return None;
+        }
+        let nothing_new =
+            self.asked
+                .get(&i.turn_id)
+                .is_some_and(|(origin, text)| match origin.as_str() {
+                    "system" => HOUSEKEEPING.iter().any(|h| text.starts_with(h)),
+                    _ => signed_off && !is_outcome(text),
+                });
+        (!nothing_new).then_some(words)
+    }
+}
+
+/// A task that is done or blocked, a finished eval or a worker's question: the person may be
+/// waiting for it, so words in front of an "ok" stay when Captain forgot `capi captain say`.
+fn is_outcome(text: &str) -> bool {
+    [" is now done ", " is now blocked ", " is done: "]
+        .iter()
+        .any(|w| text.contains(w))
+        || text.starts_with("Question ")
+}
+
+fn is_bare_ok(body: &str) -> bool {
+    let t = body.trim().trim_end_matches(['.', '。', '!', '！']);
+    t.eq_ignore_ascii_case("ok") || t == "好" // lang: as-is
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use crate::views::captain::chat::lines;
+
+    const NOISE: &str = "Nothing new; waiting on the person.\n\nok";
+
+    fn row(turn: &str, origin: &str, kind: &str, body: &str) -> Value {
+        json!({"turnId": turn, "origin": origin, "kind": kind, "body": body})
+    }
+
+    /// What shows of `reply` to `message`.
+    fn reply_to(origin: &str, message: &str, reply: &str) -> Vec<String> {
+        read(&[
+            row("t1", origin, "user_text", message),
+            row("t1", origin, "assistant_text", reply),
+        ])
+    }
+
+    fn read(items: &[Value]) -> Vec<String> {
+        lines(&json!({ "items": items }))
+            .into_iter()
+            .map(|l| l.text)
+            .collect()
+    }
+
+    #[test]
+    fn an_answer_to_housekeeping_never_shows() {
+        let style = "Reply style check on your last reply to the person:\n- Write in Chinese.";
+        let checkpoint = "Checkpoint time (it has been a while). Run `capi captain checkpoint`.";
+        for message in [style, checkpoint] {
+            assert!(reply_to("system", message, NOISE).is_empty());
+            assert!(reply_to("system", message, "Checkpoint saved.").is_empty());
+        }
+    }
+
+    #[test]
+    fn routine_news_signed_off_with_ok_stays_out() {
+        let created = "Task t_1 \"x\" was created by the person, by hand. No reply needed.";
+        assert!(reply_to("agent", created, NOISE).is_empty());
+        // No sign-off: Captain may mean it for the person.
+        let kept = "Two tasks now do the same work.";
+        assert_eq!(reply_to("agent", created, kept), [kept]);
+    }
+
+    #[test]
+    fn what_the_person_may_wait_for_shows_without_the_ok() {
+        for (origin, news) in [
+            ("agent", "Task t_1 \"x\" is now done (by run r_1)."),
+            (
+                "agent",
+                "Task t_1 \"x\" is now blocked (by run r_1): it is not done.",
+            ),
+            (
+                "agent",
+                "Eval tr_1 on task t_1 \"x\" is done: compare with `capi eval show tr_1`.",
+            ),
+            (
+                "agent",
+                "Question a_1 from run r_1 on task t_1: which port?",
+            ),
+            ("system", "[plan sent back] t_1: split the API part"),
+        ] {
+            assert_eq!(
+                reply_to(origin, news, "40 GB are free.\n\nok"),
+                ["40 GB are free."]
+            );
+        }
+        // The message is on an older page: in doubt it shows.
+        let lone = [row("t1", "agent", "assistant_text", "40 GB are free.\nok")];
+        assert_eq!(read(&lone), ["40 GB are free."]);
+    }
+
+    #[test]
+    fn a_reply_that_may_answer_the_person_shows() {
+        let checkpoint = "Checkpoint time (it has been a while).";
+        let got = read(&[
+            row("t1", "system", "user_text", checkpoint),
+            row("t2", "user", "user_text", "which port?"),
+            row("t1", "captain_say", "assistant_text", "Saved."),
+            row("t1", "system", "assistant_text", "Port 8080.\n\nok"),
+        ]);
+        assert_eq!(got, ["which port?", "Saved.", "Port 8080."]);
+        // Written after that turn ended: no answer to it.
+        let got = read(&[
+            row("t1", "system", "user_text", checkpoint),
+            row("t1", "system", "assistant_text", NOISE),
+            row("t2", "user", "user_text", "which port?"),
+        ]);
+        assert_eq!(got, ["which port?"]);
+        assert_eq!(read(&[row("t3", "user", "assistant_text", "ok")]), ["ok"]);
+    }
+}
