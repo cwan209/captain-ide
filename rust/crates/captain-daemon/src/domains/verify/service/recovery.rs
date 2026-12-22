@@ -84,6 +84,11 @@ impl Verify {
             return self.note_dropped(task_id);
         }
         let (runs, verdicts) = self.answers(task_id, &saved)?;
+        let worded = saved.worded.unwrap_or(since);
+        if !runs.is_empty() && self.reworded(task_id, worded)? {
+            self.saved.forget(task_id);
+            return self.check_reworded(task_id, &saved.models, since).await;
+        }
         let answered = !runs.is_empty() && runs.iter().all(|r| verdicts.contains_key(r));
         if answered {
             let place = self.worktrees.place(task_id).await?;
@@ -108,11 +113,14 @@ impl Verify {
                     started: Instant::now(),
                     seq: i64::MAX,
                     since,
+                    worded,
                     starting: false,
                     busy: HashSet::new(),
                 };
                 let out = self.judged(task_id, &panel).await;
-                if out.is_ok() || !self.stopping() {
+                // Changed at the last moment, it is being checked again under an entry of its own.
+                let again = self.is_checking(task_id);
+                if !again && (out.is_ok() || !self.stopping()) {
                     self.saved.forget(task_id);
                 }
                 return out;

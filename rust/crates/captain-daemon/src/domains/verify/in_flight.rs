@@ -35,6 +35,10 @@ pub struct Saved {
     /// also from a verifier that answered before it could be added to `runs`.
     #[serde(default)]
     pub seq: Option<i64>,
+    /// The event log's head when the verifiers' brief was written: criteria changed after it need
+    /// another check. None before there is a brief, and in a file an older daemon wrote.
+    #[serde(default)]
+    pub worded: Option<i64>,
 }
 
 #[derive(Debug)]
@@ -165,6 +169,7 @@ mod tests {
                 before: Some("abc".into()),
                 since: Some(7),
                 seq: Some(8),
+                worded: Some(8),
             },
         );
         f.add_run("t1", 3, "r_1");
