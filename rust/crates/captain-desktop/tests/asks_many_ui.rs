@@ -87,6 +87,6 @@ fn keys_follow_the_card_on_the_needs_you_page(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn keys_follow_the_card_on_home(cx: &mut TestAppContext) {
-    keys_follow_the_card(cx, Route::Home, "home-needs-you");
+fn keys_follow_the_card_in_the_tray(cx: &mut TestAppContext) {
+    keys_follow_the_card(cx, Route::Home, "tray-cards");
 }

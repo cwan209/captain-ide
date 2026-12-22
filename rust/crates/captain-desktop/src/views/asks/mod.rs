@@ -16,4 +16,6 @@ pub mod page;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod texts;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod tray;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod view;
