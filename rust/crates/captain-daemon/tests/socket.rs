@@ -592,3 +592,35 @@ fn duplicate_or_unknown_methods_are_wiring_errors() {
     daemon.add(Arc::new(Unknown));
     assert!(daemon.registry().is_err());
 }
+
+/// Without an answer the client waited for good (12/22: 11 tasks with a 1.3 MB brief each).
+#[tokio::test]
+async fn an_answer_too_large_for_a_frame_is_an_error() {
+    struct Huge;
+    impl Domain for Huge {
+        fn name(&self) -> &'static str {
+            "huge"
+        }
+        fn register(self: Arc<Self>, reg: &mut Registry) -> Result<(), CaptainError> {
+            reg.sync("task.brief", |_: Value, _: &Call| {
+                Ok(json!({ "brief": "x".repeat(captain_protocol::frame::MAX_FRAME_BYTES) }))
+            })
+        }
+    }
+    let d = start(|_, daemon| {
+        daemon.add(Arc::new(Huge));
+    })
+    .await;
+    let mut c = Client::user(&d.socket, &d.home).await;
+    let r = c.call("task.brief", json!({ "id": "t_abcd" })).await;
+    assert_eq!(r["error"]["code"], "validation");
+    let message = r["error"]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("the answer to task.brief is too large to send"),
+        "{message}"
+    );
+    // The connection goes on.
+    let r = c.call("system.status", json!({})).await;
+    assert_eq!(r["ok"], true, "{r}");
+    d.stop().await;
+}
