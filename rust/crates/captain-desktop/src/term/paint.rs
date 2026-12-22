@@ -21,6 +21,8 @@ use super::cells::{self, Run};
 use super::pane::Shared;
 
 const FONT_SIZE: f32 = 13.0;
+/// An ended screen's text shrinks to fit down to this; below it nobody could read it.
+const MIN_FONT_SIZE: f32 = 8.0;
 const LINE_HEIGHT: f32 = 1.3;
 
 #[cfg(target_os = "macos")]
@@ -39,6 +41,7 @@ pub struct Prepared {
     origin: Point<Pixels>,
     frame: cells::Frame,
     cell: Size<Pixels>,
+    font_size: f32,
     focused: bool,
     started: Instant,
 }
@@ -47,16 +50,25 @@ fn hsla(c: Rgb) -> Hsla {
     rgb((u32::from(c.r) << 16) | (u32::from(c.g) << 8) | u32::from(c.b)).into()
 }
 
-fn cell_size(window: &Window) -> Size<Pixels> {
+fn cell_size(font_size: f32, window: &Window) -> Size<Pixels> {
     let ts = window.text_system();
     let id = ts.resolve_font(&font(FAMILY));
     let w = ts
-        .advance(id, px(FONT_SIZE), 'm')
-        .map_or(px(FONT_SIZE * 0.6), |s| s.width);
+        .advance(id, px(font_size), 'm')
+        .map_or(px(font_size * 0.6), |s| s.width);
     // Whole device pixels, so rows tile without seams.
     let scale = window.scale_factor();
-    let h = (FONT_SIZE * LINE_HEIGHT * scale).round() / scale;
+    let h = (font_size * LINE_HEIGHT * scale).round() / scale;
     size(w, px(h))
+}
+
+/// The largest text size, within limits, at which `drawn` cells fit in `room`.
+fn fitting(drawn: (u16, u16), cell: Size<Pixels>, room: Size<Pixels>) -> f32 {
+    let wide = f32::from(room.width) / (f32::from(cell.width) * f32::from(drawn.0));
+    let high = f32::from(room.height) / (f32::from(cell.height) * f32::from(drawn.1));
+    // Half points: the glyph cache keeps few sizes while a pane is dragged.
+    let size = (FONT_SIZE * wide.min(high) * 2.0).floor() / 2.0;
+    size.clamp(MIN_FONT_SIZE, FONT_SIZE)
 }
 
 /// Smaller than this, the pane is still being laid out: no attach, no resize.
@@ -78,8 +90,13 @@ pub fn prepaint(
     _cx: &mut App,
 ) -> Prepared {
     let started = Instant::now();
-    let cell = cell_size(window);
+    let mut cell = cell_size(FONT_SIZE, window);
+    let mut font_size = FONT_SIZE;
     let mut sh = shared.borrow_mut();
+    if let Some(drawn) = sh.drawn {
+        font_size = fitting(drawn, cell, bounds.size);
+        cell = cell_size(font_size, window);
+    }
     sh.origin = bounds.origin;
     sh.cell = cell;
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -89,6 +106,8 @@ pub fn prepaint(
         fit(bounds.size.width, cell.width).max(2),
         fit(bounds.size.height, cell.height),
     );
+    // Cells cut off by a resize are gone for good; ones past the edge come back with the width.
+    let cols = sh.drawn.map_or(cols, |(drawn, _)| cols.max(drawn));
     // A first layout can hand the pane a sliver (a tab not yet shown, a flex row before it grows).
     // Attaching or resizing at that size shrinks the run's own pty and screen, which every client
     // shares: a quiet program then shows nothing until it prints again (#562).
@@ -125,6 +144,7 @@ pub fn prepaint(
         origin: bounds.origin,
         frame,
         cell,
+        font_size,
         focused,
         started,
     }
@@ -165,7 +185,7 @@ fn paint_text(
     text: &str,
     run: &Run,
     color: Hsla,
-    slot: Bounds<Pixels>,
+    (slot, font_size): (Bounds<Pixels>, f32),
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -177,12 +197,12 @@ fn paint_text(
             None,
         )
     };
-    let mut line = shape(px(FONT_SIZE), window);
+    let mut line = shape(px(font_size), window);
     let room = slot.size.width;
     // A glyph wider than its cells (an emoji the grid counts as narrow, ⚠️) would cover its
     // neighbour: shrink it to fit instead.
     if room > px(0.) && line.width > room * 1.1 {
-        line = shape(px(FONT_SIZE) * (room / line.width), window);
+        line = shape(px(font_size) * (room / line.width), window);
     }
     let dx = if line.width < room {
         (room - line.width) / 2.0
@@ -273,7 +293,7 @@ fn paint_run(run: &Run, y: Pixels, p: &Prepared, color: Hsla, window: &mut Windo
                     &ch.to_string(),
                     run,
                     color,
-                    slot(p, col, y, 1.0),
+                    (slot(p, col, y, 1.0), p.font_size),
                     window,
                     cx,
                 ),
@@ -287,7 +307,7 @@ fn paint_run(run: &Run, y: Pixels, p: &Prepared, color: Hsla, window: &mut Windo
             &run.text,
             run,
             color,
-            slot(p, run.col, y, cells),
+            (slot(p, run.col, y, cells), p.font_size),
             window,
             cx,
         );
@@ -299,7 +319,14 @@ fn paint_run(run: &Run, y: Pixels, p: &Prepared, color: Hsla, window: &mut Windo
         if let Some((col, b)) = from {
             let seg = &run.text[b..end];
             if !seg.trim_end().is_empty() || run.style.underline || run.style.strike {
-                paint_text(seg, run, color, slot(p, col, y, 0.0), window, cx);
+                paint_text(
+                    seg,
+                    run,
+                    color,
+                    (slot(p, col, y, 0.0), p.font_size),
+                    window,
+                    cx,
+                );
             }
         }
     };
@@ -313,7 +340,14 @@ fn paint_run(run: &Run, y: Pixels, p: &Prepared, color: Hsla, window: &mut Windo
             flush(start.take(), b, window, cx);
             if !ch.is_whitespace() {
                 let s = &run.text[b..b + ch.len_utf8()];
-                paint_text(s, run, color, slot(p, col, y, 1.0), window, cx);
+                paint_text(
+                    s,
+                    run,
+                    color,
+                    (slot(p, col, y, 1.0), p.font_size),
+                    window,
+                    cx,
+                );
             }
         }
         if UnicodeWidthStr::width(ch.encode_utf8(&mut [0u8; 4]) as &str) > 0 {
@@ -437,7 +471,7 @@ fn paint_cursor(p: &Prepared, origin: Point<Pixels>, window: &mut Window, cx: &m
                     &ch.to_string(),
                     run,
                     hsla(p.frame.background),
-                    under,
+                    (under, p.font_size),
                     window,
                     cx,
                 );
@@ -485,7 +519,7 @@ fn paint_preedit(p: &Prepared, origin: Point<Pixels>, window: &mut Window, cx: &
             glyph: false,
         };
         let glyph = Bounds::new(point(col_x, at.y), size(cell.width * wf, cell.height));
-        paint_text(&ch.to_string(), &run, fg, glyph, window, cx);
+        paint_text(&ch.to_string(), &run, fg, (glyph, p.font_size), window, cx);
         col_x += cell.width * wf;
     }
 }

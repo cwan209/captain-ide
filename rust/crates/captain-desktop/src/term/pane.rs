@@ -78,6 +78,8 @@ pub struct Shared {
     pub cell: Size<Pixels>,
     pub perf: PanePerf,
     pub status: Option<String>,
+    /// The size of an ended full screen: it can't wrap again, so a small pane shrinks its text.
+    pub drawn: Option<(u16, u16)>,
     /// ⌘F state; an empty query highlights nothing.
     pub search: Search,
     /// The link under the pointer while ⌘ is held.
@@ -195,6 +197,7 @@ impl TermPane {
             cell: size(px(8.), px(16.)),
             perf: PanePerf::default(),
             status: None,
+            drawn: None,
             search: Search::default(),
             link: None,
             clipboard: None,
@@ -410,6 +413,7 @@ impl Shared {
                 // A fresh screen at the daemon's size; the next layout resizes it to ours.
                 self.screen = Screen::new(cols, rows, SCROLLBACK);
                 self.status = None;
+                self.drawn = None;
                 self.perf.snapshots = (self.perf.snapshots.0 + 1, data.len());
                 let _ = self.screen.write(&data);
                 return data.len();
@@ -428,6 +432,8 @@ impl Shared {
             }
             TermEvent::Ended { state, exit_code } => {
                 self.status = Some(ended_text(&state, exit_code));
+                let full = self.screen.mode().contains(TermMode::ALT_SCREEN);
+                self.drawn = full.then(|| self.screen.size());
             }
             TermEvent::Error(e) => self.status = Some(e),
         }
