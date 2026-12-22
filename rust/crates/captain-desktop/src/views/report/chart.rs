@@ -188,7 +188,13 @@ fn hint_card(i: usize, h: HintRow, cx: &App) -> impl IntoElement {
                 .child(if h.warn { "⚠" } else { "ℹ" }),
         )
         // Long hints wrap instead of running off the page.
-        .child(div().flex_1().min_w(px(0.0)).text_sm().child(h.text))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .text_sm()
+                .child(crate::ui::marks::styled(&h.text, cx)),
+        )
         .children(h.saving.map(|s| muted(s, cx)))
 }
 

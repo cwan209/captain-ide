@@ -94,6 +94,9 @@ pub struct HintRow {
     pub saving: Option<String>,
 }
 
+/// How much of a title the daemon's messages keep (`report/hints.rs`, `short`).
+const NAMED: usize = 60;
+
 #[must_use]
 pub fn hints(r: &Report) -> Vec<HintRow> {
     let root = r.root().map(|t| t.id.as_str());
@@ -105,6 +108,11 @@ pub fn hints(r: &Report) -> Vec<HintRow> {
                 .as_deref()
                 .filter(|id| Some(*id) != root)
                 .and_then(|id| r.task(id))
+                // A message that names the task itself would say it twice (Mac mini 12/22).
+                .filter(|t| {
+                    let start: String = t.title.chars().take(NAMED).collect();
+                    start.is_empty() || !h.message.contains(&start)
+                })
                 .map(|t| tf!("［{}］", "[{}]", t.title))
                 .unwrap_or_default();
             let mut saving = Vec::new();

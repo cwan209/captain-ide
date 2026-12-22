@@ -518,8 +518,12 @@ impl Supervisor {
                         let (replies, status) = {
                             let mut v = lock(&m.view);
                             let replies = v.screen.write(&bytes);
-                            for (sink, _) in v.sinks.values() {
-                                sink.output(&bytes);
+                            // A run being stopped is let go in front of the person: its own exit
+                            // dialog and "Resume this session with…" only flashed by (12/22).
+                            if !m.stopping.load(Ordering::SeqCst) {
+                                for (sink, _) in v.sinks.values() {
+                                    sink.output(&bytes);
+                                }
                             }
                             (replies, v.screen.take_status())
                         };

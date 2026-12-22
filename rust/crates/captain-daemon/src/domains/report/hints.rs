@@ -197,8 +197,12 @@ fn slow_tool(v: &RunView<'_>, out: &mut Vec<Hint>) {
                 short(&worst.label)
             ),
             format!(
-                "{} tool calls took over 2 minutes each, {} in all; the slowest {}: `{}`. See whether build output can be cached, the scope narrowed or the work run in parallel.",
-                slow.len(),
+                "{} took over 2 minutes, {} in all; the slowest {}: `{}`. See whether build output can be cached, the scope narrowed or the work run in parallel.",
+                if slow.len() == 1 {
+                    "One tool call".to_owned()
+                } else {
+                    format!("{} tool calls each", slow.len())
+                },
                 secs(total, v.lang),
                 secs(worst.ms(), v.lang),
                 short(&worst.label)
@@ -429,17 +433,22 @@ fn rework(runs: &[RunView<'_>], lang: Lang, out: &mut Vec<Hint>) {
                     secs(ms, lang)
                 ),
                 format!(
-                    "\"{}\" took {} agents one after another; the {} later ones carried on or redid it, {} and ${usd:.2} in all. Usual reasons: you stopped it, it failed its check, or another subtask changed the same file.",
+                    "\"{}\" took {} agents one after another; {} carried on or redid it, {} and ${usd:.2} in all. Usual reasons: you stopped it, it failed its check, or another subtask changed the same file.",
                     short(title),
                     vs.len(),
-                    extra.len(),
+                    if extra.len() == 1 {
+                        "the second".to_owned()
+                    } else {
+                        format!("the {} later ones", extra.len())
+                    },
                     secs(ms, lang)
                 ),
             ),
             task_id: Some(task_id.to_owned()),
             run_id: extra.last().map(|v| v.run.run_id.clone()),
-            saving_ms: Some(ms),
-            saving_usd: Some(usd),
+            // Whether any of it could be saved depends on the reason, which nobody knows here.
+            saving_ms: None,
+            saving_usd: None,
         });
     }
 }

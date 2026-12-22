@@ -89,7 +89,7 @@ async fn headless_run_streams_logs_and_takes_stdin() {
     let dir = tempfile::tempdir().unwrap();
     let (sup, hooks) = supervisor(dir.path());
     // Echo each stdin line back as a JSON event; the env is exactly the plan's.
-    let script = r#"echo "{\"mark\":\"$MARK\",\"home\":\"${HOME:-none}\"}"; echo oops >&2; while read -r l; do echo "{\"got\":$l}"; done"#;
+    let script = r#"echo "{\"mark\":\"$MARK\",\"home\":\"${HOME:-none}\"}"; echo oops >&2; while read -r l; do echo "{\"got\":$l}"; done; echo "{\"last\":\"words\"}""#;
     let started = sup.start("r_1", &plan(script, "s1")).await.unwrap();
     let StartResult::Started { pid, pid_start } = started else {
         panic!("not started")
@@ -130,6 +130,9 @@ async fn headless_run_streams_logs_and_takes_stdin() {
     assert!(info.stopped_by_us);
     assert!(!sup.has("r_1"));
     assert_eq!(sink.0.lock().unwrap().1, Some((Some(0), true)));
+    // What it prints on its way out is kept but not shown to whoever watches it stop.
+    until(|| hooks.lines.lock().unwrap().len() >= 4).await;
+    assert!(!String::from_utf8_lossy(&sink.0.lock().unwrap().0).contains("words"));
     assert_eq!(hooks.exits.lock().unwrap().len(), 1);
     drop(attached);
     let log = std::fs::read_to_string(dir.path().join("r_1/output.log")).unwrap();

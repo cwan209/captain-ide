@@ -133,10 +133,12 @@ impl Render for LinksPanel {
         let groups = self.groups.clone();
         let mut col = v_flex().id("task-links").gap_3().p_2().size_full();
         if groups.is_empty() {
-            col = col.child(div().text_xs().text_color(Tone::Muted.hsla(cx)).child(t!(
-                "还没有 PR、计划、Wiki 或证据",
-                "No PR, plan, wiki or evidence yet"
-            )));
+            col = col.child(
+                div()
+                    .text_xs()
+                    .text_color(Tone::Muted.hsla(cx))
+                    .child(t!("这里还没有东西", "Nothing here yet")),
+            );
         }
         for g in &groups {
             let links: Vec<_> = g.links.iter().map(|l| self.link(l, cx)).collect();

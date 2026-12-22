@@ -504,8 +504,8 @@ fn row_text(row: Row, plain: bool) -> (String, String, Option<String>, Option<St
             };
             let meta = if overlap {
                 tf!(
-                    "{counts} · 两个子任务都改了",
-                    "{counts} · both subtasks changed it"
+                    "{counts} · 不止一个子任务改了",
+                    "{counts} · changed by several subtasks"
                 )
             } else {
                 counts

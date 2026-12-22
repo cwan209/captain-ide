@@ -146,6 +146,10 @@ fn hints_name_the_subtask_not_the_root() {
     assert_eq!(h[0].saving.as_deref(), Some("约可省 6m20s"));
     assert_eq!(h[1].text, "等你用了 2 分钟");
     assert_eq!(h[1].saving, None);
+    // A message that names the task itself is not given the name again.
+    let mut r = parsed();
+    r.hints[0].message = "「改 CSS」先后跑了 2 个 agent".into();
+    assert_eq!(hints(&r)[0].text, "「改 CSS」先后跑了 2 个 agent");
 }
 
 #[test]

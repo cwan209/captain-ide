@@ -295,13 +295,18 @@ pub fn rows(r: &Report, open: &Open) -> Vec<Row> {
         return Vec::new();
     };
     let kids = children(r);
-    let whole = root.subtree.cost_usd;
+    let whole = super::costs::total(r);
+    let checks = r.planning.as_ref().filter(|p| p.cost_usd > 0.0);
     let mut out = Vec::new();
     let mut stack = vec![(root, 0usize)];
     while let Some((task, depth)) = stack.pop() {
         let sub = kids.get(task.id.as_str()).cloned().unwrap_or_default();
         let mine = own_runs(r, &task.id);
-        let totals = &task.subtree;
+        let mut totals = task.subtree.clone();
+        // The checks of the tree's plan belong to its root: without them the table's sum was less
+        // than every other cost of the task (Mac mini 12/22).
+        let checks = checks.filter(|_| depth == 0);
+        totals.cost_usd += checks.map_or(0.0, |p| p.cost_usd);
         let key = format!("t:{}", task.id);
         let is_open = open.is_open(&key, depth == 0);
         let runs_in = subtree_runs(r, &task.id, &kids);
@@ -311,7 +316,7 @@ pub fn rows(r: &Report, open: &Open) -> Vec<Row> {
             false,
             task.title.clone(),
             tf!("{} 个运行", "{} runs", runs_in.len()),
-            totals,
+            &totals,
             whole,
             failures(runs_in.into_iter()),
             !mine.is_empty() || !sub.is_empty(),
@@ -319,6 +324,20 @@ pub fn rows(r: &Report, open: &Open) -> Vec<Row> {
         ));
         if !is_open {
             continue;
+        }
+        if let Some(p) = checks {
+            out.push(row(
+                "r:plan-checks".into(),
+                depth + 1,
+                true,
+                t!("计划检查", "Plan checks").to_owned(),
+                String::new(),
+                p,
+                whole,
+                0,
+                false,
+                false,
+            ));
         }
         for x in mine {
             let key = format!("r:{}", x.run_id);
