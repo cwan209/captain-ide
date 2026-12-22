@@ -285,6 +285,13 @@ pub fn apply(
     if user_mcp && unattended {
         policy.gate_user_mcp = Some(true);
     }
+    // Reads need nobody's yes, in any mode (Luke 12/22: "All the read access should be allowed").
+    policy.allow_reads = Some(true);
+    // Captain is left out: it hands looking things up to a task (Luke 12/22).
+    if role != RunRole::Captain {
+        add_tool(&mut policy, "WebFetch");
+        add_tool(&mut policy, "WebSearch");
+    }
     policy
 }
 
@@ -470,6 +477,22 @@ mod tests {
         );
         assert_eq!(p.no_user_mcp, Some(false));
         assert_eq!(p.gate_user_mcp, None);
+
+        // A role with a fixed tool list can look at the web; none gets a tool that edits.
+        let p = apply(
+            captain(),
+            &cfg,
+            home.path(),
+            RunRole::Verifier,
+            "T",
+            None,
+            false,
+        );
+        assert_eq!(p.allow_reads, Some(true));
+        assert_eq!(
+            p.allowed_tools.unwrap(),
+            ["Bash", "Skill", "ToolSearch", "WebFetch", "WebSearch"]
+        );
 
         // A trial variant keeps the skills but not the tools that reach outside.
         let p = apply(

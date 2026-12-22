@@ -2263,8 +2263,14 @@ daemon 的代理按 run token 查角色（不在 connector 的 roles 里就 403�
 在别的设备上点授权时，浏览器跳到的是那台设备自己的 127.0.0.1，daemon 收不到；这时把浏览器停下的地址粘回 app（或
 `capi connector complete '<url>'`），daemon 用 state 对上发起的登录再换 token。登录链接 30 分钟有效。
 connector 以人的身份登录，所以它的工具默认**每次都要审批**（进 Needs you），建 issue、改页面这类写操作不会悄悄
-发出去；只有在 connector 的 `autoApprove` 里列出的工具（如 `searchJiraIssuesUsingJql`）才免审批。config.json
+发出去；只有在 connector 的 `autoApprove` 里列出的工具才免审批。只读的调用例外（12/22，见下），不用列。config.json
 里手写的 server 自带 token 和 scope，仍然整台免审批。
+**读取不用问（Luke 12/22："All the read access should be allowed"）**。判断在 `captain_protocol::reads`，三处共用：
+`capi hook PreToolUse`（worker 带 `--mcp-reads`，不问人的角色带 `--user-mcp`）、daemon 对 PermissionRequest 的回答、connector 代理。
+WebSearch、普通 http(s) 地址的 WebFetch、名字读得出是查询的 MCP 工具（`get_…`、`search…`）直接放行；跑 SQL 的工具看语句本身，
+只有一条且只含已知只读词和函数的才算读。分不清的按写处理：worker 走原来的分类器或卡片，其他角色拒绝。名字里带
+secret / password / token 的工具也不算普通读取。hook 看不到 MCP 的 `readOnlyHint`，所以按名字判断：一个名字叫 `get_x`
+却会改东西的工具会被放行。leader 和 verifier 因此有了 WebFetch、WebSearch；Captain 没有，查资料是任务的事。
 同名时 config.json 的条目优先。这偏离了 §2「配置文件，不做设置 UI」：OAuth 必须走浏览器，Luke 12/15 选了在
 app 里做。
 
