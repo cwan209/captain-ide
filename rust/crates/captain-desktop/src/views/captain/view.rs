@@ -70,8 +70,9 @@ pub struct CaptainPanel {
     /// Keep the newest message in view; off once the person scrolls up to read, and a reply
     /// arriving then does not yank them down. Their own send or scrolling back down turns it on.
     follow: bool,
-    /// The person's message from Enter until `captain.history` has it, shown at once.
-    pending: Option<(Line, Entity<TextViewState>)>,
+    /// The person's messages from Enter until `captain.history` has them, shown at once. There are
+    /// several while a dialog in the terminal holds Captain up.
+    pending: Vec<(Line, Entity<TextViewState>)>,
     notice: Option<(String, bool)>,
     /// When the person last sent a message that Captain has not yet reported working on.
     sent_at: Option<Instant>,
@@ -178,7 +179,7 @@ impl CaptainPanel {
             connects: 0,
             scroll: ScrollHandle::new(),
             follow: true,
-            pending: None,
+            pending: Vec::new(),
             notice: None,
             sent_at: None,
             busy_since: None,

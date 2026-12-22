@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::fs::{DirBuilder, File, OpenOptions};
-use std::io::{Read as _, Write as _};
+use std::io::{ErrorKind, Read as _, Write as _};
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::tf;
+use crate::{t, tf};
 
 /// Far above any screenshot; a file this big was picked by mistake.
 const MAX_BYTES: u64 = 30 * 1024 * 1024;
@@ -149,12 +149,12 @@ pub fn delete(image: &Saved) {
 }
 
 fn failed(name: &str, e: &std::io::Error) -> String {
-    tf!(
-        "没能加上 {}：{}",
-        "Could not add {}: {}",
-        name,
-        e.to_string()
-    )
+    let why = match e.kind() {
+        ErrorKind::NotFound => t!("文件不在了", "the file is gone").to_owned(),
+        ErrorKind::PermissionDenied => t!("没有权限读它", "no permission to read it").to_owned(),
+        _ => e.to_string(),
+    };
+    tf!("没能加上 {}：{}", "Could not add {}: {}", name, why)
 }
 
 fn read(p: &Path) -> std::io::Result<Vec<u8>> {
@@ -325,7 +325,10 @@ mod tests {
                 .unwrap_err()
                 .contains("notes.png")
         );
-        assert!(save(&to, Source::File(tmp.path().join("gone.png"))).is_err());
+        assert_eq!(
+            save(&to, Source::File(tmp.path().join("gone.png"))).unwrap_err(),
+            "没能加上 gone.png：文件不在了"
+        );
         assert!(!to.exists());
         let jpg = save(&to, Source::Bytes(b"\xff\xd8\xff\xe0".to_vec())).unwrap();
         assert_eq!(jpg.path.extension().unwrap(), "jpg");
