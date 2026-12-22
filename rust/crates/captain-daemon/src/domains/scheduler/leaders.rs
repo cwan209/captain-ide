@@ -29,7 +29,7 @@ use crate::run_control::{StartRunRequest, StopOptions, short_id};
 use crate::runtime::Runtime;
 use crate::store::Store;
 
-fn finished(intent: TaskIntent) -> bool {
+pub(super) fn finished(intent: TaskIntent) -> bool {
     matches!(intent, TaskIntent::Done | TaskIntent::Cancelled)
 }
 
@@ -39,9 +39,9 @@ pub(super) fn alive(r: &Run) -> bool {
 }
 
 #[derive(Debug, Default)]
-struct State {
+pub(super) struct State {
     notes: HashMap<String, Vec<String>>,
-    told_done: HashSet<String>,
+    pub(super) told_done: HashSet<String>,
     /// Roots whose leader failed to start, at that version: retried once the task changes.
     failed: HashMap<String, i64>,
 }
@@ -52,7 +52,7 @@ pub struct Leaders {
     pub(super) store: Arc<Store>,
     /// Set when verification runs on its own: a tree whose subtasks are all done is handed to it.
     /// Unset: the leader is asked to do it.
-    verify: Option<Arc<Verify>>,
+    pub(super) verify: Option<Arc<Verify>>,
     state: Mutex<State>,
 }
 
@@ -67,7 +67,7 @@ impl Leaders {
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, State> {
+    pub(super) fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -319,6 +319,9 @@ impl Leaders {
                 .await;
                 continue;
             }
+            if !is_alive {
+                self.check_without_leader(root, &below, &kids).await?;
+            }
             let leader =
                 leader.filter(|l| is_alive || !(left_before_split(l, &below) || never_worked(l)));
             let Some(leader) = leader else {
@@ -352,17 +355,6 @@ impl Leaders {
                         Some("## Reopened\n\nThis task was finished, paused or archived, and the person took it up again: work in it is to be done again. Its open subtasks are started for you; merge and verify as before.".to_owned()),
                     )
                     .await;
-                } else if root.task.intent == TaskIntent::Todo
-                    && open.is_empty()
-                    && self.verify.is_some()
-                    && self
-                        .store
-                        .query(|c| c.restored_since_run(&root.task.id, &leader.id))?
-                    && self.lock().told_done.insert(root.task.id.clone())
-                {
-                    // Its last subtask finished while the archive stopped its leader (D16): only
-                    // the check is left, which needs none.
-                    self.hand_over(root, &root.task.id).await;
                 }
                 continue;
             }
@@ -444,7 +436,7 @@ impl Leaders {
             .query(|c| start_blocked(c, &root.task.id, &root.task.updated_at))
     }
 
-    fn runs_of(&self, task_id: &str) -> Result<Vec<Run>, CaptainError> {
+    pub(super) fn runs_of(&self, task_id: &str) -> Result<Vec<Run>, CaptainError> {
         Ok(self
             .store
             .query(|c| {
@@ -513,7 +505,7 @@ impl Leaders {
     }
 
     /// Every subtask of `task` is done: set it to verify and start its verifier (§13).
-    async fn hand_over(&self, task: &TaskNode, root_id: &str) {
+    pub(super) async fn hand_over(&self, task: &TaskNode, root_id: &str) {
         let which = if task.task.id == root_id {
             "this task".to_owned()
         } else {
