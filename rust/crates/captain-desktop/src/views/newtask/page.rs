@@ -361,7 +361,7 @@ impl NewTaskPage {
                 ),
             )
         } else {
-            (t!("brief", "Brief"), t!("验收标准", "Acceptance"))
+            (t!("说明", "Brief"), t!("验收标准", "Acceptance"))
         };
         v_flex()
             .gap_3()

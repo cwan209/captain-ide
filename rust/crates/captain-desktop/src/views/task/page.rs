@@ -456,9 +456,14 @@ impl TaskPage {
         .detach();
     }
 
-    /// The task's code in the person's editor (`super::editor`); the notice says which one.
+    /// The task's code in the person's editor (`super::editor`), at the file the code tab shows:
+    /// the editor gets the folder too, so one button does both. The notice says which editor.
     fn open_in_editor(&mut self, cx: &mut Context<Self>) {
-        let task = super::editor::open(&self.store, &self.selected(cx), None, None, cx);
+        let shown = (self.tab == TaskTab::Code)
+            .then(|| self.tabs.code.as_ref()?.read(cx).editor_target(cx))
+            .flatten();
+        let (file, line) = shown.map_or((None, None), |(f, l)| (Some(f), l));
+        let task = super::editor::open(&self.store, &self.selected(cx), file, line, cx);
         cx.spawn(async move |this, cx| {
             let (text, tone) = task.await;
             let _ = this.update(cx, |this, cx| {

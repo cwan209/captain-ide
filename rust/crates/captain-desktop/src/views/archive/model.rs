@@ -127,7 +127,10 @@ pub fn summary(r: &Value) -> String {
     let warn: Vec<String> = [
         (
             "dirtyWorktrees",
-            t!("个工作区有未提交改动", "worktrees with uncommitted changes"),
+            t!(
+                "个任务有没提交的改动，会一起删掉",
+                "tasks with uncommitted changes, which go too"
+            ),
         ),
         ("unmergedBranches", t!("个分支未合并", "unmerged branches")),
         ("openPrs", t!("个 PR 还开着", "open PRs")),

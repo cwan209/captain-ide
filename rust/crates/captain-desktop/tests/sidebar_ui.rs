@@ -119,3 +119,66 @@ fn rows_carry_waits_progress_and_cost(cx: &mut TestAppContext) {
         assert_eq!(w.find("task-meta-t_root").label(), Some("1/2 · $1.50"));
     });
 }
+
+#[gpui_kit::test]
+fn a_delete_that_would_lose_work_asks_first(cx: &mut TestAppContext) {
+    use captain_desktop::app::routes::TaskTab;
+    use captain_protocol::{CaptainError, ErrorCode};
+    use serde_json::json;
+    let app = support::open(cx, support::sample());
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(|m, p| {
+                if m != "task.delete" || p["force"] == true {
+                    return Ok(json!({}));
+                }
+                Err(CaptainError::new(
+                    ErrorCode::Forbidden,
+                    "1 worktree(s) have uncommitted changes: /h/.captain/worktrees/t_b",
+                )
+                .with_hint("pass --force")
+                .with_data(json!({"dirtyWorktrees": [
+                    {"taskId": "t_b", "path": "/h/.captain/worktrees/t_b", "files": ["notes.md"]}
+                ]})))
+            });
+        });
+    });
+    let delete = |cx: &mut TestAppContext| {
+        app.window(cx, |w, cx| w.right_click("task-t_b", cx));
+        app.window(cx, |w, cx| support::click_label(w, "删除…", cx));
+        app.window(cx, |w, cx| support::click_label(w, "彻底删除", cx));
+    };
+    let forced = |cx: &mut TestAppContext| {
+        app.calls(cx)
+            .iter()
+            .filter(|c| c.method == "task.delete" && c.params["force"] == true)
+            .count()
+    };
+    delete(cx);
+    app.window(cx, |w, cx| {
+        assert_eq!(
+            w.find("leftovers-t_b").label(),
+            Some("写测试: notes.md"),
+            "the task and its files, no path"
+        );
+        assert!(w.try_find("sidebar-notice").is_none());
+        w.click("leftovers-look", cx);
+    });
+    assert_eq!(
+        app.route(cx),
+        Route::Task {
+            id: "t_b".into(),
+            tab: TaskTab::Code
+        }
+    );
+    assert_eq!(forced(cx), 0);
+    delete(cx);
+    app.window(cx, |w, cx| w.click("leftovers-discard", cx));
+    assert_eq!(forced(cx), 1);
+    app.window(cx, |w, _| {
+        assert_eq!(
+            w.find("sidebar-notice").label(),
+            Some("已彻底删除「写测试」")
+        );
+    });
+}

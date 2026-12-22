@@ -67,12 +67,12 @@ impl TaskPage {
             .child(
                 parts::secondary(
                     "task-editor",
-                    t!("在编辑器打开代码", "Open code in editor"),
+                    t!("在编辑器打开", "Open in editor"),
                     cx,
                 )
                 .tooltip(t!(
-                    "用你的编辑器或 IDE 打开这个任务的代码（config.json 的 editor）",
-                    "Open this task's code in your editor or IDE (editor in config.json)"
+                    "用你的编辑器打开这个任务的代码；代码页里开着文件时，停在那个文件你点过或看到的那一行",
+                    "Open this task's code in your editor; with a file open in the Code tab, at the line you clicked or are looking at"
                 ))
                 .on_click(cx.listener(|this, _, _, cx| this.open_in_editor(cx))),
             )
@@ -80,7 +80,7 @@ impl TaskPage {
                 let id = sel.clone();
                 // A plain button, not a ghost: in the terminal every key goes to the agent, so
                 // this is the way to the diagram from here (#604).
-                parts::secondary("task-tree", t!("看树图", "Tree view"), cx)
+                parts::secondary("task-tree", t!("任务树图", "Task tree"), cx)
                     .tooltip(t!("这棵任务树的方框图", "Box diagram of this task tree"))
                     .on_click(move |_, _, cx| nav::go(Route::Tree { id: id.clone() }, cx))
             })
