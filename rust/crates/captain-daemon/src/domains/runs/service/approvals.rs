@@ -123,7 +123,7 @@ impl Runs {
         if adapter.capabilities().approvals != Approvals::Decide {
             return None;
         }
-        let why = if adapter.asks_only_to_read(event, payload) {
+        let why = if adapter.asks_only_to_read(event, payload, &self.opts.home) {
             "a read-only lookup"
         } else if let (Some(task), Some(call)) = (run.task_id, adapter.exact_call(event, payload))
             && lock(&self.st).allowed_calls.contains(&(task, call))
