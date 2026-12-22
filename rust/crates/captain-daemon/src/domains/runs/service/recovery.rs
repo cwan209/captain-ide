@@ -526,6 +526,10 @@ impl Runs {
     /// waits for the next normal start.
     /// Captain's run is the Captain domain's to resume.
     pub async fn reconcile(&self) -> Value {
+        // An upgrade or a new PATH may be what fixes it.
+        if !self.opts.safe_mode {
+            self.close_early_exit("Captain restarted: trying again");
+        }
         let spooled = super::spool::take_spool(&self.opts.spool_dir);
         let replayed = spooled.len();
         for l in spooled {

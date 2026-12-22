@@ -84,6 +84,25 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       await finished(w, task.id);
     });
 
+    // Exploratory V4: twice the subtask passed and the tree was never checked, once the subtask
+    // itself stayed in verify.
+    test('a tree archived while its subtask is checked finishes', async () => {
+      const w = await start('verify-gated');
+      const { root, kids } = await approvedTree(w, ['A']);
+      const id = kids['A']?.id ?? '';
+      await approve(w, root);
+      await until('a worker', () => working(w, id));
+      release(w, id);
+      await until('a verifier', async () =>
+        (await runs(w, 'verifier')).some((r) => r.state === 'working'),
+      );
+      await w.capJson`task archive ${root.id} --stop-runs --yes`;
+      await w.capJson`task unarchive ${root.id}`;
+      release(w, `verify-${id}`);
+      release(w, `verify-${root.id}`);
+      await finished(w, root.id);
+    });
+
     // An agent that started while the others were stopped refused the archive, with the leader
     // already gone.
     test('archived while agents are starting: archived, not refused halfway', async () => {

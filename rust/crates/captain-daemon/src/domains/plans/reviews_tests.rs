@@ -361,6 +361,56 @@ async fn the_net_waits_while_the_planner_has_a_question_open() {
     assert_eq!(turn_ends().await, (2, 1), "then the net");
 }
 
+/// Pausing a tree stops its planner mid-plan: the net then filed the half-written plan for review.
+#[tokio::test]
+async fn the_net_leaves_a_paused_tree_alone_until_it_is_resumed() {
+    let h = Harness::new(true).await;
+    let (_, root) = captain_plan(&h).await;
+    let run = h
+        .store
+        .query(captain_core::Core::runs_active)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.run.role == RunRole::Captain)
+        .unwrap()
+        .run;
+    let idle = captain_core::Run {
+        state: RunState::Idle,
+        ..run
+    };
+    let turn_ends = async || {
+        h.rt.bus.emit(&RunChanged(idle.clone()));
+        settle().await;
+        let asks = h.ok("ask.list", json!({"taskId": root})).await;
+        let reviews = asks["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|a| a["kind"] == "plan_review")
+            .count();
+        let reminders = notified(&h)
+            .iter()
+            .filter(|t| t.starts_with("[plan not submitted]"))
+            .count();
+        (reminders, reviews)
+    };
+    let set = async |intent: &str| {
+        let v = h.ok("task.get", json!({"id": root})).await["task"]["version"].clone();
+        h.ok(
+            "task.update",
+            json!({"id": root, "expectVersion": v, "patch": {"intent": intent}}),
+        )
+        .await;
+        settle().await;
+    };
+    set("blocked").await;
+    assert_eq!(turn_ends().await, (0, 0), "paused: no reminder");
+    assert_eq!(turn_ends().await, (0, 0), "paused: no review");
+    set("todo").await;
+    assert_eq!(turn_ends().await, (1, 0), "resumed: a reminder first");
+    assert_eq!(turn_ends().await, (1, 1), "then the net");
+}
+
 #[tokio::test]
 async fn captain_submits_a_split_only_with_prose() {
     let h = Harness::new(true).await;

@@ -10,7 +10,9 @@ use captain_adapters::claude_code::approval::OUTSIDE_SANDBOX_MARK;
 use captain_core::domains::asks::{
     AnswerParams, DecideParams, Decision, DismissParams, RouteParams, Scope,
 };
-use captain_core::{Ask, AskKind, AskListParams, AskState, CreateAskParams, Run, RunRole};
+use captain_core::{
+    Ask, AskKind, AskListParams, AskState, CreateAskParams, Run, RunRole, RunState,
+};
 use captain_protocol::{CaptainError, ErrorCode, Role};
 use serde::Deserialize;
 
@@ -277,6 +279,47 @@ impl Asks {
         Ok(decided)
     }
 
+    /// Closing a permission the agent waits on is a no: closed without one, the agent would wait
+    /// on with no card left to answer.
+    pub fn dismiss(&self, call: &Call, p: &DismissParams) -> Result<Ask, CaptainError> {
+        let ask = self.store.query(|c| c.ask_get(&p.id))?.ask;
+        if ask.kind == AskKind::Permission && ask.state == AskState::Open {
+            if self.rt.run_control().is_awaiting_approval(&ask.id)
+                || super::runs::service::network_host(&ask).is_some()
+            {
+                let deny = DecideParams {
+                    id: ask.id,
+                    decision: Decision::Deny,
+                    message: p.reason.clone(),
+                    scope: None,
+                };
+                return self.decide(call, &deny);
+            }
+            let run = ask
+                .run_id
+                .as_ref()
+                .map(|r| self.store.query(|c| c.run_get(r)));
+            if let Some(r) = run.transpose()?
+                && r.run.state == RunState::WaitingPermission
+            {
+                return Err(CaptainError::new(
+                    ErrorCode::Conflict,
+                    format!(
+                        "the agent still waits in its terminal for an answer to {}",
+                        short_id(&ask.id)
+                    ),
+                )
+                .with_hint(
+                    "answer the dialog in the run's terminal (take it over), or stop the run",
+                ));
+            }
+        }
+        Ok(self
+            .store
+            .command(call, |c, ctx| c.ask_dismiss(ctx, p))?
+            .ask)
+    }
+
     fn captain_run(&self) -> Result<Option<String>, CaptainError> {
         Ok(self
             .store
@@ -461,7 +504,7 @@ impl Domain for Asks {
         })?;
         let me = Arc::clone(&self);
         reg.sync("ask.dismiss", move |p: DismissParams, call: &Call| {
-            me.store.command(call, |c, ctx| c.ask_dismiss(ctx, &p))
+            Ok(serde_json::json!({ "ask": me.dismiss(call, &p)? }))
         })
     }
 

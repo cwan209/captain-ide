@@ -122,6 +122,11 @@ impl Runs {
             if run.state == RunState::Errored && moved.is_some() {
                 self.close_failed_turn(&id);
             }
+            if run.state == RunState::Starting
+                && moved.as_ref().is_some_and(|r| r.run.state.is_live())
+            {
+                self.close_early_exit("an agent works again");
+            }
             if moved.is_none() {
                 self.touch(&id, Some(signal), None);
             }

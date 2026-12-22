@@ -2016,6 +2016,7 @@ CREATE TABLE watch_state (         -- 每个条目的上次快照
 - 只在有订阅或有 widget 用到时才轮询；没人用的源自动暂停。
 - 去重：同一个 `observationKey` 永远只发一次。比如同一个 sha 上 CI 反复失败只算一次。
 - 首次是基线：新加的源或订阅，第一轮只记快照，不发事件。
+  已有的源后来多跟一个 PR：上次轮询之前写的评论和 review 只记不发，当前状态（CI、冲突）照发。
 - 离线回来只看净变化：中间状态不逐条重放。
 - 事件 actor 是 `source:<id>`，写进 events 表，`capi events tail --type 'pr.*'` 可查。
 
@@ -3092,6 +3093,7 @@ capi trial stats --size M --since 30d --json   # 历史汇总：按 模型 × ef
     （DB 和每个 run 的 mcp.json 里有明文 run token，拿到 Captain 的就能冒充 Captain；Rust v2 起）；禁止编辑 `config.json`、`connectors.json`；
   - 禁止写：`~/.captain` 下除 `worktrees/` 以外的东西（`captain.db`、`runs/`、`config.json` 等）、`~/Library/LaunchAgents`、
     `~/.claude`、`~/.claude.json`、shell 的 rc 文件、`~/.gitconfig`、`~/.ssh`，仓库的 `.git/hooks` 和 `.git/config`；
+  - Write/Edit 不在沙箱里跑，由 PreToolUse hook（`--keep-out`）挡：解析真实路径后，`~/.captain` 下除自己的工作目录外都拒绝，包括别的任务的 worktree（12/22）。
   - 写权限只给该 run 的 cwd（worktree）、临时目录和仓库的公共 `.git`（worktree 的 commit 写在这里）；
   - 只允许连接 daemon socket 这一个 Unix socket；看不到别的进程（`ps`、读别人的环境变量都被拒）；
   - 网络只放行白名单域名（默认 GitHub 和常用包仓库，`CAPTAIN_SANDBOX_DOMAINS` 追加）。
@@ -3188,7 +3190,7 @@ renderer 要渲染大量不可信内容（PR 评论、markdown、agent 输出、
   在**另一个端口**（另一个 origin）上提供的确认页，由 daemon 自己渲染要确认的内容，页面里没有任何不可信文本可执行；
   原页面的脚本碰不到它。设置密钥在浏览器版里不提供，只能用 `capi secret set`。
 - **实现现状（M2）**：`packages/daemon/src/server/web/`。默认端口 4797（`~/.captain`）/ 4798（其他 home），确认页在
-  端口 +1；`CAPTAIN_WEB_PORT=off` 关掉，端口被占只记警告、不影响 daemon。WebSocket 上跑的是和 Unix socket 完全一样的帧
+  端口 +1；`CAPTAIN_WEB_PORT=off` 关掉，端口被占不影响 daemon：它出一张 Needs you 卡片，在后台一直重试，端口空出来就接上（12/22，这期间启动的 agent 没有 connector）。WebSocket 上跑的是和 Unix socket 完全一样的帧
   （`handleConnection` 抽象成 `FrameStream`），cookie 校验通过即视为 `user`。非 GET/HEAD 一律 405（没有需要 Origin 校验的
   POST）。确认流程：页面同步 `window.open` 一个空白页（保住用户手势），调 `web.confirmStart`（带上**这次调用的确切参数**）
   拿到确认页 URL，再轮询 `web.confirmStatus`；确认页无脚本、`frame-ancestors 'none'`，显示方法名、daemon 自己的方法说明和

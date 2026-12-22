@@ -5,6 +5,7 @@
 pub mod auth;
 pub mod confirm;
 mod confirm_page;
+mod listen;
 pub mod mcp_route;
 pub mod server;
 
@@ -21,6 +22,7 @@ use crate::runtime::Runtime;
 
 pub use auth::{WebAuth, WebSession};
 pub use confirm::{ConfirmAsk, ConfirmState, WebConfirm, canonical_json};
+pub use listen::listen;
 pub use server::{WebDeps, WebPorts, cookie_name, start_web};
 
 #[derive(Debug)]

@@ -71,6 +71,9 @@ impl ShipTrees {
             )?;
             return Ok(None);
         }
+        if self.waits_for_submodule(task).await? {
+            return Ok(None);
+        }
         if task.parent_id.is_some() {
             return self.push_unit(task, repo_p, mode).await;
         }

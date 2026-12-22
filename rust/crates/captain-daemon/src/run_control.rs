@@ -142,6 +142,12 @@ pub trait RunControl: Send + Sync {
         false
     }
 
+    /// Whether starting another agent is pointless for now, and the person knows. Not under the
+    /// store lock. Default: never.
+    fn starts_held(&self) -> bool {
+        false
+    }
+
     /// The person answered the trust card of a run held at the trust check: start it again (#342).
     /// False when the run is not held there. Default: nothing held.
     fn start_again_after_trust<'a>(&'a self, _run_id: &'a str) -> BoxFuture<'a, bool> {

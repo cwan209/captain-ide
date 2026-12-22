@@ -665,6 +665,7 @@ pub use prepare::{SetupOf, SetupPlan};
 pub use repos::RepoOf;
 pub use state::is_build_junk;
 pub use stray::OnBranch;
+pub use submodules::UnpushedLink;
 pub use undo::{Kept, Undo};
 
 #[cfg(test)]
