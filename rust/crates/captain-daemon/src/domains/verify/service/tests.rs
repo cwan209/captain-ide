@@ -2,6 +2,7 @@
 use super::*;
 use crate::caller::{Caller, CallerRun};
 use crate::domain::CallOptions;
+use crate::run_control::StartRunRequest;
 use crate::testkit::{Harness, RunCall, settle};
 use captain_core::TaskIntent;
 use serde_json::json;

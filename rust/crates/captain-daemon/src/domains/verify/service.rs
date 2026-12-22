@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -26,6 +26,7 @@ mod brief;
 mod findings;
 mod judge;
 mod leader;
+mod panel;
 mod person;
 mod record;
 mod recovery;
@@ -42,7 +43,7 @@ use crate::domains::git::Worktrees;
 use crate::domains::git::worktrees::TaskPlace;
 use crate::domains::workspace_config;
 use crate::events::Committed;
-use crate::run_control::{RunChanged, StartRunRequest};
+use crate::run_control::RunChanged;
 use crate::runtime::Runtime;
 use crate::store::Store;
 
@@ -395,114 +396,6 @@ impl Verify {
                 .command_as("system", |c, ctx| c.ask_dismiss(ctx, &p))?;
         }
         Ok(())
-    }
-
-    /// Starts the panel; the ids of the verifiers that started.
-    fn start_panel(
-        self: &Arc<Self>,
-        task_id: &str,
-        models: Vec<String>,
-        brief: String,
-        retried: bool,
-        judge: Option<Run>,
-    ) -> BoxFuture<'static, Result<Vec<String>, CaptainError>> {
-        let me = Arc::clone(self);
-        let task_id = task_id.to_owned();
-        Box::pin(async move {
-            let place = me.worktrees.place(&task_id).await?;
-            me.merge_finished_kids(&task_id, &place).await;
-            let before = me.worktrees.state_of(&place).await;
-            let id = me.next_panel.fetch_add(1, Ordering::Relaxed);
-            me.saved.set(
-                &task_id,
-                Saved {
-                    panel: id,
-                    models: models.clone(),
-                    runs: Vec::new(),
-                    before: Some(before.clone()),
-                },
-            );
-            me.lock().in_flight.insert(
-                task_id.clone(),
-                Flight::Panel(Box::new(Panel {
-                    id,
-                    runs: Vec::new(),
-                    verdicts: HashMap::new(),
-                    silent: HashSet::new(),
-                    models: models.clone(),
-                    brief: brief.clone(),
-                    before,
-                    retried,
-                    started: Instant::now(),
-                    seq: me.log_head(),
-                    starting: true,
-                    busy: HashSet::new(),
-                })),
-            );
-            let mut started = Vec::new();
-            started.extend(me.seat_leader(&task_id, id, judge, &brief).await?);
-            let panel_models: &[String] = if started.is_empty() { &models } else { &[] };
-            for m in panel_models {
-                let mut req =
-                    StartRunRequest::new(&task_id, RunRole::Verifier, brief.clone(), m.clone());
-                req.policy = Some(verifier_policy());
-                match me.rt.run_control().start_run(req, "system").await {
-                    Ok(run) => {
-                        started.push(run.id.clone());
-                        me.saved.add_run(&task_id, id, &run.id);
-                        if let Some(p) = me.panel_mut(&mut me.lock(), &task_id, id) {
-                            p.runs.push(run.id);
-                        }
-                    }
-                    Err(err) if started.is_empty() => {
-                        me.lock().in_flight.remove(&task_id);
-                        me.saved.done(&task_id, id);
-                        return Err(err);
-                    }
-                    // Verifiers already started still count; the panel is just smaller.
-                    Err(err) => {
-                        tracing::warn!(task = task_id, model = m, error = %err, "a cross-verifier failed to start");
-                    }
-                }
-            }
-            // Verifiers that answered while the rest were starting are judged now.
-            let last = {
-                let mut st = me.lock();
-                me.panel_mut(&mut st, &task_id, id).and_then(|p| {
-                    p.starting = false;
-                    if p.answered() {
-                        p.runs.last().cloned()
-                    } else {
-                        None
-                    }
-                })
-            };
-            if let Some(last) = last {
-                me.settle(&task_id, id, &last);
-            }
-            Ok(started)
-        })
-    }
-
-    /// A parent is verified once its last subtask is done, while that subtask's merge into the
-    /// parent's branch may still be running: the merge would move HEAD under the panel and void its
-    /// verdict. Merging here first (under the same per-parent lock) means the panel judges the
-    /// merged work and a late merge finds nothing left to do.
-    async fn merge_finished_kids(&self, task_id: &str, place: &TaskPlace) {
-        if !matches!(place, TaskPlace::Git { .. }) {
-            return;
-        }
-        if let Err(err) = self.worktrees.integrate(task_id).await {
-            tracing::warn!(task = task_id, error = %err, "could not merge finished subtasks before verifying");
-        }
-    }
-
-    #[allow(clippy::unused_self)]
-    fn panel_mut<'a>(&self, st: &'a mut State, task_id: &str, id: u64) -> Option<&'a mut Panel> {
-        match st.in_flight.get_mut(task_id) {
-            Some(Flight::Panel(p)) if p.id == id => Some(p),
-            _ => None,
-        }
     }
 
     /// Trial verifiers' verdicts go to their trial, not to the task (§21.2).
