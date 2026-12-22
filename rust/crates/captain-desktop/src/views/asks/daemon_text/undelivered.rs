@@ -38,6 +38,8 @@ pub(super) fn undelivered(rest: &str) -> Option<Said> {
     }
     if rest.starts_with(ELSEWHERE) {
         let why = reason(between(rest, ELSEWHERE, ELSEWHERE_END)?);
+        let why = super::stray(&why).unwrap_or(why);
+        let why = why.trim_end_matches(['。', '.']);
         return some(
             label,
             tf!(
@@ -88,9 +90,9 @@ mod tests {
             ),
             (
                 card(
-                    "It is not delivered: /w/t is on fix, not on captain/t_1, and has 2 commit(s) captain/t_1 lacks. Put that work on the task's branch, then set the task to verify again.",
+                    "It is not delivered: /w/t is on branch fix, not on captain/t_1, and has 2 commit(s) captain/t_1 lacks. Put that work on the task's branch, then set the task to verify again.",
                 ),
-                "has 2 commit(s)",
+                "fix",
                 Next::Verify,
             ),
             (

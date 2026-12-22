@@ -1,4 +1,4 @@
-//! Captain crashed again and again while it answered: the messages it may not have answered, which
+//! Captain crashed while it answered and could not go on: the messages it may not have answered, which
 //! only the person can send again.
 
 use super::{Next, Said, some};
@@ -57,8 +57,8 @@ pub(super) fn unanswered(b: &str) -> Option<Said> {
         return some(
             label,
             t!(
-                "Captain 连着崩溃了几次，没有再启动。给它发条消息，它就会重新开始。",
-                "Captain crashed several times in a row and was not started again. Send it a message to start it."
+                "Captain 意外停了，没能重新启动。给它发条消息，它就会重新开始。",
+                "Captain stopped unexpectedly and could not start again. Send it a message to start it."
             )
             .to_owned(),
             Next::SendAgain,
@@ -69,8 +69,8 @@ pub(super) fn unanswered(b: &str) -> Option<Said> {
     some(
         label,
         tf!(
-            "Captain 连着崩溃了几次，没有再启动。你的这 {n} 条消息它可能没有回答，也不会自己补上，要你重新发一遍：\n\n{mine}",
-            "Captain crashed several times in a row and was not started again. It may not have answered these messages of yours ({n}) and will not come back to them, so please send them again:\n\n{mine}"
+            "Captain 意外停了，没能重新启动。你的这 {n} 条消息它可能没有回答。它们不会自动补发，请重新发一遍，Captain 会随之启动：\n\n{mine}",
+            "Captain stopped unexpectedly and could not start again. It may not have answered these messages of yours ({n}) and they are not sent again by themselves. Send them once more; that also starts Captain:\n\n{mine}"
         ),
         Next::SendAgain,
     )
@@ -78,7 +78,7 @@ pub(super) fn unanswered(b: &str) -> Option<Said> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::testkit::{ask, reads_well};
+    use super::super::testkit::{ask, daemon_writes, reads_well};
     use super::*;
 
     const HEAD: &str = "Captain stopped unexpectedly and could not go on. Write to it to start it again. It may not have answered or handled:\n\n";
@@ -103,5 +103,16 @@ mod tests {
             "{}",
             s.text
         );
+    }
+
+    #[test]
+    fn the_daemon_still_writes_every_marker() {
+        daemon_writes(&[
+            (
+                "captain/service/crashed.rs",
+                &[STOPPED, " It may not have answered or handled:\\n\\n"],
+            ),
+            ("captain/service/unanswered.rs", &[PERSON]),
+        ]);
     }
 }

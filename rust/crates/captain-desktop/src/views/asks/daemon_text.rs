@@ -10,11 +10,13 @@
 mod access;
 mod runs;
 mod standing;
+mod stray;
 mod unanswered;
 mod undelivered;
 mod unfinished;
 mod work;
 
+pub use stray::stray;
 pub use unanswered::to_send_again;
 pub use work::{RETRY, command};
 
@@ -88,4 +90,4 @@ fn some(label: &'static str, text: String, next: Next) -> Option<Said> {
 
 #[cfg(test)]
 #[path = "daemon_text/kit_tests.rs"]
-mod testkit;
+pub(super) mod testkit;
