@@ -596,18 +596,12 @@ fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) -> Vec<Butt
             answer_with(a, 'y', t!("允许", "Allow"), "yes"),
             answer_with(a, 'n', t!("不允许", "Don't allow"), "no"),
         ],
-        Next::GoOn => [button(
-            'g',
-            t!("继续启动", "Go on"),
-            Act::Call(send(
-                t!("继续启动", "Go on"),
-                "ask.dismiss",
-                close.params.clone(),
-            )),
-        )]
-        .into_iter()
-        .chain(open)
-        .collect(),
+        Next::GoOn => [go_on(a)].into_iter().chain(open).collect(),
+        Next::SendAgain => daemon_text::to_send_again(&a.body)
+            .map(|m| button('c', t!("复制消息", "Copy messages"), Act::Copy(m)))
+            .into_iter()
+            .chain([dismiss])
+            .collect(),
         Next::Connectors => vec![
             button(
                 'o',
@@ -651,6 +645,13 @@ fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) -> Vec<Butt
         .collect(),
         Next::OpenTask => open_buttons(a, open, copy, dismiss),
     }
+}
+
+/// Captain waits for this card to be closed.
+fn go_on(a: &Ask) -> Button {
+    let label = t!("继续启动", "Go on");
+    let close = send(label, "ask.dismiss", json!({"id": a.id}));
+    button('g', label, Act::Call(close))
 }
 
 fn open_buttons(

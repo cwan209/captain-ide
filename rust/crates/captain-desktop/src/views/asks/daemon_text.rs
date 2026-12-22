@@ -10,10 +10,12 @@
 mod access;
 mod runs;
 mod standing;
+mod unanswered;
 mod undelivered;
 mod unfinished;
 mod work;
 
+pub use unanswered::to_send_again;
 pub use work::{RETRY, command};
 
 use crate::store::model::Ask;
@@ -37,6 +39,8 @@ pub enum Next {
     Decide,
     /// Captain waits until the card is closed.
     GoOn,
+    /// Messages to Captain, for the person to send once more.
+    SendAgain,
     /// Sign in there.
     Connectors,
     /// Only the agent's terminal can answer it.
@@ -71,6 +75,7 @@ pub fn said(a: &Ask) -> Option<Said> {
     }
     // First: some start like the shapes in `work`.
     standing::standing(b)
+        .or_else(|| unanswered::unanswered(b))
         .or_else(|| work::work(b))
         .or_else(|| runs::runs(b))
         .or_else(|| access::yes_or_no(b))
