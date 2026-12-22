@@ -84,6 +84,34 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       await finished(w, task.id);
     });
 
+    // Exploratory V5: the task is marked archived only once its agents have stopped. A pass in that
+    // time made it done and landed it, and a second verifier started beside.
+    test('a pass that comes while the archive stops the verifier lands nothing', async () => {
+      const w = await start('verify-gated');
+      const { task } = await w.capJson<{
+        task: Task;
+      }>`task new ${'Write a file'} --phase approved --brief b --acceptance a`;
+      await w.capJson`run start ${task.id}`;
+      release(w, task.id);
+      await until('a verifier', async () =>
+        (await runs(w, 'verifier')).some((r) => r.state === 'working'),
+      );
+      const archiving = w.cap`task archive ${task.id} --stop-runs --yes --json`;
+      await sleep(300);
+      release(w, `verify-${task.id}`);
+      expect((await archiving).code).toBe(0);
+      await sleep(1500);
+
+      const after = await node(w, task.id);
+      expect(after.archivedAt).not.toBeNull();
+      expect(after.intent).toBe('verify');
+      expect(await runs(w, 'verifier')).toHaveLength(1);
+      expect((await checkInvariants(w)).violations).toEqual([]);
+
+      await w.capJson`task unarchive ${task.id}`;
+      await finished(w, task.id);
+    });
+
     // Exploratory V4: twice the subtask passed and the tree was never checked, once the subtask
     // itself stayed in verify.
     test('a tree archived while its subtask is checked finishes', async () => {

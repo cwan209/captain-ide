@@ -2,7 +2,7 @@
 // checkout that slow (Git LFS downloads, a very large repository) left half a worktree, and the
 // task could never start again. Rust only: the TS daemon is frozen.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -120,8 +120,7 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
         const note = join(w.home, 'git-in-progress');
         await until('the landing to begin', () =>
           Promise.resolve(
-            existsSync(lock) &&
-              existsSync(note) &&
+            existsSync(note) &&
               readdirSync(note).some((f) => f.startsWith('landing-') && f.endsWith('.pid')),
           ),
         );
@@ -136,6 +135,33 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
         expect(readdirSync(note)).toEqual([]);
       },
     );
+
+    // G36 (12/22): git looked for changes once, at the start, and wrote over later ones.
+    test('a file the person makes while main is brought forward is theirs', async () => {
+      const w = await world(landing);
+      writeFileSync(join(w.repo, '.gitattributes'), '*.txt filter=slow\n');
+      git(w.repo, 'add', '-A');
+      git(w.repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'files');
+      git(w.repo, 'push', '-q', 'origin', 'HEAD');
+      const before = git(w.repo, 'rev-parse', 'main');
+      git(w.repo, 'config', 'filter.slow.smudge', 'sleep 3; cat');
+      const task = await newTask(w);
+      await w.capJson`run start ${task.id}`;
+      const note = join(w.home, 'git-in-progress');
+      await until('the landing to begin', () =>
+        Promise.resolve(
+          existsSync(note) &&
+            readdirSync(note).some((f) => f.startsWith('landing-') && f.endsWith('.pid')),
+        ),
+      );
+      git(w.repo, 'config', '--unset', 'filter.slow.smudge');
+      const mine = join(w.repo, `${task.id}.txt`);
+      writeFileSync(mine, 'mine\n');
+      await until('the card', async () => (await asks(w)).length > 0);
+      expect((await asks(w))[0]?.body).toContain(`${task.id}.txt`);
+      expect(readFileSync(mine, 'utf8')).toBe('mine\n');
+      expect(git(w.repo, 'rev-parse', 'main')).toBe(before);
+    });
 
     // D9 (12/22): git had written and staged everything by the time it found the lock.
     test('main cannot move: the checkout is as before, and the card says what git said', async () => {

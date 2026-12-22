@@ -39,6 +39,8 @@ mod rework;
 mod settle;
 mod withdraw;
 
+pub(crate) use reworded::reworded_since;
+
 use super::in_flight::{InFlightFile, Saved};
 use super::shell::{CommandResult, Jail, JailPaths, shell_command, tmp_dirs};
 use super::uncommitted::sections;
@@ -342,6 +344,10 @@ impl Verify {
         models: Vec<String>,
         since: i64,
     ) -> Result<VerifyOut, CaptainError> {
+        if self.rt.archiving.over(&task.id).await && self.archived(&task.id).await? {
+            self.drop_archived(std::slice::from_ref(&task.id));
+            return Ok(VerifyOut::none());
+        }
         self.supersede_fail_asks(&task.id)?;
         let worker = self.worker_of(&task.id)?;
         let place = self.worktrees.place(&task.id).await?;

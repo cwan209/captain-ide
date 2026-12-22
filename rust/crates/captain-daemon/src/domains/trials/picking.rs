@@ -5,6 +5,9 @@
 //! task carries on from it, and the next daemon finishes what is still in there. Every step can be
 //! done again: `Worktrees::adopt_variant` goes on from where git stands.
 
+use std::sync::Arc;
+
+use captain_core::TaskIntent;
 use captain_core::domains::trials::{PickParams, TrialFull};
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
@@ -91,7 +94,11 @@ impl TrialPicks {
             (out.trial.trial, w.branch)
         };
         // The pick stands even if the task can't move on; the person is told, not only the log.
-        if let Err(e) = carry_on(&self.store, &self.worktrees, full, pick.variant).await {
+        let carried = carry_on(&self.store, &self.worktrees, full, pick.variant).await;
+        if let Ok(TaskIntent::Verify) = carried {
+            self.check_again(&full.trial.task_id);
+        }
+        if let Err(e) = carried {
             tracing::warn!(trial = full.trial.id, error = %e, "the task did not carry on from its pick");
             did_not_carry_on(
                 &self.store,
@@ -103,6 +110,19 @@ impl TrialPicks {
         }
         pick::clear_others(&self.worktrees, &place_of(full), pick.variant).await;
         Ok(PickOut { trial, branch })
+    }
+
+    /// Not waited for: the commands before the verifier can take minutes.
+    fn check_again(&self, task_id: &str) {
+        let Some(verify) = self.verify.get().map(Arc::clone) else {
+            return;
+        };
+        let task_id = task_id.to_owned();
+        tokio::spawn(async move {
+            if let Err(e) = verify.verify_or_tell(&task_id).await {
+                tracing::warn!(task_id, error = %e, "the picked work could not be verified again");
+            }
+        });
     }
 
     /// Before the scheduler starts: it would put a worker on a picked task that is still todo.

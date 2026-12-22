@@ -19,6 +19,7 @@ const FIXED: &[(&str, &str)] = &[
 /// What a merged label (`3 次模型回复（合并）`) counts, in English.
 const KINDS: &[(&str, &str)] = &[
     ("模型回复", "model turns"),
+    ("模型回复和工具调用", "model turns and tool calls"),
     ("工具调用", "tool calls"),
     ("子 agent", "subagent runs"),
     ("空闲", "idle stretches"),
