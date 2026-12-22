@@ -12,6 +12,8 @@ pub mod body;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod draw;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod held;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod in_view;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod page;
