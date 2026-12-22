@@ -1,24 +1,26 @@
 //! File paths in a chat message become links (Luke 12/22): `src/foo.rs:81` in backticks or in the
 //! sentence gets the path itself as its Markdown destination, which `ui::paths::from_uri` reads
-//! back on a click. Works on the message's Markdown source, one line at a time.
+//! back on a click. So do the tasks, pull requests and tickets `refs` knows. Works on the message's Markdown source, one line at a time.
 
 use std::fmt::Write as _;
 use std::ops::Range;
 
+use super::refs::Known;
 use crate::ui::paths;
 
 /// Where on a line paths may become links.
 #[derive(Debug)]
-pub struct Line {
+pub struct Line<'a> {
+    known: &'a Known,
     /// Links and images already there, `[text](destination)`, and plain addresses.
     taken: Vec<Range<usize>>,
     /// False in what may be an indented code block, or a code span open across lines.
     linkable: bool,
 }
 
-impl Line {
+impl<'a> Line<'a> {
     #[must_use]
-    pub fn new(line: &str) -> Self {
+    pub fn new(line: &str, known: &'a Known) -> Self {
         // An address may hold brackets and `=`, which end a path: `https://a.b/x?f=c/d.html`.
         let addresses = line.match_indices("://").map(|(at, _)| {
             let start = line[..at]
@@ -41,6 +43,7 @@ impl Line {
             .collect();
         let indented = line.starts_with("    ") || line.starts_with('\t');
         Self {
+            known,
             taken,
             linkable: !indented && !open_code_span(line),
         }
@@ -57,7 +60,11 @@ impl Line {
     /// A code span as written, backticks included, starting at byte `at` of the line.
     pub fn code(&self, at: usize, span: &str, out: &mut String) {
         let inner = span.trim_matches('`').trim();
-        if self.free(&(at..at + span.len())) && paths::path(inner).is_some() {
+        if !self.free(&(at..at + span.len())) {
+            out.push_str(span);
+        } else if let Some(dest) = self.known.exact(inner) {
+            link(span, &dest, out);
+        } else if paths::path(inner).is_some() {
             link(span, inner, out);
         } else {
             out.push_str(span);
@@ -68,19 +75,29 @@ impl Line {
     pub fn prose(&self, at: usize, text: &str, out: &mut String) {
         let chars: Vec<char> = text.chars().collect();
         let mut done = 0;
-        while let Some((r, _)) = paths::next_path(&chars, done) {
+        while let Some((r, dest)) = self.next(&chars, done) {
             out.extend(&chars[done..r.start]);
             let shown: String = chars[r.clone()].iter().collect();
             let from = at + chars[..r.start].iter().map(|c| c.len_utf8()).sum::<usize>();
             // `[a.md]: …` defines a reference: its text is not prose.
             if self.free(&(from..from + shown.len())) && !in_brackets(&chars, &r) {
-                link(&shown, &shown, out);
+                link(&shown, dest.as_deref().unwrap_or(&shown), out);
             } else {
                 out.push_str(&shown);
             }
             done = r.end;
         }
         out.extend(&chars[done..]);
+    }
+
+    /// The next name or path, whichever starts first; a path is its own destination.
+    fn next(&self, text: &[char], from: usize) -> Option<(Range<usize>, Option<String>)> {
+        let name = self.known.next(text, from).map(|(r, dest)| (r, Some(dest)));
+        let path = paths::next_path(text, from).map(|(r, _)| (r, None));
+        match (name, path) {
+            (Some(n), Some(p)) if p.0.start < n.0.start => Some(p),
+            (n, p) => n.or(p),
+        }
     }
 }
 
@@ -119,7 +136,12 @@ fn open_code_span(line: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::rich::sanitize;
+    use super::super::refs::Known;
+    use super::super::rich;
+
+    fn sanitize(text: &str) -> String {
+        rich::sanitize(text, &Known::default())
+    }
 
     #[test]
     fn paths_in_code_and_prose_become_links() {

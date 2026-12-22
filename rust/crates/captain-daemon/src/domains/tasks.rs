@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use captain_core::domains::comments::{ReplyParams, ThreadIdParams};
 use captain_core::domains::plans::SetProseParams;
 use captain_core::domains::tasks::{
-    AddDepParams, ApproveParams, DeleteParams, HistoryParams, IdParams, LogParams, TaskTreeParams,
+    AddDepParams, ApproveParams, DeleteParams, HistoryParams, LogParams, TaskTreeParams,
     UpdateParams,
 };
 use captain_core::{
@@ -25,7 +25,7 @@ use super::limits::Limiter;
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::events::Committed;
-use crate::run_control::{StopOptions, short_id};
+use crate::run_control::short_id;
 use crate::runtime::Runtime;
 use crate::store::Store;
 
@@ -374,59 +374,6 @@ impl Tasks {
         to_json(&out)
     }
 
-    /// `--stop-runs`: stop every active run in the subtree before archiving it.
-    async fn stop_subtree_runs(&self, id: &str) -> Result<(), CaptainError> {
-        let tree = self.store.query(|c| {
-            c.task_tree(&TaskTreeParams {
-                root_id: Some(id.to_owned()),
-                depth: Some(32),
-                include_archived: Some(true),
-            })
-        })?;
-        let ids: std::collections::HashSet<String> =
-            tree.nodes.into_iter().map(|n| n.task.id).collect();
-        for r in self.store.query(captain_core::Core::runs_active)? {
-            if r.run.task_id.as_ref().is_some_and(|t| ids.contains(t)) {
-                self.rt
-                    .run_control()
-                    .stop_run(&r.run.id, StopOptions::default())
-                    .await?;
-            }
-        }
-        Ok(())
-    }
-
-    /// §5.9: live runs block it (core checks); dirty worktrees block it unless --force.
-    pub async fn archive(&self, p: ArchiveParams, call: &Call) -> Result<Value, CaptainError> {
-        let dry = call.opts.dry_run;
-        if p.stop_runs == Some(true) && !dry {
-            self.stop_subtree_runs(&p.id).await?;
-        }
-        let state = self.worktrees.inspect(&p.id).await?;
-        Worktrees::refuse_dirty(&state, p.force == Some(true))?;
-        let mut extra = Map::new();
-        if let Some(f) = p.force {
-            extra.insert("force".into(), json!(f));
-        }
-        if let Some(s) = p.stop_runs {
-            extra.insert("stopRuns".into(), json!(s));
-        }
-        let core_p = IdParams { id: p.id, extra };
-        let archived = self
-            .store
-            .command(call, |c, ctx| c.task_archive(ctx, &core_p))?
-            .archived
-            .len();
-        let removed = if dry {
-            state.live.len()
-        } else {
-            self.worktrees
-                .remove_subtree(&state, p.force == Some(true))
-                .await?
-        };
-        Ok(json!({ "archived": archived, "worktreesRemoved": removed }))
-    }
-
     /// §5.9: core deletes rows and purges events in one transaction; directories and branches go
     /// after.
     pub async fn delete(&self, p: DeleteRequest, call: &Call) -> Result<DeleteOut, CaptainError> {
@@ -448,6 +395,7 @@ impl Tasks {
         {
             state.dirty.push(plain);
         }
+        state.dirty.append(&mut state.saved);
         if !dry {
             Worktrees::refuse_dirty(&state, p.force == Some(true))?;
         }
@@ -497,6 +445,10 @@ impl Tasks {
                 {
                     tracing::warn!(path = %path.display(), error = %e, "trial worktree not removed");
                 }
+            }
+            // Their refs hold what the person was just told would go.
+            for (repo, task) in &state.saved_refs {
+                self.worktrees.drop_saved(Path::new(repo), task).await;
             }
             if let Some(job) = &r.cleanup_job_id {
                 cleanup::run_cleanups(&self.store, &self.worktrees, runs_dir, Some(job)).await?;
@@ -705,14 +657,9 @@ impl Domain for Tasks {
         async_method!(reg, self, "task.archive", |me, p: ArchiveParams, call| me
             .archive(p, &call)
             .await);
-        let me = Arc::clone(&self);
-        reg.sync("task.unarchive", move |p: IdOnly, call: &Call| {
-            let core_p = IdParams::new(p.id);
-            let out = me
-                .store
-                .command(call, |c, ctx| c.task_unarchive(ctx, &core_p))?;
-            Ok(json!({ "restored": out.restored.len() }))
-        })?;
+        async_method!(reg, self, "task.unarchive", |me, p: IdOnly, call| me
+            .unarchive(p.id, &call)
+            .await);
         async_method!(reg, self, "task.delete", |me, p: DeleteRequest, call| me
             .delete(p, &call)
             .await);
@@ -778,6 +725,7 @@ impl Domain for Tasks {
     }
 }
 
+mod archive;
 pub mod inherit;
 mod moves;
 mod repo_outside;

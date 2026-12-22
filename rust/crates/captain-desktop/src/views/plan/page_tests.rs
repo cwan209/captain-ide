@@ -228,7 +228,7 @@ fn approve_waits_while_a_plan_check_runs(cx: &mut TestAppContext) {
         window.render_frame(cx);
         let bar = window.find("plan-bar");
         assert!(
-            bar.label().is_some_and(|l| l.contains("计划检查进行中")),
+            bar.label().is_some_and(|l| l.contains("计划还在检查")),
             "{:?}",
             bar.label()
         );

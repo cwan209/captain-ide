@@ -77,7 +77,9 @@ impl TaskPlace {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DirtyDir {
+    pub task_id: String,
     pub path: String,
     pub files: Vec<String>,
 }
@@ -91,6 +93,9 @@ pub struct SubtreeWorktrees {
     pub repo: Option<String>,
     /// Live worktrees with uncommitted or untracked files.
     pub dirty: Vec<DirtyDir>,
+    /// Archived tasks' uncommitted work, kept by the archive; and the (repository, task) of each.
+    pub saved: Vec<DirtyDir>,
+    pub saved_refs: Vec<(String, String)>,
     /// Task branches that still exist, split by whether the default branch contains them.
     pub merged: Vec<String>,
     pub unmerged: Vec<String>,
@@ -546,6 +551,7 @@ impl Worktrees {
         };
         self.store()
             .command_as("system", |c, ctx| c.worktree_record(ctx, &p))?;
+        self.bring_back(task_id, Path::new(&path), repo_p).await;
         self.prepare(task_id, Path::new(&path), repo_p, &base_sha)
             .await;
         tracing::info!(task_id, path, branch, base_sha, "worktree ready");
@@ -632,6 +638,7 @@ pub use merge::CatchUp;
 mod pin;
 mod prepare;
 mod repos;
+mod saved;
 mod scan;
 mod state;
 

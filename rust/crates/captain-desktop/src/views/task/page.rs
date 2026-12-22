@@ -44,6 +44,7 @@ use crate::term::source::Source;
 use crate::term::splits::TermSplits;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::views::asks::view::Cards;
 use crate::views::code::view::CodeView;
 use crate::views::plan::PlanPage;
 use crate::views::report::page::ReportTab;
@@ -113,6 +114,8 @@ pub struct TaskPage {
     /// The right column's saved width when the page opened ([`side_width`]).
     side: f32,
     links: Entity<LinksPanel>,
+    /// What this task and those under it wait on the person for.
+    asks: Entity<Cards>,
     pane: Option<Pane>,
     input: Entity<TermInput>,
     notice: Option<(SharedString, Tone)>,
@@ -179,6 +182,7 @@ impl TaskPage {
             detail,
             side,
             links,
+            asks: cx.new(|cx| Cards::new(Some(id.to_owned()), cx)),
             pane: None,
             input,
             notice: None,
@@ -450,9 +454,14 @@ impl TaskPage {
         .detach();
     }
 
-    /// The task's code in the person's editor (`super::editor`); the notice says which one.
+    /// The task's code in the person's editor (`super::editor`), at the file the code tab shows:
+    /// the editor gets the folder too, so one button does both. The notice says which editor.
     fn open_in_editor(&mut self, cx: &mut Context<Self>) {
-        let task = super::editor::open(&self.store, &self.selected(cx), None, None, cx);
+        let shown = (self.tab == TaskTab::Code)
+            .then(|| self.tabs.code.as_ref()?.read(cx).editor_target(cx))
+            .flatten();
+        let (file, line) = shown.map_or((None, None), |(f, l)| (Some(f), l));
+        let task = super::editor::open(&self.store, &self.selected(cx), file, line, cx);
         cx.spawn(async move |this, cx| {
             let (text, tone) = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -640,12 +649,12 @@ impl TaskPage {
             .child(
                 parts::secondary(
                     "task-editor",
-                    t!("在编辑器打开代码", "Open code in editor"),
+                    t!("在编辑器打开", "Open in editor"),
                     cx,
                 )
                 .tooltip(t!(
-                    "用你的编辑器或 IDE 打开这个任务的代码（config.json 的 editor）",
-                    "Open this task's code in your editor or IDE (editor in config.json)"
+                    "用你的编辑器打开这个任务的代码；代码页里开着文件时，停在那个文件你点过或看到的那一行",
+                    "Open this task's code in your editor; with a file open in the Code tab, at the line you clicked or are looking at"
                 ))
                 .on_click(cx.listener(|this, _, _, cx| this.open_in_editor(cx))),
             )
@@ -653,7 +662,7 @@ impl TaskPage {
                 let id = sel.clone();
                 // A plain button, not a ghost: in the terminal every key goes to the agent, so
                 // this is the way to the diagram from here (#604).
-                parts::secondary("task-tree", t!("看树图", "Tree view"), cx)
+                parts::secondary("task-tree", t!("任务树图", "Task tree"), cx)
                     .tooltip(t!("这棵任务树的方框图", "Box diagram of this task tree"))
                     .on_click(move |_, _, cx| nav::go(Route::Tree { id: id.clone() }, cx))
             })
@@ -712,7 +721,8 @@ impl TaskPage {
                     .child(title),
             )
             .children(review_bar)
-            .child(div().flex_1().child(term))
+            .children(Cards::section(&self.asks, cx))
+            .child(div().flex_1().min_h_0().child(term))
             .children(
                 self.talk(cx)
                     .map(|t| talk_view::view(t, &self.input, &cx.entity(), cx)),

@@ -110,13 +110,58 @@ async fn agents_are_limited_in_depth() {
 }
 
 #[tokio::test]
-async fn archive_refuses_dirty_worktrees_and_delete_cleans_up() {
+async fn archive_keeps_uncommitted_work_and_delete_says_it_goes() {
+    let h = Harness::new(true).await;
+    let t = h.ok("task.create", json!({"title": "root"})).await;
+    let id = t["task"]["id"].as_str().unwrap().to_owned();
+    let w = h.domains.worktrees.ensure(&id).await.unwrap();
+    let wip = Path::new(&w.path).join("wip.txt");
+    std::fs::write(&wip, "x").unwrap();
+    let a = h.ok("task.archive", json!({"id": id})).await;
+    assert_eq!(a, json!({"archived": 1, "worktreesRemoved": 1}));
+    assert!(!Path::new(&w.path).exists());
+    // Deleting the archived task would lose it: refused, naming the task and its files.
+    let e = h.user("task.delete", json!({"id": id})).await.unwrap_err();
+    assert_eq!(e.code, ErrorCode::Forbidden);
+    assert_eq!(
+        e.data.unwrap()["dirtyWorktrees"],
+        json!([{"taskId": id, "path": w.path, "files": ["wip.txt"]}])
+    );
+    h.ok("task.unarchive", json!({"id": id})).await;
+    for _ in 0..200 {
+        if wip.exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(std::fs::read_to_string(&wip).unwrap(), "x");
+    // A second archive that is forced drops it; the delete then has nothing to refuse.
+    h.ok("task.archive", json!({"id": id, "force": true})).await;
+    h.ok("task.delete", json!({"id": id})).await;
+}
+
+#[tokio::test]
+async fn delete_with_force_takes_kept_work_with_it() {
     let h = Harness::new(true).await;
     let t = h.ok("task.create", json!({"title": "root"})).await;
     let id = t["task"]["id"].as_str().unwrap().to_owned();
     let w = h.domains.worktrees.ensure(&id).await.unwrap();
     std::fs::write(Path::new(&w.path).join("wip.txt"), "x").unwrap();
-    let e = h.user("task.archive", json!({"id": id})).await.unwrap_err();
+    h.ok("task.archive", json!({"id": id})).await;
+    let refs = || crate::testkit::sh_git(&h.ws, &["for-each-ref", "refs/captain"]);
+    assert!(refs().contains(&id), "{}", refs());
+    h.ok("task.delete", json!({"id": id, "force": true})).await;
+    assert!(refs().is_empty(), "{}", refs());
+}
+
+#[tokio::test]
+async fn delete_refuses_dirty_worktrees_and_cleans_up() {
+    let h = Harness::new(true).await;
+    let t = h.ok("task.create", json!({"title": "root"})).await;
+    let id = t["task"]["id"].as_str().unwrap().to_owned();
+    let w = h.domains.worktrees.ensure(&id).await.unwrap();
+    std::fs::write(Path::new(&w.path).join("wip.txt"), "x").unwrap();
+    let e = h.user("task.delete", json!({"id": id})).await.unwrap_err();
     assert_eq!(e.code, ErrorCode::Forbidden);
     assert_eq!(e.data.unwrap()["dirtyWorktrees"][0]["files"][0], "wip.txt");
     commit_file(Path::new(&w.path), "wip.txt", "x");
