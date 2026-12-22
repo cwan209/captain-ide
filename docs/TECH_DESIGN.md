@@ -818,7 +818,8 @@ CREATE TABLE comments (
   发给 worker；run 已结束就接着原会话恢复，同 §7.5.1）。还没有 agent 时进下一个 agent 的 brief。
 - 任务已完成、已取消或正在验收：先退回 todo 再发，做完重新验收，评论原文记在任务上给验收用。任务暂停且没有活着的 agent：拒绝，什么都不写。
 - agent 在线程里回复并标解决（`comment.reply` / `comment.resolve`）。人在线程里再回复只当提问，不会重开任务；只读会话因此允许调用 `comment.reply`。
-- daemon 不判断代码是否还在：diff 归 git 管，由界面用 `quote` 在当前 diff 里重新定位。计划页不显示这类线程。
+- daemon 不判断代码是否还在：diff 归 git 管，由界面用 `quote` 和上下文（`prefix`、`suffix`，协议 1.47.0）在当前 diff 里重新定位；
+  上下文对不上就放在文件顶部，不挂到别处一样的行上。计划页不显示这类线程。
 - 不发到 GitHub。
 
 ### 5.6 Wiki 与产物

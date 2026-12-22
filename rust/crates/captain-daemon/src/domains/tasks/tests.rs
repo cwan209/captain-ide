@@ -100,6 +100,44 @@ async fn captain_plans_drafts_and_leaders_cannot_approve_their_own() {
 }
 
 #[tokio::test]
+async fn agents_write_short_titles_and_the_person_any() {
+    let h = Harness::new(true).await;
+    let long = "Fix the login page and its retries";
+    let root = h.ok("task.create", json!({"title": long})).await["task"].clone();
+    let id = root["id"].as_str().unwrap();
+    let captain = h.agent(RunRole::Captain, None);
+    let leader = h.agent(RunRole::Leader, Some(id));
+    for (by, method, p) in [
+        (&captain, "task.create", json!({"title": long})),
+        (
+            &leader,
+            "task.create",
+            json!({"title": long, "parentId": id}),
+        ),
+        (
+            &captain,
+            "task.update",
+            json!({"id": id, "patch": {"title": format!("{long} now")}, "expectVersion": 1}),
+        ),
+    ] {
+        let e = h
+            .call_as(by, method, p, CallOptions::default())
+            .await
+            .unwrap_err();
+        assert_eq!(e.code, ErrorCode::Validation, "{method}");
+        assert!(e.message.contains("title is too long"), "{}", e.message);
+    }
+    // Its other fields can still be changed, with the person's long title sent along.
+    let p =
+        json!({"id": id, "patch": {"title": long, "brief": "b"}, "expectVersion": root["version"]});
+    let kept = h
+        .call_as(&captain, "task.update", p, CallOptions::default())
+        .await
+        .unwrap();
+    assert_eq!(kept["task"]["title"], long);
+}
+
+#[tokio::test]
 async fn agents_are_limited_in_depth() {
     let h = Harness::new(true).await;
     let mut parent = h.ok("task.create", json!({"title": "0"})).await["task"]["id"]
@@ -150,8 +188,9 @@ async fn archive_keeps_uncommitted_work_and_delete_says_it_goes() {
         json!([{"taskId": id, "title": "root", "path": w.path, "files": ["wip.txt"]}])
     );
     h.ok("task.unarchive", json!({"id": id})).await;
+    // The file exists a moment before git has written its content.
     for _ in 0..200 {
-        if wip.exists() {
+        if std::fs::read_to_string(&wip).is_ok_and(|t| t == "x") {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;

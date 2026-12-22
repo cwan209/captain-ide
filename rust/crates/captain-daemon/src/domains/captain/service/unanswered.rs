@@ -8,6 +8,7 @@
 
 use std::collections::HashSet;
 
+use captain_adapters::claude_code::recall::same_message;
 use captain_core::{
     AgentStatus, CaptainHistoryParams, CaptainMessage, CaptainMessageKind, Origin, Run,
 };
@@ -32,7 +33,13 @@ fn is_told(body: &str) -> bool {
 }
 
 /// The messages, oldest first, that may have no answer. `busy`: Captain was in a turn at the end.
-fn unanswered(items: &[CaptainMessage], busy: bool) -> Vec<&CaptainMessage> {
+/// `unread`: what it was given and is not known to have dealt with, also when it reads as idle: it
+/// had just answered one message, and those behind it had no turn yet.
+fn unanswered<'a>(
+    items: &'a [CaptainMessage],
+    busy: bool,
+    unread: &[String],
+) -> Vec<&'a CaptainMessage> {
     use CaptainMessageKind::{AssistantText, Event, ToolCall, UserText};
     // Stopped on purpose, or with nothing left to answer: nothing before it comes back.
     let stopped = items
@@ -85,9 +92,20 @@ fn unanswered(items: &[CaptainMessage], busy: bool) -> Vec<&CaptainMessage> {
     let upkeep = |m: &CaptainMessage| {
         m.origin == Origin::System && UPKEEP.iter().any(|u| m.body.starts_with(u))
     };
-    items[since..]
+    let unread: HashSet<usize> = unread
         .iter()
-        .filter(|m| m.kind == UserText && !upkeep(m))
+        .filter_map(|u| {
+            // The same words may have been said and answered before.
+            items
+                .iter()
+                .rposition(|m| m.kind == UserText && same_message(u, &m.body))
+        })
+        .collect();
+    items
+        .iter()
+        .enumerate()
+        .filter(|(i, m)| (*i >= since || unread.contains(i)) && m.kind == UserText && !upkeep(m))
+        .map(|(_, m)| m)
         .filter(|m| !closed.contains(m.turn_id.as_str()) && !recalled.contains(m.id.as_str()))
         .collect()
 }
@@ -115,7 +133,7 @@ pub(super) fn told(why: &str, cut: &[CaptainMessage]) -> String {
         ""
     };
     format!(
-        "{why} while you were working, so your last turn may have been cut off. You may not have answered or handled these messages yet, oldest first:\n\n{}\n\nCheck what you already did about them before you act: a command may have run although you never saw its result (look with `capi`). Do nothing twice, and leave out what you already answered. Then deal with the rest.{answer}",
+        "{why} while you were working, so your last turn may have been cut off. You may not have answered or handled these messages yet, oldest first:\n\n{}\n\nCheck what you already did about them before you act: a command may have run although you never saw its result (look with `capi`). Do nothing twice. Nobody saw what you wrote after that moment: if your last turn answered one of these, give that answer again. Leave out what you answered before it, and deal with the rest.{answer}",
         list(cut)
     )
 }
@@ -139,7 +157,10 @@ impl Captain {
             cursor: None,
             limit: Some(500),
         })?;
-        let cut: Vec<_> = unanswered(&page.items, busy).into_iter().cloned().collect();
+        let cut: Vec<_> = unanswered(&page.items, busy, &self.runs.maybe_unread(&last.id))
+            .into_iter()
+            .cloned()
+            .collect();
         Ok((!cut.is_empty()).then_some(cut))
     }
 }
@@ -167,7 +188,7 @@ mod tests {
     }
 
     fn left(rows: &[(&str, Origin, CaptainMessageKind, &str)], busy: bool) -> Vec<String> {
-        unanswered(&history(rows), busy)
+        unanswered(&history(rows), busy, &[])
             .iter()
             .map(|m| m.body.clone())
             .collect()
@@ -185,6 +206,24 @@ mod tests {
         ];
         assert!(left(&rows, false).is_empty());
         assert!(left(&[], true).is_empty());
+    }
+
+    #[test]
+    fn what_waited_behind_an_answer_is_left_though_captain_reads_as_idle() {
+        let rows = history(&[
+            ("0", ME, UserText, "two"),
+            ("0", ME, AssistantText, "answered"),
+            ("1", ME, UserText, "one"),
+            ("2", ME, UserText, "two"),
+            ("3", ME, UserText, "three"),
+            ("1", ME, AssistantText, "answered"),
+        ]);
+        let unread = ["two".to_owned(), "three".to_owned()];
+        let left: Vec<_> = unanswered(&rows, false, &unread)
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect();
+        assert_eq!(left, ["m_3", "m_4"]);
     }
 
     #[test]

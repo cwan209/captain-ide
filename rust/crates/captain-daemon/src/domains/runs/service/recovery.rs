@@ -8,6 +8,7 @@ use captain_core::{
 use serde_json::Value;
 
 use super::super::reaper::stuck_runs;
+use crate::domains::scheduler::handover_told;
 use crate::domains::scheduler::worker_handover::carried_over;
 use crate::run_control::StartRunRequest;
 use crate::supervisor;
@@ -136,7 +137,7 @@ impl Runs {
                 t.archived_at.is_some()
                     || matches!(t.intent, TaskIntent::Done | TaskIntent::Cancelled)
             }) {
-                self.hand_back(&run.id, self.left_unread(&run).await);
+                self.hand_back(&run.id, self.left_unread(&run, false).await);
                 self.passed_on(&run.id);
                 continue;
             }
@@ -154,7 +155,7 @@ impl Runs {
             {
                 continue;
             }
-            let left = self.left_unread(&run).await;
+            let left = self.left_unread(&run, was == RunState::Idle).await;
             let resumable = self
                 .adapters
                 .get(&run.adapter)
@@ -174,10 +175,18 @@ impl Runs {
             let lossless = self.was_idle(&run.id, was) && !background;
             // Told to go on now, it would only run into the usage limit again.
             let limited = self.is_limited();
+            // The card a worker's stop left says it waits, also one from before that was kept.
+            let on_card = task.as_ref().is_some_and(|t| {
+                stuck
+                    .iter()
+                    .any(|a| carried_over(&a.body, t.intent, &run.id, &run.id).is_some())
+            });
             // An idle worker with a message waiting needs no other word to go on.
             let idle = lossless
                 && (self.nothing_to_act_on(&run)
                     || Self::handed_over(&run, task.as_ref())
+                    || on_card
+                    || self.waits_for_word(&run)
                     || (run.role == RunRole::Worker && !left.is_empty()));
             let quiet = limited || idle;
             let brief = task
@@ -216,6 +225,7 @@ impl Runs {
             let checked = self.rt.clock.now_iso();
             let started = match self.prepare(req, "system", None).await {
                 Ok(p) => {
+                    handover_told::carry(&self.sup.run_dir(&run.id), &self.sup.run_dir(&p.run.id));
                     self.queue(&p.run.id, left);
                     self.passed_on(&run.id);
                     if quiet {
@@ -247,14 +257,15 @@ impl Runs {
                     if run.role == RunRole::Leader {
                         self.reroute_leader(&run.id, &next.id);
                     }
-                    // Its task still waits on the person for what the worker stopped at.
-                    if let Some(t) = task.as_ref().filter(|_| next.state != RunState::Exited) {
-                        for body in stuck
+                    // Its task still waits on the person for what the worker stopped at: one card,
+                    // the newest, where older daemons left one more at every restart.
+                    if let Some(t) = task.as_ref().filter(|_| next.state != RunState::Exited)
+                        && let Some(body) = stuck
                             .iter()
-                            .filter_map(|a| carried_over(&a.body, t.intent, &run.id, &next.id))
-                        {
-                            self.ask(&next.id, Some(t.id.clone()), AskKind::Stuck, body, None);
-                        }
+                            .rev()
+                            .find_map(|a| carried_over(&a.body, t.intent, &run.id, &next.id))
+                    {
+                        self.ask(&next.id, Some(t.id.clone()), AskKind::Stuck, body, None);
                     }
                     // The note from the restart before, about the run now resumed again (#677).
                     self.close_resume_notes(&run, "a later restart resumed it again");

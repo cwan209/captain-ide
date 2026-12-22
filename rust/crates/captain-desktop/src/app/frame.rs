@@ -7,8 +7,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, App, Div, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    SharedString, Subscription, TestSupportExt as _, Window, div, px,
+    AnyView, App, ClickEvent, Div, Entity, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, SharedString, Subscription, TestSupportExt as _, Window, div, px,
 };
 
 use super::nav::{self, Nav};
@@ -139,7 +139,13 @@ impl Frame {
                 }
             }));
         }
-        bar = bar.child(shelf::buttons(cx));
+        bar = bar.child(
+            div()
+                .id("bar-buttons")
+                .flex_none()
+                .child(shelf::buttons(cx))
+                .on_click(|_, _, cx| cx.stop_propagation()),
+        );
         if waiting > 0 {
             // Red only here: it is the one thing on the bar that waits on the person.
             let label = tf!("等你处理 {waiting}", "Needs you {waiting}");
@@ -182,7 +188,7 @@ fn path(crumbs: Vec<(String, Route)>, cx: &App) -> Div {
         .gap_2()
         .child(parts::with_keys(
             "home-keys",
-            parts::quiet("home", t!("主页", "Home")).on_click(|_, _, cx| nav::go(Route::Home, cx)),
+            parts::quiet("home", t!("主页", "Home")).on_click(press(Route::Home)),
             t!("回到主页", "Back to Home"),
             parts::key(nav::KEYS[0]),
         ));
@@ -202,11 +208,20 @@ fn path(crumbs: Vec<(String, Route)>, cx: &App) -> Div {
         } else {
             parts::quiet(id, short(&label))
                 .accessibility_label(label)
-                .on_click(move |_, _, cx| nav::go(to.clone(), cx))
+                .on_click(press(to))
                 .into_any_element()
         });
     }
     path
+}
+
+/// Goes to a page from the bar. The click ends here: two quick ones on 主页 were a double click on
+/// the title bar, which filled the screen with the window (Mac mini 12/23).
+fn press(to: Route) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    move |_, _, cx| {
+        cx.stop_propagation();
+        nav::go(to.clone(), cx);
+    }
 }
 
 /// A parent's title in the path: enough to know it by.

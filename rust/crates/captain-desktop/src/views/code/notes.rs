@@ -2,7 +2,9 @@
 //! agent's answers under the comment, and a bar for those written but not sent. The diff draws
 //! each one where [`Notes::marks`] puts it, through [`Notes::card`].
 
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use captain_client::CallOptions;
 use gpui_kit::component::diff::{DiffLineRange, DiffSide};
@@ -12,7 +14,8 @@ use gpui_kit::{App, Context, Entity, SharedString, Subscription, Window};
 use serde_json::{Value, json};
 
 use super::editor_line::new_line_for_old;
-use super::review::{Draft, Drafts, Side, Spot, Thread, quote, send_call, threads};
+use super::place::{Near, near, quote};
+use super::review::{Draft, Drafts, Side, Spot, Thread, send_call, threads};
 use crate::app::nav;
 use crate::t;
 use crate::ui::typing::sends;
@@ -21,7 +24,7 @@ use crate::views::{Call, failed};
 /// What the one text box is for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Writing {
-    New(Spot, String),
+    New(Spot, String, Near),
     Draft(u64),
     Reply(String),
 }
@@ -42,6 +45,12 @@ pub struct Notes {
     pub(super) busy: bool,
     /// The last thing that happened: (text, is an error).
     pub(super) notice: Option<(SharedString, bool)>,
+    /// The task was open when last looked at.
+    open: bool,
+    /// The box is to be in sight in the next frame that has it.
+    pub(super) reveal: Rc<Cell<bool>>,
+    /// The cards under the file's header in sight in the last frame.
+    pub(super) header_cards: Rc<RefCell<HashSet<String>>>,
     /// Bumped by every change, so the diff finds the comments' lines only then.
     version: u64,
 }
@@ -93,6 +102,9 @@ impl Notes {
             sending: Vec::new(),
             busy: false,
             notice: None,
+            open: false,
+            reveal: Rc::default(),
+            header_cards: Rc::default(),
             version: 0,
         };
         // Leaving the page is no reason to lose a comment half written.
@@ -107,6 +119,11 @@ impl Notes {
     #[must_use]
     pub const fn version(&self) -> u64 {
         self.version
+    }
+
+    /// Scrolls to the open box, if there is one.
+    pub(super) fn reveal(&self) {
+        self.reveal.set(self.writing.is_some());
     }
 
     #[must_use]
@@ -130,12 +147,19 @@ impl Notes {
             task.clone_into(&mut self.task);
             self.threads.clear();
             self.notice = None;
+            self.open = false;
             self.fetch(cx);
             self.changed(cx);
         }
     }
 
     pub fn fetch(&mut self, cx: &mut Context<Self>) {
+        // "Sent, it is verified again when it's done" is old news once it is done.
+        let open = !self.finished(cx);
+        if std::mem::replace(&mut self.open, open) && !open {
+            self.notice.take_if(|(_, error)| !*error);
+            cx.notify();
+        }
         let task = self.task.clone();
         let call = Call::new("comment.list", json!({"taskId": task}));
         Self::send(&call, cx, move |this, reply, cx| {
@@ -181,7 +205,8 @@ impl Notes {
     ) {
         let at = spot(range, patch);
         let q = quote(patch, &at);
-        self.open(Writing::New(at, q), "", window, cx);
+        let around = near(patch, &at, &q);
+        self.open(Writing::New(at, q, around), "", window, cx);
     }
 
     pub(super) fn open(
@@ -217,6 +242,10 @@ impl Notes {
             &input,
             window,
             |this, input, ev: &InputEvent, window, cx| {
+                // The box grows with its words.
+                if matches!(ev, InputEvent::Change) {
+                    this.reveal.set(true);
+                }
                 if !matches!(ev, InputEvent::PressEnter { shift: true, .. })
                     && sends(ev, input, window, cx)
                 {
@@ -231,6 +260,7 @@ impl Notes {
         });
         self.input = Some((input, sub));
         self.writing = Some(w);
+        self.reveal.set(true);
         self.notice = None;
         self.changed(cx);
     }
@@ -268,10 +298,11 @@ impl Notes {
             }
             // Emptied while editing: the comment stays as it was; 删掉 deletes.
             _ if text.is_empty() => return None,
-            Writing::New(at, quote) => Draft {
+            Writing::New(at, quote, near) => Draft {
                 id: 0,
                 at,
                 quote,
+                near,
                 body: text,
             },
             Writing::Draft(id) => {

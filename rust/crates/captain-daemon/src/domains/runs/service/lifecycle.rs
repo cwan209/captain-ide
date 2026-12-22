@@ -38,6 +38,7 @@ impl Runs {
             let mut st = lock(&self.st);
             st.last_output.remove(run_id);
             st.probing.remove(run_id);
+            st.typing.remove(run_id);
             st.plans.remove(run_id);
             st.requests.remove(run_id);
             st.stopping.remove(run_id);
@@ -89,7 +90,10 @@ impl Runs {
         // words would be lost (#651). A run started in its place gets them.
         let mut waiting = self.take_unread(run_id);
         waiting.extend(queued);
-        self.passed_on(run_id);
+        // Captain's domain reads it next (`captain/service/unanswered.rs`).
+        if self.get(run_id).is_ok_and(|r| r.role != RunRole::Captain) {
+            self.passed_on(run_id);
+        }
         if !replaced {
             // Whoever stopped the run knows what it was told; a crash is news to them.
             if info.stopped_by_us {
@@ -202,17 +206,26 @@ impl Runs {
         };
         let actions = adapter.send(&ctx, text, msg_id, from).unwrap_or_default();
         let at_prompt = |s: &ScreenProbe| adapter.is_at_input_prompt(s);
+        let mut last_typed = if origin == Origin::User {
+            Some(self.one_at_a_time(&run.id).await)
+        } else {
+            None
+        };
         let aside = origin == Origin::User && self.set_draft_aside(&run.id, &adapter).await;
         for action in &actions {
             if self.sup.deliver(&run.id, action, &at_prompt).await == DeliverResult::Delivered {
                 tracing::info!(run_id = run.id, msg_id, "delivered");
                 self.sent(&run.id, msg_id, true);
+                if let Some(last) = &mut last_typed {
+                    **last = Some(msg_id.to_owned());
+                }
                 if aside {
                     self.bring_draft_back(&run.id, &adapter).await;
                 }
                 return SendOutcome::Delivered;
             }
         }
+        drop(last_typed);
         // It stays on disk for the next daemon.
         if self.rt.shutdown.is_cancelled() {
             return SendOutcome::Queued;
@@ -376,11 +389,7 @@ impl Runs {
                 }
                 return;
             }
-            let (msg_id, typed) = (m.msg_id.clone(), m.origin == Origin::User);
             self.deliver(&run, m).await;
-            if typed && !q.as_slice().is_empty() {
-                self.until_submitted(run_id, &msg_id).await;
-            }
         }
     }
 

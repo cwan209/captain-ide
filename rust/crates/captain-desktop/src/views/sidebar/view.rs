@@ -62,8 +62,7 @@ impl Sidebar {
                 cx.notify();
             }),
             cx.observe(&nav, |this, nav, cx| {
-                if let Route::Task { id, .. } | Route::Tree { id } = nav.read(cx).current().clone()
-                {
+                if let Route::Task { id, .. } = nav.read(cx).current().clone() {
                     this.follow(&id, cx);
                 }
                 cx.notify();
@@ -222,7 +221,7 @@ impl Render for Sidebar {
         let route = self.nav.read(cx).current().clone();
         let waiting = self.store.read(cx).data().asks().count();
         let current = match &route {
-            Route::Task { id, .. } | Route::Tree { id } => Some(id.clone()),
+            Route::Task { id, .. } => Some(id.clone()),
             _ => None,
         };
         let home = route == Route::Home;

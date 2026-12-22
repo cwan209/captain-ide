@@ -25,6 +25,12 @@ pub(super) fn apply(
             Some(t) => s.shown_in(t),
             None => Vec::new(),
         },
+        Req::Runs { .. } => {
+            if let Ok(v) = result {
+                s.runs = super::race::runs(&v);
+            }
+            Vec::new()
+        }
         Req::Presets => s.presets_in(result.ok().and_then(|v| parse::<Presets>(&v).ok())),
         Req::Stats => {
             if let Some(st) = result.ok().and_then(|v| parse::<Stats>(&v).ok()) {
@@ -39,9 +45,26 @@ pub(super) fn apply(
             Vec::new()
         }
         Req::Estimate { .. } => s.estimated(result),
-        Req::Start { .. } | Req::Pick { .. } | Req::Stop { .. } | Req::Work { .. } => {
-            wrote(s, req, result)
+        Req::Pick { trial, .. } | Req::Stop { trial } => {
+            s.let_go(req);
+            // The person may have moved on while it was held: that trial's news is not for here.
+            if s.shown.as_ref().is_none_or(|t| t.trial != *trial) {
+                return Vec::new();
+            }
+            s.busy = None;
+            // The strip says why a held act failed; here the buttons just come back.
+            if result.is_err() {
+                return Vec::new();
+            }
+            if let Req::Pick {
+                variant, reason, ..
+            } = req
+            {
+                s.picked(trial, *variant, reason);
+            }
+            s.after_write()
         }
+        Req::Start { .. } | Req::Work { .. } => wrote(s, req, result),
         Req::Diff {
             trial, of, path, ..
         } => {
@@ -80,39 +103,6 @@ fn wrote(s: &mut TrialState, req: &Req, result: Result<Value, CaptainError>) -> 
             }
             Err(e) => {
                 s.notice = Some(Notice::Error(super::launch::daemon_refusal(&e)));
-                Vec::new()
-            }
-        },
-        Req::Pick { .. } | Req::Stop { .. } => match result {
-            Ok(v) => {
-                s.notice = Some(Notice::Info(if matches!(req, Req::Stop { .. }) {
-                    t!("评测停了", "Eval stopped").into()
-                } else {
-                    if let Req::Pick {
-                        trial,
-                        variant,
-                        reason,
-                    } = req
-                    {
-                        s.picked(trial, *variant, reason);
-                    }
-                    let branch = v.get("branch").and_then(Value::as_str).unwrap_or("");
-                    tf!(
-                        "选好了：任务现在用 {branch}，其他变体的文件已清理",
-                        "Picked: the task now uses {branch}; the other variants' worktrees were cleaned up"
-                    )
-                }));
-                s.after_write()
-            }
-            Err(e) => {
-                // Opens again with the reason still in it, unless the tab has moved on.
-                if let Req::Pick { trial, variant, .. } = req
-                    && s.picking.is_none()
-                    && s.shown.as_ref().is_some_and(|t| t.trial == *trial)
-                {
-                    s.start_pick(*variant);
-                }
-                s.notice = Some(Notice::Error(crate::views::problem::reason(&e)));
                 Vec::new()
             }
         },
