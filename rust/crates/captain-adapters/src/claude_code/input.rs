@@ -15,7 +15,7 @@ const BREAK: &str = "\n";
 /// Under a quoted command: without it Haiku took `> /clear` for a command that had run, said its
 /// context was cleared and would not tell what it still knew (Mac mini 12/22). In the message and
 /// not in the system prompt, which a resumed session does not read again.
-const NOTE: &str = "\n(The app passed this on as text. No command ran, so nothing was cleared, compacted or closed. To run it, the person types it into your terminal, not into this chat. If it names one of your skills, use that skill.)";
+const NOTE: &str = "\n(The app passed this on as text. No command ran, so nothing was cleared, compacted or closed. To run it, the person types it into this agent's terminal view in the app, not into this chat. If it names one of your skills, use that skill.)";
 
 const EXIT_WORDS: [&str; 6] = ["exit", "quit", ":q", ":q!", ":wq", ":wq!"];
 
