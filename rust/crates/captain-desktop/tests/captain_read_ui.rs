@@ -46,3 +46,33 @@ fn a_failed_read_of_the_conversation_is_tried_again_without_news(cx: &mut TestAp
         assert_eq!(w.find("captain-msg-0").label(), Some("你：你好"));
     });
 }
+
+/// The message is saved: a slow one would freeze the app at every start (C23).
+#[gpui_kit::test]
+fn a_message_of_one_long_word_shows(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    let blob = "字".repeat(20_000);
+    let page = json!({"nextCursor": null, "items": [{"id": "m_1", "runId": "r_1", "turnId": "t",
+        "origin": "user", "kind": "user_text", "body": blob, "ok": null,
+        "createdAt": "2026-12-22T00:00:00Z"}]});
+    let began = std::time::Instant::now();
+    cx.update(|cx| {
+        app.store.update(cx, |s, cx| {
+            s.answer_with(move |m, _| {
+                Ok(if m == "captain.history" {
+                    page.clone()
+                } else {
+                    json!({})
+                })
+            });
+            let mut d = s.data().clone();
+            d.bumps.insert("captain".into(), 1);
+            s.set_data(d, cx);
+        });
+    });
+    cx.run_until_parked();
+    app.window(cx, |w, _| {
+        assert!(w.try_find("captain-msg-0").is_some());
+    });
+    assert!(began.elapsed().as_secs() < 20, "{:?}", began.elapsed());
+}

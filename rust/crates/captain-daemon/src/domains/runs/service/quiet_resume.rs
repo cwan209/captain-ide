@@ -1,10 +1,10 @@
-//! An idle leader with nothing to act on is resumed after a daemon restart without a message: its
+//! An idle agent with nothing to act on is resumed after a daemon restart without a message: its
 //! session waits at its prompt as it did before. Told to "continue", each one spent a turn finding
 //! out there was nothing to do, at every restart (v0.3.2 check: 50 turns, $2.38). Their processes
 //! start one after another once the daemon is ready, so the person need not wait for them. So do
 //! the runs a stop kept from starting (`never_started.rs`).
 
-use captain_core::{AskKind, Run, RunRole, RunState};
+use captain_core::{AskKind, Run, RunRole, RunState, Task, TaskIntent};
 
 use super::start::Prepared;
 use super::{Runs, lock};
@@ -29,6 +29,13 @@ impl Runs {
             RunState::Queued | RunState::Starting => self.last_turn_end(run_id).is_some(),
             _ => false,
         }
+    }
+
+    /// A worker that handed its task over waits for the verdict. Told to continue, it handed the
+    /// same work over again, also when the verdict had just made it done, and that was checked
+    /// again (12/22).
+    pub(super) fn handed_over(run: &Run, task: Option<&Task>) -> bool {
+        run.role == RunRole::Worker && task.is_some_and(|t| t.intent == TaskIntent::Verify)
     }
 
     /// A leader whose last turn saw everything there is. When that turn ended must be known.
@@ -95,6 +102,14 @@ impl Runs {
                 }
                 if let Err(e) = me.launch(prepared).await {
                     lock(&me.st).resuming.remove(&run.id);
+                    // Nothing failed: the next daemon starts it, or it was stopped as it came up
+                    // (its task was finished).
+                    if me.rt.shutdown.is_cancelled() {
+                        return;
+                    }
+                    if me.get(&run.id).is_ok_and(|r| stopped(&r)) {
+                        continue;
+                    }
                     tracing::error!(run_id = run.id, error = %e, "start after a daemon restart failed");
                     me.ask(
                         &run.id,
@@ -112,4 +127,9 @@ impl Runs {
             }
         });
     }
+}
+
+/// Ended by someone, not by a start that failed (`launch` marks that `spawn_failed`).
+fn stopped(run: &Run) -> bool {
+    run.state == RunState::Killed && run.last_signal.as_deref() != Some("spawn_failed")
 }

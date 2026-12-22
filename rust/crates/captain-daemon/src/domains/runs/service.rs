@@ -233,6 +233,8 @@ struct State {
     preparing: Vec<String>,
     /// Runs the daemon stops because their work is finished: they end `exited`, not `killed`.
     finishing: HashSet<String>,
+    /// Runs told to stop, until they end: what they still do in that time changes no status.
+    stopping: HashSet<String>,
     /// Runs the person stopped: their end is no news for Captain (desktop acceptance 12/20).
     stopped_by_person: HashSet<String>,
     queued: HashMap<String, Vec<Queued>>,

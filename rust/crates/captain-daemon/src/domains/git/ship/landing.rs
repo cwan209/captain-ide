@@ -20,6 +20,7 @@ use captain_core::{RunRole, Task, TaskIntent};
 use captain_protocol::CaptainError;
 
 use super::ShipTrees;
+use super::retry::RETRY;
 use crate::domains::git::cmd::git_ok;
 use crate::domains::git::land::{Landing, by_hand, kept, land, no_host, ready};
 use crate::domains::git::send_back::{SendBack, logged};
@@ -255,6 +256,11 @@ impl ShipTrees {
         } else {
             String::new()
         };
+        // Trying again only meets the same conflict.
+        let options: &[&str] = match problem {
+            Problem::Conflicts(_) => &[],
+            Problem::Failed(_) => &[RETRY],
+        };
         let why = match problem {
             Problem::Conflicts(files) => format!(
                 "it changes the same lines as other work that landed there first: conflicts in {}.{after} {} Reopen the task and say which side to keep, or merge it yourself: {}",
@@ -269,7 +275,7 @@ impl ShipTrees {
                 r.output
             ),
         };
-        self.ask(task, &format!("{} {why}", no_host(base)))
+        self.ask_offering(task, &format!("{} {why}", no_host(base)), options)
     }
 
     /// Times the tree went back to its agent since it last landed.

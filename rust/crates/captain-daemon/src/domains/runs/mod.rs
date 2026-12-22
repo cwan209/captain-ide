@@ -172,7 +172,13 @@ impl RunsDomain {
         backend: Arc<dyn crate::supervisor::Backend>,
         opts: RunsOptions,
     ) -> Result<Arc<Self>, CaptainError> {
-        for e in agent_setup::AgentConfig::load(&opts.home).errors {
+        let problems: std::collections::BTreeSet<String> =
+            agent_setup::AgentConfig::load(&opts.home)
+                .errors
+                .into_iter()
+                .chain(super::workspace_config::load(&opts.home).errors)
+                .collect();
+        for e in problems {
             tracing::warn!(
                 error = e,
                 "config.json has problems; those sections are ignored"
@@ -594,6 +600,10 @@ impl RunControl for RunsDomain {
         origin: Origin,
     ) -> BoxFuture<'a, Result<SendOutcome, CaptainError>> {
         Box::pin(self.write(run_id, text, words, origin))
+    }
+
+    fn is_stopping(&self, run_id: &str) -> bool {
+        self.runs.is_stopping(run_id)
     }
 
     fn is_follow_up(&self, run_id: &str) -> bool {

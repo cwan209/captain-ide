@@ -13,6 +13,7 @@ use gpui_kit::{App, AppContext as _, Entity, Window};
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
+use crate::ui::menu::Build;
 use crate::ui::tone::Tone;
 use crate::views::settings::browser::{self, Open};
 use crate::views::settings::{Settings, config_path};
@@ -20,12 +21,22 @@ use crate::views::task::editor;
 use crate::views::task::forms_view::{Send, open_child, open_edit, open_pick, open_rerun};
 use crate::views::task::leftovers_view;
 use crate::views::task::menu::Item;
-use crate::views::task::menu::calls::{Action, Call, Form, action};
+use crate::views::task::menu::calls::{Action, Call, Form, action, ui_menu};
 use crate::views::task::repo_view::open_repo;
 use crate::views::task::run::{Outcome, outcome};
 
 /// Where a pick's outcome goes: the text, and whether it failed.
 pub type Say = Rc<dyn Fn(String, bool, &mut App)>;
+
+/// Task `id`'s menu, made when it opens.
+#[must_use]
+pub fn of(store: &Entity<Store>, id: &str) -> Build {
+    let (store, id) = (store.clone(), id.to_owned());
+    Rc::new(move |cx| {
+        let d = store.read(cx).data();
+        Rc::new(d.node(&id).map(|n| ui_menu(d, n)).unwrap_or_default())
+    })
+}
 
 /// Runs `item` on task `id`; the outcome goes to `say` (the page's notice line).
 pub fn pick(

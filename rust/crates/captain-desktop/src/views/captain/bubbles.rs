@@ -4,9 +4,10 @@
 //! 有一个空的 message，然后上面再转"), not a mark on the person's own message. Every message says
 //! when under its bubble, small and muted; hovering it gives the full date and time.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::component::bubble::{Bubble, BubbleContent, BubbleGroup, BubbleVariant};
+use gpui_kit::component::bubble::{Bubble, BubbleContent, BubbleVariant};
 use gpui_kit::component::message::MessageAlignment;
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::tooltip::Tooltip;
@@ -20,8 +21,9 @@ use gpui_kit::{
 };
 
 use super::attach::{self, Saved};
-use super::avatar::avatar;
+use super::avatar;
 use super::chat::{self, Line, Who};
+use super::list::Row;
 use super::marks::{DONE, DOWN, EYES, GIVEN, UNCLEAR};
 use super::quote::{self, OnQuote};
 use super::recall::Recall;
@@ -52,11 +54,9 @@ pub struct Thinking {
 /// A click on one of the marks under Captain's message.
 pub type OnMark = Arc<dyn Fn(&Line, &'static str, &mut Window, &mut App)>;
 
-/// What stands beside the messages' times.
+/// What a click beside a message's time does.
 #[allow(missing_debug_implementations)] // holds closures
 pub struct Marks {
-    /// By place in the conversation: the marks from the other side.
-    pub on: Vec<Vec<&'static str>>,
     on_mark: OnMark,
     on_quote: OnQuote,
 }
@@ -64,17 +64,13 @@ pub struct Marks {
 impl Marks {
     #[must_use]
     pub fn new(on_mark: OnMark, on_quote: OnQuote) -> Self {
-        Self {
-            on: Vec::new(),
-            on_mark,
-            on_quote,
-        }
+        Self { on_mark, on_quote }
     }
 
     /// Message `i`'s marks. Those on one of Captain's are buttons, the ones not given yet seen on
     /// hover.
-    fn of(&self, i: usize, line: &Line, cx: &App) -> Vec<AnyElement> {
-        let on = self.on.get(i).map_or(&[][..], Vec::as_slice);
+    fn of(&self, i: usize, row: &Row, cx: &App) -> Vec<AnyElement> {
+        let (line, on) = (&row.line, &row.marks);
         if line.who == Who::You {
             return on.iter().map(|m| theirs(i, m, cx)).collect();
         }
@@ -175,47 +171,51 @@ fn pill(mark: &'static str, given: bool, cx: &App) -> Div {
         })
 }
 
-/// The bubbles, grouped by sender, oldest first; with `thinking`, Captain's empty bubble last.
-pub fn conversation(
-    shown: &[&(Line, Entity<TextViewState>)],
-    thinking: Option<&Thinking>,
-    back: &Recall<'_>,
-    marks: &Marks,
-    on_run: &OnRun,
-    on_link: &OnLink,
-    cx: &App,
-) -> Vec<AnyElement> {
-    let now = now_secs();
-    let mut groups: Vec<(Who, Vec<AnyElement>)> = Vec::new();
-    for (i, (line, md)) in shown.iter().map(|m| (&m.0, &m.1)).enumerate() {
+/// The conversation at this moment, oldest first; with `thinking`, Captain's empty bubble last.
+#[allow(missing_debug_implementations)] // holds closures
+pub struct Shown {
+    pub rows: Rc<[Row]>,
+    pub thinking: Option<Thinking>,
+    pub back: Recall,
+    pub marks: Marks,
+    pub on_run: OnRun,
+    pub on_link: OnLink,
+}
+
+impl Shown {
+    /// The list's item `i`.
+    pub fn item(&self, i: usize, cx: &App) -> AnyElement {
+        let Some(row) = self.rows.get(i) else {
+            let last = self.rows.last();
+            let first = last.is_none_or(|r| r.line.who != Who::Captain);
+            let run = last.map_or(0, |r| r.run + 1);
+            let bubble = self.thinking.as_ref().map(|t| placeholder(t, cx));
+            let bubble = bubble.unwrap_or_else(|| div().into_any_element());
+            return beside(i, Who::Captain, first.then_some(run), bubble, cx);
+        };
+        let line = &row.line;
+        let now = now_secs();
         // The person's message on its way has no time yet: it is now.
         let at = line.at.unwrap_or(now);
-        let quote = quote::button(i, line, hover_group(i), &marks.on_quote, cx);
-        let mark = marks.of(i, line, cx);
+        let quote = quote::button(i, line, hover_group(i), &self.marks.on_quote, cx);
+        let mark = self.marks.of(i, row, cx);
         let foot = foot(line.who, stamp(i, at, now, cx), mark, quote);
         let bubble = v_flex()
             .w_full()
             .gap_1()
-            .child(message(i, line, md, foot, on_run, on_link, cx))
-            .children(back.under(i, line, cx))
+            .child(message(
+                i,
+                line,
+                &row.md,
+                foot,
+                &self.on_run,
+                &self.on_link,
+                cx,
+            ))
+            .children(self.back.under(i, line, cx))
             .into_any_element();
-        match groups.last_mut() {
-            Some((who, items)) if *who == line.who => items.push(bubble),
-            _ => groups.push((line.who, vec![bubble])),
-        }
+        beside(i, line.who, row.first.then_some(row.run), bubble, cx)
     }
-    if let Some(t) = thinking {
-        let placeholder = placeholder(t, cx);
-        match groups.last_mut() {
-            Some((Who::Captain, items)) => items.push(placeholder),
-            _ => groups.push((Who::Captain, vec![placeholder])),
-        }
-    }
-    groups
-        .into_iter()
-        .enumerate()
-        .map(|(n, (who, items))| group(n, who, items, cx))
-        .collect()
 }
 
 fn align(who: Who) -> MessageAlignment {
@@ -225,20 +225,17 @@ fn align(who: Who) -> MessageAlignment {
     }
 }
 
-/// One sender's run: their avatar once, at the first bubble, then the bubbles close together.
-fn group(n: usize, who: Who, items: Vec<AnyElement>, cx: &App) -> AnyElement {
+/// A bubble beside its sender's avatar, which only the first of a `run` has; the others keep
+/// close to it, in line.
+fn beside(i: usize, who: Who, run: Option<usize>, bubble: AnyElement, cx: &App) -> AnyElement {
     h_flex()
         .w_full()
         .items_start()
         .gap_2()
+        .when(i > 0, |d| if run.is_some() { d.pt_3() } else { d.pt_1() })
         .when(who == Who::You, Styled::flex_row_reverse)
-        .child(avatar(who, n, cx))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(BubbleGroup::new().w_full().gap_1().children(items)),
-        )
+        .child(run.map_or_else(avatar::space, |run| avatar::avatar(who, run, cx)))
+        .child(div().flex_1().min_w_0().child(bubble))
         .into_any_element()
 }
 

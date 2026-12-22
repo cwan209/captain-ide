@@ -473,6 +473,10 @@ fn update_in(
         ));
         return Ok(Outcome::AlreadyCurrent(installed.hash.clone()));
     }
+    schema::check(
+        &layout.home,
+        schema::build_schema(&top, new_version.as_deref()),
+    )?;
     let shown = |v: Option<&str>, h: &str| {
         v.map_or_else(|| format!("build {h}"), |v| format!("{v} (build {h})"))
     };
@@ -550,6 +554,7 @@ fn update_in(
 }
 
 mod releases;
+mod schema;
 mod source_build;
 pub use releases::{Release, latest_tag, parse_version, pick_newest, pick_release};
 #[cfg(test)]

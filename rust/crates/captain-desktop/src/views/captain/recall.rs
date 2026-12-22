@@ -20,19 +20,24 @@ const NAMED: usize = 12;
 pub type OnRecall = Arc<dyn Fn(String, &mut Window, &mut App)>;
 
 #[allow(missing_debug_implementations)] // holds a closure
-pub struct Recall<'a> {
-    /// The message that can be taken back, by its place in the conversation.
-    pub at: Option<usize>,
-    pub shown: &'a [&'a Line],
+pub struct Recall {
+    /// The message that can be taken back, by its place in the conversation, and its words.
+    pub at: Option<(usize, String)>,
+    /// How many messages there are.
+    pub messages: usize,
     pub busy: bool,
-    pub on: &'a OnRecall,
+    pub on: OnRecall,
 }
 
-impl Recall<'_> {
+impl Recall {
     /// What goes under message `i`, if anything.
     pub fn under(&self, i: usize, line: &Line, cx: &App) -> Option<AnyElement> {
         if line.sent == Sent::Stopped {
-            let text = t!("已停下；Captain 读过这条", "Stopped; Captain had read this");
+            // What it had written by then never reaches the history.
+            let text = t!(
+                "已停下；Captain 读过这条，没写完的回答在「终端」里",
+                "Stopped; Captain had read this, its unfinished answer is under “Terminal”"
+            );
             return Some(
                 h_flex()
                     .w_full()
@@ -51,11 +56,11 @@ impl Recall<'_> {
         }
         // Under the last message, where the person looks: the answer to an earlier one can push
         // theirs out of sight (Mac mini 12/22).
-        if i + 1 != self.shown.len() {
+        if i + 1 != self.messages {
             return None;
         }
-        let at = self.at?;
-        let (on, text) = (Arc::clone(self.on), self.shown.get(at)?.text.clone());
+        let (at, text) = self.at.clone()?;
+        let on = Arc::clone(&self.on);
         let label = if self.busy {
             t!("撤回中…", "Taking back…").to_owned()
         } else if at == i {

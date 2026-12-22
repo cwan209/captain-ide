@@ -112,12 +112,14 @@ impl ShipTrees {
         let edit = ["api", "-X", "PATCH", &path, "-f", &field, "--silent"];
         let r = Box::pin(run_gh(&edit, &self.gh(repo_p))).await;
         if r.code != 0 {
-            return self.ask(
+            // Shipping again would find the PR open and leave its base alone.
+            return self.ask_offering(
                 task,
                 &format!(
                     "The PR below {url} was merged, but gh could not point this one at {base}: {}",
                     r.stderr.trim()
                 ),
+                &[],
             );
         }
         self.note(

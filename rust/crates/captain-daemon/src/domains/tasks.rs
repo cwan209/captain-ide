@@ -314,6 +314,9 @@ impl Tasks {
                     .await?;
             }
         }
+        if p.patch.intent.is_some() {
+            decided::refuse_while_stopping(&self.rt, &call.caller)?;
+        }
         let out = self.store.command(call, |c, ctx| {
             decided::refuse_undoing(c, &call.caller, &p.id, p.patch.intent)?;
             c.task_update(ctx, &p)

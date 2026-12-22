@@ -17,7 +17,7 @@ use captain_desktop::store::Store;
 use captain_desktop::store::model::{Data, Run};
 use gpui_kit::base::Root;
 use gpui_kit::prelude::*;
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{Context, Entity, TestAppContext, Window, WindowHandle, px, size};
 use serde_json::{Value, json};
 
@@ -127,13 +127,18 @@ fn with_captain(status: &str) -> Data {
 fn a_running_task_does_not_redraw_the_chat(cx: &mut TestAppContext) {
     let app = open(cx, with_captain("done"), 100);
     assert!(app.shows("captain-msg-99", cx));
-    assert_eq!(app.in_a_second(cx), 0);
+    // The scrollbar shows for a moment after the chat opens. It looks at the real clock when to
+    // go, which stands still here, so it asks again every two seconds.
+    app.in_a_second(cx);
+    let n = app.in_a_second(cx);
+    assert!(n <= 1, "{n} redraws in a second");
 }
 
 #[gpui_kit::test]
 fn a_captain_at_work_redraws_only_for_its_clock(cx: &mut TestAppContext) {
     let app = open(cx, with_captain("working"), 100);
     assert!(app.shows("captain-thinking", cx));
+    app.in_a_second(cx);
     let n = app.in_a_second(cx);
     assert!(n <= 2, "{n} redraws in a second");
 }
@@ -172,4 +177,45 @@ fn no_page_redraws_for_a_running_task(cx: &mut TestAppContext) {
         }
     }
     assert!(moving.is_empty(), "redraws in a second: {moving:?}");
+}
+
+/// A key press redraws the window, so what a redraw makes must not grow with the task list
+/// (12/22: a press took 1 s to show with 1,885 tasks).
+#[gpui_kit::test]
+fn the_sidebar_makes_only_the_rows_in_view(cx: &mut TestAppContext) {
+    let mut d = with_captain("done");
+    for i in 0..500 {
+        let (id, title) = (
+            format!("t_n{i}"),
+            format!("任务 {i}：{}", "把优惠券规则搬过去".repeat(9)),
+        );
+        d.nodes.push(support::node(&id, None, &title, "todo"));
+    }
+    let app = open(cx, d, 2);
+    assert!(app.shows("task-t_n0", cx));
+    assert!(!app.shows("task-t_n499", cx));
+    // A long title is cut to the row, not laid out past the sidebar's edge.
+    let widths = cx.update_window(app.window.into(), |_, w, _| {
+        ["task-t_n0", "sidebar"].map(|id| w.find(id).bounds().size.width)
+    });
+    let [row, sidebar] = widths.expect("window open");
+    assert!(row < sidebar, "{row:?} in {sidebar:?}");
+    // The last one is there once scrolled to, and its menu is made as it opens.
+    let scrolled = cx.update_window(app.window.into(), |_, w, cx| {
+        let down = gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-100_000.)));
+        w.scroll("task-t_n0", down, cx);
+    });
+    scrolled.expect("window open");
+    cx.run_until_parked();
+    assert!(app.shows("task-t_n499", cx));
+    let opened = cx.update_window(app.window.into(), |_, w, cx| {
+        w.right_click("task-t_n499", cx);
+    });
+    opened.expect("window open");
+    cx.run_until_parked();
+    let found = cx.update_window(app.window.into(), |_, w, cx| {
+        w.render_frame(cx);
+        w.try_find_by_label("归档…").is_some()
+    });
+    assert!(found.expect("window open"), "no menu on the row");
 }

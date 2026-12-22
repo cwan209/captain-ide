@@ -28,7 +28,6 @@ use crate::ui::menu::{MenuExt, Pick};
 use crate::ui::tone::Tone;
 use crate::views::sidebar::menu::{self, Say};
 use crate::views::task::menu::Item;
-use crate::views::task::menu::calls::ui_menu;
 use crate::{t, tf};
 use captain_client::CallOptions;
 
@@ -110,20 +109,18 @@ impl DetailPanel {
         id: &str,
         cx: &App,
     ) -> AnyElement {
-        let menu = {
-            let d = self.store.read(cx).data();
-            d.node(id).map(|n| ui_menu(d, n))
-        };
-        let (Some(menu), Some(say)) = (menu, self.say.clone()) else {
+        let known = self.store.read(cx).data().node(id).is_some();
+        let Some(say) = self.say.clone().filter(|_| known) else {
             return title.into_any_element();
         };
+        let menu = menu::of(&self.store, id);
         let (store, id) = (self.store.clone(), id.to_owned());
         let pick: Pick = Rc::new(move |picked, window, cx| {
             if let Some(item) = Item::from_id(picked) {
                 menu::pick(&say, &store, &id, item, window, cx);
             }
         });
-        title.captain_menu(Rc::new(menu), pick).into_any_element()
+        title.captain_menu_with(menu, pick).into_any_element()
     }
 
     /// The task's detail, redrawn from the store. A new verdict refreshes an open list.

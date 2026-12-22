@@ -365,6 +365,12 @@ fn anywhere(code: ErrorCode, m: &str) -> Option<&'static str> {
             "it was just changed elsewhere; look at the latest version and try again"
         ));
     }
+    if m.contains(" is too large to send") {
+        return Some(t!(
+            "内容太多，一次读不出来",
+            "there is too much here to load at once"
+        ));
+    }
     if m.contains(" is archived") {
         return Some(t!(
             "已经归档了，先恢复再改",
