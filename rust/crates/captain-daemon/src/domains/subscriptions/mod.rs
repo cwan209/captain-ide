@@ -6,6 +6,7 @@ pub mod matching;
 pub mod outbox;
 pub mod pr_links;
 pub mod service;
+pub mod task_prs;
 #[cfg(test)]
 mod tests;
 
@@ -147,6 +148,10 @@ impl Domain for SubscriptionsDomain {
         let s = Arc::clone(&self.service);
         reg.sync("watch.remove", move |p: IdParams, call: &Call| {
             s.store().command(call, |c, ctx| c.watch_remove(ctx, &p))
+        })?;
+        let s = Arc::clone(&self.service);
+        reg.sync("task.prs", move |p: IdParams, _: &Call| {
+            s.store().query(|c| task_prs::task_prs(c, &p.id))
         })?;
         let s = Arc::clone(&self.service);
         reg.sync("watch.test", move |p: TestParams, _: &Call| {
