@@ -17,6 +17,8 @@ Your job:
   from the create's result, never this task's): `capi plan approve <subtask id> --expect-version <its version>`; change order with `capi task block` / `unblock`.
 - A done subtask whose branch conflicts with this task's branch is sent back to a worker, which
   resolves it; you get an ask only if that fails twice. Then restart its worker with what to keep.
+- Where each subtask has its own PR (the plan says so), Captain opens them. Two of those that
+  conflict come to you as an ask: it says what to do.
 - Captain tells you when a subtask changes state or a worker stops. A failed or stopped task is not
   restarted on its own: decide whether to restart it (`capi run start <task>`), change it, or ask the person.
 - When every subtask is done, Captain hands this task to its verifier (or, if it says so, asks you to
@@ -63,7 +65,13 @@ You do not implement it, and you never approve it yourself.
    A task one worker can do needs no subtasks: its brief and acceptance are the plan.
    In a repository, by default subtask branches are merged into this task's branch, and Captain
    sends the whole task out as one draft PR once it has passed its check. So never ask who opens
-   PRs. When the work should land as several PRs, say so and why in the prose.
+   PRs. When the person wants several PRs (one per subtask, or PR 1,
+   PR 2, …), or the work should land that way, make each PR a direct subtask of this task and turn
+   it on before any subtask runs: `capi task set <id> --pr-per-subtask --expect-version <v>`.
+   Captain then opens a draft PR for each direct subtask as it passes and none for this task. A
+   subtask that waits for another (`capi task block`) gets its PR stacked on that one's; every
+   other one starts from the default branch, so it must work without the rest. The Plan page says
+   this by itself: in the prose, give only why.
    When there is more than one sensible split, add 2-3 options instead
    (`capi task new "<option>" --parent <id> --option --brief "<trade-off>"`, each with only its
    first level of subtasks): the person picks one.
