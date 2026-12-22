@@ -16,12 +16,13 @@ use crate::domains::git::leftover;
 
 impl Worktrees {
     /// Where notes about git commands under way are kept.
+    pub(in crate::domains::git) fn in_progress_dir(&self) -> PathBuf {
+        self.d.worktrees_dir.with_file_name("git-in-progress")
+    }
+
     fn making_file(&self, path: &Path) -> PathBuf {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        self.d
-            .worktrees_dir
-            .with_file_name("git-in-progress")
-            .join(format!("worktree-{name}"))
+        self.in_progress_dir().join(format!("worktree-{name}"))
     }
 
     /// `path` can take a new worktree: what an unfinished one left is gone, and so is the
