@@ -226,6 +226,13 @@ impl History {
         true
     }
 
+    /// `to` in place of where we are: back leads to where we came from, not here again.
+    pub fn replace(&mut self, to: Route) -> bool {
+        let moved = to != self.current;
+        self.current = to;
+        moved
+    }
+
     pub fn back(&mut self) -> bool {
         let Some(prev) = self.back.pop() else {
             return false;
@@ -330,8 +337,11 @@ mod tests {
         assert!(h.forward());
         assert_eq!(h.current(), &Route::Settings);
         assert!(!h.forward());
+        assert!(h.replace(Route::Archive));
         h.back();
-        h.go(Route::Home);
+        assert_eq!(h.current(), &Route::task("a"));
+        h.back();
+        h.go(Route::Settings);
         assert!(!h.forward(), "a new step drops the forward list");
     }
 }
