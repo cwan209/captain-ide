@@ -17,6 +17,8 @@ use crate::domains::git::worktrees::IntegrationMode;
 use crate::domains::git::{GitOptions, Worktrees, git, git_ok, git_ok_untrimmed};
 use crate::store::Store;
 
+mod landed;
+
 mod dir;
 pub use dir::{DirOut, DirParams};
 
@@ -468,7 +470,7 @@ impl Code {
             return Ok(none(repo, "no worktree yet: the task has not run".into()));
         };
         if let Some(head) = &rec.merged_sha {
-            let base = format!("{head}^1");
+            let base = self.merged_base(&rec, head)?;
             let files = self.list_files(repo, &[&base, head], false).await?;
             return Ok(Computed {
                 view: DiffView::Merged,
@@ -535,7 +537,7 @@ impl Code {
                 // Merged into its own parent: the branch now sits on the parent's, so a
                 // fork-point diff is empty. Its merge commit holds the whole subtree's work, as
                 // for a merged leaf.
-                let base = format!("{head}^1");
+                let base = self.merged_base(own, head)?;
                 whole = Some(Computed {
                     view: DiffView::Tree,
                     cwd: repo.to_owned(),

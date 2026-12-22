@@ -66,6 +66,8 @@ impl Status {
             "done" => Self::Done,
             "cancelled" => Self::Cancelled,
             "archived" => Self::Archived,
+            // Its leader was stopped; the scheduler still runs the subtasks.
+            _ if n.child_count > 0 && working_below(d, n) => Self::Running,
             _ => Self::Todo,
         }
     }
@@ -135,14 +137,17 @@ fn busy_below(d: &Data, n: &Node) -> bool {
     if n.child_count == 0 {
         return false;
     }
-    d.children(&n.id).next().is_none()
-        || d.runs.values().any(|r| {
-            live(r)
-                && !idle(r)
-                && r.task_id
-                    .as_deref()
-                    .is_some_and(|t| t != n.id && d.is_under(t, &n.id))
-        })
+    d.children(&n.id).next().is_none() || working_below(d, n)
+}
+
+fn working_below(d: &Data, n: &Node) -> bool {
+    d.runs.values().any(|r| {
+        live(r)
+            && !idle(r)
+            && r.task_id
+                .as_deref()
+                .is_some_and(|t| t != n.id && d.is_under(t, &n.id))
+    })
 }
 
 /// The protocol's terminal run states (transitions.ts): an interrupted run has ended too.

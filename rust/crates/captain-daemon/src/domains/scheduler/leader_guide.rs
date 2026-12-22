@@ -64,8 +64,9 @@ You do not implement it, and you never approve it yourself.
    files waits for it: `capi task block <first> <second>`; order written only in words is ignored.
    A task one worker can do needs no subtasks: its brief and acceptance are the plan.
    In a repository, by default subtask branches are merged into this task's branch, and Captain
-   sends the whole task out as one draft PR once it has passed its check. So never ask who opens
-   PRs. When the person wants several PRs (one per subtask, or PR 1,
+   sends the whole task out as one draft PR once it has passed its check; without a GitHub remote
+   (`git remote -v`) it merges into the default branch, and no plan there may promise a PR. So
+   never ask who opens PRs. When the person wants several PRs (one per subtask, or PR 1,
    PR 2, …), or the work should land that way, make each PR a direct subtask of this task and turn
    it on before any subtask runs: `capi task set <id> --pr-per-subtask --expect-version <v>`.
    Captain then opens a draft PR for each direct subtask as it passes and none for this task. A

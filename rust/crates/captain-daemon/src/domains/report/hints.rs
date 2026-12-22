@@ -395,7 +395,9 @@ fn waiting_on_person(root: &ReportTask, lang: Lang, out: &mut Vec<Hint>) {
 
 /// More than one worker run on one task: the work was done again (a merge conflict between
 /// parallel siblings, a failed verification, a restart). Mac mini 12/19: two parallel subtasks both
-/// wrote hello.sh and the second needed another worker to resolve the conflict.
+/// wrote hello.sh and the second needed another worker to resolve the conflict. The runs do not say
+/// which it was, so the hint names the reasons and gives no advice: it blamed a merge conflict for a
+/// run the person had stopped (12/22).
 fn rework(runs: &[RunView<'_>], lang: Lang, out: &mut Vec<Hint>) {
     let mut by_task: HashMap<&str, Vec<&RunView<'_>>> = HashMap::new();
     for v in runs {
@@ -420,14 +422,14 @@ fn rework(runs: &[RunView<'_>], lang: Lang, out: &mut Vec<Hint>) {
             severity: Severity::Info,
             message: lang.pick(
                 format!(
-                    "「{}」跑了 {} 个 worker 运行，多出来的 {} 个是返工（合并冲突、验收没过或中断后重跑），共 {}、${usd:.2}。并行的兄弟任务改同一个文件时，在计划里加依赖或把文件分开能避免合并冲突。",
+                    "「{}」先后跑了 {} 个 agent，后面 {} 个是接着做或重做，共 {}、${usd:.2}。常见原因：你停过它、验收没过，或者和别的子任务改了同一个文件。",
                     short(title),
                     vs.len(),
                     extra.len(),
                     secs(ms, lang)
                 ),
                 format!(
-                    "\"{}\" had {} worker runs; the {} extra were rework (a merge conflict, failed acceptance or a rerun after a stop), {} and ${usd:.2} in all. When parallel siblings change the same file, a dependency in the plan or separate files avoid the conflict.",
+                    "\"{}\" took {} agents one after another; the {} later ones carried on or redid it, {} and ${usd:.2} in all. Usual reasons: you stopped it, it failed its check, or another subtask changed the same file.",
                     short(title),
                     vs.len(),
                     extra.len(),
