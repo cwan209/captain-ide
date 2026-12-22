@@ -104,6 +104,11 @@ export function driverProblems(replies: string): string[] {
   ];
 }
 
+/** The tests a `cargo test` log says failed: nobody reads the log of a check nobody started. */
+export function failedTests(log: string): string[] {
+  return [...log.matchAll(/^test (\S+) \.\.\. FAILED$/gm)].flatMap((m) => m[1] ?? []);
+}
+
 /**
  * The environment without what would point a test at the caller's world: git hooks export GIT_DIR
  * (see rust/scripts/clean-git-env.sh), and a Captain agent's shell carries CAPTAIN_HOME.

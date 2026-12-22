@@ -24,7 +24,6 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
-  readdirSync,
   rmSync,
   statfsSync,
   writeFileSync,
@@ -32,7 +31,7 @@ import {
 import { availableParallelism, homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { acquireRun, lockForRun } from '../../test/runs/runs.ts';
+import { acquireRun, lockForRun, waitingFor } from '../../test/runs/runs.ts';
 import { RELEASE_REPO } from '../release/ci-run.ts';
 import {
   BUILD_BYTES,
@@ -40,6 +39,7 @@ import {
   cleanEnv,
   diskProblem,
   driverProblems,
+  failedTests,
   gateAction,
   keepBuild,
   pullHead,
@@ -193,6 +193,7 @@ function run(step: Step, log: string, cwd: string): Promise<string> {
 const slot = await acquireRun({ kind: 'mac-check', exclusive: ['mac-check'], log: say });
 const report = slot.reportDir;
 let failed: string[] = [];
+const broken: string[] = [];
 let tested = wanted;
 const started = Date.now();
 try {
@@ -232,7 +233,9 @@ try {
     );
     if (why !== '') {
       failed.push(step.name);
-      process.stdout.write(`${readFileSync(log, 'utf8').split('\n').slice(-60).join('\n')}\n`);
+      const text = readFileSync(log, 'utf8');
+      broken.push(...failedTests(text));
+      process.stdout.write(`${text.split('\n').slice(-60).join('\n')}\n`);
     }
   }
   if (values.bless) {
@@ -249,17 +252,17 @@ try {
   const onto = batch
     ? `, merged onto main ${git('rev-parse', '--short', 'origin/main')}: ${names}`
     : '';
+  const red = failed.join(', ') + (broken.length === 0 ? '' : `: ${broken.join(', ')}`);
   if (failed.length === 0) status(tested, 'success', `passed on the Mac mini in ${took}${onto}`);
-  else if (batch) status(tested, 'pending', `check it alone: failed (${failed.join(', ')})${onto}`);
-  else status(tested, 'failure', `failed: ${failed.join(', ')} (${took})`);
+  else if (batch) status(tested, 'pending', `check it alone: failed (${red})${onto}`);
+  else status(tested, 'failure', `failed: ${red} (${took})`);
 } catch (e) {
   failed = ['setup'];
   const why = e instanceof Error ? e.message : String(e);
   say(`error: ${why}`);
   status(tested, 'error', why.split('\n')[0] ?? 'could not run');
 } finally {
-  const queue = join(slot.root, 'slots', 'mac-check.queue');
-  if (!keepBuild(existsSync(queue) ? readdirSync(queue).length : 0, freeBytes())) {
+  if (!keepBuild(waitingFor('mac-check', slot.root), freeBytes())) {
     rmSync(build, { recursive: true, force: true });
     say(`deleted the build in ${build}`);
   }
