@@ -141,4 +141,70 @@ describe.skipIf(!realDaemonAvailable())('PR event escalation', { timeout: 90_000
       return !asks.some((a) => a.body.includes('no leader can take it over'));
     });
   });
+
+  test('a deleted task does not keep the others from being escalated', async () => {
+    const w = await world({
+      github: { viewer: 'luke' },
+      env: { ...FAST, CAPTAIN_ESCALATE_S: '5' },
+      agents: { worker: 'idle' },
+    });
+    const gh = w.github;
+    if (gh === null) throw new Error('no fake GitHub');
+    const start = async (title: string) => {
+      const { task } = await w.capJson<{ task: Task }>`task new ${title}`;
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      await w.capJson`wait --any ${run.id}:working,idle --timeout 30s`;
+      return { task, run };
+    };
+    const all = [await start('One'), await start('Two'), await start('Three')];
+    await w.capJson`source add gh-mine --kind github-pr`;
+    gh.set([]);
+    await w.capJson`source poll gh-mine`;
+    gh.set(
+      all.map(({ task }, i) => ({
+        repo: 'acme/app',
+        number: 20 + i,
+        headRef: `captain/${task.id}`,
+        checks: 'FAILURE',
+      })),
+    );
+    await w.capJson`source poll gh-mine`;
+    for (const { run } of all) {
+      await until('the worker to hear CI failed', async () =>
+        Promise.resolve(inputs(w, run.id).some((t) => t.includes('CI failed'))),
+      );
+    }
+    const [gone, ...left] = all;
+    if (gone === undefined) throw new Error('no task');
+    await w.cap`run stop ${gone.run.id} --yes`;
+    await w.capJson`wait --any ${gone.run.id}:exited,killed --timeout 30s`;
+    await w.cap`task delete ${gone.task.id} --yes`;
+    for (const { task } of left) {
+      await until(`${task.title} to be put to the person`, async () => {
+        const asks = (await w.capJson<{ items: Ask[] }>`ask list --state open`).items;
+        return asks.some((a) => a.taskId === task.id && a.body.includes('no leader can take'));
+      });
+    }
+  });
+
+  test("a task watching every PR does not silence the person's own cards", async () => {
+    const w = await world({ github: { viewer: 'luke' }, env: FAST, agents: { worker: 'idle' } });
+    const gh = w.github;
+    if (gh === null) throw new Error('no fake GitHub');
+    await w.capJson`source add gh-mine --kind github-pr`;
+    const failed = { kind: { in: ['pr.ci_failed'] } };
+    await w.cap`watch add --source gh-mine --match ${failed} --actions ${[{ do: 'ask_user' }]}`;
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Note CI failures'}`;
+    await w.cap`watch add --task-id ${task.id} --match ${failed} --actions ${[{ do: 'notify' }]}`;
+    const pr = { repo: 'acme/app', number: 31, checks: 'PENDING' };
+    gh.set([pr]);
+    await w.capJson`source poll gh-mine`;
+    gh.set([{ ...pr, checks: 'FAILURE' }]);
+    await w.capJson`source poll gh-mine`;
+    await until('the card', async () =>
+      (await w.capJson<{ items: Ask[] }>`ask list --state open`).items.some((a) =>
+        a.body.includes('PR acme/app#31: CI failed'),
+      ),
+    );
+  });
 });
