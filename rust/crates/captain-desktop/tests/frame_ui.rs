@@ -209,6 +209,25 @@ fn search_box_opens_a_task_and_new_task_has_a_key(cx: &mut TestAppContext) {
     assert_eq!(app.route(cx), Route::Settings);
 }
 
+/// The keyboard went to the first button of the window: what was typed was lost, and Enter left the
+/// page.
+#[gpui_kit::test]
+fn closing_the_search_box_gives_the_keyboard_back(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    app.window(cx, |w, cx| w.input("前半句", cx));
+    app.window(cx, |w, cx| {
+        w.press(captain_desktop::app::shell::KEYS[1], cx);
+    });
+    app.window(cx, |w, _| assert!(w.try_find("palette-hit-0").is_some()));
+    app.window(cx, |w, cx| w.press("escape", cx));
+    support::wait(cx, 500);
+    app.window(cx, |w, cx| w.input("后半句", cx));
+    app.window(cx, |w, cx| w.press("enter", cx));
+    let calls = app.calls(cx);
+    let sent = calls.iter().find(|c| c.method == "captain.send");
+    assert_eq!(sent.expect("sent").params["text"], "前半句后半句");
+}
+
 #[gpui_kit::test]
 fn the_sidebar_edge_drags_to_resize_within_bounds(cx: &mut TestAppContext) {
     let app = support::open(cx, support::sample());

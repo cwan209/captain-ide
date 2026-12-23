@@ -178,7 +178,8 @@ impl ShipTrees {
         // Before the first push: from here on the next daemon finishes what this one can't.
         self.begun(&task.id);
         self.waits.begin(&task.id);
-        let out = match self.due(root_id) {
+        let settings = workspace_config::load(&self.rt.config.home).usable("git");
+        let out = match settings.and_then(|()| self.due(root_id)) {
             Ok(Some(_)) => self.send(&task, &repo, mode).await,
             Ok(None) => self.offer(&task, &repo).await.map(|()| None),
             Err(e) => Err(e),

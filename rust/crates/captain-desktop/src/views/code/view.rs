@@ -510,8 +510,14 @@ impl CodeView {
             .pl_3()
             .gap_2()
             .justify_between()
-            .child(div().when(patch, |d| d.child(self.notes.clone())))
-            .child(self.view_switch(cx))
+            // Long words there wrap; they pushed the switch out of the window.
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .when(patch, |d| d.child(self.notes.clone())),
+            )
+            .child(div().flex_none().child(self.view_switch(cx)))
     }
 
     fn detail(&self, cx: &mut Context<Self>) -> impl IntoElement {

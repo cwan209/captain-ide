@@ -47,12 +47,12 @@ fn search_keeps_rank_and_snippets() {
 fn a_snippet_is_one_line_of_words() {
     let items = search_items(json!({"items": [
         {"page": page(W2, "比较", "current", "2026-12-19T09:00:00Z"),
-         "snippet": "## 三家的[价格]\n\n```text\nA  0.008\n```\n- 含 macOS\n-1 到 5"},
+         "snippet": "## 三家的[价格]\n\n**问题** 用 `cargo`？\n\n```text\nA  0.008\n```\n- 含 macOS\n-1 到 5"},
     ]}))
     .unwrap_or_default();
     assert_eq!(
         items[0].snippet.as_deref(),
-        Some("三家的价格 A  0.008 含 macOS -1 到 5")
+        Some("三家的价格 问题 用 cargo？ A  0.008 含 macOS -1 到 5")
     );
 }
 
@@ -106,6 +106,21 @@ fn old_decision_bodies_lose_their_ids() {
         "**问题**\n\nWhich DB?\n\n**回答**\n\nSQLite"
     );
     assert_eq!(super::model::readable_body("plain\ntext"), "plain\ntext");
+}
+
+#[test]
+fn a_body_that_opens_with_the_title_does_not_say_it_twice() {
+    let page = |body: &str| super::model::Page {
+        summary: super::model::Summary {
+            title: "导出格式".into(),
+            ..Default::default()
+        },
+        body: body.into(),
+    };
+    let shown = |body| super::model::body_under_title(&page(body));
+    assert_eq!(shown("# 导出格式\n\n先给 CSV"), "先给 CSV");
+    assert_eq!(shown("# 导出格式 二\n先给"), "# 导出格式 二\n先给");
+    assert_eq!(shown("先给 CSV"), "先给 CSV");
 }
 
 #[test]

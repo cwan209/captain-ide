@@ -8,14 +8,14 @@
 use captain_adapters::ErrorKind;
 use captain_core::domains::tasks::{TaskPatch, UpdateParams};
 use captain_core::{Ask, AskKind, Run, RunRole, RunState, TaskIntent, TaskPhase};
-use captain_protocol::CaptainError;
+use captain_protocol::{AskReason, CaptainError};
 
 use super::{Request, Runs, conflict, lock, validation};
 use crate::domains::scheduler::leader_guide::leader_brief;
 use crate::run_control::StartRunRequest;
 use crate::supervisor::StopOptions;
 
-/// How the two cards start: how the daemon finds its own again, and what the desktop app reads.
+/// How the two cards start: what the desktop app reads, and how cards from before 1.50.0 are known.
 const BAD_MODEL: &str = "Claude cannot use the model \"";
 const FAILED_TURN: &str = "Claude stopped with an error on \"";
 
@@ -28,11 +28,7 @@ const MAX_SAID: usize = 500;
 /// The card of a run whose model Claude refused: its answer is a model's name.
 #[must_use]
 pub fn asks_for_model(ask: &Ask) -> bool {
-    ask.kind == AskKind::Stuck
-        && ask.author == "system"
-        && ask.run_id.is_some()
-        && ask.body.starts_with(BAD_MODEL)
-        && !ask.options.is_empty()
+    ask.run_id.is_some() && ask.is_card(AskReason::BadModel, BAD_MODEL) && !ask.options.is_empty()
 }
 
 /// The model was changed on the card, and the new run did not start.
@@ -42,9 +38,7 @@ pub fn not_started_on(model: &str, why: &str) -> String {
 }
 
 fn is_ours(ask: &Ask) -> bool {
-    ask.kind == AskKind::Stuck
-        && ask.author == "system"
-        && (ask.body.starts_with(BAD_MODEL) || ask.body.starts_with(FAILED_TURN))
+    ask.is_card(AskReason::BadModel, BAD_MODEL) || ask.is_card(AskReason::FailedTurn, FAILED_TURN)
 }
 
 /// Models to offer instead of `bad`, the default first.
@@ -105,14 +99,12 @@ impl Runs {
                 Vec::new(),
             ),
         };
-        self.ask_with(
-            &run.id,
-            run.task_id.clone(),
-            AskKind::Stuck,
-            body,
-            None,
-            options,
-        );
+        let reason = if kind == ErrorKind::Model {
+            AskReason::BadModel
+        } else {
+            AskReason::FailedTurn
+        };
+        self.card(run, AskKind::Stuck, reason, body, options);
     }
 
     /// The agent works again, or failed anew: what the card said is over.

@@ -27,6 +27,7 @@ use crate::ui::paths::{Made, Target, from_uri};
 use crate::ui::tone::Tone;
 use crate::views::asks::verdict::Mark;
 use crate::views::captain::bubbles::{now_secs, text_style};
+use crate::views::problem::reason;
 use crate::views::sidebar::menu::Say;
 use crate::views::status_mark::StatusMark;
 use crate::views::task::files_view::FilesPanel;
@@ -137,7 +138,7 @@ impl ResultTab {
             match result.await {
                 Ok(v) => read.replies = model::replies(&v),
                 Err(e) => {
-                    let why = e.body.message;
+                    let why = reason(&e);
                     read.failed =
                         Some(tf!("读不到结果：{why}", "Could not read the result: {why}"));
                 }
@@ -218,7 +219,7 @@ impl ResultTab {
 
     fn answer(&self, state: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
         let read = self.read.as_ref()?;
-        let done = state == "done";
+        let done = matches!(state, "done" | "cancelled");
         if state == "draft" {
             // A leader has only spoken about its plan so far, perhaps one word to Captain.
             let text = t!(
@@ -389,8 +390,18 @@ impl Render for ResultTab {
         let way = self.read.as_ref().and_then(|r| r.shipped.clone());
         let title = SharedString::from(head.text);
         let answer = self.answer(&n.display_state, cx);
+        // What did not pass is what the person has to act on: it may not wait under a long answer.
+        let wrong = checks
+            .iter()
+            .any(|c| matches!(c.mark, Some(Mark::Fail | Mark::Unchecked)));
         let checks = checks.iter().enumerate();
         let checks = checks.map(|(i, c)| criterion(i, c, cx)).collect();
+        let checks = section(t!("完成条件", "Done when"), checks, cx);
+        let (first, checks) = if wrong {
+            (checks, None)
+        } else {
+            (None, checks)
+        };
         let subs = subs.iter().map(|s| subtask(s, cx)).collect();
         page.child(
             v_flex()
@@ -416,11 +427,12 @@ impl Render for ResultTab {
                         .children(head.by.map(|by| muted("result-by", by, cx)))
                         .children(way.map(|(text, tone)| line("result-shipped", text, tone, cx))),
                 )
+                .children(first)
                 .children(answer)
                 .when(!self.files.read(cx).is_empty(), |c| {
                     c.child(self.files.clone())
                 })
-                .children(section(t!("完成条件", "Done when"), checks, cx))
+                .children(checks)
                 .children(section(t!("子任务", "Subtasks"), subs, cx)),
         )
     }

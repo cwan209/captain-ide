@@ -286,12 +286,22 @@ impl TaskPage {
     fn data_changed(&mut self, cx: &mut Context<Self>) {
         let data = Rc::new(self.store.read(cx).data().clone());
         // `task.tree` leaves archived and deleted trees out: a page left on one would be empty.
-        let here = data.node(&self.root).is_some();
+        let tree = data.node(&self.root).is_some();
+        let here = tree && data.node(&self.opened).is_some();
         if self.seen && !here {
             // The frame keeps pages it left. One of those must not take the person away from the
             // page they are on.
             if !self.away {
-                cx.defer(|cx| nav::go(Route::Home, cx));
+                let title = self.detail.read(cx).title().to_owned();
+                let to = if tree {
+                    Route::Task {
+                        id: self.root.clone(),
+                        tab: TaskTab::Tree,
+                    }
+                } else {
+                    Route::Home
+                };
+                cx.defer(|cx| nav::navigator(cx).update(cx, |n, cx| n.gone(title, to, cx)));
             }
             return;
         }

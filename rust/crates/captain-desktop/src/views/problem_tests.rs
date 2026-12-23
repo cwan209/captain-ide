@@ -19,7 +19,7 @@ daemon:domains/verify/service.rs | is already being verified | task t_1 is alrea
 core:domains/asks.rs | is already | ask a_1 is already answered
 daemon:domains/asks.rs | no longer waiting for a decision on | the agent is no longer waiting for a decision on a_1
 daemon:domains/captain/service.rs | Captain is open in a terminal | Captain is open in a terminal
-daemon:domains/captain/service.rs | Claude has not been trusted in | Claude has not been trusted in /x
+daemon:domains/captain/service/launch.rs | Claude has not been trusted in | Claude has not been trusted in /x
 daemon:domains/captain/service/recall.rs | waits for you to trust its folder | Captain has not started: it waits for you to trust its folder
 daemon:domains/captain/service/recall.rs | has not reached Captain yet | this message has not reached Captain yet: try again
 daemon:domains/captain/service/recall.rs | already answered this message | Captain has already answered this message
@@ -30,13 +30,14 @@ daemon:domains/runs/service/recall.rs | there is a newer message | there is a ne
 daemon:domains/runs/service/recall.rs | turn ended before it could be stopped | Captain's turn ended before it could be stopped
 daemon:domains/runs/service/recall.rs | terminal has a question open or text typed in it | Captain's terminal has a question open or text typed in it
 core:domains/tasks/commands.rs | this dependency would create a cycle | this dependency would create a cycle
-core:domains/tasks/commands.rs | would deadlock with the task tree | this move would deadlock with the task tree: t_1 could never start
+core:domains/tasks/commands/checks.rs | would deadlock with the task tree | this move would deadlock with the task tree: t_1 could never start
 core:domains/tasks/commands.rs | a task cannot block itself | a task cannot block itself
 core:domains/tasks/commands.rs | cannot move under itself or its descendant | a task cannot move under itself or its descendant
-core:domains/tasks/commands.rs | tree already has worktrees in its repository | --repo: t_1's tree already has worktrees in its repository
+core:domains/tasks/commands/checks.rs | tree already has worktrees in its repository | --repo: t_1's tree already has worktrees in its repository
 daemon:domains/git/worktrees.rs | tree works in no repository | task t_1's tree works in no repository
 daemon:domains/plans/check.rs | a plan check of | a plan check of t_1 is already running (r_01a2)
 daemon:domains/tasks.rs | a plan check of | plan.approve: a plan check of this tree is still running; its findings would land on a plan already running
+daemon:domains/code_comments.rs | is paused: no agent would read the comments | task t_1 is paused: no agent would read the comments
 daemon:domains/plans/check.rs | has no subtasks to check | task t_1 has no subtasks to check
 daemon:domains/plans/reviews.rs | no draft plan to review under | no draft plan to review under t_1: its tree has no live draft task, or a leader runs it
 core:domains/comments.rs | a comment needs a body | a comment needs a body
@@ -60,6 +61,7 @@ core:domains/wiki/commands.rs | is taken | slug "x" is taken
 daemon:server/connection.rs | is too large to send | the answer to task.report is too large to send: frame of 17000000 bytes exceeds 16777216
 core:domains/tasks/commands.rs | is at version | task t_1 is at version 5, not 4
 core:domains/comments.rs | is archived | task t_1 is archived
+daemon:domains/git/worktrees/repos.rs | has no repository to run in | "x" (t_1) has no repository to run in: /x is not a git repository
 daemon:domains/git/worktrees/repos.rs | is not a git repository | workspace /x is not a git repository
 daemon:domains/git/worktrees/repos.rs | is in Captain's home, not a repository | /x is in Captain's home, not a repository to work in
 daemon:domains/git/worktrees/repos.rs | has no commit on its default branch | /x has no commit on its default branch to start a worktree from
@@ -71,6 +73,10 @@ daemon:domains/tasks/input.rs | a model is one word | a model is one word, its n
 daemon:domains/tasks/input.rs | a task needs a title | a task needs a title
 daemon:domains/tasks/input.rs | too long to start an agent with | the brief and acceptance criteria are too long to start an agent with: 2000 KB, at most 100 KB
 daemon:dispatch.rs | safe mode | daemon is in safe mode after repeated crashes: it starts no runs
+daemon:domains/connectors/sign_in.rs | paste the whole address | paste the whole address, ending in /oauth/callback?…
+daemon:domains/connectors/sign_in.rs | No code in the reply | No code in the reply.
+daemon:domains/connectors/sign_in.rs | This sign-in link | This sign-in link for jira expired. Start again in Captain.
+daemon:domains/connectors/sign_in.rs | daemon web port | connectors need the daemon web port for the sign-in redirect
 "#;
 
 #[test]

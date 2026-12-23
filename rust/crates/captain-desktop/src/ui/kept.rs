@@ -1,6 +1,9 @@
 //! Unsent text that outlives its page. Switching the language builds every page again, and the
 //! frame drops the pages visited longest ago; both threw away what was half written (exploratory
-//! test 12/22). A box with a key gets its words back when it is built again. In memory only.
+//! test 12/22). A box with a key gets its words back when it is built again.
+//!
+//! Words also outlive the app, in one file in Captain's home: quitting lost a half-edited wiki page
+//! without a question (exploratory test 12/23). Other values are kept in memory only.
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -8,10 +11,44 @@ use std::collections::HashMap;
 use gpui_kit::component::input::{InputState, TextareaState};
 use gpui_kit::{App, Context, Entity, Global, Subscription, Window};
 
+use super::draft;
+
+const FILE: &str = "desktop-unsent.json";
+
+/// The words of a card or page that is gone are never asked for again: past this many, the ones
+/// written longest ago go.
+const MOST: usize = 50;
+
 #[derive(Default)]
-struct Kept(HashMap<String, Box<dyn Any>>);
+struct Kept {
+    /// By key, last written last. `None` until the file was read.
+    words: Option<Vec<(String, String)>>,
+    others: HashMap<String, Box<dyn Any>>,
+}
 
 impl Global for Kept {}
+
+fn words(cx: &mut App) -> &mut Vec<(String, String)> {
+    if cx.default_global::<Kept>().words.is_none() {
+        let read = draft::in_home(FILE, cx)
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .and_then(|t| serde_json::from_str(&t).ok());
+        cx.default_global::<Kept>().words = Some(read.unwrap_or_default());
+    }
+    cx.default_global::<Kept>().words.get_or_insert_default()
+}
+
+/// Reads the file, so that `has` and `under` know what is in it.
+pub(super) fn load(cx: &mut App) {
+    cx.default_global::<Kept>().words = None;
+    words(cx);
+}
+
+fn write(cx: &mut App) {
+    if let Some(file) = draft::in_home(FILE, cx) {
+        draft::write(&file, words(cx));
+    }
+}
 
 /// The two kinds of text box.
 pub trait TextBox: Sized + 'static {
@@ -66,26 +103,64 @@ pub fn keep<T: TextBox>(
 }
 
 /// Keeps `value` under `key`, for a box that needs more than its text to open again: which cell it
-/// was, which variant.
+/// was, which variant. A `String` is kept on disk too.
 pub fn put<T: 'static>(key: &str, value: T, cx: &mut App) {
-    let kept = &mut cx.default_global::<Kept>().0;
-    kept.insert(key.to_owned(), Box::new(value));
+    let value: Box<dyn Any> = Box::new(value);
+    let text = match value.downcast::<String>() {
+        Ok(text) => *text,
+        Err(other) => {
+            let kept = &mut cx.default_global::<Kept>().others;
+            kept.insert(key.to_owned(), other);
+            return;
+        }
+    };
+    let words = words(cx);
+    // Moving the cursor asks too.
+    if words.iter().any(|(k, t)| k == key && *t == text) {
+        return;
+    }
+    words.retain(|(k, _)| k != key);
+    words.push((key.to_owned(), text));
+    let over = words.len().saturating_sub(MOST);
+    words.drain(..over);
+    write(cx);
 }
 
 /// What `put` kept.
 pub fn get<T: Clone + 'static>(key: &str, cx: &mut App) -> Option<T> {
-    let kept = &cx.default_global::<Kept>().0;
+    if let Some((_, text)) = words(cx).iter().find(|(k, _)| k == key) {
+        return (text as &dyn Any).downcast_ref::<T>().cloned();
+    }
+    let kept = &cx.default_global::<Kept>().others;
     kept.get(key)?.downcast_ref::<T>().cloned()
 }
 
 /// Something is written under `key`.
 #[must_use]
 pub fn has(key: &str, cx: &App) -> bool {
-    cx.try_global::<Kept>()
-        .is_some_and(|k| k.0.contains_key(key))
+    cx.try_global::<Kept>().is_some_and(|k| {
+        k.others.contains_key(key) || k.words.iter().flatten().any(|(k, _)| k == key)
+    })
+}
+
+/// The words kept under every key that begins with `prefix`.
+pub fn under<'a>(prefix: &'a str, cx: &'a App) -> impl Iterator<Item = &'a str> {
+    let words = cx
+        .try_global::<Kept>()
+        .into_iter()
+        .flat_map(|k| k.words.iter().flatten());
+    words
+        .filter(move |(k, _)| k.starts_with(prefix))
+        .map(|(_, t)| t.as_str())
 }
 
 /// The words under `key` were sent or dropped, and their box goes without being emptied.
 pub fn forget(key: &str, cx: &mut App) {
-    cx.default_global::<Kept>().0.remove(key);
+    cx.default_global::<Kept>().others.remove(key);
+    let words = words(cx);
+    let before = words.len();
+    words.retain(|(k, _)| k != key);
+    if words.len() != before {
+        write(cx);
+    }
 }

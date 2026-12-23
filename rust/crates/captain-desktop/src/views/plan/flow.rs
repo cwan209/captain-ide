@@ -6,10 +6,10 @@ use std::rc::Rc;
 
 use gpui_kit::base::MarkdownExtensions;
 use gpui_kit::base::text::TextView;
-use gpui_kit::component::v_flex;
+use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Hsla, MouseButton, SharedString, TestSupportExt as _, div, list,
+    AnyElement, Context, Hsla, MouseButton, SharedString, TestSupportExt as _, div, list, px,
 };
 
 use super::anchor::highlights;
@@ -50,6 +50,16 @@ impl PlanPage {
             self.follow_words(&before, cx);
         }
         self.doc.set_rows(self.rows(), &changed);
+    }
+
+    /// Scrolls the box that adds a task back into the window.
+    pub(super) fn reveal_add(&self, cx: &mut Context<Self>) {
+        let list = &self.doc.list;
+        let hidden = self.table.read(cx).add_ends() - list.viewport_bounds().bottom();
+        if hidden > px(0.) {
+            list.scroll_by(hidden + px(8.));
+            cx.notify();
+        }
     }
 
     fn rows(&self) -> Vec<Row> {
@@ -175,7 +185,8 @@ impl PlanPage {
     /// Opens and closes the task's own brief.
     fn fold_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let label = super::fold::label(&self.data, self.brief_open());
-        div()
+        // Its own width, or the label stands in the middle of the page.
+        h_flex()
             .child(
                 parts::quiet("plan-brief-toggle", label).on_click(cx.listener(|p, _, _, cx| {
                     p.unfolded = !p.brief_open();

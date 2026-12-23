@@ -1,0 +1,6 @@
+# The person's /clear in the agent's terminal: the same process goes on in a new session.
+- sh: |
+    export CLAUDE_PID=$PPID
+    printf '{"session_id":"00000000-0000-4000-8000-000000000c1e","transcript_path":"/none","cwd":"/tmp","hook_event_name":"SessionStart","source":"clear"}' | capi hook SessionStart
+    touch cleared
+- stop: 'Done.'

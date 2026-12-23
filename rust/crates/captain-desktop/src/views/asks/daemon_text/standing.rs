@@ -15,6 +15,9 @@ const ENDED: &str = "its agent ended without handing it over.";
 const QUIET: &str = "its agent stopped without handing it over, and nobody took it up.";
 const WAITING: &str = "its agent waits for something in its terminal.";
 
+const ONLY_DRAFTS: &str = "all that is left under it are drafts nobody approved.";
+const DRAFTS: &str = "Drafts: ";
+
 const NOT_PICKED: &str = "its eval has ended, and nobody picked a result.";
 const NONE_PASSED: &str = "its eval has ended, and no result passed its check.";
 
@@ -156,6 +159,17 @@ fn and_more(list: &str) -> String {
 fn still(rest: &str) -> Option<Said> {
     let (what, also) = rest.split_once(ALSO).unwrap_or((rest, ""));
     let why = what.split_once("): ")?.1;
+    if why.starts_with(ONLY_DRAFTS) {
+        let drafts = and_more(why.rsplit_once(DRAFTS)?.1.trim_end_matches('.'));
+        return some(
+            t!("草稿没批准", "Drafts not approved"),
+            tf!(
+                "这个任务停着：它下面只剩没批准的草稿 {drafts}。\n去计划页看看，要做就右键「批准并开始」，不要就删掉。",
+                "This task stands still: all that is left under it are drafts you have not approved: {drafts}.\nOn the Plan page, right-click one to approve and start it, or delete it."
+            ),
+            Next::OpenPlan,
+        );
+    }
     let start = Next::Start { leader: false };
     let (text, next) = if why.starts_with(NOT_CHECKED) {
         let text = t!(
