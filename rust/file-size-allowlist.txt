@@ -1,10 +1,8 @@
 crates/captain-cli/src/report.rs 1125
 crates/captain-daemon/src/domains/browser/mod.rs 1191
 crates/captain-daemon/src/domains/browser/session.rs 1245
-crates/captain-daemon/src/domains/captain/service.rs 1613
 crates/captain-daemon/src/domains/code/service.rs 1634
 crates/captain-daemon/src/domains/connectors/mod.rs 1081
 crates/captain-daemon/src/domains/connectors/tests.rs 1109
-crates/captain-daemon/src/domains/subscriptions/service.rs 1189
 crates/captain-daemon/src/supervisor/mod.rs 1144
 crates/captain-mux/src/screen.rs 809
