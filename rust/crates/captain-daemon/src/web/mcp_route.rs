@@ -20,7 +20,7 @@ use tokio_util::sync::CancellationToken;
 use crate::caller::Caller;
 use crate::dispatch::Dispatcher;
 use crate::domain::CallOptions;
-use crate::mcp::{self, MODERN_VERSION, Reply, Session};
+use crate::mcp::{self, MODERN_VERSION, PARSE_ERROR, Reply, Session};
 use crate::runtime::Runtime;
 
 pub const MCP_PATH: &str = "/captain/mcp";
@@ -128,7 +128,7 @@ async fn handle(State(st): State<McpState>, headers: HeaderMap, body: Bytes) -> 
     let Ok(msg) = serde_json::from_slice::<Value>(&body) else {
         return json_response(
             400,
-            &json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "parse error"}}),
+            &json!({"jsonrpc": "2.0", "id": null, "error": {"code": PARSE_ERROR, "message": "parse error"}}),
         );
     };
     if let Some(why) = header_mismatch(&headers, &msg) {

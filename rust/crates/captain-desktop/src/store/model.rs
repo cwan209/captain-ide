@@ -172,12 +172,6 @@ pub struct Run {
 }
 
 impl Run {
-    /// Waiting for the person's next message. Claude reports `done` when a turn ends, not `idle`.
-    #[must_use]
-    pub fn awaits_input(&self) -> bool {
-        matches!(self.agent_status.as_deref(), Some("idle" | "done"))
-    }
-
     /// Claude's own word that it is in a turn.
     #[must_use]
     pub fn reports_working(&self) -> bool {
@@ -568,20 +562,12 @@ mod tests {
     }
 
     #[test]
-    fn run_reads_agent_status_and_done_counts_as_waiting() {
+    fn run_reads_agent_status() {
         let r: Run = serde_json::from_value(serde_json::json!({
             "id": "r1", "agentStatus": "blocked", "agentStatusKind": "question"
         }))
         .unwrap();
         assert_eq!(r.agent_status_kind.as_deref(), Some("question"));
-        assert!(!r.awaits_input());
-        for s in ["idle", "done"] {
-            let r = Run {
-                agent_status: Some(s.into()),
-                ..Run::default()
-            };
-            assert!(r.awaits_input());
-        }
     }
 
     #[test]

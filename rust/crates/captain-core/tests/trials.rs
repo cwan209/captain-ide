@@ -111,18 +111,11 @@ fn variants_end_then_trial_is_done_and_recorded() {
     let mut core = Core::open_in_memory().unwrap();
     let t = task(&mut core, None);
     let tr = create(&mut core, &t, 2);
-    let r1 = run(&mut core, &t, &tr, 1);
+    run(&mut core, &t, &tr, 1);
     run(&mut core, &t, &tr, 2);
 
     // A variant run is not the task's current run.
     assert_eq!(core.task_get(&t).unwrap().task.current_run_id, None);
-    assert_eq!(
-        core.trial_of_run(&r1).unwrap(),
-        Some(RunTrial {
-            trial_id: tr.clone(),
-            variant: 1
-        })
-    );
     assert!(core.trial_active_for_task(&t).unwrap());
 
     let one = end(&mut core, &tr, 1, 1.5);
@@ -136,7 +129,7 @@ fn variants_end_then_trial_is_done_and_recorded() {
             .len(),
         2
     );
-    let (avg, n) = core.trial_avg_cost(None).unwrap();
+    let (avg, n) = core.trial_avg_cost_for(None, None, None).unwrap();
     assert_eq!((avg, n), (Some(1.0), 2));
     // Split by model: a cheap model is not priced like an expensive one.
     let by = |m, e| core.trial_avg_cost_for(m, e, None).unwrap();

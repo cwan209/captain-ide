@@ -133,39 +133,6 @@ pub fn delete(n: &PlanNode) -> Action {
     a
 }
 
-/// Dragging `moving` onto `onto` makes it `onto`'s child. `Err` says why not in words.
-pub fn reparent(d: &PlanData, moving: &PlanNode, onto: &PlanNode) -> Result<Action, String> {
-    if moving.id == onto.id || under(d, &onto.id, &moving.id) {
-        return Err(tf!(
-            "不能把「{}」移到它自己下面",
-            "Can't move “{}” under itself",
-            moving.title
-        ));
-    }
-    if moving.parent_id.as_deref() == Some(onto.id.as_str()) {
-        return Err(tf!(
-            "「{}」已经在「{}」下面了",
-            "“{}” is already under “{}”",
-            moving.title,
-            onto.title
-        ));
-    }
-    if moving.parent_id.is_none() {
-        return Err(t!("根任务不能移动", "The root task can't move").into());
-    }
-    Ok(action(
-        t!("移动", "Move"),
-        tf!(
-            "已把「{}」移到「{}」下面",
-            "Moved “{}” under “{}”",
-            moving.title,
-            onto.title
-        ),
-        "task.move",
-        json!({"id": moving.id, "expectVersion": moving.version, "newParentId": onto.id}),
-    ))
-}
-
 /// True when `id` is `ancestor` or below it.
 fn under(d: &PlanData, id: &str, ancestor: &str) -> bool {
     let mut cur = Some(id);

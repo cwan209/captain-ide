@@ -23,7 +23,7 @@ pub const LEGACY_VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"
 
 const VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
 
-const PARSE_ERROR: i64 = -32700;
+pub(crate) const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
@@ -76,18 +76,6 @@ fn error(status: u16, id: &Value, code: i64, message: &str, data: Option<Value>)
     Reply::Response {
         status,
         body: json!({"jsonrpc": "2.0", "id": id, "error": err}),
-    }
-}
-
-/// Parses one message from raw bytes; a body that is not JSON gets a parse error with no id.
-pub async fn handle_bytes<F, Fut>(body: &[u8], session: &Session, call: F) -> Reply
-where
-    F: FnOnce(&'static str, Value) -> Fut,
-    Fut: Future<Output = Result<Value, ErrorBody>>,
-{
-    match serde_json::from_slice::<Value>(body) {
-        Ok(msg) => handle(msg, session, call).await,
-        Err(_) => error(400, &Value::Null, PARSE_ERROR, "parse error", None),
     }
 }
 

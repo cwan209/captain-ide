@@ -5,10 +5,9 @@ use captain_protocol::IdKind;
 use super::{
     TrialFull, TrialListParams, TrialResultRow, TrialResultsParams, load_trial, select_trials,
 };
-use crate::domains::runs::RunTrial;
 use crate::error::OrInternal;
 use crate::model::{Size, TrialState};
-use crate::sql::{query, resolve_id, scalar, select, select_one};
+use crate::sql::{query, resolve_id, scalar, select};
 use crate::{Core, Result};
 
 impl Core {
@@ -53,15 +52,6 @@ impl Core {
         .is_null())
     }
 
-    /// Which trial variant a run is, if any.
-    pub fn trial_of_run(&self, run_id: &str) -> Result<Option<RunTrial>> {
-        select_one(
-            &self.conn,
-            "SELECT trial_id, variant FROM runs WHERE id = ?1 AND trial_id IS NOT NULL",
-            &[&run_id],
-        )
-    }
-
     /// Newest first.
     pub fn trial_results(&self, p: &TrialResultsParams) -> Result<Vec<TrialResultRow>> {
         let size = p.size.map(Size::as_str);
@@ -103,12 +93,6 @@ impl Core {
             &[&trial_id],
         )?;
         Ok(v.as_f64().unwrap_or(0.0))
-    }
-
-    /// Mean cost of one finished variant on tasks of this size, and how many it averages:
-    /// the `--dry-run` estimate (§21.3). `None` size averages every size.
-    pub fn trial_avg_cost(&self, size: Option<Size>) -> Result<(Option<f64>, i64)> {
-        self.trial_avg_cost_for(None, None, size)
     }
 
     /// Mean cost of finished variants that match every given filter (`None` = any): a haiku
