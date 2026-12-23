@@ -426,7 +426,7 @@ pub fn run_checks(d: &Deps<'_>) -> Vec<Check> {
     checks.push(workspace_check(ws, d.macos));
     checks.extend(workspace_trust_check(&claude_json, ws));
     checks.extend(home_check(&l.home));
-    checks.extend(home_length_check(&l.home));
+    checks.extend(home_length_check(&l.home, d.macos));
     if d.macos
         && let Some(c) = app_check(
             &app_path(d.env),
@@ -631,7 +631,8 @@ mod tests {
     }
 
     fn world() -> World {
-        let dir = tempfile::tempdir().unwrap();
+        // Not the usual place: on macOS its path alone is longer than a home may be.
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
         let root = dir.path().to_path_buf();
         World { _dir: dir, root }
     }

@@ -373,16 +373,18 @@ pub fn workspace_trust_check(claude_json: &Path, ws: Option<&str>) -> Option<Che
     })
 }
 
-/// The longest path a Unix socket may have on macOS (104 bytes with the closing zero).
-const MAX_SOCKET_PATH: usize = 103;
+/// The longest path a Unix socket may have: 104 bytes with the closing zero on macOS, 108 on Linux.
+const fn max_socket_path(macos: bool) -> usize {
+    if macos { 103 } else { 107 }
+}
 
 /// Each agent has a socket inside its run's folder. In a home with a long path the daemon runs, and
 /// every agent fails to start.
 #[must_use]
-pub fn home_length_check(home: &Path) -> Option<Check> {
+pub fn home_length_check(home: &Path, macos: bool) -> Option<Check> {
     let run = Id::new(IdKind::Run);
     let inside = Path::new("/runs").join(run.as_str()).join("inbox.sock");
-    let room = MAX_SOCKET_PATH - inside.as_os_str().len();
+    let room = max_socket_path(macos) - inside.as_os_str().len();
     let len = home.as_os_str().len();
     (len > room).then(|| {
         Check::new(
@@ -701,10 +703,12 @@ mod tests {
     #[test]
     fn a_home_too_long_for_the_agents_sockets_fails() {
         let home = |len: usize| PathBuf::from(format!("/{}", "h".repeat(len - 1)));
-        assert!(home_length_check(&home(52)).is_none());
-        let c = home_length_check(&home(53)).unwrap();
+        assert!(home_length_check(&home(52), true).is_none());
+        let c = home_length_check(&home(53), true).unwrap();
         assert_eq!(c.status, CheckStatus::Fail);
         assert!(c.summary.contains("53 bytes long, over 52"), "{c:?}");
+        assert!(home_length_check(&home(56), false).is_none());
+        assert!(home_length_check(&home(57), false).is_some());
     }
 
     #[test]
