@@ -5,7 +5,9 @@
 use captain_adapters::claude_code::models::{EFFORTS, misspelled};
 use captain_core::domains::tasks::UpdateParams;
 use captain_core::{Task, TaskCreateParams};
-use captain_protocol::{CaptainError, ErrorCode};
+use captain_protocol::{CaptainError, ErrorCode, Role};
+
+use super::title_length;
 
 /// Brief and acceptance criteria together, in bytes. They reach Claude as one argument with
 /// Captain's own words around them, and Linux allows 128 KB for one argument.
@@ -99,8 +101,9 @@ fn check_brief(brief: &str, acceptance: &str) -> Result<(), CaptainError> {
     ))
 }
 
-pub fn new_task(p: &mut TaskCreateParams) -> Result<(), CaptainError> {
+pub fn new_task(p: &mut TaskCreateParams, by: Role) -> Result<(), CaptainError> {
     p.title = clean_title(&p.title)?;
+    title_length::check(by, &p.title, None)?;
     p.model.as_deref().map_or(Ok(()), check_model)?;
     p.effort.as_deref().map_or(Ok(()), check_effort)?;
     check_brief(
@@ -112,11 +115,15 @@ pub fn new_task(p: &mut TaskCreateParams) -> Result<(), CaptainError> {
 /// Only what the call changes: an older task with a bad value can still be edited.
 pub fn changed_task(
     p: &mut UpdateParams,
-    now: impl FnOnce() -> Result<Task, CaptainError>,
+    by: Role,
+    now: impl Fn() -> Result<Task, CaptainError>,
 ) -> Result<(), CaptainError> {
     let patch = &mut p.patch;
     if let Some(title) = &mut patch.title {
         *title = clean_title(title)?;
+        if by != Role::User {
+            title_length::check(by, title, Some(&now()?.title))?;
+        }
     }
     if let Some(Some(model)) = &patch.model {
         check_model(model)?;

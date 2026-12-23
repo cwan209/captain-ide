@@ -282,9 +282,20 @@ fn issue_message(e: &jsonschema::ValidationError<'_>) -> String {
                 .unwrap_or_default();
             format!("{} is not one of: {}", e.instance(), all.join(", "))
         }
-        _ => e.to_string(),
+        _ => {
+            let all = e.to_string();
+            // It quotes the whole value: a plan with one decision too many came back in full, 47 KB
+            // of it (Mac mini 12/23).
+            if all.chars().count() > MESSAGE_CHARS {
+                e.masked().to_string()
+            } else {
+                all
+            }
+        }
     }
 }
+
+const MESSAGE_CHARS: usize = 300;
 
 fn display_option(v: &Value) -> String {
     v.as_str().map_or_else(|| v.to_string(), str::to_owned)

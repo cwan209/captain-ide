@@ -322,5 +322,5 @@ pub fn task_link(
             Status::of(data, n),
         )
     });
-    link(id, label, role, mark, Some(Route::task(task)), cx)
+    link(id, label, role, mark, Some(Route::opening(data, task)), cx)
 }

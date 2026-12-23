@@ -6,7 +6,8 @@
 use std::collections::HashMap;
 
 use super::costs::{Part, breakdown, run_parts};
-use super::ledger::active_ms;
+use super::fmt::{dur, pct, small_money};
+use super::ledger::{active_ms, kind_phrase};
 use super::model::{Kind, Report, Run, Totals};
 use super::timeline::{Lane, layout};
 
@@ -142,6 +143,24 @@ impl Item {
         let idle = m.idle && m.view == View::Time;
         self.active_ms + if idle { self.idle_ms } else { 0 }
     }
+
+    /// The bar at `x` (0..=1) in a row `px` pixels wide. Slivers are drawn 2 px wide and can be
+    /// pointed at from a little beside them; the last bar drawn wins, as on screen.
+    #[must_use]
+    pub fn hit(&self, m: Mode, x: f64, px: f64) -> Option<usize> {
+        let slack = 1.5 / px.max(1.0);
+        let near = |by: f64| {
+            self.bars.iter().rposition(|b| {
+                let p = b.place(m);
+                p.alpha > 0.0 && x >= p.left - by && x <= p.left + p.width + by
+            })
+        };
+        let life = |i: usize| self.bars.get(i).is_some_and(|b| b.what == What::Life);
+        match near(0.0) {
+            Some(i) if !life(i) => Some(i),
+            exact => near(slack).or(exact),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -250,6 +269,38 @@ fn total(r: &Report) -> Vec<Bar> {
     let parts: Vec<(Part, f64)> = breakdown(r).iter().map(|s| (s.part, s.usd)).collect();
     out.extend(money(&parts, parts.iter().map(|p| p.1).sum()));
     out
+}
+
+/// One entry under the total bar: what, and `1m00s · 50%`.
+#[must_use]
+pub fn legend(l: &List, m: Mode) -> Vec<(What, &'static str, String)> {
+    let shown = |b: &&Bar| b.place(m).alpha > 0.0;
+    let (ms, usd) = l
+        .total
+        .iter()
+        .filter(shown)
+        .fold((0, 0.0), |(ms, usd), b| match b.what {
+            What::Sum(_, x) => (ms + x, usd),
+            What::Money(_, x) => (ms, usd + x),
+            _ => (ms, usd),
+        });
+    l.total
+        .iter()
+        .filter(shown)
+        .filter_map(|b| match b.what {
+            What::Sum(k, x) => Some((
+                b.what,
+                kind_phrase(Some(k)),
+                format!("{} · {}%", dur(x), pct(x, ms)),
+            )),
+            What::Money(p, x) => Some((
+                b.what,
+                Part::name(p),
+                format!("{} · {}", small_money(x), super::costs::pct(x / usd)),
+            )),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The rows: runs in tree order, then the plan checks. `now_ms` ends a live run's line.
