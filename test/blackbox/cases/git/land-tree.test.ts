@@ -71,6 +71,35 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       expect(asks.filter((a) => a.body.includes('no PR host'))).toEqual([]);
     });
 
+    // Exploratory MR6 (12/23): the worker's next commit had no parent, the check passed, and the
+    // merge failed with "refusing to merge unrelated histories".
+    test("a task's branch deleted while it runs: its work still lands", async () => {
+      const w = await world({
+        ...opts,
+        agents: { worker: 'commit-more', verifier: 'verify-pass' },
+      });
+      writeFileSync(join(w.repo, 'README.md'), 'mine\n');
+      const task = await finish(w, 'First');
+      await until('the card', async () =>
+        (await w.capJson<{ items: Ask[] }>`ask list`).items.some((a) =>
+          a.body.includes('has uncommitted changes'),
+        ),
+      );
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: w.repo });
+      git('checkout', '-q', '--', 'README.md');
+      git('update-ref', '-d', `refs/heads/captain/${task.id}`);
+
+      const [run] = (await w.capJson<{ items: Run[] }>`run list --limit 200`).items.filter(
+        (r) => r.taskId === task.id && r.role === 'worker',
+      );
+      const now = (await w.capJson<{ task: Task }>`task get ${task.id}`).task;
+      await w.capJson`task set ${task.id} --intent todo --expect-version ${now.version}`;
+      await w.capJson`run send ${run?.id ?? ''} --text ${'one more'}`;
+      await until('the landing', async () => (await landings(w, task.id)).length === 1);
+      expect(sha(w.repo, 'main')).toBe(sha(w.repo, `captain/${task.id}`));
+      expect((await notes(w, task.id)).join('\n')).toContain('was deleted while its agent worked');
+    });
+
     // Luke 12/21: a message with 重新打开并发送 has a finished task's agent change more. Main had moved
     // on, so the second landing was refused and the change stayed on its branch (Mac mini 12/22).
     test('reopened after other work landed: its branch catches up and lands again', async () => {

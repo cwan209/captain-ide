@@ -42,6 +42,7 @@ impl Worktrees {
         rec: &WorktreeRecord,
     ) -> Result<OnBranch, CaptainError> {
         let (dir, repo) = (Path::new(&rec.path), Path::new(&rec.repo));
+        self.tie_to_base(rec).await?;
         let out = self.settle(dir, repo, &rec.branch, &rec.base_sha).await?;
         if let OnBranch::Moved(from) = &out {
             let text = format!(
