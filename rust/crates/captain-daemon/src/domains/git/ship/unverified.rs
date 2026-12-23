@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use captain_core::domains::tasks::{HistoryItem, HistoryParams};
+use captain_core::domains::tasks::HistoryItem;
 use captain_core::{Ask, AskListParams, AskState, Task, VerdictResult};
 use captain_protocol::CaptainError;
 
@@ -152,23 +152,11 @@ impl ShipTrees {
     pub(super) fn each_past(
         &self,
         task: &Task,
-        mut see: impl FnMut(HistoryItem),
+        see: impl FnMut(HistoryItem),
     ) -> Result<(), CaptainError> {
-        let mut cursor = None;
-        loop {
-            let page = self.store.query(|c| {
-                c.task_history(&HistoryParams {
-                    id: task.id.clone(),
-                    limit: Some(500),
-                    cursor: cursor.clone(),
-                })
-            })?;
-            page.items.into_iter().for_each(&mut see);
-            cursor = page.next_cursor;
-            if cursor.is_none() {
-                return Ok(());
-            }
-        }
+        let past = self.store.query(|c| c.task_past(&task.id))?;
+        past.into_iter().for_each(see);
+        Ok(())
     }
 }
 

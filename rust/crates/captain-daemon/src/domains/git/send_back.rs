@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use captain_core::domains::tasks::{HistoryParams, LogParams, TaskPatch, UpdateParams};
+use captain_core::domains::tasks::{LogParams, TaskPatch, UpdateParams};
 use captain_core::{Run, RunListParams, RunRole, Task, TaskIntent};
 use captain_protocol::CaptainError;
 
@@ -136,24 +136,9 @@ impl SendBack<'_> {
     }
 }
 
-/// Everything logged on a task ("note: …", "evidence: …"), oldest first. All pages: a busy task's
-/// first page ends before what was logged last.
+/// Everything logged on a task ("note: …", "evidence: …"), oldest first.
 pub(crate) fn logged(store: &Store, task_id: &str) -> Result<Vec<String>, CaptainError> {
-    let mut out = Vec::new();
-    let mut cursor = None;
-    loop {
-        let page = store.query(|c| {
-            c.task_history(&HistoryParams {
-                id: task_id.to_owned(),
-                limit: Some(500),
-                cursor: cursor.clone(),
-            })
-        })?;
-        let texts = page.items.into_iter().filter(|i| i.kind == "task.logged");
-        out.extend(texts.map(|i| i.text));
-        cursor = page.next_cursor;
-        if cursor.is_none() {
-            return Ok(out);
-        }
-    }
+    let past = store.query(|c| c.task_past(task_id))?;
+    let logged = past.into_iter().filter(|i| i.kind == "task.logged");
+    Ok(logged.map(|i| i.text).collect())
 }

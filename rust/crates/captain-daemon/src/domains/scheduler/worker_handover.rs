@@ -12,7 +12,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use captain_adapters::{AgentEvent, Origin};
 use captain_core::domains::runs::RunListParams;
-use captain_core::domains::tasks::HistoryParams;
 use captain_core::{
     Ask, AskKind, AskListParams, AskState, CreateAskParams, ReadEventsParams, Run, RunRole, Task,
     TaskIntent,
@@ -133,15 +132,8 @@ impl WorkerHandover {
     /// Whether the person said something to `run` (typed in its terminal or sent it a message).
     fn person_spoke(&self, task: &str, run: &str) -> Result<bool, CaptainError> {
         let mark = format!("{TYPED_MARK} worker {run} ");
-        let history = self.store.query(|c| {
-            c.task_history(&HistoryParams {
-                id: task.to_owned(),
-                limit: Some(500),
-                cursor: None,
-            })
-        })?;
-        Ok(history
-            .items
+        let past = self.store.query(|c| c.task_past(task))?;
+        Ok(past
             .iter()
             .any(|i| i.kind == "task.logged" && i.text.contains(&mark)))
     }
@@ -396,11 +388,12 @@ impl Domain for WorkerHandover {
 #[cfg(test)]
 mod tests {
     use captain_core::domains::asks::AnswerParams;
+    use captain_core::domains::tasks::LogParams;
     use captain_core::{AskKind, AskListParams, AskState, CreateAskParams, RunRole, TaskIntent};
     use captain_protocol::AskReason;
     use serde_json::json;
 
-    use super::{BLOCKED, DENIED, carried_over};
+    use super::{BLOCKED, DENIED, TYPED_MARK, carried_over};
     use crate::testkit::{Harness, RunCall};
 
     async fn task(h: &Harness, title: &str, parent: Option<&str>) -> String {
@@ -544,6 +537,30 @@ mod tests {
             .await
             .unwrap();
         assert!(stuck(&h, &t)[0].body.contains(DENIED));
+    }
+
+    /// The history comes oldest first, so what the person just typed is at its far end.
+    #[tokio::test]
+    async fn a_worker_the_person_talks_to_late_in_a_busy_task_is_left_alone() {
+        let h = Harness::new(true).await;
+        let t = task(&h, "long talk", None).await;
+        let w = h.agent(RunRole::Worker, Some(&t)).run.unwrap().id;
+        let log = |text: String| {
+            let p = LogParams {
+                id: t.clone(),
+                kind: "note".into(),
+                text,
+            };
+            h.store
+                .command_as("system", |c, ctx| c.task_log(ctx, &p))
+                .unwrap();
+        };
+        (0..510).for_each(|i| log(format!("step {i}")));
+        log(format!("{TYPED_MARK} worker {w} (take-over): what now?"));
+        let wh = &h.domains.worker_handover;
+        wh.on_turn_ended(&w, "Either works.").await.unwrap();
+        let sent = |c: &RunCall| matches!(c, RunCall::Send(to, _) if *to == w);
+        assert!(!h.runs.calls().iter().any(sent), "a talk, not a stop");
     }
 
     #[tokio::test]
