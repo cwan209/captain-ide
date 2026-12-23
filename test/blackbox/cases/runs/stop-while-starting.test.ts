@@ -45,7 +45,7 @@ describe.skipIf(!realDaemonAvailable())(
   'stopping while an agent starts',
   { timeout: 90_000 },
   () => {
-    test.each(['stop', 'cancel'] as const)(
+    test.each(['stop', 'cancel', 'delete'] as const)(
       '%s while queued: no process, and the next run is not held up',
       async (how) => {
         // Its session takes 3 s to come up; the others wait for it.
@@ -63,12 +63,16 @@ describe.skipIf(!realDaemonAvailable())(
         }
         const run = await runOf(w, halted);
         expect(run?.state).toBe('queued');
-        if (how === 'stop') await w.capJson`run stop ${run?.id ?? ''} --yes`;
-        else {
+        if (how !== 'cancel') {
+          await w.capJson`run stop ${run?.id ?? ''} --yes`;
+          // Its row goes too, and the start that still waits finds none.
+          if (how === 'delete') await w.capJson`task delete ${halted} --force --yes`;
+        } else {
           const { task } = await w.capJson<{ task: Task }>`task get ${halted}`;
           await w.capJson`task set ${halted} --intent cancelled --expect-version ${task.version}`;
           await until('its run to end', async () => (await runOf(w, halted))?.state === 'killed');
         }
+        const since = Date.now();
         await Promise.all(starts);
         // Two sessions of 3 s each; a stopped run that still held the queue added 15 s.
         await until(
@@ -76,8 +80,9 @@ describe.skipIf(!realDaemonAvailable())(
           async () => (await runOf(w, next))?.state === 'idle',
           12_000,
         );
+        expect(Date.now() - since).toBeLessThan(14_000);
         expect(processOf(w, run?.id ?? '')).toEqual([]);
-        expect((await runOf(w, halted))?.state).toBe('killed');
+        if (how !== 'delete') expect((await runOf(w, halted))?.state).toBe('killed');
         expect((await runOf(w, first))?.state).toBe('idle');
         expect((await checkInvariants(w)).violations).toEqual([]);
       },

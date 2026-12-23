@@ -485,7 +485,9 @@ impl Runs {
         }
         // It waited for its turn to start, and someone stopped it or archived its task meanwhile:
         // its directory may be gone (D16).
-        if self.get(&id)?.state != RunState::Queued {
+        // Its row may be gone too, with a deleted task: the gate must still open, or every other
+        // start waits it out (15 s, exploratory test 12/23).
+        if self.get(&id).map_or(true, |r| r.state != RunState::Queued) {
             return Err(self.stopped_early(&id));
         }
         let result = match self.sup.start(&id, &plan).await {
