@@ -80,6 +80,11 @@ impl ShipTrees {
     ) -> Result<Option<Problem>, CaptainError> {
         let mut checked = None;
         for _ in 0..TRIES {
+            // Before `rewritten`, which would take another tree's commits for ones that were on main.
+            if let Some(why) = self.borrowed(task, repo, branch, base).await? {
+                self.ask(task, &why)?;
+                return Ok(None);
+            }
             // Before every other card: their plain merge would bring the commits back too.
             if let Some(why) = self.rewritten(task, repo, branch, base).await? {
                 self.ask(task, &why)?;

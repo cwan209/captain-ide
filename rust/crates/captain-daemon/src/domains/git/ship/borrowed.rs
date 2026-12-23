@@ -1,0 +1,123 @@
+//! A subtask that moves to another tree takes along what its branch was cut from: the finished
+//! subtasks of the tree it leaves (`moved.rs`). Its new tree then landed their work on the default
+//! branch too, while their own tree was still at work, and nobody was told (exploratory TQ32,
+//! 12/23). The person is asked first; the moved subtask may need that work, so Captain does not
+//! take it out itself.
+
+use std::collections::HashSet;
+use std::path::Path;
+
+use captain_core::{Core, ReadEventsParams, Task, TaskIntent};
+use captain_protocol::CaptainError;
+use serde_json::{Map, Value};
+
+use super::ShipTrees;
+use crate::domains::git::cmd::git_ok;
+use crate::domains::git::land::{by_hand, kept, no_host};
+use crate::domains::plans::top_of;
+
+/// Work named on the card.
+const SHOWN: usize = 5;
+
+impl ShipTrees {
+    /// What to ask the person when `branch` holds work of a tree that is not finished.
+    pub(super) async fn borrowed(
+        &self,
+        task: &Task,
+        repo: &Path,
+        branch: &str,
+        base: &str,
+    ) -> Result<Option<String>, CaptainError> {
+        if !self.worktrees.branch_exists(repo, base).await {
+            return Ok(None);
+        }
+        let opts = self.worktrees.git_options(repo);
+        let (tip, without) = (
+            format!("refs/heads/{branch}"),
+            format!("^refs/heads/{base}"),
+        );
+        let new = Box::pin(git_ok(repo, &["rev-list", &tip, &without], &opts)).await?;
+        let new: HashSet<&str> = new.lines().collect();
+        let heads = [
+            "for-each-ref",
+            "--format=%(objectname) %(refname:short)",
+            "refs/heads/",
+        ];
+        let heads = Box::pin(git_ok(repo, &heads, &opts)).await?;
+        let inside: HashSet<(&str, &str)> = heads
+            .lines()
+            .filter_map(|l| l.split_once(' '))
+            .filter(|(sha, _)| new.contains(sha))
+            .collect();
+        let theirs = self.store.query(|c| {
+            let nodes = c.task_nodes()?;
+            let mut theirs = Vec::new();
+            for w in c.worktrees_all()? {
+                // Cut there with nothing of its own yet: a branch at its start is no work.
+                let own = |(sha, name): &(&str, &str)| *name == w.branch && *sha != w.base_sha;
+                let Some(n) = nodes.get(&w.task_id).filter(|_| inside.iter().any(own)) else {
+                    continue;
+                };
+                let Some(top) = top_of(&nodes, n).and_then(|id| nodes.get(&id)) else {
+                    continue;
+                };
+                // A finished tree's work was checked as a whole, and is on its way out itself.
+                if top.task.id == task.id || top.task.intent == TaskIntent::Done {
+                    continue;
+                }
+                // Merged here while it was part of this tree, and moved away later.
+                let left_here = parents_before(c, &w.task_id)?
+                    .iter()
+                    .filter_map(|p| nodes.get(p))
+                    .any(|p| top_of(&nodes, p).as_ref() == Some(&task.id));
+                if !left_here {
+                    theirs.push((n.task.clone(), top.task.clone()));
+                }
+            }
+            Ok(theirs)
+        })?;
+        let Some((_, tree)) = theirs.first() else {
+            return Ok(None);
+        };
+        let tree = &tree.title;
+        // The tree's own branch only collects its subtasks' work: they say more.
+        let (kids, trees): (Vec<_>, Vec<_>) = theirs.iter().partition(|(t, top)| t.id != top.id);
+        let theirs = if kids.is_empty() { trees } else { kids };
+        let mut names: Vec<String> = theirs
+            .iter()
+            .take(SHOWN)
+            .map(|(t, top)| format!("\"{}\" › \"{}\"", top.title, t.title))
+            .collect();
+        if theirs.len() > SHOWN {
+            names.push(format!("{} more", theirs.len() - SHOWN));
+        }
+        Ok(Some(format!(
+            "{} its branch also holds work of a tree that is not finished; what was moved from there was built on it, and merging would bring it into {base} too: {}. {} To wait, choose Try again once \"{tree}\" is finished. To merge it all now: {}",
+            no_host(base),
+            names.join(", "),
+            kept(branch, base),
+            by_hand(repo, branch)
+        )))
+    }
+}
+
+/// The tasks that `id` was a subtask of before it was moved.
+fn parents_before(c: &Core, id: &str) -> Result<Vec<String>, CaptainError> {
+    let events = c.read_events(&ReadEventsParams {
+        limit: Some(i64::MAX),
+        entity: Some("task".into()),
+        entity_id: Some(id.to_owned()),
+        ..ReadEventsParams::default()
+    })?;
+    let parent =
+        |p: &Map<String, Value>| Some(p.get("before")?.get("parentId")?.as_str()?.to_owned());
+    Ok(events
+        .iter()
+        .filter(|e| e.kind == "task.moved")
+        .filter_map(|e| parent(&e.payload))
+        .collect())
+}
+
+#[cfg(test)]
+#[path = "borrowed_tests.rs"]
+mod tests;

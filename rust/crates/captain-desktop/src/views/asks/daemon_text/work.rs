@@ -40,6 +40,8 @@ pub const RETRY: &str = "Try again";
 const ARCHIVED: &str = "the task was archived before its turn came";
 const REWRITTEN: &str = " was rewritten while the task ran.";
 const BACK: &str = "merging would bring them back: ";
+const BORROWED: &str = "its branch also holds work of a tree that is not finished; ";
+const BRINGS: &str = " too: ";
 const ALSO_ADDS: &str = "that this work also adds: ";
 const SAME_LINES: &str = "that landed there first: conflicts in ";
 const TOGETHER: &str = "together with the other work that landed there first, `";
@@ -290,6 +292,15 @@ fn delivery(rest: &str) -> Option<Said> {
             .flatten()
         {
             rewritten(back, &by_hand)
+        } else if let Some((_, theirs)) = what
+            .split_once(BORROWED)
+            .and_then(|(_, w)| w.split_once(BRINGS))
+        {
+            let theirs = theirs.trim_end_matches('.');
+            tf!(
+                "任务做完了，但它的分支里还有另一个没做完的任务的改动，合并会把它们一起带进主分支，所以没有合入：\n{theirs}\n移过来的工作是在这些改动上做的。等那个任务做完，再点「再试一次」；要现在一起合入，运行：{by_hand}",
+                "The work is done, but its branch also holds work of another task that is not finished, and merging would bring that along, so it is not merged:\n{theirs}\nWhat was moved here was built on it. Click “Try again” once that task is finished, or merge it all now:{by_hand}"
+            )
         } else if what.contains(ARCHIVED) {
             tf!(
                 "任务做完了，但还没轮到它合并就被归档了，而别的改动已经先合进主分支，所以没有合入。取消归档后点「再试一次」，或者自己合并：{by_hand}",
