@@ -7,7 +7,7 @@ use captain_core::TaskIntent;
 use captain_core::domains::worktrees::MergedParams;
 use captain_protocol::CaptainError;
 
-use super::{IntegrationMode, MergeProblem, OnBranch, Worktrees, lock_for};
+use super::{MergeProblem, OnBranch, Worktrees, lock_for};
 use crate::domain::BoxFuture;
 use crate::domains::git::hiccup;
 use crate::domains::git::land::has_no_origin;
@@ -98,9 +98,6 @@ impl Worktrees {
     }
 
     async fn do_integrate(&self, parent_id: &str) -> Result<Vec<MergeProblem>, CaptainError> {
-        if self.mode() == IntegrationMode::Direct {
-            return Ok(Vec::new());
-        }
         let all = self.store().query(captain_core::Core::worktrees_all)?;
         let mut children = Vec::new();
         for w in all {

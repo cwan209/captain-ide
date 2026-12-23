@@ -27,7 +27,7 @@ pub enum IntegrationMode {
     /// Subtasks are cut from their parent's branch and merged back into it (§19.3).
     #[default]
     Tree,
-    /// Every task branch is cut from the default branch.
+    /// Each subtask gets its own PR against the default branch (`worktrees/direct.rs`).
     Direct,
 }
 
@@ -162,7 +162,7 @@ pub struct WorktreeDeps {
     pub git_env: Option<BTreeMap<String, String>>,
     /// A worktree directory is gone: drop what was granted for it (Claude trust, §8.2).
     pub on_removed: Option<OnRemoved>,
-    /// `tree` unless config.json says `git.integration: "direct"`; read on each use.
+    /// `tree` unless config.json says `git.integration: "direct"`; a tree takes it when it starts.
     pub integration: Option<ModeOf>,
 }
 
@@ -536,6 +536,7 @@ impl Worktrees {
             self.add_worktree(repo_p, path_p, &[&path, &branch]).await?;
             sha
         } else {
+            self.settle_direct(task_id)?;
             let sha = self.cut_point(&repo, task_id).await?;
             self.add_worktree(repo_p, path_p, &["-b", &branch, &path, &sha])
                 .await?;
@@ -572,8 +573,7 @@ impl Worktrees {
         })
     }
 
-    #[must_use]
-    pub fn mode(&self) -> IntegrationMode {
+    fn mode(&self) -> IntegrationMode {
         self.d
             .integration
             .as_ref()
@@ -587,10 +587,7 @@ impl Worktrees {
         if let Some(cut) = self.unit_cut(Path::new(repo), &task).await? {
             return Ok(cut);
         }
-        let Some(parent_id) = task
-            .parent_id
-            .filter(|_| self.mode() == IntegrationMode::Tree)
-        else {
+        let Some(parent_id) = task.parent_id else {
             return self.fresh_default_sha(Path::new(repo)).await;
         };
         let parent = self.ensure(&parent_id).await?;
@@ -650,6 +647,7 @@ mod aside;
 mod checked;
 mod cleanup;
 mod closed;
+mod direct;
 mod exclude;
 mod gone;
 mod half_merged;

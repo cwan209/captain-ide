@@ -186,6 +186,9 @@ async fn direct_mode_cuts_from_default_branch() {
     let ws = dir.path().join("ws");
     init_repo(&ws);
     let rt = runtime_at(&dir.path().join("home"));
+    // Without an origin there are no PRs, and the tree lands as a whole.
+    let url = "https://github.com/acme/app.git";
+    sh_git(&ws, &["remote", "add", "origin", url]);
     let store = store(&rt);
     let wt = Worktrees::new(WorktreeDeps {
         store: Arc::clone(&store),

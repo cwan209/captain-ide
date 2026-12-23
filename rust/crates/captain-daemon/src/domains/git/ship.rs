@@ -41,6 +41,7 @@ mod borrowed;
 mod cards;
 mod gh_read;
 mod heard;
+mod kept_back;
 mod landing;
 pub mod late;
 mod lfs;
@@ -182,6 +183,7 @@ impl ShipTrees {
 
     pub async fn ship(&self, root_id: &str) -> Result<Option<String>, CaptainError> {
         let Some((task, repo, mode)) = self.finished_tree(root_id)? else {
+            self.kept_back(root_id).await?;
             return Ok(None);
         };
         if !self
