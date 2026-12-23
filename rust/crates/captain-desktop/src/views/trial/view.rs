@@ -120,8 +120,10 @@ impl TrialPage {
 
     /// None of the versions will do: the task starts the way it would have without an eval.
     fn none_row(&self, t: &TrialView, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let d = self.data(cx);
+        // The pick itself is an ask, so `task_status` says "needs you" just when this is of use.
         let waiting = matches!(
-            self.task_status(cx)?,
+            Status::work(d, d.node(self.state.task.as_deref()?)?),
             Status::Todo | Status::Blocked | Status::Draft
         );
         (waiting && t.pickable()).then(|| {
