@@ -36,6 +36,7 @@ pub(crate) use unverified::UNVERIFIED_MARK;
 
 mod again;
 mod cards;
+mod heard;
 mod landing;
 mod lfs;
 #[cfg(test)]
@@ -86,6 +87,7 @@ pub struct ShipTrees {
     /// Tasks being pushed, opened as a PR or landed, for the next daemon to finish
     /// (`unfinished.rs`).
     saved: InFlightFile,
+    heard: heard::Heard,
     waits: offline::Waits,
     sub: Mutex<Option<Subscription>>,
 }
@@ -113,6 +115,7 @@ impl ShipTrees {
     #[must_use]
     pub fn new(rt: Arc<Runtime>, store: Arc<Store>, worktrees: Arc<Worktrees>) -> Arc<Self> {
         let saved = InFlightFile::named(&rt.config.home, "landing-in-flight.json");
+        let heard = heard::Heard::new(&rt.config.home);
         Arc::new(Self {
             rt,
             store,
@@ -120,6 +123,7 @@ impl ShipTrees {
             in_flight: Mutex::default(),
             landing: Mutex::default(),
             saved,
+            heard,
             waits: offline::Waits::default(),
             sub: Mutex::new(None),
         })
@@ -424,14 +428,18 @@ impl ShipTrees {
         if done.is_empty() {
             return;
         }
+        let seq = batch.0.last().map_or(0, |e| e.seq);
+        self.heard.begin(seq);
         let me = Arc::clone(self);
         tokio::spawn(async move {
             // All of them first: shipping one can take minutes, and the others wait for it.
             for id in &done {
-                if matches!(me.finished_tree(id), Ok(Some(_))) {
+                // An error counts too: a stopping daemon can't read its store any more.
+                if !matches!(me.finished_tree(id), Ok(None)) {
                     me.begun(id);
                 }
             }
+            me.heard.saved(seq);
             for id in done {
                 if let Err(e) = super::outputs::record(&me.store, &me.worktrees, &id) {
                     tracing::warn!(task = id, error = %e, "could not list what a task made");
@@ -463,7 +471,11 @@ impl Domain for ShipTrees {
         let sub = self.rt.bus.on(move |c: &Committed| me.on_committed(c));
         *self.sub.lock().unwrap_or_else(PoisonError::into_inner) = Some(sub);
         self.watch_cards();
-        let pending = self.saved.load().into_keys().collect();
+        let mut pending: HashSet<String> = self.saved.load().into_keys().collect();
+        match self.unheard() {
+            Ok(ids) => pending.extend(ids),
+            Err(e) => tracing::warn!(error = %e, "could not look for tasks that became done"),
+        }
         // Read now: what finishes from here on is this daemon's own work.
         let done = self.finished_before(&pending);
         tokio::spawn(Arc::clone(&self).finish_shipping(pending, done));

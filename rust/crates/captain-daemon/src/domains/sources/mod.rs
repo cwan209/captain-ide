@@ -9,6 +9,7 @@ pub mod pr_status;
 pub mod reads;
 pub mod scheduler;
 pub mod service;
+mod writers;
 
 use std::path::PathBuf;
 use std::sync::Arc;

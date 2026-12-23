@@ -1,4 +1,4 @@
-//! One module per domain, as `packages/core/src/domains`.
+//! One module per domain.
 
 pub mod asks;
 pub mod browser;

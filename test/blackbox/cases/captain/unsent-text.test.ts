@@ -3,7 +3,7 @@
 // Captain refused it as another session's. Rust daemon only.
 import type { Ask, CaptainMessage, Run } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -35,7 +35,7 @@ async function after(w: World, first: string, shows: string): Promise<string> {
   return id;
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   "the person's words and a terminal that is not at an empty prompt",
   { timeout: 120_000 },
   () => {

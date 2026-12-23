@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { doneTrial, git } from './done-trial.ts';
 
 afterEach(closeAllWorlds);
@@ -27,7 +27,7 @@ interface Diff {
   note: string | null;
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')('trial pick', { timeout: 240_000 }, () => {
+describe.skipIf(!realDaemonAvailable())('trial pick', { timeout: 240_000 }, () => {
   test('pick, diff, re-pick, the 7-day branch sweep, stats and delete', async () => {
     const w = await world({
       agents: { worker: 'trial-work', verifier: 'verify-pass' },

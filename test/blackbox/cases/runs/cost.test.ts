@@ -3,7 +3,7 @@
 import type { Run, Task, TaskNode } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -67,17 +67,10 @@ describe.skipIf(!realDaemonAvailable())('cost per task and tree', { timeout: 90_
     const captainRun = (await w.capJson<{ items: Run[] }>`run list --limit 20`).items.find(
       (r) => r.role === 'captain',
     );
-    if (IMPL === 'ts') {
-      // Headless Captain: exact, from its stream-json result; never part of a task's cost.
-      expect(all.captain).toMatchObject({ isEstimate: false, sessions: 1 });
-      // Headless Captain has no statusLine: its context use comes from the stream (#182).
-      expect(captainRun).toMatchObject({ ctxTokens: 20000, ctxWindow: 200000, ctxPct: 10 });
-    } else {
-      // v2 Captain is a terminal: cost and context come the workers' way, through the statusLine.
-      // Context matters beyond display: a checkpoint is due at CAPTAIN_CHECKPOINT_AT_CTX_PCT.
-      expect(all.captain).toEqual({ usd: 0.1, isEstimate: true, sessions: 1 });
-      expect(captainRun).toMatchObject({ ctxTokens: 20000, ctxWindow: 200000, ctxPct: 10 });
-    }
+    // v2 Captain is a terminal: cost and context come the workers' way, through the statusLine.
+    // Context matters beyond display: a checkpoint is due at CAPTAIN_CHECKPOINT_AT_CTX_PCT.
+    expect(all.captain).toEqual({ usd: 0.1, isEstimate: true, sessions: 1 });
+    expect(captainRun).toMatchObject({ ctxTokens: 20000, ctxWindow: 200000, ctxPct: 10 });
     expect(all.byRole.worker.usd).toBe(0.5);
     expect(all.byRole.captain.usd).toBe(all.captain?.usd);
     const tree = await w.capJson<Costs>`run cost ${root.id}`;

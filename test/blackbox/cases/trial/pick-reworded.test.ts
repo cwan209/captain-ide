@@ -3,7 +3,7 @@
 // is frozen.
 import type { Ask, Run, Task, Verdict } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { until } from '../m3/live-tree.ts';
 import { doneTrial, git, verifyWith } from './done-trial.ts';
 
@@ -32,7 +32,7 @@ async function reword(w: World, id: string, criteria: string): Promise<void> {
   await w.capJson`task set ${id} --acceptance ${criteria} --expect-version ${version}`;
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'a pick after the criteria changed',
   { timeout: 240_000 },
   () => {

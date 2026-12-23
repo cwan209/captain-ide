@@ -18,7 +18,7 @@ pub struct Resume {
     pub note: Option<String>,
 }
 
-/// TS `StartRunRequest` (packages/daemon/src/domains/runs/service.ts).
+/// What a new run is started with.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StartRunRequest {
     pub task_id: Option<String>,

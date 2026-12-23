@@ -1,13 +1,13 @@
 // Exploratory test W2 (12/22): with a → b → c, archiving a left b and c waiting for good, with no card
 // and nothing on the page saying what they waited on. Rust only: the TS daemon is frozen.
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 import { checkInvariants } from '../../invariants.ts';
 import { approve, approvedTree, node, release, until, working } from './live-tree.ts';
 
 afterEach(closeAllWorlds);
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'a subtask others wait for is archived',
   { timeout: 120_000 },
   () => {

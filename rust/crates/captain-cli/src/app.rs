@@ -1,6 +1,5 @@
 //! `capi` entry: global flags, help, generated method commands, and the hand-written local commands.
-//! Same behaviour and exit codes as the TS `capi` (`packages/cli/src/main.ts`), which the black-box
-//! suite checks against both.
+//! The black-box suite holds its behaviour and exit codes.
 
 use std::io::Write;
 

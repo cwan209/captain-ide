@@ -4,7 +4,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { checkInvariants } from '../../invariants.ts';
 import {
   approve,
@@ -54,61 +54,57 @@ async function crash(w: World, id: string): Promise<void> {
   );
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
-  'a task that stands still',
-  { timeout: 120_000 },
-  () => {
-    // Exploratory R3 (12/22): one card per subtask while the dependencies of the first were being
-    // installed, which may take 10 minutes.
-    test('agents whose worktrees take long to prepare, and those behind them: no card', async () => {
-      const w = await start();
-      writeFileSync(
-        join(w.home, 'config.json'),
-        JSON.stringify({ setup: { repos: { [w.repo]: ['sleep 4'] } } }),
-      );
-      const { root, kids } = await approvedTree(w, ['A', 'B', 'C']);
-      await approve(w, root);
-      let told: string[] = [];
-      await until('all workers', async () => {
-        told = told.concat((await openAsks(w)).map((a) => a.body));
-        const now = await Promise.all(Object.values(kids).map((t) => working(w, t.id)));
-        return now.every(Boolean);
-      });
-      expect(told).toEqual([]);
-    }, 60_000);
-
-    test('its worker died: one card, which closes when it is started again', async () => {
-      const w = await start();
-      const id = await startedTask(w);
-      await sleep(4000);
-      expect(await openAsks(w)).toEqual([]); // at work, however long it takes
-      await crash(w, id);
-      await until('a card', async () => (await openAsks(w)).length > 0);
-      await sleep(4000);
-      const cards = await openAsks(w);
-      expect(cards).toHaveLength(1);
-      expect(cards[0]).toMatchObject({ kind: 'stuck', taskId: id, routeTo: 'user' });
-      expect(cards[0]?.body).toMatch(/^Nothing is moving "Write a file" \(\w+\): its agent ended/);
-
-      await w.capJson`run start ${id}`;
-      await until('the card to close', async () => (await openAsks(w)).length === 0);
-      await until('the worker to work', () => working(w, id));
-      release(w, id);
-      await until('done', async () => (await node(w, id)).intent === 'done', 60_000);
-      expect(await openAsks(w)).toEqual([]);
-      expect((await checkInvariants(w)).violations).toEqual([]);
+describe.skipIf(!realDaemonAvailable())('a task that stands still', { timeout: 120_000 }, () => {
+  // Exploratory R3 (12/22): one card per subtask while the dependencies of the first were being
+  // installed, which may take 10 minutes.
+  test('agents whose worktrees take long to prepare, and those behind them: no card', async () => {
+    const w = await start();
+    writeFileSync(
+      join(w.home, 'config.json'),
+      JSON.stringify({ setup: { repos: { [w.repo]: ['sleep 4'] } } }),
+    );
+    const { root, kids } = await approvedTree(w, ['A', 'B', 'C']);
+    await approve(w, root);
+    let told: string[] = [];
+    await until('all workers', async () => {
+      told = told.concat((await openAsks(w)).map((a) => a.body));
+      const now = await Promise.all(Object.values(kids).map((t) => working(w, t.id)));
+      return now.every(Boolean);
     });
+    expect(told).toEqual([]);
+  }, 60_000);
 
-    test('paused, or stopped by the person: no card', async () => {
-      const w = await start();
-      const paused = await startedTask(w);
-      await setIntent(w, paused, 'blocked');
-      const stopped = await startedTask(w);
-      const [run] = await workers(w, stopped);
-      await w.capJson`run stop ${run?.id ?? ''} --yes`;
-      await sleep(6000);
-      expect(await openAsks(w)).toEqual([]);
-      expect((await checkInvariants(w)).violations).toEqual([]);
-    });
-  },
-);
+  test('its worker died: one card, which closes when it is started again', async () => {
+    const w = await start();
+    const id = await startedTask(w);
+    await sleep(4000);
+    expect(await openAsks(w)).toEqual([]); // at work, however long it takes
+    await crash(w, id);
+    await until('a card', async () => (await openAsks(w)).length > 0);
+    await sleep(4000);
+    const cards = await openAsks(w);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toMatchObject({ kind: 'stuck', taskId: id, routeTo: 'user' });
+    expect(cards[0]?.body).toMatch(/^Nothing is moving "Write a file" \(\w+\): its agent ended/);
+
+    await w.capJson`run start ${id}`;
+    await until('the card to close', async () => (await openAsks(w)).length === 0);
+    await until('the worker to work', () => working(w, id));
+    release(w, id);
+    await until('done', async () => (await node(w, id)).intent === 'done', 60_000);
+    expect(await openAsks(w)).toEqual([]);
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
+  test('paused, or stopped by the person: no card', async () => {
+    const w = await start();
+    const paused = await startedTask(w);
+    await setIntent(w, paused, 'blocked');
+    const stopped = await startedTask(w);
+    const [run] = await workers(w, stopped);
+    await w.capJson`run stop ${run?.id ?? ''} --yes`;
+    await sleep(6000);
+    expect(await openAsks(w)).toEqual([]);
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+});

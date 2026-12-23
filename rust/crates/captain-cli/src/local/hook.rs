@@ -5,7 +5,6 @@
 //! stdout becomes part of the agent's context; the exceptions are a permission decision the person
 //! made in Captain, which `PermissionRequest` prints in the agent's format, `PreToolUse`'s ask for
 //! commands leaving the sandbox, and `statusline`, which prints the user's own status line.
-//! Same behaviour as `packages/cli/src/local/hook.ts`.
 
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};

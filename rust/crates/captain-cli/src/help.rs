@@ -1,4 +1,4 @@
-//! `capi help`, `capi <cmd> --help`, `capi schema` (TS `packages/cli/src/help.ts`).
+//! `capi help`, `capi <cmd> --help`, `capi schema`.
 
 use captain_protocol::{Api, CaptainError, MethodSpec, PROTOCOL_VERSION, Perm, Role};
 use serde_json::{Map, Value, json};

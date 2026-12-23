@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { IMPL, closeAllWorlds, realDaemonAvailable } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable } from '../../harness.ts';
 import {
   approve,
   approvedTree,
@@ -25,7 +25,7 @@ afterEach(closeAllWorlds);
 
 const kid = (kids: Record<string, Task>, k: string): string => kids[k]?.id ?? '';
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'editing the structure of a running tree',
   { timeout: 120_000 },
   () => {

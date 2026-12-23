@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 const FAKE_AGENT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../fake-agent/main.ts');
 const made: string[] = [];
@@ -76,7 +76,7 @@ async function restarted(failures: number, pauseMs: string) {
   return { w, task, run };
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'a resumed run that ends at once',
   { timeout: 90_000 },
   () => {

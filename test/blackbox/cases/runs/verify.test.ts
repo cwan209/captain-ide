@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -199,24 +199,21 @@ describe.skipIf(!realDaemonAvailable())('verify', { timeout: 120_000 }, () => {
 
   // The TS daemon misses this one: a link to a directory makes `git hash-object` fail for the whole
   // batch, so every dirty file is compared by status alone. Fixed in the Rust daemon only (TS frozen).
-  test.skipIf(IMPL === 'ts')(
-    'the same append is caught beside a link to a directory (#177, Rust)',
-    async () => {
-      const w = await world({ agents: { worker: 'code-wip', verifier: 'verify-appends-dirty' } });
-      const { task } = await w.capJson<{
-        task: Task;
-      }>`task new ${'Fix typo'} --brief ${'fix'} --acceptance ${'no typo'}`;
-      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
-      await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
-      const t = await getTask(w, task.id);
-      await w.capJson`task set ${task.id} --intent verify --expect-version ${t.version}`;
-      await w.capJson`task verify ${task.id}`;
-      await until('a stuck ask', async () =>
-        (await asksOf(w, task.id)).some((a) => a.kind === 'stuck'),
-      );
-      expect((await getTask(w, task.id)).intent).toBe('verify');
-    },
-  );
+  test('the same append is caught beside a link to a directory (#177, Rust)', async () => {
+    const w = await world({ agents: { worker: 'code-wip', verifier: 'verify-appends-dirty' } });
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Fix typo'} --brief ${'fix'} --acceptance ${'no typo'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+    await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
+    const t = await getTask(w, task.id);
+    await w.capJson`task set ${task.id} --intent verify --expect-version ${t.version}`;
+    await w.capJson`task verify ${task.id}`;
+    await until('a stuck ask', async () =>
+      (await asksOf(w, task.id)).some((a) => a.kind === 'stuck'),
+    );
+    expect((await getTask(w, task.id)).intent).toBe('verify');
+  });
 
   test('after three failed checks the next one goes to the person, not the leader', async () => {
     const w = await world({ agents: { leader: 'idle', verifier: 'verify-partial' } });

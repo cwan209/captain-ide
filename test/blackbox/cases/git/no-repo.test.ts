@@ -3,19 +3,12 @@
 // workspace of repositories refuses runnable work that names neither a repository nor noRepo,
 // instead of failing when the first agent starts (§15.2).
 import { execFileSync } from 'node:child_process';
-import {
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 const made: string[] = [];
 afterEach(async () => {
@@ -108,10 +101,7 @@ describe.skipIf(!realDaemonAvailable())('tasks without a repository', { timeout:
 
     // First subtask: runs in the tree's directory, no git, the plain-directory prompt.
     // Rust (#252, Luke 12/19): the person's workspace, Artifacts/<title>-<id tail>, kept on delete.
-    const dir =
-      IMPL === 'rust'
-        ? join(ws, 'Artifacts', `Compare-CI-providers-${root.id.slice(-8)}`)
-        : join(w.home, 'worktrees', root.id);
+    const dir = join(ws, 'Artifacts', `Compare-CI-providers-${root.id.slice(-8)}`);
     const { run } = await w.capJson<{ run: Run }>`run start ${first.id}`;
     const intent = async (id: string) =>
       (await w.capJson<{ task: Task }>`task get ${id}`).task.intent;
@@ -140,7 +130,7 @@ describe.skipIf(!realDaemonAvailable())('tasks without a repository', { timeout:
     const diff = await w.capJson<{ view: string; note: string }>`code diff ${root.id}`;
     expect(diff.view).toBe('none');
     // #262: it says where the files are (the TUI shows that directory and its files).
-    if (IMPL === 'rust') expect(diff.note).toContain(dir);
+    expect(diff.note).toContain(dir);
     const found = await w.capJson<{
       items: { path: string }[];
     }>`code search ${'report from'} --task-id ${root.id}`;
@@ -156,19 +146,10 @@ describe.skipIf(!realDaemonAvailable())('tasks without a repository', { timeout:
       dir: string | null;
     }>`task delete ${root.id} --dry-run`;
     expect(dry).toMatchObject({ repo: null, dir });
-    if (IMPL === 'rust') {
-      // The folder is the person's: the task goes, the files stay.
-      const deleted = await w.cap`task delete ${root.id} --yes --json`;
-      expect(deleted.code).toBe(0);
-      expect(readFileSync(join(dir, `${first.id}.md`), 'utf8')).toContain(first.id);
-    } else {
-      const keep = await w.cap`task delete ${root.id} --yes --json`;
-      expect(keep.code).not.toBe(0);
-      expect(existsSync(dir)).toBe(true);
-      const gone = await w.cap`task delete ${root.id} --force --yes --json`;
-      expect(gone.code).toBe(0);
-      expect(existsSync(dir)).toBe(false);
-    }
+    // The folder is the person's: the task goes, the files stay.
+    const deleted = await w.cap`task delete ${root.id} --yes --json`;
+    expect(deleted.code).toBe(0);
+    expect(readFileSync(join(dir, `${first.id}.md`), 'utf8')).toContain(first.id);
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 

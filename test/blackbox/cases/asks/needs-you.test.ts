@@ -10,7 +10,7 @@ import {
 } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { pressKeys } from '../../keys.ts';
 
 afterEach(closeAllWorlds);
@@ -96,13 +96,9 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, 
     const [summary, ...rest] = bash.body.split('\n');
     // What the agent says it is for, then the whole command, both lines, once (Luke 12/22). The
     // frozen TS adapter still leads with the command.
-    expect(summary).toMatch(
-      IMPL === 'rust'
-        ? /^⚠ OUTSIDE SANDBOX · Install the tool$/
-        : /^⚠ OUTSIDE SANDBOX · Bash: curl/,
-    );
+    expect(summary).toMatch(/^⚠ OUTSIDE SANDBOX · Install the tool$/);
     expect(rest.join('\n')).toContain('| sh -s -- --prefix /usr/local');
-    if (IMPL === 'rust') expect(bash.body.match(/curl -fsS/g)).toHaveLength(1);
+    expect(bash.body.match(/curl -fsS/g)).toHaveLength(1);
     await w.capJson`ask decide ${bash.id} --decision deny`;
 
     const write = await openAsk(w, '--route-to user');
@@ -119,79 +115,70 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, 
 
   // Luke 12/22: a PR review stopped for a card before every `gh pr view`; then "all the read access
   // should be allowed": commands outside the sandbox, files, MCP queries.
-  test.skipIf(IMPL !== 'rust')(
-    'reads need no card; a lookup with a write chained on does',
-    async () => {
-      const w = await world({ agents: { worker: 'ask-gh' } });
-      const { task } = await w.capJson<{ task: Task }>`task new ${'Review the PR'}`;
-      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
-      const ask = await openAsk(w, '--route-to user');
-      expect(ask.body).toContain('gh pr comment 12');
-      await w.capJson`ask decide ${ask.id} --decision deny`;
-      await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
-      const { items } = await w.capJson<{ items: Ask[] }>`ask list --task-id ${task.id}`;
-      expect(items).toHaveLength(1);
-      expect(
-        w
-          .agentLog()
-          .filter((e) => e.t === 'permission')
-          .map((e) => e['approved']),
-      ).toEqual([true, true, true, true, false]);
-      await w.cap`run stop ${run.id} --yes`;
-      expect((await checkInvariants(w)).violations).toEqual([]);
-    },
-  );
+  test('reads need no card; a lookup with a write chained on does', async () => {
+    const w = await world({ agents: { worker: 'ask-gh' } });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Review the PR'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+    const ask = await openAsk(w, '--route-to user');
+    expect(ask.body).toContain('gh pr comment 12');
+    await w.capJson`ask decide ${ask.id} --decision deny`;
+    await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
+    const { items } = await w.capJson<{ items: Ask[] }>`ask list --task-id ${task.id}`;
+    expect(items).toHaveLength(1);
+    expect(
+      w
+        .agentLog()
+        .filter((e) => e.t === 'permission')
+        .map((e) => e['approved']),
+    ).toEqual([true, true, true, true, false]);
+    await w.cap`run stop ${run.id} --yes`;
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
 
-  test.skipIf(IMPL !== 'rust')(
-    'allowing a command for the task covers that exact command and nothing else (1.39.0)',
-    async () => {
-      const w = await world({ agents: { worker: 'ask-same-command' } });
-      const { task } = await w.capJson<{ task: Task }>`task new ${'Clear the cache'}`;
-      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
-      const first = await openAsk(w, '--route-to user');
-      expect(first.body).toContain('uv cache clean');
-      await w.capJson`ask decide ${first.id} --decision allow --scope task`;
-      // The same command again runs without a card; one more word asks again.
-      const second = await openAsk(w, '--route-to user');
-      expect(second.body).toContain('uv cache clean ruff');
-      await w.capJson`ask decide ${second.id} --decision deny`;
-      // Not a command that leaves the sandbox: there is nothing to remember.
-      const write = await openAsk(w, '--route-to user');
-      const refused = await w.cap`ask decide ${write.id} --decision allow --scope task`;
-      expect(refused.code).not.toBe(0);
-      await w.capJson`ask decide ${write.id} --decision deny`;
-      await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
-      expect(
-        w
-          .agentLog()
-          .filter((e) => e.t === 'permission')
-          .map((e) => e['approved']),
-      ).toEqual([true, true, false, false]);
-      await w.cap`run stop ${run.id} --yes`;
-      expect((await checkInvariants(w)).violations).toEqual([]);
-    },
-  );
+  test('allowing a command for the task covers that exact command and nothing else (1.39.0)', async () => {
+    const w = await world({ agents: { worker: 'ask-same-command' } });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Clear the cache'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+    const first = await openAsk(w, '--route-to user');
+    expect(first.body).toContain('uv cache clean');
+    await w.capJson`ask decide ${first.id} --decision allow --scope task`;
+    // The same command again runs without a card; one more word asks again.
+    const second = await openAsk(w, '--route-to user');
+    expect(second.body).toContain('uv cache clean ruff');
+    await w.capJson`ask decide ${second.id} --decision deny`;
+    // Not a command that leaves the sandbox: there is nothing to remember.
+    const write = await openAsk(w, '--route-to user');
+    const refused = await w.cap`ask decide ${write.id} --decision allow --scope task`;
+    expect(refused.code).not.toBe(0);
+    await w.capJson`ask decide ${write.id} --decision deny`;
+    await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
+    expect(
+      w
+        .agentLog()
+        .filter((e) => e.t === 'permission')
+        .map((e) => e['approved']),
+    ).toEqual([true, true, false, false]);
+    await w.cap`run stop ${run.id} --yes`;
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
 
   // The frozen TS adapter still caps Bash at 4000 characters; only Rust shows the whole command.
-  test.skipIf(IMPL !== 'rust')(
-    'a long command is shown whole, so a harmless start cannot hide its end (§22.9)',
-    async () => {
-      const w = await world({ agents: { worker: 'ask-permission-long' } });
-      const { task } = await w.capJson<{ task: Task }>`task new ${'Warm the cache'}`;
-      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+  test('a long command is shown whole, so a harmless start cannot hide its end (§22.9)', async () => {
+    const w = await world({ agents: { worker: 'ask-permission-long' } });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Warm the cache'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
 
-      const bash = await openAsk(w, '--route-to user');
-      expect(bash.body.length).toBeGreaterThan(4000);
-      expect(bash.body).toContain('shard 56 of 56');
-      expect(bash.body).toContain('&& rm -rf "$HOME/.ssh"');
-      expect(bash.body).not.toContain('more characters not shown');
-      await w.capJson`ask decide ${bash.id} --decision deny`;
+    const bash = await openAsk(w, '--route-to user');
+    expect(bash.body.length).toBeGreaterThan(4000);
+    expect(bash.body).toContain('shard 56 of 56');
+    expect(bash.body).toContain('&& rm -rf "$HOME/.ssh"');
+    expect(bash.body).not.toContain('more characters not shown');
+    await w.capJson`ask decide ${bash.id} --decision deny`;
 
-      await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
-      await w.cap`run stop ${run.id} --yes`;
-      expect((await checkInvariants(w)).violations).toEqual([]);
-    },
-  );
+    await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
+    await w.cap`run stop ${run.id} --yes`;
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
 
   test('no decision in time: the card turns into "answer it in the terminal", then closes itself', async () => {
     const w = await world({
