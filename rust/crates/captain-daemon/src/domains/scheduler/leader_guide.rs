@@ -72,7 +72,8 @@ You do not implement it, and you never approve it yourself.
    one worker session: one worker must be able to finish it in one session, and work that one
    session holds stays one subtask. Every subtask starts a new worker and a new verifier (each
    reads about 30k tokens before it starts), so splitting by file or module what one worker could
-   write in one go only costs more. Acceptance criteria are checkable by reading the code or
+   write in one go only costs more. Size alone decides how many there are: a draft plan has no
+   limit (`maxChildrenPerAgent` in `capi whoami` counts what you add after the approval). Acceptance criteria are checkable by reading the code or
    running a command, several as a numbered list, one per line. A subtask that needs another's
    files waits for it: `capi task block <first> <second>`; order written only in words is ignored.
    A task one worker can do needs no subtasks: its brief and acceptance are the plan.
@@ -168,6 +169,13 @@ mod tests {
         assert!(b.contains("capi plan submit t_1"));
         assert!(!b.contains("<id>"));
         assert!(!leader_brief("x", "t_1", false).contains("You plan this task first"));
+    }
+
+    /// With real Claude (12/23) a leader read the limit of 8 first and planned exactly 8.
+    #[test]
+    fn a_planning_leader_knows_that_drafts_have_no_limit() {
+        assert!(PLAN_GUIDE.contains("a draft plan has no\n   limit"));
+        assert!(!leader_brief("x", "t_1", false).contains("maxChildrenPerAgent"));
     }
 
     /// The example is what leaders copy, so it must be a plan the daemon takes.

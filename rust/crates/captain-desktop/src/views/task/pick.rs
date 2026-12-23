@@ -8,13 +8,31 @@ use super::menu::calls::{Call, Pick};
 use crate::store::model::{Data, Node};
 use crate::{t, tf};
 
-/// A task the picker lists; `refused` greys it and says why.
+/// A task the picker lists; `refused` greys it and says why, `waited` = picking it removes the
+/// dependency there already is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Choice {
     pub id: String,
     pub title: String,
     pub depth: usize,
     pub refused: Option<&'static str>,
+    pub waited: bool,
+}
+
+impl Choice {
+    /// What its row says.
+    #[must_use]
+    pub fn text(&self) -> String {
+        match self.refused {
+            Some(why) => tf!("{}（{why}）", "{} ({why})", self.title),
+            None if self.waited => tf!(
+                "{}（已经在等，选它就去掉）",
+                "{} (already waited for: picking it removes that)",
+                self.title
+            ),
+            None => self.title.clone(),
+        }
+    }
 }
 
 /// Is `id` inside the subtree of `ancestor` (itself included)?
@@ -78,6 +96,7 @@ pub fn choices(d: &Data, n: &Node, pick: Pick) -> Vec<Choice> {
                 title: c.title.clone(),
                 depth,
                 refused,
+                waited: pick == Pick::Dep && waits_on(d, &n.id, &c.id),
             }
         })
         .collect()

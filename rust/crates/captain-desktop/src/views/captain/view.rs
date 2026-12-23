@@ -375,6 +375,7 @@ impl CaptainPanel {
             thinking,
             back,
             on_run: Arc::clone(&self.on_run),
+            still: self.list.still(),
             on_link: Arc::clone(&self.on_link),
             on_oldest: self.on_oldest(cx),
         })

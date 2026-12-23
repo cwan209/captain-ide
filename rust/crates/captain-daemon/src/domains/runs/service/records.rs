@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use captain_core::domains::asks::{DismissParams, RerouteParams};
-use captain_core::domains::runs::{RunPage, worker_in_the_way};
+use captain_core::domains::runs::{RunPage, run_in_the_way};
 use captain_core::{
     Ask, AskKind, Confidence, Core, CreateAskParams, CreateRunParams, Run, RunListParams,
     RunRecord, RunRole, RunState, TaskIntent, TouchParams, TransitionParams, UpdateRunParams,
@@ -39,7 +39,7 @@ fn halted(c: &Core, task_id: &str) -> Result<HashSet<String>, CaptainError> {
 /// Nothing to tell anyone.
 #[must_use]
 pub fn overtaken(e: &CaptainError) -> bool {
-    worker_in_the_way(e).is_some()
+    run_in_the_way(e).is_some()
         || e.body
             .data
             .as_ref()
@@ -92,8 +92,8 @@ impl Runs {
                 // Under the lock that adds the row. Every start made its worktree before it got
                 // here, so an earlier check let starts 0.15 s apart all through (exploratory test
                 // N5, 12/22). A trial variant has a worktree of its own.
-                if let (RunRole::Worker, Some(task), None) = (p.role, &p.task_id, &p.trial) {
-                    c.check_no_worker(task, false)?;
+                if let (Some(task), None) = (&p.task_id, &p.trial) {
+                    c.check_role_free(task, p.role, false)?;
                 }
                 if let (Some(before), Some(task)) = (halted_before, &p.task_id)
                     && let Some(id) = halted(c, task)?.difference(before).next()

@@ -262,9 +262,8 @@ impl RunsDomain {
         draft::may_start(&self.store, &task, role, call.caller.kind)?;
         // Before any work and before it counts against a limit; checked again when the row is made.
         // A leader or verifier may join a worker.
-        if role == RunRole::Worker {
-            self.store.query(|c| c.check_no_worker(&task.id, true))?;
-        }
+        self.store
+            .query(|c| c.check_role_free(&task.id, role, true))?;
         if let Some(l) = &self.limits {
             l.spawn(&call.caller)?;
         }
