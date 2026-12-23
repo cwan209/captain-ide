@@ -34,6 +34,9 @@ impl Worktrees {
 
     /// Where the branch's own commits start: the last commit it shares with the branch it goes to.
     pub async fn own_base(&self, rec: &WorktreeRecord) -> Result<String, CaptainError> {
+        if let Some(base) = self.unit_base(rec).await? {
+            return Ok(base);
+        }
         let repo = Path::new(&rec.repo);
         let into = self.compared_with(repo, &rec.task_id).await?;
         let mut others = vec![into.clone()];
@@ -61,6 +64,38 @@ impl Worktrees {
         Ok(base)
     }
 
+    /// The same for a subtask with its own PR once something was merged in. Its parent's branch says
+    /// nothing about that: it is what it stacks on that changed, or the default branch after the PR
+    /// below landed there. A verifier counted the default branch's work as the subtask's, and the
+    /// person got two cards (real Claude, 12/23).
+    async fn unit_base(&self, rec: &WorktreeRecord) -> Result<Option<String>, CaptainError> {
+        let unit = self.task(&rec.task_id)?;
+        if !self.is_pr_unit(&unit)? {
+            return Ok(None);
+        }
+        let repo = Path::new(&rec.repo);
+        let tip = format!("refs/heads/{}", rec.branch);
+        let mut base = rec.base_sha.clone();
+        for below in self.stacked_on(repo, &unit).await? {
+            let below = format!("refs/heads/{}", super::branch_of(&below.id));
+            let fork = self.raw(repo, &["merge-base", &below, &tip]).await;
+            let fork = fork.stdout.trim();
+            if !fork.is_empty() && self.within(repo, &base, fork).await {
+                fork.clone_into(&mut base);
+            }
+        }
+        // The branch takes the default branch in by itself only when nothing unmerged is below it.
+        let default = self.default_branch(repo).await;
+        let default = self.remote_ref(repo, &default).await;
+        let fork = self.raw(repo, &["merge-base", &default, &tip]).await;
+        let fork = fork.stdout.trim();
+        if !fork.is_empty() && !self.within(repo, fork, &base).await {
+            fork.clone_into(&mut base);
+        }
+        let head = self.raw(repo, &["rev-parse", &tip]).await;
+        Ok((base != rec.base_sha && base != head.stdout.trim()).then_some(base))
+    }
+
     pub async fn own_work_of(&self, task_id: &str) -> Result<Option<OwnWork>, CaptainError> {
         Ok(match self.record_of(task_id)? {
             Some(rec) => Some(self.own_work(&rec).await?),
@@ -69,6 +104,10 @@ impl Worktrees {
     }
 
     pub async fn own_work(&self, rec: &WorktreeRecord) -> Result<OwnWork, CaptainError> {
+        if let Some(base) = self.unit_base(rec).await? {
+            let landed = Vec::new();
+            return Ok(OwnWork { base, landed });
+        }
         let base = self.own_base(rec).await?;
         let mut landed = self.landings(rec).await?;
         if landed.is_empty() && rec.merged_sha.is_some() {
