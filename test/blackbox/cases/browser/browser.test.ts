@@ -614,6 +614,12 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
         expect((await lines()).join('\n')).toContain('said 407');
         await w.capJson`browser type ${tab.id} ${await refOf('"Editor"')} --text ${'new text'}`;
         expect((await lines()).join('\n')).toContain('said new text.');
+        // Without a window only the front tab draws: a picture of the one behind took 30 s and failed.
+        await w.capJson`browser open http://127.0.0.1:${String(port)}/ --task-id ${task.id}`;
+        const began = Date.now();
+        await w.capJson`browser click ${tab.id} ${await refOf('Below')}`;
+        await w.capJson`browser screenshot ${tab.id}`;
+        expect(Date.now() - began).toBeLessThan(4_000);
         // The dev server is gone: a reload that shows Chrome's own page is no success.
         server.close();
         server.closeAllConnections();

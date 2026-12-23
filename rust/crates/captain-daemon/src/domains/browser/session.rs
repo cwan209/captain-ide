@@ -130,6 +130,8 @@ pub struct Session {
     chrome: tokio::sync::Mutex<Option<tokio::process::Child>>,
     state: Mutex<State>,
     ports: Vec<u16>,
+    /// Held while a tab is in front for its picture.
+    front: tokio::sync::Mutex<()>,
     changed: Notify,
     now_iso: Arc<dyn Fn() -> String + Send + Sync>,
 }
@@ -214,6 +216,7 @@ impl Session {
                 startup_blank: !spec.headed,
             }),
             ports: spec.ports,
+            front: tokio::sync::Mutex::new(()),
             changed: Notify::new(),
             now_iso: spec.now_iso,
         });

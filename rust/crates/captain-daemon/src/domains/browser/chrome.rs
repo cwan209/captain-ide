@@ -97,6 +97,8 @@ fn write_preferences(profile: &Path, downloads: &Path) -> std::io::Result<()> {
         "download": { "prompt_for_download": false, "default_directory": downloads.display().to_string() },
         "browser": { "has_seen_welcome_page": true, "check_default_browser": false },
         "translate": { "enabled": false },
+        // A page's `print()` opens a preview that no command can close: the tab stood still.
+        "printing": { "enabled": false },
     });
     std::fs::write(file, prefs.to_string())
 }
@@ -286,6 +288,7 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(v["credentials_enable_service"], false);
         assert_eq!(v["autofill"]["profile_enabled"], false);
+        assert_eq!(v["printing"]["enabled"], false);
         // An existing profile is left alone.
         std::fs::write(dir.path().join("Default/Preferences"), "{}").unwrap();
         write_preferences(dir.path(), &dir.path().join("dl")).unwrap();
