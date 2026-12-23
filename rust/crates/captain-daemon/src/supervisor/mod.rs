@@ -25,6 +25,7 @@ use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::watch;
 
 use crate::clock::Clock;
+use crate::domains::proc::cannot_start;
 use crate::run_control::stopping;
 use crate::terminal::{Attached, TerminalClient, TerminalHost, TerminalSink, encode_snapshot};
 pub use backend::ProgramStatus;
@@ -414,7 +415,7 @@ impl Supervisor {
                 cols,
                 rows,
             })
-            .map_err(|e| internal(format!("spawn {}: {e}", plan.file)))?;
+            .map_err(|e| cannot_start(&plan.file, Path::new(&plan.cwd), &e))?;
         let pid = pty.pid();
         if let Some(mut reader) = pty.take_reader() {
             let tx = out.clone();
@@ -456,7 +457,7 @@ impl Supervisor {
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(false)
             .spawn()
-            .map_err(|e| internal(format!("spawn {}: {e}", plan.file)))?;
+            .map_err(|e| cannot_start(&plan.file, Path::new(&plan.cwd), &e))?;
         let pid = child
             .id()
             .and_then(|p| i32::try_from(p).ok())

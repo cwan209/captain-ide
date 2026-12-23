@@ -13,6 +13,7 @@ use super::super::repo_guard;
 use super::pin::check_registered;
 use super::scan::Scan;
 use super::{Repos, Worktrees, exists, same_path, validation};
+use crate::domains::proc;
 
 /// `git` runs at once while listing: a workspace can hold hundreds of repositories.
 const GIT_CHECKS: usize = 8;
@@ -216,6 +217,24 @@ impl Worktrees {
         let bare = self.raw(&dir, &["rev-parse", "--is-bare-repository"]).await;
         if bare.code == 0 && bare.stdout.trim() == "true" {
             return self.g(&dir, &["rev-parse", "--absolute-git-dir"]).await;
+        }
+        // Both look like "not a git repository" to the person, who then looks at the wrong thing.
+        // Not `validation`: another --repo would not help, so the caller keeps these hints.
+        if top.code == proc::NOT_STARTED && dir.is_dir() {
+            return Err(CaptainError::new(ErrorCode::Internal, top.stderr)
+                .with_hint("install git, then restart the daemon"));
+        }
+        if repo.is_none() && !dir.exists() {
+            let said = format!("the workspace {} does not exist", dir.display());
+            return Err(CaptainError::new(ErrorCode::NotFound, said)
+                .with_hint("create it, or start the daemon with another CAPTAIN_WORKSPACE"));
+        }
+        if !dir.exists() {
+            return Err(
+                validation(format!("{} does not exist", dir.display())).with_hint(
+                    "`capi repos` lists the repositories; `capi repo create <name>` makes a new one",
+                ),
+            );
         }
         if repo.is_none() {
             return Err(validation(format!(

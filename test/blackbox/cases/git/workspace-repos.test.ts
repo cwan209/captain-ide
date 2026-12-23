@@ -48,7 +48,7 @@ describe.skipIf(!realDaemonAvailable())('workspace of repositories', { timeout: 
     });
     const bad = await w.cap`task new ${'Nowhere'} --repo ${'missing'} --json`;
     expect(bad.code).not.toBe(0);
-    expect(bad.stdout + bad.stderr).toContain('is not a git repository');
+    expect(bad.stdout + bad.stderr).toContain('does not exist');
 
     const { task: root } = await w.capJson<{ task: Task }>`task new ${'In beta'} --repo beta`;
     expect(root.repo).toBe('beta');
