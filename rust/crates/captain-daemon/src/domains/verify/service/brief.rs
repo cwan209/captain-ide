@@ -11,6 +11,10 @@ use captain_protocol::CaptainError;
 /// The one judgement beyond the criteria: a task that did none of what it was for never passes.
 const GOAL_RULE: &str = "One check comes before the criteria: did the work do what the task is for, as its title and the goal of its brief say? When the steps that would have done it did not run (the sandbox blocked them, a permission was refused, a tool or service was missing, the worker skipped them), the goal is not reached and the result is never pass, even if a criterion or the brief accepts \"skipped\" or a report of what was blocked: record partial when a real part of the goal was reached, fail when none was, and start the summary with \"Goal not reached:\", naming each step that did not run and why. A criterion that holds only because it accepts such a skip counts as not met in the score. Only the person's own words, quoted in this brief, can drop a step. A task whose goal is to find something out reaches it by reporting what it found, and a step that had nothing to do (a cache already empty) did run. This is about steps that did not run, not about how well the goal was reached: that is what the criteria are for. The goal is the outcome, not the way the brief says to get there: an order, a method or a pace that the result does not show is not a step that did not run.";
 
+/// A verifier started Chrome in its sandbox, got an error and called the criterion unmet; the next
+/// one got the same error, judged by the CSS and passed it (real Claude, 12/23).
+const NO_BROWSER: &str = "- A criterion about how a page looks or behaves: you cannot open a page yourself, and a Chrome you start fails in your sandbox, so do not try. Look at the screenshots the evidence names (open them with Read) and at tabs that are open already (`capi browser list`, then `capi browser screenshot <tab> --json`), and use `curl` on a server for the rest. If none of that shows it, the criterion is [unchecked], not [fail], and not [pass] from reading the CSS. Stop every server you start before you record the verdict.";
+
 /// A verifier cannot look at GitHub: `gh` fails in its sandbox with a TLS error, and one reported a
 /// criterion about the PR as unmet for that alone (Luke 12/22). `opens_later`: Captain opens this
 /// task's PR once it passes.
@@ -76,6 +80,7 @@ impl Verify {
         let (
             person::Notes {
                 evidence,
+                below,
                 person,
                 refused,
                 allowed,
@@ -104,11 +109,19 @@ impl Verify {
                     commands.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(", ")
                 )
             },
-            if evidence.is_empty() {
+            if evidence.is_empty() && !below.is_empty() {
+                String::new()
+            } else if evidence.is_empty() {
                 "- The worker logged no evidence.".to_owned()
             } else {
                 format!("- The worker's evidence:\n{}", evidence.join("\n"))
             },
+            if below.is_empty() {
+                String::new()
+            } else {
+                format!("- What the workers of its subtasks logged as evidence, for their part and at that time:\n{}", below.join("\n"))
+            },
+            NO_BROWSER.to_owned(),
             if refused.is_empty() {
                 String::new()
             } else {
