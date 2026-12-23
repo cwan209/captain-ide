@@ -386,7 +386,7 @@ fn a_worker_that_set_its_task_blocked_reads_as_not_done_with_its_reason() {
     for bad in ["r_0c4e", "t_d7ff", "capi", "Decide"] {
         assert!(!text.contains(bad), "{bad} in {text}");
     }
-    assert_eq!(labels(&c), "交给验收 · 回复它 · 停止 · 不处理");
+    assert_eq!(labels(&c), "回复它 · 交给验收 · 停止 · 不处理");
     // Right after the person's own "no", it is the outcome of that, not a new problem.
     let body = body.replace(
         "finish it. Its",
