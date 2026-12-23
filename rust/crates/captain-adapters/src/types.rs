@@ -430,6 +430,8 @@ pub enum SessionSource {
 pub enum BlockedKind {
     WorkspaceTrust,
     Network,
+    /// Another question Claude asks before it starts a session; the detail is what it asks.
+    StartDialog,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

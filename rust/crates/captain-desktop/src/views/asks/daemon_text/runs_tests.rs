@@ -152,6 +152,21 @@ fn a_turn_that_failed_reads_well() {
 }
 
 #[test]
+fn a_question_of_claudes_before_it_starts_says_that_once_is_enough() {
+    let body = format!(
+        "{IN_TERMINAL}, to answer it. It says: \"New MCP server found in this project: db\" Answer it in the run's terminal. {ANSWER_ONCE}"
+    );
+    let s = said(&ask("stuck", Some("r_1"), &body)).unwrap();
+    assert_eq!(s.next, Next::Terminal);
+    assert!(
+        s.text
+            .contains("\nNew MCP server found in this project: db\n"),
+        "{}",
+        s.text
+    );
+}
+
+#[test]
 fn several_agents_that_started_over_share_a_card() {
     let tasks = "- \"One\" (t_01a2)\n- \"Two\" (t_01a3)";
     let s = said(&ask("interrupted", None, &format!("2{MANY_FRESH}{tasks}"))).unwrap();
@@ -208,7 +223,13 @@ fn the_daemon_still_writes_every_marker() {
         ("runs/service/drafts.rs", &[BY_ITSELF]),
         (
             "runs/service/program_status.rs",
-            &[IN_TERMINAL, "to sign in again", "to allow something"],
+            &[
+                IN_TERMINAL,
+                "to sign in again",
+                "to allow something",
+                ANSWER_ONCE,
+                FIX_FILE,
+            ],
         ),
         ("sources/defaults.rs", &[SOURCE]),
     ]);

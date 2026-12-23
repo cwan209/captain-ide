@@ -86,7 +86,7 @@ impl Verify {
 
     /// Whether `run` started a turn after event `seq` (the end of the turn that handed the task
     /// over is no new turn).
-    fn turned_since(&self, run: &str, seq: i64) -> bool {
+    pub(super) fn turned_since(&self, run: &str, seq: i64) -> bool {
         let p = ReadEventsParams {
             since: seq,
             limit: Some(1000),
