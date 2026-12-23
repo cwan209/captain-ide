@@ -36,13 +36,23 @@ fn notify(asks: &[String]) -> ExitCode {
     use captain_desktop::app::closed;
     use std::io::Write;
     let env = captain_client::Env::from_process();
+    let failed = |why: &str| {
+        let _ = writeln!(std::io::stderr(), "captain-desktop: {why}");
+    };
     match closed::read(&env, asks) {
         Ok(None) => {}
-        Ok(Some((note, covered))) => closed::post(env, note, move || {
-            let _ = writeln!(std::io::stdout(), "{}", covered.join("\n"));
+        Ok(Some((note, covered))) => closed::post(env, note, move |out| match out {
+            Ok(()) => {
+                let _ = writeln!(std::io::stdout(), "{}", covered.join("\n"));
+            }
+            Err(why) => {
+                failed(&why);
+                // On macOS the app's own end is always a success.
+                std::process::exit(1);
+            }
         }),
         Err(why) => {
-            let _ = writeln!(std::io::stderr(), "captain-desktop: {why}");
+            failed(&why);
             return ExitCode::FAILURE;
         }
     }

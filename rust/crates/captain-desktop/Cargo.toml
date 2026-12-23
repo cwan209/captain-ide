@@ -81,9 +81,12 @@ krilla = { version = "0.8.2", default-features = false, features = ["raster-imag
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # The Dock badge (`app::dock`): GPUI has no API for it. Same versions gpui's macOS platform uses.
+block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSResponder"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSError", "NSString"] }
+# Whether macOS lets Captain notify (`app::permission`).
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "block2", "UNUserNotificationCenter"] }
 
 [features]
 # gpui-kit's in-process UI driver (e2e scripts, screenshots). Debug builds only.

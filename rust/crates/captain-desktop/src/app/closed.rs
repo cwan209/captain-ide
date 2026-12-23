@@ -47,25 +47,27 @@ pub fn read(env: &Env, asks: &[String]) -> Result<Option<(Note, Vec<String>)>, S
     Ok(notes::waiting(&data, asks))
 }
 
-/// Posts it; `told` runs once it is out. On macOS this ends the process.
+/// Posts it. `end` learns whether it is out: macOS throws one away without a word when the person did
+/// not allow Captain any. On macOS this ends the process.
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
-pub fn post(env: Env, note: Note, told: impl FnOnce() + 'static) {
+pub fn post(env: Env, note: Note, end: impl FnOnce(Result<(), String>) + 'static) {
     use std::time::Duration;
 
     use gpui_kit::{SystemNotification, WindowingRequest};
 
+    use super::permission;
     use crate::ui::launch;
 
     /// macOS takes the notification from a process that is still there; a click in that time comes
     /// to this process too.
     const STAYS: Duration = Duration::from_secs(5);
+    /// The first time ever macOS asks the person. Less than the daemon waits.
+    const ANSWERED_WITHIN: Duration = Duration::from_secs(45);
 
     if cfg!(target_os = "macos") && !is_bundled() {
         // Not one of its own: macOS shows this as Script Editor's, and a click does not lead here.
         let job = launch::Job::Notification(note.title, note.body);
-        if launch::real().run(&job).is_ok() {
-            told();
-        }
+        end(launch::real().run(&job));
         return;
     }
     let app = gpui_kit::application().with_windowing(WindowingRequest::Headless);
@@ -74,14 +76,26 @@ pub fn post(env: Env, note: Note, told: impl FnOnce() + 'static) {
     app.on_reopen(move |cx| open_app(&home, cx));
     app.run(move |cx| {
         cx.on_system_notification_response(move |_, cx| open_app(&env, cx));
-        cx.show_system_notification(SystemNotification {
-            tag: note.tag.into(),
-            title: note.title.into(),
-            body: note.body.into(),
-            actions: Vec::new(),
-        });
-        told();
+        let answer = permission::ask();
         cx.spawn(async move |cx| {
+            let allowed = cx
+                .background_executor()
+                .spawn(async move { answer.recv_timeout(ANSWERED_WITHIN) })
+                .await;
+            if allowed != Ok(true) {
+                end(Err("macOS does not let Captain notify".to_owned()));
+                cx.update(|cx| cx.quit());
+                return;
+            }
+            cx.update(|cx| {
+                cx.show_system_notification(SystemNotification {
+                    tag: note.tag.into(),
+                    title: note.title.into(),
+                    body: note.body.into(),
+                    actions: Vec::new(),
+                });
+            });
+            end(Ok(()));
             cx.background_executor().timer(STAYS).await;
             cx.update(|cx| cx.quit());
         })
