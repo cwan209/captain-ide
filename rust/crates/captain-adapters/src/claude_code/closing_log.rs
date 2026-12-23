@@ -4,7 +4,7 @@
 use serde_json::Value;
 
 use super::recall::human_prompt;
-use crate::types::ClosingReply;
+use crate::types::{ClosingReply, QUESTIONS_NOT_ASKED};
 
 /// Reads replies in order. Claude writes one reply as several lines, one per part, all with the
 /// message's id: the text parts of one reply belong together.
@@ -22,10 +22,6 @@ struct Reader {
 
 /// All notes Captain types into a session it resumed hold this: they are not the person's.
 const RESUMED: &str = "Captain restarted";
-
-/// Begins what the daemon says to a leader whose turn ended on a question nobody will read. The
-/// reply to it ("settled", or that a card is made) is not the result: the words before it are.
-pub const QUESTIONS_NOT_ASKED: &str = "[questions not asked]";
 
 impl Reader {
     fn line(&mut self, rec: &Value) {

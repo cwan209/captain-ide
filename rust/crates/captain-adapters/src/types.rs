@@ -20,7 +20,8 @@ use serde_json::Value;
 mod session;
 
 pub use session::{
-    ClosingReply, ContextKind, ContextPart, SessionContext, SessionStep, StepKind, StepTokens,
+    ClosingReply, ContextKind, ContextPart, QUESTIONS_NOT_ASKED, SessionContext, SessionStep,
+    StepKind, StepTokens,
 };
 
 /// An agent role. The protocol's `Role` adds the non-agent callers (user, external).

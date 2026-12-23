@@ -14,8 +14,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
-use captain_adapters::claude_code::closing_log::QUESTIONS_NOT_ASKED;
-use captain_adapters::{AgentEvent, Origin};
+use captain_adapters::{AgentEvent, Origin, QUESTIONS_NOT_ASKED};
 use captain_core::{
     Ask, AskKind, AskListParams, AskState, CreateAskParams, Run, RunRole, TaskIntent,
 };
