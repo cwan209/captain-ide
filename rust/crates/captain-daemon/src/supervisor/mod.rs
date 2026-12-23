@@ -24,7 +24,7 @@ use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::watch;
 
 use crate::clock::Clock;
-use crate::domains::proc::cannot_start;
+use crate::domains::proc::{cannot_start, spawnable};
 use crate::run_control::stopping;
 use crate::terminal::{Attached, TerminalClient, TerminalHost, TerminalSink, encode_snapshot};
 pub use backend::ProgramStatus;
@@ -403,7 +403,7 @@ impl Supervisor {
         out: &output::OutTx,
     ) -> Result<(Io, i32), CaptainError> {
         let mut argv = vec![plan.file.clone()];
-        argv.extend(plan.args.iter().cloned());
+        argv.extend(spawnable(&plan.args));
         let pty = self
             .opts
             .backend
@@ -445,7 +445,7 @@ impl Supervisor {
         exited: &watch::Sender<Option<Exit>>,
     ) -> Result<(Io, i32), CaptainError> {
         let mut child = tokio::process::Command::new(&plan.file)
-            .args(&plan.args)
+            .args(spawnable(&plan.args))
             .current_dir(&plan.cwd)
             .env_clear()
             .envs(&plan.env)

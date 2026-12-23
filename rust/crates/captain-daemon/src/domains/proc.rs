@@ -63,6 +63,12 @@ fn not_found(program: &str, cwd: Option<&Path>, e: &std::io::Error) -> Option<St
     })
 }
 
+/// An agent's arguments without NUL characters, which no program takes: a prompt also quotes files
+/// and words that were stored long ago.
+pub fn spawnable(args: &[String]) -> impl Iterator<Item = String> + '_ {
+    args.iter().map(|a| a.replace('\0', ""))
+}
+
 /// Why an agent could not be started, and what to do when its program is what is missing.
 #[must_use]
 pub fn cannot_start(program: &str, cwd: &Path, e: &std::io::Error) -> CaptainError {
