@@ -331,3 +331,43 @@ fn finished_prs_are_a_quiet_line_under_the_cards(cx: &mut TestAppContext) {
     app.window(cx, |w, cx| w.click("pr-to-review-1", cx));
     assert_eq!(app.route(cx), Route::task("t_b"));
 }
+
+/// Real keys on the Mac mini, 12/23: the text that was clicked had the keyboard and went away with
+/// its card, and the next card took no key.
+#[gpui_kit::test]
+fn the_next_card_takes_keys_after_a_click_on_the_text_of_the_last(cx: &mut TestAppContext) {
+    let mut d = quiet();
+    d.loose_asks = (0..3)
+        .map(|i| Ask {
+            id: format!("a_{i}"),
+            kind: "question".into(),
+            // One text is drawn once for all cards that have it.
+            body: format!("第 {i} 个服务用哪个端口？"),
+            options: vec!["8080".into(), "9090".into()],
+            state: "open".into(),
+            ..Ask::default()
+        })
+        .collect();
+    let app = open(cx, d);
+    app.window(cx, |w, cx| w.click("ask-a_0-body", cx));
+    for n in 1..=3 {
+        app.window(cx, |w, cx| w.press("1", cx));
+        wait(cx, 600);
+        assert_eq!(answers(&app, cx), n);
+    }
+}
+
+/// Clicking the heading of the card that had opened by itself closed it.
+#[gpui_kit::test]
+fn a_click_on_the_heading_turns_to_the_card_before_it_closes_it(cx: &mut TestAppContext) {
+    let app = open(cx, support::sample());
+    app.window(cx, |w, cx| w.click("ask-a_1-head", cx));
+    wait(cx, 600);
+    assert!(shows(&app, cx, "ask-a_1-body"));
+    app.window(cx, |w, cx| w.click("ask-a_1-head", cx));
+    wait(cx, 600);
+    assert!(!shows(&app, cx, "ask-a_1-body"));
+    app.window(cx, |w, cx| w.click("ask-a_1-head", cx));
+    app.window(cx, |w, cx| w.press("1", cx));
+    assert_eq!(answers(&app, cx), 1);
+}
