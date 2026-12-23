@@ -227,8 +227,11 @@ impl Cards {
                 self.leave(c, cx);
                 held::answer(c, send.clone(), None, cx);
                 // A click on the card's text gave that the keyboard, and it goes with the card: the
-                // next card then took no key (real keys, Mac mini 12/23).
-                window.focus(&self.focus, cx);
+                // next card then took no key (real keys, Mac mini 12/23). A button pressed while
+                // the person types to Captain leaves the keyboard there.
+                if self.focus.contains_focused(window, cx) {
+                    window.focus(&self.focus, cx);
+                }
             }
             Act::Text(kind) => {
                 self.open_box(c, *kind, window, cx);

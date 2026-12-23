@@ -53,6 +53,22 @@ fn quiet() -> Data {
     d
 }
 
+/// Three questions, each in its own words: one text is drawn once for all cards that have it.
+fn questions() -> Data {
+    let mut d = quiet();
+    d.loose_asks = (0..3)
+        .map(|i| Ask {
+            id: format!("a_{i}"),
+            kind: "question".into(),
+            body: format!("第 {i} 个服务用哪个端口？"),
+            options: vec!["8080".into(), "9090".into()],
+            state: "open".into(),
+            ..Ask::default()
+        })
+        .collect();
+    d
+}
+
 #[gpui_kit::test]
 fn a_card_is_answered_without_leaving_the_page(cx: &mut TestAppContext) {
     let app = open(cx, support::sample());
@@ -229,18 +245,7 @@ fn what_is_typed_on_home_goes_to_captain_and_answers_no_card(cx: &mut TestAppCon
 /// its card, and the next card took no key.
 #[gpui_kit::test]
 fn the_next_card_takes_keys_after_a_click_on_the_text_of_the_last(cx: &mut TestAppContext) {
-    let mut d = quiet();
-    d.loose_asks = (0..3)
-        .map(|i| Ask {
-            id: format!("a_{i}"),
-            kind: "question".into(),
-            // One text is drawn once for all cards that have it.
-            body: format!("第 {i} 个服务用哪个端口？"),
-            options: vec!["8080".into(), "9090".into()],
-            state: "open".into(),
-            ..Ask::default()
-        })
-        .collect();
+    let d = questions();
     let app = open(cx, d);
     app.window(cx, |w, cx| w.click("ask-a_0-body", cx));
     for n in 1..=3 {
@@ -248,6 +253,28 @@ fn the_next_card_takes_keys_after_a_click_on_the_text_of_the_last(cx: &mut TestA
         wait(cx, 600);
         assert_eq!(answers(&app, cx), n);
     }
+}
+
+/// The mouse on a card's button leaves the keyboard with what is being typed to Captain.
+#[gpui_kit::test]
+fn a_card_answered_with_the_mouse_leaves_the_keyboard_in_the_chat(cx: &mut TestAppContext) {
+    let app = open(cx, questions());
+    app.window(cx, |w, cx| w.click("captain-input", cx));
+    app.window(cx, |w, cx| w.input("再加", cx));
+    app.window(cx, |w, cx| w.click("ask-a_0-0", cx));
+    wait(cx, 600);
+    assert_eq!(answers(&app, cx), 1);
+    app.window(cx, |w, cx| w.press("1", cx));
+    app.window(cx, |w, cx| w.input(" 个测试", cx));
+    wait(cx, 600);
+    assert_eq!(answers(&app, cx), 1);
+    app.window(cx, |w, cx| w.press("enter", cx));
+    let calls = app.calls(cx);
+    let sent = calls.iter().find(|c| c.method == "captain.send");
+    assert_eq!(
+        sent.map(|c| &c.params["text"]),
+        Some(&"再加1 个测试".into())
+    );
 }
 
 /// Clicking the heading of the card that had opened by itself closed it.
