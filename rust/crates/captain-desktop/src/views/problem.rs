@@ -140,6 +140,13 @@ pub fn in_text(m: &str) -> Option<String> {
 const NO_REPO: &str = " has no repository to run in: ";
 
 fn folder_gone(p: &str) -> String {
+    // A task's own folder: Captain makes it again from the task's branch.
+    if p.contains("/worktrees/t_") {
+        return tf!(
+            "任务的工作目录 {p} 被删掉了，重试时 Captain 会重新建一个",
+            "the task's folder {p} was deleted; Captain makes it again when you retry"
+        );
+    }
     tf!(
         "找不到文件夹 {p}，可能被移走或删掉了，放回原处就能继续",
         "the folder {p} is missing; it may have been moved or deleted, and it works again once it is back"

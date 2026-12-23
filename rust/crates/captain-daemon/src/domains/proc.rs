@@ -76,6 +76,12 @@ pub fn spawnable(args: &[String]) -> impl Iterator<Item = String> + '_ {
 /// Why an agent could not be started, and what to do when its program is what is missing.
 #[must_use]
 pub fn cannot_start(program: &str, cwd: &Path, e: &std::io::Error) -> CaptainError {
+    // The system names no file: "spawn claude: No such file or directory" sent the person to look
+    // for claude (exploratory test 12/23).
+    if e.kind() == std::io::ErrorKind::NotFound && !cwd.is_dir() {
+        let gone = format!("{} does not exist", cwd.display());
+        return CaptainError::new(ErrorCode::Internal, gone);
+    }
     let Some(missing) = not_found(program, Some(cwd), e) else {
         return CaptainError::new(ErrorCode::Internal, format!("spawn {program}: {e}"));
     };
@@ -276,6 +282,15 @@ mod tests {
             }
         }
         panic!("the child was not asked to end");
+    }
+
+    #[test]
+    fn a_folder_that_is_gone_is_not_a_missing_program() {
+        let e = std::io::Error::from(std::io::ErrorKind::NotFound);
+        let gone = cannot_start("claude", Path::new("/nowhere/t_1"), &e);
+        assert_eq!(gone.body.message, "/nowhere/t_1 does not exist");
+        let missing = cannot_start("claude", Path::new("/"), &e);
+        assert!(missing.body.message.starts_with("claude is not installed"));
     }
 
     #[tokio::test]
