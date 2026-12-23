@@ -64,6 +64,7 @@ daemon:domains/git/worktrees/repos.rs | is not a git repository | workspace /x i
 daemon:domains/git/worktrees/repos.rs | is in Captain's home, not a repository | /x is in Captain's home, not a repository to work in
 daemon:domains/git/worktrees/repos.rs | has no commit on its default branch | /x has no commit on its default branch to start a worktree from
 daemon:domains/git/worktrees.rs | exists but is not a worktree of this repository | /x exists but is not a worktree of this repository
+daemon:domains/git/cmd.rs | is not there | git worktree prune failed (127): the folder /x is not there
 daemon:domains/tasks/input.rs | there is no model " | there is no model "sonet"; did you mean sonnet?
 daemon:domains/tasks/input.rs | there is no effort " | there is no effort "banana"
 daemon:domains/tasks/input.rs | a model is one word | a model is one word, its name alone

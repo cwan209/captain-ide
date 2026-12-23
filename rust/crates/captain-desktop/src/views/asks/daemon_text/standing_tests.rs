@@ -104,6 +104,15 @@ fn what_captain_could_not_do_reads_well() {
             Next::Verify,
         ),
         (
+            ask(
+                "stuck",
+                None,
+                "Captain could not verify \"Shop\": git worktree prune failed (127): the folder /x/shop is not there. Nobody is checking the task now. Once that is fixed, verify it again: `capi task verify t_1`.",
+            ),
+            "/x/shop",
+            Next::Verify,
+        ),
+        (
             ask("stuck", None, left),
             "- Tax\n- Cart (new)\n",
             Next::Verify,
