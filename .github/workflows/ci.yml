@@ -306,6 +306,8 @@ jobs:
         working-directory: rust
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       # rustup reads rust/rust-toolchain.toml and installs the pinned toolchain on first use.
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
@@ -313,7 +315,10 @@ jobs:
           workspaces: rust
       - run: cargo fmt --all --check
       # Small files keep parallel lines out of each other's way (scripts/file-size.sh).
+      # On a PR against the base it is merged onto (HEAD^1): what is too long there already is not its doing.
       - run: scripts/file-size.sh
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
       # On a PR, only the crates it changed and every crate depending on them; anything the script
       # cannot place in one crate means the whole workspace (.github/scripts/rust-scope.py).
       - id: scope
