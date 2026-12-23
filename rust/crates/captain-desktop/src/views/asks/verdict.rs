@@ -47,6 +47,8 @@ pub struct Check {
 pub struct Report {
     /// Nothing failed: some criteria could only not be checked.
     pub unsure: bool,
+    /// Nobody looked at the work: there is no result to take.
+    pub unread: bool,
     /// What does not hold.
     pub lead: String,
     /// The score, when no line per criterion says it already.
@@ -103,8 +105,16 @@ fn other_branch(text: &str) -> Option<Report> {
             "Not checked. {why}\nOnly the code on the task's own branch is delivered. Put this task's changes there, then verify again."
         ),
         details: text.to_owned(),
+        unread: true,
         ..Report::default()
     })
+}
+
+/// Whether the ask is about work nobody looked at.
+#[must_use]
+pub fn unread(body: &str) -> bool {
+    body.split_once('\n')
+        .is_some_and(|(_, t)| t.trim_start().starts_with(NOT_LOOKED_AT))
 }
 
 /// Counts instead of the verifier's own sentence, when the lines account for the whole score: it

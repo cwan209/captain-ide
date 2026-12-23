@@ -9,6 +9,7 @@ use crate::runtime::Phase;
 use crate::supervisor::{self, DeliverResult, ExitInfo};
 
 use super::early_exit::ENDED_AT_START;
+use super::resume_again::After;
 
 /// How long a message queued during a start waits for Claude's input prompt to appear.
 const PROMPT_AFTER_START: std::time::Duration = std::time::Duration::from_secs(30);
@@ -69,9 +70,8 @@ impl Runs {
         // run started again in its place (trust, failed resume) may still want its answers.
         let own = format!("run:{run_id}");
         // `resuming` stays set after a resume that worked: only an early end is a failed one.
-        let failed_resume = resuming
-            .filter(|(deadline, _)| !info.stopped_by_us && self.rt.clock.now_ms() < *deadline);
-        let replaced = retry.is_some() || failed_resume.is_some();
+        let after_resume = self.after_resume(self.get(run_id).ok().as_ref(), resuming, &info);
+        let replaced = retry.is_some() || after_resume.is_some();
         let stale: Vec<Ask> = self
             .store
             .query(|c| {
@@ -101,8 +101,8 @@ impl Runs {
             }
             self.hand_back(run_id, std::mem::take(&mut waiting));
         }
-        // A leader started again keeps its asks: restart_after_trust moves them to the new run.
-        if retry.is_none() {
+        // A leader started again keeps its asks: whoever starts it moves them to the new run.
+        if retry.is_none() && !matches!(after_resume, Some(After::Same(..))) {
             self.reroute_from_leader(run_id);
         }
         // A long-lived headless run exits 1 after its stdin closes; that is a normal end.
@@ -135,8 +135,8 @@ impl Runs {
         }
         if let Some(start) = retry {
             tokio::spawn(async move { me.restart_after_trust(run, start, waiting).await });
-        } else if let Some((_, brief)) = failed_resume {
-            tokio::spawn(async move { me.resume_failed(run, brief, waiting).await });
+        } else if let Some(after) = after_resume {
+            tokio::spawn(async move { me.go_on_after(run, after, waiting).await });
         }
     }
 

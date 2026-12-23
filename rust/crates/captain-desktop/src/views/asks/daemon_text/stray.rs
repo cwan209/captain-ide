@@ -22,7 +22,7 @@ pub fn stray(why: &str) -> Option<String> {
         .split_once(", and ")
         .map_or((rest, ""), |(s, _)| (s, &rest[s.len()..]));
     let place = |p: &str| match p.strip_prefix("branch ") {
-        Some(b) => Some(tf!("分支 {b} 上", "the branch {b}")),
+        Some(b) => Some(tf!("分支 `{b}` 上", "the branch `{b}`")),
         None => (p == DETACHED)
             .then(|| t!("一个单独的提交上", "a single commit, on no branch").to_owned()),
     };
@@ -86,7 +86,7 @@ mod tests {
         for (why, said) in [
             (
                 format!("/w/t is on branch fix, not on {own}"),
-                "任务的文件夹停在分支 fix 上，不是任务自己的分支。",
+                "任务的文件夹停在分支 `fix` 上，不是任务自己的分支。",
             ),
             (
                 format!(
@@ -98,13 +98,13 @@ mod tests {
                 format!(
                     "/w/t is on branch fix, not on {own}, and the 3 commit(s) {own} lacks are not this task's"
                 ),
-                "任务的文件夹停在分支 fix 上，不是任务自己的分支。那里的 3 个提交不是这个任务做的。",
+                "任务的文件夹停在分支 `fix` 上，不是任务自己的分支。那里的 3 个提交不是这个任务做的。",
             ),
             (
                 format!(
                     "/w/t is on branch fix: a rebase there is not finished, and 1 of the 3 commit(s) {own} lacks are not known to be this task's"
                 ),
-                "任务的文件夹停在分支 fix 上，有一次 rebase 还没做完。那里的 3 个提交里，有 1 个不确定是不是这个任务做的。",
+                "任务的文件夹停在分支 `fix` 上，有一次 rebase 还没做完。那里的 3 个提交里，有 1 个不确定是不是这个任务做的。",
             ),
         ] {
             assert_eq!(stray(&why).as_deref(), Some(said), "{why}");

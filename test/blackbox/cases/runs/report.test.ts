@@ -1,7 +1,7 @@
 // task.report (Luke 12/19): per run, which stretches were the model and which were tools, with tokens
 // and time, rolled up over the whole subtree, plus hints. Rust only: the frozen TS daemon has no
 // handler. The fake agent writes a Claude-shaped session log, which the daemon reads back.
-import type { Run, Task } from '@captain/protocol';
+import type { Run, Task, TaskResult } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { IMPL, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 
@@ -43,6 +43,23 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
   'task report',
   { timeout: 90_000 },
   () => {
+    test("a task's result is what its agent said last, and a line of it is in its parent's", async () => {
+      const w = await world({ agents: { worker: 'report-work' } });
+      const { task: root } = await w.capJson<{ task: Task }>`task new ${'Ship the build'}`;
+      const { task: kid } = await w.capJson<{
+        task: Task;
+      }>`task new ${'Build it'} --parent ${root.id} --phase approved`;
+      const { run } = await w.capJson<{ run: Run }>`run start ${kid.id}`;
+      const result = (id: string) => w.capJson<TaskResult>`task result ${id}`;
+      await until('the closing words', async () => (await result(kid.id)).reply !== null);
+
+      const said = { taskId: kid.id, runId: run.id, role: 'worker', text: 'Built it.' };
+      expect(await result(kid.id)).toMatchObject({ reply: said, subtasks: [] });
+      expect(await result(root.id)).toMatchObject({ reply: null, subtasks: [said] });
+      // For a person: the words themselves.
+      expect((await w.cap`task result ${kid.id}`).stdout.trim()).toBe('Built it.');
+    });
+
     test("a parent's report holds its child's run: model turns, tool calls, tokens, hints", async () => {
       const w = await world({ agents: { worker: 'report-work' } });
       const { task: root } = await w.capJson<{ task: Task }>`task new ${'Ship the build'}`;
