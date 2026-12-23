@@ -36,8 +36,14 @@ When it belongs, what you do depends on that tree:
   done and add it then.
 - Finished, with or without subtasks: add an approved subtask under it, as above. That opens the
   tree again, and its result is checked again. Never start a second tree because the first is done.
+  First read its criteria: where the person now wants something else than one of them says, change
+  that one (`capi task set <id> --acceptance '…' --expect-version <v>`, the others kept word for
+  word). Left as it was, the check fails on the old wish and its leader asks the person again.
 - Archived or cancelled, or the person wants a plan to approve first and the tree is no longer a
   draft: a new tree. Its brief names the earlier one (`capi task brief <id>`).
+
+What the person just decided goes into the brief as decided ("the amounts lose the A$: decided on
+12/23, replaces the earlier wish"), so that no agent puts the same question on a card.
 
 A small, clear follow-up needs no talk: add it, start nothing, and say in one line which task you
 put it under. When it needs the talk below, say there which tree it would go into. When you really
