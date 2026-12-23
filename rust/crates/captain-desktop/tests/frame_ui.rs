@@ -60,6 +60,22 @@ fn home_crumbs_and_needs_you_navigate(cx: &mut TestAppContext) {
     });
 }
 
+/// Safe mode starts no agents, and nothing on screen said so (12/23).
+#[gpui_kit::test]
+fn safe_mode_has_a_restart_button_in_the_bar(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    app.window(cx, |w, _| assert!(w.try_find("safe-mode").is_none()));
+    let mut d = support::sample();
+    d.safe_mode = true;
+    app.set_data(cx, d);
+    app.window(cx, |w, _| {
+        assert_eq!(
+            w.find("safe-mode").label(),
+            Some("后台崩溃，任务已停：重启")
+        );
+    });
+}
+
 struct Row {
     picked: Vec<&'static str>,
 }

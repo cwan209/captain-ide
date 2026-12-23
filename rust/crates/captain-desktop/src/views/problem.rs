@@ -27,8 +27,8 @@ pub fn known(e: &CaptainError) -> Option<String> {
     // Refused at once by a daemon that answers, so "not connected" would be wrong.
     if m.contains("safe mode") {
         return Some(own(t!(
-            "Captain 后台连续崩溃，进了安全模式，不启动新的运行；重启后台才能恢复",
-            "the Captain daemon crashed repeatedly and is in safe mode, so it starts nothing new until it is restarted"
+            "Captain 后台连续崩溃，进了安全模式，不启动新的运行；点窗口顶部的“重启”",
+            "the Captain daemon crashed repeatedly and is in safe mode, so it starts nothing new; click “restart” at the top of the window"
         )));
     }
     if m.contains("need the daemon web port") {
