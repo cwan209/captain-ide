@@ -747,3 +747,41 @@ fn the_folder_of_a_killed_upgrade_goes_and_that_of_a_running_one_stays() {
     assert!(of(std::process::id()).exists());
     assert!(d.path().join("daemon").exists());
 }
+
+#[test]
+fn a_daemon_started_by_hand_is_named_as_still_on_the_old_build() {
+    let fx = fixture(Some("v0.3.0"));
+    let tgz = fx.release_file("new", &[("VERSION", "v0.4.0\n")]);
+    let mut daemon = Command::new("sh")
+        .args(["-c", "sleep 60; :", "capi", "daemon", "run"])
+        .spawn()
+        .unwrap();
+    let pid = daemon.id().to_string();
+    std::fs::write(fx.home().join(super::super::foreground::PID_FILE), &pid).unwrap();
+    let opts = parse(&["--from".into(), tgz.display().to_string()]).unwrap();
+    let said = |dry_run: bool| {
+        let mut said = String::new();
+        let mut say = |l: &str| said.push_str(l);
+        let mut deps = Deps {
+            env: &fx.env,
+            fetch: &no_network(),
+            live_runs: &|| 0,
+            macos: false,
+            dry_run,
+            say: &mut say,
+        };
+        run(&opts, &mut deps).unwrap();
+        said
+    };
+    let (dry, done) = (said(true), said(false));
+    daemon.kill().unwrap();
+    daemon.wait().unwrap();
+    assert!(
+        dry.contains(&format!("(pid {pid}) is yours to restart")),
+        "{dry}"
+    );
+    assert!(
+        done.contains(&format!("(pid {pid}) still runs the previous build")),
+        "{done}"
+    );
+}
