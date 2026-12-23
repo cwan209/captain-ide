@@ -224,3 +224,27 @@ fn a_review_that_was_answered_waits_for_the_reviewer_not_for_the_person() {
     );
     assert!(!summary(&rows).iter().any(|(t, _)| t.contains("等你")));
 }
+
+#[test]
+fn what_ends_a_task_says_which_of_its_prs_stay_open() {
+    let prs = |items: &[Value]| still_open(&json!({"items": items, "failed": []}));
+    let none = doing("none", &Value::Null);
+    let (up, merged) = (open(&json!({})), open(&json!({"state": "MERGED"})));
+    assert_eq!(
+        prs(&[item(1, &merged, &none), item(2, &Value::Null, &none)]),
+        ""
+    );
+    let one = prs(&[item(1, &merged, &none), item(3, &up, &none)]);
+    assert!(one.contains("PR acme/shop#3 在 GitHub 上还开着"), "{one}");
+    let two = prs(&[item(3, &up, &none), item(4, &up, &none)]);
+    assert!(two.contains("2 个 PR") && two.contains("#3"), "{two}");
+
+    let of = |method, params| left_open_by(&Call::new(method, params, ""));
+    let task = Some("t_1".to_owned());
+    assert_eq!(of("task.archive", json!({"id": "t_1"})), task);
+    assert_eq!(of("task.delete", json!({"id": "t_1"})), task);
+    let set = |intent: &str| json!({"id": "t_1", "patch": {"intent": intent}});
+    assert_eq!(of("task.update", set("cancelled")), task);
+    assert_eq!(of("task.update", set("done")), None);
+    assert_eq!(of("run.stop", json!({"id": "r_1"})), None);
+}

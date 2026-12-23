@@ -6,6 +6,7 @@ use gpui_kit::{App, Entity, Task};
 
 use super::leftovers::{self, Left};
 use super::menu::calls::Call;
+use super::prs;
 use super::sequence::{Sequence, Step};
 use super::still_ships::{self, StillShips};
 use crate::store::Store;
@@ -29,6 +30,17 @@ pub enum Outcome {
 pub fn outcome(store: &Entity<Store>, calls: Vec<Call>, cx: &mut App) -> Task<Outcome> {
     let store = store.clone();
     cx.spawn(async move |cx| {
+        // Read first: a deleted task has none any more.
+        let mut open = String::new();
+        if let Some(id) = calls.iter().find_map(prs::left_open_by) {
+            let ask = prs::fetch(&id);
+            let opts = CallOptions::default();
+            let task = store.update(cx, |s, cx| s.call(ask.method, &ask.params, &opts, cx));
+            // Unreadable: the call itself still goes ahead.
+            open = task
+                .await
+                .map_or_else(|_| String::new(), |v| prs::still_open(&v));
+        }
         let mut seq = Sequence::new(calls);
         loop {
             let Some(call) = seq.next().cloned() else {
@@ -48,7 +60,7 @@ pub fn outcome(store: &Entity<Store>, calls: Vec<Call>, cx: &mut App) -> Task<Ou
             }
             let (text, tone) = match seq.answer(reply.as_ref().map(|_| ())) {
                 Step::More => continue,
-                Step::Done(text) => (text, Tone::Muted),
+                Step::Done(text) => (text + &open, Tone::Muted),
                 Step::Failed(text) => (text, Tone::NeedsYou),
             };
             if tone == Tone::Muted
