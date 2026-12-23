@@ -93,7 +93,7 @@ fn only_personal_files_are_closed_to_a_worker_with_a_loose_sandbox() {
     let user = &spec.sandbox.as_ref().unwrap().user_home;
     let user = user.trim_end_matches('/');
     let has = |list: &Value, x: String| list.as_array().unwrap().contains(&json!(x));
-    for f in [".zshrc", ".ssh", ".claude"] {
+    for f in [".zshrc", ".ssh", ".claude", ".npmrc"] {
         assert!(
             has(&sb["filesystem"]["denyWrite"], format!("{user}/{f}")),
             "{f}"

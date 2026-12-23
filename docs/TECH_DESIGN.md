@@ -2296,7 +2296,7 @@ Agent 相关的两项（12/15，Luke 定，`daemon/src/agentConfig.ts`）：
 - `agents.workerLimits`（12/23，Luke："Remove the restrictions on workers , rely on auto mode for checking"，之后在卡片上选了
   "只保护个人配置和密钥"；`"personal"` 默认 | `"auto"` | `"sandbox"`）：worker 的命令由 Claude 的 auto mode 判断。
   - `personal`：沙箱反过来用，文件和网络全开，只关一张短名单：不能写 shell 配置、`~/.ssh`、`~/.gitconfig`、`~/.claude`、
-    LaunchAgents 和 Captain 自己的文件，不能读 Captain 的密钥、`~/.ssh` 的私钥、`~/.aws` 等登录信息。Bash 由沙箱挡，
+    LaunchAgents、`~/.npmrc` 这类登录文件和 Captain 自己的文件，不能读 Captain 的密钥、`~/.ssh` 的私钥、`~/.aws` 等登录信息。Bash 由沙箱挡，
     Read/Edit/Write 由同一张名单的 deny 规则挡（沙箱管不住它们）。真要碰时用 `dangerouslyDisableSandbox` 重跑，出一张卡片。
     起因：测试里 auto mode 让 worker 直接改了真实的 `~/.zshrc`。`enableWeakerNetworkIsolation` 要开，否则 `go`、`gh` 校验不了证书。
   - `auto`：没有沙箱，只剩 auto mode。
