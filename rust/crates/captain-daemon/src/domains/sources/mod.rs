@@ -228,7 +228,9 @@ impl WatchDomains {
             let v = Arc::clone(&tasks.verify);
             let f: VerifyFn = Arc::new(move |task_id| {
                 let v = Arc::clone(&v);
-                Box::pin(async move { v.verify_or_tell(&task_id).await.map(|_| ()) })
+                Box::pin(
+                    async move { v.verify_or_tell(&task_id, "pull request").await.map(|_| ()) },
+                )
             });
             f
         });

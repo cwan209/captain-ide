@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use captain_core::domains::asks::DismissParams;
-use captain_core::{Ask, AskKind, AskListParams, AskState, CreateAskParams};
+use captain_core::{Ask, AskKind, AskListParams, AskState, Core, CreateAskParams};
 use captain_protocol::{AskReason, CaptainError};
 
 use super::Scheduler;
@@ -160,7 +160,7 @@ pub(super) struct State {
     /// Why an ended agent, by its run, could not go on when the person asked for it.
     pub(super) not_resumed: HashMap<String, String>,
     timer: Option<tokio::task::JoinHandle<()>>,
-    sub: Option<Subscription>,
+    subs: Vec<Subscription>,
 }
 
 #[derive(Debug)]
@@ -194,8 +194,17 @@ impl Watchdog {
     }
 
     fn look(&self) -> Result<Vec<Still>, CaptainError> {
+        let waits = self.rt.run_control().start_waits(None) || self.scheduler.is_starting();
+        self.outside(waits, still)
+    }
+
+    /// Reads with what the rule needs besides the database. `waits`: no agent may start now.
+    pub(super) fn outside<T>(
+        &self,
+        waits: bool,
+        read: impl FnOnce(&Core, &Outside<'_>) -> Result<T, CaptainError>,
+    ) -> Result<T, CaptainError> {
         let rc = self.rt.run_control();
-        let waits = rc.start_waits(None) || self.scheduler.is_starting();
         self.store.query(|c| {
             let active = c.runs_active()?;
             let startable = self.scheduler.startable(c, &active)?;
@@ -207,7 +216,7 @@ impl Watchdog {
                 background: &|id| rc.has_background_work(id),
                 auto_verify: self.verify.auto(),
             };
-            still(c, &outside)
+            read(c, &outside)
         })
     }
 
@@ -298,6 +307,9 @@ impl Watchdog {
                 _ => 1,
             };
             st.seen.insert(s.task.clone(), (s.moved.clone(), n));
+            if n == 2 {
+                self.not_taken(s);
+            }
             if n >= if s.slow { SLOW_PASSES } else { PASSES } {
                 due.push(s.clone());
             }
@@ -370,6 +382,8 @@ impl Domain for Watchdog {
     }
 
     fn start(self: Arc<Self>) -> BoxFuture<'static, Result<(), CaptainError>> {
+        let compared = self.listen();
+        self.lock().subs.extend(compared);
         let cfg = &self.rt.config;
         if cfg.flag("CAPTAIN_STALL_WATCH") && self.scheduler.enabled() {
             let every = Duration::from_secs_f64(
@@ -398,14 +412,14 @@ impl Domain for Watchdog {
             });
             let mut st = self.lock();
             st.timer = Some(timer);
-            st.sub = Some(sub);
+            st.subs.push(sub);
         }
         Box::pin(async { Ok(()) })
     }
 
     fn stop(self: Arc<Self>) -> BoxFuture<'static, ()> {
         let mut st = self.lock();
-        st.sub = None;
+        st.subs.clear();
         if let Some(t) = st.timer.take() {
             t.abort();
         }

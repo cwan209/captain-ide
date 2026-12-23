@@ -712,7 +712,7 @@ impl Domain for Verify {
         let on_late = self.rt.bus.on(move |CheckAgain(task): &CheckAgain| {
             let (me, task) = (Arc::clone(&me), task.clone());
             // A failure is a card.
-            tokio::spawn(async move { me.verify_or_tell(&task).await.map(|_| ()) });
+            tokio::spawn(async move { me.verify_or_tell(&task, "late commits").await.map(|_| ()) });
         });
         self.lock().subs.extend([on_commit, on_run, on_late]);
         let pending = self.saved.load();
