@@ -42,6 +42,8 @@ struct Doc<'a> {
     hand: Vec<bool>,
     /// It is laid out: not `display: none`.
     has_box: Vec<bool>,
+    /// Elements with words directly in them.
+    own_text: HashSet<usize>,
 }
 
 impl<'a> Doc<'a> {
@@ -59,6 +61,7 @@ impl<'a> Doc<'a> {
             parents,
             hand: vec![false; names.len()],
             has_box: vec![false; names.len()],
+            own_text: HashSet::new(),
         };
         let styles = list(doc, "/layout/styles");
         for (at, style) in list(doc, "/layout/nodeIndex").iter().zip(styles) {
@@ -68,6 +71,16 @@ impl<'a> Doc<'a> {
                 me.has_box[i] = true;
             }
         }
+        let words = list(doc, "/nodes/nodeValue").iter().enumerate();
+        me.own_text = words
+            .filter(|(i, v)| {
+                me.names
+                    .get(*i)
+                    .is_some_and(|n| me.text(Some(n)) == "#text")
+                    && !me.text(Some(v)).trim().is_empty()
+            })
+            .filter_map(|(i, _)| me.parents.get(i).copied().flatten())
+            .collect();
         me
     }
 
@@ -80,10 +93,6 @@ impl<'a> Doc<'a> {
 
     fn name(&self, i: usize) -> &'a str {
         self.text(self.names.get(i))
-    }
-
-    fn is_label(&self, i: usize) -> bool {
-        self.has_box[i] && self.name(i) == "LABEL"
     }
 
     fn is_element(&self, i: usize) -> bool {
@@ -104,23 +113,28 @@ impl<'a> Doc<'a> {
             .is_some_and(|v| v != "false")
     }
 
-    /// The labels of what has a box on the page, which has a ref of its own: a second one says
-    /// nothing new. Only for a hidden checkbox is the label what one clicks.
-    fn labels_of_shown(&self) -> HashSet<usize> {
-        let name = |i: usize| self.name(i);
-        let shown = || (0..self.names.len()).filter(|i| self.has_box[*i]);
-        let ids: HashSet<&str> = shown().filter_map(|i| self.attribute(i, "id")).collect();
-        let around: HashSet<usize> = shown()
-            .filter(|i| matches!(name(*i), "INPUT" | "SELECT" | "TEXTAREA" | "BUTTON"))
-            .filter_map(|i| self.above(i).find(|p| name(*p) == "LABEL"))
+    /// The labels of the page's fields that have a box (`shown`), or have none.
+    fn labels_of(&self, shown: bool) -> HashSet<usize> {
+        let of = || (0..self.names.len()).filter(|i| self.has_box[*i] == shown);
+        let ids: HashSet<&str> = of().filter_map(|i| self.attribute(i, "id")).collect();
+        let around: HashSet<usize> = of()
+            .filter(|i| {
+                let field = self.name(*i);
+                matches!(field, "INPUT" | "SELECT" | "TEXTAREA" | "BUTTON")
+            })
+            .filter_map(|i| self.above(i).find(|p| self.name(*p) == "LABEL"))
             .collect();
-        shown()
-            .filter(|i| name(*i) == "LABEL")
+        (0..self.names.len())
+            .filter(|i| self.has_box[*i] && self.name(*i) == "LABEL")
             .filter(|i| match self.attribute(*i, "for") {
                 Some(id) if !id.is_empty() => ids.contains(id),
                 _ => around.contains(i),
             })
             .collect()
+    }
+
+    fn has_own_text(&self, i: usize) -> bool {
+        self.own_text.contains(&i)
     }
 
     fn above(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
@@ -141,19 +155,23 @@ fn find(snapshot: &Value) -> HashSet<i64> {
             // A hidden checkbox takes clicks too, but only through its label.
             .filter(|i| d.has_box.get(*i) == Some(&true))
             .collect();
-        // A list that listens for clicks on its items is not itself what one clicks.
+        // A list that listens for clicks on its items is not itself what one clicks; an item with
+        // a cross to remove it is.
         let around: HashSet<usize> = listens.iter().flat_map(|i| d.above(*i)).collect();
         let listens: HashSet<usize> = listens
             .into_iter()
-            .filter(|i| !around.contains(i))
+            .filter(|i| !around.contains(i) || d.has_own_text(*i))
             .collect();
-        let labels = d.labels_of_shown();
+        // A label whose field has a ref of its own says nothing new. Of a hidden checkbox the label
+        // is what one clicks.
+        let labels = d.labels_of(true);
+        let hidden = d.labels_of(false);
         let ids = list(doc, "/nodes/backendNodeId");
         for (i, id) in ids.iter().enumerate().take(d.names.len()) {
             // What is inside inherits the hand.
             let hand = d.hand[i] && !d.above(i).next().is_some_and(|p| d.hand[p]);
             if d.is_element(i)
-                && (hand || listens.contains(&i) || d.is_editor(i) || d.is_label(i))
+                && (hand || listens.contains(&i) || d.is_editor(i) || hidden.contains(&i))
                 && !labels.contains(&i)
                 && let Some(id) = id.as_i64()
             {
@@ -205,6 +223,56 @@ mod tests {
             ("P", 1, false, false),
         ]);
         assert_eq!(find(&p), HashSet::from([102, 105]));
+    }
+
+    /// Attributes and words are set by hand: `at` is a node, `kv` its attribute.
+    fn put(p: &mut Value, at: usize, kv: Option<(&str, &str)>, words: Option<&str>) {
+        let strings = p["strings"].as_array_mut().unwrap();
+        let mut add = |s: &str| {
+            strings.push(json!(s));
+            strings.len() - 1
+        };
+        let pair = kv.map(|(k, v)| json!([add(k), add(v)]));
+        let words = words.map(|w| json!(add(w)));
+        let nodes = &mut p["documents"][0]["nodes"];
+        if let Some(pair) = pair {
+            nodes["attributes"][at] = pair;
+        }
+        if let Some(words) = words {
+            nodes["nodeValue"] = json!(vec![-1; at]);
+            nodes["nodeValue"].as_array_mut().unwrap().push(words);
+        }
+    }
+
+    #[test]
+    fn an_item_with_a_cross_counts_and_so_does_the_cross() {
+        let mut p = page(&[
+            ("DIV", -1, false, true),
+            ("LI", 0, false, true),
+            ("SPAN", 1, false, true),
+            ("#text", 1, false, false),
+        ]);
+        put(&mut p, 3, None, Some("Milk"));
+        assert_eq!(find(&p), HashSet::from([101, 102]));
+    }
+
+    #[test]
+    fn a_label_counts_for_a_hidden_field_only() {
+        let page = |boxed: bool| {
+            let mut p = page(&[
+                ("INPUT", -1, false, false),
+                ("LABEL", -1, true, true),
+                ("LABEL", -1, false, false),
+            ]);
+            put(&mut p, 0, Some(("id", "a")), None);
+            put(&mut p, 1, Some(("for", "a")), None);
+            if !boxed {
+                p["documents"][0]["layout"] = json!({"nodeIndex": [1, 2], "styles": [[0], [0]]});
+            }
+            find(&p)
+        };
+        assert_eq!(page(true), HashSet::new());
+        assert_eq!(page(false), HashSet::from([101]));
     }
 
     #[test]

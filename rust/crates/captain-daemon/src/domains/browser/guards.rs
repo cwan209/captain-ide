@@ -30,6 +30,14 @@ fn is_loopback(host: &Host<&str>) -> bool {
     }
 }
 
+/// A page served by this machine.
+#[must_use]
+pub fn is_local(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|u| {
+        matches!(u.scheme(), "http" | "https") && u.host().is_some_and(|h| is_loopback(&h))
+    })
+}
+
 fn port_of(url: &Url) -> Option<u16> {
     url.port_or_known_default()
 }
@@ -122,6 +130,21 @@ mod tests {
     use super::*;
 
     const PORTS: [u16; 2] = [4797, 4798];
+
+    #[test]
+    fn local_is_this_machine_only() {
+        for (url, local) in [
+            ("http://localhost:5173/a", true),
+            ("https://app.localhost/", true),
+            ("http://[::1]:3000/", true),
+            ("https://example.com/localhost", false),
+            ("http://localhost.example.com/", false),
+            ("about:blank", false),
+            ("", false),
+        ] {
+            assert_eq!(is_local(url), local, "{url}");
+        }
+    }
 
     #[test]
     fn captain_ports_are_blocked_on_every_loopback_spelling() {

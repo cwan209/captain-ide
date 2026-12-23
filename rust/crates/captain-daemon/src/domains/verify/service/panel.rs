@@ -164,8 +164,11 @@ impl Verify {
         if !matches!(place, TaskPlace::Git { .. }) {
             return;
         }
-        if let Err(err) = self.worktrees.integrate(task_id).await {
-            tracing::warn!(task = task_id, error = %err, "could not merge finished subtasks before verifying");
+        match self.worktrees.integrate(task_id).await {
+            Ok(_) => self.close_not_merged(task_id),
+            Err(err) => {
+                tracing::warn!(task = task_id, error = %err, "could not merge finished subtasks before verifying");
+            }
         }
     }
 

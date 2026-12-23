@@ -110,7 +110,8 @@ fn open_app(env: &Env, cx: &gpui_kit::App) {
 }
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
-fn is_bundled() -> bool {
+#[must_use]
+pub fn is_bundled() -> bool {
     std::env::current_exe().is_ok_and(|exe| crate::store::start::own_bundle(&exe).is_some())
 }
 

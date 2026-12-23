@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use captain_core::domains::tasks::{LogParams, TaskPatch, UpdateParams};
-use captain_core::domains::wiki::ArtifactAddParams;
+use captain_core::domains::wiki::{ArtifactAddParams, ArtifactListParams};
 use captain_core::{AddWatchParams, AskKind, CreateAskParams, Task, TaskIntent, Watch};
 use captain_protocol::CaptainError;
 use serde_json::{Value, json};
@@ -187,7 +187,13 @@ impl PrLinks {
         why: &str,
     ) -> Result<bool, CaptainError> {
         let task = self.task(task_id)?;
-        if closed(&task) || task.archived_at.is_some() {
+        if task.archived_at.is_some() {
+            return Ok(false);
+        }
+        if task.intent == TaskIntent::Done {
+            return self.show(&task, key, url, why);
+        }
+        if closed(&task) {
             return Ok(false);
         }
         if self.tasks_of(key)?.contains(&task.id) {
@@ -205,6 +211,11 @@ impl PrLinks {
         };
         self.store
             .command_as("system", |c, ctx| c.watch_add(ctx, &w))?;
+        self.record(&task, key, url, why)?;
+        Ok(true)
+    }
+
+    fn record(&self, task: &Task, key: &str, url: &str, why: &str) -> Result<(), CaptainError> {
         let log = LogParams {
             id: task.id.clone(),
             kind: "note".into(),
@@ -217,6 +228,23 @@ impl PrLinks {
             .command_as("system", |c, ctx| c.task_log(ctx, &log))?;
         record_pr(&self.store, &task.id, url);
         tracing::info!(task = %task.id, pr = key, why, "PR attached");
+        Ok(())
+    }
+
+    /// A finished task's PR that Captain did not open: `gh` could not, so the person did, and the
+    /// task page had no PR at all (exploratory TQ44, 12/23). Shipping looks after it from here, so
+    /// it needs no subscription.
+    fn show(&self, task: &Task, key: &str, url: &str, why: &str) -> Result<bool, CaptainError> {
+        let known = ArtifactListParams {
+            task_id: Some(task.id.clone()),
+            kind: Some("pr".into()),
+            ..ArtifactListParams::default()
+        };
+        let known = self.store.query(|c| c.artifact_list(&known))?;
+        if url.is_empty() || known.iter().any(|a| a.ref_ == url) {
+            return Ok(false);
+        }
+        self.record(task, key, url, why)?;
         Ok(true)
     }
 

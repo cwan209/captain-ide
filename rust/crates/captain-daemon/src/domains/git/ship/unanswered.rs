@@ -22,7 +22,7 @@ const SAID: usize = 400;
 /// The last time the PR went back, when nobody has asked the person since.
 #[derive(Debug, PartialEq, Eq)]
 struct Back {
-    /// "review" or "CI".
+    /// "review", "CI" or "conflict".
     kind: String,
     /// "@kim asked for changes".
     what: String,
@@ -67,7 +67,10 @@ fn last_back(log: &[String]) -> Option<Back> {
 fn is_over(kind: &str, now: &PrStatus) -> bool {
     match kind {
         "review" => now.review.as_deref() != Some("CHANGES_REQUESTED"),
-        "CI" => !matches!(now.checks.as_deref(), Some("FAILURE" | "ERROR")),
+        // One that runs again may fail again, and that is no news (`sources/known.rs`): nobody
+        // would hear of it. Once it passes, the card goes.
+        "CI" => matches!(now.checks.as_deref(), None | Some("SUCCESS")),
+        "conflict" => now.mergeable == "MERGEABLE",
         _ => false,
     }
 }
@@ -196,8 +199,19 @@ mod tests {
         assert!(!is_over("review", &asked) && !is_over("CI", &asked));
         let fine = now("SUCCESS", Some("APPROVED"));
         assert!(is_over("review", &fine) && is_over("CI", &fine));
+        assert!(is_over("conflict", &fine));
+        for mergeable in ["CONFLICTING", "UNKNOWN"] {
+            let mergeable = mergeable.to_owned();
+            assert!(!is_over(
+                "conflict",
+                &PrStatus {
+                    mergeable,
+                    ..now("SUCCESS", None)
+                }
+            ));
+        }
         // The reviewer took it back; the check runs again.
         let open = now("PENDING", None);
-        assert!(is_over("review", &open) && is_over("CI", &open));
+        assert!(is_over("review", &open) && !is_over("CI", &open));
     }
 }

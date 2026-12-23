@@ -3,9 +3,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use captain_core::domains::asks::AskListParams;
-use captain_core::{AskKind, AskState, Task};
-use captain_protocol::CaptainError;
+use captain_core::domains::asks::{AskListParams, DismissParams};
+use captain_core::{Ask, AskKind, AskState, Task};
+use captain_protocol::{AskReason, CaptainError};
 
 use super::Verify;
 use crate::domains::git::worktrees::describe_left_out;
@@ -39,11 +39,14 @@ impl Verify {
             })
         })?;
         let body = format!("Not verified: {}", describe_left_out(task, &left));
-        // The conflict's own card says what to do; a restart finds the same again.
+        // The conflict's own card says what to do, or the one about what stops every merge here
+        // (one of the person's own is not finished); a restart finds the same again.
         let told = open.iter().any(|a| {
             a.kind == AskKind::Stuck
                 && a.route_to == "user"
-                && (a.body == body || left.iter().any(|l| a.task_id.as_ref() == Some(&l.task_id)))
+                && (a.body == body
+                    || is_not_merged(a, &task.id)
+                    || left.iter().any(|l| a.task_id.as_ref() == Some(&l.task_id)))
         });
         if !told {
             tracing::warn!(
@@ -55,4 +58,36 @@ impl Verify {
         }
         Ok(true)
     }
+
+    /// Merging works again: the card that says it does not (`git/integration/not_merged.rs`) is over,
+    /// also when what merges next conflicts.
+    pub(super) fn close_not_merged(&self, task_id: &str) {
+        let closed = self
+            .store
+            .query(|c| {
+                c.ask_all(&AskListParams {
+                    task_id: Some(task_id.to_owned()),
+                    state: Some(AskState::Open),
+                    ..AskListParams::default()
+                })
+            })
+            .and_then(|open| {
+                for a in open.into_iter().filter(|a| is_not_merged(a, task_id)) {
+                    let p = DismissParams {
+                        id: a.id,
+                        reason: Some("merged".into()),
+                    };
+                    self.store
+                        .command_as("system", |c, ctx| c.ask_dismiss(ctx, &p))?;
+                }
+                Ok(())
+            });
+        if let Err(e) = closed {
+            tracing::warn!(task = task_id, error = %e, "could not close the card of a failed merge");
+        }
+    }
+}
+
+fn is_not_merged(ask: &Ask, task_id: &str) -> bool {
+    ask.is_for(AskReason::MergeFailed) && ask.task_id.as_deref() == Some(task_id)
 }

@@ -7,7 +7,10 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::{Value, json};
 
 use super::element::stale;
-use super::{ConsoleEntry, Frame, LOAD_WAIT, Session, blocked_or, err, snapshot};
+use super::{Accept, Answered, ConsoleEntry, Frame, LOAD_WAIT, Session, blocked_or, err, snapshot};
+
+/// How long a click that expects a question waits for it.
+const ASKS_WITHIN: Duration = Duration::from_secs(3);
 
 /// Shift in a CDP key event's `modifiers`.
 const SHIFT: u8 = 8;
@@ -49,7 +52,7 @@ impl Session {
     }
 
     /// Wait until the document is loaded (or the wait runs out: a slow page still answers).
-    async fn settle(&self, session: &str, first: Duration) {
+    pub(super) async fn settle(&self, session: &str, first: Duration) {
         tokio::time::sleep(first).await;
         let deadline = Instant::now() + LOAD_WAIT;
         while Instant::now() < deadline && !self.in_dialog(session) {
@@ -152,7 +155,7 @@ impl Session {
         Ok((snap.text, n))
     }
 
-    fn backend_of(&self, id: &str, r: &str) -> Result<(String, i64), CaptainError> {
+    pub(super) fn backend_of(&self, id: &str, r: &str) -> Result<(String, i64), CaptainError> {
         self.ready(id)?;
         let s = self.lock();
         let t = s
@@ -215,35 +218,79 @@ impl Session {
         Ok(())
     }
 
-    pub async fn click(&self, id: &str, r: &str) -> Result<(), CaptainError> {
+    /// Clicks as an agent or the person asked. With `accept`, the page's next question gets OK. What
+    /// it asked, if it did, and how that was answered.
+    pub async fn click(
+        &self,
+        id: &str,
+        r: &str,
+        accept: Option<Accept>,
+        agent: bool,
+    ) -> Result<Option<Answered>, CaptainError> {
         let (session, node) = self.backend_of(id, r)?;
+        self.expect(id, accept);
+        if agent {
+            self.catch_choosers(id, &session, true);
+        }
+        let clicked = self.click_at(&session, node, r).await;
+        if clicked.is_ok() && accept.is_some() {
+            self.wait_for_question(id).await;
+        }
+        let wants_files = self.chooser(id).is_some();
+        if agent {
+            self.catch_choosers(id, &session, false);
+        }
+        let answered = self.answered(id);
+        self.expect(id, None);
+        clicked?;
+        if wants_files {
+            return Err(err(ErrorCode::Conflict, format!("{r} asks for files"))
+                .with_hint("capi browser upload <tab> <ref> --files <path> chooses them"));
+        }
+        Ok(answered)
+    }
+
+    /// A page may ask only once its server answered.
+    async fn wait_for_question(&self, id: &str) {
+        let deadline = Instant::now() + ASKS_WITHIN;
+        while self.answered(id).is_none() && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    pub(super) async fn click_at(
+        &self,
+        session: &str,
+        node: i64,
+        r: &str,
+    ) -> Result<(), CaptainError> {
         let _ = self
             .cdp
             .call(
                 "DOM.scrollIntoViewIfNeeded",
                 json!({ "backendNodeId": node }),
-                Some(&session),
+                Some(session),
             )
             .await;
-        if self.before_click(&session, node, r).await? {
+        if self.before_click(session, node, r).await? {
             return Ok(());
         }
-        let mut at = self.center(&session, node, r).await?;
-        self.mouse(&session, "mouseMoved", at).await?;
+        let mut at = self.center(session, node, r).await?;
+        self.mouse(session, "mouseMoved", at).await?;
         // Moving there can move it: a menu that was open under the mouse closes, and the press
         // landed beside the button (exploratory test 12/23).
         for _ in 0..5 {
-            let now = self.center(&session, node, r).await?;
+            let now = self.center(session, node, r).await?;
             if (now.0 - at.0).abs() < 1.0 && (now.1 - at.1).abs() < 1.0 {
                 break;
             }
             at = now;
-            self.mouse(&session, "mouseMoved", at).await?;
+            self.mouse(session, "mouseMoved", at).await?;
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        self.mouse(&session, "mousePressed", at).await?;
-        self.mouse(&session, "mouseReleased", at).await?;
-        self.settle(&session, Duration::from_millis(300)).await;
+        self.mouse(session, "mousePressed", at).await?;
+        self.mouse(session, "mouseReleased", at).await?;
+        self.settle(session, Duration::from_millis(300)).await;
         Ok(())
     }
 
@@ -275,6 +322,8 @@ impl Session {
             return Err(err(ErrorCode::Validation, format!("no key named {key}")));
         }
         let (session, _) = self.ready(id)?;
+        // OK is for what a click opens, not for what this key does meanwhile.
+        self.expect(id, None);
         self.key_with(&session, key, if shift { SHIFT } else { 0 })
             .await?;
         self.settle(&session, Duration::from_millis(300)).await;

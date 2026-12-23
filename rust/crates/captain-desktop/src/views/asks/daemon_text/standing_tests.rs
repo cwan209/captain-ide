@@ -304,3 +304,14 @@ fn the_daemon_still_writes_every_marker() {
         ),
     ]);
 }
+
+#[test]
+fn an_agent_that_could_not_go_on_says_why() {
+    let body = "Nothing is moving \"主任务\" (t_1): its agent ended without handing it over. It could not go on: the repository /r is not a git repository. Let it go on where it stopped (`capi run send r_1 --text \"…\"`), or verify it if the work is there (`capi task verify t_1`).\nAlso standing still in this tree: \"B\".";
+    let said = standing(body).unwrap();
+    assert_eq!(said.next, Next::Resume);
+    assert_eq!(
+        said.text,
+        "刚才没能让 agent 接着做：the repository /r 不是 git 仓库。\n解决后再点「接着做」。\n同一棵任务树里也停着：\"B\"。"
+    );
+}

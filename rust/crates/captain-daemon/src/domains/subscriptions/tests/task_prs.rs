@@ -248,3 +248,20 @@ async fn a_finished_tasks_pr_that_went_back_to_its_agent() {
         assert_eq!(h.open_asks().len(), left, "{kind}");
     }
 }
+
+/// `gh` could not open it, so the person did, after the task was done.
+#[tokio::test(start_paused = true)]
+async fn a_pr_opened_by_hand_for_a_finished_task_is_shown() {
+    let h = H::new().await;
+    let task = create(&h.store, json!({"title": "Login"}));
+    set_intent(&h.store, &task.id, captain_core::TaskIntent::Done);
+    let links = &h.watch.subscriptions.links;
+    let add = || links.attach(&task.id, KEY, URL, "its branch").unwrap();
+    assert!(add());
+    assert!(!add());
+    let shown = prs(&h, &task.id).await;
+    assert_eq!(shown["items"].as_array().unwrap().len(), 1);
+    assert_eq!(shown["items"][0]["key"], KEY);
+    // Shipping looks after it: a subscription would do so twice.
+    assert!(links.tasks_of(KEY).unwrap().is_empty());
+}

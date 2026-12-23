@@ -200,11 +200,17 @@ pub fn command_help(cmd: &Command) -> Result<String, CaptainError> {
         lines.push(String::new());
     }
     if cmd.spec.mutates {
-        lines.push(if captain_protocol::api::has_dry_run(&cmd.method) {
-            "Changes state: supports --dry-run and --idempotency-key.".into()
-        } else {
-            "Changes state: supports --idempotency-key (no --dry-run).".into()
-        });
+        let dry_run = captain_protocol::api::has_dry_run(&cmd.method);
+        let key = captain_protocol::api::takes_idempotency_key(&cmd.method);
+        lines.push(
+            match (dry_run, key) {
+                (true, true) => "Changes state: supports --dry-run and --idempotency-key.",
+                (true, false) => "Changes state: supports --dry-run (no --idempotency-key).",
+                (false, true) => "Changes state: supports --idempotency-key (no --dry-run).",
+                (false, false) => "Changes state: no --dry-run, no --idempotency-key.",
+            }
+            .into(),
+        );
     }
     if cmd.spec.destructive {
         lines.push("Destructive: requires --yes.".into());

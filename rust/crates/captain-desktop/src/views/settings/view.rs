@@ -14,6 +14,7 @@ use gpui_kit::{
 use super::file::{HIDDEN, Line};
 use super::{Row, Settings, config_path, ensure_file};
 use crate::app::nav::{self, Moved};
+use crate::app::permission;
 use crate::app::routes::Route;
 use crate::app::shell::{DarkMode, LargerText, LightMode, NormalText, SmallerText, SystemMode};
 use crate::ui::appearance::{self, Appearance};
@@ -91,6 +92,8 @@ impl SettingsPage {
     fn reload(&mut self, cx: &mut Context<Self>) {
         self.settings = Settings::load(&self.settings.path).with_editor_env(&Env::from_process());
         self.notice = None;
+        // Back from the system settings, maybe.
+        permission::look(cx);
         cx.notify();
     }
 
@@ -150,6 +153,32 @@ impl SettingsPage {
                     .child(div().flex_1().child(t!("文字大小", "Text size")))
                     .child(Self::text_size(cx)),
             )
+            .when(permission::is_denied(cx), |d| {
+                d.child(
+                    h_flex()
+                        .id("settings-notify-denied")
+                        .test_support()
+                        .aria_label(permission::words())
+                        .px_3()
+                        .py_2()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_color(Tone::NeedsYou.hsla(cx))
+                                .child(permission::words()),
+                        )
+                        .child(
+                            parts::secondary(
+                                "settings-notify-allow",
+                                t!("打开系统设置", "Open System Settings"),
+                                cx,
+                            )
+                            .on_click(|_, _, cx| cx.open_url(permission::SYSTEM_SETTINGS)),
+                        ),
+                )
+            })
     }
 
     /// Smaller, the size now (pressed: back to normal), larger. They send the menu's own actions,

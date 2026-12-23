@@ -5,7 +5,7 @@
 //
 // Needs a Chrome: CAPTAIN_BLACKBOX_CHROME, else Playwright's Chromium, else Google Chrome on PATH.
 // Rust daemon only: the TS daemon is frozen without the browser.
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
@@ -57,6 +57,10 @@ async function devServer(captainPort: () => number): Promise<{ server: Server; p
         const say = (t) => { document.getElementById('out').textContent = t; };
       </script>
       <button onclick="say('sure: ' + confirm('Really?'))">Ask</button>
+      <button onclick="say('twice: ' + confirm('One?') + ' ' + confirm('Two?'))">Twice</button>
+      <input type="file" id="hid" style="display: none" onchange="say('got ' + this.files[0].name)">
+      <button onclick="document.getElementById('hid').click()">Pick</button>
+      <input type="file" aria-label="Photo" onchange="say('photo ' + this.files[0].name)">
       <select aria-label="City" onchange="say('city ' + this.value)"><option>Oslo<option>Rome</select>
       <input aria-label="Day" type="date" onchange="say('day ' + this.value)">
       <button disabled>Later</button>
@@ -70,7 +74,8 @@ async function devServer(captainPort: () => number): Promise<{ server: Server; p
     if (req.url === '/parts') {
       res.end(`<title>Parts</title><style>
         .menu ul { display: none } .menu:hover ul { display: block; height: 80px }
-        input[type=checkbox] { display: none } tr { cursor: pointer }</style><script>
+        input[type=checkbox] { display: none }
+        .sr { position: absolute; left: 0; clip: rect(0 0 0 0); height: 1px; width: 1px } tr { cursor: pointer }</style><script>
         const say = (t) => { document.getElementById('out').textContent = 'said ' + t; };
       </script><p id="out"></p>
       <table><tr onclick="say('row')"><td>Order 7</td></tr></table>
@@ -78,9 +83,16 @@ async function devServer(captainPort: () => number): Promise<{ server: Server; p
       <div id="plain">Archive</div>
       <label><input type="checkbox" onchange="say('wifi ' + this.checked)">Wifi</label>
       <div contenteditable oninput="say(this.innerText)" style="height: 20px"></div>
+      <ul><li id="item">Milk<span id="cross">x</span></li></ul>
+      <div style="position:relative"><input id="s1" type="radio" name="s" class="sr"><label for="s1">1 star</label>
+        <input id="s2" type="radio" name="s" class="sr" onchange="say('2 stars')"><label for="s2">2 stars</label></div>
       <div class="menu"><button>Menu</button><ul><li>Sub</ul></div>
       <button onclick="say('below')">Below</button>
-      <script>document.getElementById('plain').addEventListener('click', () => say('plain'));</script>`);
+      <script>document.getElementById('plain').addEventListener('click', () => say('plain'));
+        for (const id of ['item', 'cross']) document.getElementById(id).addEventListener('click', (e) => {
+          e.stopPropagation();
+          say(id);
+        });</script>`);
       return;
     }
     if (req.url === '/sneaky') {
@@ -440,7 +452,11 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
       try {
         const w = await world({
           agents: { worker: 'captain-exec' },
-          env: { CAPTAIN_CHROME: CHROME ?? '', CAPTAIN_BROWSER_HEADED: '0' },
+          env: {
+            CAPTAIN_CHROME: CHROME ?? '',
+            CAPTAIN_BROWSER_HEADED: '0',
+            CAPTAIN_TEST_BROWSER_HOST_RULES: 'MAP blocked.test 127.0.0.1',
+          },
         });
         const { task } = await w.capJson<{ task: Task }>`task new ${'Web app'}`;
         const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
@@ -451,7 +467,7 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
         const b = opened.env.data?.tab.id ?? '';
         const page = async () =>
           (await sh<{ text: string }>(`browser snapshot ${b}`)).env.data?.text ?? '';
-        const act = async (verb: 'click' | 'type', name: string, rest = '') => {
+        const act = async (verb: 'click' | 'type' | 'upload', name: string, rest = '') => {
           const line = (await page()).split('\n').find((l) => l.includes(name)) ?? '';
           const ref = /ref=(e\d+)/.exec(line)?.[1] ?? `no ref for ${name}`;
           return (await sh(`browser ${verb} ${b} ${ref} ${rest}`)).env;
@@ -464,6 +480,43 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
         expect(Date.now() - began).toBeLessThan(15_000);
         const logs = await sh<{ entries: { text: string }[] }>(`browser console ${b} --since 0`);
         expect(JSON.stringify(logs.env.data)).toContain('Captain answered Cancel');
+
+        // OK to the one question a click opens, when asked; a second one is cancelled again.
+        const sure = await act('click', '"Ask"', '--dialog accept');
+        expect(sure.data).toMatchObject({ dialog: { kind: 'confirm', answer: 'accept' } });
+        expect(await page()).toContain('sure: true');
+        expect((await act('click', '"Ask"')).data).toMatchObject({ dialog: { answer: 'cancel' } });
+        expect(await page()).toContain('sure: false');
+        await act('click', '"Twice"', '--dialog accept');
+        expect(await page()).toContain('twice: true false');
+
+        // Files: into the field, or by the button that opens the picker; only the task's own.
+        writeFileSync(join(run.cwd, 'notes.txt'), 'n');
+        symlinkSync('/etc/hosts', join(run.cwd, 'hosts.txt'));
+        const pick = await act('click', '"Pick"');
+        expect(pick.error?.hint).toContain('browser upload');
+        expect(await act('upload', '"Pick"', '--files notes.txt')).toMatchObject({ ok: true });
+        expect(await page()).toContain('got notes.txt');
+        expect(await act('upload', '"Photo', '--files notes.txt')).toMatchObject({ ok: true });
+        expect(await page()).toContain('photo notes.txt');
+        for (const bad of ['hosts.txt', '../x', '/etc/hosts', 'none.txt'])
+          expect((await act('upload', '"Photo', `--files ${bad}`)).ok, bad).toBe(false);
+        expect(
+          (await act('upload', '"Photo', '--files notes.txt --files notes.txt')).error?.message,
+        ).toContain('only one file');
+        expect((await act('upload', '"Ask"', '--files notes.txt')).error?.message).toContain(
+          'did not ask for files',
+        );
+        // On a site that is not this machine's, both stay the person's.
+        await w.capJson`browser allow ${task.id} blocked.test`;
+        await sh(`browser goto ${b} http://blocked.test:${String(port)}/controls`);
+        for (const [verb, name, rest] of [
+          ['click', '"Ask"', '--dialog accept'],
+          ['upload', '"Photo', '--files notes.txt'],
+        ] as const)
+          expect((await act(verb, name, rest)).error?.message, verb).toContain('only on localhost');
+        expect((await act('click', '"Ask"')).data).toMatchObject({ dialog: { answer: 'cancel' } });
+        await sh(`browser goto ${b} ${site}/controls`);
 
         expect((await act('type', 'combobox "City"', '--text Rome')).ok).toBe(true);
         expect(await page()).toContain('city Rome');
@@ -514,7 +567,8 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
         const refOf = async (name: string) => {
           const all = await lines();
           const at = all.findIndex((l) => l.includes(name));
-          const line = [all[at], all[at - 1]].find((l) => l?.includes('ref=')) ?? '';
+          const line =
+            all.slice(Math.max(0, at - 2), at + 1).findLast((l) => l.includes('ref=')) ?? '';
           return /ref=(e\d+)/.exec(line)?.[1] ?? `no ref for ${name}`;
         };
         for (const [name, said] of [
@@ -522,7 +576,12 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
           ['More', 'open'],
           ['Archive', 'plain'],
           ['Wifi', 'wifi true'],
-          ['Menu', 'wifi true'],
+          // An item with a cross to remove it: both take a click.
+          ['"Milk"', 'item'],
+          ['"x"', 'cross'],
+          // The hidden radio lies under the first star's label.
+          ['radio "2 stars"', '2 stars'],
+          ['Menu', '2 stars'],
           // The open menu closes as the mouse leaves it, and this button moves up.
           ['Below', 'below'],
         ] as const) {

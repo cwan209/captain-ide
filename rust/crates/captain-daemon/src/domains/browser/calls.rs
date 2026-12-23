@@ -1,15 +1,17 @@
 //! The `browser.*` calls: what agents and the person do in a tab.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::{Value, json};
 
-use super::session::{Control, Session, TabInfo};
+use super::params::{ClickParams, DialogAnswer, UploadParams};
+use super::session::{Accept, Control, Session, TabInfo};
 use super::{
     Acted, AllowParams, Browser, ConsoleParams, FrameParams, GotoParams, InputParams, OpenParams,
-    PressParams, RefParams, ResizeParams, ShotParams, TabParams, TaskOpt, TaskReq, TypeParams, err,
-    guards, host_ask, is_agent, tab_out, taken_over,
+    PressParams, ResizeParams, ShotParams, TabParams, TaskOpt, TaskReq, TypeParams, err, guards,
+    host_ask, is_agent, tab_out, taken_over, uploads,
 };
 use crate::domain::Call;
 
@@ -142,12 +144,74 @@ impl Browser {
         serde_json::to_value(Acted { url, title }).unwrap_or(Value::Null)
     }
 
-    pub(super) async fn click(&self, p: RefParams, call: &Call) -> Result<Value, CaptainError> {
+    pub(super) async fn click(&self, p: ClickParams, call: &Call) -> Result<Value, CaptainError> {
         let s = self.tab_session(call, &p.tab).await?;
         self.agent_may_act(call, &s, &p.tab).await?;
-        s.click(&p.tab, &p.r).await?;
+        let accept = if p.dialog == Some(DialogAnswer::Accept) {
+            Self::on_this_machine(call, &s, &p.tab, "answer OK").await?;
+            Some(if is_agent(call) {
+                Accept::Local
+            } else {
+                Accept::Any
+            })
+        } else {
+            None
+        };
+        let asked = s.click(&p.tab, &p.r, accept, is_agent(call)).await?;
         let at = s.where_is(&p.tab).await?;
-        Ok(self.acted(call, &s, &p.tab, "click", at))
+        let mut out = self.acted(call, &s, &p.tab, "click", at);
+        if let Some(d) = asked {
+            let answer = if d.ok { "accept" } else { "cancel" };
+            out["dialog"] = json!({ "kind": d.kind, "answer": answer });
+        }
+        Ok(out)
+    }
+
+    /// OK to a question and files are for the app the agent works on: on a site it may merely use,
+    /// OK could delete something real, and a file would leave this machine.
+    async fn on_this_machine(
+        call: &Call,
+        s: &Session,
+        tab: &str,
+        what: &str,
+    ) -> Result<(), CaptainError> {
+        if !is_agent(call) || guards::is_local(&s.where_is(tab).await?.0) {
+            return Ok(());
+        }
+        Err(err(
+            ErrorCode::Forbidden,
+            format!("agents {what} only on localhost pages"),
+        )
+        .with_hint("ask the person to do this step in the browser window"))
+    }
+
+    pub(super) async fn upload(&self, p: UploadParams, call: &Call) -> Result<Value, CaptainError> {
+        let s = self.tab_session(call, &p.tab).await?;
+        self.agent_may_act(call, &s, &p.tab).await?;
+        Self::on_this_machine(call, &s, &p.tab, "choose files").await?;
+        let root = match &call.caller.run {
+            Some(run) if is_agent(call) && run.task_id.is_some() => {
+                let cwd = self.store.query(|c| c.run_get(&run.id))?.run.cwd;
+                Some(PathBuf::from(cwd))
+            }
+            _ if is_agent(call) => {
+                return Err(err(
+                    ErrorCode::Forbidden,
+                    "only an agent of a task may choose files",
+                ));
+            }
+            _ => None,
+        };
+        let to = s.uploads_dir();
+        let files = tokio::task::spawn_blocking(move || {
+            uploads::copy(root.as_deref(), &p.files, &to).map(|files| (files, p.tab, p.r))
+        })
+        .await
+        .map_err(|e| err(ErrorCode::Internal, e.to_string()))?;
+        let (files, tab, r) = files?;
+        s.upload(&tab, &r, &files, is_agent(call)).await?;
+        let at = s.where_is(&tab).await?;
+        Ok(self.acted(call, &s, &tab, "upload", at))
     }
 
     pub(super) async fn type_text(

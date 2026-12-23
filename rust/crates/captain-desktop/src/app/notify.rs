@@ -29,6 +29,7 @@ impl Notifier {
             if let Some(file) = cx.try_global::<super::closed::File>() {
                 file.write();
             }
+            super::permission::look(cx);
             // Told while the app was closed; from here on the app shows them.
             for tag in notes::told_while_closed(&now) {
                 cx.dismiss_system_notification(&tag).detach();

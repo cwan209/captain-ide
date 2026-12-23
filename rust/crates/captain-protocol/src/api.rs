@@ -11,7 +11,7 @@ use crate::error::{CaptainError, ErrorCode};
 use crate::version::PROTOCOL_VERSION;
 
 /// The snapshot `pnpm protocol:api` wrote for [`PROTOCOL_VERSION`]. Never edited by hand.
-pub const SNAPSHOT_JSON: &str = include_str!("../../../../packages/protocol/api/1.52.0.json");
+pub const SNAPSHOT_JSON: &str = include_str!("../../../../packages/protocol/api/1.53.0.json");
 
 /// Who is calling (TECH_DESIGN §10.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
@@ -355,4 +355,35 @@ pub fn has_dry_run(method: &str) -> bool {
         || ["task.", "ask.", "source.", "watch."]
             .iter()
             .any(|p| method.starts_with(p))
+}
+
+/// Whether a repeat of `method` with the same `idempotencyKey` answers with the first result. The
+/// core keeps the keys, so only its writes can. The rest act outside it (agents, git, files,
+/// connectors) and did the thing twice, with a key that promised otherwise.
+#[must_use]
+pub fn takes_idempotency_key(method: &str) -> bool {
+    if matches!(
+        method,
+        "task.openPr"
+            | "task.verify"
+            | "plan.check"
+            | "plan.checked"
+            | "plan.finding"
+            | "source.poll"
+    ) {
+        return false;
+    }
+    matches!(method, "trial.pick" | "trial.stop")
+        || [
+            "task.",
+            "ask.",
+            "plan.",
+            "comment.",
+            "wiki.",
+            "artifact.",
+            "source.",
+            "watch.",
+        ]
+        .iter()
+        .any(|p| method.starts_with(p))
 }
