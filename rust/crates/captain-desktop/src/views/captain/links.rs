@@ -113,7 +113,7 @@ impl Links {
 
     /// Asks the daemon for the tasks' pull requests again if there may be new ones.
     pub fn read_prs(&mut self, store: &Entity<Store>, cx: &mut Context<CaptainPanel>) {
-        let at = store.read(cx).data().news("artifact");
+        let at = store.read(cx).data().artifact_news();
         if self.prs_at == Some(at) {
             return;
         }
@@ -123,9 +123,14 @@ impl Links {
             .read(cx)
             .call("artifact.list", &params, &CallOptions::default(), cx);
         cx.spawn(async move |this, cx| {
-            // Without them only the numbers of those pull requests stay plain text.
-            let Ok(list) = task.await else { return };
+            let reply = task.await;
             let _ = this.update(cx, |this, cx| {
+                // Without them only the numbers of those pull requests stay plain text; asked
+                // again at the next news.
+                let Ok(list) = reply else {
+                    this.links().prs_at = None;
+                    return;
+                };
                 this.links().prs = parse::<Artifact>(&list)
                     .into_iter()
                     .map(|a| a.target)

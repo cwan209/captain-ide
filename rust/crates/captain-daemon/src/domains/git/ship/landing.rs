@@ -324,7 +324,7 @@ fn agent_note(task: &Task, role: RunRole, base: &str, problem: &Problem) -> Stri
         )
     };
     format!(
-        "[captain] Task {} \"{}\" was done and verified, but {what} The task is open again; resolving this is your job. {job} It is verified again and lands when it is done.\n\nAsk (`capi ask create`) only if the two sides truly contradict each other and you cannot tell which one is right.",
+        "[captain] Task {} \"{}\" was done, but {what} The task is open again; resolving this is your job. {job} It is verified again and lands when it is done.\n\nAsk (`capi ask create`) only if the two sides truly contradict each other and you cannot tell which one is right.",
         short_id(id),
         task.title
     )

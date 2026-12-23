@@ -47,6 +47,13 @@ fn usd(model: &str, replies: impl Iterator<Item = Tokens>) -> Option<f64> {
 }
 
 impl Report {
+    /// Model calls in the run's session so far; 0 without a log.
+    #[must_use]
+    pub fn replies(&self, run: &Run) -> i64 {
+        let n = self.steps_of(run).map_or(0, |s| s.len());
+        i64::try_from(n).unwrap_or(0)
+    }
+
     /// An estimate from the run's session log; `None` when there is no log or no known price.
     #[must_use]
     pub fn unbilled(&self, run: &Run) -> Option<f64> {

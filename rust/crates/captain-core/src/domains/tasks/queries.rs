@@ -404,6 +404,11 @@ impl Core {
                 root_id: None,
             },
         )?;
+        let approved = task.task.phase == TaskPhase::Approved;
+        let open: Vec<_> = open
+            .into_iter()
+            .filter(|t| !(approved && t.passed_over()))
+            .collect();
         if !open.is_empty() {
             let threads: Vec<String> = open
                 .iter()

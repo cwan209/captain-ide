@@ -1,0 +1,16 @@
+# A trial variant's worker that stops half-way and waits to be cut off; the session that carries on
+# finishes the work.
+- branch:
+    cases: []
+    default:
+      - sh: |
+          set -e
+          if [ ! -f half.txt ]; then
+            echo half > half.txt
+            sleep 300
+          fi
+          echo done > work.txt
+          git add -A
+          git -c user.name=fake -c user.email=fake@example.com commit -q -m "trial work"
+      - spend: 0.2
+      - stop: 'Committed.'

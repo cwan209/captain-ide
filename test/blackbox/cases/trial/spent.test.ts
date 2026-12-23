@@ -46,8 +46,12 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       const cost = shown.variants[0]?.costUsd ?? 0;
       expect(cost).toBeGreaterThan(0);
       expect(shown.spentUsd).toBeGreaterThan(0);
-      const { run } = await w.capJson<{ run: Run }>`run get ${shown.variants[0]?.run ?? ''}`;
-      expect(run).toMatchObject({ costUsd: cost, costIsEstimate: true });
+      // The part before the cut was never billed: an estimate, counted with what came after it.
+      const { items } = await w.capJson<{ items: Run[] }>`run list --task-id ${task.id}`;
+      const cut = items.find((r) => r.state === 'interrupted');
+      expect(cut?.costIsEstimate).toBe(true);
+      expect(cut?.costUsd).toBeGreaterThan(0);
+      expect(cost).toBeGreaterThanOrEqual(cut?.costUsd ?? Infinity);
       const spent = await today(w);
       expect(spent).toBe(shown.spentUsd);
 

@@ -337,9 +337,11 @@ pub(crate) fn resolve_id(conn: &Connection, kind: IdKind, r: &str) -> Result<Str
 }
 
 fn bad_ref(kind: IdKind, r: &str) -> CaptainError {
+    let name = kind.name();
+    let a = if name.starts_with('a') { "an" } else { "a" };
     err(
         captain_protocol::ErrorCode::Validation,
-        format!("\"{r}\" is not a {} id", kind.name()),
+        format!("\"{r}\" is not {a} {name} id"),
     )
     .hint(format!("expected {}_…", kind.prefix()))
 }

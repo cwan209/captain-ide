@@ -13,7 +13,7 @@ use super::{empty_text, message};
 use crate::app::nav;
 use crate::app::routes::Route;
 use crate::t;
-use crate::ui::draft::{self, Draft, Writing};
+use crate::ui::draft::{self, Draft, Saved, Writing};
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::ui::typing::sends;
@@ -108,8 +108,8 @@ impl NewTaskPage {
             },
         );
         let images = images(cx);
-        let written = draft::load(Writing::NewTask, cx);
-        let written = images.update(cx, |t, cx| t.reopen(&written, cx));
+        let left = draft::load(Writing::NewTask, cx);
+        let written = images.update(cx, |t, cx| t.reopen(&left.text, cx));
         if !written.is_empty() {
             description.update(cx, |s, cx| {
                 let end = written.len();
@@ -129,7 +129,7 @@ impl NewTaskPage {
             description,
             draft: Draft::new(Writing::NewTask),
             images,
-            plan: true,
+            plan: !left.no_plan,
             refused: None,
             _subs: [sub, back, kept, pictures, back_online],
         }
@@ -139,7 +139,11 @@ impl NewTaskPage {
     fn keep_draft(&mut self, cx: &mut Context<Self>) {
         let words = self.description.read(cx).value();
         let whole = self.images.read(cx).message(&words);
-        self.draft.keep(whole, cx);
+        let now = Saved {
+            text: whole,
+            no_plan: !self.plan,
+        };
+        self.draft.keep(now, cx);
     }
 
     /// Hands the words to Captain and shows its chat, where the answer comes.
@@ -223,6 +227,7 @@ impl Render for NewTaskPage {
                             .checked(self.plan)
                             .on_click(cx.listener(|this, on: &bool, _, cx| {
                                 this.plan = *on;
+                                this.keep_draft(cx);
                                 cx.notify();
                             })),
                     )

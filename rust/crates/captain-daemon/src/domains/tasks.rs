@@ -36,6 +36,7 @@ pub struct Tasks {
     limits: Arc<Limiter>,
     sub: Mutex<Option<Subscription>>,
     asked: new_tree::Asked,
+    untold: reworded::Untold,
 }
 
 #[derive(Debug, Deserialize)]
@@ -118,6 +119,7 @@ impl Tasks {
             limits,
             sub: Mutex::new(None),
             asked: new_tree::Asked::default(),
+            untold: reworded::Untold::default(),
         })
     }
 
@@ -184,6 +186,7 @@ impl Tasks {
 
     /// Bus listener, under the store lock: picks the person's answers and handles them after.
     fn on_committed(self: &Arc<Self>, batch: &Committed) {
+        self.on_reworded(batch);
         let ids: Vec<String> = batch
             .0
             .iter()
@@ -782,6 +785,7 @@ pub mod input;
 mod moves;
 mod new_tree;
 mod repo_outside;
+mod reworded;
 mod title_length;
 mod tree;
 

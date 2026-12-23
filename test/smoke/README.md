@@ -19,11 +19,10 @@ node test/smoke/run.ts --cli              # quick: capi only, daemon in the fore
 node test/smoke/run.ts                    # the desktop app: this checkout's build, throwaway key
 node test/smoke/run.ts --desktop --cli    # both, what the nightly runs
 node test/smoke/run.ts --launchd          # …with the daemon registered under launchd (one such run at a time)
-node test/smoke/run.ts --impl ts --cli    # the frozen v1 (TS) build instead
 node test/smoke/run.ts --release v0.2.0   # the real install.sh and signed tarball of a release
 ```
 
-Options: `--impl` (`rust`, or `ts` for v1), `--launchd`, `--captain-model` (default `haiku`),
+Options: `--launchd`, `--captain-model` (default `haiku`),
 `--worker-model` (`haiku`), `--verifier-model` (`haiku`), `--root` (`~/.captain-runs`), `--keep`
 (leave the install running to poke at it), `--no-verify`, `--report-issue` (send the result
 to the `smoke-test` GitHub issue).
