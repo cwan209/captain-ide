@@ -51,6 +51,27 @@ fn start_or_stop_by_live_run_and_reopen_when_closed() {
 }
 
 #[test]
+fn a_tree_is_started_with_a_leader_and_a_paused_one_goes_on() {
+    let mut d = tree();
+    let calls = |d: &Data, id: &str| match action(d, get(d, id), Item::Start) {
+        Action::Calls(c) => c.into_iter().map(|c| (c.method, c.params)).collect(),
+        _ => Vec::new(),
+    };
+    let role = |v: &serde_json::Value| v["role"].clone();
+    assert_eq!(role(&calls(&d, "t_1")[0].1), "leader");
+    assert!(role(&calls(&d, "t_3")[0].1).is_null());
+    d.nodes[0].intent = "blocked".into();
+    let got = calls(&d, "t_1");
+    assert_eq!(got[0].0, "task.update");
+    assert_eq!(got[0].1["patch"]["intent"], "todo");
+    // Between the two: its subtasks do the work, and it has no leader of its own.
+    assert_eq!(by_key(&d, get(&d, "t_2"), 's'), None);
+    assert_eq!(by_key(&d, get(&d, "t_2"), 'r'), None);
+    d.nodes[2].intent = "done".into();
+    assert_eq!(by_key(&d, get(&d, "t_2"), 's'), Some(Item::Start));
+}
+
+#[test]
 fn a_draft_hides_what_needs_an_approved_plan() {
     let mut d = tree();
     d.nodes[3].phase = "draft".into();
