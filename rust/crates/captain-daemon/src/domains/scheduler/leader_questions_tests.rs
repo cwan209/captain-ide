@@ -174,6 +174,33 @@ async fn a_question_closed_unanswered_is_the_leaders_to_settle() {
     assert!(told[0].contains("Which database?") && told[0].contains("do not ask it again"));
 }
 
+/// Its worker had asked the person the same five seconds before (real Claude, 12/23).
+#[tokio::test]
+async fn a_leader_takes_its_own_question_back_and_nobody_elses() {
+    let h = Harness::new(true).await;
+    let (leader, root) = planning(&h).await;
+    let ask = json!({"body": "Which phone number?", "taskId": root, "routeTo": "user"});
+    let own = h
+        .call_as(&leader, "ask.create", ask.clone(), CallOptions::default())
+        .await
+        .unwrap()["ask"]["id"]
+        .clone();
+    let persons = h.ok("ask.create", ask).await["ask"]["id"].clone();
+    let dismiss = |id: &serde_json::Value| {
+        h.call_as(
+            &leader,
+            "ask.dismiss",
+            json!({"id": id, "reason": "asked twice"}),
+            CallOptions::default(),
+        )
+    };
+    assert_eq!(dismiss(&own).await.unwrap()["ask"]["state"], "dismissed");
+    assert!(dismiss(&persons).await.is_err());
+    settle().await;
+    // It took the question back itself: nothing tells it to settle it.
+    assert!(sent(&h).is_empty());
+}
+
 #[test]
 fn approving_the_plan_is_not_a_second_question() {
     assert!(asks_beyond_approval(PLAN_AND_QUESTIONS));

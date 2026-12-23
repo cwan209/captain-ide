@@ -150,6 +150,11 @@ impl ScopeLookup for Store {
     fn route_of_ask(&self, ask_ref: &str) -> Result<String, CaptainError> {
         self.query(|c| c.scope_route_of_ask(ask_ref))
     }
+    fn run_that_asked(&self, ask_ref: &str) -> Result<Option<String>, CaptainError> {
+        let ask = self.query(|c| c.ask_get(ask_ref))?.ask;
+        let run = ask.author.strip_prefix("run:").map(str::to_owned);
+        Ok(run.filter(|_| ask.kind == captain_core::AskKind::Question))
+    }
     fn task_of_watch(&self, watch_ref: &str) -> Result<Option<String>, CaptainError> {
         self.query(|c| c.scope_task_of_watch(watch_ref))
     }

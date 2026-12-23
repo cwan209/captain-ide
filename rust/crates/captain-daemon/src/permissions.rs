@@ -1,7 +1,8 @@
 //! The protocol's declarative permission rule for one call (TECH_DESIGN §10.4).
 //! - `own_task`: every task the call names is the caller's own task.
 //! - `subtree`: every task the call names is the caller's task or below it.
-//! - `routed_to_me`: the ask the call names is routed to the caller.
+//! - `routed_to_me`: the ask the call names is routed to the caller, or, to take it back, is a
+//!   question the caller asked.
 //!
 //! `token`: an external caller's token allows writes, in its subtree (§22.3).
 
@@ -26,6 +27,10 @@ pub trait ScopeLookup: Send + Sync {
     fn task_of_run(&self, run_ref: &str) -> Result<Option<String>, CaptainError>;
     /// `captain` or `leader:<run id>`.
     fn route_of_ask(&self, ask_ref: &str) -> Result<String, CaptainError>;
+    /// The run that asked this question; `None` for any other kind of ask.
+    fn run_that_asked(&self, _ask_ref: &str) -> Result<Option<String>, CaptainError> {
+        Ok(None)
+    }
     /// `None`: a global subscription.
     fn task_of_watch(&self, watch_ref: &str) -> Result<Option<String>, CaptainError>;
     /// `None`: the thread's task was deleted.
@@ -158,6 +163,14 @@ pub fn authorize(
             let Some(Value::String(ask)) = p.get("id") else {
                 return Err(forbidden(format!("{method}: names no ask")));
             };
+            // A leader saw its worker had just asked the person the same, and could not take its
+            // own card back (real Claude, 12/23).
+            if method == "ask.dismiss"
+                && let Some(run) = &caller.run
+                && lookup.run_that_asked(ask)?.as_ref() == Some(&run.id)
+            {
+                return Ok(());
+            }
             let route = lookup.route_of_ask(ask)?;
             let me = if caller.kind == Role::Captain {
                 "captain".to_owned()
