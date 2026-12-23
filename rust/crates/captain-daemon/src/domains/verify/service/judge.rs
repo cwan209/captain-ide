@@ -11,7 +11,7 @@ use captain_core::{
     AskKind, CreateAskParams, Run, RunRole, RunState, Task, TaskIntent, Verdict, VerdictResult,
     VerdictStage,
 };
-use captain_protocol::CaptainError;
+use captain_protocol::{AskReason, CaptainError};
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -24,7 +24,18 @@ fn score_of(v: &Verdict) -> Option<String> {
 
 impl Verify {
     pub(super) fn stuck(&self, task_id: &str, body: String) -> Result<(), CaptainError> {
+        self.stuck_for(task_id, None, body)
+    }
+
+    /// `reason`: for a card the daemon has to find again.
+    pub(super) fn stuck_for(
+        &self,
+        task_id: &str,
+        reason: Option<AskReason>,
+        body: String,
+    ) -> Result<(), CaptainError> {
         let p = CreateAskParams {
+            reason,
             body,
             task_id: Some(task_id.to_owned()),
             kind: Some(AskKind::Stuck),

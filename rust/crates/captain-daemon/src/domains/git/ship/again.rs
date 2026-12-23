@@ -73,21 +73,23 @@ pub(in crate::domains::git) async fn delivered(
 }
 
 async fn newest_pr(branch: &str, gh: &GhOptions<'_>) -> Option<Pr> {
+    newest(all_prs(branch, gh).await)
+}
+
+/// None when gh does not answer.
+async fn all_prs(branch: &str, gh: &GhOptions<'_>) -> Vec<Pr> {
     let fields = "number,url,state,headRefOid,baseRefName,mergeCommit,isCrossRepository";
     let args = [
         "pr", "list", "--head", branch, "--state", "all", "--json", fields, "--limit", "50",
     ];
     let found = Box::pin(run_gh(&args, gh)).await;
     if found.code != 0 {
-        return None;
+        return Vec::new();
     }
-    match serde_json::from_str(&found.stdout) {
-        Ok(prs) => newest(prs),
-        Err(e) => {
-            tracing::warn!(branch, error = %e, "gh pr list answered something else");
-            None
-        }
-    }
+    serde_json::from_str(&found.stdout).unwrap_or_else(|e| {
+        tracing::warn!(branch, error = %e, "gh pr list answered something else");
+        Vec::new()
+    })
 }
 
 impl ShipTrees {
@@ -185,10 +187,12 @@ impl ShipTrees {
         Ok(Box::pin(git(repo_p, &inside, &opts)).await.code == 0)
     }
 
-    /// The last commit of `branch` that its newest PR brought into the base, if it was merged.
-    pub(super) async fn merged_head(&self, repo_p: &Path, branch: &str) -> Option<String> {
-        let last = self.last_pr(repo_p, branch).await?;
-        (last.state == "MERGED").then_some(last.head_ref_oid)
+    /// The newest merged PR of `branch`, also when it has a newer one that is open: that one is
+    /// about the work since.
+    pub(super) async fn merged_pr(&self, repo_p: &Path, branch: &str) -> Option<Pr> {
+        let mut prs = all_prs(branch, &self.gh(repo_p)).await;
+        prs.retain(|p| p.state == "MERGED");
+        newest(prs)
     }
 
     pub(super) async fn last_pr(&self, repo_p: &Path, branch: &str) -> Option<Pr> {

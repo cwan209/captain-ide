@@ -18,7 +18,7 @@ git ls-files '*.rs' | while read -r f; do
 done >"$tmp"
 
 if [ "${1:-}" = "--update" ]; then
-  awk -v limit="$LIMIT" 'NR == FNR { max[$1] = $2; next } $1 > limit {
+  awk -v limit="$LIMIT" 'FILENAME == ARGV[1] { max[$1] = $2; next } $1 > limit {
       if (!($2 in max)) { print "file-size: " $2 " has " $1 " lines; split it before it lands" > "/dev/stderr"; bad = 1; next }
       print $2, ($1 < max[$2] ? $1 : max[$2])
     } END { exit bad }' "$LIST" "$tmp" | sort >"$LIST.new"
@@ -30,7 +30,7 @@ awk -v limit="$LIMIT" -v changed="${CHANGED_FILES:-}" '
   BEGIN { while (changed != "" && (getline f < changed) > 0) mine[f] = 1
           all = changed == "" || ("rust/file-size-allowlist.txt" in mine) }
   function fail(f) { if (all || ("rust/" f) in mine) bad = 1; else print "  (not changed by this PR, so it passes)" }
-  NR == FNR { max[$1] = $2; next }
+  FILENAME == ARGV[1] { max[$1] = $2; next }
   $1 > limit && !($2 in max) {
     print "file-size: " $2 " has " $1 " lines (limit " limit "). Split it by concern into " $2 "/ child modules, in its own PR."
     fail($2)

@@ -6,11 +6,10 @@
 //! them; one task works through the queue in order.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
-use captain_adapters::{PermissionMode, RunPolicy};
 use captain_core::domains::asks::DismissParams;
 use captain_core::{
     AddMessageParams, CaptainHistoryParams, CaptainMessage, CaptainMessageKind, Origin, Page, Run,
@@ -27,6 +26,7 @@ mod crashed;
 mod digest_note;
 mod launch;
 mod made;
+mod policy;
 mod raw;
 mod recall;
 mod structure;
@@ -34,6 +34,10 @@ mod style_note;
 mod trust_ask;
 mod unanswered;
 mod upkeep;
+
+pub use policy::{captain_policy, drafts_dir};
+
+use policy::{drafts_pointer, with_drafts};
 
 use changes::{actor_label, creator_label};
 
@@ -43,79 +47,10 @@ use super::prompt_rev::{captain_prompt, prompt_hash, read_seen, update_note, wri
 use crate::bus::Subscription;
 use crate::config::DaemonConfig;
 use crate::domains::runs::Runs;
-use crate::domains::runs::policy::DANGEROUS_BASH;
 use crate::events::{Committed, PublishedEvent};
-use crate::run_control::{AgentEventMsg, SendOutcome, git_writes};
+use crate::run_control::{AgentEventMsg, SendOutcome};
 use crate::runtime::Runtime;
 use crate::store::Store;
-
-/// "Coordinate, don't implement" as a guard against mistakes (§11): only read tools exist, and
-/// Bash runs without asking only for `capi` and a few read-only commands. dontAsk refuses the rest
-/// instead of showing a dialog nobody would see. Its workspace and git directory are read-only,
-/// and git writes, PR changes and the dangerous list are refused: code and PRs are a worker's.
-#[must_use]
-pub fn captain_policy() -> RunPolicy {
-    let mut deny: Vec<String> = DANGEROUS_BASH.iter().map(|s| (*s).to_owned()).collect();
-    deny.extend(git_writes());
-    deny.extend(
-        [
-            "create", "edit", "ready", "close", "reopen", "comment", "review",
-        ]
-        .iter()
-        .map(|c| format!("Bash(gh pr {c}*)")),
-    );
-    RunPolicy {
-        allowed_tools: Some(owned(&["Bash", "Read", "Grep", "Glob"])),
-        allow_rules: Some(owned(&[
-            "Read",
-            "Grep",
-            "Glob",
-            "Bash(capi:*)",
-            "Bash(git status:*)",
-            "Bash(git log:*)",
-            "Bash(ls:*)",
-        ])),
-        deny_rules: Some(deny),
-        permission_mode: Some(PermissionMode::DontAsk),
-        read_only_cwd: Some(true),
-        no_user_mcp: Some(true),
-        ..RunPolicy::default()
-    }
-}
-
-fn owned(xs: &[&str]) -> Vec<String> {
-    xs.iter().map(|s| (*s).to_owned()).collect()
-}
-
-/// Where Captain may write: drafts of long text (plan prose, comments) that capi reads from a file.
-#[must_use]
-pub fn drafts_dir(home: &Path) -> PathBuf {
-    home.join("captain").join("drafts")
-}
-
-/// Plan prose holds code fences and `$`, which dontAsk refuses in any Bash command line (Mac mini
-/// 12/17), so Captain may use the Write tool in its drafts directory only. The allow rules are
-/// enough under dontAsk; under auto, edits in the workspace need no approval, so a hook refuses
-/// every write outside the drafts.
-fn with_drafts(mut p: RunPolicy, dir: &Path) -> RunPolicy {
-    p.writes_only_in = Some(dir.display().to_string());
-    if let Some(t) = p.allowed_tools.as_mut() {
-        t.push("Write".to_owned());
-    }
-    if let Some(r) = p.allow_rules.as_mut() {
-        let d = dir.display();
-        r.push(format!("Write(/{d}/**)"));
-        r.push(format!("Edit(/{d}/**)"));
-    }
-    p
-}
-
-fn drafts_pointer(dir: &Path) -> String {
-    format!(
-        "For long text (plan prose, a long comment reply), write a file in {} with the Write tool (the only place you may write) and pass it with --prose-file / --body-file; never put code fences or $ in a Bash command line.",
-        dir.display()
-    )
-}
 
 /// Haiku Captain wrote 5 of 7 notes between commands in English to a person writing Chinese, with
 /// the rule in its system prompt (Mac mini 12/17, #201). The person's own message carries it again.
@@ -729,42 +664,4 @@ impl crate::run_control::CaptainInbox for Captain {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::launch::resume_brief;
-    use super::upkeep::hours;
-    use super::*;
-
-    #[test]
-    fn language_nudge_needs_two_han_characters() {
-        assert!(language_nudge("hello").is_none());
-        assert!(language_nudge("a 中 b").is_none());
-        assert!(language_nudge("你好").is_some());
-    }
-
-    #[test]
-    fn captain_policy_refuses_writes() {
-        let p = captain_policy();
-        let deny = p.deny_rules.unwrap_or_default();
-        assert!(deny.iter().any(|r| r == "Bash(gh pr create*)"));
-        assert!(deny.iter().any(|r| r.starts_with("Bash(git commit")));
-        let p = with_drafts(captain_policy(), Path::new("/h/captain/drafts"));
-        assert!(
-            p.allow_rules
-                .unwrap_or_default()
-                .contains(&"Write(//h/captain/drafts/**)".to_owned())
-        );
-        assert_eq!(p.writes_only_in.as_deref(), Some("/h/captain/drafts"));
-    }
-
-    #[test]
-    fn labels_and_hours() {
-        assert_eq!(
-            actor_label("run:r_0123456789abcdef0123456789abcdef"),
-            "run r_89abcdef"
-        );
-        assert_eq!(creator_label("user"), "the person, by hand");
-        assert_eq!(hours(72 * 3_600_000), "72 h");
-        assert_eq!(hours(1500), "2 s");
-        assert_eq!(resume_brief(&[]), "");
-    }
-}
+mod tests;

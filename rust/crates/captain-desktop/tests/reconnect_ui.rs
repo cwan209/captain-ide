@@ -192,3 +192,20 @@ fn a_send_refused_offline_stops_saying_so_once_connected(cx: &mut TestAppContext
     restart(&app, cx, |_, _| Ok(json!({})));
     app.window(cx, |w, _| assert!(w.try_find("captain-notice").is_none()));
 }
+
+/// A daemon that stood still for 20 s looked as if nothing had happened (exploration, 12/23).
+#[gpui_kit::test]
+fn a_daemon_that_does_not_answer_is_said_in_the_title_bar(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    let said = |cx: &mut TestAppContext| {
+        app.window(cx, |w, _| {
+            w.try_find("connection")
+                .map(|e| e.label().unwrap_or_default().to_owned())
+        })
+    };
+    assert_eq!(said(cx), None);
+    cx.update(|cx| app.store.update(cx, |s, cx| s.set_silent(true, cx)));
+    assert_eq!(said(cx).as_deref(), Some("Captain 后台没有回应"));
+    cx.update(|cx| app.store.update(cx, |s, cx| s.set_silent(false, cx)));
+    assert_eq!(said(cx), None);
+}

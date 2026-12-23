@@ -6,12 +6,13 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use captain_client::settings::{Problem, problems};
-use captain_protocol::{Id, IdKind};
+use captain_protocol::{CaptainError, Id, IdKind};
 use serde::Serialize;
 use serde_json::Value;
 
 use super::Env;
 use super::doctor::Deps;
+use super::job::other_home;
 use super::launchd::plist_env_value;
 use super::layout::CLI_NAME;
 
@@ -277,6 +278,30 @@ pub(super) fn gh_check(gh: Option<&PathBuf>, d: &Deps<'_>) -> Check {
     .fix("gh auth login")
 }
 
+/// The `LaunchAgent` under our label starts another Captain home: `capi daemon install` refuses, so
+/// it is no advice here.
+pub(super) fn label_taken_check(home: &Path, label: &str, plist: &str) -> Option<Check> {
+    let other = other_home(home, "", plist)?;
+    let summary = format!("{label} is the daemon of {}", other.display());
+    Some(Check::new("launchd", CheckStatus::Warn, summary).fix(format!(
+        "launchd tells homes apart by the name of their folder: give this one another name, or run its daemon in a terminal: {CLI_NAME} daemon run"
+    )))
+}
+
+/// The daemon says it may not read the workspace. This terminal may still read it: macOS gives each
+/// program its own permission.
+pub(super) fn workspace_closed(d: &Deps<'_>) -> Option<Check> {
+    closed_check(&(d.probe)().then(|| (d.repos)().err())??)
+}
+
+fn closed_check(e: &CaptainError) -> Option<Check> {
+    let said = &e.body.message;
+    said.starts_with("Captain may not read ").then(|| {
+        Check::new("workspace", CheckStatus::Fail, said.clone())
+            .fix(e.body.hint.clone().unwrap_or_default())
+    })
+}
+
 /// The workspace a running daemon has. One started by hand got it from that shell, which neither
 /// this one's environment nor a `LaunchAgent` shows.
 pub(super) fn daemon_workspace(d: &Deps<'_>) -> Option<String> {
@@ -339,7 +364,8 @@ pub fn workspace_check(ws: Option<&str>, macos: bool) -> Check {
 /// (Luke 12/21). Claude also takes a trusted parent directory as trust for what is under it.
 #[must_use]
 pub fn workspace_trust_check(claude_json: &Path, ws: Option<&str>) -> Option<Check> {
-    let ws = ws.filter(|w| !w.is_empty() && Path::new(w).is_dir())?;
+    // `/` is no workspace (`workspace_check` says so): trusting the whole disk is no advice.
+    let ws = ws.filter(|w| !w.is_empty() && *w != "/" && Path::new(w).is_dir())?;
     let projects = std::fs::read(claude_json)
         .ok()
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
@@ -722,5 +748,25 @@ mod tests {
         // Not installed under launchd: the daemon has the environment it was started in.
         assert!(proxy_check(&env, "").is_none());
         assert!(proxy_check(&Env::from_pairs([("HOME", "/h")]), "<plist>").is_none());
+    }
+
+    #[test]
+    fn a_label_of_another_home_does_not_advise_installing() {
+        let plist = "<key>CAPTAIN_HOME</key><string>/a/data</string>";
+        let c = label_taken_check(Path::new("/b/data"), "x.data", plist).unwrap();
+        assert_eq!(c.summary, "x.data is the daemon of /a/data");
+        assert!(!c.fix.unwrap().contains("daemon install"));
+        assert!(label_taken_check(Path::new("/a/data"), "x.data", plist).is_none());
+    }
+
+    #[test]
+    fn a_workspace_the_daemon_may_not_read_fails() {
+        let e = |said: &str| {
+            CaptainError::new(captain_protocol::ErrorCode::Internal, said).with_hint("allow it")
+        };
+        let c = closed_check(&e("Captain may not read /u/Documents/code")).unwrap();
+        assert_eq!(c.status, CheckStatus::Fail);
+        assert_eq!(c.fix.as_deref(), Some("allow it"));
+        assert!(closed_check(&e("the daemon is not running")).is_none());
     }
 }

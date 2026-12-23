@@ -94,6 +94,19 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     const heads = execFileSync('git', ['ls-remote', '--heads', w.remote], { encoding: 'utf8' });
     expect(heads).not.toContain(root.id);
 
+    // Cancelling A would leave its commits in C's PR (exploratory MR31): said, with the way out.
+    const cancelling = async (t: Task) => {
+      const v = String((await w.capJson<{ task: Task }>`task get ${t.id}`).task.version);
+      const args = ['task', 'set', t.id, '--intent', 'cancelled', '--expect-version', v];
+      const out = await w.capArgv([...args, '--dry-run', '--json']);
+      return (JSON.parse(out.stdout) as { data: { stillShips?: { taskId: string; undo: string } } })
+        .data.stillShips;
+    };
+    const left = await cancelling(a);
+    expect(left?.taskId).toBe(c.id);
+    expect(left?.undo).toContain(`push origin captain/${c.id}`);
+    expect(await cancelling(b)).toBeUndefined();
+
     // A's PR is squashed into main: C's PR gets main merged in and goes against it.
     const hub = join(w.home, '..', 'hub');
     const git = (...args: string[]) =>
@@ -124,6 +137,7 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     await until('the stacked PR to follow', async () =>
       (await notes(w, c.id)).some((x) => x.includes('The PR below was merged')),
     );
+    expect(await cancelling(a)).toBeUndefined();
     const edits = (w.github?.calls() ?? []).filter((x) => x[2] === 'PATCH');
     expect(edits).toHaveLength(1);
     expect(edits[0]?.[3]).toBe(`repos/acme/app/pulls/${n(c)}`);

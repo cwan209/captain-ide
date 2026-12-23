@@ -213,6 +213,9 @@ impl Core {
             "PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 2000;",
         )
         .or_internal()?;
+        // A transaction that begins by reading may not wait when it comes to writing: SQLite answers
+        // "database is locked" at once, whatever the timeout. Commands therefore begin as writers.
+        conn.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
         let migrations = opts.migrations.unwrap_or(MIGRATIONS);
         let from = schema_version(&conn)?;
         let latest = migrations.last().map_or(0, |m| m.version);

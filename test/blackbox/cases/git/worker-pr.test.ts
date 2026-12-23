@@ -51,11 +51,17 @@ describe.skipIf(!realDaemonAvailable())('a worker opens its PR', { timeout: 120_
     expect(creates[0]).toEqual(
       expect.arrayContaining(['--draft', '--head', branch, '--base', 'main', 'Say hi']),
     );
-    // The second call reworded it; Captain, shipping the task, left the worker's words alone.
-    const edits = (w.github?.calls() ?? []).filter((a) => a[2] === 'PATCH');
-    expect(edits).toHaveLength(1);
-    expect(edits[0]).toContain('title=Say hi twice');
-    expect(edits[0]?.find((a) => a.startsWith('body='))).toMatch(/^body=Adds two lines\n/);
+    // The second call reworded it; Captain, shipping the task, left the worker's words alone and
+    // put what the check found below them.
+    const edits = () => (w.github?.calls() ?? []).filter((a) => a[2] === 'PATCH');
+    await until('the check to be added', () => Promise.resolve(edits().length === 2));
+    const [reworded = [], checked = []] = edits();
+    expect(checked).toContain('title=Say hi twice');
+    expect(checked.find((a) => a.startsWith('body='))).toMatch(
+      /^body=Adds two lines\n[^]*\n## Verification\n/,
+    );
+    expect(reworded).toContain('title=Say hi twice');
+    expect(reworded.find((a) => a.startsWith('body='))).toMatch(/^body=Adds two lines\n/);
     const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
     expect(git('-C', w.remote, 'log', '--format=%s', `main..${branch}`)).toBe('two\none');
 
