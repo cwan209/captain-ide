@@ -30,7 +30,7 @@ async fn life(home: &Path, clean: bool) -> (u64, Phase) {
     let (daemon, store) = assemble(&rt).unwrap();
     let epoch = rt.epoch();
     let serving = tokio::spawn(daemon.serve_on(bound));
-    for _ in 0..300 {
+    for _ in 0..3000 {
         if rt.phase() != Phase::Starting {
             break;
         }

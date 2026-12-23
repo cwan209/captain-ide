@@ -319,6 +319,8 @@ jobs:
       - run: scripts/file-size.sh
         env:
           BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+      # Nothing outside captain-adapters may lean on one agent program (scripts/agent-neutral.sh).
+      - run: scripts/agent-neutral.sh
       # On a PR, only the crates it changed and every crate depending on them; anything the script
       # cannot place in one crate means the whole workspace (.github/scripts/rust-scope.py).
       - id: scope
