@@ -131,6 +131,13 @@ impl PrStrip {
                 }
                 let next = prs::read(&v);
                 if this.prs != next {
+                    let whys = |p: &prs::Prs| -> Vec<Option<String>> {
+                        p.items.iter().map(|p| p.source_error.clone()).collect()
+                    };
+                    // The daemon has read again since: what it says is newer than our own try.
+                    if whys(&this.prs) != whys(&next) {
+                        this.look.failed = None;
+                    }
                     this.prs = next;
                     cx.notify();
                 }
