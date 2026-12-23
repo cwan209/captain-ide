@@ -507,13 +507,15 @@ pub fn assemble(rt: &Arc<Runtime>) -> Result<(Daemon, Arc<Store>), CaptainError>
     )?;
     daemon.add(Arc::clone(&runs) as Arc<dyn Domain>);
     // After runs: it resumes Captain once runs are reconciled, and stops before runs stop.
-    daemon.add(crate::domains::captain::CaptainDomain::build(
+    let captain = crate::domains::captain::CaptainDomain::build(
         rt,
         &store,
         &runs,
         crate::domains::captain::CaptainOptions::from_config(&rt.config),
         safe_mode,
-    ));
+    );
+    captain.captain.plug_worktrees(&tasks.worktrees);
+    daemon.add(captain);
     daemon.add(crate::domains::events::Events::new(
         Arc::clone(rt),
         Arc::clone(&store),
