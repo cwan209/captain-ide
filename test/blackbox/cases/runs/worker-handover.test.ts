@@ -4,7 +4,7 @@
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -76,118 +76,109 @@ describe.skipIf(!realDaemonAvailable())('worker handover', { timeout: 90_000 }, 
 
   // Desktop dogfood #594: a 直接跑 task's worker logged its result and sat idle for good. Only a
   // worker the person talks to in its terminal is left alone (unit-tested in the scheduler).
-  test.skipIf(IMPL !== 'rust')(
-    "a main task's worker nobody spoke to that stops quietly is reminded, then the person asked",
-    async () => {
-      const w = await world({
-        agents: { worker: 'says-done', verifier: 'verify-pass' },
-        env: { CAPTAIN_WORKER_HANDOVER: '1' },
-      });
-      const { task } = await w.capJson<{ task: Task }>`task new ${'Count lines'} --brief ${'b'}`;
-      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
-      await until('the reminder', () =>
-        Promise.resolve(inputsOf(w, run.id).some((t) => t.includes('is still todo'))),
+  test("a main task's worker nobody spoke to that stops quietly is reminded, then the person asked", async () => {
+    const w = await world({
+      agents: { worker: 'says-done', verifier: 'verify-pass' },
+      env: { CAPTAIN_WORKER_HANDOVER: '1' },
+    });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Count lines'} --brief ${'b'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+    await until('the reminder', () =>
+      Promise.resolve(inputsOf(w, run.id).some((t) => t.includes('is still todo'))),
+    );
+    const stuck = async () =>
+      (await w.capJson<{ items: Ask[] }>`ask list --task-id ${task.id}`).items.filter(
+        (a) => a.kind === 'stuck' && a.state === 'open',
       );
-      const stuck = async () =>
-        (await w.capJson<{ items: Ask[] }>`ask list --task-id ${task.id}`).items.filter(
-          (a) => a.kind === 'stuck' && a.state === 'open',
-        );
-      await until('a stuck ask for the person', async () => (await stuck()).length === 1);
-      expect((await stuck())[0]).toMatchObject({ routeTo: 'user' });
+    await until('a stuck ask for the person', async () => (await stuck()).length === 1);
+    expect((await stuck())[0]).toMatchObject({ routeTo: 'user' });
 
-      // Real Claude, 12/23: the command on the card failed, and its repaired form checked nothing.
-      const command = /`capi (task [^`]+)`/.exec((await stuck())[0]?.body ?? '')?.[1] ?? '';
-      expect((await w.capArgv(command.split(' '))).code).toBe(0);
-      await until('the check to end', async () =>
-        Promise.resolve(
-          (await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent === 'done',
-        ),
-      );
-      expect(await stuck()).toEqual([]);
-    },
-  );
+    // Real Claude, 12/23: the command on the card failed, and its repaired form checked nothing.
+    const command = /`capi (task [^`]+)`/.exec((await stuck())[0]?.body ?? '')?.[1] ?? '';
+    expect((await w.capArgv(command.split(' '))).code).toBe(0);
+    await until('the check to end', async () =>
+      Promise.resolve(
+        (await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent === 'done',
+      ),
+    );
+    expect(await stuck()).toEqual([]);
+  });
 
   // Fixed in the Rust daemon only: the TS daemon is frozen (V2-RUST, bug fixes only if Luke asks).
-  test.skipIf(IMPL === 'ts')(
-    "a main task's worker that stops after a denied permission is reminded, then the person asked (#251)",
-    async () => {
-      const w = await world({
-        agents: { worker: 'ask-permission' },
-        env: { CAPTAIN_WORKER_HANDOVER: '1' },
-      });
-      const { task } = await w.capJson<{
-        task: Task;
-      }>`task new ${'Write denied.txt'} --brief ${'b'} --acceptance ${'a'}`;
-      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
-      const open = async (kind: string) =>
-        (await w.capJson<{ items: Ask[] }>`ask list --task-id ${task.id}`).items.filter(
-          (a) => a.kind === kind && a.state === 'open',
-        );
-      let ask: Ask | undefined;
-      await until(
-        'the first permission',
-        async () => (ask = (await open('permission'))[0]) !== undefined,
+  test("a main task's worker that stops after a denied permission is reminded, then the person asked (#251)", async () => {
+    const w = await world({
+      agents: { worker: 'ask-permission' },
+      env: { CAPTAIN_WORKER_HANDOVER: '1' },
+    });
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Write denied.txt'} --brief ${'b'} --acceptance ${'a'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+    const open = async (kind: string) =>
+      (await w.capJson<{ items: Ask[] }>`ask list --task-id ${task.id}`).items.filter(
+        (a) => a.kind === kind && a.state === 'open',
       );
-      await w.capJson`ask decide ${ask?.id ?? ''} --decision allow`;
-      await until(
-        'the second permission',
-        async () => (ask = (await open('permission'))[0]) !== undefined,
-      );
-      await w.capJson`ask decide ${ask?.id ?? ''} --decision deny --message ${'not outside the worktree'}`;
-      await until('the reminder', () =>
-        Promise.resolve(inputsOf(w, run.id).some((t) => t.includes('is still todo'))),
-      );
-      await until('a stuck ask for the person', async () => (await open('stuck')).length === 1);
-      expect((await open('stuck'))[0]).toMatchObject({ routeTo: 'user' });
-      expect((await checkInvariants(w)).violations).toEqual([]);
-    },
-  );
+    let ask: Ask | undefined;
+    await until(
+      'the first permission',
+      async () => (ask = (await open('permission'))[0]) !== undefined,
+    );
+    await w.capJson`ask decide ${ask?.id ?? ''} --decision allow`;
+    await until(
+      'the second permission',
+      async () => (ask = (await open('permission'))[0]) !== undefined,
+    );
+    await w.capJson`ask decide ${ask?.id ?? ''} --decision deny --message ${'not outside the worktree'}`;
+    await until('the reminder', () =>
+      Promise.resolve(inputsOf(w, run.id).some((t) => t.includes('is still todo'))),
+    );
+    await until('a stuck ask for the person', async () => (await open('stuck')).length === 1);
+    expect((await open('stuck'))[0]).toMatchObject({ routeTo: 'user' });
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
 
   // Luke 12/21: a cleanup the sandbox stopped must reach the person as not done, with the reason.
-  test.skipIf(IMPL !== 'rust')(
-    'a worker that sets its task blocked puts its reason in Needs you at once',
-    async () => {
-      const w = await world({
-        agents: { worker: 'blocks-task' },
-        env: { CAPTAIN_WORKER_HANDOVER: '1', CAPTAIN_AUTO_VERIFY: '1' },
-      });
-      const { task } = await w.capJson<{
-        task: Task;
-      }>`task new ${'Free space'} --brief ${'b'} --acceptance ${'a'}`;
-      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
-      const stuck = async () =>
-        (await w.capJson<{ items: Ask[] }>`ask list --task-id ${task.id}`).items.filter(
-          (a) => a.kind === 'stuck' && a.state === 'open',
-        );
-      await until('the card', async () => (await stuck()).length === 1);
-      expect((await stuck())[0]).toMatchObject({ routeTo: 'user', runId: run.id });
-      expect((await stuck())[0]?.body).toContain('nothing was freed');
-      expect((await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent).toBe('blocked');
-      // The worker still sits at its prompt; the task must not read as running.
-      await until(
-        'the task to show blocked',
-        async () =>
-          (await w.capJson<{ task: { displayState: string } }>`task get ${task.id}`).task
-            .displayState === 'blocked',
+  test('a worker that sets its task blocked puts its reason in Needs you at once', async () => {
+    const w = await world({
+      agents: { worker: 'blocks-task' },
+      env: { CAPTAIN_WORKER_HANDOVER: '1', CAPTAIN_AUTO_VERIFY: '1' },
+    });
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Free space'} --brief ${'b'} --acceptance ${'a'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+    const stuck = async () =>
+      (await w.capJson<{ items: Ask[] }>`ask list --task-id ${task.id}`).items.filter(
+        (a) => a.kind === 'stuck' && a.state === 'open',
       );
-      expect(inputsOf(w, run.id).some((t) => t.includes('is still todo'))).toBe(false);
+    await until('the card', async () => (await stuck()).length === 1);
+    expect((await stuck())[0]).toMatchObject({ routeTo: 'user', runId: run.id });
+    expect((await stuck())[0]?.body).toContain('nothing was freed');
+    expect((await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent).toBe('blocked');
+    // The worker still sits at its prompt; the task must not read as running.
+    await until(
+      'the task to show blocked',
+      async () =>
+        (await w.capJson<{ task: { displayState: string } }>`task get ${task.id}`).task
+          .displayState === 'blocked',
+    );
+    expect(inputsOf(w, run.id).some((t) => t.includes('is still todo'))).toBe(false);
 
-      // Mac mini 12/22: a restart closed the card, and the resumed worker, idle, never raised it
-      // again: the task stayed blocked with nobody asked.
-      const body = (await stuck())[0]?.body;
-      await w.daemon.stop();
-      await w.daemon.start();
-      const resumed = async () =>
-        (await w.capJson<{ items: Run[] }>`run list --limit 100`).items.find(
-          (r) => r.resumedFrom === run.id,
-        );
-      await until('the worker resumed', async () => (await resumed()) !== undefined);
-      await until('its card', async () => (await stuck()).length === 1);
-      expect((await stuck())[0]).toMatchObject({ routeTo: 'user', runId: (await resumed())?.id });
-      expect((await stuck())[0]?.body).toContain('nothing was freed');
-      expect((await stuck())[0]?.body).not.toBe(body);
-    },
-  );
+    // Mac mini 12/22: a restart closed the card, and the resumed worker, idle, never raised it
+    // again: the task stayed blocked with nobody asked.
+    const body = (await stuck())[0]?.body;
+    await w.daemon.stop();
+    await w.daemon.start();
+    const resumed = async () =>
+      (await w.capJson<{ items: Run[] }>`run list --limit 100`).items.find(
+        (r) => r.resumedFrom === run.id,
+      );
+    await until('the worker resumed', async () => (await resumed()) !== undefined);
+    await until('its card', async () => (await stuck()).length === 1);
+    expect((await stuck())[0]).toMatchObject({ routeTo: 'user', runId: (await resumed())?.id });
+    expect((await stuck())[0]?.body).toContain('nothing was freed');
+    expect((await stuck())[0]?.body).not.toBe(body);
+  });
 
   test('a worker that hands over hears nothing', async () => {
     const w = await world({

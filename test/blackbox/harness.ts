@@ -23,11 +23,8 @@ import { startStubDaemon, type StubDaemon } from './stub-daemon.ts';
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 export const FAKE_AGENT = join(REPO_ROOT, 'test/fake-agent/main.ts');
 
-/**
- * Cases written while two implementations existed still ask which one runs. There is one now.
- */
+/** Nothing asks this any more; branches from before 12/23 still import it. Remove once they landed. */
 export const IMPL: 'rust' | 'ts' = 'rust';
-export const CLI_IMPL: 'rust' | 'ts' = 'rust';
 /** The one binary: `capi` is the CLI and `capi daemon run` the daemon. */
 export const RUST_CAPI =
   process.env['CAPTAIN_BLACKBOX_RUST_CAPI'] ?? join(REPO_ROOT, 'rust/target/debug/capi');

@@ -3,7 +3,7 @@
 // handler. The fake agent writes a Claude-shaped session log, which the daemon reads back.
 import type { Run, Task, TaskResult } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { IMPL, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -39,94 +39,90 @@ interface Report {
   hints: { rule: string; runId: string | null }[];
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
-  'task report',
-  { timeout: 90_000 },
-  () => {
-    test("a task's result is what its agent said last, and a line of it is in its parent's", async () => {
-      const w = await world({ agents: { worker: 'report-work' } });
-      const { task: root } = await w.capJson<{ task: Task }>`task new ${'Ship the build'}`;
-      const { task: kid } = await w.capJson<{
-        task: Task;
-      }>`task new ${'Build it'} --parent ${root.id} --phase approved`;
-      const { run } = await w.capJson<{ run: Run }>`run start ${kid.id}`;
-      const result = (id: string) => w.capJson<TaskResult>`task result ${id}`;
-      await until('the closing words', async () => (await result(kid.id)).reply !== null);
+describe.skipIf(!realDaemonAvailable())('task report', { timeout: 90_000 }, () => {
+  test("a task's result is what its agent said last, and a line of it is in its parent's", async () => {
+    const w = await world({ agents: { worker: 'report-work' } });
+    const { task: root } = await w.capJson<{ task: Task }>`task new ${'Ship the build'}`;
+    const { task: kid } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Build it'} --parent ${root.id} --phase approved`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${kid.id}`;
+    const result = (id: string) => w.capJson<TaskResult>`task result ${id}`;
+    await until('the closing words', async () => (await result(kid.id)).reply !== null);
 
-      const said = { taskId: kid.id, runId: run.id, role: 'worker', text: 'Built it.' };
-      expect(await result(kid.id)).toMatchObject({ reply: said, subtasks: [] });
-      expect(await result(root.id)).toMatchObject({ reply: null, subtasks: [said] });
-      // For a person: the words themselves.
-      expect((await w.cap`task result ${kid.id}`).stdout.trim()).toBe('Built it.');
+    const said = { taskId: kid.id, runId: run.id, role: 'worker', text: 'Built it.' };
+    expect(await result(kid.id)).toMatchObject({ reply: said, subtasks: [] });
+    expect(await result(root.id)).toMatchObject({ reply: null, subtasks: [said] });
+    // For a person: the words themselves.
+    expect((await w.cap`task result ${kid.id}`).stdout.trim()).toBe('Built it.');
+  });
+
+  test('a check that is faster than the agent’s last words does not cost the person the answer', async () => {
+    const w = await world({
+      agents: { worker: 'answers-late', verifier: 'verify-pass' },
+      env: { CAPTAIN_AUTO_VERIFY: '1' },
+    });
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Tyre pressure in winter?'} --acceptance ${'it is answered'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+    const state = async () => (await w.capJson<{ run: Run }>`run get ${run.id}`).run.state;
+    await until('the task to be done', async () => {
+      const got = await w.capJson<{ task: Task }>`task get ${task.id}`;
+      return got.task.intent === 'done';
+    });
+    // The case is about a check that wins the race.
+    expect(await state()).toBe('working');
+    await until('the worker to be stopped', async () => (await state()) === 'exited');
+    const { reply } = await w.capJson<TaskResult>`task result ${task.id}`;
+    expect(reply?.text).toBe('Pump them up to 2.5 bar.');
+  });
+
+  test("a parent's report holds its child's run: model turns, tool calls, tokens, hints", async () => {
+    const w = await world({ agents: { worker: 'report-work' } });
+    const { task: root } = await w.capJson<{ task: Task }>`task new ${'Ship the build'}`;
+    const { task: kid } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Build it'} --parent ${root.id} --phase approved`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${kid.id}`;
+    await until('the run to spend', async () => {
+      const r = await w.capJson<{ run: Run }>`run get ${run.id}`;
+      return r.run.costUsd === 0.25;
     });
 
-    test('a check that is faster than the agent’s last words does not cost the person the answer', async () => {
-      const w = await world({
-        agents: { worker: 'answers-late', verifier: 'verify-pass' },
-        env: { CAPTAIN_AUTO_VERIFY: '1' },
-      });
-      const { task } = await w.capJson<{
-        task: Task;
-      }>`task new ${'Tyre pressure in winter?'} --acceptance ${'it is answered'}`;
-      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
-      const state = async () => (await w.capJson<{ run: Run }>`run get ${run.id}`).run.state;
-      await until('the task to be done', async () => {
-        const got = await w.capJson<{ task: Task }>`task get ${task.id}`;
-        return got.task.intent === 'done';
-      });
-      // The case is about a check that wins the race.
-      expect(await state()).toBe('working');
-      await until('the worker to be stopped', async () => (await state()) === 'exited');
-      const { reply } = await w.capJson<TaskResult>`task result ${task.id}`;
-      expect(reply?.text).toBe('Pump them up to 2.5 bar.');
-    });
+    const rep = await w.capJson<Report>`task report ${root.id}`;
+    expect(rep.rootId).toBe(root.id);
+    expect(rep.tasks.map((t) => [t.id, t.depth])).toEqual([
+      [root.id, 0],
+      [kid.id, 1],
+    ]);
+    const r = rep.runs.find((x) => x.runId === run.id);
+    expect(r?.source).toBe('transcript');
+    const tools = (r?.segments ?? []).filter((s) => s.kind === 'tool');
+    expect(tools.map((s) => [s.tool, s.label, s.ok])).toEqual([
+      ...Array.from({ length: 5 }, () => ['Bash', 'sleep 0.3; echo built', true]),
+      ['Bash', 'exit 3', false],
+    ]);
+    for (const t of tools.slice(0, 5)) expect(t.ms).toBeGreaterThanOrEqual(250);
+    const llm = (r?.segments ?? []).filter((s) => s.kind === 'llm' && s.tokens !== null);
+    expect(llm.length).toBeGreaterThanOrEqual(6);
+    // The run's exact cost is shared out over its model turns.
+    const shared = llm.reduce((a, s) => a + (s.costUsd ?? 0), 0);
+    expect(shared).toBeCloseTo(0.25, 5);
 
-    test("a parent's report holds its child's run: model turns, tool calls, tokens, hints", async () => {
-      const w = await world({ agents: { worker: 'report-work' } });
-      const { task: root } = await w.capJson<{ task: Task }>`task new ${'Ship the build'}`;
-      const { task: kid } = await w.capJson<{
-        task: Task;
-      }>`task new ${'Build it'} --parent ${root.id} --phase approved`;
-      const { run } = await w.capJson<{ run: Run }>`run start ${kid.id}`;
-      await until('the run to spend', async () => {
-        const r = await w.capJson<{ run: Run }>`run get ${run.id}`;
-        return r.run.costUsd === 0.25;
-      });
+    // The parent has no run of its own, but its subtree holds the child's.
+    const [top, child] = rep.tasks;
+    expect(top?.own.runs).toBe(0);
+    expect(top?.subtree.runs).toBe(1);
+    expect(top?.subtree.costUsd).toBeCloseTo(0.25, 5);
+    expect(top?.subtree.toolCalls).toBe(child?.own.toolCalls);
+    expect(top?.subtree.tokens.cacheRead).toBeGreaterThan(0);
 
-      const rep = await w.capJson<Report>`task report ${root.id}`;
-      expect(rep.rootId).toBe(root.id);
-      expect(rep.tasks.map((t) => [t.id, t.depth])).toEqual([
-        [root.id, 0],
-        [kid.id, 1],
-      ]);
-      const r = rep.runs.find((x) => x.runId === run.id);
-      expect(r?.source).toBe('transcript');
-      const tools = (r?.segments ?? []).filter((s) => s.kind === 'tool');
-      expect(tools.map((s) => [s.tool, s.label, s.ok])).toEqual([
-        ...Array.from({ length: 5 }, () => ['Bash', 'sleep 0.3; echo built', true]),
-        ['Bash', 'exit 3', false],
-      ]);
-      for (const t of tools.slice(0, 5)) expect(t.ms).toBeGreaterThanOrEqual(250);
-      const llm = (r?.segments ?? []).filter((s) => s.kind === 'llm' && s.tokens !== null);
-      expect(llm.length).toBeGreaterThanOrEqual(6);
-      // The run's exact cost is shared out over its model turns.
-      const shared = llm.reduce((a, s) => a + (s.costUsd ?? 0), 0);
-      expect(shared).toBeCloseTo(0.25, 5);
+    expect(rep.hints.find((h) => h.rule === 'repeated_command')?.runId).toBe(run.id);
 
-      // The parent has no run of its own, but its subtree holds the child's.
-      const [top, child] = rep.tasks;
-      expect(top?.own.runs).toBe(0);
-      expect(top?.subtree.runs).toBe(1);
-      expect(top?.subtree.costUsd).toBeCloseTo(0.25, 5);
-      expect(top?.subtree.toolCalls).toBe(child?.own.toolCalls);
-      expect(top?.subtree.tokens.cacheRead).toBeGreaterThan(0);
-
-      expect(rep.hints.find((h) => h.rule === 'repeated_command')?.runId).toBe(run.id);
-
-      // The person's form: the same numbers as text, not the generic YAML dump.
-      const { stdout: text } = await w.cap`task report ${root.id}`;
-      expect(text).toContain('Ship the build');
-      expect(text).toContain('Build it');
-    });
-  },
-);
+    // The person's form: the same numbers as text, not the generic YAML dump.
+    const { stdout: text } = await w.cap`task report ${root.id}`;
+    expect(text).toContain('Ship the build');
+    expect(text).toContain('Build it');
+  });
+});

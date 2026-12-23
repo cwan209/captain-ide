@@ -5,11 +5,11 @@ import { chmodSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Task, WikiPage } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { CLI_IMPL, closeAllWorlds, IMPL, realDaemonAvailable, world } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
-describe.skipIf(!realDaemonAvailable() || IMPL === 'ts' || CLI_IMPL !== 'rust')('capi wiki', () => {
+describe.skipIf(!realDaemonAvailable())('capi wiki', () => {
   test('show, search, and edit in $EDITOR', async () => {
     const w = await world();
     const { task } = await w.capJson<{ task: Task }>`task new ${'Cache layer'}`;

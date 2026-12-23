@@ -4,7 +4,7 @@
 // behind an agent let out after the stop began. Rust only: the TS daemon is frozen.
 import type { Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { checkInvariants } from '../../invariants.ts';
 
 afterEach(closeAllWorlds);
@@ -41,7 +41,7 @@ const alive = (pid: number): boolean => {
   }
 };
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'stopping while an agent starts',
   { timeout: 90_000 },
   () => {

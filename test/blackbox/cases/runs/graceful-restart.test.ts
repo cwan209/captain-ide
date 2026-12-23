@@ -7,7 +7,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -40,7 +40,7 @@ async function stopAll(w: World): Promise<void> {
   }
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'runs: a graceful daemon stop (SIGTERM)',
   { timeout: 120_000 },
   () => {
@@ -82,7 +82,7 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
   },
 );
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'verify: a daemon stop during verification',
   { timeout: 120_000 },
   () => {

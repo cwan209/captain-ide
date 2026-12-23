@@ -3,7 +3,7 @@
 // themselves was such news, though nothing in it is for Captain: it is not sent any more.
 import type { CaptainMessage, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -22,33 +22,29 @@ async function until<T>(fn: () => Promise<T | false>, what: string, ms = 30_000)
   }
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
-  'news Captain does not need',
-  { timeout: 90_000 },
-  () => {
-    test('a run the person stopped is not news for Captain', async () => {
-      const w = await world({ agents: { captain: 'captain', worker: 'idle' } });
-      await w.capJson`captain send ${'hello'}`;
-      await until(
-        async () => (await rows(w)).some((r) => r.startsWith('user/assistant_text')),
-        'first answer',
-      );
-      const { task } = await w.capJson<{ task: Task }>`task new ${'Look around'}`;
-      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
-      await until(async () => {
-        const { run: r } = await w.capJson<{ run: Run }>`run get ${run.id}`;
-        return ['running', 'idle', 'starting'].includes(r.state) ? r.state : false;
-      }, 'worker running');
-      await w.capJson`run stop ${run.id} --yes`;
-      await w.capJson`wait --any ${run.id}:killed,exited --timeout 30s`;
+describe.skipIf(!realDaemonAvailable())('news Captain does not need', { timeout: 90_000 }, () => {
+  test('a run the person stopped is not news for Captain', async () => {
+    const w = await world({ agents: { captain: 'captain', worker: 'idle' } });
+    await w.capJson`captain send ${'hello'}`;
+    await until(
+      async () => (await rows(w)).some((r) => r.startsWith('user/assistant_text')),
+      'first answer',
+    );
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Look around'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+    await until(async () => {
+      const { run: r } = await w.capJson<{ run: Run }>`run get ${run.id}`;
+      return ['running', 'idle', 'starting'].includes(r.state) ? r.state : false;
+    }, 'worker running');
+    await w.capJson`run stop ${run.id} --yes`;
+    await w.capJson`wait --any ${run.id}:killed,exited --timeout 30s`;
 
-      // A message after it: once Captain has answered, any news about the stop came before.
-      await w.capJson`captain send ${'status?'}`;
-      await until(
-        async () => (await rows(w)).filter((r) => r.startsWith('user/assistant_text')).length >= 2,
-        'second answer',
-      );
-      expect((await rows(w)).filter((r) => r.includes(' ended: '))).toEqual([]);
-    });
-  },
-);
+    // A message after it: once Captain has answered, any news about the stop came before.
+    await w.capJson`captain send ${'status?'}`;
+    await until(
+      async () => (await rows(w)).filter((r) => r.startsWith('user/assistant_text')).length >= 2,
+      'second answer',
+    );
+    expect((await rows(w)).filter((r) => r.includes(' ended: '))).toEqual([]);
+  });
+});

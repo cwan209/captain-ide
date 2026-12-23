@@ -17,7 +17,7 @@ import {
   TerminalFrameDecoder,
 } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -98,7 +98,7 @@ function attachWithKeys(conn: Conn, runId: string, keys: string): void {
   conn.sock.write(out);
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')(
+describe.skipIf(!realDaemonAvailable())(
   'run terminals: only the user attaches',
   { timeout: 120_000 },
   () => {
