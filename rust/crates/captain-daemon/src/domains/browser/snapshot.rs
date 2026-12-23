@@ -2,13 +2,14 @@
 //! meaningful node, with a ref (`e12`) on every element an agent can act on (§20.3). Text is cheap
 //! for a model to read and a ref clicks exactly the node it names.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
+use std::hash::BuildHasher;
 
 use serde_json::Value;
 
 /// Roles an agent clicks or types into.
-const ACTIONABLE: [&str; 17] = [
+const ACTIONABLE: [&str; 19] = [
     "button",
     "link",
     "textbox",
@@ -26,6 +27,9 @@ const ACTIONABLE: [&str; 17] = [
     "listbox",
     "spinbutton",
     "treeitem",
+    "gridcell",
+    // A `<summary>`.
+    "DisclosureTriangle",
 ];
 
 /// Wrappers that add a line but no meaning; their children are kept.
@@ -101,6 +105,14 @@ fn props(node: &Value) -> Vec<String> {
     out
 }
 
+fn is_editable(node: &Value) -> bool {
+    let of = node.get("properties").and_then(Value::as_array);
+    of.is_some_and(|all| {
+        all.iter()
+            .any(|p| p.get("name").and_then(Value::as_str) == Some("editable"))
+    })
+}
+
 fn no_children(ids: &Value) -> bool {
     ids.as_array().is_none_or(Vec::is_empty)
 }
@@ -128,9 +140,10 @@ pub fn graft(nodes: &mut Vec<Value>, owner: i64, frame: &str, mut inner: Vec<Val
     nodes.append(&mut inner);
 }
 
-/// Build the text from the CDP answer's `nodes`.
+/// Build the text from the CDP answer's `nodes`. `hands_on`: elements a person can click or write
+/// in though their role does not say so.
 #[must_use]
-pub fn render(nodes: &[Value]) -> Snapshot {
+pub fn render<S: BuildHasher>(nodes: &[Value], hands_on: &HashSet<i64, S>) -> Snapshot {
     let mut by_id: HashMap<&str, &Value> = HashMap::new();
     for n in nodes {
         if let Some(id) = n.get("nodeId").and_then(Value::as_str) {
@@ -160,14 +173,22 @@ pub fn render(nodes: &[Value]) -> Snapshot {
         let name = clip(value_str(node, "name"));
         let skipped = ignored || SKIP.contains(&role) || role == "RootWebArea";
         let empty_text = role == "StaticText" && (name.is_empty() || name == parent_name);
-        let shown = !skipped && !empty_text;
+        let backend = node.get("backendDOMNodeId").and_then(Value::as_i64);
+        let hands_on = role != "RootWebArea" && backend.is_some_and(|b| hands_on.contains(&b));
+        let shown = !empty_text && (!skipped || hands_on);
         let child_depth = if shown { depth + 1 } else { depth };
         if shown {
             let mut line = format!("{}- ", "  ".repeat(depth));
             if role == "StaticText" {
                 let _ = write!(line, "text \"{name}\"");
             } else {
-                line.push_str(role);
+                line.push_str(if !skipped {
+                    role
+                } else if is_editable(node) {
+                    "editable"
+                } else {
+                    "clickable"
+                });
                 if !name.is_empty() {
                     let _ = write!(line, " \"{name}\"");
                 }
@@ -181,8 +202,8 @@ pub fn render(nodes: &[Value]) -> Snapshot {
                 for p in props(node) {
                     let _ = write!(line, " [{p}]");
                 }
-                if ACTIONABLE.contains(&role)
-                    && let Some(backend) = node.get("backendDOMNodeId").and_then(Value::as_i64)
+                if (hands_on || ACTIONABLE.contains(&role))
+                    && let Some(backend) = backend
                 {
                     snap.refs.insert(next_ref, backend);
                     let _ = write!(line, " [ref=e{next_ref}]");
@@ -236,7 +257,7 @@ mod tests {
             node("5", "StaticText", "", &[], 5),
             node("6", "button", "Go   now", &[], 6),
         ];
-        let s = render(&nodes);
+        let s = render(&nodes, &HashSet::new());
         assert_eq!(
             s.text,
             "- heading \"Sign in\"\n- textbox \"Email\" [ref=e1]\n- button \"Go now\" [ref=e2]"
@@ -256,7 +277,7 @@ mod tests {
             node("4", "listitem", "", &["5"], 4),
             node("5", "link", "Docs", &[], 5),
         ];
-        let s = render(&nodes);
+        let s = render(&nodes, &HashSet::new());
         assert_eq!(s.text, "- list\n  - listitem\n    - link \"Docs\" [ref=e1]");
     }
 
@@ -272,7 +293,7 @@ mod tests {
             node("2", "button", "Buy", &[], 41),
         ];
         graft(&mut nodes, 20, "F", inner);
-        let s = render(&nodes);
+        let s = render(&nodes, &HashSet::new());
         assert_eq!(
             s.text,
             "- Iframe \"Pay\"\n  - button \"Buy\" [ref=e1]\n- Iframe \"Ad\" (another site's page, not shown)"
@@ -281,7 +302,23 @@ mod tests {
     }
 
     #[test]
+    fn what_a_person_can_click_has_a_ref_whatever_its_role() {
+        let nodes = vec![
+            node("1", "RootWebArea", "", &["2", "4"], 1),
+            node("2", "generic", "", &["3"], 2),
+            node("3", "StaticText", "Archive", &[], 3),
+            node("4", "row", "Order 7", &[], 4),
+        ];
+        let s = render(&nodes, &HashSet::from([1, 2, 4]));
+        assert_eq!(
+            s.text,
+            "- clickable [ref=e1]\n  - text \"Archive\"\n- row \"Order 7\" [ref=e2]"
+        );
+        assert_eq!(s.refs.get(&1), Some(&2));
+    }
+
+    #[test]
     fn empty_tree_is_empty() {
-        assert_eq!(render(&[]), Snapshot::default());
+        assert_eq!(render(&[], &HashSet::new()), Snapshot::default());
     }
 }

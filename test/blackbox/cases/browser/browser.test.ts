@@ -67,6 +67,22 @@ async function devServer(captainPort: () => number): Promise<{ server: Server; p
       <p id="out"></p>`);
       return;
     }
+    if (req.url === '/parts') {
+      res.end(`<title>Parts</title><style>
+        .menu ul { display: none } .menu:hover ul { display: block; height: 80px }
+        input[type=checkbox] { display: none } tr { cursor: pointer }</style><script>
+        const say = (t) => { document.getElementById('out').textContent = 'said ' + t; };
+      </script><p id="out"></p>
+      <table><tr onclick="say('row')"><td>Order 7</td></tr></table>
+      <details ontoggle="say('open')"><summary>More</summary>Text</details>
+      <div id="plain">Archive</div>
+      <label><input type="checkbox" onchange="say('wifi ' + this.checked)">Wifi</label>
+      <div contenteditable oninput="say(this.innerText)" style="height: 20px"></div>
+      <div class="menu"><button>Menu</button><ul><li>Sub</ul></div>
+      <button onclick="say('below')">Below</button>
+      <script>document.getElementById('plain').addEventListener('click', () => say('plain'));</script>`);
+      return;
+    }
     if (req.url === '/sneaky') {
       res.end(`<title>Sneaky</title><script>
         fetch('http://127.0.0.1:${String(captainPort())}/')
@@ -475,6 +491,46 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
         const left = await sh<{ title: string }>(`browser goto ${b} ${site}/other`);
         expect(left.env.data?.title).toBe('Other');
         await w.cap`run stop ${run.id} --yes`;
+      } finally {
+        server.close();
+      }
+    }, 120_000);
+
+    // Pages are full of rows, headers and plain boxes that take a click: an agent could read them and
+    // had no way to use them (exploratory test 12/23).
+    test('what a person can click works, whatever it is made of', async () => {
+      const { server, port } = await devServer(() => 0);
+      try {
+        const w = await world({
+          env: { CAPTAIN_CHROME: CHROME ?? '', CAPTAIN_BROWSER_HEADED: '0' },
+        });
+        const { task } = await w.capJson<{ task: Task }>`task new Parts`;
+        const { tab } = await w.capJson<{
+          tab: Tab;
+        }>`browser open ${`http://127.0.0.1:${String(port)}/parts`} --task-id ${task.id}`;
+        const lines = async () =>
+          (await w.capJson<{ text: string }>`browser snapshot ${tab.id}`).text.split('\n');
+        // The ref stands on the line itself, or on the box around it.
+        const refOf = async (name: string) => {
+          const all = await lines();
+          const at = all.findIndex((l) => l.includes(name));
+          const line = [all[at], all[at - 1]].find((l) => l?.includes('ref=')) ?? '';
+          return /ref=(e\d+)/.exec(line)?.[1] ?? `no ref for ${name}`;
+        };
+        for (const [name, said] of [
+          ['Order 7', 'row'],
+          ['More', 'open'],
+          ['Archive', 'plain'],
+          ['Wifi', 'wifi true'],
+          ['Menu', 'wifi true'],
+          // The open menu closes as the mouse leaves it, and this button moves up.
+          ['Below', 'below'],
+        ] as const) {
+          await w.capJson`browser click ${tab.id} ${await refOf(name)}`;
+          expect((await lines()).join('\n'), name).toContain(`said ${said}`);
+        }
+        await w.capJson`browser type ${tab.id} ${await refOf('editable')} --text hello`;
+        expect((await lines()).join('\n')).toContain('said hello');
       } finally {
         server.close();
       }
