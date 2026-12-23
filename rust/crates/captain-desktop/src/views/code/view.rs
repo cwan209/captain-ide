@@ -12,13 +12,16 @@ use gpui_kit::component::diff::{Diff, DiffAnnotation, DiffMode, DiffSide, DiffSt
 use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, SharedString, Subscription, TestSupportExt as _, div, px};
+use gpui_kit::{
+    AnyElement, App, Entity, SharedString, Subscription, TestSupportExt as _, div, px, relative,
+};
 use serde_json::Value;
 
 use super::editor_line::{line_in_view, new_line_for_old};
 use super::grammars;
 use super::model::{Body, DiffResult, ReadResult, Row, diff_call, parse, read_call};
 use super::notes::Notes;
+use super::patches::has_lines;
 use super::review::{counts, gone};
 use super::state::{CodeState, STALE};
 use super::tree::language;
@@ -70,6 +73,8 @@ pub struct CodeView {
     state: CodeState,
     shown: Shown,
     mode: DiffMode,
+    /// The person picked `mode`; until then the room beside the list decides.
+    picked: bool,
     /// The open file as a document, and which files are shown as one.
     page: Option<page::Page>,
     pages: page::AsPage,
@@ -124,6 +129,7 @@ impl CodeView {
             state: CodeState::default(),
             shown: Shown::Nothing,
             mode: DiffMode::Split,
+            picked: false,
             page: None,
             pages: page::AsPage {
                 diffs: false,
@@ -300,7 +306,7 @@ impl CodeView {
         }
     }
 
-    fn set_mode(&mut self, mode: DiffMode, cx: &mut Context<Self>) {
+    pub(super) fn set_mode(&mut self, mode: DiffMode, cx: &mut Context<Self>) {
         self.mode = mode;
         if let Shown::Patch { state, .. } = &self.shown {
             state.update(cx, |s, cx| s.set_mode(mode, cx));
@@ -413,7 +419,9 @@ impl CodeView {
         v_flex()
             .id("code-files")
             // Fixed: as a flex child it shrank to fit whatever diff was open.
-            .w(px(320.))
+            // A share of a narrow window: 320 px left the diff a few letters a line there.
+            .w(relative(0.36))
+            .max_w(px(320.))
             .flex_none()
             .h_full()
             .overflow_y_scroll()
@@ -509,9 +517,11 @@ impl CodeView {
             .p_1()
             .pl_3()
             .gap_2()
+            // The switch goes under the hint when both do not fit: it was out of sight before.
+            .flex_wrap()
             .justify_between()
-            .child(div().when(patch, |d| d.child(self.notes.clone())))
-            .child(self.view_switch(cx))
+            .child(div().min_w_0().when(patch, |d| d.child(self.notes.clone())))
+            .child(div().flex_none().ml_auto().child(self.view_switch(cx)))
     }
 
     fn detail(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -557,10 +567,14 @@ impl CodeView {
                     Editor::new(e)
                         .readonly(true)
                         .bordered(false)
-                        .h(gpui_kit::relative(1.))
+                        .h(relative(1.))
                 }))
                 .into_any_element(),
             Shown::Gone(path) => self.gone_page(path, cx),
+            // The library would say here that nothing changed.
+            Shown::Patch {
+                cut: true, text, ..
+            } if !has_lines(text) => div().into_any_element(),
             Shown::Patch { state, text, .. } => div()
                 .id("code-diff")
                 .test_support()
@@ -592,6 +606,8 @@ impl CodeView {
                 .into_any_element(),
         };
         v_flex()
+            .relative()
+            .child(self.room(cx))
             .flex_1()
             // Without it a long diff line widens the column past the window and pushes the
             // view switch out of sight.

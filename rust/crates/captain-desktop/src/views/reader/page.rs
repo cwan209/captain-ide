@@ -126,6 +126,9 @@ impl ReaderPage {
 
     fn show(&mut self, got: Read, cx: &mut Context<Self>) {
         self.shown = match got {
+            Read::Text(text) if text.trim().is_empty() => {
+                Shown::Note(t!("文件是空的。", "The file is empty."))
+            }
             Read::Text(text) => {
                 if let Shown::Text {
                     source, doc, stale, ..

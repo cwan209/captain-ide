@@ -152,10 +152,17 @@ mod choice {
 
     impl Global for Choice {}
 
+    /// The component library has words of its own ("Added file" over a diff, "Paste" in a field's
+    /// menu), in English until told otherwise.
+    fn library() {
+        gpui_kit::component::set_locale(if super::english() { "en" } else { "zh-CN" });
+    }
+
     /// Reads the saved choice and applies it. Call before the first window opens.
     pub fn install(file: PathBuf, cx: &mut App) {
         let current = load(&file);
         apply(current);
+        library();
         cx.set_global(Choice { current, file });
     }
 
@@ -176,6 +183,7 @@ mod choice {
             cx.global_mut::<Choice>().current = language;
         }
         apply(language);
+        library();
         cx.set_global(Switched);
         cx.refresh_windows();
     }

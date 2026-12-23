@@ -267,3 +267,17 @@ fn a_word_about_an_opened_file_goes_away(cx: &mut TestAppContext) {
     cx.run_until_parked();
     app.window(cx, |w, _| assert!(w.try_find("reader-notice").is_none()));
 }
+
+#[gpui_kit::test]
+fn an_empty_file_says_so(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("empty.md");
+    std::fs::write(&file, "\n").unwrap();
+    let app = open(cx, &file);
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("reader-note").label(), Some("文件是空的。"));
+    });
+    std::fs::write(&file, "# 有字了\n").unwrap();
+    look_again(cx);
+    assert!(shows(&app, "有字了", cx));
+}
