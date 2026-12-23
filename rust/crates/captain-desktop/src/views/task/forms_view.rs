@@ -341,6 +341,9 @@ pub fn open_edit(
     });
 }
 
+/// Takes the picker's row of that number.
+type Choose = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
 /// 移到… / 设依赖…: the tree's tasks; the ones the daemon would refuse are greyed with why.
 pub fn open_pick(d: &Data, n: &Node, pick: Pick, send: Send, window: &mut Window, cx: &mut App) {
     let list = choices(d, n, pick);
@@ -352,8 +355,8 @@ pub fn open_pick(d: &Data, n: &Node, pick: Pick, send: Send, window: &mut Window
             n.title
         ),
         Pick::Dep => tf!(
-            "「{}」要等哪个任务先做完？（再选一次已等的 = 去掉）",
-            "Which task must finish before “{}”? (pick one it already waits for to remove it)",
+            "「{}」要等哪个任务先做完？",
+            "Which task must finish before “{}”?",
             n.title
         ),
     };
@@ -367,7 +370,7 @@ pub fn open_pick(d: &Data, n: &Node, pick: Pick, send: Send, window: &mut Window
         .map(|(_, at)| at.clone())
         .collect();
     let targets: Vec<String> = list.iter().map(|c| c.id.clone()).collect();
-    let choose: Rc<dyn Fn(usize, &mut Window, &mut App)> = Rc::new(move |i, window, cx| {
+    let choose: Choose = Rc::new(move |i, window, cx| {
         if let Some(t) = targets.get(i).and_then(|id| d.node(id)) {
             send(vec![chosen(&d, &n, pick, t)], window, cx);
         }
@@ -379,21 +382,21 @@ pub fn open_pick(d: &Data, n: &Node, pick: Pick, send: Send, window: &mut Window
             .enumerate()
             .map(|(i, (c, at))| {
                 let choose = Rc::clone(&choose);
-                let text = match c.refused {
-                    Some(why) => tf!("{}（{why}）", "{} ({why})", c.title),
-                    None => c.title.clone(),
-                };
                 let indent = 12.0 * f32::from(u16::try_from(c.depth).unwrap_or(u16::MAX));
                 div()
                     .pl(gpui_kit::px(indent))
                     .child(
-                        parts::secondary(SharedString::from(format!("pick-{}", c.id)), text, cx)
-                            .track_focus(at)
-                            .disabled(c.refused.is_some())
-                            .on_click(move |_, window, cx| {
-                                window.close_dialog(cx);
-                                choose(i, window, cx);
-                            }),
+                        parts::secondary(
+                            SharedString::from(format!("pick-{}", c.id)),
+                            c.text(),
+                            cx,
+                        )
+                        .track_focus(at)
+                        .disabled(c.refused.is_some())
+                        .on_click(move |_, window, cx| {
+                            window.close_dialog(cx);
+                            choose(i, window, cx);
+                        }),
                     )
                     .into_any_element()
             })
