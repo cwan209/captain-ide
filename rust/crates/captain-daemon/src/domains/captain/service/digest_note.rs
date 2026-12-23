@@ -25,7 +25,8 @@ impl Captain {
                         ..AskListParams::default()
                     })?
                     .len();
-                Ok(task_digest(&c.task_nodes()?, asks, now))
+                let nodes = c.task_nodes()?;
+                Ok(task_digest(&nodes, asks, now))
             })
             .ok()?;
         let hash = hex_prefix(&Sha256::digest(note.as_bytes()), 8);

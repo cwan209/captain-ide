@@ -448,7 +448,7 @@ fn describe(core: &Core, t: &CommentThread) -> String {
     let node = core
         .task_nodes()
         .ok()
-        .and_then(|mut n| n.remove(&t.task_id));
+        .and_then(|n| n.get(&t.task_id).cloned());
     let name = node.map_or_else(
         || format!("deleted task {}", short_id(&t.task_id)),
         |n| format!("\"{}\" ({})", n.task.title, short_id(&t.task_id)),

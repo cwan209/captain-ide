@@ -259,12 +259,12 @@ impl PlanReviews {
                 return Ok(Vec::new());
             }
             let drafts = draft_roots(c)?;
-            let mut nodes = c.task_nodes()?;
+            let nodes = c.task_nodes()?;
             Ok(open
                 .into_iter()
                 .filter(|a| a.task_id.as_ref().is_none_or(|t| !drafts.contains_key(t)))
                 .map(|a| {
-                    let task = a.task_id.as_ref().and_then(|t| nodes.remove(t));
+                    let task = a.task_id.as_ref().and_then(|t| nodes.get(t).cloned());
                     (a, task)
                 })
                 .collect())
