@@ -4,6 +4,7 @@
 //! when it is done, with the branch that has the new work. What a finished task was built on is for
 //! the tree's leader: its news says so (scheduler/leaders/reopened.rs).
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use captain_adapters::Origin;
@@ -93,16 +94,32 @@ impl Tasks {
     }
 }
 
-/// The agents at work on the tasks that wait for `t`, that began before it and did not do it.
+/// The agents at work on the tasks that wait for `t` and on the subtasks of those (a group in a
+/// tree has no agent of its own), that began before it and did not do it.
 fn builders(core: &Core, t: &Turn) -> Result<(String, Vec<Run>), CaptainError> {
     let got = core.task_get(&t.task)?;
-    let mut out = Vec::new();
-    for id in got.blocks {
-        if core.task_get(&id)?.task.task.intent != TaskIntent::Todo {
+    if got.blocks.is_empty() {
+        return Ok((String::new(), Vec::new()));
+    }
+    let nodes = core.task_nodes()?;
+    let mut below: HashMap<&str, Vec<&str>> = HashMap::new();
+    for n in nodes.values() {
+        if let Some(p) = &n.task.parent_id {
+            below.entry(p).or_default().push(&n.task.id);
+        }
+    }
+    let mut todo: Vec<&str> = got.blocks.iter().map(String::as_str).collect();
+    let (mut seen, mut out) = (HashSet::new(), Vec::new());
+    while let Some(id) = todo.pop() {
+        let at_work = nodes
+            .get(id)
+            .is_some_and(|n| n.task.intent == TaskIntent::Todo && n.task.archived_at.is_none());
+        if !at_work || !seen.insert(id) {
             continue;
         }
+        todo.extend(below.get(id).into_iter().flatten());
         let runs = core.run_list(&RunListParams {
-            task_id: Some(id),
+            task_id: Some(id.to_owned()),
             limit: Some(50),
             ..RunListParams::default()
         })?;
