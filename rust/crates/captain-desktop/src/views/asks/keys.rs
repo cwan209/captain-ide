@@ -1,6 +1,7 @@
 //! One-key answers on the Needs-you cards, platform-free: a number presses that button of the open
-//! card, `]` opens the next one. One press is enough, because an answer can be taken back for a
-//! moment (`held`); letters do nothing, so a sentence meant for another box answers no card.
+//! card, `]` opens the next one. One press answers and cannot be taken back (Luke 12/23), so letters do
+//! nothing and neither does a number typed after them: a sentence meant for another box answers no
+//! card.
 
 use super::card::Card;
 
@@ -34,6 +35,12 @@ pub fn press(cards: &[Card], open: Option<usize>, key: &str) -> Press {
         },
         _ => Press::Ignore,
     }
+}
+
+/// `key` is part of a text: a letter, a space or a sign, but none of the cards' own keys.
+#[must_use]
+pub fn is_text(key: &str) -> bool {
+    key == "space" || (key.chars().count() == 1 && !"]123456789".contains(key))
 }
 
 #[cfg(test)]
@@ -71,6 +78,16 @@ mod tests {
         assert_eq!(press(&cards, Some(1), "]"), Press::Next("a".into()));
         assert_eq!(press(&cards, None, "]"), Press::Next("a".into()));
         assert_eq!(press(&[], None, "]"), Press::Ignore);
+    }
+
+    #[test]
+    fn letters_and_signs_are_text_and_the_cards_keys_are_not() {
+        for key in ["a", "0", "space", "，", "-", "["] {
+            assert!(is_text(key), "{key}");
+        }
+        for key in ["1", "9", "]", "enter", "up", "escape"] {
+            assert!(!is_text(key), "{key}");
+        }
     }
 
     #[test]

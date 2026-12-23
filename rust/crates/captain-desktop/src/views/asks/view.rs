@@ -4,6 +4,7 @@
 //! two each, so that the open one and its buttons are always whole.
 
 use std::collections::HashSet;
+use std::time::{Duration, Instant};
 
 use captain_client::CallOptions;
 use gpui_kit::component::input::{InputEvent, TextareaState};
@@ -46,6 +47,9 @@ impl Typing {
     }
 }
 
+/// A number this soon after a letter belongs to the text being typed ("v2", a pinyin candidate).
+const TYPING: Duration = Duration::from_secs(2);
+
 #[allow(missing_debug_implementations)] // holds entities
 pub struct Cards {
     store: Entity<Store>,
@@ -61,6 +65,8 @@ pub struct Cards {
     current: Option<String>,
     /// The person closed the open card: none is open.
     shut: bool,
+    /// When a letter was last typed at the cards: a number soon after is part of the same text.
+    typed: Option<Instant>,
     /// Cards whose long text is shown whole.
     pub(super) unfolded: HashSet<String>,
     /// A card just answered here, folding away from its place.
@@ -123,6 +129,7 @@ impl Cards {
             focus: cx.focus_handle(),
             current: None,
             shut: false,
+            typed: None,
             unfolded: HashSet::new(),
             leaving: None,
             leavings: 0,
@@ -316,7 +323,14 @@ impl Cards {
         if ev.is_held || written.is_some_and(|t| t.written(cx)) {
             return;
         }
-        match keys::press(&cards, open, &ev.keystroke.key) {
+        let key = ev.keystroke.key.as_str();
+        let now = cx.background_executor().now();
+        let typing = (self.typed).is_some_and(|at| now.duration_since(at) < TYPING);
+        if keys::is_text(key) || (typing && key != "]") {
+            self.typed = Some(now);
+            return;
+        }
+        match keys::press(&cards, open, key) {
             Press::Ignore => return,
             Press::Next(id) => {
                 if let Some(at) = cards.iter().position(|c| c.ask_id == id) {
