@@ -137,6 +137,8 @@ impl Worktrees {
             }
             let failed = match stray {
                 Some(why) => Some((Vec::new(), why)),
+                // Cancelled or reopened while the ones before it were merged.
+                None if self.task(&child.task_id)?.intent != TaskIntent::Done => continue,
                 None => {
                     self.merge_child(parent_id, parent_path, &child.branch)
                         .await?

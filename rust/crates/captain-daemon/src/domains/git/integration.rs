@@ -19,6 +19,7 @@ use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
 use crate::domains::asks::Asks;
 use crate::domains::heard::Heard;
+use crate::domains::tasks::decided::halted_after;
 use crate::events::Committed;
 use crate::run_control::{RunChanged, short_id};
 use crate::runtime::Runtime;
@@ -142,6 +143,17 @@ impl Integration {
     }
 
     async fn on_problem(&self, p: MergeProblem) {
+        // The person cancelled or paused the tree while git was merging. An agent started now would
+        // work on it all the same (exploratory C21, 12/23). A paused tree meets this again when it
+        // goes on: it is not verified without this subtask's work.
+        let halted = self.store.query(|c| halted_after(c, &p.task_id, ""));
+        if halted.unwrap_or_else(|e| {
+            tracing::warn!(task = p.task_id, error = %e, "could not tell whether the tree of a merge problem goes on");
+            false
+        }) {
+            self.worktrees.report_again(&p.task_id);
+            return;
+        }
         // Its branch is its own PR (`pr_units.rs`): the usual fix, merging the parent's branch in,
         // would put every other subtask's work into that PR. How to order them is a decision.
         let unit = self
@@ -594,6 +606,52 @@ mod tests {
             }
             _ => panic!("c has not taken it in yet"),
         }
+    }
+
+    /// Exploratory C21 (12/23): a conflict met just after the cancel started a new worker.
+    #[tokio::test]
+    async fn a_conflict_in_a_tree_the_person_stopped_starts_nobody() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        init_repo(&ws);
+        let rt = runtime_at(&dir.path().join("home"));
+        let st = store(&rt);
+        let runs = FakeRuns::new(&st);
+        rt.plug_run_control(Arc::clone(&runs) as _).unwrap();
+        let wt = Worktrees::new(WorktreeDeps {
+            store: Arc::clone(&st),
+            workspace: ws,
+            worktrees_dir: dir.path().join("home/worktrees"),
+            git_env: None,
+            on_removed: None,
+            integration: None,
+        });
+        let asks = Asks::new(Arc::clone(&rt), Arc::clone(&st));
+        let integ = Integration::new(Arc::clone(&rt), Arc::clone(&st), &wt, asks);
+        let root = create(&st, json!({"title": "root"}));
+        let own = wt.ensure(&root.id).await.unwrap();
+        let part = create(&st, json!({"title": "part", "parentId": root.id}));
+        let its = wt.ensure(&part.id).await.unwrap();
+        commit_file(Path::new(&its.path), "README.md", "from part\n");
+        commit_file(Path::new(&own.path), "README.md", "from root\n");
+        set_intent(&st, &part.id, TaskIntent::Done);
+        let problem = wt.integrate(&root.id).await.unwrap().remove(0);
+        let started = || {
+            let calls = runs.calls();
+            calls.iter().any(|c| matches!(c, RunCall::Start(_)))
+        };
+        for how in [TaskIntent::Cancelled, TaskIntent::Blocked] {
+            set_intent(&st, &root.id, how);
+            integ.on_problem(problem.clone()).await;
+            let now = st.query(|c| c.task_get(&part.id)).unwrap().task.task;
+            assert_eq!(now.intent, TaskIntent::Done, "{how:?}");
+            assert!(!started(), "{how:?}");
+            assert!(open_cards(&st).is_empty(), "{how:?}");
+        }
+        // Paused, not given up: it comes back once the tree goes on.
+        set_intent(&st, &root.id, TaskIntent::Todo);
+        integ.on_problem(problem).await;
+        assert!(started());
     }
 
     fn open_cards(st: &Store) -> Vec<captain_core::Ask> {

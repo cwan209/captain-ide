@@ -6,15 +6,19 @@
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::path::Path;
+use std::time::Duration;
 
 use captain_core::{Task, TaskIntent};
 use captain_protocol::CaptainError;
 use serde::Serialize;
 
 use super::pin::refs;
-use super::{Worktrees, branch_of};
+use super::{Worktrees, branch_of, lock_for};
 use crate::domains::git::land::git_in;
 use crate::domains::git::ship::again::delivered;
+
+/// How long the person's cancel or delete waits for a merge under way.
+const MERGE_WAIT: Duration = Duration::from_secs(5);
 
 /// Where the changes of a subtask that is going away already are.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -51,6 +55,10 @@ impl Worktrees {
         let Some(into) = into else {
             return Ok(None);
         };
+        // It may be going in right now: said to be out, it shipped without a word (exploratory C22,
+        // 12/23). Not for long: a hook of the repository can keep a merge busy.
+        let merging = lock_for(&self.merging, parent);
+        let _held = tokio::time::timeout(MERGE_WAIT, merging.lock()).await;
         let repo = Path::new(&into.repo);
         // Every merge of it: one that was reopened and finished again has several. By subject
         // (`merge_one`), which survives a parent branch that other work was merged into.
@@ -257,6 +265,20 @@ mod tests {
         sh_git(Path::new(&parent), &undo);
         assert!(!Path::new(&parent).join("a.txt").exists());
         assert_eq!(f.wt.still_ships(a).await.unwrap(), None, "taken out");
+    }
+
+    #[tokio::test]
+    async fn a_merge_under_way_is_waited_for() {
+        let f = fx();
+        let root = create(&f.store, json!({"title": "root"})).id;
+        let part = create(&f.store, json!({"title": "part", "parentId": root})).id;
+        let dir = f.wt.ensure(&part).await.unwrap().path;
+        f.wt.ensure(&root).await.unwrap();
+        commit_file(Path::new(&dir), "a.txt", "x\n");
+        set_intent(&f.store, &part, TaskIntent::Done);
+        let (merged, ships) = tokio::join!(f.wt.integrate(&root), f.wt.still_ships(&part));
+        merged.unwrap();
+        assert!(ships.unwrap().is_some());
     }
 
     #[tokio::test]
