@@ -75,6 +75,13 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
         return Ok(0);
     };
 
+    if event == "SessionStart"
+        && args.get(1).is_some_and(|a| a == "--path")
+        && let Some(dir) = args.get(2)
+        && let Some(file) = ctx.env.get("CLAUDE_ENV_FILE").filter(|f| !f.is_empty())
+    {
+        let _ = append_line(std::path::Path::new(file), &path_line(dir));
+    }
     if event == "statusline"
         && let Some(cmd) = user_status_line(&env.home)
     {
@@ -86,52 +93,7 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
         let _ = append_line(&dir.join(format!("{event}.jsonl")), &payload.to_string());
     }
     if event == "PreToolUse" {
-        if args.get(1).is_some_and(|a| a == "--user-mcp") {
-            let own: Vec<&str> = args
-                .get(2)
-                .map(|s| s.split(',').filter(|n| !n.is_empty()).collect())
-                .unwrap_or_default();
-            if let Some(out) = super::hook_mcp::output(&payload, Rest::Refused { own: &own }) {
-                let _ = ctx.out.write_all(out.as_bytes());
-            }
-            return Ok(0);
-        }
-        if args.get(1).is_some_and(|a| a == "--mcp-reads") {
-            if let Some(out) = super::hook_mcp::output(&payload, Rest::Claude) {
-                let _ = ctx.out.write_all(out.as_bytes());
-            }
-            return Ok(0);
-        }
-        if args.get(1).is_some_and(|a| a == "--plain-bash") {
-            if let Some(out) = super::hook_bash::output(&payload) {
-                let _ = ctx.out.write_all(out.as_bytes());
-            }
-            return Ok(0);
-        }
-        if args.get(1).is_some_and(|a| a == "--writes-only") {
-            let dir = args.get(2).map_or("", String::as_str);
-            if let Some(out) = super::hook_writes::output(&payload, dir) {
-                let _ = ctx.out.write_all(out.as_bytes());
-            }
-            return Ok(0);
-        }
-        if args.get(1).is_some_and(|a| a == "--keep-out") {
-            let at = |i: usize| args.get(i).map_or("", String::as_str);
-            if let Some(out) = super::hook_keep_out::output(
-                &payload,
-                at(2),
-                at(3),
-                ctx.env.get("CLAUDE_CODE_TMPDIR"),
-                args.get(4..).unwrap_or_default(),
-            ) {
-                let _ = ctx.out.write_all(out.as_bytes());
-            }
-            return Ok(0);
-        }
-        let locked = args.get(1).is_some_and(|a| a == "--sandbox-locked");
-        if let Some(out) = pre_tool_use_output(&payload, locked) {
-            let _ = ctx.out.write_all(out.as_bytes());
-        }
+        pre_tool_use(args, &payload, ctx);
         return Ok(0);
     }
     // Claude tells every hook which process runs it. A Claude it started itself has this run's id too.
@@ -166,6 +128,56 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
         _ => {}
     }
     Ok(0)
+}
+
+/// Prints what the check named in `args` decides about a call, if anything.
+fn pre_tool_use(args: &[String], payload: &Value, ctx: &mut Ctx<'_>) {
+    if args.get(1).is_some_and(|a| a == "--user-mcp") {
+        let own: Vec<&str> = args
+            .get(2)
+            .map(|s| s.split(',').filter(|n| !n.is_empty()).collect())
+            .unwrap_or_default();
+        if let Some(out) = super::hook_mcp::output(payload, Rest::Refused { own: &own }) {
+            let _ = ctx.out.write_all(out.as_bytes());
+        }
+        return;
+    }
+    if args.get(1).is_some_and(|a| a == "--mcp-reads") {
+        if let Some(out) = super::hook_mcp::output(payload, Rest::Claude) {
+            let _ = ctx.out.write_all(out.as_bytes());
+        }
+        return;
+    }
+    if args.get(1).is_some_and(|a| a == "--plain-bash") {
+        if let Some(out) = super::hook_bash::output(payload) {
+            let _ = ctx.out.write_all(out.as_bytes());
+        }
+        return;
+    }
+    if args.get(1).is_some_and(|a| a == "--writes-only") {
+        let dir = args.get(2).map_or("", String::as_str);
+        if let Some(out) = super::hook_writes::output(payload, dir) {
+            let _ = ctx.out.write_all(out.as_bytes());
+        }
+        return;
+    }
+    if args.get(1).is_some_and(|a| a == "--keep-out") {
+        let at = |i: usize| args.get(i).map_or("", String::as_str);
+        if let Some(out) = super::hook_keep_out::output(
+            payload,
+            at(2),
+            at(3),
+            ctx.env.get("CLAUDE_CODE_TMPDIR"),
+            args.get(4..).unwrap_or_default(),
+        ) {
+            let _ = ctx.out.write_all(out.as_bytes());
+        }
+        return;
+    }
+    let locked = args.get(1).is_some_and(|a| a == "--sandbox-locked");
+    if let Some(out) = pre_tool_use_output(payload, locked) {
+        let _ = ctx.out.write_all(out.as_bytes());
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -249,6 +261,15 @@ fn append_line(path: &std::path::Path, line: &str) -> std::io::Result<()> {
         .mode(0o600)
         .open(path)?;
     f.write_all(format!("{line}\n").as_bytes())
+}
+
+/// Shell that lets the agent's commands find `capi`. Claude runs it before each of them, after the
+/// person's own settings and shell files: a `PATH` in the `env` of `~/.claude/settings.json` takes
+/// the place of the one Captain gave (exploratory I90, 12/23). At the end, and only when missing:
+/// which of the person's programs comes first is theirs to say.
+fn path_line(dir: &str) -> String {
+    let dir = dir.replace('\'', "'\\''");
+    format!("case \":$PATH:\" in *:'{dir}':*) ;; *) export PATH=\"$PATH\":'{dir}' ;; esac")
 }
 
 /// The user's own statusLine command from `~/.claude/settings.json`, if any (read-only).
@@ -384,6 +405,21 @@ fn iso_from_millis(ms: u128) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capi_is_found_whatever_path_the_person_set() {
+        let run = |path: &str| {
+            let script = format!("{}; printf %s \"$PATH\"", path_line("/o'b x/bin"));
+            let out = Command::new("/bin/sh")
+                .args(["-c", &script])
+                .env("PATH", path)
+                .output()
+                .unwrap();
+            String::from_utf8(out.stdout).unwrap()
+        };
+        assert_eq!(run("/usr/bin:/bin"), "/usr/bin:/bin:/o'b x/bin");
+        assert_eq!(run("/o'b x/bin:/bin"), "/o'b x/bin:/bin");
+    }
 
     #[test]
     fn iso_timestamps_match_js() {

@@ -107,7 +107,9 @@ fn a_running_daemon_on_another_build_and_a_stale_backup() {
                     {"name": "slack", "state": "connected", "lastError": null}]}),
             )
         },
-        repos: &|| Ok(json!({"workspace": "/nope", "workspaceIsRepo": false, "repos": []})),
+        repos: &|| {
+            Ok(json!({"workspace": "/dev/null/nope", "workspaceIsRepo": false, "repos": []}))
+        },
         pty: &|| Err("posix_spawnp failed".into()),
         now_ms: captain_daemon::clock::ms_from_iso("2026-12-18T05:00:00.000Z").unwrap(),
     });
@@ -125,7 +127,7 @@ fn a_running_daemon_on_another_build_and_a_stale_backup() {
     assert_eq!(by("home").status, CheckStatus::Warn);
     assert_eq!(by("claude").status, CheckStatus::Fail);
     assert_eq!(by("git").status, CheckStatus::Fail);
-    assert_eq!(by("workspace").summary, "/nope does not exist");
+    assert_eq!(by("workspace").summary, "/dev/null/nope does not exist");
 }
 
 #[test]
