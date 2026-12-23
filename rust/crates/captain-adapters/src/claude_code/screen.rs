@@ -99,13 +99,16 @@ pub fn start_dialog(screen: &ScreenProbe) -> Option<String> {
         if START_QUESTION.as_ref().is_some_and(|re| re.is_match(line)) {
             return Some(line.to_owned());
         }
-        if line == "Settings Error" {
+        // An older Claude warns of a hook it does not know, also in the settings Captain gives it.
+        if line == "Settings Error" || line == "Settings Warning" {
             let said: Vec<&str> = lines
                 .filter(|l| !l.is_empty())
                 .take_while(|l| l.starts_with(['/', '├', '└']))
                 .map(|l| l.trim_start_matches(['├', '└', ' ']))
                 .collect();
-            return Some(format!("{line}: {}", said.join(" ")));
+            let said = said.join(" ");
+            let said = said.split(" Valid events:").next().unwrap_or_default();
+            return Some(format!("{line}: {said}"));
         }
     }
     None
@@ -224,6 +227,19 @@ mod tests {
             asks(&broken).as_deref(),
             Some(
                 "Settings Error: /w/.claude/settings.json hooks: \"hooks\" must be an object permissions: Expected object"
+            )
+        );
+        let unknown = [
+            "  Settings Warning",
+            "  /h/runs/r_1/claude-settings.json",
+            "  └ hooks.Interrupt: Unknown hook event \"Interrupt\" was ignored. Valid events: PreToolUse,",
+            "    PostToolUseFailure",
+            "  Enter to confirm · Esc to cancel",
+        ];
+        assert_eq!(
+            asks(&unknown).as_deref(),
+            Some(
+                "Settings Warning: /h/runs/r_1/claude-settings.json hooks.Interrupt: Unknown hook event \"Interrupt\" was ignored."
             )
         );
         assert_eq!(asks(&["Welcome", "Enter to confirm"]), None);

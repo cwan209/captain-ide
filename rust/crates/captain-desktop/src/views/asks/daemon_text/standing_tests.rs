@@ -243,6 +243,11 @@ fn an_agent_that_ended_at_its_start_says_what_captain_does_next() {
             START,
         ),
         (
+            card(task, &format!("Fix it.\n{TOO_OLD}")),
+            "`claude update`",
+            START,
+        ),
+        (
             card(
                 FOR_CAPTAIN,
                 "Fix it (`capi doctor` checks Claude), then send Captain a message.",
