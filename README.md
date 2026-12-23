@@ -1,12 +1,27 @@
 # captain-ide
 
-Captain is a task-first agent IDE for one person. You tell Captain what you want. It splits the
-work into a task tree, and you review the plan. Agents then do each task in its own git worktree.
-A background daemon owns every agent, so closing the app never stops the work.
+Run a dozen coding agents at once and you become their dispatcher: a dozen terminals to watch, each
+with its own progress, questions and half-finished work, and most of it is noise. Captain is there to
+keep that noise away from you. You look at tasks, not at agents, and it calls you when something needs
+**you**.
+
+What reaches you is a decision: a plan to approve, a question only you can answer, a permission, a
+result nobody could fully check. The rest is meant to be settled without you:
+
+- A worker's question goes to the agent leading its task tree first, and to you only when that agent
+  can't answer it.
+- A merge conflict, red CI or a failed check goes back to the agent that did the work.
+- Progress is a bar in the sidebar, not a message.
+
+It is early, and some cards still come up that should not. Each of those counts as a bug.
 
 ![Home: your tasks and their progress in the sidebar, the talk with Captain in the middle, a question that needs you on the right](docs/images/desktop-01-home.png)
 
-**Status:** early, personal tool, in daily use by its author. Agents are
+Captain is a task-first agent IDE for one person. You tell it what you want, it splits the work into a
+task tree, and you review the plan. Agents then do each task in its own git worktree, and a separate
+agent checks the result. A background daemon owns every agent, so closing the app never stops the work.
+
+**Status:** a personal tool, in daily use by its author. Agents are
 [Claude Code](https://docs.claude.com/en/docs/claude-code). The app is in Chinese by default; switch
 it to English from the 语言 (Language) menu.
 
