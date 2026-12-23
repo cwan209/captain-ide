@@ -7,13 +7,13 @@ use std::sync::Arc;
 
 use captain_core::domains::asks::DismissParams;
 use captain_core::{Ask, AskKind, AskListParams, AskState, TaskIntent};
-use captain_protocol::{CaptainError, ErrorCode};
+use captain_protocol::{AskReason, CaptainError, ErrorCode};
 
 use super::{Verify, VerifyOut};
 use crate::run_control::{cut_off, short_id};
 
-/// How these cards start and go on: how the daemon finds its own again, and what the desktop app
-/// reads.
+/// How these cards start and go on: what the desktop app reads, and how the daemon finds one from
+/// before cards had a reason.
 const LEAD: &str = "Captain could not ";
 const WAITS: &str = " Nobody is checking the task now.";
 
@@ -25,10 +25,10 @@ pub(super) enum Failed {
 }
 
 fn is_ours(a: &Ask) -> bool {
-    a.kind == AskKind::Stuck
-        && a.author == "system"
-        && a.body.starts_with(LEAD)
-        && a.body.contains(WAITS)
+    a.is_for(AskReason::NotChecked)
+        || (a.is_card(AskReason::NotChecked, LEAD)
+            && a.kind == AskKind::Stuck
+            && a.body.contains(WAITS))
 }
 
 impl Verify {
@@ -95,7 +95,7 @@ impl Verify {
             return Ok(());
         }
         self.dismiss_all(open, "failed again")?;
-        self.stuck(&task.id, body)
+        self.stuck_for(&task.id, Some(AskReason::NotChecked), body)
     }
 
     /// A check is under way again: what the card said is over.

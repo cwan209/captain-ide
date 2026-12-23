@@ -190,7 +190,7 @@ impl Runs {
             let on_card = task.as_ref().is_some_and(|t| {
                 stuck
                     .iter()
-                    .any(|a| carried_over(&a.body, t.intent, &run.id, &run.id).is_some())
+                    .any(|a| carried_over(a, t.intent, &run.id, &run.id).is_some())
             });
             // An idle worker with a message waiting needs no other word to go on.
             let idle = lossless
@@ -276,12 +276,12 @@ impl Runs {
                     // Its task still waits on the person for what the worker stopped at: one card,
                     // the newest, where older daemons left one more at every restart.
                     if let Some(t) = task.as_ref().filter(|_| next.state != RunState::Exited)
-                        && let Some(body) = stuck
+                        && let Some((reason, body)) = stuck
                             .iter()
                             .rev()
-                            .find_map(|a| carried_over(&a.body, t.intent, &run.id, &next.id))
+                            .find_map(|a| carried_over(a, t.intent, &run.id, &next.id))
                     {
-                        self.ask(&next.id, Some(t.id.clone()), AskKind::Stuck, body, None);
+                        self.card(&next, AskKind::Stuck, reason, body, Vec::new());
                     }
                     // The note from the restart before, about the run now resumed again (#677).
                     self.close_resume_notes(&run, "a later restart resumed it again");
