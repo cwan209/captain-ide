@@ -7,15 +7,15 @@ use captain_client::Env;
 use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, AnyView, App, Context, FontWeight, ScrollHandle, SharedString, TestSupportExt as _,
-    Window, div, px, relative,
+    Action, AnyElement, AnyView, App, Context, FontWeight, ScrollHandle, SharedString,
+    TestSupportExt as _, Window, div, px, relative,
 };
 
 use super::file::{HIDDEN, Line};
 use super::{Row, Settings, config_path, ensure_file};
 use crate::app::nav::{self, Moved};
 use crate::app::routes::Route;
-use crate::app::shell::{LargerText, NormalText, SmallerText};
+use crate::app::shell::{DarkMode, LargerText, LightMode, NormalText, SmallerText, SystemMode};
 use crate::ui::appearance::{self, Appearance};
 use crate::ui::launch::{Job, launcher};
 use crate::ui::mono;
@@ -131,8 +131,15 @@ impl SettingsPage {
                     .gap_3()
                     .child(div().flex_1().child(t!("颜色", "Colours")))
                     .child(h_flex().gap_1().children(all.map(|(a, label, id)| {
-                        parts::choice(id, label, a == now, cx)
-                            .on_click(move |_, _, cx| appearance::set(a, cx))
+                        // The menu's own action, so its tick moves too.
+                        parts::choice(id, label, a == now, cx).on_click(move |_, window, cx| {
+                            let action: Box<dyn Action> = match a {
+                                Appearance::Dark => Box::new(DarkMode),
+                                Appearance::Light => Box::new(LightMode),
+                                Appearance::System => Box::new(SystemMode),
+                            };
+                            window.dispatch_action(action, cx);
+                        })
                     }))),
             )
             .child(

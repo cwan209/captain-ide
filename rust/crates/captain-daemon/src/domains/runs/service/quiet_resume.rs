@@ -1,8 +1,10 @@
 //! An idle agent with nothing to act on is resumed after a daemon restart without a message: its
 //! session waits at its prompt as it did before. Told to "continue", each one spent a turn finding
-//! out there was nothing to do, at every restart (v0.3.2 check: 50 turns, $2.38). Their processes
-//! start one after another once the daemon is ready, so the person need not wait for them. So do
-//! the runs a stop kept from starting (`never_started.rs`).
+//! out there was nothing to do, at every restart (v0.3.2 check: 50 turns, $2.38).
+//!
+//! The processes of all resumed agents start one after another once the daemon is ready, so the
+//! person need not wait for them: twelve that were at work kept the app shut for 14 s (exploratory
+//! 12/23). So do those of the runs a stop kept from starting (`never_started.rs`).
 
 use captain_core::{AskKind, Run, RunRole, RunState, Task, TaskIntent};
 use captain_protocol::CaptainError;
@@ -19,7 +21,7 @@ pub(super) struct Later {
     pub prepared: Prepared,
     pub again: Again,
     /// What it was doing when the last daemon stopped, for the person.
-    pub was: &'static str,
+    pub was: RunState,
 }
 
 impl Runs {

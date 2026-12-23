@@ -62,7 +62,7 @@ impl Runs {
                 later.push(Later {
                     prepared,
                     again: Again::new(brief, RESUME_NOTE_LOSSY.to_owned()),
-                    was: "waiting to start",
+                    was: item.was,
                 });
             }
             Err(e) => {

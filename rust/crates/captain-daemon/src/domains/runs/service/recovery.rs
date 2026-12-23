@@ -1,12 +1,14 @@
 //! The reaper and recovery after a daemon restart.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::time::SystemTime;
 
 use captain_core::domains::tasks::LogParams;
 use captain_core::{
     AskKind, AskListParams, AskState, Confidence, Run, RunRecord, RunRole, RunState, TaskIntent,
 };
+use futures_util::future::join_all;
 use serde_json::Value;
 use tokio::time::Instant;
 
@@ -108,7 +110,8 @@ impl Runs {
         killed_children: &HashSet<String>,
     ) -> RecoveryReport {
         let mut report = RecoveryReport::default();
-        let mut later = Vec::new();
+        // Those in the middle of something start before those that only wait at their prompt.
+        let (mut cut_off, mut later) = (Vec::new(), Vec::new());
         for item in items {
             let (run, was) = (item.run.run.clone(), item.was);
             let ask = |body: String| {
@@ -250,24 +253,19 @@ impl Runs {
                     handover_told::carry(&self.sup.run_dir(&run.id), &self.sup.run_dir(&p.run.id));
                     self.queue(&p.run.id, left);
                     self.passed_on(&run.id);
+                    let next = p.run.clone();
+                    let resumed = Later {
+                        prepared: p,
+                        again,
+                        was,
+                    };
                     if quiet {
-                        let next = p.run.clone();
                         self.note_quiet_resume(&next.id, &checked);
-                        later.push(Later {
-                            prepared: p,
-                            again,
-                            was: "idle",
-                        });
-                        Ok(next)
+                        later.push(resumed);
                     } else {
-                        let id = p.run.id.clone();
-                        self.enter_gate(&id).await;
-                        let launched = self.launch_resumed(p, again).await;
-                        if launched.is_err() {
-                            self.hand_back_unstarted(&id);
-                        }
-                        launched
+                        cut_off.push(resumed);
                     }
+                    Ok(next)
                 }
                 Err(e) => {
                     self.hand_back(&run.id, left);
@@ -318,7 +316,8 @@ impl Runs {
                 }
             }
         }
-        self.start_when_ready(later);
+        cut_off.append(&mut later);
+        self.start_when_ready(cut_off);
         report
     }
 
@@ -547,43 +546,59 @@ impl Runs {
         let Ok(entries) = std::fs::read_dir(&self.opts.runs_dir) else {
             return (0, HashSet::new());
         };
-        let mut count = 0;
-        let mut with_children = HashSet::new();
-        for e in entries.filter_map(Result::ok) {
-            let path = e.path().join("proc.json");
-            let Some(rec) = supervisor::proc_tree::read_proc_record(&path) else {
-                continue;
-            };
-            // A live root that is not this run's means runs/ was copied from another home: its
-            // whole tree belongs to that install. A dead root leaves only true orphans behind.
-            let owner = self.ownership(&rec.run_id, &rec.root).await;
-            if owner == supervisor::proc_tree::Ownership::Foreign {
-                tracing::warn!(
-                    run_id = rec.run_id,
-                    pid = rec.root.pid,
-                    "proc.json names another home's live run (a copied runs directory?); left alone"
-                );
-                let _ = std::fs::remove_file(&path);
-                continue;
-            }
-            if owner == supervisor::proc_tree::Ownership::Ours {
-                // The record's tree is up to 30 s old: the group catches what started since.
-                supervisor::proc_tree::signal_group(rec.pgid, nix::sys::signal::Signal::SIGTERM);
-            }
-            let mut refs = vec![rec.root.clone()];
-            refs.extend(rec.tree.iter().cloned());
-            let (id, home) = (&rec.run_id, &self.opts.home);
-            let killed = supervisor::left_behind::end(id, home, &refs, self.opts.grace).await;
-            if !killed.is_empty() {
-                tracing::warn!(run_id = rec.run_id, pids = ?killed, "killed orphaned run processes");
-            }
-            if killed.iter().any(|p| *p != rec.root.pid) {
-                with_children.insert(rec.run_id.clone());
-            }
-            count += 1;
-            let _ = std::fs::remove_file(&path);
+        let records: Vec<_> = entries
+            .filter_map(Result::ok)
+            .map(|e| e.path().join("proc.json"))
+            .filter_map(|path| Some((supervisor::proc_tree::read_proc_record(&path)?, path)))
+            .collect();
+        // All at once: each may take its whole grace, and nothing answers before the last is done.
+        // Twelve agents with a stubborn background process each took 75 s (exploratory 12/23).
+        let reaped = join_all(
+            records
+                .iter()
+                .map(|(rec, path)| self.reap_orphan(rec, path)),
+        )
+        .await;
+        let with_children = records.iter().zip(&reaped);
+        let with_children = with_children
+            .filter(|(_, had)| **had == Some(true))
+            .map(|((rec, _), _)| rec.run_id.clone())
+            .collect();
+        (reaped.iter().flatten().count(), with_children)
+    }
+
+    /// Ends what is left of one recorded run. Whether more than its root was still alive; `None`
+    /// when it is not this home's.
+    async fn reap_orphan(
+        &self,
+        rec: &supervisor::proc_tree::ProcRecord,
+        path: &Path,
+    ) -> Option<bool> {
+        // A live root that is not this run's means runs/ was copied from another home: its
+        // whole tree belongs to that install. A dead root leaves only true orphans behind.
+        let owner = self.ownership(&rec.run_id, &rec.root).await;
+        if owner == supervisor::proc_tree::Ownership::Foreign {
+            tracing::warn!(
+                run_id = rec.run_id,
+                pid = rec.root.pid,
+                "proc.json names another home's live run (a copied runs directory?); left alone"
+            );
+            let _ = std::fs::remove_file(path);
+            return None;
         }
-        (count, with_children)
+        if owner == supervisor::proc_tree::Ownership::Ours {
+            // The record's tree is up to 30 s old: the group catches what started since.
+            supervisor::proc_tree::signal_group(rec.pgid, nix::sys::signal::Signal::SIGTERM);
+        }
+        let mut refs = vec![rec.root.clone()];
+        refs.extend(rec.tree.iter().cloned());
+        let (id, home) = (&rec.run_id, &self.opts.home);
+        let killed = supervisor::left_behind::end(id, home, &refs, self.opts.grace).await;
+        if !killed.is_empty() {
+            tracing::warn!(run_id = rec.run_id, pids = ?killed, "killed orphaned run processes");
+        }
+        let _ = std::fs::remove_file(path);
+        Some(killed.iter().any(|p| *p != rec.root.pid))
     }
 
     /// Startup (§7.2 step 4): spooled hooks, then orphans, then runs the DB still calls live.

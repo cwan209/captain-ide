@@ -20,6 +20,8 @@ use crate::domains::plans::top_of;
 /// Work named on the card.
 const SHOWN: usize = 5;
 
+const NEVER: &str = "That tree was cancelled, so waiting for it changes nothing.";
+
 impl ShipTrees {
     /// What to ask the person when `branch` holds work of a tree that is not finished.
     pub(super) async fn borrowed(
@@ -34,15 +36,30 @@ impl ShipTrees {
         }
         let base_ref = format!("refs/heads/{base}");
         let theirs = self.of_trees(task, repo, branch, &base_ref, false).await?;
-        let Some((_, tree)) = theirs.first() else {
+        if theirs.is_empty() {
             return Ok(None);
-        };
+        }
+        // The rest of a tree is often cancelled once the one good part is moved out of it: the
+        // person was told to wait for it all the same (exploratory test 12/23).
+        let to_come = |t: &&Task| t.intent != TaskIntent::Cancelled && t.archived_at.is_none();
+        let wait = theirs
+            .iter()
+            .map(|(_, tree)| tree)
+            .find(to_come)
+            .map_or_else(
+                || NEVER.to_owned(),
+                |tree| {
+                    format!(
+                        "To wait, choose Try again once \"{}\" is finished.",
+                        tree.title
+                    )
+                },
+            );
         Ok(Some(format!(
-            "{} its branch also holds work of a tree that is not finished; what was moved from there was built on it, and merging would bring it into {base} too: {}. {} To wait, choose Try again once \"{}\" is finished. To merge it all now: {}",
+            "{} its branch also holds work of a tree that is not finished; what was moved from there was built on it, and merging would bring it into {base} too: {}. {} {wait} To merge it all now: {}",
             no_host(base),
             named(&theirs),
             kept(branch, base),
-            tree.title,
             by_hand(repo, branch)
         )))
     }

@@ -23,7 +23,8 @@ impl Core {
     /// Whether something happened after `since` that a leader has to act on or hear about: work
     /// moved in its tree, someone commented on the plan, a question reached it or was answered.
     /// What the leader did itself is no news, nor is what every restart does again (runs it
-    /// interrupts, asks it moves or closes), or each restart would find news. When in doubt it
+    /// interrupts, workers it starts again because the last daemon had not come to them, asks it
+    /// moves or closes), or each restart would find news. When in doubt it
     /// is news: that costs one turn, a missed answer stalls the tree.
     pub fn leader_has_news(&self, run: &Run, since: &str) -> Result<bool> {
         let v = crate::sql::scalar(
@@ -47,7 +48,8 @@ impl Core {
                    OR json_extract(e.payload, '$.before.phase') IS NOT json_extract(e.payload, '$.after.phase'))
                  WHEN 'run.ended' THEN r.task_id IN (SELECT id FROM tree) AND (
                       r.purpose = 'plan_check'
-                   OR (r.role = 'worker' AND r.state <> 'interrupted'))
+                   OR (r.role = 'worker' AND r.state <> 'interrupted'
+                       AND (r.last_signal IS NOT 'reconciler:never_started' OR r.trial_id IS NOT NULL)))
                  WHEN 'ask.created' THEN a.route_to = 'leader:' || ?1
                  WHEN 'ask.routed' THEN a.route_to = 'leader:' || ?1 AND e.actor <> 'system'
                  WHEN 'ask.answered' THEN a.kind <> 'permission' AND a.task_id IN (SELECT id FROM tree)

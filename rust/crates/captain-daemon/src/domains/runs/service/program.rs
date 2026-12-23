@@ -7,6 +7,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use captain_adapters::LaunchPlan;
+use captain_core::Run;
 
 use super::{Runs, lock};
 
@@ -34,11 +35,11 @@ impl Runs {
         }
     }
 
-    /// After a start that failed: waits until a program that ran before is back. Whether to start
-    /// it once more.
-    pub(super) async fn await_program(&self, run_id: &str, plan: &LaunchPlan) -> bool {
+    /// After a start that failed: waits until a program that ran before is back, under this daemon
+    /// or, for a session that goes on, under an earlier one. Whether to start it once more.
+    pub(super) async fn await_program(&self, run: &Run, plan: &LaunchPlan) -> bool {
         let program = &plan.file;
-        if !lock(&self.st).programs.contains(program) {
+        if run.resumed_from.is_none() && !lock(&self.st).programs.contains(program) {
             return false;
         }
         let path = plan.env.get("PATH").map_or("", String::as_str);
@@ -47,7 +48,11 @@ impl Runs {
                 tokio::time::sleep(LOOK_EVERY).await;
             }
         };
-        tracing::warn!(run_id, program, "an agent did not start; trying again");
+        tracing::warn!(
+            run_id = run.id,
+            program,
+            "an agent did not start; trying again"
+        );
         tokio::select! {
             () = back => true,
             () = tokio::time::sleep(LONGEST) => false,

@@ -116,6 +116,16 @@ pub(super) fn box_words(c: &Card) -> (String, String) {
     }
 }
 
+/// What an empty box says.
+fn hint(card: &Card, kind: TextKind) -> String {
+    let offered = card.buttons.iter().any(|b| matches!(b.act, Act::Call(_)));
+    match kind {
+        TextKind::Deny => t!("理由（可以不写）", "Reason (optional)").to_owned(),
+        TextKind::Answer if card.kind == Kind::Question && offered => box_words(card).0,
+        TextKind::Answer => t!("你的回答", "Your answer").to_owned(),
+    }
+}
+
 impl Cards {
     pub fn new(under: Option<String>, cx: &mut Context<Self>) -> Self {
         let store = nav::store(cx);
@@ -443,6 +453,18 @@ impl Cards {
         self.boxes.iter().find(|t| t.ask_id == id)
     }
 
+    /// The language changed: the open boxes say it in the new one, with the words in them as they
+    /// are. A box whose card is gone has words in it, so what it would say empty is not seen.
+    pub(super) fn say_again(&self, window: &mut Window, cx: &mut Context<Self>) {
+        for card in self.cards(cx) {
+            if let Some(t) = self.box_of(&card.ask_id) {
+                let hint = hint(&card, t.kind);
+                t.state
+                    .update(cx, |s, cx| s.set_placeholder(hint, window, cx));
+            }
+        }
+    }
+
     /// Makes card `card`'s box, with the words it had before.
     fn open_box(
         &mut self,
@@ -456,12 +478,7 @@ impl Cards {
             return;
         }
         self.boxes.retain(|t| t.ask_id != id);
-        let offered = card.buttons.iter().any(|b| matches!(b.act, Act::Call(_)));
-        let hint = match kind {
-            TextKind::Deny => t!("理由（可以不写）", "Reason (optional)").to_owned(),
-            TextKind::Answer if card.kind == Kind::Question && offered => box_words(card).0,
-            TextKind::Answer => t!("你的回答", "Your answer").to_owned(),
-        };
+        let hint = hint(card, kind);
         let state = cx.new(|cx| {
             // A pasted list or code keeps its lines (12/22).
             TextareaState::new(window, cx)
