@@ -6,7 +6,7 @@ use std::path::Path;
 
 use captain_core::domains::tasks::HistoryItem;
 use captain_core::{Ask, AskListParams, AskState, Task, VerdictResult};
-use captain_protocol::CaptainError;
+use captain_protocol::{AskReason, CaptainError};
 
 use super::unfinished::CARD_MARK;
 use super::{ShipTrees, git};
@@ -15,15 +15,21 @@ use crate::domains::git::worktrees::{OnBranch, branch_of};
 
 /// In place of [`CARD_MARK`] on every card about such a task.
 pub(crate) const UNVERIFIED_MARK: &str = " was marked done without passing verification. ";
-/// Tells the card that offers to deliver the work from one that says why it did not go out.
+/// How the text of the card that offers to deliver the work starts.
 pub(super) const OFFER: &str = "Its commits are only on the branch ";
 /// The answers it offers. The desktop card shows them in the person's language and sends these.
 pub(super) const OPEN_PR: &str = "Open the PR";
 pub(super) const MERGE: &str = "Merge it";
 
+/// Whether the card offers to deliver the work, not one that says why it did not go out. By its
+/// text when it is from before cards had a reason.
+pub(super) fn is_offer(ask: &Ask) -> bool {
+    ask.is_for(AskReason::WorkOffered) || (ask.reason.is_none() && ask.body.contains(OFFER))
+}
+
 /// Whether the person said on such a card to deliver the work.
 pub(super) fn says_deliver(ask: &Ask) -> bool {
-    ask.body.contains(OFFER)
+    is_offer(ask)
         && ask
             .answer
             .as_deref()
@@ -52,7 +58,7 @@ impl ShipTrees {
         // Asked again, about commits that came later, the first answer is spent.
         let last = asks
             .iter()
-            .filter(|a| a.body.contains(OFFER))
+            .filter(|a| is_offer(a))
             .max_by_key(|a| &a.created_at);
         let Some(last) = last.filter(|a| says_deliver(a)) else {
             return Ok(false);
@@ -74,9 +80,10 @@ impl ShipTrees {
             return Ok(());
         }
         let since = self.done_since(task)?;
-        let offered = self.asks_of(task)?.into_iter().any(|a| {
-            a.body.contains(OFFER) && (a.state == AskState::Open || a.created_at >= since)
-        });
+        let offered = self
+            .asks_of(task)?
+            .into_iter()
+            .any(|a| is_offer(&a) && (a.state == AskState::Open || a.created_at >= since));
         if offered {
             return Ok(());
         }
@@ -112,7 +119,7 @@ impl ShipTrees {
         self.worktrees.pin_checked(repo, &task.id).await?;
         let branch = branch_of(&task.id);
         let text = format!("{OFFER}{branch}, not in {base}.{more}");
-        self.ask_offering(task, &text, &[answer])
+        self.card(task, &text, &[answer], AskReason::WorkOffered)
     }
 
     /// Why a card with the offer has nothing left to ask, if so. Reopening and a merge into the

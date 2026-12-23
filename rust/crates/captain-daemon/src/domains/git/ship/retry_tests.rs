@@ -1,11 +1,13 @@
 use std::time::Duration;
 
 use captain_core::domains::asks::AnswerParams;
-use captain_core::{Ask, AskListParams, AskState};
+use captain_core::{Ask, AskListParams, AskState, TaskIntent};
+use captain_protocol::AskReason;
 
 use super::super::landing::tests::Setup;
-use super::RETRY;
-use crate::testkit::sh_git;
+use super::super::unverified::{MERGE, is_offer, says_deliver};
+use super::{RETRY, asks_again};
+use crate::testkit::{set_intent, sh_git};
 
 fn open(s: &Setup) -> Vec<Ask> {
     let p = AskListParams {
@@ -92,4 +94,35 @@ async fn an_answer_the_last_daemon_did_not_get_to_is_carried_out_by_the_next() {
 
     assert_eq!(s.next_daemon().unheard().unwrap().done, vec![t.id]);
     assert!(s.next_daemon().unheard().unwrap().done.is_empty());
+}
+
+/// A card is known by its reason however it is worded, and one an older daemon left open by its text.
+#[tokio::test]
+async fn the_cards_of_unlanded_work_are_known_by_their_reason() {
+    let s = Setup::new();
+    let a = s.work("a", "a.txt", "a\n").await;
+    set_intent(&s.st, &a.id, TaskIntent::Done);
+    s.ship.ship(&a.id).await.unwrap();
+    let offer = open(&s).pop().unwrap();
+    std::fs::write(s.ws.join("README.md"), "mine\n").unwrap();
+    let b = s.work("b", "b.txt", "b\n").await;
+    s.pass(&b).await;
+    let blocked = open(&s).into_iter().find(|c| c.id != offer.id).unwrap();
+    assert!(offer.is_for(AskReason::WorkOffered) && blocked.is_for(AskReason::WorkNotDelivered));
+    assert!(is_offer(&offer) && !is_offer(&blocked));
+
+    let answered = |card: &Ask, text: &str| Ask {
+        answer: Some(text.into()),
+        ..card.clone()
+    };
+    for (card, text) in [(&offer, MERGE), (&blocked, RETRY)] {
+        let mut card = answered(card, text);
+        let words = std::mem::replace(&mut card.body, "Said in other words.".into());
+        assert!(asks_again(&card), "{words}");
+        assert_eq!(says_deliver(&card), text == MERGE);
+        card.reason = None;
+        assert!(!asks_again(&card), "nothing tells what it is");
+        card.body = words;
+        assert!(asks_again(&card), "from an older daemon");
+    }
 }

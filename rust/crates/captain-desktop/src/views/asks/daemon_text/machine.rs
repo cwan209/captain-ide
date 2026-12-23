@@ -17,6 +17,9 @@ const COPY: &str = "3. copy \"";
 const COPY_TO: &str = "\" to \"";
 const COPY_END: &str = "\"; 4. ";
 
+const FILE_GONE: &str = "Captain's database file was moved or deleted while Captain runs: ";
+const SAVED: &str = "everything so far is saved in \"";
+
 /// `2026-12-22T03:00:00.000Z` for a person.
 fn at(iso: &str) -> String {
     format!("{} UTC", iso.get(..16).unwrap_or(iso).replace('T', " "))
@@ -53,7 +56,32 @@ fn no_backup(rest: &str) -> Option<Said> {
     some(title, text, Next::Read)
 }
 
+fn file_gone(rest: &str) -> Option<Said> {
+    let saved = match between(rest, SAVED, "\"") {
+        Some(copy) => tf!(
+            "到现在为止的内容已经存了一份：{copy}",
+            "Everything so far is saved in {copy}"
+        ),
+        None => t!(
+            "想存一份副本，但没存成。",
+            "Saving a copy was tried and failed."
+        )
+        .to_owned(),
+    };
+    some(
+        t!("数据库文件不见了", "Database file gone"),
+        tf!(
+            "Captain 还在运行，它的数据库文件却被移走或删掉了。{saved}\n请尽快退出 Captain、停掉它的后台，再重新打开。停下时它会再存一次；重新打开时，如果文件还是不在，它会告诉你怎么把最新的一份放回去。\n在那之前如果后台崩溃，这份副本之后的内容会丢。",
+            "Captain is still running, but its database file was moved or deleted. {saved}\nQuit Captain and stop its background service soon, then open it again. It saves once more as it stops; if the file is still missing when it opens, it says how to put the newest copy back.\nIf the background service crashes before that, what came after this copy is lost."
+        ),
+        Next::Read,
+    )
+}
+
 pub(super) fn machine(b: &str) -> Option<Said> {
+    if let Some(rest) = b.strip_prefix(FILE_GONE) {
+        return file_gone(rest);
+    }
     if let Some(rest) = b.strip_prefix(NO_BACKUP) {
         return no_backup(rest);
     }
@@ -139,6 +167,13 @@ mod tests {
                 "2026-12-22 03:00 UTC",
                 Next::Read,
             ),
+            (
+                card(
+                    "Captain's database file was moved or deleted while Captain runs: everything so far is saved in \"/h/backups/captain-1.db\", and Captain saves once more when it stops. Stop it and start it again soon: if \"/h/captain.db\" is still missing then, it says how to put the newest copy back. A crash before that loses what came after this copy.",
+                ),
+                "/h/backups/captain-1.db",
+                Next::Read,
+            ),
         ]);
     }
 
@@ -146,7 +181,7 @@ mod tests {
     fn the_daemon_still_writes_the_markers() {
         daemon_writes(&[
             ("disk.rs", &[DISK_LOW, FREE, UNTIL, DISK_WAS_FULL, ROOM]),
-            ("backup.rs", &[NO_BACKUP, NEWEST]),
+            ("backup.rs", &[NO_BACKUP, NEWEST, FILE_GONE]),
             ("runs/service/limit.rs", &[LIMIT, "\\nThe agent says: "]),
         ]);
     }

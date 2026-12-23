@@ -47,6 +47,14 @@ pub enum AskReason {
     WorkerQuiet,
     /// The PR of a finished task is in trouble and its agent did not get it out.
     PrNeedsYou,
+    /// Finished work did not go out; "Try again" is one of its answers, or there is none.
+    WorkNotDelivered,
+    /// Work marked done without a passed check is only on its branch; the answers deliver it.
+    WorkOffered,
+    /// Finished work points at submodule commits that nobody else can fetch.
+    SubmoduleNotPushed,
+    /// The database cannot be backed up.
+    BackupFailed,
 }
 
 impl AskReason {
@@ -72,6 +80,10 @@ impl AskReason {
             Self::WorkerBlocked => "worker_blocked",
             Self::WorkerQuiet => "worker_quiet",
             Self::PrNeedsYou => "pr_needs_you",
+            Self::WorkNotDelivered => "work_not_delivered",
+            Self::WorkOffered => "work_offered",
+            Self::SubmoduleNotPushed => "submodule_not_pushed",
+            Self::BackupFailed => "backup_failed",
         }
     }
 }
@@ -102,6 +114,10 @@ mod tests {
             AskReason::WorkerBlocked,
             AskReason::WorkerQuiet,
             AskReason::PrNeedsYou,
+            AskReason::WorkNotDelivered,
+            AskReason::WorkOffered,
+            AskReason::SubmoduleNotPushed,
+            AskReason::BackupFailed,
         ] {
             assert_eq!(serde_json::to_value(r).unwrap(), r.as_str());
         }

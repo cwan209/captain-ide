@@ -99,7 +99,7 @@ impl ShipTrees {
                 back.what, pr.url
             ),
             &[],
-            Some(AskReason::PrNeedsYou),
+            AskReason::PrNeedsYou,
         )
     }
 }

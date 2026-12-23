@@ -134,3 +134,27 @@ async fn a_leader_leaves_its_plan_alone_while_the_person_reads_it() {
     assert_eq!(heard.len(), 1, "{heard:?}");
     assert!(heard[0].contains("leave the plan as it is until they answer"));
 }
+
+#[tokio::test]
+async fn a_leader_hears_that_a_group_in_its_tree_changed_but_not_a_waiting_subtask() {
+    let h = harness().await;
+    let id = task(&h).await;
+    let mut under = Vec::new();
+    for title in ["Group", "Part"] {
+        let parent = under.last().unwrap_or(&id).clone();
+        let made = h
+            .ok("task.create", json!({"title": title, "parentId": parent}))
+            .await;
+        under.push(made["task"]["id"].as_str().unwrap().to_owned());
+    }
+    let leader = h.agent(RunRole::Leader, Some(&id)).run.unwrap().id;
+    // Its worker is not at it yet: it reads the new text when it starts.
+    change(&h, &under[1], json!({"brief": "CSV, not JSON"})).await;
+    wait().await;
+    assert_eq!(told(&h, &leader), Vec::<String>::new());
+    change(&h, &under[0], json!({"brief": "CSV, not JSON"})).await;
+    wait().await;
+    let heard = told(&h, &leader);
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert!(heard[0].contains("The brief of the task in your tree"));
+}

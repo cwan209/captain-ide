@@ -1,9 +1,11 @@
 //! The runs domain (§4.6, §6, §7): agent processes, their state, approvals, recovery.
 
 pub mod agent_setup;
+mod control;
 mod draft;
 pub mod fake_agent;
 pub mod log_read;
+mod params;
 pub mod policy;
 pub mod reaper;
 pub mod reduce;
@@ -16,9 +18,8 @@ use std::time::Duration;
 
 use captain_adapters::{Adapter, AgentEvent, ClaudeCode, Origin};
 use captain_core::domains::tasks::SetLeaderParams;
-use captain_core::{Run, RunListParams, RunRole, TaskPhase};
+use captain_core::{RunListParams, RunRole, TaskPhase};
 use captain_protocol::{CaptainError, ErrorCode, Role};
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 pub use service::{
@@ -26,7 +27,11 @@ pub use service::{
     RunsOptions, SandboxEnv, decidable_in_captain, ended_for_restart, task_brief,
 };
 
-use crate::caller::{CallerRun, RunTokens};
+use params::{
+    CostParams, HeartbeatParams, IdParams, KeyframeParams, LogParams, ScreenParams, SendParams,
+    SignalParams, StartParams, StopParams, TakeoverParams,
+};
+
 use crate::config::DaemonConfig;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::limits::Limiter;
@@ -38,7 +43,7 @@ use crate::run_control::{PersonTyped, RunControl, SendOutcome, StartRunRequest, 
 use crate::runtime::{RunRegistry, Runtime};
 use crate::store::Store;
 use crate::supervisor::keyframes;
-use crate::terminal::{Attached, TerminalHost, TerminalSink};
+use crate::terminal::TerminalHost;
 
 /// Just under the `PermissionRequest` hook's own timeout (24 h), as in TS: while the hook is open the
 /// card can be answered with a click. 5 min sent the card to the terminal while the person was away
@@ -336,76 +341,6 @@ fn forbidden(msg: &str) -> CaptainError {
     CaptainError::new(ErrorCode::Forbidden, msg)
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct StartParams {
-    task_id: String,
-    role: Option<RunRole>,
-    brief: Option<String>,
-    model: Option<String>,
-    effort: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct SignalParams {
-    event: String,
-    payload: Value,
-    at: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct HeartbeatParams {
-    note: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct SendParams {
-    id: String,
-    text: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct StopParams {
-    id: String,
-    force: Option<bool>,
-}
-
-#[derive(Debug, Deserialize)]
-struct TakeoverParams {
-    id: String,
-    on: bool,
-}
-
-#[derive(Debug, Deserialize)]
-struct IdParams {
-    id: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct CostParams {
-    task_id: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ScreenParams {
-    id: String,
-    lines: Option<usize>,
-}
-
-#[derive(Debug, Deserialize)]
-struct LogParams {
-    id: String,
-    offset: Option<u64>,
-    limit: Option<u64>,
-}
-
-#[derive(Debug, Deserialize)]
-struct KeyframeParams {
-    id: String,
-    at: u64,
-}
-
 macro_rules! async_handler {
     ($reg:expr, $me:expr, $method:literal, |$m:ident, $p:ident : $pt:ty, $call:ident| $body:expr) => {{
         let outer = Arc::clone(&$me);
@@ -574,178 +509,6 @@ impl Domain for RunsDomain {
             }
             self.runs.stop_for_shutdown().await;
         })
-    }
-}
-
-impl RunControl for RunsDomain {
-    fn start_run<'a>(
-        &'a self,
-        req: StartRunRequest,
-        actor: &'a str,
-    ) -> BoxFuture<'a, Result<Run, CaptainError>> {
-        Box::pin(self.runs.start_run(req, actor))
-    }
-
-    fn stop_run<'a>(
-        &'a self,
-        run_id: &'a str,
-        opts: StopOptions,
-    ) -> BoxFuture<'a, Result<Run, CaptainError>> {
-        Box::pin(self.runs.stop_run(run_id, opts))
-    }
-
-    fn send_to_run<'a>(
-        &'a self,
-        run_id: &'a str,
-        text: &'a str,
-        origin: Origin,
-    ) -> BoxFuture<'a, Result<SendOutcome, CaptainError>> {
-        Box::pin(self.runs.send_to_run(run_id, text, origin))
-    }
-
-    fn write_to_agent<'a>(
-        &'a self,
-        run_id: &'a str,
-        text: &'a str,
-        words: &'a str,
-        origin: Origin,
-    ) -> BoxFuture<'a, Result<SendOutcome, CaptainError>> {
-        Box::pin(self.write(run_id, text, words, origin))
-    }
-
-    fn resume_variant<'a>(
-        &'a self,
-        run_id: &'a str,
-        policy: captain_adapters::RunPolicy,
-    ) -> BoxFuture<'a, Result<Run, CaptainError>> {
-        Box::pin(self.runs.resume_variant(run_id, policy))
-    }
-
-    fn is_stopping(&self, run_id: &str) -> bool {
-        self.runs.is_stopping(run_id)
-    }
-
-    fn is_follow_up(&self, run_id: &str) -> bool {
-        self.runs.is_follow_up(run_id)
-    }
-
-    fn has_background_work(&self, run_id: &str) -> bool {
-        self.runs.had_background_work(run_id)
-    }
-
-    fn is_preparing(&self, task_id: &str) -> bool {
-        self.runs.is_preparing(task_id)
-    }
-
-    fn release_starts(&self) {
-        self.runs.release_starts();
-    }
-
-    fn start_waits(&self, task_id: Option<&str>) -> bool {
-        self.runs.start_waits(task_id)
-    }
-
-    fn starts_one(&self) -> bool {
-        self.runs.starts_one()
-    }
-
-    fn next_start(&self) -> Option<std::time::Instant> {
-        self.runs.next_start()
-    }
-
-    fn is_awaiting_approval(&self, ask_id: &str) -> bool {
-        self.runs.is_awaiting_approval(ask_id)
-    }
-
-    fn start_again_after_trust<'a>(&'a self, run_id: &'a str) -> BoxFuture<'a, bool> {
-        Box::pin(self.runs.start_again_after_trust(run_id))
-    }
-
-    fn model_chosen<'a>(
-        &'a self,
-        run_id: &'a str,
-        model: &'a str,
-        actor: &'a str,
-    ) -> BoxFuture<'a, Result<(), CaptainError>> {
-        Box::pin(self.runs.start_on_model(run_id, model, actor))
-    }
-
-    fn network_decided<'a>(&'a self, ask: &'a captain_core::Ask) -> BoxFuture<'a, ()> {
-        Box::pin(self.runs.on_network_decided(ask))
-    }
-
-    fn sandbox_prompt<'a>(&'a self, run_id: &'a str) -> BoxFuture<'a, bool> {
-        Box::pin(self.runs.sandbox_prompt_after_turn(run_id))
-    }
-
-    fn interrupt_run<'a>(&'a self, run_id: &'a str) -> BoxFuture<'a, Result<bool, CaptainError>> {
-        Box::pin(self.runs.interrupt_run(run_id))
-    }
-
-    fn relay_to_captain<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<(), CaptainError>> {
-        Box::pin(async move {
-            match self.captain.get() {
-                Some(c) => c.relay(text).await,
-                None => Ok(()),
-            }
-        })
-    }
-
-    fn notify_captain<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Result<(), CaptainError>> {
-        Box::pin(async move {
-            if let Some(c) = self.captain.get() {
-                c.notify(Origin::System, text).await;
-            }
-            Ok(())
-        })
-    }
-
-    fn style_note_captain(&self, run_id: &str, text: &str) {
-        if let Some(c) = self.captain.get() {
-            c.style_note(run_id, text);
-        }
-    }
-}
-
-impl RunTokens for RunsDomain {
-    fn verify(&self, run_id: &str, token: &str) -> Option<CallerRun> {
-        let rec = self.runs.verify_token(run_id, token)?;
-        let role = match rec.run.role {
-            RunRole::Captain => Role::Captain,
-            RunRole::Leader => Role::Leader,
-            RunRole::Worker => Role::Worker,
-            RunRole::Verifier => Role::Verifier,
-        };
-        Some(CallerRun {
-            id: rec.run.id,
-            role,
-            task_id: rec.run.task_id,
-            trial_id: rec.run.trial_id,
-        })
-    }
-
-    fn may_act(&self, run_id: &str) -> bool {
-        self.store
-            .query(|c| c.run_get(run_id))
-            .is_ok_and(|r| !r.run.state.is_terminal())
-    }
-}
-
-impl RunRegistry for RunsDomain {
-    fn live_count(&self) -> usize {
-        self.runs.live_count()
-    }
-}
-
-impl TerminalHost for RunsDomain {
-    fn attach(
-        &self,
-        run_id: &str,
-        cols: u16,
-        rows: u16,
-        sink: Box<dyn TerminalSink>,
-    ) -> Option<Attached> {
-        self.runs.supervisor().attach(run_id, cols, rows, sink)
     }
 }
 

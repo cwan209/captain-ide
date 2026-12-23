@@ -26,6 +26,7 @@ mod brief;
 mod changed;
 mod died;
 pub(crate) mod findings;
+mod handed_early;
 mod judge;
 mod leader;
 mod left_out;
@@ -622,6 +623,9 @@ impl Verify {
         }
         if state != flight.before {
             if self.worker_still_working(task_id, &flight).await? {
+                return Ok(());
+            }
+            if self.handed_early(task_id, &place, &flight, &state).await? {
                 return Ok(());
             }
             // Undo it and check once more; a second offence, or a change that can't be undone

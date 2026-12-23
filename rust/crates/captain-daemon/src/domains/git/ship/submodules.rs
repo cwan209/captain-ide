@@ -5,13 +5,14 @@
 use std::sync::Arc;
 
 use captain_core::{Ask, AskKind, Task, TaskIntent};
-use captain_protocol::CaptainError;
+use captain_protocol::{AskReason, CaptainError};
 
 use super::ShipTrees;
+use super::retry::RETRY;
 use crate::domains::git::land::git_in;
 use crate::domains::git::worktrees::{UnpushedLink, branch_of};
 
-/// Marks the card, so that it is found again.
+/// Marks the card for the desktop app; also one from before cards had a reason.
 const UNPUSHED: &str = "commits in a submodule that are not pushed";
 
 fn card(task: &Task, links: &[UnpushedLink]) -> String {
@@ -32,7 +33,8 @@ fn card(task: &Task, links: &[UnpushedLink]) -> String {
 }
 
 pub(super) fn is_card(a: &Ask) -> bool {
-    a.kind == AskKind::Event && a.body.contains(UNPUSHED)
+    a.is_for(AskReason::SubmoduleNotPushed)
+        || (a.reason.is_none() && a.kind == AskKind::Event && a.body.contains(UNPUSHED))
 }
 
 impl ShipTrees {
@@ -42,7 +44,12 @@ impl ShipTrees {
         if links.is_empty() {
             return Ok(false);
         }
-        self.ask(task, &card(task, &links))?;
+        self.card(
+            task,
+            &card(task, &links),
+            &[RETRY],
+            AskReason::SubmoduleNotPushed,
+        )?;
         Ok(true)
     }
 
