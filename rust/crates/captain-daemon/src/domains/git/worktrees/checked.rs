@@ -33,6 +33,23 @@ impl Worktrees {
         }
     }
 
+    /// The commit that was looked at, if the task's branch still has it.
+    pub async fn checked_commit(&self, repo: &Path, task_id: &str) -> Option<String> {
+        let checked = checked_ref(task_id);
+        let tip = format!("refs/heads/{}", branch_of(task_id));
+        let inside = ["merge-base", "--is-ancestor", &checked, &tip];
+        if self.raw(repo, &inside).await.code != 0 {
+            return None;
+        }
+        let sha = self.g(repo, &["rev-parse", &checked]).await.ok()?;
+        Some(sha.trim().to_owned())
+    }
+
+    async fn there(&self, repo: &Path, name: &str) -> bool {
+        let known = ["rev-parse", "--verify", "--quiet", name];
+        self.raw(repo, &known).await.code == 0
+    }
+
     pub async fn drop_checked(&self, repo: &Path, task_id: &str) {
         let _ = self
             .raw(repo, &["update-ref", "-d", &checked_ref(task_id)])
@@ -49,12 +66,11 @@ impl Worktrees {
         base: &str,
     ) -> Result<Vec<String>, CaptainError> {
         let checked = checked_ref(task_id);
-        let known = ["rev-parse", "--verify", "--quiet", &checked];
-        if self.raw(repo, &known).await.code != 0 {
+        if !self.there(repo, &checked).await {
             return Ok(Vec::new());
         }
-        let (range, base) = (format!("{checked}...{tip}"), format!("^refs/heads/{base}"));
-        let log = [
+        let range = format!("{checked}...{tip}");
+        let mut log = vec![
             "log",
             "--reverse",
             "--no-merges",
@@ -62,8 +78,18 @@ impl Worktrees {
             "--right-only",
             "--format=`%h` \"%s\"",
             &range,
-            &base,
+            "--not",
         ];
+        // The default branch may be known only here, or only as fetched.
+        let bases = [
+            format!("refs/heads/{base}"),
+            format!("refs/remotes/origin/{base}"),
+        ];
+        for b in &bases {
+            if self.there(repo, b).await {
+                log.push(b);
+            }
+        }
         let out = self.g(repo, &log).await?;
         Ok(out.lines().map(ToOwned::to_owned).collect())
     }

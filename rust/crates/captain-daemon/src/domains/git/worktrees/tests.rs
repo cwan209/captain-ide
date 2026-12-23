@@ -161,7 +161,11 @@ async fn conflict_is_aborted_and_reported_once() {
     assert_eq!(p.len(), 1);
     assert_eq!(p[0].conflicts, ["README.md"]);
     assert_eq!(
-        f.wt.state(Path::new(&wr.path)).await.lines().count(),
+        f.wt.state(Path::new(&wr.path))
+            .await
+            .unwrap()
+            .lines()
+            .count(),
         1,
         "merge aborted"
     );
@@ -573,7 +577,7 @@ async fn a_redirected_gitfile_is_never_read() {
     let got = f.wt.common_dir(wt).await.unwrap();
     assert!(same_path(Path::new(&got), &common), "{got}");
     assert!(f.wt.is_worktree(wt).await);
-    f.wt.state(wt).await;
+    f.wt.state(wt).await.unwrap();
     assert_merged_without(&f, &root, &a, &marker).await;
 }
 

@@ -9,6 +9,8 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use captain_protocol::CaptainError;
+
 use super::checkout_state::{follow, half_way, only_submodules};
 use super::cmd::{GitOptions, GitPin, git};
 use super::fast_forward::Left;
@@ -35,9 +37,10 @@ pub const UNCLEAR_REMOTE_REPO: &str = "This repository has several remotes and n
 /// What an agent is told about pushing from `repo`.
 pub async fn how_to_push(worktrees: &Worktrees, repo: &Path, leads: bool) -> String {
     let name = match worktrees.remote(repo).await {
-        Remote::Missing => return NO_ORIGIN_REPO.to_owned(),
-        Remote::Unclear(_) => return UNCLEAR_REMOTE_REPO.to_owned(),
-        Remote::Is { name, .. } => name,
+        Ok(Remote::Missing) => return NO_ORIGIN_REPO.to_owned(),
+        Ok(Remote::Unclear(_)) => return UNCLEAR_REMOTE_REPO.to_owned(),
+        Ok(Remote::Is { name, .. }) => name,
+        Err(_) => "origin".to_owned(),
     };
     let text = if leads {
         ORIGIN_PUSH_LEADER
@@ -56,8 +59,8 @@ pub const ORIGIN_PUSH_WORKER: &str = "Push with `git push origin captain/<your t
 pub const ORIGIN_PUSH_LEADER: &str = "Pushing is never the person’s job: each worker pushes its own branch with `git push origin captain/<its task id>` (a refspec with `:` is refused, so a worker whose push is refused should use that form), Captain merges finished subtasks into this task’s branch, and when the tree passes Captain pushes it and opens its PR (or one per subtask as each passes, where the plan says so). Never ask the person or a worker to push, merge or open a PR beyond that; before you report a push missing, check it (`git ls-remote origin` or the task log). A worker whose push was refused hit a fixed rule against `:` refspecs (`HEAD:captain/…`), not a permission decision: answer it yourself with the plain form and tell it to run that; never ask the person about a push.";
 
 /// True when there is no remote to push to, or nothing says which of several.
-pub async fn has_no_origin(worktrees: &Worktrees, repo: &Path) -> bool {
-    !matches!(worktrees.remote(repo).await, Remote::Is { .. })
+pub async fn has_no_origin(worktrees: &Worktrees, repo: &Path) -> Result<bool, CaptainError> {
+    Ok(!matches!(worktrees.remote(repo).await?, Remote::Is { .. }))
 }
 
 /// Landing would surprise a person who expects a PR, and a push could go to somebody else's.
@@ -441,7 +444,7 @@ mod tests {
         let (wt, ws) = setup(dir.path());
         sh_git(&ws, &["checkout", "-q", "main"]);
         let before = head_of(&ws, "main");
-        assert!(has_no_origin(&wt, &ws).await);
+        assert!(has_no_origin(&wt, &ws).await.unwrap());
         let out = land_tip(&wt, &ws).await;
         let Landing::Merged(note, _) = out else {
             panic!("{out:?}")
@@ -639,7 +642,7 @@ mod tests {
             &["init", "-q", "--bare", origin.to_str().unwrap()],
         );
         sh_git(&ws, &["remote", "add", "origin", origin.to_str().unwrap()]);
-        assert!(!has_no_origin(&wt, &ws).await);
+        assert!(!has_no_origin(&wt, &ws).await.unwrap());
         let out = land_tip(&wt, &ws).await;
         assert!(
             matches!(&out, Landing::Merged(n, _) if n.contains("Pushed main")),

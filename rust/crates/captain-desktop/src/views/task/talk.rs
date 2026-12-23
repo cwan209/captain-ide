@@ -68,9 +68,11 @@ pub fn calls(talk: Talk, n: &Node, run: &str, text: &str, reopen: bool) -> Vec<C
             "已重新打开并发送，它做完会重新验收",
             "Reopened and sent; the task is verified again when it's done"
         ),
+        // Without "…": that marks a line as waiting for its outcome, and this one is the outcome.
+        // It stayed up for good (exploratory test 12/23).
         _ => t!(
-            "已发送，正在恢复它的会话…",
-            "Sent; its session is being resumed…"
+            "已发送，它会接着原来的对话",
+            "Sent; it goes on with its earlier conversation"
         ),
     };
     let mut out = Vec::new();
@@ -114,6 +116,7 @@ mod tests {
     use super::super::fixtures::{node, with_run};
     use super::*;
     use crate::store::model::Data;
+    use crate::views::settings::browser;
 
     fn of(intent: &str, role: &str, ended: bool) -> Option<Talk> {
         let mut d = Data {
@@ -149,6 +152,20 @@ mod tests {
         assert_eq!(methods, ["task.update", "run.send"]);
         assert_eq!(c[0].params["patch"]["intent"], "todo");
         assert_eq!(calls(Talk::Ask, &n, "r_1", "hi", false).len(), 1);
+    }
+
+    #[test]
+    fn what_a_sent_message_says_is_no_waiting_line() {
+        let n = node("t_1", None);
+        for (talk, reopen) in [
+            (Talk::Ask, false),
+            (Talk::Ask, true),
+            (Talk::Continue, false),
+        ] {
+            let calls = calls(talk, &n, "r_1", "hi", reopen);
+            let said = &calls.last().unwrap().ok;
+            assert!(!browser::is_pending(said), "{said}");
+        }
     }
 
     /// Marked done while its agent worked: for the seconds until that is stopped the title said

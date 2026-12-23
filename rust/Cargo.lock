@@ -1102,6 +1102,7 @@ name = "captain-client"
 version = "0.1.0"
 dependencies = [
  "captain-protocol",
+ "serde",
  "serde_json",
 ]
 

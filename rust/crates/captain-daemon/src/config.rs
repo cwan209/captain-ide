@@ -38,7 +38,7 @@ impl DaemonConfig {
         let cwd = std::env::current_dir().map_err(|e| {
             CaptainError::new(ErrorCode::Internal, format!("current directory: {e}"))
         })?;
-        Self::from_vars(std::env::vars(), &cwd)
+        Self::from_vars(crate::domains::proc::host_env(), &cwd)
     }
 
     /// Build from explicit variables (tests); relative paths resolve against `cwd`.
@@ -49,10 +49,12 @@ impl DaemonConfig {
         let env: BTreeMap<String, String> = vars.into_iter().collect();
         let get = |k: &str| env.get(k).map(String::as_str);
         let test = get("CAPTAIN_TEST") == Some("1");
-        let home = if let Some(h) = get("CAPTAIN_HOME") {
+        // Empty counts as not set: Captain's data and key went into the current directory, which was
+        // then closed to everybody else.
+        let home = if let Some(h) = get("CAPTAIN_HOME").filter(|h| !h.is_empty()) {
             cwd.join(h)
         } else {
-            let user_home = get("HOME").ok_or_else(|| {
+            let user_home = get("HOME").filter(|h| !h.is_empty()).ok_or_else(|| {
                 CaptainError::new(ErrorCode::Usage, "neither CAPTAIN_HOME nor HOME is set")
             })?;
             let dir = if get("CAPTAIN_DEV") == Some("1") {
@@ -191,7 +193,11 @@ mod tests {
         let c = cfg(&[("CAPTAIN_HOME", "rel"), ("CAPTAIN_TEST", "1")]);
         assert_eq!(c.home, Path::new("/work/rel"));
         assert_eq!(c.web_port, None);
+        let c = cfg(&[("HOME", "/Users/l"), ("CAPTAIN_HOME", "")]);
+        assert_eq!(c.home, Path::new("/Users/l/.captain"));
         assert!(DaemonConfig::from_vars(Vec::new(), Path::new("/")).is_err());
+        let empty = [("HOME", ""), ("CAPTAIN_HOME", "")].map(|(k, v)| (k.into(), v.into()));
+        assert!(DaemonConfig::from_vars(empty, Path::new("/")).is_err());
     }
 
     #[test]

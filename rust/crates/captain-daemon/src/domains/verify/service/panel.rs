@@ -64,7 +64,7 @@ impl Verify {
             }
             let place = me.worktrees.place(&task_id).await?;
             me.merge_finished_kids(&task_id, &place).await;
-            let before = me.worktrees.state_of(&place).await;
+            let before = me.worktrees.state_of(&place).await?;
             let seq = me.log_head();
             let id = me.next_panel.fetch_add(1, Ordering::Relaxed);
             me.saved.set(

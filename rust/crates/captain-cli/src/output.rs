@@ -11,6 +11,54 @@ use serde_json::{Map, Value, json};
 use crate::args::usage;
 use crate::commands::Command;
 
+/// Standard output that remembers a failed write: `capi task tree --json > tree.json` on a full
+/// disk left half a file and said it went well (exploratory I60, 12/23).
+#[derive(Debug)]
+pub struct Watched<W> {
+    to: W,
+    failed: Option<std::io::Error>,
+}
+
+impl<W: Write> Watched<W> {
+    pub fn new(to: W) -> Self {
+        Self { to, failed: None }
+    }
+
+    /// What kept some of the output from being written. Not a reader that had enough (`| head`).
+    pub fn failure(mut self) -> Option<std::io::Error> {
+        let _ = self.flush();
+        self.failed
+    }
+
+    fn note<T>(&mut self, r: std::io::Result<T>) -> std::io::Result<T> {
+        if let Err(e) = &r
+            && self.failed.is_none()
+            && !matches!(
+                e.kind(),
+                std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::Interrupted
+            )
+        {
+            let copy = e
+                .raw_os_error()
+                .map_or_else(|| e.kind().into(), std::io::Error::from_raw_os_error);
+            self.failed = Some(copy);
+        }
+        r
+    }
+}
+
+impl<W: Write> Write for Watched<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let r = self.to.write(buf);
+        self.note(r)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        let r = self.to.flush();
+        self.note(r)
+    }
+}
+
 pub fn print_result(out: &mut dyn Write, data: &Value, as_json: bool, fields: Option<&[String]>) {
     let shown = match fields {
         Some(f) if !f.is_empty() => project(data, f),
@@ -363,5 +411,27 @@ mod tests {
         let next = next_step("ask.create", &json!({"ask": {"id": id}})).unwrap();
         assert!(next.contains("capi wait --any a_89abcdef:answered,dismissed"));
         assert_eq!(exit_code_for_result(&json!({"outcome": "timeout"})), 8);
+    }
+
+    #[test]
+    fn a_full_disk_is_remembered_and_a_reader_that_left_is_not() {
+        struct Broken(std::io::ErrorKind);
+        impl Write for Broken {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(self.0.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let after = |kind| {
+            let mut out = Watched::new(Broken(kind));
+            print_result(&mut out, &json!({"a": 1}), true, None);
+            out.failure().map(|e| e.kind())
+        };
+        let full = std::io::ErrorKind::StorageFull;
+        assert_eq!(after(full), Some(full));
+        assert_eq!(after(std::io::ErrorKind::BrokenPipe), None);
+        assert!(Watched::new(Vec::new()).failure().is_none());
     }
 }

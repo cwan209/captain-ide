@@ -348,7 +348,7 @@ impl Trials {
     ) -> Result<(), CaptainError> {
         let k = row.variant;
         let trial_id = full.trial.id.clone();
-        let before = self.worktrees.state(Path::new(&row.worktree_path)).await;
+        let before = self.worktrees.state(Path::new(&row.worktree_path)).await?;
         let version = RunTrial {
             trial_id: trial_id.clone(),
             variant: k,
@@ -526,7 +526,7 @@ impl Trials {
         let full = self.trial(trial_id)?;
         let row = Self::row(&full, k)?;
         let finished = TrialOutcome::Finished;
-        if self.worktrees.state(Path::new(&row.worktree_path)).await != before {
+        if self.worktrees.state(Path::new(&row.worktree_path)).await? != before {
             // The variant's diff is what the person compares, so the change must go; it may be
             // their own, so it is kept.
             let undo = self

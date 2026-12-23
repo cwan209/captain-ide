@@ -16,9 +16,16 @@ use crate::domains::text::clip;
 /// How `task.openPr` notes a PR it opened.
 const OPENED_PR: &str = "note: PR attached (opened by its worker";
 
+/// How much of the subtasks' evidence a check of the whole reads.
+const BELOW_LINES: usize = 20;
+const BELOW_CHARS: usize = 500;
+
 /// The task's own evidence lines, and the person's words to the agents of its tree.
 pub(super) struct Notes {
     pub evidence: Vec<String>,
+    /// Those of its subtasks, clipped: a task with subtasks has no worker that could log its own,
+    /// so its check found no screenshot of a page the subtasks' workers had looked at (12/23).
+    pub below: Vec<String>,
     pub person: Vec<String>,
     /// Commands the person refused to allow: they never ran.
     pub refused: Vec<String>,
@@ -35,6 +42,7 @@ pub(super) fn notes(c: &Core, task_id: &str) -> Result<Notes, CaptainError> {
         include_archived: None,
     })?;
     let mut evidence = Vec::new();
+    let mut below = Vec::new();
     let mut person = Vec::new();
     let mut refused = Vec::new();
     let mut allowed = Vec::new();
@@ -55,8 +63,12 @@ pub(super) fn notes(c: &Core, task_id: &str) -> Result<Notes, CaptainError> {
                 continue;
             }
             let text = i.text;
-            if let Some(e) = text.strip_prefix("evidence:").filter(|_| own) {
-                evidence.push(format!("- {}", e.trim()));
+            if let Some(e) = text.strip_prefix("evidence:") {
+                if own {
+                    evidence.push(format!("- {}", e.trim()));
+                } else {
+                    below.push(format!("- {on}{}", clip(&one_line(e), BELOW_CHARS)));
+                }
             } else if let Some(pr) = text.strip_prefix(OPENED_PR).filter(|_| own) {
                 prs.extend(prs_in(pr).into_iter().map(|(_, url)| url));
             } else if let Some(n) = text.strip_prefix("note: ")
@@ -75,8 +87,11 @@ pub(super) fn notes(c: &Core, task_id: &str) -> Result<Notes, CaptainError> {
                 .map(|r| format!("  - {on}{r}")),
         );
     }
+    // The newest say how things are now.
+    let below = below.split_off(below.len().saturating_sub(BELOW_LINES));
     Ok(Notes {
         evidence,
+        below,
         person,
         refused,
         allowed,
@@ -230,6 +245,32 @@ mod tests {
         let b = brief(&h, &plain);
         assert!(!b.contains("told the agents directly"), "{b}");
         assert!(!b.contains("\n\n\n"), "{b}");
+    }
+
+    /// Real Claude 12/23: the check of a part called its page unseen, though a subtask's worker had
+    /// logged the path of its screenshot.
+    #[tokio::test]
+    async fn the_parent_brief_has_the_evidence_of_its_subtasks() {
+        let h = Harness::new(true).await;
+        let root = task(&h, None).await;
+        let child = task(&h, Some(&root)).await;
+        for n in 0..=super::BELOW_LINES {
+            let text = format!("shot {n:02} in /tmp/shots/form.png {}", "x".repeat(600));
+            let p = json!({"id": child, "kind": "evidence", "text": text});
+            h.ok("task.log", p).await;
+        }
+        let b = brief(&h, &root);
+        assert!(b.contains("the workers of its subtasks logged"), "{b}");
+        assert!(
+            b.contains("- On “child”: shot 20 in /tmp/shots/form.png"),
+            "{b}"
+        );
+        assert!(!b.contains("shot 00"), "only the newest: {b}");
+        assert!(!b.contains(&"x".repeat(520)), "clipped: {b}");
+        assert!(b.contains("[unchecked], not [fail]"), "{b}");
+        let b = brief(&h, &child);
+        assert!(!b.contains("the workers of its subtasks logged"), "{b}");
+        assert!(b.contains("shot 00"), "{b}");
     }
 
     /// A reopened task has a long history: the request that reopened it is at its end, and a check

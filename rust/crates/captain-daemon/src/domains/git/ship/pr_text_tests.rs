@@ -136,6 +136,15 @@ fn a_tree_of_several_commits_goes_by_its_own_title() {
         ..t.clone()
     };
     assert_eq!(title(&zh, &two, true), "feat: queue (and 1 more)");
+    // Not the first one when that only led up to it.
+    let looks = commit("docs: two looks to choose from", "");
+    let fix = commit("fix(ui): wrap", "");
+    let led = [looks.clone(), fix.clone(), two[0].clone()];
+    assert_eq!(title(&zh, &led, true), "feat: queue (and 2 more)");
+    assert_eq!(title(&zh, &led[..2], true), "fix(ui): wrap (and 1 more)");
+    let plain = [looks, commit("fixtures for the page", "")];
+    let first = "docs: two looks to choose from (and 1 more)";
+    assert_eq!(title(&zh, &plain, true), first);
     let mut own = two.clone();
     own[1].subject = "feat: 候补通知".into();
     assert_eq!(title(&zh, &own, true), "候补名单");

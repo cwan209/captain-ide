@@ -3,9 +3,10 @@
 use super::Verify;
 use crate::run_control::short_id;
 use captain_adapters::Origin;
+use captain_core::domains::asks::AnswerParams;
 use captain_core::domains::verdicts::RecordVerdictParams;
-use captain_core::{Ask, AskKind, TaskIntent, VerdictResult, VerdictStage};
-use captain_protocol::CaptainError;
+use captain_core::{Ask, AskKind, AskState, TaskIntent, VerdictResult, VerdictStage};
+use captain_protocol::{CaptainError, ErrorCode};
 use std::sync::Arc;
 
 /// The answer a failed check offers: take the result as it is. The desktop card shows it in the
@@ -18,6 +19,30 @@ pub fn accepts(ask: &Ask, answer: &str) -> bool {
     ask.kind == AskKind::VerifyFail
         && ask.options.iter().any(|o| o == ACCEPT)
         && answer.trim() == ACCEPT
+}
+
+/// A leader that answered a failed check with the person's button changed nothing: the same check
+/// ran again and failed the same way, with the whole tree waiting (real Claude, 12/23).
+pub fn only_the_person_accepts(
+    ask: &Ask,
+    p: &AnswerParams,
+    actor: &str,
+) -> Result<(), CaptainError> {
+    if actor == "user" || ask.state != AskState::Open || !accepts(ask, &p.text) {
+        return Ok(());
+    }
+    let id = short_id(&ask.id);
+    let task = ask
+        .task_id
+        .as_deref()
+        .map_or_else(|| "<task>".to_owned(), short_id);
+    Err(CaptainError::new(
+        ErrorCode::Forbidden,
+        format!("only the person can accept the result of {id} as it is"),
+    )
+    .with_hint(format!(
+        "what the check could not see: log it first (`capi task log {task} --kind evidence --text \"…\"`, with the path of a screenshot), then answer, which starts the next check; what is missing: add a subtask; to have it accepted: `capi ask route {id} --route-to user`"
+    )))
 }
 
 impl Verify {

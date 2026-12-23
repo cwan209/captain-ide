@@ -5,10 +5,12 @@
 
 use unicode_width::UnicodeWidthStr;
 
-mod model;
+mod kind;
 mod runs;
 
-pub use model::{Hint, Kind, Report, Run, Segment, Task, Tokens, Totals};
+use captain_client::report::figures::{count, dur, epoch_ms, money, pct, tokens};
+pub use captain_client::report::{Hint, Kind, Report, Run, Segment, Task, Tokens, Totals};
+use kind::{glyph, name, tone};
 use runs::runs;
 
 /// How a piece of text is meant to look; each output maps it to its own styles.
@@ -40,94 +42,6 @@ fn p(text: impl Into<String>, tone: Tone) -> Piece {
         text: text.into(),
         tone,
     }
-}
-
-/// `1h02m`, `3m05s`, `12s`, `0.4s`.
-#[must_use]
-pub fn dur(ms: u64) -> String {
-    let s = ms / 1000;
-    if ms < 1000 {
-        format!("{}.{}s", ms / 1000, ms / 100)
-    } else if s < 60 {
-        format!("{s}s")
-    } else if s < 3600 {
-        format!("{}m{:02}s", s / 60, s % 60)
-    } else {
-        format!("{}h{:02}m", s / 3600, (s % 3600) / 60)
-    }
-}
-
-/// `850`, `12.3k`, `123k`, `1.2M`.
-#[must_use]
-pub fn count(n: u64) -> String {
-    #[allow(clippy::cast_precision_loss)]
-    let f = n as f64;
-    if n < 1000 {
-        n.to_string()
-    } else if n < 100_000 {
-        format!("{:.1}k", f / 1000.0)
-    } else if n < 1_000_000 {
-        format!("{:.0}k", f / 1000.0)
-    } else {
-        format!("{:.1}M", f / 1_000_000.0)
-    }
-}
-
-/// `$0.42`, `<$0.01`; `~` when it is an estimate.
-#[must_use]
-pub fn money(usd: f64, estimate: bool) -> String {
-    let t = if usd <= 0.0 {
-        "$0".to_owned()
-    } else if usd < 0.005 {
-        "<$0.01".to_owned()
-    } else {
-        format!("${usd:.2}")
-    };
-    if estimate && usd > 0.0 {
-        format!("~{t}")
-    } else {
-        t
-    }
-}
-
-/// Read / written tokens, as one short figure.
-fn tok(t: &Tokens) -> String {
-    if t.read() == 0 && t.output == 0 {
-        return String::new();
-    }
-    format!("{}→{}", count(t.read()), count(t.output))
-}
-
-fn pct(part: u64, whole: u64) -> u64 {
-    (part * 100 + whole / 2).checked_div(whole).unwrap_or(0)
-}
-
-/// Milliseconds since the epoch for `2026-12-19T07:39:27.123Z` (the protocol's only form).
-#[must_use]
-pub fn epoch_ms(ts: &str) -> Option<i64> {
-    if ts.len() < 20 || !ts.ends_with('Z') {
-        return None;
-    }
-    let num = |r: std::ops::Range<usize>| -> Option<i64> { ts.get(r)?.parse().ok() };
-    let (year, month, day) = (num(0..4)?, num(5..7)?, num(8..10)?);
-    let (hour, min, sec) = (num(11..13)?, num(14..16)?, num(17..19)?);
-    let frac = ts.get(19..ts.len() - 1).unwrap_or("");
-    let ms = match frac.strip_prefix('.') {
-        Some(f) if !f.is_empty() => {
-            let digits: String = f.chars().chain("000".chars()).take(3).collect();
-            digits.parse::<i64>().ok()?
-        }
-        _ => 0,
-    };
-    // Days from civil (Howard Hinnant).
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let yoe = year - era * 400;
-    let mp = (month + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    Some(((days * 24 + hour) * 60 + min) * 60_000 + sec * 1000 + ms)
 }
 
 /// `+mm:ss` (or `+h:mm:ss`) of `ts` after `base`.
@@ -283,19 +197,19 @@ fn header(out: &mut Vec<RLine>, r: &Report, root: &Task, cols: usize, color: boo
         let mut bar = Vec::new();
         for (k, n) in Kind::ALL.iter().zip(&cells) {
             if *n > 0 {
-                let g = if color { '█' } else { k.glyph() };
-                bar.push(p(g.to_string().repeat(*n), k.tone()));
+                let g = if color { '█' } else { glyph(*k) };
+                bar.push(p(g.to_string().repeat(*n), tone(*k)));
             }
         }
         out.push(bar);
         let mut legend: Vec<RLine> = Vec::new();
         for (k, ms) in Kind::ALL.iter().zip(parts) {
             if ms > 0 {
-                let g = if color { '█' } else { k.glyph() };
+                let g = if color { '█' } else { glyph(*k) };
                 legend.push(vec![
-                    p(g.to_string(), k.tone()),
+                    p(g.to_string(), tone(*k)),
                     p(
-                        format!(" {} {}% {}", k.name(), pct(ms, agent), dur(ms)),
+                        format!(" {} {}% {}", name(*k), pct(ms, agent), dur(ms)),
                         Tone::Plain,
                     ),
                 ]);
@@ -398,7 +312,7 @@ fn tree(out: &mut Vec<RLine>, r: &Report, cols: usize) {
                 " {} {} {} {cost}",
                 right(&dur(agent), TIME_W),
                 right(&format!("{}%", pct(s.llm_ms, agent)), PCT_W),
-                right(&tok(&s.tokens), TOK_W),
+                right(&tokens(&s.tokens), TOK_W),
             )
         } else {
             format!(" {} {cost}", right(&dur(agent), TIME_W))

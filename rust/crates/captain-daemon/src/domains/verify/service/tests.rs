@@ -346,16 +346,31 @@ async fn the_person_can_accept_a_failed_check_and_a_leader_cannot() {
     );
     assert!(!told(&h, answers::ACCEPT), "the worker is not woken");
 
-    // The same words from an agent are an ordinary answer.
-    let other = task(&h).await;
+    // The same words from an agent are refused with what it can do instead: nothing changes.
+    let root = task(&h).await;
+    let p = json!({"title": "c", "brief": "b", "acceptance": "1. it works", "parentId": root});
+    let other = h.ok("task.create", p).await["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     h.agent(RunRole::Worker, Some(&other));
+    let leader = h.agent(RunRole::Leader, Some(&root));
     let ask = partial(&h, &other, "lint fails").await;
-    let p = serde_json::from_value(json!({"id": ask.id, "text": answers::ACCEPT})).unwrap();
-    h.store
-        .command_as("run:r_leader", |c, ctx| c.ask_answer(ctx, &p))
-        .unwrap();
-    settle().await;
+    let answer = |text: &str| json!({"id": ask.id, "text": text});
+    let opts = crate::domain::CallOptions::default;
+    let e = h
+        .call_as(&leader, "ask.answer", answer(answers::ACCEPT), opts())
+        .await
+        .unwrap_err();
+    assert!(e.message.contains("only the person"), "{e:?}");
+    assert!(e.hint.unwrap().contains("--kind evidence"));
+    let state = |id: &str| asks(&h, id).into_iter().find(|a| a.id == ask.id);
+    assert_eq!(state(&other).unwrap().state, AskState::Open);
     assert_eq!(intent(&h, &other), TaskIntent::Todo);
+    h.call_as(&leader, "ask.answer", answer("shot.png is there"), opts())
+        .await
+        .unwrap();
+    assert_eq!(state(&other).unwrap().state, AskState::Answered);
 }
 
 /// #578: the check ran again without the answer that settled it, and failed the same way.

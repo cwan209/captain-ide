@@ -1,5 +1,5 @@
-//! Posts what `notes` finds as system notifications and keeps the Dock badge at the needs-you
-//! count, from the store's pushes (nothing polls).
+//! Posts what `notes` finds as system notifications, follows a click on one, and keeps the Dock
+//! badge at the needs-you count, from the store's pushes (nothing polls).
 
 use gpui_kit::{
     App, AppContext as _, Context, Entity, Global, SharedString, Subscription, SystemNotification,
@@ -33,6 +33,9 @@ impl Notifier {
                 actions: Vec::new(),
             });
         }
+        for tag in notes::settled(&self.seen, &now) {
+            cx.dismiss_system_notification(&tag).detach();
+        }
         let badge = notes::badge(&now);
         if badge != self.badge {
             dock::set_badge(badge.as_deref());
@@ -52,6 +55,18 @@ impl Global for Running {}
 /// Starts watching the store. Call after `nav::install`.
 pub fn start(cx: &mut App) -> Entity<Notifier> {
     let store = nav::store(cx);
+    cx.on_system_notification_response(|r, cx| {
+        // Spawned: gpui calls this outside an update, so what it changes would show only with the
+        // next event.
+        cx.spawn(async move |cx| {
+            cx.update(|cx| {
+                cx.activate(true);
+                let to = notes::target(&r.tag, nav::store(cx).read(cx).data());
+                nav::unless_asking(cx, move |cx| nav::go(to, cx));
+            });
+        })
+        .detach();
+    });
     let notifier = cx.new(|cx| Notifier {
         seen: Data::default(),
         badge: None,

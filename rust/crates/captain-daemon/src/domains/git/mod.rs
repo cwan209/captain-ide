@@ -4,6 +4,7 @@
 mod checkout_state;
 pub mod cmd;
 mod fast_forward;
+mod hiccup;
 pub mod integration;
 pub mod land;
 mod leftover;
