@@ -77,6 +77,7 @@ fn open_main_window() {
             ));
             crate::views::problems::shelf::install(&env.captain_home(), cx);
             crate::ui::draft::install(&env.captain_home(), cx);
+            crate::views::code::half::take_in(cx);
             nav::install(|cx| crate::store::Store::live(env, cx), cx);
             shell::install(cx);
             notify::start(cx);

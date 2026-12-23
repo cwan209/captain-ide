@@ -7,6 +7,7 @@
 
 use std::any::Any;
 use std::collections::HashMap;
+use std::path::Path;
 
 use gpui_kit::component::input::{InputState, TextareaState};
 use gpui_kit::{App, Context, Entity, Global, Subscription, Window};
@@ -28,11 +29,23 @@ struct Kept {
 
 impl Global for Kept {}
 
+fn read(file: &Path) -> Vec<(String, String)> {
+    let text = std::fs::read_to_string(file).ok();
+    text.and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+/// Puts `text` last under `key`, or takes the key out.
+fn set(words: &mut Vec<(String, String)>, key: &str, text: Option<String>) {
+    words.retain(|(k, _)| k != key);
+    words.extend(text.map(|t| (key.to_owned(), t)));
+    let over = words.len().saturating_sub(MOST);
+    words.drain(..over);
+}
+
 fn words(cx: &mut App) -> &mut Vec<(String, String)> {
     if cx.default_global::<Kept>().words.is_none() {
-        let read = draft::in_home(FILE, cx)
-            .and_then(|f| std::fs::read_to_string(f).ok())
-            .and_then(|t| serde_json::from_str(&t).ok());
+        let read = draft::in_home(FILE, cx).map(|f| read(&f));
         cx.default_global::<Kept>().words = Some(read.unwrap_or_default());
     }
     cx.default_global::<Kept>().words.get_or_insert_default()
@@ -44,10 +57,15 @@ pub(super) fn load(cx: &mut App) {
     words(cx);
 }
 
-fn write(cx: &mut App) {
+/// Here and in the file. Only `key` changes there: a second app open on this home may have written
+/// others since.
+fn change(key: &str, text: Option<String>, cx: &mut App) {
     if let Some(file) = draft::in_home(FILE, cx) {
-        draft::write(&file, words(cx));
+        let mut all = read(&file);
+        set(&mut all, key, text.clone());
+        draft::write(&file, &all);
     }
+    set(words(cx), key, text);
 }
 
 /// The two kinds of text box.
@@ -114,16 +132,11 @@ pub fn put<T: 'static>(key: &str, value: T, cx: &mut App) {
             return;
         }
     };
-    let words = words(cx);
     // Moving the cursor asks too.
-    if words.iter().any(|(k, t)| k == key && *t == text) {
+    if words(cx).iter().any(|(k, t)| k == key && *t == text) {
         return;
     }
-    words.retain(|(k, _)| k != key);
-    words.push((key.to_owned(), text));
-    let over = words.len().saturating_sub(MOST);
-    words.drain(..over);
-    write(cx);
+    change(key, Some(text), cx);
 }
 
 /// What `put` kept.
@@ -157,10 +170,7 @@ pub fn under<'a>(prefix: &'a str, cx: &'a App) -> impl Iterator<Item = &'a str> 
 /// The words under `key` were sent or dropped, and their box goes without being emptied.
 pub fn forget(key: &str, cx: &mut App) {
     cx.default_global::<Kept>().others.remove(key);
-    let words = words(cx);
-    let before = words.len();
-    words.retain(|(k, _)| k != key);
-    if words.len() != before {
-        write(cx);
+    if words(cx).iter().any(|(k, _)| k == key) {
+        change(key, None, cx);
     }
 }
