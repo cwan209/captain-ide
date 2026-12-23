@@ -142,7 +142,9 @@ describe.skipIf(!realDaemonAvailable())('task report', { timeout: 90_000 }, () =
     expect(top?.subtree.toolCalls).toBe(child?.own.toolCalls);
     expect(top?.subtree.tokens.cacheRead).toBeGreaterThan(0);
 
-    expect(rep.hints.find((h) => h.rule === 'repeated_command')?.runId).toBe(run.id);
+    // Short model turns that only run the next command; the repeats took 1.5 s, nothing to save.
+    expect(rep.hints.find((h) => h.rule === 'llm_runs_script')?.runId).toBe(run.id);
+    expect(rep.hints.map((h) => h.rule)).not.toContain('repeated_command');
 
     // The person's form: the same numbers as text, not the generic YAML dump.
     const { stdout: text } = await w.cap`task report ${root.id}`;
