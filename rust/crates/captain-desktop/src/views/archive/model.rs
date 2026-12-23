@@ -1,6 +1,8 @@
 //! The archive page's data and its delete flow: a delete is
 //! a dry run first (what would go), then an explicit confirm. Any other action takes it back.
 
+use std::collections::{HashMap, HashSet};
+
 use serde_json::Value;
 
 use crate::store::model::{Node, unix_seconds, usd};
@@ -18,14 +20,28 @@ pub struct Entry {
 /// archived last first. A node archived under an archived parent belongs to that parent's entry.
 #[must_use]
 pub fn entries(nodes: &[Node]) -> Vec<Entry> {
-    let archived = |id: &str| nodes.iter().any(|n| n.id == id && n.archived_at.is_some());
+    // Looked up, not searched for: thousands of archived tasks held the window for each answer.
+    let archived: HashSet<&str> = nodes
+        .iter()
+        .filter(|n| n.archived_at.is_some())
+        .map(|n| n.id.as_str())
+        .collect();
+    let mut under: HashMap<&str, Vec<&Node>> = HashMap::new();
+    for n in nodes {
+        if let Some(p) = n.parent_id.as_deref() {
+            under.entry(p).or_default().push(n);
+        }
+    }
+    let under = |id: &str| under.get(id).into_iter().flatten().copied();
     let mut out: Vec<Entry> = nodes
         .iter()
-        .filter(|n| n.archived_at.is_some() && n.parent_id.as_deref().is_none_or(|p| !archived(p)))
+        .filter(|n| {
+            n.archived_at.is_some() && n.parent_id.as_deref().is_none_or(|p| !archived.contains(p))
+        })
         .map(|r| {
             let mut kids: Vec<(usize, Node)> = Vec::new();
             // Pre-order: a node is emitted when popped, its children pushed in reverse after it.
-            let mut stack: Vec<(usize, &Node)> = under(nodes, &r.id).map(|n| (1, n)).collect();
+            let mut stack: Vec<(usize, &Node)> = under(&r.id).map(|n| (1, n)).collect();
             stack.reverse();
             while let Some((depth, n)) = stack.pop() {
                 // A parent loop in bad data would repeat forever.
@@ -33,8 +49,7 @@ pub fn entries(nodes: &[Node]) -> Vec<Entry> {
                     continue;
                 }
                 kids.push((depth, n.clone()));
-                let mut next: Vec<(usize, &Node)> =
-                    under(nodes, &n.id).map(|k| (depth + 1, k)).collect();
+                let mut next: Vec<(usize, &Node)> = under(&n.id).map(|k| (depth + 1, k)).collect();
                 next.reverse();
                 stack.extend(next);
             }
@@ -46,12 +61,6 @@ pub fn entries(nodes: &[Node]) -> Vec<Entry> {
         .collect();
     out.sort_by(|a, b| b.root.archived_at.cmp(&a.root.archived_at));
     out
-}
-
-fn under<'a>(nodes: &'a [Node], id: &'a str) -> impl Iterator<Item = &'a Node> {
-    nodes
-        .iter()
-        .filter(move |n| n.parent_id.as_deref() == Some(id))
 }
 
 impl Entry {

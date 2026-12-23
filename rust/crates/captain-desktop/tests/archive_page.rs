@@ -5,6 +5,7 @@
 mod support;
 
 use captain_desktop::app::routes::Route;
+use captain_desktop::store::Changed;
 use captain_protocol::{CaptainError, ErrorCode};
 use gpui_kit::TestAppContext;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
@@ -229,5 +230,71 @@ fn a_delete_names_the_uncommitted_files_before_they_go(cx: &mut TestAppContext) 
     assert!(last.confirmed);
     app.window(cx, |w, _| {
         assert_eq!(w.find("strip-words").label(), Some("已彻底删除「旧任务」"));
+    });
+}
+
+#[gpui_kit::test]
+fn changes_that_keep_coming_read_the_archive_now_and_then(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    cx.update(|cx| {
+        app.store
+            .update(cx, |s, _| s.answer_with(|m, p| Ok(daemon(m, p))));
+    });
+    app.go(cx, Route::Archive);
+    app.window(cx, |_, _| ());
+    support::wait(cx, 4000);
+    let reads = |cx: &mut TestAppContext| {
+        let calls = app.calls(cx).into_iter();
+        calls
+            .filter(|c| c.method == "task.tree" && c.params["includeArchived"] == true)
+            .count()
+    };
+    let before = reads(cx);
+    let change = |cx: &mut TestAppContext| {
+        cx.update(|cx| app.store.update(cx, |_, cx| cx.emit(Changed)));
+        support::wait(cx, 100);
+    };
+    change(cx);
+    assert_eq!(reads(cx) - before, 1, "the first change shows at once");
+    for _ in 0..10 {
+        change(cx);
+    }
+    assert_eq!(reads(cx) - before, 1, "the rest wait");
+    support::wait(cx, 4000);
+    assert_eq!(reads(cx) - before, 2, "and the last one is not lost");
+}
+
+#[gpui_kit::test]
+fn a_long_archive_shows_a_hundred_at_a_time(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(|m, _| {
+                let one = |n: i32| {
+                    json!({"id": format!("t_{n}"), "title": format!("旧任务 {n}"),
+                        "displayState": "done", "archivedAt": "2026-12-19T00:00:00Z"})
+                };
+                Ok(match m {
+                    "task.tree" => {
+                        json!({"nodes": (0..150).map(one).collect::<Vec<_>>(), "deps": []})
+                    }
+                    _ => json!({}),
+                })
+            });
+        });
+    });
+    app.go(cx, Route::Archive);
+    app.window(cx, |w, _| {
+        assert!(w.try_find("archived-t_99").is_some());
+        assert!(w.try_find("archived-t_100").is_none());
+    });
+    app.window(cx, |w, cx| {
+        let down = gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(-20_000.));
+        w.scroll("archived-t_0", gpui_kit::ScrollDelta::Pixels(down), cx);
+    });
+    app.window(cx, |w, cx| w.click("archive-more", cx));
+    app.window(cx, |w, _| {
+        assert!(w.try_find("archived-t_149").is_some());
+        assert!(w.try_find("archive-more").is_none());
     });
 }
