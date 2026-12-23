@@ -3,14 +3,16 @@
 //! daemon: named on a card, with the delivery left to the person (exploratory C8, 12/23). A task
 //! done after this mark is one no daemon got to, so the next one delivers it by itself.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use captain_core::ReadEventsParams;
 use captain_protocol::CaptainError;
+use serde_json::Value;
 
 use super::ShipTrees;
+use super::news::news_in;
 use crate::domains::git::integration::finished;
 use crate::domains::verify::in_flight::InFlightFile;
 use crate::events::{Committed, PublishedEvent};
@@ -63,42 +65,56 @@ impl Heard {
     }
 }
 
+/// What was committed after the mark.
+#[derive(Debug, Default)]
+pub(super) struct Unheard {
+    pub done: Vec<String>,
+    pub news: HashMap<String, Value>,
+}
+
 impl ShipTrees {
-    /// Tasks that became done without the last daemon noting it. None at the first start with this
-    /// mark: nobody knows what the person has done since about those before it.
-    pub(super) fn unheard(&self) -> Result<Vec<String>, CaptainError> {
+    /// Tasks that became done, and news of PRs, without the last daemon noting it. None at the first
+    /// start with this mark: nobody knows what the person has done since about those before it.
+    pub(super) fn unheard(&self) -> Result<Unheard, CaptainError> {
         let head = self.store.query(captain_core::Core::last_seq)?;
-        let mut out = Vec::new();
+        let mut out = Unheard::default();
         if let Some(mark) = self.heard.before {
-            let mut since = i64::try_from(mark).unwrap_or(i64::MAX);
-            loop {
-                let page = self.store.query(|c| {
-                    c.read_events(&ReadEventsParams {
-                        since,
-                        limit: Some(PAGE),
-                        entity: Some("task".into()),
-                        ..ReadEventsParams::default()
-                    })
-                })?;
-                let Some(last) = page.last().map(|e| e.seq) else {
-                    break;
-                };
-                since = last;
-                let batch: Vec<PublishedEvent> = page
-                    .iter()
-                    .filter_map(|e| serde_json::to_value(e).ok())
-                    .filter_map(PublishedEvent::from_json)
-                    .collect();
-                for id in finished(&Committed(Arc::from(batch))) {
-                    if !out.contains(&id) && !matches!(self.finished_tree(&id), Ok(None)) {
-                        self.begun(&id);
-                        out.push(id);
-                    }
+            for id in finished(&self.since(mark, "task")?) {
+                if !out.done.contains(&id) && !matches!(self.finished_tree(&id), Ok(None)) {
+                    self.begun(&id);
+                    out.done.push(id);
                 }
             }
+            out.news = news_in(&self.since(mark, "source")?.0);
         }
+        self.keep_news(&out.news);
         self.heard.saved(u64::try_from(head).unwrap_or(0));
         Ok(out)
+    }
+
+    /// The events of one kind of thing after `mark`.
+    fn since(&self, mark: u64, entity: &str) -> Result<Committed, CaptainError> {
+        let mut since = i64::try_from(mark).unwrap_or(i64::MAX);
+        let mut all: Vec<PublishedEvent> = Vec::new();
+        loop {
+            let page = self.store.query(|c| {
+                c.read_events(&ReadEventsParams {
+                    since,
+                    limit: Some(PAGE),
+                    entity: Some(entity.to_owned()),
+                    ..ReadEventsParams::default()
+                })
+            })?;
+            let Some(last) = page.last().map(|e| e.seq) else {
+                return Ok(Committed(Arc::from(all)));
+            };
+            since = last;
+            all.extend(
+                page.iter()
+                    .filter_map(|e| serde_json::to_value(e).ok())
+                    .filter_map(PublishedEvent::from_json),
+            );
+        }
     }
 }
 
@@ -132,17 +148,17 @@ mod tests {
         let old = s.work("old", "old.txt", "o\n").await;
         s.passed(&old);
         // The first daemon with the mark leaves what was done before it to the card.
-        assert!(s.ship.unheard().unwrap().is_empty());
+        assert!(s.ship.unheard().unwrap().done.is_empty());
         let a = s.work("a", "a.txt", "a\n").await;
         s.passed(&a);
 
         let next = s.next_daemon();
-        assert_eq!(next.unheard().unwrap(), vec![a.id.clone()]);
+        assert_eq!(next.unheard().unwrap().done, vec![a.id.clone()]);
         Arc::clone(&next)
             .finish_shipping([a.id.clone()].into(), Vec::new())
             .await;
         assert_eq!(s.on_main("a.txt"), "a");
         assert!(s.asks().is_empty(), "{:?}", s.asks());
-        assert!(s.next_daemon().unheard().unwrap().is_empty());
+        assert!(s.next_daemon().unheard().unwrap().done.is_empty());
     }
 }

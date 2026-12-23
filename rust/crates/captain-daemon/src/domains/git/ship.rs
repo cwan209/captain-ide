@@ -23,7 +23,6 @@ use crate::bus::Subscription;
 use crate::config::DaemonConfig;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::subscriptions::pr_links::record_pr;
-use crate::domains::subscriptions::service::Observed;
 use crate::domains::verify::in_flight::InFlightFile;
 use crate::domains::workspace_config::{self, PullRequestMode};
 use crate::events::Committed;
@@ -40,6 +39,7 @@ mod cards;
 mod heard;
 mod landing;
 mod lfs;
+mod news;
 #[cfg(test)]
 mod no_default_tests;
 mod offline;
@@ -91,6 +91,8 @@ pub struct ShipTrees {
     /// (`unfinished.rs`).
     saved: InFlightFile,
     heard: heard::Heard,
+    /// News of PRs nobody has dealt with yet (`news.rs`).
+    news: InFlightFile<serde_json::Value>,
     waits: offline::Waits,
     sub: Mutex<Option<Subscription>>,
 }
@@ -119,6 +121,7 @@ impl ShipTrees {
     pub fn new(rt: Arc<Runtime>, store: Arc<Store>, worktrees: Arc<Worktrees>) -> Arc<Self> {
         let saved = InFlightFile::named(&rt.config.home, "landing-in-flight.json");
         let heard = heard::Heard::new(&rt.config.home);
+        let news = InFlightFile::named(&rt.config.home, "pr-news.json");
         Arc::new(Self {
             rt,
             store,
@@ -127,6 +130,7 @@ impl ShipTrees {
             landing: Mutex::default(),
             saved,
             heard,
+            news,
             waits: offline::Waits::default(),
             sub: Mutex::new(None),
         })
@@ -414,32 +418,17 @@ impl ShipTrees {
     }
 
     fn on_committed(self: &Arc<Self>, batch: &Committed) {
-        for o in batch.0.iter().filter_map(|e| Observed::of_event(&e.json)) {
-            if outgrown::is_trouble(&o.change.kind) {
-                let me = Arc::clone(self);
-                tokio::spawn(async move {
-                    if let Err(e) = me.on_trouble(&o).await {
-                        tracing::error!(pr = o.item_key, error = %e, "nobody mends a finished task's PR");
-                    }
-                });
-            } else if o.change.kind == "pr.merged" {
-                let me = Arc::clone(self);
-                tokio::spawn(async move {
-                    if let Err(e) = me.on_merged(&o).await {
-                        tracing::error!(pr = o.item_key, error = %e, "restacking on a merged PR failed");
-                    }
-                });
-            }
-        }
         self.on_retry(batch);
         let done = finished(batch);
-        if done.is_empty() {
+        let news = news::news_in(&batch.0);
+        if done.is_empty() && news.is_empty() {
             return;
         }
         let seq = batch.0.last().map_or(0, |e| e.seq);
         self.heard.begin(seq);
         let me = Arc::clone(self);
         tokio::spawn(async move {
+            me.keep_news(&news);
             // All of them first: shipping one can take minutes, and the others wait for it.
             for id in &done {
                 // An error counts too: a stopping daemon can't read its store any more.
@@ -448,6 +437,7 @@ impl ShipTrees {
                 }
             }
             me.heard.saved(seq);
+            me.act_on_news(news);
             for id in done {
                 if let Err(e) = super::outputs::record(&me.store, &me.worktrees, &id) {
                     tracing::warn!(task = id, error = %e, "could not list what a task made");
@@ -480,10 +470,15 @@ impl Domain for ShipTrees {
         *self.sub.lock().unwrap_or_else(PoisonError::into_inner) = Some(sub);
         self.watch_cards();
         let mut pending: HashSet<String> = self.saved.load().into_keys().collect();
+        let mut news = self.news.load();
         match self.unheard() {
-            Ok(ids) => pending.extend(ids),
-            Err(e) => tracing::warn!(error = %e, "could not look for tasks that became done"),
+            Ok(u) => {
+                pending.extend(u.done);
+                news.extend(u.news);
+            }
+            Err(e) => tracing::warn!(error = %e, "could not look for what nobody heard of"),
         }
+        tokio::spawn(Arc::clone(&self).finish_news(news));
         // Read now: what finishes from here on is this daemon's own work.
         let done = self.finished_before(&pending);
         tokio::spawn(Arc::clone(&self).finish_shipping(pending, done));
