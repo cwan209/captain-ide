@@ -94,27 +94,14 @@ pub(super) fn open_at(
 
 /// Lets the time in which an answer can be taken back go by.
 pub(super) fn hold_ends(cx: &mut TestAppContext) {
-    pass(cx, 3100);
-}
-
-/// The calls of `method` so far. An approval goes out once its 撤销 is over, so that is waited for.
-pub(super) fn calls(cx: &mut TestAppContext, store: &Entity<Store>, method: &str) -> Vec<FakeCall> {
-    if method == "plan.approve" {
-        pass(cx, 3100);
-    }
-    sent(cx, store, method)
-}
-
-/// Lets time go by in steps: the strip's timer starts again after each of its own.
-pub(super) fn pass(cx: &mut TestAppContext, ms: u64) {
-    for _ in 0..ms / 50 {
+    for _ in 0..62 {
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(50));
         cx.run_until_parked();
     }
 }
 
-pub(super) fn sent(cx: &mut TestAppContext, store: &Entity<Store>, method: &str) -> Vec<FakeCall> {
+pub(super) fn calls(cx: &mut TestAppContext, store: &Entity<Store>, method: &str) -> Vec<FakeCall> {
     cx.update(|cx| store.read(cx).fake_calls())
         .into_iter()
         .filter(|c| c.method == method)

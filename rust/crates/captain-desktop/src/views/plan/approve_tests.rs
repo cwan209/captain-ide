@@ -10,7 +10,7 @@ use gpui_kit::{
 
 use super::data::{Comment, Field, Thread};
 use super::page::PlanPage;
-use super::page_tests::{calls, hold_ends, open, pass, plan, sent};
+use super::page_tests::{calls, hold_ends, open, plan};
 use super::popover::Pop;
 use crate::store::Store;
 use crate::store::model::{Ask, Data, Node};
@@ -428,23 +428,12 @@ fn a_comment_keeps_its_lines(cx: &mut TestAppContext) {
     assert_eq!(p.approved(cx), 0);
 }
 
+/// Luke 12/23: no time to take it back.
 #[gpui_kit::test]
-fn an_approval_can_be_taken_back_for_three_seconds(cx: &mut TestAppContext) {
+fn an_approval_goes_out_at_once_and_only_once(cx: &mut TestAppContext) {
     let p = Page::new(cx);
-    p.window(cx, |w, cx| w.click("plan-approve", cx));
-    pass(cx, 2900);
-    assert!(sent(cx, &p.store, "plan.approve").is_empty());
     p.window(cx, |w, cx| {
-        let bar = w.find("plan-bar").label().unwrap_or_default().to_string();
-        assert!(bar.starts_with("已批准，马上开始"), "{bar}");
-        // Pressing it again approves nothing twice.
         w.click("plan-approve", cx);
-    });
-    cx.update(crate::app::strip::undo);
-    assert_eq!(p.approved(cx), 0);
-    p.window(cx, |w, cx| {
-        let bar = w.find("plan-bar").label().unwrap_or_default().to_string();
-        assert!(bar.starts_with("计划等你批准"), "{bar}");
         w.click("plan-approve", cx);
     });
     assert_eq!(p.approved(cx), 1);
