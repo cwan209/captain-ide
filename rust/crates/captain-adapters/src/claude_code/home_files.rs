@@ -31,9 +31,11 @@ const WORKTREES: &str = "worktrees";
 const NAME_CHARS: &str = "0123456789_abcdefghijklmnopqrstuvwxyz-";
 
 /// [`NAME_CHARS`] without `c`, as the members of a set. In ranges: macOS refuses the whole profile,
-/// and with it every command of the run, for a set of that many single letters (Mac mini 12/23).
+/// and with it every command of the run, for a set of that many single letters. The `-` is the first:
+/// as the last, after a single letter, macOS read on to the next `]` and closed the run's own
+/// worktree too (Mac mini 12/23).
 fn all_but(c: char) -> String {
-    let mut out = String::new();
+    let mut out = String::from(if c == '-' { "" } else { "-" });
     for (from, to) in [('0', '9'), ('a', 'z')] {
         let before = char::from_u32(u32::from(c).wrapping_sub(1)).unwrap_or(c);
         let after = char::from_u32(u32::from(c) + 1).unwrap_or(c);
@@ -50,8 +52,9 @@ fn all_but(c: char) -> String {
             }
         }
     }
-    // A `-` is a member only as the last.
-    out.extend(['_', '-'].iter().filter(|o| **o != c));
+    if c != '_' {
+        out.push('_');
+    }
     out
 }
 
@@ -178,5 +181,54 @@ mod tests {
         assert!(list.contains(&"/h/worktrees".to_owned()));
         let list = not_its_own(Path::new("/h"), Path::new("/h/worktrees/t_a"), &[]);
         assert!(!list.contains(&"/h/worktrees".to_owned()));
+    }
+
+    /// macOS reads a set in its own way, so ask it: the patterns as Claude's sandbox writes them
+    /// into its profile, and a real write.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_closes_every_worktree_but_its_own() {
+        use std::fmt::Write as _;
+
+        let dir = std::env::temp_dir().join(format!("captain-worktrees-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = std::fs::canonicalize(&dir).unwrap();
+        let own_names = [
+            "t_01a2908e76dc72f4808632878dd680cf",
+            "t_019b1c2e8f4a7c3d9e0f112233445566",
+            "t_01a2a1a0bb19f7e3a5d4c6b8f0e9d7c2-try-1",
+        ];
+        for own in own_names {
+            let mut profile = String::from("(version 1)\n(allow default)\n");
+            for p in other_worktrees(&dir, own) {
+                let re = p
+                    .replace('.', "\\.")
+                    .replace('?', "[^/]")
+                    .replace('*', "[^/]*");
+                writeln!(profile, "(deny file-write* (regex #\"^{re}(/.*)?$\"))").unwrap();
+            }
+            let writes = |name: &str| {
+                std::fs::create_dir_all(dir.join(name)).unwrap();
+                let file = dir.join(name).join("x");
+                let _ = std::fs::remove_file(&file);
+                let out = std::process::Command::new("/usr/bin/sandbox-exec")
+                    .args(["-p", &profile, "/usr/bin/touch"])
+                    .arg(&file)
+                    .output()
+                    .unwrap();
+                assert_ne!(out.status.code(), Some(71), "{out:?}");
+                file.exists()
+            };
+            assert!(writes(own), "{own}");
+            let mut others = vec![format!("{own}-try-2"), "zz".to_owned()];
+            for (i, c) in own.char_indices() {
+                let other = if c == '7' { 'e' } else { '7' };
+                others.push(format!("{}{other}{}", &own[..i], &own[i + 1..]));
+            }
+            for other in others {
+                assert!(!writes(&other), "{own}: {other}");
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
