@@ -42,9 +42,8 @@ impl ReviewLine {
     /// for each tree with a PR.
     pub fn follow(&mut self, cx: &mut Context<Self>) {
         let data = self.store.read(cx).data();
-        // An artifact's events are of the entity "task", so they are known by their type.
-        let kinds = ["source", "subscription", "ask", "artifact.added"];
-        let news = kinds.into_iter().map(|kind| data.news(kind)).sum();
+        let others = ["source", "subscription", "ask"].map(|kind| data.news(kind));
+        let news = data.artifact_news() + others.iter().sum::<u64>();
         if self.at.replace(news) == Some(news) {
             return;
         }
