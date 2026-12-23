@@ -74,3 +74,40 @@ async fn the_person_reads_news_and_no_orders_and_nothing_about_an_older_commit()
         )]
     );
 }
+
+#[tokio::test]
+async fn news_of_a_pr_that_was_merged_meanwhile_is_no_card() {
+    let h = H::new().await;
+    let task = create(&h.store, json!({"title": "Login", "noRepo": true}));
+    let worker = live_run(&h.store, Some(&task.id), RunRole::Worker);
+    let head = format!("captain/{}", task.id);
+    let review = change(
+        "pr.changes_requested",
+        "changes_requested@5",
+        "changes requested by @kim",
+        json!({"headRef": head}),
+    );
+    h.observe(
+        &[("acme/app#12", json!({"state": "OPEN", "comments": []}))],
+        &[("acme/app#12", review)],
+    );
+    settle().await;
+    set_intent(&h.store, &task.id, TaskIntent::Done);
+    h.observe(&[("acme/app#12", json!({"state": "MERGED"}))], &[]);
+    let p = captain_core::domains::runs::TransitionParams {
+        id: worker.id,
+        to: captain_core::RunState::Exited,
+        confidence: captain_core::Confidence::Certain,
+        signal: None,
+        exit_code: Some(Some(0)),
+    };
+    h.store
+        .command_as("system", |c, ctx| c.run_transition(ctx, &p))
+        .unwrap();
+    for _ in 0..20 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        wait().await;
+    }
+    let bodies: Vec<String> = h.open_asks().into_iter().map(|a| a.body).collect();
+    assert!(!bodies.iter().any(|b| b.contains("@kim")), "{bodies:?}");
+}

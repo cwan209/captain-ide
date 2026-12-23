@@ -60,6 +60,20 @@ pub async fn probe_daemon(path: &Path, timeout: Duration) -> bool {
 }
 
 pub async fn acquire_socket(path: &Path) -> Result<Acquired, CaptainError> {
+    // The system's own words are "path must be shorter than SUN_LEN".
+    if let Err(e) = std::os::unix::net::SocketAddr::from_pathname(path)
+        && e.kind() == std::io::ErrorKind::InvalidInput
+    {
+        return Err(CaptainError::new(
+            ErrorCode::Usage,
+            format!(
+                "the path of Captain's folder is too long for the system: {} ({} bytes)",
+                path.display(),
+                path.as_os_str().len()
+            ),
+        )
+        .with_hint("set CAPTAIN_HOME to a folder with a shorter path, such as ~/.captain"));
+    }
     let io = |what: &str, e: &std::io::Error| {
         CaptainError::new(
             ErrorCode::Internal,
@@ -91,4 +105,26 @@ pub async fn acquire_socket(path: &Path) -> Result<Acquired, CaptainError> {
 #[must_use]
 pub fn still_owner(path: &Path, inode: u64) -> bool {
     std::fs::metadata(path).is_ok_and(|m| m.ino() == inode)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_path_too_long_for_a_socket_says_what_to_do() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("d".repeat(120)).join("captaind.sock");
+        let Err(e) = acquire_socket(&path).await else {
+            panic!("bound a path that is too long");
+        };
+        assert_eq!(e.code(), ErrorCode::Usage);
+        assert!(e.to_string().contains("too long"), "{e}");
+        assert!(
+            e.body
+                .hint
+                .as_deref()
+                .is_some_and(|h| h.contains("CAPTAIN_HOME"))
+        );
+    }
 }
