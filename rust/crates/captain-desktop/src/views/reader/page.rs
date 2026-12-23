@@ -107,6 +107,9 @@ impl ReaderPage {
         if !here {
             // Said about the last look at the file; coming back is a new one.
             self.notice = None;
+            if let Shown::Text { doc, .. } = &self.shown {
+                doc.update(cx, |doc, cx| doc.rest(cx));
+            }
         }
         if !here && !first {
             return Task::ready(());

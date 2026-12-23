@@ -14,8 +14,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, Entity, ObjectFit, SharedString, StyleRefinement,
-    TestSupportExt as _, Window,
+    AnyElement, App, ClickEvent, Div, Entity, ImageSource, ObjectFit, SharedString,
+    StyleRefinement, TestSupportExt as _, Window,
     base::text::{TextView, TextViewStyle},
     div, img, px, relative,
 };
@@ -33,6 +33,7 @@ use super::run_block::{self, OnRun};
 use super::still::Still;
 use crate::ui::diagram::with_diagrams;
 use crate::ui::motion;
+use crate::ui::pictures;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
@@ -373,7 +374,11 @@ fn message(
                                         Arc::clone(on_run),
                                         still.clone(),
                                     )))
-                                    .image_source(rich::image_source)
+                                    .image_source(pictures::own(
+                                        md.entity_id(),
+                                        rich::image_source,
+                                        cx,
+                                    ))
                                     .on_link_click(move |url, ev, _, cx| {
                                         if !ev.is_right_click() {
                                             on_link(url, cx);
@@ -382,21 +387,19 @@ fn message(
                             ),
                     )
                 })
-                .children(
-                    images
-                        .into_iter()
-                        .enumerate()
-                        .map(|(n, image)| picture(&format!("captain-pic-{i}-{n}"), image)),
-                ),
+                .children(images.into_iter().enumerate().map(|(n, image)| {
+                    let file = pictures::file(md.entity_id(), &image.path, cx);
+                    picture(&format!("captain-pic-{i}-{n}"), image, file)
+                })),
         )
         .child(foot)
         .into_any_element()
 }
 
 /// An image at the end of a message, small enough to read on past it. A click opens it full size.
-fn picture(id: &str, image: Saved) -> AnyElement {
+fn picture(id: &str, image: Saved, file: ImageSource) -> AnyElement {
     let shown = match attach::shown_size(&image.path) {
-        Some((w, h)) => img(image.path.clone())
+        Some((w, h)) => img(file)
             .w(px(w))
             .h(px(h))
             .max_w_full()
