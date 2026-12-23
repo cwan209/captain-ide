@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::store::model::{Data, Node, usd};
+use crate::views::sidebar::rollup::Rollup;
 use crate::views::status::Status;
 
 /// One card, or one frame when it is [`Item::open`].
@@ -36,6 +37,7 @@ pub fn items<S: std::hash::BuildHasher>(
 ) -> Vec<Item> {
     let kids = kids(data);
     let waiting = waiting(data);
+    let rollup = Rollup::new(data);
     let mut out: Vec<Item> = Vec::new();
     let mut placed: HashSet<&str> = HashSet::new();
     let mut stack: Vec<(&Node, Option<usize>)> =
@@ -52,7 +54,7 @@ pub fn items<S: std::hash::BuildHasher>(
             id: n.id.clone(),
             title: n.title.clone(),
             parent,
-            status: Status::of(data, n),
+            status: rollup.under_way(data, n),
             needs_inside: parent.is_some() && !open && waiting.contains(n.id.as_str()),
             progress: (n.badges.total > 0)
                 .then_some((n.badges.done.min(n.badges.total), n.badges.total)),
