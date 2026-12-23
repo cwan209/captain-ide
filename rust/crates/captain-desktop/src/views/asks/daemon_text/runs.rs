@@ -12,6 +12,7 @@ const FRESH_FAILED: &str = " could not resume its session, and a fresh start fai
 const TRUST_FAILED: &str = " stopped at Claude's trust dialog, and starting it again failed: ";
 const TRUST_FAILED_END: &str = " Start it again.";
 const UNDELIVERED: &str = "A message could not be delivered safely";
+const BY_ITSELF: &str = "the message goes by itself once that is closed";
 const SOURCE: &str = " keeps failing to poll: ";
 const IN_TERMINAL: &str = "The agent is waiting for you in its terminal";
 const SAYS: &str = " It says: \"";
@@ -93,13 +94,24 @@ pub(super) fn runs(b: &str) -> Option<Said> {
         );
     }
     if b.starts_with(UNDELIVERED) {
-        let text = b.split_once("): ")?.1.trim();
+        let (why, text) = b.split_once("): ")?;
+        let lines: Vec<String> = text.trim().lines().map(|l| format!("> {l}")).collect();
+        let text = lines.join("\n");
+        // Who does not know that it goes by itself sends it twice (12/23).
+        let said = if why.contains(BY_ITSELF) {
+            t!(
+                "它的终端里正开着别的东西，关掉后这条消息会自动送到。",
+                "Something else is open in its terminal. Close that and this message goes by itself."
+            )
+        } else {
+            t!(
+                "它当时没在等输入，这条消息没有发进去，要重新发。",
+                "It was not waiting for input, so this message was not sent. Send it again."
+            )
+        };
         return some(
             t!("消息没送到", "Message not delivered"),
-            tf!(
-                "它的终端里正有别的东西，这条消息没有发进去：\n{text}",
-                "Something else was open in its terminal, so this message was not sent:\n{text}"
-            ),
+            format!("{said}\n{text}"),
             Next::OpenTask,
         );
     }
