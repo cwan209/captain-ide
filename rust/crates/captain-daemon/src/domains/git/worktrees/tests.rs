@@ -653,7 +653,16 @@ async fn merges_and_language_follow_the_repository_not_the_title() {
         json!({"title": "解析复合时长", "parentId": root.id}),
     );
     let wa = f.wt.ensure(&a.id).await.unwrap();
-    assert_eq!(f.wt.repo_writes_chinese(&a.id).await, Some(false));
+    assert_eq!(
+        f.wt.repo_writes(&a.id).await,
+        Some(super::RepoWrites::NoChinese)
+    );
+    // The same history with a Chinese README on the default branch, whatever the task's branch has.
+    commit_file(&ws, "README.md", "# 小工具\n\n统计每天的时间。\n");
+    assert_eq!(
+        f.wt.repo_writes(&a.id).await,
+        Some(super::RepoWrites::ChineseDocs)
+    );
     std::fs::write(
         Path::new(&wa.path).join("a.ts"),
         "// 复合时长\nconst a = 1;\n",

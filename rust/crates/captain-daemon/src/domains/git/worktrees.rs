@@ -666,7 +666,7 @@ mod stray;
 mod submodules;
 
 pub use artifacts::ARTIFACTS;
-pub use language::{NOT_CHINESE_REPO, has_han};
+pub use language::{CHINESE_DOCS_REPO, NOT_CHINESE_REPO, RepoWrites, has_han};
 pub use left_out::describe as describe_left_out;
 pub use pin::filter_overrides;
 pub use prepare::{SetupOf, SetupPlan};
