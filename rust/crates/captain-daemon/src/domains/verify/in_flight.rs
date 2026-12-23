@@ -120,9 +120,9 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned> InFlightFile<T> {
         map.get(task_id).cloned()
     }
 
-    pub fn keys(&self) -> Vec<String> {
+    pub fn all(&self) -> HashMap<String, T> {
         let map = self.map.lock().unwrap_or_else(PoisonError::into_inner);
-        map.keys().cloned().collect()
+        map.clone()
     }
 
     pub fn set(&self, task_id: &str, saved: T) {

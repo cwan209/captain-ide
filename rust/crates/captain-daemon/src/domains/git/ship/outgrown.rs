@@ -181,7 +181,7 @@ impl ShipTrees {
 
     /// The conflicts of tasks that were done when the last daemon stopped, before it looked at them.
     pub(super) async fn finish_conflicts(&self) {
-        let mut ids = self.conflicts.keys();
+        let mut ids: Vec<String> = self.conflicts.all().into_keys().collect();
         if ids.is_empty() {
             return;
         }
