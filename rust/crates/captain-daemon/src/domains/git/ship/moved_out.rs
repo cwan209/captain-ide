@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use captain_core::{Task, TaskIntent};
+use captain_core::Task;
 use captain_protocol::CaptainError;
 
 use super::ShipTrees;
@@ -51,17 +51,21 @@ impl ShipTrees {
     ) -> Result<bool, CaptainError> {
         let tip = format!("refs/heads/{}", branch_of(&task.id));
         for from in self.store.query(|c| parents_before(c, &task.id))? {
-            // Deleted since, perhaps.
-            let Ok(old) = self.store.query(|c| c.task_row(&from)) else {
-                continue;
-            };
-            let into = format!("refs/heads/{}", branch_of(&from));
-            if old.parent_id.is_none()
-                && old.pr_per_subtask != Some(true)
-                && old.intent == TaskIntent::Done
-                && self.worktrees.is_ancestor(repo, &tip, &into).await
-            {
-                return Ok(true);
+            // The one it was under, or one further up that has that one's work.
+            let mut at = Some(from);
+            while let Some(id) = at {
+                // Deleted since, perhaps.
+                let Ok(old) = self.store.query(|c| c.task_row(&id)) else {
+                    break;
+                };
+                let into = format!("refs/heads/{}", branch_of(&id));
+                if old.pr_per_subtask != Some(true)
+                    && self.finished_tree(&id)?.is_some()
+                    && self.worktrees.is_ancestor(repo, &tip, &into).await
+                {
+                    return Ok(true);
+                }
+                at = old.parent_id;
             }
         }
         Ok(false)
@@ -140,6 +144,30 @@ mod tests {
         set_intent(&s.st, &old.id, TaskIntent::Done);
         s.ship.close_settled_cards().await.unwrap();
         assert!(s.open_cards().is_empty(), "{}", kid.id);
+    }
+
+    #[tokio::test]
+    async fn a_tree_further_up_delivers_it_too() {
+        let s = Setup::new();
+        let (mid, kid) = out_of(&s, TaskIntent::Done, true).await;
+        let top = create(&s.st, json!({"title": "top"}));
+        let dir = s.wt.ensure(&top.id).await.unwrap().path;
+        let branch = super::branch_of(&mid.id);
+        let merge = ["merge", "-q", "--no-ff", "--no-edit", &branch];
+        sh_git(Path::new(&dir), &merge);
+        let version = s.st.query(|c| c.task_row(&mid.id)).unwrap().version;
+        let p = MoveParams {
+            id: mid.id,
+            new_parent_id: Some(top.id.clone()),
+            before: None,
+            expect_version: version,
+        };
+        s.st.command_as("user", |c, ctx| c.task_move(ctx, &p))
+            .unwrap();
+        let went = s.ship.went_with_old_tree(&kid, &s.ws);
+        assert!(!went.await.unwrap(), "the top is not finished");
+        set_intent(&s.st, &top.id, TaskIntent::Done);
+        assert!(s.ship.went_with_old_tree(&kid, &s.ws).await.unwrap());
     }
 
     #[test]
