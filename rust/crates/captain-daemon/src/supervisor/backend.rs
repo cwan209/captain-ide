@@ -51,6 +51,10 @@ pub trait Screen: Send {
     fn text(&self, n: usize) -> String;
     /// Bytes that reproduce the screen on a fresh terminal of the same size.
     fn snapshot_ansi(&self, scrollback: bool) -> String;
+    /// What a full-screen program drew, as text that scrolls; `None` when it is not full-screen.
+    fn conversation_ansi(&self) -> Option<String> {
+        None
+    }
     /// Not inside an escape sequence: a keyframe taken now replays cleanly.
     fn at_ground(&self) -> bool;
     /// OSC 7501 status reports parsed by the writes since the last call.
@@ -200,6 +204,10 @@ impl Screen for MuxScreen {
 
     fn snapshot_ansi(&self, scrollback: bool) -> String {
         self.0.snapshot_ansi(scrollback)
+    }
+
+    fn conversation_ansi(&self) -> Option<String> {
+        self.0.conversation_ansi()
     }
 
     fn at_ground(&self) -> bool {

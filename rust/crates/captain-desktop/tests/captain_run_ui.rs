@@ -7,6 +7,7 @@ mod support;
 
 use captain_desktop::views::captain::run_block;
 use gpui_kit::TestAppContext;
+use gpui_kit::component::Theme;
 use gpui_kit::test::TestWindowExt as _;
 
 #[gpui_kit::test]
@@ -114,6 +115,21 @@ fn a_mermaid_block_in_captains_answer_is_drawn(cx: &mut TestAppContext) {
         // A type it cannot draw shows its source.
         assert!(texts.iter().any(|t| t.text().contains("Idle --> Busy")));
     });
+    // It follows the text size (⌘+), whole and inside the bubble still.
+    let width = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        app.window(cx, |w, _| {
+            let (bubble, drawn) = (
+                w.find("captain-msg-0").bounds(),
+                w.find("diagram-canvas").bounds(),
+            );
+            assert!(drawn.bottom() < bubble.bottom(), "{drawn:?} in {bubble:?}");
+            f32::from(drawn.size.width)
+        })
+    };
+    let normal = width(cx);
+    cx.update(|cx| Theme::update(cx, |t| t.font_size = gpui_kit::px(20.)));
+    assert!((width(cx) / normal - 1.25).abs() < 0.01);
 }
 
 #[gpui_kit::test]

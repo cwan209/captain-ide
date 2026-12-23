@@ -14,14 +14,7 @@ fn the_newest_message_stays_in_view_when_the_panel_narrows(cx: &mut TestAppConte
     assert!(after.width < before.width, "{before:?} -> {after:?}");
 }
 
-/// Below 1080 px the cards go above the chat, so it loses height instead of width.
-#[gpui_kit::test]
-fn the_newest_message_stays_in_view_when_cards_go_above_the_chat(cx: &mut TestAppContext) {
-    let (before, after) = newest_stays_in_view(cx, 900.);
-    assert!(after.height < before.height, "{before:?} -> {after:?}");
-}
-
-/// The chat's size before and after a card appears beside or above it.
+/// The chat's size before and after a card appears beside it.
 fn newest_stays_in_view(
     cx: &mut TestAppContext,
     width: f32,

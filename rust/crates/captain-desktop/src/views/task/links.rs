@@ -1,14 +1,13 @@
 //! The workspace tab's right column: what the task's tree produced, grouped by type (PRs, plans and
 //! reports, wiki, evidence), from `artifact.list {rootId}` plus the wiki pages the task uses
-//! (`wiki.list {taskId}`), as the web UI's `task-detail/Artifacts.tsx` groups them. A PR row also
-//! shows its last polled status (`source.pr`) and what the person can do with it.
+//! (`wiki.list {taskId}`), as the web UI's `task-detail/Artifacts.tsx` groups them. PRs the
+//! daemon recorded are shown by [`super::prs`] instead.
 //!
 //! Results are external data: parsed leniently with serde, unknown fields ignored.
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::menu::calls::Call;
 use crate::ui::paths::Made;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
@@ -171,7 +170,7 @@ pub fn fetches(task: &str) -> [(&'static str, Value); 2] {
     ]
 }
 
-/// A PR's last polled state, as `source.pr` gives it.
+/// A PR's last polled state, as `task.prs` gives it.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PrStatus {
@@ -180,83 +179,6 @@ pub struct PrStatus {
     pub checks: Option<String>,
     pub review: Option<String>,
     pub mergeable: String,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-struct PrLook {
-    found: bool,
-    status: Option<PrStatus>,
-}
-
-/// `source.pr {pr}` for a PR link: refreshes its status line.
-#[must_use]
-pub fn pr_fetch(url: &str) -> Call {
-    Call::new("source.pr", json!({"pr": url}), "")
-}
-
-/// The status line under a PR and its tone: merged is green; failing CI, requested changes or a
-/// merge conflict wait on someone, so red; everything else grey. A PR no source watches says how
-/// to get its status: silence there read as broken (Mac mini 12/21).
-#[must_use]
-pub fn pr_line(result: &Value) -> Option<(String, Tone)> {
-    let look: PrLook = serde_json::from_value(result.clone()).ok()?;
-    if !look.found {
-        return Some((
-            t!(
-                "还没读到这个 PR 的状态：点「刷新状态」去 GitHub 读",
-                "No status for this PR yet: Refresh status reads it from GitHub"
-            )
-            .into(),
-            Tone::Muted,
-        ));
-    }
-    let s = look.status?;
-    match s.state.as_str() {
-        "MERGED" => return Some((t!("已合并", "merged").into(), Tone::Success)),
-        "CLOSED" => {
-            return Some((
-                t!("已关闭，没合并", "closed, not merged").into(),
-                Tone::Muted,
-            ));
-        }
-        _ => {}
-    }
-    let mut parts = vec![
-        if s.draft {
-            t!("草稿", "draft")
-        } else {
-            t!("等 review", "awaiting review")
-        }
-        .to_owned(),
-    ];
-    let mut stuck = false;
-    match s.checks.as_deref() {
-        Some("SUCCESS") => parts.push(t!("CI 过了", "CI passed").into()),
-        Some("FAILURE" | "ERROR") => {
-            parts.push(t!("CI 没过", "CI failed").into());
-            stuck = true;
-        }
-        Some("PENDING" | "EXPECTED") => parts.push(t!("CI 在跑", "CI running").into()),
-        Some(other) => parts.push(format!("CI {other}")),
-        None => {}
-    }
-    match s.review.as_deref() {
-        Some("APPROVED") => parts.push(t!("已批准", "approved").into()),
-        Some("CHANGES_REQUESTED") => {
-            parts.push(t!("要求修改", "changes requested").into());
-            stuck = true;
-        }
-        _ => {}
-    }
-    if s.mergeable == "CONFLICTING" {
-        parts.push(t!("有合并冲突", "merge conflicts").into());
-        stuck = true;
-    }
-    Some((
-        parts.join(" · "),
-        if stuck { Tone::NeedsYou } else { Tone::Muted },
-    ))
 }
 
 #[cfg(test)]

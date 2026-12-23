@@ -6,7 +6,10 @@
 use std::time::Duration;
 
 use captain_desktop::app::strip;
-use captain_desktop::store::{Store, model::Data};
+use captain_desktop::store::{
+    Store,
+    model::{Ask, Data},
+};
 use captain_desktop::views::trial::page::TrialPage;
 use gpui_kit::{
     AppContext as _, Context, Entity, TestAppContext, WindowHandle, base::Root, px, size,
@@ -351,6 +354,50 @@ fn a_running_version_ticks_and_offers_no_choice(cx: &mut TestAppContext) {
     // The label's clock is the real one.
     std::thread::sleep(std::time::Duration::from_millis(1100));
     assert_ne!(said(cx), first);
+
+    // Its worker asks and waits inside the turn: the daemon still says `running`.
+    let ask = Ask {
+        id: "a_1".into(),
+        task_id: Some("t_1".into()),
+        run_id: Some("r_1".into()),
+        kind: "question".into(),
+        state: "open".into(),
+        route_to: "user".into(),
+        ..Ask::default()
+    };
+    cx.update(|cx| {
+        log.update(cx, |s, cx| {
+            let mut d = s.data().clone();
+            d.loose_asks.push(ask);
+            s.set_data(d, cx);
+        });
+    });
+    cx.run_until_parked();
+    let asks = said(cx);
+    assert!(asks.starts_with("#1 haiku 在等你回答"), "{asks}");
+    cx.update_window(handle.into(), |_, window, _| {
+        assert!(window.find("answer-1").visible());
+    })
+    .unwrap();
+}
+
+/// Mac mini 12/23: a stopped eval's version with no changes became the task's work.
+#[gpui_kit::test]
+fn a_version_without_changes_has_no_pick(cx: &mut TestAppContext) {
+    let (handle, _, _) = open_with(cx, |method| {
+        let mut v = answer(method, "stopped");
+        if method == "trial.show" {
+            v["variants"][0]["diff"] = json!({"files": 0});
+            v["variants"][1]["diff"] = json!({"files": 1, "insertions": 3});
+        }
+        v
+    });
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("pick-1").is_none());
+        assert!(window.find("pick-2").visible());
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]
