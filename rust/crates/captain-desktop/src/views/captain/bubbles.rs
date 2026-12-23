@@ -273,7 +273,7 @@ fn hover_group(i: usize) -> SharedString {
 
 /// Links are blue: the theme gives them the text's colour. Its quote line is its border colour,
 /// near black on a dark bubble (Mac mini 12/22), and its table header is grey on grey there.
-fn text_style(cx: &App) -> TextViewStyle {
+pub fn text_style(cx: &App) -> TextViewStyle {
     RenderContext::from_app(cx)
         .style()
         .clone()
