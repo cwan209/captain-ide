@@ -29,6 +29,20 @@ export const PlanSectionSchema = z.object({
 export type PlanSection = z.infer<typeof PlanSectionSchema>;
 
 /**
+ * What a person had in front of them when they approved (1.51.0). `expectVersion` covers the one
+ * task: its subtasks, their order and the plan's text changed without it.
+ */
+export const PlanSeenSchema = z.object({
+  /** The plan text's own version; 0 when the task has none. Left out when it was not shown. */
+  planVersion: z.int().nonnegative().optional(),
+  /** Every task of the subtree that is not archived, the approved one included. */
+  tasks: z.array(z.object({ id: TaskIdSchema, version: z.int().nonnegative() })).max(5000),
+  /** Every dependency between two of them. */
+  deps: z.array(z.object({ blockerId: TaskIdSchema, blockedId: TaskIdSchema })).max(20_000),
+});
+export type PlanSeen = z.infer<typeof PlanSeenSchema>;
+
+/**
  * What a plan checker found (#109): the categories its brief asks about. Stored as the label of the
  * comment thread the finding becomes, so a UI can group or filter them.
  */
@@ -124,6 +138,11 @@ export const planMethods = defineMethods('plan', {
       id: IdRefSchema,
       /** The root task's version (CAS): approving what you have not read is refused. */
       expectVersion: z.int().nonnegative(),
+      /**
+       * What was read (1.51.0). When any of it changed since, nothing is approved: `conflict` with
+       * `data.changed` = { plan, tasks, deps }. Without it only `expectVersion` counts.
+       */
+      seen: PlanSeenSchema.optional(),
     }),
     result: z.object({ approved: z.array(TaskIdSchema), task: TaskSchema }),
     mutates: true,

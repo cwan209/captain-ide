@@ -175,6 +175,26 @@ pub struct UnarchiveResult {
 pub struct ApproveParams {
     pub id: String,
     pub expect_version: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<PlanSeen>,
+}
+
+/// What a person had in front of them when they approved (protocol 1.51.0).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanSeen {
+    /// 0 when the task has no plan text; `None` when the client does not show it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_version: Option<i64>,
+    pub tasks: Vec<SeenTask>,
+    pub deps: Vec<TaskDep>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeenTask {
+    pub id: String,
+    pub version: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
