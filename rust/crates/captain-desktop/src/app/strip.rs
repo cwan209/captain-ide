@@ -129,7 +129,21 @@ pub fn say(text: impl Into<SharedString>, cx: &mut App) {
 
 /// What went wrong. It stays until the person closes it or the next words come.
 pub fn failed(text: impl Into<SharedString>, cx: &mut App) {
-    put_words(text.into(), true, cx);
+    failed_until(text, cx);
+}
+
+/// [`failed`], with what [`over`] takes once it has worked after all.
+pub fn failed_until(text: impl Into<SharedString>, cx: &mut App) -> usize {
+    put_words(text.into(), true, cx)
+}
+
+/// The failure `turn` is over: its words go, if they are still the ones shown.
+pub fn over(turn: usize, cx: &mut App) {
+    strip(cx).update(cx, |s, cx| {
+        if s.words.as_ref().is_some_and(|w| w.turn == turn) {
+            s.close_words(cx);
+        }
+    });
 }
 
 /// Takes back what the strip shows.

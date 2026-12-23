@@ -103,13 +103,14 @@ impl Cards {
                         this.reopen = kind.map(|kind| (card, kind));
                         this.shut = false;
                         this.leaving = None;
+                        this.keep_in_view();
                     }
                 }
                 if this.wants != a.wants {
                     this.wants = a.wants;
                     this.current = Some(a.wanted.clone());
                     this.shut = false;
-                    this.grows(cx);
+                    this.keep_in_view();
                 }
                 cx.notify();
             }),
@@ -263,7 +264,7 @@ impl Cards {
         let next = cards.get(at + 1).or_else(|| cards.get(at.checked_sub(1)?));
         self.current = next.map(|c| c.ask_id.clone());
         self.shut = false;
-        self.grows(cx);
+        self.keep_in_view();
         self.leaving = Some((at, c.clone()));
         self.leavings += 1;
         let this_one = self.leavings;
@@ -284,7 +285,7 @@ impl Cards {
         let was = self.open_at(&cards).map(|at| cards[at].ask_id == id);
         self.shut = was == Some(true);
         self.current = Some(id.to_owned());
-        self.grows(cx);
+        self.keep_in_view();
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -323,7 +324,7 @@ impl Cards {
                 }
                 self.current = Some(id);
                 self.shut = false;
-                self.grows(cx);
+                self.keep_in_view();
             }
             // A card scrolled away: this press only shows it.
             Press::Run { card, .. } if self.bring(card, cx) => {}

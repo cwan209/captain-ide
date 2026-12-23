@@ -63,6 +63,7 @@ impl Tray {
     /// It was put on the screen; the number keys are its own now.
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.opened += 1;
+        self.cards.update(cx, |cards, _| cards.keep_in_view());
         window.focus(&self.focus_handle(cx), cx);
         cx.notify();
     }

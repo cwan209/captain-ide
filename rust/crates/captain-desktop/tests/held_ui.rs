@@ -82,6 +82,13 @@ fn a_refused_answer_brings_the_card_back(cx: &mut TestAppContext) {
     assert_ne!(label(&app, cx, "strip-words"), "");
     let back = cx.update(|cx| held::answers(cx).read(cx).back.clone());
     assert_eq!(back.expect("back").0.ask_id, "a_1");
+    // Answered again, and it went through: what went wrong is over.
+    cx.update(|cx| {
+        app.store
+            .update(cx, |s, _| s.answer_with(|_, _| Ok(serde_json::json!({}))));
+    });
+    allow(&app, cx);
+    assert_eq!(label(&app, cx, "strip-words"), "");
 }
 
 /// Two windows on one daemon, or `capi ask answer`: the ask closes just before the answer arrives.
