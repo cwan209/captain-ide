@@ -30,17 +30,19 @@ impl PlanPage {
         let folded = (!self.unfolded)
             .then(|| super::fold::region(&self.data))
             .flatten();
+        // A draft that is started turns into one without the text changing.
+        let bare = super::model::no_plan(&self.data).is_some()
+            && self
+                .data
+                .doc
+                .as_ref()
+                .is_some_and(|d| d.prose().trim().is_empty());
         let mut changed = Vec::new();
-        if md != self.shown || folded != self.folded {
+        if md != self.shown || folded != self.folded || bare != self.bare {
+            self.bare = bare;
             self.folded = folded;
             let before = std::mem::replace(&mut self.shown, md.to_owned());
             let was = self.doc.texts();
-            let bare = super::model::no_plan(&self.data).is_some()
-                && self
-                    .data
-                    .doc
-                    .as_ref()
-                    .is_some_and(|d| d.prose().trim().is_empty());
             self.doc.set(&self.data, self.folded.as_ref(), bare, cx);
             let now = self.doc.texts();
             changed = (0..now.len())
