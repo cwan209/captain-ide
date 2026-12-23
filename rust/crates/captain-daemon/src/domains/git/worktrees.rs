@@ -652,7 +652,7 @@ mod pr_units;
 mod prepare;
 mod repos;
 mod restack;
-pub use restack::Restacked;
+pub use restack::{Restacked, Theirs};
 mod saved;
 mod scan;
 mod state;
