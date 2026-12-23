@@ -168,6 +168,22 @@ fn newer_database_is_refused() {
         assert!(hint.contains(part), "{part} not in: {hint}");
     }
     assert!(!hint.contains("docs/"), "{hint}");
+
+    // Of several, the one to copy is named: the newest that this build can open.
+    let backups = dir.path().join("backups");
+    fs::create_dir_all(&backups).unwrap();
+    for v in [
+        "v3-premigrate-20261220",
+        "v9-premigrate-20261221",
+        "v98-premigrate-20261222",
+    ] {
+        fs::write(backups.join(format!("captain-{v}T030000Z.db")), b"x").unwrap();
+    }
+    let hint = Core::open(&path, &opts).unwrap_err().body.hint.unwrap();
+    assert!(
+        hint.contains("copy \"") && hint.contains("captain-v9-premigrate"),
+        "{hint}"
+    );
 }
 
 #[test]
