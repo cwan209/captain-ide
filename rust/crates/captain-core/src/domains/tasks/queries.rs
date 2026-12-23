@@ -6,15 +6,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::derive::{DeriveInput, RunBrief, derive_nodes};
-use super::rows::{all_deps, all_tasks, children_of};
+use super::rows::{all_deps, all_tasks, children_of, load_task};
 use crate::domains::comments;
 use crate::domains::runs::SESSION_COSTS;
 use crate::error::{OrInternal, not_found, validation};
 use crate::events::{ReadEventsParams, read_events};
 use crate::json::{js_len, js_prefix};
 use crate::model::{
-    CommentField, CommentThreadState, RunRole, RunState, TaskDep, TaskIntent, TaskNode, TaskPhase,
-    VerdictBrief, VerdictResult, VerdictStage,
+    CommentField, CommentThreadState, RunRole, RunState, Task, TaskDep, TaskIntent, TaskNode,
+    TaskPhase, VerdictBrief, VerdictResult, VerdictStage,
 };
 use crate::sql::{query, resolve_id, sql_to_json};
 use crate::tx::Event;
@@ -200,6 +200,12 @@ impl Core {
     /// Levels above a task: 0 for a top-level one.
     pub fn task_depth(&self, r: &str) -> Result<i64> {
         super::depth_of(&self.conn, &resolve_id(&self.conn, IdKind::Task, r)?)
+    }
+
+    /// The task as it is stored. [`Core::task_get`] works out every task's state to give one its
+    /// own, about 30 ms with 1,200 tasks: read this where that state is not needed.
+    pub fn task_row(&self, r: &str) -> Result<Task> {
+        load_task(&self.conn, &resolve_id(&self.conn, IdKind::Task, r)?)
     }
 
     pub fn task_get(&self, r: &str) -> Result<TaskGet> {

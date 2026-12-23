@@ -22,7 +22,7 @@ fn halted(c: &Core, task_id: &str) -> Result<HashSet<String>, CaptainError> {
     let mut seen = HashSet::new();
     let mut at = Some(task_id.to_owned());
     while let Some(id) = at.take() {
-        let t = c.task_get(&id)?.task.task;
+        let t = c.task_row(&id)?;
         if !seen.insert(t.id.clone()) {
             break;
         }

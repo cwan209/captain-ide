@@ -287,7 +287,7 @@ impl Code {
     // --- code.diff -------------------------------------------------------------------------------
 
     pub async fn diff(&self, p: &DiffParams) -> Result<CodeDiff, CaptainError> {
-        let task = self.store.query(|c| c.task_get(&p.task_id))?.task.task;
+        let task = self.store.query(|c| c.task_row(&p.task_id))?;
         let path = p.path.as_deref().map(clean_rel).transpose()?;
         let max = p.max_bytes.unwrap_or(CODE_DEFAULT_MAX_BYTES);
         if self.worktrees.is_plain(&task.id)? {
@@ -422,7 +422,7 @@ impl Code {
         self.store.query(|c| {
             let mut out = Vec::new();
             for w in c.worktrees_all()? {
-                if c.task_get(&w.task_id)?.task.task.parent_id.as_deref() == Some(task_id) {
+                if c.task_row(&w.task_id)?.parent_id.as_deref() == Some(task_id) {
                     out.push(w);
                 }
             }
@@ -603,7 +603,7 @@ impl Code {
         // five-subtask tree, and the desktop asks this for every file it fetches ahead.
         let children = if path.is_some() { &[][..] } else { children };
         for child in children {
-            let task = self.store.query(|c| c.task_get(&child.task_id))?.task.task;
+            let task = self.store.query(|c| c.task_row(&child.task_id))?;
             if let (Some(sha), false) = (&child.merged_sha, direct) {
                 let (from, to, _) = self.merged_range(repo, child, sha).await?;
                 let mut args: Vec<&str> = DIFF.to_vec();
@@ -822,7 +822,7 @@ impl Code {
         if let Some(r) = task_ref
             && let Some(plain) = self.worktrees.plain_path_of(r)?
         {
-            let task = self.store.query(|c| c.task_get(r))?.task.task;
+            let task = self.store.query(|c| c.task_row(r))?;
             if !Path::new(&plain).is_dir() {
                 return Err(not_found(format!("task {} has no files yet", task.id))
                     .with_hint("its directory is made when it first runs"));
@@ -845,7 +845,7 @@ impl Code {
                 task_id: None,
             });
         };
-        let task = self.store.query(|c| c.task_get(r))?.task.task;
+        let task = self.store.query(|c| c.task_row(r))?;
         let repo = self.worktrees.repo_for(Some(&task.id)).await?;
         let rec = self.store.query(|c| c.worktree_for_task(&task.id))?;
         if self.live(rec.as_ref()).await {
