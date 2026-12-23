@@ -122,6 +122,7 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
                 &payload,
                 at(2),
                 at(3),
+                ctx.env.get("CLAUDE_CODE_TMPDIR"),
                 args.get(4..).unwrap_or_default(),
             ) {
                 let _ = ctx.out.write_all(out.as_bytes());

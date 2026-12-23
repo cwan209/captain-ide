@@ -2309,6 +2309,11 @@ Agent 相关的两项（12/15，Luke 定，`daemon/src/agentConfig.ts`）：
     卡片还开着，点了没用）。leader、Captain、trial 变体、follow-up 会话和 daemon 的 verify 命令沙箱照旧（§22.2）。
   - verifier 跟着这个开关走：`personal` 和 `auto` 时都用 `personal` 的沙箱（能写构建缓存、能下载依赖），`sandbox` 时照旧。它仍然
     没有 Edit/Write，危险命令全部照拒，也不能申请离开沙箱；动了工作目录，结论作废。
+- 每个 run 有自己的临时目录（12/23，所有角色）：`/tmp/capi-<uid 的 36 进制>/<8 位>`，用 `CLAUDE_CODE_TMPDIR` 交给 Claude。Claude 默认的
+  `/tmp/claude-<uid>` 是这个用户所有会话共用的，一个 worker 在那里改掉过别的会话的文件。路径必须短：
+  `<目录>/claude-<uid>` 超过 44 个字符，Claude 会不声不响退回共用目录（2.1.357 实测）。目录名记在 `runs/<id>/tmp-dir`：恢复会话沿用
+  原来的，删任务时一起删，run 结束 7 天后清掉，没记在那里的一概不删。`personal` 沙箱和 `--keep-out` 挡住其他 run 的目录；共用目录
+  本身不挡。
 - `mcp.servers` + `mcp.roles`：按角色给 agent 配 MCP server（Claude 的 `mcpServers` 格式），每个 run 写一份 0600 的
   `runs/<id>/mcp.json` 用 `--mcp-config` 传入，工具免审批。密钥只写引用 `{{secret:name}}`，内容在
   `~/.captain/secrets/name`，每次 spawn 时读；沙箱和 Read/Edit 规则都挡住这个目录和 run 的 mcp.json。只读靠 token 的

@@ -10,6 +10,7 @@ use captain_core::{CleanupItemKind, CleanupJob, CleanupResult, CleanupState};
 use captain_protocol::CaptainError;
 
 use super::git::Worktrees;
+use super::run_tmp;
 use crate::store::Store;
 
 /// Where a run's keyframes live: beside its log (TS `keyframeDirOf`).
@@ -114,6 +115,9 @@ fn purge_files(job: &CleanupJob, runs_dir: &Path) -> Vec<CleanupResult> {
             });
             continue;
         }
+        if t.dir {
+            run_tmp::remove_of(&t.path);
+        }
         let r = rm(&t.path, t.dir)
             .and_then(|()| t.keyframes.as_deref().map_or(Ok(()), |k| rm(k, true)));
         out.push(CleanupResult {
@@ -195,6 +199,7 @@ pub fn remove_orphan_run_dir(store: &Store, runs_dir: &Path, path: &Path) -> boo
     {
         return false;
     }
+    run_tmp::remove_of(path);
     rm(path, true).is_ok()
 }
 

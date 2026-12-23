@@ -105,6 +105,7 @@ impl Runs {
             allow_local_binding: None,
             ssh_agent_socket: ssh,
             confine: None,
+            tmp_dir: None,
         })
     }
 
@@ -369,6 +370,7 @@ impl Runs {
             cap_path: self.opts.cap_path.clone(),
             sandbox,
             run_dir: run_dir.display().to_string(),
+            tmp_dir: self.own_tmp(&id, req.resume.as_ref().map(|r| r.from.as_str())),
             session_ref: session_ref.clone(),
             host_env: self.opts.host_env.clone(),
             captain_env,

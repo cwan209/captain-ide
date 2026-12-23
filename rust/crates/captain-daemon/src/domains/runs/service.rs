@@ -34,6 +34,7 @@ mod lifecycle;
 mod limit;
 mod network;
 mod never_started;
+mod own_tmp;
 mod popups;
 pub use failed_turn::{asks_for_model, not_started_on};
 pub use network::host_of as network_host;
@@ -154,6 +155,8 @@ pub struct RunsOptions {
     pub home: PathBuf,
     pub socket_path: PathBuf,
     pub runs_dir: PathBuf,
+    /// Holds each run's own temporary directory (`run_tmp.rs`).
+    pub tmp_root: PathBuf,
     pub spool_dir: PathBuf,
     pub worktrees_dir: PathBuf,
     pub backups_dir: PathBuf,
@@ -257,6 +260,7 @@ struct State {
     /// Last pty output per run (clock ms) and when it was last written to the row (§6.2).
     last_output: HashMap<String, (i64, i64)>,
     awake: Awake,
+    tmp_swept_at: Option<i64>,
     /// Runs started by recovery, until their resume has held for the grace period (§7.5).
     resuming: HashMap<String, (i64, resume_again::Again)>,
     /// Sessions that only answer about a finished task (`follow_up.rs`). Never resumed by recovery,

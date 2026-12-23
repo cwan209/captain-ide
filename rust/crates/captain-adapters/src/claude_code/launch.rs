@@ -24,6 +24,9 @@ pub const ENV_ALLOWLIST: [&str; 9] = [
 /// test install sets both so its agents never read or write the person's own Claude config.
 pub const CLAUDE_ENV: [&str; 2] = ["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"];
 
+/// Where Claude keeps a session's scratch files, and the `$TMPDIR` of its sandboxed commands.
+const TMP_ENV: &str = "CLAUDE_CODE_TMPDIR";
+
 /// Unix socket paths are limited to 104 bytes on macOS (108 on Linux).
 pub const MAX_SOCKET_PATH: usize = 103;
 
@@ -62,6 +65,9 @@ pub fn build_env(spec: &SpawnSpec, kind: LaunchKind) -> BTreeMap<String, String>
     if kind == LaunchKind::Pty {
         env.insert("TERM".into(), "xterm-256color".into());
         env.insert("COLORTERM".into(), "truecolor".into());
+    }
+    if let Some(dir) = &spec.tmp_dir {
+        env.insert(TMP_ENV.into(), dir.clone());
     }
     for (k, v) in &spec.captain_env {
         env.insert(k.clone(), v.clone());
@@ -264,6 +270,10 @@ pub fn plan(spec: &SpawnSpec) -> Result<LaunchPlan, PlanError> {
             s.allow_local_binding = Some(true);
         }
         s.confine = p.confine;
+        // The sandbox compares resolved paths: macOS's `/tmp` is `/private/tmp`.
+        s.tmp_dir = spec.tmp_dir.as_ref().map(|d| {
+            std::fs::canonicalize(d).map_or_else(|_| d.clone(), |r| r.display().to_string())
+        });
         s
     });
 
