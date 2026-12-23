@@ -199,6 +199,15 @@ fn the_cards_read_well() {
             ask(
                 "event",
                 None,
+                "Task t_1 \"Add login\" passed verification. There is no PR host, so Captain merges finished work into main itself, but its branch also holds work of a tree that is not finished; what was moved from there was built on it, and merging would bring it into main too: \"Old\" › \"First\". Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. To wait, choose Try again once \"Old\" is finished. To merge it all now: git -C /w/app merge --no-edit captain/t_1",
+            ),
+            "\n\"Old\" › \"First\"\n",
+            Next::Deliver,
+        ),
+        (
+            ask(
+                "event",
+                None,
                 "Task t_1 \"Add login\" passed verification. There is no PR host, so Captain merges finished work into main itself, but main was rewritten while the task ran. Its branch still has commits that are no longer in main, and merging would bring them back: 1a2b3c4 \"Add keys\", 5d6e7f8 \"wip is on fire\". Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. To land only the task's own commits, run: git -C /h/worktrees/t_1 rebase --onto main 5d6e7f8 && git -C /w/app switch main && git -C /w/app merge --ff-only --no-overwrite-ignore captain/t_1",
             ),
             "- 5d6e7f8 \"wip is on fire\"\n",
@@ -284,6 +293,7 @@ fn the_daemon_still_writes_every_marker() {
             &[UNVERIFIED, OFFER, OPEN_PR, MERGE_IT],
         ),
         ("git/ship/rewritten.rs", &[REWRITTEN, BACK]),
+        ("git/ship/borrowed.rs", &[BORROWED, BRINGS]),
         ("subscriptions/pr_links.rs", &[PR_CLOSED]),
     ]);
 }

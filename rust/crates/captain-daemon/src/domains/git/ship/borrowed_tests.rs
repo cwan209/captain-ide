@@ -1,0 +1,74 @@
+use std::path::Path;
+
+use captain_core::domains::tasks::MoveParams;
+use captain_core::{Task, TaskIntent};
+use serde_json::json;
+
+use super::super::landing::tests::Setup;
+use crate::testkit::{commit_file, create, set_intent, sh_git};
+
+/// A finished subtask of `parent` with one commit, merged into its branch.
+async fn part(s: &Setup, parent: &Task, title: &str) -> Task {
+    let kid = create(&s.st, json!({"title": title, "parentId": parent.id}));
+    let w = s.wt.ensure(&kid.id).await.unwrap();
+    commit_file(Path::new(&w.path), &format!("{title}.txt"), "x\n");
+    set_intent(&s.st, &kid.id, TaskIntent::Done);
+    s.wt.integrate(&parent.id).await.unwrap();
+    kid
+}
+
+fn moved(s: &Setup, kid: &Task, to: &Task) {
+    let version = s.ship.current(kid).unwrap().version;
+    let p: MoveParams = serde_json::from_value(
+        json!({"id": kid.id, "expectVersion": version, "newParentId": to.id}),
+    )
+    .unwrap();
+    s.st.command_as("user", |c, ctx| c.task_move(ctx, &p))
+        .unwrap();
+}
+
+fn files_on_main(s: &Setup) -> String {
+    sh_git(&s.ws, &["ls-tree", "-r", "--name-only", "main"])
+}
+
+/// "second" was cut from a branch that had "first", and goes to the tree "new".
+async fn second_moved_to_a_new_tree(s: &Setup) -> (Task, Task, Task) {
+    let old = create(&s.st, json!({"title": "old"}));
+    let new = create(&s.st, json!({"title": "new"}));
+    part(s, &old, "first").await;
+    let second = part(s, &old, "second").await;
+    moved(s, &second, &new);
+    s.wt.integrate(&new.id).await.unwrap();
+    (old, new, second)
+}
+
+#[tokio::test]
+async fn work_of_an_unfinished_tree_is_not_landed_by_another() {
+    let s = Setup::new();
+    let (old, new, _) = second_moved_to_a_new_tree(&s).await;
+    let before = files_on_main(&s);
+    s.pass(&new).await;
+    assert_eq!(files_on_main(&s), before);
+    let asks = s.asks();
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert!(
+        asks[0].contains("too: \"old\" › \"first\". Nothing is lost"),
+        "{}",
+        asks[0]
+    );
+    // Once that tree is finished, there is nothing to hold back.
+    s.pass(&old).await;
+    s.ship.retry(&new.id).await;
+    let files = files_on_main(&s);
+    assert!(files.contains("first.txt") && files.contains("second.txt"));
+    assert_eq!(s.asks().len(), 1);
+}
+
+#[tokio::test]
+async fn a_subtask_that_was_merged_here_and_then_moved_away_holds_nothing_back() {
+    let s = Setup::new();
+    let (old, _, _) = second_moved_to_a_new_tree(&s).await;
+    s.pass(&old).await;
+    assert!(files_on_main(&s).contains("first.txt"));
+    assert_eq!(s.asks(), Vec::<String>::new());
+}
