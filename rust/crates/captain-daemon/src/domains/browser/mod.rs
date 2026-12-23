@@ -16,9 +16,15 @@ pub mod cdp;
 pub mod chrome;
 pub mod guards;
 pub mod host_ask;
+mod params;
 pub mod session;
 mod shots;
 pub mod snapshot;
+
+use params::{
+    Acted, AllowParams, ConsoleParams, EvidenceParams, FrameParams, GotoParams, InputParams,
+    OpenParams, RefParams, ShotParams, TabParams, TaskOpt, TaskReq, TypeParams, tab_out,
+};
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -30,7 +36,7 @@ use captain_protocol::{CaptainError, ErrorCode, Role};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use self::session::{Control, Session, SessionDirs, StartSpec, TabInfo};
+use self::session::{Control, Session, SessionDirs, StartSpec};
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::events::Committed;
 use crate::runtime::Runtime;
@@ -184,123 +190,7 @@ impl std::fmt::Debug for Browser {
 
 // --- params ---------------------------------------------------------------------------------
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct OpenParams {
-    url: String,
-    task_id: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct TaskOpt {
-    task_id: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct TaskReq {
-    task_id: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct TabParams {
-    tab: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ShotParams {
-    tab: String,
-    out: Option<String>,
-    full_page: Option<bool>,
-}
-
-#[derive(Debug, Deserialize)]
-struct RefParams {
-    tab: String,
-    #[serde(rename = "ref")]
-    r: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct TypeParams {
-    tab: String,
-    #[serde(rename = "ref")]
-    r: String,
-    text: String,
-    submit: Option<bool>,
-}
-
-#[derive(Debug, Deserialize)]
-struct GotoParams {
-    tab: String,
-    url: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct ConsoleParams {
-    tab: String,
-    since: Option<u64>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct EvidenceParams {
-    tab: String,
-    note: Option<String>,
-    task_id: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AllowParams {
-    task_id: String,
-    host: String,
-    remove: Option<bool>,
-}
-
-#[derive(Debug, Deserialize)]
-struct FrameParams {
-    tab: String,
-    after: Option<u64>,
-}
-
-#[derive(Debug, Deserialize)]
-struct InputParams {
-    tab: String,
-    event: Value,
-}
-
 // --- results --------------------------------------------------------------------------------
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct TabOut {
-    id: String,
-    root_task_id: String,
-    run_id: Option<String>,
-    url: String,
-    title: String,
-    opened_at: String,
-}
-
-#[derive(Debug, Serialize)]
-struct Acted {
-    url: String,
-    title: String,
-}
-
-fn tab_out(root: &str, t: TabInfo) -> TabOut {
-    TabOut {
-        id: t.id,
-        root_task_id: root.to_owned(),
-        run_id: t.run_id,
-        url: t.url,
-        title: t.title,
-        opened_at: t.opened_at,
-    }
-}
 
 /// Whether the caller acts as an agent (its writes are limited) or as the person.
 fn is_agent(call: &Call) -> bool {
