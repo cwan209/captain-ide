@@ -160,7 +160,10 @@ async fn sources_are_managed_through_the_protocol() {
         )
         .await
         .unwrap_err();
-    assert_eq!(bad, "validation: invalid github-pr config");
+    assert_eq!(
+        bad,
+        "validation: invalid github-pr config: prs: acme/app: expected owner/repo#number"
+    );
     let bad = h
         .call(
             "source.set",

@@ -4,6 +4,11 @@
 [graph]
 all-features = true
 
+# Known vulnerabilities, in every crate of the tree (workflow `Advisories`, daily). Unmaintained
+# notices only count for crates we name ourselves: the rest sit under gpui, zbus and krilla.
+[advisories]
+unmaintained = "workspace"
+
 [licenses]
 confidence-threshold = 0.9
 allow = [

@@ -90,7 +90,7 @@ impl ShipTrees {
                     .filter_map(PublishedEvent::from_json)
                     .collect();
                 for id in finished(&Committed(Arc::from(batch))) {
-                    if !out.contains(&id) && !matches!(self.due(&id), Ok(None)) {
+                    if !out.contains(&id) && !matches!(self.finished_tree(&id), Ok(None)) {
                         self.begun(&id);
                         out.push(id);
                     }
