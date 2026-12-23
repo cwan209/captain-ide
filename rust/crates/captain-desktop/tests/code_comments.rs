@@ -7,6 +7,8 @@ mod support;
 use std::cell::Cell;
 use std::rc::Rc;
 
+use captain_desktop::views::code::half::take_in;
+use captain_desktop::views::code::review::Drafts;
 use captain_desktop::views::code::view::CodeView;
 use captain_protocol::{CaptainError, ErrorCode};
 use gpui_kit::component::diff::{DiffLineRange, DiffSide};
@@ -265,6 +267,46 @@ fn leaving_the_file_keeps_a_comment_half_written(cx: &mut TestAppContext) {
     p.with(cx, |w, cx| w.click(("code-gone", 0usize), cx));
     p.with(cx, |w, cx| w.click(("code-row", 0usize), cx));
     assert!(p.shows(cx, "code-note-draft:1"));
+}
+
+/// Quitting closes no box.
+#[gpui_kit::test]
+fn what_is_half_written_survives_a_restart(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let restart = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            cx.set_global(Drafts::default());
+            captain_desktop::ui::draft::install(home.path(), cx);
+            take_in(cx);
+        });
+    };
+    restart(cx);
+    let p = open(
+        cx,
+        "todo",
+        json!([thread("ct_1", "open", "src/a.rs", "new")]),
+    );
+    p.comment_on(cx, 2);
+    p.typed(cx, "half");
+    restart(cx);
+    let unsent = cx.update(|cx| cx.global::<Drafts>().of("t_a").to_vec());
+    assert_eq!(unsent.len(), 1);
+    assert_eq!((unsent[0].at.line, &*unsent[0].body), (2, "half"));
+    // Taken in once: the next start does not add it again.
+    restart(cx);
+    assert!(cx.update(|cx| cx.global::<Drafts>().of("t_a").is_empty()));
+
+    p.click(cx, "code-reply-ct_1");
+    p.typed(cx, "wait");
+    restart(cx);
+    let p = open(
+        cx,
+        "todo",
+        json!([thread("ct_1", "open", "src/a.rs", "new")]),
+    );
+    p.click(cx, "code-reply-ct_1");
+    p.press(cx, "enter");
+    assert_eq!(p.sent(cx, "comment.reply")[0]["body"], "wait");
 }
 
 /// The agent writes on while the person types: the words and the caret stay where they are, also
