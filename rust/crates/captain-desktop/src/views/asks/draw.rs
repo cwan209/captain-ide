@@ -363,8 +363,8 @@ impl Render for Cards {
             .child(looks)
             .when(empty, |l| {
                 let text = t!(
-                    "没有等你的事。有新的会出现在这里。",
-                    "Nothing needs you. New ones appear here."
+                    "没有要你回答的。有新的会出现在这里。",
+                    "Nothing to answer. New ones appear here."
                 );
                 l.child(
                     div()

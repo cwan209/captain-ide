@@ -7,6 +7,7 @@ pub mod choices;
 pub mod daemon_text;
 pub mod keys;
 pub mod quiet;
+pub mod to_review;
 pub mod verdict;
 pub mod wording;
 
@@ -22,6 +23,8 @@ mod in_view;
 mod left;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod page;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod review_line;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod texts;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
