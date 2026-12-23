@@ -103,21 +103,28 @@ fn short(s: &str) -> String {
     }
 }
 
-/// A tool call's own time. One that asks the person covers the wait for the answer, which is no
-/// time to save (Mac mini 12/23: "the same command ran 3 times" was three questions).
-fn own_ms(v: &RunView<'_>, s: &Seg) -> u64 {
+/// When the run waited for the person, in start order.
+fn waits_of(v: &RunView<'_>) -> Vec<(i64, i64)> {
     let mut waits: Vec<_> = v
         .segs
         .iter()
         .filter(|w| w.kind == SegmentKind::WaitPerson)
-        .map(|w| (w.start.max(s.start), w.end.min(s.end)))
-        .filter(|(a, b)| b > a)
+        .map(|w| (w.start, w.end))
         .collect();
     waits.sort_unstable();
+    waits
+}
+
+/// A tool call's own time. One that asks the person covers the wait for the answer, which is no
+/// time to save (Mac mini 12/23: "the same command ran 3 times" was three questions).
+fn own_ms(waits: &[(i64, i64)], s: &Seg) -> u64 {
     let (mut waited, mut until) = (0, s.start);
     for (a, b) in waits {
-        waited += (b - a.max(until)).max(0);
-        until = until.max(b);
+        let (a, b) = (*a.max(&until), *b.min(&s.end));
+        if b > a {
+            waited += b - a;
+            until = b;
+        }
     }
     s.ms().saturating_sub(u64::try_from(waited).unwrap_or(0))
 }
@@ -125,12 +132,13 @@ fn own_ms(v: &RunView<'_>, s: &Seg) -> u64 {
 /// The same command or file, again and again: a test suite rerun after each small edit, a file
 /// read five times because it fell out of context.
 fn repeated_tool(v: &RunView<'_>, out: &mut Vec<Hint>) {
+    let waits = waits_of(v);
     let mut by_key: HashMap<(&str, &str), (u64, u64, u64)> = HashMap::new();
     for s in v.segs.iter().filter(|s| s.kind == SegmentKind::Tool) {
         let (Some(tool), Some(key)) = (s.tool.as_deref(), s.key.as_deref()) else {
             continue;
         };
-        let ms = own_ms(v, s);
+        let ms = own_ms(&waits, s);
         // Asking is not work done twice.
         if ms * 2 < s.ms() {
             continue;
@@ -199,11 +207,12 @@ fn repeated_tool(v: &RunView<'_>, out: &mut Vec<Hint>) {
 
 /// One script that takes minutes: worth caching, narrowing or moving out of the agent's loop.
 fn slow_tool(v: &RunView<'_>, out: &mut Vec<Hint>) {
+    let waits = waits_of(v);
     let slow: Vec<(u64, &Seg)> = v
         .segs
         .iter()
         .filter(|s| s.kind == SegmentKind::Tool && s.ms() >= 2 * MIN)
-        .map(|s| (own_ms(v, s), s))
+        .map(|s| (own_ms(&waits, s), s))
         .filter(|(ms, _)| *ms >= 2 * MIN)
         .collect();
     let Some((longest, worst)) = slow.iter().max_by_key(|(ms, _)| *ms) else {
@@ -304,7 +313,8 @@ fn failing_tool(v: &RunView<'_>, out: &mut Vec<Hint>) {
         .filter(|s| s.kind == SegmentKind::Tool && s.ok == Some(false))
         .collect();
     if failed.len() >= 3 {
-        let ms: u64 = failed.iter().map(|s| own_ms(v, s)).sum();
+        let waits = waits_of(v);
+        let ms: u64 = failed.iter().map(|s| own_ms(&waits, s)).sum();
         out.push(hint(
             v,
             "failing_tools",

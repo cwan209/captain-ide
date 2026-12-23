@@ -1,4 +1,4 @@
-use captain_adapters::{SessionStep, StepKind, StepTokens};
+use captain_adapters::{Adapter, ClaudeCode, SessionStep, StepKind, StepTokens};
 use captain_core::{Ask, Run, Task};
 use serde_json::json;
 
@@ -542,4 +542,53 @@ fn a_wait_for_the_person_is_no_command_to_save() {
     input.steps = None;
     input.run.ended_at = None;
     assert!(!rules(&input).iter().any(|h| h.0 == "no_session_log"));
+}
+
+#[test]
+fn a_damaged_byte_in_the_session_log_costs_one_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s1.jsonl");
+    let reply = |id: &str| {
+        format!(
+            r#"{{"type":"assistant","timestamp":"{}","message":{{"id":"{id}"}}}}"#,
+            at(1)
+        )
+    };
+    let mut log = format!("{}\n", reply("a")).into_bytes();
+    log.extend(b"{\"type\":\"user\",\"x\":\"\xff\n");
+    log.extend(format!("{}\n", reply("b")).bytes());
+    // The agent was stopped in the middle of a character.
+    log.extend(b"{\"type\":\"user\",\"x\":\"\xe4\xb8");
+    std::fs::write(&path, log).unwrap();
+    let text = super::read_log(&[dir.path().join("absent"), path]).unwrap();
+    assert_eq!(ClaudeCode::new().session_steps(&text).len(), 2);
+}
+
+/// Each instant looked up on its own, as the one pass through the edges must have it.
+#[test]
+fn time_is_split_the_same_as_by_looking_at_each_instant() {
+    use SegmentKind::{Captain, Idle, Llm, Subagent, Tool, WaitPerson};
+    let kinds = [WaitPerson, Llm, Subagent, Tool, Captain, Idle];
+    let mut n = 7_u64;
+    let mut next = |max: u64| {
+        n = n.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(11);
+        (n >> 33) % max
+    };
+    for _ in 0..200 {
+        let segs: Vec<Seg> = (0..next(12))
+            .map(|_| {
+                let a = i64::try_from(next(50)).unwrap() - 5;
+                let kind = kinds[usize::try_from(next(6)).unwrap()];
+                seg(kind, a, a + i64::try_from(next(15)).unwrap())
+            })
+            .collect();
+        let mut want = super::model::Totals::default();
+        for s in 0..40 {
+            let here = |g: &&Seg| g.start <= s * 1000 && g.end > s * 1000;
+            let kind = segs.iter().filter(here).map(|g| g.kind).min();
+            want.add_kind(kind.unwrap_or(Idle), 1000);
+        }
+        want.wall_ms = 40_000;
+        assert_eq!(split_time(&segs, 0, 40_000), want, "{segs:?}");
+    }
 }

@@ -1,6 +1,6 @@
 //! Captain's records and the runs' session steps → a report. Pure: the caller reads everything.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use captain_adapters::{SessionStep, StepKind};
 use captain_core::{Ask, Run, RunRole, Task};
@@ -211,23 +211,28 @@ pub fn split_time(segs: &[Seg], start: i64, end: i64) -> Totals {
     if end <= start {
         return t;
     }
-    let mut cuts: Vec<i64> = vec![start, end];
+    // Where a segment begins or ends. Going through them once keeps a run of 20,000 steps quick.
+    let mut edges: Vec<(i64, SegmentKind, bool)> = Vec::new();
     for s in segs {
-        cuts.push(s.start.clamp(start, end));
-        cuts.push(s.end.clamp(start, end));
+        let (a, b) = (s.start.clamp(start, end), s.end.clamp(start, end));
+        if b > a {
+            edges.push((a, s.kind, true));
+            edges.push((b, s.kind, false));
+        }
     }
-    cuts.sort_unstable();
-    cuts.dedup();
-    for w in cuts.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        let kind = segs
-            .iter()
-            .filter(|s| s.start <= a && s.end >= b && s.end > s.start)
-            .map(|s| s.kind)
-            .min()
-            .unwrap_or(SegmentKind::Idle);
-        #[allow(clippy::cast_sign_loss)]
-        t.add_kind(kind, (b - a) as u64);
+    edges.sort_unstable_by_key(|e| e.0);
+    let mut open: BTreeMap<SegmentKind, usize> = BTreeMap::new();
+    let mut at = start;
+    for (next, kind, begins) in edges.into_iter().chain([(end, SegmentKind::Idle, true)]) {
+        if next > at {
+            let first = open.iter().find(|(_, n)| **n > 0);
+            let covering = first.map_or(SegmentKind::Idle, |(k, _)| *k);
+            #[allow(clippy::cast_sign_loss)]
+            t.add_kind(covering, (next - at) as u64);
+            at = next;
+        }
+        let n = open.entry(kind).or_default();
+        *n = if begins { *n + 1 } else { n.saturating_sub(1) };
     }
     #[allow(clippy::cast_sign_loss)]
     {
