@@ -13,7 +13,7 @@ use regex::Regex;
 use serde_json::{Map, Value};
 
 use super::approval::approval_body;
-use super::screen::is_trust_dialog;
+use super::screen::{is_trust_dialog, start_dialog};
 use super::tool_summary::{Summary, summarize_tool, summarize_tool_failure};
 use crate::text::fnv1a;
 use crate::types::{
@@ -142,7 +142,11 @@ impl Translator {
                         detail: Some(ctx.plan.cwd.clone()),
                     }]
                 } else {
-                    Vec::new()
+                    let asks = start_dialog(probe).map(|asked| AgentEvent::Blocked {
+                        kind: BlockedKind::StartDialog,
+                        detail: Some(asked),
+                    });
+                    asks.into_iter().collect()
                 }
             }
         }

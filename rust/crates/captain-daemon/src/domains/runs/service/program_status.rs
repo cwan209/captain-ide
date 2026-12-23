@@ -18,6 +18,10 @@ use super::{ANSWER_IN_TERMINAL, Runs};
 /// How a blocked-without-hook ask begins: how it is found again to close.
 const BLOCKED_IN_TERMINAL: &str = "The agent is waiting for you in its terminal";
 
+const ANSWER_ONCE: &str =
+    "Claude keeps the answer for this repository: later agents do not ask again.";
+const FIX_FILE: &str = "Every agent stops here until that file is fixed.";
+
 /// Hooks and the agent's own report race by up to a turn's last hook; past this a difference is
 /// real.
 const SETTLE: Duration = Duration::from_secs(5);
@@ -101,6 +105,26 @@ impl Runs {
         self.card(
             run,
             ask_kind,
+            AskReason::BlockedInTerminal,
+            body,
+            Vec::new(),
+        );
+    }
+
+    /// Claude asks about the repository before it starts. Such a run says nothing by itself: the
+    /// person heard of it after two minutes, and not what it was about (exploratory I95, 12/23).
+    pub(super) fn ask_start_dialog(&self, run: &Run, asked: &str) {
+        let once = if asked.starts_with("Settings Error") {
+            FIX_FILE
+        } else {
+            ANSWER_ONCE
+        };
+        let body = format!(
+            "{BLOCKED_IN_TERMINAL}, to answer it. It says: \"{asked}\" {ANSWER_IN_TERMINAL} {once}"
+        );
+        self.card(
+            run,
+            AskKind::Stuck,
             AskReason::BlockedInTerminal,
             body,
             Vec::new(),
