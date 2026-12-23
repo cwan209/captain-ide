@@ -9,7 +9,9 @@
 //! review closed. Approving its drafts, cancelling or archiving the root closes its review.
 //! That net first reminds Captain to write the prose and submit, and files only the next time
 //! its turn ends without a change: filed straight away, the review reached the person with no
-//! prose and no plan check, and the planning stage looked skipped (Luke 12/20).
+//! prose and no plan check, and the planning stage looked skipped (Luke 12/20). A planner that
+//! changes the tree in every turn and never submits gets [`MOST_REMINDERS`]: each one is a turn of
+//! its own, and it went on for good (exploratory test 12/23).
 //! A planner with an open question to the person is waiting, not forgetting: the net holds until
 //! it is answered, else the approval card stood beside the question over an empty plan (Mac mini
 //! 12/22).
@@ -49,6 +51,9 @@ pub const APPROVED: &str = "approved";
 /// Separates the fixed text from the submitter's note, which the TUI shows on the card.
 pub const NOTE_MARK: &str = "\n---\n";
 
+/// Reminders in a row about one tree, before its review is filed as it is.
+const MOST_REMINDERS: u32 = 3;
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SubmitParams {
@@ -62,8 +67,8 @@ pub struct PlanReviews {
     store: Arc<Store>,
     comments: Arc<CommentRouting>,
     subs: Mutex<Vec<Subscription>>,
-    /// Draft trees Captain was reminded to submit, with the tree's change time then.
-    reminded: Mutex<HashMap<String, String>>,
+    /// Draft trees Captain was reminded to submit, with the tree's change time then and how often.
+    reminded: Mutex<HashMap<String, (String, u32)>>,
     /// Times the person sent each tree's plan back: a resubmit after one is checked again.
     sent_back: Mutex<HashMap<String, u32>>,
 }
@@ -178,9 +183,9 @@ impl PlanReviews {
     /// plan): a changed, unsubmitted draft of its own gets a reminder the first time and its
     /// review the next. Returns the reminders to send.
     fn file_missing(&self, leader: Option<&str>) -> Result<Vec<String>, CaptainError> {
-        let (due, waiting): (Vec<DraftTree>, Vec<String>) = self.store.query(|c| {
+        let (due, rested): (Vec<DraftTree>, Vec<String>) = self.store.query(|c| {
             let mut due = Vec::new();
-            let mut waiting = Vec::new();
+            let mut rested = Vec::new();
             let asked = asked_trees(c)?;
             for tree in draft_roots(c)?.into_values() {
                 if planner(c, &tree.root.task.id)?.as_deref() != leader {
@@ -193,40 +198,51 @@ impl PlanReviews {
                 }
                 let reviews = reviews_of(c, &tree.root.task.id)?;
                 if reviews.iter().any(|a| a.state == AskState::Open) {
+                    rested.push(tree.root.task.id);
                     continue;
                 }
-                let last_closed = reviews
-                    .iter()
-                    .map(|a| a.answered_at.as_ref().unwrap_or(&a.created_at))
-                    .max();
-                if last_closed.is_some_and(|t| *t > tree.changed_at) {
+                let closed = |a: &Ask| {
+                    a.answered_at
+                        .clone()
+                        .unwrap_or_else(|| a.created_at.clone())
+                };
+                let settled = reviews.iter().max_by_key(|a| closed(a)).is_some_and(|a| {
+                    closed(a) > tree.changed_at && !(leader.is_some() && was_sent_back(a))
+                });
+                if settled {
+                    rested.push(tree.root.task.id);
                     continue;
                 }
                 // Paused by 标为卡住: the pause stopped its planner mid-plan, nothing to approve yet.
                 let paused = tree.root.task.intent == TaskIntent::Blocked;
                 if paused || asked.contains(&tree.root.task.id) {
-                    waiting.push(tree.root.task.id);
+                    rested.push(tree.root.task.id);
                     continue;
                 }
                 due.push(tree);
             }
-            Ok((due, waiting))
+            Ok((due, rested))
         })?;
         let mut reminders = Vec::new();
         let mut files = Vec::new();
         {
             let mut reminded = self.reminded.lock().unwrap_or_else(PoisonError::into_inner);
-            // Once answered, the plan gets its own reminder before the net files it.
-            for id in &waiting {
+            // Once answered or sent back, the plan gets its own reminders before the net files it.
+            for id in &rested {
                 reminded.remove(id);
             }
             for tree in due {
-                if reminded.get(&tree.root.task.id) == Some(&tree.changed_at) {
-                    reminded.remove(&tree.root.task.id);
+                let times = match reminded.remove(&tree.root.task.id) {
+                    Some((at, _)) if at == tree.changed_at => MOST_REMINDERS,
+                    Some((_, n)) => n,
+                    None => 0,
+                };
+                if times >= MOST_REMINDERS {
                     files.push(tree.root);
                 } else {
                     reminders.push(reminder(&tree.root));
-                    reminded.insert(tree.root.task.id.clone(), tree.changed_at);
+                    let now = (tree.changed_at, times.saturating_add(1));
+                    reminded.insert(tree.root.task.id.clone(), now);
                 }
             }
         }
@@ -415,10 +431,17 @@ impl PlanReviews {
     }
 }
 
+/// The person answered it with what to change. A leader that then ends its turn with nothing
+/// changed and nothing submitted left them waiting for good (exploratory test 12/23). What Captain
+/// says instead of submitting stands in its chat.
+fn was_sent_back(review: &Ask) -> bool {
+    review.state == AskState::Answered && review.answer.as_deref() != Some(APPROVED)
+}
+
 fn reminder(root: &TaskNode) -> String {
     let id = short_id(&root.task.id);
     format!(
-        "[plan not submitted] Your draft plan \"{}\" ({id}) changed in your last turn, but you did not submit it: the person has not been asked to review it and no plan check ran. If the tree is complete, write its prose unless it has some (`capi plan write {id} --parts-file <JSON file> --expect-version <v from capi plan show {id} --json, 0 at first>`: goal, decisions, risks), then run `capi plan submit {id} --note \"<what to look at>\"` and act on the plan check as usual. If you are still building it or waiting for the person, reply \"ok\": it goes to their Needs you as it is when your next turn ends.",
+        "[plan not submitted] Your draft plan \"{}\" ({id}) changed or was sent back, but you did not submit it: the person has not been asked to review it and no plan check ran. If the tree is complete, write its prose unless it has some (`capi plan write {id} --parts-file <JSON file> --expect-version <v from capi plan show {id} --json, 0 at first>`: goal, decisions, risks), then run `capi plan submit {id} --note \"<what to look at>\"` and act on the plan check as usual. If you are still building it or waiting for the person, reply \"ok\": it goes to their Needs you as it is when your next turn ends.",
         root.task.title
     )
 }
