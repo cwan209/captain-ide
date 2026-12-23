@@ -173,8 +173,15 @@ fn dragging_the_edge_resizes_it_within_the_window(cx: &mut TestAppContext) {
     assert!((height(cx) - before - 100.).abs() < 2.);
     drag(cx, -700.);
     let most = height(cx);
-    assert!((most - 820. * 0.75).abs() < 2., "{most}");
-    app.window(cx, |w, _| {
-        assert!(w.find("captain-input").bounds().size.height > px(0.));
-    });
+    assert!(most > 450., "{most}");
+    // A window made smaller afterwards: the box to write to Captain was under the terminal.
+    for (w, h) in [(1400., 820.), (1400., 600.), (1000., 600.)] {
+        cx.simulate_window_resize(app.handle.into(), gpui_kit::size(px(w), px(h)));
+        app.window(cx, |win, _| {
+            let input = win.find("captain-input").bounds();
+            let dock = win.find("home-shell").bounds();
+            assert!(input.size.height > px(20.), "{w}x{h}: {input:?}");
+            assert!(input.bottom() <= dock.top(), "{w}x{h}: {input:?} {dock:?}");
+        });
+    }
 }

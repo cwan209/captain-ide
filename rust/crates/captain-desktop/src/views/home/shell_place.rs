@@ -10,6 +10,9 @@ pub const DEFAULT: f32 = 300.0;
 pub const MIN: f32 = 120.0;
 /// The share of the window it may take: Captain above it stays usable.
 pub const SHARE: f32 = 0.75;
+/// What Captain keeps above it, title bar included: in a 600 px window three quarters hid the box
+/// where you write to Captain (Mac mini, 12/23).
+pub const KEEP: f32 = 360.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Place {
@@ -35,7 +38,7 @@ pub fn path(captain_home: &Path) -> PathBuf {
 #[must_use]
 pub fn fit(height: f32, window: f32) -> f32 {
     let height = if height.is_finite() { height } else { DEFAULT };
-    height.min(window * SHARE).max(MIN)
+    height.min(window * SHARE).min(window - KEEP).max(MIN)
 }
 
 /// A missing or unreadable file means the default.
@@ -87,7 +90,8 @@ mod tests {
     #[test]
     fn a_height_leaves_captain_room_and_never_vanishes() {
         assert!((fit(300.0, 800.0) - 300.0).abs() < 0.1);
-        assert!((fit(2000.0, 800.0) - 600.0).abs() < 0.1);
+        assert!((fit(2000.0, 1600.0) - 1200.0).abs() < 0.1);
+        assert!((fit(482.0, 600.0) - 240.0).abs() < 0.1);
         assert!((fit(5.0, 800.0) - MIN).abs() < 0.1);
         assert!((fit(f32::NAN, 800.0) - DEFAULT).abs() < 0.1);
     }
