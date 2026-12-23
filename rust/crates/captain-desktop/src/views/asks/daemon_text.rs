@@ -8,10 +8,12 @@
 //! there fails here instead of quietly bringing the raw English back.
 
 mod access;
+mod checkout;
 mod machine;
 mod runs;
 mod standing;
 mod stray;
+mod theirs;
 mod unanswered;
 mod undelivered;
 mod unfinished;
