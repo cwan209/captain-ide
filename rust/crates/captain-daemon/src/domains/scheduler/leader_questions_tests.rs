@@ -162,6 +162,7 @@ fn questions_and_requests_but_not_reports() {
     assert!(!asks_the_person(&address.replace('`', "")));
     assert!(!asks_the_person("It now reads `a ? b : c`."));
     assert!(asks_the_person("Which one, `a` or `b`?"));
+    assert!(asks_the_person("登录页先做哪个版本?A 还是 B"));
     assert!(asks_the_person("用 `/list?all=1` 还是 `/all`?"));
     assert!(!asks_the_person("交给你决定的事已经转交"));
     assert!(!asks_the_person("不需要你处理"));
