@@ -33,6 +33,8 @@ pub mod open_path;
 pub mod parts;
 pub mod paths;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod pictures;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod progress;
 pub mod saved;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
