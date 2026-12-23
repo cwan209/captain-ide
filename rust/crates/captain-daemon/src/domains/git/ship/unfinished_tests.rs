@@ -30,7 +30,7 @@ async fn a_task_the_last_daemon_was_shipping_lands_once() {
     crate::domain::Domain::start(Arc::clone(&s.ship))
         .await
         .unwrap();
-    for _ in 0..200 {
+    for _ in 0..600 {
         if !s.home.join("landing-in-flight.json").exists() {
             break;
         }

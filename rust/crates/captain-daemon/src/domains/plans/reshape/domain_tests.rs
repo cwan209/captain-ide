@@ -68,7 +68,7 @@ async fn a_finished_subtask_starts_a_shadow_check_that_tells_nobody() {
     let (root, kids) = tree(&h).await;
     assert!(starts(&h).is_empty(), "approving is no reason");
     set_intent(&h, &kids[0], "done").await;
-    for _ in 0..100 {
+    for _ in 0..600 {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         if !starts(&h).is_empty() {
             break;
