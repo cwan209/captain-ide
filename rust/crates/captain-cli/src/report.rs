@@ -226,6 +226,22 @@ fn header(out: &mut Vec<RLine>, r: &Report, root: &Task, cols: usize, color: boo
         format!("花费 {}", money(t.cost_usd, t.cost_is_estimate)),
     ];
     wrap_words(out, &facts, " · ", cols, Tone::Plain);
+    // The daemon keeps plan checks out of the runs and the subtree's figures (protocol 1.34.0).
+    if let Some(plan) = r.planning.as_ref().filter(|x| x.runs > 0) {
+        let est = plan.cost_is_estimate;
+        let facts = [
+            format!(
+                "另有 {} 次计划检查 {}",
+                plan.runs,
+                money(plan.cost_usd, est)
+            ),
+            format!(
+                "加上共 {}",
+                money(t.cost_usd + plan.cost_usd, t.cost_is_estimate || est)
+            ),
+        ];
+        wrap_words(out, &facts, " · ", cols, Tone::Plain);
+    }
     if t.cost_is_estimate {
         out.push(vec![p(
             cut(
