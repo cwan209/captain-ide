@@ -9,12 +9,13 @@ use captain_protocol::CaptainError;
 
 use super::{CONFLICT_NOTE, Integration, MAX_CONFLICT_FIXES};
 use crate::domains::git::send_back::SendBack;
+use crate::domains::git::ship::again::delivered;
 use crate::domains::git::worktrees::{MergeProblem, branch_of};
 use crate::run_control::short_id;
 
 impl Integration {
-    /// Sends the upper one of every stacked pair `p` is in back to its agent. `false`: none is, or their agents
-    /// tried often enough.
+    /// Sends the upper one of every stacked pair `p` is in back to its agent. `false`: there is
+    /// none, or their agents tried often enough.
     pub(super) async fn send_back_stacked(&self, p: &MergeProblem) -> Result<bool, CaptainError> {
         let Some(repo) = self.store.query(|c| c.worktree_for_task(&p.task_id))? else {
             return Ok(false);
@@ -22,6 +23,11 @@ impl Integration {
         let repo = Path::new(&repo.repo);
         // Telling takes a while, and an agent may have been faster.
         if self.worktrees.taken_in(repo, p).await? {
+            return Ok(true);
+        }
+        // Merged on GitHub: nothing to order any more, and those that conflict with it there are
+        // looked after there.
+        if delivered(&self.worktrees, repo, &p.branch).await {
             return Ok(true);
         }
         let task = self.store.query(|c| c.task_get(&p.task_id))?.task.task;
@@ -39,8 +45,17 @@ impl Integration {
                 pairs.push((upper, p.branch.clone()));
             }
         }
+        // One whose PR is merged is finished: taking the change in would open another PR for it, with
+        // this one's work inside.
+        let mut open = Vec::new();
+        let any = !pairs.is_empty();
+        for (upper, below) in pairs {
+            if !delivered(&self.worktrees, repo, &branch_of(&upper.id)).await {
+                open.push((upper, below));
+            }
+        }
         let mut all = true;
-        for (upper, below) in &pairs {
+        for (upper, below) in &open {
             // One that is open is merged again when it finishes, and this looked at again. One
             // that waits for two others was sent back for the first.
             let now = self.store.query(|c| c.task_get(&upper.id))?.task.task;
@@ -70,7 +85,7 @@ impl Integration {
                 "stacked subtask sent back to a worker"
             );
         }
-        Ok(all && !pairs.is_empty())
+        Ok(all && any)
     }
 
     /// What the card about `p` says to do: the usual advice, ordering the two, only fits subtasks

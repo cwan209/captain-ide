@@ -4,7 +4,10 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use captain_core::{AskKind, CreateAskParams, Task, TaskIntent, TaskTreeParams};
+use captain_core::domains::asks::DismissParams;
+use captain_core::{
+    AskKind, AskListParams, AskState, CreateAskParams, Task, TaskIntent, TaskTreeParams,
+};
 use captain_protocol::CaptainError;
 
 use super::ShipTrees;
@@ -13,6 +16,7 @@ use super::outgrown::{AT_BASE, BACK_NOTE, MAX_FIXES, MAX_ROUNDS};
 use super::pr_refresh::api_path;
 use crate::domains::asks::Asks;
 use crate::domains::git::cmd::{git_ok, run_gh};
+use crate::domains::git::integration::asks_for_order;
 use crate::domains::git::send_back::SendBack;
 use crate::domains::git::worktrees::{Restacked, branch_of};
 use crate::domains::subscriptions::pr_links::task_of_branch;
@@ -37,6 +41,7 @@ impl ShipTrees {
         let Some(rec) = self.store.query(|c| c.worktree_for_task(&lower.id))? else {
             return Ok(());
         };
+        self.went_first(&lower.id)?;
         let repo_p = Path::new(&rec.repo);
         let siblings = self.store.query(|c| {
             c.task_tree(&TaskTreeParams {
@@ -59,6 +64,28 @@ impl ShipTrees {
                 && self.restacked(&upper, &lower, repo_p).await?
             {
                 self.retarget(&upper, repo_p, &branch, &url).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Which PR goes first is decided: the others conflict with the default branch now, and that is
+    /// their agents' work.
+    fn went_first(&self, id: &str) -> Result<(), CaptainError> {
+        let open = AskListParams {
+            task_id: Some(id.to_owned()),
+            state: Some(AskState::Open),
+            limit: Some(200),
+            ..AskListParams::default()
+        };
+        for a in self.store.query(|c| c.ask_list(&open))?.items {
+            if asks_for_order(&a) {
+                let p = DismissParams {
+                    id: a.id,
+                    reason: Some("its PR is merged".into()),
+                };
+                self.store
+                    .command_as("system", |c, ctx| c.ask_dismiss(ctx, &p))?;
             }
         }
         Ok(())

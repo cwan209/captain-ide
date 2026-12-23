@@ -14,7 +14,8 @@ use captain_core::{AskKind, CreateAskParams, Run, Task, TaskIntent};
 use captain_protocol::{AskReason, CaptainError};
 
 use super::send_back::{SendBack, logged};
-use super::worktrees::{MergeProblem, Worktrees};
+use super::ship::again::delivered;
+use super::worktrees::{MergeProblem, Worktrees, branch_of};
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
 use crate::domains::asks::Asks;
@@ -35,6 +36,11 @@ pub(crate) const CONFLICT_NOTE: &str = "merge conflict:";
 /// What a conflict card says in either form: how one from before cards had a reason is known.
 const DOES_NOT_MERGE: &str = "\" does not merge into ";
 const OWN_PR: &str = ") has its own PR, and it conflicts with another finished subtask";
+
+/// A card that asks which of two subtasks' PRs goes first: `ship/stack.rs` closes it once one did.
+pub(super) fn asks_for_order(a: &captain_core::Ask) -> bool {
+    a.kind == AskKind::Stuck && a.author == "system" && a.body.contains(OWN_PR)
+}
 
 pub struct Integration {
     rt: Arc<Runtime>,
@@ -195,6 +201,10 @@ impl Integration {
 
     async fn ask(&self, p: &MergeProblem, unit: bool) -> Result<(), CaptainError> {
         let task = self.store.query(|c| c.task_get(&p.task_id))?.task.task;
+        // Cancelled or taken up again while git was asked: there is nothing to decide now.
+        if task.intent != TaskIntent::Done || task.archived_at.is_some() {
+            return Ok(());
+        }
         let what = if p.conflicts.is_empty() {
             format!(
                 "git said: {}",
@@ -212,7 +222,11 @@ impl Integration {
         let mut above = Vec::new();
         if unit && let Some(w) = self.store.query(|c| c.worktree_for_task(&p.task_id))? {
             let repo = std::path::Path::new(&w.repo);
-            above = self.worktrees.stacked_above(repo, &p.task_id).await?;
+            for t in self.worktrees.stacked_above(repo, &p.task_id).await? {
+                if !delivered(&self.worktrees, repo, &branch_of(&t.id)).await {
+                    above.push(t);
+                }
+            }
         }
         let body = if unit {
             let advice = self.advice(p, &above);
