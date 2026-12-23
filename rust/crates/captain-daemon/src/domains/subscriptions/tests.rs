@@ -256,6 +256,47 @@ async fn a_card_about_red_ci_names_the_failed_checks_under_the_address() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_review_that_asks_for_changes_is_one_card_with_its_words() {
+    let h = H::new().await;
+    h.watch(json!({"source": "gh", "match": {"kind": {"in": ["pr.changes_requested", "pr.commented"]}}, "actions": [{"do": "ask_user"}]}));
+    // A comment may have the same number as the review.
+    let snap = json!({"state": "OPEN", "comments": [
+        {"id": "7", "kind": "comment", "body": "Not this one", "association": "MEMBER"},
+        {"id": "7", "kind": "review", "body": "Name the button", "association": "MEMBER"},
+        {"id": "8", "kind": "review", "body": "And a test", "association": "MEMBER"},
+    ]});
+    let asked = change(
+        "pr.changes_requested",
+        "changes_requested@7",
+        "changes requested by @mia",
+        json!({"reviewId": "7", "author": "mia", "trusted": true}),
+    );
+    let review = |id: &str| {
+        change(
+            "pr.commented",
+            &format!("review@{id}"),
+            "new review by @mia",
+            json!({"commentId": id, "author": "mia", "association": "MEMBER", "trusted": true}),
+        )
+    };
+    let key = "acme/app#12";
+    h.observe(
+        &[(key, snap)],
+        &[(key, asked), (key, review("7")), (key, review("8"))],
+    );
+    wait().await;
+    let bodies: Vec<String> = h.open_asks().into_iter().map(|a| a.body).collect();
+    assert_eq!(bodies.len(), 2, "{bodies:?}");
+    let of = |what: &str| {
+        let found = bodies.iter().find(|b| b.contains(what));
+        found.unwrap_or_else(|| panic!("{what}: {bodies:?}"))
+    };
+    assert!(of("changes requested by @mia").contains("Name the button"));
+    assert!(of("changes requested by @mia").contains("GitHub @mia (MEMBER)"));
+    assert!(of("new review by @mia").contains("And a test"));
+}
+
+#[tokio::test(start_paused = true)]
 async fn global_subscription_asks_once_and_fences_external_text() {
     let h = H::new().await;
     h.watch(json!({"source": "gh", "match": {"kind": {"in": ["pr.commented", "pr.ci_failed"]}}, "actions": [{"do": "ask_user"}]}));
