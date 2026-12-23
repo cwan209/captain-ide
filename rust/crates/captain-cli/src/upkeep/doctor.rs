@@ -15,7 +15,7 @@ use super::checks::{
     Check, CheckStatus, claude_hooks_check, claude_trust_file, claude_version_check, config_check,
     connectors_check, daemon_workspace, db_backup_check, gh_check, git_check, global_claude_hooks,
     home_check, home_length_check, on_path, path_line, proxy_check, short, workspace_check,
-    workspace_trust_check,
+    workspace_closed, workspace_trust_check,
 };
 use super::desktop_app::{app_check, app_path};
 use super::launchd::{label_for, plist_env_value, plist_path, plist_program};
@@ -423,7 +423,7 @@ pub fn run_checks(d: &Deps<'_>) -> Vec<Check> {
     let ws = plist_env_value(&plist, "CAPTAIN_WORKSPACE");
     let ws = daemon_workspace(d).or(ws);
     let ws = ws.as_deref().or_else(|| d.env.get("CAPTAIN_WORKSPACE"));
-    checks.push(workspace_check(ws, d.macos));
+    checks.push(workspace_closed(d).unwrap_or_else(|| workspace_check(ws, d.macos)));
     checks.extend(workspace_trust_check(&claude_json, ws));
     checks.extend(home_check(&l.home));
     checks.extend(home_length_check(&l.home, d.macos));

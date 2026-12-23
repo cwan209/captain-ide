@@ -766,7 +766,7 @@ impl Domain for Tasks {
             reg,
             self,
             "system.repos",
-            |me, _p: super::system::Empty, _call| Ok::<_, CaptainError>(me.worktrees.repos().await)
+            |me, _p: super::system::Empty, _call| me.worktrees.repos().await
         );
         let me = Arc::clone(&self);
         reg.sync(
