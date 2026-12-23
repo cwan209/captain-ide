@@ -44,6 +44,7 @@ mod news;
 mod no_default_tests;
 mod offline;
 mod open_pr;
+mod other_captain;
 pub mod outgrown;
 #[cfg(test)]
 mod own_work_tests;
