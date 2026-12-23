@@ -99,8 +99,9 @@ impl Worktrees {
         }
     }
 
-    /// The repository a task's tree works in (§15.1): where its worktree was made, else its
-    /// top-level task's `repo` resolved against the workspace. `None`: the workspace itself.
+    /// The repository a task's tree works in (§15.1): where its worktree was made, or its tree's
+    /// first one, else its top-level task's `repo` resolved against the workspace. `None`: the
+    /// workspace itself.
     pub async fn repo_for(&self, task_id: Option<&str>) -> Result<String, CaptainError> {
         let Some(task_id) = task_id else {
             return self.resolve_repo(None).await;
@@ -116,6 +117,9 @@ impl Worktrees {
                 ),
             );
         }
+        if let Some(repo) = self.tree_repo(&root)? {
+            return Ok(repo);
+        }
         self.check_tree_repo(&root)?;
         // The person reads this error in a stuck ask: it names the command that fixes it.
         self.require_repo(RepoOf::Task(task_id)).await?;
@@ -128,6 +132,9 @@ impl Worktrees {
         let (root, title, repo, no_repo) = match of {
             RepoOf::Task(id) => {
                 let r = self.root_of(id)?;
+                if !r.no_repo && self.tree_repo(&r)?.is_some() {
+                    return Ok(());
+                }
                 self.check_tree_repo(&r)?;
                 let (t, repo, nr) = (r.title.clone(), r.repo.clone(), r.no_repo);
                 (Some(r), t, repo, nr)
@@ -144,11 +151,6 @@ impl Worktrees {
         match self.resolve_repo(repo.as_deref()).await {
             Ok(_) => Ok(()),
             Err(e) if e.code() == ErrorCode::Validation => {
-                if let Some(r) = &root
-                    && let Some(moved) = self.repo_moved(r)?
-                {
-                    return Err(moved);
-                }
                 let name = root.as_ref().map_or_else(
                     || format!("\"{title}\""),
                     |r| format!("\"{}\" ({})", r.title, r.id),
@@ -167,22 +169,28 @@ impl Worktrees {
         }
     }
 
-    /// The tree has work in a repository that is not at its place: another `--repo` is refused then,
-    /// so that is no advice.
-    fn repo_moved(&self, root: &Task) -> Result<Option<CaptainError>, CaptainError> {
+    /// The repository the tree already has work in, whatever its `repo` names by now: after a
+    /// change of workspace that can be another one of the same name, without the tree's branches.
+    /// Not at its place is an error: another `--repo` is refused then, so that is no advice.
+    pub(super) fn tree_repo(&self, root: &Task) -> Result<Option<String>, CaptainError> {
         let all = self.store().query(|c| c.worktrees_in_subtree(&root.id))?;
-        let gone = all.iter().map(|w| Path::new(&w.repo));
-        Ok(gone.into_iter().find(|r| !r.exists()).map(|repo| {
-            let said = format!(
-                "\"{}\" has work in the repository {}, which is not there",
-                root.title,
-                repo.display()
-            );
+        let own = all.iter().find(|w| w.task_id == root.id);
+        let Some(w) = own.or_else(|| all.first()) else {
+            return Ok(None);
+        };
+        if Path::new(&w.repo).exists() {
+            return Ok(Some(w.repo.clone()));
+        }
+        let said = format!(
+            "\"{}\" has work in the repository {}, which is not there",
+            root.title, w.repo
+        );
+        Err(
             CaptainError::new(ErrorCode::NotFound, said).with_hint(format!(
                 "if you moved it, a link at the old place is enough: {}",
-                link_back("<where it is now>", repo)
-            ))
-        }))
+                link_back("<where it is now>", Path::new(&w.repo))
+            )),
+        )
     }
 
     /// The workspace and the repositories in it, also in folders (system.repos).

@@ -179,6 +179,9 @@ impl Worktrees {
         if root.no_repo {
             return Ok(None);
         }
+        if let Ok(Some(repo)) = self.tree_repo(&root) {
+            return Ok(Some(repo));
+        }
         Ok(self.resolve_repo(root.repo.as_deref()).await.ok())
     }
 
