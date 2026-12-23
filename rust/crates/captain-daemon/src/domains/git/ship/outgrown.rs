@@ -22,6 +22,7 @@ use crate::domains::subscriptions::pr_links::task_of_branch;
 use crate::domains::subscriptions::service::Observed;
 use crate::domains::workspace_config::PullRequestMode;
 use crate::run_control::short_id;
+use crate::runtime::Phase;
 use crate::store::Store;
 
 /// How often an agent gets one kind of trouble before the person is asked.
@@ -159,23 +160,43 @@ impl ShipTrees {
         if Trouble::of(&o.change.kind) == Some(Trouble::Conflict)
             && let Some(id) = head.and_then(task_of_branch)
         {
-            self.conflicts
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(id.to_owned(), o.clone());
+            self.conflicts.set(id, o.clone());
         }
     }
 
     /// `id` is done and shipped: whether its PR conflicted before, and still does.
     pub(super) async fn kept_conflict(&self, id: &str) -> Result<(), CaptainError> {
-        let kept = self
-            .conflicts
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(id);
-        match kept {
-            Some(o) => self.on_trouble(&o).await,
-            None => Ok(()),
+        let Some(o) = self.conflicts.get(id) else {
+            return Ok(());
+        };
+        // First: a task opened again meanwhile keeps it anew.
+        self.conflicts.forget(id);
+        let out = self.on_trouble(&o).await;
+        // A stopping daemon is refused git, its store and agents: the next one looks again.
+        if self.rt.shutdown.is_cancelled() {
+            self.conflicts.set(id, o);
+        }
+        out
+    }
+
+    /// The conflicts of tasks that were done when the last daemon stopped, before it looked at them.
+    pub(super) async fn finish_conflicts(&self) {
+        let mut ids = self.conflicts.keys();
+        if ids.is_empty() {
+            return;
+        }
+        ids.sort();
+        // Agents start only then.
+        let mut phase = self.rt.watch_phase();
+        let _ = phase.wait_for(|p| *p != Phase::Starting).await;
+        for id in ids {
+            let task = self.store.query(|c| c.task_get(&id));
+            if !task.is_ok_and(|n| n.task.task.intent == TaskIntent::Done) {
+                continue;
+            }
+            if let Err(e) = self.kept_conflict(&id).await {
+                tracing::error!(task = id, error = %e, "nobody dealt with the conflict of a finished task's PR");
+            }
         }
     }
 
@@ -419,5 +440,30 @@ mod tests {
             let got = s.ship.tries(&t, &s.ws, &branch, &mark).await.unwrap();
             assert_eq!(got, (0, n));
         }
+    }
+
+    /// It was in memory only: done after a restart, the task's PR stayed in conflict and nobody
+    /// heard (exploratory HS86, 12/23).
+    #[tokio::test]
+    async fn a_conflict_a_stopping_daemon_met_is_the_next_ones() {
+        let s = Setup::new();
+        std::fs::create_dir_all(&s.home).unwrap();
+        let t = s.work("a", "a.txt", "one\n").await;
+        let o = Observed::of_event(&serde_json::json!({
+            "type": "source.observed", "entityId": "s1",
+            "payload": { "source": "gh", "itemKey": "acme/app#1", "change": {
+                "kind": "pr.conflict", "observationKey": "k",
+                "summary": "PR 1: conflicts with its base",
+                "data": { "headRef": branch_of(&t.id) },
+            }},
+        }))
+        .unwrap();
+        s.ship.on_trouble(&o).await.unwrap();
+        s.passed(&t);
+        s.ship.rt.shutdown.cancel();
+        let _ = s.ship.kept_conflict(&t.id).await;
+
+        let next = s.next_daemon();
+        assert_eq!(next.conflicts.load().get(&t.id), Some(&o));
     }
 }

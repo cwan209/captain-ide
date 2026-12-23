@@ -6,7 +6,7 @@
 //! With no PR host (no origin, or one on this disk), the tree lands on the default branch instead
 //! (`land.rs`, #347).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
@@ -99,7 +99,7 @@ pub struct ShipTrees {
     worktrees: Arc<Worktrees>,
     in_flight: Mutex<HashSet<String>>,
     /// PRs that conflicted while their task was open (`outgrown.rs`).
-    conflicts: Mutex<HashMap<String, Observed>>,
+    conflicts: InFlightFile<Observed>,
     /// One landing at a time per repository (`landing.rs`).
     landing: Locks,
     /// Tasks being pushed, opened as a PR or landed, for the next daemon to finish
@@ -137,12 +137,13 @@ impl ShipTrees {
         let saved = InFlightFile::named(&rt.config.home, "landing-in-flight.json");
         let heard = Heard::named(&rt.config.home, "done-heard.json");
         let news = InFlightFile::named(&rt.config.home, "pr-news.json");
+        let conflicts = InFlightFile::named(&rt.config.home, "pr-conflicts.json");
         Arc::new(Self {
             rt,
             store,
             worktrees,
             in_flight: Mutex::default(),
-            conflicts: Mutex::default(),
+            conflicts,
             landing: Mutex::default(),
             saved,
             heard,
@@ -563,6 +564,8 @@ impl Domain for ShipTrees {
     }
 
     fn start(self: Arc<Self>) -> BoxFuture<'static, Result<(), CaptainError>> {
+        // Before anything can add to them.
+        self.conflicts.load();
         let me = Arc::clone(&self);
         let sub = self.rt.bus.on(move |c: &Committed| me.on_committed(c));
         let me = Arc::clone(&self);

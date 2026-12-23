@@ -31,7 +31,7 @@ mod wake;
 pub use restart::{Fired, Unrouted};
 
 /// A change as a `source.observed` event carries it (protocol `ChangeSchema`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ChangeView {
     pub kind: String,
     pub observation_key: String,
@@ -39,7 +39,7 @@ pub struct ChangeView {
     pub data: Map<String, Value>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Observed {
     pub source_id: String,
     pub source: String,
