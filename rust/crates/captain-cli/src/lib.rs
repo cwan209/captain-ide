@@ -8,6 +8,7 @@ pub mod fields;
 pub mod file_args;
 pub mod help;
 pub mod invalid;
+pub mod lists;
 pub mod local;
 pub mod meant;
 pub mod meta;
