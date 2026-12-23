@@ -245,6 +245,44 @@ fn the_move_picker_greys_refused_targets(cx: &mut TestAppContext) {
     );
 }
 
+/// Enter only closed the picker, though a row looked chosen; the arrows did nothing.
+#[gpui_kit::test]
+fn the_picker_works_from_the_keyboard(cx: &mut TestAppContext) {
+    let (handle, sent, to_page) = open(cx);
+    let mut d = data();
+    d.nodes.push(node("t_4", Some("t_1"), "文档"));
+    let keys = |cx: &mut TestAppContext, keys: &[&'static str]| {
+        for key in keys {
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.press(key, cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        }
+    };
+    for (pressed, parent) in [
+        (&["enter"][..], "t_3"),
+        (&["down", "down", "enter"], "t_4"),
+        (&["down", "up", "up", "enter"], "t_3"),
+    ] {
+        cx.update_window(handle.into(), |_, window, cx| {
+            open_pick(&d, &d.nodes[1], Pick::Move, to_page.clone(), window, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        keys(cx, pressed);
+        let last = sent.borrow_mut().pop().expect("moved");
+        assert_eq!(last.params["newParentId"], parent, "{pressed:?}");
+        assert!(sent.borrow().is_empty(), "once");
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+    }
+}
+
 /// Clicks a box of the open form, types and presses Enter. Whether the form is still open.
 fn enter_in(
     cx: &mut TestAppContext,
