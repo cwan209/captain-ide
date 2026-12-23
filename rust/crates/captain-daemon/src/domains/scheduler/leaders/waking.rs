@@ -131,14 +131,12 @@ impl Leaders {
         let ask = self
             .store
             .query(|c| {
-                c.ask_list(&AskListParams {
+                c.ask_all(&AskListParams {
                     task_id: Some(root_id.to_owned()),
                     state: Some(AskState::Open),
-                    limit: Some(200),
                     ..AskListParams::default()
                 })
             })?
-            .items
             .into_iter()
             .find(|a| a.kind == AskKind::VerifyFail);
         Ok(ask.filter(|a| !below.iter().any(|n| n.task.updated_at > a.created_at)))

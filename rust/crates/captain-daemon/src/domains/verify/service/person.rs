@@ -119,14 +119,12 @@ pub(super) fn of_one(runs: &[String], actor: &str, text: &str) -> bool {
 /// The task's asks the person answered, oldest first. A leader's answer is the agents deciding
 /// among themselves, not the person, so it does not count.
 pub(super) fn answered(c: &Core, task_id: &str) -> Result<Vec<Ask>, CaptainError> {
-    let page = c.ask_list(&AskListParams {
+    let asks = c.ask_all(&AskListParams {
         state: Some(AskState::Answered),
         task_id: Some(task_id.to_owned()),
-        limit: Some(100),
         ..AskListParams::default()
     })?;
-    Ok(page
-        .items
+    Ok(asks
         .into_iter()
         .rev()
         .filter(|a| a.closed_by.as_deref() == Some("user"))

@@ -263,14 +263,13 @@ impl Runs {
 
     fn limit_cards(&self) -> Vec<Ask> {
         let open = self.store.query(|c| {
-            c.ask_list(&AskListParams {
+            c.ask_all(&AskListParams {
                 state: Some(AskState::Open),
                 route_to: Some("user".into()),
-                limit: Some(1000),
                 ..AskListParams::default()
             })
         });
-        let mut open = open.map(|l| l.items).unwrap_or_default();
+        let mut open = open.unwrap_or_default();
         open.retain(is_ours);
         open
     }

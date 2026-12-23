@@ -19,13 +19,11 @@ impl Captain {
             .store
             .query(|c| {
                 let asks = c
-                    .ask_list(&AskListParams {
+                    .ask_all(&AskListParams {
                         state: Some(AskState::Open),
                         route_to: Some("user".into()),
-                        limit: Some(500),
                         ..AskListParams::default()
                     })?
-                    .items
                     .len();
                 Ok(task_digest(&c.task_nodes()?, asks, now))
             })

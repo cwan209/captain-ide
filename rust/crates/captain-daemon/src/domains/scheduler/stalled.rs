@@ -139,14 +139,13 @@ impl<'a> Look<'a> {
                 runs.entry(t).or_default().push(r.run);
             }
         }
-        let open = c.ask_list(&AskListParams {
+        let open = c.ask_all(&AskListParams {
             state: Some(AskState::Open),
             route_to: Some("user".into()),
-            limit: Some(1000),
             ..AskListParams::default()
         })?;
         let mut cards: HashMap<String, Vec<Ask>> = HashMap::new();
-        for a in open.items {
+        for a in open {
             if let Some(t) = a.task_id.clone().filter(|_| !is_ours(&a) && !is_note(&a)) {
                 cards.entry(t).or_default().push(a);
             }

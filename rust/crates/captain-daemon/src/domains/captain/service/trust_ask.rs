@@ -39,14 +39,12 @@ impl Captain {
         let list = |state| {
             self.store
                 .query(|c| {
-                    c.ask_list(&AskListParams {
+                    c.ask_all(&AskListParams {
                         state: Some(state),
                         route_to: Some("user".into()),
-                        limit: Some(200),
                         ..AskListParams::default()
                     })
                 })
-                .map(|p| p.items)
                 .unwrap_or_default()
         };
         let yes = list(AskState::Answered)
@@ -84,14 +82,12 @@ impl Captain {
         let open = self
             .store
             .query(|c| {
-                c.ask_list(&AskListParams {
+                c.ask_all(&AskListParams {
                     state: Some(AskState::Open),
                     route_to: Some("user".into()),
-                    limit: Some(200),
                     ..AskListParams::default()
                 })
             })
-            .map(|p| p.items)
             .unwrap_or_default();
         for a in open.into_iter().filter(|a| a.body == want) {
             let p = DismissParams {

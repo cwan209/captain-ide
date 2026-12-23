@@ -99,15 +99,14 @@ impl Leaders {
     /// an answer.
     fn close_questions(&self, root: &TaskNode, leader: &Run) -> Result<(), CaptainError> {
         let open = self.store.query(|c| {
-            c.ask_list(&AskListParams {
+            c.ask_all(&AskListParams {
                 task_id: Some(root.task.id.clone()),
                 state: Some(AskState::Open),
-                limit: Some(200),
                 ..AskListParams::default()
             })
         })?;
         let author = format!("run:{}", leader.id);
-        for ask in open.items {
+        for ask in open {
             if ask.kind != AskKind::Question || ask.author != author {
                 continue;
             }

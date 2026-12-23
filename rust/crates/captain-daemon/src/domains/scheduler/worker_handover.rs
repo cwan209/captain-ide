@@ -110,13 +110,12 @@ impl WorkerHandover {
     /// Whether the person denied one of `run`'s permissions on `task`.
     fn was_denied(&self, task: &str, run: &str) -> Result<bool, CaptainError> {
         let asks = self.store.query(|c| {
-            c.ask_list(&AskListParams {
+            c.ask_all(&AskListParams {
                 task_id: Some(task.to_owned()),
-                limit: Some(200),
                 ..AskListParams::default()
             })
         })?;
-        Ok(asks.items.iter().any(|a| {
+        Ok(asks.iter().any(|a| {
             a.kind == AskKind::Permission
                 && a.run_id.as_deref() == Some(run)
                 && a.answer.as_deref().is_some_and(|x| x.starts_with("deny"))
@@ -218,17 +217,13 @@ impl WorkerHandover {
     }
 
     fn open_asks(&self, task: &Task) -> Result<Vec<Ask>, CaptainError> {
-        Ok(self
-            .store
-            .query(|c| {
-                c.ask_list(&AskListParams {
-                    task_id: Some(task.id.clone()),
-                    state: Some(AskState::Open),
-                    limit: Some(200),
-                    ..AskListParams::default()
-                })
-            })?
-            .items)
+        self.store.query(|c| {
+            c.ask_all(&AskListParams {
+                task_id: Some(task.id.clone()),
+                state: Some(AskState::Open),
+                ..AskListParams::default()
+            })
+        })
     }
 
     /// The worker itself set its task blocked (the person's own blocked is a pause, #663, and a
@@ -532,6 +527,16 @@ mod tests {
         h.store
             .command_as("user", |c, ctx| c.ask_answer(ctx, &no))
             .unwrap();
+        // A long run asks for hundreds of things; the "no" is not among the newest.
+        for i in 0..210 {
+            let p = CreateAskParams {
+                body: format!("Bash: step {i}"),
+                ..p.clone()
+            };
+            h.store
+                .command_as("system", |c, ctx| c.ask_create(ctx, &p))
+                .unwrap();
+        }
         block(&h, &t, &format!("run:{w}"));
         h.domains
             .worker_handover

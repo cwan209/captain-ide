@@ -437,10 +437,9 @@ impl ShipTrees {
         let open = AskListParams {
             task_id: Some(task.id.clone()),
             state: Some(AskState::Open),
-            limit: Some(200),
             ..AskListParams::default()
         };
-        let open = self.store.query(|c| c.ask_list(&open))?.items;
+        let open = self.store.query(|c| c.ask_all(&open))?;
         if open.iter().any(|a| a.body == p.body) {
             return Ok(());
         }

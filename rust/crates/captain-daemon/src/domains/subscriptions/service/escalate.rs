@@ -128,16 +128,12 @@ impl Subscriptions {
         {
             return Ok(true);
         }
-        let asks = self
-            .store
-            .query(|c| {
-                c.ask_list(&AskListParams {
-                    task_id: Some(h.task_id.clone()),
-                    limit: Some(200),
-                    ..AskListParams::default()
-                })
-            })?
-            .items;
+        let asks = self.store.query(|c| {
+            c.ask_all(&AskListParams {
+                task_id: Some(h.task_id.clone()),
+                ..AskListParams::default()
+            })
+        })?;
         if asks.iter().any(|a| {
             a.created_at.as_str() > since && a.run_id.as_deref().is_some_and(|r| ids.contains(r))
         }) {

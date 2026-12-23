@@ -212,12 +212,12 @@ impl ShipTrees {
             return Ok(true);
         }
         let asks = self.store.query(|c| {
-            c.ask_list(&AskListParams {
+            c.ask_all(&AskListParams {
                 task_id: Some(task.id.clone()),
                 ..AskListParams::default()
             })
         })?;
-        let mut asks = asks.items.iter();
+        let mut asks = asks.iter();
         Ok(heard || asks.any(|a| a.created_at >= since && a.body.contains(CARD_MARK)))
     }
 

@@ -17,16 +17,13 @@ fn lead(name: &str) -> String {
 
 fn open_cards(store: &Store, name: &str) -> Result<Vec<Ask>, CaptainError> {
     let lead = lead(name);
-    let mut items = store
-        .query(|c| {
-            c.ask_list(&AskListParams {
-                state: Some(AskState::Open),
-                route_to: Some("user".into()),
-                limit: Some(200),
-                ..AskListParams::default()
-            })
-        })?
-        .items;
+    let mut items = store.query(|c| {
+        c.ask_all(&AskListParams {
+            state: Some(AskState::Open),
+            route_to: Some("user".into()),
+            ..AskListParams::default()
+        })
+    })?;
     items.retain(|a| a.kind == AskKind::Stuck && a.author == "system" && a.body.starts_with(&lead));
     Ok(items)
 }

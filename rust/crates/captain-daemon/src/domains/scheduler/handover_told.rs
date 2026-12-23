@@ -52,14 +52,11 @@ pub fn carry(from: &Path, to: &Path) {
 /// Whether an ask of `run`'s own is still open on its task, also one from before a restart: the run
 /// that carries on waits for the same answer.
 pub fn has_open_question(c: &Core, run: &Run, task_id: &str) -> Result<bool, CaptainError> {
-    let open = c
-        .ask_list(&AskListParams {
-            task_id: Some(task_id.to_owned()),
-            state: Some(AskState::Open),
-            limit: Some(200),
-            ..AskListParams::default()
-        })?
-        .items;
+    let open = c.ask_all(&AskListParams {
+        task_id: Some(task_id.to_owned()),
+        state: Some(AskState::Open),
+        ..AskListParams::default()
+    })?;
     let mut next = Some(run.clone());
     while let Some(r) = next {
         let author = format!("run:{}", r.id);
