@@ -405,6 +405,42 @@ async fn a_pr_closed_unmerged_blocks_its_task_and_asks() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_card_of_shipping_goes_when_its_trouble_is_settled() {
+    let h = H::new().await;
+    let card = |trouble: &str| {
+        let p = captain_core::CreateAskParams {
+            reason: Some(captain_protocol::AskReason::PrNeedsYou),
+            options: Vec::new(),
+            body: format!(
+                "Task t_1 \"Login\" passed verification. Its PR needs you: {trouble}, and its agent changed nothing. It said: its CI fails, @kim asked for changes\nReopen\n{URL}\nFailed checks: `lint`"
+            ),
+            task_id: None,
+            run_id: None,
+            kind: Some(captain_core::AskKind::Event),
+            route_to: Some("user".into()),
+            request_id: None,
+        };
+        h.store
+            .command_as("system", |c, ctx| c.ask_create(ctx, &p))
+            .unwrap();
+    };
+    let settled = async |kind: &str| {
+        let open = json!({"state": "OPEN"});
+        let news = change(kind, kind, "news", json!({}));
+        h.observe(&[("acme/app#12", open)], &[("acme/app#12", news)]);
+        wait().await;
+        h.open_asks().len()
+    };
+    card("@kim asked for changes");
+    card("its CI fails");
+    card("it conflicts with main");
+    assert_eq!(settled("pr.conflict").await, 3);
+    assert_eq!(settled("pr.ci_passed").await, 2);
+    assert_eq!(settled("pr.approved").await, 1);
+    assert_eq!(settled("pr.merged").await, 0);
+}
+
+#[tokio::test(start_paused = true)]
 async fn passing_ci_and_merging_retire_the_asks_they_made_moot() {
     let h = H::new().await;
     h.watch(json!({"source": "gh", "match": {"kind": {"in": ["pr.ci_failed", "pr.approved"]}}, "actions": [{"do": "ask_user"}]}));
