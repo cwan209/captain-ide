@@ -282,6 +282,19 @@ fn the_next_card_takes_keys_after_a_click_on_the_text_of_the_last(cx: &mut TestA
     }
 }
 
+/// Half an answer written, then an offered one pressed: it said "answered elsewhere" (12/23).
+#[gpui_kit::test]
+fn words_beside_a_chosen_answer_are_not_blamed_on_someone_else(cx: &mut TestAppContext) {
+    let app = open(cx, questions());
+    app.window(cx, |w, cx| w.click("ask-a_0-input", cx));
+    app.window(cx, |w, cx| w.input("也许", cx));
+    app.window(cx, |w, cx| w.click("ask-a_0-0", cx));
+    wait(cx, 600);
+    assert_eq!(answers(&app, cx), 1);
+    let left = label(&app, cx, "ask-a_0-left");
+    assert_eq!(left, "你的选择已经送出，写的这段话没有发出去：");
+}
+
 /// The mouse on a card's button leaves the keyboard with what is being typed to Captain.
 #[gpui_kit::test]
 fn a_card_answered_with_the_mouse_leaves_the_keyboard_in_the_chat(cx: &mut TestAppContext) {
