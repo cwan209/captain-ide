@@ -253,6 +253,16 @@ static DECISION: LazyLock<Option<Regex>> = LazyLock::new(|| {
     .ok()
 });
 
+/// Announces a request instead of making it: "到时我会发卡片请你在打印预览里看一眼" at the end of a progress
+/// report became a red card with no question on it (real Claude, 12/23).
+static ANNOUNCED: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    // Not a bare 会 or 将: 会议, and 将 in the sense of 把.
+    Regex::new(
+        r"((我会|会发|会再|会把)[^。！!，,；;\n]{0,20}(请你|需要你|等你)|(会|将|再)请你)[^。！!，,；;\n]*",
+    )
+    .ok()
+});
+
 /// Said only to rule something out ("nothing needs you", "不需要你处理") or as a condition for
 /// later ("在需要你决定时转交给你", Mac mini 12/17): neither asks anything now. The TS pattern's
 /// `(?<![现正还实存])在` has no lookbehind here: [`conditional_zai`] checks it.
@@ -343,7 +353,10 @@ pub fn asks_the_person(text: &str) -> bool {
     if last.contains('?') || last.contains('？') {
         return true;
     }
-    let decision = DECISION.as_ref().is_some_and(|r| r.is_match(last));
+    let now = ANNOUNCED
+        .as_ref()
+        .map_or(last.into(), |r| r.replace_all(last, ""));
+    let decision = DECISION.as_ref().is_some_and(|r| r.is_match(&now));
     let negated = NEGATED.as_ref().is_some_and(|r| r.is_match(last)) || conditional_zai(last);
     decision && !negated
 }
