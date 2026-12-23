@@ -1,0 +1,36 @@
+# Every turn ends at the usage limit, also once told that it is over.
+- emit:
+    hook: StopFailure
+    payload:
+      { error: rate_limit, last_assistant_message: "You've hit your Opus limit · resets 3pm" }
+- wait_input: { contains: 'usage limit', timeout: 120s }
+- emit:
+    hook: StopFailure
+    payload:
+      { error: rate_limit, last_assistant_message: "You've hit your Opus limit · resets 3pm" }
+- wait_input: { contains: 'usage limit', timeout: 120s }
+- emit:
+    hook: StopFailure
+    payload:
+      { error: rate_limit, last_assistant_message: "You've hit your Opus limit · resets 3pm" }
+- wait_input: { contains: 'usage limit', timeout: 120s }
+- emit:
+    hook: StopFailure
+    payload:
+      { error: rate_limit, last_assistant_message: "You've hit your Opus limit · resets 3pm" }
+- wait_input: { contains: 'usage limit', timeout: 120s }
+- emit:
+    hook: StopFailure
+    payload:
+      { error: rate_limit, last_assistant_message: "You've hit your Opus limit · resets 3pm" }
+- wait_input: { contains: 'usage limit', timeout: 120s }
+- emit:
+    hook: StopFailure
+    payload:
+      { error: rate_limit, last_assistant_message: "You've hit your Opus limit · resets 3pm" }
+- wait_input: { contains: 'usage limit', timeout: 120s }
+- emit:
+    hook: StopFailure
+    payload:
+      { error: rate_limit, last_assistant_message: "You've hit your Opus limit · resets 3pm" }
+- wait_input: { timeout: 120s }

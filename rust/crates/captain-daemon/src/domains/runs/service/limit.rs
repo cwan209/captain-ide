@@ -199,15 +199,17 @@ impl Runs {
         self.save_limit();
     }
 
-    /// A run got something done: over, if it was one the limit had stopped, or Captain.
-    pub(super) fn limit_is_over_for(&self, run: &Run) {
-        let over = run.role == RunRole::Captain
-            || lock(&self.limit)
-                .limit
-                .as_ref()
-                .is_some_and(|l| l.waiting.contains(&run.id));
-        if over && self.is_limited() {
+    /// A run got something done: over, if it was one the limit had stopped. Captain's own turn
+    /// only says that it is worth a try now: there are limits of a single model, and each word to a
+    /// Captain on another one woke every agent into the same limit, with a new card (12/23).
+    pub(super) fn limit_is_over_for(&self, run: &Run, turn_ended: bool) {
+        let mut st = lock(&self.limit);
+        let Some(l) = st.limit.as_mut() else { return };
+        if l.waiting.contains(&run.id) {
+            drop(st);
             self.lift_limit(Some(&run.id));
+        } else if run.role == RunRole::Captain && turn_ended && l.tried.is_none() {
+            l.until = 0;
         }
     }
 
