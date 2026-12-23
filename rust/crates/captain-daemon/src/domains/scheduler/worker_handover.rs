@@ -181,12 +181,12 @@ impl WorkerHandover {
         self.set_told(&run.id, Told::Reported);
         let denied = self.denied_note(task_id, &run)?;
         let body = format!(
-            "Worker {} on \"{}\" ({}){QUIET}{denied} Its last words:\n{}\nDecide: set the task to verify if the work is there (`capi task set {} --intent verify`), tell the worker what is missing (`capi run send {} --text \"…\"`), or stop it.",
+            "Worker {} on \"{}\" ({}){QUIET}{denied} Its last words:\n{}\nDecide: verify the task if the work is there (`{}`), tell the worker what is missing (`capi run send {} --text \"…\"`), or stop it.",
             short_id(&run.id),
             task.title,
             short_id(&task.id),
             clip(last.trim(), 800),
-            task.id,
+            self.verify_command(&task)?,
             short_id(&run.id)
         );
         self.tell(&run, &task, body).await
@@ -256,15 +256,29 @@ impl WorkerHandover {
         }
         let denied = self.denied_note(&task.id, run)?;
         let body = format!(
-            "Worker {} on \"{}\" ({}){BLOCKED}{denied} Its last words:\n{}\nDecide: tell the worker how to go on (`capi run send {} --text \"…\"`), set the task to verify if this is enough (`capi task set {} --intent verify`), or stop it.",
+            "Worker {} on \"{}\" ({}){BLOCKED}{denied} Its last words:\n{}\nDecide: tell the worker how to go on (`capi run send {} --text \"…\"`), verify the task if this is enough (`{}`), or stop it.",
             short_id(&run.id),
             task.title,
             short_id(&task.id),
             clip(last.trim(), 800),
             short_id(&run.id),
-            task.id,
+            self.verify_command(task)?,
         );
         self.tell(run, task, body).await
+    }
+
+    /// What starts a check for whoever [`Self::tell`] tells. A person who sets `verify` starts
+    /// none (`verify/service/reworded.rs`), and the task stood still for good (real Claude, 12/23);
+    /// an agent may not call `task verify`, and its handing over does start one.
+    fn verify_command(&self, task: &Task) -> Result<String, CaptainError> {
+        Ok(if self.leader_of(task)?.is_some() {
+            format!(
+                "capi task set {} --intent verify --expect-version {}",
+                task.id, task.version
+            )
+        } else {
+            format!("capi task verify {}", task.id)
+        })
     }
 
     /// The live leader of the task's tree.

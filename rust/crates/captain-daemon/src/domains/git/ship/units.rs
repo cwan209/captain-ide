@@ -113,7 +113,8 @@ impl ShipTrees {
         self.ask(
             task,
             &format!(
-                "It is not delivered: {why}. Put that work on the task's branch, then set the task to verify again."
+                "It is not delivered: {why}. Put that work on the task's branch, then verify the task again: `capi task verify {}`.",
+                task.id
             ),
         )?;
         Ok(false)
