@@ -81,3 +81,17 @@ fn a_new_dependency_says_wait_only_when_it_does() {
     }
     assert!(says(&d).contains("已经结束，不用等"));
 }
+
+#[test]
+fn moving_open_work_under_a_finished_task_says_that_it_opens_again() {
+    let mut d = tree();
+    let at = |d: &Data, id: &str| d.nodes.iter().position(|n| n.id == id).unwrap();
+    let (n, to) = (at(&d, "t_3"), at(&d, "t_2"));
+    d.nodes[n].phase = "approved".into();
+    d.nodes[n].intent = "todo".into();
+    d.nodes[to].intent = "done".into();
+    let said = |d: &Data| chosen(d, &d.nodes[n], Pick::Move, &d.nodes[to]).ok;
+    assert!(said(&d).contains("重新打开"));
+    d.nodes[n].intent = "done".into();
+    assert!(!said(&d).contains("重新打开"));
+}
