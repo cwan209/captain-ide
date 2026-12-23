@@ -1,0 +1,342 @@
+//! What the 结果 tab says, from `task.result`, `verdict.list` and the store. Platform-free.
+//!
+//! Results are external data: parsed leniently with serde, unknown fields ignored.
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::store::model::{Data, Node, ago, unix_seconds};
+use crate::ui::tone::Tone;
+use crate::views::asks::verdict::{Check, Mark, check_line};
+use crate::views::status::Status;
+use crate::views::task::detail::{Evidence, detail};
+use crate::views::task::menu::calls::Call;
+use crate::views::task::shipped::Item;
+use crate::{t, tf};
+
+/// The words an agent ended its work with.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Reply {
+    pub task_id: String,
+    pub role: String,
+    pub model: String,
+    pub text: String,
+    /// Only the start of it is here.
+    pub text_cut: bool,
+    pub at: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Replies {
+    pub reply: Option<Reply>,
+    pub subtasks: Vec<Reply>,
+}
+
+#[must_use]
+pub fn result_call(task: &str) -> Call {
+    Call::new("task.result", json!({ "id": task }), "")
+}
+
+#[must_use]
+pub fn replies(result: &Value) -> Replies {
+    serde_json::from_value(result.clone()).unwrap_or_default()
+}
+
+/// The first line: does it hold, and who says so.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Headline {
+    pub text: String,
+    pub tone: Tone,
+    /// `验收者 opus 判定`.
+    pub by: Option<String>,
+}
+
+#[must_use]
+pub fn headline(d: &Data, n: &Node) -> Headline {
+    let x = detail(d, n);
+    let by = x.judged_by.map(|who| tf!("{who} 判定", "judged by {who}"));
+    match x.evidence {
+        Some((Evidence::Checking, text)) => Headline {
+            text,
+            tone: Tone::Muted,
+            by: None,
+        },
+        Some((kind, verdict)) => {
+            let done = n.display_state == "done";
+            let text = match kind {
+                Evidence::Pass if done => tf!("做完了，验收{verdict}", "Done. Check: {verdict}"),
+                _ => tf!("验收{verdict}", "Check: {verdict}"),
+            };
+            let tone = match kind {
+                Evidence::Pass => Tone::Success,
+                Evidence::Bad => Tone::Caution,
+                _ => Tone::Muted,
+            };
+            Headline { text, tone, by }
+        }
+        None => {
+            let status = Status::of(d, n);
+            let text = if n.display_state == "done" {
+                t!("做完了，没有验收记录", "Done, with no check on record").to_owned()
+            } else {
+                let now = status.label();
+                tf!("还没做完：{now}", "Not done yet: {now}")
+            };
+            Headline {
+                text,
+                tone: Tone::Text,
+                by: None,
+            }
+        }
+    }
+}
+
+/// Under the answer: who wrote it, when, and what it is while the task goes on.
+#[must_use]
+pub fn signature(r: &Reply, done: bool, now: i64) -> String {
+    let role = match r.role.as_str() {
+        "leader" => t!("负责人", "leader"),
+        _ => t!("执行者", "worker"),
+    };
+    let model = &r.model;
+    let mut s = tf!("{role} {model} 写的", "written by the {role}, {model}");
+    if let Some(at) = unix_seconds(&r.at) {
+        s.push_str(" · ");
+        s.push_str(&ago(now - at));
+    }
+    if !done {
+        s.push_str(t!(
+            " · 任务还没做完，这是到目前为止的话",
+            " · the task is not done: this is where it stands"
+        ));
+    }
+    if r.text_cut {
+        s.push_str(t!(
+            " · 太长，只显示开头",
+            " · too long: only its start is shown"
+        ));
+    }
+    s
+}
+
+/// The newest evidence note of the task's history: what there is to show for a task whose agent's
+/// last words are gone.
+#[must_use]
+pub fn evidence_note(items: &[Item]) -> Option<String> {
+    items
+        .iter()
+        .rev()
+        .filter(|i| i.kind == "task.logged")
+        .find_map(|i| i.text.strip_prefix("evidence: "))
+        .map(str::to_owned)
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Verdicts {
+    items: Vec<Verdict>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Verdict {
+    stage: String,
+    result: String,
+    passed: Option<u32>,
+    total: Option<u32>,
+    summary: String,
+}
+
+/// A criterion and how the last check found it; `None`: nobody looked at it on its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Criterion {
+    pub mark: Option<Mark>,
+    pub text: String,
+}
+
+/// The criteria, one row each: the verifier's own lines, which say what it saw, or the task's
+/// acceptance when it wrote none.
+#[must_use]
+pub fn criteria(n: &Node, verdicts: &Value) -> Vec<Criterion> {
+    let list: Verdicts = serde_json::from_value(verdicts.clone()).unwrap_or_default();
+    let newest = list.items.iter().find(|v| v.stage != "commands");
+    // The row's verdict is newer than any here, or was withdrawn: these are an old round's.
+    let newest = newest.filter(|_| n.verdict.is_some());
+    let checks: Vec<Check> = newest
+        .map(|v| v.summary.lines().filter_map(check_line).collect())
+        .unwrap_or_default();
+    if !checks.is_empty() {
+        return checks
+            .into_iter()
+            .map(|c| Criterion {
+                mark: Some(c.mark),
+                text: c.text,
+            })
+            .collect();
+    }
+    let all_hold = newest.is_some_and(|v| v.result == "pass" && v.passed == v.total);
+    n.acceptance
+        .lines()
+        .map(|l| unnumbered(l.trim()))
+        .filter(|l| !l.is_empty())
+        .map(|l| Criterion {
+            mark: all_hold.then_some(Mark::Pass),
+            text: l.to_owned(),
+        })
+        .collect()
+}
+
+/// `1. x`, `2) x`, `- x` → `x`.
+fn unnumbered(l: &str) -> &str {
+    let rest = l.trim_start_matches(|c: char| c.is_ascii_digit());
+    if rest.len() < l.len()
+        && let Some(r) = rest.strip_prefix(['.', ')', '、'])
+        && r.starts_with(' ')
+    {
+        return r.trim_start();
+    }
+    l.strip_prefix("- ").unwrap_or(l)
+}
+
+/// A subtask's row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sub {
+    pub id: String,
+    pub title: String,
+    pub status: Status,
+    /// The first line of what its agent ended with.
+    pub said: Option<String>,
+}
+
+#[must_use]
+pub fn subtasks(d: &Data, task: &str, replies: &[Reply]) -> Vec<Sub> {
+    d.children(task)
+        .filter(|n| !n.is_option)
+        .map(|n| Sub {
+            id: n.id.clone(),
+            title: n.title.clone(),
+            status: Status::of(d, n),
+            said: replies
+                .iter()
+                .find(|r| r.task_id == n.id)
+                .and_then(|r| first_line(&r.text)),
+        })
+        .collect()
+}
+
+/// The first line with words, without the marks Markdown puts around them.
+fn first_line(text: &str) -> Option<String> {
+    text.lines()
+        .map(|l| {
+            l.trim_start_matches(['#', '>', '-', '*', ' '])
+                .replace("**", "")
+                .replace('`', "")
+                .trim()
+                .to_owned()
+        })
+        .find(|l| l.chars().any(char::is_alphanumeric))
+}
+
+/// The agent's Markdown with pictures as links: a page must not fetch an address an agent chose.
+#[must_use]
+pub fn without_images(text: &str) -> String {
+    text.replace("![", "[")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::model::Verdict as NodeVerdict;
+
+    fn node(state: &str, acceptance: &str) -> Node {
+        Node {
+            id: "t_1".into(),
+            title: "T".into(),
+            display_state: state.into(),
+            acceptance: acceptance.into(),
+            ..Node::default()
+        }
+    }
+
+    fn judged(result: &str, passed: u32, total: u32) -> Node {
+        Node {
+            verdict: Some(NodeVerdict {
+                result: result.into(),
+                passed: Some(passed),
+                total: Some(total),
+                ..NodeVerdict::default()
+            }),
+            ..node("done", "1. 有报告\n2. 数字有出处")
+        }
+    }
+
+    #[test]
+    fn the_headline_says_whether_it_holds() {
+        let d = Data::default();
+        let say = |n: &Node| headline(&d, n).text;
+        assert_eq!(say(&judged("pass", 2, 2)), "做完了，验收通过 2/2");
+        assert_eq!(headline(&d, &judged("pass", 2, 2)).tone, Tone::Success);
+        assert_eq!(headline(&d, &judged("fail", 1, 2)).tone, Tone::Caution);
+        assert_eq!(say(&node("done", "")), "做完了，没有验收记录");
+        assert!(say(&node("running", "")).starts_with("还没做完："));
+    }
+
+    #[test]
+    fn criteria_carry_what_the_verifier_saw() {
+        let list = |summary: &str, result: &str, passed: u32| {
+            json!({"items": [
+                {"stage": "commands", "result": "pass", "summary": "ok"},
+                {"stage": "verifier", "result": result, "passed": passed, "total": 2,
+                 "summary": summary}]})
+        };
+        let n = judged("partial", 1, 2);
+        let c = criteria(
+            &n,
+            &list("- [pass] 有报告\n- [fail] 出处: 缺一个", "partial", 1),
+        );
+        assert_eq!(c[0].mark, Some(Mark::Pass));
+        assert_eq!((c[1].mark, &*c[1].text), (Some(Mark::Fail), "出处: 缺一个"));
+        let c = criteria(&n, &list("all 2 criteria hold", "pass", 2));
+        assert_eq!(c.len(), 2);
+        assert_eq!((c[1].mark, &*c[1].text), (Some(Mark::Pass), "数字有出处"));
+        // Checked again right now, or never: no marks from an old round.
+        let c = criteria(&node("running", "- 有报告"), &list("- [pass] x", "pass", 2));
+        assert_eq!(
+            c,
+            [Criterion {
+                mark: None,
+                text: "有报告".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn a_subtask_shows_its_first_words() {
+        let mut d = Data::default();
+        d.nodes.push(node("running", ""));
+        d.nodes.push(Node {
+            id: "t_2".into(),
+            parent_id: Some("t_1".into()),
+            title: "查价格".into(),
+            ..node("done", "")
+        });
+        let r = replies(&json!({"reply": null, "subtasks": [
+            {"taskId": "t_2", "text": "\n---\n## **三家**里 `A` 最便宜\n更多", "role": "worker"}]}));
+        assert_eq!(r.reply, None);
+        let s = subtasks(&d, "t_1", &r.subtasks);
+        assert_eq!(s[0].said.as_deref(), Some("三家里 A 最便宜"));
+    }
+
+    #[test]
+    fn the_newest_evidence_note_stands_in() {
+        let i = |text: &str| Item {
+            kind: "task.logged".into(),
+            text: text.into(),
+            ..Item::default()
+        };
+        let items = [i("evidence: 旧"), i("evidence: 新"), i("note: x")];
+        assert_eq!(evidence_note(&items).as_deref(), Some("新"));
+    }
+}
