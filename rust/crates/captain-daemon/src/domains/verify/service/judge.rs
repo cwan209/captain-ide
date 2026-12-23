@@ -79,7 +79,7 @@ impl Verify {
             // for it.
             let p = CreateAskParams {
                 body: format!(
-                    "Verifiers disagree on \"{}\":\n{}\nDecide: `capi task set {} --intent done`, or send it back to the worker.",
+                    "Verifiers disagree on \"{}\":\n{}\nDecide: `capi task set {} --intent done --expect-version <v>`, or send it back to the worker.",
                     task.title,
                     self.panel_lines(&verdicts),
                     short_id(task_id)

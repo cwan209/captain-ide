@@ -2,11 +2,11 @@
 // A subtask runs on the nearest model and effort set on it or its ancestors.
 import type { Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { IMPL, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')('model inheritance', () => {
+describe.skipIf(!realDaemonAvailable())('model inheritance', () => {
   test('a subtask runs on its tree’s model and effort unless it sets its own', async () => {
     const w = await world({ agents: { worker: 'idle' } });
     const { task: root } = await w.capJson<{

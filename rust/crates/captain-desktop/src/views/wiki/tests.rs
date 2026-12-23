@@ -109,6 +109,21 @@ fn old_decision_bodies_lose_their_ids() {
 }
 
 #[test]
+fn a_body_that_opens_with_the_title_does_not_say_it_twice() {
+    let page = |body: &str| super::model::Page {
+        summary: super::model::Summary {
+            title: "导出格式".into(),
+            ..Default::default()
+        },
+        body: body.into(),
+    };
+    let shown = |body| super::model::body_under_title(&page(body));
+    assert_eq!(shown("# 导出格式\n\n先给 CSV"), "先给 CSV");
+    assert_eq!(shown("# 导出格式 二\n先给"), "# 导出格式 二\n先给");
+    assert_eq!(shown("先给 CSV"), "先给 CSV");
+}
+
+#[test]
 fn kinds_speak_english_when_asked() {
     crate::ui::language::set_for_this_thread(Some(true));
     assert_eq!(Kind::Spec.label(), "Spec");

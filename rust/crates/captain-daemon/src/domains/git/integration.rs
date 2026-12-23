@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use captain_core::{AskKind, CreateAskParams, Run, Task, TaskIntent};
-use captain_protocol::CaptainError;
+use captain_protocol::{AskReason, CaptainError};
 
 use super::send_back::{SendBack, logged};
 use super::worktrees::{MergeProblem, Worktrees};
@@ -31,7 +31,7 @@ pub const MAX_CONFLICT_FIXES: usize = 2;
 /// The task note that records each send-back; counting them bounds the retries across restarts.
 pub(crate) const CONFLICT_NOTE: &str = "merge conflict:";
 
-/// What a conflict card says in either form: how the daemon finds its own again.
+/// What a conflict card says in either form: how one from before cards had a reason is known.
 const DOES_NOT_MERGE: &str = "\" does not merge into ";
 const OWN_PR: &str = ") has its own PR, and it conflicts with another finished subtask";
 
@@ -229,6 +229,7 @@ impl Integration {
         self.close(open, "the conflict changed")?;
         let cp = CreateAskParams {
             options: Vec::new(),
+            reason: Some(AskReason::MergeConflict),
             kind: Some(AskKind::Stuck),
             task_id: Some(p.task_id.clone()),
             route_to: Some(self.asks.route_for(&p.task_id)?),
@@ -452,6 +453,7 @@ mod tests {
     ) {
         let open = || open_cards(st);
         let card = open().remove(0);
+        assert!(card.is_for(AskReason::MergeConflict), "{card:?}");
         // A daemon that started since has not reported this conflict yet.
         let p = wt.integrate(root).await.unwrap().remove(0);
         integ.on_problem(p.clone()).await;

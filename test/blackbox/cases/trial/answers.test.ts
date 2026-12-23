@@ -3,12 +3,12 @@
 // verifier of its next eval read both and marked good work down.
 import type { Ask, Run, Task, WikiPage } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 import { verifyWith } from './done-trial.ts';
 
 afterEach(closeAllWorlds);
 
-describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')(
+describe.skipIf(!realDaemonAvailable())(
   'answers to versions of an eval',
   { timeout: 180_000 },
   () => {

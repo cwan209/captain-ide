@@ -1,4 +1,4 @@
-//! Ported from packages/daemon/test/connectors.test.ts, against a real fake remote on loopback.
+//! Connectors against a real fake remote on loopback.
 
 use std::collections::HashMap;
 use std::os::unix::fs::PermissionsExt;
@@ -13,7 +13,9 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use captain_protocol::Role;
 use serde_json::json;
+use url::Url;
 
+use super::files::atomic_write;
 use super::*;
 
 mod sign_in;

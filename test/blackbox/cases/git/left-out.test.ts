@@ -4,7 +4,7 @@
 import { execFileSync } from 'node:child_process';
 import type { Ask, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { checkInvariants } from '../../invariants.ts';
 import { node, sleep, until } from '../m3/live-tree.ts';
 
@@ -31,7 +31,7 @@ async function draft(w: World, title: string, parent?: string): Promise<string> 
   return task.id;
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'finished work a tree does not have',
   { timeout: 180_000 },
   () => {

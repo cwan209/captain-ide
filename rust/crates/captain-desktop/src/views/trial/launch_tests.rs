@@ -62,11 +62,27 @@ fn typed_variants() {
         split_variants("opus:high， sonnet,haiku"),
         Ok(vec!["opus:high".into(), "sonnet".into(), "haiku".into()])
     );
+    // As this page writes the models itself, and a Chinese keyboard's colon.
+    assert_eq!(
+        split_variants("opus:high、sonnet：low"),
+        Ok(vec!["opus:high".into(), "sonnet:low".into()])
+    );
     assert!(split_variants("  ").is_err());
     assert!(split_variants("a b c d e").is_err());
     assert_eq!(
         split_variants("opus:high:x"),
         Err("看不懂「opus:high:x」：写成 模型 或 模型:思考力度".into())
+    );
+}
+
+#[test]
+fn a_budget_too_small_says_what_a_version_needs() {
+    let mut e = CaptainError::new(ErrorCode::Validation, "each variant's cap would be $0.00");
+    e.body.data =
+        Some(json!({"reason": "cap_below_first_turn", "model": "sonnet", "floorUsd": 0.1}));
+    assert_eq!(
+        daemon_refusal(&e),
+        "预算太少：预算由几份平分，sonnet 那份至少要 $0.10"
     );
 }
 

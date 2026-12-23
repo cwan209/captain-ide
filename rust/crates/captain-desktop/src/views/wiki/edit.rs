@@ -12,6 +12,7 @@ use crate::views::Call;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Draft {
     pub id: String,
+    pub slug: String,
     /// The page version the draft started from (`wiki.edit`'s `expectVersion`).
     pub version: u64,
     original: String,
@@ -34,6 +35,7 @@ impl Draft {
     pub fn of(page: &Page) -> Self {
         Self {
             id: page.summary.id.clone(),
+            slug: page.summary.slug.clone(),
             version: page.summary.version,
             original: page.body.clone(),
             text: page.body.clone(),

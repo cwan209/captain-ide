@@ -17,7 +17,7 @@
 //
 // It runs the commit's own code as this user, so it takes commits of this repository only, never a
 // fork's PR. It kills nothing but the commands it started.
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -143,16 +143,28 @@ function checkout(): Target[] {
   }
   git('checkout', '--quiet', '--force', '--detach', 'origin/main');
   const who = ['-c', 'user.name=mac-check', '-c', 'user.email=mac-check@localhost'];
+  // Each PR may keep a file under the limit and two of them together not, and main is red for all
+  // once both are merged (12/23). When main is over it already, no PR is to blame.
+  const sized = filesFit();
   return wanted.filter(({ name, sha }) => {
+    const before = git('rev-parse', 'HEAD');
     try {
       git(...who, 'merge', '--quiet', '--no-ff', '-m', `check ${name}`, sha);
-      return true;
     } catch {
       git('reset', '--quiet', '--hard');
       say(`${name}: conflicts with main or the PRs before it; left out`);
       return false;
     }
+    if (!sized || filesFit()) return true;
+    git('reset', '--quiet', '--hard', before);
+    say(`${name}: with the PRs before it a file is over the size limit; left out`);
+    return false;
   });
+}
+
+function filesFit(): boolean {
+  const cwd = join(dir, 'rust');
+  return spawnSync('sh', ['scripts/file-size.sh'], { cwd, env, stdio: 'inherit' }).status === 0;
 }
 
 function scope(): Scope {

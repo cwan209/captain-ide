@@ -146,13 +146,16 @@ describe.skipIf(!realDaemonAvailable())('sources: github-pr', () => {
           comments: [
             { id: 501, author: 'maintainer', association: 'MEMBER', body: 'Please add a test.' },
             { ...stranger, id: 502 },
+            { id: 503, author: 'reader', association: 'MEMBER', body: 'Drop it.', canPush: false },
           ],
         },
       ]);
       await w.capJson`source poll gh-mine`;
       const asks = await openEventAsks(w, child.id);
-      expect(asks).toHaveLength(1);
-      expect(asks[0]?.body).toContain('The author is not trusted, so no agent was woken');
+      expect(asks).toHaveLength(2);
+      expect(asks[0]?.body).toContain(
+        'does not say that the author can push to this repository, so no agent was woken',
+      );
       await new Promise((res) => setTimeout(res, 1000)); // past the coalesce window
       const after = w.agentLog().filter((e) => e.t === 'input').length;
       expect(after).toBe(before);

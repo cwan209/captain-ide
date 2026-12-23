@@ -1,5 +1,4 @@
-//! The Captain domain (§11): the `captain.*` methods over [`Captain`], ported from TS
-//! `packages/daemon/src/domains/captain` and the `captain.*` handlers of `server/handlers.ts`.
+//! The Captain domain (§11): the `captain.*` methods over [`Captain`].
 
 pub mod chat;
 pub mod checkpoint;

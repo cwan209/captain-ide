@@ -356,6 +356,38 @@ fn the_breadcrumb_names_the_page_by_its_title(cx: &mut TestAppContext) {
     });
 }
 
+/// A task links to a page by its id, the list by its slug: opened from a task, a half-edited page
+/// showed no edit once its row in the list was clicked (12/23).
+#[gpui_kit::test]
+fn an_unsaved_edit_is_there_under_both_names_of_its_page(cx: &mut TestAppContext) {
+    let app = open(cx, Some(W2));
+    app.window(cx, |w, cx| w.click("wiki-edit", cx));
+    app.window(cx, |w, cx| w.input("再加一句。", cx));
+    app.window(cx, |w, cx| w.click(("wiki-row", 0usize), cx));
+    assert_ne!(
+        app.route(cx),
+        Route::Wiki {
+            slug: Some(W2.into())
+        }
+    );
+    app.window(cx, |w, _| assert!(w.try_find("wiki-save").is_some()));
+    // Cancelled there, it is gone under the first name too.
+    app.window(cx, |w, cx| w.click("wiki-cancel", cx));
+    app.go(
+        cx,
+        Route::Wiki {
+            slug: Some(W1.into()),
+        },
+    );
+    app.go(
+        cx,
+        Route::Wiki {
+            slug: Some(W2.into()),
+        },
+    );
+    app.window(cx, |w, _| assert!(w.try_find("wiki-save").is_none()));
+}
+
 /// Switching the language builds the page again; a half-edited page went with the old one (12/22).
 #[gpui_kit::test]
 fn an_unsaved_edit_survives_the_page_being_built_again(cx: &mut TestAppContext) {

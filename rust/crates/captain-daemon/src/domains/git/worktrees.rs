@@ -519,6 +519,7 @@ impl Worktrees {
         };
         let repo_p = Path::new(&repo);
         let path_p = Path::new(&path);
+        moved::check(rec.as_ref(), path_p)?;
         self.make_room(repo_p, path_p).await?;
         let base_sha = if self.branch_exists(repo_p, &branch).await {
             // Unarchived (or the row was lost): the branch holds the task's work.
@@ -652,6 +653,7 @@ mod left_out;
 mod made_here;
 mod making;
 mod merge;
+mod moved;
 mod own_work;
 pub(super) use aside::untracked_added;
 pub use merge::CatchUp;
@@ -670,7 +672,7 @@ mod stray;
 mod submodules;
 
 pub use artifacts::ARTIFACTS;
-pub use language::{NOT_CHINESE_REPO, has_han};
+pub use language::{CHINESE_DOCS_REPO, NOT_CHINESE_REPO, RepoWrites, has_han};
 pub use left_out::describe as describe_left_out;
 pub use pin::filter_overrides;
 pub use prepare::{SetupOf, SetupPlan};

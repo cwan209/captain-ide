@@ -1,8 +1,7 @@
 // Install (§7.8, §17.2 "安装"): build the real tarball, sign it with a throwaway key, run the real
-// install.sh into a temp HOME. Test mode swaps in the throwaway key (and, for v1, this Node);
+// install.sh into a temp HOME. Test mode swaps in the throwaway key;
 // everything else (signature check, layout, `current` switch, capi shim) is the shipped path.
-// launchd stays out. IMPL=rust builds and installs the v2 tarball (one Rust `capi`, checked with
-// `ssh-keygen -Y verify`); ts the frozen v1 one.
+// launchd stays out.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { generateKeyPairSync, type KeyObject, sign } from 'node:crypto';
 import {

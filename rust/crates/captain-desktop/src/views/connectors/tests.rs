@@ -142,8 +142,20 @@ fn adding_without_a_name_or_an_address_says_which() {
         ("", "https://x.dev", "名字还没填"),
         ("x", "", "地址还没填"),
     ] {
-        assert_eq!(p.add(name.into(), url.into()), None);
+        assert_eq!(p.add(name, url), None);
         assert_eq!(p.notice, Some((missing.into(), true)));
     }
-    assert!(p.add("x".into(), "https://x.dev".into()).is_some());
+    assert!(p.add("x", "https://x.dev").is_some());
+}
+
+#[test]
+fn a_name_in_capitals_and_an_address_without_https_are_taken() {
+    let act = Page::default().add(" Atlassian", "mcp.example.com/mcp ");
+    assert_eq!(
+        act,
+        Some(Act::Add {
+            name: "atlassian".into(),
+            url: "https://mcp.example.com/mcp".into()
+        })
+    );
 }

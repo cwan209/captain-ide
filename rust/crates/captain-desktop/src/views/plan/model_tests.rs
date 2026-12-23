@@ -170,6 +170,12 @@ fn cards_follow_the_document_with_settled_ones_last() {
     assert!(c[2].orphaned && !c[3].orphaned && c[3].resolved);
     d.threads[1].quote = "复用现有 `load` / **save**".into();
     assert_eq!(cards(&d)[1].quote, "复用现有 load / save");
+    // Its task was merged away: the card says so, it does not quote nothing.
+    d.threads = vec![thread("ct_node", Field::Node, None, "open")];
+    d.threads[0].task_id = "t_gone".into();
+    let c = cards(&d);
+    assert!(c[0].orphaned);
+    assert_eq!(c[0].quote, "已经不在计划里的任务");
 }
 
 /// Mac mini check: the bar signed a leader's note "agent" while its comments said 负责人.

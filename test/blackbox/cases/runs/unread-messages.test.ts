@@ -7,7 +7,7 @@ import { rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -47,7 +47,7 @@ async function worker(w: World): Promise<Run> {
   return (await w.capJson<{ run: Run }>`run start ${task.id}`).run;
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'messages an agent had not read when the daemon stopped',
   { timeout: 120_000 },
   () => {
@@ -85,6 +85,8 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
         task: Task;
       }>`task new ${'Part'} --parent ${root.id} --brief ${'b'} --acceptance ${'a'}`;
       await w.capJson`plan approve ${root.id} --expect-version 0`;
+      // Not the news of its tree, which names the questions still open.
+      const question = 'Which store?\n\nAnswer:';
       let leader = '';
       await until('a working leader', async () => {
         leader =
@@ -92,14 +94,14 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
         return leader !== '';
       });
       await w.capJson`ask create ${'Which store?'} --task-id ${child.id} --route-to ${`leader:${leader}`}`;
-      await until('the question', () => Promise.resolve(got(w, leader, 'Which store?') === 1));
+      await until('the question', () => Promise.resolve(got(w, leader, question) === 1));
       await quiet(500);
       await w.daemon.stop();
       await w.daemon.start();
       const next = await carriedOn(w, leader);
-      await until('it again', () => Promise.resolve(got(w, next, 'Which store?') === 1));
+      await until('it again', () => Promise.resolve(got(w, next, question) === 1));
       await quiet();
-      expect(got(w, next, 'Which store?')).toBe(1);
+      expect(got(w, next, question)).toBe(1);
     });
 
     test.each(['stop', 'kill9'] as const)(

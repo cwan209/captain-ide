@@ -79,6 +79,7 @@ impl TrialPage {
         parts::secondary("trial-custom", t!("换模型…", "Other models…"), cx).on_click(cx.listener(
             |p, _, _, cx| {
                 p.custom = !p.custom;
+                p.form_error = None;
                 cx.notify();
             },
         ))
@@ -167,6 +168,15 @@ impl TrialPage {
                             .on_click(cx.listener(|p, _, _, cx| p.submit_custom(cx))),
                     ),
             )
+            .children(self.form_error.clone().map(|e| {
+                div()
+                    .id("eval-form-error")
+                    .test_support()
+                    .aria_label(SharedString::from(e.clone()))
+                    .text_sm()
+                    .text_color(Tone::Caution.hsla(cx))
+                    .child(e)
+            }))
             .children(spend.map(|s| muted(s, cx)))
     }
 
@@ -201,7 +211,8 @@ impl TrialPage {
             .id("trial-launch")
             .gap_2()
             .child(div().child(tf!("开始评测：{what}", "Start eval: {what}")))
-            .child(muted(est, cx))
+            // Refused before there was an estimate: nothing is being worked out any more.
+            .children((l.estimate.is_some() || l.refused.is_none()).then(|| muted(est, cx)))
             .children(l.refused.clone().map(|r| {
                 div()
                     .id("trial-refused")

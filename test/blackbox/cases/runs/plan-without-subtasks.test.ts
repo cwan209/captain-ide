@@ -5,7 +5,7 @@
 import { execFileSync } from 'node:child_process';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { checkInvariants } from '../../invariants.ts';
 
 afterEach(closeAllWorlds);
@@ -61,42 +61,36 @@ async function landed(w: World, id: string): Promise<void> {
   expect((await checkInvariants(w)).violations).toEqual([]);
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
-  'a plan without subtasks',
-  { timeout: 180_000 },
-  () => {
-    test('approved: its leader ends, one worker does it, and it lands', async () => {
-      const w = await world({ agents, env: { ...auto, CAPTAIN_SCHEDULER: '1' } });
-      const { id, leader } = await planned(w);
-      expect(await runs(w, id, 'worker')).toEqual([]);
-      await approve(w, id);
-      await landed(w, id);
-      // Ended as a job done, not killed; and no second one was started for a tree that is none.
-      expect((await runs(w, id, 'leader')).map((r) => [r.id, r.state])).toEqual([
-        [leader, 'exited'],
-      ]);
-    });
+describe.skipIf(!realDaemonAvailable())('a plan without subtasks', { timeout: 180_000 }, () => {
+  test('approved: its leader ends, one worker does it, and it lands', async () => {
+    const w = await world({ agents, env: { ...auto, CAPTAIN_SCHEDULER: '1' } });
+    const { id, leader } = await planned(w);
+    expect(await runs(w, id, 'worker')).toEqual([]);
+    await approve(w, id);
+    await landed(w, id);
+    // Ended as a job done, not killed; and no second one was started for a tree that is none.
+    expect((await runs(w, id, 'leader')).map((r) => [r.id, r.state])).toEqual([[leader, 'exited']]);
+  });
 
-    test.each([
-      ['its leader waiting', false],
-      ['its leader stopped by hand', true],
-    ])('already stuck, %s: starts after a restart', async (_, stopLeader) => {
-      // Not started by the scheduler: what an older version left behind.
-      const env = { ...auto, CAPTAIN_SCHEDULER: '0' };
-      const w = await world({ agents, env });
-      const { id, leader } = await planned(w);
-      await approve(w, id);
-      if (stopLeader) await w.capJson`run stop ${leader} --yes`;
-      await new Promise((r) => setTimeout(r, 1000));
-      expect(await runs(w, id, 'worker')).toEqual([]);
+  test.each([
+    ['its leader waiting', false],
+    ['its leader stopped by hand', true],
+  ])('already stuck, %s: starts after a restart', async (_, stopLeader) => {
+    // Not started by the scheduler: what an older version left behind.
+    const env = { ...auto, CAPTAIN_SCHEDULER: '0' };
+    const w = await world({ agents, env });
+    const { id, leader } = await planned(w);
+    await approve(w, id);
+    if (stopLeader) await w.capJson`run stop ${leader} --yes`;
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(await runs(w, id, 'worker')).toEqual([]);
 
-      await w.daemon.stop();
-      await w.daemon.start({ CAPTAIN_SCHEDULER: '1' });
-      await landed(w, id);
-      const live = (await runs(w, id, 'leader')).filter(
-        (r) => !['exited', 'killed', 'interrupted'].includes(r.state),
-      );
-      expect(live).toEqual([]);
-    });
-  },
-);
+    await w.daemon.stop();
+    await w.daemon.start({ CAPTAIN_SCHEDULER: '1' });
+    await landed(w, id);
+    const live = (await runs(w, id, 'leader')).filter(
+      (r) => !['exited', 'killed', 'interrupted'].includes(r.state),
+    );
+    expect(live).toEqual([]);
+  });
+});

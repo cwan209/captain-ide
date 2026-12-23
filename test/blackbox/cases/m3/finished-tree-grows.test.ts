@@ -3,7 +3,7 @@
 import type { Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import {
   approve,
   approvedTree,
@@ -46,7 +46,7 @@ async function grow(w: World, root: string): Promise<void> {
   expect((await checkInvariants(w)).violations).toEqual([]);
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'a finished tree takes one more subtask',
   { timeout: 180_000 },
   () => {

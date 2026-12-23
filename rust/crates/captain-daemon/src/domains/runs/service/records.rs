@@ -9,7 +9,7 @@ use captain_core::{
     Ask, AskKind, Confidence, Core, CreateAskParams, CreateRunParams, Run, RunListParams,
     RunRecord, RunRole, RunState, TaskIntent, TouchParams, TransitionParams, UpdateRunParams,
 };
-use captain_protocol::{CaptainError, ErrorCode};
+use captain_protocol::{AskReason, CaptainError, ErrorCode};
 use serde_json::{Value, json};
 
 use crate::run_control::{RunChanged, StartRunRequest};
@@ -177,33 +177,46 @@ impl Runs {
         body: String,
         request_id: Option<String>,
     ) {
-        self.ask_with(run_id, task_id, kind, body, request_id, Vec::new());
-    }
-
-    /// `options`: answers the card offers as buttons.
-    pub(super) fn ask_with(
-        &self,
-        run_id: &str,
-        task_id: Option<String>,
-        kind: AskKind,
-        body: String,
-        request_id: Option<String>,
-        options: Vec<String>,
-    ) {
-        let p = CreateAskParams {
-            options,
+        self.file_ask(&CreateAskParams {
+            reason: None,
+            options: Vec::new(),
             body,
             task_id,
             run_id: Some(run_id.to_owned()),
             kind: Some(kind),
             route_to: None,
             request_id,
-        };
+        });
+    }
+
+    /// A card about `run` that the daemon finds again by its reason. `options`: answers it offers
+    /// as buttons.
+    pub(super) fn card(
+        &self,
+        run: &Run,
+        kind: AskKind,
+        reason: AskReason,
+        body: String,
+        options: Vec<String>,
+    ) {
+        self.file_ask(&CreateAskParams {
+            reason: Some(reason),
+            options,
+            body,
+            task_id: run.task_id.clone(),
+            run_id: Some(run.id.clone()),
+            kind: Some(kind),
+            route_to: None,
+            request_id: None,
+        });
+    }
+
+    fn file_ask(&self, p: &CreateAskParams) {
         if let Err(e) = self
             .store
-            .command_as("system", |c, ctx| c.ask_create(ctx, &p))
+            .command_as("system", |c, ctx| c.ask_create(ctx, p))
         {
-            tracing::error!(run_id, error = %e, "could not file an ask");
+            tracing::error!(run_id = p.run_id.as_deref(), error = %e, "could not file an ask");
         }
     }
 

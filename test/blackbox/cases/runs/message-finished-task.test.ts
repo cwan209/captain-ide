@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import {
   approve,
   approvedTree,
@@ -47,7 +47,7 @@ async function doneTask(w: World): Promise<{ task: Task; run: Run }> {
   return { task, run };
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'a message to a finished task',
   { timeout: 120_000 },
   () => {

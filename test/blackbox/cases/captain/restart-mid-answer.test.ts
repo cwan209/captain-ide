@@ -3,7 +3,7 @@
 // Captain is now told what it had not answered; with nothing unanswered it still resumes for free.
 import type { CaptainMessage, Run } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -40,7 +40,7 @@ async function hello(w: World): Promise<void> {
   await until('an idle Captain', async () => (await run(w))?.state === 'idle');
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'the daemon restarts while Captain answers',
   { timeout: 90_000 },
   () => {

@@ -7,6 +7,7 @@
 //! works, so are the others. Kept on disk: a daemon that starts meanwhile resumes the agents
 //! without a word and waits on.
 
+use captain_protocol::AskReason;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -103,7 +104,7 @@ impl LimitState {
 }
 
 fn is_ours(a: &Ask) -> bool {
-    a.kind == AskKind::Stuck && a.author == "system" && a.body.starts_with(LEAD)
+    a.is_card(AskReason::UsageLimit, LEAD)
 }
 
 impl Runs {
@@ -173,6 +174,7 @@ impl Runs {
                     "{LEAD}. Captain starts no new agent. It tries again by itself, and once that works every agent goes on from where it stopped. Close this card to try right now.\nThe agent says: {said}"
                 ),
                 kind: Some(AskKind::Stuck),
+                reason: Some(AskReason::UsageLimit),
                 route_to: Some("user".into()),
                 ..CreateAskParams::default()
             };

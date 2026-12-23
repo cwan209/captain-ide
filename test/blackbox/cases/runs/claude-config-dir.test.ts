@@ -13,7 +13,7 @@ import {
 import { join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 
 const made: string[] = [];
 afterEach(async () => {
@@ -30,7 +30,7 @@ const projectsOf = (file: string): Record<string, { hasTrustDialogAccepted?: boo
     }
   ).projects;
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')('CLAUDE_CONFIG_DIR', T, () => {
+describe.skipIf(!realDaemonAvailable())('CLAUDE_CONFIG_DIR', T, () => {
   test('trust goes to $CLAUDE_CONFIG_DIR/.claude.json, never to ~/.claude.json', async () => {
     const ws = realpathSync(mkdtempSync('/tmp/cpt-bb-ccdir-'));
     const claudeDir = realpathSync(mkdtempSync('/tmp/cpt-bb-ccdir-cfg-'));

@@ -7,7 +7,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
-import { IMPL, REPO_ROOT, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
+import { REPO_ROOT, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -113,30 +113,26 @@ async function until(what: string, fn: () => boolean, ms = 30_000): Promise<void
   }
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
-  'task-sizing skill upgrade',
-  { timeout: 90_000 },
-  () => {
-    test.each([
-      ['an untouched earlier default is updated', EARLIER, CURRENT],
-      ['an edited skill is kept', `${EARLIER}\n- Mine.\n`, `${EARLIER}\n- Mine.\n`],
-    ])('%s', async (_name, before, after) => {
-      const w = await world({ agents: { captain: 'captain' } });
-      const skill = join(w.home, 'skills', 'task-sizing', 'SKILL.md');
-      mkdirSync(join(w.home, 'skills', 'task-sizing'), { recursive: true });
-      writeFileSync(skill, before);
-      await w.capJson`captain send ${'hello'}`;
-      const inputs = () =>
-        w
-          .agentLog()
-          .filter((e) => e.t === 'input')
-          .map((e) => String(e['text']));
-      await until('the first message', () => inputs().length >= 1);
-      expect(readFileSync(skill, 'utf8')).toBe(after);
-      // Captain's instructions carry the skill's text as it is after the upgrade.
-      const args = (w.agentLog().find((e) => e.t === 'start')?.['args'] ?? []) as string[];
-      const instructions = args[args.indexOf('--append-system-prompt') + 1] ?? '';
-      expect(instructions.includes(NEWEST)).toBe(after === CURRENT);
-    });
-  },
-);
+describe.skipIf(!realDaemonAvailable())('task-sizing skill upgrade', { timeout: 90_000 }, () => {
+  test.each([
+    ['an untouched earlier default is updated', EARLIER, CURRENT],
+    ['an edited skill is kept', `${EARLIER}\n- Mine.\n`, `${EARLIER}\n- Mine.\n`],
+  ])('%s', async (_name, before, after) => {
+    const w = await world({ agents: { captain: 'captain' } });
+    const skill = join(w.home, 'skills', 'task-sizing', 'SKILL.md');
+    mkdirSync(join(w.home, 'skills', 'task-sizing'), { recursive: true });
+    writeFileSync(skill, before);
+    await w.capJson`captain send ${'hello'}`;
+    const inputs = () =>
+      w
+        .agentLog()
+        .filter((e) => e.t === 'input')
+        .map((e) => String(e['text']));
+    await until('the first message', () => inputs().length >= 1);
+    expect(readFileSync(skill, 'utf8')).toBe(after);
+    // Captain's instructions carry the skill's text as it is after the upgrade.
+    const args = (w.agentLog().find((e) => e.t === 'start')?.['args'] ?? []) as string[];
+    const instructions = args[args.indexOf('--append-system-prompt') + 1] ?? '';
+    expect(instructions.includes(NEWEST)).toBe(after === CURRENT);
+  });
+});

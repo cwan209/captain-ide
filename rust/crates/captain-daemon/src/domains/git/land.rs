@@ -208,11 +208,15 @@ pub async fn land(
     };
     let prev = run(vec!["rev-parse".into(), "HEAD".into()]).await;
     let prev = prev.stdout.trim().to_owned();
-    let merged = match worktrees.fast_forward(repo, &prev, sha).await {
+    let merged = match worktrees.fast_forward(repo, base, &prev, sha).await {
         Ok(out) => out,
         Err(left) => return Landing::Blocked(half_done(repo, branch, base, &left)),
     };
     if merged.code != 0 {
+        // The person went on working since it was checked: the same card as if they had before.
+        if let Err(why) = ready(worktrees, repo, branch, base).await {
+            return Landing::Blocked(why);
+        }
         let inside = vec![
             "merge-base".into(),
             "--is-ancestor".into(),

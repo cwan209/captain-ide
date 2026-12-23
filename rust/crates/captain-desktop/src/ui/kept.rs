@@ -38,7 +38,7 @@ fn words(cx: &mut App) -> &mut Vec<(String, String)> {
     cx.default_global::<Kept>().words.get_or_insert_default()
 }
 
-/// Reads the file, so that `has` knows what is in it.
+/// Reads the file, so that `has` and `under` know what is in it.
 pub(super) fn load(cx: &mut App) {
     cx.default_global::<Kept>().words = None;
     words(cx);
@@ -141,6 +141,17 @@ pub fn has(key: &str, cx: &App) -> bool {
     cx.try_global::<Kept>().is_some_and(|k| {
         k.others.contains_key(key) || k.words.iter().flatten().any(|(k, _)| k == key)
     })
+}
+
+/// The words kept under every key that begins with `prefix`.
+pub fn under<'a>(prefix: &'a str, cx: &'a App) -> impl Iterator<Item = &'a str> {
+    let words = cx
+        .try_global::<Kept>()
+        .into_iter()
+        .flat_map(|k| k.words.iter().flatten());
+    words
+        .filter(move |(k, _)| k.starts_with(prefix))
+        .map(|(_, t)| t.as_str())
 }
 
 /// The words under `key` were sent or dropped, and their box goes without being emptied.

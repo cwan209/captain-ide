@@ -1,5 +1,5 @@
-//! Where captaind lives and who this process is, from the environment, exactly as the TS `capi`
-//! and daemon pick them (`packages/cli/src/env.ts`), so either binary finds either daemon.
+//! Where captaind lives and who this process is, from the environment, picked
+//! as the daemon picks them (captain-daemon `config.rs`).
 
 use std::collections::HashMap;
 use std::path::PathBuf;

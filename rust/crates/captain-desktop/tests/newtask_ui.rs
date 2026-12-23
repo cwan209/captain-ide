@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 fn sent(app: &support::TestApp, cx: &mut TestAppContext) -> Vec<(String, Value)> {
     app.calls(cx)
         .into_iter()
+        // The tray beside Home reads the PRs.
+        .filter(|c| c.method != "artifact.list")
         .map(|c| (c.method, c.params))
         .collect()
 }

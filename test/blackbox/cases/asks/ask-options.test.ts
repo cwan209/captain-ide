@@ -2,11 +2,11 @@
 // click answers with that text (Luke 12/21: a card about stuck workers had no clickable choices).
 import type { Ask } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')('ask options', () => {
+describe.skipIf(!realDaemonAvailable())('ask options', () => {
   test('capi ask create --options stores them and an option answers the ask', async () => {
     const w = await world();
     const { ask } = await w.capJson<{

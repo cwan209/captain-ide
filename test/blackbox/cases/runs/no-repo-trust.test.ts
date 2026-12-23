@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 const made: string[] = [];
 afterEach(async () => {
@@ -56,7 +56,7 @@ async function waitFor<T>(what: string, get: () => Promise<T | undefined>): Prom
   throw new Error(`timed out waiting for ${what}`);
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')('no-repo trees and trust', T, () => {
+describe.skipIf(!realDaemonAvailable())('no-repo trees and trust', T, () => {
   test("the daemon trusts the tree's Artifacts folder it made, so the run starts", async () => {
     const ws = plainWorkspace();
     const w = await world({

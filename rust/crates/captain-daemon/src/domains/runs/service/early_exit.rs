@@ -13,7 +13,7 @@ use std::time::Instant;
 use captain_core::{
     Ask, AskKind, AskListParams, AskState, CreateAskParams, Run, RunRole, TaskPhase,
 };
-use captain_protocol::CaptainError;
+use captain_protocol::{AskReason, CaptainError};
 
 use super::start_again::Tell;
 use super::{Runs, lock};
@@ -24,7 +24,7 @@ use crate::supervisor::backend::{Backend, MuxBackend};
 /// The last signal of a run that ended before its first turn.
 pub const ENDED_AT_START: &str = "process:exit_at_start";
 
-/// How the card starts: how the daemon finds its own again, and what the desktop app reads.
+/// How the card starts: what the desktop app reads, and how a card from before 1.50.0 is known.
 const LEAD: &str = "Claude ended right after it started ";
 /// What only the card says that stops every other start.
 const HELD: &str = "Captain starts no other agent";
@@ -40,7 +40,7 @@ pub fn never_worked(run: &Run) -> bool {
 }
 
 fn is_ours(a: &Ask) -> bool {
-    a.kind == AskKind::Stuck && a.author == "system" && a.body.starts_with(LEAD)
+    a.is_card(AskReason::EndedAtStart, LEAD)
 }
 
 /// What the program said last: its last line about an error, else its last line.
@@ -194,6 +194,7 @@ impl Runs {
             body: format!("{LEAD}{on} ({how}), before it did anything.\n{words}\n{next}"),
             task_id: run.task_id.clone(),
             kind: Some(AskKind::Stuck),
+            reason: Some(AskReason::EndedAtStart),
             route_to: Some("user".into()),
             ..CreateAskParams::default()
         };

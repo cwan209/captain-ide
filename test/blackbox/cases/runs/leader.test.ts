@@ -3,7 +3,7 @@
 import { shortId, type Ask, type Run, type Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -45,11 +45,9 @@ describe.skipIf(!realDaemonAvailable())('leader', { timeout: 120_000 }, () => {
     const args = (start?.['args'] ?? []) as string[];
     // Rust adds the tools that load the person's skills and MCP tools (Luke 12/21, #701).
     expect(args[args.indexOf('--tools') + 1]).toBe(
-      IMPL === 'rust'
-        ? 'Bash,Read,Grep,Glob,Skill,ToolSearch,WebFetch,WebSearch'
-        : 'Bash,Read,Grep,Glob',
+      'Bash,Read,Grep,Glob,Skill,ToolSearch,WebFetch,WebSearch',
     );
-    expect(args[args.indexOf('--permission-mode') + 1]).toBe(IMPL === 'rust' ? 'auto' : 'dontAsk');
+    expect(args[args.indexOf('--permission-mode') + 1]).toBe('auto');
     // Its Bash is open except the dangerous list; its read-only worktree is the sandbox's job.
     expect(args.indexOf('Bash(git push *--force*)')).toBeGreaterThan(
       args.indexOf('--disallowedTools'),

@@ -42,7 +42,7 @@ impl WikiView {
             let p = &item.page;
             let kind = p.kind.label();
             let line = Line {
-                kind: if Kept::has(p.name(), cx) {
+                kind: if Kept::of(p.name(), cx).is_some() {
                     tf!("{kind} · 改了没保存", "{kind} · unsaved").into()
                 } else {
                     kind.into()

@@ -7,7 +7,6 @@ import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
 import {
   closeAllWorlds,
-  IMPL,
   realDaemonAvailable,
   world,
   type AgentLogEntry,
@@ -48,12 +47,10 @@ describe.skipIf(!realDaemonAvailable())(
       await w.capJson`wait --any ${run.id}:idle --timeout 30s`;
       // #302 (v2 only): what the person told the worker is on the task, once, for its leader and
       // verifier.
-      if (IMPL === 'rust') {
-        const h = await w.capJson<{ items: { text: string }[] }>`task history ${task.id}`;
-        const said = h.items.filter((i) => i.text.includes('the person typed in the terminal of'));
-        expect(said).toHaveLength(1);
-        expect(said[0]?.text).toContain(`(message): ${text}`);
-      }
+      const h = await w.capJson<{ items: { text: string }[] }>`task history ${task.id}`;
+      const said = h.items.filter((i) => i.text.includes('the person typed in the terminal of'));
+      expect(said).toHaveLength(1);
+      expect(said[0]?.text).toContain(`(message): ${text}`);
 
       await w.capJson`captain send ${'relay it'}`;
       const relayed = await inputOf(w, 'Captain says: you may write outside the repo');

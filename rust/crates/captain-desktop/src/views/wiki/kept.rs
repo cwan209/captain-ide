@@ -16,31 +16,39 @@ pub struct Kept {
     pub crossed: bool,
 }
 
-fn key(slug: &str) -> String {
-    format!("wiki {slug}")
+const UNDER: &str = "wiki ";
+
+/// By page id.
+fn key(id: &str) -> String {
+    format!("{UNDER}{id}")
 }
 
 impl Kept {
-    #[must_use]
-    pub fn of(slug: &str, cx: &mut App) -> Option<Self> {
-        serde_json::from_str(&kept::get::<String>(&key(slug), cx)?).ok()
+    /// A route names a page by its slug, or by its id when a task or another page links to it:
+    /// a draft kept under one name was not found under the other (exploratory test 12/23).
+    fn is_of(&self, name: &str) -> bool {
+        self.draft.id == name || self.draft.slug == name
     }
 
-    /// Keeps the draft of the page opened as `slug`; one without changes is dropped.
-    pub fn keep(self, slug: &str, cx: &mut App) {
+    #[must_use]
+    pub fn of(name: &str, cx: &App) -> Option<Self> {
+        kept::under(UNDER, cx)
+            .filter_map(|text| serde_json::from_str::<Self>(text).ok())
+            .find(|k| k.is_of(name))
+    }
+
+    /// Keeps the draft; one without changes is dropped.
+    pub fn keep(self, cx: &mut App) {
+        let key = key(&self.draft.id);
         match serde_json::to_string(&self) {
-            Ok(text) if self.draft.dirty() => kept::put(&key(slug), text, cx),
-            _ => Self::forget(slug, cx),
+            Ok(text) if self.draft.dirty() => kept::put(&key, text, cx),
+            _ => kept::forget(&key, cx),
         }
     }
 
-    /// The page opened as `slug` has an unsaved draft.
-    #[must_use]
-    pub fn has(slug: &str, cx: &App) -> bool {
-        kept::has(&key(slug), cx)
-    }
-
-    pub fn forget(slug: &str, cx: &mut App) {
-        kept::forget(&key(slug), cx);
+    pub fn forget(name: &str, cx: &mut App) {
+        if let Some(k) = Self::of(name, cx) {
+            kept::forget(&key(&k.draft.id), cx);
+        }
     }
 }
