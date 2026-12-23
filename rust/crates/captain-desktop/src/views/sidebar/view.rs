@@ -20,12 +20,12 @@ use super::unseen::Unseen;
 use crate::app::nav::{self, Nav};
 use crate::app::routes::Route;
 use crate::store::Store;
-use crate::t;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::views::library::{self, Shelf};
 use crate::views::problem::was_offline;
 use crate::views::settings::browser;
+use crate::{t, tf};
 
 mod tasks;
 
@@ -103,6 +103,13 @@ impl Sidebar {
                 }
                 cx.notify();
             }),
+            cx.subscribe(&nav, |this, _, nav::Gone(title), cx| {
+                let text = tf!(
+                    "「{title}」已被归档或删除，它的页面关了",
+                    "“{title}” was archived or deleted, so its page closed"
+                );
+                this.say("", text, false, cx);
+            }),
         ];
         crate::app::task_keys::follow(cx.entity().downgrade(), cx);
         let mut unseen = Unseen::default();
@@ -151,9 +158,10 @@ impl Sidebar {
 
     /// Shows how a menu pick went. It goes after a while (#604: it read as the task's state long
     /// after the fact); a failure stays until it is closed, the next pick, or its task is gone.
+    /// Empty words take a waiting line away.
     pub fn say(&mut self, task: &str, text: String, failed: bool, cx: &mut Context<Self>) {
         self.notice_about = failed.then(|| task.to_owned());
-        self.notice = Some((text.clone(), failed));
+        self.notice = (!text.is_empty()).then(|| (text.clone(), failed));
         cx.notify();
         if failed || browser::is_pending(&text) {
             return;

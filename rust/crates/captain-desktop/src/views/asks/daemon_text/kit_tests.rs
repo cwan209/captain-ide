@@ -41,11 +41,22 @@ pub fn reads_well(bodies: Vec<(Ask, &str, Next)>) {
 }
 
 /// The markers are the daemon's words: one reworded there would bring its raw English back here.
+/// A file split into child modules still counts as that file.
 pub fn daemon_writes(files: &[(&str, &[&str])]) {
     let src =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../captain-daemon/src/domains");
     for (file, markers) in files {
-        let text = std::fs::read_to_string(src.join(file)).unwrap_or_default();
+        let path = src.join(file);
+        let mut text = std::fs::read_to_string(&path).unwrap_or_default();
+        for child in std::fs::read_dir(path.with_extension(""))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            if !child.file_name().to_string_lossy().ends_with("tests.rs") {
+                text += &std::fs::read_to_string(child.path()).unwrap_or_default();
+            }
+        }
         for m in *markers {
             assert!(text.contains(m), "{file} no longer writes {m:?}");
         }

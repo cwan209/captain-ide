@@ -183,7 +183,7 @@ fn adding_says_what_is_missing_and_empties_the_form_once_done(cx: &mut TestAppCo
     let app = open(cx);
     app.window(cx, |w, cx| w.click("add", cx));
     app.window(cx, |w, cx| {
-        assert_eq!(w.find("notice").label(), Some("名字和地址还没填"));
+        assert_eq!(w.find("add-error").label(), Some("名字和地址还没填"));
         w.click("add-name", cx);
         w.input("linear", cx);
         w.click("add-url", cx);
@@ -196,4 +196,22 @@ fn adding_says_what_is_missing_and_empties_the_form_once_done(cx: &mut TestAppCo
         assert_eq!(w.find("add-name").value(), Some(""));
         assert_eq!(w.find("add-url").value(), Some(""));
     });
+}
+
+/// The page lives on out of sight. Shown again it had the old list, and a role clicked there did
+/// the opposite of what it said (12/23).
+#[gpui_kit::test]
+fn shown_again_it_reads_the_list_again(cx: &mut TestAppContext) {
+    let app = open(cx);
+    let read = |cx: &mut TestAppContext| {
+        let calls = app.calls(cx);
+        calls
+            .iter()
+            .filter(|c| c.method == "connector.list")
+            .count()
+    };
+    app.go(cx, Route::Archive);
+    let before = read(cx);
+    app.go(cx, Route::Connectors);
+    assert_eq!(read(cx), before + 1);
 }

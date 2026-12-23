@@ -14,12 +14,12 @@ pub struct Entry {
     pub kids: Vec<(usize, Node)>,
 }
 
-/// Groups `task.tree --includeArchived` nodes into archived roots with their subtrees. A node
-/// archived under an archived parent belongs to that parent's entry.
+/// Groups `task.tree --includeArchived` nodes into archived roots with their subtrees, the one
+/// archived last first. A node archived under an archived parent belongs to that parent's entry.
 #[must_use]
 pub fn entries(nodes: &[Node]) -> Vec<Entry> {
     let archived = |id: &str| nodes.iter().any(|n| n.id == id && n.archived_at.is_some());
-    nodes
+    let mut out: Vec<Entry> = nodes
         .iter()
         .filter(|n| n.archived_at.is_some() && n.parent_id.as_deref().is_none_or(|p| !archived(p)))
         .map(|r| {
@@ -43,7 +43,9 @@ pub fn entries(nodes: &[Node]) -> Vec<Entry> {
                 kids,
             }
         })
-        .collect()
+        .collect();
+    out.sort_by(|a, b| b.root.archived_at.cmp(&a.root.archived_at));
+    out
 }
 
 fn under<'a>(nodes: &'a [Node], id: &'a str) -> impl Iterator<Item = &'a Node> {
