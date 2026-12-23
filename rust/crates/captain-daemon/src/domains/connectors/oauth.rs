@@ -213,9 +213,15 @@ impl Remote {
             .header("accept", "application/json, text/event-stream")
             .body(r#"{"jsonrpc":"2.0","id":0,"method":"ping"}"#)
             .send()
-            .await
-            .ok();
-        let meta_url = probe.and_then(|r| {
+            .await;
+        // The addresses asked next are on the same host: each would wait as long, and "no metadata"
+        // would hide that nothing answers there.
+        if let Err(e) = &probe
+            && (e.is_connect() || e.is_timeout())
+        {
+            return Err(unreachable(&mcp, e));
+        }
+        let meta_url = probe.ok().and_then(|r| {
             r.headers()
                 .get("www-authenticate")
                 .and_then(|v| v.to_str().ok())
@@ -373,6 +379,19 @@ impl Remote {
         )
         .await
     }
+}
+
+/// Nothing answers at `url`: its innermost reason, for `e` itself only says "error sending request".
+fn unreachable(url: &Url, e: &reqwest::Error) -> OAuthError {
+    let host = url.host_str().unwrap_or("the server");
+    if e.is_timeout() {
+        return format!("{host} does not answer");
+    }
+    let mut why: &dyn std::error::Error = e;
+    while let Some(inner) = why.source() {
+        why = inner;
+    }
+    format!("cannot reach {host}: {why}")
 }
 
 /// The body, refused past [`MAX_RESPONSE`] (without reading the rest).

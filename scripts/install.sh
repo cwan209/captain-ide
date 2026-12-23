@@ -119,9 +119,12 @@ captain_install() {
           }
           END { if (!found && pre != "") print pre }'
       }
-      version=$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=20" 2>/dev/null | pick) || true
+      version=$(curl -fsSL --connect-timeout 30 "https://api.github.com/repos/$REPO/releases?per_page=20" 2>"$work/curl.err" | pick) || true
       if [ -z "$version" ] && command -v gh >/dev/null 2>&1; then
         version=$(gh api "repos/$REPO/releases?per_page=20" 2>/dev/null | pick) || true
+      fi
+      if [ -z "$version" ] && [ -s "$work/curl.err" ]; then
+        die "cannot ask GitHub for the newest release ($(head -1 "$work/curl.err")); behind a proxy set HTTPS_PROXY, or download $asset and $asset.sshsig in a browser and use --from $asset"
       fi
       [ -n "$version" ] || die "could not find a release of $REPO; pass --version <tag> or --from <tarball>"
       case "$version" in *[!A-Za-z0-9._-]*) die "unexpected release tag $version" ;; esac
