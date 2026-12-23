@@ -509,6 +509,22 @@ pub(super) fn config_check(home: &Path) -> Option<Check> {
     )
 }
 
+/// A `connectors.json` that cannot be read looks like no connectors at all.
+#[must_use]
+pub fn connectors_file_check(home: &Path) -> Option<Check> {
+    let path = home.join("connectors.json");
+    let bytes = std::fs::read(&path).ok()?;
+    let why = serde_json::from_slice::<Value>(&bytes).err()?;
+    Some(
+        Check::new(
+            "connectors",
+            CheckStatus::Fail,
+            format!("no connector works: {} is broken ({why})", path.display()),
+        )
+        .fix("correct the file, or move it away and add them again"),
+    )
+}
+
 fn ignored_settings(path: &Path, problems: &[Problem]) -> Check {
     let said: Vec<String> = problems
         .iter()
