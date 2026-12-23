@@ -10,7 +10,7 @@ use std::path::Path;
 use captain_desktop::app::routes::Route;
 use gpui_kit::base::test_support::texts;
 use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
-use gpui_kit::{MouseButton, TestAppContext, point, px};
+use gpui_kit::{MouseButton, TestAppContext, point, px, size};
 use serde_json::json;
 
 /// Home with a message of Captain's that is nothing but a link to `file`.
@@ -184,5 +184,59 @@ fn esc_closes_the_file_from_the_message_box(cx: &mut TestAppContext) {
     app.window(cx, |w, cx| w.press("escape", cx));
     settle(&app, cx);
     assert!(!has(&app, "beside", cx));
+    assert!(sends(&app, cx));
+}
+
+fn resize(app: &support::TestApp, width: f32, cx: &mut TestAppContext) {
+    cx.simulate_window_resize(app.handle.into(), size(px(width), px(820.)));
+    cx.run_until_parked();
+    settle(app, cx);
+}
+
+#[gpui_kit::test]
+fn the_edge_drags_and_a_smaller_window_keeps_both_usable(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.md");
+    std::fs::write(&file, "words\n").unwrap();
+    let app = open(cx, &file, 1440.);
+    click_words(&app, "the report", cx);
+    typed(&app, cx);
+    // Half of what the sidebar leaves of 1440, the cards' column included.
+    let half = app.window(cx, |w, _| w.find("beside").bounds().size.width);
+    assert!(half > px(570.) && half < px(600.), "{half}");
+    let edge = app.window(cx, |w, _| w.find("beside").bounds().origin) + point(px(0.), px(300.));
+    let left = Some(MouseButton::Left);
+    app.window(cx, |w, cx| w.pointer_down(edge, MouseButton::Left, cx));
+    for by in [20., 80., 150.] {
+        app.window(cx, |w, cx| {
+            w.pointer_move(edge - point(px(by), px(0.)), left, cx)
+        });
+    }
+    let end = edge - point(px(150.), px(0.));
+    app.window(cx, |w, cx| w.pointer_up(end, MouseButton::Left, cx));
+    settle(&app, cx);
+    let wide = app.window(cx, |w, _| w.find("beside").bounds().size.width);
+    assert!(wide > px(700.) && wide < px(780.), "{wide}");
+
+    for width in [1200., 1000.] {
+        resize(&app, width, cx);
+        app.window(cx, |w, _| {
+            let (chat, file) = (w.find("captain-panel").bounds(), w.find("beside").bounds());
+            assert!(chat.size.width >= px(319.), "{width}: {chat:?}");
+            assert!(file.size.width >= px(359.), "{width}: {file:?}");
+            assert!(file.right() <= px(width + 1.), "{width}: {file:?}");
+        });
+    }
+    // No room for both: the file, with the keys, then the chat with its draft.
+    resize(&app, 860., cx);
+    assert!(has(&app, "beside", cx) && !has(&app, "captain-input", cx));
+    resize(&app, 1440., cx);
+    app.window(cx, |w, _| {
+        let file = w.find("beside").bounds();
+        assert!(
+            file.right() <= px(1441.) && file.size.width >= px(359.),
+            "{file:?}"
+        );
+    });
     assert!(sends(&app, cx));
 }

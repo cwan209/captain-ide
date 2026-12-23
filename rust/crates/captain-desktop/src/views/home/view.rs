@@ -5,7 +5,7 @@
 //! terminal ([`super::shell`]).
 
 use gpui_kit::base::Root;
-use gpui_kit::component::resizable::{h_resizable, resizable_panel};
+use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel};
 use gpui_kit::component::{WindowExt as _, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -31,6 +31,8 @@ pub struct Home {
     captain: Entity<CaptainPanel>,
     shell: Entity<Dock>,
     beside: Entity<Beside>,
+    /// Where the edge between the chat and the file is.
+    split: Entity<ResizableState>,
     /// How wide this page was laid out.
     width: f32,
     /// A file lies over the chat: there is no room beside it.
@@ -80,6 +82,7 @@ impl Home {
         let beside = beside::beside(cx);
         let opened = cx.observe_in(&beside, window, |this, _, window, cx| {
             this.place_keys(window, cx);
+            this.type_on(window, cx);
             cx.notify();
         });
         let captain = cx.new(|cx| CaptainPanel::new(window, cx));
@@ -88,6 +91,7 @@ impl Home {
             captain,
             shell,
             beside,
+            split: cx.new(|_| ResizableState::default()),
             width: f32::from(window.viewport_size().width),
             covered: false,
             _subs: [closed, came, opened, wanted],
@@ -106,6 +110,16 @@ impl Home {
         if covers && !was {
             window.focus(&focus, cx);
         } else if !covers && (was || !open && focus.contains_focused(window, cx)) {
+            self.captain.update(cx, |c, cx| c.focus(window, cx));
+        }
+    }
+
+    /// The click on a link gave the keyboard to the words around it: the message box has it again.
+    fn type_on(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let beside = self.beside.read(cx);
+        let elsewhere = beside.focus_handle(cx).contains_focused(window, cx)
+            || self.shell.read(cx).has_keys(window, cx);
+        if beside.is_open() && !self.covered && !elsewhere {
             self.captain.update(cx, |c, cx| c.focus(window, cx));
         }
     }
@@ -129,6 +143,10 @@ impl Home {
                     window.defer(cx, move |window, cx| {
                         let _ = this.update(cx, |s, cx| {
                             s.width = width;
+                            if s.beside.read(cx).width().is_none() {
+                                // Half the page, also after the cards made room.
+                                s.split = cx.new(|_| ResizableState::default());
+                            }
                             s.place_keys(window, cx);
                             cx.notify();
                         });
@@ -152,6 +170,7 @@ impl Home {
             .size_range(px(beside_width::CHAT_MIN.min(self.width))..gpui_kit::Pixels::MAX)
             .child(self.captain.clone());
         h_resizable("home-beside")
+            .with_state(&self.split)
             .child(chat)
             .when_some(width, |group, own| {
                 group.child(
