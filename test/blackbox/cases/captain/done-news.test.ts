@@ -11,7 +11,7 @@ import { node, until } from '../m3/live-tree.ts';
 afterEach(closeAllWorlds);
 
 /** A task whose PR is open, in a repository with or without checks. */
-async function delivered(checks: boolean) {
+async function delivered(checks: boolean, checkoutBehind = false) {
   const w = await world({
     github: { viewer: 'luke' },
     agents: { captain: 'captain', worker: 'commit-task', verifier: 'verify-pass' },
@@ -26,6 +26,7 @@ async function delivered(checks: boolean) {
     git('add', '.github');
     git('-c', 'user.name=x', '-c', 'user.email=x@example.com', 'commit', '-qm', 'Add CI');
     git('push', '-q', 'origin', 'HEAD:main');
+    if (checkoutBehind) git('reset', '-q', '--hard', 'HEAD~1');
   }
   await w.capJson`captain send ${'hello'}`;
   await w.capJson`source add gh-mine --kind github-pr`;
@@ -98,6 +99,14 @@ describe.skipIf(!realDaemonAvailable())(
       await look('SUCCESS');
       await until('the rest', async () => (await news()).length === 2);
       expect((await news()).some((b) => b.includes('have passed; you told'))).toBe(true);
+    });
+
+    test("waits also when the person's checkout has no workflow yet", async () => {
+      const { look, news } = await delivered(true, true);
+      expect(await news()).toEqual([]);
+      await look('SUCCESS');
+      await until('the news', async () => (await news()).length > 0);
+      expect((await news())[0]).toContain('The checks of its PR passed');
     });
 
     test('does not wait in a repository without checks', async () => {
