@@ -2,11 +2,44 @@
 //! comes. Nothing told them that a part was ready: Captain hears only of the whole tree, and the PR
 //! was seen by whoever happened to look (one big task with real Claude, 12/23).
 
-use captain_core::Core;
+use captain_core::domains::wiki::ArtifactListParams;
+use captain_core::{Core, Task};
 use captain_protocol::CaptainError;
 use serde_json::Value;
 
 use super::Captain;
+
+/// The task and the top-level one, when it is a direct subtask with its own PR.
+fn part(c: &Core, id: &str) -> Result<Option<(Task, Task)>, CaptainError> {
+    let task = c.task_get(id)?.task.task;
+    let Some(parent) = &task.parent_id else {
+        return Ok(None);
+    };
+    let top = c.task_get(parent)?.task.task;
+    let own = top.parent_id.is_none() && top.pr_per_subtask == Some(true);
+    Ok(own.then_some((task, top)))
+}
+
+/// What Captain reads when a part is done that has a PR already: it was taken up again, for a
+/// conflict or a change. Told "do not merge it yet", the person never heard that they could
+/// (real Claude, 12/23).
+fn ready_again(c: &Core, id: &str) -> Result<Option<String>, CaptainError> {
+    let Some((task, top)) = part(c, id)? else {
+        return Ok(None);
+    };
+    let prs = c.artifact_list(&ArtifactListParams {
+        task_id: Some(task.id),
+        root_id: None,
+        kind: Some("pr".into()),
+    })?;
+    let Some(url) = prs.first().map(|a| &a.ref_) else {
+        return Ok(None);
+    };
+    Ok(Some(format!(
+        "\"{}\", one part of \"{}\", was taken up again and is done and checked again; its PR is updated: {url}\nTell the person now with `capi captain say`, in one or two sentences: what changed for them, the link, and that they can merge it, or which PR goes first (`capi source pr {url} --json`). If that PR is merged already, say nothing. No other step.",
+        task.title, top.title
+    )))
+}
 
 /// What Captain reads when the first PR of a direct subtask is on record; `None` for any other
 /// artifact.
@@ -21,14 +54,9 @@ fn part_pr(c: &Core, event: &Value) -> Result<Option<String>, CaptainError> {
     else {
         return Ok(None);
     };
-    let task = c.task_get(task_id)?.task.task;
-    let Some(parent) = &task.parent_id else {
+    let Some((task, top)) = part(c, task_id)? else {
         return Ok(None);
     };
-    let top = c.task_get(parent)?.task.task;
-    if top.parent_id.is_some() || top.pr_per_subtask != Some(true) {
-        return Ok(None);
-    }
     Ok(Some(format!(
         "\"{}\", one part of \"{}\", is done and checked, and its own PR is open: {url}\nThe person asked for a PR per part, so tell them now with `capi captain say`: in one or two sentences, what they can do with this part, the link, and which PR to merge before it if its text names one (`capi source pr {url} --json`). No other step.",
         task.title, top.title
@@ -36,6 +64,12 @@ fn part_pr(c: &Core, event: &Value) -> Result<Option<String>, CaptainError> {
 }
 
 impl Captain {
+    pub(super) fn part_again_news(&self, task_id: &str) -> Option<String> {
+        self.store
+            .query(|c| ready_again(c, task_id))
+            .unwrap_or_default()
+    }
+
     pub(super) fn part_pr_news(&self, event: &Value) -> Option<String> {
         self.store.query(|c| part_pr(c, event)).unwrap_or_default()
     }
@@ -45,7 +79,7 @@ impl Captain {
 mod tests {
     use serde_json::json;
 
-    use super::part_pr;
+    use super::{part_pr, ready_again};
     use crate::testkit;
 
     #[tokio::test]
@@ -76,12 +110,17 @@ mod tests {
         let top = new("Restaurant", None, true);
         let part = new("Bookings", Some(&top), false);
         let step = new("Rules", Some(&part), false);
+        let again = |id: &str| store.query(|c| ready_again(c, id)).unwrap();
+        assert_eq!(again(&part), None, "its first PR is news of its own");
         let told = news(&part, "pr").unwrap();
         assert!(told.contains("\"Bookings\", one part of \"Restaurant\""));
         assert!(told.contains("https://github.com/a/b/pull/1"));
+        let back = again(&part).unwrap();
+        assert!(back.contains("taken up again") && back.contains("/pull/1"));
         assert_eq!(news(&part, "report"), None);
         assert_eq!(news(&step, "pr"), None);
         assert_eq!(news(&top, "pr"), None);
+        assert_eq!((again(&step), again(&top)), (None, None));
         let whole = new("One PR", None, false);
         assert_eq!(news(&new("Half", Some(&whole), false), "pr"), None);
     }
