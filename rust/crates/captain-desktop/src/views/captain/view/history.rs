@@ -14,6 +14,7 @@ use super::super::links::Links;
 use super::super::refs::Known;
 use super::super::{attach, pages, rich};
 use super::CaptainPanel;
+use crate::ui::bold::chinese_bold;
 
 impl CaptainPanel {
     /// Reads the conversation again when Captain's events moved since the last read.
@@ -172,7 +173,7 @@ pub(super) fn markdown(
     cx: &mut Context<CaptainPanel>,
 ) -> Entity<TextViewState> {
     let text = &attach::pictures(text).0;
-    let md = cx.new(|cx| TextViewState::markdown(&rich::sanitize(text, known), cx));
+    let md = cx.new(|cx| TextViewState::markdown(&chinese_bold(&rich::sanitize(text, known)), cx));
     cx.observe(&md, |_, _, cx| cx.notify()).detach();
     if rich::has_image(text) {
         // gpui-kit keeps a block's first measured height; an image that loads later stayed cut

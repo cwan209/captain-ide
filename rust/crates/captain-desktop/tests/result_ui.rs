@@ -5,7 +5,7 @@
 mod support;
 
 use captain_desktop::app::routes::{Route, TaskTab};
-use captain_desktop::store::model::Verdict;
+use captain_desktop::store::model::{Node, Verdict};
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 use serde_json::{Value, json};
@@ -73,6 +73,57 @@ fn it_shows_the_answer_the_checks_and_what_each_subtask_said(cx: &mut TestAppCon
     });
     app.window(cx, |w, cx| w.click("result-sub-t_a", cx));
     assert_eq!(app.route(cx), at("t_a"));
+}
+
+/// `t_a` with `change` made to it, on its 结果 tab.
+fn show(app: &support::TestApp, cx: &mut TestAppContext, change: impl FnOnce(&mut Node)) {
+    cx.update(|cx| {
+        app.store.update(cx, |s, cx| {
+            let mut data = s.data().clone();
+            let verdict = data.nodes[0].verdict.clone();
+            let n = data.nodes.iter_mut().find(|n| n.id == "t_a").unwrap();
+            n.verdict = verdict;
+            change(n);
+            s.set_data(data, cx);
+        });
+    });
+    app.go(cx, at("t_a"));
+}
+
+#[gpui_kit::test]
+fn a_plan_that_waits_has_no_result_yet(cx: &mut TestAppContext) {
+    let app = open(
+        cx,
+        json!({"reply": reply("t_a", "settled"), "subtasks": []}),
+    );
+    show(&app, cx, |n| n.display_state = "draft".into());
+    app.window(cx, |w, _| {
+        assert!(w.try_find("result-answer").is_none());
+        let none = w.find("result-none").label().unwrap().to_owned();
+        assert_eq!(none, "计划还没批准，还没有结果");
+    });
+}
+
+#[gpui_kit::test]
+fn while_it_is_done_again_the_last_verdict_does_not_count(cx: &mut TestAppContext) {
+    let app = open(cx, json!({"reply": reply("t_a", "好了"), "subtasks": []}));
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(|method, _| {
+                Ok(match method {
+                    "task.history" => json!({"items": [
+                        {"type": "task.verdict_recorded", "actor": "verifier", "text": "pass"},
+                        {"type": "task.updated", "actor": "user", "text": "intent: done → todo"}]}),
+                    _ => json!({"items": []}),
+                })
+            });
+        });
+    });
+    show(&app, cx, |n| n.display_state = "running".into());
+    app.window(cx, |w, _| {
+        let head = w.find("result-head").label().unwrap().to_owned();
+        assert!(head.starts_with("还没做完"), "{head}");
+    });
 }
 
 #[gpui_kit::test]
