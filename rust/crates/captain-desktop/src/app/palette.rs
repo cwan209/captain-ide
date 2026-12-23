@@ -4,24 +4,27 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Entity, Focusable as _, KeyDownEvent, SharedString, Subscription, TestSupportExt as _,
-    Window, div,
+    App, Entity, Focusable as _, KeyDownEvent, ScrollHandle, SharedString, Subscription,
+    TestSupportExt as _, Window, div, px, relative,
 };
 
 use super::nav;
 use super::routes::Route;
-use super::search::{Hit, search};
-use crate::t;
+use super::search::{Found, search};
+use crate::store::Changed;
 use crate::ui::tone::Tone;
+use crate::{t, tf};
 
 const LIMIT: usize = 12;
 
 #[allow(missing_debug_implementations)] // holds an input entity
 pub struct Palette {
     input: Entity<InputState>,
-    hits: Vec<Hit>,
+    found: Found,
     chosen: usize,
-    _sub: Subscription,
+    /// In a small window the list is taller than its room.
+    scroll: ScrollHandle,
+    _subs: [Subscription; 2],
 }
 
 impl Palette {
@@ -38,25 +41,49 @@ impl Palette {
                 _ => {}
             },
         );
+        // A task archived while the box is open leaves the list: ⏎ opened an empty page (12/23).
+        let news = cx.subscribe(&nav::store(cx), |this, _, _: &Changed, cx| this.follow(cx));
         let mut this = Self {
             input,
-            hits: Vec::new(),
+            found: Found::default(),
             chosen: 0,
-            _sub: sub,
+            scroll: ScrollHandle::new(),
+            _subs: [sub, news],
         };
         this.refresh(cx);
         this
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.search(cx);
+        self.choose(0, cx);
+    }
+
+    fn search(&mut self, cx: &App) {
         let query = self.input.read(cx).value().to_string();
-        self.hits = search(nav::store(cx).read(cx).data(), &query, LIMIT);
-        self.chosen = 0;
+        self.found = search(nav::store(cx).read(cx).data(), &query, LIMIT);
+    }
+
+    /// The tasks changed: the choice stays on its task, wherever that is in the list now.
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let before = self.found.clone();
+        self.search(cx);
+        if self.found == before {
+            return;
+        }
+        let on = before.hits.get(self.chosen).map(|h| &h.id);
+        let at = self.found.hits.iter().position(|h| Some(&h.id) == on);
+        self.choose(at.unwrap_or(0), cx);
+    }
+
+    fn choose(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.chosen = i;
+        self.scroll.scroll_to_item(i);
         cx.notify();
     }
 
     fn open(&self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(hit) = self.hits.get(i) {
+        if let Some(hit) = self.found.hits.get(i) {
             let to = Route::opening(nav::store(cx).read(cx).data(), &hit.id);
             nav::go(to, cx);
             window.close_dialog(cx);
@@ -80,15 +107,23 @@ pub fn open(window: &mut Window, cx: &mut App) {
 }
 
 impl Render for Palette {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut list = v_flex().id("palette-hits").gap_1();
-        for (i, hit) in self.hits.iter().enumerate() {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The box starts a tenth down the window; the rest is for the search field and margins.
+        let room = window.viewport_size().height * 0.9 - window.rem_size() * 7.;
+        let mut list = v_flex()
+            .id("palette-hits")
+            .gap_1()
+            .max_h(room.max(px(80.)))
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll);
+        for (i, hit) in self.found.hits.iter().enumerate() {
             let label = SharedString::from(hit.title.clone());
             list = list.child(
                 h_flex()
                     .id(SharedString::from(format!("palette-hit-{i}")))
                     .test_support()
                     .aria_label(label.clone())
+                    .flex_none()
                     .w_full()
                     .gap_2()
                     .px_2()
@@ -97,16 +132,29 @@ impl Render for Palette {
                     .cursor_pointer()
                     .when(i == self.chosen, |r| r.bg(Tone::Selected.hsla(cx)))
                     .on_click(cx.listener(move |this, _, window, cx| this.open(i, window, cx)))
-                    .child(div().flex_1().truncate().child(label))
+                    // The task's own name comes first: long names above it pushed it out.
                     .child(
                         div()
+                            .id(SharedString::from(format!("palette-title-{i}")))
+                            .test_support()
+                            .flex_none()
+                            .max_w(relative(0.7))
+                            .truncate()
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_right()
                             .text_xs()
                             .text_color(Tone::Muted.hsla(cx))
                             .child(hit.path.clone()),
                     ),
             );
         }
-        if self.hits.is_empty() {
+        if self.found.hits.is_empty() {
             list = list.child(
                 div()
                     .text_sm()
@@ -114,20 +162,36 @@ impl Render for Palette {
                     .child(t!("没有找到", "Nothing found")),
             );
         }
+        let more = (self.found.more > 0).then(|| {
+            let line = SharedString::from(tf!(
+                "还有 {} 个，打几个字缩小范围",
+                "{} more: type to narrow it down",
+                self.found.more
+            ));
+            div()
+                .id("palette-more")
+                .test_support()
+                .aria_label(line.clone())
+                .px_2()
+                .text_xs()
+                .text_color(Tone::Muted.hsla(cx))
+                .child(line)
+        });
         v_flex()
             .id("palette")
             .gap_2()
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                let n = this.hits.len();
-                match ev.keystroke.key.as_str() {
-                    "down" if n > 0 => this.chosen = (this.chosen + 1) % n,
-                    "up" if n > 0 => this.chosen = (this.chosen + n - 1) % n,
+                let n = this.found.hits.len();
+                let to = match ev.keystroke.key.as_str() {
+                    "down" if n > 0 => (this.chosen + 1) % n,
+                    "up" if n > 0 => (this.chosen + n - 1) % n,
                     _ => return,
-                }
+                };
                 cx.stop_propagation();
-                cx.notify();
+                this.choose(to, cx);
             }))
             .child(Input::new(&self.input))
             .child(list)
+            .children(more)
     }
 }

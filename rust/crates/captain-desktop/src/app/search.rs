@@ -11,11 +11,18 @@ pub struct Hit {
     pub path: String,
 }
 
+/// What a search finds: the first tasks, and how many more there are.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Found {
+    pub hits: Vec<Hit>,
+    pub more: usize,
+}
+
 /// Up to `limit` tasks whose title contains every word of `query` (case-insensitive), titles that
 /// start with the query first, then main tasks before children, then tree order. Archived tasks
 /// are left out; an empty query lists main tasks.
 #[must_use]
-pub fn search(data: &Data, query: &str, limit: usize) -> Vec<Hit> {
+pub fn search(data: &Data, query: &str, limit: usize) -> Found {
     let q = query.trim().to_lowercase();
     let words: Vec<&str> = q.split_whitespace().collect();
     let mut scored: Vec<(u8, usize, Hit)> = Vec::new();
@@ -34,7 +41,9 @@ pub fn search(data: &Data, query: &str, limit: usize) -> Vec<Hit> {
         scored.push((rank, order, hit(data, &n.id, &n.title)));
     }
     scored.sort_by_key(|(rank, order, _)| (*rank, *order));
-    scored.into_iter().take(limit).map(|(_, _, h)| h).collect()
+    let more = scored.len().saturating_sub(limit);
+    let hits = scored.into_iter().take(limit).map(|(_, _, h)| h).collect();
+    Found { hits, more }
 }
 
 fn hit(data: &Data, id: &str, title: &str) -> Hit {
@@ -78,16 +87,22 @@ mod tests {
             ..Data::default()
         };
         let ids: Vec<_> = search(&data, "登录", 10)
+            .hits
             .into_iter()
             .map(|h| h.id)
             .collect();
         assert_eq!(ids, ["b", "a"], "prefix match first even for a child");
-        assert_eq!(search(&data, "登录", 10)[0].path, "重写登录流程");
-        assert_eq!(search(&data, "LOGIN", 10)[0].id, "d");
-        assert_eq!(search(&data, "safari 导出", 10)[0].id, "c");
-        assert_eq!(search(&data, "", 10).len(), 3, "empty query: main tasks");
+        assert_eq!(search(&data, "登录", 10).hits[0].path, "重写登录流程");
+        assert_eq!(search(&data, "LOGIN", 10).hits[0].id, "d");
+        assert_eq!(search(&data, "safari 导出", 10).hits[0].id, "c");
+        assert_eq!(
+            search(&data, "", 10).hits.len(),
+            3,
+            "empty query: main tasks"
+        );
         data.nodes[3].archived_at = Some("2026-12-20T00:00:00Z".into());
-        assert!(search(&data, "login", 10).is_empty());
-        assert_eq!(search(&data, "", 1).len(), 1);
+        assert_eq!(search(&data, "login", 10), Found::default());
+        let one = search(&data, "", 1);
+        assert_eq!((one.hits.len(), one.more), (1, 1));
     }
 }

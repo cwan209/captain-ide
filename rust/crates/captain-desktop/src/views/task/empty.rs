@@ -12,6 +12,8 @@ use gpui_kit::{AnyElement, App, SharedString, TestSupportExt as _, div};
 use serde_json::json;
 
 use super::menu::calls::Call;
+use crate::app::nav;
+use crate::app::routes::Route;
 use crate::store::model::{Data, Node, ago};
 use crate::ui::parts;
 use crate::ui::tone::Tone;
@@ -23,6 +25,8 @@ pub enum Empty {
     Queued,
     Draft(Draft),
     Idle,
+    /// Archived or deleted: a link to it can be older than that.
+    Gone,
 }
 
 /// Where a draft tree's plan stands.
@@ -54,7 +58,11 @@ pub enum Draft {
 #[must_use]
 pub fn kind(data: &Data, node: Option<&Node>, queued: bool, asked: Option<Instant>) -> Empty {
     let Some(root) = node.and_then(|n| data.node(data.root_of(&n.id))) else {
-        return Empty::Idle;
+        return if data.loaded {
+            Empty::Gone
+        } else {
+            Empty::Idle
+        };
     };
     if queued {
         Empty::Queued
@@ -308,6 +316,23 @@ pub fn view(
                 .children(button.map(|b| div().child(b)))
                 .into_any_element()
         }
+        Empty::Gone => v_flex()
+            .id("term-gone")
+            .test_support()
+            .size_full()
+            .p_4()
+            .gap_3()
+            .child(div().text_color(muted).child(t!(
+                "这个任务已经归档或删除了。归档的可以在「归档」页找到、恢复。",
+                "This task was archived or deleted. An archived one is on the Archive page, where it can be restored."
+            )))
+            .child(
+                div().child(
+                    parts::secondary("term-gone-archive", t!("去归档页", "Open the archive"), cx)
+                        .on_click(|_, _, cx| nav::go(Route::Archive, cx)),
+                ),
+            )
+            .into_any_element(),
         Empty::Idle => div()
             .id("term-empty")
             .test_support()
