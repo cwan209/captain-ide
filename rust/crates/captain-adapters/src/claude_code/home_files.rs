@@ -58,12 +58,13 @@ fn all_but(c: char) -> String {
     out
 }
 
-/// Patterns for every worktree but `own`, those made after this run started included. The folder
+/// Patterns for every entry of `dir` (the worktrees, the runs' temporary directories) but `own`,
+/// those made after this run started included. The folder
 /// cannot be closed as a whole, because a closed path cannot have an open one inside, and Claude's
 /// patterns have no "not": so one for each letter in which another name can differ first, and one
 /// for the names that go on after `own`.
-fn other_worktrees(worktrees: &Path, own: &str) -> Vec<String> {
-    let base = worktrees.display().to_string();
+pub fn all_but_own(dir: &Path, own: &str) -> Vec<String> {
+    let base = dir.display().to_string();
     let plain = !base.contains(['*', '?', '[', ']']);
     if !plain || own.is_empty() || !own.chars().all(|c| NAME_CHARS.contains(c)) {
         return Vec::new();
@@ -95,7 +96,7 @@ pub fn not_its_own(home: &Path, own: &Path, named: &[&str]) -> Vec<String> {
     }
     let worktrees = home.join(WORKTREES);
     match own.strip_prefix(&worktrees).map(|p| p.iter().next()) {
-        Ok(Some(name)) => out.extend(other_worktrees(&worktrees, &name.to_string_lossy())),
+        Ok(Some(name)) => out.extend(all_but_own(&worktrees, &name.to_string_lossy())),
         Ok(None) => {}
         // It works elsewhere: nothing in there is its own.
         Err(_) => {
@@ -159,7 +160,7 @@ mod tests {
     #[test]
     fn a_task_made_later_is_closed_and_its_own_is_not() {
         let own = "t_01a2908e76dc72f4808632878dd680cf";
-        let list = other_worktrees(Path::new("/h/worktrees"), own);
+        let list = all_but_own(Path::new("/h/worktrees"), own);
         let closed = |n: &str| {
             list.iter()
                 .any(|p| matches(p, &format!("/h/worktrees/{n}")))
@@ -200,7 +201,7 @@ mod tests {
         ];
         for own in own_names {
             let mut profile = String::from("(version 1)\n(allow default)\n");
-            for p in other_worktrees(&dir, own) {
+            for p in all_but_own(&dir, own) {
                 let re = p
                     .replace('.', "\\.")
                     .replace('?', "[^/]")

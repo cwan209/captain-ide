@@ -170,6 +170,9 @@ pub struct SandboxSpec {
     /// [`RunPolicy::confine`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confine: Option<Confine>,
+    /// [`SpawnSpec::tmp_dir`], resolved: those beside it are other runs'.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tmp_dir: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -207,6 +210,9 @@ pub struct SpawnSpec {
     pub sandbox: Option<SandboxSpec>,
     /// Where the adapter may write per-run files (settings, inbox socket).
     pub run_dir: String,
+    /// The run's own temporary directory. `None`: the agent's default, shared with every session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tmp_dir: Option<String>,
     pub session_ref: String,
     /// The daemon's environment; only an allow-list is copied.
     pub host_env: BTreeMap<String, String>,
