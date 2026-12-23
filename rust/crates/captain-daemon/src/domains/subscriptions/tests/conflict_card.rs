@@ -1,0 +1,57 @@
+//! The card about a PR's conflict goes when there is nothing left to do for the person.
+
+use super::*;
+
+const KEY: &str = "acme/app#12";
+
+fn snap(mergeable: &str, head: &str) -> Value {
+    json!({"state": "OPEN", "draft": false, "title": "Waiting list", "checks": null,
+        "reviewDecision": null, "mergeable": mergeable, "headRef": head, "headSha": "abc",
+        "comments": []})
+}
+
+/// The open card about the conflict of a PR on branch `head`.
+async fn with_card(h: &H, head: &str) {
+    h.watch(json!({"source": "gh", "match": {"kind": {"eq": "pr.conflict"}}, "actions": [{"do": "ask_user"}]}));
+    let said = change(
+        "pr.conflict",
+        "conflict@abc",
+        "conflicts with its base",
+        json!({}),
+    );
+    h.observe(&[(KEY, snap("CONFLICTING", head))], &[(KEY, said)]);
+    wait().await;
+    assert_eq!(h.open_asks().len(), 1);
+}
+
+async fn after_a_poll(h: &H, mergeable: &str, head: &str) -> usize {
+    // The card must be older than the look at the PR.
+    h.rt.clock.advance(1000);
+    h.observe(&[(KEY, snap(mergeable, head))], &[]);
+    wait().await;
+    h.watch.subscriptions.service.retire_finished().unwrap();
+    h.open_asks().len()
+}
+
+#[tokio::test(start_paused = true)]
+async fn it_goes_when_the_pr_merges_again() {
+    let h = H::new().await;
+    with_card(&h, "feature").await;
+    assert_eq!(after_a_poll(&h, "CONFLICTING", "feature").await, 1);
+    // GitHub has not worked it out yet.
+    assert_eq!(after_a_poll(&h, "UNKNOWN", "feature").await, 1);
+    assert_eq!(after_a_poll(&h, "MERGEABLE", "feature").await, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn it_goes_when_the_task_has_its_agent_again() {
+    let h = H::new().await;
+    let task = create(&h.store, json!({"title": "Waiting list"}));
+    let head = format!("captain/{}", task.id);
+    with_card(&h, "feature").await;
+    assert_eq!(after_a_poll(&h, "CONFLICTING", &head).await, 1);
+    live_run(&h.store, Some(&task.id), RunRole::Verifier);
+    assert_eq!(after_a_poll(&h, "CONFLICTING", &head).await, 1);
+    live_run(&h.store, Some(&task.id), RunRole::Worker);
+    assert_eq!(after_a_poll(&h, "CONFLICTING", &head).await, 0);
+}
