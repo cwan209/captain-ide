@@ -12,6 +12,8 @@ use super::super::hiccup;
 use super::super::land::has_no_origin;
 use super::super::repo_guard;
 use super::closed::check_open;
+
+const REFUSED: &str = "git refuses the repository";
 use super::pin::{check_registered, pin_repo};
 use super::scan::Scan;
 use super::{Repos, Worktrees, exists, same_path, validation};
@@ -150,6 +152,8 @@ impl Worktrees {
         }
         match self.resolve_repo(repo.as_deref()).await {
             Ok(_) => Ok(()),
+            // Another repository is no way out when git itself fails.
+            Err(e) if e.body.message.starts_with(REFUSED) => Err(e),
             Err(e) if e.code() == ErrorCode::Validation => {
                 let name = root.as_ref().map_or_else(
                     || format!("\"{title}\""),
@@ -274,7 +278,7 @@ impl Worktrees {
         // It is one, and git refuses it: made by a newer git, or owned by somebody else.
         let why = top.stderr.trim();
         if !why.is_empty() && pin_repo(&dir).is_ok() {
-            let said = format!("git refuses the repository {}: {why}", dir.display());
+            let said = format!("{REFUSED} {}: {why}", dir.display());
             return Err(CaptainError::new(ErrorCode::Validation, said)
                 .with_hint("run `git status` there; once that works, try again"));
         }
