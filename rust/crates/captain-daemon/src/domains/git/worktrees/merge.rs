@@ -182,6 +182,14 @@ impl Worktrees {
         Ok(left)
     }
 
+    /// The next merge of `task_id` that conflicts is reported, also when nothing changed since.
+    pub fn report_again(&self, task_id: &str) {
+        self.reported
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|k| !k.starts_with(&format!("{task_id}:")));
+    }
+
     /// Tells about a problem that is news.
     async fn report(
         &self,
@@ -195,13 +203,7 @@ impl Worktrees {
         // The version: handed over again with nothing resolved, it is news again.
         // Without it that second time reached nobody (exploratory D14).
         let task = self.task(&p.task_id)?;
-        let mut key = format!("{}:{}:{head}:{into}", p.task_id, task.version);
-        // The same for those whose PRs are stacked on it, which are the ones that resolve it.
-        if self.is_pr_unit(&task)? {
-            for t in self.stacked_above(repo, &task.id).await? {
-                key = format!("{key}:{}:{}", t.id, t.version);
-            }
-        }
+        let key = format!("{}:{}:{head}:{into}", p.task_id, task.version);
         let fresh = self
             .reported
             .lock()

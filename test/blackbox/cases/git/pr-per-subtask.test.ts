@@ -182,7 +182,7 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     });
     await both(a);
     await until('the upper one to go back to its agent', async () =>
-      (await notes(w, b.id)).some((n) => n.includes('changed under it')),
+      (await notes(w, b.id)).some((n) => n.includes('sent back to a worker')),
     );
     const { items } = await w.capJson<{ items: { body: string }[] }>`ask list --state open`;
     expect(items.filter((i) => i.body.includes('Pick which goes first'))).toEqual([]);

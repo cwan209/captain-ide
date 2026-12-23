@@ -14,8 +14,7 @@ use captain_core::{AskKind, CreateAskParams, Run, Task, TaskIntent};
 use captain_protocol::{AskReason, CaptainError};
 
 use super::send_back::{SendBack, logged};
-use super::ship::again::delivered;
-use super::worktrees::{MergeProblem, Worktrees, branch_of};
+use super::worktrees::{MergeProblem, Worktrees};
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
 use crate::domains::asks::Asks;
@@ -26,6 +25,7 @@ use crate::store::Store;
 
 mod not_merged;
 mod stacked;
+use stacked::Above;
 
 /// How often a conflicting subtask goes back to a worker before a person or leader is asked.
 /// Two: one fix, and one more for a sibling that landed while the first fix was being verified.
@@ -35,6 +35,17 @@ pub(crate) const CONFLICT_NOTE: &str = "merge conflict:";
 
 /// What a conflict card says in either form: how one from before cards had a reason is known.
 const DOES_NOT_MERGE: &str = "\" does not merge into ";
+/// Where a conflicting subtask's branch belongs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Onto {
+    /// Its parent's branch.
+    Parent,
+    /// Its own PR, beside those of the other subtasks (`pr_units.rs`).
+    OwnPr,
+    /// Its own PR, stacked on that of `MergeProblem::into`.
+    Stacked,
+}
+
 const OWN_PR: &str = ") has its own PR, and it conflicts with another finished subtask";
 
 /// A card that asks which of two subtasks' PRs goes first: `ship/stack.rs` closes it once one did.
@@ -136,20 +147,33 @@ impl Integration {
 
     async fn on_problem(&self, p: MergeProblem) {
         // Its branch is its own PR (`pr_units.rs`): the usual fix, merging the parent's branch in,
-        // would put every other subtask's work into that PR. Those stacked on it take its change in;
-        // how to order two that are not in order is a decision.
+        // would put every other subtask's work into that PR. How to order them is a decision.
         let unit = self
             .store
             .query(|c| c.task_get(&p.task_id))
             .and_then(|t| self.worktrees.is_pr_unit(&t.task.task))
             .unwrap_or(false);
-        if !p.conflicts.is_empty() {
-            let sent = if unit {
-                self.send_back_stacked(&p).await
-            } else {
-                self.send_back(&p).await
-            };
-            match sent {
+        let (p, onto) = if !unit {
+            (p, Onto::Parent)
+        } else if p.conflicts.is_empty() {
+            (p, Onto::OwnPr)
+        } else {
+            match self.above(&p).await {
+                Ok(Above::Conflicts(upper)) => (upper, Onto::Stacked),
+                Ok(Above::Busy) => {
+                    self.worktrees.report_again(&p.task_id);
+                    return;
+                }
+                Ok(Above::Settled) => return,
+                Ok(Above::Nothing) => (p, Onto::OwnPr),
+                Err(e) => {
+                    tracing::warn!(task = p.task_id, error = %e, "could not look at the PRs stacked on a conflicting one");
+                    (p, Onto::OwnPr)
+                }
+            }
+        };
+        if !p.conflicts.is_empty() && onto != Onto::OwnPr {
+            match self.send_back(&p, onto).await {
                 Ok(true) => return,
                 Ok(false) => {}
                 Err(e) => {
@@ -157,12 +181,12 @@ impl Integration {
                 }
             }
         }
-        if let Err(e) = self.ask(&p, unit).await {
+        if let Err(e) = self.ask(&p, onto) {
             tracing::error!(task = p.task_id, error = %e, "could not report a merge problem");
         }
     }
 
-    async fn send_back(&self, p: &MergeProblem) -> Result<bool, CaptainError> {
+    async fn send_back(&self, p: &MergeProblem, onto: Onto) -> Result<bool, CaptainError> {
         let task = self.store.query(|c| c.task_get(&p.task_id))?.task.task;
         if task.intent != TaskIntent::Done || task.archived_at.is_some() {
             return Ok(false);
@@ -183,7 +207,9 @@ impl Integration {
             store: &self.store,
             stop_wait: self.stop_wait,
         };
-        let run = back.send(&task, log, &conflict_note(&task, p)).await?;
+        let run = back
+            .send(&task, log, &conflict_note(&task, p, onto))
+            .await?;
         tracing::info!(
             task = task.id,
             into = p.into,
@@ -199,7 +225,7 @@ impl Integration {
         Ok(logged.iter().filter(|t| t.starts_with(&mark)).count())
     }
 
-    async fn ask(&self, p: &MergeProblem, unit: bool) -> Result<(), CaptainError> {
+    fn ask(&self, p: &MergeProblem, onto: Onto) -> Result<(), CaptainError> {
         let task = self.store.query(|c| c.task_get(&p.task_id))?.task.task;
         // Cancelled or taken up again while git was asked: there is nothing to decide now.
         if task.intent != TaskIntent::Done || task.archived_at.is_some() {
@@ -219,30 +245,30 @@ impl Integration {
         } else {
             String::new()
         };
-        let mut above = Vec::new();
-        if unit && let Some(w) = self.store.query(|c| c.worktree_for_task(&p.task_id))? {
-            let repo = std::path::Path::new(&w.repo);
-            for t in self.worktrees.stacked_above(repo, &p.task_id).await? {
-                if !delivered(&self.worktrees, repo, &branch_of(&t.id)).await {
-                    above.push(t);
-                }
-            }
-        }
-        let body = if unit {
-            let advice = self.advice(p, &above);
-            format!(
-                "\"{}\" (branch {}{OWN_PR} of this plan: {what}. {advice} Until then {}, where Captain collects the whole plan's work for the last check, lacks this subtask.",
-                task.title, p.branch, p.into
-            )
-        } else {
-            format!(
+        let body = match onto {
+            Onto::OwnPr => format!(
+                "\"{}\" (branch {}{OWN_PR} of this plan: {what}. Whichever of the two PRs merges second will conflict on GitHub. Pick which goes first, record it (`capi task block <first> {short}`), reopen this one (`capi task set {short} --intent todo --expect-version <v>`) and tell its worker to merge the first one's branch into its own and resolve the conflict; its PR then contains both. Until then {}, where Captain collects the whole plan's work for the last check, lacks this subtask.",
+                task.title,
+                p.branch,
+                p.into,
+                short = short_id(&p.task_id)
+            ),
+            Onto::Stacked => format!(
+                "\"{}\" (branch {}) is stacked on the PR of {}, which was changed since, and the two conflict: {what}.{after} The order is settled: reopen this one (`capi task set {} --intent todo --expect-version <v>`) and tell its worker to run `git merge {}` and resolve it. Never merge this one into the one below it.",
+                task.title,
+                p.branch,
+                p.into,
+                short_id(&p.task_id),
+                p.into
+            ),
+            Onto::Parent => format!(
                 "\"{}{DOES_NOT_MERGE}{} (branch {}): {what}.{after} Tasks cut from {} now will not have this work. Restart its worker with what to keep (`capi run start {}` after reopening it), or resolve it by hand; it merges on the next finish.",
                 task.title,
                 p.into,
                 p.branch,
                 p.into,
                 short_id(&p.task_id)
-            )
+            ),
         };
         // After a restart the daemon meets the same conflict anew: a card more each time, seven of
         // them on a Mac (12/23). One card a subtask, and it says how things are now.
@@ -297,14 +323,24 @@ impl Domain for Integration {
 }
 
 /// What the worker is told: the conflict, and that resolving it is its job.
-fn conflict_note(task: &Task, p: &MergeProblem) -> String {
+fn conflict_note(task: &Task, p: &MergeProblem, onto: Onto) -> String {
+    let why = if onto == Onto::Stacked {
+        (
+            "the branch its PR is stacked on,",
+            "that one was changed since",
+        )
+    } else {
+        ("its parent's branch", "other work landed there first")
+    };
     [
         format!(
-            "[captain] Task {} \"{}\" was done, but its branch {} no longer merges into its parent's branch {}: other work landed there first. Conflicts in: {}. The task is open again; resolving this is your job.",
+            "[captain] Task {} \"{}\" was done, but its branch {} no longer merges with {} {}: {}. Conflicts in: {}. The task is open again; resolving this is your job.",
             short_id(&task.id),
             task.title,
             p.branch,
+            why.0,
             p.into,
+            why.1,
             p.conflicts.join(", ")
         ),
         format!("1. In this directory run `git merge {}`.", p.into),
@@ -457,6 +493,107 @@ mod tests {
             }
             // A new commit on the child moves its head, so the next attempt is reported again.
             commit_file(Path::new(&wa.path), "a.txt", &format!("{round}\n"));
+        }
+    }
+
+    /// Real use, 12/23: a small change to the lowest of three stacked PRs came as "pick which goes
+    /// first", and the leader merged the upper two into it.
+    #[tokio::test]
+    async fn a_change_below_goes_up_the_stack_and_never_down() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        init_repo(&ws);
+        let url = "https://github.com/acme/app.git";
+        crate::testkit::sh_git(&ws, &["remote", "add", "origin", url]);
+        let rt = runtime_at(&dir.path().join("home"));
+        let st = store(&rt);
+        let runs = FakeRuns::new(&st);
+        rt.plug_run_control(Arc::clone(&runs) as _).unwrap();
+        let wt = Worktrees::new(WorktreeDeps {
+            store: Arc::clone(&st),
+            workspace: ws,
+            worktrees_dir: dir.path().join("home/worktrees"),
+            git_env: None,
+            on_removed: None,
+            integration: None,
+        });
+        let asks = Asks::new(Arc::clone(&rt), Arc::clone(&st));
+        let integ = Integration::new(Arc::clone(&rt), Arc::clone(&st), &wt, asks);
+        let root = create(&st, json!({"title": "root", "prPerSubtask": true}));
+        let mut stack: Vec<Task> = Vec::new();
+        for (title, text) in [
+            ("a", "1\n2\n3\n"),
+            ("b", "1\n2b\n3\n"),
+            ("c", "1\n2b\n3c\n"),
+        ] {
+            let t = create(&st, json!({"title": title, "parentId": root.id}));
+            if let Some(below) = stack.last() {
+                let dep = captain_core::domains::tasks::AddDepParams {
+                    blocker_id: below.id.clone(),
+                    blocked_id: t.id.clone(),
+                };
+                st.command_as("user", |c, ctx| c.task_add_dep(ctx, &dep))
+                    .unwrap();
+            }
+            let w = wt.ensure(&t.id).await.unwrap();
+            commit_file(Path::new(&w.path), "f.txt", text);
+            set_intent(&st, &t.id, TaskIntent::Done);
+            stack.push(t);
+        }
+        assert!(wt.integrate(&root.id).await.unwrap().is_empty());
+        let a = wt.ensure(&stack[0].id).await.unwrap();
+        commit_file(Path::new(&a.path), "f.txt", "1\n2a\n3\n");
+        let p = wt.integrate(&root.id).await.unwrap().remove(0);
+        assert_eq!(p.task_id, stack[0].id);
+        integ.on_problem(p.clone()).await;
+
+        let intent = |t: &Task| st.query(|c| c.task_get(&t.id)).unwrap().task.task.intent;
+        assert_eq!(intent(&stack[0]), TaskIntent::Done);
+        assert_eq!(intent(&stack[1]), TaskIntent::Todo);
+        assert_eq!(intent(&stack[2]), TaskIntent::Done, "one at a time");
+        assert!(open_cards(&st).is_empty(), "{:?}", open_cards(&st));
+        let calls = runs.calls();
+        let Some(RunCall::Start(run)) = calls.last() else {
+            panic!("{calls:?}");
+        };
+        assert_eq!(run.task_id.as_ref(), Some(&stack[1].id));
+        let merge = format!("git merge {}", p.branch);
+        assert!(run.brief.contains(&merge), "{}", run.brief);
+
+        // b took it in: now c follows b, not a.
+        let end = TransitionParams {
+            id: st.query(captain_core::Core::runs_active).unwrap()[0]
+                .run
+                .id
+                .clone(),
+            to: RunState::Exited,
+            confidence: Confidence::Certain,
+            signal: None,
+            exit_code: Some(Some(0)),
+        };
+        st.command_as("system", |c, ctx| c.run_transition(ctx, &end))
+            .unwrap();
+        let b = wt.ensure(&stack[1].id).await.unwrap();
+        crate::testkit::sh_git(
+            Path::new(&b.path),
+            &["merge", "-q", "-X", "theirs", "--no-edit", &p.branch],
+        );
+        commit_file(Path::new(&b.path), "f.txt", "1\n2ab\n3\n");
+        commit_file(
+            Path::new(&wt.ensure(&stack[2].id).await.unwrap().path),
+            "f.txt",
+            "1\n2c\n3c\n",
+        );
+        set_intent(&st, &stack[1].id, TaskIntent::Done);
+        match integ.above(&p).await.unwrap() {
+            Above::Conflicts(q) => {
+                assert_eq!(q.task_id, stack[2].id);
+                assert_eq!(
+                    q.into,
+                    crate::domains::git::worktrees::branch_of(&stack[1].id)
+                );
+            }
+            _ => panic!("c has not taken it in yet"),
         }
     }
 

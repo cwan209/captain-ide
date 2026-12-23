@@ -86,44 +86,8 @@ impl Worktrees {
         Ok(false)
     }
 
-    /// The units stacked right on `task_id` that lack some of its commits.
-    pub async fn stacked_above(
-        &self,
-        repo: &Path,
-        task_id: &str,
-    ) -> Result<Vec<Task>, CaptainError> {
-        let Some(parent) = self.task(task_id)?.parent_id else {
-            return Ok(Vec::new());
-        };
-        let below = branch_of(task_id);
-        let mut above = Vec::new();
-        for w in self.store().query(captain_core::Core::worktrees_all)? {
-            let t = self.task(&w.task_id)?;
-            if t.id != task_id
-                && t.parent_id.as_deref() == Some(&parent)
-                && t.archived_at.is_none()
-                && t.intent != TaskIntent::Cancelled
-                && self.branch_exists(repo, &w.branch).await
-                && !self.contains(repo, &w.branch, &below).await
-                && self
-                    .stacked_on(repo, &t)
-                    .await?
-                    .iter()
-                    .any(|b| b.id == task_id)
-            {
-                above.push(t);
-            }
-        }
-        Ok(above)
-    }
-
     /// `branch` has every commit of `other`.
-    pub(in crate::domains::git) async fn contains(
-        &self,
-        repo: &Path,
-        branch: &str,
-        other: &str,
-    ) -> bool {
+    async fn contains(&self, repo: &Path, branch: &str, other: &str) -> bool {
         let (b, o) = (
             format!("refs/heads/{branch}"),
             format!("refs/heads/{other}"),
@@ -187,7 +151,7 @@ impl Worktrees {
     /// A merge of `other` into `sha` that no branch points at yet, made without a working tree, or
     /// the files in conflict. `base`: what both sides are compared with, when git's own choice (their
     /// newest shared commit) is not the right one.
-    pub(super) async fn merged_commit(
+    pub(in crate::domains::git) async fn merged_commit(
         &self,
         repo: &Path,
         sha: &str,
@@ -458,20 +422,16 @@ mod tests {
         tree.work(&b, "same.txt", "b\n").await;
         let integrate = || tree.worktrees.integrate(&tree.root.id);
         assert!(integrate().await.unwrap().is_empty());
-        let above = || tree.worktrees.stacked_above(&tree.repo, &a.id);
-        assert!(above().await.unwrap().is_empty());
         let at = tree.worktrees.ensure(&a.id).await.unwrap().path;
         commit_file(Path::new(&at), "same.txt", "a\n");
         let all = integrate().await.unwrap();
         assert_eq!(all.len(), 1, "{all:?}");
         assert_eq!(all[0].task_id, a.id);
-        assert_eq!(above().await.unwrap()[0].id, b.id);
 
         let at = tree.worktrees.ensure(&b.id).await.unwrap().path;
         let merge = ["merge", "-q", "-X", "ours", "--no-edit", &branch_of(&a.id)];
         sh_git(Path::new(&at), &merge);
         assert!(integrate().await.unwrap().is_empty());
-        assert!(above().await.unwrap().is_empty());
     }
 
     #[tokio::test]
