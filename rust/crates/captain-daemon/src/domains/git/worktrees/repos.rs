@@ -9,7 +9,7 @@ use futures_util::StreamExt as _;
 
 use super::super::land::has_no_origin;
 use super::super::repo_guard;
-use super::pin::check_registered;
+use super::pin::{check_registered, pin_repo};
 use super::scan::Scan;
 use super::{Repos, Worktrees, exists, same_path, validation};
 use crate::domains::proc;
@@ -234,6 +234,13 @@ impl Worktrees {
                     "`capi repos` lists the repositories; `capi repo create <name>` makes a new one",
                 ),
             );
+        }
+        // It is one, and git refuses it: made by a newer git, or owned by somebody else.
+        let why = top.stderr.trim();
+        if !why.is_empty() && pin_repo(&dir).is_ok() {
+            let said = format!("git refuses the repository {}: {why}", dir.display());
+            return Err(CaptainError::new(ErrorCode::Validation, said)
+                .with_hint("run `git status` there; once that works, try again"));
         }
         if repo.is_none() {
             return Err(validation(format!(

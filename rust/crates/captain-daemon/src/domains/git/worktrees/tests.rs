@@ -759,3 +759,22 @@ async fn no_install_when_an_agent_changed_what_steers_it() {
         "{text:?}"
     );
 }
+
+/// Exploratory MR40 (12/23): made by a newer git, it was "not a git repository".
+#[tokio::test]
+async fn a_repository_git_refuses_is_named_with_gits_reason() {
+    let f = fx();
+    let repo = f.tmp.path().join("newer");
+    init_repo(&repo);
+    sh_git(&repo, &["config", "core.repositoryformatversion", "1"]);
+    sh_git(&repo, &["config", "extensions.fromTheFuture", "true"]);
+    let said = f.wt.resolve_repo(repo.to_str()).await.unwrap_err();
+    assert!(said.to_string().contains("fromthefuture"), "{said}");
+    let none = f.tmp.path().join("none");
+    std::fs::create_dir(&none).unwrap();
+    let said = f.wt.resolve_repo(none.to_str()).await.unwrap_err();
+    assert!(
+        said.to_string().contains("is not a git repository"),
+        "{said}"
+    );
+}
