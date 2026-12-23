@@ -91,7 +91,7 @@ impl Worktrees {
                 ),
             )
             .with_hint(format!(
-                "only the user points a tree outside the workspace: capi task set {} --no-repo, then --repo {}",
+                "only the user points a tree outside the workspace: capi task set {} --no-repo, then --repo {} (each with --expect-version <v>)",
                 root.id,
                 real.display()
             ))),
@@ -283,7 +283,7 @@ impl Worktrees {
                 "workspace {} is not a git repository",
                 self.d.workspace.display()
             ))
-            .with_hint("give the top-level task the repository to work in: capi task set <id> --repo <directory under the workspace>"));
+            .with_hint("give the top-level task the repository to work in: capi task set <id> --repo <directory under the workspace> --expect-version <v>"));
         }
         Err(validation(format!("{} is not a git repository", dir.display())).with_hint(
             "repo is a directory under the workspace, or an absolute path, holding a git repository",

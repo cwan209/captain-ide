@@ -129,7 +129,7 @@ impl Tasks {
         let Some(task) = task else {
             return Err(forbidden(
                 &msg,
-                "create the task without repo (as a draft), then `capi task set <id> --repo <path>` asks the user in Needs you",
+                "create the task without repo (as a draft), then `capi task set <id> --repo <path> --expect-version <v>` asks the user in Needs you",
             ));
         };
         if task.parent_id.is_some() {
