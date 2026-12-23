@@ -61,6 +61,7 @@ async function devServer(captainPort: () => number): Promise<{ server: Server; p
       <input type="file" id="hid" style="display: none" onchange="say('got ' + this.files[0].name)">
       <button onclick="document.getElementById('hid').click()">Pick</button>
       <input type="file" aria-label="Photo" onchange="say('photo ' + this.files[0].name)">
+      <button onclick="location.href = 'vscode://file/x'">Editor app</button>
       <select aria-label="City" onchange="say('city ' + this.value)"><option>Oslo<option>Rome</select>
       <input aria-label="Day" type="date" onchange="say('day ' + this.value)">
       <button disabled>Later</button>
@@ -86,9 +87,23 @@ async function devServer(captainPort: () => number): Promise<{ server: Server; p
       <ul><li id="item">Milk<span id="cross">x</span></li></ul>
       <div style="position:relative"><input id="s1" type="radio" name="s" class="sr"><label for="s1">1 star</label>
         <input id="s2" type="radio" name="s" class="sr" onchange="say('2 stars')"><label for="s2">2 stars</label></div>
+      <div id="digits">${[1, 2, 3].map((n) => `<input maxlength="1" aria-label="Digit ${String(n)}">`).join('')}</div>
+      <div id="editor" role="textbox" aria-label="Editor" tabindex="0" style="height: 20px"></div>
       <div class="menu"><button>Menu</button><ul><li>Sub</ul></div>
       <button onclick="say('below')">Below</button>
-      <script>document.getElementById('plain').addEventListener('click', () => say('plain'));
+      <script>const digits = [...document.querySelectorAll('#digits input')];
+        digits.forEach((d, i) => d.addEventListener('input', () => {
+          digits[i + 1]?.focus();
+          say(digits.map((x) => x.value).join(''));
+        }));
+        // Like VS Code's editor: the text is in no element, and the page selects by itself.
+        const editor = document.getElementById('editor');
+        editor.editContext = new EditContext({ text: 'old' });
+        editor.addEventListener('keydown', (e) => {
+          if (e.key === 'a' && (e.ctrlKey || e.metaKey)) editor.editContext.updateSelection(0, 3);
+        });
+        editor.editContext.addEventListener('textupdate', () => say(editor.editContext.text + '.'));
+        document.getElementById('plain').addEventListener('click', () => say('plain'));
         for (const id of ['item', 'cross']) document.getElementById(id).addEventListener('click', (e) => {
           e.stopPropagation();
           say(id);
@@ -507,6 +522,10 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
         expect((await act('upload', '"Ask"', '--files notes.txt')).error?.message).toContain(
           'did not ask for files',
         );
+        // A link to another program: Chrome's own question about it stopped the whole tab for good.
+        expect((await act('click', '"Editor app"')).error?.message).toContain('another program');
+        expect((await act('click', '"Ask"')).data).toMatchObject({ dialog: { answer: 'cancel' } });
+
         // On a site that is not this machine's, both stay the person's.
         await w.capJson`browser allow ${task.id} blocked.test`;
         await sh(`browser goto ${b} http://blocked.test:${String(port)}/controls`);
@@ -516,7 +535,7 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
         ] as const)
           expect((await act(verb, name, rest)).error?.message, verb).toContain('only on localhost');
         expect((await act('click', '"Ask"')).data).toMatchObject({ dialog: { answer: 'cancel' } });
-        await sh(`browser goto ${b} ${site}/controls`);
+        await sh(`browser goto ${b} localhost:${String(port)}/controls`);
 
         expect((await act('type', 'combobox "City"', '--text Rome')).ok).toBe(true);
         expect(await page()).toContain('city Rome');
@@ -590,6 +609,11 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
         }
         await w.capJson`browser type ${tab.id} ${await refOf('editable')} --text hello`;
         expect((await lines()).join('\n')).toContain('said hello');
+        // Keys, one by one: a code in one box a digit, and an editor that only its own key selects in.
+        await w.capJson`browser type ${tab.id} ${await refOf('"Digit 1"')} --text 407`;
+        expect((await lines()).join('\n')).toContain('said 407');
+        await w.capJson`browser type ${tab.id} ${await refOf('"Editor"')} --text ${'new text'}`;
+        expect((await lines()).join('\n')).toContain('said new text.');
       } finally {
         server.close();
       }

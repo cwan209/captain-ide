@@ -14,6 +14,8 @@ const ASKS_WITHIN: Duration = Duration::from_secs(3);
 
 /// Shift in a CDP key event's `modifiers`.
 const SHIFT: u8 = 8;
+/// The key of the system's shortcuts there: ⌘ or Ctrl.
+const COMMAND: u8 = if cfg!(target_os = "macos") { 4 } else { 2 };
 
 /// `(code, windowsVirtualKeyCode, text)` for keys that are not plain text.
 fn special_key(key: &str) -> Option<(&'static str, i32, &'static str)> {
@@ -229,6 +231,7 @@ impl Session {
     ) -> Result<Option<Answered>, CaptainError> {
         let (session, node) = self.backend_of(id, r)?;
         self.expect(id, accept);
+        self.forget_outside(id);
         if agent {
             self.catch_choosers(id, &session, true);
         }
@@ -243,6 +246,7 @@ impl Session {
         let answered = self.answered(id);
         self.expect(id, None);
         clicked?;
+        self.went_outside(id, r)?;
         if wants_files {
             return Err(err(ErrorCode::Conflict, format!("{r} asks for files"))
                 .with_hint("capi browser upload <tab> <ref> --files <path> chooses them"));
@@ -303,8 +307,15 @@ impl Session {
     ) -> Result<(), CaptainError> {
         let (session, node) = self.backend_of(id, r)?;
         if !self.before_typing(&session, node, r, text).await? {
+            if self.keeps_own_text(&session, node, r).await? {
+                self.select_all(&session).await?;
+            }
             if text.is_empty() {
                 self.key(&session, "Backspace").await?;
+            } else if self.by_keys(&session, node, r, text).await? {
+                for c in text.chars() {
+                    self.character(&session, c).await?;
+                }
             } else {
                 self.until_dialog("Input.insertText", json!({ "text": text }), Some(&session))
                     .await?;
@@ -339,6 +350,31 @@ impl Session {
         )
         .await?;
         self.settle(&session, Duration::from_millis(300)).await;
+        Ok(())
+    }
+
+    async fn select_all(&self, session: &str) -> Result<(), CaptainError> {
+        for kind in ["rawKeyDown", "keyUp"] {
+            let key = json!({ "type": kind, "key": "a", "code": "KeyA", "windowsVirtualKeyCode": 65, "modifiers": COMMAND });
+            self.until_dialog("Input.dispatchKeyEvent", key, Some(session))
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn character(&self, session: &str, c: char) -> Result<(), CaptainError> {
+        let mut key = json!({ "type": "keyDown", "key": c, "text": c });
+        if c.is_ascii_alphanumeric() {
+            let up = c.to_ascii_uppercase();
+            let of = if c.is_ascii_digit() { "Digit" } else { "Key" };
+            key["code"] = json!(format!("{of}{up}"));
+            key["windowsVirtualKeyCode"] = json!(u32::from(up));
+        }
+        self.until_dialog("Input.dispatchKeyEvent", key.clone(), Some(session))
+            .await?;
+        key["type"] = json!("keyUp");
+        self.until_dialog("Input.dispatchKeyEvent", key, Some(session))
+            .await?;
         Ok(())
     }
 

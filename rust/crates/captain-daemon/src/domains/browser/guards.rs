@@ -38,6 +38,21 @@ pub fn is_local(url: &str) -> bool {
     })
 }
 
+/// What was meant by an address without a scheme, as people and agents write a dev server's:
+/// `localhost:5173`. A URL parser takes `localhost` for the scheme.
+#[must_use]
+pub fn address(url: &str) -> String {
+    let host = url.split(['/', '?', '#']).next().unwrap_or("");
+    let port = host.rsplit_once(':').map(|(_, p)| p);
+    let meant = host == "localhost"
+        || port.is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    if meant {
+        format!("http://{url}")
+    } else {
+        url.to_owned()
+    }
+}
+
 fn port_of(url: &Url) -> Option<u16> {
     url.port_or_known_default()
 }
@@ -130,6 +145,24 @@ mod tests {
     use super::*;
 
     const PORTS: [u16; 2] = [4797, 4798];
+
+    #[test]
+    fn an_address_without_a_scheme_is_http() {
+        for (url, meant) in [
+            ("localhost:5173/a?b=c:1", "http://localhost:5173/a?b=c:1"),
+            ("localhost", "http://localhost"),
+            ("127.0.0.1:80", "http://127.0.0.1:80"),
+            ("[::1]:3000", "http://[::1]:3000"),
+            ("https://a.b:1/", "https://a.b:1/"),
+            ("about:blank", "about:blank"),
+            ("file:///etc/passwd", "file:///etc/passwd"),
+            ("javascript:1", "http://javascript:1"),
+            ("javascript:alert(1)", "javascript:alert(1)"),
+            ("", ""),
+        ] {
+            assert_eq!(address(url), meant);
+        }
+    }
 
     #[test]
     fn local_is_this_machine_only() {

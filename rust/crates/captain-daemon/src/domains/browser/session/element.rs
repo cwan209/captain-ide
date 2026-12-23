@@ -67,13 +67,49 @@ const FILL: &str = r"function(text){
   }
   el.scrollIntoView({block:'center'});el.focus();
   const at=el.getRootNode().activeElement;
-  if(!at||!(at.isContentEditable||at.shadowRoot||at.tagName==='INPUT'||at.tagName==='TEXTAREA'||at.tagName==='IFRAME')) return 'does not take text';
+  if(!at||!(at.isContentEditable||at.editContext||at.shadowRoot||at.tagName==='INPUT'||at.tagName==='TEXTAREA'||at.tagName==='IFRAME')) return 'does not take text';
   if(typeof el.select==='function'){el.select();}
   else{const d=el.ownerDocument,r=d.createRange();r.selectNodeContents(el);const s=d.defaultView.getSelection();s.removeAllRanges();s.addRange(r);}
   return null;
 }";
 
+/// A field of one line takes text key by key: some listen to keys only, and a code of six digits is
+/// often six fields, each handing the focus on. An editor must not: it closes brackets by itself.
+const ONE_LINE: &str = "function(){ return this.tagName==='INPUT'?'done':null; }";
+
+/// A code editor that keeps its text and selection to itself: only its own key selects all.
+const OWN_TEXT: &str = r"function(){
+  return this.editContext||this.closest&&this.closest('.monaco-editor,.CodeMirror,.ace_editor')?'done':null;
+}";
+
+/// Longer text goes in at once.
+const MAX_KEYS: usize = 200;
+
 impl Session {
+    pub(super) async fn keeps_own_text(
+        &self,
+        session: &str,
+        node: i64,
+        r: &str,
+    ) -> Result<bool, CaptainError> {
+        self.on_element(session, node, r, OWN_TEXT, json!([])).await
+    }
+
+    /// Whether `text` goes into this element key by key.
+    pub(super) async fn by_keys(
+        &self,
+        session: &str,
+        node: i64,
+        r: &str,
+        text: &str,
+    ) -> Result<bool, CaptainError> {
+        let plain = text.len() <= MAX_KEYS && text.bytes().all(|b| (b' '..=b'~').contains(&b));
+        Ok(plain
+            && self
+                .on_element(session, node, r, ONE_LINE, json!([]))
+                .await?)
+    }
+
     /// Whether the click is already done; an error when it would not reach the element.
     pub(super) async fn before_click(
         &self,

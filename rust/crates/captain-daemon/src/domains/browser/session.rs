@@ -10,6 +10,7 @@ mod element;
 mod events;
 mod files;
 mod frames;
+mod outside;
 mod page;
 
 pub use dialogs::{Accept, Answered};
@@ -85,6 +86,8 @@ pub struct Tab {
     /// The last question of the page and whether Captain said OK, since that click.
     answered: Option<Answered>,
     chooser: Option<files::Chooser>,
+    /// The scheme of a link to another program that the page tried to follow.
+    outside: Option<String>,
     frame: Option<Frame>,
     /// Last frame number handed out; keeps counting across screencast restarts.
     frame_seq: u64,
@@ -463,7 +466,20 @@ fn blocked_or(error_text: &str, url: &str) -> CaptainError {
             format!("{url}: blocked by the shared browser's guard"),
         )
     } else {
-        err(ErrorCode::Conflict, format!("{url}: {error_text}"))
+        let e = err(ErrorCode::Conflict, format!("{url}: {error_text}"));
+        match error_text {
+            // The dev server's own certificate, mostly.
+            t if t.contains("ERR_CERT_") => e.with_hint(
+                "for your own dev server: goto it in an open tab, then click Advanced and Proceed",
+            ),
+            t if t.contains("INVALID_AUTH_CREDENTIALS") => {
+                e.with_hint("the page wants a name and password: http://name:password@host/")
+            }
+            t if t.contains("ERR_ABORTED") => {
+                e.with_hint("no page came back: a download, or an empty answer")
+            }
+            _ => e,
+        }
     }
 }
 
