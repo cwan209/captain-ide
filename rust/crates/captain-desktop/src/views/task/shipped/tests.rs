@@ -138,6 +138,12 @@ fn failures_need_the_person() {
     .outcome
     .expect("nothing");
     assert_eq!(tone, Tone::Muted);
+    let off = "Not delivered, git.pullRequest is off: captain/t_1 is not in main. To deliver it: x";
+    let (_, tone, branch) = read(&[note(off)]).outcome.expect("off");
+    assert_eq!(
+        (tone, branch.as_deref()),
+        (Tone::Muted, Some("captain/t_1"))
+    );
     assert_eq!(read(&[note("plan check started")]), Shipped::default());
 }
 

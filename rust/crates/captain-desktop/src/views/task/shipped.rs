@@ -184,6 +184,18 @@ fn outcome(note: &str) -> Option<(String, Tone, Option<String>)> {
             Some(branch.to_owned()),
         ));
     }
+    if let Some(rest) = note.strip_prefix("Not delivered, git.pullRequest is off: ") {
+        let branch = rest.split(' ').next().unwrap_or(rest);
+        return Some((
+            t!(
+                "设置里关了自动 PR：成果只在任务的分支上",
+                "PRs are off in the settings: the work is only on the task's branch"
+            )
+            .to_owned(),
+            Tone::Muted,
+            Some(branch.to_owned()),
+        ));
+    }
     if let Some(rest) = note.strip_prefix("Nothing to open a PR for: ") {
         let branch = rest.split(' ').next().unwrap_or(rest);
         return Some((
