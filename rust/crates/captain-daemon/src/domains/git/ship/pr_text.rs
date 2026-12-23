@@ -1,0 +1,197 @@
+//! The title and text of a PR nobody wrote one for: what its commits say. The task's title and brief
+//! are orders to a worker, in the person's language. As a PR they told a reviewer what to do instead
+//! of what changed, and a squash merge put the task's title on a main full of `fix: …` commits
+//! (real use, 12/23).
+
+use std::path::Path;
+
+use captain_core::{Task, TaskIntent, TaskTreeParams};
+use captain_protocol::CaptainError;
+
+use super::ShipTrees;
+use super::units::Base;
+use crate::domains::git::cmd::git;
+use crate::run_control::short_id;
+
+/// Past this many the list says how many more there are.
+const MAX_LISTED: usize = 30;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct PrText {
+    pub title: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Commit {
+    pub subject: String,
+    pub body: String,
+}
+
+/// Lines git or an agent adds at the end of a message: about who wrote it, not about the change.
+fn is_trailer(line: &str) -> bool {
+    let line = line.trim();
+    line.is_empty()
+        || line.split_once(": ").is_some_and(|(key, _)| {
+            key.ends_with("-by") || key.ends_with("-By") || key == "Claude-Session"
+        })
+        || line.contains("Generated with [Claude Code]")
+}
+
+/// `git log` in the format of [`ShipTrees::commits`], oldest first.
+pub(super) fn parse(log: &str) -> Vec<Commit> {
+    log.split('\u{1e}')
+        .filter_map(|c| c.trim().split_once('\u{1f}'))
+        .map(|(subject, body)| {
+            let mut lines: Vec<&str> = body.trim().lines().collect();
+            while lines.last().is_some_and(|l| is_trailer(l)) {
+                lines.pop();
+            }
+            Commit {
+                subject: subject.trim().to_owned(),
+                body: lines.join("\n"),
+            }
+        })
+        .filter(|c| !c.subject.is_empty())
+        .collect()
+}
+
+/// What the commits change, or `None` without any.
+pub(super) fn changes(commits: &[Commit]) -> Option<String> {
+    match commits {
+        [] => None,
+        // Its subject is the PR's title already.
+        [one] if one.body.is_empty() => Some(format!("- {}", one.subject)),
+        [one] => Some(one.body.clone()),
+        many => {
+            let mut lines: Vec<String> = many
+                .iter()
+                .take(MAX_LISTED)
+                .map(|c| format!("- {}", c.subject))
+                .collect();
+            if many.len() > MAX_LISTED {
+                lines.push(format!("- … and {} more commits", many.len() - MAX_LISTED));
+            }
+            Some(lines.join("\n"))
+        }
+    }
+}
+
+/// One task's commits open with the change itself, and what follows corrects it. The first commit
+/// of a tree is only its first subtask's, and so may be that of a branch with others' work in it.
+pub(super) fn title(task: &Task, commits: &[Commit], shared: bool) -> String {
+    match commits {
+        [first, rest @ ..] if rest.is_empty() || !shared => first.subject.clone(),
+        _ => task.title.clone(),
+    }
+}
+
+impl ShipTrees {
+    /// The commits the PR would show, oldest first; none when git cannot say. Not those of an
+    /// earlier PR of the branch that was merged: a squash leaves them out of the base, and the
+    /// second PR of a task then had the title and text of the first (real use, 12/23).
+    async fn commits(&self, repo_p: &Path, branch: &str, base: &str) -> Vec<Commit> {
+        let opts = self.worktrees.git_options(repo_p);
+        let mut out = vec![format!("refs/remotes/origin/{base}")];
+        out.extend(self.merged_head(repo_p, branch).await);
+        let mut known = vec![format!(
+            "^{}",
+            self.worktrees.branch_ref(repo_p, base).await
+        )];
+        for r in out {
+            let there = format!("{r}^{{commit}}");
+            if Box::pin(git(repo_p, &["cat-file", "-e", &there], &opts))
+                .await
+                .code
+                == 0
+            {
+                known.push(format!("^{r}"));
+            }
+        }
+        let tip = format!("refs/heads/{branch}");
+        let mut args = vec![
+            "log",
+            "--reverse",
+            "--no-merges",
+            "--format=%s%x1f%b%x1e",
+            &tip,
+        ];
+        args.extend(known.iter().map(String::as_str));
+        let log = Box::pin(git(repo_p, &args, &opts)).await;
+        if log.code == 0 {
+            parse(&log.stdout)
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// A task still being worked on may carry an old failed verdict, which says nothing about what
+    /// the PR holds now.
+    pub(super) async fn pr_text(
+        &self,
+        task: &Task,
+        repo_p: &Path,
+        branch: &str,
+        base: &Base,
+    ) -> Result<PrText, CaptainError> {
+        let commits = self.commits(repo_p, branch, &base.branch).await;
+        let done = task.intent == TaskIntent::Done;
+        let passed = done && self.passed(&task.id)?;
+        let verdict = self
+            .store
+            .query(|c| c.verdict_list(&task.id))?
+            .into_iter()
+            .next()
+            .filter(|_| passed);
+        let tree = self.store.query(|c| {
+            c.task_tree(&TaskTreeParams {
+                root_id: Some(task.id.clone()),
+                ..TaskTreeParams::default()
+            })
+        })?;
+        let kids: Vec<String> = tree
+            .nodes
+            .iter()
+            .filter(|n| n.task.id != task.id && n.task.intent != TaskIntent::Cancelled)
+            .map(|n| format!("- {}", n.task.title))
+            .collect();
+        let shared = !kids.is_empty() || !base.also.is_empty();
+        let parts = [
+            changes(&commits)
+                .map_or_else(|| task.brief.clone(), |c| format!("## What changed\n\n{c}")),
+            if kids.is_empty() {
+                String::new()
+            } else {
+                format!("## Tasks\n\n{}", kids.join("\n"))
+            },
+            verdict.map_or_else(String::new, |v| format!("## Verification\n\n{}", v.summary)),
+            if task.acceptance.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "<details><summary>Acceptance criteria</summary>\n\n{}\n\n</details>",
+                    task.acceptance
+                )
+            },
+            format!(
+                "_Opened by Captain for task {} {}._",
+                short_id(&task.id),
+                if passed {
+                    "after its tree passed verification"
+                } else if done {
+                    "after it was marked done; it did not pass a verification"
+                } else {
+                    "before its verification"
+                }
+            ),
+        ];
+        Ok(PrText {
+            title: title(task, &commits, shared),
+            body: parts
+                .into_iter()
+                .filter(|s| !s.trim().is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n"),
+        })
+    }
+}

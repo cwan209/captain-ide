@@ -245,3 +245,23 @@ fn a_message_is_done_once_its_task_is(cx: &mut TestAppContext) {
     task("todo", cx);
     assert!(!has(&app, "captain-done-0", cx));
 }
+
+/// The second click hit the mark that had moved under the pointer: 👎 went out with 👍 (12/23).
+#[gpui_kit::test]
+fn a_double_click_gives_one_mark(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    let rows = [
+        row("t_1", "user_text", "修一下登录"),
+        row("t_1", "assistant_text", "要我现在开始吗？"),
+    ];
+    history(cx, &app, &rows, 1, "done");
+    let before = app.calls(cx).len();
+    app.window(cx, |w, cx| w.double_click("captain-down-1", cx));
+    cx.run_until_parked();
+    let calls = app.calls(cx).split_off(before);
+    let texts: Vec<_> = calls
+        .iter()
+        .filter_map(|c| c.params["text"].as_str())
+        .collect();
+    assert_eq!(texts, ["> Captain: 要我现在开始吗？\n\n👎"]);
+}

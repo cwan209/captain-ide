@@ -92,6 +92,7 @@ impl ShipTrees {
         {
             return Ok(());
         }
+        self.has_default(repo).await?;
         let answer = if host { OPEN_PR } else { MERGE };
         self.ask_offering(task, &format!("{OFFER}{branch}, not in {base}."), &[answer])
     }

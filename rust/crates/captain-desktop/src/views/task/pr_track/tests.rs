@@ -54,13 +54,13 @@ fn found_means_tracked() {
 }
 
 #[test]
-fn only_enabled_sources_of_the_persons_own_prs_are_polled_first() {
+fn only_enabled_sources_that_may_read_the_pr_are_polled_first() {
     let list = json!({"items": [
         {"name": "gh-mine", "kind": "github-pr", "enabled": true, "config": {}},
         {"name": "off", "kind": "github-pr", "enabled": false, "config": {"mine": true}},
         {"name": "desktop-prs", "kind": "github-pr", "enabled": true, "config": {"mine": false}},
         {"name": "script", "kind": "exec", "enabled": true, "config": {}}
     ]});
-    assert_eq!(mine(&list), ["gh-mine"]);
-    assert!(mine(&json!("garbage")).is_empty());
+    assert_eq!(readers(&list), ["gh-mine", "desktop-prs"]);
+    assert!(readers(&json!("garbage")).is_empty());
 }

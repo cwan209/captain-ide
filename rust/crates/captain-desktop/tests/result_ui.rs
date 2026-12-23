@@ -124,6 +124,11 @@ fn while_it_is_done_again_the_last_verdict_does_not_count(cx: &mut TestAppContex
         let head = w.find("result-head").label().unwrap().to_owned();
         assert!(head.starts_with("还没做完"), "{head}");
     });
+    // Passed again, before the page has read the history again: the verdict is this round's.
+    show(&app, cx, |n| n.display_state = "done".into());
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("result-head").label(), Some("做完了，验收通过 2/2"));
+    });
 }
 
 #[gpui_kit::test]

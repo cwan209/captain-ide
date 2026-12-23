@@ -1,6 +1,7 @@
 //! What a verdict's summary says criterion by criterion. The verifier writes one line for each
 //! (`brief.rs` asks for the shape) because the person reads the summary on a card: Luke 12/22 got
-//! one paragraph of 18 lines, about a failure that was there before the change. The desktop card
+//! one paragraph of 18 lines, about a failure that was there before the change. An accepted failure
+//! stood under Details only, below "[pass] All tests pass" (exploratory MR13, 12/23). The desktop card
 //! (`captain-desktop` `views/asks/verdict.rs`) reads the same lines.
 
 use captain_core::{Verdict, VerdictResult};
@@ -13,6 +14,7 @@ pub(super) const SHAPE: &str = "The person reads the summary on a small card, so
 - [unchecked] <the criterion in a few words>: <why it could not be checked>\n\
 - [pass] <the criterion in a few words>\n\
 Details: <what shows it: commands, files, output; notes>\n\n\
+A criterion that holds only because the person accepted an exception says so in its own line and in the first one: `- [pass] tests pass, except login_test, which the person accepted`, never just `- [pass] tests pass`. The person reads no further than these lines.\n\n\
 One `- [...]` line for every criterion; the paths, numbers and reasoning go under Details, once. Do not repeat the task's title or the score. When every criterion holds and there is nothing to remark, the whole summary is: all N criteria hold. Pass it in single quotes, with ’ for an apostrophe, so line breaks and backticks stay as they are.";
 
 /// How many criteria the acceptance text lists, when it is nothing but numbered or dashed

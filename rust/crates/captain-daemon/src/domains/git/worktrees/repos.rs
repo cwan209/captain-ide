@@ -14,6 +14,9 @@ use super::{Repos, Worktrees, exists, same_path, validation};
 /// `git` runs at once while listing: a workspace can hold hundreds of repositories.
 const GIT_CHECKS: usize = 8;
 
+/// What [`Worktrees::default_ref`] says when nothing tells which branch is the default.
+pub const NO_DEFAULT: &str = "HEAD";
+
 impl Worktrees {
     /// Captain's home (`worktrees_dir` is always `<home>/worktrees`).
     fn captain_home(&self) -> &Path {
@@ -245,7 +248,8 @@ impl Worktrees {
             .find(|r| check_registered(path, Path::new(r)).is_ok()))
     }
 
-    /// The default branch: origin/HEAD's name when set, else main/master, else HEAD. Local first.
+    /// The default branch: origin/HEAD's name when set, else main/master, else the repository's
+    /// `init.defaultBranch` or its only branch, else HEAD ([`NO_DEFAULT`]). Local first.
     pub async fn default_ref(&self, repo: &Path) -> String {
         let head = self
             .raw(
@@ -272,10 +276,59 @@ impl Worktrees {
                 return format!("refs/heads/{name}");
             }
         }
+        // No such branch here: deleted, or never checked out.
         if head.code == 0 {
-            return origin_head.to_owned();
+            return format!("refs/remotes/{origin_head}");
         }
-        "HEAD".to_owned()
+        for name in ["main", "master"] {
+            if self.on_origin(repo, name).await {
+                return format!("refs/remotes/origin/{name}");
+            }
+        }
+        self.other_default(repo)
+            .await
+            .unwrap_or_else(|| NO_DEFAULT.to_owned())
+    }
+
+    /// A default branch of another name (`trunk`, or a `main` renamed while a task ran). Not simply
+    /// what is checked out: that can be the person's half-done feature.
+    async fn other_default(&self, repo: &Path) -> Option<String> {
+        let setting = self
+            .raw(repo, &["config", "--get", "init.defaultBranch"])
+            .await;
+        let setting = setting.stdout.trim();
+        if !setting.is_empty() {
+            let r#ref = self.branch_ref(repo, setting).await;
+            if r#ref != setting {
+                return Some(r#ref);
+            }
+        }
+        let all = self
+            .raw(
+                repo,
+                &[
+                    "for-each-ref",
+                    "--format=%(refname)",
+                    "refs/heads",
+                    "refs/remotes/origin",
+                ],
+            )
+            .await;
+        let mut names: Vec<&str> = all
+            .stdout
+            .lines()
+            .filter_map(|l| {
+                l.strip_prefix("refs/heads/")
+                    .or_else(|| l.strip_prefix("refs/remotes/origin/"))
+            })
+            .filter(|n| !n.starts_with("captain/") && *n != "HEAD")
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        match names.as_slice() {
+            [only] => Some(self.branch_ref(repo, only).await),
+            _ => None,
+        }
     }
 
     pub(super) async fn default_sha(&self, repo: &Path) -> Result<String, CaptainError> {
@@ -301,12 +354,24 @@ impl Worktrees {
         Ok(r.stdout.trim().to_owned())
     }
 
-    /// `name` for git: a plain branch name means the tag when there is one of that name.
+    /// `name` for git: a plain branch name means the tag when there is one of that name, and
+    /// nothing at all when only origin has the branch.
     pub async fn branch_ref(&self, repo: &Path, name: &str) -> String {
         if self.branch_exists(repo, name).await {
             return format!("refs/heads/{name}");
         }
+        if self.on_origin(repo, name).await {
+            return format!("refs/remotes/origin/{name}");
+        }
         name.to_owned()
+    }
+
+    async fn on_origin(&self, repo: &Path, name: &str) -> bool {
+        let full = format!("refs/remotes/origin/{name}");
+        let r = self
+            .raw(repo, &["rev-parse", "--verify", "--quiet", &full])
+            .await;
+        r.code == 0
     }
 
     pub async fn branch_exists(&self, repo: &Path, name: &str) -> bool {
