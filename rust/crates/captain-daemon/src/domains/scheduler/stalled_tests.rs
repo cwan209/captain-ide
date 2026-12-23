@@ -470,3 +470,28 @@ async fn an_agent_at_work_above_or_ending_its_turn_holds_up_no_step() {
     c.run(&kid, RunRole::Verifier, &["working"]);
     assert_eq!(c.next()[&kid], Next::Wait(Wait::Agent));
 }
+
+#[tokio::test]
+async fn new_work_under_a_reopened_tree_leads_to_its_check() {
+    let c = Case::new().await;
+    let root = c.task(None, "approved").await;
+    let first = c.task(Some(&root), "approved").await;
+    c.intent(&first, TaskIntent::Done);
+    c.intent(&root, TaskIntent::Done);
+    c.intent(&root, TaskIntent::Todo);
+    assert_eq!(c.found(), vec![], "the person says next what is missing");
+    let second = c.task(Some(&root), "approved").await;
+    c.intent(&second, TaskIntent::Done);
+    assert_eq!(c.next()[&root], Next::HandOver);
+    assert_eq!(c.found(), vec![(root, Why::NotHandedOver)]);
+}
+
+#[tokio::test]
+async fn a_draft_that_was_worked_on_is_checked() {
+    let c = Case::new().await;
+    let draft = c.task(None, "draft").await;
+    assert_eq!(c.next()[&draft], Next::Wait(Wait::Person));
+    c.intent(&draft, TaskIntent::Verify);
+    let by_person = true;
+    assert_eq!(c.next()[&draft], Next::Check { by_person });
+}
