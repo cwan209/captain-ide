@@ -58,7 +58,7 @@ async fn a_check_that_cannot_start_is_one_card_until_it_starts() {
 
     // Still broken: the same card, not a second one.
     let verify = &h.domains.verify;
-    verify.verify_or_tell(&id).await.unwrap_err();
+    verify.verify_or_tell(&id, "test").await.unwrap_err();
     assert_eq!(open(&h, &id).len(), 1);
 
     std::fs::rename(&away, &h.ws).unwrap();
@@ -83,6 +83,10 @@ async fn a_task_the_person_finished_meanwhile_gets_no_card() {
     )
     .await;
     std::fs::rename(&h.ws, h.dir.path().join("moved")).unwrap();
-    h.domains.verify.verify_or_tell(&id).await.unwrap_err();
+    h.domains
+        .verify
+        .verify_or_tell(&id, "test")
+        .await
+        .unwrap_err();
     assert!(open(&h, &id).is_empty());
 }

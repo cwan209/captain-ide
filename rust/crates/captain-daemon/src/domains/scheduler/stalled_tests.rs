@@ -431,7 +431,7 @@ async fn every_task_has_a_next_step_or_says_what_it_waits_for() {
     is(
         &c,
         [
-            (&root, wait(Wait::Answer)),
+            (&root, wait(Wait::Subtasks)),
             (&first, Next::Settled),
             (&second, wait(Wait::Answer)),
         ],
@@ -450,4 +450,23 @@ async fn finished_subtasks_lead_to_the_check() {
     assert_eq!(c.next()[&root], Next::Check { by_person });
     c.intent(&root, TaskIntent::Done);
     assert_eq!(c.next()[&root], Next::Settled);
+}
+
+#[tokio::test]
+async fn an_agent_at_work_above_or_ending_its_turn_holds_up_no_step() {
+    let mut c = Case::new().await;
+    let root = c.task(None, "approved").await;
+    let kid = c.task(Some(&root), "approved").await;
+    c.startable = vec![kid.clone()];
+    c.run(&root, RunRole::Leader, &["working"]);
+    assert_eq!(c.next()[&kid], Next::StartWorker);
+    c.startable.clear();
+    let worker = c.run(&kid, RunRole::Worker, &["working"]);
+    c.intent(&kid, TaskIntent::Verify);
+    let by_person = true;
+    assert_eq!(c.next()[&kid], Next::Check { by_person });
+    assert_eq!(c.found(), vec![], "but no card while somebody works");
+    c.moved(&worker, "exited", None);
+    c.run(&kid, RunRole::Verifier, &["working"]);
+    assert_eq!(c.next()[&kid], Next::Wait(Wait::Agent));
 }

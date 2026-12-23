@@ -43,6 +43,7 @@ impl Verify {
         )?;
         if !self.is_checking(task_id) {
             let models = (!flight.models.is_empty()).then_some(flight.models.as_slice());
+            self.about_to_check(task_id, "handed early");
             self.verify_since(task_id, None, models, flight.since)
                 .await?;
         }

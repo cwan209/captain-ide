@@ -18,6 +18,7 @@ use serde_json::Value;
 
 use super::finished::last_words;
 use super::leader_guide::leader_brief;
+use super::shadow::{Step, acting};
 use super::stuck::{clear_start_failure, raise_start_failure, start_blocked};
 use super::unsplit::left_before_split;
 use crate::domains::git::integration::CONFLICT_NOTE;
@@ -569,12 +570,13 @@ impl Leaders {
                 ..TaskPatch::default()
             },
         };
+        acting(&self.rt.bus, &task.task.id, Step::HandOver, "leaders");
         let res = match self
             .store
             .command_as("system", |c, ctx| c.task_update(ctx, &p))
         {
             Ok(_) => match &self.verify {
-                Some(v) => v.verify_or_tell(&task.task.id).await.map(|_| ()),
+                Some(v) => v.verify_or_tell(&task.task.id, "leaders").await.map(|_| ()),
                 None => Ok(()),
             },
             Err(e) => Err(e),

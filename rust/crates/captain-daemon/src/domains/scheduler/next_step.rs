@@ -61,7 +61,7 @@ pub(super) enum Wait {
     Answer,
     /// A task above it that is paused, not approved, archived or finished.
     Above,
-    /// An agent that is being started on it or above it.
+    /// An agent that is being started on it, or is to be started again later.
     Start,
     /// An agent at work on it or leading it, or one to talk to at its prompt.
     Agent,
@@ -212,13 +212,23 @@ impl<'a> Look<'a> {
         self.runs_of(id).iter().any(at_work) || (self.out.checking)(id)
     }
 
+    /// Whether an agent is at work on the task, or leads it or is about to.
+    pub(super) fn busy(&self, n: &TaskNode) -> bool {
+        let leads = |p: &&TaskNode| {
+            let mut runs = self.runs_of(&p.task.id).iter();
+            (self.out.preparing)(&p.task.id)
+                || runs.any(|r| r.role == RunRole::Leader && at_work(r))
+        };
+        self.at_work_on(&n.task.id) || self.above(n).iter().any(leads)
+    }
+
     /// A card about the task or its subtree, or a question an agent above asked: the person has
     /// been told something, and answering comes first.
-    fn has_card(&self, n: &TaskNode, above: &[&TaskNode]) -> bool {
+    pub(super) fn has_card(&self, n: &TaskNode) -> bool {
         self.tree(&n.task.id)
             .iter()
             .any(|t| self.cards.contains_key(&t.task.id))
-            || above.iter().any(|p| {
+            || self.above(n).iter().any(|p| {
                 self.cards
                     .get(&p.task.id)
                     .is_some_and(|cs| cs.iter().any(|a| a.run_id.is_some()))
@@ -240,24 +250,38 @@ impl<'a> Look<'a> {
                 || p.task.intent == TaskIntent::Blocked
                 || finished(p)
         };
-        let leader_at_work = |p: &TaskNode| {
-            self.runs_of(&p.task.id)
-                .iter()
-                .any(|r| r.role == RunRole::Leader && at_work(r))
-        };
-        let preparing = |n: &TaskNode| (self.out.preparing)(&n.task.id);
         if above.iter().any(on_hold) {
             return Ok(Next::Wait(Wait::Above));
         }
-        if preparing(n) || above.iter().any(|p| preparing(p)) {
+        if (self.out.preparing)(&t.id) {
             return Ok(Next::Wait(Wait::Start));
         }
-        if self.at_work_on(&t.id) || above.iter().any(|p| leader_at_work(p)) {
+        // A worker often still ends its turn when its task is handed over, and a leader hears that
+        // its tree was: neither holds the check up.
+        let counts = |r: &&Run| match t.intent {
+            TaskIntent::Verify => r.role == RunRole::Verifier,
+            _ => r.role != RunRole::Leader,
+        };
+        let own = self.runs_of(&t.id).iter().filter(counts).any(at_work);
+        if own || (self.out.checking)(&t.id) {
             return Ok(Next::Wait(Wait::Agent));
         }
-        if self.has_card(n, &above) {
-            return Ok(Next::Wait(Wait::Answer));
+        let step = self.step(n)?;
+        if matches!(step, Next::Stuck { .. }) {
+            // Somebody may be about to get it going.
+            if self.busy(n) {
+                return Ok(Next::Wait(Wait::Agent));
+            }
+            if self.has_card(n) {
+                return Ok(Next::Wait(Wait::Answer));
+            }
         }
+        Ok(step)
+    }
+
+    /// The step as the task's own state gives it.
+    fn step(&self, n: &TaskNode) -> Result<Next, CaptainError> {
+        let t = &n.task;
         if t.intent == TaskIntent::Blocked {
             return self.blocked(n);
         }
@@ -411,7 +435,8 @@ impl<'a> Look<'a> {
                 return Ok(Next::Wait(Wait::Tasks));
             }
             let starts_itself = subtask || self.c.approved_from_draft(&t.id)?;
-            return Ok(Next::StartWorker.or_wait(starts_itself, Wait::Person));
+            // The scheduler would not start it by itself (`startable`).
+            return Ok(Next::stuck(Why::NotStarted).or_wait(starts_itself, Wait::Person));
         };
         if !n.ready && self.runs_of(&t.id).is_empty() {
             return Ok(Next::Wait(Wait::Tasks));
