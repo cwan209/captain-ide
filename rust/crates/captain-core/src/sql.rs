@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Number, Value};
 
 use crate::Result;
-use crate::error::{ErrorExt, OrInternal, err, internal, not_found};
+use crate::error::{ErrorExt, OrInternal, err, internal, not_found, validation};
 
 pub(crate) type Obj = Map<String, Value>;
 
@@ -307,8 +307,8 @@ pub(crate) fn short_id(id: &str) -> String {
 /// full id. Short ids are tails (ids made in the same minute share their first digits), so both
 /// directions are accepted.
 pub(crate) fn resolve_id(conn: &Connection, kind: IdKind, r: &str) -> Result<String> {
-    let table =
-        table_of(kind).ok_or_else(|| internal(format!("no table for {} ids", kind.name())))?;
+    let table = table_of(kind)
+        .ok_or_else(|| validation(format!("{} ids cannot be looked up", kind.name())))?;
     let prefix = kind.prefix();
     let Some(frag) = r.strip_prefix(prefix).and_then(|x| x.strip_prefix('_')) else {
         return Err(bad_ref(kind, r));
