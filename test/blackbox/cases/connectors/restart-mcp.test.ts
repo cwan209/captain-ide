@@ -34,9 +34,32 @@ function mcpServers(w: World, runId: string): string[] | undefined {
   return Object.keys(cfg.mcpServers ?? {});
 }
 
+/** Signed in: the tokens file a finished login writes. */
+function signedIn(w: World): void {
+  const dir = join(w.home, 'secrets', 'connectors');
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(
+    join(dir, 'atl.json'),
+    JSON.stringify({
+      authServer: {
+        issuer: 'https://auth.example.test',
+        authorization_endpoint: 'https://auth.example.test/authorize',
+        token_endpoint: 'https://auth.example.test/token',
+      },
+      clientId: 'c',
+      redirectUri: 'http://127.0.0.1:1/oauth/callback',
+      resource: 'https://mcp.atlassian.com/v1/sse',
+      accessToken: 'a',
+      refreshToken: 'r',
+    }),
+    { mode: 0o600 },
+  );
+}
+
 interface Status {
   run: Run | null;
   mode: string;
+  pendingTurns: number;
 }
 
 describe.skipIf(!realDaemonAvailable())('connectors across a restart', { timeout: 120_000 }, () => {
@@ -48,25 +71,7 @@ describe.skipIf(!realDaemonAvailable())('connectors across a restart', { timeout
         env: { CAPTAIN_WEB_PORT: '0', CAPTAIN_CAPTAIN_TERMINAL: '1' },
       });
       await w.capJson`connector add atl https://mcp.atlassian.com/v1/sse --roles captain`;
-      // Signed in: the tokens file a finished login writes.
-      const dir = join(w.home, 'secrets', 'connectors');
-      mkdirSync(dir, { recursive: true, mode: 0o700 });
-      writeFileSync(
-        join(dir, 'atl.json'),
-        JSON.stringify({
-          authServer: {
-            issuer: 'https://auth.example.test',
-            authorization_endpoint: 'https://auth.example.test/authorize',
-            token_endpoint: 'https://auth.example.test/token',
-          },
-          clientId: 'c',
-          redirectUri: 'http://127.0.0.1:1/oauth/callback',
-          resource: 'https://mcp.atlassian.com/v1/sse',
-          accessToken: 'a',
-          refreshToken: 'r',
-        }),
-        { mode: 0o600 },
-      );
+      signedIn(w);
       await w.capJson`captain send ${'hello'}`;
       const first = await until(async () => {
         const s = await w.capJson<Status>`captain status`;
@@ -83,4 +88,36 @@ describe.skipIf(!realDaemonAvailable())('connectors across a restart', { timeout
       expect(await until(() => mcpServers(w, next.id))).toEqual(['atl']);
     },
   );
+
+  test('a connector signed in while Captain is open is there for the next message', async () => {
+    const w = await world({
+      agents: { captain: 'captain' },
+      env: { CAPTAIN_WEB_PORT: '0', CAPTAIN_CAPTAIN_TERMINAL: '1' },
+    });
+    const idle = (not?: string) =>
+      until(async () => {
+        const s = await w.capJson<Status>`captain status`;
+        // Busy with the last message, it is not started again: the one after that does it.
+        const done = s.run?.state === 'idle' && s.pendingTurns === 0;
+        return done && s.run?.id !== not ? (s.run ?? undefined) : undefined;
+      });
+    await w.capJson`captain send ${'hello'}`;
+    const first = await idle();
+    expect(await until(() => mcpServers(w, first.id))).toEqual([]);
+
+    await w.capJson`connector add atl https://mcp.atlassian.com/v1/sse --roles captain`;
+    // Not signed in: nothing to start again for.
+    await w.capJson`captain send ${'still here?'}`;
+    expect((await idle()).id).toBe(first.id);
+    signedIn(w);
+    await w.capJson`captain send ${'look at my tickets'}`;
+    const second = await idle(first.id);
+    expect(await until(() => mcpServers(w, second.id))).toEqual(['atl']);
+    // The same conversation, not a new one.
+    expect(second.sessionRef).toBe(first.sessionRef);
+
+    // Nothing new since: the session stays as it is.
+    await w.capJson`captain send ${'and now?'}`;
+    expect((await idle()).id).toBe(second.id);
+  });
 });

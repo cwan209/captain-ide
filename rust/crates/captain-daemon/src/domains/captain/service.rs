@@ -22,6 +22,7 @@ use tokio::sync::mpsc;
 
 mod answers;
 mod changes;
+mod connectors;
 mod crashed;
 mod digest_note;
 mod launch;
@@ -148,6 +149,8 @@ struct State {
     launch_brief: String,
     /// Crashes since a turn last ended (`crashed`).
     crashes: u8,
+    /// The connectors the current run was launched with (`connectors`).
+    tools: connectors::Tools,
     /// `(session, hash, note)`: a resumed session whose instructions are older than the current
     /// ones; its next input carries the note (`prompt_rev`).
     prompt_pending: Option<(String, String, String)>,
@@ -231,6 +234,7 @@ impl Captain {
                 session_up: false,
                 launch_brief: String::new(),
                 crashes: 0,
+                tools: connectors::Tools::new(),
                 prompt_pending: None,
                 bad_session: None,
                 rotate_after: None,
@@ -532,6 +536,11 @@ impl Captain {
                 }
             }
             live = None;
+        }
+        if p.origin == Origin::User
+            && let Some(l) = live.take_if(|l| self.wants_new_tools(l))
+        {
+            self.stop_for_switch(Some(&l)).await;
         }
         let digest = if p.origin == Origin::User {
             self.digest_update(live.as_ref().and_then(|r| r.session_ref.as_deref()))
