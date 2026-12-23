@@ -13,13 +13,13 @@ use std::time::{Duration, Instant};
 
 use captain_core::domains::asks::DismissParams;
 use captain_core::{Ask, AskKind, AskListParams, AskState, CreateAskParams};
-use captain_protocol::CaptainError;
+use captain_protocol::{AskReason, CaptainError};
 
 use crate::domain::{BoxFuture, Domain, Registry};
 use crate::runtime::Runtime;
 use crate::store::Store;
 
-/// How the cards start: how the daemon finds its own again, and what the desktop app reads.
+/// How the cards start: what the desktop app reads, and how a card from before 1.50.0 is known.
 const LOW: &str = "The disk with Captain's data is almost full ";
 const WAS_FULL: &str = "The disk with Captain's data ran full";
 
@@ -129,8 +129,12 @@ fn free_bytes(path: &Path) -> Option<u64> {
     Some(blocks.saturating_mul(size))
 }
 
+fn is_low(a: &Ask) -> bool {
+    a.is_card(AskReason::DiskLow, LOW)
+}
+
 fn is_ours(a: &Ask) -> bool {
-    a.author == "system" && (a.body.starts_with(LOW) || a.body.starts_with(WAS_FULL))
+    is_low(a) || a.is_card(AskReason::DiskWasFull, WAS_FULL)
 }
 
 impl Disk {
@@ -188,10 +192,11 @@ impl Disk {
         Ok(())
     }
 
-    fn file(&self, body: String) -> Result<(), CaptainError> {
+    fn file(&self, reason: AskReason, body: String) -> Result<(), CaptainError> {
         let p = CreateAskParams {
             body,
             kind: Some(AskKind::Stuck),
+            reason: Some(reason),
             route_to: Some("user".into()),
             ..CreateAskParams::default()
         };
@@ -206,7 +211,7 @@ impl Disk {
             Next::Nothing => {}
             Next::TellLow => {
                 if open.is_empty() {
-                    self.file(format!(
+                    self.file(AskReason::DiskLow, format!(
                         "{LOW}({} MB free). Captain starts no new agent until {} MB are free; then it goes on by itself.\nFree some space.",
                         free / MB,
                         low.div_ceil(MB)
@@ -214,12 +219,12 @@ impl Disk {
                 }
             }
             Next::Recovered => {
-                for a in open.iter().filter(|a| a.body.starts_with(LOW)) {
+                for a in open.iter().filter(|a| is_low(a)) {
                     self.dismiss(a, "there is room again")?;
                 }
             }
             Next::Restart => {
-                self.file(format!(
+                self.file(AskReason::DiskWasFull, format!(
                     "{WAS_FULL}, and Captain could not record what happened in that time. There is room again ({} MB free): Captain restarted itself, looked at every task anew and goes on by itself.\nNothing to do now, but it happens again if the disk fills up. Close this card when you have read it.",
                     free / MB
                 ))?;

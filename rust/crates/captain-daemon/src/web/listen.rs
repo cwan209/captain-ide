@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use captain_core::domains::asks::{AskListParams, DismissParams};
 use captain_core::{Ask, AskKind, AskState, CreateAskParams};
-use captain_protocol::CaptainError;
+use captain_protocol::{AskReason, CaptainError};
 
 use super::{WebDeps, start_web};
 use crate::store::Store;
@@ -85,7 +85,7 @@ fn open_cards(store: &Store) -> Result<Vec<Ask>, CaptainError> {
             })
         })?
         .items;
-    items.retain(|a| a.kind == AskKind::Stuck && a.author == "system" && a.body.starts_with(LEAD));
+    items.retain(|a| a.is_card(AskReason::PortTaken, LEAD));
     Ok(items)
 }
 
@@ -98,6 +98,7 @@ fn tell(store: &Store, port: u16, error: &str) -> Result<(), CaptainError> {
             "{LEAD} {port} ({error}). Until it can, agents start without connectors, and the browser version and outside MCP clients cannot connect. Usually another program holds the port: `lsof -nP -iTCP:{port} -sTCP:LISTEN` names it. Quit it and Captain takes the port within seconds; this card closes by itself. Agents started before that need a restart to get their connectors."
         ),
         kind: Some(AskKind::Stuck),
+        reason: Some(AskReason::PortTaken),
         route_to: Some("user".into()),
         ..CreateAskParams::default()
     };
