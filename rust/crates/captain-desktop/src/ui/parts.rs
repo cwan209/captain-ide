@@ -32,6 +32,18 @@ pub fn secondary(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &
     tinted(id, cx).label(label)
 }
 
+/// The other choices beside a [`primary`] one: an outline and grey words, so that the main one
+/// stands out (Luke 12/22: a card with four equal buttons was noise).
+pub fn lesser(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Button {
+    let text = Tone::Text.hsla(cx);
+    let face = ButtonCustomVariant::new(cx)
+        .color(text.opacity(0.3))
+        .foreground(text.opacity(0.75))
+        .hover(text.opacity(0.2))
+        .active(text.opacity(0.32));
+    Button::new(id).custom(face).outline().label(label)
+}
+
 fn tinted(id: impl Into<ElementId>, cx: &App) -> Button {
     let text = Tone::Text.hsla(cx);
     // An outlined custom button fills with this at 20% and draws its border at 40%: a 15% face
@@ -47,9 +59,20 @@ fn tinted(id: impl Into<ElementId>, cx: &App) -> Button {
 
 /// [`secondary`] for a label that may be a whole sentence: it wraps and grows, where a button's own
 /// label stays on one line and ran out of the card (exploratory test 12/22).
-pub fn wrapping(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Button {
+/// `main` fills it as [`primary`] is.
+pub fn wrapping(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    main: bool,
+    cx: &App,
+) -> Button {
     let label = label.into();
-    tinted(id, cx)
+    let button = if main {
+        Button::new(id).primary()
+    } else {
+        tinted(id, cx)
+    };
+    button
         .accessibility_label(label.clone())
         .w_full()
         .h_auto()

@@ -4,6 +4,7 @@
 pub mod card;
 pub mod daemon_text;
 pub mod keys;
+pub mod quiet;
 pub mod verdict;
 pub mod wording;
 
@@ -16,8 +17,12 @@ pub mod held;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod in_view;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod left;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod page;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod texts;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod tray;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod view;

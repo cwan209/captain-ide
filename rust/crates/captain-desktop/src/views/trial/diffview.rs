@@ -19,7 +19,8 @@ use crate::ui::tone::Tone;
 use crate::views::code::grammars::with_languages;
 use crate::{t, tf};
 
-/// Tall enough for a screenful of patch; the tab itself scrolls past it.
+/// Tall enough for a screenful of patch; the tab itself scrolls past it. A file still being read
+/// keeps the height: a shorter page would jump to its top (Mac mini 12/23).
 const DIFF_H: f32 = 520.0;
 /// Under this a column's lines are too short to read: the columns go under each other.
 const COLUMN_MIN_W: f32 = 380.0;
@@ -188,7 +189,7 @@ impl TrialPage {
                         )
                     }),
             )
-            .child(body)
+            .child(div().min_h(px(DIFF_H)).child(body))
     }
 
     /// `#1 haiku`: the number the cards use, with the model behind it.

@@ -44,7 +44,9 @@ impl CaptainPanel {
             // The strongest one alone: done and 👍 both say it was seen.
             if done.contains(&i) {
                 given = vec![marks::DONE];
-            } else if given.is_empty() && self.desk.sees(line, working) {
+            } else if given.is_empty()
+                && (has.contains(&marks::EYES) || self.desk.sees(line, working))
+            {
                 given.push(marks::EYES);
             }
             (line.clone(), md.clone(), given)

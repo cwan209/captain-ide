@@ -98,6 +98,12 @@ impl TrialView {
     pub fn pickable(&self) -> bool {
         self.picked_variant.is_none() && self.state != "running" && self.baseline.is_none()
     }
+
+    /// Whether `v` can be picked: one that changed nothing has nothing to give the task.
+    #[must_use]
+    pub fn can_pick(&self, v: &Variant) -> bool {
+        self.pickable() && v.diff.as_ref().is_none_or(|d| d.files > 0)
+    }
 }
 
 /// A row of `trial.list`: enough to choose one and say when it ran.

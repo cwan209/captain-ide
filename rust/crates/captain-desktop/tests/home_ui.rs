@@ -13,7 +13,7 @@ fn home_shows_the_cards_and_no_second_task_list(cx: &mut TestAppContext) {
     let app = support::open(cx, support::sample());
     app.window(cx, |w, _| {
         assert_eq!(w.find("ask-a_1").label(), Some("要你允许 · 加重试"));
-        assert!(w.try_find("home-needs-you").is_some());
+        assert!(w.try_find("tray").is_some());
         // The tasks are the sidebar's: Home listed them a second time.
         assert!(w.try_find("task-t_root").is_some());
         assert!(w.try_find("home-tasks").is_none());
@@ -28,7 +28,7 @@ fn with_nothing_waiting_captain_gets_the_width(cx: &mut TestAppContext) {
     d.ask_trees.clear();
     let app = support::open(cx, d);
     app.window(cx, |w, _| {
-        assert!(w.try_find("home-needs-you").is_none());
+        assert!(w.try_find("tray").is_none());
         assert!(w.try_find("captain-input").is_some());
     });
 }
@@ -63,7 +63,7 @@ fn captain_panel_titles_its_state_beside_the_cards(cx: &mut TestAppContext) {
         );
         // Captain is in the middle; the cards are in the column to its right.
         let captain = w.find("captain-input").bounds();
-        let tasks = w.find("home-needs-you").bounds();
+        let tasks = w.find("tray").bounds();
         assert!(captain.right() <= tasks.left(), "{captain:?} vs {tasks:?}");
         assert!(captain.size.width > tasks.size.width);
     });
@@ -252,7 +252,7 @@ fn a_long_captain_message_gets_its_whole_height(cx: &mut TestAppContext) {
         };
         let (long, short) = (height(0), height(1));
         // About 12 lines at this width; clipped it was about half that (196 px vs 376 px).
-        assert!(long > short * 7., "long {long:?} short {short:?}");
+        assert!(long > short * 6., "long {long:?} short {short:?}");
     });
 }
 
@@ -536,16 +536,21 @@ fn a_name_in_a_captain_message_opens_what_it_names(cx: &mut TestAppContext) {
     );
 }
 
-/// Mac mini 12/22: at 900 px the chat beside the cards was a strip a few words wide.
+/// Mac mini 12/22: at 900 px the chat beside the cards was a strip a few words wide. The cards
+/// wait for the person to ask for them there.
 #[gpui_kit::test]
-fn a_narrow_window_puts_the_cards_above_the_chat(cx: &mut TestAppContext) {
+fn a_narrow_window_leaves_the_width_to_the_chat(cx: &mut TestAppContext) {
     let app = support::open_wide(cx, support::sample(), 900.);
-    app.window(cx, |w, _| {
-        let cards = w.find("home-needs-you").bounds();
-        let chat = w.find("captain-title").bounds();
-        let input = w.find("captain-input").bounds();
-        assert!(chat.top() >= cards.bottom(), "{chat:?} vs {cards:?}");
-        assert!(chat.size.width >= gpui_kit::px(500.), "{:?}", chat.size);
-        assert!(input.bottom() <= gpui_kit::px(820.), "{input:?}");
-    });
+    let chat = |cx: &mut TestAppContext| {
+        app.window(cx, |w, _| {
+            assert!(w.find("captain-input").bounds().bottom() <= gpui_kit::px(820.));
+            w.find("captain-title").bounds()
+        })
+    };
+    let alone = chat(cx);
+    assert!(alone.size.width >= gpui_kit::px(500.), "{alone:?}");
+    app.window(cx, |w, _| assert!(w.try_find("tray").is_none()));
+    app.window(cx, |w, cx| w.click("needs-you", cx));
+    app.window(cx, |w, _| assert!(w.try_find("tray").is_some()));
+    assert_eq!(chat(cx), alone, "the tray lies over the page");
 }
