@@ -11,12 +11,11 @@ use captain_protocol::CaptainError;
 use tokio::sync::mpsc;
 use tokio::task::{AbortHandle, JoinHandle};
 
+use super::broken::Failures;
 use super::service::{Sources, waits_for_a_look};
 use crate::bus::Subscription;
 use crate::events::Committed;
 
-/// Failures in a row before `backoff` becomes `error` (and one ask is raised).
-const ERROR_AFTER: u32 = 3;
 const MAX_BACKOFF_MS: f64 = 60.0 * 60_000.0;
 
 /// Called once when a source goes into `error`, so the person hears about it once.
@@ -36,7 +35,7 @@ struct State {
     /// Source id → its pending timer, with a generation so a fired timer only clears its own entry.
     timers: HashMap<String, (u64, AbortHandle)>,
     generation: u64,
-    failures: HashMap<String, u32>,
+    failures: HashMap<String, Failures>,
     sub: Option<Subscription>,
     worker: Option<JoinHandle<()>>,
 }
@@ -215,7 +214,7 @@ impl SourceScheduler {
     fn delay(&self, s: &Source) -> u64 {
         #[allow(clippy::cast_precision_loss)]
         let base = s.interval_sec as f64 * 1000.0;
-        let fails = self.lock().failures.get(&s.id).copied().unwrap_or(0);
+        let fails = self.lock().failures.get(&s.id).map_or(0, |f| f.slower);
         let backoff = if fails == 0 {
             base
         } else {
@@ -265,18 +264,18 @@ impl SourceScheduler {
                 self.lock().failures.remove(&source.id);
             }
             Err(err) => {
-                let fails = {
+                let state = {
                     let mut st = self.lock();
-                    let n = st.failures.entry(source.id.clone()).or_insert(0);
-                    *n += 1;
-                    *n
+                    let f = st.failures.entry(source.id.clone()).or_default();
+                    f.count(&err.body.message);
+                    // Broken until it answers, also after a restart: else there is a second card.
+                    if source.state == SourceState::Error {
+                        SourceState::Error
+                    } else {
+                        f.state()
+                    }
                 };
-                let broken = fails >= ERROR_AFTER;
-                let state = if broken {
-                    SourceState::Error
-                } else {
-                    SourceState::Backoff
-                };
+                let broken = state == SourceState::Error;
                 match self.service.failed(&source.id, &err.body.message, state) {
                     Ok(after) if broken && source.state != SourceState::Error => {
                         let why = after

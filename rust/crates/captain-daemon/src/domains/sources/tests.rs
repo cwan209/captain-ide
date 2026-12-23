@@ -374,6 +374,24 @@ async fn the_scheduler_polls_watched_sources_and_asks_once_when_one_breaks() {
     );
     let src = h.store.query(|c| c.source_get("mine")).unwrap();
     assert_eq!(src.state.as_str(), "error");
+    // Out of reach by now, which alone would not be worth a card yet: still the same trouble.
+    gh.set(GhOutput {
+        code: 1,
+        stdout: String::new(),
+        stderr: "error connecting to api.github.com".into(),
+    });
+    tokio::time::sleep(Duration::from_secs(3700)).await;
+    settle().await;
+    let src = h.store.query(|c| c.source_get("mine")).unwrap();
+    assert_eq!(src.state.as_str(), "error");
+    gh.set(answer(vec![]));
+    h.ok("source.poll", json!({"source": "mine"})).await;
+    let left = h
+        .store
+        .query(|c| c.ask_list(&AskListParams::default()))
+        .unwrap()
+        .items;
+    assert_eq!(left[0].state.as_str(), "dismissed", "it works again");
     h.domain.clone().stop().await;
     let _ = &h.rt;
 }

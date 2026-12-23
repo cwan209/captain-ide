@@ -17,6 +17,7 @@ use futures_util::future::Shared;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::broken::close_card;
 use super::failing;
 use super::github_pr::{self, Config, PrItem};
 use super::known::Before;
@@ -397,6 +398,7 @@ impl Sources {
             .command_as(&format!("source:{}", source.id), |c, ctx| {
                 c.source_observe(ctx, &params)
             })?;
+        close_card(&self.store, &source);
         self.rt.bus.emit(&SourcePolled {
             source_id: source.id.clone(),
         });

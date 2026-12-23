@@ -102,11 +102,16 @@ fn write_marker(marker: &Path, now: &str) -> std::io::Result<()> {
     writeln!(f, "{now}")
 }
 
+pub(super) fn broken_lead(name: &str) -> String {
+    format!("Source {name} keeps failing to poll: ")
+}
+
 /// The ask raised once when a source starts failing every poll (§14.3).
 #[must_use]
 pub fn broken_source_ask(source: &Source, error: &str) -> String {
     let n = &source.name;
     format!(
-        "Source {n} keeps failing to poll: {error}\nCaptain retries with backoff (at most hourly). After fixing it (for github-pr usually `gh auth status`), `capi source poll {n}` checks now; `capi source set {n} --no-enabled` silences it."
+        "{}{error}\nCaptain retries with backoff (at most hourly). After fixing it (for github-pr usually `gh auth status`), `capi source poll {n}` checks now; `capi source set {n} --no-enabled` silences it.",
+        broken_lead(n)
     )
 }
