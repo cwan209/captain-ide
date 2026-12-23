@@ -152,6 +152,11 @@ impl CodeView {
         this
     }
 
+    /// The first list for this node is on its way: nothing to pick from yet.
+    fn reading(&self) -> bool {
+        self.asking() && self.state.diff(&self.task_id).is_none()
+    }
+
     pub(super) const fn asking(&self) -> bool {
         self.asking > 0
     }
@@ -550,7 +555,11 @@ impl CodeView {
             Shown::Nothing => div()
                 .p_6()
                 .text_color(Tone::Muted.hsla(cx))
-                .child(t!("在左边选一个文件", "Pick a file on the left"))
+                .child(if self.reading() {
+                    t!("正在读取改动…", "Loading the changes…")
+                } else {
+                    t!("在左边选一个文件", "Pick a file on the left")
+                })
                 .into_any_element(),
             Shown::Loading => div()
                 .p_6()
