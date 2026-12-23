@@ -184,12 +184,7 @@ impl ShipTrees {
         task: &Task,
         repo: &Path,
     ) -> Result<Result<Vec<String>, CommandResult>, CaptainError> {
-        let cfg = workspace_config::load(&self.rt.config.home);
-        let commands = workspace_config::verify_commands_for(
-            &cfg.verify,
-            &workspace_config::workspace(&self.rt.config),
-            repo,
-        );
+        let commands = workspace_config::checks_of(&self.rt.config, repo)?;
         if commands.is_empty() {
             return Ok(Ok(commands));
         }
