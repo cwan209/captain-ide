@@ -1,5 +1,7 @@
 //! Reading the wiki: list, one page with its links both ways, and search.
 
+use std::ops::Range;
+
 use captain_protocol::IdKind;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -118,30 +120,43 @@ fn fts_query(terms: &[&str]) -> String {
         .join(" ")
 }
 
-/// Text around the first term, for terms too short for trigrams.
-fn excerpt(page: &WikiPage, term: &str) -> String {
+/// Where `term` first stands in `body`, whatever the case, as bytes.
+fn place(body: &str, term: &str) -> Option<Range<usize>> {
+    let same = |a: char, b: char| a == b || a.to_lowercase().eq(b.to_lowercase());
+    body.char_indices().find_map(|(at, _)| {
+        let rest = &body[at..];
+        let mut end = 0;
+        let mut chars = rest.chars();
+        for want in term.chars() {
+            let c = chars.next().filter(|c| same(*c, want))?;
+            end += c.len_utf8();
+        }
+        Some(at..at + end)
+    })
+}
+
+/// The text around `hit`, with `[` `]` around the hit itself when `marked`. Not FTS5's
+/// `snippet()`: it compares every match in a page with every other, and "error" in a few long logs
+/// held the whole daemon for seconds (exploratory LD55, 12/23).
+fn excerpt(page: &WikiPage, hit: Option<Range<usize>>, marked: bool) -> String {
     let body = &page.body;
-    let lower = body.to_lowercase();
-    // Lowercasing can change byte lengths; then only an exact-case hit can be placed.
-    let at = body.find(term).or_else(|| {
-        (lower.len() == body.len())
-            .then(|| lower.find(&term.to_lowercase()))
-            .flatten()
-    });
-    let Some(at) = at else {
+    let Some(hit) = hit else {
         return body.chars().take(80).collect();
     };
-    let start = body[..at]
+    let start = body[..hit.start]
         .char_indices()
         .rev()
         .nth(30)
         .map_or(0, |(i, _)| i);
-    let text: String = body[start..].chars().take(90).collect();
-    if start > 0 {
-        format!("…{text}")
-    } else {
-        text
+    let cut = |from: &str, n: usize| from.chars().take(n).collect::<String>();
+    let before = &body[start..hit.start];
+    let dots = if start > 0 { "…" } else { "" };
+    if !marked {
+        return format!("{dots}{}", cut(&body[start..], 90));
     }
+    let left = 90usize.saturating_sub(body[start..hit.end].chars().count());
+    let (found, after) = (&body[hit.clone()], &body[hit.end..]);
+    format!("{dots}{before}[{found}]{}", cut(after, left))
 }
 
 impl Core {
@@ -190,24 +205,23 @@ impl Core {
         }
         let max = usize::try_from(limit).unwrap_or(20);
         let mut hits = if terms.iter().all(|t| t.chars().count() >= 3) {
-            let found: Vec<(String, String)> = query(
+            let found: Vec<String> = query(
                 &self.conn,
-                "SELECT page_id, snippet(wiki_fts, -1, '[', ']', '…', 12) FROM wiki_fts
-                 WHERE wiki_fts MATCH ?1 ORDER BY rank LIMIT ?2",
+                "SELECT page_id FROM wiki_fts WHERE wiki_fts MATCH ?1 ORDER BY rank LIMIT ?2",
                 &[&fts_query(&terms), &limit],
-                |r| Ok((r.get(0).or_internal()?, r.get(1).or_internal()?)),
+                |r| r.get(0).or_internal(),
             )?;
-            found
-                .into_iter()
-                .filter_map(|(id, snippet)| match find_page(&self.conn, &id) {
-                    Ok(Some(p)) => Some(Ok(SearchHit {
+            let mut hits = Vec::new();
+            for id in found {
+                if let Some(p) = find_page(&self.conn, &id)? {
+                    let hit = terms.iter().find_map(|t| place(&p.body, t));
+                    hits.push(SearchHit {
+                        snippet: excerpt(&p, hit, true),
                         page: summary(p),
-                        snippet,
-                    })),
-                    Ok(None) => None,
-                    Err(e) => Some(Err(e)),
-                })
-                .collect::<Result<Vec<_>>>()?
+                    });
+                }
+            }
+            hits
         } else {
             let pages = select_pages(&self.conn, "ORDER BY updated_at DESC, id DESC", &[])?;
             pages
@@ -215,7 +229,7 @@ impl Core {
                 .filter(|p| terms.iter().all(|t| contains(p, t)))
                 .take(max)
                 .map(|p| SearchHit {
-                    snippet: excerpt(&p, terms[0]),
+                    snippet: excerpt(&p, place(&p.body, terms[0]), false),
                     page: summary(p),
                 })
                 .collect()
@@ -262,8 +276,9 @@ impl Core {
                     .flatten()
                     .map(String::from)
                     .find(|c| p.body.contains(c.as_str()));
+                let first = first.as_deref().unwrap_or(terms[0]);
                 SearchHit {
-                    snippet: excerpt(&p, first.as_deref().unwrap_or(terms[0])),
+                    snippet: excerpt(&p, place(&p.body, first), false),
                     page: summary(p),
                 }
             })

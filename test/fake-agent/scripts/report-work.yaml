@@ -1,10 +1,14 @@
-# For task.report: the same build command five times (a repeat the report should point at), a
-# failing check, then a quarter spent and a stop.
+# For task.report: the same quick build command five times (not worth advice), a failing check, the
+# same file read four times (a repeat the report should point at), then a quarter spent and a stop.
 - sh: 'sleep 0.3; echo built'
 - sh: 'sleep 0.3; echo built'
 - sh: 'sleep 0.3; echo built'
 - sh: 'sleep 0.3; echo built'
 - sh: 'sleep 0.3; echo built'
 - sh: 'exit 3'
+- tool: { name: Read, input: { file_path: src/main.rs } }
+- tool: { name: Read, input: { file_path: src/main.rs } }
+- tool: { name: Read, input: { file_path: src/main.rs } }
+- tool: { name: Read, input: { file_path: src/main.rs } }
 - spend: 0.25
 - stop: 'Built it.'
