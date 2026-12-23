@@ -393,9 +393,17 @@ impl TrialPage {
                 SharedString::from(format!("answer-{n}")),
                 t!("去回答", "Answer it"),
             );
+            let ask = self
+                .data(cx)
+                .asks()
+                .find(|a| a.run_id.is_some() && a.run_id == v.run)
+                .map(|a| a.id.clone());
             Some(
                 b.compact()
-                    .on_click(|_, _, cx| nav::go(Route::NeedsYou, cx))
+                    .on_click(move |_, _, cx| match &ask {
+                        Some(id) => crate::views::asks::held::show(id, cx),
+                        None => nav::go(Route::NeedsYou, cx),
+                    })
                     .into_any_element(),
             )
         } else {
