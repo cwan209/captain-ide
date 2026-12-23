@@ -14,7 +14,7 @@ use super::super::links::Links;
 use super::super::refs::Known;
 use super::super::{attach, pages, rich};
 use super::CaptainPanel;
-use crate::ui::bold::chinese_bold;
+use crate::ui::meant::as_meant;
 
 impl CaptainPanel {
     /// Reads the conversation again when Captain's events moved since the last read.
@@ -163,10 +163,15 @@ impl CaptainPanel {
             return;
         }
         for (line, md) in shown() {
-            let text = rich::sanitize(&attach::pictures(&line.text).0, &self.links.known);
+            let text = shown_text(&attach::pictures(&line.text).0, &self.links.known);
             md.update(cx, |md, cx| md.set_text(&text, cx));
         }
     }
+}
+
+/// A message as its Markdown view takes it, first and whenever its links change.
+fn shown_text(text: &str, known: &Known) -> String {
+    as_meant(&rich::sanitize(text, known))
 }
 
 /// The Markdown of a message's words; the images it ends with are `bubbles`' own. Re-renders the
@@ -177,7 +182,7 @@ pub(super) fn markdown(
     cx: &mut Context<CaptainPanel>,
 ) -> Entity<TextViewState> {
     let text = &attach::pictures(text).0;
-    let md = cx.new(|cx| TextViewState::markdown(&chinese_bold(&rich::sanitize(text, known)), cx));
+    let md = cx.new(|cx| TextViewState::markdown(&shown_text(text, known), cx));
     cx.observe(&md, |_, _, cx| cx.notify()).detach();
     if rich::has_image(text) {
         // gpui-kit keeps a block's first measured height; an image that loads later stayed cut
