@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import type { Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -65,7 +65,7 @@ const past = (branch: string, state: 'OPEN' | 'MERGED' | 'CLOSED', headSha: stri
   headSha,
 });
 
-describe.skipIf(IMPL === 'ts' || !realDaemonAvailable())(
+describe.skipIf(!realDaemonAvailable())(
   'a task finished again after its PR ended',
   { timeout: 180_000 },
   () => {
