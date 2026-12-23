@@ -4,6 +4,7 @@
 pub mod live;
 pub mod model;
 pub mod notice;
+pub mod picks;
 pub mod start;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
