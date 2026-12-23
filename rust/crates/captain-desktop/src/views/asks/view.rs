@@ -65,6 +65,10 @@ pub struct Cards {
     current: Option<String>,
     /// The person closed the open card: none is open.
     shut: bool,
+    /// The card the person turned to: opened, clicked, or came to by answering the one before. The
+    /// numbers answer no other, however it came to be the open one: an answer cannot be taken back,
+    /// and what was typed was meant for something else (walk-through 12/23).
+    turned: Option<String>,
     /// When a letter was last typed at the cards: a number soon after is part of the same text.
     typed: Option<Instant>,
     /// Cards whose long text is shown whole.
@@ -115,6 +119,7 @@ impl Cards {
                 if this.wants != a.wants {
                     this.wants = a.wants;
                     this.current = Some(a.wanted.clone());
+                    this.turned.clone_from(&this.current);
                     this.shut = false;
                     this.keep_in_view();
                 }
@@ -129,6 +134,7 @@ impl Cards {
             focus: cx.focus_handle(),
             current: None,
             shut: false,
+            turned: None,
             typed: None,
             unfolded: HashSet::new(),
             leaving: None,
@@ -270,6 +276,7 @@ impl Cards {
         // The next one opens, the one before at the end of the list.
         let next = cards.get(at + 1).or_else(|| cards.get(at.checked_sub(1)?));
         self.current = next.map(|c| c.ask_id.clone());
+        self.turned.clone_from(&self.current);
         self.shut = false;
         self.keep_in_view();
         self.leaving = Some((at, c.clone()));
@@ -292,6 +299,7 @@ impl Cards {
         let was = self.open_at(&cards).map(|at| cards[at].ask_id == id);
         self.shut = was == Some(true);
         self.current = Some(id.to_owned());
+        self.turned.clone_from(&self.current);
         self.keep_in_view();
         window.focus(&self.focus, cx);
         cx.notify();
@@ -332,14 +340,23 @@ impl Cards {
         }
         match keys::press(&cards, open, key) {
             Press::Ignore => return,
+            // The keyboard was elsewhere, or this card opened by itself: `]` turns to it first.
+            Press::Next(_) if open.is_some() && !self.live(&cards, open, window, cx) => {
+                self.turn(cx);
+                window.focus(&self.focus, cx);
+                self.keep_in_view();
+            }
             Press::Next(id) => {
                 if let Some(at) = cards.iter().position(|c| c.ask_id == id) {
                     self.bring(at, cx);
                 }
                 self.current = Some(id);
+                self.turned.clone_from(&self.current);
+                window.focus(&self.focus, cx);
                 self.shut = false;
                 self.keep_in_view();
             }
+            Press::Run { .. } if !self.live(&cards, open, window, cx) => return,
             // A card scrolled away: this press only shows it.
             Press::Run { card, .. } if self.bring(card, cx) => {}
             Press::Run { card, button } => {
@@ -442,12 +459,33 @@ impl Cards {
         cx.notify();
     }
 
-    /// Words are half written under the open card: no number answers it now.
-    pub(super) fn writing(&self, cx: &App) -> bool {
+    /// The person turned to the open card.
+    pub(super) fn turn(&mut self, cx: &App) {
         let cards = self.cards(cx);
-        self.open_at(&cards)
-            .and_then(|at| self.box_of(&cards[at].ask_id))
-            .is_some_and(|t| t.written(cx))
+        self.turned = self.open_at(&cards).map(|at| cards[at].ask_id.clone());
+    }
+
+    /// The person pressed the mouse on card `id`; the focus follows by itself.
+    pub(super) fn turn_to(&mut self, id: &str) {
+        self.turned = Some(id.to_owned());
+    }
+
+    /// A number answers the open card now: the person turned to it, the keyboard is here, and no
+    /// words are half written under it.
+    pub(super) fn live(
+        &self,
+        cards: &[Card],
+        open: Option<usize>,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
+        open.is_some_and(|at| {
+            let id = &cards[at].ask_id;
+            self.turned.as_ref() == Some(id)
+                && self.focus.contains_focused(window, cx)
+                && !in_box(window)
+                && !self.box_of(id).is_some_and(|t| t.written(cx))
+        })
     }
 
     /// An answer or a reason is written under a card and not sent.

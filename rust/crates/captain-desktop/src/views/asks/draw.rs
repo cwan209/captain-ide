@@ -7,8 +7,8 @@ use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, ClickEvent, Div, FontWeight, SharedString, Stateful, TestSupportExt as _, Window,
-    canvas, div,
+    AnyElement, ClickEvent, Div, FontWeight, MouseButton, SharedString, Stateful,
+    TestSupportExt as _, Window, canvas, div,
 };
 
 use super::body;
@@ -31,7 +31,7 @@ impl Cards {
         c: &Card,
         i: usize,
         b: &card::Button,
-        (tips, whole): (bool, bool),
+        (tips, live, whole): (bool, bool, bool),
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let id = &c.ask_id;
@@ -46,8 +46,13 @@ impl Cards {
             )
         } else if closes {
             t!("关掉这张卡片，不回答", "Closes this card without an answer")
-        } else {
+        } else if live {
             t!("按数字键直接选", "Press the number to choose")
+        } else {
+            t!(
+                "点一下这张卡片，就能按数字键选",
+                "Click this card to choose with number keys"
+            )
         };
         let name = SharedString::from(format!("ask-{id}-{i}"));
         let long = whole || columns(&b.label) > ONE_LINE;
@@ -80,7 +85,7 @@ impl Cards {
 
     /// The card's buttons as drawn: those before a question's own box, or those `after` it. The
     /// numbers run from top to bottom, the box having one too.
-    fn buttons(&self, c: &Card, after: bool, cx: &mut Context<Self>) -> Option<Div> {
+    fn buttons(&self, c: &Card, after: bool, live: bool, cx: &mut Context<Self>) -> Option<Div> {
         let split = c.buttons.iter().position(|b| inline(c, b));
         let split = split.unwrap_or(c.buttons.len());
         let shown = if after {
@@ -103,7 +108,7 @@ impl Cards {
         for i in shown {
             let b = &c.buttons[i];
             let whole = list && is_answer(b);
-            row = row.child(Self::button(c, i, b, (tips, whole), cx));
+            row = row.child(Self::button(c, i, b, (tips, live, whole), cx));
         }
         Some(row)
     }
@@ -234,7 +239,7 @@ impl Cards {
     }
 
     /// What the open card says and offers.
-    fn inside(&self, c: &Card, texts: &mut Texts, cx: &mut Context<Self>) -> Div {
+    fn inside(&self, c: &Card, live: bool, texts: &mut Texts, cx: &mut Context<Self>) -> Div {
         let whole = self.unfolded.contains(&c.ask_id);
         let toggled = c.ask_id.clone();
         let toggle = cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -251,28 +256,28 @@ impl Cards {
             .pb_4()
             .gap_2()
             .child(body::body(c, whole, toggle, texts, cx))
-            .children(self.buttons(c, false, cx))
+            .children(self.buttons(c, false, live, cx))
             .children(body::notes(c, whole, texts, cx))
             .children(self.words(c, cx))
-            .children(self.buttons(c, true, cx))
+            .children(self.buttons(c, true, live, cx))
             .children(body::evidence(c, whole, texts, cx))
     }
 
     fn card_element(
         &self,
         c: &Card,
-        open: bool,
+        (open, live): (bool, bool),
         texts: &mut Texts,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = &c.ask_id;
-        let inside = self.inside(c, texts, cx).into_any_element();
+        let inside = self.inside(c, live, texts, cx).into_any_element();
         let fold = SharedString::from(format!("ask-{id}-fold"));
-        let edge = match (open, c.kind) {
+        let edge = match (live, c.kind) {
             (true, Kind::Note) => Tone::Muted.hsla(cx),
             // Brighter, not red: the ring in the heading says that it waits (Luke 12/22: a red
-            // frame around every card was noise). It is the one the numbers answer.
+            // frame around every card was noise). Only while the numbers answer it.
             (true, _) => Tone::Text.hsla(cx).opacity(0.35),
             (false, _) => Tone::Border.hsla(cx),
         };
@@ -285,6 +290,10 @@ impl Cards {
             .border_1()
             .border_color(edge)
             .bg(Tone::Surface.hsla(cx))
+            .on_mouse_down(MouseButton::Left, {
+                let id = id.clone();
+                cx.listener(move |this, _, _, _| this.turn_to(&id))
+            })
             .child(self.head(c, cx))
             .child(motion::fold(fold, open, window, cx, |_, _| inside))
             .into_any_element()
@@ -298,6 +307,7 @@ impl Render for Cards {
         if let Some((card, kind)) = self.settle_boxes(&cards, cx) {
             Self::box_later(card, kind, window, cx);
         }
+        let live = self.live(&cards, open, window, cx);
         let mut texts = std::mem::take(&mut self.texts);
         // Words whose card is gone take its place, so that nothing else moves.
         let mut lefts = self.left_elements(cx).into_iter().peekable();
@@ -305,7 +315,7 @@ impl Render for Cards {
         let (mut elements, mut rows) = (Vec::new(), Vec::new());
         for at in 0..=cards.len() {
             if let Some((_, c)) = leaving.as_ref().filter(|(was, _)| *was == at) {
-                let gone = self.card_element(c, true, &mut texts, window, cx);
+                let gone = self.card_element(c, (true, false), &mut texts, window, cx);
                 elements.push(leave(c, false, gone, window, cx));
             }
             while let Some((_, l)) = lefts.next_if(|(was, _)| *was <= at) {
@@ -313,7 +323,13 @@ impl Render for Cards {
             }
             if let Some(c) = cards.get(at) {
                 rows.push(elements.len());
-                let card = self.card_element(c, open == Some(at), &mut texts, window, cx);
+                let card = self.card_element(
+                    c,
+                    (open == Some(at), live && open == Some(at)),
+                    &mut texts,
+                    window,
+                    cx,
+                );
                 elements.push(leave(c, true, card, window, cx));
             }
         }
