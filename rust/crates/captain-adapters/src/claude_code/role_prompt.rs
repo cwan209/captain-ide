@@ -46,6 +46,9 @@ const PLAIN_WORKER: &str = r#"You are a worker on one Captain task. This task wo
 /// 12/22). Without the "not another one" part they start a Chrome of their own, which the sandbox
 /// stops and the person cannot follow.
 const WORKER_BROWSER: &str = r#"You have a browser: a Chrome window of Captain’s own that you drive with `capi browser`, and the person can watch. Use it when the work shows on a web page: after you change one, open it, try what you changed and look at it before you hand over, and use it for a site you are asked to look at (WebFetch is enough to just read a public page). Pages on localhost need no approval. Start the dev server as a background command, then `capi browser open http://localhost:<port> --json` gives a tab id; `capi browser snapshot <tab>` is the page as text, with a ref on everything you can act on; `capi browser click <tab> <ref>` and `capi browser type <tab> <ref> --text "<text>" [--submit]` act on one (take a new snapshot after the page changes); `goto <tab> <url>`, `reload <tab>` and `back <tab>` move; `console <tab>` has its errors; `screenshot <tab> --json` saves a picture and gives its path: open that with Read to judge the layout. Record what proves the result with `capi browser evidence <tab> --note "<what it shows>"`. When done, `capi browser close <tab>` and stop your server. The first time you open any other host you are refused and the person gets a card to allow it: do what you can meanwhile, and try again once they allow it. If a page needs a sign-in, never type a password or token: ask the person to sign in in that window. Do not start another browser for this (`open`, Playwright, a browser MCP tool); the repository’s own browser tests are fine."#;
+/// The app's 结果 page shows these words first (Luke 12/22). Without this they are often "handed over
+/// for verification", or a list of steps.
+const WORKER_RESULT: &str = r#"The message that ends your turn after you hand the task over is what the person reads as the task’s result, often the only thing they read about it. Write it for them, not for the reviewer: first the answer to what was asked, or what works now that did not before, in one or two sentences; then only what they need with it (the main findings or numbers, which file to open, how to try it) and what you left out or could not check. Short Markdown is shown as such. Leave out the steps you took, ids, and that you handed it over. If the task comes back to you and you finish it again, write the whole result again, not only what changed."#;
 /// So that Captain and a leader plan with it, and never say it cannot be done.
 const PLAN_BROWSER: &str = r#"Workers have a browser of Captain’s own (`capi browser`): they can open a page, click, type and take screenshots, on localhost freely and on another site once the person allows it on a card. When a task changes a web page, make one criterion say what must be seen working in the browser."#;
 
@@ -112,7 +115,7 @@ pub fn role_prompt(
     let more: &[&str] = match role {
         AgentRole::Captain => &[CAPTAIN_VOICE, CAPTAIN_FORMAT, PLAN_BROWSER],
         AgentRole::Leader => &[PLAN_BROWSER],
-        AgentRole::Worker => &[WORKER_BROWSER],
+        AgentRole::Worker => &[WORKER_BROWSER, WORKER_RESULT],
         AgentRole::Verifier => &[],
     };
     std::iter::once(role_text)
@@ -137,6 +140,15 @@ mod tests {
         assert!(of(AgentRole::Captain).contains("your whole reply is only 👍"));
         assert!(of(AgentRole::Captain).contains("checkpoint notes carry it"));
         assert!(!of(AgentRole::Worker).contains('👍'));
+    }
+
+    #[test]
+    fn a_worker_ends_with_the_result_for_the_person() {
+        let of = |role, place| role_prompt(role, place, TaskLanguage::Other, None);
+        for place in [None, Some(Place::Plain)] {
+            assert!(of(AgentRole::Worker, place).contains("reads as the task’s result"));
+        }
+        assert!(!of(AgentRole::Verifier, None).contains("reads as the task’s result"));
     }
 
     #[test]
