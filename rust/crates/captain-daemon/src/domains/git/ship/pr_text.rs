@@ -12,6 +12,8 @@ use super::ShipTrees;
 use super::units::Base;
 use crate::domains::git::cmd::git;
 use crate::domains::git::worktrees::{branch_of, has_han};
+use crate::domains::plans::top_of;
+use crate::domains::subscriptions::pr_links::task_of_branch;
 use crate::run_control::short_id;
 
 /// Past this many the list says how many more there are.
@@ -152,8 +154,55 @@ impl ShipTrees {
             format!("refs/heads/{branch}"),
             format!("^{}", self.worktrees.branch_ref(repo_p, base).await),
         ];
-        found.extend(self.log(repo_p, &range, &out).await);
+        // Started from the unfinished work of another tree, it had that one's title (real Claude,
+        // 12/23, 3 of 3).
+        let others = self.earlier_trees(task, repo_p).await?;
+        let mut own = Vec::new();
+        if !others.is_empty() {
+            let range: Vec<String> = range.iter().cloned().chain(others).collect();
+            own = self.log(repo_p, &range, &out).await;
+        }
+        if own.is_empty() {
+            own = self.log(repo_p, &range, &out).await;
+        }
+        found.extend(own);
         Ok(found)
+    }
+
+    /// `^<branch>` for the work of trees that are older than that of `task` and not on the default
+    /// branch. A younger one may have started from this one's work, which stays this one's.
+    async fn earlier_trees(&self, task: &Task, repo_p: &Path) -> Result<Vec<String>, CaptainError> {
+        let default = self.worktrees.default_ref(repo_p).await;
+        let opts = self.worktrees.git_options(repo_p);
+        let args = [
+            "for-each-ref",
+            "--format=%(refname)",
+            "--no-merged",
+            &default,
+            "refs/heads/captain/",
+        ];
+        let open = Box::pin(git(repo_p, &args, &opts)).await;
+        if open.code != 0 {
+            return Ok(Vec::new());
+        }
+        self.store.query(|c| {
+            let nodes = c.task_nodes()?;
+            let top = |id: &str| {
+                let id = top_of(&nodes, nodes.get(id)?)?;
+                nodes.get(&id).map(|n| &n.task)
+            };
+            let Some(mine) = top(&task.id) else {
+                return Ok(Vec::new());
+            };
+            let older = |full: &&str| {
+                full.strip_prefix("refs/heads/")
+                    .and_then(task_of_branch)
+                    .and_then(top)
+                    .is_some_and(|t| (&t.created_at, &t.id) < (&mine.created_at, &mine.id))
+            };
+            let open = open.stdout.lines().filter(older);
+            Ok(open.map(|full| format!("^{full}")).collect())
+        })
     }
 
     /// The commits of `range` that none of `known` has; one of those may not exist.

@@ -316,7 +316,16 @@ fn own_words(text: &str) -> String {
         if line.trim_start().starts_with('>') {
             continue;
         }
+        // Code asks nothing either: a ternary, `a?.b`, a pattern.
+        let paired = line.matches('`').count() % 2 == 0;
+        let mut code = false;
         for ch in line.chars() {
+            if ch == '`' && paired {
+                code = !code;
+            }
+            if code {
+                continue;
+            }
             match ch {
                 '「' | '“' | '『' => depth += 1,
                 '」' | '”' | '』' => depth = depth.saturating_sub(1),
@@ -344,6 +353,19 @@ fn sentences(text: &str) -> impl Iterator<Item = &str> {
     cuts.into_iter().filter_map(move |(a, b)| text.get(a..b))
 }
 
+/// Not the one of an address: "`GET /bookings?status=cancelled` 会列出…, 目前没有需要你处理的事" became a
+/// red card (real Claude, 12/23).
+fn question_mark(text: &str) -> bool {
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        let inside = chars.peek().is_some_and(char::is_ascii_alphanumeric);
+        if ch == '？' || (ch == '?' && !inside) {
+            return true;
+        }
+    }
+    false
+}
+
 /// The last paragraph of a turn asks the person something: a question mark, or a request to
 /// decide, in the leader's own words.
 #[must_use]
@@ -351,7 +373,7 @@ pub fn asks_the_person(text: &str) -> bool {
     let trimmed = text.trim();
     let last = own_words(paragraphs(trimmed).last().copied().unwrap_or_default());
     let last = last.as_str();
-    if last.contains('?') || last.contains('？') {
+    if question_mark(last) {
         return true;
     }
     let now = ANNOUNCED
