@@ -113,6 +113,10 @@ impl ShipTrees {
                 }
                 Some(CatchUp::Conflicts(_, files)) => return Ok(Some(Problem::Conflicts(files))),
             }
+            // `tip` is what lands: a commit made from here on is not in it.
+            if self.late(task, repo, tip.trim(), base).await? {
+                return Ok(None);
+            }
             // Reopened while it waited or while the commands ran: it lands when it is done again.
             if self.current(task)?.intent != TaskIntent::Done {
                 tracing::info!(task = task.id, "not landed: the task is open again");
@@ -178,7 +182,7 @@ impl ShipTrees {
         Ok(false)
     }
 
-    fn current(&self, task: &Task) -> Result<Task, CaptainError> {
+    pub(super) fn current(&self, task: &Task) -> Result<Task, CaptainError> {
         Ok(self.store.query(|c| c.task_get(&task.id))?.task.task)
     }
 

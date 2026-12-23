@@ -1,6 +1,7 @@
 //! A worker reads its task once, at the start. When the task's done-when lines or brief change
 //! while it works, it is told: it went on by the old text and learned of the new one only from a
-//! failed check (exploratory test 12/23).
+//! failed check (exploratory test 12/23). `reworded-heard.json` says which changes were dealt with:
+//! the next daemon tells what this one did not get to (C17).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -8,11 +9,12 @@ use std::time::Duration;
 
 use captain_adapters::Origin;
 use captain_core::domains::runs::RunListParams;
-use captain_core::{Run, RunRole, RunState, TaskIntent};
+use captain_core::{Core, Run, RunRole, RunState, TaskIntent};
 use captain_protocol::CaptainError;
 use serde_json::Value;
 
 use super::Tasks;
+use crate::domains::heard::{agents_are_back, since};
 use crate::events::Committed;
 use crate::run_control::short_id;
 
@@ -28,6 +30,8 @@ pub(super) struct Change {
     at: String,
     done_when: bool,
     brief: bool,
+    /// Its events.
+    seqs: Vec<u64>,
 }
 
 /// Changes not told yet, by task, with how many came in.
@@ -43,9 +47,11 @@ impl Untold {
         let mut all = self.lock();
         let (sum, n) = all.entry(c.task.clone()).or_default();
         let (done_when, brief) = (sum.done_when || c.done_when, sum.brief || c.brief);
+        let seqs = [std::mem::take(&mut sum.seqs), c.seqs.clone()].concat();
         *sum = Change {
             done_when,
             brief,
+            seqs,
             ..c
         };
         *n += 1;
@@ -81,6 +87,7 @@ fn changes(batch: &Committed) -> Vec<Change> {
                 at: text(&e.json, "ts"),
                 done_when: after.get("acceptance").is_some(),
                 brief: after.get("brief").is_some(),
+                seqs: vec![e.seq],
             };
             (c.done_when || c.brief).then_some(c)
         })
@@ -90,25 +97,64 @@ fn changes(batch: &Committed) -> Vec<Change> {
 impl Tasks {
     /// Bus listener, under the store lock: only reads the batch.
     pub(super) fn on_reworded(self: &Arc<Self>, batch: &Committed) {
+        for c in changes(batch) {
+            for seq in &c.seqs {
+                self.reworded.begin(*seq);
+            }
+            self.tell_later(c);
+        }
+    }
+
+    /// Tells what the last daemon did not get to.
+    pub(super) fn catch_up_reworded(self: &Arc<Self>) -> Result<(), CaptainError> {
+        let head = self.store.query(Core::last_seq)?;
+        let missed = match self.reworded.before {
+            Some(mark) => changes(&since(&self.store, mark, "task")?),
+            // The first start with this mark: nobody knows what became of older ones.
+            None => Vec::new(),
+        };
+        for seq in missed.iter().flat_map(|c| &c.seqs) {
+            self.reworded.begin(*seq);
+        }
+        self.reworded.saved(u64::try_from(head).unwrap_or(0));
+        if missed.is_empty() {
+            return Ok(());
+        }
+        let me = Arc::clone(self);
+        tokio::spawn(async move {
+            if agents_are_back(&me.rt, &me.store).await {
+                for c in missed {
+                    me.tell_later(c);
+                }
+            }
+        });
+        Ok(())
+    }
+
+    fn tell_later(self: &Arc<Self>, c: Change) {
         let wait = self
             .rt
             .config
             .test_ms("CAPTAIN_TEST_COMMENT_BATCH_MS")
             .unwrap_or(DEFAULT_WAIT_MS);
-        for c in changes(batch) {
-            let task = c.task.clone();
-            let n = self.untold.add(c);
-            let me = Arc::clone(self);
-            tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(wait)).await;
-                let Some(c) = me.untold.take(&task, n) else {
-                    return;
-                };
-                if let Err(e) = me.tell_worker(&c).await {
-                    tracing::warn!(task, error = %e, "could not tell a worker its task changed");
+        let task = c.task.clone();
+        let n = self.untold.add(c);
+        let me = Arc::clone(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+            let Some(c) = me.untold.take(&task, n) else {
+                return;
+            };
+            if let Err(e) = me.tell_worker(&c).await {
+                tracing::warn!(task, error = %e, "could not tell a worker its task changed");
+            }
+            // While the daemon stops, the agent may not have got it: the next one tells it.
+            if !me.rt.shutdown.is_cancelled() {
+                for seq in &c.seqs {
+                    me.reworded.saved(*seq);
                 }
-            });
-        }
+            }
+        });
     }
 
     async fn tell_worker(&self, c: &Change) -> Result<(), CaptainError> {
@@ -143,13 +189,23 @@ impl Tasks {
                 limit: Some(50),
                 ..RunListParams::default()
             })?;
-            Ok(runs.items.into_iter().find(|r| {
+            let live = runs.items.iter().find(|r| {
                 r.role == RunRole::Worker
                     && r.trial_id.is_none()
                     && (r.state.is_live() || r.state == RunState::Queued)
-                    && r.created_at < c.at
-                    && c.actor != format!("run:{}", r.id)
-            }))
+            });
+            // A run that a restart carried on knows what the runs before it read and did.
+            let mut part = live;
+            let mut on_old_text = false;
+            while let Some(r) = part {
+                if c.actor == format!("run:{}", r.id) {
+                    return Ok(None);
+                }
+                on_old_text |= r.created_at < c.at;
+                let before = r.resumed_from.as_deref();
+                part = runs.items.iter().find(|o| Some(o.id.as_str()) == before);
+            }
+            Ok(live.filter(|_| on_old_text).cloned())
         })
     }
 }

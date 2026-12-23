@@ -395,6 +395,19 @@ fn a_diff_cut_in_its_first_line_does_not_say_nothing_changed(cx: &mut TestAppCon
     });
 }
 
+/// GitHub warns about these too: `evil` was shown as `live` with nothing said (12/23).
+#[gpui_kit::test]
+fn a_line_with_hidden_order_characters_is_pointed_out(cx: &mut TestAppContext) {
+    let mut d = diff("worktree", Some("src/a.rs"));
+    let (now, h) = open_live(cx, d.clone());
+    with(cx, h, |w, cx| w.click(("code-row", 0usize), cx));
+    with(cx, h, |w, _| assert!(w.try_find("code-flipped").is_none()));
+    d["patch"] = json!(PATCH.replace("+new", "+\u{202e}new"));
+    *now.borrow_mut() = d;
+    again(cx);
+    with(cx, h, |w, _| assert!(w.try_find("code-flipped").is_some()));
+}
+
 fn with_cut(d: &mut Value) {
     d["truncated"] = json!(true);
     d["patch"] = json!(PATCH.replace("+1,2 @@", "+1,900 @@") + "+hal");

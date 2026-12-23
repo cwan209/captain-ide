@@ -122,6 +122,11 @@ impl PlanPage {
             )
             .clone_into(&mut b.lines[0]);
         }
+        // While its writer is at work there is more to come.
+        let changed = !wait && !self.unread.changes.is_empty();
+        if changed {
+            b.lines[0] = self.unread_head();
+        }
         let asked = self.questions(cx);
         if asked > 0 && !checking {
             b.lines.insert(1, asked_line(asked, wait));
@@ -161,11 +166,16 @@ impl PlanPage {
                                 .child(head),
                         )
                         .children(lines.map(|l| div().text_sm().child(l.clone())))
+                        .children(changed.then(|| self.unread_list(cx)))
                         .children(
                             matches!(self.drafting, Draft::SendBack(_)).then(|| self.composer(cx)),
                         ),
                 )
-                .child(self.main_button(b.approve.clone(), wait, cx))
+                .child(if changed {
+                    self.seen_button(cx)
+                } else {
+                    self.main_button(b.approve.clone(), wait, cx)
+                })
                 .children((b.can_send_back && !approving).then(|| {
                     parts::secondary("plan-send-back", t!("要求修改", "Request changes"), cx)
                         .flex_none()

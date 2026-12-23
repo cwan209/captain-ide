@@ -9,7 +9,6 @@
 //! in its own origin's storage (§22.6).
 
 use std::collections::HashMap;
-use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -22,6 +21,7 @@ use subtle::ConstantTimeEq as _;
 use tokio_util::sync::CancellationToken;
 
 use crate::clock::{Clock, iso_from_ms};
+use crate::files::write_private_json;
 
 const CODE_TTL_MS: i64 = 60_000;
 const SESSION_TTL_MS: i64 = 30 * 24 * 3_600_000;
@@ -246,30 +246,11 @@ impl WebAuth {
         let file = StoredFile {
             sessions: inner.sessions.clone(),
         };
-        if let Err(e) = write_private(&self.path, &file) {
+        if let Err(e) = write_private_json(&self.path, &file) {
             // Sessions still work until the daemon restarts; only persistence is lost.
             tracing::warn!(error = %e, path = %self.path.display(), "could not save web sessions");
         }
     }
-}
-
-fn write_private(path: &std::path::Path, file: &StoredFile) -> std::io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
-    let tmp = PathBuf::from(tmp);
-    let mut body = serde_json::to_vec(file).map_err(std::io::Error::other)?;
-    body.push(b'\n');
-    {
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&tmp)?;
-        f.write_all(&body)?;
-    }
-    std::fs::rename(&tmp, path)
 }
 
 #[cfg(test)]

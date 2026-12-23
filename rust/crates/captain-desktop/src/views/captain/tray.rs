@@ -17,6 +17,9 @@ use crate::ui::tone::Tone;
 use crate::{t, tf};
 
 struct Item {
+    /// Its place among the images: the order they were given in, not the order the copies finish.
+    /// "The first picture" has to be the person's first one. 0 for those of an older message.
+    place: usize,
     image: Saved,
     thumbnail: PathBuf,
     /// Copied for this message, so taking it out deletes the copy. One that came back with a
@@ -25,8 +28,9 @@ struct Item {
 }
 
 impl Item {
-    fn new(image: Saved, fresh: bool) -> Self {
+    fn new(place: usize, image: Saved, fresh: bool) -> Self {
         Self {
+            place,
             thumbnail: attach::thumbnail(&image),
             image,
             fresh,
@@ -51,6 +55,8 @@ pub fn wake_mouse(e: &DragMoveEvent<ExternalPaths>, window: &mut Window, cx: &mu
 pub struct Tray {
     dir: PathBuf,
     items: Vec<Item>,
+    /// The place of the last image given.
+    last: usize,
     /// Copies on their way.
     saving: usize,
     notice: Option<String>,
@@ -71,6 +77,7 @@ impl Tray {
         Self {
             dir: attach::dir(&home),
             items: Vec::new(),
+            last: 0,
             saving: 0,
             notice: None,
             waits: false,
@@ -86,6 +93,8 @@ impl Tray {
         self.waits = false;
         for source in sources {
             self.saving += 1;
+            self.last += 1;
+            let place = self.last;
             let dir = self.dir.clone();
             let task = cx.background_spawn(async move { attach::save(&dir, source) });
             cx.spawn(async move |this, cx| {
@@ -93,11 +102,11 @@ impl Tray {
                 let _ = this.update(cx, |this, cx| {
                     this.saving -= 1;
                     match saved {
-                        Ok(image) => this.items.push(Item::new(image, true)),
-                        Err(e) => {
-                            this.notice = Some(e);
-                            this.waits = false;
+                        Ok(image) => {
+                            let at = this.items.partition_point(|i| i.place < place);
+                            this.items.insert(at, Item::new(place, image, true));
                         }
+                        Err(e) => this.refuse(e),
                     }
                     if this.saving == 0 && std::mem::take(&mut this.waits) {
                         this.notice = None;
@@ -108,6 +117,15 @@ impl Tray {
             .detach();
         }
         cx.notify();
+    }
+
+    /// Says why a file was not added, beside what is said of the others given with it.
+    fn refuse(&mut self, why: String) {
+        let waited = std::mem::take(&mut self.waits);
+        self.notice = match self.notice.take() {
+            Some(said) if !waited => Some(format!("{said}\n{why}")),
+            _ => Some(why),
+        };
     }
 
     /// Takes the paste when it holds an image; anything else goes into the box as text.
@@ -178,7 +196,7 @@ impl Tray {
     /// A message back in the box: its images return here, its words to the caller.
     pub fn put_back(&mut self, message: &str, cx: &mut Context<Self>) -> String {
         let (text, images) = attach::split(message, &self.dir);
-        let back = images.into_iter().map(|image| Item::new(image, false));
+        let back = images.into_iter().map(|image| Item::new(0, image, false));
         self.items.splice(0..0, back);
         cx.notify();
         text

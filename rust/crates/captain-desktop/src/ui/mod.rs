@@ -1,7 +1,7 @@
 //! Shared pieces every page uses: light or dark ([`appearance`]), Chinese or English
 //! ([`language`]), how large text is ([`text_size`]), colour meanings ([`tone`]), code and bullets in short texts ([`marks`]),
 //! code colours (`syntax`), things that move (`motion`), the
-//! mark of a state (`status_ring`), progress bars (`progress`), right-click menus ([`menu`]) and buttons, cards, rows and empty states (`parts`).
+//! mark of a state (`status_ring`), progress bars (`progress`), right-click menus ([`menu`]) and buttons, cards, rows and empty states (`parts`), the app's own small files ([`saved`]).
 
 pub mod appearance;
 pub mod bold;
@@ -34,6 +34,7 @@ pub mod parts;
 pub mod paths;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod progress;
+pub mod saved;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod status_ring;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]

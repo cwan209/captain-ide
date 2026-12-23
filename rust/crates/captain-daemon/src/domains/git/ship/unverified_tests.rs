@@ -7,12 +7,12 @@ use crate::testkit::{set_intent, sh_git};
 
 impl Setup {
     /// As a person does it: no check ran.
-    async fn done_by_hand(&self, t: &Task) {
+    pub(in crate::domains::git::ship) async fn done_by_hand(&self, t: &Task) {
         set_intent(&self.st, &t.id, TaskIntent::Done);
         self.ship.ship(&t.id).await.unwrap();
     }
 
-    fn open_cards(&self) -> Vec<Ask> {
+    pub(in crate::domains::git::ship) fn open_cards(&self) -> Vec<Ask> {
         let p = AskListParams {
             state: Some(AskState::Open),
             ..AskListParams::default()
@@ -21,7 +21,7 @@ impl Setup {
     }
 
     /// Answers the one open card and does what the daemon does on it.
-    async fn answer(&self, text: &str) {
+    pub(in crate::domains::git::ship) async fn answer(&self, text: &str) {
         let id = self.open_cards().pop().unwrap().id;
         let p = AnswerParams {
             id: id.clone(),

@@ -30,9 +30,7 @@ struct Kept {
 impl Global for Kept {}
 
 fn read(file: &Path) -> Vec<(String, String)> {
-    let text = std::fs::read_to_string(file).ok();
-    text.and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+    super::saved::read(file).unwrap_or_default()
 }
 
 /// Puts `text` last under `key`, or takes the key out.
@@ -63,7 +61,7 @@ fn change(key: &str, text: Option<String>, cx: &mut App) {
     if let Some(file) = draft::in_home(FILE, cx) {
         let mut all = read(&file);
         set(&mut all, key, text.clone());
-        draft::write(&file, &all);
+        super::saved::write(&file, &all);
     }
     set(words(cx), key, text);
 }

@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::saved;
+
 /// Percent of the normal size, smallest first.
 const STEPS: [u16; 6] = [80, 90, 100, 110, 125, 140];
 pub const NORMAL: u16 = 100;
@@ -23,9 +25,7 @@ pub fn path(captain_home: &Path) -> PathBuf {
 /// A missing or unreadable file, or a size the app does not offer, means the normal size.
 #[must_use]
 pub fn load(file: &Path) -> u16 {
-    std::fs::read_to_string(file)
-        .ok()
-        .and_then(|t| serde_json::from_str::<Saved>(&t).ok())
+    saved::read::<Saved>(file)
         .map(|s| s.percent)
         .filter(|p| STEPS.contains(p))
         .unwrap_or(NORMAL)
@@ -33,12 +33,7 @@ pub fn load(file: &Path) -> u16 {
 
 /// Best effort: a read-only home only costs the next start the choice.
 pub fn save(file: &Path, percent: u16) {
-    if let Ok(text) = serde_json::to_string(&Saved { percent }) {
-        let tmp = file.with_extension("json.tmp");
-        if std::fs::write(&tmp, text).is_ok() {
-            let _ = std::fs::rename(&tmp, file);
-        }
-    }
+    saved::write(file, &Saved { percent });
 }
 
 /// The next size up; the largest stays.

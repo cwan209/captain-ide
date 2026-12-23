@@ -17,7 +17,7 @@ use crate::testkit::{
 
 pub struct Setup {
     _dir: tempfile::TempDir,
-    rt: Arc<Runtime>,
+    pub rt: Arc<Runtime>,
     pub ws: PathBuf,
     pub home: PathBuf,
     pub st: Arc<Store>,
