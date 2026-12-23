@@ -184,8 +184,12 @@ impl Adapter for ClaudeCode {
         recall::input_state(log, text)
     }
 
-    fn message_state(&self, log: &str, text: &str, since: &str) -> crate::types::InputState {
-        recall::message_state(log, text, since)
+    fn message_states(
+        &self,
+        log: &str,
+        messages: &[(&str, &str)],
+    ) -> Vec<crate::types::InputState> {
+        recall::message_states(log, messages)
     }
 
     fn pulled_back(&self, log: &str) -> Vec<String> {

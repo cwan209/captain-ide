@@ -114,6 +114,17 @@ fn restore_steps(db: &str, backup: &str) -> String {
     )
 }
 
+/// The newest backup this build can open, for the steps above. A daily one does not say its schema.
+fn backup_for(dir: &Path, latest: i64) -> String {
+    list_backups(dir)
+        .iter()
+        .find(|b| b.schema_version.is_some_and(|v| v <= latest))
+        .map_or_else(
+            || format!("a backup this version made from \"{}\"", dir.display()),
+            |b| format!("\"{}\"", b.path.display()),
+        )
+}
+
 /// A missing or empty database beside backups of one is an accident (a cleanup tool, a half-done
 /// restore), not a new install. Started empty, the daemon shows no tasks and says nothing, and
 /// after a week its daily backups of the empty database have replaced every good one.
@@ -281,7 +292,7 @@ impl Core {
                         "upgrade captain, or restore a backup made by this version (everything after it is lost): {}",
                         restore_steps(
                             conn.path().unwrap_or("captain.db"),
-                            &format!("the backup from \"{}\"", dir.display())
+                            &backup_for(dir, latest)
                         )
                     )));
             }

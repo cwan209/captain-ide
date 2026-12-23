@@ -5,6 +5,7 @@
 //! A message Claude takes from its queue starts a turn that no hook announces, so its log says
 //! whether that turn is over. In doubt a message is given again: the agent has the conversation and sees that it did it.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -61,6 +62,22 @@ impl State {
                 self.unread.remove(run_id);
             }
         }
+    }
+}
+
+/// Whether the agent needs a message no more, by where its session log has it, else by what its
+/// hooks said. `idle`: the run read as idle, so a turn on this message is one nobody knows of. In
+/// any other state the run is resumed as cut off, and has the message in its conversation.
+fn dealt_with(s: &Sent, state: InputState, idle: bool) -> bool {
+    // Unannounced, its turn never began, or was cut off as it did.
+    if s.stage == Stage::Sending || !s.busy {
+        return false;
+    }
+    match state {
+        InputState::Unknown => s.stage == Stage::Used,
+        InputState::Queued => false,
+        InputState::Working { .. } => !idle,
+        InputState::Done => true,
     }
 }
 
@@ -217,11 +234,26 @@ impl Runs {
             tokio::time::sleep(TAKEN_LOG_LAG).await;
             let Ok(run) = me.get(&id) else { return };
             let (log, _) = me.log_tail(&run, None).await;
+            // Not under the lock: a long log takes a while to read, and everything about runs
+            // waits for that lock.
+            let Some(sent) = lock(&me.st).unread.get(&id).cloned() else {
+                return;
+            };
+            let reader = Arc::clone(&me);
+            let read = move || reader.states_of(&run, &log, &sent);
+            let Ok(states) = tokio::task::spawn_blocking(read).await else {
+                return;
+            };
             let mut st = lock(&me.st);
-            st.drop_sent(&id, |s| me.dealt_with(&run, &log, s, true));
+            st.drop_sent(&id, |s| {
+                let state = states.get(&s.message.msg_id);
+                state.is_some_and(|state| dealt_with(s, *state, true))
+            });
             // Behind another message in the queue: not read before a later turn's end.
             for s in st.unread.get_mut(&id).into_iter().flatten() {
-                if s.stage == Stage::Used && me.state_of(&run, &log, s) == InputState::Queued {
+                if s.stage == Stage::Used
+                    && states.get(&s.message.msg_id) == Some(&InputState::Queued)
+                {
                     s.stage = Stage::InQueue;
                 }
             }
@@ -229,26 +261,17 @@ impl Runs {
         });
     }
 
-    fn state_of(&self, run: &Run, log: &str, s: &Sent) -> InputState {
-        self.adapter(&run.adapter).map_or(InputState::Unknown, |a| {
-            a.message_state(log, &s.message.text, &s.at)
-        })
-    }
-
-    /// Whether the agent needs a message no more, by its session log, else by what its hooks said.
-    /// `idle`: the run read as idle, so a turn on this message is one nobody knows of. In any other
-    /// state the run is resumed as cut off, and has the message in its conversation.
-    fn dealt_with(&self, run: &Run, log: &str, s: &Sent, idle: bool) -> bool {
-        // Unannounced, its turn never began, or was cut off as it did.
-        if s.stage == Stage::Sending || !s.busy {
-            return false;
-        }
-        match self.state_of(run, log, s) {
-            InputState::Unknown => s.stage == Stage::Used,
-            InputState::Queued => false,
-            InputState::Working { .. } => !idle,
-            InputState::Done => true,
-        }
+    /// Where each of these messages is, by the agent's session log.
+    fn states_of(&self, run: &Run, log: &str, sent: &[Sent]) -> HashMap<String, InputState> {
+        let Ok(adapter) = self.adapter(&run.adapter) else {
+            return HashMap::new();
+        };
+        let of: Vec<(&str, &str)> = sent
+            .iter()
+            .map(|s| (s.message.text.as_str(), s.at.as_str()))
+            .collect();
+        let ids = sent.iter().map(|s| s.message.msg_id.clone());
+        ids.zip(adapter.message_states(log, &of)).collect()
     }
 
     /// What a run that ended had been given and not read, for the run started in its place.
@@ -284,10 +307,15 @@ impl Runs {
             return Vec::new();
         };
         let (log, _) = self.log_tail(run, None).await;
+        let states = self.states_of(run, &log, &kept.sent);
+        let state = |s: &Sent| {
+            let known = states.get(&s.message.msg_id);
+            known.copied().unwrap_or(InputState::Unknown)
+        };
         let left: Vec<Queued> = kept
             .sent
             .into_iter()
-            .filter(|s| !self.dealt_with(run, &log, s, idle))
+            .filter(|s| !dealt_with(s, state(s), idle))
             .map(|s| s.message)
             .chain(kept.queued)
             .collect();
