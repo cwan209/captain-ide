@@ -288,10 +288,24 @@ pub fn plist_program(plist: &str) -> Vec<String> {
         .collect()
 }
 
+/// From here on a Ctrl-C, a closed terminal or a TERM does not end this process. Between unloading
+/// the old daemon and loading the new one it would leave none running, and nothing starts it again.
+pub fn finish_despite_signals() -> std::io::Result<()> {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    let seen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    for signal in [SIGHUP, SIGINT, SIGTERM] {
+        signal_hook::flag::register(signal, seen.clone())?;
+    }
+    Ok(())
+}
+
 /// `launchctl` with its combined output.
 #[must_use]
 pub fn launchctl(args: &[&str]) -> (bool, String) {
-    match std::process::Command::new("launchctl").args(args).output() {
+    use std::os::unix::process::CommandExt as _;
+    // A process group of its own: the terminal sends Ctrl-C to everything in ours.
+    let mut launchctl = std::process::Command::new("launchctl");
+    match launchctl.args(args).process_group(0).output() {
         Ok(o) => (
             o.status.success(),
             format!(

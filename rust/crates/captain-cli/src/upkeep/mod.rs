@@ -172,6 +172,8 @@ pub fn daemon_verb(verb: &str, ctx: &mut Ctx<'_>, g: &GlobalOpts) -> Result<i32,
             // bootstrap nothing serves the socket, and an open Captain.app runs `capi daemon start`,
             // which loads this same (new) plist: [`launchd::bootstrap`] counts that as done once
             // the job runs a daemon other than the one booted out here.
+            launchd::finish_despite_signals()
+                .map_err(|e| CaptainError::new(ErrorCode::Internal, format!("signals: {e}")))?;
             let old_pid = launchd::job_pid(&launchd::launchctl(&["print", &target]).1);
             let _ = launchd::launchctl(&["bootout", &target]);
             let _ = launchd::wait_until_unloaded(&target, old_pid, 50, Duration::from_millis(100));
