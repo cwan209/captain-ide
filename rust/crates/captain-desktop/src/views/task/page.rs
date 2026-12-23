@@ -35,6 +35,7 @@ use super::talk::{self, Talk};
 use super::talk_view;
 use crate::app::nav::{self, Moved};
 use crate::app::routes::{Route, TaskTab};
+use crate::store::model::Data;
 use crate::store::{Changed, Store};
 use crate::t;
 use crate::term::input_box::{OnSend, TermInput};
@@ -286,8 +287,24 @@ impl TaskPage {
         self.opened.clone()
     }
 
+    /// The task may have been moved to another tree, or out of one: the page left for home when
+    /// the old one was archived (exploratory test 12/23).
+    fn follow_move(&mut self, data: &Data) {
+        if data.node(&self.opened).is_none() {
+            return;
+        }
+        let root = data.root_of(&self.opened);
+        if root == self.root {
+            return;
+        }
+        root.clone_into(&mut self.root);
+        self.tabs.tree = None;
+        self.tab = self.tab.on(self.is_main());
+    }
+
     fn data_changed(&mut self, cx: &mut Context<Self>) {
         let data = Rc::new(self.store.read(cx).data().clone());
+        self.follow_move(&data);
         // `task.tree` leaves archived and deleted trees out: a page left on one would be empty.
         let tree = data.node(&self.root).is_some();
         let here = tree && data.node(&self.opened).is_some();
@@ -510,11 +527,11 @@ impl TaskPage {
                 v.into_any_element()
             }
             TaskTab::Plan => {
-                let root = self.root.clone();
                 let v = self
                     .tabs
                     .plan
-                    .get_or_insert_with(|| cx.new(|cx| PlanPage::new(root, window, cx)))
+                    // By its task, not its tree: the page follows a task that is moved.
+                    .get_or_insert_with(|| cx.new(|cx| PlanPage::new(sel, window, cx)))
                     .clone();
                 let focus = v.read(cx).focus_handle();
                 self.take_keys(tab, focus, window, cx);
