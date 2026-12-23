@@ -251,6 +251,18 @@ describe.skipIf(!realDaemonAvailable())(
       expect((await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent).toBe('done');
     });
 
+    test('when its agent leaves a conflict as it is, the person hears', async () => {
+      const { w, task, merge, trouble } = await delivered('commit-once');
+      merge(`${task.id}.txt`);
+      await trouble({ mergeable: 'CONFLICTING' });
+      await until('the card', async () =>
+        (await openAsks(w)).some((a) => a.body.includes('its agent changed nothing')),
+      );
+      const [ask, ...more] = await openAsks(w);
+      expect(ask?.body).toContain(`it conflicts with main in ${task.id}.txt`);
+      expect(more).toEqual([]);
+    });
+
     // Exploratory HS74 (12/23): the check ran again as the agent handed over, which counted as
     // mended, and a failing re-run is no news: the PR stayed red without a word.
     test('CI its agent only ran again, and that fails again, is told to the person', async () => {

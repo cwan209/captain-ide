@@ -5,8 +5,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use captain_adapters::Origin;
 use captain_core::domains::tasks::{LogParams, TaskPatch, UpdateParams};
-use captain_core::{Run, RunListParams, RunRole, Task, TaskIntent};
+use captain_core::{Run, RunListParams, RunRole, RunState, Task, TaskIntent};
 use captain_protocol::CaptainError;
 
 use crate::run_control::{Resume, StartRunRequest};
@@ -99,6 +100,9 @@ impl SendBack<'_> {
             match rc.start_run(req, "system").await {
                 Ok(r) => return Ok(r),
                 Err(e) => {
+                    if let Some(r) = self.told(&task.id, role, note).await? {
+                        return Ok(r);
+                    }
                     tracing::warn!(task = task.id, run = prev.id, error = %e, "could not resume the agent; starting a fresh one");
                 }
             }
@@ -106,26 +110,46 @@ impl SendBack<'_> {
         let brief = self.store.query(|c| c.task_brief(&task.id))?.brief;
         let mut req = base;
         req.brief = format!("{brief}\n\n{note}");
-        rc.start_run(req, "system").await
+        match rc.start_run(req, "system").await {
+            Ok(r) => Ok(r),
+            Err(e) => self.told(&task.id, role, note).await?.ok_or(e),
+        }
+    }
+
+    /// The scheduler gives a reopened tree a leader too, and can be first: that one did not know
+    /// why the task was open, and the person got a card (exploratory LD52, 12/23). It is told here.
+    async fn told(
+        &self,
+        task_id: &str,
+        role: RunRole,
+        note: &str,
+    ) -> Result<Option<Run>, CaptainError> {
+        // One still waiting for its turn to start gets it with its first message.
+        let there = |r: &Run| r.state.is_live() || r.state == RunState::Queued;
+        let Some(run) = self.newest(task_id, role)?.filter(there) else {
+            return Ok(None);
+        };
+        let rc = self.rt.run_control();
+        rc.send_to_run(&run.id, note, Origin::System).await?;
+        Ok(Some(run))
+    }
+
+    fn newest(&self, task_id: &str, role: RunRole) -> Result<Option<Run>, CaptainError> {
+        let list = RunListParams {
+            task_id: Some(task_id.to_owned()),
+            limit: Some(50),
+            ..RunListParams::default()
+        };
+        let runs = self.store.query(|c| c.run_list(&list))?.items;
+        Ok(runs
+            .into_iter()
+            .find(|r| r.role == role && r.trial_id.is_none()))
     }
 
     /// The task's newest run of `role`, once it has stopped: finished tasks stop it when the task
     /// becomes done, the same moment the merge is tried, and a session can't be reopened while live.
     async fn stopped(&self, task_id: &str, role: RunRole) -> Result<Option<Run>, CaptainError> {
-        let newest = || -> Result<Option<Run>, CaptainError> {
-            Ok(self
-                .store
-                .query(|c| {
-                    c.run_list(&RunListParams {
-                        task_id: Some(task_id.to_owned()),
-                        limit: Some(50),
-                        ..RunListParams::default()
-                    })
-                })?
-                .items
-                .into_iter()
-                .find(|r| r.role == role && r.trial_id.is_none()))
-        };
+        let newest = || self.newest(task_id, role);
         let end = tokio::time::Instant::now() + self.stop_wait;
         let mut run = newest()?;
         while run.as_ref().is_some_and(|r| r.state.is_live()) && tokio::time::Instant::now() < end {
@@ -141,4 +165,33 @@ pub(crate) fn logged(store: &Store, task_id: &str) -> Result<Vec<String>, Captai
     let past = store.query(|c| c.task_past(task_id))?;
     let logged = past.into_iter().filter(|i| i.kind == "task.logged");
     Ok(logged.map(|i| i.text).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::testkit::{FakeRuns, RunCall, create, live_run, runtime_with, store};
+
+    #[tokio::test]
+    async fn a_leader_the_scheduler_started_first_is_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = runtime_with(dir.path(), &[]);
+        let st = store(&rt);
+        let runs = FakeRuns::new(&st);
+        rt.plug_run_control(Arc::clone(&runs) as _).unwrap();
+        let tree = create(&st, json!({"title": "tree"}));
+        create(&st, json!({"title": "kid", "parentId": tree.id}));
+        let leader = live_run(&st, Some(&tree.id), RunRole::Leader);
+        let back = SendBack {
+            rt: &rt,
+            store: &st,
+            stop_wait: Duration::ZERO,
+        };
+        let run = back.again(&tree, "it conflicts with main").await.unwrap();
+        assert_eq!(run.id, leader.id);
+        let told = RunCall::Send(leader.id, "it conflicts with main".into());
+        assert_eq!(runs.calls().last(), Some(&told));
+    }
 }
