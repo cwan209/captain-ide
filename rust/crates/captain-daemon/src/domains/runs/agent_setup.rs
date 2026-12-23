@@ -37,8 +37,9 @@ struct AgentsSection {
     worker_limits: Option<WorkerLimits>,
 }
 
-/// `agents.workerLimits`: what holds a worker's commands. Other roles, trial variants and sessions
-/// about a finished task keep their sandbox whatever it says.
+/// `agents.workerLimits`: what holds a worker's commands, and a verifier's
+/// ([`AgentConfig::loosens_verifier`]). Other roles, trial variants and sessions about a finished
+/// task keep their sandbox whatever it says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WorkerLimits {
@@ -170,6 +171,13 @@ impl AgentConfig {
             WorkerLimits::Auto => Some(Confine::Nothing),
             WorkerLimits::Sandbox => None,
         }
+    }
+
+    /// Whether a verifier with `policy` gets the `personal` sandbox. For `auto` too: it never needs
+    /// the person's own files or terminals, so it is never left without any.
+    #[must_use]
+    pub fn loosens_verifier(&self, policy: &RunPolicy) -> bool {
+        self.worker_confine(policy).is_some()
     }
 
     fn checked(&mut self, m: McpSection) -> Option<McpSection> {

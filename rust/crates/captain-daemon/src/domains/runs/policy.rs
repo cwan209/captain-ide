@@ -208,6 +208,19 @@ pub fn without_worker_limits(policy: RunPolicy, confine: Confine) -> RunPolicy {
     p
 }
 
+/// A verifier in the workers' looser sandbox: it can fill build caches and fetch dependencies. It
+/// keeps every refused command and stays without the edit tools and a way out, so what it cannot
+/// do fails instead of asking the person.
+#[must_use]
+pub fn with_looser_verifier(policy: RunPolicy) -> RunPolicy {
+    let mut p = policy;
+    if let Some(allow) = p.allow_rules.as_mut() {
+        allow.retain(|r| r != "Bash");
+    }
+    p.confine = Some(Confine::Personal);
+    p
+}
+
 /// A session that answers about a finished task (`service/follow_up.rs`): the leader's lock for
 /// either role. Applied after `agent_setup`, so `agents.permissionMode: auto` does not reopen
 /// it: what no rule allows is refused, not judged. The person's MCP tools are lookups only.
@@ -320,6 +333,16 @@ mod tests {
             with_role_rules(RunRole::Captain, None),
             RunPolicy::default()
         );
+    }
+
+    #[test]
+    fn a_looser_verifier_still_changes_nothing_and_never_asks() {
+        let before = with_role_rules(RunRole::Verifier, None);
+        let p = with_looser_verifier(before.clone());
+        assert_eq!(p.confine, Some(Confine::Personal));
+        assert_eq!(p.sandbox_escape, Some(false));
+        assert_eq!(p.deny_rules, before.deny_rules);
+        assert_eq!(p.allow_rules, Some(owned(&["Read", "Grep", "Glob"])));
     }
 
     #[test]

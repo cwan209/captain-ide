@@ -286,9 +286,12 @@ pub fn personal_files(s: &SandboxSpec) -> Vec<String> {
         .collect()
 }
 
+/// The person's terminals, as a path pattern of Claude's sandbox on macOS.
+const TTYS: &str = "/dev/ttys*";
+
 /// [`Confine::Personal`]: the same sandbox turned round, everything open but a short list.
 fn personal_sandbox(s: &SandboxSpec, mut deny_read: Vec<String>) -> Value {
-    let deny_write: Vec<String> = CAPTAIN_HOME_ENTRIES
+    let mut deny_write: Vec<String> = CAPTAIN_HOME_ENTRIES
         .iter()
         .map(|e| join(&s.captain_home, &[e]))
         // Closing a file in a folder that does not exist closes the whole folder: without a
@@ -300,12 +303,19 @@ fn personal_sandbox(s: &SandboxSpec, mut deny_read: Vec<String>) -> Value {
         )
         .collect();
     deny_read.extend(HOME_READ_DENY.iter().map(|e| join(&s.user_home, &[e])));
+    let may_ask = s.allow_escape != Some(false);
+    if !may_ask {
+        // A verifier runs a task's code with nobody asked: like the daemon's own verify commands
+        // ([`OTHER_TTYS`]) it reaches no terminal of the person's.
+        deny_read.push(TTYS.to_owned());
+        deny_write.push(TTYS.to_owned());
+    }
     let allow_read = SSH_READ_ALLOW.map(|f| join(&s.user_home, &[".ssh", f]));
     json!({
         "enabled": true,
         "autoAllowBashIfSandboxed": true,
-        // A step that must touch one of these asks the person, as before.
-        "allowUnsandboxedCommands": true,
+        // A step of a worker's that must touch one of these asks the person, as before.
+        "allowUnsandboxedCommands": may_ask,
         // Without it nothing written in Go (`go`, `gh`) can check a certificate on macOS.
         "enableWeakerNetworkIsolation": true,
         // The sandbox hides other processes, so a worker could not stop a server it had started.

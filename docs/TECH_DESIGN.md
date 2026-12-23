@@ -2305,7 +2305,9 @@ Agent 相关的两项（12/15，Luke 定，`daemon/src/agentConfig.ts`）：
   - `sandbox`：12/23 之前的限制。没有 `permissionMode: "auto"`、或 `agents` 读不出来时也是它。
   - 前两种都保留和"活怎么落地"有关的规则（`LANDING_BASH`、`STAY_ON_TASK_BRANCH`：不合并 PR、不推默认分支、不换分支、不动
     daemon）和 `--keep-out`；都开 `denyInsteadOfPrompting`：连拦 3 次后只由 hook 问人，卡片不过期（否则终端里 2 分钟后自动拒绝，
-    卡片还开着，点了没用）。verifier、leader、Captain、trial 变体、follow-up 会话和 daemon 的 verify 命令沙箱照旧（§22.2）。
+    卡片还开着，点了没用）。leader、Captain、trial 变体、follow-up 会话和 daemon 的 verify 命令沙箱照旧（§22.2）。
+  - verifier 跟着这个开关走：`personal` 和 `auto` 时都用 `personal` 的沙箱（能写构建缓存、能下载依赖），`sandbox` 时照旧。它仍然
+    没有 Edit/Write，危险命令全部照拒，不能申请离开沙箱，也碰不到用户的其他终端（`/dev/ttys*`）；动了工作目录，结论作废。
 - `mcp.servers` + `mcp.roles`：按角色给 agent 配 MCP server（Claude 的 `mcpServers` 格式），每个 run 写一份 0600 的
   `runs/<id>/mcp.json` 用 `--mcp-config` 传入，工具免审批。密钥只写引用 `{{secret:name}}`，内容在
   `~/.captain/secrets/name`，每次 spawn 时读；沙箱和 Read/Edit 规则都挡住这个目录和 run 的 mcp.json。只读靠 token 的
@@ -3120,7 +3122,7 @@ capi trial stats --size M --since 30d --json   # 历史汇总：按 模型 × ef
 
 实测结果见 `docs/spikes/M2-sandbox.md`（2026-12-15，Claude Code 2.1.347）。
 
-- 12/23 起普通 worker 默认只有一个很松的沙箱，见 §15 的 `agents.workerLimits`；下面说的是其他角色，和 `"sandbox"` 时的 worker。
+- 12/23 起普通 worker 和 verifier 默认只有一个很松的沙箱，见 §15 的 `agents.workerLimits`；下面说的是其他角色，和 `"sandbox"` 时的它们。
 - 用 Claude Code 自带的沙箱（macOS 上基于 Seatbelt），通过每个 run 的 settings 打开。"沙箱外重试"保留
   （`allowUnsandboxedCommands: true`），但重试是一次权限请求，经 PermissionRequest hook 进 Needs you，由 Luke 决定；
   原先关掉它会让越界命令直接 EPERM、悄悄失败（Luke 12/16：越界的要问，不能静默拒）。

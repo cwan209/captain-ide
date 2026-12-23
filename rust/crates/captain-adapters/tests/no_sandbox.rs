@@ -121,3 +121,22 @@ fn only_personal_files_are_closed_to_a_worker_with_a_loose_sandbox() {
     // A step that must touch them asks the person.
     assert_eq!(bash_hooks(&s), 1);
 }
+
+#[test]
+fn a_verifier_in_the_loose_sandbox_reaches_no_terminal_and_cannot_leave_it() {
+    let mut spec = worker_spec();
+    spec.policy.confine = Some(Confine::Personal);
+    let worker = settings(&ClaudeCode::new().plan(&spec).unwrap());
+    spec.policy.sandbox_escape = Some(false);
+    let verifier = settings(&ClaudeCode::new().plan(&spec).unwrap());
+    let ttys = json!("/dev/ttys*");
+    for list in ["denyRead", "denyWrite"] {
+        let closed = |s: &Value| {
+            let list = s["sandbox"]["filesystem"][list].as_array().unwrap();
+            list.contains(&ttys)
+        };
+        assert!(closed(&verifier) && !closed(&worker), "{list}");
+    }
+    assert_eq!(verifier["sandbox"]["allowUnsandboxedCommands"], false);
+    assert_eq!(worker["sandbox"]["allowUnsandboxedCommands"], true);
+}
