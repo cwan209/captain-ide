@@ -4,6 +4,7 @@
 pub mod attach;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod avatar;
+mod card_quote;
 pub mod chat;
 mod commands;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
