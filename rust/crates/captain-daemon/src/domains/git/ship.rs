@@ -37,6 +37,7 @@ use units::Base;
 pub(crate) use unverified::UNVERIFIED_MARK;
 
 pub(super) mod again;
+mod arrived;
 mod borrowed;
 mod cards;
 mod gh_read;
@@ -510,8 +511,7 @@ impl ShipTrees {
             me.keep_news(&news);
             // All of them first: shipping one can take minutes, and the others wait for it.
             for id in &done {
-                // An error counts too: a stopping daemon can't read its store any more.
-                if !matches!(me.finished_tree(id), Ok(None)) {
+                if me.has_to_go(id) {
                     me.begun(id);
                 }
             }
@@ -539,6 +539,9 @@ impl ShipTrees {
                 }
                 if let Err(e) = me.ship(&id).await {
                     tracing::error!(task = id, error = %e, "shipping a finished tree failed");
+                }
+                if let Err(e) = me.arrived(&id).await {
+                    tracing::error!(task = id, error = %e, "work that came after its tree was done stays unsaid");
                 }
                 if let Err(e) = me.kept_conflict(&id).await {
                     tracing::error!(task = id, error = %e, "nobody mends a finished task's PR");
