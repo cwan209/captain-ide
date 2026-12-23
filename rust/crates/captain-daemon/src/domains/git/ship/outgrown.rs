@@ -335,7 +335,7 @@ impl ShipTrees {
                 o.url()
             ),
             &[],
-            Some(AskReason::PrNeedsYou),
+            AskReason::PrNeedsYou,
         )
     }
 }

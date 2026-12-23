@@ -4,6 +4,7 @@
 //! it (`offline.rs`): a checkout can be clean for a moment while the person still works in it.
 
 use captain_core::{Ask, AskKind};
+use captain_protocol::AskReason;
 use serde_json::Value;
 
 use super::ShipTrees;
@@ -15,11 +16,25 @@ use crate::events::{Committed, PublishedEvent};
 /// these words.
 pub(super) const RETRY: &str = "Try again";
 
+/// Whether `ship.rs` raised the card; by its text when it is from before cards had a reason.
+fn is_ours(ask: &Ask) -> bool {
+    [
+        AskReason::WorkNotDelivered,
+        AskReason::WorkOffered,
+        AskReason::SubmoduleNotPushed,
+        AskReason::PrNeedsYou,
+    ]
+    .iter()
+    .any(|r| ask.is_for(*r))
+        || (ask.reason.is_none()
+            && (ask.body.contains(CARD_MARK) || ask.body.contains(UNVERIFIED_MARK)))
+}
+
 /// Not by the card's options: cards of daemons before this one had none.
 fn asks_again(ask: &Ask) -> bool {
     ask.kind == AskKind::Event
         && ask.author == "system"
-        && (ask.body.contains(CARD_MARK) || ask.body.contains(UNVERIFIED_MARK))
+        && is_ours(ask)
         && (ask.answer.as_deref().map(str::trim) == Some(RETRY) || says_deliver(ask))
 }
 
