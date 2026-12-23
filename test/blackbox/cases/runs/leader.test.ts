@@ -284,7 +284,9 @@ describe.skipIf(!realDaemonAvailable())('leader', { timeout: 120_000 }, () => {
     }>`task new ${'Cache layer'} --phase draft --brief ${'ship'} --acceptance ${'shipped'}`;
     await w.capJson`task new ${'Pick a store'} --parent ${root.id} --brief ${'choose'} --acceptance ${'chosen'}`;
     await w.capJson`plan approve ${root.id} --expect-version 0`;
-    const { run: mine } = await w.capJson<{ run: Run }>`run start ${root.id} --role leader`;
+    // No --role: a worker here would do the whole tree's work itself.
+    const { run: mine } = await w.capJson<{ run: Run }>`run start ${root.id}`;
+    expect(mine.role).toBe('leader');
 
     await until(
       'the root to be done',
