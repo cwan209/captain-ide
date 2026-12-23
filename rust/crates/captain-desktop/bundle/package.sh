@@ -5,10 +5,14 @@
 # it, not only the linker's one on the binary. No Developer ID: install.sh downloads with curl, which
 # sets no quarantine flag, so Gatekeeper does not ask (DESKTOP-PLAN §G3).
 #
-#   sh package.sh --bin <captain-desktop> --out <dir> --hash <build hash> [--version vX.Y.Z]
+#   sh package.sh --bin <captain-desktop> --out <dir> --hash <build hash> [--version vX.Y.Z] [--test-app]
 #
 # Writes <dir>/Captain.app. The build hash goes into Info.plist (CaptainBuildHash), so `capi doctor`
 # can tell whether the app matches the installed daemon.
+#
+# --test-app: a build that is started for a test on a Mac where someone uses Captain. macOS keeps
+# privacy permissions, login items and settings per bundle identifier, so with the real one a "yes" or
+# "no" to the test app would count for that person's own Captain. It is called "Captain Test".
 
 set -eu
 
@@ -17,12 +21,15 @@ bin=""
 out=""
 hash=""
 version=""
+bundle_id=dev.captain.desktop
+name=Captain
 while [ $# -gt 0 ]; do
   case "$1" in
     --bin) bin="${2:?--bin needs a file}"; shift 2 ;;
     --out) out="${2:?--out needs a directory}"; shift 2 ;;
     --hash) hash="${2:?--hash needs a value}"; shift 2 ;;
     --version) version="${2:?--version needs a tag}"; shift 2 ;;
+    --test-app) bundle_id=dev.captain.desktop.test; name="Captain Test"; shift ;;
     *) echo "package.sh: unknown option $1" >&2; exit 2 ;;
   esac
 done
@@ -40,7 +47,8 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin" "$app/Contents/MacOS/captain-desktop"
 chmod 755 "$app/Contents/MacOS/captain-desktop"
-sed -e "s/@VERSION@/$short/g" -e "s/@BUILD_HASH@/$hash/g" "$here/Info.plist.in" >"$app/Contents/Info.plist"
+sed -e "s/@VERSION@/$short/g" -e "s/@BUILD_HASH@/$hash/g" -e "s/@BUNDLE_ID@/$bundle_id/g" \
+  -e "s/@NAME@/$name/g" "$here/Info.plist.in" >"$app/Contents/Info.plist"
 printf 'APPL????' >"$app/Contents/PkgInfo"
 plutil -lint "$app/Contents/Info.plist" >/dev/null
 

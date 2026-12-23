@@ -186,7 +186,8 @@ async function buildTarball(): Promise<{ tarball: string; pubkey: string; out: s
   const dir = join(R().side, 'build');
   mkdirSync(dir, { recursive: true });
   // Captain.app takes a release GPUI build; only the desktop journey looks at it.
-  const desktop = !tier.desktop ? ['--no-desktop'] : [];
+  // The Mac it runs on has its owner's Captain: a test build has its own bundle identifier.
+  const desktop = [tier.desktop ? '--test-app' : '--no-desktop'];
   const r = await run(
     process.execPath,
     [join(REPO_ROOT, 'scripts/release/build-rust.ts'), '--out', dir, ...desktop],
