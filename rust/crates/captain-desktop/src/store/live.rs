@@ -130,7 +130,7 @@ impl Live {
 fn run(env: &Env, tx: &async_channel::Sender<Data>, shared: &Shared) {
     let mut data = Data::default();
     let mut failures = 0;
-    let mut tried_start = false;
+    let mut started: Option<Instant> = None;
     // Kept on screen while still offline: the next retry's ENOENT would otherwise hide it.
     let mut start_failed: Option<String> = None;
     loop {
@@ -147,8 +147,8 @@ fn run(env: &Env, tx: &async_channel::Sender<Data>, shared: &Shared) {
                     || e.body.message.clone(),
                     |why| tf!("{why}（{}）", "{why} ({})", e.body.message),
                 );
-                if !tried_start && super::start::should_start(env, &e) {
-                    tried_start = true;
+                if super::start::should_start(env, &e) && super::start::is_due(env, started) {
+                    started = Some(Instant::now());
                     message = match super::start::start_daemon(env) {
                         Ok(()) => t!("正在启动 Captain 后台…", "Starting captaind…").to_owned(),
                         Err(why) => {
