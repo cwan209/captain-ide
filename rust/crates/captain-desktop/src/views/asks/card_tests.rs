@@ -610,6 +610,21 @@ fn two_cards_go_somewhere_other_than_the_task() {
     assert_eq!(send.call.method, "ask.dismiss");
 }
 
+/// Its leader was gone, and the card still said to tell it (exploratory P62a, 12/23).
+#[test]
+fn a_main_task_whose_check_failed_can_be_checked_again_from_its_card() {
+    let body = "Nothing is moving \"X\" (t_1): its check did not pass, and nobody took it up. The check said: No test\nHave what is missing done, then verify it again (`capi task verify t_1`).";
+    let mut a = ask("a_1", Some("t_1"), "stuck", body);
+    let shown = |a: &Ask| {
+        let d = data(vec![a.clone()]);
+        labels(&cards(&d)[0])
+    };
+    a.run_id = None;
+    assert_eq!(shown(&a), "重新验收 · 打开任务 · 告诉 Captain… · 不处理");
+    a.run_id = Some("r_1".into());
+    assert_eq!(shown(&a), "给它留话 · 重新验收 · 打开任务 · 不处理");
+}
+
 /// Real app, 12/23: headed "Verification failed", with a button to take the result.
 #[test]
 fn unread_work_is_not_called_failed_and_cannot_be_accepted() {
