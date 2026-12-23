@@ -47,6 +47,7 @@ mod pr_text;
 #[cfg(test)]
 mod pr_text_tests;
 mod retry;
+mod reverted;
 mod rewritten;
 mod skipped_hook;
 mod stack;

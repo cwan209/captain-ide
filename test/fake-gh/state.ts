@@ -24,6 +24,8 @@ export const FakePrSchema = z.object({
   author: z.string().optional(),
   state: z.enum(['OPEN', 'MERGED', 'CLOSED']).default('OPEN'),
   headSha: z.string().default('0000000aaaa'),
+  /** What merging it made on the base. */
+  mergeSha: z.string().nullable().default(null),
   headRef: z.string().default('feature'),
   baseRef: z.string().default('main'),
   draft: z.boolean().default(false),

@@ -64,20 +64,7 @@ impl Worktrees {
         unit: &Task,
         left: &str,
     ) -> Result<Restacked, CaptainError> {
-        let default = self.default_branch(repo).await;
-        let onto = format!("refs/remotes/origin/{default}");
-        let opts = GitOptions {
-            network: true,
-            ..self.git_options(repo)
-        };
-        let spec = format!("+refs/heads/{default}:{onto}");
-        let fetched = Box::pin(git(repo, &["fetch", "--quiet", "origin", &spec], &opts)).await;
-        if fetched.code != 0 {
-            return Err(super::internal(format!(
-                "could not fetch {default} from origin: {}",
-                fetched.stderr.trim()
-            )));
-        }
+        let (default, onto) = self.fetch_default(repo).await?;
         let branch = branch_of(&unit.id);
         let full = format!("refs/heads/{branch}");
         if self.is_ancestor(repo, &onto, &full).await {
@@ -100,6 +87,55 @@ impl Worktrees {
             Err(files) => return Ok(Restacked::Conflicts(files)),
         };
         self.advance(repo, unit, &full, &old, &new).await
+    }
+
+    /// The same for a branch whose merged work was taken out of the default branch again: compared
+    /// from `start`, where the work began, neither the merge nor its revert is a change.
+    pub async fn follow_reverted(
+        &self,
+        repo: &Path,
+        unit: &Task,
+        start: &str,
+    ) -> Result<Restacked, CaptainError> {
+        let (default, onto) = self.fetch_default(repo).await?;
+        let full = format!("refs/heads/{}", branch_of(&unit.id));
+        if self.is_ancestor(repo, &onto, &full).await {
+            return Ok(Restacked::Done);
+        }
+        let old = self.g(repo, &["rev-parse", &full]).await?;
+        let message = format!("Merge {default}");
+        match self
+            .merged_commit(repo, &old, &onto, Some(start), &message)
+            .await?
+        {
+            Ok(new) => self.advance(repo, unit, &full, &old, &new).await,
+            Err(files) => Ok(Restacked::Conflicts(files)),
+        }
+    }
+
+    /// The default branch and its ref for origin's copy, as origin has it now.
+    pub async fn fetch_default(&self, repo: &Path) -> Result<(String, String), CaptainError> {
+        let default = self.default_branch(repo).await;
+        let onto = self.fetch_branch(repo, &default).await?;
+        Ok((default, onto))
+    }
+
+    /// The ref for origin's copy of `branch`, as origin has it now.
+    pub async fn fetch_branch(&self, repo: &Path, branch: &str) -> Result<String, CaptainError> {
+        let onto = format!("refs/remotes/origin/{branch}");
+        let opts = GitOptions {
+            network: true,
+            ..self.git_options(repo)
+        };
+        let spec = format!("+refs/heads/{branch}:{onto}");
+        let fetched = Box::pin(git(repo, &["fetch", "--quiet", "origin", &spec], &opts)).await;
+        if fetched.code != 0 {
+            return Err(super::internal(format!(
+                "could not fetch {branch} from origin: {}",
+                fetched.stderr.trim()
+            )));
+        }
+        Ok(onto)
     }
 
     /// Brings in the commits somebody pushed to `unit`'s own branch on origin.
@@ -151,12 +187,17 @@ impl Worktrees {
         let range = format!("{old}..{theirs}");
         let count = self.g(repo, &["rev-list", "--count", &range]).await?;
         let message = format!("Merge origin/{branch}");
-        let new = match self
-            .merged_commit(repo, &old, &theirs, None, &message)
-            .await?
-        {
-            Ok(sha) => sha,
-            Err(files) => return Ok(Theirs::Conflicts(files)),
+        // With nothing new here a merge commit would only start the PR's CI again.
+        let new = if self.is_ancestor(repo, &old, &theirs).await {
+            self.g(repo, &["rev-parse", &theirs]).await?
+        } else {
+            match self
+                .merged_commit(repo, &old, &theirs, None, &message)
+                .await?
+            {
+                Ok(sha) => sha,
+                Err(files) => return Ok(Theirs::Conflicts(files)),
+            }
         };
         Ok(match self.advance(repo, unit, &full, &old, &new).await? {
             Restacked::Busy(why) => Theirs::Busy(why),

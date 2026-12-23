@@ -142,6 +142,7 @@ function pr(
         state: p.state,
         headRefOid: p.headSha,
         baseRefName: p.baseRef,
+        mergeCommit: p.mergeSha === null ? null : { oid: p.mergeSha },
         isCrossRepository: false,
       }))
       .map((p) => Object.fromEntries(Object.entries(p).filter(([k]) => fields.includes(k))));
