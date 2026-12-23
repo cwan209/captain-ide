@@ -2,7 +2,12 @@
 //! navigator, so a page calls `nav::go(Route::…, cx)` and `nav::store(cx)` without being handed
 //! them. Home is ⌘0 everywhere; ⌘[ / ⌘] go back and forward.
 
-use gpui_kit::{App, AppContext as _, Context, Entity, EventEmitter, Global, KeyBinding, actions};
+use std::rc::Rc;
+
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::{
+    Action, App, AppContext as _, Context, Entity, EventEmitter, Global, KeyBinding, actions,
+};
 
 use super::routes::{History, Route};
 use crate::store::Store;
@@ -111,12 +116,11 @@ pub fn install(build: impl FnOnce(&mut Context<Store>) -> Store, cx: &mut App) -
     };
     cx.set_global(shell.clone());
     // App-level, so they work whatever has focus (or nothing does).
-    let nav = shell.nav.clone();
-    cx.on_action(move |_: &GoHome, cx| nav.update(cx, |n, cx| n.go(Route::Home, cx)));
-    let nav = shell.nav.clone();
-    cx.on_action(move |_: &GoBack, cx| nav.update(cx, Nav::back));
-    let nav = shell.nav.clone();
-    cx.on_action(move |_: &GoForward, cx| nav.update(cx, Nav::forward));
+    on_page_key(cx, |_: &GoHome, cx| go(Route::Home, cx));
+    on_page_key(cx, |_: &GoBack, cx| navigator(cx).update(cx, Nav::back));
+    on_page_key(cx, |_: &GoForward, cx| {
+        navigator(cx).update(cx, Nav::forward)
+    });
     cx.bind_keys([
         KeyBinding::new(KEYS[0], GoHome, None),
         KeyBinding::new(KEYS[1], GoBack, None),
@@ -125,6 +129,26 @@ pub fn install(build: impl FnOnce(&mut Context<Store>) -> Store, cx: &mut App) -
     super::tab_keys::install(cx);
     super::task_keys::install(cx);
     shell
+}
+
+/// Handles a key or menu item that changes the page. It does nothing while a dialog waits for an
+/// answer: ⌘N put the new task's page behind the dialog and the cursor in its box, so what was
+/// typed went there and Escape no longer closed the dialog (exploration, 12/23).
+pub fn on_page_key<A: Action + Clone>(cx: &mut App, f: impl Fn(&A, &mut App) + 'static) {
+    let f = Rc::new(f);
+    cx.on_action(move |a: &A, cx| {
+        let (a, f) = (a.clone(), Rc::clone(&f));
+        let front = cx.active_window().or_else(|| cx.windows().first().copied());
+        // Deferred: the key that fired this is still being handled inside that window.
+        cx.defer(move |cx| {
+            let asked = front
+                .and_then(|w| w.update(cx, |_, w, cx| w.has_active_dialog(cx)).ok())
+                .unwrap_or(false);
+            if !asked {
+                f(&a, cx);
+            }
+        });
+    });
 }
 
 /// The app's store. Panics only if [`install`] never ran, which every entry point does first.
