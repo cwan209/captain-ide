@@ -14,6 +14,7 @@ use super::model::{Item, Shown, list_call, list_items, search_items, shown};
 use crate::app::nav::{self, Moved};
 use crate::app::routes::Route;
 use crate::app::strip;
+use crate::ui::meant::as_meant;
 use crate::ui::typing::sends;
 use crate::views::Call;
 use crate::views::library::view as library;
@@ -218,7 +219,7 @@ impl WikiView {
 
     pub(super) fn show(&mut self, slug: &str, s: Shown, cx: &mut Context<Self>) {
         let body = super::model::body_under_title(&s.page);
-        self.body = Some(cx.new(|cx| TextViewState::markdown(&body, cx)));
+        self.body = Some(cx.new(|cx| TextViewState::markdown(&as_meant(&body), cx)));
         remember_title(slug, &s.page.summary.title, cx);
         self.shown = Some(s);
     }
@@ -241,7 +242,7 @@ impl WikiView {
             this.update_in(cx, |this, window, cx| {
                 if let Ok(s) = reply.and_then(shown) {
                     let body = super::model::body_under_title(&s.page);
-                    this.body = Some(cx.new(|cx| TextViewState::markdown(&body, cx)));
+                    this.body = Some(cx.new(|cx| TextViewState::markdown(&as_meant(&body), cx)));
                     this.shown = Some(s);
                 }
                 this.open_editor(window, cx);
@@ -405,7 +406,7 @@ impl WikiView {
             if let (Ok(s), Some((draft, _))) = (reply.and_then(shown), &mut this.editing) {
                 draft.rebase(&s.page);
                 let body = super::model::readable_body(&s.page.body);
-                this.theirs = Some(cx.new(|cx| TextViewState::markdown(&body, cx)));
+                this.theirs = Some(cx.new(|cx| TextViewState::markdown(&as_meant(&body), cx)));
                 this.keep(cx);
             }
         });

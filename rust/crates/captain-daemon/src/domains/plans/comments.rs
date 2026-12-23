@@ -16,12 +16,13 @@ use std::time::Duration;
 use captain_adapters::Origin;
 use captain_core::domains::comments::ThreadIdParams;
 use captain_core::{
-    CommentField, CommentListParams, CommentThread, CommentThreadState, Core, RunRole, TaskPhase,
+    AskKind, AskListParams, AskState, CommentField, CommentListParams, CommentThread,
+    CommentThreadState, Core, RunRole, TaskPhase,
 };
 use captain_protocol::CaptainError;
 use tokio::sync::mpsc;
 
-use super::planner;
+use super::{planner, top_of};
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
 use crate::domains::asks::Asks;
@@ -33,6 +34,10 @@ use crate::runtime::Runtime;
 use crate::store::Store;
 
 const DEFAULT_BATCH_MS: u64 = 8000;
+/// While a plan waits for the person's review: they read on between two comments. Sent after the
+/// first one, the leader rewrote the plan under them and needed a second round for the rest
+/// (real Claude, 12/23). Sending the plan back does not wait.
+const REVIEW_BATCH_MS: u64 = 60_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Target {
@@ -86,6 +91,7 @@ pub struct CommentRouting {
     store: Arc<Store>,
     asks: Arc<Asks>,
     batch: Duration,
+    review_batch: Duration,
     heard: Heard,
     state: Mutex<State>,
 }
@@ -93,17 +99,17 @@ pub struct CommentRouting {
 impl CommentRouting {
     #[must_use]
     pub fn new(rt: Arc<Runtime>, store: Arc<Store>, asks: Arc<Asks>) -> Arc<Self> {
-        let ms = rt
-            .config
-            .test_ms("CAPTAIN_TEST_COMMENT_BATCH_MS")
-            .unwrap_or(DEFAULT_BATCH_MS);
+        let test = rt.config.test_ms("CAPTAIN_TEST_COMMENT_BATCH_MS");
+        let ms = |default| Duration::from_millis(test.unwrap_or(default));
+        let (batch, review_batch) = (ms(DEFAULT_BATCH_MS), ms(REVIEW_BATCH_MS));
         let heard = Heard::named(&rt.config.home, "comments-heard.json");
         Arc::new(Self {
             rt,
             heard,
             store,
             asks,
-            batch: Duration::from_millis(ms),
+            batch,
+            review_batch,
             state: Mutex::new(State::default()),
         })
     }
@@ -148,6 +154,25 @@ impl CommentRouting {
             self.dealt_with(&gone);
             if batch.items.is_empty() {
                 st.pending.remove(key);
+            }
+        }
+    }
+
+    /// The plan `root_id` was approved: its leader is told now what still waits, not when the work
+    /// it is about has long begun.
+    pub async fn no_more_waiting(&self, root_id: &str) {
+        let waiting: Vec<(String, Vec<Item>)> = {
+            let st = self.lock();
+            let all = st.pending.iter();
+            all.map(|(k, b)| (k.clone(), b.items.clone())).collect()
+        };
+        let of_root = |it: &Item| {
+            let thread = self.store.query(|c| c.comment_get(&it.thread_id));
+            thread.ok().flatten().is_some_and(|t| t.root_id == root_id)
+        };
+        for (key, items) in waiting {
+            if items.iter().any(of_root) {
+                self.send(&key, None).await;
             }
         }
     }
@@ -238,6 +263,11 @@ impl CommentRouting {
                 return self.dealt_with(&[item]);
             }
         };
+        let wait = if self.in_review(&item.task_id) {
+            self.review_batch
+        } else {
+            self.batch
+        };
         let key = target.key();
         let generation = {
             let mut st = self.lock();
@@ -251,7 +281,6 @@ impl CommentRouting {
             batch.generation
         };
         let me = Arc::clone(self);
-        let wait = self.batch;
         tokio::spawn(async move {
             tokio::time::sleep(wait).await;
             me.send(&key, Some(generation)).await;
@@ -299,6 +328,24 @@ impl CommentRouting {
                 self.dealt_with(&[it]);
             }
         }
+    }
+
+    /// The person has a plan with this task before them, to approve or send back.
+    pub(super) fn in_review(&self, task_id: &str) -> bool {
+        let found = self.store.query(|c| {
+            let nodes = c.task_nodes()?;
+            let Some(root) = nodes.get(task_id).and_then(|n| top_of(&nodes, n)) else {
+                return Ok(false);
+            };
+            let asks = c.ask_list(&AskListParams {
+                task_id: Some(root),
+                state: Some(AskState::Open),
+                limit: Some(200),
+                ..AskListParams::default()
+            })?;
+            Ok(asks.items.iter().any(|a| a.kind == AskKind::PlanReview))
+        });
+        found.unwrap_or(false)
     }
 
     fn target_of(&self, item: &Item) -> Result<Option<Target>, CaptainError> {

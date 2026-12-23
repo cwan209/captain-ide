@@ -56,8 +56,8 @@ macOS runs on Luke's Mac mini, never on GitHub (Luke 12/22): a PR that touches c
 is merged only after `node scripts/mac/check.ts <PR>` there made it green: branch protection requires it.
 A LaunchAgent there (`scripts/mac/watch.ts`) checks our own open PRs by itself once their Linux checks are green.
 Merge with `node scripts/merge.ts <PR>...` (several at once share one re-test): it refuses unless GitHub's `mergeable_state` is `clean`, and when Rust
-code landed on main since a PR's check (older than 10 min) it first repeats that check on today's main, about
-4 min. If your permission checks refuse the script, that stands: do not merge another way. `clean`
+code landed on main since a PR's check, however short ago, it first repeats that check on today's main, together with
+the PRs other re-tests are about to land, about 4 min. If your permission checks refuse the script, that stands: do not merge another way. `clean`
 counts check runs and commit statuses, and `mac-mini` is a status, so a list of check runs misses it. Screenshot baselines are the
 Mac mini's render (`--bless`). Pushes to main test nothing again: the Rust black-box suite
 and `rust` run on main at most once an hour when it moved, and before every release; a red run

@@ -82,7 +82,7 @@ fn child_needs_a_title() {
     let mut paused = get(&d, "t_1").clone();
     paused.intent = "blocked".into();
     let c = child(&paused, "写测试").unwrap_or_else(|| unreachable!());
-    assert!(c.ok.contains("重新打开"), "{}", c.ok);
+    assert!(c.ok.contains("继续后才会开始"), "{}", c.ok);
 }
 
 #[test]

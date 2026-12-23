@@ -71,7 +71,8 @@ pub fn from_uri(uri: &str) -> Option<Target> {
         Some(_) => return None,
         None => uri,
     };
-    let path = percent_decode(path)?;
+    // `涨 5%.md` is a name as it stands.
+    let path = percent_decode(path).unwrap_or_else(|| path.to_owned());
     if path.is_empty() || path.starts_with('#') || path.chars().any(char::is_control) {
         return None;
     }
@@ -253,6 +254,14 @@ pub fn path(s: &str) -> Option<PathRef> {
         path: p.to_owned(),
         line,
     })
+}
+
+/// A link's destination that names a file, spaces and all: `报告 v2/周报.md`, `a b.rs:81`.
+#[must_use]
+pub fn reads_as_file(dest: &str) -> bool {
+    let name = split_line(dest).0;
+    let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
+    !dest.contains("://") && is_extension(ext)
 }
 
 fn is_extension(e: &str) -> bool {

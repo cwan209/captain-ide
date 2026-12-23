@@ -19,8 +19,8 @@ use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
 use crate::store::model::{Data, Node};
-use crate::ui::bold::chinese_bold;
 use crate::ui::diagram::with_diagrams;
+use crate::ui::meant::as_meant;
 use crate::ui::open_path;
 use crate::ui::parts;
 use crate::ui::paths::{Made, Target, from_uri};
@@ -188,7 +188,7 @@ impl ResultTab {
         // The same words stay laid out, so a selection in them survives a read.
         if self.body.as_ref().map(|(w, _)| w) != words.as_ref() {
             self.body = words.map(|w| {
-                let md = cx.new(|cx| TextViewState::markdown(&chinese_bold(&w), cx));
+                let md = cx.new(|cx| TextViewState::markdown(&as_meant(&w), cx));
                 (w, md)
             });
         }

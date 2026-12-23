@@ -169,7 +169,7 @@ fn the_comment_cell_writes_a_task_comment(cx: &mut TestAppContext) {
     act(cx, h, |w, cx| w.click("table-talk-t_0003", cx));
     act(cx, h, |w, cx| {
         w.input("先别做", cx);
-        w.click("plan-submit", cx);
+        w.click("plan-pop-send", cx);
     });
     let add = calls(cx, &store, "comment.add");
     assert_eq!(add.len(), 1, "{add:?}");
@@ -355,13 +355,13 @@ fn a_half_written_comment_stays_with_its_task(cx: &mut TestAppContext) {
     let (h, _, store) = open_table(cx);
     act(cx, h, |w, cx| w.click("table-talk-t_0002", cx));
     act(cx, h, |w, cx| w.input("给后端的话", cx));
+    // The box stays until its words are sent, and no key approves the plan.
     act(cx, h, |w, cx| w.click("table-talk-t_0003", cx));
-    act(cx, h, |w, cx| w.input("给前端的话", cx));
-    act(cx, h, |w, cx| w.press("enter", cx));
-    // The other comment is still unsent, so no key approves the plan.
     act(cx, h, |w, cx| w.press("ctrl-enter", cx));
     assert!(calls(cx, &store, "plan.approve").is_empty());
-    act(cx, h, |w, cx| w.click("table-talk-t_0002", cx));
+    act(cx, h, |w, cx| w.press("enter", cx));
+    act(cx, h, |w, cx| w.click("table-talk-t_0003", cx));
+    act(cx, h, |w, cx| w.input("给前端的话", cx));
     act(cx, h, |w, cx| w.press("enter", cx));
     let sent: Vec<_> = calls(cx, &store, "comment.add")
         .iter()
@@ -370,8 +370,8 @@ fn a_half_written_comment_stays_with_its_task(cx: &mut TestAppContext) {
     assert_eq!(
         sent,
         [
-            ("t_0003".into(), "给前端的话".into()),
-            ("t_0002".into(), "给后端的话".into())
+            ("t_0002".into(), "给后端的话".into()),
+            ("t_0003".into(), "给前端的话".into())
         ]
     );
 }

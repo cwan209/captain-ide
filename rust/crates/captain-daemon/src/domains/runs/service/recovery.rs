@@ -140,8 +140,7 @@ impl Runs {
             let task = run
                 .task_id
                 .as_ref()
-                .and_then(|t| self.store.query(|c| c.task_get(t)).ok())
-                .map(|g| g.task.task);
+                .and_then(|t| self.store.query(|c| c.task_row(t)).ok());
             // Nor does a finished task's agent start again: a session that was answering about it
             // resumes with the person's next message, or now if it was cut off.
             if task.as_ref().is_some_and(|t| {

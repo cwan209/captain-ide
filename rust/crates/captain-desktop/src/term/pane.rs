@@ -155,6 +155,9 @@ impl Shared {
         Modes {
             kitty: captain_mux::screen::kitty_flags(m),
             app_cursor: m.contains(TermMode::APP_CURSOR),
+            // An agent's screen may be full, its input is still a line.
+            line: !m.contains(TermMode::ALT_SCREEN)
+                || self.source.as_ref().is_some_and(|s| s.run_id().is_some()),
         }
     }
 
@@ -331,11 +334,16 @@ impl TermPane {
                 "c" => self.copy(cx),
                 "v" => self.paste(cx),
                 "f" => self.open_find(window, cx),
-                _ => return,
+                _ => return self.press(ev, cx),
             }
             cx.stop_propagation();
             return;
         }
+        self.press(ev, cx);
+    }
+
+    /// Hands a key to the program; one it has no bytes for goes on to the app.
+    fn press(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
         let Some(press) = to_press(ev) else {
             return;
         };
@@ -474,8 +482,15 @@ impl Shared {
             }
             TermEvent::Output(bytes) => {
                 self.perf.bytes += bytes.len() as u64;
-                // Query answers come from the daemon's own screen; ours would answer twice.
                 let out = self.screen.write(&bytes);
+                // A run's questions are answered by the daemon's own screen; ours would answer
+                // twice. A shell of the app's has only this one: vim took the dark background for
+                // a light one, and programs that wait for an answer waited (12/23).
+                if !out.reply.is_empty()
+                    && self.source.as_ref().is_some_and(|s| s.run_id().is_none())
+                {
+                    self.send(&out.reply);
+                }
                 if out.clipboard.is_some() {
                     self.clipboard = out.clipboard;
                 }

@@ -87,25 +87,37 @@ impl TaskPage {
             )
     }
 
-    /// Stopping was only in the right-click menu (Mac mini 12/22). The same question and call.
+    /// Stopping was only in the right-click menu (Mac mini 12/22), and nothing on the page of a
+    /// paused task said how to go on (12/23). The same question and call.
     fn stop_button(&self, id: &str, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let d = self.store.read(cx).data();
         let n = d.node(id)?;
-        let item = ui_menu(d, n)
-            .items()
-            .find(|i| i.id == Item::Stop.id() && i.why_disabled.is_none())?
-            .clone();
+        let menu = ui_menu(d, n);
+        let (what, item) = [Item::Stop, Item::Resume].into_iter().find_map(|what| {
+            let item = menu
+                .items()
+                .find(|i| i.id == what.id() && i.why_disabled.is_none())?;
+            Some((what, item.clone()))
+        })?;
         let page = cx.entity().downgrade();
         let say: Say = Rc::new(move |text, failed, cx| {
             let _ = page.update(cx, |p, cx| p.say(text, failed, cx));
         });
         let (store, task) = (self.store.clone(), id.to_owned());
         let pick: Pick = Rc::new(move |_, window, cx| {
-            menu::pick(&say, &store, &task, Item::Stop, window, cx);
+            menu::pick(&say, &store, &task, what, window, cx);
         });
         Some(
-            parts::secondary("task-stop", Item::Stop.label(), cx)
-                .on_click(move |_, window, cx| choose(&item, &pick, window, cx)),
+            parts::secondary(
+                if what == Item::Stop {
+                    "task-stop"
+                } else {
+                    "task-resume"
+                },
+                what.label(),
+                cx,
+            )
+            .on_click(move |_, window, cx| choose(&item, &pick, window, cx)),
         )
     }
 }

@@ -35,12 +35,13 @@ pub enum Item {
     Done,
     Blocked,
     Cancel,
+    Resume,
     Reopen,
     Archive,
     Delete,
 }
 
-const ALL: [Item; 18] = [
+const ALL: [Item; 19] = [
     Item::Start,
     Item::Stop,
     Item::Rerun,
@@ -56,6 +57,7 @@ const ALL: [Item; 18] = [
     Item::Done,
     Item::Blocked,
     Item::Cancel,
+    Item::Resume,
     Item::Reopen,
     Item::Archive,
     Item::Delete,
@@ -81,7 +83,8 @@ impl Item {
             Self::Move => t!("移到别的任务下…", "Move under another task…"),
             Self::Dep => t!("设依赖：哪个先做…", "Set dependency: which goes first…"),
             Self::Done => t!("标为完成", "Mark done"),
-            Self::Blocked => t!("标为卡住", "Mark blocked"),
+            Self::Blocked => t!("暂停", "Pause"),
+            Self::Resume => t!("继续", "Resume"),
             Self::Cancel => t!("取消任务", "Cancel task"),
             Self::Reopen => t!("重新打开", "Reopen"),
             Self::Archive => t!("归档…", "Archive…"),
@@ -90,7 +93,8 @@ impl Item {
     }
 
     /// The single key that picks the entry while the menu is open: lower case (`ui::menu` folds
-    /// case). Unique within a menu: Start and Stop never show together, nor do Blocked and Reopen.
+    /// case). Unique within a menu: Start and Stop never show together, nor do
+    /// Resume and Reopen.
     #[must_use]
     pub const fn key(self) -> char {
         match self {
@@ -109,7 +113,7 @@ impl Item {
             Self::Done => 'd',
             Self::Blocked => 'b',
             Self::Cancel => 'c',
-            Self::Reopen => 'o',
+            Self::Resume | Self::Reopen => 'o',
             Self::Archive => 'a',
             Self::Delete => 'x',
         }
@@ -134,6 +138,7 @@ impl Item {
             Self::Done => "done",
             Self::Blocked => "blocked",
             Self::Cancel => "cancel",
+            Self::Resume => "resume",
             Self::Reopen => "reopen",
             Self::Archive => "archive",
             Self::Delete => "delete",
@@ -158,7 +163,7 @@ impl Item {
             | Self::Browser
             | Self::Editor => 0,
             Self::Child | Self::Edit | Self::Repo | Self::Move | Self::Dep => 1,
-            Self::Done | Self::Blocked | Self::Cancel | Self::Reopen => 2,
+            Self::Done | Self::Blocked | Self::Cancel | Self::Resume | Self::Reopen => 2,
             Self::Archive | Self::Delete => 3,
         }
     }
@@ -261,7 +266,7 @@ pub fn entries(d: &Data, n: &Node) -> Vec<Entry> {
     let mut items = Vec::new();
     if live_run(d, n).is_some() {
         items.push(Item::Stop);
-    } else if !closed(n) {
+    } else if !closed(n) && n.intent != "blocked" {
         items.push(Item::Start);
     }
     items.extend([
@@ -281,9 +286,9 @@ pub fn entries(d: &Data, n: &Node) -> Vec<Entry> {
         items.push(Item::Reopen);
     } else {
         items.push(Item::Done);
-        // A blocked task is paused with its subtree (#663): reopening it (todo) resumes the tree.
+        // A blocked task is paused with its subtree (#663): back to todo, the tree goes on.
         if n.intent == "blocked" {
-            items.push(Item::Reopen);
+            items.push(Item::Resume);
         } else {
             items.push(Item::Blocked);
         }

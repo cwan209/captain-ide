@@ -17,6 +17,7 @@ use crate::app::nav;
 use crate::app::routes::Route;
 use crate::store::model::Data;
 use crate::t;
+use crate::ui::meant::as_meant;
 use crate::ui::open_path;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
@@ -151,7 +152,9 @@ impl ArtifactsView {
                 "It is on the web; open it at the top right."
             )),
             Open::Wiki(_) => Body::Note(""),
-            Open::Text(text) => Body::Text(cx.new(|cx| TextViewState::markdown(&text, cx))),
+            Open::Text(text) => {
+                Body::Text(cx.new(|cx| TextViewState::markdown(&as_meant(&text), cx)))
+            }
             Open::File(made) => {
                 let file = open_path::find_made(&made, cx);
                 let read = cx.background_spawn(async move {
@@ -168,9 +171,9 @@ impl ArtifactsView {
                         // Another one was opened meanwhile.
                         if this.open.as_ref() == Some(&id) {
                             this.body = match got {
-                                Preview::Text(md) => {
-                                    Body::Text(cx.new(|cx| TextViewState::markdown(&md, cx)))
-                                }
+                                Preview::Text(md) => Body::Text(
+                                    cx.new(|cx| TextViewState::markdown(&as_meant(&md), cx)),
+                                ),
                                 Preview::Elsewhere => Body::Note(t!(
                                     "这里显示不了它，点右上角打开。",
                                     "It cannot be shown here; open it at the top right."

@@ -17,7 +17,7 @@ pub enum Status {
     Planning,
     Failed,
     Blocked,
-    /// Marked 标为卡住: the tree is paused until someone sets it back to todo (#663).
+    /// Set to `blocked` (暂停): the tree is paused until someone sets it back to todo (#663).
     Paused,
     Draft,
     Todo,
@@ -130,7 +130,7 @@ impl Status {
             Self::Planning => t!("写计划中", "Writing plan"),
             Self::Failed => t!("失败", "Failed"),
             Self::Blocked => t!("等待中", "Waiting"),
-            Self::Paused => t!("卡住", "Paused"),
+            Self::Paused => t!("已暂停", "Paused"),
             Self::Draft => t!("草稿", "Draft"),
             Self::Todo => t!("待办", "To do"),
             Self::Done => t!("完成", "Done"),

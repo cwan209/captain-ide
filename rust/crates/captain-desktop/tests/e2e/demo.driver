@@ -27,10 +27,10 @@ find label:"模型 → sonnet"
 click id:table-row-t_00000000000000000000000000000003 right
 wait 300
 key c
-click id:plan-draft
+click id:plan-pop-input
 type delay=70 能不能和第 1 步合并？
 wait 300
-click id:plan-submit
+click id:plan-pop-send
 wait 600
 find label:"任务表 2「只重试幂等调用」：能不能和第 1 步合并？"
 # ⌘↵ right after sending a comment approves nothing while it has no reply; the button does.

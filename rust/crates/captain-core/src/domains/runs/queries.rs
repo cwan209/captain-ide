@@ -4,8 +4,8 @@ use captain_protocol::IdKind;
 use rusqlite::ToSql;
 
 use super::{
-    ByRole, RunCostResult, RunGet, RunListParams, RunPage, SESSION_COSTS, is_full_id, load_run,
-    select_runs,
+    ByRole, RunCostResult, RunGet, RunListParams, RunPage, is_full_id, load_run, select_runs,
+    session_costs,
 };
 use crate::error::{OrInternal, validation};
 use crate::model::{CostSum, Run, RunRecord, RunState};
@@ -91,7 +91,9 @@ impl Core {
     pub fn runs_active(&self) -> Result<Vec<RunRecord>> {
         select_runs(
             &self.conn,
-            "WHERE state NOT IN ('exited', 'killed', 'interrupted') ORDER BY id",
+            // The states alone are in an index: the few live rows are read, not every run ever made.
+            "WHERE rowid IN (SELECT rowid FROM runs
+               WHERE state NOT IN ('exited', 'killed', 'interrupted')) ORDER BY id",
             &[],
         )
     }
@@ -124,12 +126,13 @@ impl Core {
                 r.get::<_, Option<i64>>(4).or_internal()?.unwrap_or(0),
             ))
         };
+        let costs = session_costs("");
         let rows = match task_id {
             None => query(
                 &self.conn,
                 &format!(
                     "SELECT role, role = 'captain' AS no_task, sum(usd) AS usd, max(est) AS est, sum(n) AS n
-                     FROM ({SESSION_COSTS}) GROUP BY role"
+                     FROM ({costs}) GROUP BY role"
                 ),
                 &[],
                 read,
@@ -143,7 +146,7 @@ impl Core {
                            SELECT ?1 UNION ALL SELECT t.id FROM tasks t JOIN sub ON t.parent_id = sub.id
                          )
                          SELECT role, 0 AS no_task, sum(usd) AS usd, max(est) AS est, sum(n) AS n
-                         FROM ({SESSION_COSTS}) WHERE task_id IN (SELECT id FROM sub) GROUP BY role"
+                         FROM ({costs}) WHERE task_id IN (SELECT id FROM sub) GROUP BY role"
                     ),
                     &[&id],
                     read,

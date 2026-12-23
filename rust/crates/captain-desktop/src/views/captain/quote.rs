@@ -238,6 +238,8 @@ pub fn button(i: usize, line: &Line, group: SharedString, on: &OnQuote, cx: &App
                 cx,
             )
             .xsmall()
+            // Tab would stop once on every message, with nothing to see.
+            .tab_stop(false)
             .on_click(move |_, window, cx| on(&line, window, cx)),
         )
         .into_any_element()

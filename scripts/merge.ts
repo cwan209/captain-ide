@@ -1,23 +1,30 @@
-// Merges PRs of this repository, and first repeats the Linux Rust check on today's main when a PR's
-// own check is old, or when there are several, which nobody has tested together:
+// Merges PRs of this repository, and first repeats the Linux Rust check on today's main when main
+// moved since a PR's own check, or when there are several, which nobody has tested together:
 //
 //   node scripts/merge.ts 1369             # check, re-test if needed, merge
 //   node scripts/merge.ts 1369 1387 1388   # one re-test of all of them, then one after another
 //   node scripts/merge.ts 1369 --dry-run   # say what it would do
 //
 // A PR's check tested the main of its last push. On 12/23 PRs that were green alone broke main
-// together three times, and 86% of merges landed on a main that had moved since. The re-test takes
-// about 4 minutes on GitHub (.github/workflows/retest.yml). It covers clippy and the Rust tests on
-// Linux: not macOS, not the desktop app's UI tests and not the black-box suite. A PR can still land
-// while it runs, so this makes the gap small and does not close it.
+// together four times, the last time with a check that was five minutes old: its age says nothing,
+// only whether main moved. The re-test takes about 4 minutes on GitHub
+// (.github/workflows/retest.yml). It covers clippy and the Rust tests on Linux: not macOS, not the
+// desktop app's UI tests and not the black-box suite.
+//
+// Main moves every few minutes, so a re-test takes along the PRs that other re-tests are about to
+// land, and waits for those. If anything else landed meanwhile, it starts again.
 //
 // A PR that cannot be merged is left out and the others go on; the exit code is 1 then.
 import { execFileSync } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import {
+  ahead,
+  BUILD_PATHS,
   findRun,
-  needsRetest,
+  inBuild,
+  labelOf,
+  notFrom,
   parsePull,
   type Pull,
   refusal,
@@ -30,6 +37,9 @@ import { RELEASE_REPO } from './release/ci-run.ts';
 const REPO = `repos/${RELEASE_REPO}`;
 const POLL_MS = 15_000;
 const RETEST_LIMIT_MS = 20 * 60_000;
+/** How long the PRs of other re-tests get to land. */
+const LAND_LIMIT_MS = 2 * 60_000;
+const RETESTS = 5;
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -58,52 +68,117 @@ function leaveOut(pr: string, why: string): void {
   process.exitCode = 1;
 }
 
-/** Rust commits on main since `when`, by their first lines. */
-const landedSince = (when: Date): string[] =>
-  titles(get(`commits?sha=main&path=rust&per_page=100&since=${when.toISOString()}`));
+/** Commits on main since `when` that the Rust check depends on, by their first lines. */
+const landedSince = (when: Date): string[] => [
+  ...new Set(
+    BUILD_PATHS.flatMap((path) =>
+      titles(get(`commits?sha=main&path=${path}&per_page=100&since=${when.toISOString()}`)),
+    ),
+  ),
+];
 
-/** Whether the PR's own check is too old to trust; says why. */
+/** Whether main moved since the PR's own check; says so. */
 function isStale(pr: string, sha: string): boolean {
-  const tested = testedAt(
-    get(`commits/${sha}/check-runs?check_name=rust%20(ubuntu-latest)&per_page=100`),
-  );
-  const landed = tested === undefined ? [] : landedSince(tested);
-  const stale = needsRetest(tested, landed, new Date());
-  const when =
-    tested === undefined
-      ? 'has no green Linux Rust check'
-      : `was checked at ${tested.toISOString()}`;
-  say(`#${pr} ${when}; Rust commits on main since: ${String(landed.length)}`);
-  if (stale) for (const title of landed) say(`  ${title}`);
-  return stale;
+  const files = gh(`${REPO}/pulls/${pr}/files?per_page=100`, '--jq', '.[].filename');
+  const names = files.trim().split('\n');
+  if (names.length < 100 && !names.some(inBuild)) {
+    say(`#${pr} changes nothing the Rust check depends on`);
+    return false;
+  }
+  const tested = testedAt(get(`commits/${sha}/check-runs?per_page=100`));
+  if (tested === undefined) {
+    say(`#${pr} has no green Linux Rust check`);
+    return true;
+  }
+  const landed = landedSince(tested);
+  say(`#${pr} was checked on the main of ${tested.toISOString()}; landed since:`);
+  for (const title of landed) say(`  ${title}`);
+  if (landed.length === 0) say('  nothing');
+  return landed.length > 0;
 }
 
-/** Runs the Rust job on the commits merged into main; false when it fails. */
-async function retest(prs: Map<string, string>): Promise<boolean> {
-  const start = new Date();
-  const label = `${[...prs.keys()].map((n) => `#${n}`).join(' ')} at ${start.toISOString()}`;
-  const heads = [...prs.values()].join(' ');
+const reTests = (): unknown => get('actions/workflows/retest.yml/runs?per_page=30');
+
+/** Open PRs that other re-tests are about to land, with their commits. */
+async function aheadOf(own: string[]): Promise<Map<string, string>> {
+  const found = new Map<string, string>();
+  for (const pr of ahead(reTests(), own, new Date())) {
+    const pull = await readPull(pr);
+    if (refusal(pull, RELEASE_REPO) === undefined) found.set(pr, pull.sha);
+  }
+  return found;
+}
+
+/** The PRs of `prs` that did not land, after giving them time to. */
+async function notLanded(prs: Iterable<string>): Promise<string[]> {
+  const end = Date.now() + LAND_LIMIT_MS;
+  for (;;) {
+    const left: string[] = [];
+    for (const pr of prs) if (!(await readPull(pr)).merged) left.push(pr);
+    if (left.length === 0 || Date.now() > end) return left;
+    await sleep(POLL_MS);
+  }
+}
+
+/** Runs the Rust job on the commits merged into main; undefined when it does not end. */
+async function runRetest(label: string, heads: string[]): Promise<string | undefined> {
+  const start = Date.now();
   gh(
     ...['-X', 'POST', `${REPO}/actions/workflows/retest.yml/dispatches`, '-f', 'ref=main'],
-    ...['-f', `inputs[label]=${label}`, '-f', `inputs[heads]=${heads}`],
+    ...['-f', `inputs[label]=${label}`, '-f', `inputs[heads]=${heads.join(' ')}`],
   );
   let said = false;
-  while (Date.now() - start.getTime() < RETEST_LIMIT_MS) {
+  while (Date.now() - start < RETEST_LIMIT_MS) {
     await sleep(POLL_MS);
-    const run = findRun(get('actions/workflows/retest.yml/runs?per_page=30'), label);
+    const run = findRun(reTests(), label);
     if (run === undefined) continue;
-    if (!said) say(`re-test on today's main: ${run.url}`);
+    if (!said) say(`re-test ${label}: ${run.url}`);
     said = true;
-    if (run.conclusion === undefined) continue;
-    say(`re-test: ${run.conclusion}`);
-    // Not a reason to start over: on a busy day something always lands.
-    const landed = landedSince(start);
-    if (landed.length > 0) say(`landed during the re-test, not covered by it:`);
-    for (const title of landed) say(`  ${title}`);
-    return run.conclusion === 'success';
+    if (run.conclusion !== undefined) return run.conclusion;
   }
-  say('the re-test did not end in 20 minutes');
-  return false;
+  return undefined;
+}
+
+/**
+ * Tests the PRs merged into main until what was tested is what main is now; why not, otherwise.
+ * Returns the moment from which on nothing may have landed but them and `tested`.
+ */
+async function retest(
+  prs: Map<string, string>,
+): Promise<{ since: Date; tested: string[] } | { why: string }> {
+  const own = [...prs.keys()];
+  for (let i = 0; i < RETESTS; i++) {
+    const first = await aheadOf(own);
+    const start = new Date();
+    const label = labelOf(own, [...first.keys()], start);
+    const conclusion = await runRetest(label, [...first.values(), ...prs.values()]);
+    say(`re-test: ${conclusion ?? 'did not end in 20 minutes'}`);
+    if (conclusion === undefined) return { why: 'the re-test did not end' };
+    const missing = await notLanded(first.keys());
+    if (missing.length > 0) {
+      say(`tested with ${missing.map((n) => `#${n}`).join(' ')}, which did not land: once more`);
+      continue;
+    }
+    if (conclusion !== 'success') {
+      return {
+        why:
+          prs.size > 1
+            ? 'the re-test of all of them failed'
+            : 'merge main into it, fix what fails, push',
+      };
+    }
+    const tested = [...own, ...first.keys()];
+    if (coveredSince(start, tested)) return { since: start, tested };
+  }
+  return { why: `main moved during ${String(RETESTS)} re-tests: run this again` };
+}
+
+/** Whether nothing but `tested` landed since; says what did. */
+function coveredSince(since: Date, tested: string[]): boolean {
+  const others = notFrom(landedSince(since), tested);
+  if (others.length > 0) say('landed since, not tested together:');
+  for (const title of others) say(`  ${title}`);
+  return others.length === 0;
 }
 
 /** Merges the PR if it still stands as it was tested; says why when it does not. */
@@ -148,18 +223,25 @@ for (const pr of new Set(positionals)) {
 }
 
 const stale = [...prs].filter(([pr, sha]) => isStale(pr, sha));
-if (stale.length > 0 || prs.size > 1) {
-  if (values['dry-run']) say('would re-test, then merge');
-  else if (!(await retest(prs))) {
-    for (const pr of prs.keys())
-      leaveOut(
-        pr,
-        prs.size > 1
-          ? 'the re-test of all of them failed'
-          : 'merge main into it, fix what fails, push',
-      );
-    process.exit(1);
+let needed = stale.length > 0 || prs.size > 1;
+if (needed && values['dry-run']) {
+  say('would re-test, then merge');
+  needed = false;
+}
+while (prs.size > 0) {
+  const result = needed ? await retest(prs) : undefined;
+  if (result !== undefined && 'why' in result) {
+    for (const pr of prs.keys()) leaveOut(pr, result.why);
+    break;
+  }
+  needed = false;
+  for (const [pr, sha] of prs) {
+    // Right before each merge: the ones before it took a while.
+    if (result !== undefined && !coveredSince(result.since, result.tested)) {
+      needed = true;
+      break;
+    }
+    await merge(pr, sha);
+    prs.delete(pr);
   }
 }
-
-for (const [pr, sha] of prs) await merge(pr, sha);

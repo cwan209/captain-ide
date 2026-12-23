@@ -47,25 +47,37 @@ fn start_or_stop_by_live_run_and_reopen_when_closed() {
     d.nodes[3].intent = "blocked".into();
     let paused = items(&d, "t_3");
     assert!(!paused.contains(&Item::Blocked));
-    // #663: the app pauses a tree with 标为卡住, so it must be able to resume it too.
-    assert!(paused.contains(&Item::Reopen), "{paused:?}");
+    // #663: what pauses a tree must be able to resume it too.
+    assert!(paused.contains(&Item::Resume), "{paused:?}");
+    assert!(!paused.contains(&Item::Start) && !paused.contains(&Item::Reopen));
     assert!(paused.contains(&Item::Done) && paused.contains(&Item::Cancel));
 }
 
 #[test]
 fn a_tree_is_started_with_a_leader_and_a_paused_one_goes_on() {
     let mut d = tree();
-    let calls = |d: &Data, id: &str| match action(d, get(d, id), Item::Start) {
+    let calls = |d: &Data, id: &str, item| match action(d, get(d, id), item) {
         Action::Calls(c) => c.into_iter().map(|c| (c.method, c.params)).collect(),
         _ => Vec::new(),
     };
     let role = |v: &serde_json::Value| v["role"].clone();
-    assert_eq!(role(&calls(&d, "t_1")[0].1), "leader");
-    assert!(role(&calls(&d, "t_3")[0].1).is_null());
+    assert_eq!(role(&calls(&d, "t_1", Item::Start)[0].1), "leader");
+    assert!(role(&calls(&d, "t_3", Item::Start)[0].1).is_null());
     d.nodes[0].intent = "blocked".into();
-    let got = calls(&d, "t_1");
+    let got = calls(&d, "t_1", Item::Resume);
+    assert_eq!(got.len(), 1, "the scheduler starts its agents");
     assert_eq!(got[0].0, "task.update");
     assert_eq!(got[0].1["patch"]["intent"], "todo");
+    // Started by hand, its agent does not come back by itself; one that never ran waits its turn.
+    with_run(&mut d, "t_3", "r_1", "opus");
+    d.nodes[3].intent = "blocked".into();
+    d.runs.values_mut().for_each(|r| r.state = "killed".into());
+    let got = calls(&d, "t_3", Item::Resume);
+    let methods: Vec<_> = got.iter().map(|c| c.0).collect();
+    assert_eq!(methods, ["task.update", "run.start"]);
+    d.nodes[3].current_run_id = None;
+    assert_eq!(calls(&d, "t_3", Item::Resume).len(), 1);
+    d.nodes[3].intent = "todo".into();
     // Between the two: its subtasks do the work, and it has no leader of its own.
     assert_eq!(by_key(&d, get(&d, "t_2"), 's'), None);
     assert_eq!(by_key(&d, get(&d, "t_2"), 'r'), None);
