@@ -207,7 +207,7 @@ impl Sidebar {
             vec![none.into_any_element()]
         } else {
             let below = Rollup::new(d);
-            let row = |r: &Shown| self.task_row(r, &below, scale, cx);
+            let row = |r: &Shown| self.task_row(r, &below, width, window, cx);
             shown.iter().filter_map(row).collect()
         };
         Tasks {
@@ -261,20 +261,40 @@ impl Sidebar {
         if title > room - 1. { 2. } else { 1. }
     }
 
+    /// The pointer never costs a row letters of its name (12/23: 「订单服务失…」, and at large text
+    /// one letter): the cost shows only beside a name that keeps its one line whole.
+    fn cost_fits(d: &Data, n: &Node, row: &Shown, width: f32, window: &Window) -> bool {
+        let mut room = width - indent(row.depth) - SIDE - MARK - GAP;
+        if row.has_children {
+            room -= TRIANGLE + GAP;
+        }
+        let meta = rows::meta(d, n, true).join(" · ");
+        room -= measure(&meta, META, FontWeight::NORMAL, window) + GAP;
+        let weight = if n.parent_id.is_none() {
+            FontWeight::MEDIUM
+        } else {
+            FontWeight::NORMAL
+        };
+        measure(&n.title, TITLE, weight, window) <= room - 1.
+    }
+
     fn task_row(
         &self,
         row: &Shown,
         below: &Rollup,
-        scale: f32,
+        width: f32,
+        window: &Window,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
+        let scale = text_scale(window);
         let d = self.store.read(cx).data();
         let n = d.node(&row.id)?;
         let id = n.id.clone();
         let status = below.status(d, n);
         let main = row.depth == 0;
         let open_id = id.clone();
-        let hovered = self.hovered.as_deref() == Some(id.as_str());
+        let cost = self.hovered.as_deref() == Some(id.as_str())
+            && Self::cost_fits(d, n, row, width, window);
         let just_finished = self.unseen.is_new(&id);
         let two = main && row.place.height - bar(row.has_children) > 2. * MAIN_PAD + 1.5 * LINE;
         let head = h_flex()
@@ -304,9 +324,7 @@ impl Sidebar {
                         .child(just_done()),
                 )
             })
-            .when(!just_finished, |h| {
-                h.children(Self::meta(d, n, hovered, cx))
-            })
+            .when(!just_finished, |h| h.children(Self::meta(d, n, cost, cx)))
             .when(row.has_children, |h| {
                 h.child(self.triangle(&id, row.open, cx))
             });

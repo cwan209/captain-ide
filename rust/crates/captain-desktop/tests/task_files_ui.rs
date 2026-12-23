@@ -128,3 +128,48 @@ fn a_task_in_a_repository_lists_only_the_report_it_added(cx: &mut TestAppContext
     });
     assert!(!app.calls(cx).iter().any(|c| c.method == "code.tree"));
 }
+
+/// The same file stood in the column twice, once by its name and once by its title (12/23).
+#[gpui_kit::test]
+fn a_file_in_the_list_is_not_said_again_among_the_links(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("REPORT.html"), "x").unwrap();
+    let app = open(cx, dir.path(), true);
+    let root = dir.path().to_owned();
+    let made = |id: &str, target: String| {
+        json!({"id": id, "kind": "report", "ref": target, "title": id, "state": "final",
+            "taskId": "t_b", "createdBy": "user", "createdAt": "2026-12-23T00:00:00.000Z"})
+    };
+    let inside = root.join("REPORT.html").display().to_string();
+    let items = json!({"items": [
+        made("af_in", inside),
+        made("af_short", "REPORT.html".into()),
+        made("af_out", "/elsewhere/REPORT.html".into()),
+    ]});
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(move |method, _| {
+                Ok(match method {
+                    "code.tree" => json!({"files": ["REPORT.html"], "truncated": false}),
+                    "code.dir" => {
+                        json!({"path": root, "kind": "plain", "taskId": "t_b", "note": null})
+                    }
+                    "artifact.list" => items.clone(),
+                    _ => json!({"items": []}),
+                })
+            });
+        });
+    });
+    // The links are read again on news of an artifact.
+    let mut data = support::sample();
+    data.nodes.iter_mut().for_each(|n| n.no_repo = true);
+    data.bumps.insert("task".into(), 1);
+    app.set_data(cx, data);
+    cx.run_until_parked();
+    app.window(cx, |w, _| {
+        assert!(w.try_find("task-file-0").is_some());
+        assert!(w.try_find("link-af_out").is_some());
+        assert!(w.try_find("link-af_in").is_none());
+        assert!(w.try_find("link-af_short").is_none());
+    });
+}

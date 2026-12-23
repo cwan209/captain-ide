@@ -216,6 +216,36 @@ fn rows_carry_waits_progress_and_cost(cx: &mut TestAppContext) {
     });
 }
 
+/// Pointing at a row cut its name to 「订单服务失…」 to make room for the cost (walk-through 12/23): a
+/// name that needs the room keeps it, on one line or two.
+#[gpui_kit::test]
+fn pointing_at_a_row_never_takes_letters_from_its_name(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    let mut lines = Vec::new();
+    for letters in 4..40 {
+        let mut data = support::sample();
+        for n in &mut data.nodes {
+            if n.id == "t_root" {
+                n.title = "m".repeat(letters);
+                n.badges.cost_usd = 1.5;
+            }
+        }
+        app.set_data(cx, data);
+        app.window(cx, |w, cx| w.hover("sidebar-home", cx));
+        let before = app.window(cx, |w, _| w.find("title-t_root").bounds());
+        app.window(cx, |w, cx| w.hover("task-t_root", cx));
+        app.window(cx, |w, _| {
+            let meta = w.try_find("task-meta-t_root");
+            let cost = meta.is_some_and(|m| m.label().is_some_and(|l| l.contains('$')));
+            assert_eq!(cost, w.find("title-t_root").bounds() != before);
+            lines.push((cost, before.size.height > gpui_kit::px(30.)));
+        });
+    }
+    lines.dedup();
+    // Room for the cost, then only for the name, then a second line.
+    assert_eq!(lines, [(true, false), (false, false), (false, true)]);
+}
+
 /// The name's tooltip lay over the right-click menu's first entries (Mac mini 12/22).
 #[gpui_kit::test]
 fn a_right_click_takes_the_name_away_from_the_menu(cx: &mut TestAppContext) {
