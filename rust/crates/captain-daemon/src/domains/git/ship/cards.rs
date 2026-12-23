@@ -1,4 +1,4 @@
-//! Closes the card about work that could not land once it has: the person ran the command the card
+//! Closes the card about work that could not land or be sent once it has: the person ran the command the card
 //! ends in, and nothing told Captain, so the card stayed (exploratory X6 retest, 12/22). Git has no
 //! event for a merge by hand, so the open cards are looked at again every few seconds.
 
@@ -12,7 +12,7 @@ use captain_core::{Ask, AskKind, AskListParams, AskState, TaskIntent};
 use captain_protocol::CaptainError;
 
 use super::unverified::is_offer;
-use super::{ShipTrees, submodules};
+use super::{ShipTrees, sent_by_hand, submodules};
 use crate::domains::git::cmd::{git, git_ok};
 use crate::domains::git::land::{NO_HOST, RETRIED};
 use crate::domains::git::worktrees::{branch_of, lock_for};
@@ -66,11 +66,13 @@ impl ShipTrees {
                 ..AskListParams::default()
             })
         })?;
-        let about_landing =
-            |a: &Ask| a.kind == AskKind::Event && (is_offer(a) || a.body.contains(NO_HOST));
+        let about_work = |a: &Ask| {
+            a.kind == AskKind::Event
+                && (is_offer(a) || a.body.contains(NO_HOST) || sent_by_hand::is_card(a))
+        };
         for ask in open {
             let submodule = submodules::is_card(&ask);
-            if !submodule && !about_landing(&ask) {
+            if !submodule && !about_work(&ask) {
                 continue;
             }
             let settled = if submodule {
@@ -117,6 +119,9 @@ impl ShipTrees {
             return Ok(None);
         };
         let repo = Path::new(&rec.repo);
+        if !is_offer(ask) && !ask.body.contains(NO_HOST) {
+            return self.sent_by_hand(ask, &task, repo).await;
+        }
         let opts = self.worktrees.git_options(repo);
         let (branch, base) = (branch_of(id), self.worktrees.default_branch(repo).await);
         let (tip, main) = (format!("refs/heads/{branch}"), format!("refs/heads/{base}"));
