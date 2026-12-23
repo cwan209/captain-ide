@@ -49,7 +49,7 @@ pub fn line(talk: Talk) -> Option<&'static str> {
         Talk::Live => None,
         Talk::Ask => Some(t!(
             "回车只是提问：它接着原来的对话回答，不改文件，任务状态不变。要它再改，点右边。",
-            "Enter only asks: it answers with its earlier conversation, changes no files, and the task stays as it is. To have it change something, use the button."
+            "Enter only asks: it answers from its earlier conversation and changes nothing. To have it change something, use the button."
         )),
         Talk::Continue => Some(t!(
             "这次运行停了。发消息会接着原来的对话继续做。",

@@ -82,7 +82,7 @@ impl NewTaskPage {
                 .auto_grow(6, 16)
                 .placeholder(t!(
                     "要做什么？标题、仓库这些 Captain 来定",
-                    "What should be done? Captain works out the title, repo and the rest"
+                    "What should be done? Captain fills in the rest"
                 ))
         });
         // ⌘N means "let me type": no click into the only box first. The page is kept between

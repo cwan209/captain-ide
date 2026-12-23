@@ -442,7 +442,7 @@ impl Render for TaskTable {
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .child(t!("任务", "Tasks")),
                     )
-                    .child(div().text_xs().text_color(muted).child(t!(
+                    .child(div().flex_1().min_w_0().text_xs().text_color(muted).child(t!(
                         "点格子直接改 · 拖 ⠿ 换位置 · 拖 ⇢ 到另一行：等它做完 · 右键更多",
                         "Click a cell to edit · drag ⠿ to move · drag ⇢ onto a row: wait for it · right-click for more"
                     ))),
