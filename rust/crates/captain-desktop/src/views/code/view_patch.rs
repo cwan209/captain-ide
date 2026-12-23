@@ -8,11 +8,11 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, TestSupportExt as _, div};
 
-use super::super::editor_line::{first_line, same_text};
+use super::super::editor_line::{first_line, same_place};
 use super::super::grammars::with_languages;
 use super::super::model::{DiffResult, DiffView, diff_call, parse};
 use super::super::patches::{Patch, Sig, has_lines, sig_in};
-use super::{BUILT_MAX, CodeView, Shown};
+use super::{BUILT_MAX, CodeView, STICKY_ROWS, Shown};
 use crate::ui::tone::Tone;
 use crate::views::task::editor::first_changed_line;
 use crate::{t, tf};
@@ -31,6 +31,7 @@ impl CodeView {
         let mode = self.mode;
         // The same file with new content keeps its place: the person is reading it.
         let mut top = None;
+        let mut on_screen = None;
         if let Shown::Patch {
             path: p,
             text: q,
@@ -42,6 +43,7 @@ impl CodeView {
             if **q == *text {
                 return;
             }
+            on_screen = Some(state.clone());
             // The first line is at the top too when the person went past the cards over it.
             let over = self.marks.2.iter().filter(|m| m.position().is_none());
             let past = over.count() > self.notes.read(cx).header_cards.borrow().len();
@@ -49,10 +51,14 @@ impl CodeView {
                 .read(cx)
                 .top_visible_line(DiffSide::Modified)
                 .filter(|l| past || u32::try_from(l.line()).is_ok_and(|n| n > first_line(q)))
-                .map(|l| {
-                    let at = u32::try_from(l.line()).unwrap_or(u32::MAX);
-                    let now = same_text(q, &text, at);
-                    DiffLinePosition::new(path.to_owned(), l.side(), now as usize)
+                .and_then(|l| {
+                    let at = u32::try_from(l.line()).ok()?;
+                    let to = same_place(q, &text, at, STICKY_ROWS as usize)?;
+                    Some(DiffLinePosition::new(
+                        path.to_owned(),
+                        l.side(),
+                        to as usize,
+                    ))
                 });
         }
         let kept = self
@@ -71,13 +77,18 @@ impl CodeView {
                         self.notes.read(cx).reveal();
                     }
                     let files = with_languages(files);
-                    cx.new(|cx| {
-                        let mut s = DiffState::new(files, cx).with_mode(mode);
+                    // The diff on screen takes the new text itself: a new one knows its size only
+                    // after its first draw, and was blank until the second.
+                    let state = on_screen.unwrap_or_else(|| {
+                        cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(mode))
+                    });
+                    state.update(cx, |s, cx| {
+                        s.set_files(files, cx);
                         if let Some(top) = top {
                             s.scroll_to_line(top, cx);
                         }
-                        s
-                    })
+                    });
+                    state
                 }
                 Err(e) => {
                     self.shown = Shown::Error(

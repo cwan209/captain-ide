@@ -468,8 +468,12 @@ fn a_diff_that_grows_above_keeps_the_text_in_view(cx: &mut TestAppContext) {
     });
     with(cx, h, |_, _| ());
     let before = editor_target(cx).unwrap().1.unwrap();
-    now.borrow_mut()["patch"] = long(30);
-    again(cx);
-    with(cx, h, |_, _| ());
-    assert_eq!(editor_target(cx).unwrap().1, Some(before + 30));
+    // More than once: the place must not slip a little each time.
+    for above in [30, 33, 36, 39] {
+        now.borrow_mut()["patch"] = long(above);
+        again(cx);
+        with(cx, h, |_, _| ());
+        let line = u32::try_from(above).unwrap();
+        assert_eq!(editor_target(cx).unwrap().1, Some(before + line));
+    }
 }
