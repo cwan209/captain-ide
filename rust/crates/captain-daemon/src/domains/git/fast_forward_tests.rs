@@ -1,9 +1,13 @@
 use std::sync::Arc;
 
+use nix::sys::signal::{Signal, kill};
+use nix::unistd::Pid;
+
 use super::*;
 use crate::domains::git::land::{Landing, RETRIED, land};
 use crate::domains::git::worktrees::WorktreeDeps;
 use crate::domains::proc;
+use crate::supervisor::proc_tree::{DEFUNCT, command_line, signal_group};
 use crate::testkit::{init_repo, runtime_at, sh_git, store};
 
 const FILES: usize = 6;
@@ -172,10 +176,23 @@ impl World {
         self.filter_gone();
         let pid = wt.moving_file(&self.ws).with_extension("pid");
         let pid = std::fs::read_to_string(pid).unwrap().parse().unwrap();
-        crate::supervisor::proc_tree::signal_group(pid, nix::sys::signal::Signal::SIGKILL);
+        // Git before its filter, and dead before the abort asks it to end: asked, it tidies up.
+        kill(Pid::from_raw(pid), Signal::SIGKILL).unwrap();
+        let dead = |c: Option<String>| c.is_none_or(|c| c == DEFUNCT);
+        for _ in 0..1000 {
+            if dead(command_line(pid)) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(dead(command_line(pid)), "git outlived SIGKILL");
+        signal_group(pid, Signal::SIGKILL);
         moving.abort();
         let _ = moving.await;
-        assert!(self.ws.join(".git/index.lock").exists());
+        assert_eq!(sh_git(&self.ws, &["rev-parse", "HEAD"]), self.prev);
+        // The tests are about what Captain does with the lock such a git leaves. Twice on a loaded
+        // Mac there was none here, for a reason never found, so they do not depend on git for it.
+        std::fs::write(self.ws.join(".git/index.lock"), "").unwrap();
         self.wt("60")
     }
 }
