@@ -1,11 +1,13 @@
 //! The reaper and recovery after a daemon restart.
 
 use std::collections::{HashMap, HashSet};
+use std::time::SystemTime;
 
 use captain_core::{
     AskKind, AskListParams, AskState, Confidence, Run, RunRecord, RunRole, RunState, TaskIntent,
 };
 use serde_json::Value;
+use tokio::time::Instant;
 
 use super::super::reaper::stuck_runs;
 use crate::domains::scheduler::handover_told;
@@ -46,12 +48,15 @@ impl Runs {
             .iter()
             .map(|(k, v)| (k.clone(), v.0))
             .collect();
-        let stuck: Vec<RunRecord> = stuck_runs(&active, self.rt.clock.now_ms(), limits, |id| {
-            outputs.get(id).copied()
-        })
-        .into_iter()
-        .cloned()
-        .collect();
+        let now = self.rt.clock.now_ms();
+        let awake = lock(&self.st)
+            .awake
+            .since(SystemTime::now(), Instant::now(), now);
+        let stuck: Vec<RunRecord> =
+            stuck_runs(&active, now, awake, limits, |id| outputs.get(id).copied())
+                .into_iter()
+                .cloned()
+                .collect();
         let mut out = Vec::new();
         for r in stuck {
             let id = r.run.id.clone();

@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::{Semaphore, oneshot};
 
-use super::reaper::ReaperLimits;
+use super::reaper::{Awake, ReaperLimits};
 use crate::domains::git::worktrees::Worktrees;
 use crate::run_control::StartRunRequest;
 use crate::runtime::Runtime;
@@ -256,6 +256,7 @@ struct State {
     for_dialog: HashSet<String>,
     /// Last pty output per run (clock ms) and when it was last written to the row (§6.2).
     last_output: HashMap<String, (i64, i64)>,
+    awake: Awake,
     /// Runs started by recovery, until their resume has held for the grace period (§7.5).
     resuming: HashMap<String, (i64, resume_again::Again)>,
     /// Sessions that only answer about a finished task (`follow_up.rs`). Never resumed by recovery,
