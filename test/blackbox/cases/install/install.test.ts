@@ -2,7 +2,7 @@
 // install.sh into a temp HOME. Test mode swaps in the throwaway key;
 // everything else (signature check, layout, `current` switch, capi shim) is the shipped path.
 // launchd stays out.
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { generateKeyPairSync, type KeyObject, sign } from 'node:crypto';
 import {
   copyFileSync,
@@ -14,6 +14,7 @@ import {
   readlinkSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -189,6 +190,49 @@ describe('install.sh', () => {
       expect(existsSync(join(home, '.local', 'bin', 'capi'))).toBe(false);
       expect(existsSync(join(long, 'daemon'))).toBe(false);
     } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test('an install killed while it replaces the live build leaves a capi that runs', () => {
+    const home = mkdtempSync(join(tmpdir(), 'cpt-home-'));
+    try {
+      expect(install(home, tarball).status).toBe(0);
+      // The live build has just been moved aside: the worst moment.
+      const shims = join(home, 'shims');
+      mkdirSync(shims);
+      writeFileSync(
+        join(shims, 'mv'),
+        '#!/bin/sh\n/bin/mv "$@"\ncase "$*" in */daemon/*.old) kill -9 $PPID ;; esac\n',
+        { mode: 0o755 },
+      );
+      const path = `${shims}:${process.env['PATH'] ?? ''}`;
+      expect(install(home, tarball, { PATH: path }).signal).toBe('SIGKILL');
+      const capi = join(home, '.local', 'bin', 'capi');
+      expect(spawnSync(capi, ['--version'], { encoding: 'utf8' }).stderr).toBe('');
+
+      expect(install(home, tarball).status).toBe(0);
+      const captain = join(home, '.captain');
+      expect(readdirSync(captain).filter((f) => f.startsWith('.install'))).toEqual([]);
+      expect(readdirSync(join(captain, 'daemon'))).toHaveLength(2);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test('a second install at the same time is refused by name', () => {
+    const home = mkdtempSync(join(tmpdir(), 'cpt-home-'));
+    // Stands for the other install: a shell that is still running.
+    const other = spawn('sh', ['-c', 'sleep 60; :'], { stdio: 'ignore' });
+    try {
+      mkdirSync(join(home, '.captain'));
+      symlinkSync(String(other.pid), join(home, '.captain', '.install.lock'));
+      const r = install(home, tarball);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain('another install');
+      expect(existsSync(join(home, '.captain', 'daemon'))).toBe(false);
+    } finally {
+      other.kill();
       rmSync(home, { recursive: true, force: true });
     }
   });
