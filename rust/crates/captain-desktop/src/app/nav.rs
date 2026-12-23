@@ -119,7 +119,7 @@ pub fn install(build: impl FnOnce(&mut Context<Store>) -> Store, cx: &mut App) -
     on_page_key(cx, |_: &GoHome, cx| go(Route::Home, cx));
     on_page_key(cx, |_: &GoBack, cx| navigator(cx).update(cx, Nav::back));
     on_page_key(cx, |_: &GoForward, cx| {
-        navigator(cx).update(cx, Nav::forward)
+        navigator(cx).update(cx, Nav::forward);
     });
     cx.bind_keys([
         KeyBinding::new(KEYS[0], GoHome, None),

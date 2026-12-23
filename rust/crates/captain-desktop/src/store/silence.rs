@@ -107,8 +107,8 @@ mod tests {
     fn a_daemon_that_stands_still_is_said_until_it_answers() {
         let (s, told) = Silence::with(10 * MS, 10 * MS);
         let (tx, rx) = channel();
-        let (ping, pong) = channel();
-        let pong = std::cell::RefCell::new(Some(pong));
+        let (ping, answers) = channel();
+        let answers = std::cell::RefCell::new(Some(answers));
         let daemon = thread::spawn(move || {
             assert_eq!(told.recv_blocking(), Ok(true));
             assert!(told.is_empty());
@@ -116,7 +116,7 @@ mod tests {
             let _ = ping.send(());
             assert_eq!(told.recv_blocking(), Ok(false));
         });
-        assert_eq!(s.wait(&rx, || pong.borrow_mut().take()), Some(7));
+        assert_eq!(s.wait(&rx, || answers.borrow_mut().take()), Some(7));
         assert!(daemon.join().is_ok());
     }
 
