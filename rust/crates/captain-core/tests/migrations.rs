@@ -355,3 +355,48 @@ fn rust_only_migrations_add_only_their_tables() {
         "{cols:?}"
     );
 }
+
+#[test]
+fn a_damaged_database_says_so_and_names_the_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, backups) = (dir.path().join("captain.db"), dir.path().join("backups"));
+    let opts = OpenOptions {
+        backups_dir: Some(backups.clone()),
+        ..OpenOptions::default()
+    };
+    let (core, _) = Core::open(&path, &opts).unwrap();
+    core.close().unwrap();
+    let good = std::fs::read(&path).unwrap();
+    let mut no_header = good.clone();
+    no_header[..16].fill(b'x');
+    let mut holes = good.clone();
+    for byte in holes.iter_mut().skip(4096).step_by(997) {
+        *byte ^= 0xff;
+    }
+    let refused = |bytes: &[u8]| {
+        std::fs::write(&path, bytes).unwrap();
+        let e = Core::open(&path, &opts).err().unwrap().body;
+        assert!(
+            e.message.contains("captain.db\" is damaged: "),
+            "{}",
+            e.message
+        );
+        // The file is all there is: it is left as it was.
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        e.hint.unwrap()
+    };
+    assert!(refused(&no_header).starts_with("there is no backup in "));
+
+    std::fs::write(&path, &good).unwrap();
+    let (core, _) = Core::open(&path, &opts).unwrap();
+    let copy = core
+        .backup(&backups, "2026-12-22T00:00:00.000Z", None)
+        .unwrap()
+        .0;
+    core.close().unwrap();
+    for bytes in [&no_header[..], &good[..good.len() / 2], &holes[..]] {
+        let hint = refused(bytes);
+        assert!(hint.starts_with("restore the newest one"), "{hint}");
+        assert!(hint.contains(&copy.path.display().to_string()), "{hint}");
+    }
+}

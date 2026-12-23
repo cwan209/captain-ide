@@ -124,17 +124,58 @@ fn refuse_lost_database(path: &Path, backups: &Path) -> Result<()> {
     let Some(newest) = list_backups(backups).into_iter().next() else {
         return Ok(());
     };
-    let db = path.display().to_string();
+    let db = path.display();
     Err(err(
         ErrorCode::NotFound,
         format!("the database \"{db}\" is missing or empty, but there are backups of it"),
     )
     .hint(format!(
-        "restore the newest one (everything after {} is lost): {}. To start empty on purpose, move \"{}\" away",
-        newest.at,
-        restore_steps(&db, &format!("\"{}\"", newest.path.display())),
+        "{}. To start empty on purpose, move \"{}\" away",
+        restore_newest(path, &newest),
         backups.display()
     )))
+}
+
+fn restore_newest(path: &Path, newest: &BackupInfo) -> String {
+    format!(
+        "restore the newest one (everything after {} is lost): {}",
+        newest.at,
+        restore_steps(
+            &path.display().to_string(),
+            &format!("\"{}\"", newest.path.display())
+        )
+    )
+}
+
+/// What `SQLite` finds wrong with the file, if it is damaged rather than busy or unreadable.
+fn damage(path: &Path) -> Option<String> {
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY;
+    let conn = Connection::open_with_flags(path, flags).ok()?;
+    match conn.query_row("PRAGMA quick_check(1)", [], |r| r.get::<_, String>(0)) {
+        Ok(said) => (said != "ok").then_some(said),
+        Err(e) => {
+            let damaged = matches!(e.sqlite_error_code(), Some(NotADatabase | DatabaseCorrupt));
+            damaged.then(|| e.to_string())
+        }
+    }
+}
+
+/// `e` as it is, unless the file is damaged: "file is not a database" named neither the file nor
+/// the backups beside it (exploratory I65, 12/23).
+fn damaged(e: CaptainError, path: &Path, backups: &Path) -> CaptainError {
+    let Some(what) = damage(path) else {
+        return e;
+    };
+    let said = format!("the database \"{}\" is damaged: {what}", path.display());
+    match list_backups(backups).into_iter().next() {
+        Some(newest) => err(ErrorCode::Internal, format!("{said}; there are backups of it"))
+            .hint(restore_newest(path, &newest)),
+        None => err(ErrorCode::Internal, said).hint(format!(
+            "there is no backup in \"{}\"; keep the file and any copy of it, for example from Time Machine",
+            backups.display()
+        )),
+    }
 }
 
 /// The daemon is restarted after this error and would copy the database again each time, so the
@@ -185,7 +226,10 @@ impl Core {
         let conn = Connection::open(path).or_internal()?;
         // Before anything is written: SQLite gives the -wal and -shm files the database's mode.
         private_file(path)?;
-        let opened = Self::init(conn, opts)?;
+        let opened = Self::init(conn, opts).map_err(|e| match &opts.backups_dir {
+            Some(backups) => damaged(e, path, backups),
+            None => e,
+        })?;
         // Files left by an older build that made them 0644.
         for suffix in ["-wal", "-shm"] {
             let mut side = path.as_os_str().to_owned();
