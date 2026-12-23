@@ -16,7 +16,7 @@ export interface Candidate {
   number: number;
   /** When its `mac-mini` status last changed. */
   since: number;
-  /** `alone`: a batch with it was red, or it conflicted with the others. */
+  /** `alone`: a batch with it was red. */
   how: 'batch' | 'alone';
 }
 
@@ -52,6 +52,8 @@ export function wanted(combined: unknown, now: number): Omit<Candidate, 'number'
       if (said.startsWith('running')) {
         return now - since > STALE_MS ? { since, how: 'batch' } : undefined;
       }
+      // The other one may be merged or gone by now; the one waiting longest is merged in first.
+      if (said.startsWith('conflicts with')) return { since, how: 'batch' };
       return { since, how: 'alone' };
     case 'error':
       return now - since > RETRY_MS ? { since, how: 'alone' } : undefined;

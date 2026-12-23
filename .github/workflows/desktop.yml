@@ -41,7 +41,10 @@ jobs:
         working-directory: rust
     steps:
       - uses: actions/checkout@v4
-      - run: >-
+      # It takes under a minute; on 12/23 it hung, and the PR waited 28 minutes for nothing.
+      - timeout-minutes: 5
+        run: >-
+          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "20";\n' | sudo tee /etc/apt/apt.conf.d/80-retry &&
           sudo apt-get update -qq && sudo apt-get install -y -qq
           libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libvulkan-dev
           mesa-vulkan-drivers fonts-noto-cjk
