@@ -10,6 +10,7 @@
 //! switching the language only hides it, and what runs in it goes on.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -94,14 +95,11 @@ fn argv() -> Vec<String> {
     vec![shell, "-l".to_owned()]
 }
 
-fn new_pane(cx: &mut App) -> Entity<TermPane> {
+fn new_pane(dir: Option<PathBuf>, cx: &mut App) -> Entity<TermPane> {
     let store = nav::store(cx);
     // A fake store (tests) starts no program: its scheduler refuses a pty's threads.
     let connect: Connect = if store.read(cx).is_live() {
-        let dir = open_path::captain_roots(cx)
-            .into_iter()
-            .next()
-            .or_else(|| std::env::var_os("HOME").map(Into::into));
+        let dir = dir.or_else(|| std::env::var_os("HOME").map(Into::into));
         Box::new(move |cols, rows| Source::shell(&argv(), dir, cols, rows))
     } else {
         Box::new(|_, _| Ok(Source::fed()))
@@ -158,8 +156,19 @@ impl Dock {
 
     fn save(&self, cx: &App) {
         if let Some(f) = cx.try_global::<File>() {
-            shell_place::save(&f.0, self.place);
+            shell_place::save(&f.0, &self.place);
         }
+    }
+
+    /// Captain's folder, or the one it had last while the daemon has not said.
+    pub fn folder(&mut self, cx: &App) -> Option<PathBuf> {
+        if let Some(now) = open_path::captain_dir(cx)
+            && self.place.dir.as_ref() != Some(&now)
+        {
+            self.place.dir = Some(now);
+            self.save(cx);
+        }
+        self.place.dir.clone()
     }
 
     /// Starts a shell if none runs; one that failed to start is replaced.
@@ -168,12 +177,13 @@ impl Dock {
             return;
         }
         self.watched.clear();
-        let first = new_pane(cx);
+        let first = new_pane(self.folder(cx), cx);
         self.watch(&first, window, cx);
         let me = cx.weak_entity();
         self.splits = Some(cx.new(|_| {
             TermSplits::new(first).with_factory(Box::new(move |window, cx| {
-                let pane = new_pane(cx);
+                let dir = me.update(cx, |d, cx| d.folder(cx)).ok()?;
+                let pane = new_pane(dir, cx);
                 me.update(cx, |d, cx| d.watch(&pane, window, cx)).ok()?;
                 Some(pane)
             }))
@@ -209,7 +219,7 @@ impl Dock {
         let Some(splits) = self.splits.clone() else {
             return;
         };
-        let pane = new_pane(cx);
+        let pane = new_pane(self.folder(cx), cx);
         self.watch(&pane, window, cx);
         splits.update(cx, |s, cx| s.split(axis, pane, window, cx));
     }

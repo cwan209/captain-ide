@@ -25,6 +25,16 @@ type OpenFn = dyn Fn(&Found) -> (String, Tone) + Send + Sync;
 
 impl Global for OpenWith {}
 
+/// The folder Captain works in, while it runs.
+#[must_use]
+pub fn captain_dir(cx: &App) -> Option<PathBuf> {
+    let store = nav::store(cx);
+    let runs = &store.read(cx).data().runs;
+    let captain = |r: &&crate::store::model::Run| r.role == "captain" && r.ended_at.is_none();
+    let dirs = runs.values().filter(captain).map(|r| PathBuf::from(&r.cwd));
+    dirs.filter(|d| d.is_absolute()).min()
+}
+
 /// Where Captain's relative paths may start: its workspace, the repositories tasks use, then the
 /// folders agents work in now.
 #[must_use]

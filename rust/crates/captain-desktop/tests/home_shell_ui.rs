@@ -185,3 +185,27 @@ fn dragging_the_edge_resizes_it_within_the_window(cx: &mut TestAppContext) {
         });
     }
 }
+
+/// A terminal left open at the last quit starts before the daemon has said where Captain works.
+#[gpui_kit::test]
+fn a_shell_starts_in_captains_folder_also_before_the_daemon_answers(cx: &mut TestAppContext) {
+    let run = |role: &str, cwd: &str| captain_desktop::store::model::Run {
+        id: role.into(),
+        role: role.into(),
+        state: "running".into(),
+        cwd: cwd.into(),
+        ..Default::default()
+    };
+    let mut data = support::sample();
+    data.runs.clear();
+    let nothing_yet = data.clone();
+    for r in [run("worker", "/a/worktree"), run("captain", "/w")] {
+        data.runs.insert(r.id.clone(), r);
+    }
+    let app = support::open(cx, data);
+    let folder =
+        |cx: &mut TestAppContext| cx.update(|cx| shell::dock(cx).update(cx, |d, cx| d.folder(cx)));
+    assert_eq!(folder(cx), Some("/w".into()));
+    app.set_data(cx, nothing_yet);
+    assert_eq!(folder(cx), Some("/w".into()), "the one it had last");
+}
