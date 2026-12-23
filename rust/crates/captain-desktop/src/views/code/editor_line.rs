@@ -42,7 +42,8 @@ fn new_side(patch: &str) -> Vec<(u32, &str)> {
 /// The line of the new patch to scroll to so that the text at line `top` of the old one is on top
 /// again: found by it and the two lines after it, the nearest if there are several, else by its
 /// number. `hidden`: the rows a scroll leaves free over its line for the sticky headers.
-pub(super) fn same_place(old: &str, new: &str, top: u32, hidden: usize) -> Option<u32> {
+#[must_use]
+pub fn same_place(old: &str, new: &str, top: u32, hidden: usize) -> Option<u32> {
     let (old, new) = (new_side(old), new_side(new));
     let from = old.partition_point(|(n, _)| *n < top);
     let here = &old[from..old.len().min(from + 3)];
