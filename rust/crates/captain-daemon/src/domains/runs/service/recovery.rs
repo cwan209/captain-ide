@@ -240,8 +240,13 @@ impl Runs {
                         });
                         Ok(next)
                     } else {
-                        self.enter_gate(&p.run.id).await;
-                        self.launch_resumed(p, again).await
+                        let id = p.run.id.clone();
+                        self.enter_gate(&id).await;
+                        let launched = self.launch_resumed(p, again).await;
+                        if launched.is_err() {
+                            self.hand_back_unstarted(&id);
+                        }
+                        launched
                     }
                 }
                 Err(e) => {

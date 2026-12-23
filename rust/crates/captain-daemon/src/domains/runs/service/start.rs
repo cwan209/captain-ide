@@ -196,7 +196,22 @@ impl Runs {
         if !(p.run.role == RunRole::Captain && p.interactive) {
             self.enter_gate(&p.run.id).await;
         }
-        self.launch(p).await
+        let id = p.run.id.clone();
+        let launched = self.launch(p).await;
+        if launched.is_err() {
+            self.hand_back_unstarted(&id);
+        }
+        launched
+    }
+
+    /// A run could not start: what was sent to it meanwhile goes to Captain. Not when the daemon
+    /// is stopping, since the next one starts the run and gives it that; Captain's own are read from
+    /// its directory by its domain.
+    pub(super) fn hand_back_unstarted(&self, id: &str) {
+        let captain = self.get(id).is_ok_and(|r| r.role == RunRole::Captain);
+        if !captain && !self.rt.shutdown.is_cancelled() {
+            self.hand_back(id, self.take_queued(id));
+        }
     }
 
     /// Everything of a start up to its process.
