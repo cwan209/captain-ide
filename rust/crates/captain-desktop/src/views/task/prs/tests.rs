@@ -27,7 +27,8 @@ fn doing(state: &str, about: &Value) -> Value {
 fn rows_of(items: &[Value], failed: &Value) -> Vec<Row> {
     let prs = read(&json!({"items": items, "failed": failed}));
     let title = |id: &str| (id != "t_9").then(|| format!("任务 {id}"));
-    rows(&prs, "t_1", &title, unix_seconds(NOW).unwrap_or(0))
+    let look = Look::default();
+    rows(&prs, "t_1", &title, &look, unix_seconds(NOW).unwrap_or(0))
 }
 
 #[test]
@@ -85,17 +86,6 @@ fn one_pr_shows_whatever_its_state() {
     );
     let rows = rows_of(&[merged], &json!([]));
     assert_eq!((shown(&rows), summary(&rows).len()), (1, 0));
-    let mut unread = item(1, &Value::Null, &doing("none", &Value::Null));
-    unread["title"] = Value::Null;
-    let rows = rows_of(&[unread], &json!([]));
-    assert_eq!(
-        rows[0].label(),
-        "未知 · #1 · acme/shop · 还没从 GitHub 读到状态"
-    );
-    assert_eq!(
-        rows[0].unread.as_deref(),
-        Some("https://github.com/acme/shop/pull/1")
-    );
     assert_eq!(shown(&rows_of(&[], &json!([]))), 0);
     assert_eq!(read(&json!("garbage")), Prs::default());
 }
@@ -104,6 +94,7 @@ fn one_pr_shows_whatever_its_state() {
 fn says_when_github_cannot_be_read_and_when_only_the_merge_is_left() {
     let mut stale = item(1, &open(&json!({})), &doing("watching", &Value::Null));
     stale["sourceState"] = json!("backoff");
+    stale["sourceError"] = json!("error connecting to api.github.com");
     let approved = item(
         2,
         &open(&json!({"review": "APPROVED"})),
@@ -113,8 +104,10 @@ fn says_when_github_cannot_be_read_and_when_only_the_merge_is_left() {
     assert_eq!(rows[0].doing, Some(("等你合并".into(), Tone::NeedsYou)));
     assert_eq!(
         rows[1].doing,
-        Some(("读不到 GitHub，这是3 分钟前的状态".into(), Tone::Caution))
+        Some(("没读到最新的，这是 3 分钟前的状态".into(), Tone::Caution))
     );
+    assert!(rows[1].refresh && rows[1].note.is_some());
+    assert!(!rows[0].refresh);
 }
 
 #[test]
@@ -136,4 +129,58 @@ fn an_approved_pr_waits_for_the_merge_even_without_a_card() {
     ] {
         assert_eq!(says(not_yet).as_deref(), Some("在盯着，3 分钟前看过"));
     }
+}
+
+fn unread_row(error: &Value, look: &Look) -> Row {
+    let mut p = item(1, &Value::Null, &doing("none", &Value::Null));
+    p["title"] = Value::Null;
+    p["sourceError"] = error.clone();
+    let prs = read(&json!({"items": [p], "failed": []}));
+    rows(&prs, "t_1", &|_| Some("重写登录".into()), look, 0).remove(0)
+}
+
+#[test]
+fn an_unread_pr_has_its_tasks_name_and_says_why_and_what_to_do() {
+    let idle = Look::default();
+    assert_eq!(
+        unread_row(&Value::Null, &idle).label(),
+        "没读到 · #1 重写登录 · acme/shop · 还没从 GitHub 读到状态，点「刷新状态」再读一次。"
+    );
+    let busy = Look {
+        busy: true,
+        failed: None,
+    };
+    let r = unread_row(&json!("old reason"), &busy);
+    assert_eq!(r.label(), "读取中 · #1 重写登录 · acme/shop");
+    assert!(r.busy && r.refresh);
+    let failed = Look {
+        busy: false,
+        failed: Some("gh auth login".into()),
+    };
+    let r = unread_row(&Value::Null, &failed);
+    assert_eq!(r.state, ("读不到".into(), Tone::Caution));
+    // What the daemon says about this PR goes before what the last look said about all of them.
+    let r = unread_row(
+        &json!("Resource protected by organization SAML enforcement."),
+        &failed,
+    );
+    assert!(r.label().contains("gh auth refresh"), "{}", r.label());
+}
+
+#[test]
+fn reasons_are_explained() {
+    let at = |reason: &str| unread::explain(reason);
+    assert!(at("gh api graphql failed (4): please run:  gh auth login").contains("gh auth login"));
+    assert!(
+        at("gh api graphql failed (-1): No such file or directory (os error 2)").contains("brew")
+    );
+    assert!(
+        at("Could not resolve to a Repository with the name 'o/r'. (gh is signed in as luke)")
+            .starts_with("gh 登录的是 luke，")
+    );
+    assert!(at("error connecting to api.github.com").starts_with("连不上"));
+    assert_eq!(
+        at("the association is odd\nmore"),
+        "GitHub 没读到：the association is odd"
+    );
 }
