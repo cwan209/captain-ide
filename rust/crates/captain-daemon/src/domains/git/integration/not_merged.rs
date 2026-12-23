@@ -50,6 +50,32 @@ impl Integration {
         Ok(())
     }
 
+    /// A conflict the person resolved in git is merged when the task above it is verified, which
+    /// asks nobody here: the card stayed after everything was delivered (exploratory TQ51, 12/23).
+    pub(super) async fn close_solved_by_hand(&self, done: &str) -> Result<(), CaptainError> {
+        let parent = self.store.query(|c| c.task_row(done))?;
+        // There the card is about two PRs, which conflict all the same.
+        if parent.intent != TaskIntent::Done || parent.pr_per_subtask == Some(true) {
+            return Ok(());
+        }
+        let mut cards = Vec::new();
+        for a in self.conflict_cards(None)? {
+            let Some(id) = a.task_id.as_deref() else {
+                continue;
+            };
+            let kid = self.store.query(|c| c.task_row(id))?;
+            if kid.intent == TaskIntent::Done && kid.parent_id.as_deref() == Some(done) {
+                cards.push(a);
+            }
+        }
+        if cards.is_empty() {
+            return Ok(());
+        }
+        let left = self.worktrees.left_out(done).await?;
+        cards.retain(|a| !left.iter().any(|l| a.task_id.as_ref() == Some(&l.task_id)));
+        self.close(cards, "merged")
+    }
+
     fn tell(&self, parent: &str, failed: Option<&CaptainError>) -> Result<(), CaptainError> {
         let open = self.cards(parent)?;
         let Some(err) = failed else {
