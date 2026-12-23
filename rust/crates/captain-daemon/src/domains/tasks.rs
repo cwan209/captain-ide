@@ -162,6 +162,7 @@ impl Tasks {
     /// Bus listener, under the store lock: picks the person's answers and handles them after.
     fn on_committed(self: &Arc<Self>, batch: &Committed) {
         self.on_reworded(batch);
+        self.on_redone(batch);
         let ids: Vec<String> = batch
             .0
             .iter()
@@ -552,6 +553,7 @@ pub mod input;
 mod moves;
 mod new_tree;
 mod orphans;
+mod redone;
 mod repo_outside;
 mod reworded;
 mod title_length;

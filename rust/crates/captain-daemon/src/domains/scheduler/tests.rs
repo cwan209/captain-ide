@@ -200,6 +200,45 @@ async fn the_leader_hears_news_and_a_done_tree_goes_to_it_to_verify() {
 }
 
 #[tokio::test]
+async fn the_leader_hears_what_was_built_on_a_subtask_opened_again() {
+    let h = Harness::new(true).await;
+    let (_, a, b) = plan(&h).await;
+    let v = h.ok("task.get", json!({"id": b})).await["blockers"].clone();
+    if v.as_array().is_none_or(Vec::is_empty) {
+        h.ok("task.addDep", json!({"blockerId": a, "blockedId": b}))
+            .await;
+    }
+    let s = scheduler(&h, 3);
+    s.pass().await;
+    let mark = h.store.query(captain_core::Core::last_seq).unwrap();
+    for intent in ["done", "todo"] {
+        let v = h.ok("task.get", json!({"id": a})).await["task"]["version"].clone();
+        h.ok(
+            "task.update",
+            json!({"id": a, "expectVersion": v, "patch": {"intent": intent}}),
+        )
+        .await;
+    }
+    let events: Vec<Arc<Value>> =
+        crate::events::EventLog::read(&*h.store, mark.try_into().unwrap())
+            .unwrap()
+            .into_iter()
+            .map(|e| e.json)
+            .collect();
+    s.leaders.observe(&events).unwrap();
+    s.pass().await;
+    let news = sent(&h)
+        .into_iter()
+        .map(|(_, t)| t)
+        .find(|t| t.contains("\"a\" is now todo."))
+        .unwrap();
+    assert!(
+        news.contains("It was done and is worked on again; \"b\" (todo) built on it."),
+        "{news}"
+    );
+}
+
+#[tokio::test]
 async fn a_finished_task_stops_its_worker_and_closes_agent_questions() {
     let h = Harness::new(true).await;
     let (_, a, _) = plan(&h).await;
