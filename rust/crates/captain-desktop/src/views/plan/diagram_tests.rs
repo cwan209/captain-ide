@@ -30,31 +30,22 @@ fn a_mermaid_block_draws_and_comments_after_it_keep_their_quote(cx: &mut TestApp
     }
     cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
     cx.run_until_parked();
-    let shown = cx.update(|cx| {
-        page.read(cx)
-            .text()
-            .read(cx)
-            .rendered_text()
-            .as_str()
-            .to_owned()
-    });
+    let shown = cx.update(|cx| page.read(cx).text().rendered(cx));
     // The page's text keeps the diagram's source, so offsets after it do not move.
     assert!(shown.contains("a[后端] --> b[前端]\n"), "{shown}");
     let at = md.find("重试三次").unwrap();
-    let on_page = super::labels::shown(&md).range_to_shown(&(at..at + "重试三次".len()));
+    let quote = at..at + "重试三次".len();
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
         // Drawn, not shown as code: the code's lines are not text on the page.
         let texts = gpui_kit::base::test_support::texts(window);
         assert!(!texts.iter().any(|t| t.text().contains("-->")), "{texts:?}");
-        let text = page.read(cx).doc.clone();
-        let caret = |offset, affinity| {
-            text.read(cx)
-                .bounds_for_source_offset(offset, affinity)
-                .expect("the plan was painted")
+        let caret = |offset, side| {
+            let at = page.read(cx).doc.bounds_at(offset, side, cx);
+            at.expect("the plan was painted")
         };
-        let from = caret(on_page.start, CaretAffinity::Downstream);
-        let to = caret(on_page.end, CaretAffinity::Upstream);
+        let from = caret(quote.start, CaretAffinity::Downstream);
+        let to = caret(quote.end, CaretAffinity::Upstream);
         let (from, to) = (
             point(from.origin.x + px(1.), from.center().y),
             point(to.origin.x - px(1.), to.center().y),
@@ -136,7 +127,10 @@ fn the_wheel_scrolls_the_page_and_a_sideways_swipe_only_the_diagram(cx: &mut Tes
     };
     let (x0, y0, t0) = at(cx);
     // The diagram's own box is named after where its block starts on the page.
-    let start = cx.update(|cx| page.read(cx).labels.text.find("```mermaid").unwrap());
+    let start = cx.update(|cx| {
+        let texts = page.read(cx).doc.texts();
+        texts.iter().find_map(|t| t.find("```mermaid")).unwrap()
+    });
     let outer = format!("diagram-{start}");
     let wheel = |cx: &mut TestAppContext, dx: f32, dy: f32| {
         cx.update_window(handle.into(), |_, window, cx| {
