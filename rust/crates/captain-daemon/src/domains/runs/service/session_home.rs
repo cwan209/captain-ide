@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use captain_adapters::Adapter;
+use captain_core::Run;
 use serde_json::Value;
 
 use super::Runs;
@@ -196,6 +197,26 @@ impl Runs {
             ),
             Err(e) => tracing::warn!(session_ref, error = %e, "could not copy a session"),
         }
+    }
+
+    /// The brief of a new session in place of `run`'s, which could not be opened: with where its
+    /// conversation is, when it is still there.
+    pub(super) fn with_earlier_talk(&self, run: &Run, brief: &str) -> String {
+        let real = fs::canonicalize(&run.cwd)
+            .map_or_else(|_| run.cwd.clone(), |p| p.to_string_lossy().into_owned());
+        let log = self
+            .adapters
+            .get(&run.adapter)
+            .zip(run.session_ref.as_deref())
+            .into_iter()
+            .flat_map(|(a, s)| a.session_log_paths(&self.opts.host_env, &real, s))
+            .find(|p| p.is_file());
+        log.map_or(brief.to_owned(), |p| {
+            format!(
+                "{brief}\n\n## Read this first\n\nAn earlier session worked on this task and could not be opened again, so you are a new one. Its conversation is in {}: JSON lines, the newest last. Read the end of it, and the git log and files in this directory, before you go on; do not start over.",
+                p.display()
+            )
+        })
     }
 
     /// Remembers a config directory other than the default one, for a daemon that is not told.

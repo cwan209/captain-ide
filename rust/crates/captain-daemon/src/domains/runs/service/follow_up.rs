@@ -15,6 +15,7 @@ use captain_core::domains::tasks::SetLeaderParams;
 use captain_core::{Run, RunRole, RunState, Task, TaskIntent, TaskPhase};
 use captain_protocol::CaptainError;
 
+use super::resume_again::Again;
 use super::{Runs, conflict, lock, task_brief};
 use crate::domains::git::worktrees::CatchUp;
 use crate::domains::policies::typed_input::note_relayed_request;
@@ -235,7 +236,7 @@ impl Runs {
         req.follow_up = finished(task.intent);
         req.resume = resumable.then(|| Resume {
             from: prev.id.clone(),
-            note: Some(note),
+            note: Some(note.clone()),
         });
         let next = self.start_run(req, "system").await?;
         tracing::info!(
@@ -253,7 +254,7 @@ impl Runs {
                 let deadline = self.rt.clock.now_ms() + self.opts.resume_grace_ms;
                 lock(&self.st)
                     .resuming
-                    .insert(next.id.clone(), (deadline, brief));
+                    .insert(next.id.clone(), (deadline, Again::new(brief, note)));
             }
         }
         Ok(())
