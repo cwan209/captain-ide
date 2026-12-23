@@ -29,6 +29,14 @@ fn a_task_that_stands_still_says_why_and_what_to_press() {
             Next::Verify,
         ),
         (
+            card(
+                NOT_PASSED,
+                " The check said: No test for the tax\nHave what is missing done, then verify it again (`capi task verify t_1`).",
+            ),
+            "No test for the tax",
+            Next::OpenTask,
+        ),
+        (
             card(NOT_ADOPTED, " Verify it (`capi task verify t_1`)."),
             "",
             Next::Verify,
@@ -70,6 +78,14 @@ fn a_task_that_stands_still_says_why_and_what_to_press() {
         (
             card(
                 QUIET,
+                " Tell the agent how to go on (`capi run send r_01a`).",
+            ),
+            "",
+            Next::OpenTask,
+        ),
+        (
+            card(
+                BLOCKED,
                 " Tell the agent how to go on (`capi run send r_01a`).",
             ),
             "",
@@ -255,12 +271,16 @@ fn the_daemon_still_writes_every_marker() {
                 "\\nAlso standing still in this tree: ",
                 NOT_CHECKED,
                 NOT_HANDED_OVER,
+                NOT_PASSED,
+                CHECK_SAID,
+                "\\nHave what is missing done, ",
                 NOT_ADOPTED,
                 NOT_PICKED,
                 NONE_PASSED,
                 NOT_STARTED,
                 ENDED,
                 QUIET,
+                BLOCKED,
                 WAITING,
                 ONLY_DRAFTS,
                 DRAFTS,

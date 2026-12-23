@@ -4,8 +4,10 @@
 //!
 //! A false alarm costs the person's attention, so a task must stand still through several passes in
 //! a row without anything happening to it, a tree has one such card at a time, and one the person
-//! dismissed does not come back until something in it moves. Passes are counted, not hours: a
-//! laptop that slept has not been watching.
+//! dismissed does not come back until something in it moves. One the person answered comes back when
+//! that moved nothing, after as many passes as the first took: Captain, or an agent that starts
+//! again, needs a while to act on it. Passes are counted, not hours: a laptop that slept has not
+//! been watching.
 //!
 //! On unless `CAPTAIN_STALL_WATCH=0`; off in test mode unless `=1`. Off without the scheduler: in
 //! manual mode every start is the person's.
@@ -23,6 +25,7 @@ use super::go_on::{self, GO_ON};
 use super::stalled::{Outside, Still, Why, still};
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
+use crate::domains::text::clip;
 use crate::domains::verify::Verify;
 use crate::events::Committed;
 use crate::run_control::short_id;
@@ -64,6 +67,7 @@ impl Why {
             Self::NotHandedOver => {
                 "every subtask is finished, but the task itself was not checked."
             }
+            Self::NotPassed { .. } => "its check did not pass, and nobody took it up.",
             Self::NotAdopted => {
                 "a version was picked from its trial, but the task was not finished."
             }
@@ -76,6 +80,9 @@ impl Why {
             Self::NotStarted => "it is ready to start, but no agent has started on it.",
             Self::Ended(_) => "its agent ended without handing it over.",
             Self::Quiet(_) => "its agent stopped without handing it over, and nobody took it up.",
+            Self::Blocked(_) => {
+                "its agent could not finish it and set it blocked, and nobody took it up."
+            }
             Self::Waiting(_) => "its agent waits for something in its terminal.",
             Self::OnlyDrafts(_) => "all that is left under it are drafts nobody approved.",
         }
@@ -85,6 +92,10 @@ impl Why {
         match self {
             Self::NotChecked | Self::NotHandedOver | Self::NotAdopted => format!(
                 "Verify it (`capi task verify {task}`), or set it to done if you checked it yourself."
+            ),
+            Self::NotPassed { said, .. } => format!(
+                "The check said: {}\nHave what is missing done, then verify it again (`capi task verify {task}`).",
+                clip(said, 400)
             ),
             Self::NotPicked { trial, .. } => format!(
                 "Pick one (`capi eval pick {} --variant <n> --reason \"…\"`), or start an ordinary worker (`capi run start {task}`).",
@@ -98,7 +109,7 @@ impl Why {
                 "Let it go on where it stopped (`capi run send {} --text \"…\"`), or verify it if the work is there (`capi task verify {task}`).",
                 short_id(run)
             ),
-            Self::Quiet(run) => format!(
+            Self::Quiet(run) | Self::Blocked(run) => format!(
                 "Tell the agent how to go on (`capi run send {} --text \"…\"`), or verify the task if the work is there (`capi task verify {task}`).",
                 short_id(run)
             ),
@@ -132,7 +143,8 @@ impl Why {
 
     fn run(&self) -> Option<String> {
         match self {
-            Self::Quiet(run) | Self::Waiting(run) => Some(run.clone()),
+            Self::Quiet(run) | Self::Blocked(run) | Self::Waiting(run) => Some(run.clone()),
+            Self::NotPassed { leader, .. } => leader.clone(),
             _ => None,
         }
     }
@@ -142,6 +154,8 @@ impl Why {
 pub(super) struct State {
     /// Per task: when it last moved, and through how many passes it has stood still since.
     seen: HashMap<String, (String, u32)>,
+    /// Per answered card: through how many passes its task has stood still since.
+    answered: HashMap<String, u32>,
     /// Why an ended agent, by its run, could not go on when the person asked for it.
     pub(super) not_resumed: HashMap<String, String>,
     timer: Option<tokio::task::JoinHandle<()>>,
@@ -215,6 +229,7 @@ impl Watchdog {
             return Ok(());
         }
         let told = self.cards(AskState::Dismissed)?;
+        let answered = self.answered(&due)?;
         let mut roots: Vec<&str> = Vec::new();
         for s in &due {
             if roots.contains(&s.root.as_str()) {
@@ -229,18 +244,46 @@ impl Watchdog {
             // Heard, and left as it is: quiet until something in the tree moves. A card of the
             // agent's own that says why it waits counts too.
             let heard = |a: &&Ask| {
-                (is_ours(a) || (a.run_id.is_some() && a.run_id == s.why.run()))
+                // A question of its leader is about something else.
+                let own = !matches!(s.why, Why::NotPassed { .. });
+                (is_ours(a) || (own && a.run_id.is_some() && a.run_id == s.why.run()))
                     && a.closed_by.as_deref() == Some("user")
                     && tree
                         .iter()
                         .all(|o| a.answered_at.as_ref() >= Some(&o.moved))
             };
-            if open.iter().any(|a| about(&a)) || told.iter().any(|a| about(&a) && heard(&a)) {
+            if open.iter().any(|a| about(&a))
+                || told.iter().any(|a| about(&a) && heard(&a))
+                || answered.iter().any(|a| about(&a) && heard(&a))
+            {
                 continue;
             }
             self.file(s, &tree[1..])?;
         }
         Ok(())
+    }
+
+    /// The person's answers that somebody may still be acting on: the same card came back while
+    /// Captain read what it was told (exploratory test 12/23).
+    fn answered(&self, due: &[Still]) -> Result<Vec<Ask>, CaptainError> {
+        let mut cards = self.cards(AskState::Answered)?;
+        let mut st = self.lock();
+        let failed =
+            |s: &Still| matches!(&s.why, Why::Ended(run) if st.not_resumed.contains_key(run));
+        cards.retain(|a| {
+            due.iter().any(|s| {
+                a.task_id.as_ref() == Some(&s.task)
+                    && a.answered_at.as_ref() >= Some(&s.moved)
+                    && !failed(s)
+            }) && is_ours(a)
+        });
+        let before = std::mem::take(&mut st.answered);
+        cards.retain(|a| {
+            let n = before.get(&a.id).copied().unwrap_or(0).saturating_add(1);
+            st.answered.insert(a.id.clone(), n);
+            n < PASSES
+        });
+        Ok(cards)
     }
 
     /// Counts this pass; the tasks that have stood still long enough.

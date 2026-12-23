@@ -195,8 +195,29 @@ async fn a_tree_whose_subtasks_are_finished_must_go_on() {
     let kid = c.task(Some(&root), "approved").await;
     c.intent(&kid, TaskIntent::Done);
     assert_eq!(c.found(), vec![(root.clone(), Why::NotHandedOver)]);
-    c.run(&root, RunRole::Leader, &["working"]);
+    let leader = c.run(&root, RunRole::Leader, &["working"]);
     assert_eq!(c.found(), vec![], "its leader is at work");
+    c.moved(&leader, "idle", None);
+    let p = serde_json::from_value(json!({
+        "taskId": root, "stage": "verifier", "result": "fail", "passed": 0, "total": 1, "summary": "does not\nbuild"
+    }))
+    .unwrap();
+    c.h.rt.clock.advance(1000);
+    c.h.store
+        .command_as("system", |x, ctx| x.verdict_record(ctx, &p))
+        .unwrap();
+    let why = Why::NotPassed {
+        leader: Some(leader),
+        said: "does not build".into(),
+    };
+    assert_eq!(c.found(), vec![(root.clone(), why)]);
+    c.intent(&kid, TaskIntent::Todo);
+    c.intent(&kid, TaskIntent::Done);
+    assert_eq!(
+        c.found(),
+        vec![(root, Why::NotHandedOver)],
+        "something was done since"
+    );
 }
 
 #[tokio::test]
@@ -213,6 +234,38 @@ async fn an_idle_subtask_worker_counts_once_the_whole_tree_is_quiet() {
     assert_eq!(all.len(), 2);
     assert!(all.iter().all(|s| s.slow && s.root == root));
     assert_eq!(all[0].why, Why::Quiet(idle));
+}
+
+#[tokio::test]
+async fn a_subtask_its_agent_set_blocked_counts_once_the_tree_is_quiet() {
+    let c = Case::new().await;
+    let root = c.task(None, "approved").await;
+    let leader = c.run(&root, RunRole::Leader, &["working"]);
+    let kid = c.task(Some(&root), "approved").await;
+    let run = c.run(&kid, RunRole::Worker, &["working", "idle"]);
+    let set = |who: &str, to: &str| {
+        c.h.rt.clock.advance(1000);
+        let t = c.h.store.query(|x| x.task_get(&kid)).unwrap().task.task;
+        let p = serde_json::from_value(
+            json!({"id": kid, "expectVersion": t.version, "patch": {"intent": to}}),
+        )
+        .unwrap();
+        c.h.store
+            .command_as(who, |x, ctx| x.task_update(ctx, &p))
+            .unwrap();
+    };
+    set(&format!("run:{run}"), "blocked");
+    assert_eq!(c.found(), vec![], "its leader is at it");
+    c.moved(&leader, "idle", None);
+    assert_eq!(c.found(), vec![(kid.clone(), Why::Blocked(run.clone()))]);
+    assert!(c.all()[0].slow);
+    c.moved(&run, "exited", None);
+    assert_eq!(c.found(), vec![(kid.clone(), Why::Ended(run))]);
+    let stopped = c.run(&kid, RunRole::Worker, &["working", "idle", "killed"]);
+    assert_eq!(c.found(), vec![], "{stopped}: someone stopped it");
+    set("user", "todo");
+    set("user", "blocked");
+    assert_eq!(c.found(), vec![], "the person paused it");
 }
 
 #[tokio::test]

@@ -95,6 +95,21 @@ async fn a_card_the_person_dismissed_stays_away_until_something_moves() {
 }
 
 #[tokio::test]
+async fn a_card_the_person_answered_leaves_time_to_act_on_it() {
+    let h = Harness::new(true).await;
+    ended(&h, "Fix it").await;
+    passes(&h, PASSES);
+    for _ in 0..2 {
+        let answer = json!({"id": open(&h)[0].id, "text": "Captain, please finish it"});
+        h.ok("ask.answer", answer).await;
+        passes(&h, PASSES - 1);
+        assert_eq!(open(&h).len(), 0, "Captain may be at it");
+        passes(&h, 1);
+        assert_eq!(open(&h).len(), 1, "nothing came of it");
+    }
+}
+
+#[tokio::test]
 async fn one_card_for_a_tree_and_one_for_each_main_task() {
     let h = Harness::new(true).await;
     let root = ended(&h, "Tree").await;
