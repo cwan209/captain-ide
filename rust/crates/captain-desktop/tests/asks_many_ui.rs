@@ -155,3 +155,72 @@ fn the_tray_shows_the_words_when_no_card_is_left(cx: &mut TestAppContext) {
     app.window(cx, |w, cx| w.click("ask-a_1-left-close", cx));
     app.window(cx, |w, _| assert!(w.try_find("asks-empty").is_some()));
 }
+
+/// In a small window, whatever happens around the open card (Mac mini 12/23, 900×700).
+#[gpui_kit::test]
+fn the_open_card_stays_in_view_until_the_person_scrolls(cx: &mut TestAppContext) {
+    let app = support::open(cx, many());
+    let page = "tray-cards";
+    for _ in 0..12 {
+        app.window(cx, |w, cx| w.press("]", cx));
+        support::wait(cx, 400);
+    }
+    // More cards come above it, late: a daemon that started again.
+    let mut d = many();
+    for i in 0..5 {
+        let mut ask = d.loose_asks[0].clone();
+        ask.id = format!("a_new{i}");
+        d.loose_asks.insert(0, ask);
+    }
+    support::wait(cx, 5000);
+    app.set_data(cx, d);
+    support::wait(cx, 400);
+    assert!(in_view(&app, cx, page, 12));
+    // The tray is closed and opened again.
+    app.window(cx, |w, cx| w.click("needs-you", cx));
+    app.window(cx, |w, cx| w.click("needs-you", cx));
+    support::wait(cx, 400);
+    assert!(in_view(&app, cx, page, 12));
+    // Cards that come do not pull back a person who reads another one.
+    wheel(&app, cx, page, 5000.);
+    app.set_data(cx, many());
+    support::wait(cx, 400);
+    assert!(!in_view(&app, cx, page, 12));
+}
+
+/// Taller than the window: it opens at its top, by its heading.
+#[gpui_kit::test]
+fn a_card_taller_than_the_window_shows_from_its_top(cx: &mut TestAppContext) {
+    let mut d = many();
+    d.loose_asks[1].kind = "question".into();
+    d.loose_asks[1].options = (0..4)
+        .map(|i| format!("{i} {}", "很长".repeat(200)))
+        .collect();
+    let app = support::open(cx, d);
+    app.window(cx, |w, cx| w.press("]", cx));
+    support::wait(cx, 400);
+    app.window(cx, |w, _| {
+        let (page, card) = (w.find("tray-cards").bounds(), w.find("ask-a_1").bounds());
+        assert!(card.size.height > page.size.height);
+        let below = card.top() - page.top();
+        assert!(below >= px(0.) && below < px(20.), "{below:?}");
+    });
+}
+
+/// The box for a reason opens at the end of the card; with a tall one that is what shows.
+#[gpui_kit::test]
+fn the_box_of_a_card_taller_than_the_window_shows(cx: &mut TestAppContext) {
+    let mut d = many();
+    d.loose_asks[1].body = "很长的说明".repeat(300);
+    let app = support::open(cx, d);
+    app.window(cx, |w, cx| w.press("]", cx));
+    support::wait(cx, 600);
+    app.window(cx, |w, cx| w.press("2", cx));
+    support::wait(cx, 600);
+    app.window(cx, |w, _| {
+        let (page, card) = (w.find("tray-cards").bounds(), w.find("ask-a_1").bounds());
+        assert!(card.size.height > page.size.height);
+        let input = w.find("ask-a_1-input").bounds();
+        assert!(input.top() >= page.top() && input.bottom() <= page.bottom());
+    });
+}

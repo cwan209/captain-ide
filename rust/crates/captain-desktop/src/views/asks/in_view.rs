@@ -9,9 +9,8 @@ use super::view::Cards;
 
 /// Room left between a card scrolled to and the edge.
 const MARGIN: Pixels = px(8.);
-/// How often a card that opens is looked at, and how many times at most.
+/// How soon to look again while a card may still move.
 const LOOK: Duration = Duration::from_millis(50);
-const LOOKS: usize = 60;
 /// How long a card takes to open or fold (`motion::fold`, and a few frames).
 pub(super) const FOLDS: Duration = Duration::from_millis(320);
 
@@ -24,22 +23,19 @@ pub(super) struct InView {
     pub column: ScrollHandle,
     /// Which child of the column each card is.
     pub rows: Vec<usize>,
-    /// The open card grows to its height: it is kept in view as it does.
-    growing: Option<Growing>,
-    /// Looks at the card that grows; a newer one takes its place.
-    looks: Option<Task<()>>,
-}
-
-/// How far a card is in opening, by the frames drawn. The clock alone does not say: a busy app
-/// draws late, and the last frame looked at was half a card (Mac mini 12/23).
-#[derive(Debug, Clone, Copy)]
-enum Growing {
-    /// Opened, and not drawn since.
-    Asked,
-    /// Drawn first while opening; it has its height from then on.
-    Until(Instant),
-    /// A frame was drawn at its full height.
-    Whole,
+    /// The open card is kept in view, whatever grows, comes or goes around it, until the person
+    /// scrolls. By the clock it was not: a busy app drew late, and a restarted daemon brought more
+    /// cards (Mac mini 12/23).
+    kept: bool,
+    /// How far down the box was when last looked at. Elsewhere now: the person scrolled.
+    at: Pixels,
+    /// Where the card was then, below the box's top, and how high.
+    was: Option<(Pixels, Pixels)>,
+    /// Since when it is there.
+    since: Option<Instant>,
+    /// Draws again soon, until nothing moved for a while: a window behind others gets no frames
+    /// while a card opens.
+    again: Option<Task<()>>,
 }
 
 impl InView {
@@ -62,21 +58,40 @@ impl InView {
         })
     }
 
-    /// Scrolls no further than it takes to see card `card`; one taller than the window from its top.
-    pub fn show(&self, card: usize) {
+    /// `y` as far as the box scrolls.
+    fn within(&self, y: Pixels) -> Pixels {
+        y.max(-self.scroll.max_offset().y).min(px(0.))
+    }
+
+    /// Scrolls no further than it takes to see card `card`; one taller than the window from its
+    /// top, or from its end while the person writes in the box there. Says whether it had to.
+    fn show(&mut self, card: usize, writing: bool) -> bool {
         let Some((view, place)) = self.places(card) else {
-            return;
+            return false;
         };
         let up = view.top() + MARGIN - place.top();
         let down = view.bottom() - MARGIN - place.bottom();
-        let by = if up > px(0.) || place.size.height + MARGIN * 2. > view.size.height {
+        let tall = place.size.height + MARGIN * 2. > view.size.height;
+        let by = if tall && writing {
+            down
+        } else if tall || up > px(0.) {
             up
         } else {
             down.min(px(0.))
         };
-        let at = self.scroll.offset();
-        let y = (at.y + by).min(px(0.));
-        self.scroll.set_offset(point(at.x, y));
+        let was = self.scroll.offset();
+        self.at = self.within(was.y + by);
+        let moves = (self.at - was.y).abs() >= px(1.);
+        if moves {
+            self.scroll.set_offset(point(was.x, self.at));
+        }
+        moves
+    }
+
+    /// The person scrolled since the last look. A box whose content got shorter moves by itself.
+    fn scrolled(&self) -> bool {
+        let y = self.scroll.offset().y;
+        (y - self.at).abs() >= px(1.) && (y - self.within(self.at)).abs() >= px(1.)
     }
 }
 
@@ -87,60 +102,56 @@ impl Cards {
         &self.in_view.scroll
     }
 
-    /// A card opens: it is as low as its heading now, and must be whole in the end.
-    pub(super) fn grows(&mut self, cx: &mut Context<Self>) {
-        self.in_view.growing = Some(Growing::Asked);
-        // By a timer, not the window's frames: a window behind others gets none.
-        self.in_view.looks = Some(cx.spawn(async move |this, cx| {
-            for _ in 0..LOOKS {
-                cx.background_executor().timer(LOOK).await;
-                let more = this.update(cx, |this, cx| {
-                    let more = this.in_view.growing.is_some();
-                    if more {
-                        cx.notify();
-                    }
-                    more
-                });
-                if !matches!(more, Ok(true)) {
-                    return;
-                }
-            }
-            let _ = this.update(cx, |this, _| this.in_view.growing = None);
-        }));
+    /// From now on the open card stays in view, until the person scrolls.
+    pub(super) fn keep_in_view(&mut self) {
+        self.in_view.kept = true;
+        self.in_view.since = None;
+        self.in_view.at = self.in_view.scroll.offset().y;
     }
 
-    /// The person scrolls: the card that opens no longer pulls the page back.
+    /// The person reads on in the card: it stays where it is.
     pub(super) fn let_go(&mut self) {
-        self.in_view.growing = None;
+        self.in_view.kept = false;
     }
 
-    /// Before drawing: scrolls after the card that opens, by where the last frame had it.
-    pub(super) fn follow(&mut self, open: Option<usize>, cx: &Context<Self>) {
-        let Some(growing) = self.in_view.growing else {
+    /// After each drawing, by where it put the card.
+    pub(super) fn look(&mut self, open: Option<usize>, writing: bool, cx: &mut Context<Self>) {
+        if !self.in_view.kept {
             return;
-        };
-        let Some(open) = open else {
-            self.in_view.growing = None;
-            return;
-        };
-        let sees = self.in_view.sees(open);
-        if !sees {
-            self.in_view.show(open);
         }
-        let now = cx.background_executor().now();
-        self.in_view.growing = match growing {
-            Growing::Asked => Some(Growing::Until(now + FOLDS)),
-            Growing::Until(at) if now >= at => Some(Growing::Whole),
-            Growing::Until(_) => Some(growing),
-            Growing::Whole => (!sees).then_some(growing),
+        if self.in_view.scrolled() {
+            return self.let_go();
+        }
+        self.in_view.at = self.in_view.scroll.offset().y;
+        let Some(open) = open else {
+            return;
         };
+        let now = cx.background_executor().now();
+        let place = self.in_view.places(open);
+        let place = place.map(|(view, card)| (card.top() - view.top(), card.size.height));
+        if self.in_view.was != place || self.in_view.since.is_none() {
+            self.in_view.was = place;
+            self.in_view.since = Some(now);
+        }
+        // An animation starts with the frame after the one that asked for it: longer than one takes.
+        let still = self.in_view.since.map(|since| now.duration_since(since));
+        if still.is_some_and(|still| still < FOLDS + LOOK * 2) {
+            self.in_view.again = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(LOOK).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            }));
+        }
+        if self.in_view.show(open, writing) {
+            cx.notify();
+        }
     }
 
     /// Brings card `card` into view when it is not, and says whether it had to.
-    pub(super) fn bring(&self, card: usize, cx: &mut Context<Self>) -> bool {
+    pub(super) fn bring(&mut self, card: usize, cx: &mut Context<Self>) -> bool {
         let hidden = !self.in_view.sees(card);
         if hidden {
-            self.in_view.show(card);
+            self.keep_in_view();
+            self.in_view.show(card, false);
             cx.notify();
         }
         hidden

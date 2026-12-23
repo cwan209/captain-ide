@@ -2,7 +2,7 @@
 //! it, ahead of the daemon's word. When it does not go through, the card comes back with what was
 //! written on it. Kept in the app: every place that shows or counts cards has to agree.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use captain_client::CallOptions;
@@ -35,6 +35,8 @@ pub struct Answers {
     pub wanted: String,
     pub wants: usize,
     last: Option<Instant>,
+    /// Asks whose answer failed, and the failure in the strip.
+    failures: HashMap<String, usize>,
 }
 
 struct Handle(Entity<Answers>);
@@ -123,12 +125,16 @@ fn deliver(card: Card, send: Send, kind: Option<TextKind>, cx: &mut App) -> Task
                 if closed || !open {
                     return answered_elsewhere(card, kind, cx);
                 }
-                strip::failed(failed(&send.label, &e), cx);
+                let said = strip::failed_until(failed(&send.label, &e), cx);
+                answers(cx).update(cx, |a, _| a.failures.insert(id, said));
                 bring_back(card, kind, cx);
             });
             return;
         }
         let after = cx.update(|cx| {
+            if let Some(said) = answers(cx).update(cx, |a, _| a.failures.remove(&id)) {
+                strip::over(said, cx);
+            }
             if let Some(kind) = kind {
                 kept::forget(&kept_as(&id, kind), cx);
             }

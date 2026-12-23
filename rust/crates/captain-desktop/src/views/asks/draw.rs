@@ -1,13 +1,14 @@
 //! The Needs-you cards as GPUI elements: a heading, the task's title, and on the open card its
 //! text, its buttons and the box for words.
 
+use gpui_kit::Focusable as _;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, ClickEvent, Div, FontWeight, SharedString, Stateful, TestSupportExt as _, Window,
-    div,
+    canvas, div,
 };
 
 use super::body;
@@ -237,6 +238,7 @@ impl Cards {
         let whole = self.unfolded.contains(&c.ask_id);
         let toggled = c.ask_id.clone();
         let toggle = cx.listener(move |this, _: &ClickEvent, _, cx| {
+            this.let_go();
             if !this.unfolded.remove(&toggled) {
                 this.unfolded.insert(toggled.clone());
             }
@@ -293,7 +295,6 @@ impl Render for Cards {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let cards = self.cards(cx);
         let open = self.open_at(&cards);
-        self.follow(open, cx);
         if let Some((card, kind)) = self.settle_boxes(&cards, cx) {
             Self::box_later(card, kind, window, cx);
         }
@@ -321,14 +322,29 @@ impl Render for Cards {
         texts.sweep();
         self.texts = texts;
         let empty = cards.is_empty() && self.under.is_none();
+        // Part of the column, because a card that opens draws it without this function.
+        let this = cx.weak_entity();
+        let writing = open
+            .and_then(|at| self.box_of(&cards[at].ask_id))
+            .is_some_and(|t| t.state.read(cx).focus_handle(cx).is_focused(window));
+        let looks = canvas(
+            move |_, _, cx| {
+                cx.defer(move |cx| {
+                    let _ = this.update(cx, |this, cx| this.look(open, writing, cx));
+                });
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_0();
         v_flex()
             .id("asks")
             .track_scroll(&self.in_view.column)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
-            .on_scroll(cx.listener(|this, _, _, _| this.let_go()))
             .gap_2()
             .children(elements)
+            .child(looks)
             .when(empty, |l| {
                 let text = t!(
                     "没有等你的事。有新的会出现在这里。",
