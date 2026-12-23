@@ -220,6 +220,22 @@ describe('install.sh', () => {
     }
   });
 
+  test('an install told to stop stops, and leaves nothing behind', () => {
+    const home = mkdtempSync(join(tmpdir(), 'cpt-home-'));
+    try {
+      const shims = join(home, 'shims');
+      mkdirSync(shims);
+      writeFileSync(join(shims, 'tar'), '#!/bin/sh\nkill -TERM $PPID\n', { mode: 0o755 });
+      const path = `${shims}:${process.env['PATH'] ?? ''}`;
+      const r = install(home, tarball, { PATH: path });
+      expect(r.stderr).toBe('');
+      expect(r.status).toBe(143);
+      expect(readdirSync(join(home, '.captain'))).toEqual([]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   test('a second install at the same time is refused by name', () => {
     const home = mkdtempSync(join(tmpdir(), 'cpt-home-'));
     // Stands for the other install: a shell that is still running.

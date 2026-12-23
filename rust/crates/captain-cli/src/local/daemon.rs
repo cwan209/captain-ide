@@ -13,8 +13,8 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, g: &GlobalOpts) -> Result<i32, Ca
     match args.first().map(String::as_str) {
         Some("run") => captain_daemon::run_foreground(captain_daemon::DaemonConfig::from_env()?),
         Some(
-            verb @ ("install" | "check" | "start" | "stop" | "restart" | "status" | "logs"
-            | "uninstall"),
+            verb @ ("install" | "check" | "check-home" | "start" | "stop" | "restart" | "status"
+            | "logs" | "uninstall"),
         ) => crate::upkeep::daemon_verb(verb, ctx, g),
         _ => Err(usage("which daemon command?").with_hint(USAGE)),
     }
