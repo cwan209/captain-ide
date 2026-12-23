@@ -199,7 +199,8 @@ impl TrialPage {
 }
 
 impl Render for TrialPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.keep(window, cx);
         let page = div().id("trial").size_full().p_6().overflow_y_scroll();
         if !self.state.leaf {
             let d = self.data(cx).clone();

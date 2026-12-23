@@ -442,3 +442,41 @@ fn a_pick_stays_with_its_eval_when_the_tab_moves(cx: &mut TestAppContext) {
         [(json!("tr_2"), json!(1)), (json!("tr_1"), json!(2))]
     );
 }
+
+/// Switching the language builds the page again; the half-written form went with it (12/22).
+#[gpui_kit::test]
+fn a_half_written_form_survives_the_page_being_built_again(cx: &mut TestAppContext) {
+    let (handle, _, log) = open(cx, "done");
+    let again = |cx: &mut TestAppContext| {
+        let st = log.clone();
+        let page = handle
+            .update(cx, |root, window, cx| {
+                let view = cx.new(|cx| TrialPage::new(st, window, cx));
+                *root = Root::new(view.clone(), window, cx);
+                view
+            })
+            .unwrap();
+        cx.update(|cx| page.update(cx, |p, cx| p.open("t_1", true, "改 CSS", cx)));
+        cx.run_until_parked();
+    };
+    click(handle, "trial-custom", cx);
+    for (id, text) in [("eval-models", "opus:high"), ("eval-budget", "2")] {
+        click(handle, id, cx);
+        cx.update_window(handle.into(), |_, window, cx| window.input(text, cx))
+            .unwrap();
+        cx.run_until_parked();
+    }
+    again(cx);
+    click(handle, "custom-estimate", cx);
+    let sent = starts(cx, &log);
+    assert_eq!(
+        sent[0].1,
+        json!({"taskId": "t_1", "variants": ["opus:high"], "budgetUsd": 2.0})
+    );
+    again(cx);
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("custom-estimate").is_none(), "sent already");
+    })
+    .unwrap();
+}

@@ -33,6 +33,9 @@ pub struct TrialPage {
     pub(super) custom: bool,
     pub(super) variants: Entity<InputState>,
     pub(super) budget: Entity<InputState>,
+    /// The task whose half-written form was given back.
+    pub(super) resumed: Option<String>,
+    _typed: [Subscription; 2],
     /// The race's clock is due to tick.
     ticking: bool,
     pub(super) diff_ui: super::diffview::DiffUi,
@@ -60,6 +63,21 @@ impl TrialPage {
                 page.changed(cx);
             }
         });
+        let variants = input(
+            t!(
+                "opus:high, sonnet:medium（最多 4 个）",
+                "opus:high, sonnet:medium (at most 4)"
+            ),
+            window,
+            cx,
+        );
+        let budget = input(
+            t!("预算美元，比如 2", "Budget in dollars, e.g. 2"),
+            window,
+            cx,
+        );
+        let typed = [&variants, &budget]
+            .map(|i| cx.observe(i, |page: &mut Self, _, cx| page.keep_open(cx)));
         Self {
             state: TrialState::default(),
             seen: moves(&store, cx),
@@ -68,19 +86,10 @@ impl TrialPage {
             _watch: watch,
             title: String::new(),
             custom: false,
-            variants: input(
-                t!(
-                    "opus:high, sonnet:medium（最多 4 个）",
-                    "opus:high, sonnet:medium (at most 4)"
-                ),
-                window,
-                cx,
-            ),
-            budget: input(
-                t!("预算美元，比如 2", "Budget in dollars, e.g. 2"),
-                window,
-                cx,
-            ),
+            variants,
+            budget,
+            resumed: None,
+            _typed: typed,
             ticking: false,
             diff_ui: super::diffview::DiffUi::default(),
         }

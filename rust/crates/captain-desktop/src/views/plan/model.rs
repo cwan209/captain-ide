@@ -122,6 +122,11 @@ pub struct Card {
     pub resolved: bool,
     /// Its text is gone from the plan: listed last, not highlighted.
     pub orphaned: bool,
+    /// Not to sit under any words: they are gone, or it is settled and was never the person's (what
+    /// the plan check and the leader sorted out stood between the tasks and the risks). Settled ones
+    /// of the person's stay: the writer answers and settles in one go, and the answer went to the
+    /// end of the page (Mac mini 12/23).
+    pub loose: bool,
     /// Where it sits in PLAN.md now, to highlight and to scroll to.
     pub range: Option<Range<usize>>,
 }
@@ -181,6 +186,8 @@ pub fn cards(d: &PlanData) -> Vec<Card> {
                     .collect(),
                 resolved: t.resolved(),
                 orphaned: range.is_none() && row.is_none() && !t.resolved(),
+                loose: range.is_none() && row.is_none()
+                    || t.resolved() && !t.comments.iter().any(|c| c.author == "user"),
                 range,
             }
         })
@@ -199,11 +206,7 @@ pub fn cards(d: &PlanData) -> Vec<Card> {
 /// deleted since: the note about it never went away (12/22).
 #[must_use]
 pub fn waits_for_reply(d: &PlanData) -> bool {
-    d.threads.iter().any(|t| {
-        !t.resolved()
-            && d.node(&t.task_id).is_some()
-            && t.comments.last().is_some_and(|c| c.author == "user")
-    })
+    d.unanswered() > 0
 }
 
 /// A quote as the page reads it: it is PLAN.md source, so `load` showed its backticks (#658).
