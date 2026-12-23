@@ -112,10 +112,12 @@ impl CommentRouting {
         }
     }
 
-    /// A plan sent back lists its open threads itself: drop what is still waiting for Captain on
-    /// that tree, so the same comment does not arrive twice (Mac mini 12/17).
-    pub fn discard_for(&self, root_id: &str) {
-        let Some(items) = self.lock().pending.get("captain").map(|b| b.items.clone()) else {
+    /// A plan sent back lists its open threads itself: drop what is still waiting on that tree for
+    /// its writer (`leader`'s run, or Captain), so the same comment does not arrive twice (Mac mini
+    /// 12/17; a leader got it twice, exploratory test 12/23).
+    pub fn discard_for(&self, root_id: &str, leader: Option<&str>) {
+        let key = leader.unwrap_or("captain");
+        let Some(items) = self.lock().pending.get(key).map(|b| b.items.clone()) else {
             return;
         };
         let drop: std::collections::HashSet<String> = items
@@ -130,10 +132,10 @@ impl CommentRouting {
             .map(|it| it.thread_id.clone())
             .collect();
         let mut st = self.lock();
-        if let Some(batch) = st.pending.get_mut("captain") {
+        if let Some(batch) = st.pending.get_mut(key) {
             batch.items.retain(|it| !drop.contains(&it.thread_id));
             if batch.items.is_empty() {
-                st.pending.remove("captain");
+                st.pending.remove(key);
             }
         }
     }
@@ -143,7 +145,7 @@ impl CommentRouting {
     /// returns a line telling Captain to leave them, or Captain and the leader both answer the
     /// same comments (#663). Empty when nothing is open.
     pub fn hand_over(&self, root_id: &str) -> String {
-        self.discard_for(root_id);
+        self.discard_for(root_id, None);
         let open = self
             .store
             .query(|c| {
