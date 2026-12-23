@@ -1,22 +1,26 @@
 //! What is worth a system notification: a new "needs you" ask, a main task that finished or
-//! failed. Decided by comparing two store snapshots, so it is platform-free and testable; the
-//! poster (`app::notify`) only shows what this returns.
+//! failed; when one is settled, and where a click on it goes. Decided from store snapshots, so it
+//! is platform-free and testable; the poster (`app::notify`) only acts on what this returns.
 
 use std::collections::HashSet;
 
-use crate::store::model::Data;
+use super::routes::{Route, TaskTab};
+use crate::store::model::{Ask, Data};
 use crate::store::picks;
+use crate::views::asks::card::card;
 use crate::{t, tf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Note {
-    /// Same tag replaces the earlier notification (`ask-<id>`, `task-<id>`).
+    /// Same tag replaces the earlier notification (`ask-<id>`, `task-<id>`). A click on it brings
+    /// only this back ([`target`]).
     pub tag: String,
     pub title: String,
     pub body: String,
-    /// Where a click on it goes.
-    pub task_id: Option<String>,
 }
+
+const ASK: &str = "ask-";
+const TASK: &str = "task-";
 
 /// Notes for what changed from `before` to `after`. Nothing for the first load (the person did
 /// not miss those while the app was closed: the needs-you count shows them).
@@ -27,11 +31,16 @@ pub fn changes(before: &Data, after: &Data) -> Vec<Note> {
     }
     let mut out = Vec::new();
     // All of them: one a failed check's card told already is no news once that card is answered.
-    let known: HashSet<&str> = before.all_asks().map(|a| a.id.as_str()).collect();
+    // But a plan opens its review while it is still being checked: the news is that it is ready.
+    let known: HashSet<&str> = before
+        .all_asks()
+        .filter(|a| !before.plan_not_ready(a))
+        .map(|a| a.id.as_str())
+        .collect();
     for ask in after.asks().filter(|a| !known.contains(a.id.as_str())) {
         let task = ask.task_id.as_deref().and_then(|t| after.node(t));
         out.push(Note {
-            tag: format!("ask-{}", ask.id),
+            tag: format!("{ASK}{}", ask.id),
             title: task.map_or_else(
                 || t!("等你处理", "Needs you").to_owned(),
                 |n| tf!("等你处理：{}", "Needs you: {}", n.title),
@@ -39,9 +48,8 @@ pub fn changes(before: &Data, after: &Data) -> Vec<Note> {
             body: if ask.kind == picks::KIND {
                 t!("评测跑完了，等你选", "Eval done, waits for your pick").to_owned()
             } else {
-                first_line(&ask.body)
+                words(after, ask)
             },
-            task_id: ask.task_id.clone(),
         });
     }
     for n in after.top_level() {
@@ -53,14 +61,67 @@ pub fn changes(before: &Data, after: &Data) -> Vec<Note> {
         };
         if was.is_some_and(|w| w != n.display_state) {
             out.push(Note {
-                tag: format!("task-{}", n.id),
+                tag: format!("{TASK}{}", n.id),
                 title: tf!("{word}：{}", "{word}: {}", n.title),
                 body: String::new(),
-                task_id: Some(n.id.clone()),
             });
         }
     }
     out
+}
+
+/// The card's own words. The ask's text is often the daemon's English for agents, which names runs
+/// by their ids (exploratory test 12/23).
+fn words(d: &Data, ask: &Ask) -> String {
+    let card = card(d, ask);
+    let mut line = first_line(&card.body.join("\n"));
+    if line.is_empty() {
+        line = first_line(&card.command);
+    }
+    if line.is_empty() {
+        return card.label.to_owned();
+    }
+    tf!("{}：{line}", "{}: {line}", card.label)
+}
+
+/// The tags of notifications whose ask is settled: they would wait in Notification Center for
+/// nothing.
+#[must_use]
+pub fn settled(before: &Data, after: &Data) -> Vec<String> {
+    if !after.loaded {
+        return Vec::new();
+    }
+    let open: HashSet<&str> = after.all_asks().map(|a| a.id.as_str()).collect();
+    before
+        .all_asks()
+        .filter(|a| !open.contains(a.id.as_str()))
+        .map(|a| format!("{ASK}{}", a.id))
+        .collect()
+}
+
+/// Where a click on the notification `tag` goes, as things are now. An ask that is settled or
+/// belongs to no task: the page of everything that waits.
+#[must_use]
+pub fn target(tag: &str, d: &Data) -> Route {
+    let page = |id: &str, tab| {
+        let id = d.node(id)?.id.clone();
+        Some(Route::Task { id, tab })
+    };
+    if let Some(id) = tag.strip_prefix(TASK) {
+        return page(id, TaskTab::Result).unwrap_or_default();
+    }
+    let id = tag.strip_prefix(ASK).unwrap_or(tag);
+    d.all_asks()
+        .find(|a| a.id == id)
+        .and_then(|a| {
+            let tab = match a.kind.as_str() {
+                "plan_review" => TaskTab::Plan,
+                picks::KIND => TaskTab::Trial,
+                _ => TaskTab::Work,
+            };
+            page(a.task_id.as_deref()?, tab)
+        })
+        .unwrap_or(Route::NeedsYou)
 }
 
 fn first_line(s: &str) -> String {
@@ -86,7 +147,7 @@ pub fn badge(data: &Data) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::model::{Ask, Node};
+    use crate::store::model::{Ask, Node, Run};
 
     fn data(asks: &[&str], root_state: &str) -> Data {
         Data {
@@ -117,12 +178,69 @@ mod tests {
         let notes = changes(&a, &b);
         assert_eq!(notes.len(), 2);
         assert_eq!(notes[0].title, "等你处理：登录");
-        assert_eq!(notes[0].body, "允许运行 cargo test？");
+        assert!(
+            notes[0].body.ends_with("：允许运行 cargo test？"),
+            "{notes:?}"
+        );
         assert_eq!(notes[0].tag, "ask-a2");
         assert_eq!(notes[1].title, "完成：登录");
         assert!(changes(&b, &b).is_empty());
         assert!(changes(&Data::default(), &b).is_empty(), "first load");
         assert_eq!(badge(&b).as_deref(), Some("2"));
         assert_eq!(badge(&data(&[], "done")), None);
+    }
+
+    #[test]
+    fn a_card_of_the_daemons_own_reads_as_on_screen() {
+        let a = data(&[], "running");
+        let mut b = data(&["a1"], "running");
+        b.loose_asks[0].kind = "question".into();
+        b.loose_asks[0].body = "A message could not be delivered safely yet (the agent's terminal \
+            has a question): 先看这个"
+            .into();
+        let said = changes(&a, &b).remove(0).body;
+        assert!(said.starts_with("消息没送到："), "{said}");
+        assert!(!said.contains("delivered"), "{said}");
+    }
+
+    #[test]
+    fn a_plan_review_is_told_once_the_plan_is_ready() {
+        let a = data(&[], "draft");
+        let mut checking = data(&["a1"], "draft");
+        checking.loose_asks[0].kind = "plan_review".into();
+        let ready = checking.clone();
+        let check = Run {
+            task_id: Some("t".into()),
+            purpose: Some("plan_check".into()),
+            ..Run::default()
+        };
+        checking.runs.insert("r".into(), check);
+        assert!(changes(&a, &checking).is_empty());
+        assert_eq!(changes(&checking, &ready).len(), 1);
+        assert!(changes(&ready, &ready).is_empty());
+    }
+
+    #[test]
+    fn a_click_goes_to_what_the_notification_is_about() {
+        let mut d = data(&["a1", "a2", "a3"], "done");
+        d.loose_asks[1].kind = "plan_review".into();
+        d.loose_asks[2].task_id = None;
+        let to = |tab| Route::Task {
+            id: "t".into(),
+            tab,
+        };
+        assert_eq!(target("ask-a1", &d), to(TaskTab::Work));
+        assert_eq!(target("ask-a2", &d), to(TaskTab::Plan));
+        assert_eq!(target("ask-a3", &d), Route::NeedsYou);
+        assert_eq!(target("ask-gone", &d), Route::NeedsYou);
+        assert_eq!(target("task-t", &d), to(TaskTab::Result));
+        assert_eq!(target("task-gone", &d), Route::Home);
+    }
+
+    #[test]
+    fn a_settled_ask_takes_its_notification_back() {
+        let (a, b) = (data(&["a1", "a2"], "running"), data(&["a2"], "running"));
+        assert_eq!(settled(&a, &b), ["ask-a1"]);
+        assert!(settled(&a, &Data::default()).is_empty(), "only cut off");
     }
 }
