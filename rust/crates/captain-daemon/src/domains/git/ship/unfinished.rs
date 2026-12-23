@@ -224,7 +224,7 @@ impl ShipTrees {
     }
 
     /// Whether the task's history or a card says how shipping ended since it was last done.
-    fn heard_of(&self, task: &Task) -> Result<bool, CaptainError> {
+    pub(super) fn heard_of(&self, task: &Task) -> Result<bool, CaptainError> {
         let (mut heard, mut had_pr, mut since) = (false, false, String::new());
         self.each_past(task, |i| {
             if sets_intent(&i) {
