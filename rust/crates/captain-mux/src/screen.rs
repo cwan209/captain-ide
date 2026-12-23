@@ -4,6 +4,7 @@
 
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
 use alacritty_terminal::event::{Event as TermEvent, EventListener, WindowSize};
 use alacritty_terminal::grid::{Dimensions, Scroll};
@@ -172,6 +173,8 @@ impl ParseState {
     fn step(self, b: u8) -> ParseState {
         use ParseState::{Csi, Esc, Ground, Str, StrEsc, Utf8};
         match self {
+            // CAN and SUB give a sequence up, whichever it is.
+            _ if matches!(b, 0x18 | 0x1a) => ParseState::Ground,
             Utf8(n) if b & 0xc0 == 0x80 => {
                 if n <= 1 {
                     ParseState::Ground
@@ -259,6 +262,7 @@ pub struct Screen {
     ground: ParseState,
     /// Body of the OSC being parsed, while it may still be a notification.
     osc: Option<Vec<u8>>,
+    holds_frames: bool,
     cols: u16,
     rows: u16,
 }
@@ -292,9 +296,31 @@ impl Screen {
             collector,
             ground: ParseState::Ground,
             osc: None,
+            holds_frames: false,
             cols,
             rows,
         }
+    }
+
+    /// Keeps a synchronized update (`CSI ? 2026 h` … `l`) off the screen until its end, so that a
+    /// half-drawn frame is never painted. Whoever asks for it must call [`Self::let_go`] at
+    /// [`Self::held_until`]: a program that died in a frame never ends it.
+    #[must_use]
+    pub fn holding_frames(mut self) -> Screen {
+        self.holds_frames = true;
+        self
+    }
+
+    /// When a frame that is being held has taken too long.
+    #[must_use]
+    pub fn held_until(&self) -> Option<Instant> {
+        self.parser.sync_timeout().sync_timeout()
+    }
+
+    /// Shows what there is of a held frame.
+    pub fn let_go(&mut self) -> Output {
+        self.parser.stop_sync(&mut self.term);
+        self.collector.with(std::mem::take).into()
     }
 
     pub fn write(&mut self, bytes: &[u8]) -> Output {
@@ -320,7 +346,7 @@ impl Screen {
                     }
                     body.filter(|_| b == b'\\')
                 }
-                (ParseState::Str, ParseState::Ground) => self.osc.take(),
+                (ParseState::Str, ParseState::Ground) => self.osc.take().filter(|_| b == 0x07),
                 (ParseState::Str, ParseState::Str) => {
                     if let Some(body) = &mut self.osc {
                         if body.len() < MAX_OSC {
@@ -347,6 +373,11 @@ impl Screen {
             }
         }
         self.parser.advance(&mut self.term, &bytes[fed..]);
+        // The parser keeps a frame's bytes to itself: a snapshot would lack them, and who gets it
+        // is sent only what follows.
+        if !self.holds_frames && self.held_until().is_some() {
+            self.parser.stop_sync(&mut self.term);
+        }
         let mut out: Output = self.collector.with(std::mem::take).into();
         out.notify = notify;
         out.status = status;
