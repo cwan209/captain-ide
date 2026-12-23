@@ -10,6 +10,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Entity, SharedString, Task, TestSupportExt as _, Window, div, px,
+    rems,
 };
 use serde_json::json;
 
@@ -25,8 +26,8 @@ use crate::ui::{motion, parts};
 
 /// A poll that finds nothing new sends no event, and "checked 1 min ago" goes stale by itself.
 const AGAIN: Duration = Duration::from_secs(60);
-/// Unfolded, a long list scrolls instead of pushing the page out.
-const MOST_HIGH: f32 = 240.;
+/// Unfolded, a long list scrolls instead of pushing the page out (rems: it grows with the text).
+const MOST_HIGH: f32 = 15.;
 
 pub struct PrStrip {
     store: Entity<Store>,
@@ -158,7 +159,7 @@ impl PrStrip {
         };
         let pill = div()
             .flex_none()
-            .min_w(px(68.))
+            .min_w(rems(4.25))
             .px_2()
             .rounded_full()
             .border_1()
@@ -294,7 +295,7 @@ impl Render for PrStrip {
             .child(
                 v_flex()
                     .id("pr-rows")
-                    .max_h(px(MOST_HIGH))
+                    .max_h(rems(MOST_HIGH))
                     .overflow_y_scroll()
                     .children(lines),
             )
