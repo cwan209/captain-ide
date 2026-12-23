@@ -1,6 +1,9 @@
 // #22: after a daemon crash, runs are resumed on their sessions (§7.5); the Reaper marks silent
 // runs stuck (§6.3); random kill -9s never break the invariants (§17.5).
 import type { Ask, Run, Task } from '@captain/protocol';
+import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
 import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
@@ -69,6 +72,31 @@ describe.skipIf(!realDaemonAvailable())('runs: recovery after a daemon crash', (
     for (const r of next) await w.capJson`wait --any ${r.id}:working --timeout 60s`;
     expect((await w.capJson<{ items: Ask[] }>`ask list`).items).toEqual([]);
     expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
+  // Exploratory 12/23: each agent was given up, with a card, when Claude Code updated itself then.
+  test('an agent program that is being replaced meanwhile is waited for', async () => {
+    const bin = mkdtempSync(join(tmpdir(), 'agent-program-'));
+    const node = join(bin, 'node');
+    symlinkSync(process.execPath, node);
+    try {
+      const w = await world({ agents: { worker: 'busy-long' }, env: { CAPTAIN_TEST_NODE: node } });
+      const { task } = await w.capJson<{ task: Task }>`task new ${'Mid-step'}`;
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      await w.capJson`wait --any ${run.id}:working --timeout 30s`;
+
+      await w.daemon.kill9();
+      rmSync(node);
+      await w.daemon.start();
+      await new Promise((r) => setTimeout(r, 2000));
+      symlinkSync(process.execPath, node);
+
+      const next = (await runs(w)).find((r) => r.resumedFrom === run.id);
+      await w.capJson`wait --any ${next?.id ?? ''}:working --timeout 30s`;
+      expect((await w.capJson<{ items: Ask[] }>`ask list`).items).toEqual([]);
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
   });
 });
 
