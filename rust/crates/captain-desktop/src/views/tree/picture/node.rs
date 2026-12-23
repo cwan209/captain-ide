@@ -1,5 +1,4 @@
-//! The boxes of the picture: a card for a task, a frame around the subtasks of an opened one.
-//! Colour comes only from the status.
+//! The cards of the picture, one for each task. Colour comes only from the status.
 
 use std::rc::Rc;
 
@@ -19,7 +18,6 @@ use crate::views::status::Status;
 use crate::views::status_mark::{StatusMark, steps};
 use crate::views::task::menu::Item as Entry;
 use crate::views::tree::items::Item;
-use crate::views::tree::shape::HEAD;
 use crate::{t, tf};
 
 /// Below this scale only marks and titles can be read.
@@ -47,7 +45,7 @@ impl TreeView {
             .w(px(look.r.w))
             .h(px(look.r.h))
             .px(px(12. * s))
-            .py(px(10. * s))
+            .py(px(if look.low { 6.5 } else { 10. } * s))
             .justify_between()
             .overflow_hidden()
             .rounded(px(10. * s))
@@ -75,14 +73,15 @@ impl TreeView {
                             .flex_1()
                             .min_w_0()
                             .font_weight(FontWeight::MEDIUM)
-                            .line_clamp(2)
+                            .line_clamp(if look.low { 1 } else { 2 })
+                            .text_ellipsis()
                             .child(item.title.clone()),
                     ),
             )
             .when(s >= LINES_FROM, |d| {
                 d.child(
                     v_flex()
-                        .gap(px(6. * s))
+                        .gap(px(if look.low { 4. } else { 6. } * s))
                         .child(Self::under_title(item, look, cx))
                         .children(bar),
                 )
@@ -91,7 +90,7 @@ impl TreeView {
         self.hang_menu(el, item)
     }
 
-    /// The line under the title: how it stands, and the button that opens its subtasks.
+    /// The line under the title: how it stands, and the button that shows or hides its subtasks.
     fn under_title(item: &Item, look: &Look, cx: &Context<Self>) -> impl IntoElement + use<> {
         let s = look.scale;
         let tone = match item.status {
@@ -101,7 +100,12 @@ impl TreeView {
             _ => Tone::Muted,
         };
         let nested = item.kids > 0 && item.parent.is_some();
-        let id = item.id.clone();
+        let (id, open) = (item.id.clone(), item.open);
+        let (name, says) = if open {
+            ("shut", t!("收起", "Close").to_owned())
+        } else {
+            ("open", tf!("展开 {}", "Open {}", item.kids))
+        };
         h_flex()
             .gap(px(8. * s))
             .text_size(look.text(12.))
@@ -117,7 +121,7 @@ impl TreeView {
             .when(nested, |d| {
                 d.child(
                     div()
-                        .id(SharedString::from(format!("open-{}", item.id)))
+                        .id(SharedString::from(format!("{name}-{}", item.id)))
                         .test_support()
                         .flex_none()
                         .px(px(7. * s))
@@ -128,88 +132,15 @@ impl TreeView {
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             cx.stop_propagation();
                             if !this.dragged() {
-                                this.unfold(&id, cx);
+                                this.toggle(&id, cx);
                             }
                         }))
-                        .child(tf!("展开 {}", "Open {}", item.kids)),
+                        .child(says),
                 )
             })
     }
 
-    pub(super) fn frame(&self, item: &Item, look: &Look, cx: &mut Context<Self>) -> AnyElement {
-        let s = look.scale;
-        let (tone, strength) = edge(item);
-        let selected = self.selected.as_deref() == Some(item.id.as_str());
-        let shut = item.id.clone();
-        let count = item.progress.map(|(done, of)| format!("{done}/{of}"));
-        let head = h_flex()
-            .id(SharedString::from(format!("node-{}", item.id)))
-            .test_support()
-            .aria_label(said(item))
-            .h(px(HEAD * s))
-            .pl(px(12. * s))
-            .pr(px(6. * s))
-            .gap(px(8. * s))
-            .text_size(look.text(13.5))
-            .cursor_pointer()
-            .child(mark(item, look))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(item.title.clone()),
-            )
-            .children(count.map(|c| {
-                div()
-                    .flex_none()
-                    .text_size(look.text(12.))
-                    .text_color(Tone::Muted.hsla(cx))
-                    .child(c)
-            }))
-            .child(div().flex_1())
-            .child(
-                div()
-                    .id(SharedString::from(format!("shut-{}", item.id)))
-                    .test_support()
-                    .flex_none()
-                    .px(px(8. * s))
-                    .py(px(3. * s))
-                    .rounded(px(6. * s))
-                    .text_size(look.text(12.))
-                    .text_color(Tone::Muted.hsla(cx))
-                    .hover(|d| d.bg(Tone::Selected.hsla(cx)))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        cx.stop_propagation();
-                        if !this.dragged() {
-                            this.fold(&shut, cx);
-                        }
-                    }))
-                    .child(t!("收起", "Close")),
-            );
-        let head = Self::press(head, item, cx);
-        div()
-            .id(SharedString::from(format!("frame-{}", item.id)))
-            .test_support()
-            .absolute()
-            .left(px(look.r.x))
-            .top(px(look.r.y))
-            .w(px(look.r.w))
-            .h(px(look.r.h))
-            .overflow_hidden()
-            .rounded(px(14. * s))
-            .opacity(look.opacity())
-            .bg(Tone::Text.hsla(cx).opacity(0.04))
-            .border_1()
-            .border_color(tone.hsla(cx).opacity(strength))
-            .when(selected, |d| {
-                d.border_2().border_color(Tone::Focus.hsla(cx))
-            })
-            .child(self.hang_menu(head, item))
-            .into_any_element()
-    }
-
-    /// Click, double-click and pointer over a card or a frame's title line.
+    /// Click, double-click and pointer over a card.
     fn press<E>(el: E, item: &Item, cx: &Context<Self>) -> E
     where
         E: StatefulInteractiveElement,

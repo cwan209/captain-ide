@@ -54,7 +54,7 @@ impl TreeView {
     /// Chooses the nearest card that way; the main task when nothing is chosen yet.
     fn step(&mut self, way: (f32, f32), cx: &mut Context<Self>) {
         let p = self.picture();
-        let here = self.selected.as_deref().and_then(|id| p.handle(id));
+        let here = self.selected.as_deref().and_then(|id| p.card_at(id));
         let Some(here) = here else {
             let root = self.root.clone();
             return self.select(&root, cx);
@@ -64,7 +64,7 @@ impl TreeView {
             .items
             .iter()
             .filter_map(|item| {
-                let there = p.handle(&item.id)?.middle();
+                let there = p.card_at(&item.id)?.middle();
                 let (dx, dy) = (there.0 - here.0, there.1 - here.1);
                 let along = dx * way.0 + dy * way.1;
                 let beside = (dx * way.1).abs() + (dy * way.0).abs();

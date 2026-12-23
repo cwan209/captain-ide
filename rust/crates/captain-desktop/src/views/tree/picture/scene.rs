@@ -15,9 +15,9 @@ use crate::ui::motion;
 use crate::ui::tone::Tone;
 use crate::views::status::Status;
 use crate::views::tree::camera::View;
-use crate::views::tree::flow::Line;
-use crate::views::tree::lines::{Curve, Ends, along, curves};
-use crate::views::tree::shape::{Flow, Rect};
+use crate::views::tree::flow::{CARD_H, Line, Tie};
+use crate::views::tree::lines::{Curve, Point, along, curves, head};
+use crate::views::tree::shape::Rect;
 
 /// Past this many boxes they go straight to their places: each one that travels is worked out
 /// again every frame.
@@ -29,6 +29,8 @@ struct Stroke {
     curves: Vec<Curve>,
     colour: Hsla,
     width: f32,
+    /// Dashed and with this head: who waits for whom, not who belongs to whom.
+    arrow: Option<[Point; 3]>,
 }
 
 impl TreeView {
@@ -48,13 +50,11 @@ impl TreeView {
         };
         let near = self.near(p);
         let dim = |i: usize| !near.is_empty() && !near.contains(&i);
-        let down = if p.flow == Flow::Down { 1000. } else { 0. };
-        let down = (motion::glide("tree-turn", down, window, cx) / 1000.).clamp(0., 1.);
 
         let mut strokes = Vec::new();
         let mut dots = Vec::new();
         for l in &p.layout.lines {
-            let run = on_screen(p, l, &boxes, &view, down);
+            let run = on_screen(p, l, &boxes, &view);
             for d in self.dots.iter().filter(|d| d.from == p.items[l.from].id) {
                 dots.push(dot(d.key, l.to, run.clone(), view.scale, cx));
             }
@@ -67,11 +67,15 @@ impl TreeView {
             );
             let colour = if hot {
                 Tone::Text.hsla(cx)
-            } else if through(p, l) {
+            } else if l.tie != Tie::Part {
+                Tone::Muted.hsla(cx).opacity(0.8)
+            } else if p.items[l.from].status == Status::Done {
                 Tone::Success.hsla(cx).opacity(0.7)
             } else {
-                Tone::Text.hsla(cx).opacity(0.26)
+                Tone::Text.hsla(cx).opacity(0.32)
             };
+            let scale = view.scale.max(0.6);
+            let arrow = (l.tie != Tie::Part).then(|| head(&run, 7. * scale));
             strokes.push(Stroke {
                 curves: run,
                 colour: if faint && !hot {
@@ -79,28 +83,24 @@ impl TreeView {
                 } else {
                     colour
                 },
-                width: if hot { 2.2 } else { 1.5 } * view.scale.max(0.6),
+                width: if hot { 2.2 } else { 1.5 } * scale,
+                arrow: arrow.flatten(),
             });
         }
-        let (mut frames, mut cards) = (Vec::new(), Vec::new());
+        let mut cards = Vec::new();
         for (i, item) in p.items.iter().enumerate() {
             let r = view.on_screen(boxes[i]);
             if !r.meets(&visible) && area.w > 0. {
                 continue;
             }
-            // A task inside what the pointer is on belongs to it.
-            let faint = dim(i) && !(item.open && holds(p, i, &near));
             let look = Look {
                 r,
                 scale: view.scale,
-                faint,
+                faint: dim(i),
+                low: p.layout.boxes[i].h < CARD_H,
                 seen: seen[i],
             };
-            if item.open {
-                frames.push(self.frame(item, &look, cx));
-            } else {
-                cards.push(self.card(item, &look, cx));
-            }
+            cards.push(self.card(item, &look, cx));
         }
         self.drawn = p
             .items
@@ -118,7 +118,6 @@ impl TreeView {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::drag_start))
             .on_mouse_move(cx.listener(Self::drag_move))
             .on_click(cx.listener(Self::click_beside))
-            .children(frames)
             .child(self.lines(strokes, cx))
             .children(cards)
             .children(dots)
@@ -233,6 +232,17 @@ impl TreeView {
                     for [_, a, b, to] in &s.curves {
                         path.cubic_bezier_to(at(*to), at(*a), at(*b));
                     }
+                    if s.arrow.is_some() {
+                        path = path.dash_array(&[px(s.width * 3.), px(s.width * 2.5)]);
+                    }
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, s.colour);
+                    }
+                    let Some([l, tip, r]) = s.arrow else { continue };
+                    let mut path = PathBuilder::stroke(px(s.width));
+                    path.move_to(at(l));
+                    path.line_to(at(tip));
+                    path.line_to(at(r));
                     if let Ok(path) = path.build() {
                         window.paint_path(path, s.colour);
                     }
@@ -250,6 +260,8 @@ pub(super) struct Look {
     pub scale: f32,
     /// Not on the way to or from the task under the pointer.
     pub faint: bool,
+    /// With room for one line of title.
+    pub low: bool,
     /// 0 to 1 while it appears.
     pub seen: f32,
 }
@@ -266,46 +278,13 @@ impl Look {
     }
 }
 
-/// `l` between where its ends are now. Its lanes stand where they belong already: nobody sees them.
-fn on_screen(p: &Picture, l: &Line, boxes: &[Rect], view: &View, down: f32) -> Vec<Curve> {
-    let ends = if p.items[l.to].parent == Some(l.from) {
-        Ends::Into
-    } else if p.items[l.from].parent == Some(l.to) && p.items[l.to].parent.is_some() {
-        Ends::OutOf
-    } else {
-        Ends::Beside
-    };
-    let mut run = curves(boxes[l.from], &l.lanes, boxes[l.to], ends, down);
+/// `l` between where its ends are now.
+fn on_screen(p: &Picture, l: &Line, boxes: &[Rect], view: &View) -> Vec<Curve> {
+    let mut run = curves(boxes[l.from], boxes[l.to], l.tie, p.flow);
     for at in run.iter_mut().flatten() {
         *at = (at.0 * view.scale + view.x, at.1 * view.scale + view.y);
     }
     run
-}
-
-/// Work has come through this line: its task is done, or for a line into a frame, everything the
-/// frame waited for.
-fn through(p: &Picture, l: &Line) -> bool {
-    let done = |i: usize| p.items[i].status == Status::Done;
-    if p.items[l.to].parent == Some(l.from) {
-        let mut before = p.layout.lines.iter().filter(|x| x.to == l.from);
-        before.all(|x| p.items[x.from].parent == Some(l.from) || done(x.from))
-    } else {
-        done(l.from)
-    }
-}
-
-/// Something in `near` is inside the frame `i`.
-fn holds(p: &Picture, i: usize, near: &HashSet<usize>) -> bool {
-    near.iter().any(|&n| {
-        let mut at = p.items[n].parent;
-        while let Some(a) = at {
-            if a == i {
-                return true;
-            }
-            at = p.items[a].parent;
-        }
-        false
-    })
 }
 
 fn bounds(run: &[Curve]) -> Rect {
@@ -327,7 +306,7 @@ fn bounds(run: &[Curve]) -> Rect {
 fn dot(key: usize, to: usize, run: Vec<Curve>, scale: f32, cx: &App) -> AnyElement {
     let size = DOT * scale.max(0.6);
     div()
-        .id("tree-dot")
+        .id(SharedString::from(format!("tree-dot-{to}")))
         .test_support()
         .absolute()
         .size(px(size))

@@ -1,6 +1,6 @@
-//! The task tree as a picture: work runs from left to right into the main task, a subtask with its
-//! own subtasks opens in place into a frame, and a camera follows. Data, layout, lines and camera
-//! are platform-free maths; `picture` draws them.
+//! The task tree as a picture: the main task with a line to each of its subtasks, one with subtasks
+//! of its own opens to them in place, a quieter arrow says who waits for whom, and a camera
+//! follows. Data, layout, lines and camera are platform-free maths; `picture` draws them.
 
 pub mod camera;
 pub mod flow;

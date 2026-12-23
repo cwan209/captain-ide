@@ -1,4 +1,4 @@
-//! The tree picture on screen: lines painted on a canvas, frames and cards as real elements so
+//! The tree picture on screen: lines painted on a canvas, cards as real elements so
 //! they get clicks, right-click menus and driver selectors (`node-<task id>`), a camera over all
 //! of it, and the chosen task's details beside it.
 //!
@@ -18,9 +18,9 @@ use gpui_kit::{
 };
 
 use super::camera::{Camera, Scene};
-use super::flow::{Layout, layout};
+use super::flow::{Layout, around, layout};
 use super::items::{Item, chain, items, nests, waits};
-use super::shape::{Flow, HEAD, Rect};
+use super::shape::{Flow, Rect};
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::model::Data;
@@ -221,7 +221,7 @@ impl TreeView {
         }
         let items = items(&self.data, &self.root, &self.opened);
         let flow = Flow::of(width);
-        let layout = layout(&items, &waits(&self.data, &items), flow, width);
+        let layout = layout(&items, &waits(&self.data, &items), flow);
         let p = Rc::new(Picture {
             items,
             layout,
@@ -263,7 +263,7 @@ impl TreeView {
         self.choose(Some(id.to_owned()), cx);
         let scene = self.scene();
         let p = self.picture();
-        if let Some(r) = p.handle(id) {
+        if let Some(r) = p.card_at(id) {
             // The least move that keeps it beside its details.
             let covered = overlay::covers(scene.area.0);
             self.camera.show(r, covered, &scene);
@@ -349,17 +349,25 @@ impl TreeView {
 }
 
 impl Picture {
+    /// The task `id` with all that is drawn under it.
     fn place(&self, id: &str) -> Option<Rect> {
-        let i = self.items.iter().position(|x| x.id == id)?;
-        self.layout.boxes.get(i).copied()
+        let top = self.items.iter().position(|x| x.id == id)?;
+        let mut within = vec![false; self.items.len()];
+        let mut boxes = Vec::new();
+        // Parents come first.
+        for (i, item) in self.items.iter().enumerate().skip(top) {
+            within[i] = i == top || item.parent.is_some_and(|p| within[p]);
+            if within[i] {
+                boxes.push(self.layout.boxes[i]);
+            }
+        }
+        Some(around(&boxes))
     }
 
-    /// The part of an item that stands for it: the card, or a frame's title line.
-    fn handle(&self, id: &str) -> Option<Rect> {
+    /// The card of the task `id`.
+    fn card_at(&self, id: &str) -> Option<Rect> {
         let i = self.items.iter().position(|x| x.id == id)?;
-        let r = *self.layout.boxes.get(i)?;
-        let h = if self.items[i].open { HEAD } else { r.h };
-        Some(Rect { h, ..r })
+        self.layout.boxes.get(i).copied()
     }
 }
 

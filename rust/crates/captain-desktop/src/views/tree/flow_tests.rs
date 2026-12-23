@@ -1,7 +1,7 @@
 use super::*;
 use crate::views::status::Status;
 
-fn item(id: &str, parent: Option<usize>, open: bool) -> Item {
+fn item(id: &str, parent: Option<usize>) -> Item {
     Item {
         id: id.into(),
         title: id.into(),
@@ -10,104 +10,112 @@ fn item(id: &str, parent: Option<usize>, open: bool) -> Item {
         needs_inside: false,
         progress: None,
         kids: 0,
-        open,
+        open: false,
         meta: String::new(),
     }
 }
 
-/// The main task with a, b, c and d; a opened to a1 and a2.
-fn tree() -> Vec<Item> {
-    vec![
-        item("root", None, false),
-        item("a", Some(0), true),
-        item("a1", Some(1), false),
-        item("a2", Some(1), false),
-        item("b", Some(0), false),
-        item("c", Some(0), false),
-        item("d", Some(0), false),
-    ]
+/// The main task with `n` subtasks, 1 to `n`.
+fn wide(n: usize) -> Vec<Item> {
+    let kids = (0..n).map(|_| item("k", Some(0)));
+    [item("root", None)].into_iter().chain(kids).collect()
 }
 
-fn right(r: Rect) -> f32 {
-    r.x + r.w
+/// The main task with 1 (opened to 2 and 3), 4, 5 and 6.
+fn nested() -> Vec<Item> {
+    let parents = [None, Some(0), Some(1), Some(1), Some(0), Some(0), Some(0)];
+    parents.into_iter().map(|p| item("i", p)).collect()
 }
 
-fn line(l: &Layout, from: usize, to: usize) -> &Line {
-    l.lines
-        .iter()
-        .find(|x| (x.from, x.to) == (from, to))
-        .unwrap()
+fn ties(l: &Layout, part: bool) -> Vec<(usize, usize)> {
+    let lines = l.lines.iter().filter(|x| (x.tie == Tie::Part) == part);
+    lines.map(|x| (x.from, x.to)).collect()
 }
 
-#[test]
-fn work_runs_left_to_right_into_the_main_task() {
-    // a then b then c; d alone.
-    let l = layout(&tree(), &[(1, 4), (4, 5), (2, 3)], Flow::Across, 1200.);
-    let b = &l.boxes;
-    assert!(right(b[1]) < b[4].x && right(b[4]) < b[5].x && right(b[5]) < b[0].x);
-    // What waits for nothing starts now: first column, though nothing hurries it.
-    assert!((b[6].middle().0 - b[1].middle().0).abs() < 0.01);
-    // c ends the chain, so its line goes to the main task, and d's gets a way past b and c.
-    assert!(line(&l, 5, 0).lanes.is_empty());
-    // Its own column is as wide as the frame a: first straight out of there.
-    assert_eq!(line(&l, 6, 0).lanes.len(), 3);
-    assert!((right(line(&l, 6, 0).lanes[0]) - right(b[1])).abs() < 0.01);
-    for lane in &line(&l, 6, 0).lanes {
-        assert!(!lane.meets(&b[4]) && !lane.meets(&b[5]), "{lane:?}");
-    }
+fn tie(l: &Layout, from: usize, to: usize) -> Option<Tie> {
+    let line = l.lines.iter().find(|x| (x.from, x.to) == (from, to));
+    line.map(|x| x.tie)
 }
 
 #[test]
-fn an_opened_task_is_a_frame_around_its_parts() {
-    let l = layout(&tree(), &[(1, 4), (2, 3)], Flow::Across, 1200.);
-    let frame = l.boxes[1];
-    for part in [l.boxes[2], l.boxes[3]] {
-        assert!(part.x > frame.x && right(part) < right(frame));
-        assert!(part.y >= frame.y + HEAD && part.y + part.h < frame.y + frame.h);
-    }
-    assert!(right(l.boxes[2]) < l.boxes[3].x);
-    // In at a1, out at a2.
-    assert!(l.lines.iter().any(|x| (x.from, x.to) == (1, 2)));
-    assert!(l.lines.iter().any(|x| (x.from, x.to) == (3, 1)));
-    assert!(!l.lines.iter().any(|x| (x.from, x.to) == (1, 3)));
-}
-
-#[test]
-fn nothing_overlaps_and_everything_is_inside() {
-    for flow in [Flow::Across, Flow::Down] {
-        let l = layout(&tree(), &[(1, 4), (6, 5)], flow, 1200.);
-        for (i, a) in l.boxes.iter().enumerate() {
-            assert!(a.x >= l.all.x - 0.01 && right(*a) <= right(l.all) + 0.01);
-            assert!(a.y >= l.all.y - 0.01 && a.y + a.h <= l.all.y + l.all.h + 0.01);
-            for (k, b) in l.boxes.iter().enumerate().skip(i + 1) {
-                // A frame holds its own parts.
-                assert!(
-                    (i, k) == (1, 2) || (i, k) == (1, 3) || !a.meets(b),
-                    "{i} {k}"
-                );
+fn every_subtask_ties_to_the_main_task_also_in_a_chain() {
+    for n in [1, 5, 12] {
+        let chain: Vec<_> = (1..n).map(|i| (i, i + 1)).collect();
+        for waits in [&chain[..], &[]] {
+            let l = layout(&wide(n), waits, Flow::Across);
+            let parts: Vec<_> = (1..=n).map(|i| (i, 0)).collect();
+            assert_eq!(ties(&l, true), parts);
+            // One column beside the main task, which stands at the middle of it.
+            for b in &l.boxes[1..] {
+                assert!(b.x > l.boxes[0].x + CARD_W && (b.x - l.boxes[1].x).abs() < 0.01);
             }
+            assert!((l.boxes[0].middle().1 - l.all.middle().1).abs() < 0.01);
+            // A chain reads down the column, parallel work has no arrows.
+            assert_eq!(ties(&l, false), waits);
+            assert!(waits.iter().all(|w| tie(&l, w.0, w.1) == Some(Tie::Next)));
         }
     }
 }
 
 #[test]
-fn a_narrow_window_runs_it_top_to_bottom() {
-    assert_eq!((Flow::of(700.), Flow::of(701.)), (Flow::Down, Flow::Across));
-    let l = layout(&tree(), &[(1, 4)], Flow::Down, 500.);
-    let b = &l.boxes;
-    assert!(b[1].y + b[1].h < b[4].y && b[4].y + b[4].h < b[0].y);
-    // Room for the lines between a frame's title and its first parts.
-    assert!(b[2].y >= b[1].y + HEAD + 20.);
+fn a_wait_past_other_cards_goes_around_them_each_its_own_way() {
+    // 1 and 2 before 3, which is before 5; 4 alone; 1 before 5 says nothing new.
+    let waits = [(1, 3), (2, 3), (3, 5), (1, 5)];
+    let l = layout(&wide(5), &waits, Flow::Across);
+    assert_eq!(ties(&l, false), [(1, 3), (2, 3), (3, 5)]);
+    assert_eq!(tie(&l, 1, 3), Some(Tie::Around(OUT)));
+    assert_eq!(tie(&l, 2, 3), Some(Tie::Next));
+    // Below the first one, so it can take the same way.
+    assert_eq!(tie(&l, 3, 5), Some(Tie::Around(OUT)));
+    let l = layout(&wide(5), &[(1, 3), (2, 4)], Flow::Across);
+    assert_eq!(tie(&l, 2, 4), Some(Tie::Around(OUT + OUT_MORE)));
+    // Two that lead to the same one run together.
+    let l = layout(&wide(5), &[(1, 5), (2, 5)], Flow::Across);
+    assert_eq!(tie(&l, 1, 5), tie(&l, 2, 5));
+}
+
+#[test]
+fn who_waits_stands_below_and_all_others_keep_the_plans_order() {
+    let l = layout(&wide(4), &[(4, 2)], Flow::Across);
+    let mut down: Vec<usize> = (1..5).collect();
+    down.sort_by(|a, b| l.boxes[*a].y.total_cmp(&l.boxes[*b].y));
+    assert_eq!(down, [1, 3, 4, 2]);
+}
+
+#[test]
+fn nothing_overlaps_and_everything_is_inside() {
+    let waits = [(1, 4), (2, 3), (1, 6)];
+    for flow in [Flow::Across, Flow::Down] {
+        let l = layout(&nested(), &waits, flow);
+        for (i, a) in l.boxes.iter().enumerate() {
+            assert!(a.x >= l.all.x - 0.01 && a.x + a.w <= l.all.x + l.all.w + 0.01);
+            assert!(a.y >= l.all.y - 0.01 && a.y + a.h <= l.all.y + l.all.h + 0.01);
+            assert!(l.boxes[i + 1..].iter().all(|b| !a.meets(b)), "{i}");
+        }
+        // The opened one's parts come after it, the way the tree grows.
+        let (task, part) = (l.boxes[1], l.boxes[2]);
+        assert!(part.x > task.x && (flow == Flow::Across || part.y > task.y + task.h));
+    }
+    // In a narrow window the parts of 1 stand between it and 4, and stick out.
+    let l = layout(&nested(), &waits, Flow::Down);
+    assert_eq!(tie(&l, 1, 4), Some(Tie::Around(OUT + PAST)));
+    assert!(l.boxes[0].y < l.boxes[1].y);
+}
+
+#[test]
+fn many_rows_get_low_cards() {
+    let high = |n| layout(&wide(n), &[], Flow::Across).boxes[0].h;
+    assert!((high(ROWS) - CARD_H).abs() < 0.01 && (high(ROWS + 1) - CARD_LOW).abs() < 0.01);
 }
 
 #[test]
 fn bad_data_still_draws() {
-    // b and c wait for each other, and one wait is on something that is no part of it.
-    let l = layout(&tree(), &[(4, 5), (5, 4), (0, 4)], Flow::Across, 1200.);
+    // 4 and 5 wait for each other, and one wait is on something that is no part of it.
+    let l = layout(&nested(), &[(4, 5), (5, 4), (0, 4)], Flow::Across);
     assert_eq!(l.boxes.len(), 7);
     assert!(l.boxes.iter().all(|b| b.w > 0. && b.x.is_finite()));
-    let empty = layout(&[], &[], Flow::Across, 1200.);
+    let empty = layout(&[], &[], Flow::Across);
     assert!(empty.boxes.is_empty() && empty.lines.is_empty());
-    let alone = layout(&tree()[..1], &[], Flow::Across, 1200.);
+    let alone = layout(&wide(0), &[], Flow::Across);
     assert!((alone.all.w - CARD_W).abs() < 0.01 && alone.lines.is_empty());
 }

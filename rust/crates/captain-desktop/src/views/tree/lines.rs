@@ -1,63 +1,76 @@
 //! The curves between cards, in the cards' own pixels. They are drawn from where the cards are
 //! right now, so they bend along while cards move, and the dot of a finished task runs on them.
 
-use super::shape::{HEAD, Rect};
+use super::flow::Tie;
+use super::shape::{Flow, Rect};
 
 pub type Point = (f32, f32);
 
 /// One cubic curve: start, two handles, end.
 pub type Curve = [Point; 4];
 
-/// How the two ends of a line stand to each other.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Ends {
-    /// Two cards or frames side by side.
-    Beside,
-    /// From a frame's edge to a card inside it.
-    Into,
-    /// From a card to the edge of the frame it is in.
-    OutOf,
-}
+/// Where the lines from a card to those below and further in start, from its left.
+const TRUNK: f32 = 20.;
+/// The room a corner takes.
+const CORNER: f32 = 14.;
+/// Between a card and the line of a wait.
+const CLEAR: f32 = 4.;
 
-/// The line from `a` to `b` through `lanes`. `down` is how far the picture has turned from left to
-/// right (0) to top to bottom (1).
+/// The line from `a` to `b`.
 #[must_use]
-pub fn curves(a: Rect, lanes: &[Rect], b: Rect, ends: Ends, down: f32) -> Vec<Curve> {
-    let mix = |p: f32, q: f32| p + (q - p) * down;
-    let start = |r: Rect| (mix(r.x, r.x + r.w / 2.), mix(r.y + r.h / 2., r.y));
-    let end = |r: Rect| {
-        (
-            mix(r.x + r.w, r.x + r.w / 2.),
-            mix(r.y + r.h / 2., r.y + r.h),
-        )
-    };
-    let from = if ends == Ends::Into {
-        let (x, y) = start(a);
-        // Under the frame's title.
-        (x, y + HEAD * down)
-    } else {
-        end(a)
-    };
-    let to = if ends == Ends::OutOf {
-        end(b)
-    } else {
-        start(b)
-    };
-    let mut out = Vec::with_capacity(lanes.len() * 2 + 1);
-    let mut at = from;
-    for lane in lanes {
-        let (i, o) = (start(*lane), end(*lane));
-        out.push(bend(at, i, down));
-        out.push([i, i, o, o]);
-        at = o;
+pub fn curves(a: Rect, b: Rect, tie: Tie, flow: Flow) -> Vec<Curve> {
+    match (tie, flow) {
+        (Tie::Part, Flow::Across) => {
+            // From the part's left side to the right one of what it belongs to.
+            let (p, q) = ((a.x, a.middle().1), (b.x + b.w, b.middle().1));
+            let half = (p.0 - q.0) / 2.;
+            vec![[p, (p.0 - half, p.1), (q.0 + half, q.1), q]]
+        }
+        (Tie::Part, Flow::Down) => {
+            let (y, x) = (a.middle().1, b.x + TRUNK);
+            let turn = (x, y - CORNER);
+            vec![
+                [(a.x, y), (x, y), (x, y), turn],
+                straight(turn, (x, b.y + b.h)),
+            ]
+        }
+        (Tie::Next, _) => {
+            let from = (a.middle().0, a.y + a.h + CLEAR);
+            vec![straight(from, (b.middle().0, b.y - CLEAR))]
+        }
+        (Tie::Around(out), _) => {
+            // Out below the middle and in above it, clear of the lines to the card's own parts.
+            let way = if b.y < a.y { -1. } else { 1. };
+            let start = (a.x + a.w + CLEAR, a.middle().1 + way * a.h / 4.);
+            let end = (b.x + b.w + CLEAR, b.middle().1 - way * b.h / 4.);
+            let x = start.0.max(end.0) + out - CLEAR;
+            let (down, up) = ((x, start.1 + way * CORNER), (x, end.1 - way * CORNER));
+            vec![
+                [start, (x, start.1), (x, start.1), down],
+                straight(down, up),
+                [up, (x, end.1), (x, end.1), end],
+            ]
+        }
     }
-    out.push(bend(at, to, down));
-    out
 }
 
-fn bend(p: Point, q: Point, down: f32) -> Curve {
-    let (x, y) = ((q.0 - p.0) / 2. * (1. - down), (q.1 - p.1) / 2. * down);
-    [p, (p.0 + x, p.1 + y), (q.0 - x, q.1 - y), q]
+fn straight(p: Point, q: Point) -> Curve {
+    [p, p, q, q]
+}
+
+/// The two sides of an arrow's head at the end of `run`, each `size` long; its tip between them.
+#[must_use]
+pub fn head(run: &[Curve], size: f32) -> Option<[Point; 3]> {
+    let [_, _, near, tip] = *run.last()?;
+    let from = if near == tip { run.last()?[0] } else { near };
+    let (dx, dy) = (tip.0 - from.0, tip.1 - from.1);
+    let long = dx.hypot(dy);
+    if long <= 0. {
+        return None;
+    }
+    let (x, y) = (dx / long * size, dy / long * size);
+    let edge = |s: f32| (tip.0 - x - y * s, tip.1 - y + x * s);
+    Some([edge(0.6), tip, edge(-0.6)])
 }
 
 /// The point at share `t` (0 to 1) of the line, each curve taking as long as it is.
@@ -87,45 +100,52 @@ mod tests {
     use super::*;
 
     const A: Rect = Rect {
-        x: 0.,
+        x: 200.,
         y: 0.,
         w: 100.,
-        h: 50.,
-    };
-    const B: Rect = Rect {
-        x: 200.,
-        y: 100.,
-        w: 100.,
-        h: 50.,
+        h: 40.,
     };
 
-    #[test]
-    fn a_line_leaves_and_enters_on_the_side_the_work_runs() {
-        let across = curves(A, &[], B, Ends::Beside, 0.);
-        assert_eq!((across[0][0], across[0][3]), ((100., 25.), (200., 125.)));
-        let down = curves(A, &[], B, Ends::Beside, 1.);
-        assert_eq!((down[0][0], down[0][3]), ((50., 50.), (250., 100.)));
-        // From a frame to a card inside it, and back out.
-        assert_eq!(curves(A, &[], B, Ends::Into, 0.)[0][0], (0., 25.));
-        assert_eq!(curves(A, &[], B, Ends::OutOf, 0.)[0][3], (300., 125.));
+    fn below(y: f32) -> Rect {
+        Rect { y, ..A }
     }
 
     #[test]
-    fn a_point_runs_along_the_whole_line_and_through_its_lanes() {
-        let through = Rect {
-            x: 120.,
-            y: 300.,
-            w: 60.,
-            h: 14.,
+    fn a_part_ties_to_the_side_of_its_task_or_to_the_task_above() {
+        let task = Rect {
+            x: 0.,
+            y: 100.,
+            ..A
         };
-        let line = curves(A, &[through], B, Ends::Beside, 0.);
-        assert_eq!(line.len(), 3);
-        assert_eq!(along(&line, 0.), Some((100., 25.)));
-        assert_eq!(along(&line, 1.), Some((200., 125.)));
-        let lowest = (0_u8..=100)
-            .filter_map(|i| along(&line, f32::from(i) / 100.))
-            .fold(0., |m: f32, p| m.max(p.1));
-        assert!((lowest - 307.).abs() < 0.5, "{lowest}");
+        let line = curves(A, task, Tie::Part, Flow::Across);
+        assert_eq!((line[0][0], line[0][3]), ((200., 20.), (100., 120.)));
+        let above = Rect { x: 180., ..A };
+        let line = curves(below(80.), above, Tie::Part, Flow::Down);
+        assert_eq!(line[0][0], (200., 100.));
+        assert_eq!(line[1][3], (200., 40.));
+    }
+
+    #[test]
+    fn a_wait_runs_down_to_the_next_card_or_beside_those_between() {
+        let next = curves(A, below(80.), Tie::Next, Flow::Across);
+        assert_eq!((next[0][0], next[0][3]), ((250., 44.), (250., 76.)));
+        let [l, tip, r] = head(&next, 10.).unwrap();
+        assert!(l.1 < tip.1 && r.1 < tip.1 && (l.0 - 250.).signum() != (r.0 - 250.).signum());
+        let past = curves(A, below(160.), Tie::Around(20.), Flow::Across);
+        let most = past.iter().flatten().fold(0., |m: f32, p| m.max(p.0));
+        assert!((most - 320.).abs() < 0.01);
+        assert_eq!(past[2][3], (304., 170.));
+        // Its head points back at the card.
+        assert!(head(&past, 10.).unwrap()[0].0 > 304.);
+        assert_eq!(head(&[], 10.), None);
+    }
+
+    #[test]
+    fn a_point_runs_along_the_whole_line() {
+        let line = curves(A, below(160.), Tie::Around(20.), Flow::Across);
+        assert_eq!(along(&line, 0.), Some(line[0][0]));
+        assert_eq!(along(&line, 1.), Some(line[2][3]));
+        assert!(along(&line, 0.5).is_some_and(|p| (p.0 - 320.).abs() < 0.01));
         assert_eq!(along(&[], 0.5), None);
     }
 }

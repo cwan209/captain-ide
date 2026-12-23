@@ -7,7 +7,7 @@ use crate::store::model::{Data, Node, usd};
 use crate::views::sidebar::rollup::Rollup;
 use crate::views::status::{Status, done_of};
 
-/// One card, or one frame when it is [`Item::open`].
+/// One card.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Item {
     pub id: String,
@@ -21,7 +21,7 @@ pub struct Item {
     pub progress: Option<(u32, u32)>,
     /// How many subtasks it can open to; 0 for a task without any.
     pub kids: u32,
-    /// Drawn as a frame around its subtasks.
+    /// Its subtasks are drawn, too.
     pub open: bool,
     /// Verdict, size, model and cost, joined by ` · `.
     pub meta: String,
