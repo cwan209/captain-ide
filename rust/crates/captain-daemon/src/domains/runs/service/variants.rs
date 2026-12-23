@@ -65,7 +65,7 @@ impl Runs {
         self.queue(&id, left);
         self.passed_on(&run.id);
         self.enter_gate(&id).await;
-        let launched = self.launch(p).await;
+        let launched = self.launch(p, true).await;
         if launched.is_ok() {
             tracing::info!(from = run.id, to = id, %was, "trial variant resumed after daemon restart");
         }
