@@ -117,6 +117,36 @@ async fn a_leader_that_asks_on_cards_or_settles_leaves_nothing_to_file() {
     assert_eq!(sent(&h).len(), 2);
 }
 
+/// The person answered while the leader's turn still ran: the same question came as a second card.
+#[tokio::test]
+async fn a_question_answered_before_the_turn_ends_is_not_filed_again() {
+    let h = Harness::new(true).await;
+    let (leader, root) = planning(&h).await;
+    let (net, run) = (&h.domains.leader_questions, run_of(&leader));
+    net.on_turn_ended(&run, "Postgres or SQLite?")
+        .await
+        .unwrap();
+    let ask = h
+        .call_as(
+            &leader,
+            "ask.create",
+            json!({"body": "Which database?", "taskId": root, "routeTo": "user"}),
+            CallOptions::default(),
+        )
+        .await
+        .unwrap()["ask"]["id"]
+        .clone();
+    h.ok("ask.answer", json!({"id": ask, "text": "SQLite"}))
+        .await;
+    settle().await;
+    net.on_turn_ended(&run, "The plan says SQLite now.")
+        .await
+        .unwrap();
+    let open = questions(&h, &root).await;
+    let open: Vec<_> = open.iter().filter(|a| a["state"] == "open").collect();
+    assert!(open.is_empty(), "{open:?}");
+}
+
 /// Its closing report was a red card until the check passed, 20 s later (real Claude, 12/23, twice).
 #[tokio::test]
 async fn a_leader_at_work_is_asked_whether_it_was_a_question() {
