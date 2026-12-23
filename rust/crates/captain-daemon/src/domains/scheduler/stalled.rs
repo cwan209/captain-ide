@@ -4,7 +4,9 @@
 //! case, and most of the 12/22 exploratory finds (Y2, G8, X3) were a case none of them had.
 //!
 //! What a person decided is not a stall: a paused tree, a draft, a task they never started or
-//! stopped themselves, an agent they talk to in its terminal. But when drafts are all that is left
+//! stopped themselves, an agent they talk to in its terminal. An agent that set its own subtask
+//! blocked paused nothing: its leader was told, and may have done nothing with it (exploratory test
+//! 12/23). But when drafts are all that is left
 //! under an approved task, the person may have forgotten them: the tree showed "running" for good
 //! (exploratory test 12/23).
 
@@ -32,6 +34,12 @@ pub(super) enum Why {
     NotChecked,
     /// Every subtask is finished, and the task itself went to no check.
     NotHandedOver,
+    /// Every subtask is finished and the task was checked since, and found wanting. `said`: what the
+    /// check found; `leader`: who heard it and is still there.
+    NotPassed {
+        leader: Option<String>,
+        said: String,
+    },
     /// A version was picked from its trial, which finishes the task, and it is not finished (D17).
     NotAdopted,
     /// Its eval ended and holds it until someone picks (exploratory P67). `passed`: a result did.
@@ -42,6 +50,8 @@ pub(super) enum Why {
     Ended(String),
     /// Its agent sits at its prompt, and so does everyone else in the tree.
     Quiet(String),
+    /// Its agent, this run, could not finish it and set it blocked, and everyone in the tree is quiet.
+    Blocked(String),
     /// Its agent waits for something only a person can give, and no card says so.
     Waiting(String),
     /// All that is left under it are drafts nobody approved, by their titles.
@@ -232,11 +242,7 @@ impl<'a> Look<'a> {
 
     fn why(&self, n: &TaskNode) -> Result<Option<(Why, bool)>, CaptainError> {
         let t = &n.task;
-        if t.archived_at.is_some()
-            || t.phase != TaskPhase::Approved
-            || t.is_option
-            || !matches!(t.intent, TaskIntent::Todo | TaskIntent::Verify)
-        {
+        if t.archived_at.is_some() || t.phase != TaskPhase::Approved || t.is_option || finished(n) {
             return Ok(None);
         }
         let above = self.above(n);
@@ -259,6 +265,9 @@ impl<'a> Look<'a> {
             || self.has_card(n, &above)
         {
             return Ok(None);
+        }
+        if t.intent == TaskIntent::Blocked {
+            return self.blocked(n);
         }
         if let Some(full) = self.holding_trial(&t.id)? {
             // Not ready: a pick would not bring it on yet. A main task nobody planned is the
@@ -301,9 +310,59 @@ impl<'a> Look<'a> {
                 && self.reopened(&t.id)?;
             // Without automatic checks, verifying is theirs too.
             let ours = self.out.auto_verify && !by_person;
-            return Ok(ours.then_some((Why::NotHandedOver, false)));
+            if !ours {
+                return Ok(None);
+            }
+            let why = self.not_passed(n, &kids)?;
+            return Ok(Some((why.unwrap_or(Why::NotHandedOver), false)));
         }
         self.leaf(n)
+    }
+
+    /// The check of a task that failed after its last subtask was finished.
+    fn not_passed(&self, n: &TaskNode, kids: &[&TaskNode]) -> Result<Option<Why>, CaptainError> {
+        let Some(last) = self
+            .c
+            .verdict_list(&n.task.id)?
+            .into_iter()
+            .max_by(|a, b| a.created_at.cmp(&b.created_at))
+        else {
+            return Ok(None);
+        };
+        let stale = kids.iter().any(|k| k.task.updated_at > last.created_at);
+        if stale || last.result == VerdictResult::Pass {
+            return Ok(None);
+        }
+        let leader = self
+            .runs_of(&n.task.id)
+            .iter()
+            .find(|r| r.role == RunRole::Leader)
+            .map(|r| r.id.clone());
+        let words: Vec<&str> = last.summary.split_whitespace().collect();
+        let said = words.join(" ");
+        Ok(Some(Why::NotPassed { leader, said }))
+    }
+
+    /// A subtask an agent set blocked. On a main task the person was told at once.
+    fn blocked(&self, n: &TaskNode) -> Result<Option<(Why, bool)>, CaptainError> {
+        let t = &n.task;
+        if t.parent_id.is_none() || self.kids.contains_key(&t.id) || !self.tree_is_quiet(n) {
+            return Ok(None);
+        }
+        let by_agent = self
+            .last_set(&t.id)?
+            .is_some_and(|(who, _)| who.starts_with("run:"));
+        // Stopped by someone since: on purpose.
+        let last = last_worker(self.c, &t.id)?.filter(|r| by_agent && r.state != RunState::Killed);
+        // Words for an agent that ended reach nobody; that card lets it go on.
+        Ok(last.map(|r| {
+            let why = if r.state.is_live() {
+                Why::Blocked(r.id)
+            } else {
+                Why::Ended(r.id)
+            };
+            (why, true)
+        }))
     }
 
     /// The trial that keeps the scheduler from the task (`trial_active_for_task`), unless a worker

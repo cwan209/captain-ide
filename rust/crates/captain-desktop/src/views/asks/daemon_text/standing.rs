@@ -11,6 +11,9 @@ const STILL: &str = "Nothing is moving \"";
 const ALSO: &str = "\nAlso standing still in this tree: ";
 const NOT_CHECKED: &str = "it waits for its check, but no check is running.";
 const NOT_HANDED_OVER: &str = "every subtask is finished, but the task itself was not checked.";
+const NOT_PASSED: &str = "its check did not pass, and nobody took it up.";
+const CHECK_SAID: &str = "The check said: ";
+const HAVE_IT: &str = "\nHave what is missing done, ";
 const NOT_ADOPTED: &str = "a version was picked from its trial, but the task was not finished.";
 const NOT_STARTED: &str = "it is ready to start, but no agent has started on it.";
 /// The answer the daemon takes to let such an agent go on (`scheduler/go_on.rs`).
@@ -20,6 +23,7 @@ const ENDED: &str = "its agent ended without handing it over.";
 const NOT_RESUMED: &str = " It could not go on: ";
 const LET_IT: &str = " Let it go on where it stopped";
 const QUIET: &str = "its agent stopped without handing it over, and nobody took it up.";
+const BLOCKED: &str = "its agent could not finish it and set it blocked, and nobody took it up.";
 const WAITING: &str = "its agent waits for something in its terminal.";
 
 const ONLY_DRAFTS: &str = "all that is left under it are drafts nobody approved.";
@@ -182,6 +186,17 @@ fn still(rest: &str) -> Option<Said> {
             Next::OpenPlan,
         );
     }
+    if why.starts_with(NOT_PASSED) {
+        let said = between(why, CHECK_SAID, HAVE_IT)?;
+        return some(
+            t!("验收没过", "Check not passed"),
+            tf!(
+                "子任务都完成了，但这个任务的验收没过，之后没人管。验收者说：\n{said}\n告诉负责人怎么改，或者打开任务看看。",
+                "Every subtask is done, but the check of this task did not pass, and nothing has happened since. The checker said:\n{said}\nTell its leader what to change, or open the task."
+            ),
+            Next::OpenTask,
+        );
+    }
     let start = Next::Start { leader: false };
     let (text, next) = if why.starts_with(NOT_CHECKED) {
         let text = t!(
@@ -229,6 +244,12 @@ fn still(rest: &str) -> Option<Said> {
         let text = t!(
             "agent 停下来了，没说做没做完，之后也没人管。告诉它怎么接着做。",
             "The agent stopped without saying whether it is done, and nothing has happened since. Tell it how to go on."
+        );
+        (text, Next::OpenTask)
+    } else if why.starts_with(BLOCKED) {
+        let text = t!(
+            "agent 说做不下去，把任务标成了卡住，之后没人管。打开任务看看原因，再告诉它怎么接着做。",
+            "The agent could not finish and marked the task blocked, and nothing has happened since. Open the task to see why, then tell it how to go on."
         );
         (text, Next::OpenTask)
     } else if why.starts_with(WAITING) {
