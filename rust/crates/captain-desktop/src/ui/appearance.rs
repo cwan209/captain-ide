@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::saved;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Appearance {
@@ -30,20 +32,12 @@ pub fn path(captain_home: &Path) -> PathBuf {
 /// A missing or unreadable file means the default, dark.
 #[must_use]
 pub fn load(file: &Path) -> Appearance {
-    std::fs::read_to_string(file)
-        .ok()
-        .and_then(|t| serde_json::from_str::<Saved>(&t).ok())
-        .map_or_else(Appearance::default, |s| s.appearance)
+    saved::read::<Saved>(file).map_or_else(Appearance::default, |s| s.appearance)
 }
 
 /// Best effort: a read-only home only costs the next start the choice.
 pub fn save(file: &Path, appearance: Appearance) {
-    if let Ok(text) = serde_json::to_string(&Saved { appearance }) {
-        let tmp = file.with_extension("json.tmp");
-        if std::fs::write(&tmp, text).is_ok() {
-            let _ = std::fs::rename(&tmp, file);
-        }
-    }
+    saved::write(file, &Saved { appearance });
 }
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
