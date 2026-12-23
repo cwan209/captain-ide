@@ -419,12 +419,12 @@ fn the_switch_key_shows_the_terminal_and_back(cx: &mut TestAppContext) {
     let mode = |cx: &mut TestAppContext| {
         app.window(cx, |w, _| w.find("captain-mode").label().map(str::to_owned))
     };
-    assert_eq!(mode(cx).as_deref(), Some("终端"));
+    assert_eq!(mode(cx).as_deref(), Some("Captain 终端"));
     app.window(cx, |w, cx| w.press(KEYS[4], cx));
     assert_eq!(mode(cx).as_deref(), Some("对话"));
     // Back in the chat the keys go to the input box: typing and Enter sends.
     app.window(cx, |w, cx| w.press(KEYS[4], cx));
-    assert_eq!(mode(cx).as_deref(), Some("终端"));
+    assert_eq!(mode(cx).as_deref(), Some("Captain 终端"));
     app.window(cx, |w, cx| w.input("你好", cx));
     app.window(cx, |w, cx| w.press("enter", cx));
     let calls = app.calls(cx);
