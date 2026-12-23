@@ -1,7 +1,7 @@
 // §5.6 / §9.5 `capi wiki` for a person: a page reads as markdown with its links and a superseded
 // banner, search hits as one line each, and `capi wiki edit <page>` alone opens $EDITOR and saves
 // the next version (unchanged text saves nothing). Rust capi only.
-import { chmodSync, writeFileSync } from 'node:fs';
+import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Task, WikiPage } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -42,5 +42,24 @@ describe.skipIf(!realDaemonAvailable())('capi wiki', () => {
     const same = await w.capArgv(['wiki', 'edit', v2.slug], { EDITOR: 'true' });
     expect([same.code, same.stderr]).toEqual([0, 'no change; nothing saved\n']);
     expect((await w.capJson<{ page: WikiPage }>`wiki show ${v2.id}`).page.version).toBe(2);
+  });
+
+  test('what was written in the editor is still there when it could not be saved', async () => {
+    const w = await world();
+    const { page } = await w.capJson<{
+      page: WikiPage;
+    }>`wiki create ${'Notes'} --kind research --body ${'One line.'}`;
+    const long = join(w.home, '..', 'long.sh');
+    writeFileSync(
+      long,
+      '#!/bin/sh\nhead -c 200001 /dev/zero | tr "\\0" x >> "$1"\necho "the end" >> "$1"\n',
+    );
+    chmodSync(long, 0o755);
+    const r = await w.capArgv(['wiki', 'edit', page.slug], { EDITOR: long });
+    expect(r.code).toBe(7);
+    const kept = /your text is in (\S+);/.exec(r.stderr)?.[1] ?? '';
+    expect(r.stderr).toContain(`--body-file ${kept}`);
+    expect(readFileSync(kept, 'utf8')).toMatch(/^One line\.x+the end\n$/);
+    rmSync(kept);
   });
 });
