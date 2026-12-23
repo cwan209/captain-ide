@@ -1,5 +1,6 @@
-//! What floats over the picture: the camera's buttons, the way to the task looked at, and the
-//! chosen task's details.
+//! What stands around the picture: over it a bar with the camera's buttons and the way to the task
+//! looked at, which no card gets under however the picture is moved, and beside it the chosen
+//! task's details.
 
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -27,7 +28,18 @@ pub(super) fn covers(width: f32) -> f32 {
 }
 
 impl TreeView {
-    pub(super) fn zoom_buttons(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn bar(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        h_flex()
+            .id("tree-bar")
+            .test_support()
+            .flex_none()
+            .p(px(EDGE))
+            .gap_4()
+            .child(self.zoom_buttons(cx))
+            .children(self.path_buttons(cx))
+    }
+
+    fn zoom_buttons(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let nested = !nests(&self.data, &self.root).is_empty();
         let all = if self.all_open() {
             t!("全部收起", "Close all")
@@ -35,11 +47,8 @@ impl TreeView {
             t!("全部展开", "Open all")
         };
         h_flex()
-            .absolute()
-            .top(px(EDGE))
-            .left(px(EDGE))
+            .flex_none()
             .gap_1p5()
-            .occlude()
             .child(
                 parts::secondary("tree-zoom-out", "−", cx)
                     .small()
@@ -66,7 +75,7 @@ impl TreeView {
     }
 
     /// 全部 / the tasks above / the task looked at; a click looks at that one.
-    pub(super) fn path_buttons(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    fn path_buttons(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let at = self.looking.as_ref()?;
         let mut way = vec![(None, t!("全部", "All").to_owned())];
         for id in chain(&self.data, at).into_iter().chain([at.clone()]) {
@@ -83,7 +92,6 @@ impl TreeView {
                     .on_click(cx.listener(move |this, _, _, cx| this.look(id.clone(), cx)));
             div()
                 .min_w_0()
-                .occlude()
                 .when(i != last, |d| d.opacity(0.75))
                 .child(button)
         });
@@ -91,10 +99,9 @@ impl TreeView {
             h_flex()
                 .id("tree-path")
                 .test_support()
-                .absolute()
-                .bottom(px(EDGE))
-                .left(px(EDGE))
-                .right(px(EDGE))
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
                 .gap_1p5()
                 .children(buttons)
                 .into_any_element(),
@@ -109,7 +116,7 @@ impl TreeView {
             .id("tree-panel")
             .test_support()
             .relative()
-            .max_h(px((area.h - 110.).max(160.)))
+            .max_h(px((area.h - 2. * EDGE).max(160.)))
             .overflow_y_scroll()
             .rounded(px(12.))
             .border_1()
