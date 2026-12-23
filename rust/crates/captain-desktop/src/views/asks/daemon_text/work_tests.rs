@@ -91,6 +91,15 @@ fn the_cards_read_well() {
             ask(
                 "event",
                 None,
+                "Task t_1 \"Add login\" was marked done without passing verification. Its commits are only on the branch captain/t_1, not in main. Added since you were asked: `abc1234` \"log in twice\"",
+            ),
+            "`abc1234` \"log in twice\"",
+            Next::Offer,
+        ),
+        (
+            ask(
+                "event",
+                None,
                 "Task t_1 \"Add login\" was marked done without passing verification. Pushed captain/t_1, but gh could not open a PR: not signed in",
             ),
             "not signed in",

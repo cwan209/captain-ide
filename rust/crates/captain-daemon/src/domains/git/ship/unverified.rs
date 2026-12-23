@@ -49,13 +49,16 @@ impl ShipTrees {
     /// Whether the person said so since the task was last done: work of a reopened task is new.
     pub(super) fn told_to_deliver(&self, task: &Task) -> Result<bool, CaptainError> {
         let asks = self.asks_of(task)?;
-        if !asks.iter().any(says_deliver) {
-            return Ok(false);
-        }
-        let since = self.done_since(task)?;
-        Ok(asks
+        // Asked again, about commits that came later, the first answer is spent.
+        let last = asks
             .iter()
-            .any(|a| says_deliver(a) && a.answered_at.as_ref() >= Some(&since)))
+            .filter(|a| a.body.contains(OFFER))
+            .max_by_key(|a| &a.created_at);
+        let Some(last) = last.filter(|a| says_deliver(a)) else {
+            return Ok(false);
+        };
+        let since = self.done_since(task)?;
+        Ok(last.answered_at.as_ref() >= Some(&since))
     }
 
     /// Says that the work of `task` is on its branch only, once each time the task is done.
@@ -94,7 +97,22 @@ impl ShipTrees {
         }
         self.has_default(repo).await?;
         let answer = if host { OPEN_PR } else { MERGE };
-        self.ask_offering(task, &format!("{OFFER}{branch}, not in {base}."), &[answer])
+        self.offer_card(task, repo, &base, answer, "").await
+    }
+
+    /// The card names the work as its branch stands now; `more` goes behind.
+    pub(super) async fn offer_card(
+        &self,
+        task: &Task,
+        repo: &Path,
+        base: &str,
+        answer: &str,
+        more: &str,
+    ) -> Result<(), CaptainError> {
+        self.worktrees.pin_checked(repo, &task.id).await?;
+        let branch = branch_of(&task.id);
+        let text = format!("{OFFER}{branch}, not in {base}.{more}");
+        self.ask_offering(task, &text, &[answer])
     }
 
     /// Why a card with the offer has nothing left to ask, if so. Reopening and a merge into the

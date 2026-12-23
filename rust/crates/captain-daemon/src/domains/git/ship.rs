@@ -39,6 +39,7 @@ pub(super) mod again;
 mod cards;
 mod heard;
 mod landing;
+pub mod late;
 mod lfs;
 mod news;
 #[cfg(test)]
