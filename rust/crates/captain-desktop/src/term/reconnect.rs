@@ -97,7 +97,9 @@ pub fn forward(
 ) {
     let mut plan = plan;
     loop {
+        let mut ended = false;
         while let Ok(ev) = rx.recv() {
+            ended = matches!(ev, TermEvent::Ended { .. });
             let lost = matches!(&ev, TermEvent::Error(m) if m == LOST);
             if lost && plan.is_some() {
                 break;
@@ -109,14 +111,10 @@ pub fn forward(
         let Some(p) = plan.as_mut() else {
             return;
         };
-        let msg = tf!(
-            "和 Captain 后台断开了，正在重连…",
-            "Disconnected from the Captain daemon, reconnecting…"
-        );
-        if events.send_blocking(TermEvent::Error(msg)).is_err() {
+        if !ended && !say_lost(events) {
             return;
         }
-        match reattach(p, size, events) {
+        match reattach(p, size, events, ended) {
             Some((source, next)) => {
                 if swap.send(source).is_err() {
                     return;
@@ -128,12 +126,25 @@ pub fn forward(
     }
 }
 
+/// Whether the pane is still there to be told.
+fn say_lost(events: &async_channel::Sender<TermEvent>) -> bool {
+    let msg = tf!(
+        "和 Captain 后台断开了，正在重连…",
+        "Disconnected from the Captain daemon, reconnecting…"
+    );
+    events.send_blocking(TermEvent::Error(msg)).is_ok()
+}
+
+/// `ended`: the run said that it ended. Most do for good, and the pane shows it; it was told that
+/// the daemon was gone instead. Only when the daemon is really away does it say so.
 fn reattach(
     p: &mut Plan,
     size: (u16, u16),
     events: &async_channel::Sender<TermEvent>,
+    ended: bool,
 ) -> Option<(Source, Receiver<TermEvent>)> {
     let started = Instant::now();
+    let mut told = !ended;
     let mut wait = Duration::from_millis(500);
     while started.elapsed() < GIVE_UP_AFTER {
         thread::sleep(wait);
@@ -148,6 +159,7 @@ fn reattach(
                     return Some(pair);
                 }
             }
+            Ok(None) if !told => return None,
             Ok(None) => {
                 let _ = events.send_blocking(TermEvent::Error(
                     t!(
@@ -158,7 +170,8 @@ fn reattach(
                 ));
                 return None;
             }
-            Err(_) => {}
+            Err(_) if told => {}
+            Err(_) => told = say_lost(events),
         }
     }
     let _ = events.send_blocking(TermEvent::Error(tf!(

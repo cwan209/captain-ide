@@ -35,6 +35,7 @@ pub struct Tasks {
     worktrees: Arc<Worktrees>,
     limits: Arc<Limiter>,
     sub: Mutex<Option<Subscription>>,
+    asked: new_tree::Asked,
 }
 
 #[derive(Debug, Deserialize)]
@@ -116,6 +117,7 @@ impl Tasks {
             worktrees,
             limits,
             sub: Mutex::new(None),
+            asked: new_tree::Asked::default(),
         })
     }
 
@@ -275,6 +277,7 @@ impl Tasks {
                 }
             }
         }
+        self.ask_which_tree(&p, call).await?;
         let out = self.store.command(call, |c, ctx| c.task_create(ctx, &p))?;
         to_json(&out)
     }
@@ -777,6 +780,7 @@ mod decided;
 pub mod inherit;
 pub mod input;
 mod moves;
+mod new_tree;
 mod repo_outside;
 mod title_length;
 mod tree;

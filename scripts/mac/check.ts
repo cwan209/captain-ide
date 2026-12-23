@@ -33,7 +33,9 @@ import {
   driverProblems,
   failedTests,
   gateAction,
+  hangingTests,
   keepBuild,
+  processTree,
   pullHead,
   scopeOf,
   STATUS,
@@ -43,7 +45,8 @@ import {
 
 /** Before this commit the desktop tests opened real tabs in the browser of whoever ran them (#942). */
 const SAFE_SINCE = '951007f6';
-const STEP_LIMIT_MS = 45 * 60_000;
+/** The longest step took 5 minutes warm, about 15 cold on the loaded Mac. */
+const STEP_LIMIT_MIN = 25;
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -174,7 +177,17 @@ function run(step: Step, log: string, cwd: string): Promise<string> {
     stdio: [stdin, out, out],
   });
   return new Promise((done) => {
-    const limit = setTimeout(() => child.kill('SIGKILL'), STEP_LIMIT_MS);
+    let late = false;
+    const limit = setTimeout(() => {
+      late = true;
+      const ps = execFileSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf8' });
+      for (const pid of child.pid === undefined ? [] : processTree(ps, child.pid))
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch {
+          // Gone already.
+        }
+    }, STEP_LIMIT_MIN * 60_000);
     const end = (why: string) => {
       clearTimeout(limit);
       closeSync(out);
@@ -185,7 +198,8 @@ function run(step: Step, log: string, cwd: string): Promise<string> {
       end(e.message);
     });
     child.once('close', (code, signal) => {
-      end(code === 0 ? '' : `ended with ${signal ?? `code ${String(code)}`}`);
+      if (late) end(`stopped after ${String(STEP_LIMIT_MIN)} min`);
+      else end(code === 0 ? '' : `ended with ${signal ?? `code ${String(code)}`}`);
     });
   });
 }
@@ -236,7 +250,7 @@ try {
     if (why !== '') {
       failed.push(step.name);
       const text = readFileSync(log, 'utf8');
-      broken.push(...failedTests(text));
+      broken.push(...failedTests(text), ...hangingTests(text).map((t) => `${t} hangs`));
       process.stdout.write(`${text.split('\n').slice(-60).join('\n')}\n`);
     }
   }

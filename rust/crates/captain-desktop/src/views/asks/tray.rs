@@ -120,7 +120,7 @@ impl Render for Tray {
             .flex_1()
             .min_h_0()
             .px_3()
-            // The strip with 撤销 lies over the bottom: the last card scrolls clear of it.
+            // The strip lies over the bottom: the last card scrolls clear of it.
             .pb(px(88.))
             .overflow_y_scroll()
             .track_scroll(self.cards.read(cx).scroll())

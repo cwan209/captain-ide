@@ -75,6 +75,15 @@ pub fn open(target: Target, roots: Vec<PathBuf>, cx: &App) -> Task<Option<(Strin
     })
 }
 
+/// Opens a file in the person's editor, whatever else could show it.
+pub fn edit(file: &Path, cx: &App) -> Task<Option<(String, Tone)>> {
+    let whole = PathRef {
+        path: file.to_string_lossy().into_owned(),
+        line: None,
+    };
+    open(Target::File(vec![whole]), Vec::new(), cx)
+}
+
 /// Opens what a task made. The path came from an agent, so only pages, PDFs and pictures go to the
 /// app the system shows them with ([`shown_by_system`]); the default app of anything else may run it,
 /// so it opens in the editor. A folder opens in Finder.

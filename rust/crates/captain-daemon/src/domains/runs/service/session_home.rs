@@ -200,8 +200,8 @@ impl Runs {
     }
 
     /// The brief of a new session in place of `run`'s, which could not be opened: with where its
-    /// conversation is, when it is still there.
-    pub(super) fn with_earlier_talk(&self, run: &Run, brief: &str) -> String {
+    /// conversation is, and `true`, when that is still there.
+    pub(super) fn with_earlier_talk(&self, run: &Run, brief: &str) -> (String, bool) {
         let real = fs::canonicalize(&run.cwd)
             .map_or_else(|_| run.cwd.clone(), |p| p.to_string_lossy().into_owned());
         let log = self
@@ -211,11 +211,11 @@ impl Runs {
             .into_iter()
             .flat_map(|(a, s)| a.session_log_paths(&self.opts.host_env, &real, s))
             .find(|p| p.is_file());
-        log.map_or(brief.to_owned(), |p| {
-            format!(
+        log.map_or_else(|| (brief.to_owned(), false), |p| {
+            (format!(
                 "{brief}\n\n## Read this first\n\nAn earlier session worked on this task and could not be opened again, so you are a new one. Its conversation is in {}: JSON lines, the newest last. Read the end of it, and the git log and files in this directory, before you go on; do not start over.",
                 p.display()
-            )
+            ), true)
         })
     }
 

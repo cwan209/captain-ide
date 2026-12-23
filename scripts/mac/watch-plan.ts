@@ -7,8 +7,8 @@ export const AUTHORS: readonly string[] = ['cwan209'];
 /** A red batch is run again one by one, so a bigger one costs more when one PR is broken. */
 export const BATCH = 8;
 const MINUTE = 60_000;
-/** Longer than any check takes: "running" after this was left by one that was killed. */
-const STALE_MS = 180 * MINUTE;
+/** The watcher looks only while no check runs, so "running" was left by one that was killed. */
+const STALE_MS = 5 * MINUTE;
 /** A full disk or a lost network passes by itself; a commit that cannot be checked costs seconds. */
 const RETRY_MS = 30 * MINUTE;
 
@@ -50,7 +50,7 @@ export function wanted(combined: unknown, now: number): Omit<Candidate, 'number'
       // ci.yml writes the first; check.ts the others.
       if (said.startsWith('run scripts/mac/check.ts')) return { since, how: 'batch' };
       if (said.startsWith('running')) {
-        return now - since > STALE_MS ? { since, how: 'alone' } : undefined;
+        return now - since > STALE_MS ? { since, how: 'batch' } : undefined;
       }
       return { since, how: 'alone' };
     case 'error':

@@ -49,6 +49,7 @@ mod session_home;
 mod signals;
 mod start;
 mod start_again;
+mod started_over;
 mod unread;
 use start_again::StartAgain;
 
@@ -298,6 +299,7 @@ pub struct Runs {
     gate: Arc<Semaphore>,
     /// Never held over a store call: it is asked under the store lock too.
     start_again: Mutex<StartAgain>,
+    started_over: Mutex<started_over::StartedOver>,
     /// The same holds for this one.
     limit: Mutex<limit::LimitState>,
     /// Held while a message resumes an ended run.
@@ -458,6 +460,7 @@ impl Runs {
                 gate: Arc::new(Semaphore::new(1)),
                 limit: Mutex::default(),
                 start_again: Mutex::new(StartAgain::new(start_again)),
+                started_over: Mutex::default(),
                 reviving: tokio::sync::Mutex::new(()),
                 mcp_proxy: std::sync::OnceLock::new(),
                 me: me.clone(),

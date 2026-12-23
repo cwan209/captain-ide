@@ -2,7 +2,7 @@
 //! the person would look at it, and Finder is one more click away.
 
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use captain_client::{CallOptions, Env};
 use gpui_kit::component::{Sizable as _, h_flex, v_flex};
@@ -22,6 +22,9 @@ use crate::ui::paths::Made;
 use crate::ui::tone::Tone;
 use crate::views::sidebar::menu::Say;
 use crate::{t, tf};
+
+/// Between two reads: news comes in bursts, and in a repository each read runs git.
+const PAUSE: Duration = Duration::from_secs(2);
 
 pub struct FilesPanel {
     store: Entity<Store>,
@@ -75,37 +78,47 @@ impl FilesPanel {
             return;
         }
         self.read_at = Some(news);
-        let root = data.node(data.root_of(task));
-        // A task in a repository has its changes on the code tab.
-        let Some(root) = root.filter(|n| n.no_repo) else {
+        let Some(root) = data.node(data.root_of(task)) else {
             return;
         };
+        let plain = root.no_repo;
         let started = root.created_at.as_deref().and_then(unix_seconds);
-        let (tree, dir) = (files::tree_call(task), files::dir_call(task));
+        let list = if plain {
+            files::tree_call(task)
+        } else {
+            files::diff_call(task)
+        };
+        let dir = files::dir_call(task);
         let store = self.store.read(cx);
         let opts = CallOptions::default();
-        let tree = store.call(tree.method, &tree.params, &opts, cx);
+        let list = store.call(list.method, &list.params, &opts, cx);
         let dir = store.call(dir.method, &dir.params, &opts, cx);
         self.reading = Some(cx.spawn(async move |this, cx| {
             // No folder before the task first runs: that is no files, not an error.
-            let (tree, dir) = (tree.await, dir.await);
-            let found = match (tree, dir.map(serde_json::from_value::<Dir>)) {
-                (Ok(tree), Ok(Ok(dir))) => {
+            let (list, dir) = (list.await, dir.await);
+            let found = match (list, dir.map(serde_json::from_value::<Dir>)) {
+                (Ok(list), Ok(Ok(dir))) => {
                     cx.background_spawn(async move {
                         let dir = PathBuf::from(dir.path);
+                        if !plain {
+                            return files::read(&dir, files::documents(&list), None);
+                        }
                         let since = started.filter(|_| !in_captain_home(&dir));
-                        files::read(&dir, files::names(&tree), since)
+                        files::read(&dir, files::names(&list), since)
                     })
                     .await
                 }
                 _ => Vec::new(),
             };
             let _ = this.update(cx, |this, cx| {
-                this.reading = None;
                 if this.files != found {
                     this.files = found;
                     cx.notify();
                 }
+            });
+            cx.background_executor().timer(PAUSE).await;
+            let _ = this.update(cx, |this, cx| {
+                this.reading = None;
                 let task = this.task.clone();
                 this.follow(&task, cx);
             });

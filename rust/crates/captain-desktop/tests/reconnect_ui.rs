@@ -98,6 +98,25 @@ fn a_finished_run_opened_offline_shows_once_connected(cx: &mut TestAppContext) {
     assert_eq!(replay_reads(&app, cx), reads);
 }
 
+/// The terminal went empty for a moment when a run ended under the person's eyes (Mac mini 12/23).
+#[gpui_kit::test]
+fn a_run_that_ends_stays_on_screen_until_its_replay_is_read(cx: &mut TestAppContext) {
+    let ended = with_finished_run();
+    let mut live = ended.clone();
+    let run = live.runs.get_mut("r_1").unwrap();
+    (run.state, run.ended_at, run.exit_code) = ("running".into(), None, None);
+    let app = support::open(cx, live);
+    answer(&app, cx, recorded);
+    app.go(cx, Route::task("t_b"));
+    let before = diag(&app, cx);
+    assert!(before.contains("status no daemon"), "{before}");
+    // Drawn before the replay's reads had a turn.
+    cx.update(|cx| app.store.update(cx, |s, cx| s.set_data(ended, cx)));
+    assert_eq!(diag(&app, cx), before);
+    let after = diag(&app, cx);
+    assert!(after.contains("snapshots 1 (last 15 B)"), "{after}");
+}
+
 /// Every page opened while the daemon is away makes its reads again once it is back. What a page
 /// asks is taken from its first try, so a read added later is covered too.
 #[gpui_kit::test]
