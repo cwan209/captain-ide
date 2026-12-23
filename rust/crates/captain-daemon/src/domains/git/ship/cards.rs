@@ -33,6 +33,7 @@ impl ShipTrees {
                     _ = tick.tick() => {}
                 }
                 let Some(me) = me.upgrade() else { break };
+                me.send_waiting(std::time::Instant::now());
                 me.put_checkouts_right().await;
                 if let Err(e) = me.close_settled_cards().await {
                     tracing::warn!(error = %e, "could not look at the cards of unlanded work");
