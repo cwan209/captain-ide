@@ -73,6 +73,8 @@ test:blackbox <files>`) before merging, and whoever broke main fixes it first.
 - The protocol is the frozen TS snapshot `packages/protocol/api/<PROTOCOL_VERSION>.json` (1.19.0 adds `trial.*`, 1.20.0 `task.report`, 1.22.0 `wiki.*`/`artifact.*`, 1.23.0 trial `capUsd`/`overCap`, 1.24.0 `repo.create`, 1.25.0 `token.*`, 1.26.0 terminal `credit`, 1.27.0 run `agentStatus`, 1.28.0 status `defaultModel`, 1.29.0 ask `options`, 1.30.0 `code.dir`, 1.31.0 leader `plan.submit`, 1.32.0 trial `baseline`/`original`, 1.33.0 leader `verdict.record --task-id`, 1.34.0 report `startup`/`rewarm`/`planning`/`byRole`, 1.35.0 report run `context`, 1.37.0 `captain.recall`, 1.38.0 report `lang`, 1.39.0 `ask.decide` `scope`, 1.40.0 `task.openPr`, 1.41.0 task `prPerSubtask`, 1.42.0 `comment.review`, 1.43.0 `task.tree` `maxText`, 1.44.0 `plan.setParts`, 1.46.0 `task.update`/`task.delete` `stillShips`, 1.47.0 comment `prefix`/`suffix`, 1.48.0 `task.result`, 1.49.0 `task.prs`, 1.50.0 ask `reason`); `captain-protocol` embeds it.
   Additions only, and through the L0 thread.
 - `core` commands are synchronous.
+- captain-desktop links its headless tests into one program: a new `tests/<name>.rs` is added to `tests/ui.rs`
+  (`every_test_file_runs` fails until it is).
 - Tests that run `git` must remove every `GIT_*` variable from the child's env (git hooks export
   `GIT_DIR`, so a pre-push test can otherwise write to the real repo). `pnpm verify:rust` and the pre-push
   hook also run cargo through `rust/scripts/clean-git-env.sh` as a second guard.

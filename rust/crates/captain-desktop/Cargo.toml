@@ -6,6 +6,8 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+# tests/ui.rs takes the test files in; the others are listed below.
+autotests = false
 
 [[bin]]
 name = "captain-desktop"
@@ -94,14 +96,31 @@ tempfile.workspace = true
 gpui-kit = { version = "=1.0.0", features = ["test-support"] }
 serde_json.workspace = true
 
+# All headless tests but the few that need a process of their own.
+[[test]]
+name = "ui"
+path = "tests/ui.rs"
+
+# Switches the app-wide language flag.
+[[test]]
+name = "language_ui"
+path = "tests/language_ui.rs"
+
+# Measures speed, so nothing runs beside it.
+[[test]]
+name = "flood_bench"
+path = "tests/flood_bench.rs"
+
 # Needs the real offscreen renderer (Metal on macOS) and the driver; CI runs it in the desktop job.
 [[test]]
 name = "screens"
+path = "tests/screens.rs"
 harness = false
 required-features = ["driver"]
 
 [[test]]
 name = "pages_screens"
+path = "tests/pages_screens.rs"
 harness = false
 required-features = ["driver"]
 
