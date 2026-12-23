@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 use captain_protocol::{Api, CaptainError, ErrorCode};
 use serde_json::{Value, json};
 
+use super::page::SHOWN_RELOAD;
 use super::*;
 use crate::views::Call;
 
@@ -53,13 +54,50 @@ fn sign_in_opens_the_page_then_waits_for_connected() {
         p.answer(Act::Login("jira".into()), Ok(r), t0).as_deref(),
         Some("https://auth.example.com/a?x=1")
     );
-    assert!(p.wants_reload(t0, t0 + PENDING_RELOAD));
-    assert!(!p.wants_reload(t0, t0 + Duration::from_millis(500)));
+    assert!(p.wants_reload(false, t0, t0 + PENDING_RELOAD));
+    assert!(!p.wants_reload(false, t0, t0 + Duration::from_millis(500)));
     // Nothing pending → no reading again: there is nothing to wait for.
     p.set(list(&[item("jira", "connected", &[])]));
     assert_eq!(p.notice, Some(("jira 已连接".into(), false)));
     assert!(p.pending.is_none());
-    assert!(!p.wants_reload(t0, t0 + Duration::from_secs(60)));
+    assert!(!p.wants_reload(false, t0, t0 + Duration::from_secs(60)));
+    // In view it is read all the same: a sign-in ends with no event.
+    assert!(p.wants_reload(true, t0, t0 + SHOWN_RELOAD));
+}
+
+/// It said "connected" at once and took the paste box away, before anyone had signed in (12/23).
+#[test]
+fn signing_in_again_waits_for_the_new_sign_in() {
+    let connected = |until: &str| {
+        let mut c = item("jira", "connected", &[]);
+        c["expiresAt"] = json!(until);
+        list(&[c])
+    };
+    let mut p = Page::default();
+    p.set(connected("2026-12-23T10:00:00.000Z"));
+    let page = json!({"authorizeUrl": "https://auth.example.com/a"});
+    p.answer(Act::Login("jira".into()), Ok(page), Instant::now());
+    p.set(connected("2026-12-23T10:00:00.000Z"));
+    assert!(p.pending.is_some());
+    p.set(connected("2026-12-23T11:00:00.000Z"));
+    assert!(p.pending.is_none());
+    assert_eq!(p.notice, Some(("jira 已连接".into(), false)));
+    // Ended later: it no longer says so under a row that says it ended.
+    p.set(list(&[item("jira", "error", &[])]));
+    assert_eq!(p.notice, None);
+}
+
+#[test]
+fn a_row_says_why_it_fails_in_the_apps_words() {
+    let text = |e: &str| {
+        let mut c = item("jira", "error", &[]);
+        c["lastError"] = json!(e);
+        list(&[c])[0].status_text()
+    };
+    let ended = "the sign-in has expired or was revoked; sign in again (capi connector login jira)";
+    assert_eq!(text(ended), "登录过期或被撤销");
+    assert_eq!(text("refresh failed: HTTP 500"), "续登录失败：HTTP 500");
+    assert_eq!(text("HTTP 404"), "出错：HTTP 404");
 }
 
 #[test]

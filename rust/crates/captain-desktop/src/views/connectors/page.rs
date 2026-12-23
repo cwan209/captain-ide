@@ -12,8 +12,15 @@ use crate::{t, tf};
 /// How often the list is read while a sign-in started here is pending: it finishes in the
 /// browser, and no event says so.
 pub const PENDING_RELOAD: Duration = Duration::from_secs(2);
+/// How often it is read while the page is in view: a sign-in ends, or the CLI changes a role,
+/// with no event. A click on an old list undoes such a change (12/23).
+pub const SHOWN_RELOAD: Duration = Duration::from_secs(5);
 /// Stop waiting for a sign-in after this long; the person can start it again.
 const PENDING_FOR: Duration = Duration::from_secs(10 * 60);
+
+fn connected(name: &str) -> String {
+    tf!("{name} 已连接", "{name} connected")
+}
 
 /// What the person asked for, from a button, a menu item or its key.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +47,9 @@ pub struct Pending {
     /// Shown with a copy button, for a browser on another device.
     pub url: String,
     since: Instant,
+    /// The connector, if it was connected at the start: the same expiry still means the person
+    /// has not signed in again yet.
+    had: Option<Conn>,
 }
 
 #[derive(Debug, Default)]
@@ -77,13 +87,22 @@ impl Page {
     /// A fresh list. A pending sign-in that is now connected is said once and dropped.
     pub fn set(&mut self, items: Vec<Conn>) {
         if let Some(p) = &self.pending
-            && items
-                .iter()
-                .any(|c| c.name == p.name && c.state == "connected")
+            && items.iter().any(|c| {
+                c.name == p.name
+                    && c.state == "connected"
+                    && p.had
+                        .as_ref()
+                        .is_none_or(|had| had.expires_at != c.expires_at)
+            })
         {
-            self.notice = Some((tf!("{} 已连接", "{} connected", p.name), false));
+            self.notice = Some((connected(&p.name), false));
             self.pending = None;
         }
+        // Said a while ago, and over since: the row next to it says so.
+        self.notice.take_if(|(said, _)| {
+            let over = |c: &Conn| c.state != "connected" && *said == connected(&c.name);
+            items.iter().any(over)
+        });
         self.items = items;
         if self.current().is_none() {
             self.selected = self.items.first().map(|c| c.name.clone());
@@ -92,10 +111,12 @@ impl Page {
 
     /// Whether the list should be read again now.
     #[must_use]
-    pub fn wants_reload(&self, last: Instant, now: Instant) -> bool {
-        self.pending.as_ref().is_some_and(|p| {
-            now.duration_since(p.since) < PENDING_FOR && now.duration_since(last) >= PENDING_RELOAD
-        })
+    pub fn wants_reload(&self, shown: bool, last: Instant, now: Instant) -> bool {
+        let since = now.duration_since(last);
+        shown && since >= SHOWN_RELOAD
+            || self.pending.as_ref().is_some_and(|p| {
+                now.duration_since(p.since) < PENDING_FOR && since >= PENDING_RELOAD
+            })
     }
 
     /// What the add form asks for, or what is wrong with it.
@@ -137,6 +158,7 @@ impl Page {
 
     /// The call an action needs.
     pub fn act(&mut self, act: &Act) -> Call {
+        self.add_error = None;
         match act {
             Act::Login(name) => {
                 // Finding out where to sign in takes seconds the first time.
@@ -200,7 +222,9 @@ impl Page {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_owned();
+                let had = |c: &&Conn| c.name == name && c.state == "connected";
                 self.pending = Some(Pending {
+                    had: self.items.iter().find(had).cloned(),
                     name,
                     url: url.clone(),
                     since: now,

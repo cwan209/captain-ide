@@ -50,7 +50,9 @@ pub struct ConnectorsPage {
     add_name: Entity<InputState>,
     add_url: Entity<InputState>,
     loaded: Instant,
-    /// Reads the list again while a sign-in is pending; dropped with the page.
+    /// In view, not just alive behind another page.
+    shown: bool,
+    /// Reads the list again while in view or a sign-in is pending; dropped with the page.
     _ticker: Task<()>,
     /// Read the list again after a reconnect, and when the page is shown again: it lives on out of
     /// sight, and a role clicked on an old list did the opposite of what it said (12/23).
@@ -70,7 +72,7 @@ impl ConnectorsPage {
                     .timer(Duration::from_millis(500))
                     .await;
                 let Ok(()) = this.update(cx, |p, cx| {
-                    if p.page.wants_reload(p.loaded, Instant::now()) {
+                    if p.page.wants_reload(p.shown, p.loaded, Instant::now()) {
                         Self::reload(cx);
                     }
                 }) else {
@@ -87,8 +89,9 @@ impl ConnectorsPage {
                 Self::reload(cx);
             }
         });
-        let shown = cx.subscribe(&nav::navigator(cx), |_, _, Moved(route), cx| {
-            if matches!(route, Route::Connectors) {
+        let shown = cx.subscribe(&nav::navigator(cx), |p: &mut Self, _, Moved(route), cx| {
+            p.shown = matches!(route, Route::Connectors);
+            if p.shown {
                 Self::reload(cx);
             }
         });
@@ -126,6 +129,7 @@ impl ConnectorsPage {
             add_url,
             tools_for: None,
             loaded: Instant::now(),
+            shown: true,
             _ticker: ticker,
             _fresh: [back, shown],
             _kept: kept,
@@ -146,8 +150,9 @@ impl ConnectorsPage {
                 match r {
                     Ok(items) => p.page.set(items),
                     Err(e) => {
-                        p.page.notice =
-                            Some((failed(t!("读连接器", "Loading connectors"), &e), true));
+                        let why = failed(t!("读连接器", "Loading connectors"), &e);
+                        // Read again and again: it must not cover what an action answered.
+                        p.page.notice.get_or_insert((why, true));
                     }
                 }
                 cx.notify();
