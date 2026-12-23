@@ -277,6 +277,8 @@ async fn a_stopped_full_screen_run_keeps_its_whole_conversation() {
     let (sup, _) = supervisor(dir.path());
     // The terminal ends each `read` after 0.1 s, for the trap to run: macOS's bash 3.2 refuses
     // `read -t 0.05`, and the loop then filled the terminal with errors and never ended.
+    // A resize while `draw` prints is drawn after it: drawn from the trap, the rest of the first one
+    // landed on top and the screen stayed wrong (12/23).
     // It gives up by itself: nothing stops it once an assert has failed, and the test would hang.
     let script = r"
 draw() {
@@ -286,10 +288,13 @@ draw() {
   rule='────────────────────────────────────────'
   printf '\033[%d;1H%s\r\n> \r\n%s' $((rows - 2)) $rule $rule
 }
-trap draw WINCH
+again=0; trap again=1 WINCH
 printf '\033[?1049h'; draw
 stty -icanon min 0 time 1
-for ((t = 0; t < 100; t++)); do read -r l && break; done
+for ((t = 0; t < 100; t++)); do
+  read -r l && break
+  if [ $again = 1 ]; then again=0; draw; fi
+done
 printf '\033[?1049lResume this session with'
 ";
     let mut p = plan(script, "s1");
