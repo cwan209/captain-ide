@@ -92,7 +92,7 @@ impl ShipTrees {
         p: &Params,
     ) -> Result<Opened, CaptainError> {
         let branch = branch_of(&task.id);
-        if let Remote::Unclear(names) = self.worktrees.remote(repo_p).await {
+        if let Remote::Unclear(names) = self.worktrees.remote(repo_p).await? {
             return Err(refuse(
                 format!(
                     "this repository has several remotes ({}) and none is called origin, so nothing says where the PR goes",
@@ -101,7 +101,7 @@ impl ShipTrees {
                 "commit and hand the task over: Captain asks the person once it passes",
             ));
         }
-        if has_no_origin(&self.worktrees, repo_p).await {
+        if has_no_origin(&self.worktrees, repo_p).await? {
             return Err(refuse(
                 "this repository has no origin, so there is nowhere to open a PR",
                 "commit and hand the task over: Captain lands it on the default branch once it passes",
@@ -109,7 +109,7 @@ impl ShipTrees {
         }
         let on = self.base_of(task, repo_p).await?;
         let (stack, base) = (on.note(), on.branch.as_str());
-        if !self.has_commits(repo_p, &branch, base).await {
+        if !self.has_commits(repo_p, &branch, base).await? {
             return Err(refuse(
                 format!("{branch} has no commits beyond {base}"),
                 "commit your work first",

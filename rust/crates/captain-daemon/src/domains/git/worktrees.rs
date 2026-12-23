@@ -505,7 +505,7 @@ impl Worktrees {
             && r.removed_at.is_none()
             && !self.unfinished(Path::new(&r.path))
             && gone::still_there(Path::new(&r.repo), Path::new(&r.path))?
-            && self.is_worktree(Path::new(&r.path)).await
+            && self.stands(Path::new(&r.path)).await?
         {
             return Ok(EnsuredWorktree {
                 path: r.path.clone(),

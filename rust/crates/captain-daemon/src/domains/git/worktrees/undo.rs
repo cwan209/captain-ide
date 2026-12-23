@@ -49,7 +49,7 @@ impl Worktrees {
             return Ok(Undo::default());
         };
         let dir = Path::new(path);
-        let now = self.state(dir).await;
+        let now = self.state(dir).await?;
         if now == before {
             return Ok(Undo {
                 done: true,
@@ -69,13 +69,14 @@ impl Worktrees {
                 return Ok(Undo::default());
             };
             // Somebody is still writing there: the copy may miss what they wrote last.
-            if self.state(dir).await != now {
+            if self.state(dir).await? != now {
                 return Ok(Undo::default());
             }
             let branch = self.keep_on_branch(task_id, dir, &sha).await?;
             Some(Kept { branch, files })
         };
-        let done = self.revert(dir, &changes).await && self.state(dir).await == before;
+        let done =
+            self.revert(dir, &changes).await && self.state(dir).await.is_ok_and(|s| s == before);
         Ok(Undo { done, kept })
     }
 

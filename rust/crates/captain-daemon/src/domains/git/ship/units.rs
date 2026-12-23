@@ -127,7 +127,7 @@ impl ShipTrees {
         repo_p: &Path,
         mode: PullRequestMode,
     ) -> Result<Option<String>, CaptainError> {
-        if has_no_origin(&self.worktrees, repo_p).await {
+        if has_no_origin(&self.worktrees, repo_p).await? {
             return Ok(None);
         }
         if !self.on_branch(task).await? {
@@ -143,7 +143,7 @@ impl ShipTrees {
             }
         }
         let base = self.base_of(task, repo_p).await?;
-        if !self.has_commits(repo_p, &branch, &base.branch).await {
+        if !self.has_commits(repo_p, &branch, &base.branch).await? {
             self.note(
                 &task.id,
                 format!(
@@ -168,7 +168,7 @@ impl ShipTrees {
             for below in self.worktrees.stacked_on(repo_p, task).await? {
                 let branch = branch_of(&below.id);
                 self.settled(&below.id).await;
-                if !self.has_commits(repo_p, &branch, &default).await
+                if !self.has_commits(repo_p, &branch, &default).await?
                     || self.pr_of(repo_p, &branch, "merged").await.is_some()
                 {
                     continue;
@@ -232,7 +232,7 @@ impl ShipTrees {
         root: &Task,
         repo_p: &Path,
     ) -> Result<bool, CaptainError> {
-        if root.pr_per_subtask != Some(true) || has_no_origin(&self.worktrees, repo_p).await {
+        if root.pr_per_subtask != Some(true) || has_no_origin(&self.worktrees, repo_p).await? {
             return Ok(false);
         }
         let tree = self.store.query(|c| {

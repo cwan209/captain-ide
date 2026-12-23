@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use captain_protocol::{CaptainError, ErrorCode};
 
+use super::hiccup;
 use crate::domains::proc::{self, Output, Spec};
 
 /// Everything config can make git run, off. Pinning already makes the config the person's own,
@@ -45,8 +46,10 @@ const OFFLINE: [&str; 6] = [
     "-c",
     "core.askPass=",
 ];
-/// For calls that only read: one that takes longer hangs.
+/// For calls that only read: one that takes longer hangs, or has a cold disk under it.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+/// What such a call gets when it is asked again.
+const SECOND_TIMEOUT: Duration = Duration::from_secs(120);
 /// Talking to a remote: a first push of a large branch, or a login that waits for a person.
 const NETWORK_TIMEOUT: Duration = Duration::from_secs(300);
 /// Writing files takes as long as the repository is large and its filters are slow (Git LFS
@@ -71,7 +74,7 @@ const WRITERS: [&str; 10] = [
 ];
 
 /// The command in git's arguments, past its own options.
-fn command_of<'a>(args: &[&'a str]) -> &'a str {
+pub(super) fn command_of<'a>(args: &[&'a str]) -> &'a str {
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match *a {
@@ -179,6 +182,8 @@ fn git_env(opts: &GitOptions) -> BTreeMap<String, String> {
     env.insert("GIT_CONFIG_NOSYSTEM".into(), "1".into());
     env.insert("GIT_TERMINAL_PROMPT".into(), "0".into());
     env.insert("GIT_OPTIONAL_LOCKS".into(), "0".into());
+    // Captain reads what git says, in English, whatever language the person's shell has.
+    env.insert("LANGUAGE".into(), "en".into());
     // Set after the GIT_* filter above: git then ignores every `commondir` file, which agents
     // can write (only hooks/ and config are denied to them in the common directory).
     if let Some(GitPin::At { common_dir, .. }) = &opts.pin {
@@ -217,18 +222,35 @@ pub async fn git(cwd: &Path, args: &[&str], opts: &GitOptions) -> Output {
     let env = git_env(opts);
     let timeout = timeout_for(args, opts, &env);
     let started = std::time::Instant::now();
-    let mut out = proc::run(Spec {
-        program: "git",
-        args: full_args(args, opts),
-        cwd: Some(cwd),
-        env,
-        stdin: None,
-        timeout,
-        tail: 0,
-        grace: Some(GRACE),
-        pid_file: opts.pid_file.as_deref(),
-    })
-    .await;
+    let once = |timeout| {
+        proc::run(Spec {
+            program: "git",
+            args: full_args(args, opts),
+            cwd: Some(cwd),
+            env: env.clone(),
+            stdin: None,
+            timeout,
+            tail: 0,
+            grace: Some(GRACE),
+            pid_file: opts.pid_file.as_deref(),
+        })
+    };
+    let mut out = once(timeout).await;
+    if hiccup::only_reads(args) {
+        for pause in hiccup::PAUSES {
+            if !hiccup::is_hiccup(cwd, &out) {
+                break;
+            }
+            let (command, code, stderr) = (command_of(args), out.code, out.stderr.trim());
+            tracing::warn!(cwd = %cwd.display(), command, code, stderr, "git could not look; asking again");
+            tokio::time::sleep(pause).await;
+            let slow = out.timed_out && opts.timeout.is_none();
+            out = once(if slow { SECOND_TIMEOUT } else { timeout }).await;
+            if out.timed_out {
+                break;
+            }
+        }
+    }
     // "No such file or directory" would read as if git were missing.
     if out.code == proc::NOT_STARTED && !cwd.is_dir() {
         out.stderr = format!("the folder {} is not there", cwd.display());

@@ -36,7 +36,7 @@ impl Worktrees {
             return Ok(None);
         }
         let (repo, cwd) = (Path::new(&rec.repo), Path::new(&rec.path));
-        if !has_no_origin(self, repo).await && self.local_origin_dir(repo).await.is_none() {
+        if !has_no_origin(self, repo).await? && self.local_origin_dir(repo).await.is_none() {
             return Ok(None);
         }
         let default = self.local_default_ref(repo).await;

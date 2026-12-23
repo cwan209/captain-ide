@@ -30,7 +30,7 @@ impl Checked {
     }
 
     async fn state(&self) -> String {
-        self.f.wt.state_of(&self.place).await
+        self.f.wt.state_of(&self.place).await.unwrap()
     }
 
     async fn undo(&self, before: &str) -> Undo {

@@ -7,6 +7,7 @@ use captain_core::WorktreeRecord;
 use captain_core::domains::worktrees::{CommitsChangedParams, CommitsParams};
 use captain_protocol::CaptainError;
 
+use super::super::hiccup;
 use super::pin::refs;
 use super::{TaskPlace, Worktrees};
 
@@ -72,9 +73,7 @@ impl Worktrees {
         task_id: &str,
     ) -> Result<Option<WorktreeRecord>, CaptainError> {
         Ok(match self.record_of(task_id)? {
-            Some(r) if r.removed_at.is_none() && self.is_worktree(Path::new(&r.path)).await => {
-                Some(r)
-            }
+            Some(r) if r.removed_at.is_none() && self.stands(Path::new(&r.path)).await? => Some(r),
             _ => None,
         })
     }
@@ -90,22 +89,25 @@ impl Worktrees {
 
     /// What a verifier must not change: for a worktree, HEAD and `git status --porcelain`; for a
     /// plain directory, every file's path, size and modification time.
-    pub async fn state_of(&self, place: &TaskPlace) -> String {
+    pub async fn state_of(&self, place: &TaskPlace) -> Result<String, CaptainError> {
         match place {
             TaskPlace::Git { path, .. } => self.state(Path::new(path)).await,
-            TaskPlace::Plain { path, .. } => plain_state(Path::new(path)),
+            TaskPlace::Plain { path, .. } => Ok(plain_state(Path::new(path))),
         }
     }
 
     /// HEAD and `git status --porcelain` (ignored files left out). Each dirty file also carries its
     /// content hash: a file already modified stays ` M` whatever is appended to it, so status alone
-    /// missed a verifier's edit to it (#177).
-    pub async fn state(&self, path: &Path) -> String {
+    /// missed a verifier's edit to it (#177). An error when git could not look: compared, that
+    /// would read as a change.
+    pub async fn state(&self, path: &Path) -> Result<String, CaptainError> {
         self.exclude_in_submodules(path).await;
         let head = self.raw(path, &["rev-parse", "HEAD"]).await;
         let mut args = self.no_filters(path).await;
         args.extend(["status", "--porcelain", "--untracked-files=all"].map(str::to_owned));
         let status = self.raw(path, &refs(&args)).await;
+        hiccup::looked(path, &head)?;
+        hiccup::looked(path, &status)?;
         let lines: Vec<&str> = status
             .stdout
             .split('\n')
@@ -152,7 +154,7 @@ impl Worktrees {
             }
             out.push('\n');
         }
-        out
+        Ok(out)
     }
 }
 

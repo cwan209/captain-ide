@@ -96,7 +96,7 @@ impl Worktrees {
         };
         let repo = Path::new(&own.repo);
         // Each subtask ships its own branch then.
-        let units = task.pr_per_subtask == Some(true) && !has_no_origin(self, repo).await;
+        let units = task.pr_per_subtask == Some(true) && !has_no_origin(self, repo).await?;
         if units || !self.branch_exists(repo, &own.branch).await {
             return Ok(Vec::new());
         }
