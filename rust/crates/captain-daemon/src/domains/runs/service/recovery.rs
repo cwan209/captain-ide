@@ -15,6 +15,7 @@ use crate::supervisor;
 
 use super::never_started::starts_again;
 use super::quiet_resume::Later;
+use super::resume_again::Again;
 use super::{
     InterruptedRun, Queued, RESUME_NOTE_BACKGROUND, RESUME_NOTE_LOSSLESS, RESUME_NOTE_LOSSY,
     RecoveryReport, Runs, lock, run_trial, task_brief,
@@ -202,11 +203,12 @@ impl Runs {
             } else {
                 RESUME_NOTE_LOSSY
             };
+            let again = Again::new(brief.clone(), note.to_owned());
             let req = StartRunRequest {
                 task_id: run.task_id.clone(),
                 role: run.role,
                 purpose: run.purpose,
-                brief: brief.clone(),
+                brief,
                 model: run.model.clone(),
                 effort: run.effort.clone(),
                 // A trial variant lives in its own worktree, not the task's place.
@@ -233,13 +235,13 @@ impl Runs {
                         self.note_quiet_resume(&next.id, &checked);
                         later.push(Later {
                             prepared: p,
-                            brief,
+                            again,
                             was: "idle",
                         });
                         Ok(next)
                     } else {
                         self.enter_gate(&p.run.id).await;
-                        self.launch_resumed(p, brief).await
+                        self.launch_resumed(p, again).await
                     }
                 }
                 Err(e) => {
@@ -335,13 +337,14 @@ impl Runs {
         }
     }
 
-    /// The session could not be resumed (gone, corrupt): start fresh from the brief, and say so.
+    /// The session could not be resumed (gone, or it kept ending at once): start fresh from the brief, and say so.
     /// What was `waiting` for the run goes to the new one.
     pub(super) async fn resume_failed(&self, run: Run, brief: String, waiting: Vec<Queued>) {
         tracing::warn!(
             run_id = run.id,
             "resumed run exited at once; starting a fresh session"
         );
+        let brief = self.with_earlier_talk(&run, &brief);
         let req = StartRunRequest {
             task_id: run.task_id.clone(),
             role: run.role,

@@ -63,6 +63,7 @@ fn a_task_that_waits_has_its_card_and_buttons_on_its_page(cx: &mut TestAppContex
     app.go(cx, Route::task("t_root"));
     app.window(cx, |w, _| assert!(w.try_find("task-asks").is_some()));
     app.window(cx, |w, cx| w.click("ask-a_1-0", cx));
+    support::wait(cx, 3100);
     assert_eq!(
         app.calls(cx).last().map(|c| c.params["id"].clone()),
         Some("a_1".into())
@@ -323,7 +324,7 @@ fn the_plan_tab_takes_focus_so_cmd_enter_works(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_pr_named_only_in_history_shows_with_its_buttons(cx: &mut TestAppContext) {
+fn a_pr_named_only_in_history_is_a_plain_link(cx: &mut TestAppContext) {
     let app = support::open(cx, support::sample());
     cx.update(|cx| {
         app.store.update(cx, |s, _| {
@@ -343,54 +344,17 @@ fn a_pr_named_only_in_history_shows_with_its_buttons(cx: &mut TestAppContext) {
     });
     app.go(cx, Route::task("t_root"));
     app.window(cx, |w, _| {
-        // A PR from the history: a link with its buttons, and no 交付 row beside it.
+        // A PR from before the daemon recorded them: a link, no strip, and no 交付 row beside it.
         assert_eq!(
             w.find("link-noted-pr-0").label(),
             Some("https://github.com/o/r/pull/7")
         );
-        assert!(w.try_find("pr-open-noted-pr-0").is_some());
+        assert!(w.try_find("pr-strip").is_none());
         assert!(w.try_find("link-shipped").is_none());
     });
     let calls = app.calls(cx);
     assert!(
         calls.iter().any(|c| c.method == "task.history"),
-        "calls: {calls:?}"
-    );
-}
-
-#[gpui_kit::test]
-fn refreshing_an_untracked_pr_starts_following_it(cx: &mut TestAppContext) {
-    let app = support::open(cx, support::sample());
-    cx.update(|cx| {
-        app.store.update(cx, |s, _| {
-            s.answer_with(|method, _| {
-                Ok(match method {
-                    "artifact.list" => serde_json::json!({"items": [{
-                        "id": "af_1", "taskId": "t_root", "kind": "pr", "state": "final",
-                        "ref": "https://github.com/o/r/pull/7", "title": "o/r#7"}]}),
-                    "source.pr" => serde_json::json!({"found": false, "status": null}),
-                    _ => serde_json::json!({"items": []}),
-                })
-            });
-        });
-    });
-    app.go(cx, Route::task("t_root"));
-    app.window(cx, |w, _| {
-        assert!(
-            w.find("pr-status-af_1")
-                .label()
-                .unwrap_or("")
-                .contains("刷新状态")
-        );
-    });
-    // Loading the page only reads; the click follows the PR and polls it.
-    assert!(!app.calls(cx).iter().any(|c| c.method == "source.add"));
-    app.window(cx, |w, cx| w.click("pr-refresh-af_1", cx));
-    let calls: Vec<_> = app.calls(cx).into_iter().map(|c| c.method).collect();
-    let at = |m: &str| calls.iter().position(|c| c == m);
-    assert!(at("source.add") < at("source.poll"), "calls: {calls:?}");
-    assert!(
-        at("source.add").is_some() && at("source.poll").is_some(),
         "calls: {calls:?}"
     );
 }

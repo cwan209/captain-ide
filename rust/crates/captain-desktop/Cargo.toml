@@ -25,6 +25,8 @@ base64.workspace = true
 imagesize = "0.15"
 # Already in the build through gpui-base; local time of chat messages.
 jiff = "1"
+# The parser gpui-kit's text view uses: the reader finds tags and web pictures with it.
+markdown = "1"
 serde.workspace = true
 serde_json.workspace = true
 sys-locale = "0.3"

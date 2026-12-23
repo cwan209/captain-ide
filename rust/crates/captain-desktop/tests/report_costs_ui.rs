@@ -1,4 +1,4 @@
-//! Headless UI test of the report's 钱花在哪 section (task.report 1.34.0/1.35.0).
+//! Headless UI test of the report's 花费明细 (task.report 1.34.0/1.35.0).
 #![cfg(any(target_os = "macos", captain_desktop_linux))]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
@@ -8,6 +8,7 @@ use gpui_kit::{
     AppContext as _, Context, TestAppContext, base::Root, px, size, test::TestWindowExt as _,
 };
 use serde_json::json;
+use std::time::Duration;
 
 fn report() -> serde_json::Value {
     let part = |kind: &str, name: &str, used: serde_json::Value| json!({"kind": kind, "name": name, "tokens": 4000, "startUsd": 0.02, "carryUsd": 0.01, "used": used});
@@ -48,6 +49,23 @@ fn shows_where_the_money_went_and_each_sessions_opening_prompt(cx: &mut TestAppC
     let tab = tab.expect("built");
     cx.update(|cx| tab.update(cx, |t, cx| t.open("t_a", cx)));
     cx.run_until_parked();
+    // What was loaded for nothing is 6 % of the cost: a hint leads to the detail, which is folded
+    // away in the cost view otherwise.
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("report-costs-toggle").is_none());
+        window.click("hint-go-0", cx);
+    })
+    .unwrap();
+    // It unfolds, then the page scrolls there by itself.
+    for _ in 0..60 {
+        cx.executor().advance_clock(Duration::from_millis(17));
+        cx.update_window(window.into(), |_, window, cx| {
+            window.simulate_next_frame(cx)
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(

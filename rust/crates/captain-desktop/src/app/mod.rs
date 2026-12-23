@@ -25,6 +25,8 @@ pub mod shell;
 pub mod sidebar_width;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod strip;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod tab_keys;
 pub mod window_state;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
@@ -65,7 +67,7 @@ fn open_main_window() {
                 crate::views::code::review::Drafts::path(&env.captain_home()),
             ));
             crate::views::problems::shelf::install(&env.captain_home(), cx);
-            crate::views::captain::draft::install(&env.captain_home(), cx);
+            crate::ui::draft::install(&env.captain_home(), cx);
             nav::install(|cx| crate::store::Store::live(env, cx), cx);
             shell::install(cx);
             notify::start(cx);

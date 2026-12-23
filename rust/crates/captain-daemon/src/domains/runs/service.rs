@@ -43,6 +43,7 @@ mod quiet_resume;
 mod recall;
 mod records;
 mod recovery;
+mod resume_again;
 mod safe_mode;
 mod session_home;
 mod signals;
@@ -166,6 +167,8 @@ pub struct RunsOptions {
     pub approval_wait: Duration,
     pub reaper: ReaperLimits,
     pub resume_grace_ms: i64,
+    /// Tests: the pause before each new try at a session (`resume_again.rs`).
+    pub resume_again: Option<Duration>,
     /// How long the scheduler holds a leader's news before sending it.
     pub news_settle: Duration,
     pub grace: Duration,
@@ -253,7 +256,7 @@ struct State {
     /// Last pty output per run (clock ms) and when it was last written to the row (§6.2).
     last_output: HashMap<String, (i64, i64)>,
     /// Runs started by recovery, until their resume has held for the grace period (§7.5).
-    resuming: HashMap<String, (i64, String)>,
+    resuming: HashMap<String, (i64, resume_again::Again)>,
     /// Sessions that only answer about a finished task (`follow_up.rs`). Never resumed by recovery,
     /// so they need no column.
     follow_ups: HashSet<String>,

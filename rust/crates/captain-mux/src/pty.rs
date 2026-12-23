@@ -172,6 +172,13 @@ impl Pty {
         Ok(())
     }
 
+    /// Something that blocks until the program itself has exited, without holding the pty: reads of
+    /// the pty end only once everything that has it open is gone, a job left in the background too.
+    #[must_use]
+    pub fn exit_watch(&self) -> ExitWatch {
+        ExitWatch(self.pid)
+    }
+
     pub fn wait(&mut self) -> io::Result<Exit> {
         let st = self.child.wait()?;
         Ok(Exit {
@@ -185,6 +192,36 @@ impl Pty {
             code: st.code(),
             signal: st.signal(),
         }))
+    }
+}
+
+/// See [`Pty::exit_watch`].
+#[derive(Debug)]
+pub struct ExitWatch(u32);
+
+impl ExitWatch {
+    /// Leaves the exit status for [`Pty::wait`]. An error means there is nothing to wait for.
+    #[allow(unsafe_code)]
+    pub fn wait(self) -> io::Result<()> {
+        loop {
+            // SAFETY: an all-zero siginfo_t is valid, and waitid only writes to it.
+            let rc = unsafe {
+                let mut info: libc::siginfo_t = std::mem::zeroed();
+                libc::waitid(
+                    libc::P_PID,
+                    self.0,
+                    &raw mut info,
+                    libc::WEXITED | libc::WNOWAIT,
+                )
+            };
+            if rc == 0 {
+                return Ok(());
+            }
+            let e = io::Error::last_os_error();
+            if e.kind() != io::ErrorKind::Interrupted {
+                return Err(e);
+            }
+        }
     }
 }
 
@@ -254,6 +291,24 @@ mod tests {
         // setsid and TIOCSCTTY both took effect.
         let pid = p.pid().to_string();
         assert_eq!(ids, vec![pid.as_str(), pid.as_str(), pid.as_str()], "{out}");
+    }
+
+    #[test]
+    fn exit_watch_does_not_wait_for_a_job_that_holds_the_pty() {
+        let started = std::time::Instant::now();
+        let mut p =
+            Pty::spawn(&spec(&["/bin/sh", "-c", "sleep 20 & echo $!; exit 3"])).expect("spawn");
+        let mut line = [0u8; 64];
+        let n = p
+            .reader()
+            .expect("reader")
+            .read(&mut line)
+            .expect("the pid");
+        p.exit_watch().wait().expect("watch");
+        assert_eq!(p.wait().expect("wait").code, Some(3), "the status is left");
+        assert!(started.elapsed().as_secs() < 10);
+        let job = String::from_utf8_lossy(&line[..n]).trim().to_owned();
+        let _ = Command::new("kill").arg(job).status();
     }
 
     #[test]

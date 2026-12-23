@@ -1,10 +1,10 @@
-//! Headless tests of many Needs-you cards: the keys never answer a card out of sight.
+//! Headless tests of many Needs-you cards: the keys never answer a card out of sight, and words
+//! written for a card that was answered elsewhere stay.
 #![cfg(any(target_os = "macos", captain_desktop_linux))]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 mod support;
 
-use captain_desktop::app::routes::Route;
 use captain_desktop::store::model::Data;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{PlatformInput, ScrollDelta, ScrollEvent, TestAppContext, point, px};
@@ -44,49 +44,82 @@ fn wheel(app: &support::TestApp, cx: &mut TestAppContext, page: &'static str, dy
     app.window(cx, |w, cx| w.dispatch_event(PlatformInput::Scroll(ev), cx));
 }
 
-/// `]` selected a card below the window and the next key answered it unseen (12/22).
-fn keys_follow_the_card(cx: &mut TestAppContext, route: Route, page: &'static str) {
+/// `]` opened a card below the window and the next key answered it unseen (12/22).
+#[gpui_kit::test]
+fn a_number_answers_no_card_out_of_sight(cx: &mut TestAppContext) {
     let app = support::open(cx, many());
-    app.go(cx, route);
-    let press = |cx: &mut TestAppContext, key: &str| app.window(cx, |w, cx| w.press(key, cx));
-    assert!(in_view(&app, cx, page, 0) && !in_view(&app, cx, page, 12));
-    for i in 1..=12 {
+    let page = "tray-cards";
+    let press = |cx: &mut TestAppContext, key: &str| {
+        app.window(cx, |w, cx| w.press(key, cx));
+        support::wait(cx, 400);
+    };
+    assert!(in_view(&app, cx, page, 0) && !in_view(&app, cx, page, 15));
+    for i in 1..=15 {
         press(cx, "]");
         assert!(in_view(&app, cx, page, i), "card {i}");
     }
     assert!(!in_view(&app, cx, page, 0));
     // Scrolled away by hand: the key only brings the card back.
     wheel(&app, cx, page, 5000.);
-    assert!(in_view(&app, cx, page, 0) && !in_view(&app, cx, page, 12));
-    press(cx, "y");
-    assert!(in_view(&app, cx, page, 12));
-    // Scrolled away between the two presses, too.
-    press(cx, "y");
-    wheel(&app, cx, page, 5000.);
-    press(cx, "y");
+    assert!(in_view(&app, cx, page, 0) && !in_view(&app, cx, page, 15));
+    press(cx, "1");
+    assert!(in_view(&app, cx, page, 15));
+    support::wait(cx, 4000);
     assert!(app.calls(cx).iter().all(|c| c.method != "ask.decide"));
-    press(cx, "y");
-    press(cx, "y");
+    press(cx, "1");
+    support::wait(cx, 4000);
     let sent = app.calls(cx);
     let sent: Vec<_> = sent.iter().filter(|c| c.method == "ask.decide").collect();
     assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0].params["id"], "a_12");
-    // That card goes; the keys are back on the first one, which is out of sight.
+    assert_eq!(sent[0].params["id"], "a_15");
+}
+
+/// The card answered elsewhere took the half-written answer with it (12/22).
+#[gpui_kit::test]
+fn words_for_a_card_answered_elsewhere_stay(cx: &mut TestAppContext) {
+    let app = support::open(cx, many());
+    app.window(cx, |w, cx| w.click("ask-a_1-head", cx));
+    support::wait(cx, 400);
+    app.window(cx, |w, cx| w.click("ask-a_1-1", cx));
+    app.window(cx, |w, cx| w.input("别动生产库", cx));
     let mut d = many();
-    d.loose_asks.remove(12);
+    d.loose_asks.remove(1);
     app.set_data(cx, d);
-    press(cx, "y");
-    assert!(in_view(&app, cx, page, 0));
-    let sent = app.calls(cx);
-    assert_eq!(sent.iter().filter(|c| c.method == "ask.decide").count(), 1);
+    app.window(cx, |w, _| {
+        let left = w.find("ask-a_1-left");
+        assert!(left.label().unwrap().contains("没有发出去"));
+        // In its card's place.
+        assert!(left.bounds().top() > w.find("ask-a_0").bounds().top());
+        assert!(left.bounds().top() < w.find("ask-a_2").bounds().top());
+    });
+    // Still typing: letters are words, and Enter has nothing to answer.
+    app.window(cx, |w, cx| w.press("y", cx));
+    app.window(cx, |w, cx| w.press("y", cx));
+    app.window(cx, |w, cx| w.press("enter", cx));
+    assert!(app.calls(cx).iter().all(|c| !c.method.starts_with("ask.")));
+    // Another card's box does not replace them.
+    app.window(cx, |w, cx| w.click("ask-a_2-head", cx));
+    support::wait(cx, 400);
+    app.window(cx, |w, cx| w.click("ask-a_2-1", cx));
+    app.window(cx, |w, cx| w.click("ask-a_1-left-copy", cx));
+    let copied = cx.read_from_clipboard().and_then(|c| c.text());
+    assert!(copied.unwrap().starts_with("别动生产库"));
+    app.window(cx, |w, cx| w.click("ask-a_1-left-close", cx));
+    app.window(cx, |w, _| {
+        assert!(w.try_find("ask-a_1-left").is_none());
+        assert!(w.try_find("ask-a_2-input").is_some());
+    });
 }
 
+/// The last card going must not take the words with it.
 #[gpui_kit::test]
-fn keys_follow_the_card_on_the_needs_you_page(cx: &mut TestAppContext) {
-    keys_follow_the_card(cx, Route::NeedsYou, "needs-you-page");
-}
-
-#[gpui_kit::test]
-fn keys_follow_the_card_on_home(cx: &mut TestAppContext) {
-    keys_follow_the_card(cx, Route::Home, "home-needs-you");
+fn the_tray_shows_the_words_when_no_card_is_left(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    app.window(cx, |w, cx| w.click("ask-a_1-1", cx));
+    app.window(cx, |w, cx| w.input("等一下", cx));
+    let mut d = support::sample();
+    d.loose_asks.clear();
+    app.set_data(cx, d);
+    app.window(cx, |w, cx| w.click("ask-a_1-left-close", cx));
+    app.window(cx, |w, _| assert!(w.try_find("asks-empty").is_some()));
 }

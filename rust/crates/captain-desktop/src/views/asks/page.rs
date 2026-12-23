@@ -7,6 +7,7 @@ use gpui_kit::{
     AnyView, App, Entity, Focusable as _, Subscription, TestSupportExt as _, Window, div,
 };
 
+use super::held;
 use super::view::Cards;
 use crate::app::nav;
 use crate::store::Store;
@@ -41,7 +42,7 @@ impl NeedsYou {
 
 impl Render for NeedsYou {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let waiting = self.store.read(cx).data().asks().count();
+        let waiting = held::waiting(self.store.read(cx).data(), cx);
         v_flex()
             .id("needs-you-page")
             .test_support()
@@ -51,8 +52,8 @@ impl Render for NeedsYou {
             .overflow_y_scroll()
             .track_scroll(self.cards.read(cx).scroll())
             .child(div().text_sm().text_color(Tone::Muted.hsla(cx)).child(tf!(
-                "等你处理 · {waiting} · ] 换下一张，连按两次按钮的字母回答（鼠标停在按钮上能看到）",
-                "Needs you · {waiting} · ] next card; press a button's letter twice to answer (hover to see it)"
+                "等你处理 · {waiting} · 按数字键直接选，] 换下一张",
+                "Needs you · {waiting} · press a number to choose, ] for the next card"
             )))
             .child(self.cards.clone())
     }
