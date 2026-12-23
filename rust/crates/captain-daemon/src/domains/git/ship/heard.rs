@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use super::ShipTrees;
 use super::news::news_in;
+use super::retry::answered;
 use crate::domains::git::integration::finished;
 use crate::domains::verify::in_flight::InFlightFile;
 use crate::events::{Committed, PublishedEvent};
@@ -73,13 +74,15 @@ pub(super) struct Unheard {
 }
 
 impl ShipTrees {
-    /// Tasks that became done, and news of PRs, without the last daemon noting it. None at the first
+    /// Tasks that became done or that the person said to deliver, and news of PRs, without the last daemon noting it. None at the first
     /// start with this mark: nobody knows what the person has done since about those before it.
     pub(super) fn unheard(&self) -> Result<Unheard, CaptainError> {
         let head = self.store.query(captain_core::Core::last_seq)?;
         let mut out = Unheard::default();
         if let Some(mark) = self.heard.before {
-            for id in finished(&self.since(mark, "task")?) {
+            let mut ids = finished(&self.since(mark, "task")?);
+            ids.extend(self.to_retry(&answered(&self.since(mark, "ask")?)));
+            for id in ids {
                 if !out.done.contains(&id) && !matches!(self.finished_tree(&id), Ok(None)) {
                     self.begun(&id);
                     out.done.push(id);
