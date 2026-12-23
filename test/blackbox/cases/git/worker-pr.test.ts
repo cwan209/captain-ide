@@ -58,7 +58,7 @@ describe.skipIf(!realDaemonAvailable())('a worker opens its PR', { timeout: 120_
     const [reworded = [], checked = []] = edits();
     expect(checked).toContain('title=Say hi twice');
     expect(checked.find((a) => a.startsWith('body='))).toMatch(
-      /^body=Adds two lines\n[^]*\n## Verification\n/,
+      /^body=Adds two lines\n[^]*\n## Verification\n[^]*\nChecked at [0-9a-f]{40}\. /,
     );
     expect(reworded).toContain('title=Say hi twice');
     expect(reworded.find((a) => a.startsWith('body='))).toMatch(/^body=Adds two lines\n/);

@@ -1,4 +1,4 @@
-//! Commits that came after the work was looked at do not land with it (exploratory test, 12/23).
+//! Commits that came after the work was looked at do not go out with it (exploratory test, 12/23).
 //! Work a check passed is checked again; the person is asked again about work they said to merge.
 
 use std::path::Path;
@@ -8,7 +8,6 @@ use captain_core::{Task, TaskIntent};
 use captain_protocol::CaptainError;
 
 use super::ShipTrees;
-use super::unverified::MERGE;
 
 /// Commits named in the note or on the card.
 const SHOWN: usize = 5;
@@ -28,6 +27,7 @@ impl ShipTrees {
         repo: &Path,
         tip: &str,
         base: &str,
+        answer: &str,
     ) -> Result<bool, CaptainError> {
         let mut late = self.worktrees.came_after(repo, &task.id, tip, base).await?;
         if late.is_empty() {
@@ -40,7 +40,7 @@ impl ShipTrees {
         }
         let names = late.join(", ");
         if !self.passed(&task.id)? {
-            self.offer_card(task, repo, base, MERGE, &format!("{SINCE_ASKED}{names}"))
+            self.offer_card(task, repo, base, answer, &format!("{SINCE_ASKED}{names}"))
                 .await?;
             return Ok(true);
         }
@@ -53,7 +53,7 @@ impl ShipTrees {
             id: task.id.clone(),
             kind: "note".into(),
             text: format!(
-                "Not merged into {base} yet: its branch got commits after the check that passed, so it is checked again: {names}"
+                "Not delivered yet: its branch got commits after the check that passed, so it is checked again: {names}"
             ),
         };
         let again = UpdateParams {

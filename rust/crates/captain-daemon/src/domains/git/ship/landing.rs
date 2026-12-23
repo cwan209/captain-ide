@@ -22,6 +22,7 @@ use captain_protocol::CaptainError;
 use super::ShipTrees;
 use super::other_captain;
 use super::retry::RETRY;
+use super::unverified::MERGE;
 use crate::domains::git::cmd::git_ok;
 use crate::domains::git::land::{
     LANDED_NOTE, Landing, by_hand, checkout_on, kept, land, no_host, ready,
@@ -114,7 +115,7 @@ impl ShipTrees {
                 Some(CatchUp::Conflicts(_, files)) => return Ok(Some(Problem::Conflicts(files))),
             }
             // `tip` is what lands: a commit made from here on is not in it.
-            if self.late(task, repo, tip.trim(), base).await? {
+            if self.late(task, repo, tip.trim(), base, MERGE).await? {
                 return Ok(None);
             }
             // Reopened while it waited or while the commands ran: it lands when it is done again.
