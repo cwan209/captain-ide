@@ -28,10 +28,11 @@ use super::prs_view::PrStrip;
 use super::replay;
 use super::rows::terminal_title;
 use super::run::run;
+use super::shells;
 use super::shipped;
 use super::side_width;
 use super::talk::{self, Talk};
-use super::talk_view::{self, shell_in};
+use super::talk_view;
 use crate::app::nav::{self, Moved};
 use crate::app::routes::{Route, TaskTab};
 use crate::store::{Changed, Store};
@@ -99,9 +100,9 @@ struct Pane {
     ended: bool,
     /// The replay is not on screen yet: being read, or the read failed.
     unread: bool,
-    /// The run's pane; splits beside it are shells in the run's directory.
+    /// The folder of the run, where a shell beside it opens.
+    dir: String,
     first: Entity<TermPane>,
-    splits: Entity<TermSplits>,
 }
 
 pub struct TaskPage {
@@ -127,6 +128,8 @@ pub struct TaskPage {
     /// The replay of the run in `pane`, which ended: takes its place once it is read, so the
     /// terminal is never empty in between (0.2 to 0.45 s, Mac mini 12/23).
     next: Option<Pane>,
+    /// `pane` on screen, with the person's shells beside it. Those outlive the run ([`shells`]).
+    area: Option<Entity<TermSplits>>,
     input: Entity<TermInput>,
     notice: Option<(SharedString, Tone)>,
     /// The notice why a file from the links did not open.
@@ -206,6 +209,7 @@ impl TaskPage {
             asks: cx.new(|cx| Cards::new(Some(id.to_owned()), cx)),
             pane: None,
             next: None,
+            area: shells::kept(id, cx),
             input,
             notice: None,
             not_opened: None,
@@ -365,32 +369,27 @@ impl TaskPage {
                     terminal::attach(&r, self.store.read(cx))
                 };
                 let first = cx.new(|cx| TermPane::new(r.clone(), connect, cx).in_dir(&dir));
-                let splits = cx.new(|_| {
-                    TermSplits::new(first.clone()).with_factory(Box::new(move |_, cx| {
-                        let argv = shell_in(&dir);
-                        let connect: Connect =
-                            Box::new(move |cols, rows| Source::local(&argv, cols, rows));
-                        Some(cx.new(|cx| TermPane::new("shell".into(), connect, cx).in_dir(&dir)))
-                    }))
-                });
                 let pane = Pane {
                     run: r,
                     ended,
                     unread: ended,
+                    dir,
                     first,
-                    splits,
                 };
                 self.next = None;
                 if ended && self.pane.as_ref().is_some_and(|p| p.run == pane.run) {
                     self.next = Some(pane);
                 } else {
-                    self.pane = Some(pane);
+                    self.put(pane, cx);
                 }
                 if ended {
                     self.replay(cx);
                 }
             }
-            (None, _) => (self.pane, self.next) = (None, None),
+            (None, _) => {
+                (self.pane, self.next) = (None, None);
+                self.area = shells::kept(&self.opened, cx);
+            }
         }
     }
 
@@ -601,9 +600,9 @@ impl TaskPage {
         // The leader stays live (idle) after it submits, so its terminal fills the column: the
         // written plan still needs its way to the Plan tab above it (Mac mini 12/21).
         let mut review_bar = None;
-        let term = if let Some(p) = &self.pane {
+        let term = if let (Some(_), Some(area)) = (&self.pane, &self.area) {
             review_bar = empty::review_bar(&state, on_review, cx);
-            div().size_full().child(p.splits.clone()).into_any_element()
+            div().size_full().child(area.clone()).into_any_element()
         } else {
             let page = cx.entity().downgrade();
             let on_plan = move |cx: &mut App| {

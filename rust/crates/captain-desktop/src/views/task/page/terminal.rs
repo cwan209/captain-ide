@@ -6,8 +6,9 @@ use captain_protocol::{CaptainError, ErrorCode};
 use gpui_kit::Context;
 
 use super::super::replay::{self, After};
+use super::super::shells;
 use super::super::talk;
-use super::TaskPage;
+use super::{Pane, TaskPage};
 use crate::store::Store;
 use crate::term::pane::Connect;
 use crate::term::source::Source;
@@ -24,6 +25,19 @@ pub(super) fn attach(run: &str, store: &Store) -> Connect {
 }
 
 impl TaskPage {
+    /// Puts a run's terminal on screen.
+    pub(super) fn put(&mut self, pane: Pane, cx: &mut Context<Self>) {
+        let (area, dir) = (self.area.take(), pane.dir.clone());
+        self.area = Some(shells::show(
+            area,
+            pane.first.clone(),
+            &self.opened,
+            dir,
+            cx,
+        ));
+        self.pane = Some(pane);
+    }
+
     /// Opened while the daemon was down, the terminal had nothing to show, and it stayed so until
     /// the app restarted: after a reconnect it is filled again (Mac mini 12/22). A terminal that
     /// was attached before comes back by itself (`term/reconnect.rs`).
@@ -79,8 +93,8 @@ impl TaskPage {
                 if this.replays != turn {
                     return;
                 }
-                if this.next.as_ref().is_some_and(|p| p.run == run) {
-                    this.pane = this.next.take();
+                if let Some(next) = this.next.take_if(|p| p.run == run) {
+                    this.put(next, cx);
                 }
                 let Some(p) = this.pane.as_mut().filter(|p| p.run == run) else {
                     return;
