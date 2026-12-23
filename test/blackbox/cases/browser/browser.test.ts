@@ -39,7 +39,7 @@ function findChrome(): string | null {
 }
 
 const CHROME = findChrome();
-const RUST = process.env['CAPTAIN_BLACKBOX_IMPL'] === 'rust';
+const RUST = true;
 
 /** A dev server on 127.0.0.1 with a login form, a link to `blocked.test`, and a page that tries
  * Captain's own port from inside the browser. */

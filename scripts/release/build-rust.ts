@@ -17,7 +17,6 @@
 // macOS tarballs also carry Captain.app (the GPUI desktop client, rust/crates/captain-desktop/bundle),
 // which install.sh puts in ~/Applications. --no-desktop leaves it out (tests that only install the CLI).
 //
-// `scripts/release/build.ts` still builds the frozen TS tarball.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {

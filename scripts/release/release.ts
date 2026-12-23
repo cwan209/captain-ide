@@ -5,9 +5,8 @@
 //     this very commit, see ci-run.ts; without --from-run the release has no Linux tarball)
 //   node scripts/release/release.ts --tag v0.2.0 --publish-signed # publish those very files, no rebuild
 //   node scripts/release/release.ts --tag v0.2.0 --from-run <id> --publish   # both in one go
-//   node scripts/release/release.ts --tag v0.1.0 --impl ts        # the frozen v1 (Node) tarballs
 //
-// v2 (default): the Rust tarballs from build-rust.ts, macOS arm64 and x64 built here (Luke 12/22:
+// The Rust tarballs from build-rust.ts, macOS arm64 and x64 built here (Luke 12/22:
 // GitHub had no macOS runners) and Linux x64 from CI. Nothing is built before the commit passed the
 // whole macOS check on this Mac (scripts/mac/check.ts <sha> --full), and the arm64 tarball is
 // installed and started once before it is signed. Each gets the raw `.sig` (what `capi self-update`
@@ -50,7 +49,6 @@ const { values } = parseArgs({
     publish: { type: 'boolean', default: false },
     'publish-signed': { type: 'boolean', default: false },
     key: { type: 'string' },
-    impl: { type: 'string', default: 'rust' },
     'from-run': { type: 'string' },
   },
 });
@@ -58,8 +56,6 @@ const tag = values.tag;
 // Semver, so `capi self-update` can order releases (it refuses to go back to an older one).
 if (tag === undefined || !/^v\d+\.\d+\.\d+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/.test(tag))
   throw new Error('--tag vX.Y.Z or vX.Y.Z-pre.N');
-if (values.impl !== 'rust' && values.impl !== 'ts') throw new Error('--impl rust|ts');
-const rust = values.impl === 'rust';
 const dirty =
   execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], { cwd: root })
     .toString()
@@ -92,13 +88,11 @@ if (values['publish-signed']) {
   process.exit(0);
 }
 
-if (rust) {
-  requireMacCheck();
-  if (makeRoom(BUILD_BYTES.release + RESERVE)) process.stdout.write('deleted the kept build\n');
-  const fs = statfsSync(root);
-  const problem = diskProblem(fs.bavail * fs.bsize, BUILD_BYTES.release);
-  if (problem !== '') throw new Error(problem);
-}
+requireMacCheck();
+if (makeRoom(BUILD_BYTES.release + RESERVE)) process.stdout.write('deleted the kept build\n');
+const fs = statfsSync(root);
+const problem = diskProblem(fs.bavail * fs.bsize, BUILD_BYTES.release);
+if (problem !== '') throw new Error(problem);
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
@@ -160,44 +154,33 @@ if (values['from-run'] !== undefined) {
   rmSync(ci, { recursive: true, force: true });
   if (tarballs.length === 0) throw new Error(`run ${values['from-run']} has no Linux tarball`);
 }
-if (rust) {
-  // The browser UI inside the tarball is built from this checkout's node_modules.
-  execFileSync('corepack', ['pnpm', 'install', '--frozen-lockfile'], {
-    cwd: root,
-    stdio: 'inherit',
-  });
-  for (const [target, asset] of [
-    ['aarch64-apple-darwin', 'captain-darwin-arm64.tar.gz'],
-    ['x86_64-apple-darwin', 'captain-darwin-x64.tar.gz'],
-  ] as const) {
-    const stage = join(out, `build-${target}`);
-    node('scripts/release/build-rust.ts', '--out', stage, '--target', target, '--version', tag);
-    const tarball = take(stage, asset);
-    tarballs.push(tarball);
-    rmSync(stage, { recursive: true, force: true });
-    // Before the key touches it; the other architecture does not run here.
-    if (target.startsWith(process.arch === 'arm64' ? 'aarch64' : 'x86_64'))
-      execFileSync('sh', ['scripts/release/check-install.sh', tarball], {
-        cwd: root,
-        env: cleanEnv(process.env),
-        stdio: 'inherit',
-      });
-  }
-  if (values['from-run'] === undefined)
-    process.stdout.write(
-      'no Linux tarball: use --from-run with a "Release build" CI run for one\n',
-    );
-} else {
-  for (const arch of ['arm64', 'x64']) {
-    const stage = join(out, `build-${arch}`);
-    node('scripts/release/build.ts', '--out', stage, '--arch', arch);
-    tarballs.push(take(stage, `captain-darwin-${arch}.tar.gz`));
-    rmSync(stage, { recursive: true, force: true });
-  }
+// The browser UI inside the tarball is built from this checkout's node_modules.
+execFileSync('corepack', ['pnpm', 'install', '--frozen-lockfile'], {
+  cwd: root,
+  stdio: 'inherit',
+});
+for (const [target, asset] of [
+  ['aarch64-apple-darwin', 'captain-darwin-arm64.tar.gz'],
+  ['x86_64-apple-darwin', 'captain-darwin-x64.tar.gz'],
+] as const) {
+  const stage = join(out, `build-${target}`);
+  node('scripts/release/build-rust.ts', '--out', stage, '--target', target, '--version', tag);
+  const tarball = take(stage, asset);
+  tarballs.push(tarball);
+  rmSync(stage, { recursive: true, force: true });
+  // Before the key touches it; the other architecture does not run here.
+  if (target.startsWith(process.arch === 'arm64' ? 'aarch64' : 'x86_64'))
+    execFileSync('sh', ['scripts/release/check-install.sh', tarball], {
+      cwd: root,
+      env: cleanEnv(process.env),
+      stdio: 'inherit',
+    });
 }
+if (values['from-run'] === undefined)
+  process.stdout.write('no Linux tarball: use --from-run with a "Release build" CI run for one\n');
 if (tarballs.length === 0) throw new Error('nothing to release');
 // Everything worth keeping is in the tarballs; the next release compiles another commit.
-if (rust) rmSync(join(root, 'rust', 'target', 'release-tarball'), { recursive: true, force: true });
+rmSync(join(root, 'rust', 'target', 'release-tarball'), { recursive: true, force: true });
 
 const assets: string[] = [];
 for (const t of tarballs) {
@@ -209,7 +192,7 @@ for (const t of tarballs) {
   );
   assets.push(t, `${t}.sig`, ...(existsSync(`${t}.sshsig`) ? [`${t}.sshsig`] : []));
 }
-copyFileSync(join(root, 'scripts', rust ? 'install.sh' : 'install-ts.sh'), join(out, 'install.sh'));
+copyFileSync(join(root, 'scripts/install.sh'), join(out, 'install.sh'));
 assets.push(join(out, 'install.sh'));
 const sums = execFileSync('shasum', ['-a', '256', ...assets.map((a) => a.slice(out.length + 1))], {
   cwd: out,
