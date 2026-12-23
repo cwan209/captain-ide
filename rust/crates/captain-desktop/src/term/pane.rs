@@ -82,6 +82,9 @@ pub struct Shared {
     pub status: Option<String>,
     /// The size of an ended full screen: it can't wrap again, so a small pane shrinks its text.
     pub drawn: Option<(u16, u16)>,
+    /// The program is the person's own, on the app's pty: nobody else shares its size, so it may be
+    /// as narrow as its pane.
+    pub own: bool,
     /// Nothing more comes: the status strip stays, so the screen leaves it room.
     ended: bool,
     /// The person has typed into this pane.
@@ -205,6 +208,7 @@ impl TermPane {
             perf: PanePerf::default(),
             status: None,
             drawn: None,
+            own: false,
             ended: false,
             typed: false,
             search: Search::default(),

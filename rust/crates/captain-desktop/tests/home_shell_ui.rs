@@ -259,3 +259,21 @@ fn a_shell_starts_in_captains_folder_also_before_the_daemon_answers(cx: &mut Tes
     app.set_data(cx, nothing_yet);
     assert_eq!(folder(cx), Some("/w".into()), "the one it had last");
 }
+
+/// Typed on after hiding the dock for a moment, the words went to the first shell (12/23).
+#[gpui_kit::test]
+fn opened_again_the_shell_last_typed_in_has_the_keys(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    press(&app, cx, shell::KEY);
+    app.window(cx, |w, cx| w.click("home-shell-split", cx));
+    let two = panes(cx);
+    assert!(has_keys(&app, cx, &two[1]));
+    press(&app, cx, shell::KEY);
+    press(&app, cx, shell::KEY);
+    assert!(has_keys(&app, cx, &two[1]));
+    // Gone since: the one that is left.
+    press(&app, cx, shell::KEY);
+    exit(cx, &two[1]);
+    press(&app, cx, shell::KEY);
+    assert!(has_keys(&app, cx, &two[0]));
+}
