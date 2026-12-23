@@ -182,6 +182,13 @@ fn token_scope(
         return Err(forbidden(format!("{method}: this client is read-only"))
             .with_hint("the person can issue a token with writes: capi token create <label> --writes --scope <task>"));
     };
+    // Captain's own run is on no task, so no token reaches it: through Captain a client would use
+    // connectors and the browser, which no token gives.
+    if method.starts_with("run.")
+        && let Some(id) = p.get("id").and_then(Value::as_str)
+    {
+        task_named(method, Names::Run, id, lookup)?;
+    }
     let Some(root) = grant.scope.as_deref() else {
         return Ok(());
     };
@@ -443,6 +450,19 @@ mod tests {
         assert!(check(&token(None, true), "task.create", &json!({"title": "x"})).is_ok());
         // reads stay open to every external caller
         assert!(check(&Caller::external(), "task.get", &p).is_ok());
+    }
+
+    #[test]
+    fn no_token_reaches_captains_own_run() {
+        for scope in [None, Some("t_root")] {
+            for method in ["run.send", "run.stop"] {
+                let p = json!({"id": "r_captain", "text": "hi"});
+                let err = check(&token(scope, true), method, &p).unwrap_err();
+                assert_eq!(err.code(), ErrorCode::Forbidden, "{method} {scope:?}");
+                let p = json!({"id": "r_grand", "text": "hi"});
+                assert!(check(&token(scope, true), method, &p).is_ok(), "{method}");
+            }
+        }
     }
 
     #[test]

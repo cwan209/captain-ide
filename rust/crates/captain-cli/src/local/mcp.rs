@@ -155,12 +155,14 @@ pub fn serve(
     input: &mut dyn BufRead,
     out: &mut dyn Write,
 ) -> std::io::Result<()> {
-    let mut line = String::new();
+    let mut bytes = Vec::new();
     loop {
-        line.clear();
-        if input.read_line(&mut line)? == 0 {
+        bytes.clear();
+        if input.read_until(b'\n', &mut bytes)? == 0 {
             return Ok(());
         }
+        // Bytes that are not UTF-8 get a parse error like any other bad line, not the server's end.
+        let line = String::from_utf8_lossy(&bytes);
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
@@ -262,6 +264,20 @@ mod tests {
             "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n"
         );
         assert_eq!(ok.seen.borrow().len(), 2);
+    }
+
+    #[test]
+    fn a_line_that_is_not_utf8_does_not_end_the_server() {
+        let ok = fake(|| Answer::Status(200, br#"{"jsonrpc":"2.0","id":1,"result":{}}"#.to_vec()));
+        let mut out = Vec::new();
+        let input = b"\xff\xfe\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n";
+        serve(&ok, "t", &mut input.as_slice(), &mut out).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert_eq!(out.lines().count(), 2, "{out}");
+        assert!(
+            out.contains("-32700") && out.contains("\"result\""),
+            "{out}"
+        );
     }
 
     #[test]

@@ -4,7 +4,10 @@
 //! Every target (tab, popup, out-of-process iframe, worker) is attached paused, gets request
 //! interception, and only then runs: nothing loads before the guard is in place.
 
+mod dialogs;
+mod element;
 mod events;
+mod frames;
 mod page;
 
 use events::event_loop;
@@ -72,6 +75,8 @@ pub struct Tab {
     refs: HashMap<u32, i64>,
     console: VecDeque<ConsoleEntry>,
     console_seq: u64,
+    /// The alert, confirm or prompt the page waits in (`session/dialogs.rs`).
+    dialog: Option<dialogs::Dialog>,
     frame: Option<Frame>,
     /// Last frame number handed out; keeps counting across screencast restarts.
     frame_seq: u64,

@@ -28,6 +28,16 @@ pub fn offline(error: Option<&str>) -> (String, Option<String>) {
             "未连接：Captain 后台启动失败",
             "Offline: the Captain daemon failed to start"
         )
+    } else if e.contains("daemon is starting") {
+        // It resumes one agent after the other, which takes seconds for each.
+        return (
+            t!(
+                "Captain 后台正在启动，在接回 agent…",
+                "The Captain daemon is starting and resuming agents…"
+            )
+            .to_owned(),
+            None,
+        );
     } else if e.contains(" is too large to send") {
         t!(
             "任务数据太大，读不出来",
@@ -112,6 +122,10 @@ mod tests {
         ));
         assert_eq!(s, "任务数据太大，读不出来");
         assert!(d.is_some_and(|d| d.contains("task.tree")));
+        assert_eq!(
+            offline(Some("daemon is starting")).0,
+            "Captain 后台正在启动，在接回 agent…"
+        );
         assert!(!offline(Some("anything at /Users/x/y")).0.contains("/Users"));
     }
 }

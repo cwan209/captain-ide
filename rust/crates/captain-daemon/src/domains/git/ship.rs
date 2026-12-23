@@ -12,7 +12,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use captain_core::domains::tasks::LogParams;
 use captain_core::{AskKind, CreateAskParams, Task, TaskIntent};
-use captain_protocol::CaptainError;
+use captain_protocol::{AskReason, CaptainError};
 use regex::Regex;
 
 use super::cmd::{GhOptions, GitOptions, git, run_gh};
@@ -59,6 +59,7 @@ mod skipped_hook;
 mod stack;
 mod submodules;
 mod theirs;
+mod unanswered;
 mod unfinished;
 mod units;
 mod unverified;
@@ -189,6 +190,11 @@ impl ShipTrees {
             Ok(None) => self.offer(&task, &repo).await.map(|()| None),
             Err(e) => Err(e),
         };
+        if out.is_ok()
+            && let Err(e) = self.unanswered(&task, &repo).await
+        {
+            tracing::error!(task = task.id, error = %e, "nobody hears that a PR stays in trouble");
+        }
         // A failure nobody hears of would leave the task done and its work on its branch. When not
         // even the card can be written (the daemon is stopping), the next daemon tries again.
         let told = match &out {
@@ -398,8 +404,18 @@ impl ShipTrees {
     }
 
     fn ask_offering(&self, task: &Task, text: &str, options: &[&str]) -> Result<(), CaptainError> {
+        self.card(task, text, options, None)
+    }
+
+    fn card(
+        &self,
+        task: &Task,
+        text: &str,
+        options: &[&str],
+        reason: Option<AskReason>,
+    ) -> Result<(), CaptainError> {
         let p = CreateAskParams {
-            reason: None,
+            reason,
             options: options.iter().map(|&o| o.to_owned()).collect(),
             kind: Some(AskKind::Event),
             route_to: Some("user".into()),
