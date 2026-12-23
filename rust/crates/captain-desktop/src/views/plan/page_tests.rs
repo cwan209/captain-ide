@@ -477,8 +477,8 @@ fn the_comment_box_stays_in_the_window_under_many_comments(cx: &mut TestAppConte
             p.start(super::comments::Draft::Node("t_0002".into()), window, cx);
         });
         window.render_frame(cx);
-        let draft = window.find("plan-draft").bounds();
-        let send = window.find("plan-submit").bounds();
+        let draft = window.find("plan-pop-input").bounds();
+        let send = window.find("plan-pop-send").bounds();
         let height = window.viewport_size().height;
         assert!(draft.bottom() <= height, "box {draft:?} below {height:?}");
         assert!(send.bottom() <= height, "发送 {send:?} below {height:?}");

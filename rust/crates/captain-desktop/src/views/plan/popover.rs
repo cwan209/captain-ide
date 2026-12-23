@@ -30,6 +30,9 @@ pub enum Pop {
     New(Range<usize>),
     /// A thread: its comments in order and a reply box.
     Thread(String),
+    /// A new comment on a whole task, where its row was clicked. The box in the column was at the
+    /// top of the page: from a row further down the click seemed to do nothing (12/23).
+    Task(String),
 }
 
 /// A press that moved less than this is a click, not a drag that selects.
@@ -64,6 +67,13 @@ impl PlanPage {
         if self.show_pop(Pop::New(range.clone()), Draft::Comment, at, window, cx) {
             self.pending = Some(range);
         }
+    }
+
+    pub(super) fn open_task(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // Under the pointer, so that the row stays in sight.
+        let at = window.mouse_position() + point(px(0.), px(12.));
+        let (pop, draft) = (Pop::Task(id.to_owned()), Draft::Node(id.to_owned()));
+        self.show_pop(pop, draft, Some(at), window, cx);
     }
 
     /// Opens a thread where its words are, or at `at` when they are not on screen.
@@ -293,7 +303,7 @@ impl PlanPage {
         let end = match &self.pop {
             Some(Pop::New(r)) => Some(r.end),
             Some(Pop::Thread(id)) => self.words_of(id).map(|r| r.end),
-            None => None,
+            Some(Pop::Task(_)) | None => None,
         };
         end.and_then(|e| self.doc.bounds_at(e, CaretAffinity::Upstream, cx))
             .ok_or_else(|| {
@@ -306,7 +316,7 @@ impl PlanPage {
         let pop = self.pop.clone()?;
         let card = match &pop {
             Pop::Thread(id) => Some(self.talk.iter().find(|c| &c.id == id)?.clone()),
-            Pop::New(_) => None,
+            Pop::New(_) | Pop::Task(_) => None,
         };
         let place = self.pop_place(cx);
         let quote = match (&pop, &card) {
@@ -319,6 +329,7 @@ impl PlanPage {
                 .and_then(|d| quote_at(&self.data, d, r.clone()))
                 .map(|q| as_read(&q.quote))
                 .unwrap_or_default(),
+            (Pop::Task(id), None) => self.data.node(id).map_or("", |n| &n.title).to_owned(),
             _ => String::new(),
         };
         let body = v_flex()

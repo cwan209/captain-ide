@@ -287,6 +287,7 @@ impl PlanReviews {
                     short_id(&task.task.id)
                 );
                 text.push_str(&self.comments.hand_over(&task.task.id));
+                self.comments.no_more_waiting(&task.task.id).await;
                 if let Err(err) = self.rt.run_control().notify_captain(&text).await {
                     tracing::warn!(error = %err, "could not tell Captain a plan was approved");
                 }

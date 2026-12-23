@@ -56,7 +56,7 @@ impl PlanPage {
         if self.sending.is_some() {
             return;
         }
-        let in_pop = matches!(self.drafting, Draft::Comment | Draft::Reply(_));
+        let in_pop = !matches!(self.drafting, Draft::SendBack(_));
         let input = if in_pop {
             self.pop_input.clone()
         } else {
@@ -182,7 +182,8 @@ impl PlanPage {
         match d {
             Draft::Comment => self.comment_selection(window, cx),
             Draft::Reply(id) => self.open_thread(id, None, window, cx),
-            d => {
+            Draft::Node(id) => self.open_task(&id, window, cx),
+            d @ Draft::SendBack(_) => {
                 if !self.pop_gives_way(window, cx) {
                     return;
                 }
@@ -191,10 +192,7 @@ impl PlanPage {
                 self.notice = None;
                 // One box serves both: its placeholder still said to select text and comment
                 // while the person was sending the plan back (Mac mini 12/21).
-                let placeholder = match &d {
-                    Draft::SendBack(_) => t!("要改什么？", "What should change?"),
-                    _ => t!("对整个任务的评论", "A comment on the whole task"),
-                };
+                let placeholder = t!("要改什么？", "What should change?");
                 let words = self.swap_words(&d, cx);
                 self.drafting = d;
                 self.draft.update(cx, |s, cx| {
@@ -244,16 +242,12 @@ impl PlanPage {
         let muted = Tone::Muted.hsla(cx);
         let hint: SharedString = match &self.drafting {
             // Words and replies are written in the popover; the column box never shows these.
-            Draft::Comment | Draft::Reply(_) => "".into(),
+            Draft::Comment | Draft::Reply(_) | Draft::Node(_) => "".into(),
             Draft::SendBack(_) => t!(
                 "要求修改：说一句要改什么，写计划的负责人会改好再交上来",
                 "Request changes: say what to change; the agent that wrote the plan (usually the tree's leader) revises it and sends it back"
             )
             .into(),
-            Draft::Node(id) => {
-                let title = self.data.node(id).map_or("", |n| n.title.as_str());
-                tf!("评论「{title}」", "Comment on “{title}”").into()
-            }
         };
         v_flex()
             .gap_2()
@@ -277,12 +271,10 @@ impl PlanPage {
                         parts::secondary("plan-submit", t!("发送", "Send"), cx)
                             .on_click(cx.listener(|p, _, window, cx| p.submit(window, cx))),
                     )
-                    .children(
-                        matches!(self.drafting, Draft::SendBack(_) | Draft::Node(_)).then(|| {
-                            parts::secondary("plan-cancel", t!("取消", "Cancel"), cx)
-                                .on_click(cx.listener(|p, _, window, cx| p.drop_draft(window, cx)))
-                        }),
-                    ),
+                    .children(matches!(self.drafting, Draft::SendBack(_)).then(|| {
+                        parts::secondary("plan-cancel", t!("取消", "Cancel"), cx)
+                            .on_click(cx.listener(|p, _, window, cx| p.drop_draft(window, cx)))
+                    })),
             )
             .children(self.notice_line(cx))
     }
@@ -327,15 +319,14 @@ impl PlanPage {
     /// Something to act on in the comment column. An empty or a settled one took half of a narrow
     /// window from the plan (Mac mini 12/22, 900 px).
     fn has_talk(&self) -> bool {
-        self.talk.iter().any(|c| !c.resolved) || !matches!(self.drafting, Draft::Comment)
+        self.talk.iter().any(|c| !c.resolved) || matches!(self.drafting, Draft::SendBack(_))
     }
 
     /// The box and the notice as they show outside the popover and the bar: (box, notice).
     fn loose_parts(&self) -> (bool, bool) {
         let boxed = match self.drafting {
-            Draft::Comment | Draft::Reply(_) => false,
+            Draft::Comment | Draft::Reply(_) | Draft::Node(_) => false,
             Draft::SendBack(_) => super::model::bar(&self.data).is_none(),
-            Draft::Node(_) => true,
         };
         // The notice shows here only while no box carries it.
         let loose = !boxed && self.pop.is_none() && !matches!(self.drafting, Draft::SendBack(_));
