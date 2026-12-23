@@ -22,6 +22,7 @@ use super::handover_told::{self, Told, has_open_question};
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
 use crate::domains::policies::typed_input::TYPED_MARK;
+use crate::domains::tasks::decided::halted_after;
 use crate::domains::text::clip;
 use crate::run_control::{AgentEventMsg, short_id};
 use crate::runtime::Runtime;
@@ -180,6 +181,11 @@ impl WorkerHandover {
         if rc.sandbox_prompt(&run.id).await {
             return Ok(());
         }
+        // That took seconds. The person may have paused or cancelled the tree meanwhile, which stops
+        // its agents: a card would ask about a worker that is gone (exploratory C20, 12/23).
+        if self.over(&run, &task)? {
+            return Ok(());
+        }
         if told == Told::Nothing {
             self.set_told(&run.id, Told::Reminded);
             let text = format!(
@@ -201,6 +207,15 @@ impl WorkerHandover {
             short_id(&run.id)
         );
         self.tell(&run, &task, AskReason::WorkerQuiet, body).await
+    }
+
+    /// Whether `run` ended or is about to be stopped, or its task moved on.
+    fn over(&self, run: &Run, task: &Task) -> Result<bool, CaptainError> {
+        self.store.query(|c| {
+            Ok(c.run_get(&run.id)?.run.state.is_terminal()
+                || c.task_get(&task.id)?.task.task.intent != TaskIntent::Todo
+                || halted_after(c, &task.id, &run.created_at)?)
+        })
     }
 
     /// Whether an ask of `run`'s own is still open on its task.
@@ -459,6 +474,36 @@ mod tests {
         let again = stuck(&h, &t);
         assert_eq!(again.len(), 1);
         assert!(again[0].body.contains("still refused"));
+    }
+
+    /// Exploratory C20 (12/23): the card came a second after the cancel had stopped the worker, and
+    /// stayed in Needs you.
+    #[tokio::test]
+    async fn a_worker_that_was_stopped_leaves_no_card_about_its_last_turn() {
+        for how in ["blocked", "cancelled", "stopped"] {
+            let h = Harness::new(true).await;
+            let root = task(&h, "tree", None).await;
+            let part = task(&h, "part", Some(&root)).await;
+            let w = h.agent(RunRole::Worker, Some(&part)).run.unwrap().id;
+            let handover = &h.domains.worker_handover;
+            handover.on_turn_ended(&w, "All done.").await.unwrap();
+            if how == "stopped" {
+                let p = serde_json::from_value(
+                    json!({"id": w, "to": "killed", "confidence": "certain"}),
+                )
+                .unwrap();
+                h.store
+                    .command_as("system", |c, ctx| c.run_transition(ctx, &p))
+                    .unwrap();
+            } else {
+                let task = h.ok("task.get", json!({"id": root})).await["task"].clone();
+                let patch =
+                    json!({"id": root, "expectVersion": task["version"], "patch": {"intent": how}});
+                h.ok("task.update", patch).await;
+            }
+            handover.on_turn_ended(&w, "All done.").await.unwrap();
+            assert!(stuck(&h, &part).is_empty(), "{how}");
+        }
     }
 
     /// The reason decides, not the wording; a card from before cards had one is known by its text.
