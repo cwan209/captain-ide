@@ -18,6 +18,8 @@ use super::model::{self, Criterion, Replies, Sub};
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
+use crate::store::model::Node;
+use crate::ui::bold::chinese_bold;
 use crate::ui::diagram::with_diagrams;
 use crate::ui::open_path;
 use crate::ui::parts;
@@ -46,6 +48,8 @@ struct Read {
     note: Option<String>,
     /// Where the work went when no PR has it, e.g. straight onto main.
     shipped: Option<(String, Tone)>,
+    /// The task was reopened after its verdict, which is then an earlier round's.
+    old_verdict: bool,
     failed: Option<String>,
 }
 
@@ -149,6 +153,7 @@ impl ResultTab {
             if read.replies.reply.is_none() {
                 read.note = model::evidence_note(&items);
             }
+            read.old_verdict = shipped::verdict_is_old(&items);
             let way = shipped::read(&items);
             read.shipped = way
                 .outcome
@@ -173,7 +178,7 @@ impl ResultTab {
         // The same words stay laid out, so a selection in them survives a read.
         if self.body.as_ref().map(|(w, _)| w) != words.as_ref() {
             self.body = words.map(|w| {
-                let md = cx.new(|cx| TextViewState::markdown(&w, cx));
+                let md = cx.new(|cx| TextViewState::markdown(&chinese_bold(&w), cx));
                 (w, md)
             });
         }
@@ -202,8 +207,17 @@ impl ResultTab {
         .detach();
     }
 
-    fn answer(&self, done: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn answer(&self, state: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
         let read = self.read.as_ref()?;
+        let done = state == "done";
+        if state == "draft" {
+            // A leader has only spoken about its plan so far, perhaps one word to Captain.
+            let text = t!(
+                "计划还没批准，还没有结果",
+                "The plan is not approved yet, so there is no result"
+            );
+            return Some(muted("result-none", text.into(), cx));
+        }
         let Some((_, md)) = &self.body else {
             let text = match (&read.failed, done) {
                 (Some(e), _) => e.clone(),
@@ -349,7 +363,12 @@ impl Render for ResultTab {
         let Some(n) = data.node(&self.task) else {
             return page;
         };
-        let done = n.display_state == "done";
+        let old = self.read.as_ref().is_some_and(|r| r.old_verdict);
+        let judged = Node {
+            verdict: n.verdict.clone().filter(|_| !old),
+            ..n.clone()
+        };
+        let n = &judged;
         let head = model::headline(data, n);
         let replies = self.read.as_ref().map(|r| &r.replies.subtasks[..]);
         let subs = model::subtasks(data, &self.task, replies.unwrap_or_default());
@@ -357,7 +376,7 @@ impl Render for ResultTab {
         let checks = model::criteria(n, self.read.as_ref().map_or(&none, |r| &r.verdicts));
         let way = self.read.as_ref().and_then(|r| r.shipped.clone());
         let title = SharedString::from(head.text);
-        let answer = self.answer(done, cx);
+        let answer = self.answer(&n.display_state, cx);
         let checks = checks.iter().enumerate();
         let checks = checks.map(|(i, c)| criterion(i, c, cx)).collect();
         let subs = subs.iter().map(|s| subtask(s, cx)).collect();
