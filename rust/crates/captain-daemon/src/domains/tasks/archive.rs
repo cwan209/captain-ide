@@ -42,6 +42,10 @@ impl Tasks {
     /// for the unarchive, unless `--force` says to drop it; work that cannot be kept blocks it.
     pub async fn archive(&self, p: ArchiveParams, call: &Call) -> Result<Value, CaptainError> {
         if call.opts.dry_run {
+            // Core refuses live runs, which these would be stopped for.
+            if p.stop_runs == Some(true) && !self.live_in_subtree(&p.id)?.is_empty() {
+                return self.preview_stopping(&p).await;
+            }
             return self.archive_once(p, call).await;
         }
         let _held = self.rt.archiving.hold(self.subtree(&p.id)?);
@@ -73,6 +77,21 @@ impl Tasks {
                 done => return done,
             }
         }
+    }
+
+    async fn preview_stopping(&self, p: &ArchiveParams) -> Result<Value, CaptainError> {
+        let state = self.worktrees.inspect(&p.id).await?;
+        if p.force != Some(true) {
+            self.worktrees.save_dirty(&state, true).await?;
+        }
+        let tree = self.store.query(|c| {
+            c.task_tree(&TaskTreeParams {
+                root_id: Some(p.id.clone()),
+                depth: Some(32),
+                include_archived: None,
+            })
+        })?;
+        Ok(json!({ "archived": tree.nodes.len(), "worktreesRemoved": state.live.len() }))
     }
 
     async fn archive_once(&self, p: ArchiveParams, call: &Call) -> Result<Value, CaptainError> {

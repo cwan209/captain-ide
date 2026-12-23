@@ -679,15 +679,9 @@ impl Domain for Verify {
 
     fn register(self: Arc<Self>, reg: &mut Registry) -> Result<(), CaptainError> {
         let me = Arc::clone(&self);
-        reg.method("task.verify", move |p: VerifyParams, call: Call| {
+        reg.method("task.verify", move |p: VerifyParams, _: Call| {
             let me = Arc::clone(&me);
             async move {
-                if call.opts.dry_run {
-                    return Err(CaptainError::new(
-                        ErrorCode::Validation,
-                        "task.verify has no dry run: it runs checks",
-                    ));
-                }
                 me.verify(&p.id, p.model.as_deref(), p.verifiers.as_deref())
                     .await
             }
