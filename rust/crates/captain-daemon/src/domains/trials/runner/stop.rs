@@ -1,12 +1,12 @@
 //! Stopping variants: winding a run down so it reports its cost, and closing a trial.
 
 use super::{
-    Arc, Call, CaptainError, ErrorCode, Phase, RunState, StopOptions, StopTrialParams,
+    Arc, Call, CaptainError, ErrorCode, Phase, RunRole, RunState, StopOptions, StopTrialParams,
     TrialCommands, TrialFull, TrialListParams, TrialOutcome, TrialState, Trials, Value,
     VariantEndParams, WIND_DOWN_POLLS, json, short_id,
 };
 
-use captain_core::domains::runs::{RunListParams, UsageParams};
+use captain_core::domains::runs::UsageParams;
 
 /// 20 s: a verifier's last words after its verdict take a few seconds.
 const SETTLE_POLLS: u32 = 200;
@@ -84,26 +84,21 @@ impl Trials {
         let Some(report) = self.report.get() else {
             return;
         };
-        let p = RunListParams {
-            task_id: Some(full.trial.task_id.clone()),
-            limit: Some(200),
-            ..RunListParams::default()
-        };
-        let runs = match self.store.query(|c| c.run_list(&p)) {
-            Ok(r) => r.items,
-            Err(e) => {
-                tracing::warn!(trial = full.trial.id, error = %e, "could not list a variant's runs");
-                return;
+        let mut runs = self.runs_of(full, variant, RunRole::Worker);
+        runs.extend(self.runs_of(full, variant, RunRole::Verifier));
+        for (i, run) in runs.iter().enumerate() {
+            if run.cost_usd.is_some() {
+                continue;
             }
-        };
-        for run in runs.iter().filter(|r| {
-            r.cost_usd.is_none()
-                && r.variant == Some(variant)
-                && r.trial_id.as_ref() == Some(&full.trial.id)
-        }) {
             let Some(usd) = report.unbilled(run) else {
                 continue;
             };
+            // A resumed session's log starts with the earlier run's.
+            let same = runs[..i]
+                .iter()
+                .filter(|r| r.session_ref == run.session_ref);
+            let earlier: f64 = same.filter_map(|r| self.cost_now(&r.id)).sum();
+            let usd = (usd - earlier).max(0.0);
             let p = UsageParams {
                 id: run.id.clone(),
                 cost_usd: Some(Some(usd)),
@@ -119,7 +114,11 @@ impl Trials {
         }
     }
 
-    // ---- trial.stop, recovery ----------------------------------------------------------------
+    fn cost_now(&self, run_id: &str) -> Option<f64> {
+        self.store.query(|c| c.run_get(run_id)).ok()?.run.cost_usd
+    }
+
+    // ---- trial.stop ----------------------------------------------------------------
 
     pub async fn stop_trial(self: &Arc<Self>, r: &str, call: &Call) -> Result<Value, CaptainError> {
         let full = self.trial(r)?;
