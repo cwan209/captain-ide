@@ -76,14 +76,15 @@ pub fn bar(d: &PlanData) -> Option<Bar> {
         lines.push(tf!("{}：{note}", "{}: {note}", note_author(d, &ask.author)));
     }
     // Captain often answers the comments by editing the tree without submitting again: the note
-    // above then describes a plan that has since moved (dogfood #604). The root does not count: a
-    // restart that brings its leader back touches it, and nobody changed the plan (12/23).
-    let changed = d
-        .nodes
-        .iter()
-        .filter(|n| n.id != d.root_id)
-        .filter(|n| !ask.created_at.is_empty() && n.updated_at > ask.created_at)
-        .count();
+    // above then describes a plan that has since moved (dogfood #604). What changed before the
+    // person wrote anything is the leader acting on the automatic check, which is part of the plan
+    // they were shown; and a restart that brings the leader back touches the root (both 12/23).
+    let changed = d.first_words_after(&ask.created_at).map_or(0, |at| {
+        d.nodes
+            .iter()
+            .filter(|n| n.id != d.root_id && n.updated_at.as_str() > at)
+            .count()
+    });
     if changed > 0 {
         lines.push(tf!(
             "计划交上来以后又改过（{changed} 个任务），上面的说明可能对不上了",

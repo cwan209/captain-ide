@@ -19,6 +19,7 @@ fn comment(id: &str, author: &str, body: &str) -> Comment {
         id: id.into(),
         author: author.into(),
         body: body.into(),
+        ..Comment::default()
     }
 }
 
