@@ -78,6 +78,30 @@ describe.skipIf(!realDaemonAvailable())('task report', { timeout: 90_000 }, () =
     expect(reply?.text).toBe('Pump them up to 2.5 bar.');
   });
 
+  test('a restart while the agent writes its last words does not cost the person the answer', async () => {
+    const w = await world({
+      agents: { worker: 'answers-late', verifier: 'verify-pass' },
+      env: { CAPTAIN_AUTO_VERIFY: '1' },
+    });
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Tyre pressure in winter?'} --acceptance ${'it is answered'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+    const intent = async () => (await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent;
+    await until('the task to be done', async () => (await intent()) === 'done');
+    expect((await w.capJson<{ run: Run }>`run get ${run.id}`).run.state).toBe('working');
+
+    await w.daemon.kill9();
+    await w.daemon.start();
+    await until(
+      'the answer',
+      async () => (await w.capJson<TaskResult>`task result ${task.id}`).reply !== null,
+    );
+    const { reply } = await w.capJson<TaskResult>`task result ${task.id}`;
+    expect(reply).toMatchObject({ role: 'worker', text: 'Pump them up to 2.5 bar.' });
+    expect(await intent()).toBe('done');
+  });
+
   test("a parent's report holds its child's run: model turns, tool calls, tokens, hints", async () => {
     const w = await world({ agents: { worker: 'report-work' } });
     const { task: root } = await w.capJson<{ task: Task }>`task new ${'Ship the build'}`;

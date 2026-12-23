@@ -155,7 +155,8 @@ impl Runs {
             ))
             .with_hint(format!("send it to {}", busy.id)));
         }
-        self.revive(&last, &task, text, origin).await?;
+        let note = note(&task, last.role, origin, text);
+        self.revive(&last, &task, note).await?;
         // The note of what the person said stays on the run they wrote to: said to the new one,
         // it would read as the person directing a session at work, which is never reminded to
         // hand its task over.
@@ -182,7 +183,7 @@ impl Runs {
     }
 
     /// The task of a run that may be written to after it ended, if this message may do that.
-    fn answers_for(&self, run: &Run) -> Result<Option<Task>, CaptainError> {
+    pub(super) fn answers_for(&self, run: &Run) -> Result<Option<Task>, CaptainError> {
         if !matches!(run.role, RunRole::Worker | RunRole::Leader) || run.trial_id.is_some() {
             return Ok(None);
         }
@@ -208,17 +209,16 @@ impl Runs {
         })
     }
 
-    async fn revive(
+    /// Resumes an ended run of `task`, or starts a new session in its place, with `note`.
+    pub(super) async fn revive(
         self: &Arc<Self>,
         prev: &Run,
         task: &Task,
-        text: &str,
-        origin: Origin,
+        mut note: String,
     ) -> Result<(), CaptainError> {
         if self.opts.safe_mode {
             return Err(crate::dispatch::safe_mode(&self.rt().config));
         }
-        let mut note = note(task, prev.role, origin, text);
         if !finished(task.intent)
             && let Some(up) = self.catch_up(&task.id).await
         {

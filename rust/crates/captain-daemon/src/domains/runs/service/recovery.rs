@@ -142,13 +142,16 @@ impl Runs {
                 .and_then(|t| self.store.query(|c| c.task_get(t)).ok())
                 .map(|g| g.task.task);
             // Nor does a finished task's agent start again: a session that was answering about it
-            // resumes with the person's next message.
+            // resumes with the person's next message, or now if it was cut off.
             if task.as_ref().is_some_and(|t| {
                 t.archived_at.is_some()
                     || matches!(t.intent, TaskIntent::Done | TaskIntent::Cancelled)
             }) {
                 self.hand_back(&run.id, self.left_unread(&run, false).await);
                 self.passed_on(&run.id);
+                if let Some(t) = &task {
+                    self.finish_answer(&item, t);
+                }
                 continue;
             }
             // A verifier's panel (who answered, what the worktree looked like) is the verify domain's: it
