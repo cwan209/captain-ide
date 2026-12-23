@@ -212,8 +212,14 @@ impl ShipTrees {
             .map(|n| format!("- {}", n.task.title))
             .collect();
         let shared = !kids.is_empty();
-        let verification =
-            verdict.map_or_else(String::new, |v| format!("## Verification\n\n{}", v.summary));
+        // Whoever pushes to the PR later, this stays true.
+        let at = match self.worktrees.checked_commit(repo_p, &task.id).await {
+            Some(sha) => format!("\n\nChecked at {sha}. Commits after it are not covered."),
+            None => String::new(),
+        };
+        let verification = verdict.map_or_else(String::new, |v| {
+            format!("## Verification\n\n{}{at}", v.summary)
+        });
         let acceptance = if task.acceptance.is_empty() {
             String::new()
         } else {
