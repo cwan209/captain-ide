@@ -1,5 +1,8 @@
 # Captain 技术方案（v0.3 草稿）
 
+> **历史设计记录，不是现状。** 现在的架构看 [`ARCHITECTURE.md`](ARCHITECTURE.md)。12/19 起后台和命令行换成了 Rust，Electron 和 TUI 已去掉。
+> 这里留着是因为代码注释引用它的章节号（`§x.y`）；不要改章节号。
+
 > 状态：草稿 v0.3（v0.2 吸收了 5 个方向的 review，见 §25；v0.3 吸收了 SOLID 和安全 review，并加了 curl 安装、浏览器版、任务清理，见 §26），内嵌浏览器（§20）、模型实验（§21）在 v0.3 合并后加入。待 Luke review。日期 2026-12-14。
 > 输入：`design/DECISIONS.md`（UI 设计 v1）、12/14 语音通话里的技术决定。
 > 本文是"怎么造"，UI 长什么样以 `design/` 为准。
