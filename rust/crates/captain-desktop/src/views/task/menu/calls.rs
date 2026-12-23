@@ -153,6 +153,7 @@ pub fn confirm(d: &Data, n: &Node, item: Item) -> Option<Confirm> {
             t!("取消任务", "Cancel task"),
         ),
         Item::Done => done(d, n, live),
+        Item::Verify => early_check(d, n),
         Item::Archive => ask(
             tf!(
                 "归档{what}{stops}？以后能从归档页恢复，没提交的改动也会留着。{}",
@@ -202,6 +203,19 @@ fn done(d: &Data, n: &Node, live: bool) -> Option<Confirm> {
     Some(Confirm {
         text,
         button: t!("标为完成", "Mark done"),
+        preview: None,
+    })
+}
+
+/// A pass does not finish a task whose subtasks are open, and nothing said why it stayed to do.
+fn early_check(d: &Data, n: &Node) -> Option<Confirm> {
+    let (t, open) = (&n.title, open_below(d, n));
+    (open > 0).then(|| Confirm {
+        text: tf!(
+            "「{t}」还有 {open} 个子任务没做完，现在就验收？只检查已经合进来的改动；通过了任务也不会变成完成，子任务都做完后会再验收一次。",
+            "“{t}” has {open} unfinished subtasks. Verify now? Only changes merged so far are checked; even a pass does not finish the task, which is verified again once all subtasks are done."
+        ),
+        button: t!("开始验收", "Verify"),
         preview: None,
     })
 }

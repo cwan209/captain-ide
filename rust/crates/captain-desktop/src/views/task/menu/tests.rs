@@ -186,6 +186,18 @@ fn marking_a_task_done_names_the_subtasks_that_end_unfinished() {
 }
 
 #[test]
+fn verifying_before_the_subtasks_are_done_says_that_it_finishes_nothing() {
+    let mut d = tree();
+    for n in &mut d.nodes {
+        n.phase = "approved".into();
+        n.intent = "todo".into();
+    }
+    let ask = |d: &Data, id: &str| super::calls::confirm(d, get(d, id), Item::Verify);
+    assert!(ask(&d, "t_1").unwrap().text.contains("不会变成完成"));
+    assert_eq!(ask(&d, "t_3"), None, "it has no subtasks");
+}
+
+#[test]
 fn stopping_during_a_check_says_that_the_check_goes_on() {
     let mut d = tree();
     with_run(&mut d, "t_3", "r_1", "opus");
