@@ -210,6 +210,25 @@ fn a_second_press_right_away_does_not_answer_the_next_card(cx: &mut TestAppConte
     assert_eq!(app.sent(cx).len(), 2);
 }
 
+/// Answered in a terminal while the pointer was on its button: the click said 删掉 to the next
+/// question, which nobody had read.
+#[gpui_kit::test]
+fn a_press_meant_for_a_card_that_just_went_does_not_answer_the_next(cx: &mut TestAppContext) {
+    let app = open(cx, two());
+    cx.update(|cx| {
+        app.store.update(cx, |s, cx| {
+            let mut data = s.data().clone();
+            data.loose_asks.retain(|a| a.id != "a_1");
+            s.set_data(data, cx);
+        });
+    });
+    support::wait(cx, 600);
+    app.window(cx, |w, cx| w.click("ask-a_9-0", cx));
+    assert!(app.sent(cx).is_empty());
+    app.window(cx, |w, cx| w.click("ask-a_9-0", cx));
+    assert_eq!(app.sent(cx).len(), 1);
+}
+
 /// Half an answer under the card: a number beside the box is meant for it.
 #[gpui_kit::test]
 fn a_number_answers_nothing_while_words_are_half_written(cx: &mut TestAppContext) {
@@ -309,6 +328,26 @@ fn stopping_a_worker_that_did_not_hand_over_is_confirmed_and_closes_the_card(
         (calls[1].method.as_str(), &calls[1].params),
         ("ask.dismiss", &json!({"id": "a_h"}))
     );
+}
+
+/// The box said "write your own answer": nothing told who reads the words (Mac mini 12/23).
+#[gpui_kit::test]
+fn the_box_on_a_card_nobody_runs_says_that_captain_reads_it(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    data.loose_asks = vec![Ask {
+        id: "a_s".into(),
+        task_id: Some("t_a".into()),
+        kind: "stuck".into(),
+        body: "Captain could not start \"加重试\": no such model. Fix it and change the task (or start it by hand); Captain tries again only then, or after a daemon restart.".into(),
+        state: "open".into(),
+        ..Ask::default()
+    }];
+    let app = open(cx, data);
+    app.window(cx, |_, _| ());
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("ask-a_s-send").label(), Some("告诉 Captain"));
+        assert_eq!(w.find("ask-a_s-input").label(), Some("告诉 Captain…"));
+    });
 }
 
 /// Luke 12/22: "Long and not formatted". The title is whole, the evidence waits for a click.

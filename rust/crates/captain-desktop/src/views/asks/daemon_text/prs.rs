@@ -20,6 +20,10 @@ const NOT_TRUSTED: &str =
 const NEEDS_YOU: &str = "Its PR needs you: ";
 const TRIED: &str = " An agent already tried to fix it ";
 const ANSWERED: &str = " An agent already answered ";
+const NOTHING: &str = ", and its agent changed nothing.";
+const SAID: &str = " It said: ";
+const REOPEN: &str = "\nReopen the task and say what to do";
+const ITS_CI: &str = "its CI fails";
 const NO_SIGN: &str = " shows no sign of handling it, and no leader can take it over.";
 const STORM: &str = " changes in one poll. Agents were not woken for them (storm guard)";
 const REPORTED: &str = " reported ";
@@ -174,6 +178,9 @@ pub(super) fn prs(b: &str) -> Option<Said> {
 /// The PR of finished work that its agent could not bring in order (`git/ship/outgrown.rs`).
 pub(super) fn needs_you(rest: &str) -> Option<Said> {
     let rest = rest.strip_prefix(NEEDS_YOU)?;
+    if let Some((what, said)) = rest.split_once(NOTHING) {
+        return changed_nothing(what, said);
+    }
     let (label, what) = pr(rest)?;
     let tried = between(rest, TRIED, " times.")
         .map(|n| {
@@ -196,6 +203,42 @@ pub(super) fn needs_you(rest: &str) -> Option<Said> {
         tf!(
             "任务做完了，但 {what}。{tried}{checks}\n重新打开任务，写清楚怎么办，或者自己改这个 PR。\n{url}",
             "The task is done, but {what}.{tried}{checks}\nReopen the task and say what to do, or fix the PR yourself.\n{url}"
+        ),
+        Next::OpenTask,
+    )
+}
+
+/// Its agent looked at a review or a red check and left the PR as it was
+/// (`git/ship/unanswered.rs`).
+fn changed_nothing(what: &str, said: &str) -> Option<Said> {
+    // The agent's own words may say anything, so their end is looked for from the back.
+    let (said, end) = said.rsplit_once(REOPEN)?;
+    let url = address(end);
+    let (label, what) = if what == ITS_CI {
+        (
+            t!("CI 没过", "CI failed"),
+            t!("它的 PR 的 CI 没过", "the CI of its PR fails").to_owned(),
+        )
+    } else {
+        let who = what
+            .split_whitespace()
+            .next()
+            .filter(|w| w.starts_with('@'));
+        let who = who.unwrap_or(t!("审查者", "a reviewer"));
+        (
+            t!("PR 要修改", "Changes requested"),
+            tf!("{who} 要求修改它的 PR", "{who} asked for changes on its PR"),
+        )
+    };
+    let why = said.strip_prefix(SAID).map_or_else(
+        || t!("。", ".").to_owned(),
+        |s| tf!("，理由是：\n> {s}", ". It said:\n> {s}"),
+    );
+    some(
+        label,
+        tf!(
+            "任务做完了，但 {what}。它的 agent 看过了，什么都没改{why}\n\n重新打开任务，写清楚怎么办，或者自己去 PR 上回复。\n{url}",
+            "The task is done, but {what}. Its agent looked at it and changed nothing{why}\n\nReopen the task and say what to do, or answer on the PR yourself.\n{url}"
         ),
         Next::OpenTask,
     )
@@ -285,7 +328,31 @@ mod tests {
                 &[NOT_TRUSTED, NO_SIGN, STORM, REPORTED],
             ),
             ("sources/failing.rs", &[CHECKS, " and {n} more"]),
-            ("git/ship/outgrown.rs", &[NEEDS_YOU, TRIED, ANSWERED]),
+            (
+                "git/ship/outgrown.rs",
+                &[NEEDS_YOU, TRIED, ANSWERED, ITS_CI],
+            ),
+            ("git/ship/unanswered.rs", &[NOTHING, SAID]),
         ]);
+    }
+
+    #[test]
+    fn an_agent_that_changed_nothing_says_why() {
+        let text = |told: &str| {
+            let b = format!(
+                "Task t_1 \"Login\" passed verification. {NEEDS_YOU}{told}{REOPEN}, or answer on the PR yourself.\n{URL}"
+            );
+            said(&ask("event", None, &b)).unwrap().text
+        };
+        let review = text(&format!(
+            "@kim-b asked for changes{NOTHING}{SAID}names are never empty. See https://x.test"
+        ));
+        assert!(review.contains("@kim-b 要求修改它的 PR。它的 agent 看过了，什么都没改，理由是：\n> names are never empty."), "{review}");
+        assert!(review.ends_with(URL), "{review}");
+        let ci = text(&format!("{ITS_CI}{NOTHING}"));
+        assert!(
+            ci.contains("CI 没过。它的 agent 看过了，什么都没改。\n"),
+            "{ci}"
+        );
     }
 }

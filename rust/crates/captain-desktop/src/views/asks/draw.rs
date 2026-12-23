@@ -15,7 +15,7 @@ use super::body;
 use super::card::{self, Act, Card, Kind};
 use super::quiet::{self, columns};
 use super::texts::Texts;
-use super::view::{Cards, inline};
+use super::view::{Cards, box_words, inline};
 use crate::t;
 use crate::ui::motion;
 use crate::ui::parts;
@@ -123,7 +123,7 @@ impl Cards {
             let empty = t.state.read(cx).value().trim().is_empty();
             parts::secondary(
                 SharedString::from(format!("ask-{id}-send")),
-                t!("回答", "Answer"),
+                box_words(c).1,
                 cx,
             )
             .disabled(empty)
@@ -151,10 +151,15 @@ impl Cards {
                     div()
                         .id(SharedString::from(format!("ask-{}-input", c.ask_id)))
                         .test_support()
-                        .aria_label(t!(
-                            "写理由或回答，回车发送",
-                            "Write a reason or answer; Enter sends"
-                        ))
+                        .aria_label(if own {
+                            box_words(c).0
+                        } else {
+                            t!(
+                                "写理由或回答，回车发送",
+                                "Write a reason or answer; Enter sends"
+                            )
+                            .to_owned()
+                        })
                         .flex_1()
                         .min_w_0()
                         .child(one_line_tall(&t.state)),

@@ -385,6 +385,10 @@ impl Chat {
             (Origin::Agent, rest)
         } else if let Some(rest) = text.strip_prefix("[system] ") {
             (Origin::System, rest)
+        } else if text.starts_with("[Captain] ") {
+            // What `asks.rs` and others tell any run. It stood in the chat as the person's own
+            // words, commands and all, with an "ok" below (real use, 12/23).
+            (Origin::System, text)
         } else {
             (Origin::User, text)
         };
@@ -593,6 +597,8 @@ mod tests {
         let rows = c.on_event(&input("[system] from nowhere", false));
         assert_eq!(rows[0].origin, Origin::System);
         assert_eq!(rows[0].body, "from nowhere");
+        let ask = "[Captain] Question a_1 for you from run r_1:\nWhich one?";
+        assert_eq!(c.on_event(&input(ask, true))[0].origin, Origin::System);
         // The agent input is still pending.
         assert_eq!(c.unanswered().len(), 1);
     }

@@ -1,5 +1,0 @@
-crates/captain-cli/src/report.rs 1125
-crates/captain-daemon/src/domains/code/service.rs 1634
-crates/captain-daemon/src/domains/connectors/tests.rs 1111
-crates/captain-daemon/src/supervisor/mod.rs 1144
-crates/captain-mux/src/screen.rs 809

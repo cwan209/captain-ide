@@ -106,19 +106,37 @@ async function retest(prs: Map<string, string>): Promise<boolean> {
   return false;
 }
 
-function merge(pr: string, sha: string): void {
+/** Merges the PR if it still stands as it was tested; says why when it does not. */
+async function merge(pr: string, sha: string): Promise<void> {
   const args = [
     ...['-X', 'PUT', `${REPO}/pulls/${pr}/merge`],
     ...['-f', 'merge_method=squash', '-f', `sha=${sha}`],
   ];
-  say(`${values['dry-run'] ? 'would run' : '$'} gh api ${args.join(' ')}`);
-  if (values['dry-run']) return;
-  try {
-    say(gh(...args, '--jq', '.message').trim());
-  } catch {
-    // gh has said why on stderr.
-    leaveOut(pr, 'GitHub refused');
+  for (let left = 3; left > 0; left--) {
+    // Someone may have pushed, or the PR merged just before this one conflicts with it.
+    const pull = await readPull(pr);
+    const why = refusal(pull, RELEASE_REPO);
+    if (why !== undefined) {
+      leaveOut(pr, why);
+      return;
+    }
+    if (pull.sha !== sha) {
+      leaveOut(pr, 'it has a new commit');
+      return;
+    }
+    say(`${values['dry-run'] ? 'would run' : '$'} gh api ${args.join(' ')}`);
+    if (values['dry-run']) return;
+    try {
+      say(gh(...args, '--jq', '.message').trim());
+      return;
+    } catch (e) {
+      // gh has said why on stderr. Right after another merge GitHub answers "Base branch was
+      // modified. Review and try the merge again."; any other refusal stands.
+      if (!String(e).includes('Base branch was modified')) break;
+      await sleep(5000);
+    }
   }
+  leaveOut(pr, 'GitHub refused');
 }
 
 const prs = new Map<string, string>();
@@ -144,11 +162,4 @@ if (stale.length > 0 || prs.size > 1) {
   }
 }
 
-for (const [pr, sha] of prs) {
-  // Someone may have pushed, or the PR merged just before this one conflicts with it.
-  const pull = await readPull(pr);
-  const why = refusal(pull, RELEASE_REPO);
-  if (why !== undefined) leaveOut(pr, why);
-  else if (pull.sha !== sha) leaveOut(pr, 'it has a new commit');
-  else merge(pr, sha);
-}
+for (const [pr, sha] of prs) await merge(pr, sha);

@@ -88,6 +88,39 @@ impl ShipTrees {
         Ok(Some(start.stdout.trim().to_owned()))
     }
 
+    /// The commits (as `git log` takes them) of the merged `pr` that `base` took out and `branch`
+    /// has again: a new PR shows them once more. By Captain or by the task's agent, or neither: an
+    /// agent may merge the revert and leave it at that.
+    pub(super) async fn back_again(
+        &self,
+        repo: &Path,
+        branch: &str,
+        base: &str,
+        pr: &Pr,
+    ) -> Option<[String; 2]> {
+        let merge = &pr.merge_commit.as_ref()?.oid;
+        if matches!(self.taken_out(repo, base, pr).await, Ok(None)) {
+            return None;
+        }
+        // Doing the merged change once more changes nothing where it is. Where it was worked on
+        // since, that conflicts.
+        let before = format!("{merge}^1");
+        let full = format!("refs/heads/{branch}");
+        let once_more = self
+            .worktrees
+            .merged_commit(repo, &full, merge, Some(&before), "try")
+            .await
+            .ok()?;
+        if let Ok(same) = once_more {
+            let diff = ["diff", "--quiet", &full, &same, "--"];
+            let opts = self.worktrees.git_options(repo);
+            if Box::pin(git(repo, &diff, &opts)).await.code != 0 {
+                return None;
+            }
+        }
+        Some([pr.head_ref_oid.clone(), format!("^{before}")])
+    }
+
     /// Brings `base` into the branch of a task whose PR was merged, with all of the task's work
     /// kept when it was reverted there; `true` when it was.
     pub(super) async fn follow_merged(

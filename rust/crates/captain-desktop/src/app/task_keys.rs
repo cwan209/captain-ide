@@ -45,10 +45,10 @@ pub fn install(cx: &mut App) {
         KeyBinding::new(KEYS[2], LastTask, None),
         KeyBinding::new(KEYS[3], LastTaskBack, None),
     ]);
-    cx.on_action(|_: &TaskAbove, cx| beside(false, cx));
-    cx.on_action(|_: &TaskBelow, cx| beside(true, cx));
-    cx.on_action(|_: &LastTask, cx| last(false, cx));
-    cx.on_action(|_: &LastTaskBack, cx| last(true, cx));
+    nav::on_page_key(cx, |_: &TaskAbove, cx| beside(false, cx));
+    nav::on_page_key(cx, |_: &TaskBelow, cx| beside(true, cx));
+    nav::on_page_key(cx, |_: &LastTask, cx| last(false, cx));
+    nav::on_page_key(cx, |_: &LastTaskBack, cx| last(true, cx));
 }
 
 /// The sidebar on screen; a new one is made when the language changes.

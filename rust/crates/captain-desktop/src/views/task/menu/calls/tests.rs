@@ -1,6 +1,7 @@
 use serde_json::json;
 
 use super::*;
+use crate::store::model::Ask;
 use crate::views::task::fixtures::{get, tree, with_run};
 
 #[test]
@@ -113,6 +114,23 @@ fn archive_stops_runs_and_keeps_uncommitted_work() {
     let c = confirm(&d, get(&d, "t_1"), Item::Archive).unwrap_or_else(|| unreachable!());
     assert!(c.text.contains("没提交的改动也会留着"), "{}", c.text);
     assert!(!Item::Archive.destructive());
+}
+
+#[test]
+fn archive_says_that_open_questions_are_closed() {
+    let mut d = tree();
+    let ask = |task: &str, author: &str| Ask {
+        task_id: Some(task.into()),
+        kind: "question".into(),
+        author: author.into(),
+        state: "open".into(),
+        ..Ask::default()
+    };
+    d.loose_asks = vec![ask("t_3", "worker"), ask("t_3", "system")];
+    let says = |d: &Data, id: &str| confirm(d, get(d, id), Item::Archive).unwrap().text;
+    assert!(says(&d, "t_1").contains("还没回答的 1 个问题会关掉"));
+    d.loose_asks.remove(0);
+    assert!(!says(&d, "t_1").contains("问题"), "a card of Captain's own");
 }
 
 #[test]

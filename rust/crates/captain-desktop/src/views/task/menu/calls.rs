@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 
-use super::{Item, live_run, subtree, subtree_live_runs};
+use super::{Item, led, live_run, subtree, subtree_live_runs};
 use crate::store::model::{Data, Node};
 use crate::ui::menu::Menu as UiMenu;
 use crate::{t, tf};
@@ -152,9 +152,12 @@ pub fn confirm(d: &Data, n: &Node, item: Item) -> Option<Confirm> {
         ),
         Item::Archive => ask(
             tf!(
-                "归档{what}{stops}？以后能从归档页恢复，没提交的改动也会留着。",
-                "Archive {what}{stops}? You can restore it from the Archive page; uncommitted changes are kept too."
-            ),
+                "归档{what}{stops}？以后能从归档页恢复，没提交的改动也会留着。{}",
+                "Archive {what}{stops}? You can restore it from the Archive page; uncommitted changes are kept too. {}",
+                unanswered(d, n)
+            )
+            .trim_end()
+            .to_owned(),
             t!("归档", "Archive"),
         ),
         Item::Delete => Some(Confirm {
@@ -174,6 +177,24 @@ pub fn confirm(d: &Data, n: &Node, item: Item) -> Option<Confirm> {
         }),
         _ => None,
     }
+}
+
+/// Archiving closes the questions the person has not answered, and restoring does not bring them
+/// back (exploratory test 12/23). What Captain itself put on a card is no question.
+fn unanswered(d: &Data, n: &Node) -> String {
+    let going = subtree(d, &n.id);
+    let asked = d
+        .all_asks()
+        .filter(|a| a.kind == "question" && a.author != "system")
+        .filter(|a| going.iter().any(|x| a.task_id.as_ref() == Some(&x.id)))
+        .count();
+    if asked == 0 {
+        return String::new();
+    }
+    tf!(
+        "还没回答的 {asked} 个问题会关掉，恢复后不回来。",
+        "Questions still open ({asked}) are closed and do not come back."
+    )
 }
 
 /// A finished subtask's changes are in its parent's branch already (V7). Whether these are is only
@@ -250,9 +271,13 @@ pub fn action(d: &Data, n: &Node, item: Item) -> Action {
         )
     };
     match item {
+        // A paused tree goes on as a whole: the scheduler brings back its leader and its workers.
+        Item::Start if n.intent == "blocked" && led(d, n) => {
+            intent("todo", t!("接着做", "goes on"))
+        }
         Item::Start => Action::Calls(vec![Call::new(
             "run.start",
-            json!({"taskId": n.id}),
+            start_params(d, n),
             tf!("已启动「{t}」", "Started “{t}”"),
         )]),
         Item::Stop => live_run(d, n).map_or(Action::Nothing, |r| {
@@ -304,6 +329,15 @@ pub fn action(d: &Data, n: &Node, item: Item) -> Action {
             );
             Action::Calls(calls)
         }
+    }
+}
+
+/// `run.start` for the agent that belongs on `n`.
+pub(crate) fn start_params(d: &Data, n: &Node) -> Value {
+    if led(d, n) {
+        json!({"taskId": n.id, "role": "leader"})
+    } else {
+        json!({"taskId": n.id})
     }
 }
 

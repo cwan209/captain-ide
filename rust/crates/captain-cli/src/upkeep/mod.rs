@@ -115,6 +115,9 @@ pub fn daemon_verb(verb: &str, ctx: &mut Ctx<'_>, g: &GlobalOpts) -> Result<i32,
         }
         return Ok(0);
     }
+    if verb == "check" {
+        return install_check(&l.home, &ctx.env);
+    }
     if verb == "stop"
         && let Some(code) = stop_foreground(&l.home, ctx)?
     {
@@ -278,6 +281,23 @@ pub fn daemon_verb(verb: &str, ctx: &mut Ctx<'_>, g: &GlobalOpts) -> Result<i32,
         }
         _ => Err(usage(format!("unknown daemon command {verb}")).with_hint(DAEMON_USAGE)),
     }
+}
+
+/// `capi daemon check`: install.sh asks the new build before it changes anything, so it is in no
+/// usage text. An install refused only at its end had already taken over `capi` and Captain.app.
+fn install_check(home: &std::path::Path, env: &Env) -> Result<i32, CaptainError> {
+    if let Some(c) = checks::home_length_check(home, cfg!(target_os = "macos")) {
+        let e = CaptainError::new(ErrorCode::Validation, c.summary);
+        return Err(e.with_hint(c.fix.unwrap_or_default()));
+    }
+    if cfg!(target_os = "macos") {
+        let label = launchd::label_for(home);
+        let target = format!("gui/{}/{label}", current_uid());
+        if let Some(other) = other_home_of(home, &target, &launchd::plist_path(env, &label)) {
+            return Err(job::refuse(&label, &other));
+        }
+    }
+    Ok(0)
 }
 
 const NO_WORKSPACE: &str = "no workspace is set, so Captain finds no repositories. Set it with: CAPTAIN_WORKSPACE=<a repository, or the folder they are in> capi daemon install";

@@ -71,3 +71,47 @@ async fn the_persons_answer_lets_an_agent_go_on() {
         may(false).unwrap_err();
     }
 }
+
+/// A leader's plan of nine subtasks was refused at the ninth (12/23): a plan only the person can
+/// approve has no limit, and what they approved does not count against its leader afterwards.
+#[tokio::test]
+async fn a_plan_has_no_limit_and_its_approval_starts_the_count() {
+    let rt = testkit::runtime();
+    let store = testkit::store(&rt);
+    let limits = Limiter::new(AgentLimits::default(), rt.clock.clone());
+    let me = agent("run:r_1", Role::Leader);
+    let new = |actor: &str, parent: Option<&str>| {
+        let p = serde_json::from_value(
+            json!({"title": "t", "phase": "draft", "parentId": parent, "brief": "b", "acceptance": "a"}),
+        );
+        store
+            .command_as(actor, |c, ctx| c.task_create(ctx, &p.unwrap()))
+            .unwrap()
+            .task
+    };
+    let root = new("user", None);
+    let part = new("run:r_1", Some(&root.id));
+    for _ in 0..11 {
+        limits
+            .create_task(&me, Some(&part.id), &store, true)
+            .unwrap();
+        new("run:r_1", Some(&part.id));
+    }
+
+    rt.clock.advance(1000);
+    let p = serde_json::from_value(json!({"id": root.id, "expectVersion": root.version}));
+    store
+        .command_as("user", |c, ctx| c.plan_approve(ctx, &p.unwrap()))
+        .unwrap();
+    rt.clock.advance(1000);
+
+    // A draft in an approved tree is one its leader may approve itself, so it counts.
+    for _ in 0..8 {
+        limits
+            .create_task(&me, Some(&part.id), &store, true)
+            .unwrap();
+        new("run:r_1", Some(&part.id));
+    }
+    let refused = limits.create_task(&me, Some(&part.id), &store, true);
+    assert!(refused.unwrap_err().body.message.contains("8 tasks"));
+}

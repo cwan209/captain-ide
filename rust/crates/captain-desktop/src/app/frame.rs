@@ -3,13 +3,15 @@
 //! going back does not rebuild them (a task page keeps its terminals); the oldest go first.
 //! The edge between sidebar and page drags to resize the sidebar; the width is kept.
 
+use std::time::Duration;
+
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyView, App, ClickEvent, Div, Entity, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, SharedString, Subscription, TestSupportExt as _, Window, div, px,
-    rems,
+    MouseMoveEvent, MouseUpEvent, SharedString, Subscription, Task, TestSupportExt as _, Window,
+    div, px, rems,
 };
 
 use super::nav::{self, Nav};
@@ -29,6 +31,8 @@ use crate::{t, tf};
 
 /// Page views kept alive for back/forward.
 const KEEP: usize = 8;
+/// "3 min ago" is only right for a minute, and an app nobody touches draws nothing by itself.
+const MINUTE: Duration = Duration::from_secs(60);
 
 #[allow(missing_debug_implementations)] // holds views, which are not Debug
 pub struct Frame {
@@ -51,6 +55,7 @@ pub struct Frame {
     resizing: bool,
     safe_mode: Entity<SafeMode>,
     _subs: Vec<Subscription>,
+    _minutes: Task<()>,
 }
 
 impl Frame {
@@ -97,6 +102,14 @@ impl Frame {
             resizing: false,
             safe_mode: cx.new(|_| SafeMode::default()),
             _subs: subs,
+            _minutes: cx.spawn_in(window, async move |_, cx| {
+                loop {
+                    cx.background_executor().timer(MINUTE).await;
+                    if cx.update(|window, _| window.refresh()).is_err() {
+                        return;
+                    }
+                }
+            }),
         };
         this.show(window, cx);
         this
@@ -187,8 +200,13 @@ impl Frame {
             };
         }
         let waiting = held::waiting(data, cx);
-        let offline =
-            (!data.connected).then(|| crate::store::notice::offline(data.error.as_deref()));
+        let offline = if !data.connected {
+            Some(crate::store::notice::offline(data.error.as_deref()))
+        } else if self.store.read(cx).silent() {
+            Some(crate::store::notice::silent())
+        } else {
+            None
+        };
         let mut bar = h_flex().id("title-bar").size_full().pr_3().gap_2();
         bar = bar.child(path(crumbs, cx));
         if let Some((note, detail)) = offline {
