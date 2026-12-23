@@ -327,6 +327,8 @@ fn rust_only_migrations_add_only_their_tables() {
             "wiki_fts_update",
             "wiki_pages",
             "wiki_pages_updated",
+            // v24
+            "events_type",
         ]
         .map(String::from),
     );

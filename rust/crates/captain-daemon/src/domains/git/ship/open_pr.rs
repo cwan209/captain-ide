@@ -123,7 +123,9 @@ impl ShipTrees {
             url
         } else {
             let text = self.pr_text(task, repo_p, &branch, &on).await?;
-            let body = format!("{stack}{}", p.body.as_ref().unwrap_or(&text.body));
+            let hook = self.skipped_hook(repo_p).await;
+            let body = p.body.as_ref().unwrap_or(&text.body);
+            let body = format!("{stack}{body}{}", hook.in_pr());
             let new = NewPr {
                 branch: &branch,
                 base,

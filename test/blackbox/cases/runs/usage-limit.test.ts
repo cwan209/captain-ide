@@ -111,5 +111,35 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       await until('done', async () => (await node(w, root.id)).intent === 'done', 80_000);
       expect(await openAsks(w)).toEqual([]);
     });
+
+    // 12/23: there are limits of a single model. Each word to a Captain on another one closed the
+    // card and sent every agent into the limit again, for a new card.
+    test('a turn of Captain has one agent try, and the card stays', async () => {
+      const w = await world({
+        agents: { worker: 'at-limit-always', leader: 'idle', captain: 'captain' },
+        env: { CAPTAIN_TEST_LIMIT_MS: '600000', CAPTAIN_SCHEDULER: '1' },
+      });
+      await w.capJson`captain send ${'hello'}`;
+      const { root } = await approvedTree(w, ['A', 'B']);
+      await approve(w, root);
+      await until('both at the limit', async () => {
+        const all = await runs(w);
+        return all.length === 2 && all.every((r) => r.state === 'errored');
+      });
+      // Captain's turns about the news of the tree.
+      await sleep(4000);
+      const [card] = await openAsks(w);
+      const tries = () =>
+        w
+          .agentLog()
+          .filter((e) => e.t === 'input' && String(e['text']).includes('limit was reached')).length;
+      const before = tries();
+      await w.capJson`captain send ${'hello again'}`;
+      await until('a try', () => Promise.resolve(tries() > before));
+      await sleep(3000);
+      expect(tries()).toBe(before + 1);
+      expect((await openAsks(w)).map((a) => a.id)).toEqual([card?.id]);
+      expect((await w.capJson<{ items: Ask[] }>`ask list`).items).toHaveLength(1);
+    });
   },
 );

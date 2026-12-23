@@ -31,7 +31,7 @@ describe.skipIf(!realDaemonAvailable())('runs: close and reopen', () => {
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 
-  test('kill -9 of the daemon mid-run → restart → run interrupted with an ask, task intact', async () => {
+  test('kill -9 of the daemon mid-run → restart → run interrupted and resumed, no card, task intact', async () => {
     const w = await world({ agents: { worker: 'slow-task' } });
     const { task } = await w.capJson<{ task: Task }>`task new ${'Add login page'}`;
     const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
@@ -43,7 +43,7 @@ describe.skipIf(!realDaemonAvailable())('runs: close and reopen', () => {
     const after = await w.capJson<{ run: Run }>`run get ${run.id}`;
     expect(after.run.state).toBe('interrupted');
     const asks = await w.capJson<{ items: Ask[] }>`ask list`;
-    expect(asks.items.some((a) => a.kind === 'interrupted' && a.taskId === task.id)).toBe(true);
+    expect(asks.items).toEqual([]);
     const t = await w.capJson<{ task: Task }>`task get ${task.id}`;
     expect(t.task.title).toBe('Add login page');
     expect((await checkInvariants(w)).violations).toEqual([]);

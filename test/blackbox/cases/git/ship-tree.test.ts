@@ -1,9 +1,11 @@
 // #105 (Luke 12/17: "open it automatically"): a top-level task whose tree passed verification is
 // pushed to origin as captain/<task> and opened as a draft PR; its Links show the PR.
 import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -54,6 +56,29 @@ describe.skipIf(!realDaemonAvailable())('finished tree → draft PR', { timeout:
     expect(creates[0]).toContain(`work on ${task.id}`);
     expect(creates[0]).not.toContain('Add greeting');
     expect(creates[0]?.at(-2)).toMatch(/^## What changed\n/);
+  });
+
+  // Exploratory MR4 (12/23): Captain's own git runs no hooks, on purpose, and nobody was told.
+  test.skipIf(IMPL !== 'rust')('says once that the pre-push hook did not run', async () => {
+    const w = await world({
+      github: { viewer: 'luke' },
+      agents: { worker: 'commit-task', verifier: 'verify-pass' },
+      env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1' },
+    });
+    const ran = join(w.home, 'hook-ran');
+    const hooks = join(w.repo, '.git', 'hooks');
+    mkdirSync(hooks, { recursive: true });
+    writeFileSync(join(hooks, 'pre-push'), `#!/bin/sh\ntouch '${ran}'\n`, { mode: 0o755 });
+    const task = await finish(w);
+    await until('the PR to be noted', async () =>
+      (await notes(w, task.id)).some((t) => t.includes('opened by Captain, draft')),
+    );
+    expect(existsSync(ran)).toBe(false);
+    const said = (await notes(w, task.id)).filter((t) => t.includes('pre-push hook did not run'));
+    expect(said).toHaveLength(1);
+    const create = (w.github?.calls() ?? []).find((a) => a[0] === 'pr' && a[1] === 'create');
+    expect(create?.join('\n')).toContain("without the repository's `pre-push` hook");
+    expect((await w.capJson<{ items: Ask[] }>`ask list`).items).toEqual([]);
   });
 
   test('an origin on this disk that gh cannot open a PR for: pushed and noted, nobody asked', async () => {

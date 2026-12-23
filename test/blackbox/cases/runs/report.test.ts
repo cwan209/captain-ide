@@ -60,6 +60,27 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       expect((await w.cap`task result ${kid.id}`).stdout.trim()).toBe('Built it.');
     });
 
+    test('a check that is faster than the agent’s last words does not cost the person the answer', async () => {
+      const w = await world({
+        agents: { worker: 'answers-late', verifier: 'verify-pass' },
+        env: { CAPTAIN_AUTO_VERIFY: '1' },
+      });
+      const { task } = await w.capJson<{
+        task: Task;
+      }>`task new ${'Tyre pressure in winter?'} --acceptance ${'it is answered'}`;
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      const state = async () => (await w.capJson<{ run: Run }>`run get ${run.id}`).run.state;
+      await until('the task to be done', async () => {
+        const got = await w.capJson<{ task: Task }>`task get ${task.id}`;
+        return got.task.intent === 'done';
+      });
+      // The case is about a check that wins the race.
+      expect(await state()).toBe('working');
+      await until('the worker to be stopped', async () => (await state()) === 'exited');
+      const { reply } = await w.capJson<TaskResult>`task result ${task.id}`;
+      expect(reply?.text).toBe('Pump them up to 2.5 bar.');
+    });
+
     test("a parent's report holds its child's run: model turns, tool calls, tokens, hints", async () => {
       const w = await world({ agents: { worker: 'report-work' } });
       const { task: root } = await w.capJson<{ task: Task }>`task new ${'Ship the build'}`;

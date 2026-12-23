@@ -60,10 +60,16 @@ impl Tray {
         self.cards.read(cx).shows(cx)
     }
 
-    /// It was put on the screen; the number keys are its own now.
-    pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// It was put on the screen. By itself, it leaves the keyboard where it is.
+    pub fn open(&mut self, cx: &mut Context<Self>) {
         self.opened += 1;
         self.cards.update(cx, |cards, _| cards.keep_in_view());
+        cx.notify();
+    }
+
+    /// The person asked for it: the number keys are its own now.
+    pub fn turn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cards.update(cx, |cards, cx| cards.turn(cx));
         window.focus(&self.focus_handle(cx), cx);
         cx.notify();
     }
@@ -87,9 +93,9 @@ impl Render for Tray {
         let label = tf!("等你处理 · {waiting}", "Needs you · {waiting}");
         let over = window.viewport_size().width < px(NARROW);
         // Said only while it is true: a number typed in a box or a terminal is not an answer.
-        let keys = waiting > 0
-            && self.focus_handle(cx).is_focused(window)
-            && !self.cards.read(cx).writing(cx);
+        let cards = self.cards.read(cx);
+        let all = cards.cards(cx);
+        let keys = cards.live(&all, cards.open_at(&all), window, cx);
         let head = h_flex()
             .flex_none()
             .h(rems(52. / 16.))

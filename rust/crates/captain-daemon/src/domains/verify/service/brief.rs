@@ -132,7 +132,7 @@ impl Verify {
             // Mac mini 12/17: a verifier judged a sentence of the brief ("exactly once") as a
             // criterion and returned partial four times. 12/22 (Y16): another one ("write one file,
             // then the next") came back as [unchecked] in 4 of 7 tasks, each a card for the person.
-            "Count the acceptance criteria: only the items the task lists as its acceptance criteria (under \"Done when\"), plus what the person asked for in their own words where this brief quotes them. The rest of the brief is context: it tells you what the criteria and the goal mean. An instruction in it (do one part before the next, use this tool, keep it short) is not a criterion: it gets no line, no place in the count, no [fail] and no [unchecked], and not being able to tell whether the worker followed it is no reason for partial. When you see that the worker went against one, note it under Details. For each criterion, decide from what you read whether it holds, then run the command below exactly once.",
+            findings::WHAT_COUNTS,
             count.as_deref().unwrap_or_default(),
             "`capi verdict record --result <pass|partial|fail> --passed <criteria met> --total <criteria> --summary '<summary>'`",
             findings::SHAPE,

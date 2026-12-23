@@ -199,3 +199,43 @@ fn a_page_points_at_the_card_of_one_version_of_an_eval(cx: &mut TestAppContext) 
     assert_eq!(label(&app, cx, "ask-a_v2-body"), "用哪个端口？");
     assert!(!shows(&app, cx, "ask-a_v1-body"));
 }
+
+/// On Home a number in a sentence answered the open card, and an answer cannot be taken back
+/// (walk-through 12/23).
+#[gpui_kit::test]
+fn what_is_typed_on_home_goes_to_captain_and_answers_no_card(cx: &mut TestAppContext) {
+    let app = open(cx, support::sample());
+    assert!(shows(&app, cx, "tray"), "opened by itself");
+    let press = |cx: &mut TestAppContext, key: &str| {
+        app.window(cx, |w, cx| w.press(key, cx));
+        wait(cx, 600);
+    };
+    press(cx, "1");
+    assert_eq!(answers(&app, cx), 0);
+    // Coming back to Home is no different.
+    app.go(cx, Route::Settings);
+    app.go(cx, Route::Home);
+    press(cx, "1");
+    assert_eq!(answers(&app, cx), 0);
+    assert_eq!(label(&app, cx, "needs-you"), "等你处理 1");
+    // Clicking the open card turns to it: its text, not its heading, which would close it.
+    app.window(cx, |w, cx| w.click("ask-a_1-body", cx));
+    press(cx, "1");
+    assert_eq!(answers(&app, cx), 1);
+}
+
+/// The open card was answered elsewhere, or the last one was answered and a new one came: the card
+/// that opens in its place is not the one the person turned to.
+#[gpui_kit::test]
+fn a_card_that_opened_by_itself_waits_to_be_turned_to(cx: &mut TestAppContext) {
+    let app = open(cx, quiet());
+    app.window(cx, |w, cx| w.click("needs-you", cx));
+    app.set_data(cx, support::sample());
+    wait(cx, 600);
+    app.window(cx, |w, cx| w.press("1", cx));
+    assert_eq!(answers(&app, cx), 0);
+    // `]` turns to it, and does not go past it.
+    app.window(cx, |w, cx| w.press("]", cx));
+    app.window(cx, |w, cx| w.press("1", cx));
+    assert_eq!(answers(&app, cx), 1);
+}

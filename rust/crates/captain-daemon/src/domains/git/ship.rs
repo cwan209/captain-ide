@@ -45,6 +45,7 @@ mod pr_text;
 mod pr_text_tests;
 mod retry;
 mod rewritten;
+mod skipped_hook;
 mod stack;
 mod submodules;
 mod theirs;
@@ -292,7 +293,8 @@ impl ShipTrees {
             Past::Needs(None) => {}
         }
         let text = self.pr_text(task, repo_p, branch, base).await?;
-        let body = format!("{}{}", base.note(), text.body);
+        let hook = self.skipped_hook(repo_p).await;
+        let body = format!("{}{}{}", base.note(), text.body, hook.in_pr());
         let new = NewPr {
             branch,
             base: &base.branch,
@@ -336,7 +338,10 @@ impl ShipTrees {
         let draft = if new.draft { ", draft" } else { "" };
         self.note(
             &task.id,
-            format!("PR attached (opened by Captain{draft}): {url}"),
+            format!(
+                "PR attached (opened by Captain{draft}): {url}{}",
+                hook.in_history()
+            ),
         )?;
         record_pr(&self.store, &task.id, &url);
         tracing::info!(task = task.id, url, "finished tree shipped");

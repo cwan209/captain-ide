@@ -94,7 +94,6 @@ impl TreeView {
     fn under_title(item: &Item, look: &Look, cx: &Context<Self>) -> impl IntoElement + use<> {
         let s = look.scale;
         let tone = match item.status {
-            _ if item.needs_inside => Tone::NeedsYou,
             Status::NeedsYou => Tone::NeedsYou,
             Status::Failed => Tone::Caution,
             _ => Tone::Muted,
@@ -197,7 +196,6 @@ fn mark(item: &Item, look: &Look) -> StatusMark {
 fn edge(item: &Item) -> (Tone, f32) {
     match item.status.tone() {
         tone @ (Tone::NeedsYou | Tone::Caution) => (tone, 1.),
-        _ if item.needs_inside => (Tone::NeedsYou, 1.),
         Tone::Running => (Tone::Running, 0.6),
         Tone::Success => (Tone::Success, 0.5),
         _ => (Tone::Border, 1.),
@@ -206,7 +204,7 @@ fn edge(item: &Item) -> (Tone, f32) {
 
 /// `进行中 · 3/7 · opus · $1.20`; what waits for the person says so first.
 fn standing(item: &Item) -> String {
-    if item.needs_inside && item.status != Status::NeedsYou {
+    if item.needs_inside {
         return t!("里面有事等你", "Something inside needs you").into();
     }
     let mut parts = vec![item.status.label().to_owned()];

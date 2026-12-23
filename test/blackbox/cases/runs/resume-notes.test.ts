@@ -1,6 +1,5 @@
-// Luke's install 12/21 (#677): a "重启后接着跑了" note (the step in progress may not have finished)
-// was filed at every restart and never closed: five open, two for the same task. A note closes once
-// the resumed run ends a turn, and a later restart replaces the earlier note.
+// Luke's install 12/21 (#677): a "重启后接着跑了" card (the step in progress may not have finished)
+// was filed at every restart, with nothing to do on it. The agent is told instead (12/23).
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
@@ -21,10 +20,10 @@ async function until(what: string, fn: () => Promise<boolean>, ms = 60_000): Pro
 }
 
 describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
-  'notes about a run resumed mid-step',
+  'a run resumed mid-step',
   { timeout: 120_000 },
   () => {
-    test('one per run, closed once the resumed run carries on', async () => {
+    test('no card, also not after two restarts, and the run carries on', async () => {
       const w = await world({ agents: { worker: 'busy-long' } });
       const { task } = await w.capJson<{ task: Task }>`task new ${'Mid-step'}`;
       const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
@@ -33,20 +32,18 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
         return text.includes('Working on it');
       });
 
-      // Two restarts while it works: the second note replaces the first.
       await w.daemon.stop();
       await w.daemon.start();
       await w.daemon.stop();
       await w.daemon.start();
-      const notes = (await openAsks(w)).filter((a) => a.kind === 'interrupted');
-      expect(notes).toHaveLength(1);
+      expect(await openAsks(w)).toEqual([]);
 
       const last = (await runs(w)).find(
         (r) => r.resumedFrom !== null && !['interrupted', 'exited', 'killed'].includes(r.state),
       );
       expect(last).toBeDefined();
       await w.capJson`wait --any ${last?.id ?? ''}:idle --timeout 60s`;
-      await until('the note closed', async () => (await openAsks(w)).length === 0);
+      expect((await openAsks(w)).filter((a) => a.kind === 'interrupted')).toEqual([]);
     });
 
     test('what the interrupted run was blocked on closes with it (#678)', async () => {

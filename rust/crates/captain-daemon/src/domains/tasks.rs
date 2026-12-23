@@ -776,7 +776,7 @@ impl Domain for Tasks {
 }
 
 mod archive;
-mod decided;
+pub(crate) mod decided;
 pub mod inherit;
 pub mod input;
 mod moves;

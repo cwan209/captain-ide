@@ -15,7 +15,7 @@ pub struct Item {
     /// Index of the task it is a part of; parents come first. None only for the main task.
     pub parent: Option<usize>,
     pub status: Status,
-    /// Something under it waits for the person while it is shut, so the card has to say so.
+    /// It is something under it that waits for the person, not the task itself.
     pub needs_inside: bool,
     /// How many of its own subtasks are done, and of how many.
     pub progress: Option<(u32, u32)>,
@@ -36,7 +36,6 @@ pub fn items<S: std::hash::BuildHasher>(
     opened: &HashSet<String, S>,
 ) -> Vec<Item> {
     let kids = kids(data);
-    let waiting = waiting(data);
     let rollup = Rollup::new(data);
     let mut out: Vec<Item> = Vec::new();
     let mut placed: HashSet<&str> = HashSet::new();
@@ -50,12 +49,13 @@ pub fn items<S: std::hash::BuildHasher>(
         let under = kids.get(n.id.as_str()).map_or(&[][..], Vec::as_slice);
         let open = parent.is_some() && !under.is_empty() && opened.contains(&n.id);
         let here = out.len();
+        let status = rollup.status(data, n);
         out.push(Item {
             id: n.id.clone(),
             title: n.title.clone(),
             parent,
-            status: rollup.under_way(data, n),
-            needs_inside: parent.is_some() && !open && waiting.contains(n.id.as_str()),
+            status,
+            needs_inside: status == Status::NeedsYou && Status::of(data, n) != status,
             progress: done_of(data, n),
             kids: u32::try_from(under.len()).unwrap_or(u32::MAX),
             open,
@@ -76,22 +76,6 @@ fn kids(data: &Data) -> HashMap<&str, Vec<&Node>> {
         }
     }
     kids
-}
-
-/// Every task above one that waits for the person.
-fn waiting(data: &Data) -> HashSet<&str> {
-    let above = parents(data);
-    let mut out = HashSet::new();
-    for a in data.asks() {
-        let mut at = a.task_id.as_deref().and_then(|t| above.get(t));
-        while let Some(p) = at {
-            if !out.insert(*p) {
-                break;
-            }
-            at = above.get(p);
-        }
-    }
-    out
 }
 
 fn parents(data: &Data) -> HashMap<&str, &str> {

@@ -125,3 +125,34 @@ async fn a_branch_rewritten_on_origin_is_the_persons_to_decide() {
 async fn a_rewrite_is_noticed_when_it_was_fetched_already() {
     rewritten_branch(true).await;
 }
+
+/// Black-box run, 12/23: called "somebody's commits", and merged back in.
+#[tokio::test]
+async fn what_the_agent_took_out_of_its_own_pushed_commit_stays_out() {
+    let r = reviewed().await;
+    sh_git(&r.dir, &["reset", "-q", "--soft", "main"]);
+    sh_git(&r.dir, &["rm", "-q", "-f", "a.txt"]);
+    sh_git(&r.dir, &["commit", "-q", "-m", "without a.txt"]);
+    assert!(r.push().await);
+    let files = ["ls-tree", "--name-only", &r.branch];
+    let on_origin = sh_git(&r.s.home.join("origin.git"), &files);
+    assert!(on_origin.contains("b.txt"), "{on_origin}");
+    assert!(!on_origin.contains("a.txt"), "{on_origin}");
+    assert_eq!(sh_git(&r.dir, &["status", "--porcelain"]), "");
+    let said = logged(&r.s.st, &r.t.id).unwrap().join("\n");
+    assert!(!said.contains("Somebody"), "{said}");
+}
+
+#[tokio::test]
+async fn a_reviewers_commit_on_top_of_a_rewritten_one_still_comes_in() {
+    let r = reviewed().await;
+    commit_file(&r.reviewer, "review.txt", "theirs\n");
+    sh_git(&r.reviewer, &["push", "-q"]);
+    std::fs::write(r.dir.join("a.txt"), "amended\n").unwrap();
+    sh_git(&r.dir, &["add", "-A"]);
+    sh_git(&r.dir, &["reset", "-q", "--soft", "main"]);
+    sh_git(&r.dir, &["commit", "-q", "-m", "all in one"]);
+    assert!(r.push().await, "{:?}", r.s.asks());
+    assert_eq!(r.origin_has("review.txt"), "theirs");
+    assert_eq!(r.origin_has("a.txt"), "amended");
+}

@@ -25,7 +25,8 @@ pub struct StillShips {
 
 impl Worktrees {
     /// `None` when nothing of `task_id` is in its parent's branch, or all of it is on the default
-    /// branch already.
+    /// branch already. Also when git cannot tell (the repository was moved, the parent's branch is
+    /// gone): it is a remark, and must not keep the task from being cancelled or deleted.
     pub async fn still_ships(&self, task_id: &str) -> Result<Option<StillShips>, CaptainError> {
         let task = self.task(task_id)?;
         let Some(parent) = &task.parent_id else {
@@ -58,7 +59,6 @@ impl Worktrees {
             &tip,
             &not_landed,
         ];
-        let log = self.g(repo, &args).await?;
         let taken_out = [
             "log",
             "--format=%b",
@@ -66,7 +66,13 @@ impl Worktrees {
             &tip,
             &not_landed,
         ];
-        let taken_out = self.g(repo, &taken_out).await?;
+        let (log, taken_out) = match (self.g(repo, &args).await, self.g(repo, &taken_out).await) {
+            (Ok(l), Ok(t)) => (l, t),
+            (Err(e), _) | (_, Err(e)) => {
+                tracing::warn!(task = task_id, error = %e, "cannot tell whether its changes ship anyway");
+                return Ok(None);
+            }
+        };
         let merges: Vec<&str> = log
             .lines()
             .filter_map(|l| l.split_once(' '))

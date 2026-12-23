@@ -30,7 +30,7 @@ describe.skipIf(!realDaemonAvailable())('runs: recovery after a daemon crash', (
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 
-  test('a working run is resumed too, with an interrupted ask', async () => {
+  test('a working run is resumed too: noted on the task, no card for the person', async () => {
     const w = await world({ agents: { worker: 'slow-task' } });
     const { task } = await w.capJson<{ task: Task }>`task new ${'Mid-step'}`;
     const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
@@ -41,8 +41,10 @@ describe.skipIf(!realDaemonAvailable())('runs: recovery after a daemon crash', (
 
     const next = (await runs(w)).find((r) => r.resumedFrom === run.id);
     expect(next).toBeDefined();
-    const asks = (await w.capJson<{ items: Ask[] }>`ask list`).items;
-    expect(asks).toMatchObject([{ kind: 'interrupted', runId: run.id }]);
+    // The agent is told to check its step; the person had nothing to do on the card (12/23).
+    expect((await w.capJson<{ items: Ask[] }>`ask list`).items).toEqual([]);
+    const { items } = await w.capJson<{ items: { text: string }[] }>`task history ${task.id}`;
+    expect(items.some((i) => i.text.includes(`went on as ${next?.id ?? ''}`))).toBe(true);
     await w.capJson`wait --any ${next?.id ?? ''}:idle --timeout 60s`;
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
