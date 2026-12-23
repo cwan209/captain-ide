@@ -41,6 +41,8 @@ pub mod links_view;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod page;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod prs_view;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod repo_view;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod run;
