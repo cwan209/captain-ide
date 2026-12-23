@@ -157,6 +157,9 @@ fn an_input_method_at_work_keeps_its_keys(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_pull_request_opened_meanwhile_is_known(cx: &mut TestAppContext) {
     let app = open(cx, false);
+    // The open tray reads the list too, for the pull requests that wait for a review.
+    app.window(cx, |w, cx| w.click("tray-close", cx));
+    app.window(cx, |w, cx| w.click("captain-input", cx));
     let tell = |cx: &mut TestAppContext, event: serde_json::Value| {
         let mut data = cx.update(|cx| app.store.read(cx).data().clone());
         Dirty::default().note(&event, &mut data);
@@ -165,7 +168,8 @@ fn a_pull_request_opened_meanwhile_is_known(cx: &mut TestAppContext) {
     };
     let reads = |cx: &mut TestAppContext| {
         let calls = app.calls(cx);
-        calls.iter().filter(|c| c.method == "artifact.list").count()
+        let all = calls.iter().filter(|c| c.method == "artifact.list").count();
+        all - 1 // the tray's, before it was closed
     };
     tell(
         cx,
