@@ -10,6 +10,12 @@ use crate::args::{GlobalOpts, usage};
 pub const USAGE: &str = crate::upkeep::DAEMON_USAGE;
 
 pub fn run(args: &[String], ctx: &mut Ctx<'_>, g: &GlobalOpts) -> Result<i32, CaptainError> {
+    // It was taken and passed over: `capi daemon stop --dry-run` stopped Captain.
+    if g.dry_run {
+        return Err(usage(
+            "capi daemon has no dry run; run it without --dry-run",
+        ));
+    }
     match args.first().map(String::as_str) {
         Some("run") => captain_daemon::run_foreground(captain_daemon::DaemonConfig::from_env()?),
         Some(

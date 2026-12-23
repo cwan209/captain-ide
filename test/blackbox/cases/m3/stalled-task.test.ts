@@ -1,6 +1,6 @@
 // A task must not stand still in silence (health review 12/22, exploratory D4): when nothing works
 // on it, checks it or waits for it and no card says so, the daemon files one. Rust only.
-import { writeFileSync } from 'node:fs';
+import { renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -94,6 +94,30 @@ describe.skipIf(!realDaemonAvailable())('a task that stands still', { timeout: 1
     await until('done', async () => (await node(w, id)).intent === 'done', 60_000);
     expect(await openAsks(w)).toEqual([]);
     expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
+  // Exploratory test 12/23: the same card came back without a word of what went wrong.
+  test('its worker cannot go on: the next card says why, and works once that is settled', async () => {
+    const w = await start();
+    const id = await startedTask(w);
+    const [run] = await workers(w, id);
+    await crash(w, id);
+    const goOn = async (says: RegExp) => {
+      const card = async () => (await openAsks(w)).find((a) => says.test(a.body));
+      await until('a card', async () => (await card()) !== undefined);
+      await w.capJson`ask answer ${(await card())?.id ?? ''} --text ${'Go on'}`;
+    };
+    const git = join(w.repo, '.git');
+    rmSync(run?.cwd ?? '', { recursive: true });
+    renameSync(git, `${git}-away`);
+    await goOn(/ended without handing it over\. Let it go on/);
+    await until('the reason', async () =>
+      (await openAsks(w)).some((a) => a.body.includes(' It could not go on: ')),
+    );
+    renameSync(`${git}-away`, git);
+    await goOn(/ It could not go on: .+ Let it go on/);
+    await until('the worker to work', () => working(w, id));
+    expect(await openAsks(w)).toEqual([]);
   });
 
   test('paused, or stopped by the person: no card', async () => {

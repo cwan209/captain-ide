@@ -36,10 +36,10 @@ pub(super) async fn half_way(repo: &Path, opts: &GitOptions) -> Option<String> {
     Some(match (found, files.is_empty()) {
         (None, true) => return None,
         (Some((_, what, abort)), true) => format!(
-            "{at} is in the middle of {what} that is not finished. Finish it, or give it up with `{git} {abort}`"
+            "{at} is in the middle of {what} that is not finished. Finish it, or give it up with `{git} {abort}`, which drops what you solved so far"
         ),
         (Some((_, what, abort)), false) => format!(
-            "{at} is in the middle of {what} with conflicts in: {}. Solve them and finish it (do not commit the conflict markers), or give it up with `{git} {abort}`",
+            "{at} is in the middle of {what} with conflicts in: {}. Solve them and finish it (do not commit the conflict markers), or give it up with `{git} {abort}`, which drops what you solved so far",
             files.join(", ")
         ),
         // A `git stash pop`, which leaves nothing but the files.
