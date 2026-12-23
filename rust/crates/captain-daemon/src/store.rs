@@ -16,6 +16,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 use crate::domain::Call;
 use crate::events::{Committed, EventLog, PAGE, PublishedEvent};
 use crate::permissions::{ScopeLookup, TaskRef};
+use crate::run_control::stopping;
 use crate::runtime::Runtime;
 
 pub struct Store {
@@ -66,7 +67,7 @@ impl Store {
         &self,
         f: impl FnOnce(&Core) -> Result<R, CaptainError>,
     ) -> Result<R, CaptainError> {
-        f(self.lock().as_ref().ok_or_else(closed)?)
+        f(self.lock().as_ref().ok_or_else(stopping)?)
     }
 
     /// A command on behalf of a caller: its actor, the request's dry run and idempotency key.
@@ -96,7 +97,7 @@ impl Store {
         f: impl FnOnce(&mut Core, &Ctx) -> Result<CommandOutput<R>, CaptainError>,
     ) -> Result<R, CaptainError> {
         let mut core = self.lock();
-        let out = f(core.as_mut().ok_or_else(closed)?, ctx)
+        let out = f(core.as_mut().ok_or_else(stopping)?, ctx)
             .inspect_err(|e| self.rt.disk.note_error(e))?;
         // Still under the lock: the bus then carries batches in seq order, which subscribers that
         // resume with sinceSeq rely on.
@@ -114,10 +115,6 @@ impl Store {
         let batch: Vec<PublishedEvent> = events.iter().filter_map(published).collect();
         self.rt.bus.emit(&Committed(batch.into()));
     }
-}
-
-fn closed() -> CaptainError {
-    CaptainError::new(ErrorCode::DaemonUnavailable, "the daemon is stopping")
 }
 
 fn published(e: &Event) -> Option<PublishedEvent> {
