@@ -3,6 +3,7 @@
 
 pub mod detail;
 pub mod editor;
+pub mod files;
 pub mod forms;
 pub mod leftovers;
 pub mod links;
