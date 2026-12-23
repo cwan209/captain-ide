@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use captain_protocol::IdKind;
+use captain_protocol::{AskReason, IdKind};
 use rusqlite::{Connection, ToSql};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -39,10 +39,11 @@ pub(crate) const COLUMNS: &[&str] = &[
     "closed_by",
     "close_reason",
     "options",
+    "reason",
 ];
 
 const SELECT: &str = "SELECT id, task_id, run_id, kind, route_to, author, body, answer, decision_wiki_id, \
-    state, created_at, answered_at, request_id, closed_by, close_reason, options FROM asks";
+    state, created_at, answered_at, request_id, closed_by, close_reason, options, reason FROM asks";
 
 /// Rows carry `request_id`, which is not on the wire: it is dropped when parsing.
 fn select_asks(conn: &Connection, where_: &str, args: &[&dyn ToSql]) -> Result<Vec<Ask>> {
@@ -86,6 +87,9 @@ pub struct CreateAskParams {
     /// Answers to offer as buttons (1.29.0); the protocol caps them at four.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<String>,
+    /// Why the daemon raises it (1.50.0); not in the protocol's params, so agents cannot set it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<AskReason>,
     /// Permission asks: the agent's request id, so the decision reaches the hook that waits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
@@ -320,6 +324,7 @@ impl Core {
                 closed_by: None,
                 close_reason: None,
                 options: p.options.iter().map(|o| o.trim().to_owned()).collect(),
+                reason: p.reason.map(|r| r.as_str().to_owned()),
             };
             if let Some(ask) = again::said_already(tx, &ask, p.request_id.as_deref())? {
                 return Ok(AskResult { ask });

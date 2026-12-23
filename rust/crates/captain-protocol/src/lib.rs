@@ -6,6 +6,7 @@
 //! method; they must round-trip through the snapshot's schema (see `api::Api::check_params`).
 
 pub mod api;
+pub mod ask_reason;
 pub mod error;
 pub mod frame;
 pub mod id;
@@ -14,6 +15,7 @@ pub mod terminal;
 pub mod version;
 
 pub use api::{Api, MethodSpec, Perm, Role};
+pub use ask_reason::AskReason;
 pub use error::{CaptainError, ErrorBody, ErrorCode};
 pub use id::{Id, IdKind};
 pub use version::{PROTOCOL_VERSION, is_compatible_protocol};

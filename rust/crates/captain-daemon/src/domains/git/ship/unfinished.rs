@@ -239,6 +239,7 @@ impl ShipTrees {
             let _ = write!(body, "\n\n- \"{}\": {how}", t.title);
         }
         let p = CreateAskParams {
+            reason: None,
             options: Vec::new(),
             kind: Some(AskKind::Event),
             route_to: Some("user".into()),

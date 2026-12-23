@@ -218,6 +218,7 @@ impl Trials {
             r.budget_usd
         );
         let p = CreateAskParams {
+            reason: None,
             options: Vec::new(),
             body,
             task_id: Some(task_id.to_owned()),
