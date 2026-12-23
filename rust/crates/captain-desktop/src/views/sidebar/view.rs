@@ -33,7 +33,7 @@ mod tasks;
 const NOTICE_FOR: std::time::Duration = std::time::Duration::from_secs(6);
 /// The app's bundled icons have none.
 const HOUSE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linejoin="round"><path d="M3 10.8 12 3l9 7.8V21h-6v-6H9v6H3z"/></svg>"##;
-/// What scrolls, from its top: Home, the 任务 heading, then the tasks.
+/// From the top: Home and the 任务 heading, which stay, then the tasks, which scroll.
 /// Every length here is what it is at the normal text size; [`sized`] makes it follow the size the
 /// person chose, so that a row still holds its text.
 const HOME: f32 = 36.;
@@ -67,7 +67,7 @@ pub struct Sidebar {
     /// The row right-clicked last: its name would cover the menu's first entries.
     pressed: Option<String>,
     scroll: ScrollHandle,
-    /// The room the scrolled part has, as last laid out.
+    /// The room the task list has, as last laid out.
     room: Size<Pixels>,
     /// How far each tree on screen is open, 0 to 1, as last drawn.
     shares: HashMap<String, f32>,
@@ -214,7 +214,7 @@ impl Sidebar {
             .child(label)
     }
 
-    fn heading(route: &Route, cx: &App) -> impl IntoElement {
+    fn heading(route: &Route, cx: &App) -> impl IntoElement + use<> {
         h_flex()
             .h(sized(HEADING))
             .pt_3()
@@ -296,7 +296,7 @@ impl Sidebar {
             ))
     }
 
-    /// Takes the room of the scrolled part each time it is laid out, and draws again when it
+    /// Takes the room of the task list each time it is laid out, and draws again when it
     /// changed: how many lines a title needs and which rows are in view depend on it.
     fn measured(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let (this, before) = (cx.entity().downgrade(), self.room);
@@ -339,22 +339,33 @@ impl Render for Sidebar {
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .child(self.measured(cx))
+                    .overflow_hidden()
+                    // Not in the list: it also slides between Home and a task.
+                    .children(pill)
+                    .child(Self::home(cx))
+                    .child(Self::heading(&route, cx))
                     .child(
+                        // By the same length as the pill, or the two round to different pixels.
                         div()
-                            .id("sidebar-scroll")
-                            .size_full()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
+                            .absolute()
+                            .top(sized(TASKS))
+                            .bottom_0()
+                            .left_0()
+                            .w_full()
+                            .child(self.measured(cx))
                             .child(
                                 div()
-                                    .relative()
-                                    .w_full()
-                                    .h(sized(TASKS + tasks.height))
-                                    .children(pill)
-                                    .child(Self::home(cx))
-                                    .child(Self::heading(&route, cx))
-                                    .children(tasks.rows),
+                                    .id("sidebar-scroll")
+                                    .size_full()
+                                    .overflow_y_scroll()
+                                    .track_scroll(&self.scroll)
+                                    .child(
+                                        div()
+                                            .relative()
+                                            .w_full()
+                                            .h(sized(tasks.height))
+                                            .children(tasks.rows),
+                                    ),
                             ),
                     ),
             )

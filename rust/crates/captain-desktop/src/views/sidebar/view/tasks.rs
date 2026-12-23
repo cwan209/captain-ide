@@ -45,7 +45,7 @@ const BAR_PAD: f32 = 7.;
 /// Deeper subtasks stay at this indent, or their titles have no room left.
 const DEEPEST: u8 = 6;
 
-/// Where a row is in what scrolls.
+/// Where a row is: in the list, or, for the pill, in the sidebar.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Place {
     y: f32,
@@ -60,6 +60,14 @@ impl Place {
     /// The least scrolling from `top` that shows all of it in a list `view` high.
     fn in_view(self, top: f32, view: f32) -> f32 {
         top.max(self.y + self.height - view).min(self.y)
+    }
+
+    /// Where the part of it that shows is in the sidebar, with the list scrolled by `top`: the
+    /// pill is drawn outside the list, so nothing else keeps it out from behind the heading.
+    fn under_heading(self, top: f32) -> Self {
+        let y = (self.y - top).max(0.);
+        let end = (self.y + self.height - top).max(0.);
+        Self::new(TASKS + y, end - y)
     }
 
     fn towards(self, to: Self, t: f32) -> Self {
@@ -116,7 +124,8 @@ pub(super) struct Tasks {
     /// The rows in view.
     pub(super) rows: Vec<AnyElement>,
     pub(super) height: f32,
-    /// The row of the task on the page, or of the closest one above it while that is folded away.
+    /// Where in the sidebar the row of the task on the page is, or of the closest one above it
+    /// while that is folded away.
     pub(super) chosen: Option<(String, Place)>,
 }
 
@@ -160,7 +169,7 @@ impl Sidebar {
         let mut chosen = None;
         while let Some(id) = up {
             if let Some(l) = lines.iter().find(|l| l.row.node.id == id) {
-                chosen = Some((format!("task-{id}"), Place::new(TASKS + l.y, l.shown)));
+                chosen = Some((format!("task-{id}"), Place::new(l.y, l.shown)));
                 break;
             }
             up = d.node(id).and_then(|n| n.parent_id.as_deref());
@@ -177,7 +186,7 @@ impl Sidebar {
             // Trees that open or shut still move the row.
             self.reveal = self.shares.values().any(|s| *s > 0. && *s < 1.);
         }
-        let top = top.min(TASKS + height - view).max(0.) - TASKS;
+        let top = top.min(height - view).max(0.);
         let shown: Vec<Shown> = (lines.iter())
             .filter(|l| l.bottom() > top && l.y < top + view)
             .map(|l| Shown {
@@ -204,7 +213,7 @@ impl Sidebar {
         Tasks {
             rows,
             height,
-            chosen,
+            chosen: chosen.map(|(key, row)| (key, row.under_heading(top))),
         }
     }
 
@@ -336,7 +345,7 @@ impl Sidebar {
                 .absolute()
                 .left_0()
                 .w_full()
-                .top(sized(TASKS + row.place.y))
+                .top(sized(row.place.y))
                 .h(sized(row.visible))
                 .overflow_hidden()
                 .child(line)

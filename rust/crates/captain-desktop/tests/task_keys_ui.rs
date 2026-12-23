@@ -81,17 +81,20 @@ fn the_row_gone_to_is_scrolled_into_view(cx: &mut TestAppContext) {
         cx.run_until_parked();
     }
     app.window(cx, |w, _| {
-        let (row, list) = (w.find("task-t_59").bounds(), w.find("sidebar").bounds());
+        let (row, new) = (w.find("task-t_59").bounds(), w.find("sidebar-new").bounds());
         assert!(
-            row.top() >= list.top() && row.bottom() <= w.find("sidebar-library").bounds().top()
+            row.top() >= new.bottom() && row.bottom() <= w.find("sidebar-library").bounds().top()
         );
         assert!(w.try_find("task-t_0").is_none());
     });
     app.go(cx, Route::task("t_root"));
     app.window(cx, |_, _| ());
     app.window(cx, |w, _| {
-        let (row, list) = (w.find("task-t_root").bounds(), w.find("sidebar").bounds());
-        assert!(row.top() >= list.top());
+        let (row, new) = (
+            w.find("task-t_root").bounds(),
+            w.find("sidebar-new").bounds(),
+        );
+        assert!(row.top() >= new.bottom());
     });
 }
 
