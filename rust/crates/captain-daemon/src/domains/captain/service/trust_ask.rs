@@ -107,12 +107,15 @@ impl Captain {
         }
     }
 
+    pub(super) fn is_trust_card(&self, ask: &Ask) -> bool {
+        ask.body == body(&self.opts.workspace)
+    }
+
     /// The person answered an ask. On the workspace trust card with a yes, trust is written and a
     /// Captain held at the trust check starts again with what it was given, instead of waiting for
     /// the next message (desktop acceptance 12/20: Captain stayed stuck after "trust").
     pub(super) async fn on_trust_answered(&self, ask: &Ask) {
-        if ask.body != body(&self.opts.workspace) || !ask.answer.as_deref().is_some_and(says_trust)
-        {
+        if !self.is_trust_card(ask) || !ask.answer.as_deref().is_some_and(says_trust) {
             return;
         }
         let _g = self.serial.lock().await;
