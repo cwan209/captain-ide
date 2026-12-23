@@ -90,6 +90,10 @@ captain_install() {
   # Absolute: the shim and launchd use it from other directories.
   home=$(cd "$home" && pwd)
   chmod 700 "$home"
+  # What an install that was killed left behind: about 30 MB each.
+  for left in "$home"/.install.*; do
+    [ ! -d "$left" ] || kill -0 "${left##*.}" 2>/dev/null || rm -rf "$left"
+  done
   work="$home/.install.$$"
   rm -rf "$work"
   mkdir -p "$work"
@@ -252,21 +256,31 @@ captain_install() {
 
   dest="$home/daemon/$hash"
   mkdir -p "$home/daemon"
+  # Switch `current` with a rename so a running daemon never sees a half-switched link.
+  # A leftover current.new linking to a dir would make ln put the new link inside it.
+  switch_to() {
+    rm -f "$home/daemon/current.new"
+    ln -s "$1" "$home/daemon/current.new"
+    if [ "$os" = darwin ]; then mv -fh "$home/daemon/current.new" "$home/daemon/current"
+    else mv -fT "$home/daemon/current.new" "$home/daemon/current"; fi
+    [ "$(readlink "$home/daemon/current")" = "$1" ] || die "cannot switch $home/daemon/current to $1"
+  }
   # Reinstalling the build that is live: swap the directory, never delete it under the daemon.
+  # Meanwhile `current` names a copy, so an install that dies there (power, kill -9) still leaves a
+  # capi that runs.
   if [ -e "$dest" ]; then
+    # On a Mac a clone: it takes no room.
+    if [ "$os" = darwin ]; then cp -Rpc "$1" "$dest.$$"; else cp -Rp "$1" "$dest.$$"; fi || {
+      rm -rf "$dest.$$"
+      die "cannot copy the build to $dest.$$ (is the disk full?); the installed one stays"
+    }
+    switch_to "$dest.$$"
     rm -rf "$dest.old"
     mv "$dest" "$dest.old"
   fi
   mv "$1" "$dest"
-  rm -rf "$dest.old"
-
-  # Switch `current` with a rename so a running daemon never sees a half-switched link.
-  # A leftover current.new linking to a dir would make ln put the new link inside it.
-  rm -f "$home/daemon/current.new"
-  ln -s "$dest" "$home/daemon/current.new"
-  if [ "$os" = darwin ]; then mv -fh "$home/daemon/current.new" "$home/daemon/current"
-  else mv -fT "$home/daemon/current.new" "$home/daemon/current"; fi
-  [ "$(readlink "$home/daemon/current")" = "$dest" ] || die "cannot switch $home/daemon/current to $dest"
+  switch_to "$dest"
+  rm -rf "$dest".*
   cur="$home/daemon/current"
 
   bindir="$HOME/.local/bin"

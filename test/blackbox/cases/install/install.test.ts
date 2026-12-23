@@ -193,6 +193,32 @@ describe('install.sh', () => {
     }
   });
 
+  test('an install killed while it replaces the live build leaves a capi that runs', () => {
+    const home = mkdtempSync(join(tmpdir(), 'cpt-home-'));
+    try {
+      expect(install(home, tarball).status).toBe(0);
+      // The live build has just been moved aside: the worst moment.
+      const shims = join(home, 'shims');
+      mkdirSync(shims);
+      writeFileSync(
+        join(shims, 'mv'),
+        '#!/bin/sh\n/bin/mv "$@"\ncase "$*" in */daemon/*.old) kill -9 $PPID ;; esac\n',
+        { mode: 0o755 },
+      );
+      const path = `${shims}:${process.env['PATH'] ?? ''}`;
+      expect(install(home, tarball, { PATH: path }).signal).toBe('SIGKILL');
+      const capi = join(home, '.local', 'bin', 'capi');
+      expect(spawnSync(capi, ['--version'], { encoding: 'utf8' }).stderr).toBe('');
+
+      expect(install(home, tarball).status).toBe(0);
+      const captain = join(home, '.captain');
+      expect(readdirSync(captain).filter((f) => f.startsWith('.install'))).toEqual([]);
+      expect(readdirSync(join(captain, 'daemon'))).toHaveLength(2);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   test('a tampered tarball is refused before anything is unpacked', () => {
     const home = mkdtempSync(join(tmpdir(), 'cpt-home-'));
     try {
