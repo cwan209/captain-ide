@@ -18,17 +18,18 @@ use crate::domains::workspace_config::PullRequestMode;
 impl ShipTrees {
     /// `pr` was merged into the branch of another task's PR after that one was merged. `false` also
     /// when git cannot tell.
-    pub(super) async fn missed_main(&self, repo: &Path, pr: &Pr) -> bool {
+    pub(super) async fn missed_main(&self, repo: &Path, pr: &Pr) -> Result<bool, CaptainError> {
         let base = &pr.base_ref_name;
         if pr.state != "MERGED" || task_of_branch(base).is_none() {
-            return false;
+            return Ok(false);
         }
-        let (Some(made), Some(below)) = (&pr.merge_commit, self.merged_pr(repo, base).await) else {
-            return false;
+        let (Some(made), Some(below)) = (&pr.merge_commit, self.merged_pr(repo, base).await?)
+        else {
+            return Ok(false);
         };
         // The merge is on origin only.
         if self.worktrees.fetch_branch(repo, base).await.is_err() {
-            return false;
+            return Ok(false);
         }
         self.fetch_head(repo, &below).await;
         let opts = self.worktrees.git_options(repo);
@@ -39,16 +40,16 @@ impl ShipTrees {
             &below.head_ref_oid,
         ];
         // 1 = it is not; anything else is git not knowing one of the two.
-        Box::pin(git(repo, &inside, &opts)).await.code == 1
+        Ok(Box::pin(git(repo, &inside, &opts)).await.code == 1)
     }
 
     /// Opens another PR for the work of `task` when its merged one missed the default branch.
     pub(super) async fn catch_up(&self, task: &Task, repo: &Path) -> Result<(), CaptainError> {
         let branch = super::branch_of(&task.id);
-        let Some(pr) = self.last_pr(repo, &branch).await else {
+        let Some(pr) = self.last_pr(repo, &branch).await? else {
             return Ok(());
         };
-        if !self.missed_main(repo, &pr).await {
+        if !self.missed_main(repo, &pr).await? {
             return Ok(());
         }
         let now = self.store.query(|c| c.task_get(&task.id))?.task.task;

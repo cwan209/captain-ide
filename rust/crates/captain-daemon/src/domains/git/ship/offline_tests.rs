@@ -28,6 +28,8 @@ fn only_a_network_that_is_away_is_waited_for() {
         "ssh: connect to host github.com port 22: Operation timed out\nfatal: Could not read from remote repository.",
         "error connecting to api.github.com\ncheck your internet connection",
         "Post \"https://api.github.com/graphql\": dial tcp: lookup api.github.com: no such host",
+        "HTTP 502: Bad Gateway (https://api.github.com/graphql)",
+        "GraphQL: API rate limit exceeded for user ID 1.",
     ] {
         assert!(is_offline(why), "{why}");
     }

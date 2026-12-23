@@ -62,7 +62,7 @@ impl ShipTrees {
             }
             self.settled(&upper.id).await;
             let branch = branch_of(&upper.id);
-            if let Some(url) = self.pr_of(repo_p, &branch, "open").await
+            if let Some(url) = self.pr_of(repo_p, &branch, "open").await?
                 && self.restacked(&upper, &lower, repo_p).await?
             {
                 self.retarget(&upper, repo_p, &branch, &url).await?;
@@ -192,10 +192,15 @@ impl ShipTrees {
     /// The open PR of `task` goes against a branch whose own PR is merged: merged there, its work
     /// reaches nobody. It was so when its agent had to resolve a conflict first (real use, 12/23).
     /// A base that the person chose stays.
-    pub(super) async fn base_is_gone(&self, repo_p: &Path, goes_to: &str, on: &Base) -> bool {
-        goes_to != on.branch
+    pub(super) async fn base_is_gone(
+        &self,
+        repo_p: &Path,
+        goes_to: &str,
+        on: &Base,
+    ) -> Result<bool, CaptainError> {
+        Ok(goes_to != on.branch
             && task_of_branch(goes_to).is_some()
-            && self.pr_of(repo_p, goes_to, "merged").await.is_some()
+            && self.pr_of(repo_p, goes_to, "merged").await?.is_some())
     }
 
     pub(super) async fn point_at(
