@@ -132,23 +132,8 @@ pub enum Act {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Button {
-    /// Its single-key shortcut while the card has focus.
-    pub key: char,
     pub label: String,
     pub act: Act,
-}
-
-impl Button {
-    /// The key must be pressed twice unless it only opens a page or copies: a sentence typed while a card
-    /// has the keys must not answer it, stop its worker or let an agent through (Luke 12/19). A
-    /// click is deliberate and goes at once.
-    #[must_use]
-    pub const fn twice(&self) -> bool {
-        !matches!(
-            self.act,
-            Act::OpenPlan(_) | Act::OpenTask(_) | Act::OpenConnectors | Act::Copy(_)
-        )
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -254,8 +239,8 @@ fn asker(d: &Data, a: &Ask, kind: Kind) -> Option<&'static str> {
     (run.role == "leader").then(|| t!("负责人问你", "The leader asks you"))
 }
 
-fn allow_button(key: char, label: &'static str, params: serde_json::Value) -> Button {
-    button(key, label, Act::Call(send(label, "ask.decide", params)))
+fn allow_button(label: &'static str, params: serde_json::Value) -> Button {
+    button(label, Act::Call(send(label, "ask.decide", params)))
 }
 
 /// Whatever settles a failed check settles the ask of its worker that stopped: left open, that
@@ -434,9 +419,8 @@ fn terminal_why(line: &str) -> String {
     )
 }
 
-fn button(key: char, label: impl Into<String>, act: Act) -> Button {
+fn button(label: impl Into<String>, act: Act) -> Button {
     Button {
-        key,
         label: label.into(),
         act,
     }
@@ -447,7 +431,6 @@ fn permission_buttons(d: &Data, a: &Ask, node: Option<&Node>) -> Vec<Button> {
     let for_task = a.task_id.is_some() && a.body.starts_with(OUTSIDE_SANDBOX);
     let mut out = vec![
         allow_button(
-            'y',
             if for_task {
                 t!("允许这一次", "Allow once")
             } else {
@@ -455,13 +438,12 @@ fn permission_buttons(d: &Data, a: &Ask, node: Option<&Node>) -> Vec<Button> {
             },
             json!({"id": a.id, "decision": "allow"}),
         ),
-        button('n', t!("拒绝…", "Deny…"), Act::Text(TextKind::Deny)),
+        button(t!("拒绝…", "Deny…"), Act::Text(TextKind::Deny)),
     ];
     if for_task {
         out.insert(
             1,
             allow_button(
-                't',
                 t!("这个任务里都允许", "Allow for this task"),
                 json!({"id": a.id, "decision": "allow", "scope": "task"}),
             ),
@@ -469,7 +451,6 @@ fn permission_buttons(d: &Data, a: &Ask, node: Option<&Node>) -> Vec<Button> {
     }
     if let Some(leader) = node.and_then(|n| leader_for(d, n)) {
         out.push(button(
-            'r',
             t!("转给负责人", "Pass to leader"),
             Act::Call(send(
                 t!("转给负责人", "Pass to leader"),
@@ -484,7 +465,6 @@ fn permission_buttons(d: &Data, a: &Ask, node: Option<&Node>) -> Vec<Button> {
 fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
     let dismiss = |label| {
         button(
-            'x',
             label,
             Act::Call(send(label, "ask.dismiss", json!({"id": a.id}))),
         )
@@ -497,11 +477,10 @@ fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
     } else {
         t!("自己写…", "Write your own…")
     };
-    let answer = button('a', own, Act::Text(TextKind::Answer));
+    let answer = button(own, Act::Text(TextKind::Answer));
 
     let reverify = node.map(|n| {
         button(
-            't',
             t!("重新验收", "Verify again"),
             Act::Call(send(
                 tf!("重新验收「{}」", "Verify “{}” again", n.title),
@@ -514,7 +493,6 @@ fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
         Kind::Permission => permission_buttons(d, a, node),
         Kind::TerminalPermission | Kind::TerminalQuestion => match (&a.run_id, &a.task_id) {
             (Some(run), Some(task)) => vec![button(
-                'y',
                 t!("去终端回答", "Answer in terminal"),
                 Act::TakeOver {
                     run: run.clone(),
@@ -526,7 +504,7 @@ fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
         Kind::PlanReview => a
             .task_id
             .iter()
-            .map(|t| button('p', t!("去计划页", "Open plan"), Act::OpenPlan(t.clone())))
+            .map(|t| button(t!("去计划页", "Open plan"), Act::OpenPlan(t.clone())))
             .collect(),
         Kind::VerifyFail => failed_buttons(a, answer, reverify, dismiss(t!("不处理", "Dismiss"))),
         Kind::Void => reverify
@@ -536,13 +514,12 @@ fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
         Kind::Interrupted => node
             .map(|n| {
                 let open = t!("打开任务", "Open task");
-                button('o', open, Act::OpenTask(n.id.clone()))
+                button(open, Act::OpenTask(n.id.clone()))
             })
             .into_iter()
             .chain([
                 dismiss(t!("知道了", "Got it")),
                 button(
-                    'a',
                     t!("给它留话", "Leave it a note"),
                     Act::Text(TextKind::Answer),
                 ),
@@ -564,21 +541,14 @@ fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) -> Vec<Butt
     let close = Call::new("ask.dismiss", json!({"id": a.id}));
     let closing = |label: &'static str| {
         let call = send(label, "ask.dismiss", close.params.clone());
-        button('x', label, Act::Call(call))
+        button(label, Act::Call(call))
     };
     let dismiss = closing(t!("不处理", "Dismiss"));
-    let open = node.map(|n| {
-        button(
-            'o',
-            t!("打开任务", "Open task"),
-            Act::OpenTask(n.id.clone()),
-        )
-    });
+    let open = node.map(|n| button(t!("打开任务", "Open task"), Act::OpenTask(n.id.clone())));
     let copy = daemon_text::command(&said.text)
-        .map(|c| button('c', t!("复制命令", "Copy command"), Act::Copy(c.to_owned())));
-    let paid = |key, label: &'static str, method, params| {
+        .map(|c| button(t!("复制命令", "Copy command"), Act::Copy(c.to_owned())));
+    let paid = |label: &'static str, method, params| {
         button(
-            key,
             label,
             Act::Call(Send {
                 after: Some(close.clone()),
@@ -589,7 +559,6 @@ fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) -> Vec<Butt
     match said.next {
         Next::Choose => option_buttons(a)
             .chain([button(
-                'a',
                 t!("自己写…", "Write your own…"),
                 Act::Text(TextKind::Answer),
             )])
@@ -598,22 +567,18 @@ fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) -> Vec<Butt
         Next::Decide => buttons(d, a, Kind::Permission, node),
         Next::Terminal => buttons(d, a, Kind::TerminalPermission, node),
         Next::YesNo => vec![
-            answer_with(a, 'y', t!("允许", "Allow"), "yes"),
-            answer_with(a, 'n', t!("不允许", "Don't allow"), "no"),
+            answer_with(a, t!("允许", "Allow"), "yes"),
+            answer_with(a, t!("不允许", "Don't allow"), "no"),
         ],
         Next::GoOn => [go_on(a)].into_iter().chain(open).collect(),
         Next::Read => vec![closing(t!("知道了", "Got it"))],
         Next::SendAgain => daemon_text::to_send_again(&a.body)
-            .map(|m| button('c', t!("复制消息", "Copy messages"), Act::Copy(m)))
+            .map(|m| button(t!("复制消息", "Copy messages"), Act::Copy(m)))
             .into_iter()
             .chain([dismiss])
             .collect(),
         Next::Connectors => vec![
-            button(
-                'o',
-                t!("去连接器页", "Open connectors"),
-                Act::OpenConnectors,
-            ),
+            button(t!("去连接器页", "Open connectors"), Act::OpenConnectors),
             dismiss,
         ],
         Next::Start { leader } => {
@@ -625,14 +590,14 @@ fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) -> Vec<Butt
                 } else {
                     json!({"taskId": n.id})
                 };
-                paid('r', t!("重试", "Try again"), "run.start", params)
+                paid(t!("重试", "Try again"), "run.start", params)
             });
             start.into_iter().chain(open).chain([dismiss]).collect()
         }
         Next::Verify => node
             .map(|n| {
                 let params = json!({"id": n.id});
-                paid('t', t!("重新验收", "Verify again"), "task.verify", params)
+                paid(t!("重新验收", "Verify again"), "task.verify", params)
             })
             .into_iter()
             .chain(open)
@@ -640,7 +605,6 @@ fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) -> Vec<Butt
             .collect(),
         Next::Deliver => [answer_with(
             a,
-            'r',
             t!("再试一次", "Try again"),
             daemon_text::RETRY,
         )]
@@ -657,7 +621,7 @@ fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) -> Vec<Butt
 fn go_on(a: &Ask) -> Button {
     let label = t!("继续启动", "Go on");
     let close = send(label, "ask.dismiss", json!({"id": a.id}));
-    button('g', label, Act::Call(close))
+    button(label, Act::Call(close))
 }
 
 fn open_buttons(
@@ -675,7 +639,7 @@ fn open_buttons(
     let answer = a
         .run_id
         .as_ref()
-        .map(|_| button('a', label, Act::Text(TextKind::Answer)));
+        .map(|_| button(label, Act::Text(TextKind::Answer)));
     let (first, second) = if a.kind == "question" {
         (answer, open)
     } else {
@@ -696,9 +660,8 @@ fn failed_buttons(
     reverify: Option<Button>,
     dismiss: Button,
 ) -> Vec<Button> {
-    // Finishes the task and ships it: a stray key must not.
     let accept =
-        accepts(a).then(|| answer_with(a, 'y', t!("就这样接受", "Accept as is"), verdict::ACCEPT));
+        accepts(a).then(|| answer_with(a, t!("就这样接受", "Accept as is"), verdict::ACCEPT));
     accept
         .into_iter()
         .chain([answer])
@@ -708,10 +671,9 @@ fn failed_buttons(
 }
 
 /// A button that answers the ask with `text`, as if typed.
-fn answer_with(a: &Ask, key: char, label: impl Into<String>, text: &str) -> Button {
+fn answer_with(a: &Ask, label: impl Into<String>, text: &str) -> Button {
     let label = label.into();
     button(
-        key,
         label.clone(),
         Act::Call(send(
             tf!("回答「{}」", "Answer “{}”", label),
@@ -721,11 +683,12 @@ fn answer_with(a: &Ask, key: char, label: impl Into<String>, text: &str) -> Butt
     )
 }
 
-/// The answers the asker offered, keys 1–4: a click answers with that text, as if typed.
+/// The answers the asker offered, four at most: a press answers with that text, as if typed.
 fn option_buttons(a: &Ask) -> impl Iterator<Item = Button> + '_ {
-    ('1'..='4')
-        .zip(&a.options)
-        .map(|(key, o)| answer_with(a, key, o.clone(), o))
+    a.options
+        .iter()
+        .take(4)
+        .map(|o| answer_with(a, o.clone(), o))
 }
 
 /// A worker that stopped without handing over: hand the task to the verifier, answer the worker,
@@ -733,7 +696,6 @@ fn option_buttons(a: &Ask) -> impl Iterator<Item = Button> + '_ {
 fn handover_buttons(a: &Ask, node: Option<&Node>, dismiss: Button) -> Vec<Button> {
     let verify = node.map(|n| {
         button(
-            'v',
             t!("交给验收", "Hand to verify"),
             Act::Call(Send {
                 after: Some(Call::new("ask.dismiss", json!({"id": a.id}))),
@@ -748,11 +710,10 @@ fn handover_buttons(a: &Ask, node: Option<&Node>, dismiss: Button) -> Vec<Button
     });
     let stop = a.run_id.as_ref().map(|r| {
         button(
-            's',
             t!("停止", "Stop"),
             Act::Call(Send {
-                // Two presses (or a click) are the person's confirmation, as with the task
-                // menu's stop: the daemon refuses an unconfirmed run.stop (#648).
+                // The press is the person's confirmation, as with the task menu's
+                // stop: the daemon refuses an unconfirmed run.stop (#648).
                 label: t!("停止 agent", "Stop agent").into(),
                 call: Call::new("run.stop", json!({"id": r})).confirmed(),
                 after: Some(Call::new("ask.dismiss", json!({"id": a.id}))),
@@ -761,11 +722,7 @@ fn handover_buttons(a: &Ask, node: Option<&Node>, dismiss: Button) -> Vec<Button
     });
     verify
         .into_iter()
-        .chain([button(
-            'a',
-            t!("回复它", "Reply"),
-            Act::Text(TextKind::Answer),
-        )])
+        .chain([button(t!("回复它", "Reply"), Act::Text(TextKind::Answer))])
         .chain(stop)
         .chain([dismiss])
         .collect()

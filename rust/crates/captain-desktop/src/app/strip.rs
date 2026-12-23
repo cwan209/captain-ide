@@ -15,7 +15,7 @@ use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, ElementId, Entity, Global, SharedString,
-    Subscription, Task, TestSupportExt as _, Window, div, px, relative,
+    Subscription, Task, TestSupportExt as _, Window, div, px, relative, rems,
 };
 
 use crate::t;
@@ -294,7 +294,7 @@ impl Render for Strip {
             .absolute()
             .right(px(24.))
             .bottom(px(24.))
-            .w(px(360.))
+            .w(rems(360. / 16.))
             .max_w(relative(0.9))
             .gap_2()
             .text_sm()
