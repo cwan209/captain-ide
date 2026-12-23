@@ -138,6 +138,8 @@ mod pages {
     /// 报告问题 with the real renderer taking the picture: the box, then the list.
     fn problems(cx: &mut HeadlessAppContext, run: &mut Run) {
         run.go(cx, Route::Home);
+        // The tray fades in on the clock.
+        step(cx, 600);
         run.line(cx, "click id:report-problem");
         run.line(cx, "type 右边的卡片看不出要我做什么");
         // The box fades in on the clock.
