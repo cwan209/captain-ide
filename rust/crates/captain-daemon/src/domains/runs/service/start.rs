@@ -417,6 +417,9 @@ impl Runs {
         }
         if spec.policy.confine.is_some() && spec.sandbox.is_some() {
             lock(&self.st).asks_only_here.insert(id.clone());
+            if req.role == RunRole::Worker {
+                self.start_gpg_agent().await;
+            }
         }
         // Dogfood #305: a Chinese brief leaked into an English repository's commits and comments.
         if req.role == RunRole::Worker

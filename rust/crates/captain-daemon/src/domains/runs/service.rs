@@ -53,6 +53,7 @@ mod resume_again;
 mod safe_mode;
 mod session_home;
 mod signals;
+mod signing;
 mod start;
 mod start_again;
 mod started_over;
