@@ -30,7 +30,7 @@ pub fn install(cx: &mut App) {
             .enumerate()
             .map(|(i, k)| KeyBinding::new(k, ShowTab(i), None)),
     );
-    cx.on_action(|show: &ShowTab, cx| {
+    nav::on_page_key(cx, |show: &ShowTab, cx| {
         let Route::Task { id, .. } = nav::navigator(cx).read(cx).current().clone() else {
             return;
         };

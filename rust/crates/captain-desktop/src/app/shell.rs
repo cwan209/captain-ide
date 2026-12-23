@@ -71,8 +71,8 @@ pub fn install(cx: &mut App) {
         KeyBinding::new(SIZE_KEYS[3], NormalText, None),
         KeyBinding::new(terminal::KEY, ToggleTerminal, None),
     ]);
-    cx.on_action(|_: &NewTask, cx| nav::go(Route::NewTask, cx));
-    cx.on_action(|_: &Settings, cx| nav::go(Route::Settings, cx));
+    nav::on_page_key(cx, |_: &NewTask, cx| nav::go(Route::NewTask, cx));
+    nav::on_page_key(cx, |_: &Settings, cx| nav::go(Route::Settings, cx));
     cx.on_action(|_: &SwitchTerminal, cx| crate::views::captain::mode::ask(cx));
     cx.on_action(|_: &Quit, cx| quit::ask_first(|cx| cx.quit(), cx));
     cx.on_action(|_: &DarkMode, cx| choose(Appearance::Dark, cx));

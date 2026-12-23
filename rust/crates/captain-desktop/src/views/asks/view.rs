@@ -81,6 +81,8 @@ pub struct Cards {
     pub(super) leaving: Option<(usize, Card)>,
     /// Counts the ones that left, so an old timer leaves a newer one alone.
     leavings: usize,
+    /// The asks of the cards as last looked at, in their order.
+    order: Vec<String>,
     /// The last card that came back which this list has turned to, and the box it is to open.
     backs: usize,
     wants: usize,
@@ -106,7 +108,12 @@ impl Cards {
         let answers = answers(cx);
         let (backs, wants) = (answers.read(cx).backs, answers.read(cx).wants);
         let subs = vec![
-            cx.observe(&store, |_, _, cx| cx.notify()),
+            cx.observe(&store, |this, _, cx| {
+                if this.moved(cx) {
+                    held::moved(cx);
+                }
+                cx.notify();
+            }),
             cx.observe(&answers, |this, answers, cx| {
                 let a = answers.read(cx);
                 if this.backs != a.backs {
@@ -127,10 +134,11 @@ impl Cards {
                     this.shut = false;
                     this.keep_in_view();
                 }
+                this.order = this.ids(cx);
                 cx.notify();
             }),
         ];
-        Self {
+        let mut this = Self {
             store,
             under,
             questions: false,
@@ -144,13 +152,16 @@ impl Cards {
             unfolded: HashSet::new(),
             leaving: None,
             leavings: 0,
+            order: Vec::new(),
             backs,
             wants,
             reopen: None,
             texts: Texts::default(),
             in_view: InView::default(),
             _subs: subs,
-        }
+        };
+        this.order = this.ids(cx);
+        this
     }
 
     /// The questions a plan's writer still has for the person, on the plan page of `task`.
@@ -167,6 +178,23 @@ impl Cards {
             .into_iter()
             .filter(|c| !held::is_away(&c.ask_id, cx) && self.mine(c, cx))
             .collect()
+    }
+
+    fn ids(&self, cx: &App) -> Vec<String> {
+        self.cards(cx).into_iter().map(|c| c.ask_id).collect()
+    }
+
+    /// The open card, or another in its place, is no longer where it was: one above it came, or
+    /// went without being answered here.
+    fn moved(&mut self, cx: &App) -> bool {
+        let cards = self.cards(cx);
+        let now: Vec<String> = cards.iter().map(|c| c.ask_id.clone()).collect();
+        let was = std::mem::replace(&mut self.order, now);
+        let Some(open) = self.open_at(&cards) else {
+            return false;
+        };
+        let above = was.iter().take_while(|id| **id != cards[open].ask_id);
+        !above.eq(&self.order[..open])
     }
 
     /// Card `c` is one of those this list is about.

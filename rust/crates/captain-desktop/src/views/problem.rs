@@ -56,6 +56,19 @@ pub fn known(e: &CaptainError) -> Option<String> {
             )));
         }
         ErrorCode::Internal => {
+            // SQLite's own words, from `captain-core`.
+            if m.contains("database or disk is full") {
+                return Some(own(t!(
+                    "磁盘满了，存不下；清出一些空间再试",
+                    "the disk is full, so it could not be saved; free some space and try again"
+                )));
+            }
+            if m.contains("database is locked") {
+                return Some(own(t!(
+                    "别的程序正占着 Captain 的数据库；关掉它再试",
+                    "another program is holding Captain's database; close it and try again"
+                )));
+            }
             if let Some(why) = with_place(m) {
                 return Some(why);
             }
