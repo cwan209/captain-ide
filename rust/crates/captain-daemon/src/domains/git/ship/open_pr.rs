@@ -126,7 +126,8 @@ impl ShipTrees {
                 Some(b) => b.clone(),
                 None => self.body(task)?,
             };
-            let body = format!("{stack}{body}");
+            let hook = self.skipped_hook(repo_p).await;
+            let body = format!("{stack}{body}{}", hook.in_pr());
             let new = NewPr {
                 branch: &branch,
                 base,
