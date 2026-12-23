@@ -376,3 +376,27 @@ fn a_failure_can_be_closed_and_goes_with_its_task(cx: &mut TestAppContext) {
     app.set_data(cx, data);
     app.window(cx, |w, _| assert!(w.try_find("sidebar-notice").is_none()));
 }
+
+/// The rows are placed by hand, so they stayed at the normal size when everything else grew.
+#[gpui_kit::test]
+fn the_rows_follow_the_text_size(cx: &mut TestAppContext) {
+    use captain_desktop::ui::text_size;
+    let app = support::open(cx, support::sample());
+    app.go(cx, Route::task("t_b"));
+    settle(&app, cx);
+    let ids = ["sidebar-home", "task-t_root", "task-t_a", "task-t_b"];
+    let before = ids.map(|id| place(&app, cx, id));
+    let top = before[0].0;
+    cx.update(|cx| text_size::set(140, cx));
+    settle(&app, cx);
+    // The title bar and the edge around the list grow too.
+    let moved = place(&app, cx, ids[0]).0;
+    for (id, (y, height)) in ids.into_iter().zip(before) {
+        let (now, tall) = place(&app, cx, id);
+        assert!((tall - height * 1.4).abs() < 1., "{id}: {height} {tall}");
+        let off = now - moved - (y - top) * 1.4;
+        assert!(off.abs() < 1., "{id}: {off}");
+    }
+    let row = place(&app, cx, "task-t_b");
+    assert_eq!(place(&app, cx, "sidebar-pill"), row);
+}

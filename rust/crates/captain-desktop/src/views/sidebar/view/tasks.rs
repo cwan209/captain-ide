@@ -14,7 +14,7 @@ use gpui_kit::{
 
 use super::super::rollup::Rollup;
 use super::super::rows::{Line, Row};
-use super::{Sidebar, TASKS};
+use super::{Sidebar, TASKS, sized, text_scale};
 use crate::app::nav;
 use crate::app::routes::Route;
 use crate::store::model::{Data, Node};
@@ -98,8 +98,8 @@ impl Pill {
                 .absolute()
                 .left_0()
                 .w_full()
-                .top(px(at.y))
-                .h(px(at.height))
+                .top(sized(at.y))
+                .h(sized(at.height))
                 .rounded_md()
                 .bg(Tone::Selected.hsla(cx))
                 .into_any_element(),
@@ -137,7 +137,8 @@ impl Sidebar {
     ) -> Tasks {
         self.open_trees(window, cx);
         let d = self.store.read(cx).data();
-        let width = f32::from(self.room.width);
+        let scale = text_scale(window);
+        let width = f32::from(self.room.width) / scale;
         let lines = self.rows.lines(
             d,
             &mut |r| self.height(d, r, width, window),
@@ -160,8 +161,8 @@ impl Sidebar {
             up = d.node(id).and_then(|n| n.parent_id.as_deref());
         }
         // The list may have become shorter than it is scrolled; GPUI sees to that after this.
-        let view = f32::from(self.room.height);
-        let top = -f32::from(self.scroll.offset().y);
+        let view = f32::from(self.room.height) / scale;
+        let top = -f32::from(self.scroll.offset().y) / scale;
         let top = top.min(TASKS + height - view).max(0.) - TASKS;
         let shown: Vec<Shown> = (lines.iter())
             .filter(|l| l.bottom() > top && l.y < top + view)
@@ -176,14 +177,14 @@ impl Sidebar {
             .collect();
         let rows = if lines.is_empty() {
             let none = div()
-                .px(px(SIDE))
+                .px(sized(SIDE))
                 .text_sm()
                 .text_color(Tone::Muted.hsla(cx))
                 .child(t!("还没有任务", "No tasks yet"));
             vec![none.into_any_element()]
         } else {
             let below = Rollup::new(d);
-            let row = |r: &Shown| self.task_row(r, &below, cx);
+            let row = |r: &Shown| self.task_row(r, &below, scale, cx);
             shown.iter().filter_map(row).collect()
         };
         Tasks {
@@ -237,7 +238,13 @@ impl Sidebar {
         if title > room - 1. { 2. } else { 1. }
     }
 
-    fn task_row(&self, row: &Shown, below: &Rollup, cx: &Context<Self>) -> Option<AnyElement> {
+    fn task_row(
+        &self,
+        row: &Shown,
+        below: &Rollup,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
         let d = self.store.read(cx).data();
         let n = d.node(&row.id)?;
         let id = n.id.clone();
@@ -248,17 +255,19 @@ impl Sidebar {
         let two = main && row.place.height > 2. * MAIN_PAD + 2. * LINE;
         let head = h_flex()
             .items_start()
-            .gap(px(GAP))
-            .child(div().mt(px((LINE - MARK) / 2.)).child(StatusMark::new(
-                SharedString::from(format!("mark-{id}")),
-                status,
-            )))
+            .gap(sized(GAP))
+            .child(
+                div().mt(sized((LINE - MARK) / 2.)).child(
+                    StatusMark::new(SharedString::from(format!("mark-{id}")), status)
+                        .size(px(MARK * scale)),
+                ),
+            )
             .child(self.title(n, two))
             .when(self.unseen.is_new(&id), |h| {
                 h.child(
                     div()
                         .flex_none()
-                        .text_size(px(META))
+                        .text_size(sized(META))
                         .px_1()
                         .rounded_sm()
                         .border_1()
@@ -280,18 +289,18 @@ impl Sidebar {
                 status.label()
             )))
             .w_full()
-            .h(px(row.place.height))
-            .pl(px(indent(row.depth)))
-            .pr(px(SIDE))
-            .pt(px(if main {
+            .h(sized(row.place.height))
+            .pl(sized(indent(row.depth)))
+            .pr(sized(SIDE))
+            .pt(sized(if main {
                 MAIN_PAD
             } else {
                 (SUBTASK - LINE) / 2.
             }))
             .rounded_md()
             .cursor_pointer()
-            .text_size(px(TITLE))
-            .line_height(px(LINE))
+            .text_size(sized(TITLE))
+            .line_height(sized(LINE))
             .hover(|s| s.bg(Tone::Selected.hsla(cx).opacity(0.5)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 let to = Route::opening(this.store.read(cx).data(), &open_id);
@@ -302,9 +311,9 @@ impl Sidebar {
                 let bar = SharedString::from(format!("bar-{id}"));
                 l.child(
                     div()
-                        .pt(px(BAR_PAD))
-                        .pl(px(MARK + GAP))
-                        .child(progress::segments(bar, steps(d, &id), px(BAR))),
+                        .pt(sized(BAR_PAD))
+                        .pl(sized(MARK + GAP))
+                        .child(progress::segments(bar, steps(d, &id), px(BAR * scale))),
                 )
             });
         let line = self.with_menu(&id, Self::pointed(&id, line, cx), cx);
@@ -313,8 +322,8 @@ impl Sidebar {
                 .absolute()
                 .left_0()
                 .w_full()
-                .top(px(TASKS + row.place.y))
-                .h(px(row.visible))
+                .top(sized(TASKS + row.place.y))
+                .h(sized(row.visible))
                 .overflow_hidden()
                 .child(line)
                 .into_any_element(),
@@ -350,7 +359,7 @@ impl Sidebar {
                 .test_support()
                 .aria_label(SharedString::from(text.clone()))
                 .flex_none()
-                .text_size(px(META))
+                .text_size(sized(META))
                 .text_color(Tone::Muted.hsla(cx))
                 .child(text)
                 .into_any_element()
@@ -372,14 +381,14 @@ impl Sidebar {
             })
             .flex_none()
             .justify_center()
-            .w(px(TRIANGLE))
-            .h(px(LINE))
+            .w(sized(TRIANGLE))
+            .h(sized(LINE))
             .rounded_sm()
             .text_color(Tone::Muted.hsla(cx))
             .hover(|s| s.text_color(Tone::Text.hsla(cx)))
             .child(
                 Icon::new(IconName::ChevronRight)
-                    .size(px(12.))
+                    .size(sized(12.))
                     .rotate(radians(turned * std::f32::consts::FRAC_PI_2)),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -449,7 +458,8 @@ fn indent(depth: usize) -> f32 {
     }
 }
 
-/// How wide `text` is on one line. GPUI remembers what it laid out in the last frame.
+/// How wide `text` is on one line at the normal text size. GPUI remembers
+/// what it laid out in the last frame.
 fn measure(text: &str, size: f32, weight: FontWeight, window: &Window) -> f32 {
     let mut font = window.text_style().font();
     font.weight = weight;

@@ -9,8 +9,8 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Entity, FontWeight, Pixels, ScrollHandle, SharedString, Size, Subscription,
-    TestSupportExt as _, Window, canvas, div, px, size,
+    App, Entity, FontWeight, Pixels, Rems, ScrollHandle, SharedString, Size, Subscription,
+    TestSupportExt as _, Window, canvas, div, px, rems, size,
 };
 use std::collections::HashMap;
 
@@ -34,9 +34,23 @@ const NOTICE_FOR: std::time::Duration = std::time::Duration::from_secs(6);
 /// The app's bundled icons have none.
 const HOUSE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linejoin="round"><path d="M3 10.8 12 3l9 7.8V21h-6v-6H9v6H3z"/></svg>"##;
 /// What scrolls, from its top: Home, the 任务 heading, then the tasks.
+/// Every length here is what it is at the normal text size; [`sized`] makes it follow the size the
+/// person chose, so that a row still holds its text.
 const HOME: f32 = 36.;
 const HEADING: f32 = 42.;
 const TASKS: f32 = HOME + HEADING;
+
+/// The normal rem size.
+const REM: f32 = 16.;
+
+fn sized(length: f32) -> Rems {
+    rems(length / REM)
+}
+
+/// How many times larger than normal the text is.
+fn text_scale(window: &Window) -> f32 {
+    f32::from(window.rem_size()) / REM
+}
 
 #[allow(missing_debug_implementations)] // holds entities
 pub struct Sidebar {
@@ -165,25 +179,25 @@ impl Sidebar {
             .id("sidebar-home")
             .test_support()
             .aria_label(label)
-            .h(px(HOME))
-            .px(px(10.))
-            .gap(px(9.))
+            .h(sized(HOME))
+            .px(sized(10.))
+            .gap(sized(9.))
             .rounded_md()
             .cursor_pointer()
-            .text_size(px(14.))
+            .text_size(sized(14.))
             .font_weight(FontWeight::MEDIUM)
             .hover(|s| s.bg(Tone::Selected.hsla(cx).opacity(0.5)))
             .on_click(|_, _, cx| nav::go(Route::Home, cx))
-            .child(Icon::default().data(HOUSE).size(px(14.)))
+            .child(Icon::default().data(HOUSE).size(sized(14.)))
             .child(label)
     }
 
     fn heading(route: &Route, cx: &App) -> impl IntoElement {
         h_flex()
-            .h(px(HEADING))
+            .h(sized(HEADING))
             .pt_3()
-            .pl(px(10.))
-            .pr(px(2.))
+            .pl(sized(10.))
+            .pr(sized(2.))
             .text_xs()
             .text_color(Tone::Muted.hsla(cx))
             .child(div().flex_1().child(t!("任务", "Tasks")))
@@ -215,10 +229,10 @@ impl Sidebar {
                 .flex_grow(1.)
                 .flex_shrink_0()
                 .justify_center()
-                .h(px(34.))
-                .px(px(5.))
+                .h(sized(34.))
+                .px(sized(5.))
                 .rounded_md()
-                .text_size(px(13.))
+                .text_size(sized(13.))
                 .cursor_pointer()
                 .hover(|s| s.bg(Tone::Selected.hsla(cx).opacity(0.5)))
                 .when(chosen, |r| {
@@ -314,7 +328,7 @@ impl Render for Sidebar {
                                 div()
                                     .relative()
                                     .w_full()
-                                    .h(px(TASKS + tasks.height))
+                                    .h(sized(TASKS + tasks.height))
                                     .children(pill)
                                     .child(Self::home(cx))
                                     .child(Self::heading(&route, cx))
