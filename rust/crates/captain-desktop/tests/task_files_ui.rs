@@ -35,6 +35,11 @@ fn open(cx: &mut TestAppContext, dir: &Path, no_repo: bool) -> support::TestApp 
                         files.sort();
                         json!({"files": files, "truncated": false})
                     }
+                    "code.diff" => json!({"files": [
+                        {"path": "README.md", "status": "modified"},
+                        {"path": "REPORT.md", "status": "added"},
+                        {"path": "lib.rs", "status": "added"},
+                    ]}),
                     "code.dir" => {
                         json!({"path": root, "kind": "plain", "taskId": "t_b", "note": null})
                     }
@@ -102,16 +107,24 @@ fn a_file_shows_up_while_the_agent_still_works(cx: &mut TestAppContext) {
     let mut data = cx.update(|cx| app.store.read(cx).data().clone());
     data.bumps.insert("run".into(), 1);
     app.set_data(cx, data);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(3));
+    cx.run_until_parked();
     app.window(cx, |w, _| {
         assert_eq!(w.find("task-file-0").label(), Some("REPORT.html"));
     });
 }
 
 #[gpui_kit::test]
-fn a_task_in_a_repository_does_not_list_the_repository(cx: &mut TestAppContext) {
+fn a_task_in_a_repository_lists_only_the_report_it_added(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("README.md"), "x").unwrap();
+    for name in ["README.md", "REPORT.md", "lib.rs"] {
+        std::fs::write(dir.path().join(name), "x").unwrap();
+    }
     let app = open(cx, dir.path(), false);
-    app.window(cx, |w, _| assert!(w.try_find("task-file-0").is_none()));
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("task-file-0").label(), Some("REPORT.md"));
+        assert!(w.try_find("task-file-1").is_none());
+    });
     assert!(!app.calls(cx).iter().any(|c| c.method == "code.tree"));
 }

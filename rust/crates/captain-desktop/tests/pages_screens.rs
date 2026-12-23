@@ -75,6 +75,7 @@ mod pages {
         archive(&mut cx, &mut run);
         library(&mut cx, &mut run);
         problems(&mut cx, &mut run);
+        outputs(&mut cx, &mut run);
 
         let failures = compare_all(&run.shots, &run.out);
         assert!(
@@ -104,7 +105,7 @@ mod pages {
         run.shot(cx, "n-04-connector-sign-in");
     }
 
-    /// Line H: Home with a permission and a plan card in the tray, one answered and held, and the
+    /// Line H: Home with a permission and a plan card in the tray, one answered, and the
     /// sidebar's task menu.
     fn home(cx: &mut HeadlessAppContext, run: &mut Run) {
         cx.update(|cx| nav::store(cx).update(cx, |s, cx| s.set_data(home_data(), cx)));
@@ -113,10 +114,7 @@ mod pages {
         step(cx, 600);
         run.shot(cx, "h-01-home");
         run.line(cx, "click id:ask-a_1-0");
-        run.label(cx, "id:strip", "已选「允许」，3 秒后送出");
         step(cx, 600);
-        run.shot(cx, "h-02-allow-held");
-        step(cx, 3000);
         run.line(cx, "click id:task-t_root right");
         run.shot(cx, "h-03-sidebar-menu");
         run.line(cx, "key escape");
@@ -160,12 +158,24 @@ mod pages {
         run.shot(cx, "l-01-archive");
     }
 
-    /// Both shelves: a replaced page, then an output that is plain text.
+    /// A replaced page, between the list and what it has to do with.
     fn library(cx: &mut HeadlessAppContext, run: &mut Run) {
         let slug = Some("登录改用短信验证码".into());
         run.go(cx, Route::Wiki { slug });
         run.settle(cx);
         run.shot(cx, "l-02-library-knowledge");
+    }
+
+    /// The other shelf, on an output that is plain text. Last, because the time it takes would
+    /// bring back the card answered in [`home`] (`asks/held.rs`); here the daemon has closed it.
+    fn outputs(cx: &mut HeadlessAppContext, run: &mut Run) {
+        cx.update(|cx| {
+            nav::store(cx).update(cx, |s, cx| {
+                let mut data = home_data();
+                data.loose_asks.retain(|a| a.id != "a_1");
+                s.set_data(data, cx);
+            });
+        });
         run.go(cx, Route::Artifacts);
         run.settle(cx);
         run.shot(cx, "l-03-library-outputs");

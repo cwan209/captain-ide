@@ -53,6 +53,7 @@ async fn a_check_that_cannot_start_is_one_card_until_it_starts() {
         "{body}"
     );
     assert!(body.contains("capi task verify"), "{body}");
+    assert!(body.contains(" is not there."), "{body}");
 
     // Still broken: the same card, not a second one.
     let verify = &h.domains.verify;

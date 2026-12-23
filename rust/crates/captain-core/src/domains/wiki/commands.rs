@@ -6,7 +6,9 @@ use captain_protocol::IdKind;
 use serde::{Deserialize, Serialize};
 
 use super::queries::resolve_page;
-use super::{Link, LinkResult, PageResult, WikiPage, emit_link, emit_page, put_link, put_page};
+use super::{
+    Link, LinkResult, PageResult, WikiPage, emit_link, emit_page, find_page, put_link, put_page,
+};
 use crate::domains::tasks::load_task;
 use crate::error::{ErrorExt, conflict, forbidden, validation};
 use crate::model::Ask;
@@ -287,8 +289,8 @@ impl Core {
 
 /// A `decision` page from the person's answer to a question, linked to the question's task.
 pub(crate) fn record_decision(tx: &mut Tx<'_>, ask: &Ask, answer: &str) -> Result<WikiPage> {
-    let first = ask
-        .body
+    let question = without_trial(&ask.body);
+    let first = question
         .lines()
         .find(|l| !l.trim().is_empty())
         .unwrap_or("Decision");
@@ -317,8 +319,8 @@ pub(crate) fn record_decision(tx: &mut Tx<'_>, ask: &Ask, answer: &str) -> Resul
     // People read this page: no run or ask ids, in the product's language.
     let body = format!(
         "**问题**\n\n{}\n\n**回答**（{}）\n\n{answer}\n",
-        ask.body.trim(),
-        tx.now()
+        question.trim(),
+        ask.answered_at.as_deref().unwrap_or(tx.now())
     );
     let p = WikiCreateParams {
         title,
@@ -328,11 +330,58 @@ pub(crate) fn record_decision(tx: &mut Tx<'_>, ask: &Ask, answer: &str) -> Resul
         labels: Some(vec!["from-ask".to_owned()]),
         task_id,
     };
-    create(tx, &p).map(|r| r.page)
+    // The person's words, also when an agent's pick of a version makes them the task's.
+    create_as(tx, &p, USER).map(|r| r.page)
+}
+
+/// The question without the `[trial tr_…]` the daemon puts before what a version of an eval asks.
+fn without_trial(body: &str) -> &str {
+    body.strip_prefix("[trial ")
+        .and_then(|b| b.split_once("] "))
+        .map_or(body, |(_, rest)| rest)
+}
+
+/// The decision's version of an eval is no longer the picked one: the page stays, out of briefs.
+pub(crate) fn withdraw_decision(tx: &mut Tx<'_>, id: &str) -> Result<()> {
+    set_standing(tx, id, "current", "superseded", Some(NOT_PICKED))
+}
+
+/// Its version was picked again. A page the person superseded themselves stays superseded.
+pub(crate) fn restore_decision(tx: &mut Tx<'_>, id: &str) -> Result<()> {
+    set_standing(tx, id, "superseded", "current", None)
+}
+
+/// Read by people on the page.
+const NOT_PICKED: &str = "评测里最后选定的不是这个版本";
+
+fn set_standing(
+    tx: &mut Tx<'_>,
+    id: &str,
+    from: &str,
+    to: &str,
+    reason: Option<&str>,
+) -> Result<()> {
+    let Some(mut page) = find_page(tx.conn, id)? else {
+        return Ok(());
+    };
+    if page.state != from || (to == "current" && page.superseded_by.is_some()) {
+        return Ok(());
+    }
+    to.clone_into(&mut page.state);
+    page.superseded_reason = reason.map(str::to_owned);
+    page.version += 1;
+    tx.now().clone_into(&mut page.updated_at);
+    put_page(tx.conn, &page)?;
+    emit_page(tx, "wiki.edited", &page, None)
 }
 
 fn create(tx: &mut Tx<'_>, p: &WikiCreateParams) -> Result<PageResult> {
     decision_is_users(tx.actor(), &p.kind)?;
+    let author = tx.actor().to_owned();
+    create_as(tx, p, &author)
+}
+
+fn create_as(tx: &mut Tx<'_>, p: &WikiCreateParams, author: &str) -> Result<PageResult> {
     let task = match &p.task_id {
         Some(r) => Some(load_task(tx.conn, &resolve_id(tx.conn, IdKind::Task, r)?)?),
         None => None,
@@ -352,7 +401,7 @@ fn create(tx: &mut Tx<'_>, p: &WikiCreateParams) -> Result<PageResult> {
         slug,
         title: p.title.clone(),
         kind: p.kind.clone(),
-        author: tx.actor().to_owned(),
+        author: author.to_owned(),
         labels: p.labels.clone().unwrap_or_default(),
         body: p.body.clone(),
         state: "current".to_owned(),

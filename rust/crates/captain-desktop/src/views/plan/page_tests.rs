@@ -92,15 +92,6 @@ pub(super) fn open_at(
     (handle, page, shell.store)
 }
 
-/// Lets the time in which an answer can be taken back go by.
-pub(super) fn hold_ends(cx: &mut TestAppContext) {
-    for _ in 0..62 {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(50));
-        cx.run_until_parked();
-    }
-}
-
 pub(super) fn calls(cx: &mut TestAppContext, store: &Entity<Store>, method: &str) -> Vec<FakeCall> {
     cx.update(|cx| store.read(cx).fake_calls())
         .into_iter()
@@ -566,7 +557,6 @@ fn the_plan_shows_its_open_questions_and_a_click_answers(cx: &mut TestAppContext
     .unwrap();
     cx.run_until_parked();
     assert!(calls(cx, &shell.store, "plan.approve").is_empty());
-    hold_ends(cx);
     let answers = calls(cx, &shell.store, "ask.answer");
     assert_eq!(answers.len(), 1);
     assert_eq!(answers[0].params["text"], "Four");
