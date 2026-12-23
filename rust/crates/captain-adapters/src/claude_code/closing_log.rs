@@ -4,7 +4,7 @@
 use serde_json::Value;
 
 use super::recall::human_prompt;
-use crate::types::ClosingReply;
+use crate::types::{ClosingReply, QUESTIONS_NOT_ASKED};
 
 /// Reads replies in order. Claude writes one reply as several lines, one per part, all with the
 /// message's id: the text parts of one reply belong together.
@@ -77,7 +77,7 @@ impl Reader {
         let from = kind("/origin/kind").or_else(|| kind("/attachment/origin/kind"));
         if from.is_some_and(|k| k != "human") {
             // Captain's news, such as "every subtask is done": what follows is about the work.
-            self.talk = false;
+            self.talk = self.idle && self.last.is_some() && says(rec, QUESTIONS_NOT_ASKED);
         } else if self.idle
             && !meta
             && let Some(p) = human_prompt(rec).filter(|p| !p.trim().is_empty())
@@ -91,6 +91,16 @@ impl Reader {
 fn hands_over(item: &Value) -> bool {
     let command = item.pointer("/input/command").and_then(Value::as_str);
     command.is_some_and(|c| c.contains("--intent verify") || c.contains("--intent=verify"))
+}
+
+/// The text of a message to the agent, in any of the shapes the transcript has for it.
+fn says(v: &Value, words: &str) -> bool {
+    match v {
+        Value::String(s) => s.contains(words),
+        Value::Array(a) => a.iter().any(|v| says(v, words)),
+        Value::Object(o) => o.values().any(|v| says(v, words)),
+        _ => false,
+    }
 }
 
 fn str_at<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
@@ -193,6 +203,25 @@ mod tests {
             more.extend([next, said("m7", "All of it works.")]);
             assert_eq!(read(&more).unwrap().text, "All of it works.");
         }
+    }
+
+    /// "settled" stood in the result page in place of the leader's report (real Claude, 12/23).
+    #[test]
+    fn the_answer_about_unasked_questions_is_not_the_result() {
+        let said = |id: &str, t: &str| reply(id, "T", Some("end_turn"), &text(t));
+        let mut told = prompt("peer", &format!("{QUESTIONS_NOT_ASKED} Your turn ended on"));
+        told["isMeta"] = json!(true);
+        let mut lines = vec![
+            prompt("human", "the brief"),
+            said("m1", "Both parts are in. Please check the hours."),
+            told,
+            said("m2", "settled"),
+        ];
+        let report = "Both parts are in. Please check the hours.";
+        assert_eq!(read(&lines).unwrap().text, report);
+        lines.push(prompt("peer", "The person answered: 8:00."));
+        lines.push(said("m3", "The hours are 8:00 now."));
+        assert_eq!(read(&lines).unwrap().text, "The hours are 8:00 now.");
     }
 
     #[test]
