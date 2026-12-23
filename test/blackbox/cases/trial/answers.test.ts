@@ -47,6 +47,15 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')(
         'the eval to end',
         async () => (await w.capJson<{ state: string }>`trial show ${trial.id}`).state === 'done',
       );
+      // Each version's check read what that version was told, and nothing of the other.
+      const briefs = w
+        .agentLog()
+        .filter((e) => e.t === 'input' && String(e['text']).includes('# Verify a trial result'))
+        .map((e) => String(e['text']));
+      expect(briefs).toHaveLength(2);
+      const told = (text: string) => briefs.filter((b) => b.includes(`answered: ${text}`));
+      expect([told('中文').length, told('英文').length]).toEqual([1, 1]);
+      expect(told('中文')[0]).not.toContain('英文');
       expect(await decisions()).toEqual([]);
       expect(await brief()).not.toMatch(/中文|英文/);
 
