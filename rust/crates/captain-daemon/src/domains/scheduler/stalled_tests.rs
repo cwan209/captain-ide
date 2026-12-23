@@ -100,7 +100,7 @@ async fn a_worker_that_ended_by_itself_leaves_its_task_standing() {
     let run = c.run(&t, RunRole::Worker, &["working"]);
     assert_eq!(c.found(), vec![]);
     c.moved(&run, "exited", None);
-    assert_eq!(c.found(), vec![(t.clone(), Why::Ended)]);
+    assert_eq!(c.found(), vec![(t.clone(), Why::Ended(run.clone()))]);
     c.card(&t, "user");
     assert_eq!(c.found(), vec![], "the person has been told");
 }
@@ -222,10 +222,10 @@ async fn drafts_and_cards_for_the_leader() {
     assert_eq!(c.found(), vec![]);
     let root = c.task(None, "approved").await;
     let kid = c.task(Some(&root), "approved").await;
-    c.run(&kid, RunRole::Worker, &["working", "exited"]);
+    let run = c.run(&kid, RunRole::Worker, &["working", "exited"]);
     // The person does not see a card for the leader.
     c.card(&kid, "captain");
-    assert_eq!(c.found(), vec![(kid, Why::Ended)]);
+    assert_eq!(c.found(), vec![(kid, Why::Ended(run))]);
 }
 
 #[tokio::test]
