@@ -187,12 +187,24 @@ impl NewRepos {
         name: &str,
         description: Option<&str>,
     ) -> Result<(), CaptainError> {
-        std::fs::create_dir_all(path).map_err(|e| {
+        let failed = |e: std::io::Error| {
             CaptainError::new(
                 ErrorCode::Internal,
                 format!("cannot make {}: {e}", path.display()),
             )
-        })?;
+        };
+        if let Some(workspace) = path.parent() {
+            std::fs::create_dir_all(workspace).map_err(failed)?;
+        }
+        // Fails when it is there: made by a second call at the same moment, it would be shared,
+        // and the call that failed would remove what the other had just reported as made.
+        match std::fs::create_dir(path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                return self.existing(path, name, false).await;
+            }
+            Err(e) => return Err(failed(e)),
+        }
         let r = self.init_in(path, name, description).await;
         if r.is_err() {
             let _ = std::fs::remove_dir_all(path);
