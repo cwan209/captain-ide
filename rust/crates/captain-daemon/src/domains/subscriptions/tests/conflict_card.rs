@@ -74,3 +74,28 @@ async fn the_one_of_shipping_goes_when_the_pr_merges_again() {
     assert_eq!(after_a_poll(&h, "CONFLICTING", &head).await, 1);
     assert_eq!(after_a_poll(&h, "MERGEABLE", &head).await, 0);
 }
+
+/// An agent that did not act when it was told got the person a card, and it stayed after the agent
+/// had solved the conflict after all.
+#[tokio::test(start_paused = true)]
+async fn the_one_about_a_silent_agent_goes_when_the_pr_merges_again() {
+    let h = H::new().await;
+    let task = create(&h.store, json!({"title": "Waiting list", "noRepo": true}));
+    let head = format!("captain/{}", task.id);
+    live_run(&h.store, Some(&task.id), RunRole::Worker);
+    h.watch(json!({"taskId": task.id, "match": {"kind": {"eq": "pr.conflict"}}, "actions": [{"do": "wake_run"}]}));
+    let said = change(
+        "pr.conflict",
+        "conflict@abc",
+        "conflicts with its base",
+        json!({}),
+    );
+    h.observe(&[(KEY, snap("CONFLICTING", &head))], &[(KEY, said)]);
+    wait().await;
+    h.rt.clock.advance(5_000);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    wait().await;
+    assert_eq!(h.open_asks().len(), 1);
+    assert_eq!(after_a_poll(&h, "CONFLICTING", &head).await, 1);
+    assert_eq!(after_a_poll(&h, "MERGEABLE", &head).await, 0);
+}

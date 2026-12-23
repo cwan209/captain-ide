@@ -9,6 +9,9 @@ use super::{Handling, Subscriptions, closed, event_ask};
 use crate::clock::ms_from_iso;
 use crate::run_control::short_id;
 
+/// Ends the first line of the card when nobody acted on an event.
+pub(super) const NO_SIGN: &str = " shows no sign of handling it, and no leader can take it over.";
+
 impl Subscriptions {
     /// §14.4 auto-escalation: a handler that has shown no sign of work since it was told (no
     /// commit, note or ask on its task) within the limit hands the event to the nearest leader.
@@ -88,7 +91,7 @@ impl Subscriptions {
         // with the PR's other asks when it merges or closes (retire_stale).
         let p = event_ask(
             format!(
-                "Task {} \"{}\": {}. Its run {} shows no sign of handling it, and no leader can take it over.\n{}",
+                "Task {} \"{}\": {}. Its run {}{NO_SIGN}\n{}",
                 short_id(&task.id),
                 task.title,
                 h.line,
