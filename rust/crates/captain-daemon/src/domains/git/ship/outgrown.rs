@@ -32,19 +32,23 @@ const MAX_ROUNDS: usize = 8;
 /// Every review asks for something new, so a second one does not mean the agent failed.
 const MAX_REVIEWS: usize = 5;
 /// Starts the note of each time, before the kind of trouble.
-const BACK_NOTE: &str = "its PR needs work:";
+pub(super) const BACK_NOTE: &str = "its PR needs work:";
+/// Starts the note of a merge that git could make.
+pub(super) const MERGED_NOTE: &str = "Its PR conflicted with ";
+/// Starts the card, and the note of it.
+pub(super) const NEEDS_YOU: &str = "Its PR needs you: ";
 /// Ends that note, before the commit the PR's base was at.
 const AT_BASE: &str = "; its base was at ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Trouble {
+pub(super) enum Trouble {
     Conflict,
     Ci,
     Review,
 }
 
 impl Trouble {
-    fn of(kind: &str) -> Option<Self> {
+    pub(super) fn of(kind: &str) -> Option<Self> {
         match kind {
             "pr.conflict" => Some(Self::Conflict),
             "pr.ci_failed" => Some(Self::Ci),
@@ -53,7 +57,7 @@ impl Trouble {
         }
     }
 
-    const fn word(self) -> &'static str {
+    pub(super) const fn word(self) -> &'static str {
         match self {
             Self::Conflict => "conflict",
             Self::Ci => "CI",
@@ -130,12 +134,7 @@ impl ShipTrees {
         if !self.pushed(task, repo, &branch).await? {
             return Ok(());
         }
-        // The person can point a PR at another branch on GitHub: merging the default branch would
-        // put everything on it into that PR.
-        let base = match self.last_pr(repo, &branch).await {
-            Some(pr) if pr.state == "OPEN" => pr.base_ref_name,
-            _ => self.base_of(task, repo).await?.branch,
-        };
+        let base = self.pr_base(task, repo).await?;
         let what = match trouble {
             Trouble::Ci => "its CI fails".to_owned(),
             Trouble::Review => match o.change.data.get("author").and_then(Value::as_str) {
@@ -159,7 +158,7 @@ impl ShipTrees {
                         return self.note(
                             &task.id,
                             format!(
-                                "Its PR conflicted with {base}: merged {base} in and pushed. The two together were not verified again."
+                                "{MERGED_NOTE}{base}: merged {base} in and pushed. The two together were not verified again."
                             ),
                         );
                     }
@@ -210,6 +209,15 @@ impl ShipTrees {
         Ok(())
     }
 
+    /// The person can point a PR at another branch on GitHub: merging the default branch would put
+    /// everything on it into that PR.
+    pub(super) async fn pr_base(&self, task: &Task, repo: &Path) -> Result<String, CaptainError> {
+        Ok(match self.last_pr(repo, &branch_of(&task.id)).await {
+            Some(pr) if pr.state == "OPEN" => pr.base_ref_name,
+            _ => self.base_of(task, repo).await?.branch,
+        })
+    }
+
     /// How often an agent got this trouble for nothing, and how often in all. A conflict was solved
     /// when the branch has the commit it conflicted with: what conflicts now came after that.
     async fn tries(
@@ -244,7 +252,7 @@ impl ShipTrees {
         self.ask_offering(
             task,
             &format!(
-                "Its PR needs you: {}.{more} Reopen the task and say what to do, or fix the PR yourself.\n{}{checks}",
+                "{NEEDS_YOU}{}.{more} Reopen the task and say what to do, or fix the PR yourself.\n{}{checks}",
                 o.change.summary,
                 o.url()
             ),
@@ -253,7 +261,7 @@ impl ShipTrees {
     }
 }
 
-fn agent_note(
+pub(super) fn agent_note(
     task: &Task,
     role: RunRole,
     trouble: Trouble,
