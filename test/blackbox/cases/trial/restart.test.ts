@@ -67,6 +67,37 @@ describe.skipIf(!realDaemonAvailable())(
       expect(git(dir, 'ls-files')).not.toContain('left-by-verifier');
     });
 
+    test("a leader's trial over its budget still starts on the person's yes", async () => {
+      const w = await world({
+        agents: { leader: 'leader-wants-trial', worker: 'trial-work', verifier: 'verify-pass' },
+      });
+      verifyWith(w, 'test -f work.txt');
+      const { task: root } = await w.capJson<{ task: Task }>`task new ${'Greetings'}`;
+      const { task } = await w.capJson<{
+        task: Task;
+      }>`task new ${'Add a greeting'} --parent ${root.id} --brief ${'write work.txt'} --acceptance ${'work.txt exists'}`;
+      await w.capJson`run start ${root.id} --role leader`;
+      const open = async () =>
+        (await w.capJson<{ items: Ask[] }>`ask list --state open`).items.find((a) =>
+          a.body.includes('wants to run a trial'),
+        );
+      await until('the card', async () => (await open()) !== undefined);
+      await restart(w, 'stopped');
+      const ask = await open();
+      expect(ask).toBeDefined();
+      await w.capJson`ask answer ${ask?.id ?? ''} --text ${'yes'}`;
+      await until(
+        'the trial',
+        async () =>
+          (await w.capJson<{ items: unknown[] }>`trial list --task-id ${task.id}`).items.length > 0,
+      );
+      await until('its leader to hear', () =>
+        w
+          .agentLog()
+          .some((e) => e.t === 'input' && String(e['text']).includes('The person approved your')),
+      );
+    });
+
     test.each(['stopped', 'killed'])('%s: a worker at work goes on', async (how) => {
       const w = await world({ agents: { worker: 'trial-work-cut', verifier: 'verify-pass' } });
       const { task, id, dir } = await start(w);

@@ -1,0 +1,14 @@
+# A leader that at once wants a trial of its first subtask, for more than agents may spend alone.
+steps:
+  - repeat:
+      steps:
+        - branch:
+            cases:
+              - contains: 'your trial on task'
+                steps: [{ stop: 'Good.' }]
+            default:
+              - sh: |
+                  J="node $FAKE_AGENT_DIR/jget.ts"
+                  PART=$(capi task tree "$CAPTAIN_TASK_ID" --json | $J data.nodes.1.id)
+                  capi trial start "$PART" --variants haiku --budget 9 --verifier opus --json > "$HOME/trial-start.json" 2>&1
+              - stop: 'Asked for a trial.'
