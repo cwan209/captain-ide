@@ -184,8 +184,13 @@ impl Frame {
             };
         }
         let waiting = held::waiting(data, cx);
-        let offline =
-            (!data.connected).then(|| crate::store::notice::offline(data.error.as_deref()));
+        let offline = if !data.connected {
+            Some(crate::store::notice::offline(data.error.as_deref()))
+        } else if self.store.read(cx).silent() {
+            Some(crate::store::notice::silent())
+        } else {
+            None
+        };
         let mut bar = h_flex().id("title-bar").size_full().pr_3().gap_2();
         bar = bar.child(path(crumbs, cx));
         if let Some((note, detail)) = offline {

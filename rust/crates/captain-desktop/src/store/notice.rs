@@ -57,6 +57,25 @@ pub fn offline(error: Option<&str>) -> (String, Option<String>) {
     (short.to_owned(), Some(e.to_owned()))
 }
 
+/// A daemon that is there but answers nothing (`store::silence`).
+#[must_use]
+pub fn silent() -> (String, Option<String>) {
+    (
+        t!(
+            "Captain 后台没有回应",
+            "The Captain daemon is not answering"
+        )
+        .to_owned(),
+        Some(
+            t!(
+                "你刚才做的还没有得到答复。它恢复后会接着处理，先不要重复点。",
+                "What you did last has no answer yet. It goes through once the daemon answers again, so do not repeat it."
+            )
+            .to_owned(),
+        ),
+    )
+}
+
 /// After an upgrade replaced Captain.app while it ran, this process still runs the old app against
 /// the new daemon (Luke's Mac mini 12/21: two old windows kept the old UI). `app` is this build
 /// (`dev` for a build without a hash: never flagged), `daemon` the connected daemon's.

@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use super::model::{Ask, AskTree, Captain, Data, Dep, Node, Run, Spent};
 use super::picks;
+use super::silence::Silence;
 use crate::{t, tf};
 
 /// Events come in bursts (a run's hooks, a tree materializing): one refetch per burst.
@@ -36,6 +37,9 @@ pub type Reply = Result<Value, CaptainError>;
 pub struct Live {
     /// A fresh copy of the whole cache after each change.
     pub updates: async_channel::Receiver<Data>,
+    /// Whether the daemon is there but answers nothing.
+    pub silent: async_channel::Receiver<bool>,
+    silence: Silence,
     conn: Shared,
 }
 
@@ -120,7 +124,13 @@ impl Live {
         let _ = thread::Builder::new()
             .name("store".into())
             .spawn(move || run(&env, &tx, &shared));
-        Self { updates: rx, conn }
+        let (silence, silent) = Silence::new();
+        Self {
+            updates: rx,
+            silent,
+            silence,
+            conn,
+        }
     }
 
     /// Sends a call; the answer arrives on the returned receiver.
@@ -142,6 +152,14 @@ impl Live {
                 )
             })?;
         conn.start_call(method, params, opts)
+    }
+
+    /// Waits for a call's answer; `None` once the connection is gone.
+    pub fn wait(&self, answer: &std::sync::mpsc::Receiver<Reply>) -> Option<Reply> {
+        self.silence.wait(answer, || {
+            self.call("system.status", &json!({}), &CallOptions::default())
+                .ok()
+        })
     }
 }
 

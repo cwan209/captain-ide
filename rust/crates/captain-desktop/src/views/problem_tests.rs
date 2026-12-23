@@ -129,6 +129,19 @@ fn an_unknown_reason_stays_as_the_daemon_wrote_it() {
 }
 
 #[test]
+fn a_database_that_cannot_be_written_is_said_in_plain_words() {
+    let of = |m: &str| reason(&CaptainError::new(ErrorCode::Internal, m));
+    assert_eq!(
+        of("database or disk is full"),
+        "磁盘满了，存不下；清出一些空间再试"
+    );
+    assert_eq!(
+        of("database is locked"),
+        "别的程序正占着 Captain 的数据库；关掉它再试"
+    );
+}
+
+#[test]
 fn a_git_failure_says_what_git_said_not_its_command() {
     let of = |m: &str| reason(&CaptainError::new(ErrorCode::Internal, m));
     let add = "git worktree add --quiet /h/worktrees/t_1 task/t_1 failed (128): Preparing worktree\nfatal: 'task/t_1' is already checked out at '/x'";
