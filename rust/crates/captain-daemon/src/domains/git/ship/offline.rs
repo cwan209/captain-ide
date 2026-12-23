@@ -1,0 +1,166 @@
+//! Work that could not go out because the network was away (a VPN that is off, a laptop that just
+//! woke up) is not the person's to solve: Captain tries again by itself, and only asks when that
+//! has not helped for about half an hour. Anything else, such as a refused push or a missing
+//! login, raises its card at once.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use captain_core::Task;
+use captain_protocol::CaptainError;
+
+use super::ShipTrees;
+
+/// How long to wait before each new try. After the last one comes the card.
+const PAUSES: [Duration; 7] = [
+    Duration::from_secs(10),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+    Duration::from_secs(2 * 60),
+    Duration::from_secs(5 * 60),
+    Duration::from_secs(10 * 60),
+    Duration::from_secs(10 * 60),
+];
+
+/// How git, ssh and gh say that they did not get through to the other side, in lower case.
+const OFFLINE: [&str; 16] = [
+    "could not resolve host",
+    "could not resolve proxy",
+    "temporary failure in name resolution",
+    "no such host",
+    "failed to connect to",
+    "couldn't connect to server",
+    "error connecting to",
+    "connection refused",
+    "connection reset",
+    "connection timed out",
+    "operation timed out",
+    "i/o timeout",
+    "tls handshake timeout",
+    "network is unreachable",
+    "network is down",
+    "no route to host",
+];
+
+/// Words of an answer from the other side: it was reached, so trying again changes nothing.
+const ANSWERED: [&str; 5] = [
+    "[rejected]",
+    "[remote rejected]",
+    "permission denied",
+    "authentication failed",
+    "returned error: 40",
+];
+
+fn is_offline(why: &str) -> bool {
+    let why = why.to_lowercase();
+    OFFLINE.iter().any(|w| why.contains(w)) && !ANSWERED.iter().any(|w| why.contains(w))
+}
+
+#[derive(Debug, Default)]
+struct Wait {
+    tries: usize,
+    /// When to try again; `None` while a try runs.
+    at: Option<Instant>,
+}
+
+/// Tasks whose delivery waits for the network. Only in memory: a new daemon tries at once, since
+/// such a task stays in `landing-in-flight.json`.
+#[derive(Debug, Default)]
+pub(super) struct Waits(Mutex<HashMap<String, Wait>>);
+
+impl Waits {
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, Wait>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn begin(&self, task: &str) {
+        if let Some(w) = self.lock().get_mut(task) {
+            w.at = None;
+        }
+    }
+
+    /// The person asked for this try, so they hear how it went.
+    pub(super) fn begin_last(&self, task: &str) {
+        let last = Wait {
+            tries: PAUSES.len(),
+            at: None,
+        };
+        self.lock().insert(task.to_owned(), last);
+    }
+
+    /// Plans the next try and gives its number, or `None` when there have been enough.
+    fn plan(&self, task: &str, now: Instant) -> Option<usize> {
+        let mut all = self.lock();
+        let w = all.entry(task.to_owned()).or_default();
+        w.at = Some(now + *PAUSES.get(w.tries)?);
+        w.tries += 1;
+        Some(w.tries)
+    }
+
+    /// Whether another try is planned; if not, the task's count is over.
+    pub(super) fn is_waiting(&self, task: &str) -> bool {
+        let mut all = self.lock();
+        let waiting = all.get(task).is_some_and(|w| w.at.is_some());
+        if !waiting {
+            all.remove(task);
+        }
+        waiting
+    }
+
+    fn take_due(&self, now: Instant) -> Vec<String> {
+        let mut all = self.lock();
+        let due = all
+            .iter_mut()
+            .filter(|(_, w)| w.at.is_some_and(|t| t <= now));
+        due.map(|(id, w)| {
+            w.at = None;
+            id.clone()
+        })
+        .collect()
+    }
+}
+
+impl ShipTrees {
+    /// A push or a PR that failed: later again when only the network was away, else a card.
+    pub(super) fn not_sent(&self, task: &Task, why: &str) -> Result<(), CaptainError> {
+        if is_offline(why)
+            && let Some(n) = self.waits.plan(&task.id, Instant::now())
+        {
+            tracing::info!(
+                task = task.id,
+                tries = n,
+                why,
+                "no network to deliver a task"
+            );
+            if n == 1 {
+                self.note(
+                    &task.id,
+                    format!("The network was away, so Captain tries again by itself. {why}"),
+                )?;
+            }
+            return Ok(());
+        }
+        self.ask(task, why)
+    }
+
+    /// Tries again whatever has waited long enough at `now`.
+    pub(super) fn send_waiting(self: &Arc<Self>, now: Instant) {
+        for id in self.waits.take_due(now) {
+            let me = Arc::clone(self);
+            tokio::spawn(async move {
+                if let Err(e) = me.ship(&id).await {
+                    tracing::error!(task = id, error = %e, "shipping a finished tree again failed");
+                }
+                // Reopened meanwhile: nothing to deliver any more.
+                if !me.waits.is_waiting(&id) && matches!(me.due(&id), Ok(None)) {
+                    me.saved.forget(&id);
+                }
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "offline_tests.rs"]
+mod tests;

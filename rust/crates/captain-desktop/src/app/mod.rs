@@ -25,6 +25,8 @@ pub mod shell;
 pub mod sidebar_width;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod strip;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod tab_keys;
 pub mod window_state;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
@@ -56,6 +58,7 @@ fn open_main_window() {
             let env = captain_client::Env::from_process();
             let place_file = window_state::path(&env.captain_home());
             crate::ui::appearance::install(crate::ui::appearance::path(&env.captain_home()), cx);
+            crate::ui::text_size::install(crate::ui::text_size::path(&env.captain_home()), cx);
             crate::ui::language::install(crate::ui::language::path(&env.captain_home()), cx);
             cx.set_global(sidebar_width::File(sidebar_width::path(
                 &env.captain_home(),

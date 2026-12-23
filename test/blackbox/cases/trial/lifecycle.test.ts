@@ -335,6 +335,24 @@ describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')(
       expect((await show(w, id)).variants[0]?.outcome).toBe('stopped');
     });
 
+    test('a variant that waits for its answer inside its turn shows that it asked', async () => {
+      // Real eval (12/22): only a turn that ended counted as waiting, so this read `running`.
+      const w = await world({ agents: { worker: 'trial-waits', verifier: 'verify-pass' } });
+      const task = await leafTask(w);
+      const started =
+        await w.capJson<Started>`trial start ${task.id} --variants ${'sonnet'} --budget ${'1'}`;
+      const id = started.trial?.id ?? '';
+      const outcome = async () => (await show(w, id)).variants[0]?.outcome;
+      await until('the variant to have asked', async () => (await outcome()) === 'asked');
+      const runs = await w.capJson<{ items: Run[] }>`run list --limit 50`;
+      expect(runs.items.find((r) => r.taskId === task.id)?.state).toBe('working');
+      const [ask] = (await w.capJson<{ items: Ask[] }>`ask list --task-id ${task.id}`).items;
+      await w.capJson`ask answer ${ask?.id ?? ''} --text ${'8080'}`;
+      await until('the variant to run again', async () => (await outcome()) === 'running');
+      await until('the trial to end', async () => (await show(w, id)).state === 'done', 60_000);
+      expect(await outcome()).toBe('finished');
+    });
+
     test('a turn that ends in an error ends its variant, with what Claude said', async () => {
       // Exploratory P23 (12/22): Claude refused the model, the run sat `errored` at its prompt, and
       // the variant showed as running for good, so nothing in the trial could be picked.

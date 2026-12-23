@@ -5,7 +5,7 @@ use captain_core::domains::asks::DismissParams;
 use captain_core::{Ask, AskKind, AskListParams, AskState, Core, CreateAskParams};
 use captain_protocol::CaptainError;
 
-use crate::run_control::stopped_early;
+use crate::run_control::{cut_off, stopped_early};
 use crate::store::Store;
 
 /// Every ask this module raises starts so: how it finds its own asks again.
@@ -35,7 +35,7 @@ pub fn raise_start_failure(
     what: &str,
     err: &CaptainError,
 ) -> Result<(), CaptainError> {
-    if stopped_early(err) {
+    if stopped_early(err) || cut_off(err) {
         return Ok(());
     }
     let open = store.query(|c| start_failures(c, task_id))?;

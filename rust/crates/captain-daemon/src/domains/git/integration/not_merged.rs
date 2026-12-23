@@ -7,7 +7,8 @@ use captain_core::domains::asks::DismissParams;
 use captain_core::{Ask, AskKind, AskListParams, AskState, CreateAskParams, TaskIntent};
 use captain_protocol::CaptainError;
 
-use super::Integration;
+use super::{DOES_NOT_MERGE, Integration, OWN_PR};
+use crate::domains::git::worktrees::MergeProblem;
 use crate::run_control::short_id;
 
 /// How the card starts and goes on: how the daemon finds its own again, and what the desktop app
@@ -22,9 +23,31 @@ impl Integration {
         if let Err(e) = &res {
             tracing::error!(task = parent, error = %e, "merging into a parent branch failed");
         }
+        if let Ok(left) = &res
+            && let Err(e) = self.close_merged(parent, left)
+        {
+            tracing::error!(task = parent, error = %e, "could not close the cards of merged subtasks");
+        }
         if let Err(e) = self.tell(parent, res.err().as_ref()) {
             tracing::error!(task = parent, error = %e, "could not tell that a merge failed");
         }
+    }
+
+    /// A finished subtask that is not among the problems has merged: its conflict is over.
+    fn close_merged(&self, parent: &str, left: &[MergeProblem]) -> Result<(), CaptainError> {
+        for a in self.conflict_cards(None)? {
+            let Some(id) = a.task_id.as_deref() else {
+                continue;
+            };
+            let t = self.store.query(|c| c.task_get(id))?.task.task;
+            if t.parent_id.as_deref() == Some(parent)
+                && t.intent == TaskIntent::Done
+                && !left.iter().any(|p| p.task_id == id)
+            {
+                self.close(vec![a], "merged")?;
+            }
+        }
+        Ok(())
     }
 
     fn tell(&self, parent: &str, failed: Option<&CaptainError>) -> Result<(), CaptainError> {
@@ -60,25 +83,37 @@ impl Integration {
         Ok(())
     }
 
+    /// The open cards about a finished subtask that conflicts with its parent's branch: `task`'s,
+    /// or everyone's.
+    pub(super) fn conflict_cards(&self, task: Option<&str>) -> Result<Vec<Ask>, CaptainError> {
+        let mut open = self.stuck_cards(task)?;
+        open.retain(|a| a.body.contains(DOES_NOT_MERGE) || a.body.contains(OWN_PR));
+        Ok(open)
+    }
+
     fn cards(&self, parent: &str) -> Result<Vec<Ask>, CaptainError> {
+        let mut open = self.stuck_cards(Some(parent))?;
+        open.retain(|a| a.body.starts_with(LEAD));
+        Ok(open)
+    }
+
+    fn stuck_cards(&self, task: Option<&str>) -> Result<Vec<Ask>, CaptainError> {
         let mut open = self
             .store
             .query(|c| {
                 c.ask_list(&AskListParams {
-                    task_id: Some(parent.to_owned()),
+                    task_id: task.map(str::to_owned),
                     state: Some(AskState::Open),
                     limit: Some(200),
                     ..AskListParams::default()
                 })
             })?
             .items;
-        open.retain(|a| {
-            a.kind == AskKind::Stuck && a.author == "system" && a.body.starts_with(LEAD)
-        });
+        open.retain(|a| a.kind == AskKind::Stuck && a.author == "system");
         Ok(open)
     }
 
-    fn close(&self, asks: Vec<Ask>, why: &str) -> Result<(), CaptainError> {
+    pub(super) fn close(&self, asks: Vec<Ask>, why: &str) -> Result<(), CaptainError> {
         for a in asks {
             let p = DismissParams {
                 id: a.id,

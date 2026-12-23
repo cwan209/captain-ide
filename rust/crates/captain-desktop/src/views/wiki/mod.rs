@@ -2,6 +2,8 @@
 //! (Chinese substrings too), a page read as markdown with its links both ways and a superseded
 //! banner, and editing a page's body with a version check.
 
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod draw;
 pub mod edit;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod fresh;

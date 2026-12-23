@@ -292,7 +292,8 @@ fn split_line(s: &str) -> (&str, Option<u32>) {
     (s, None)
 }
 
-fn percent_decode(s: &str) -> Option<String> {
+#[must_use]
+pub fn percent_decode(s: &str) -> Option<String> {
     let mut out = Vec::with_capacity(s.len());
     let mut bytes = s.bytes();
     while let Some(b) = bytes.next() {

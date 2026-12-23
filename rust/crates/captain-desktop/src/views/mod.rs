@@ -15,6 +15,7 @@ pub mod plan;
 pub mod problem;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod problems;
+pub mod reader;
 pub mod report;
 pub mod score;
 pub mod settings;

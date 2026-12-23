@@ -169,6 +169,11 @@ impl Open {
         self.keys.contains(key) || (by_default && !self.shut.contains(key))
     }
 
+    pub fn open(&mut self, key: &str) {
+        self.shut.remove(key);
+        self.keys.insert(key.to_owned());
+    }
+
     pub fn toggle(&mut self, key: &str, by_default: bool) {
         if self.is_open(key, by_default) {
             self.keys.remove(key);
@@ -244,7 +249,8 @@ fn own_runs<'a>(r: &'a Report, task: &str) -> Vec<&'a Run> {
     out
 }
 
-fn run_model(x: &Run) -> &str {
+#[must_use]
+pub fn run_model(x: &Run) -> &str {
     if x.model.is_empty() {
         x.segments
             .iter()
@@ -257,7 +263,8 @@ fn run_model(x: &Run) -> &str {
 
 /// A run that read tokens but never reported a cost (Luke 12/21: a verifier row read 63k tokens
 /// and showed $0) says it doesn't know rather than claiming it was free.
-fn cost_cell(t: &Totals) -> String {
+#[must_use]
+pub fn cost_cell(t: &Totals) -> String {
     if t.cost_usd <= 0.0 && t.cost_is_estimate && t.tokens.read() > 0 {
         t!("未上报", "not reported").to_owned()
     } else {

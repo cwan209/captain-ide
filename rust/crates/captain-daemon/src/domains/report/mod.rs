@@ -7,6 +7,7 @@ pub mod context;
 pub mod english;
 pub mod hints;
 pub mod model;
+pub mod result;
 pub mod startup;
 #[cfg(test)]
 mod tests;
@@ -16,7 +17,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use captain_adapters::{Adapter, ClaudeCode, SessionContext, SessionStep};
+use captain_adapters::{Adapter, ClaudeCode, ClosingReply, SessionContext, SessionStep};
 use captain_core::domains::asks::AskListParams;
 use captain_core::domains::runs::RunListParams;
 use captain_core::domains::tasks::TaskTreeParams;
@@ -47,6 +48,8 @@ pub struct ReportParams {
 const STEPS_FILE: &str = "steps.json";
 /// And the parts of its opening prompt (1.35.0).
 const CONTEXT_FILE: &str = "context.json";
+/// And its closing words (1.48.0).
+const CLOSING_FILE: &str = "closing.json";
 const PAGE: i64 = 200;
 
 pub struct Report {
@@ -85,6 +88,7 @@ impl Report {
         tokio::task::spawn_blocking(move || {
             let _ = me.steps_of(&run);
             let _ = me.context_of(&run);
+            let _ = me.closing_of(&run);
         });
     }
 
@@ -259,6 +263,11 @@ impl Report {
         self.kept_or_read(run, CONTEXT_FILE, |a, log| a.session_context(log))
     }
 
+    /// What the run's agent said last, kept like its steps.
+    fn closing_of(&self, run: &Run) -> Option<ClosingReply> {
+        self.kept_or_read(run, CLOSING_FILE, |a, log| a.session_closing(log))
+    }
+
     fn kept_or_read<T: serde::Serialize + serde::de::DeserializeOwned>(
         &self,
         run: &Run,
@@ -313,6 +322,10 @@ impl Domain for Report {
         let me = Arc::clone(&self);
         reg.sync("task.report", move |p: ReportParams, _: &Call| {
             me.report(&p)
+        })?;
+        let me = Arc::clone(&self);
+        reg.sync("task.result", move |p: result::ResultParams, _: &Call| {
+            me.result(&p)
         })?;
         Ok(())
     }

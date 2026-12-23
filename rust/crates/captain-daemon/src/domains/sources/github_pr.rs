@@ -542,7 +542,7 @@ pub fn diff(before: &Before, next: &PrItem) -> Vec<Change> {
         "MERGED" => add("pr.merged", "merged".into(), "merged".into(), false, none()),
         "CLOSED" => add(
             "pr.closed",
-            "closed".into(),
+            before.closed_key(),
             "closed without merging".into(),
             false,
             none(),

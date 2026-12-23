@@ -5,6 +5,7 @@
 pub mod backend;
 pub mod inbox;
 pub mod keyframes;
+mod last_look;
 pub mod output;
 pub mod proc_tree;
 pub mod trust;
@@ -24,6 +25,7 @@ use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::watch;
 
 use crate::clock::Clock;
+use crate::run_control::stopping;
 use crate::terminal::{Attached, TerminalClient, TerminalHost, TerminalSink, encode_snapshot};
 pub use backend::ProgramStatus;
 pub use backend::{Backend, Exit, MuxBackend, PtyProcess, PtySpec, Screen};
@@ -164,6 +166,15 @@ struct View {
     sinks: HashMap<u64, SinkEntry>,
 }
 
+impl View {
+    fn new(screen: Box<dyn Screen>) -> Self {
+        Self {
+            screen,
+            sinks: HashMap::new(),
+        }
+    }
+}
+
 type SinkEntry = (Arc<dyn TerminalSink>, Option<(u16, u16)>);
 
 struct Managed {
@@ -173,6 +184,7 @@ struct Managed {
     io: Io,
     view: Mutex<View>,
     stopping: AtomicBool,
+    last_look: last_look::LastLook,
     taken_over: AtomicBool,
     /// The person's keys reach this pty without a take-over: Captain's own terminal, where a
     /// take-over would hold every agent message while the cursor sits in its pane.
@@ -206,10 +218,6 @@ struct Keyframes {
     last: u64,
     /// [`STOP_MARK`] is written: the screen from here on is the program's exit.
     stopped: bool,
-}
-
-fn stopping() -> CaptainError {
-    CaptainError::new(ErrorCode::DaemonUnavailable, "the daemon is stopping")
 }
 
 struct State {
@@ -323,11 +331,9 @@ impl Supervisor {
             session_ref: plan.session_ref.clone(),
             pid,
             io,
-            view: Mutex::new(View {
-                screen,
-                sinks: HashMap::new(),
-            }),
+            view: Mutex::new(View::new(screen)),
             stopping: AtomicBool::new(false),
+            last_look: last_look::LastLook::default(),
             taken_over: AtomicBool::new(false),
             direct: AtomicBool::new(false),
             half_line: Mutex::new(None),
@@ -546,7 +552,7 @@ impl Supervisor {
                 chunk = out.recv(), if out_open => match chunk {
                     Some(first) => {
                         let bytes = output::batch(first, &mut out);
-                        if m.stopping.load(Ordering::SeqCst)
+                        if m.last_look.over()
                             && !kf.stopped
                             && matches!(m.io, Io::Pty(_))
                         {
@@ -558,6 +564,7 @@ impl Supervisor {
                         }
                         let _ = log.write_all(&bytes).await;
                         kf.offset += bytes.len() as u64;
+                        m.last_look.wrote(bytes.len());
                         let (replies, status) = {
                             let mut v = lock(&m.view);
                             let replies = v.screen.write(&bytes);
@@ -602,7 +609,8 @@ impl Supervisor {
     /// Only when output arrived since the last one and the screen is not mid escape sequence; a
     /// failure is logged and skipped, keyframes only speed replay up.
     async fn keyframe(&self, m: &Managed, kf: &mut Keyframes) {
-        if kf.offset <= kf.last {
+        let look = m.last_look.rows().filter(|_| !kf.stopped);
+        if kf.offset <= kf.last && look.is_none() {
             return;
         }
         let shot = {
@@ -611,8 +619,10 @@ impl Supervisor {
                 return;
             }
             let (cols, rows) = v.screen.size();
+            let whole = look.and_then(|rows| Some((v.screen.conversation_ansi()?, rows)));
+            let (data, rows) = whole.unwrap_or_else(|| (v.screen.snapshot_ansi(true), rows));
             keyframes::ScreenAtOffset {
-                data: v.screen.snapshot_ansi(true),
+                data,
                 offset: kf.offset,
                 cols,
                 rows,
@@ -846,6 +856,10 @@ impl Supervisor {
         if !opts.force {
             let never = |_: &ScreenProbe| false;
             let at_prompt = opts.at_prompt.unwrap_or(&never);
+            if !opts.exit_actions.is_empty() {
+                last_look::draw_all(&m).await;
+            }
+            m.last_look.end();
             for action in &opts.exit_actions {
                 self.deliver(run_id, action, at_prompt).await;
             }
@@ -860,6 +874,7 @@ impl Supervisor {
                 wait_exit(&mut exited).await;
             }
         }
+        m.last_look.end();
         if m.exited.borrow().is_none() {
             self.refresh_record(&m).await;
             signal_group(m.pid, Signal::SIGTERM);
@@ -904,6 +919,10 @@ fn apply_size(m: &Managed, exact: Option<(u16, u16)>) {
 }
 
 fn apply_size_locked(m: &Managed, v: &mut View, exact: Option<(u16, u16)>) {
+    // Nobody sees it any more, and a new size would spoil what the replay keeps.
+    if m.stopping.load(Ordering::SeqCst) {
+        return;
+    }
     let want = exact.or_else(|| {
         v.sinks
             .values()

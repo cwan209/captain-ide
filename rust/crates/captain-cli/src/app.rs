@@ -355,7 +355,8 @@ fn call_method(
     } else if let (false, None, Some(text)) = (
         globals.json,
         &globals.fields,
-        crate::wiki::render(&cmd.method, &result),
+        crate::wiki::render(&cmd.method, &result)
+            .or_else(|| crate::result::render(&cmd.method, &result)),
     ) {
         let _ = writeln!(ctx.out, "{text}");
     } else {
