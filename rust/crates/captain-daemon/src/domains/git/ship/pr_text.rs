@@ -11,7 +11,7 @@ use captain_protocol::CaptainError;
 use super::ShipTrees;
 use super::units::Base;
 use crate::domains::git::cmd::git;
-use crate::domains::git::worktrees::branch_of;
+use crate::domains::git::worktrees::{branch_of, has_han};
 use crate::run_control::short_id;
 
 /// Past this many the list says how many more there are.
@@ -79,10 +79,16 @@ pub(super) fn changes(commits: &[Commit]) -> Option<String> {
 }
 
 /// One task's commits open with the change itself, and what follows corrects it. The first commit
-/// of a tree is only its first subtask's.
+/// of a tree is only its first subtask's, so a tree goes by its own title, unless that is Chinese
+/// and the repository is not: two such titles ended up on an English main (real use, 12/23).
 pub(super) fn title(task: &Task, commits: &[Commit], shared: bool) -> String {
     match commits {
         [first, rest @ ..] if rest.is_empty() || !shared => first.subject.clone(),
+        [first, rest @ ..]
+            if has_han(&task.title) && !commits.iter().any(|c| has_han(&c.subject)) =>
+        {
+            format!("{} (and {} more)", first.subject, rest.len())
+        }
         _ => task.title.clone(),
     }
 }
