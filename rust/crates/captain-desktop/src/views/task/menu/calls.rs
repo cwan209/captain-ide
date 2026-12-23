@@ -119,6 +119,15 @@ pub fn confirm(d: &Data, n: &Node, item: Item) -> Option<Confirm> {
         ""
     };
     match item {
+        // The check is another agent's: stopping this one left it running, and the notice said that
+        // the run was stopped (exploratory TQ48, 12/23).
+        Item::Stop if n.intent == "verify" => ask(
+            tf!(
+                "「{t}」正在验收。这里只停干活的 agent，验收会继续。要全停，用「暂停」。",
+                "“{t}” is being verified. This stops only the agent that worked on it; the check goes on. To stop both, use Pause."
+            ),
+            t!("只停 agent", "Stop the agent"),
+        ),
         Item::Stop => ask(
             tf!(
                 "停掉「{t}」的运行？agent 会被打断。",
@@ -299,7 +308,14 @@ pub fn action(d: &Data, n: &Node, item: Item) -> Action {
                 Call::new(
                     "run.stop",
                     json!({"id": r.id}),
-                    tf!("已停止「{t}」的运行", "Stopped the run of “{t}”"),
+                    if n.intent == "verify" {
+                        tf!(
+                            "已停止「{t}」的 agent，验收继续",
+                            "Stopped the agent of “{t}”; the check goes on"
+                        )
+                    } else {
+                        tf!("已停止「{t}」的运行", "Stopped the run of “{t}”")
+                    },
                 )
                 .confirmed(),
             ])
