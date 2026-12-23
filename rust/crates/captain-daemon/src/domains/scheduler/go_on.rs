@@ -9,7 +9,8 @@ use captain_core::Ask;
 use captain_protocol::CaptainError;
 use serde_json::Value;
 
-use super::stalled::{Why, last_planner, last_worker};
+use super::next_step::{last_planner, last_worker};
+use super::stalled::Why;
 use super::watchdog::{Watchdog, is_ours};
 use crate::events::Committed;
 

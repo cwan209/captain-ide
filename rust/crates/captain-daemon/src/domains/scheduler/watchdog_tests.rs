@@ -1,7 +1,7 @@
 use captain_core::domains::runs::RunListParams;
 use serde_json::json;
 
-use super::super::stalled::last_worker;
+use super::super::next_step::last_worker;
 use super::*;
 use crate::testkit::{Harness, RunCall, live_run};
 

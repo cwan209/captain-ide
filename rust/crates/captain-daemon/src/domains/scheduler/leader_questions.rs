@@ -138,20 +138,30 @@ impl LeaderQuestions {
             .map(|_| ())
     }
 
-    /// The run's own asks still open with the person.
+    /// The run's own asks still open with the person, those from before a daemon restart too: the
+    /// leader goes on as a new run, and was told that it had not asked (exploratory test 12/23).
     fn open_with_person(&self, run: &Run) -> Result<Vec<Ask>, CaptainError> {
         let author = format!("run:{}", run.id);
         let handed = self.lock().routed.get(&run.id).cloned().unwrap_or_default();
-        let open = self.store.query(|c| {
-            c.ask_all(&AskListParams {
+        self.store.query(|c| {
+            let mut open = c.ask_all(&AskListParams {
                 state: Some(AskState::Open),
                 ..AskListParams::default()
-            })
-        })?;
-        Ok(open
-            .into_iter()
-            .filter(|a| a.route_to == "user" && (a.author == author || handed.contains(&a.id)))
-            .collect())
+            })?;
+            open.retain(|a| a.route_to == "user");
+            let mut own = Vec::new();
+            for a in open {
+                let before = a.author.strip_prefix("run:").filter(|_| a.author != author);
+                let goes_on = match before {
+                    Some(id) => c.run_carrying_on(id)?.is_some_and(|r| r.id == run.id),
+                    None => a.author == author,
+                };
+                if goes_on || handed.contains(&a.id) {
+                    own.push(a);
+                }
+            }
+            Ok(own)
+        })
     }
 
     pub async fn on_turn_ended(&self, run_id: &str, text: &str) -> Result<(), CaptainError> {

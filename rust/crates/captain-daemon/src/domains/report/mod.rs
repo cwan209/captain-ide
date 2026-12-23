@@ -22,7 +22,7 @@ use captain_core::domains::asks::AskListParams;
 use captain_core::domains::runs::RunListParams;
 use captain_core::domains::tasks::TaskTreeParams;
 use captain_core::{Ask, Run, Task};
-use captain_protocol::CaptainError;
+use captain_protocol::{CaptainError, ErrorCode};
 use serde::Deserialize;
 
 use self::build::{
@@ -291,13 +291,19 @@ impl Report {
             paths.extend(adapter.session_log_paths(self.rt.config.vars(), &real, session));
         }
         paths.extend(adapter.session_log_paths(self.rt.config.vars(), &run.cwd, session));
-        let text = paths.iter().find_map(|p| std::fs::read_to_string(p).ok())?;
+        let text = read_log(&paths)?;
         let v = parse(adapter.as_ref(), &text)?;
         if run.ended_at.is_some() {
             keep(&dir, &kept, &v);
         }
         Some(v)
     }
+}
+
+/// The first of these logs that is there. A damaged byte costs its own line, not the whole log.
+fn read_log(paths: &[PathBuf]) -> Option<String> {
+    let bytes = paths.iter().find_map(|p| std::fs::read(p).ok())?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 fn keep<T: serde::Serialize>(dir: &Path, file: &PathBuf, v: &T) {
@@ -313,6 +319,15 @@ fn keep<T: serde::Serialize>(dir: &Path, file: &PathBuf, v: &T) {
     }
 }
 
+/// Session logs can be long to read: not on the threads that answer everything else.
+async fn off_thread<T: Send + 'static>(
+    read: impl FnOnce() -> Result<T, CaptainError> + Send + 'static,
+) -> Result<T, CaptainError> {
+    tokio::task::spawn_blocking(read)
+        .await
+        .unwrap_or_else(|e| Err(CaptainError::new(ErrorCode::Internal, e.to_string())))
+}
+
 impl Domain for Report {
     fn name(&self) -> &'static str {
         "report"
@@ -320,12 +335,14 @@ impl Domain for Report {
 
     fn register(self: Arc<Self>, reg: &mut Registry) -> Result<(), CaptainError> {
         let me = Arc::clone(&self);
-        reg.sync("task.report", move |p: ReportParams, _: &Call| {
-            me.report(&p)
+        reg.method("task.report", move |p: ReportParams, _: Call| {
+            let me = Arc::clone(&me);
+            off_thread(move || me.report(&p))
         })?;
         let me = Arc::clone(&self);
-        reg.sync("task.result", move |p: result::ResultParams, _: &Call| {
-            me.result(&p)
+        reg.method("task.result", move |p: result::ResultParams, _: Call| {
+            let me = Arc::clone(&me);
+            off_thread(move || me.result(&p))
         })?;
         Ok(())
     }

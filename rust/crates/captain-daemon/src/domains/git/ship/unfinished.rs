@@ -137,7 +137,12 @@ impl ShipTrees {
         pending.sort();
         for id in pending {
             tracing::info!(task = id, "delivering a task a daemon stop cut short");
-            match self.ship(&id).await {
+            let shipped = self.ship(&id).await;
+            if let Err(e) = self.arrived(&id).await {
+                tracing::error!(task = id, error = %e, "work that came after its tree was done stays unsaid");
+                continue;
+            }
+            match shipped {
                 // Reopened, or not to be shipped any more. Shipping forgets its own.
                 Ok(_) => {
                     if matches!(self.due(&id), Ok(None)) {

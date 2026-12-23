@@ -1,5 +1,9 @@
+use std::collections::HashMap;
+
+use captain_core::{AskKind, RunRole, TaskIntent};
 use serde_json::json;
 
+use super::super::next_step::{NEVER_STARTED, Wait};
 use super::*;
 use crate::testkit::{Harness, live_run, set_intent};
 
@@ -70,16 +74,31 @@ impl Case {
             .unwrap();
     }
 
-    fn all(&self) -> Vec<Still> {
-        let out = Outside {
+    fn outside<T>(&self, read: impl FnOnce(&Outside<'_>) -> T) -> T {
+        read(&Outside {
             startable: self.startable.iter().cloned().collect(),
             room: self.room,
             preparing: &|id| self.preparing.as_deref() == Some(id),
             checking: &|_| self.checking,
             background: &|_| false,
             auto_verify: true,
+        })
+    }
+
+    fn all(&self) -> Vec<Still> {
+        self.outside(|out| self.h.store.query(|c| still(c, out)))
+            .unwrap()
+    }
+
+    /// The next step of every task.
+    fn next(&self) -> HashMap<String, Next> {
+        let read = |c: &Core, out: &Outside<'_>| {
+            let look = Look::new(c, out)?;
+            let of = |n: &captain_core::TaskNode| Ok((String::clone(&n.task.id), look.next(n)?));
+            look.nodes.values().map(of).collect()
         };
-        self.h.store.query(|c| still(c, &out)).unwrap()
+        self.outside(|out| self.h.store.query(|c| read(c, out)))
+            .unwrap()
     }
 
     /// Which tasks stand still, and why.
@@ -390,4 +409,74 @@ async fn a_draft_whose_leader_was_stopped_is_left_alone() {
     let t = c.task(None, "draft").await;
     c.run(&t, RunRole::Leader, &["working", "killed"]);
     assert_eq!(c.found(), vec![]);
+}
+
+#[tokio::test]
+async fn every_task_has_a_next_step_or_says_what_it_waits_for() {
+    let mut c = Case::new().await;
+    let root = c.task(None, "approved").await;
+    let first = c.task(Some(&root), "approved").await;
+    let second = c.task(Some(&root), "approved").await;
+    let deps = json!({"blockerId": first, "blockedId": second});
+    c.h.ok("task.addDep", deps).await;
+    let draft = c.task(None, "draft").await;
+    let is = |c: &Case, want: [(&String, Next); 3]| {
+        let now = c.next();
+        for (task, step) in want {
+            assert_eq!(now[task], step);
+        }
+    };
+    let wait = Next::Wait;
+    c.startable = vec![first.clone()];
+    is(
+        &c,
+        [
+            (&root, wait(Wait::Subtasks)),
+            (&first, Next::StartWorker),
+            (&second, wait(Wait::Tasks)),
+        ],
+    );
+    assert_eq!(c.next()[&draft], wait(Wait::Person));
+    c.room = false;
+    assert_eq!(c.next()[&first], wait(Wait::Room));
+    c.preparing = Some(first.clone());
+    assert_eq!(c.next()[&first], wait(Wait::Start));
+    c.preparing = None;
+    c.startable.clear();
+    c.run(&first, RunRole::Worker, &["working"]);
+    assert_eq!(c.next()[&first], wait(Wait::Agent));
+    c.intent(&root, TaskIntent::Blocked);
+    is(
+        &c,
+        [
+            (&root, wait(Wait::Person)),
+            (&first, wait(Wait::Above)),
+            (&second, wait(Wait::Above)),
+        ],
+    );
+    c.intent(&root, TaskIntent::Todo);
+    c.intent(&first, TaskIntent::Done);
+    c.card(&second, "user");
+    is(
+        &c,
+        [
+            (&root, wait(Wait::Answer)),
+            (&first, Next::Settled),
+            (&second, wait(Wait::Answer)),
+        ],
+    );
+}
+
+#[tokio::test]
+async fn finished_subtasks_lead_to_the_check() {
+    let c = Case::new().await;
+    let root = c.task(None, "approved").await;
+    let kid = c.task(Some(&root), "approved").await;
+    c.intent(&kid, TaskIntent::Done);
+    assert_eq!(c.next()[&root], Next::HandOver);
+    c.intent(&root, TaskIntent::Verify);
+    let by_person = true;
+    assert_eq!(c.next()[&root], Next::Check { by_person });
+    c.intent(&root, TaskIntent::Done);
+    assert_eq!(c.next()[&root], Next::Settled);
 }

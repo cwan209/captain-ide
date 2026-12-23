@@ -22,6 +22,22 @@ use super::{
 impl Runs {
     // ---- exit --------------------------------------------------------------------------------
 
+    /// The asks nobody waits for once `run_id` has ended; `replaced`: another run goes on for it.
+    fn moot_asks(&self, run_id: &str, replaced: bool) -> Result<Vec<Ask>, CaptainError> {
+        self.store.query(|c| {
+            let mut v = c.ask_open_stuck_of_run(run_id)?;
+            // Its questions from before a daemon restart too: they have the old run's id.
+            for id in c.run_and_before(run_id)? {
+                let own = format!("run:{id}");
+                v.extend(c.ask_open_of_run(&id)?.into_iter().filter(|a| {
+                    let unread = id == run_id && a.is_card(AskReason::NotDelivered, NOT_DELIVERED);
+                    a.kind == AskKind::Question && (unread || (a.author == own && !replaced))
+                }));
+            }
+            Ok(v)
+        })
+    }
+
     pub fn on_exited(&self, run_id: &str, info: ExitInfo) {
         // Died before start_run recorded the spawn: queued → exited is not a legal step.
         let was = self.get(run_id).ok().map(|r| r.state);
@@ -69,22 +85,10 @@ impl Runs {
         // you for good (#149). Nor does a message it could not be given (12/17), nor a question
         // the run itself asked: an answer is only ever sent to that run (desktop dogfood #638). A
         // run started again in its place (trust, failed resume) may still want its answers.
-        let own = format!("run:{run_id}");
         // `resuming` stays set after a resume that worked: only an early end is a failed one.
         let after_resume = self.after_resume(self.get(run_id).ok().as_ref(), resuming, &info);
         let replaced = retry.is_some() || after_resume.is_some();
-        let stale: Vec<Ask> = self
-            .store
-            .query(|c| {
-                let mut v = c.ask_open_stuck_of_run(run_id)?;
-                v.extend(c.ask_open_of_run(run_id)?.into_iter().filter(|a| {
-                    a.kind == AskKind::Question
-                        && (a.is_card(AskReason::NotDelivered, NOT_DELIVERED)
-                            || (a.author == own && !replaced))
-                }));
-                Ok(v)
-            })
-            .unwrap_or_default();
+        let stale = self.moot_asks(run_id, replaced).unwrap_or_default();
         for a in stale {
             self.dismiss(&a.id, "the run ended");
         }

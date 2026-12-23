@@ -20,6 +20,18 @@ impl Core {
         Ok(up.into_iter().next().map(|r| r.run))
     }
 
+    /// `run_id` and the runs it carries on, newest first: after a daemon restart an agent goes on as
+    /// a new run, and what it did or asked before has the old one's id.
+    pub fn run_and_before(&self, run_id: &str) -> Result<Vec<String>> {
+        let mut ids = vec![run_id.to_owned()];
+        let mut from = self.run_get(run_id)?.run.resumed_from;
+        while let Some(id) = from.filter(|id| !ids.contains(id)) {
+            from = self.run_get(&id)?.run.resumed_from;
+            ids.push(id);
+        }
+        Ok(ids)
+    }
+
     /// Whether something happened after `since` that a leader has to act on or hear about: work
     /// moved in its tree, someone commented on the plan, a question reached it or was answered.
     /// What the leader did itself is no news, nor is what every restart does again (runs it

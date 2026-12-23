@@ -55,8 +55,13 @@ struct H {
 
 impl H {
     async fn new() -> Self {
+        Self::waking_every("0.05").await
+    }
+
+    /// `min_wake`: seconds between two wakes of one run.
+    async fn waking_every(min_wake: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let mut h = Self::open(dir).await;
+        let mut h = Self::open_with(dir, min_wake).await;
         let p = AddSourceParams {
             name: "gh".into(),
             kind: SourceKindName::GithubPr,
@@ -86,6 +91,10 @@ impl H {
     }
 
     async fn open(dir: tempfile::TempDir) -> Self {
+        Self::open_with(dir, "0.05").await
+    }
+
+    async fn open_with(dir: tempfile::TempDir, min_wake: &str) -> Self {
         let ws = dir.path().join("ws");
         std::fs::create_dir_all(&ws).unwrap();
         std::fs::create_dir_all(dir.path().join("home")).unwrap();
@@ -94,7 +103,7 @@ impl H {
             &[
                 ("CAPTAIN_WORKSPACE", ws.to_str().unwrap()),
                 ("CAPTAIN_COALESCE_S", "0.05"),
-                ("CAPTAIN_WAKE_MIN_INTERVAL_S", "0.05"),
+                ("CAPTAIN_WAKE_MIN_INTERVAL_S", min_wake),
                 ("CAPTAIN_ESCALATE_S", "1"),
                 ("CAPTAIN_AUTO_PR", "1"),
             ],
@@ -577,6 +586,34 @@ async fn a_silent_handler_hands_the_event_to_its_leader() {
     assert_eq!(sends[1].0, leader.id);
     assert!(sends[1].1.contains("in your subtree: its run"));
     assert!(sends[1].1.ends_with("you are handling it now."));
+}
+
+/// A leader told of one merge heard of the next, which its tree waited for, 5 minutes later (real
+/// Claude, 12/23).
+#[tokio::test(start_paused = true)]
+async fn a_merge_is_not_held_back_by_the_news_before_it() {
+    let h = H::waking_every("300").await;
+    let t = create(&h.store, json!({"title": "root", "noRepo": true}));
+    let leader = live_run(&h.store, Some(&t.id), RunRole::Leader);
+    h.watch(json!({"taskId": t.id, "match": {}, "actions": [{"do": "wake_leader"}]}));
+    let news = |kind: &str, key: &str| {
+        let c = change(kind, key, key, json!({}));
+        h.observe(
+            &[("acme/app#12", json!({"state": "OPEN"}))],
+            &[("acme/app#12", c)],
+        );
+    };
+    news("pr.commented", "first");
+    wait().await;
+    news("pr.commented", "second");
+    wait().await;
+    assert_eq!(h.sends().len(), 1, "talk waits for its turn");
+    news("pr.merged", "merged");
+    wait().await;
+    let sends = h.sends();
+    assert_eq!(sends.len(), 2, "{sends:?}");
+    assert_eq!(sends[1].0, leader.id);
+    assert!(sends[1].1.contains("second") && sends[1].1.contains("merged"));
 }
 
 #[tokio::test(start_paused = true)]
