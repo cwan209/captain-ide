@@ -281,11 +281,15 @@ impl TermPane {
         cx.notify();
     }
 
-    /// Connecting failed, so nothing will reach this pane until [`Self::connect_again`].
+    /// Connecting failed. A run's pane keeps trying for a while; [`Self::connect_again`] tries at
+    /// once, and what the earlier attempt still finds then goes nowhere.
     #[must_use]
     pub fn missed(&self) -> bool {
         let sh = self.shared.borrow();
-        sh.source.is_none() && sh.connect.is_none()
+        match &sh.source {
+            Some(source) => matches!(source, Source::Waiting(_)),
+            None => sh.connect.is_none(),
+        }
     }
 
     /// Quitting the app now would end a program in it.

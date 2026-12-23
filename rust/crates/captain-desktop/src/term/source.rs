@@ -8,11 +8,13 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 use super::holder::{self, Cmd};
+use super::reconnect::{LOST, Plan};
 use std::thread;
 use std::time::Duration;
 
 use captain_client::{ClientOptions, TermEvent, TerminalConnection};
 use captain_mux::pty::{Env, ExitWatch, Pty, PtySpec};
+use captain_protocol::{CaptainError, ErrorCode};
 
 /// How far the daemon may run ahead of what the pane has parsed (protocol 1.26.0 credit). A
 /// flooding pane parses ~10 MB/s, so this is ~25 ms of work; past it the daemon drops output and
@@ -64,6 +66,8 @@ pub enum Source {
         /// To attach again after the daemon restarts (`reconnect.rs`).
         opts: ClientOptions,
     },
+    /// A run the daemon did not answer for yet: `reconnect.rs` puts the attached one in its place.
+    Waiting(Plan),
     Local {
         pty: Arc<Mutex<Pty>>,
         credit: Arc<Credit>,
@@ -82,7 +86,7 @@ impl Source {
         cols: u16,
         rows: u16,
     ) -> Result<(Self, Receiver<TermEvent>), String> {
-        Self::attach_run(opts, run_id, cols, rows, true)
+        Self::attach_or_wait(opts, run_id, (cols, rows), true)
     }
 
     /// Attaches Captain's own terminal, whose keys the daemon takes without a take-over (a
@@ -93,19 +97,41 @@ impl Source {
         cols: u16,
         rows: u16,
     ) -> Result<(Self, Receiver<TermEvent>), String> {
-        Self::attach_run(opts, run_id, cols, rows, false)
+        Self::attach_or_wait(opts, run_id, (cols, rows), false)
     }
 
-    pub(crate) fn attach_run(
+    /// A page opened while the daemon was busy or restarting kept a dead terminal until the app was
+    /// restarted (exploratory test 12/23): it starts as one that lost the daemon instead.
+    fn attach_or_wait(
+        opts: &ClientOptions,
+        run_id: &str,
+        (cols, rows): (u16, u16),
+        take_over: bool,
+    ) -> Result<(Self, Receiver<TermEvent>), String> {
+        match Self::attach_run(opts, run_id, cols, rows, take_over) {
+            Err(e) if e.code() == ErrorCode::DaemonUnavailable => {
+                let (tx, rx) = mpsc::channel();
+                let _ = tx.send(TermEvent::Error(LOST.into()));
+                let plan = Plan {
+                    opts: opts.clone(),
+                    run_id: run_id.to_owned(),
+                    take_over,
+                };
+                Ok((Self::Waiting(plan), rx))
+            }
+            done => done.map_err(|e| format!("{run_id}: {}", e.body.message)),
+        }
+    }
+
+    pub(super) fn attach_run(
         opts: &ClientOptions,
         run_id: &str,
         cols: u16,
         rows: u16,
         take_over: bool,
-    ) -> Result<(Self, Receiver<TermEvent>), String> {
+    ) -> Result<(Self, Receiver<TermEvent>), CaptainError> {
         let (conn, rx) =
-            TerminalConnection::attach_metered(opts, run_id, cols, rows, Some(CREDIT_WINDOW))
-                .map_err(|e| format!("{run_id}: {}", e.body.message))?;
+            TerminalConnection::attach_metered(opts, run_id, cols, rows, Some(CREDIT_WINDOW))?;
         let conn = Arc::new(conn);
         let hold =
             take_over.then(|| holder::spawn(opts.clone(), run_id.to_owned(), Arc::clone(&conn)));
@@ -199,13 +225,14 @@ impl Source {
 
     /// How to find and attach this run again if the daemon drops it; `None` for other sources.
     #[must_use]
-    pub fn plan(&self) -> Option<super::reconnect::Plan> {
+    pub fn plan(&self) -> Option<Plan> {
         match self {
-            Self::Run { id, hold, opts, .. } => Some(super::reconnect::Plan {
+            Self::Run { id, hold, opts, .. } => Some(Plan {
                 opts: opts.clone(),
                 run_id: id.clone(),
                 take_over: hold.is_some(),
             }),
+            Self::Waiting(plan) => Some(plan.clone()),
             Self::Local { .. } | Self::Fed { .. } => None,
         }
     }
@@ -215,6 +242,7 @@ impl Source {
     pub fn label(&self) -> String {
         match self {
             Self::Run { id, .. } => id.clone(),
+            Self::Waiting(plan) => plan.run_id.clone(),
             Self::Local { pty, .. } => format!(
                 "local pid {}",
                 pty.lock().unwrap_or_else(PoisonError::into_inner).pid()
@@ -227,6 +255,7 @@ impl Source {
     pub fn run_id(&self) -> Option<&str> {
         match self {
             Self::Run { id, .. } => Some(id),
+            Self::Waiting(plan) => Some(&plan.run_id),
             Self::Local { .. } | Self::Fed { .. } => None,
         }
     }
@@ -239,6 +268,7 @@ impl Source {
                 let _ = hold.send(Cmd::Input(bytes.to_vec()));
             }
             Self::Run { conn, .. } => conn.input(bytes),
+            Self::Waiting(_) => {}
             Self::Local { pty, .. } => {
                 let _ = pty
                     .lock()
@@ -262,7 +292,7 @@ impl Source {
             Self::Local { credit, .. } => {
                 credit.change(|a| a.bytes = a.bytes.saturating_sub(bytes));
             }
-            Self::Fed { .. } => {}
+            Self::Waiting(_) | Self::Fed { .. } => {}
         }
     }
 
@@ -275,7 +305,7 @@ impl Source {
                 .unwrap_or_else(PoisonError::into_inner)
                 .runs_something(),
             // A daemon run goes on without the app.
-            Self::Run { .. } | Self::Fed { .. } => false,
+            Self::Run { .. } | Self::Waiting(_) | Self::Fed { .. } => false,
         }
     }
 
@@ -298,7 +328,7 @@ impl Source {
                     .unwrap_or_else(PoisonError::into_inner)
                     .resize(cols, rows);
             }
-            Self::Fed { .. } => {}
+            Self::Waiting(_) | Self::Fed { .. } => {}
         }
     }
 }
