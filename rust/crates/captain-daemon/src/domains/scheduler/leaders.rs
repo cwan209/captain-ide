@@ -97,6 +97,21 @@ impl Leaders {
         Ok(logged.last().is_some_and(|l| l.starts_with(&mark)))
     }
 
+    /// Someone set a task back to todo. Finished before: that its subtasks are done is no news, so
+    /// it is not verified again before anything changed in it. Paused, also in the middle of its
+    /// check: it is handed over again.
+    fn taken_up(&self, task_id: &str, was: Option<&str>, is_root: bool) {
+        match was {
+            Some("done" | "cancelled") if is_root => {
+                self.lock().told_done.insert(task_id.to_owned());
+            }
+            Some("blocked") => {
+                self.lock().told_done.remove(task_id);
+            }
+            _ => {}
+        }
+    }
+
     /// Collect what a leader should hear about; sent on the next pass, one message per leader.
     pub fn observe(&self, events: &[Arc<Value>]) -> Result<(), CaptainError> {
         let nodes = self.store.query(Core::task_nodes)?;
@@ -141,16 +156,11 @@ impl Leaders {
                 let (Some(task), Some(root)) = (nodes.get(entity_id), root_of(entity_id)) else {
                     continue;
                 };
-                if task.task.id == root.task.id {
-                    // The person reopened the finished tree: that its subtasks are done is no
-                    // news, so it is not verified again before anything changed in it.
-                    let was = intent_of(e, "before");
-                    if intent == "todo"
-                        && actor != "system"
-                        && matches!(was.as_deref(), Some("done" | "cancelled"))
-                    {
-                        self.lock().told_done.insert(root.task.id.clone());
-                    }
+                let is_root = task.task.id == root.task.id;
+                if intent == "todo" && actor != "system" {
+                    self.taken_up(entity_id, intent_of(e, "before").as_deref(), is_root);
+                }
+                if is_root {
                     continue;
                 }
                 if root
