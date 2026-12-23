@@ -7,6 +7,7 @@ use std::fmt::Write as _;
 
 use serde_json::Value;
 
+use crate::marks::{NEW_HOSTS, OUTSIDE_SANDBOX};
 use crate::text::{js_len, js_prefix};
 
 /// Room for a screenful of diff; past it the card says how much was left out. Bash is exempt.
@@ -14,12 +15,6 @@ pub const MAX_APPROVAL_CONTENT: usize = 4000;
 
 /// Room for what the agent says a command is for.
 const MAX_PURPOSE: usize = 200;
-
-/// In front of the summary line, so one-line lists still show it.
-pub const OUTSIDE_SANDBOX_MARK: &str = "⚠ OUTSIDE SANDBOX · ";
-
-/// In front of the summary when a sandboxed command asks to reach hosts its sandbox blocks.
-pub const NEW_HOSTS_MARK: &str = "⚠ NEW HOSTS · ";
 
 fn s<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str)
@@ -250,9 +245,9 @@ fn body(tool: &str, input: Option<&Value>, summary: &str) -> String {
         None => summary,
     };
     let first = if is_outside_sandbox(tool, input) {
-        format!("{OUTSIDE_SANDBOX_MARK}{summary}")
+        format!("{OUTSIDE_SANDBOX}{summary}")
     } else if !hosts.is_empty() {
-        format!("{NEW_HOSTS_MARK}{summary}")
+        format!("{NEW_HOSTS}{summary}")
     } else {
         summary.to_owned()
     };
@@ -378,7 +373,7 @@ mod tests {
         let input =
             json!({ "command": "curl -sI https://pypi.org", "allowed_domains": ["pypi.org"] });
         let body = approval_body("Bash", Some(&input), "Bash");
-        assert!(body.starts_with(NEW_HOSTS_MARK), "{body}");
+        assert!(body.starts_with(NEW_HOSTS), "{body}");
         assert!(body.ends_with("\nNetwork: pypi.org"), "{body}");
         assert!(extra_hosts("Bash", Some(&json!({ "allowed_domains": [] }))).is_empty());
     }
