@@ -23,9 +23,11 @@ serde = { version = "1", features = ["derive"] }
 # preserve_order: JSON keys keep insertion order, as in the TS daemon's output.
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.11"
+# The environment of other processes (supervisor/left_behind.rs); macOS gives it only by sysctl.
+sysinfo = { version = "0.31", default-features = false, features = ["system"] }
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros", "signal", "fs", "process"] }
-tokio-util = "0.7"
+tokio-util = { version = "0.7", features = ["rt"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
 rand = "0.9"

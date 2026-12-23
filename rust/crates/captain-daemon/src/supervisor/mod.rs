@@ -5,6 +5,7 @@ pub mod backend;
 pub mod inbox;
 pub mod keyframes;
 mod last_look;
+pub mod left_behind;
 pub mod output;
 pub mod proc_tree;
 pub mod trust;
@@ -22,6 +23,7 @@ use nix::sys::signal::Signal;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::watch;
+use tokio_util::task::TaskTracker;
 
 use crate::clock::Clock;
 use crate::domains::proc::cannot_start;
@@ -29,7 +31,7 @@ use crate::run_control::stopping;
 use crate::terminal::{Attached, TerminalClient, TerminalHost, TerminalSink, encode_snapshot};
 pub use backend::ProgramStatus;
 pub use backend::{Backend, Exit, MuxBackend, PtyProcess, PtySpec, Screen};
-use proc_tree::{ProcRecord, collect_tree, kill_recorded, list_processes, signal_group};
+use proc_tree::{ProcRecord, collect_tree, list_processes, signal_group};
 
 pub const DEFAULT_SCROLLBACK: usize = 5000;
 /// The largest side a client may give a run's terminal: the attach schema's bound.
@@ -232,6 +234,8 @@ pub struct Supervisor {
     opts: SupervisorOptions,
     state: Mutex<State>,
     next_sink: AtomicU64,
+    /// Ending what finished runs left running.
+    cleanups: TaskTracker,
 }
 
 impl std::fmt::Debug for Supervisor {
@@ -261,6 +265,7 @@ impl Supervisor {
                 closed: false,
             }),
             next_sink: AtomicU64::new(1),
+            cleanups: TaskTracker::new(),
         })
     }
 
@@ -651,12 +656,18 @@ impl Supervisor {
             .as_ref()
             .map(|r| r.tree.iter().filter(|p| p.pid != m.pid).cloned().collect())
             .unwrap_or_default();
-        if !leftovers.is_empty() {
-            let grace = self.opts.grace;
-            tokio::spawn(async move {
-                kill_recorded(&leftovers, grace, list_processes).await;
-            });
-        }
+        let (id, runs, grace) = (
+            m.run_id.clone(),
+            self.opts.runs_dir.clone(),
+            self.opts.grace,
+        );
+        let record = self.run_dir(&m.run_id).join("proc.json");
+        self.cleanups.spawn(async move {
+            let home = runs.parent().unwrap_or(&runs);
+            left_behind::end(&id, home, &leftovers, grace).await;
+            // Kept until then: a daemon killed meanwhile leaves the rest to the next one.
+            let _ = tokio::fs::remove_file(record).await;
+        });
         let _ = log.flush().await;
         {
             let mut st = lock(&self.state);
@@ -666,10 +677,6 @@ impl Supervisor {
         let sinks: Vec<_> = lock(&m.view).sinks.drain().map(|(_, (s, _))| s).collect();
         for s in sinks {
             s.ended(info.exit_code, info.stopped_by_us);
-        }
-        {
-            let _w = m.record_write.lock().await;
-            let _ = tokio::fs::remove_file(self.run_dir(&m.run_id).join("proc.json")).await;
         }
         self.opts.hooks.exited(&m.run_id, info);
         m.finished.send_replace(Some(info));
@@ -909,6 +916,8 @@ impl Supervisor {
             )
         });
         futures_util::future::join_all(stops).await;
+        self.cleanups.close();
+        self.cleanups.wait().await;
     }
 }
 
