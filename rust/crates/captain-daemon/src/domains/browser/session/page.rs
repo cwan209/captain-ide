@@ -134,7 +134,27 @@ impl Session {
         .await?;
         self.ready(id)?;
         self.settle(&session, Duration::from_millis(100)).await;
+        self.loaded(&session).await?;
         self.where_is(id).await
+    }
+
+    /// An error when Chrome shows its own page because the real one did not come: only
+    /// `Page.navigate` says so by itself.
+    async fn loaded(&self, session: &str) -> Result<(), CaptainError> {
+        let tree = self
+            .cdp
+            .call("Page.getFrameTree", json!({}), Some(session))
+            .await?;
+        match tree
+            .pointer("/frameTree/frame/unreachableUrl")
+            .and_then(Value::as_str)
+        {
+            Some(url) if !url.is_empty() => Err(err(
+                ErrorCode::Conflict,
+                format!("{url} did not load: the snapshot shows why"),
+            )),
+            _ => Ok(()),
+        }
     }
 
     pub async fn reload(&self, id: &str) -> Result<(String, String), CaptainError> {
@@ -143,6 +163,7 @@ impl Session {
             .await?;
         self.ready(id)?;
         self.settle(&session, Duration::from_millis(100)).await;
+        self.loaded(&session).await?;
         self.where_is(id).await
     }
 

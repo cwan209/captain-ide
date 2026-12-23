@@ -495,6 +495,19 @@ mod tests {
             console_line("Runtime.consoleAPICalled", &p),
             Some(("warn".into(), "a 2".into()))
         );
+        let said = |args: &[&str]| {
+            let args: Vec<Value> = args.iter().map(|a| json!({ "value": a })).collect();
+            console_line("Runtime.consoleAPICalled", &json!({ "args": args }))
+                .unwrap()
+                .1
+        };
+        assert_eq!(
+            said(&["%s in %c<App>%c: 5%", "Error", "color: red", "", "more"]),
+            "Error in <App>: 5% more"
+        );
+        assert_eq!(said(&["100%% %s", "a"]), "100% a");
+        assert_eq!(said(&["only %s"]), "only %s");
+        assert_eq!(said(&["a", "%s", "b"]), "a %s b");
         let dup = json!({ "entry": { "source": "console-api", "level": "info", "text": "x" } });
         assert_eq!(console_line("Log.entryAdded", &dup), None);
         let net = json!({ "entry": { "source": "network", "level": "error", "text": "404", "url": "http://x/y" } });
