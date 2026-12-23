@@ -249,7 +249,7 @@ fn a_command_runs_right_after_the_person_scrolled_to_it(cx: &mut TestAppContext)
     cx.run_until_parked();
     assert_ne!(at(cx), before, "the chat scrolled");
     app.window(cx, |w, cx| {
-        w.within("captain-msg-9").click("run-block-0-run", cx)
+        w.within("captain-msg-9").click("run-block-0-run", cx);
     });
     cx.run_until_parked();
     app.window(cx, |w, _| assert!(w.try_find("captain-run").is_some()));
