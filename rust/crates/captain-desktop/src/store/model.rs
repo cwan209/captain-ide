@@ -132,6 +132,7 @@ pub struct Run {
     pub model: String,
     /// `plan_check` for a verifier that reads a split rather than finished work.
     pub purpose: Option<String>,
+    pub created_at: Option<String>,
     pub ended_at: Option<String>,
     /// The process's exit code once it ended; none while it runs or when it was killed by a signal.
     pub exit_code: Option<i64>,

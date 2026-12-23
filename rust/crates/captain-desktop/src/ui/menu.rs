@@ -168,6 +168,12 @@ mod attach {
                 .clone()
                 .unwrap_or_else(|| item.label.clone()),
         );
+        // "取消 / 取消任务" side by side: which one leaves the task alone?
+        let back = if item.id == "cancel" {
+            crate::t!("不取消", "Keep it")
+        } else {
+            crate::t!("取消", "Cancel")
+        };
         // The dialog runs its OK on Enter whichever button has the focus: with the ring on 取消,
         // Enter deleted the task (exploratory test 12/22). So Enter asks where the focus is; it
         // starts on 取消, and Tab moves it.
@@ -186,7 +192,7 @@ mod attach {
                 .footer(
                     DialogFooter::new()
                         .child(
-                            parts::secondary("cancel", crate::t!("取消", "Cancel"), cx)
+                            parts::secondary("cancel", back, cx)
                                 .on_click(|_, window, cx| window.close_dialog(cx)),
                         )
                         .child(

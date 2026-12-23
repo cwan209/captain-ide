@@ -136,6 +136,32 @@ fn rerun_starts_with_the_last_model(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_typed_model_replaces_the_last_one(cx: &mut TestAppContext) {
+    let (handle, sent, _) = open(cx);
+    let (to_page, st) = (form_page(&sent), store(cx));
+    let d = data();
+    cx.update_window(handle.into(), |_, window, cx| {
+        open_rerun(&st, &d.nodes[2], to_page, window, cx);
+    })
+    .unwrap();
+    for _ in 0..3 {
+        cx.run_until_parked();
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.simulate_next_frame(cx);
+        })
+        .unwrap();
+    }
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.input("haiku", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(sent.borrow()[0].params["model"], "haiku");
+}
+
+#[gpui_kit::test]
 fn child_needs_a_title_then_creates(cx: &mut TestAppContext) {
     let (handle, sent, _) = open(cx);
     let to_page = form_page(&sent);
