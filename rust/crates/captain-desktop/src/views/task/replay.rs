@@ -20,6 +20,11 @@ const LOG_TAIL: u64 = 1024 * 1024;
 /// prints `claude --resume …` on the main screen, so a replay to the very end showed only that line
 /// (Mac mini, 12/22).
 const LEAVE_ALT: &[u8] = b"\x1b[?1049l";
+const ENTER_ALT: &[u8] = b"\x1b[?1049h";
+
+/// Clearing the screen. Claude does it when it draws everything again, which is after each new
+/// size and at no other time.
+const CLEAR: &[u8] = b"\x1b[2J";
 
 /// What the daemon writes in a run's log where it begins to stop it, and where a later process of
 /// the same run goes on (`captain-daemon` `supervisor/mod.rs`, keep them in step): after the first
@@ -81,12 +86,11 @@ fn end_event(state: &str, exit_code: Option<i64>) -> TermEvent {
 /// program left its full screen at exit, else all of it.
 #[must_use]
 pub fn conversation_end(log: &[u8]) -> usize {
-    let last = |mark: &[u8]| log.windows(mark.len()).rposition(|w| w == mark);
-    if let Some(at) = last(STOP_MARK).filter(|at| last(START_MARK).is_none_or(|s| s < *at)) {
+    let started = last(log, START_MARK);
+    if let Some(at) = last(log, STOP_MARK).filter(|at| started.is_none_or(|s| s < *at)) {
         return at;
     }
-    log.windows(LEAVE_ALT.len())
-        .rposition(|w| w == LEAVE_ALT)
+    last(log, LEAVE_ALT)
         .filter(|at| log.len() - at <= LAST_WORDS)
         .unwrap_or(log.len())
 }
@@ -110,6 +114,19 @@ pub fn end_line(state: &str, boxed: bool) -> Vec<u8> {
     };
     let replay = t!("只读回放", "read-only replay");
     format!("\x1b[0m\x1b[999;1H\r\n\x1b[7m── {how} · {replay}{next} ──\x1b[0m\r\n").into_bytes()
+}
+
+/// Where a full-screen program last drew all of its screen: from there on the log needs nothing
+/// that came before it, only the size the program had. `before` is the keyframe the log goes on
+/// from.
+fn last_redraw(before: &[u8], log: &[u8]) -> Option<usize> {
+    let at = last(log, CLEAR)?;
+    let seen = [before, log.get(..at)?].concat();
+    (last(&seen, ENTER_ALT)? >= last(&seen, LEAVE_ALT).unwrap_or(0)).then_some(at)
+}
+
+fn last(log: &[u8], mark: &[u8]) -> Option<usize> {
+    log.windows(mark.len()).rposition(|w| w == mark)
 }
 
 fn looks_like_stream(log: &[u8]) -> bool {
@@ -151,24 +168,26 @@ pub async fn load(
     // The daemon takes the last keyframe after the exit, past the conversation's end.
     let at = |k: &Value| k["offset"].as_u64();
     let frames = frames.as_array().cloned().unwrap_or_default();
-    let last = frames.iter().filter_map(at).filter(|o| *o <= end).max();
-    let keyframe = match last {
+    let newest = frames.iter().max_by_key(|k| at(k));
+    let size = newest.and_then(|k| Some((dim(k, "cols")?, dim(k, "rows")?)));
+    let early = frames.iter().filter_map(at).filter(|o| *o <= end).max();
+    let keyframe = match early {
         Some(at) => keyframe(&call("run.keyframe", json!({"id": run, "at": at})).await?),
         // None early enough: the log alone, at the size it was drawn at.
-        None => frames
-            .iter()
-            .max_by_key(|k| at(k))
-            .and_then(|k| Some((tail, (Vec::new(), dim(k, "cols")?, dim(k, "rows")?)))),
+        None => size.map(|(cols, rows)| (tail, (Vec::new(), cols, rows))),
     };
     let from = keyframe.as_ref().map_or(tail, |(at, _)| (*at).max(tail)) - tail;
     log.drain(..usize::try_from(from).unwrap_or(0).min(log.len()));
-    Ok(events(
-        keyframe.map(|(_, k)| k),
-        log,
-        state,
-        exit_code,
-        boxed,
-    ))
+    let mut screen = keyframe.map(|(_, k)| k);
+    // Keyframes are minutes apart and the log does not say when the terminal got another size.
+    // Drawn for a wide one and replayed in the narrow one of the keyframe, each word had its first
+    // letter at the right edge and the rest on the next line (Luke 12/23).
+    let before = screen.as_ref().map_or(&[][..], |(data, ..)| data);
+    if let (Some(at), Some((cols, rows))) = (last_redraw(before, &log), size) {
+        log.drain(..at);
+        screen = Some((ENTER_ALT.to_vec(), cols, rows));
+    }
+    Ok(events(screen, log, state, exit_code, boxed))
 }
 
 fn dim(k: &Value, f: &str) -> Option<u16> {
@@ -278,6 +297,74 @@ mod tests {
             let word = String::from_utf8_lossy(&mark[2..mark.len() - 1]).into_owned();
             assert!(src.contains(&format!("\\x1b]{word}\\x07")), "{word}");
         }
+    }
+
+    /// Made wider after the last keyframe, as when the card beside the terminal closed.
+    #[test]
+    fn a_terminal_made_wider_after_the_keyframe_is_read_at_its_last_size() {
+        let words = [
+            "plain", "words", "that", "need", "the", "whole", "width", "here",
+        ];
+        let draw = |cols: usize| {
+            let mut out = String::from("\x1b[m\x1b[2J\x1b[H");
+            // The end line pushes the top two rows out.
+            let (mut x, mut y) = (1, 3);
+            for w in words {
+                if x + w.len() > cols {
+                    (x, y) = (1, y + 1);
+                }
+                out.extend([format!("\x1b[{y};{x}H"), w.to_owned()]);
+                x += w.len() + 1;
+            }
+            out
+        };
+        let first = format!("\x1b[?1049h{}", draw(20));
+        let log = [first.as_str(), &draw(50), "\x1b[?1049l\r\nbye"].concat();
+        let (at, all) = (first.len(), log.len());
+        let call = async |method: &'static str, p: Value| -> Reply {
+            Ok(match method {
+                "run.keyframes" => json!({"keyframes": [
+                    {"offset": at, "cols": 20, "rows": 7}, {"offset": all, "cols": 50, "rows": 9},
+                ]}),
+                "run.keyframe" => json!({"keyframe":
+                    {"offset": p["at"], "cols": 20, "rows": 7, "data": first, "takenAt": ""}}),
+                _ => json!({"size": all, "data": STANDARD.encode(&log)}),
+            })
+        };
+        let mut read = std::pin::pin!(load(call, "r_1", "exited", Some(0), true));
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        let std::task::Poll::Ready(evs) = read.as_mut().poll(&mut cx) else {
+            panic!("every answer is there at once");
+        };
+        let evs = evs.unwrap();
+        let mut screen = None;
+        for ev in evs {
+            match (ev, &mut screen) {
+                (TermEvent::Snapshot { data, cols, rows }, s) => {
+                    let mut new = captain_mux::screen::Screen::new(cols, rows, 100);
+                    let _ = new.write(&data);
+                    *s = Some(new);
+                }
+                (TermEvent::Output(data), Some(s)) => drop(s.write(&data)),
+                _ => {}
+            }
+        }
+        let screen = screen.unwrap();
+        assert_eq!(screen.size(), (50, 9));
+        let text = screen.text(20);
+        assert!(
+            text.contains("plain words that need the whole width here"),
+            "{text}"
+        );
+        assert!(text.contains("只读回放") && !text.contains("bye"), "{text}");
+    }
+
+    #[test]
+    fn only_a_full_screen_program_is_read_from_its_last_redraw() {
+        assert_eq!(last_redraw(b"", b"ls\x1b[2Jmore"), None);
+        assert_eq!(last_redraw(ENTER_ALT, b"a\x1b[2Jb\x1b[2Jc"), Some(6));
+        assert_eq!(last_redraw(ENTER_ALT, b"\x1b[?1049l$ \x1b[2J"), None);
+        assert_eq!(last_redraw(ENTER_ALT, b"no redraw"), None);
     }
 
     #[test]

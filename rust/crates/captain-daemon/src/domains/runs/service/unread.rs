@@ -6,11 +6,13 @@
 //! whether that turn is over. In doubt a message is given again: the agent has the conversation and sees that it did it.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use captain_adapters::claude_code::recall::same_message;
 use captain_adapters::{InputState, Origin};
 use captain_core::Run;
 use serde::{Deserialize, Serialize};
+use tokio::sync::OwnedMutexGuard;
 
 use super::{Queued, Runs, State, lock};
 use crate::runtime::private_dir;
@@ -145,18 +147,23 @@ impl Runs {
         self.save_unread(&st, run_id);
     }
 
-    /// Until the agent has submitted what was typed. Two messages it reads from its terminal at
-    /// once become one, without so much as a space between them (2.1.355, Mac mini 12/22).
-    pub(super) async fn until_submitted(&self, run_id: &str, msg_id: &str) {
+    /// The turn to type into this run's terminal, once the agent has submitted what was typed
+    /// before. Two messages it reads from its terminal at once become one, without so much as a
+    /// space between them (2.1.355, Mac mini 12/22).
+    pub(super) async fn one_at_a_time(&self, run_id: &str) -> OwnedMutexGuard<Option<String>> {
+        let typing = Arc::clone(lock(&self.st).typing.entry(run_id.to_owned()).or_default());
+        let last = typing.lock_owned().await;
         let submitted = async {
             while lock(&self.st).unread.get(run_id).is_some_and(|v| {
-                v.iter()
-                    .any(|s| s.message.msg_id == msg_id && s.stage == Stage::Delivered)
+                v.iter().any(|s| {
+                    Some(&s.message.msg_id) == last.as_ref() && s.stage == Stage::Delivered
+                })
             }) {
                 tokio::time::sleep(SUBMIT_POLL).await;
             }
         };
         let _ = tokio::time::timeout(SUBMIT_WAIT, submitted).await;
+        last
     }
 
     /// The agent will not use this message: it is not lost words to pass on when the run ends.

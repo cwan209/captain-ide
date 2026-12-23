@@ -2745,6 +2745,7 @@ main ──●──────────────────────
   并开草稿 PR；再跑一次就把新提交推到同一个 PR。限制写在代码里：只有这个分支、对默认分支、不强推、子任务和试验变体不行；整树通过后自动开 PR 时沿用已有的那个。
   不让 worker 直接用 `gh`：gh 是 Go 程序，在 macOS 上靠系统服务 trustd 验证书，沙箱挡住这个服务，所以报 TLS 错误；
   放开它（`enableWeakerNetworkIsolation`）会给沙箱里所有命令多开一条外传通道，不开。
+- 推送或开 PR 时连不上网（域名解析不了、连接超时等），Captain 自己重试：10 秒、30 秒、1、2、5、10、10 分钟，共约半小时，都不行才出卡片。被拒绝的推送、没有权限、没登录仍然马上出卡片；用户点「再试一次」时，失败也马上出卡片（12/23）。
 - 每个子任务一个 PR（Luke 12/22，协议 1.41.0，顶层任务的 `prPerSubtask`，默认关）：直接子任务各开一个草稿 PR，顶层任务自己不开。
   子任务分支从默认分支切；有 `task block` 的从它等的那个子任务的分支切，PR 叠在那个 PR 上。完成的子任务仍合进顶层任务的本地分支，
   只用来给 leader 和最后的验证看整体，不推送。两个子任务冲突时问 leader 谁先谁后，不自动把父分支合进去，否则别的子任务会混进它的 PR。
@@ -3076,7 +3077,7 @@ capi trial stats --size M --since 30d --json   # 历史汇总：按 模型 × ef
 
 ### 21.6 和其他部分怎么接
 
-- 清理（§5.9）：`pick` 之后，未选中变体的 worktree 立即删除，分支保留 7 天再删；删除任务时连 trial 一起删。
+- 清理（§5.9）：`pick` 之后，未选中变体的 worktree 立即删除，分支保留 7 天再删；同一任务之前评测留下的 worktree 也一起删，分支留着；删除任务时连 trial 一起删。
 - 成本：trial 的花费单独汇总，首页 Captain 状态里显示今天的实验花费。
 - 代码位置：protocol `methods/trial.ts`；core `domains/runs/trials.ts`；daemon `orchestration/trials.ts`（发起、分预算、收集结果）；
   ui `features/task-detail/TrialCompare`。

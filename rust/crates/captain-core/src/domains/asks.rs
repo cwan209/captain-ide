@@ -17,6 +17,8 @@ use crate::sql::{
 use crate::tx::{Ctx, Tx};
 use crate::{CommandOutput, Core, Result};
 
+mod again;
+
 pub(crate) const COLUMNS: &[&str] = &[
     "id",
     "task_id",
@@ -312,6 +314,9 @@ impl Core {
                 close_reason: None,
                 options: p.options.iter().map(|o| o.trim().to_owned()).collect(),
             };
+            if let Some(ask) = again::said_already(tx, &ask, p.request_id.as_deref())? {
+                return Ok(AskResult { ask });
+            }
             let mut row = to_obj(&ask)?;
             if let Some(o) = row.remove("options") {
                 row.insert("options".into(), json!(o.to_string()));

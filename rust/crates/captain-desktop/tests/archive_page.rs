@@ -15,7 +15,8 @@ fn daemon(method: &str, params: &serde_json::Value) -> serde_json::Value {
     match method {
         "task.tree" if params["includeArchived"] == true => json!({"nodes": [
             {"id": "t_live", "title": "还在做", "displayState": "running"},
-            {"id": "t_old", "title": "旧任务", "displayState": "done", "archivedAt": at},
+            {"id": "t_old", "title": "旧任务", "displayState": "done", "archivedAt": at,
+             "badges": {"costUsd": 0.41}},
             {"id": "t_kid", "title": "旧子任务", "parentId": "t_old", "displayState": "done", "archivedAt": at},
         ], "deps": []}),
         "task.delete" => would_go(&[]),
@@ -33,6 +34,19 @@ fn would_go(dirty: &[&str]) -> serde_json::Value {
     v
 }
 
+fn settle(cx: &mut TestAppContext) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    cx.run_until_parked();
+}
+
+/// The question is gone once it has folded away.
+fn folded(app: &support::TestApp, cx: &mut TestAppContext) {
+    app.window(cx, |_, _| ());
+    settle(cx);
+    app.window(cx, |w, _| assert!(w.try_find("armed-t_old").is_none()));
+}
+
 #[gpui_kit::test]
 fn restore_and_two_step_delete(cx: &mut TestAppContext) {
     let app = support::open(cx, support::sample());
@@ -44,13 +58,19 @@ fn restore_and_two_step_delete(cx: &mut TestAppContext) {
     app.window(cx, |w, _| {
         assert!(w.find_by_label("旧任务").visible());
         assert!(w.try_find_by_label("还在做").is_none());
+        let meta = w
+            .find("archived-meta-t_old")
+            .label()
+            .unwrap_or("")
+            .to_owned();
+        assert!(meta.ends_with(" · 2 个任务 · $0.41"), "{meta}");
     });
     app.window(cx, |w, cx| w.click("delete-t_old", cx));
     app.window(cx, |w, _| {
         let armed = w.find("armed-t_old").label().unwrap_or_default().to_owned();
         assert_eq!(
             armed,
-            "会删掉 2 个任务（仓库 captain-ide）、1 次运行和它们的日志；注意：1 个分支未合并"
+            "会删掉 2 个任务（仓库 captain-ide）、1 次运行和它们的日志；注意：1 个分支未合并。删了不能恢复。"
         );
     });
     let deletes = |app: &support::TestApp, cx: &mut TestAppContext| {
@@ -62,20 +82,29 @@ fn restore_and_two_step_delete(cx: &mut TestAppContext) {
     let first = deletes(&app, cx);
     assert_eq!(first.len(), 1);
     assert!(first[0].dry_run && !first[0].confirmed);
+    // The delete button again takes the question back; it never deletes.
     app.window(cx, |w, cx| w.click("delete-t_old", cx));
+    folded(&app, cx);
+    app.window(cx, |w, cx| w.click("delete-t_old", cx));
+    app.window(cx, |_, _| ());
+    settle(cx);
+    app.window(cx, |w, cx| w.click("delete-keep", cx));
+    folded(&app, cx);
+    assert!(deletes(&app, cx).iter().all(|c| c.dry_run));
+    app.window(cx, |w, cx| w.click("delete-t_old", cx));
+    app.window(cx, |_, _| ());
+    settle(cx);
+    app.window(cx, |w, cx| w.click("delete-confirm", cx));
     let both = deletes(&app, cx);
-    assert_eq!(both.len(), 2);
-    assert!(both[1].confirmed && !both[1].dry_run);
+    assert_eq!(both.len(), 4);
+    assert!(both[3].confirmed && !both[3].dry_run);
     assert_eq!(
-        both[1].params,
+        both[3].params,
         json!({"id": "t_old"}),
         "never forced unasked"
     );
     app.window(cx, |w, _| {
-        assert_eq!(
-            w.find("archive-notice").label(),
-            Some("已彻底删除「旧任务」")
-        );
+        assert_eq!(w.find("strip-words").label(), Some("已彻底删除「旧任务」"));
     });
     app.window(cx, |w, cx| w.click("restore-t_old", cx));
     let restored: Vec<_> = app
@@ -84,6 +113,71 @@ fn restore_and_two_step_delete(cx: &mut TestAppContext) {
         .filter(|c| c.method == "task.unarchive")
         .collect();
     assert_eq!(restored[0].params["id"], "t_old");
+    // One press takes the restore back.
+    app.window(cx, |w, cx| {
+        assert_eq!(w.find("strip").label(), Some("已恢复「旧任务」"));
+        w.click("strip-undo", cx);
+    });
+    let last = app
+        .calls(cx)
+        .into_iter()
+        .rfind(|c| c.method == "task.archive");
+    assert_eq!(last.unwrap().params["id"], "t_old");
+}
+
+/// Exploratory V7: the changes of a deleted subtask ship with its parent, so the page says so.
+#[gpui_kit::test]
+fn a_delete_that_leaves_changes_behind_says_so(cx: &mut TestAppContext) {
+    let undo = "git -C /h/.captain/worktrees/t_a revert --no-edit -m 1 0a1b2c3d4e5f";
+    let app = support::open(cx, support::sample());
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(move |m, p| {
+                let mut v = daemon(m, p);
+                if m == "task.delete" {
+                    v["stillShips"] = json!({"taskId": "t_a", "title": "登录",
+                        "branch": "captain/t_a", "undo": undo});
+                }
+                Ok(v)
+            });
+        });
+    });
+    app.go(cx, Route::Archive);
+    app.window(cx, |w, cx| w.click("delete-t_old", cx));
+    app.window(cx, |_, _| ());
+    settle(cx);
+    app.window(cx, |w, cx| {
+        assert!(w.try_find("ships-undo").is_none(), "only asked so far");
+        w.click("delete-confirm", cx);
+    });
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("ships-undo").label(), Some(undo));
+        assert_eq!(w.find("strip-words").label(), Some("已彻底删除「旧任务」"));
+    });
+}
+
+/// Y27: the confirm button once took the delete button's place, so a double click deleted for good.
+#[gpui_kit::test]
+fn a_double_click_on_delete_only_asks(cx: &mut TestAppContext) {
+    let app = support::open_wide(cx, support::sample(), 700.);
+    cx.update(|cx| {
+        app.store
+            .update(cx, |s, _| s.answer_with(|m, p| Ok(daemon(m, p))));
+    });
+    app.go(cx, Route::Archive);
+    app.window(cx, |w, cx| w.double_click("delete-t_old", cx));
+    app.window(cx, |_, _| ());
+    settle(cx);
+    app.window(cx, |w, _| {
+        assert!(w.find("armed-t_old").visible(), "the question stays");
+        // Wherever the list moves to, a press on a row's own buttons cannot hit this one.
+        let confirm = w.find("delete-confirm").bounds();
+        assert!(confirm.right() < w.find("restore-t_old").bounds().left());
+    });
+    let deletes = app.calls(cx).into_iter();
+    let deletes: Vec<_> = deletes.filter(|c| c.method == "task.delete").collect();
+    assert_eq!(deletes.len(), 1);
+    assert!(deletes[0].dry_run && !deletes[0].confirmed);
 }
 
 #[gpui_kit::test]
@@ -113,8 +207,10 @@ fn a_delete_names_the_uncommitted_files_before_they_go(cx: &mut TestAppContext) 
     app.window(cx, |w, cx| {
         let armed = w.find("armed-t_old").label().unwrap_or_default().to_owned();
         assert!(armed.contains("1 个任务有没提交的改动"), "{armed}");
-        w.click("delete-t_old", cx);
+        w.render_frame(cx);
     });
+    settle(cx);
+    app.window(cx, |w, cx| w.click("delete-confirm", cx));
     app.window(cx, |w, cx| {
         assert_eq!(
             w.find("leftovers-t_kid").label(),
@@ -132,9 +228,6 @@ fn a_delete_names_the_uncommitted_files_before_they_go(cx: &mut TestAppContext) 
     assert_eq!(last.params, json!({"id": "t_old", "force": true}));
     assert!(last.confirmed);
     app.window(cx, |w, _| {
-        assert_eq!(
-            w.find("archive-notice").label(),
-            Some("已彻底删除「旧任务」")
-        );
+        assert_eq!(w.find("strip-words").label(), Some("已彻底删除「旧任务」"));
     });
 }

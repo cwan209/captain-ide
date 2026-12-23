@@ -44,6 +44,7 @@ mod recall;
 mod records;
 mod recovery;
 mod safe_mode;
+mod session_home;
 mod signals;
 mod start;
 mod start_again;
@@ -269,6 +270,8 @@ struct State {
     /// Messages given to an agent, until it has read them: Claude holds what a busy one gets in its
     /// own queue (#651). Kept on disk too (`unread.rs`).
     unread: HashMap<String, Vec<unread::Sent>>,
+    /// Per run, the message typed last; held while one is typed (`unread.rs`).
+    typing: HashMap<String, Arc<tokio::sync::Mutex<Option<String>>>>,
     /// Runs whose process ended with this daemon: the next one resumes them.
     left_for_next: HashSet<String>,
     /// Runs whose terminal cannot take the person's words now: they wait in `queued` (`drafts.rs`).

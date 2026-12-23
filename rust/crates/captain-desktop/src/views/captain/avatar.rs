@@ -17,6 +17,9 @@ use crate::ui::tone::Tone;
 /// Next to a one-line bubble it is about as tall as the bubble.
 const SIZE: f32 = 30.;
 
+/// From the bubble's top, which puts it at the middle of a bubble of one line.
+const DROP: f32 = 5.;
+
 /// The app icon redrawn for this size: its thin spokes and their handles blur into grey at 30 px.
 static WHEEL: LazyLock<Arc<Image>> = LazyLock::new(|| {
     Arc::new(Image::from_bytes(
@@ -44,6 +47,7 @@ pub fn avatar(who: Who, group: usize, cx: &App) -> AnyElement {
         .aria_label(name)
         .flex_none()
         .size(px(SIZE))
+        .mt(px(DROP))
         .rounded_full()
         .overflow_hidden()
         .tooltip(move |window, cx| Tooltip::new(name).build(window, cx));

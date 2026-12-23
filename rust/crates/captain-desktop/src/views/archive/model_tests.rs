@@ -38,7 +38,7 @@ fn archived_roots_carry_their_subtree_depth_first() {
 fn delete_needs_a_preview_then_a_confirm_on_the_same_entry() {
     let mut a = Archive::default();
     a.set(entries(&nodes()));
-    assert_eq!(a.delete("old"), Act::Preview("old".into()));
+    assert_eq!(a.ask("old"), Some(Act::Preview("old".into())));
     a.armed_with(
         "old",
         &json!({"tasks": 4, "runs": 1, "bytesFreed": 0, "dirtyWorktrees": [],
@@ -50,17 +50,18 @@ fn delete_needs_a_preview_then_a_confirm_on_the_same_entry() {
         "会删掉 4 个任务（仓库 captain-ide）、1 次运行和它们的日志；注意：1 个分支未合并"
     );
     // Another entry's delete starts over with its own preview.
-    assert_eq!(a.delete("lone"), Act::Preview("lone".into()));
+    assert_eq!(a.ask("lone"), Some(Act::Preview("lone".into())));
     assert!(a.armed.is_none());
     a.armed_with("old", &json!({}));
-    assert_eq!(a.delete("old"), Act::Delete("old".into()));
-    // Restore and Esc both take an armed delete back; Esc says whether it did.
+    assert_eq!(a.confirm(), Some(Act::Delete("old".into())));
+    assert_eq!(a.confirm(), None);
+    // Restore and the delete button itself both take the question back.
     a.armed_with("old", &json!({}));
     assert_eq!(a.restore("old"), Act::Restore("old".into()));
     assert!(a.armed.is_none());
     a.armed_with("old", &json!({}));
-    assert!(a.disarm());
-    assert!(!a.disarm());
+    assert_eq!(a.ask("old"), None);
+    assert!(a.armed.is_none());
 }
 
 #[test]

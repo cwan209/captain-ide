@@ -172,10 +172,11 @@ pub fn best(t: &TrialView) -> Option<u32> {
 /// The longest verifier summary a card shows; the rest is cut with an ellipsis.
 const SUMMARY_CHARS: usize = 120;
 
-/// A verifier summary as one card line: terminal colour codes dropped, the first non-empty
-/// line, cut at [`SUMMARY_CHARS`]. Verifiers paste command output, colours included.
+/// A verifier's report for a card: terminal colour codes and empty lines dropped, at most `most`
+/// lines of [`SUMMARY_CHARS`] each, an ellipsis where something is left out. Verifiers paste
+/// command output, colours included.
 #[must_use]
-pub fn summary_line(text: &str) -> Option<String> {
+pub fn report_lines(text: &str, most: usize) -> Vec<String> {
     let mut plain = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
@@ -193,13 +194,22 @@ pub fn summary_line(text: &str) -> Option<String> {
         }
         plain.push(c);
     }
-    let line = plain.lines().map(str::trim).find(|l| !l.is_empty())?;
-    let more = plain.trim().len() > line.len();
-    let mut out: String = line.chars().take(SUMMARY_CHARS).collect();
-    if more || line.chars().count() > SUMMARY_CHARS {
-        out.push('…');
-    }
-    Some(out)
+    let all: Vec<&str> = plain
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let shown = all.iter().take(most).enumerate();
+    shown
+        .map(|(i, line)| {
+            let mut out: String = line.chars().take(SUMMARY_CHARS).collect();
+            let last = i + 1 == most && all.len() > most;
+            if last || line.chars().count() > SUMMARY_CHARS {
+                out.push('…');
+            }
+            out
+        })
+        .collect()
 }
 
 /// The #0 verdict is the task's own last check, not this eval's verifier: say so, and say why

@@ -89,17 +89,16 @@ export function cargoSteps(
   return steps;
 }
 
-/** Replies the demo's driver script must get, by what they prove. */
-const DRIVER_REPLIES = [
-  '模型 → sonnet',
-  '只重试幂等调用」：能不能和第 1 步合并？',
-  '现在等「client 层加指数退避」做完',
-  '已批准，开始按计划跑',
-];
-
-export function driverProblems(replies: string): string[] {
+/**
+ * What went wrong in a driver run. `find` succeeds with nothing found too, so each label the script
+ * looks for must be in the replies. The script is the tested commit's own: a PR that rewords the app
+ * rewords it there.
+ */
+export function driverProblems(replies: string, script: string): string[] {
+  const labels = [...script.matchAll(/^find label:"(.+)"$/gm)].flatMap((m) => m[1] ?? []);
   return [
-    ...DRIVER_REPLIES.filter((r) => !replies.includes(r)).map((r) => `missing reply: ${r}`),
+    ...(labels.length === 0 ? ['the driver script looks for nothing'] : []),
+    ...labels.filter((l) => !replies.includes(l)).map((l) => `missing reply: ${l}`),
     ...(replies.includes('"ok":false') ? ['a driver step failed'] : []),
   ];
 }
@@ -170,7 +169,7 @@ export const BUILD_BYTES = { check: 16 * GB, release: 6 * GB } as const;
 /** Free space a kept build must leave: enough for any other job here, the nightly's 23 GB above all. */
 export const KEPT_FREE = 25 * GB;
 /** Cargo never deletes what older commits left in a build: past this, start over. */
-const KEPT_MAX = 24 * GB;
+const KEPT_MAX = 40 * GB;
 
 /**
  * Whether a check leaves its build of `size` bytes for the next one: a cold build costs minutes, a

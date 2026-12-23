@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   BUILD_BYTES,
@@ -48,7 +49,16 @@ describe('Mac mini check', () => {
   });
 
   it('reads the driver replies', () => {
-    expect(driverProblems('{"ok":false}')).toHaveLength(5);
+    const script = 'click id:go\nfind label:"已批准，马上开始"\nfind label:"模型 → sonnet"\nquit\n';
+    const found = '{"ok":true,"label":"已批准，马上开始"}\n{"ok":true,"label":"模型 → sonnet"}';
+    expect(driverProblems(found, script)).toEqual([]);
+    expect(driverProblems('{"ok":true,"label":"模型 → sonnet"}\n{"ok":false}', script)).toEqual([
+      'missing reply: 已批准，马上开始',
+      'a driver step failed',
+    ]);
+    expect(driverProblems(found, 'quit\n')).toHaveLength(1);
+    const demo = readFileSync('rust/crates/captain-desktop/tests/e2e/demo.driver', 'utf8');
+    expect(driverProblems('', demo).length).toBeGreaterThanOrEqual(4);
   });
 
   it('lets a release through on the full check only', () => {
@@ -75,6 +85,6 @@ describe('Mac mini check', () => {
     expect(diskProblem(14e9, 0)).not.toBe('');
     expect(keepBuild(16e9, 25e9)).toBe(true);
     expect(keepBuild(16e9, 24e9)).toBe(false);
-    expect(keepBuild(25e9, 90e9)).toBe(false);
+    expect(keepBuild(41e9, 90e9)).toBe(false);
   });
 });

@@ -1,5 +1,5 @@
 //! Shared pieces every page uses: light or dark ([`appearance`]), Chinese or English
-//! ([`language`]), colour meanings ([`tone`]), code and bullets in short texts ([`marks`]),
+//! ([`language`]), how large text is ([`text_size`]), colour meanings ([`tone`]), code and bullets in short texts ([`marks`]),
 //! code colours (`syntax`), things that move (`motion`), the
 //! mark of a state (`status_ring`), progress bars (`progress`), right-click menus ([`menu`]) and buttons, cards, rows and empty states (`parts`).
 
@@ -33,6 +33,7 @@ pub mod progress;
 pub mod status_ring;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod syntax;
+pub mod text_size;
 pub mod tone;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod typing;

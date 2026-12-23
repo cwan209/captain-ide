@@ -91,9 +91,48 @@ pub fn said(a: &Ask) -> Option<Said> {
         .or_else(|| access::yes_or_no(b))
 }
 
+/// As Markdown draws it best: a command is code, and what follows a list stands apart from it.
+/// Without the blank line it was indented under the last point and read as part of it (12/23).
+#[must_use]
+pub fn laid_out(text: &str) -> String {
+    let mut out = String::new();
+    let (mut list, mut code) = (false, false);
+    for line in text.lines() {
+        let point = !code && line.starts_with("- ");
+        if list && !point && !line.is_empty() {
+            out.push('\n');
+        }
+        list = point;
+        code ^= line.starts_with("```");
+        if !code && line.starts_with("git ") && !line.contains('`') {
+            out.extend(["`", line, "`\n"]);
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out.truncate(out.trim_end().len());
+    out
+}
+
 #[allow(clippy::unnecessary_wraps)] // every shape ends in it
 fn some(label: &'static str, text: String, next: Next) -> Option<Said> {
     Some(Said { label, text, next })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::laid_out;
+
+    #[test]
+    fn a_list_ends_and_a_command_is_code() {
+        assert_eq!(
+            laid_out("Conflicts:\n- a.rs\n- b.rs\nMerge it:\ngit -C /w merge x"),
+            "Conflicts:\n- a.rs\n- b.rs\n\nMerge it:\n`git -C /w merge x`"
+        );
+        let output = "Failed:\n```\n- a\ngit status\n```";
+        assert_eq!(laid_out(output), output);
+    }
 }
 
 #[cfg(test)]
