@@ -4191,6 +4191,150 @@
         "type": "object"
       }
     },
+    "task.result": {
+      "mutates": false,
+      "destructive": false,
+      "perm": {
+        "user": "any",
+        "captain": "any",
+        "leader": "any",
+        "worker": "any",
+        "verifier": "any",
+        "external": "any"
+      },
+      "cli": {
+        "path": null,
+        "positional": [
+          "id"
+        ],
+        "fileArgs": [],
+        "aliases": {}
+      },
+      "params": {
+        "properties": {
+          "id": {
+            "pattern": "^[a-z]{1,2}_[0-9a-f]{4,32}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "result": {
+        "additionalProperties": false,
+        "properties": {
+          "reply": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "at": {
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                    "type": "string"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "role": {
+                    "enum": [
+                      "captain",
+                      "leader",
+                      "worker",
+                      "verifier"
+                    ],
+                    "type": "string"
+                  },
+                  "runId": {
+                    "pattern": "^r_[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  "taskId": {
+                    "pattern": "^t_[0-9a-f]{32}$",
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "textCut": {
+                    "const": true,
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "taskId",
+                  "runId",
+                  "role",
+                  "model",
+                  "text",
+                  "at"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subtasks": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                  "type": "string"
+                },
+                "model": {
+                  "type": "string"
+                },
+                "role": {
+                  "enum": [
+                    "captain",
+                    "leader",
+                    "worker",
+                    "verifier"
+                  ],
+                  "type": "string"
+                },
+                "runId": {
+                  "pattern": "^r_[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                "taskId": {
+                  "pattern": "^t_[0-9a-f]{32}$",
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "textCut": {
+                  "const": true,
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "taskId",
+                "runId",
+                "role",
+                "model",
+                "text",
+                "at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "reply",
+          "subtasks"
+        ],
+        "type": "object"
+      }
+    },
     "task.archive": {
       "mutates": true,
       "destructive": false,

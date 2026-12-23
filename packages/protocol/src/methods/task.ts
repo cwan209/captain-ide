@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ActorSchema, PageParamsSchema, TimestampSchema, pageOf } from '../common.ts';
 import { EventTypeSchema } from '../events.ts';
 import { TaskReportSchema } from '../entities/report.ts';
+import { TaskResultSchema } from '../entities/result.ts';
 import { FailedPrSchema, TaskPrSchema } from '../entities/source.ts';
 import { TaskDepSchema, TaskNodeSchema, TaskPatchSchema, TaskSchema } from '../entities/task.ts';
 import { SizeSchema, TaskPhaseSchema } from '../enums.ts';
@@ -321,6 +322,16 @@ export const taskMethods = defineMethods('task', {
       positional: ['id'],
       examples: ['capi task report t_9c1d', 'capi task report t_9c1d --json'],
     },
+  }),
+
+  result: method({
+    summary:
+      "What a task's agents said when they finished: the closing reply of its own agent, and a shortened one for each direct subtask.",
+    params: z.object({ id: IdRefSchema }),
+    result: TaskResultSchema,
+    mutates: false,
+    perm: READ_ANY,
+    cli: { positional: ['id'], examples: ['capi task result t_9c1d'] },
   }),
 
   archive: method({
