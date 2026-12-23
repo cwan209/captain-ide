@@ -671,7 +671,9 @@ class FakeAgent {
     }
     // Claude keeps a session only once it has had a message, and a resume of one it never kept
     // fails before SessionStart (Mac mini check, 12/15).
-    if (this.args.resume !== null && !existsSync(this.transcriptPath())) {
+    // A transcript kept where Claude keeps it is out of reach once $CLAUDE_CONFIG_DIR changed.
+    const kept = [this.transcriptPath(), this.claudeLogPath() ?? this.transcriptPath()];
+    if (this.args.resume !== null && !kept.every((p) => existsSync(p))) {
       process.stderr.write(`No conversation found with session ID: ${this.sessionId}\n`);
       this.log({ t: 'exit', code: 1, reason: 'no_conversation' });
       process.exit(1);

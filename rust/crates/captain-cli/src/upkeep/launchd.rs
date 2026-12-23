@@ -167,9 +167,13 @@ pub fn daemon_path(env: &Env) -> String {
         .join(":")
 }
 
+/// Where Claude keeps its sign-in and its sessions. Without it the daemon that launchd starts runs
+/// Claude on the default directory, and finds none of the sessions of a daemon started by hand.
+const CLAUDE_CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
+
 /// Variables the installed daemon needs from the installer (§7.8), and daemon settings an install
 /// beside the real one keeps across launchd restarts. Only those set are written.
-const PLIST_ENV_KEYS: [&str; 7] = [
+const PLIST_ENV_KEYS: [&str; 8] = [
     "CAPTAIN_BUILD_HASH",
     "CAPTAIN_CAP_PATH",
     "CAPTAIN_WORKSPACE",
@@ -177,16 +181,18 @@ const PLIST_ENV_KEYS: [&str; 7] = [
     "CAPTAIN_DEFAULT_MODEL",
     "CAPTAIN_CAPTAIN_MODEL",
     "CAPTAIN_GITHUB_WATCH",
+    CLAUDE_CONFIG_DIR,
 ];
 
 /// Kept from the old plist on re-install when the environment doesn't set them; the build hash and
 /// capi path always come from this install.
-const KEPT_PLIST_KEYS: [&str; 5] = [
+const KEPT_PLIST_KEYS: [&str; 6] = [
     "CAPTAIN_WORKSPACE",
     "CAPTAIN_WEB_PORT",
     "CAPTAIN_DEFAULT_MODEL",
     "CAPTAIN_CAPTAIN_MODEL",
     "CAPTAIN_GITHUB_WATCH",
+    CLAUDE_CONFIG_DIR,
 ];
 
 #[must_use]
@@ -433,6 +439,7 @@ mod tests {
             extra_env: BTreeMap::from([
                 ("CAPTAIN_WORKSPACE".into(), "/ws".into()),
                 ("CAPTAIN_BUILD_HASH".into(), "old".into()),
+                ("CLAUDE_CONFIG_DIR".into(), "/u/.claude-work".into()),
             ]),
         });
         let env = Env::from_pairs([("CAPTAIN_BUILD_HASH", "dev"), ("CAPTAIN_WEB_PORT", "4800")]);
@@ -442,6 +449,7 @@ mod tests {
             BTreeMap::from([
                 ("CAPTAIN_WEB_PORT".into(), "4800".into()),
                 ("CAPTAIN_WORKSPACE".into(), "/ws".into()),
+                ("CLAUDE_CONFIG_DIR".into(), "/u/.claude-work".into()),
             ])
         );
     }
