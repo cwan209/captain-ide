@@ -9,7 +9,7 @@ use tokio::io::AsyncWriteExt as _;
 
 use super::{
     Exit, ExitInfo, Io, Keyframes, Managed, ProcRecord, START_MARK, STOP_MARK, Supervisor,
-    collect_tree, keyframes, kill_recorded, list_processes, lock, output, proc_tree, signal_group,
+    collect_tree, keyframes, left_behind, list_processes, lock, output, proc_tree, signal_group,
 };
 
 impl Supervisor {
@@ -139,12 +139,18 @@ impl Supervisor {
             .as_ref()
             .map(|r| r.tree.iter().filter(|p| p.pid != m.pid).cloned().collect())
             .unwrap_or_default();
-        if !leftovers.is_empty() {
-            let grace = self.opts.grace;
-            tokio::spawn(async move {
-                kill_recorded(&leftovers, grace, list_processes).await;
-            });
-        }
+        let (id, runs, grace) = (
+            m.run_id.clone(),
+            self.opts.runs_dir.clone(),
+            self.opts.grace,
+        );
+        let record = self.run_dir(&m.run_id).join("proc.json");
+        self.cleanups.spawn(async move {
+            let home = runs.parent().unwrap_or(&runs);
+            left_behind::end(&id, home, &leftovers, grace).await;
+            // Kept until then: a daemon killed meanwhile leaves the rest to the next one.
+            let _ = tokio::fs::remove_file(record).await;
+        });
         let _ = log.flush().await;
         {
             let mut st = lock(&self.state);
@@ -154,10 +160,6 @@ impl Supervisor {
         let sinks: Vec<_> = lock(&m.view).sinks.drain().map(|(_, (s, _))| s).collect();
         for s in sinks {
             s.ended(info.exit_code, info.stopped_by_us);
-        }
-        {
-            let _w = m.record_write.lock().await;
-            let _ = tokio::fs::remove_file(self.run_dir(&m.run_id).join("proc.json")).await;
         }
         self.opts.hooks.exited(&m.run_id, info);
         m.finished.send_replace(Some(info));

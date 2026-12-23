@@ -561,12 +561,8 @@ impl Runs {
             }
             let mut refs = vec![rec.root.clone()];
             refs.extend(rec.tree.iter().cloned());
-            let killed = supervisor::proc_tree::kill_recorded(
-                &refs,
-                self.opts.grace,
-                supervisor::proc_tree::list_processes,
-            )
-            .await;
+            let (id, home) = (&rec.run_id, &self.opts.home);
+            let killed = supervisor::left_behind::end(id, home, &refs, self.opts.grace).await;
             if !killed.is_empty() {
                 tracing::warn!(run_id = rec.run_id, pids = ?killed, "killed orphaned run processes");
             }
