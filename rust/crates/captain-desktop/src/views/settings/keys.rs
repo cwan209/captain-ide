@@ -139,8 +139,8 @@ fn code() -> Vec<Row> {
             [
                 t!("子任务分支", "Subtask branches"),
                 t!(
-                    "tree：从父任务的分支切；direct：从默认分支切",
-                    "tree: cut from the parent task's branch; direct: from the default branch"
+                    "tree：合成一个 PR；direct：每个子任务各开一个 PR。开工后不变",
+                    "tree: one PR for the whole; direct: one per subtask. Fixed once work starts"
                 ),
             ],
             "tree",

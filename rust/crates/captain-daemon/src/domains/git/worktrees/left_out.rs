@@ -8,7 +8,7 @@ use std::path::Path;
 use captain_core::{Task, TaskIntent, WorktreeRecord};
 use captain_protocol::CaptainError;
 
-use super::{IntegrationMode, Worktrees};
+use super::Worktrees;
 use crate::domains::git::land::{git_in, has_no_origin};
 use crate::domains::git::ship::again::delivered;
 use crate::run_control::short_id;
@@ -87,9 +87,6 @@ impl Worktrees {
     /// Finished tasks under `task_id`, at any depth, whose commits are not on its branch. One
     /// under another of them is not listed: it comes with that one.
     pub async fn left_out(&self, task_id: &str) -> Result<Vec<LeftOut>, CaptainError> {
-        if self.mode() == IntegrationMode::Direct {
-            return Ok(Vec::new());
-        }
         let task = self.task(task_id)?;
         let Some(own) = self.record_of(&task.id)? else {
             return Ok(Vec::new());

@@ -23,7 +23,7 @@ use super::trials::TrialPicks;
 use super::trials::Trials;
 use super::verify::Verify;
 use super::wiki::Wiki;
-use super::workspace_config;
+use super::workspace_config::{self, PullRequestMode};
 use crate::domain::Domain;
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -217,10 +217,12 @@ fn build_worktrees(rt: &Arc<Runtime>, store: &Arc<Store>) -> Arc<Worktrees> {
             rt.config.backups_dir.clone(),
         ),
         integration: Some(Arc::new(move || {
-            workspace_config::load(&home)
-                .git
-                .integration
-                .unwrap_or(IntegrationMode::Tree)
+            let git = workspace_config::load(&home).git;
+            // `off` opens no PRs: each subtask's work would stay on a branch of its own.
+            if git.pull_request == Some(PullRequestMode::Off) {
+                return IntegrationMode::Tree;
+            }
+            git.integration.unwrap_or_default()
         })),
     });
     {

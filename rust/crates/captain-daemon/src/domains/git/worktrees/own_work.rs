@@ -9,7 +9,7 @@ use std::path::Path;
 use captain_core::WorktreeRecord;
 use captain_protocol::CaptainError;
 
-use super::{IntegrationMode, Worktrees};
+use super::Worktrees;
 use crate::domains::git::land::landing_of;
 use crate::domains::git::send_back::logged;
 
@@ -24,7 +24,6 @@ impl Worktrees {
     /// The ref a task's branch is compared with: its parent's branch, else the default branch.
     pub async fn compared_with(&self, repo: &Path, task_id: &str) -> Result<String, CaptainError> {
         if let Some(parent) = &self.task(task_id)?.parent_id
-            && self.mode() == IntegrationMode::Tree
             && let Some(rec) = self.record_of(parent)?
             && self.branch_exists(repo, &rec.branch).await
         {
