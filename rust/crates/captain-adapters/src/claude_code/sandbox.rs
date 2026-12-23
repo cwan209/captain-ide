@@ -309,19 +309,16 @@ fn personal_sandbox(s: &SandboxSpec, own: &str, mut deny_read: Vec<String>) -> V
         ))
         .collect();
     deny_read.extend(HOME_READ_DENY.iter().map(|e| join(&s.user_home, &[e])));
-    let may_ask = s.allow_escape != Some(false);
-    if !may_ask {
-        // A verifier runs a task's code with nobody asked: like the daemon's own verify commands
-        // ([`OTHER_TTYS`]) it reaches no terminal of the person's.
-        deny_read.push(TTYS.to_owned());
-        deny_write.push(TTYS.to_owned());
-    }
+    // As for the daemon's own verify commands ([`OTHER_TTYS`]): what the person types in another
+    // terminal can be a password. A pty of the command's own fails in Claude's sandbox either way.
+    deny_read.push(TTYS.to_owned());
+    deny_write.push(TTYS.to_owned());
     let allow_read = SSH_READ_ALLOW.map(|f| join(&s.user_home, &[".ssh", f]));
     json!({
         "enabled": true,
         "autoAllowBashIfSandboxed": true,
         // A step of a worker's that must touch one of these asks the person, as before.
-        "allowUnsandboxedCommands": may_ask,
+        "allowUnsandboxedCommands": s.allow_escape != Some(false),
         // Without it nothing written in Go (`go`, `gh`) can check a certificate on macOS.
         "enableWeakerNetworkIsolation": true,
         // The sandbox hides other processes, so a worker could not stop a server it had started.

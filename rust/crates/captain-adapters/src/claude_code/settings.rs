@@ -115,12 +115,15 @@ pub fn build_settings(
     // approve a retry outside it, or one that opens extra hosts, too. Luke 12/16: such a retry asks
     // him, through this hook. A run that may not leave its sandbox gets extra hosts refused.
     let mut pre = Vec::new();
-    if let Some(s) = sandbox.filter(|s| s.confine != Some(Confine::Nothing)) {
-        let locked = if s.allow_escape == Some(false) {
-            " --sandbox-locked"
-        } else {
-            ""
-        };
+    // Unless every host is open to it anyway: then there is nothing left to refuse.
+    let locked = sandbox.is_some_and(|s| s.allow_escape == Some(false));
+    let watched = sandbox.is_some_and(|s| match s.confine {
+        None => true,
+        Some(Confine::Personal) => !locked,
+        Some(Confine::Nothing) => false,
+    });
+    if watched {
+        let locked = if locked { " --sandbox-locked" } else { "" };
         pre.push(json!({
             "matcher": "Bash",
             "hooks": [{
