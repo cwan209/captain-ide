@@ -8,6 +8,7 @@ use gpui_kit::{
     Window, WindowHandle, base::Root,
 };
 
+use super::data::{Comment, Field, Thread};
 use super::page::PlanPage;
 use super::page_tests::{calls, hold_ends, open, plan};
 use super::popover::Pop;
@@ -125,12 +126,45 @@ fn cmd_enter_sends_the_comment(cx: &mut TestAppContext) {
     // The same press, still held down.
     p.window(cx, |w, cx| w.key_down(SEND, true, cx));
     assert_eq!(p.approved(cx), 0);
+    // Pressed again before the page read the comment back, and after: nobody answered it yet.
     p.press(cx, SEND);
-    assert_eq!(
-        p.approved(cx),
-        1,
-        "nothing left unsent: a new press approves"
-    );
+    assert!(p.notice(cx).contains("还没有回复"), "{}", p.notice(cx));
+    let show = |cx: &mut TestAppContext, comments: &[(&str, &str)], state: &str| {
+        let mut data = plan();
+        data.threads = vec![thread(comments, state)];
+        cx.update(|cx| p.view.update(cx, |v, cx| v.show(data, cx)));
+        cx.run_until_parked();
+    };
+    let mine = ("user", "先别开始，我有意见");
+    show(cx, &[mine], "open");
+    p.press(cx, SEND);
+    assert_eq!(p.approved(cx), 0);
+    show(cx, &[mine, ("captain", "改好了")], "open");
+    p.press(cx, SEND);
+    assert_eq!(p.approved(cx), 1, "answered: the key approves again");
+    show(cx, &[mine], "resolved");
+    p.press(cx, SEND);
+    assert_eq!(p.approved(cx), 2, "settled by the person: so does this");
+}
+
+fn thread(comments: &[(&str, &str)], state: &str) -> Thread {
+    Thread {
+        id: "c_0001".into(),
+        task_id: "t_0001".into(),
+        field: Field::PlanProse,
+        quote: "重试三次".into(),
+        anchor: None,
+        label: None,
+        state: state.into(),
+        comments: comments
+            .iter()
+            .map(|(author, body)| Comment {
+                author: (*author).into(),
+                body: (*body).into(),
+                ..Comment::default()
+            })
+            .collect(),
+    }
 }
 
 #[gpui_kit::test]
@@ -212,9 +246,9 @@ fn enter_on_the_approve_button_waits_for_unsent_text(cx: &mut TestAppContext) {
     p.press(cx, "space");
     assert_eq!(p.approved(cx), 0);
     assert!(p.notice(cx).contains("没有批准"), "{}", p.notice(cx));
-    // A click on the button is deliberate.
+    // The mouse waits too since the 12/22 design; before, a click approved over the words.
     p.window(cx, |w, cx| w.click("plan-approve", cx));
-    assert_eq!(p.approved(cx), 1);
+    assert_eq!(p.approved(cx), 0);
 }
 
 #[gpui_kit::test]
@@ -392,4 +426,37 @@ fn a_comment_keeps_its_lines(cx: &mut TestAppContext) {
     let add = calls(cx, &p.store, "comment.add");
     assert_eq!(add[0].params["body"], "- 五次\n- 写日志");
     assert_eq!(p.approved(cx), 0);
+}
+
+/// Luke 12/23: no time to take it back.
+#[gpui_kit::test]
+fn an_approval_goes_out_at_once_and_only_once(cx: &mut TestAppContext) {
+    let p = Page::new(cx);
+    p.window(cx, |w, cx| {
+        w.click("plan-approve", cx);
+        w.click("plan-approve", cx);
+    });
+    assert_eq!(p.approved(cx), 1);
+}
+
+#[gpui_kit::test]
+fn the_mouse_does_not_approve_over_a_half_written_comment(cx: &mut TestAppContext) {
+    let p = Page::new(cx);
+    p.open_comment(cx);
+    p.window(cx, |w, cx| w.input("五次吧", cx));
+    p.window(cx, |w, cx| w.click("plan-approve", cx));
+    assert_eq!(p.approved(cx), 0);
+}
+
+#[gpui_kit::test]
+fn what_was_wrong_with_one_box_does_not_show_in_the_next(cx: &mut TestAppContext) {
+    let p = Page::new(cx);
+    p.open_comment(cx);
+    p.window(cx, |w, cx| w.input("五次吧", cx));
+    p.window(cx, |w, cx| w.click("plan-approve", cx));
+    assert!(p.notice(cx).contains("没有批准"), "{}", p.notice(cx));
+    p.window(cx, |w, cx| p.view.update(cx, |v, cx| v.close_pop(w, cx)));
+    assert_eq!(p.notice(cx), "");
+    p.window(cx, |w, cx| w.click("table-talk-t_0002", cx));
+    assert_eq!(p.notice(cx), "");
 }

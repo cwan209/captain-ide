@@ -3,6 +3,8 @@
 //! click size, model or effort to step through the choices. What each edit sends is decided in
 //! `ops.rs`/`shape.rs`; the page that owns the table sends it (`TableEvent::Edit`).
 
+use std::collections::HashSet;
+
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex};
@@ -23,7 +25,9 @@ use crate::ui::tone::Tone;
 use crate::ui::typing::sends;
 
 pub(super) const NUMBER_W: f32 = 56.;
+/// The box for a new title. The column itself takes the room the others leave, at least the least.
 pub(super) const TITLE_W: f32 = 220.;
+pub(super) const TITLE_MIN: f32 = 120.;
 pub(super) const SIZE_W: f32 = 44.;
 pub(super) const MODEL_W: f32 = 120.;
 pub(super) const WAITS_W: f32 = 120.;
@@ -98,6 +102,8 @@ pub struct TaskTable {
     /// The row whose right-click menu is open, shaded so the menu reads as that row's (Mac mini
     /// 12/21: a tall menu shifted to fit the window looked like it belonged to another row).
     pub(in crate::views::plan) menu_row: Option<String>,
+    /// Rows whose done-when shows, in a plan in parts: there it starts folded.
+    pub(super) open: HashSet<String>,
     _subs: Vec<Subscription>,
     _kept: Subscription,
 }
@@ -156,6 +162,7 @@ impl TaskTable {
             kept_as,
             add,
             menu_row: None,
+            open: HashSet::new(),
             _subs: subs,
             _kept: kept,
         }
@@ -313,7 +320,22 @@ impl TaskTable {
         Input::new(&self.editor).id("table-editor").small()
     }
 
-    fn header(cx: &Context<Self>) -> impl IntoElement {
+    /// Whether a row's done-when starts folded: a plan in parts opens on what there is to decide.
+    pub(super) fn folds(&self) -> bool {
+        let plan = self.data.doc.as_ref().and_then(|d| d.plan.as_ref());
+        plan.is_some_and(|p| p.parts.is_some())
+    }
+
+    /// Whether a row's done-when shows. An editor in it keeps it open.
+    pub(super) fn shows_lines(&self, id: &str) -> bool {
+        let edited = match &self.editing {
+            Some(Target::Line(t, ..) | Target::NewLine(t)) => t == id,
+            _ => false,
+        };
+        !self.folds() || edited || self.open.contains(id)
+    }
+
+    fn header(folds: bool, cx: &Context<Self>) -> impl IntoElement {
         let cell = |w: f32, text: &'static str| div().w(px(w)).flex_none().child(text);
         h_flex()
             .w_full()
@@ -325,14 +347,14 @@ impl TaskTable {
             .border_b_1()
             .border_color(Tone::Border.hsla(cx))
             .child(cell(NUMBER_W, "#"))
-            .child(cell(
-                TITLE_W,
-                t!("任务 · 下面是验收条", "Task · done-when below"),
-            ))
+            .child(div().flex_1().min_w(px(TITLE_MIN)).child(if folds {
+                t!("任务", "Task")
+            } else {
+                t!("任务 · 下面是验收条", "Task · done-when below")
+            }))
             .child(cell(SIZE_W, t!("大小", "Size")))
             .child(cell(MODEL_W, t!("模型 · 思考力度", "Model · effort")))
             .child(cell(WAITS_W, t!("等这些做完", "Waits for")))
-            .child(div().flex_1())
             .child(cell(TALK_W, "💬"))
     }
 }
@@ -376,7 +398,7 @@ impl Render for TaskTable {
                         "Click a cell to edit · drag ⠿ to move · drag ⇢ onto a row: wait for it · right-click for more"
                     ))),
             )
-            .child(Self::header(cx))
+            .child(Self::header(self.folds(), cx))
             .children(rows)
             .child(
                 div()
