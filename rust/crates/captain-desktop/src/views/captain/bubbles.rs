@@ -30,6 +30,7 @@ use super::quote::{self, OnQuote};
 use super::recall::Recall;
 use super::rich;
 use super::run_block::{self, OnRun};
+use super::still::Still;
 use crate::ui::diagram::with_diagrams;
 use crate::ui::motion;
 use crate::ui::tone::Tone;
@@ -189,6 +190,7 @@ pub struct Shown {
     pub back: Recall,
     pub marks: Marks,
     pub on_run: OnRun,
+    pub still: Still,
     pub on_link: OnLink,
     /// Told when the oldest messages are laid out, while there are older ones to read.
     pub on_oldest: Option<OnOldest>,
@@ -224,7 +226,7 @@ impl Shown {
                 line,
                 &row.md,
                 foot,
-                &self.on_run,
+                (&self.on_run, &self.still),
                 &self.on_link,
                 cx,
             ))
@@ -324,7 +326,7 @@ fn message(
     line: &Line,
     md: &Entity<TextViewState>,
     foot: AnyElement,
-    on_run: &OnRun,
+    (on_run, still): (&OnRun, &Still),
     on_link: &OnLink,
     cx: &App,
 ) -> AnyElement {
@@ -367,7 +369,9 @@ fn message(
                                     .style(text_style(cx))
                                     .markdown_extensions(with_diagrams(run_block::extend(
                                         rich::extensions(),
+                                        md.entity_id(),
                                         Arc::clone(on_run),
+                                        still.clone(),
                                     )))
                                     .image_source(rich::image_source)
                                     .on_link_click(move |url, ev, _, cx| {
