@@ -31,4 +31,4 @@ pre-push:
     - name: unit
       run: pnpm test:unit
     - name: rust
-      run: command -v cargo >/dev/null || exit 0; cd rust && scripts/clean-git-env.sh sh -c 'cargo clippy --all-targets --locked -q -- -D warnings && cargo test --locked -q'
+      run: command -v cargo >/dev/null || exit 0; cd rust && scripts/clean-git-env.sh scripts/pre-push.sh
