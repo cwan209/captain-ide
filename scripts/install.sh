@@ -232,11 +232,11 @@ captain_install() {
 
   # A daemon refuses a database newer than itself, and launchd would start it for ever. `capi upgrade`
   # refuses too, and says how to go back. The schema is PRAGMA user_version: four bytes, big-endian,
-  # at byte 60 of the file.
+  # at byte 60 of the file. The od of macOS prints an empty line after them.
   if [ -f "$1/SCHEMA" ] && [ -s "$home/captain.db" ]; then
     knows=$(cat "$1/SCHEMA")
     case "$knows" in *[!0-9]* | '') die "bad SCHEMA in the tarball" ;; esac
-    has=$(od -An -tu1 -j60 -N4 "$home/captain.db" | awk '{ print (($1 * 256 + $2) * 256 + $3) * 256 + $4 }')
+    has=$(od -An -tu1 -j60 -N4 "$home/captain.db" | awk 'NF == 4 { print (($1 * 256 + $2) * 256 + $3) * 256 + $4 }')
     [ "$has" -le "$knows" ] \
       || die "this build is older than your data in $home (schema v$has, it knows up to v$knows): it could not start. Install a newer one (nothing was changed)"
   fi

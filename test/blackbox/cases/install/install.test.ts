@@ -155,12 +155,25 @@ describe('install.sh', () => {
       writeFileSync(join(home, '.captain', 'captain.db'), header);
       const current = join(home, '.captain', 'daemon', 'current');
       const live = readlinkSync(current);
-      const r = install(home, tarball);
+      // The od of macOS ends with an empty line: every install over data was refused there.
+      const od = join(home, 'bsd');
+      mkdirSync(od);
+      writeFileSync(join(od, 'od'), '#!/bin/sh\n/usr/bin/od "$@" && echo\n', { mode: 0o755 });
+      const bsd = { PATH: `${od}:${process.env['PATH'] ?? ''}` };
+      const r = install(home, tarball, bsd);
       expect(r.status).toBe(1);
       expect(r.stderr).toContain('older than your data');
-      expect(r.stderr).toContain('v70000');
+      expect(r.stderr).toContain('(schema v70000, it');
       expect(readlinkSync(current)).toBe(live);
       expect(existsSync(join(live, 'bin', 'capi'))).toBe(true);
+
+      header.writeUInt32BE(1, 60);
+      writeFileSync(join(home, '.captain', 'captain.db'), header);
+      for (const env of [{}, bsd]) {
+        const again = install(home, tarball, env);
+        expect(again.stderr).toBe('');
+        expect(again.status).toBe(0);
+      }
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
