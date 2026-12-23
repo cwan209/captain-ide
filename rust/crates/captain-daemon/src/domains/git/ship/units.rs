@@ -121,7 +121,7 @@ impl ShipTrees {
     }
 
     /// A finished subtask's own PR. With nowhere to push, its work lands with the whole tree.
-    async fn push_unit(
+    pub(super) async fn push_unit(
         &self,
         task: &Task,
         repo_p: &Path,

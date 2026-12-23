@@ -44,6 +44,7 @@ impl ShipTrees {
         };
         self.went_first(&lower.id)?;
         let repo_p = Path::new(&rec.repo);
+        self.catch_up(&lower, repo_p).await?;
         let siblings = self.store.query(|c| {
             c.task_tree(&TaskTreeParams {
                 root_id: lower.parent_id.clone(),
