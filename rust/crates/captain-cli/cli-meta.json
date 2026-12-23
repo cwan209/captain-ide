@@ -1,5 +1,5 @@
 {
-  "protocol": "1.47.0",
+  "protocol": "1.49.0",
   "methods": {
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
@@ -769,6 +769,13 @@
       ],
       "hidden": false
     },
+    "task.prs": {
+      "summary": "The PRs of a task and those under it, newest first: state as of the last poll, and what Captain is doing about each. Titles are untrusted text from GitHub.",
+      "examples": [
+        "capi task prs t_9c1d --json"
+      ],
+      "hidden": false
+    },
     "task.removeDep": {
       "summary": "Remove a dependency.",
       "examples": [
@@ -781,6 +788,13 @@
       "examples": [
         "capi task report t_9c1d",
         "capi task report t_9c1d --json"
+      ],
+      "hidden": false
+    },
+    "task.result": {
+      "summary": "What a task's agents said when they finished: the closing reply of its own agent, and a shortened one for each direct subtask.",
+      "examples": [
+        "capi task result t_9c1d"
       ],
       "hidden": false
     },

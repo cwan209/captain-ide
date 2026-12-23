@@ -124,6 +124,9 @@ impl RunsOptions {
             ),
             reaper: reaper::DEFAULT_REAPER_LIMITS,
             resume_grace_ms: 30_000,
+            resume_again: cfg
+                .test_ms("CAPTAIN_TEST_RESUME_AGAIN_MS")
+                .map(Duration::from_millis),
             news_settle: SchedulerConfig::from(cfg).settle,
             grace: Duration::from_secs(5),
             keyframe_every,

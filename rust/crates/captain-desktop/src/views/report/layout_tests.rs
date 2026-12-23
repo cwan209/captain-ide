@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use super::fmt::epoch_ms;
 use super::model::{Kind, Report};
-use super::summary::{detail, headline, hints, shares};
+use super::summary::{Go, detail, headline, hints, shares};
 use super::timeline::{layout, ticks};
 
 fn seg(kind: &str, start: &str, end: &str, ms: u64, label: &str) -> Value {
@@ -147,6 +147,8 @@ fn hints_name_the_subtask_not_the_root() {
     assert_eq!(h[1].text, "等你用了 2 分钟");
     assert_eq!(h[1].saving, None);
     assert_eq!((h[0].lead, h[1].lead), ("可以更快：", "留意："));
+    // The button leads to the run of the task it is about.
+    assert_eq!(h[0].go, Some(Go::Run("r_w".into())));
     // A message that names the task itself is not given the name again.
     let mut r = parsed();
     r.hints[0].message = "「改 CSS」先后跑了 2 个 agent".into();
@@ -164,6 +166,7 @@ fn context_nobody_used_is_a_hint_once_it_costs_enough() {
     assert_eq!(with(0.01).len(), 2);
     let h = with(0.2);
     // After the daemon's warning, before its note.
+    assert_eq!(h[1].go, Some(Go::Costs));
     assert_eq!(
         h[1].text,
         "启动时带上、后来没用到的内容花了 ~$0.20，占 20%。"

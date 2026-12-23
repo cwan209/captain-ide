@@ -1,9 +1,7 @@
-//! The task page's 报告 tab (line E): `task.report` for the selected task and its subtree, shown
-//! as a time axis with a lane per run instead of the TUI's text. Data and layout are
-//! platform-free; `chart`/`page` are the GPUI side.
+//! The task page's 报告 tab (line E): `task.report` for the selected task and its subtree, drawn
+//! as one list with a row per run, seen as 时间线, 时长 or 花费 (Luke 12/22). Data and layout are
+//! platform-free; `page` and the `*_view` files are the GPUI side.
 
-#[cfg(any(target_os = "macos", captain_desktop_linux))]
-pub mod chart;
 pub mod costs;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod costs_view;

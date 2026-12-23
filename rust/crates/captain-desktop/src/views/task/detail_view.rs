@@ -18,6 +18,7 @@ use gpui_kit::{
 
 use super::detail::{Detail, Evidence, TaskRef, folded, from_last_round, is_long, line_chars};
 use super::detail_card::{pill, tiles};
+use super::files_view::FilesPanel;
 use super::verdicts::{self, VerdictRow};
 use super::{requests, shipped};
 use crate::app::nav;
@@ -56,6 +57,8 @@ struct FromHistory {
 pub struct DetailPanel {
     store: Entity<Store>,
     detail: Option<Detail>,
+    /// What it made, once there is a task.
+    files: Option<Entity<FilesPanel>>,
     brief_open: bool,
     done_open: bool,
     /// Shown under the verdict line; `None` = folded.
@@ -86,6 +89,7 @@ impl DetailPanel {
         Self {
             store,
             detail: None,
+            files: None,
             brief_open: false,
             done_open: false,
             verdicts: None,
@@ -156,6 +160,7 @@ impl DetailPanel {
         if refetch {
             self.fetch_verdicts(cx);
         }
+        self.follow_files(cx);
         // A reopening and a verdict change what the history says about the verdict too.
         let data = self.store.read(cx).data();
         let logged = data.news("task.logged")
@@ -165,6 +170,20 @@ impl DetailPanel {
             self.requests_at = Some(logged);
             self.fetch_requests(cx);
         }
+    }
+
+    fn follow_files(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.detail.as_ref().map(|d| d.id.clone()) else {
+            return;
+        };
+        let files = self.files.clone().unwrap_or_else(|| {
+            let files = cx.new(|_| FilesPanel::new(self.store.clone(), self.say.clone()));
+            // The first file makes room for the list.
+            cx.observe(&files, |_, _, cx| cx.notify()).detach();
+            self.files = Some(files.clone());
+            files
+        });
+        files.update(cx, |f, cx| f.follow(&id, cx));
     }
 
     fn fetch_requests(&mut self, cx: &mut Context<Self>) {
@@ -614,6 +633,13 @@ impl Render for DetailPanel {
         if let Some((kind, text)) = &evidence {
             rows.push(self.verdict(*kind, text, x.judged_by.as_deref(), cx));
         }
+        // Above the figures and the brief: what the task was for (Luke 12/23).
+        rows.extend(
+            self.files
+                .clone()
+                .filter(|f| !f.read(cx).is_empty())
+                .map(IntoElement::into_any_element),
+        );
         rows.extend(tiles(&x.tiles, cx));
         if !x.meta.is_empty() {
             rows.push(line("detail-meta", x.meta.clone(), Tone::Muted, cx));

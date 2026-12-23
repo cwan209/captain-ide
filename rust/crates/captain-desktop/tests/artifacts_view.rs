@@ -186,3 +186,46 @@ fn the_task_page_forgets_a_missing_file_once_left(cx: &mut TestAppContext) {
     app.go(cx, Route::task("t_root"));
     app.window(cx, |w, _| assert!(w.try_find("task-notice").is_none()));
 }
+
+#[gpui_kit::test]
+fn a_page_opens_in_the_browser_but_never_a_script_that_looks_like_one(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("report.html"), "x").unwrap();
+    std::fs::write(dir.path().join("run.command"), "x").unwrap();
+    std::os::unix::fs::symlink(dir.path().join("run.command"), dir.path().join("fake.html"))
+        .unwrap();
+    let edited = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let app = support::open(cx, support::sample());
+    let (root, seen) = (dir.path().to_owned(), edited.clone());
+    cx.update(|cx| {
+        cx.set_global(OpenWith(std::sync::Arc::new(move |f| {
+            seen.lock().unwrap().push(f.file.clone());
+            (String::new(), Tone::Muted)
+        })));
+        app.store.update(cx, |s, _| {
+            s.answer_with(move |method, _| {
+                Ok(match method {
+                    "artifact.list" => json!({"items": [
+                        art(2, "t_b", "report", "report.html", "报告"),
+                        art(1, "t_b", "report", "fake.html", "假的"),
+                    ]}),
+                    "wiki.list" => json!({"items": []}),
+                    "code.dir" => {
+                        json!({"path": root, "kind": "plain", "taskId": "t_b", "note": null})
+                    }
+                    _ => json!({}),
+                })
+            });
+        });
+    });
+    app.go(cx, Route::Artifacts);
+    let page = dir.path().canonicalize().unwrap().join("report.html");
+    // The newest is on top: the page, then the script.
+    for row in [0usize, 1] {
+        app.window(cx, |w, cx| w.click(("output-row", row), cx));
+        app.window(cx, |w, cx| w.click("output-open", cx));
+        cx.run_until_parked();
+        assert_eq!(cx.opened_path().as_ref(), Some(&page));
+    }
+    assert_eq!(*edited.lock().unwrap(), [dir.path().join("fake.html")]);
+}

@@ -357,3 +357,29 @@ fn a_deleted_tasks_trials_still_count_against_the_day() {
     assert!((spent(&core, &made) - 2.0).abs() < 1e-9);
     assert!(spent(&core, "2999-01-01T00:00:00.000Z").abs() < 1e-9);
 }
+
+#[test]
+fn an_earlier_trial_lets_go_of_the_task_once_a_later_one_is_picked() {
+    let mut core = Core::open_in_memory().unwrap();
+    let t = task(&mut core, None);
+    let mut trials = Vec::new();
+    for _ in 0..2 {
+        // Ids are ordered by their millisecond.
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let tr = create(&mut core, &t, 1);
+        run(&mut core, &t, &tr, 1);
+        end(&mut core, &tr, 1, 0.1);
+        trials.push(tr);
+    }
+    let pick = |core: &mut Core, tr: &str| {
+        let p = PickParams {
+            trial_id: tr.into(),
+            variant: 1,
+            reason: "x".into(),
+        };
+        core.trial_pick(&ctx(), &p).unwrap();
+        core.trial_active_for_task(&t).unwrap()
+    };
+    assert!(pick(&mut core, &trials[0]), "the later one still waits");
+    assert!(!pick(&mut core, &trials[1]));
+}

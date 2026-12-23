@@ -8,7 +8,7 @@ use gpui_kit::component::{TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyView, App, ClickEvent, Div, Entity, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, SharedString, Subscription, TestSupportExt as _, Window, div, px,
+    MouseUpEvent, SharedString, Subscription, TestSupportExt as _, Window, div, px, rems,
 };
 
 use super::nav::{self, Nav};
@@ -173,7 +173,11 @@ impl Frame {
         // The kit's bar grows with its content; laid over a box of its own, ours has the
         // window's width and no more.
         let bar = bar.absolute().top_0().left_0();
-        TitleBar::new().child(div().relative().size_full().child(bar))
+        // As tall as the kit's, taller with larger text: its buttons hung out below.
+        TitleBar::new()
+            .h(rems(34. / 16.))
+            .min_h(px(34.))
+            .child(div().relative().size_full().child(bar))
     }
 }
 
