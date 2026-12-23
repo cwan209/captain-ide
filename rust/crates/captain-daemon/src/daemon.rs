@@ -1,6 +1,7 @@
 //! Assembly and lifecycle: register every domain, take the socket (the single-instance lock),
 //! serve, start the domains, and on shutdown drain in reverse order (TECH_DESIGN §7.2).
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -145,7 +146,10 @@ impl Daemon {
 
     /// Serve on a socket from [`Daemon::bind`] until `rt.shutdown` is cancelled.
     pub async fn serve_on(self, bound: Bound) -> Result<Outcome, CaptainError> {
-        let Bound { listener, inode } = bound;
+        let Bound {
+            mut listener,
+            mut inode,
+        } = bound;
         let mut registry = self.registry()?;
         let http = registry.take_http();
         let registry = Arc::new(registry);
@@ -156,10 +160,23 @@ impl Daemon {
         let web_dispatcher = dispatcher.clone();
 
         let accept_rt = Arc::clone(&rt);
+        let accept_path = path.clone();
         let accept = tokio::spawn(async move {
+            let mut tick = tokio::time::interval(OWNER_CHECK);
             loop {
                 tokio::select! {
                     () = accept_rt.shutdown.cancelled() => break,
+                    _ = tick.tick() => match keep_socket(&accept_path, inode).await {
+                        Ok(None) => {}
+                        Ok(Some(new)) => {
+                            tracing::warn!("the socket file was removed; made again");
+                            Bound { listener, inode } = new;
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = %e, "the socket is no longer ours; stopping");
+                            accept_rt.shutdown.cancel();
+                        }
+                    },
                     conn = listener.accept() => match conn {
                         Ok((stream, _)) => {
                             let (r, w) = stream.into_split();
@@ -178,24 +195,7 @@ impl Daemon {
                     },
                 }
             }
-        });
-
-        let owner_rt = Arc::clone(&rt);
-        let owner_path = path.clone();
-        tokio::spawn(async move {
-            let mut tick = tokio::time::interval(OWNER_CHECK);
-            loop {
-                tokio::select! {
-                    () = owner_rt.shutdown.cancelled() => break,
-                    _ = tick.tick() => {
-                        if !still_owner(&owner_path, inode) {
-                            tracing::warn!("socket file replaced or removed; another daemon took over");
-                            owner_rt.shutdown.cancel();
-                            break;
-                        }
-                    }
-                }
-            }
+            inode
         });
 
         // Before the domains: their start resumes runs (and Captain), and an agent's MCP config
@@ -237,12 +237,28 @@ impl Daemon {
         for d in started.into_iter().rev() {
             d.stop().await;
         }
-        let _ = accept.await;
-        if still_owner(&path, inode) {
+        if accept.await.is_ok_and(|inode| still_owner(&path, inode)) {
             let _ = std::fs::remove_file(&path);
         }
         Ok(Outcome::Stopped)
     }
+}
+
+/// A new socket when its file is gone: whoever tidied it away, agents and people still look for
+/// Captain there. An error when another daemon has its own there, or it can't be made again (the
+/// home was moved).
+async fn keep_socket(path: &Path, inode: u64) -> Result<Option<Bound>, CaptainError> {
+    if still_owner(path, inode) {
+        return Ok(None);
+    }
+    let gone = std::fs::metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    if gone && let Acquired::Bound { listener, inode } = acquire_socket(path).await? {
+        return Ok(Some(Bound { listener, inode }));
+    }
+    Err(CaptainError::new(
+        ErrorCode::Conflict,
+        "another daemon took over",
+    ))
 }
 
 impl Daemon {
@@ -391,7 +407,7 @@ struct PidFile(Option<std::path::PathBuf>);
 impl PidFile {
     const NAME: &str = "captaind.pid";
 
-    fn write(home: &std::path::Path) -> Self {
+    fn write(home: &Path) -> Self {
         let path = home.join(Self::NAME);
         let tmp = home.join(format!("{}.{}", Self::NAME, std::process::id()));
         let done = std::fs::write(&tmp, format!("{}\n", std::process::id()))
