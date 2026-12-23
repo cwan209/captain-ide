@@ -9,6 +9,9 @@ import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { StateSchema, type CommentSchema, type FakePrSchema } from './state.ts';
 
+const canPush = (c: z.infer<typeof CommentSchema>) =>
+  c.canPush ?? ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.association);
+
 function node(pr: z.infer<typeof FakePrSchema>, viewer: string) {
   const url = `https://github.com/${pr.repo}/pull/${pr.number}`;
   const inline = (c: z.infer<typeof CommentSchema>['inline'][number]) => ({
@@ -26,7 +29,12 @@ function node(pr: z.infer<typeof FakePrSchema>, viewer: string) {
     author: { login: c.author },
     ...(c.review === undefined
       ? {}
-      : { state: c.review, submittedAt: c.at, comments: { nodes: c.inline.map(inline) } }),
+      : {
+          state: c.review,
+          authorCanPushToRepository: canPush(c),
+          submittedAt: c.at,
+          comments: { nodes: c.inline.map(inline) },
+        }),
   });
   return {
     number: pr.number,
@@ -62,6 +70,16 @@ function main(): number {
   if (args[0] === 'repo' && args[1] === 'create') return repoCreate(args, stateFile, state.viewer);
   // A PR's base changed: recorded in the calls, which is what the tests look at.
   if (args[0] === 'api' && args[2] === 'PATCH' && args[4] === '-f') return 0;
+  const access = /^repos\/(.+)\/collaborators\/([^/]+)\/permission$/.exec(args[1] ?? '');
+  if (args[0] === 'api' && access !== null) {
+    const said = state.prs
+      .filter((p) => p.repo === access[1])
+      .flatMap((p) => p.comments)
+      .find((c) => c.author === access[2]);
+    const permission = said !== undefined && canPush(said) ? 'write' : 'read';
+    process.stdout.write(JSON.stringify({ permission }));
+    return 0;
+  }
   if (args[0] !== 'api' || args[1] !== 'graphql') {
     process.stderr.write(`fake gh: unsupported command: ${args.join(' ')}\n`);
     return 1;

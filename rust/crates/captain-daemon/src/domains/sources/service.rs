@@ -21,6 +21,7 @@ use super::github_pr::{self, Config, PrItem};
 use super::known::Before;
 use super::pr_status::{PrResult, Sighting, pr_key_of, pr_result};
 use super::reads::Reads;
+use super::writers::Writers;
 use super::{GhOutput, Polled};
 use crate::clock::ms_from_iso;
 use crate::domain::{BoxFuture, Call};
@@ -80,6 +81,7 @@ pub struct Sources {
     poll_timeout: Duration,
     in_flight: Mutex<HashMap<String, PollFuture>>,
     pub reads: Reads,
+    writers: Writers,
 }
 
 impl std::fmt::Debug for Sources {
@@ -142,6 +144,13 @@ fn changes_since(
     Ok(changes)
 }
 
+/// Not reported yet, and not history of an item only now followed.
+fn is_new(prev: &BTreeMap<String, ItemState>, c: &ObservedChange) -> bool {
+    let key = c.change.get("observationKey").and_then(Value::as_str);
+    let seen = prev.get(&c.item_key).map(|s| &s.seen_keys);
+    !c.old && !seen.is_some_and(|seen| key.is_some_and(|k| seen.iter().any(|x| x == k)))
+}
+
 fn with_item_key(change: &Value, item_key: &str) -> Value {
     let mut o = change.as_object().cloned().unwrap_or_default();
     o.insert("itemKey".into(), item_key.into());
@@ -158,6 +167,7 @@ impl Sources {
             poll_timeout,
             in_flight: Mutex::new(HashMap::new()),
             reads: Reads::default(),
+            writers: Writers::default(),
         })
     }
 
@@ -306,23 +316,18 @@ impl Sources {
                 && !prev.contains_key(&c.item_key)
                 && task_prs.iter().any(|p| p.key == c.item_key && p.reopened);
         }
+        let baseline = source.last_polled_at.is_none();
+        let new = changes.iter_mut().filter(|c| !baseline && is_new(&prev, c));
+        let now = self.rt.clock.now_ms();
+        self.writers
+            .check(&self.gh, self.poll_timeout, now, &cfg.trusted_logins, new)
+            .await;
         if dry_run {
-            let baseline = source.last_polled_at.is_none();
-            let fresh = if baseline {
-                Vec::new()
-            } else {
-                changes
-                    .iter()
-                    .filter(|c| {
-                        let key = c.change.get("observationKey").and_then(Value::as_str);
-                        !c.old
-                            && !prev.get(&c.item_key).is_some_and(|s| {
-                                key.is_some_and(|k| s.seen_keys.iter().any(|x| x == k))
-                            })
-                    })
-                    .map(|c| with_item_key(&c.change, &c.item_key))
-                    .collect()
-            };
+            let fresh = changes
+                .iter()
+                .filter(|c| !baseline && is_new(&prev, c))
+                .map(|c| with_item_key(&c.change, &c.item_key))
+                .collect();
             return Ok(PollOutcome {
                 items: polled.len(),
                 baseline,
