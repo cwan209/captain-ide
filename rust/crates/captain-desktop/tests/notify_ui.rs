@@ -79,6 +79,28 @@ fn a_click_on_a_notification_opens_its_task(cx: &mut TestAppContext) {
     click(cx);
     assert_eq!(app.route(cx), Route::task("t_a"));
     // Answered: nothing left to say.
+    let before = cx.dismissed_system_notifications().len();
     app.set_data(cx, quiet);
-    assert_eq!(cx.dismissed_system_notifications(), ["ask-a_new"]);
+    assert_eq!(cx.dismissed_system_notifications()[before..], ["ask-a_new"]);
+}
+
+/// What the daemon had posted while the app was closed would lie in Notification Center beside the
+/// open app, which shows the cards.
+#[gpui_kit::test]
+fn opening_the_app_takes_back_what_was_posted_while_it_was_closed(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_app_identity("test", "Captain"));
+    let app = support::open(cx, captain_desktop::store::model::Data::default());
+    cx.update(notify::start);
+    let mut waits = support::sample();
+    waits.loose_asks.push(Ask {
+        id: "a_night".into(),
+        kind: "question".into(),
+        ..Ask::default()
+    });
+    app.set_data(cx, waits);
+    let gone = cx.dismissed_system_notifications();
+    for tag in ["asks", "ask-a_night"] {
+        assert!(gone.iter().any(|t| t == tag), "{gone:?}");
+    }
+    assert!(cx.shown_system_notifications().is_empty());
 }

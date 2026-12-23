@@ -23,6 +23,8 @@ pub enum Job {
     Text(PathBuf),
     /// The `AirDrop` window for a file; returns when it closes.
     AirDrop(PathBuf),
+    /// A notification, title and text, from a program that is not in a `.app`.
+    Notification(String, String),
 }
 
 type LaunchFn = dyn Fn(&Job) -> Result<(), String> + Send + Sync;
@@ -57,7 +59,13 @@ impl Launcher {
 
 /// Lets this process open programs for real. Only the binaries' entry points call it.
 pub fn install(cx: &mut App) {
-    cx.set_global(Launcher::new(for_real));
+    cx.set_global(real());
+}
+
+/// For `--notify`, which has no `App` where it needs one.
+#[must_use]
+pub fn real() -> Launcher {
+    Launcher::new(for_real)
 }
 
 /// The installed one. Take it before going to the background, where there is no `App`.
@@ -72,6 +80,7 @@ fn for_real(job: &Job) -> Result<(), String> {
         Job::File(ed, file, line) => ed.launch_file(file, *line).map_err(|e| e.to_string()),
         Job::Text(file) => text_editor(file),
         Job::AirDrop(file) => airdrop::open(file),
+        Job::Notification(title, text) => notification(title, text),
     }
 }
 
@@ -93,4 +102,24 @@ fn text_editor(file: &Path) -> Result<(), String> {
     } else {
         Err(status.to_string())
     }
+}
+
+fn notification(title: &str, text: &str) -> Result<(), String> {
+    let status = Command::new("/usr/bin/osascript")
+        .args(["-e", "on run said"])
+        .args([
+            "-e",
+            "display notification (item 2 of said) with title (item 1 of said)",
+        ])
+        .args(["-e", "end run"])
+        .args([title, text])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|e| e.to_string())?;
+    status
+        .success()
+        .then_some(())
+        .ok_or_else(|| status.to_string())
 }

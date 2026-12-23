@@ -20,6 +20,8 @@ pub struct Note {
 }
 
 const ASK: &str = "ask-";
+/// Several cards that came while the app was closed.
+const ASKS: &str = "asks";
 const TASK: &str = "task-";
 
 /// Notes for what changed from `before` to `after`. Nothing for the first load (the person did
@@ -38,19 +40,7 @@ pub fn changes(before: &Data, after: &Data) -> Vec<Note> {
         .map(|a| a.id.as_str())
         .collect();
     for ask in after.asks().filter(|a| !known.contains(a.id.as_str())) {
-        let task = ask.task_id.as_deref().and_then(|t| after.node(t));
-        out.push(Note {
-            tag: format!("{ASK}{}", ask.id),
-            title: task.map_or_else(
-                || t!("等你处理", "Needs you").to_owned(),
-                |n| tf!("等你处理：{}", "Needs you: {}", n.title),
-            ),
-            body: if ask.kind == picks::KIND {
-                t!("评测跑完了，等你选", "Eval done, waits for your pick").to_owned()
-            } else {
-                words(after, ask)
-            },
-        });
+        out.push(about(after, ask));
     }
     for n in after.top_level() {
         let was = before.node(&n.id).map(|b| b.display_state.as_str());
@@ -68,6 +58,50 @@ pub fn changes(before: &Data, after: &Data) -> Vec<Note> {
         }
     }
     out
+}
+
+fn about(d: &Data, ask: &Ask) -> Note {
+    let task = ask.task_id.as_deref().and_then(|t| d.node(t));
+    Note {
+        tag: format!("{ASK}{}", ask.id),
+        title: task.map_or_else(
+            || t!("等你处理", "Needs you").to_owned(),
+            |n| tf!("等你处理：{}", "Needs you: {}", n.title),
+        ),
+        body: if ask.kind == picks::KIND {
+            t!("评测跑完了，等你选", "Eval done, waits for your pick").to_owned()
+        } else {
+            words(d, ask)
+        },
+    }
+}
+
+/// One note for those of `ids` that have a card now, and which they are. Several cards share a
+/// note, and a click on it leads to the page of everything that waits.
+#[must_use]
+pub fn waiting(d: &Data, ids: &[String]) -> Option<(Note, Vec<String>)> {
+    let cards: Vec<&Ask> = d.asks().filter(|a| ids.contains(&a.id)).collect();
+    let covered = cards.iter().map(|a| a.id.clone()).collect();
+    let note = match cards.as_slice() {
+        [] => return None,
+        [one] => about(d, one),
+        more => {
+            let said: Vec<String> = more.iter().take(2).map(|a| words(d, a)).collect();
+            Note {
+                tag: ASKS.to_owned(),
+                title: tf!("{} 件事等你处理", "{} things need you", more.len()),
+                body: said.join("\n"),
+            }
+        }
+    };
+    Some((note, covered))
+}
+
+/// The tags [`waiting`] may have used for what still waits.
+#[must_use]
+pub fn told_while_closed(d: &Data) -> Vec<String> {
+    let each = d.all_asks().map(|a| format!("{ASK}{}", a.id));
+    std::iter::once(ASKS.to_owned()).chain(each).collect()
 }
 
 /// The card's own words. The ask's text is often the daemon's English for agents, which names runs
@@ -218,6 +252,23 @@ mod tests {
         assert!(changes(&a, &checking).is_empty());
         assert_eq!(changes(&checking, &ready).len(), 1);
         assert!(changes(&ready, &ready).is_empty());
+    }
+
+    #[test]
+    fn cards_of_the_time_the_app_was_closed_share_a_note() {
+        let mut d = data(&["a1", "a2", "a3"], "running");
+        let ids = |ids: &[&str]| ids.iter().map(|i| (*i).to_owned()).collect::<Vec<_>>();
+        let (one, covered) = waiting(&d, &ids(&["a2", "gone"])).unwrap();
+        assert_eq!((one.tag.as_str(), covered), ("ask-a2", ids(&["a2"])));
+        assert_eq!(one.title, "等你处理：登录");
+        let (all, covered) = waiting(&d, &ids(&["a1", "a2", "a3"])).unwrap();
+        assert_eq!(all.title, "3 件事等你处理");
+        assert_eq!(all.body.lines().count(), 2, "{all:?}");
+        assert_eq!(covered.len(), 3);
+        assert_eq!(target(&all.tag, &d), Route::NeedsYou);
+        assert_eq!(told_while_closed(&d).len(), 4);
+        d.loose_asks.clear();
+        assert_eq!(waiting(&d, &ids(&["a1"])), None);
     }
 
     #[test]

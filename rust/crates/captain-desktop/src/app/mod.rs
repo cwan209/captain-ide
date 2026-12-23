@@ -5,6 +5,7 @@
 pub mod args;
 pub mod routes;
 
+pub mod closed;
 pub mod dock;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod frame;
@@ -21,6 +22,7 @@ pub mod pages;
 pub mod palette;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod panes;
+pub mod permission;
 pub mod recent;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod safe_mode;
@@ -70,6 +72,7 @@ fn open_main_window() {
         crate::views::problems::shelf::install(&env.captain_home(), cx);
         crate::ui::draft::install(&env.captain_home(), cx);
         crate::views::code::half::take_in(cx);
+        cx.set_global(closed::File(closed::path(&env.captain_home())));
         nav::install(|cx| crate::store::Store::live(env, cx), cx);
         shell::install(cx);
         notify::start(cx);
