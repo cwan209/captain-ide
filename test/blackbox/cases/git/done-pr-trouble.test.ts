@@ -1,0 +1,132 @@
+// Real use 12/23: a task's PR opens when the task is done, and its conflict with what was merged
+// meanwhile was nobody's: the person got a card with no button. Its agent mends it, as while the
+// task was open; what git can merge needs no agent at all.
+import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Ask, Task } from '@captain/protocol';
+import { afterEach, describe, expect, test } from 'vitest';
+import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+
+afterEach(closeAllWorlds);
+
+async function until(what: string, fn: () => Promise<boolean>, ms = 60_000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!(await fn())) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
+
+const notes = async (w: World, id: string) =>
+  (await w.capJson<{ items: { text: string }[] }>`task history ${id}`).items.map((i) => i.text);
+const openAsks = async (w: World) =>
+  (await w.capJson<{ items: Ask[] }>`ask list --state open`).items;
+const told = (w: World) =>
+  w
+    .agentLog()
+    .filter((e) => e.t === 'input')
+    .map((e) => String(e['text']));
+
+/** A finished task with an open PR, and a hub clone to merge other work in. */
+async function delivered() {
+  const w = await world({
+    github: { viewer: 'luke' },
+    agents: { worker: 'commit-more', verifier: 'verify-pass' },
+    env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1' },
+  });
+  const gh = w.github;
+  if (gh === null) throw new Error('no fake GitHub');
+  await w.capJson`source add gh-mine --kind github-pr`;
+  await w.cap`watch add --source gh-mine --match ${{ kind: { in: ['pr.conflict', 'pr.ci_failed'] } }} --actions ${[{ do: 'ask_user' }]}`;
+  gh.set([]);
+  await w.capJson`source poll gh-mine`;
+  const { task } = await w.capJson<{
+    task: Task;
+  }>`task new Greeting --phase approved --brief hi --acceptance ok`;
+  await w.capJson`run start ${task.id}`;
+  await until('the PR', async () =>
+    (await notes(w, task.id)).some((t) => t.includes('opened by Captain, draft')),
+  );
+  const branch = `captain/${task.id}`;
+  const pr = { repo: 'acme/app', number: 1, headRef: branch, checks: 'SUCCESS' as const };
+  gh.set([pr]);
+  await w.capJson`source poll gh-mine`;
+  const hub = join(w.home, '..', 'hub');
+  execFileSync('git', ['clone', '-q', w.remote, hub]);
+  const git = (...args: string[]) =>
+    execFileSync(
+      'git',
+      ['-C', hub, '-c', 'user.name=hub', '-c', 'user.email=hub@example.com', ...args],
+      { encoding: 'utf8' },
+    ).trim();
+  const merge = (file: string) => {
+    writeFileSync(join(hub, file), 'theirs\n');
+    git('add', file);
+    git('commit', '-q', '-m', 'Theirs (#2)');
+    git('push', '-q', 'origin', 'HEAD:main');
+  };
+  const trouble = async (what: Record<string, string>) => {
+    gh.set([{ ...pr, ...what }]);
+    await w.capJson`source poll gh-mine`;
+  };
+  return { w, task, branch, git, merge, trouble };
+}
+
+const creates = (w: World) =>
+  (w.github?.calls() ?? []).filter((a) => a[0] === 'pr' && a[1] === 'create');
+
+describe.skipIf(IMPL === 'ts' || !realDaemonAvailable())(
+  "trouble on a finished task's PR",
+  { timeout: 120_000 },
+  () => {
+    test('a merge git can make is made and pushed, without an agent or a card', async () => {
+      const { w, task, branch, git, merge, trouble } = await delivered();
+      merge('theirs.txt');
+      const before = told(w).length;
+      await trouble({ mergeable: 'CONFLICTING' });
+      await until('the merge to be noted', async () =>
+        (await notes(w, task.id)).some((t) => t.includes('merged main in and pushed')),
+      );
+      git('fetch', '-q');
+      git('merge-base', '--is-ancestor', 'origin/main', `origin/${branch}`);
+      expect(told(w)).toHaveLength(before);
+      expect(await openAsks(w)).toEqual([]);
+    });
+
+    test('a real conflict goes back to its agent, and the same PR gets its work', async () => {
+      const { w, task, merge, trouble } = await delivered();
+      merge(`${task.id}.txt`);
+      await trouble({ mergeable: 'CONFLICTING' });
+      await until('the agent to be told', async () =>
+        Promise.resolve(told(w).some((t) => t.includes(`conflicts with main in ${task.id}.txt`))),
+      );
+      expect((await notes(w, task.id)).some((t) => t.includes('sent back to its agent'))).toBe(
+        true,
+      );
+      expect(await openAsks(w)).toEqual([]);
+      expect(creates(w)).toHaveLength(1);
+    });
+
+    test('failing CI too; after two tries the person is asked', async () => {
+      const { w, task, trouble } = await delivered();
+      for (const round of [1, 2]) {
+        await trouble({ checks: 'FAILURE' });
+        await until(`try ${String(round)}`, async () =>
+          (await notes(w, task.id)).some((t) => t.includes(`agent (${String(round)} of 2)`)),
+        );
+        await until('it to be done again', async () =>
+          Promise.resolve(
+            (await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent === 'done',
+          ),
+        );
+        await trouble({ checks: 'SUCCESS' });
+      }
+      await trouble({ checks: 'FAILURE' });
+      await until('the card', async () =>
+        (await openAsks(w)).some((a) => a.body.includes('already tried to fix it 2 times')),
+      );
+      expect(await openAsks(w)).toHaveLength(1);
+    });
+  },
+);
