@@ -79,6 +79,8 @@ pub struct PlanPage {
     pub(super) shut: bool,
     /// What is folded now, in file offsets.
     pub(super) folded: Option<Range<usize>>,
+    /// The text is shown without its empty plan: the task ran straight away.
+    pub(super) bare: bool,
     /// Decisions whose code shows in full, `true` for the other choice's.
     pub(super) all_code: HashSet<(usize, bool)>,
     /// Decisions the person wants the other way, by their words (`swaps.rs`).
@@ -209,6 +211,7 @@ impl PlanPage {
             unfolded: false,
             shut: false,
             folded: None,
+            bare: false,
             all_code: HashSet::new(),
             swaps: Vec::new(),
             handed: None,
