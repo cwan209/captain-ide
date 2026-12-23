@@ -232,7 +232,9 @@ impl Notes {
     fn thread(&self, t: &Thread, placed: bool, cx: &mut Context<Self>) -> AnyElement {
         let muted = Tone::Muted.hsla(cx);
         let id = t.id.clone();
-        if t.resolved() && !self.unfolded.contains(&id) {
+        // The agent may resolve it while the person writes back: the box stays.
+        let replying = self.writing == Some(Writing::Reply(t.id.clone()));
+        if t.resolved() && !replying && !self.unfolded.contains(&id) {
             let last = t.comments.last();
             let line = last.map_or("", |c| c.body.lines().next().unwrap_or_default());
             let who = last.map(|c| author(&c.author, cx)).unwrap_or_default();
@@ -269,7 +271,6 @@ impl Notes {
                 .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(who))
                 .child(div().text_sm().child(c.body.clone()))
         });
-        let replying = self.writing == Some(Writing::Reply(t.id.clone()));
         v_flex()
             .gap_2()
             .children((!placed).then(|| moved_thread(t, cx)))
@@ -404,10 +405,11 @@ impl Render for Notes {
                     .child(text)
             }))
             .when(n == 0 && self.notice.is_none(), |d| {
-                d.text_color(Tone::Muted.hsla(cx)).child(t!(
-                    "点行旁边的 + 写评论，拖行号能选几行",
-                    "Click + beside a line to comment; drag over line numbers for several"
-                ))
+                d.text_color(Tone::Muted.hsla(cx))
+                    .child(div().min_w_0().child(t!(
+                        "点行旁边的 + 写评论，拖行号能选几行",
+                        "Click + beside a line to comment; drag over line numbers for several"
+                    )))
             })
     }
 }

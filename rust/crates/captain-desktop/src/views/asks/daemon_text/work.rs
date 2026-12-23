@@ -115,7 +115,9 @@ pub(super) fn work(b: &str) -> Option<Said> {
     if b.starts_with("Task ")
         && let Some((_, rest)) = b.split_once(UNVERIFIED).or_else(|| b.split_once(PASSED))
     {
-        return offer(rest).or_else(|| delivery(rest));
+        return super::prs::needs_you(rest)
+            .or_else(|| offer(rest))
+            .or_else(|| delivery(rest));
     }
     if b.starts_with("PR ") && b.contains(PR_CLOSED) {
         let url = b.lines().nth(1).unwrap_or_default();

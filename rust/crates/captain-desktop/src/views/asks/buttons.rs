@@ -227,6 +227,15 @@ pub(super) fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) 
             let deliver = answer_with(a, label, words);
             [deliver].into_iter().chain(open).chain([dismiss]).collect()
         }
+        // It only opens the page: one press must not start work nobody has read.
+        Next::OpenPlan => node
+            .map(|n| {
+                let root = d.root_of(&n.id).to_owned();
+                button(t!("去计划页", "Open plan"), Act::OpenPlan(root))
+            })
+            .into_iter()
+            .chain([dismiss])
+            .collect(),
         Next::OpenTask => open_buttons(a, open, copy, dismiss),
     };
     let work = [

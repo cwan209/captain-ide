@@ -335,7 +335,12 @@ impl Notes {
         }
         if let Some(Writing::Reply(id)) = self.writing.clone() {
             let call = Call::new("comment.reply", json!({"threadId": id, "body": text}));
-            self.act(&call, t!("回复", "Reply"), cx, Self::cancel);
+            // Meanwhile the person may have opened another box, or typed on in this one.
+            self.act(&call, t!("回复", "Reply"), cx, move |this, cx| {
+                if this.writing == Some(Writing::Reply(id)) && this.text(cx) == text {
+                    this.cancel(cx);
+                }
+            });
         } else if let Some(id) = self.put_away(cx) {
             // Kept first, then sent: a send that fails leaves it among the unsent ones.
             self.send_drafts(&[id], cx);

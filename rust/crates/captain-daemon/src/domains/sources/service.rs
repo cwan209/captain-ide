@@ -17,6 +17,7 @@ use futures_util::future::Shared;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::failing;
 use super::github_pr::{self, Config, PrItem};
 use super::known::Before;
 use super::pr_status::{PrResult, Sighting, pr_key_of, pr_result};
@@ -353,6 +354,8 @@ impl Sources {
         self.writers
             .check(&self.gh, self.poll_timeout, now, &cfg.trusted_logins, new)
             .await;
+        let new = changes.iter_mut().filter(|c| !baseline && is_new(&prev, c));
+        failing::name(&self.gh, self.poll_timeout, new).await;
         if dry_run {
             let fresh = changes
                 .iter()

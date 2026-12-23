@@ -140,3 +140,41 @@ fn without_last_words_the_evidence_stands_in_and_says_so(cx: &mut TestAppContext
         assert!(from.starts_with("没有找到 agent 最后写的话"), "{from}");
     });
 }
+
+#[gpui_kit::test]
+fn a_criterion_that_failed_stands_above_the_answer(cx: &mut TestAppContext) {
+    let app = open(
+        cx,
+        json!({"reply": reply("t_root", "都弄好了。"), "subtasks": []}),
+    );
+    app.window(cx, |w, _| {
+        let (check, answer) = (w.find("result-check-0"), w.find("result-answer"));
+        assert!(answer.bounds().origin.y < check.bounds().origin.y);
+    });
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(|method, _| {
+                Ok(match method {
+                    "task.result" => json!({"reply": reply("t_a", "都弄好了。"), "subtasks": []}),
+                    "verdict.list" => json!({"items": [{"stage": "verifier", "result": "fail",
+                        "passed": 1, "total": 2,
+                        "summary": "- [pass] 有报告\n- [fail] 数字有出处: 少了 2 处"}]}),
+                    _ => json!({"items": []}),
+                })
+            });
+        });
+    });
+    show(&app, cx, |n| {
+        n.verdict = Some(Verdict {
+            stage: "verifier".into(),
+            result: "fail".into(),
+            passed: Some(1),
+            total: Some(2),
+        });
+    });
+    app.window(cx, |w, _| {
+        let (check, answer) = (w.find("result-check-1"), w.find("result-answer"));
+        assert_eq!(check.label(), Some("没过 数字有出处: 少了 2 处"));
+        assert!(check.bounds().origin.y < answer.bounds().origin.y);
+    });
+}
