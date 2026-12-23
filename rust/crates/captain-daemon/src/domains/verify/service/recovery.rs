@@ -213,13 +213,12 @@ fn unanswered_handover(c: &Core, task_id: &str) -> Result<Option<i64>, CaptainEr
     let Some(handed) = handed else {
         return Ok(None);
     };
-    let asks = c.ask_list(&AskListParams {
+    let asks = c.ask_all(&AskListParams {
         task_id: Some(task_id.to_owned()),
-        limit: Some(200),
         ..AskListParams::default()
     })?;
     // Not every card: the restart itself just made one about the worker it interrupted.
-    let mut asks = asks.items.iter();
+    let mut asks = asks.iter();
     let asked = asks.any(|a| {
         matches!(a.kind, AskKind::VerifyFail | AskKind::Stuck) && a.created_at >= handed.ts
     });

@@ -33,14 +33,14 @@ impl Verify {
             return Ok(false);
         }
         let open = self.store.query(|c| {
-            c.ask_list(&AskListParams {
+            c.ask_all(&AskListParams {
                 state: Some(AskState::Open),
                 ..AskListParams::default()
             })
         })?;
         let body = format!("Not verified: {}", describe_left_out(task, &left));
         // The conflict's own card says what to do; a restart finds the same again.
-        let told = open.items.iter().any(|a| {
+        let told = open.iter().any(|a| {
             a.kind == AskKind::Stuck
                 && a.route_to == "user"
                 && (a.body == body || left.iter().any(|l| a.task_id.as_ref() == Some(&l.task_id)))

@@ -85,21 +85,16 @@ pub fn build_digest(core: &Core, note: &str, now_iso: &str) -> Result<String, Ca
         depth: Some(1),
         ..TaskTreeParams::default()
     })?;
-    let open = core
-        .ask_list(&AskListParams {
-            state: Some(AskState::Open),
-            limit: Some(200),
-            ..AskListParams::default()
-        })?
-        .items;
+    let open = core.ask_all(&AskListParams {
+        state: Some(AskState::Open),
+        ..AskListParams::default()
+    })?;
     let since = ms_from_iso(now_iso).unwrap_or(0) - DECISION_WINDOW_MS;
     let decided: Vec<Ask> = core
-        .ask_list(&AskListParams {
+        .ask_all(&AskListParams {
             state: Some(AskState::Answered),
-            limit: Some(200),
             ..AskListParams::default()
         })?
-        .items
         .into_iter()
         .filter(|a| {
             a.kind != AskKind::Permission

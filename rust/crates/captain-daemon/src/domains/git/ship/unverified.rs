@@ -135,7 +135,7 @@ impl ShipTrees {
             task_id: Some(task.id.clone()),
             ..AskListParams::default()
         };
-        Ok(self.store.query(|c| c.ask_list(&p))?.items)
+        self.store.query(|c| c.ask_all(&p))
     }
 
     fn done_since(&self, task: &Task) -> Result<String, CaptainError> {

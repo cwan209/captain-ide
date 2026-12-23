@@ -38,12 +38,10 @@ pub struct NodeFacts {
 
 /// Failed checks (`verify_fail` asks, answered or not) on a task.
 pub fn verify_fails(c: &Core, task_id: &str) -> Result<usize, CaptainError> {
-    Ok(c.ask_list(&AskListParams {
+    Ok(c.ask_all(&AskListParams {
         task_id: Some(task_id.to_owned()),
-        limit: Some(200),
         ..AskListParams::default()
     })?
-    .items
     .iter()
     .filter(|a| a.kind == AskKind::VerifyFail)
     .count())

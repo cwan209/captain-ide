@@ -58,14 +58,12 @@ impl Tasks {
         }
         tracing::warn!(orphans = ?all, "orphans found");
         let open = self.store.query(|c| {
-            c.ask_list(&AskListParams {
+            c.ask_all(&AskListParams {
                 state: Some(AskState::Open),
-                limit: Some(1000),
                 ..AskListParams::default()
             })
         })?;
         if open
-            .items
             .iter()
             .any(|a| a.is_card(AskReason::OrphanFiles, ORPHAN_ASK))
         {

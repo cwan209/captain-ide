@@ -88,13 +88,12 @@ impl Browser {
             state: Some(AskState::Open),
             route_to: Some("user".into()),
             task_id: Some(root.to_owned()),
-            cursor: None,
-            limit: Some(500),
+            ..AskListParams::default()
         };
-        match self.store.query(|c| c.ask_list(&list)) {
-            Ok(page) => {
+        match self.store.query(|c| c.ask_all(&list)) {
+            Ok(open) => {
                 let same = |a: &Ask| host_of(a) == Some(host.as_str());
-                if let Some(a) = page.items.into_iter().find(same) {
+                if let Some(a) = open.into_iter().find(same) {
                     return Some(a.id);
                 }
             }

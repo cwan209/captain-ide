@@ -18,12 +18,10 @@ pub(super) struct DraftTree {
 /// Top-level tasks of the trees with an open question to the person.
 pub(super) fn asked_trees(c: &Core) -> Result<HashSet<String>, CaptainError> {
     let nodes = c.task_nodes()?;
-    Ok(c.ask_list(&AskListParams {
+    Ok(c.ask_all(&AskListParams {
         state: Some(AskState::Open),
-        limit: Some(500),
         ..AskListParams::default()
     })?
-    .items
     .into_iter()
     .filter(|a| a.kind == AskKind::Question && a.route_to == "user")
     .filter_map(|a| top_of(&nodes, nodes.get(a.task_id.as_ref()?)?))
@@ -32,12 +30,10 @@ pub(super) fn asked_trees(c: &Core) -> Result<HashSet<String>, CaptainError> {
 
 /// Every plan review of a task, newest first.
 pub(super) fn reviews_of(c: &Core, task_id: &str) -> Result<Vec<Ask>, CaptainError> {
-    Ok(c.ask_list(&AskListParams {
+    Ok(c.ask_all(&AskListParams {
         task_id: Some(task_id.to_owned()),
-        limit: Some(200),
         ..AskListParams::default()
     })?
-    .items
     .into_iter()
     .filter(|a| a.kind == AskKind::PlanReview)
     .collect())

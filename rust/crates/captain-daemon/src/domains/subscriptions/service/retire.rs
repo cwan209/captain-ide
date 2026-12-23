@@ -41,17 +41,13 @@ fn settles(kind: &str, trouble: &str) -> bool {
 
 impl Subscriptions {
     fn open_user_asks(&self) -> Result<Vec<Ask>, CaptainError> {
-        Ok(self
-            .store
-            .query(|c| {
-                c.ask_list(&AskListParams {
-                    state: Some(AskState::Open),
-                    route_to: Some("user".into()),
-                    limit: Some(500),
-                    ..AskListParams::default()
-                })
-            })?
-            .items)
+        self.store.query(|c| {
+            c.ask_all(&AskListParams {
+                state: Some(AskState::Open),
+                route_to: Some("user".into()),
+                ..AskListParams::default()
+            })
+        })
     }
 
     fn dismiss(&self, id: &str, reason: String) -> Result<(), CaptainError> {

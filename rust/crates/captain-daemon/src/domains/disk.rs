@@ -167,17 +167,13 @@ impl Disk {
     }
 
     fn cards(&self) -> Result<Vec<Ask>, CaptainError> {
-        let mut open = self
-            .store
-            .query(|c| {
-                c.ask_list(&AskListParams {
-                    state: Some(AskState::Open),
-                    route_to: Some("user".into()),
-                    limit: Some(1000),
-                    ..AskListParams::default()
-                })
-            })?
-            .items;
+        let mut open = self.store.query(|c| {
+            c.ask_all(&AskListParams {
+                state: Some(AskState::Open),
+                route_to: Some("user".into()),
+                ..AskListParams::default()
+            })
+        })?;
         open.retain(is_ours);
         Ok(open)
     }
