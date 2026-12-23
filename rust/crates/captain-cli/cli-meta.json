@@ -1,5 +1,5 @@
 {
-  "protocol": "1.50.0",
+  "protocol": "1.52.0",
   "methods": {
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
@@ -154,6 +154,14 @@
       ],
       "hidden": false
     },
+    "browser.press": {
+      "summary": "Press one key in the tab, as a person at the keyboard would: what has the focus gets it (the snapshot says focused).",
+      "examples": [
+        "capi browser press b_3f2a Tab",
+        "capi browser press b_3f2a Tab --shift"
+      ],
+      "hidden": false
+    },
     "browser.release": {
       "summary": "Hand the tree's browser back to the agents.",
       "examples": [
@@ -165,6 +173,13 @@
       "summary": "Reload the tab.",
       "examples": [
         "capi browser reload b_3f2a"
+      ],
+      "hidden": false
+    },
+    "browser.resize": {
+      "summary": "Show the page at this width and height in CSS pixels, a phone for example. Stays until the tab closes.",
+      "examples": [
+        "capi browser resize b_3f2a 390 844"
       ],
       "hidden": false
     },
