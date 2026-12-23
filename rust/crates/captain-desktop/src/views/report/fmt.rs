@@ -107,23 +107,3 @@ pub fn epoch_ms(ts: &str) -> Option<i64> {
     let days = era * 146_097 + doe - 719_468;
     Some(((days * 24 + hour) * 60 + min) * 60_000 + sec * 1000 + ms)
 }
-
-/// `09:41` on the person's clock, for a time in epoch milliseconds.
-#[must_use]
-pub fn clock(ms: i64) -> String {
-    clock_in(ms, jiff::tz::TimeZone::system())
-}
-
-#[must_use]
-pub fn clock_in(ms: i64, tz: jiff::tz::TimeZone) -> String {
-    jiff::Timestamp::from_millisecond(ms).map_or_else(
-        |_| String::new(),
-        |t| t.to_zoned_datetime(tz).strftime("%H:%M").to_string(),
-    )
-}
-
-/// When a stretch began, on the person's clock.
-#[must_use]
-pub fn began(ts: &str) -> String {
-    epoch_ms(ts).map(clock).unwrap_or_default()
-}

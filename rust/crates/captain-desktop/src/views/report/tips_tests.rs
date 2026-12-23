@@ -1,6 +1,5 @@
 use super::costs::Part;
-use super::fmt::clock_in;
-use super::list::{Mode, View, What};
+use super::list::{List, Mode, View, What};
 use super::list_tests::{COST, LINE, bar, list, report};
 use super::model::Kind;
 use super::tips::{how_to_read, tip};
@@ -32,7 +31,7 @@ fn pointing_finds_the_stretch_over_the_line_and_the_slivers() {
 #[test]
 fn tips_say_what_a_bar_is() {
     let (r, l) = (report(), list());
-    let say = |i: usize, f: fn(What) -> bool| tip(&r, &l.items[i], bar(&l.items[i], f));
+    let say = |i: usize, f: fn(What) -> bool| tip(&r, &l, &l.items[i], bar(&l.items[i], f));
     let tests = say(1, |w| matches!(w, What::Stretch(Some(Kind::Tool), _)));
     // The hour is the reader's own.
     assert!(
@@ -47,9 +46,14 @@ fn tips_say_what_a_bar_is() {
     assert!(how_to_read(&l, View::Line).contains(":10，"));
 }
 
+/// "09:10 to 08:55" read as less than a day and was two.
 #[test]
-fn the_clock_is_the_persons_own() {
-    let tz = jiff::tz::TimeZone::fixed(jiff::tz::offset(11));
-    // 07:20 UTC.
-    assert_eq!(clock_in(1_797_837_600_000, tz), "18:20");
+fn a_report_over_several_days_says_which_day() {
+    let (r, mut l) = (report(), list());
+    let life = |l: &List| tip(&r, l, &l.items[1], bar(&l.items[1], |w| w == What::Life));
+    assert!(!life(&l).contains('月'), "one day: {}", life(&l));
+    assert!(!how_to_read(&l, View::Line).contains('月'));
+    l.to_ms += 2 * 24 * 60 * 60 * 1000;
+    assert_eq!(how_to_read(&l, View::Line).matches('月').count(), 2);
+    assert!(life(&l).contains('月'), "{}", life(&l));
 }
