@@ -30,10 +30,10 @@ const told = (w: World) =>
     .map((e) => String(e['text']));
 
 /** A finished task with an open PR, and a hub clone to merge other work in. */
-async function delivered() {
+async function delivered(worker = 'commit-more') {
   const w = await world({
     github: { viewer: 'luke' },
-    agents: { worker: 'commit-more', verifier: 'verify-pass' },
+    agents: { worker, verifier: 'verify-pass' },
     env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1' },
   });
   const gh = w.github;
@@ -194,6 +194,20 @@ describe.skipIf(IMPL === 'ts' || !realDaemonAvailable())(
       expect((await notes(w, task.id)).some((t) => t.includes('agent (1 of 5)'))).toBe(true);
       expect(await openAsks(w)).toEqual([]);
       expect(creates(w)).toHaveLength(1);
+    });
+
+    test('when its agent changes nothing, the person hears why', async () => {
+      const { w, task, trouble } = await delivered('commit-once');
+      await trouble(review(5, 'kim', 'MEMBER'));
+      await until('the card', async () =>
+        (await openAsks(w)).some((a) => a.body.includes('its agent changed nothing')),
+      );
+      const [ask, ...more] = await openAsks(w);
+      expect(ask?.body).toContain('@kim asked for changes');
+      expect(ask?.body).toContain('It said: Names are never empty here.');
+      expect(ask?.body).toContain('https://github.com/acme/app/pull/1');
+      expect(more).toEqual([]);
+      expect((await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent).toBe('done');
     });
 
     test.each([
