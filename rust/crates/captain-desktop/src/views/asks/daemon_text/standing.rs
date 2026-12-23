@@ -14,6 +14,9 @@ const NOT_STARTED: &str = "it is ready to start, but no agent has started on it.
 /// The answer the daemon takes to let such an agent go on (`scheduler/go_on.rs`).
 pub const GO_ON: &str = "Go on";
 const ENDED: &str = "its agent ended without handing it over.";
+/// What the daemon says when that failed, and what follows it.
+const NOT_RESUMED: &str = " It could not go on: ";
+const LET_IT: &str = " Let it go on where it stopped";
 const QUIET: &str = "its agent stopped without handing it over, and nobody took it up.";
 const WAITING: &str = "its agent waits for something in its terminal.";
 
@@ -242,9 +245,21 @@ fn still(rest: &str) -> Option<Said> {
     };
     some(
         t!("任务停住了", "Standing still"),
-        format!("{text}{also}"),
+        format!(
+            "{}{also}",
+            not_resumed(why).unwrap_or_else(|| text.to_owned())
+        ),
         next,
     )
+}
+
+/// The person let the agent go on, and it could not.
+fn not_resumed(why: &str) -> Option<String> {
+    let why = reason(between(why, NOT_RESUMED, LET_IT)?);
+    Some(tf!(
+        "刚才没能让 agent 接着做：{why}。\n解决后再点「接着做」。",
+        "The agent could not go on: {why}.\nOnce that is settled, click “Go on” again."
+    ))
 }
 
 fn changed(b: &str) -> Option<Said> {

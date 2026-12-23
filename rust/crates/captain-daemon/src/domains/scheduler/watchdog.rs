@@ -139,9 +139,11 @@ impl Why {
 }
 
 #[derive(Debug, Default)]
-struct State {
+pub(super) struct State {
     /// Per task: when it last moved, and through how many passes it has stood still since.
     seen: HashMap<String, (String, u32)>,
+    /// Why an ended agent, by its run, could not go on when the person asked for it.
+    pub(super) not_resumed: HashMap<String, String>,
     timer: Option<tokio::task::JoinHandle<()>>,
     sub: Option<Subscription>,
 }
@@ -172,7 +174,7 @@ impl Watchdog {
         })
     }
 
-    fn lock(&self) -> MutexGuard<'_, State> {
+    pub(super) fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -286,9 +288,10 @@ impl Watchdog {
     fn file(&self, s: &Still, others: &[&Still]) -> Result<(), CaptainError> {
         let id = short_id(&s.task);
         let mut body = format!(
-            "{LEAD}{}\" ({id}): {} {}",
+            "{LEAD}{}\" ({id}): {}{} {}",
             s.title,
             s.why.says(),
+            self.not_resumed(&s.why),
             s.why.next(&id)
         );
         if !others.is_empty() {
@@ -342,7 +345,7 @@ impl Domain for Watchdog {
                 for ask in go_on::answered(batch) {
                     let me = Arc::clone(&me);
                     tokio::spawn(async move {
-                        // The task still stands still then: the next passes raise a new card.
+                        // The task still stands still then: the next pass raises a new card.
                         if let Err(e) = me.go_on(&ask).await {
                             tracing::warn!(ask, error = %e, "an agent that ended could not go on");
                         }

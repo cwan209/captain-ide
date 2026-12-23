@@ -9,6 +9,7 @@ use captain_core::Ask;
 use captain_protocol::CaptainError;
 use serde_json::Value;
 
+use super::stalled::Why;
 use super::stalled::last_worker;
 use super::watchdog::{Watchdog, is_ours};
 use crate::events::Committed;
@@ -19,6 +20,18 @@ pub(super) const GO_ON: &str = "Go on";
 
 /// What the agent reads.
 const NOTE: &str = "Your process ended in the middle of this task: nobody stopped you on purpose. The last tool call may not have completed. See what is already done in this directory (`git status`, `git log`), then finish the task as its brief says.";
+
+/// The desktop card finds the reason by these words.
+const COULD_NOT: &str = " It could not go on: ";
+
+/// The reason as a sentence, with what fixes it.
+fn said(e: &CaptainError) -> String {
+    let hint = e.body.hint.as_deref();
+    let hint = hint.map_or_else(String::new, |h| {
+        format!(" Fix: {}.", h.trim_end_matches('.'))
+    });
+    format!("{}.{hint}", e.body.message.trim_end_matches('.'))
+}
 
 /// The cards of a batch that were answered.
 pub(super) fn answered(batch: &Committed) -> Vec<String> {
@@ -52,8 +65,26 @@ impl Watchdog {
             return Ok(());
         }
         let rc = self.rt.run_control();
-        rc.write_to_agent(&run.id, NOTE, "", Origin::System)
+        let sent = rc
+            .write_to_agent(&run.id, NOTE, "", Origin::System)
             .await
-            .map(drop)
+            .map(drop);
+        match &sent {
+            Ok(()) => self.lock().not_resumed.remove(&run.id),
+            Err(e) => self.lock().not_resumed.insert(run.id, said(e)),
+        };
+        sent
+    }
+
+    /// For the card that comes after such an answer: the same words again, with nothing about the
+    /// answer, read as a button that does nothing (exploratory test 12/23).
+    pub(super) fn not_resumed(&self, why: &Why) -> String {
+        let Why::Ended(run) = why else {
+            return String::new();
+        };
+        let st = self.lock();
+        st.not_resumed
+            .get(run)
+            .map_or_else(String::new, |e| format!("{COULD_NOT}{e}"))
     }
 }
