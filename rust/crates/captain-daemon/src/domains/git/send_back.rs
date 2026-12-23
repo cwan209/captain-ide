@@ -54,6 +54,20 @@ impl SendBack<'_> {
         };
         self.store
             .command_as("system", |c, ctx| c.task_log(ctx, &log))?;
+        self.reopen_and_start(task, role, note).await
+    }
+
+    /// The rest of a [`Self::send`] that a stop of the daemon cut off after its log.
+    pub async fn again(&self, task: &Task, note: &str) -> Result<Run, CaptainError> {
+        self.reopen_and_start(task, self.role(task)?, note).await
+    }
+
+    async fn reopen_and_start(
+        &self,
+        task: &Task,
+        role: RunRole,
+        note: &str,
+    ) -> Result<Run, CaptainError> {
         let reopen = UpdateParams {
             id: task.id.clone(),
             expect_version: task.version,
@@ -62,8 +76,10 @@ impl SendBack<'_> {
                 ..TaskPatch::default()
             },
         };
-        self.store
-            .command_as("system", |c, ctx| c.task_update(ctx, &reopen))?;
+        if task.intent != TaskIntent::Todo {
+            self.store
+                .command_as("system", |c, ctx| c.task_update(ctx, &reopen))?;
+        }
 
         let prev = self.stopped(&task.id, role).await?;
         let (model, effort) = crate::domains::tasks::inherit::model_and_effort(self.store, task)?;

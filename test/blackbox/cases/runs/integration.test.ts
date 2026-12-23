@@ -66,6 +66,12 @@ describe.skipIf(!realDaemonAvailable())('integration branches', { timeout: 120_0
     );
     await finish(w, b.id);
 
+    // The scan that lists a task's commits runs after its merge.
+    for (const id of [a.id, b.id])
+      await until(
+        'its commit to be listed',
+        async () => (await w.capJson<Commits>`task commits ${id}`).items.length > 0,
+      );
     const ca = await w.capJson<Commits>`task commits ${a.id}`;
     const cb = await w.capJson<Commits>`task commits ${b.id}`;
     const croot = await w.capJson<Commits>`task commits ${root.id}`;
