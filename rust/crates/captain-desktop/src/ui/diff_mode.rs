@@ -9,10 +9,10 @@ use gpui_kit::{App, Div};
 use super::parts;
 use crate::t;
 
-/// `ids`: the split and the unified button's element ids.
+/// `ids`: the split and the unified button's element ids. `current`: none while something else shows.
 pub fn switch(
     ids: [&'static str; 2],
-    current: DiffMode,
+    current: Option<DiffMode>,
     cx: &App,
     pick: impl Fn(DiffMode, &mut App) + Clone + 'static,
 ) -> Div {
@@ -23,6 +23,6 @@ pub fn switch(
     ];
     h_flex().gap_1().children(options.map(|(id, mode, label)| {
         let pick = pick.clone();
-        parts::choice(id, label, mode == current, cx).on_click(move |_, _, cx| pick(mode, cx))
+        parts::choice(id, label, Some(mode) == current, cx).on_click(move |_, _, cx| pick(mode, cx))
     }))
 }

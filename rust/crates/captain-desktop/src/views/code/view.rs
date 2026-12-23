@@ -4,6 +4,7 @@
 //! the theme's light or dark palette). An unmerged subtask's row moves the page to that subtask.
 //! The task page (line P) embeds this with [`CodeView::new`] and [`CodeView::set_task`].
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -24,12 +25,14 @@ use super::tree::language;
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
-use crate::ui::diff_mode;
 use crate::ui::tone::Tone;
 use crate::views::Call;
+use crate::views::reader::file::is_markdown;
 use crate::{t, tf};
 use captain_client::CallOptions;
 
+#[path = "view_page.rs"]
+mod page;
 #[path = "view_patch.rs"]
 mod patch;
 
@@ -67,6 +70,9 @@ pub struct CodeView {
     state: CodeState,
     shown: Shown,
     mode: DiffMode,
+    /// The open file as a document, and which files are shown as one.
+    page: Option<page::Page>,
+    pages: page::AsPage,
     /// Task events seen when the diff was last asked for: new commits arrive as task events.
     seen: u64,
     /// The file last clicked: a slower reply for an earlier click must not replace it.
@@ -118,6 +124,11 @@ impl CodeView {
             state: CodeState::default(),
             shown: Shown::Nothing,
             mode: DiffMode::Split,
+            page: None,
+            pages: page::AsPage {
+                diffs: false,
+                files: true,
+            },
             seen: task_events(store.read(cx)),
             selected: None,
             built: Vec::new(),
@@ -137,6 +148,7 @@ impl CodeView {
             task_id.clone_into(&mut self.task_id);
             self.shown = Shown::Nothing;
             self.selected = None;
+            self.page = None;
             self.notes.update(cx, |n, cx| n.set_task(task_id, cx));
             self.refresh(false, cx);
         }
@@ -224,7 +236,7 @@ impl CodeView {
         let task = self.task_id.clone();
         self.select(&path, cx);
         if self.state.is_plain(&task) {
-            Self::send(&read_call(&task, &path), cx, move |this, reply, _| {
+            Self::send(&read_call(&task, &path), cx, move |this, reply, cx| {
                 if this.selected.as_deref() != Some(path.as_str()) {
                     return;
                 }
@@ -236,6 +248,7 @@ impl CodeView {
                     },
                     Err(e) => Shown::Error(crate::views::problem::reason(&e).into()),
                 };
+                this.read_page(cx);
             });
             return;
         }
@@ -247,6 +260,7 @@ impl CodeView {
             None => self.shown = Shown::Loading,
         }
         cx.notify();
+        self.read_page(cx);
         self.fetch_patch(path, false, cx);
     }
 
@@ -487,25 +501,21 @@ impl CodeView {
 
     /// Above an open diff: the comments not sent yet, and side by side or unified.
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let view = cx.entity().downgrade();
+        let patch = !matches!(self.shown, Shown::Text { .. });
         h_flex()
             .p_1()
             .pl_3()
             .gap_2()
             .justify_between()
-            .child(self.notes.clone())
-            .child(diff_mode::switch(
-                ["code-split", "code-unified"],
-                self.mode,
-                cx,
-                move |mode, cx| {
-                    let _ = view.update(cx, |this, cx| this.set_mode(mode, cx));
-                },
-            ))
+            .child(div().when(patch, |d| d.child(self.notes.clone())))
+            .child(self.view_switch(cx))
     }
 
     fn detail(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let markdown = matches!(&self.shown, Shown::Text { path, body: Body::Text(_), .. }
+            if is_markdown(Path::new(path)));
         let body = match &self.shown {
+            _ if self.as_page() => self.page_body(cx),
             Shown::Nothing => div()
                 .p_6()
                 .text_color(Tone::Muted.hsla(cx))
@@ -585,7 +595,7 @@ impl CodeView {
             .min_w_0()
             .h_full()
             .when(
-                matches!(self.shown, Shown::Patch { .. } | Shown::Gone(_)),
+                markdown || matches!(self.shown, Shown::Patch { .. } | Shown::Gone(_)),
                 |d| d.child(self.header(cx)),
             )
             .children(self.cut_line(cx))

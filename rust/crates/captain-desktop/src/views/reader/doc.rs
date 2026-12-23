@@ -77,6 +77,13 @@ impl Doc {
         });
     }
 
+    /// The folder of the text, when it is known only later.
+    pub fn set_base(&mut self, base: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.base = base;
+        self.pictures = Pictures::default();
+        cx.notify();
+    }
+
     fn follow(&mut self, url: &str, cx: &mut Context<Self>) {
         self.notice = None;
         cx.notify();
