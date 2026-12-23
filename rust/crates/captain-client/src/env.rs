@@ -56,10 +56,11 @@ impl Env {
             .map_or_else(|| PathBuf::from("/"), PathBuf::from)
     }
 
-    /// `$CAPTAIN_HOME`, else `~/.captain`, or `~/.captain-dev` with `CAPTAIN_DEV=1`.
+    /// `$CAPTAIN_HOME`, else `~/.captain`, or `~/.captain-dev` with `CAPTAIN_DEV=1`. Empty counts as
+    /// not set, as in install.sh: it meant the current directory (exploratory I59, 12/23).
     #[must_use]
     pub fn captain_home(&self) -> PathBuf {
-        if let Some(h) = self.get("CAPTAIN_HOME") {
+        if let Some(h) = self.get("CAPTAIN_HOME").filter(|h| !h.is_empty()) {
             return PathBuf::from(h);
         }
         let dir = if self.get("CAPTAIN_DEV") == Some("1") {
@@ -151,6 +152,10 @@ mod tests {
         assert_eq!(
             e.clone().with("CAPTAIN_DEV", "1").captain_home(),
             PathBuf::from("/u/.captain-dev")
+        );
+        assert_eq!(
+            e.clone().with("CAPTAIN_HOME", "").captain_home(),
+            PathBuf::from("/u/.captain")
         );
         assert_eq!(
             e.with("CAPTAIN_HOME", "/x").socket_path(),
