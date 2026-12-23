@@ -149,9 +149,10 @@ captain_install() {
     apps="${CAPTAIN_APPS_DIR:-$HOME/Applications}"
     app="$apps/Captain.app"
     mkdir -p "$apps"
-    # Replace only our own app (same bundle id): a Captain.app from somewhere else stays.
-    if [ -e "$app" ] && [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' \
-      "$app/Contents/Info.plist" 2>/dev/null || true)" != dev.captain.desktop ]; then
+    # Replace only our own app (same bundle id): a Captain.app from somewhere else stays, and so does
+    # the real one when this is a test build (build-rust.ts --test-app).
+    bundle_id() { /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist" 2>/dev/null || true; }
+    if [ -e "$app" ] && [ "$(bundle_id "$app")" != "$(bundle_id "$1")" ]; then
       say "warning: $app is not Captain's desktop app; leaving it, not installing the app"
       rm -rf "$1"
       return 0
