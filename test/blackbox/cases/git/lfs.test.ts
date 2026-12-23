@@ -7,7 +7,7 @@ import type { AddressInfo } from 'node:net';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 
 interface Batch {
   operation: string;
@@ -63,8 +63,7 @@ afterEach(async () => {
   stop?.();
 });
 
-const usable =
-  IMPL !== 'ts' && realDaemonAvailable() && spawnSync('git', ['lfs', 'version']).status === 0;
+const usable = realDaemonAvailable() && spawnSync('git', ['lfs', 'version']).status === 0;
 
 test.skipIf(!usable)(
   'a task starts on LFS files only origin has, and its own reach origin',

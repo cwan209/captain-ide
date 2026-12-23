@@ -16,7 +16,7 @@ use super::{
     internal, io_err, keyframes, last_look, list_processes, lock, output, signal_group,
     typed_lines,
 };
-use crate::domains::proc::cannot_start;
+use crate::domains::proc::{cannot_start, spawnable};
 use crate::run_control::stopping;
 
 pub(super) fn prepare_files(dir: &Path, plan: &LaunchPlan) -> Result<(), CaptainError> {
@@ -168,7 +168,7 @@ impl Supervisor {
         out: &output::OutTx,
     ) -> Result<(Io, i32), CaptainError> {
         let mut argv = vec![plan.file.clone()];
-        argv.extend(plan.args.iter().cloned());
+        argv.extend(spawnable(&plan.args));
         let pty = self
             .opts
             .backend
@@ -210,7 +210,7 @@ impl Supervisor {
         exited: &watch::Sender<Option<Exit>>,
     ) -> Result<(Io, i32), CaptainError> {
         let mut child = tokio::process::Command::new(&plan.file)
-            .args(&plan.args)
+            .args(spawnable(&plan.args))
             .current_dir(&plan.cwd)
             .env_clear()
             .envs(&plan.env)

@@ -3,7 +3,8 @@
 //! the same tasks again (Luke 12/21, "左边和右边不是一样的吗"). Along the bottom, the person's own
 //! terminal ([`super::shell`]).
 
-use gpui_kit::component::v_flex;
+use gpui_kit::base::Root;
+use gpui_kit::component::{WindowExt as _, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyView, App, Entity, MouseButton, Subscription, Window, div};
 
@@ -24,6 +25,21 @@ pub struct Home {
     _subs: [Subscription; 2],
 }
 
+/// Gives the chat box the keyboard, but not from an open dialog, and nobody has it when the app came
+/// here by itself: the person may still be typing for the page that closed.
+fn hand_keys(captain: &Entity<CaptainPanel>, window: &mut Window, cx: &mut App) {
+    // A window still being built has no root, and so no dialogs to ask about.
+    let built = window.root::<Root>().flatten().is_some();
+    if built && window.has_active_dialog(cx) {
+        return;
+    }
+    if nav::navigator(cx).read(cx).by_itself() {
+        window.blur(cx);
+    } else {
+        captain.update(cx, |c, cx| c.focus(window, cx));
+    }
+}
+
 impl Home {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let shell = shell::dock(cx);
@@ -35,11 +51,11 @@ impl Home {
         // (walk-through 12/23: a number in a sentence answered one).
         let came = cx.observe_in(&nav::navigator(cx), window, |this, nav, window, cx| {
             if *nav.read(cx).current() == Route::Home {
-                this.captain.update(cx, |c, cx| c.focus(window, cx));
+                hand_keys(&this.captain, window, cx);
             }
         });
         let captain = cx.new(|cx| CaptainPanel::new(window, cx));
-        captain.update(cx, |c, cx| c.focus(window, cx));
+        hand_keys(&captain, window, cx);
         Self {
             captain,
             shell,

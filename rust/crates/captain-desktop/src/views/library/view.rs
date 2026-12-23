@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::time::Duration;
 
-use gpui_kit::base::text::{TextView, editor_host::RenderContext};
+use gpui_kit::base::text::TextView;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::{h_flex, v_flex};
@@ -144,7 +144,7 @@ pub fn row(id: (&'static str, usize), l: &Line, cx: &App) -> Stateful<Div> {
 
 /// The article's Markdown. Its headings stay below the page's own title in size.
 pub fn text(state: &Entity<TextViewState>, cx: &App) -> TextView {
-    let style = RenderContext::from_app(cx).style().clone();
+    let style = crate::ui::markdown::style(cx);
     TextView::new(state).style(style.with_heading(|level| {
         let size = match level {
             1 => 1.25,

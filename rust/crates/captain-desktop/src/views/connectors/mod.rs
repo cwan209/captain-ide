@@ -61,7 +61,7 @@ impl Conn {
             Status::Connected => t!("已连接", "Connected").to_owned(),
             Status::NeedsLogin => t!("要登录", "Needs sign-in").to_owned(),
             Status::Error => match self.last_error.as_deref().filter(|e| !e.is_empty()) {
-                Some(e) => tf!("出错：{e}", "Error: {e}"),
+                Some(e) => error_text(e),
                 None => t!("出错，重新登录试试", "Error; try signing in again").to_owned(),
             },
         }
@@ -85,6 +85,24 @@ impl Conn {
     #[must_use]
     pub fn tools_long(&self) -> bool {
         self.auto_approve.len() > 3 || self.tools_text().chars().count() > 60
+    }
+}
+
+/// The daemon's reason in the app's words; one it has no words for is shown as it is.
+fn error_text(e: &str) -> String {
+    if e.starts_with("the sign-in has expired or was revoked") {
+        return t!("登录过期或被撤销", "Sign-in expired or revoked").to_owned();
+    }
+    if e.contains("web port") {
+        return t!(
+            "后台的网页端口没开，agent 用不了；重启后台再试",
+            "The daemon's web port is not open, so agents cannot use it; restart the daemon"
+        )
+        .to_owned();
+    }
+    match e.strip_prefix("refresh failed: ") {
+        Some(why) => tf!("续登录失败：{why}", "Renewing the sign-in failed: {why}"),
+        None => tf!("出错：{e}", "Error: {e}"),
     }
 }
 

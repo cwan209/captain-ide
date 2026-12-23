@@ -186,6 +186,12 @@ impl Captain {
         // it is keeps the TUI's Captain pane alive when some client still asks for the dock
         // (the web dock did, and killed the pane's session).
         if self.opts.terminal_default {
+            let Some(live) = live else {
+                return Err(CaptainError::new(
+                    ErrorCode::Conflict,
+                    "Captain is not running",
+                ));
+            };
             return Ok(json!({ "run": live, "mode": self.mode() }));
         }
         if let Some(l) = &live

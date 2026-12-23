@@ -3,9 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
+use gpui_kit::component::diff::DiffMode;
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Entity, SharedString, div};
+use gpui_kit::{AnyElement, Entity, Rems, SharedString, canvas, div, rems};
 use serde_json::json;
 
 use super::super::model::{Body, ReadResult, parse, read_call};
@@ -17,6 +18,9 @@ use crate::views::Call;
 use crate::views::reader::doc::Doc;
 use crate::views::reader::file::{MOST, is_markdown};
 use crate::views::task::editor::Dir;
+
+/// The narrowest place, in the text's own size, where a diff starts side by side.
+const SPLIT_FROM: Rems = rems(34.);
 
 /// The open file as a document.
 pub(super) struct Page {
@@ -170,6 +174,30 @@ impl CodeView {
         }
     }
 
+    /// Notes how wide the diff may be each time it is laid out: side by side in a small window with
+    /// large text was one letter a line (12/23).
+    pub(super) fn room(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let (this, before, picked) = (cx.entity().downgrade(), self.mode, self.picked);
+        canvas(
+            move |bounds, window, cx| {
+                let mode = if bounds.size.width < SPLIT_FROM.to_pixels(window.rem_size()) {
+                    DiffMode::Unified
+                } else {
+                    DiffMode::Split
+                };
+                if !picked && mode != before {
+                    // A redraw asked for while drawing is dropped.
+                    window.defer(cx, move |_, cx| {
+                        let _ = this.update(cx, |this, cx| this.set_mode(mode, cx));
+                    });
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_full()
+    }
+
     /// Side by side, unified, or for Markdown rendered; a file without a diff: rendered or source.
     pub(super) fn view_switch(&self, cx: &Context<Self>) -> AnyElement {
         let view = cx.entity().downgrade();
@@ -193,6 +221,7 @@ impl CodeView {
                 diff_mode::switch(["code-split", "code-unified"], mode, cx, move |mode, cx| {
                     let _ = view.update(cx, |this, cx| {
                         this.pages.diffs = false;
+                        this.picked = true;
                         this.set_mode(mode, cx);
                     });
                 })

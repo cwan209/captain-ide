@@ -28,12 +28,65 @@ const CHOICES: [(&str, &str, &[&str]); 4] = [
 
 const SWITCHES: [(&str, &str); 2] = [("agents", "loadUserSettings"), ("agents", "userMcp")];
 
-const AGENTS: [&str; 4] = [
-    "loadUserSettings",
-    "permissionMode",
-    "userMcp",
-    "workerLimits",
+/// The names a section knows. The daemon leaves out a whole section for one it does not know,
+/// except in `agents`.
+const KEYS: [(&str, &[&str]); 8] = [
+    (
+        "agents",
+        &[
+            "loadUserSettings",
+            "permissionMode",
+            "userMcp",
+            "workerLimits",
+        ],
+    ),
+    (
+        "browser",
+        &["headed", "chrome", "maxRunning", "idleMinutes"],
+    ),
+    ("git", &["integration", "pullRequest"]),
+    (
+        "replyStyle",
+        &[
+            "enabled",
+            "roles",
+            "language",
+            "maxChars",
+            "forbid",
+            "cooldownMin",
+        ],
+    ),
+    ("setup", &["auto", "repos"]),
+    ("terminal", &["keyframeEveryMin"]),
+    (
+        "trials",
+        &[
+            "defaultPreset",
+            "presets",
+            "dailyBudgetUsd",
+            "agentMaxBudgetUsd",
+        ],
+    ),
+    ("verify", &["commands", "repos"]),
 ];
+
+/// Settings of one kind of value, and how that kind is called.
+type Kind = (&'static str, &'static str, &'static str, fn(&Value) -> bool);
+const KINDS: [Kind; 4] = [
+    ("trials", "agentMaxBudgetUsd", "a number", Value::is_number),
+    ("trials", "dailyBudgetUsd", "a number", Value::is_number),
+    ("verify", "commands", "[\"command\", …]", is_commands),
+    (
+        "verify",
+        "repos",
+        "{\"repository\": [\"command\", …]}",
+        |v| v.as_object().is_some_and(|o| o.values().all(is_commands)),
+    ),
+];
+
+fn is_commands(v: &Value) -> bool {
+    v.as_array().is_some_and(|a| a.iter().all(Value::is_string))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Problem {
@@ -74,12 +127,14 @@ pub fn problems(raw: &str) -> Vec<Problem> {
         .filter(|k| !SECTIONS.contains(&k.as_str()))
         .map(|k| Problem::Unknown(k.clone()))
         .collect();
-    if let Some(Value::Object(agents)) = obj.get("agents") {
+    for (section, known) in KEYS {
+        let Some(Value::Object(own)) = obj.get(section) else {
+            continue;
+        };
         out.extend(
-            agents
-                .keys()
-                .filter(|k| !AGENTS.contains(&k.as_str()))
-                .map(|k| Problem::Unknown(format!("agents.{k}"))),
+            own.keys()
+                .filter(|k| !known.contains(&k.as_str()))
+                .map(|k| Problem::Unknown(format!("{section}.{k}"))),
         );
     }
     for (section, key, allowed) in CHOICES {
@@ -95,6 +150,9 @@ pub fn problems(raw: &str) -> Vec<Problem> {
             &["true", "false"],
             Value::is_boolean,
         ));
+    }
+    for (section, key, kind, fits) in KINDS {
+        out.extend(refused(&obj, section, key, &[kind], fits));
     }
     out
 }
@@ -125,6 +183,23 @@ mod tests {
             "verify":{},"setup":{},"mcp":{"servers":{}},"replyStyle":{},"terminal":{}}"#;
         assert_eq!(problems(all), []);
         assert_eq!(problems("{}"), []);
+    }
+
+    #[test]
+    fn a_name_or_kind_the_daemon_drops_a_section_for_is_named() {
+        let p = problems(
+            r#"{"git":{"pullRequest":"off","integraton":"tree"},"verify":{"commands":"npm test"},
+                "trials":{"dailyBudgetUsd":"5"}}"#,
+        );
+        let said = format!("{p:?}");
+        assert_eq!(p.len(), 3, "{said}");
+        for key in ["git.integraton", "verify.commands", "trials.dailyBudgetUsd"] {
+            assert!(said.contains(key), "{said}");
+        }
+        assert!(!p.iter().any(Problem::makes_agents_strict));
+        let good =
+            r#"{"verify":{"commands":["a"],"repos":{"app":["b"]}},"trials":{"dailyBudgetUsd":5}}"#;
+        assert_eq!(problems(good), []);
     }
 
     #[test]

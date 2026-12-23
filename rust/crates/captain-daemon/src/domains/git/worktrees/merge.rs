@@ -198,6 +198,14 @@ impl Worktrees {
         Ok(problems)
     }
 
+    /// The next merge of `task_id` that conflicts is reported, also when nothing changed since.
+    pub fn report_again(&self, task_id: &str) {
+        self.reported
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|k| !k.starts_with(&format!("{task_id}:")));
+    }
+
     /// The person's identity when git has one, else `-c` arguments for a plain Captain one: a merge
     /// must not fail for want of user.name on a fresh machine.
     pub(super) async fn ident(&self, cwd: &Path) -> Vec<String> {

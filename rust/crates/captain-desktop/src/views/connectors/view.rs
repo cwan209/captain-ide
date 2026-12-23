@@ -17,7 +17,7 @@ use serde_json::json;
 
 use super::page::{sent_name, sent_url};
 use super::{Act, Conn, Page, ROLES, Status, parse_list};
-use crate::app::nav;
+use crate::app::nav::{self, Moved};
 use crate::app::routes::Route;
 use crate::ui::kept;
 use crate::ui::menu::{Menu, MenuExt as _};
@@ -51,10 +51,13 @@ pub struct ConnectorsPage {
     add_name: Entity<InputState>,
     add_url: Entity<InputState>,
     loaded: Instant,
-    /// Reads the list again while a sign-in is pending; dropped with the page.
+    /// In view, not just alive behind another page.
+    shown: bool,
+    /// Reads the list again while in view or a sign-in is pending; dropped with the page.
     _ticker: Task<()>,
-    /// Reads the list again after a reconnect.
-    _back: Subscription,
+    /// Read the list again after a reconnect, and when the page is shown again: it lives on out of
+    /// sight, and a role clicked on an old list did the opposite of what it said (12/23).
+    _fresh: [Subscription; 2],
     /// Keep what is typed while the page is built again.
     _kept: [Subscription; 3],
 }
@@ -70,7 +73,7 @@ impl ConnectorsPage {
                     .timer(Duration::from_millis(500))
                     .await;
                 let Ok(()) = this.update(cx, |p, cx| {
-                    if p.page.wants_reload(p.loaded, Instant::now()) {
+                    if p.page.wants_reload(p.shown, p.loaded, Instant::now()) {
                         Self::reload(cx);
                     }
                 }) else {
@@ -84,6 +87,12 @@ impl ConnectorsPage {
             let now = store.read(cx).data().connects;
             if std::mem::replace(&mut connects, now) != now {
                 p.page.notice.take_if(|(text, _)| was_offline(text));
+                Self::reload(cx);
+            }
+        });
+        let shown = cx.subscribe(&nav::navigator(cx), |p: &mut Self, _, Moved(route), cx| {
+            p.shown = matches!(route, Route::Connectors);
+            if p.shown {
                 Self::reload(cx);
             }
         });
@@ -121,8 +130,9 @@ impl ConnectorsPage {
             add_url,
             tools_for: None,
             loaded: Instant::now(),
+            shown: true,
             _ticker: ticker,
-            _back: back,
+            _fresh: [back, shown],
             _kept: kept,
         };
         Self::reload(cx);
@@ -141,8 +151,9 @@ impl ConnectorsPage {
                 match r {
                     Ok(items) => p.page.set(items),
                     Err(e) => {
-                        p.page.notice =
-                            Some((failed(t!("读连接器", "Loading connectors"), &e), true));
+                        let why = failed(t!("读连接器", "Loading connectors"), &e);
+                        // Read again and again: it must not cover what an action answered.
+                        p.page.notice.get_or_insert((why, true));
                     }
                 }
                 cx.notify();
@@ -153,8 +164,7 @@ impl ConnectorsPage {
 
     /// Runs an action: its call, then the answer, then a fresh list.
     pub fn act(&mut self, act: Act, cx: &mut Context<Self>) {
-        let done = act.clone();
-        let call: Call = self.page.act(act);
+        let call: Call = self.page.act(&act);
         let opts = CallOptions {
             confirmed: call.confirmed,
             ..CallOptions::default()
@@ -164,10 +174,10 @@ impl ConnectorsPage {
         cx.spawn(async move |this, cx| {
             let r = task.await;
             let _ = this.update(cx, |p, cx| {
-                if let (Act::SetTools(name, _), Ok(_)) = (&done, &r) {
+                if let (Act::SetTools(name, _), Ok(_)) = (&act, &r) {
                     kept::forget(&tools_kept(name), cx);
                 }
-                if let Some(url) = p.page.answer(r, Instant::now()) {
+                if let Some(url) = p.page.answer(act, r, Instant::now()) {
                     cx.open_url(&url);
                 }
                 Self::reload(cx);
@@ -243,7 +253,7 @@ impl ConnectorsPage {
         }
     }
 
-    fn menu() -> Menu {
+    fn menu(name: &str) -> Menu {
         Menu::new()
             .item("login", t!("登录", "Sign in"), Some('l'))
             .item(
@@ -253,9 +263,9 @@ impl ConnectorsPage {
             )
             .separator()
             .item("remove", t!("移除", "Remove"), Some('d'))
-            .confirm(t!(
-                "确定移除这个连接器？它的登录也会删掉。",
-                "Remove this connector? Its sign-in is deleted too."
+            .confirm(tf!(
+                "确定移除连接器 {name}？它的登录也会删掉。",
+                "Remove the connector {name}? Its sign-in is deleted too."
             ))
     }
 
@@ -347,7 +357,7 @@ impl ConnectorsPage {
             .on_click(cx.listener(move |p, _, window, cx| p.select(&sel, window, cx)))
             .child(head)
             .child(self.tools_line(c, cx))
-            .captain_menu(Rc::new(Self::menu()), pick)
+            .captain_menu(Rc::new(Self::menu(&c.name)), pick)
             .into_any_element()
     }
 
@@ -541,5 +551,14 @@ impl Render for ConnectorsPage {
             .child(self.detail(cx))
             .child(div().text_sm().text_color(Tone::Muted.hsla(cx)).child(t!("添加连接器", "Add connector")))
             .child(self.add_form(cx))
+            .children(self.page.add_error.clone().map(|why| {
+                div()
+                    .id("add-error")
+                    .test_support()
+                    .aria_label(SharedString::from(why.clone()))
+                    .text_sm()
+                    .text_color(Tone::NeedsYou.hsla(cx))
+                    .child(why)
+            }))
     }
 }

@@ -216,6 +216,31 @@ fn both_diff_views_are_named_and_the_current_one_is_marked(cx: &mut TestAppConte
     });
 }
 
+/// 900 x 700 with large text: the diff was one letter a line and its switch out of sight (12/23).
+#[gpui_kit::test]
+fn a_narrow_page_starts_unified_until_someone_picks(cx: &mut TestAppContext) {
+    let (_app, h) = open(cx, "tree");
+    with(cx, h, |w, cx| w.click(("code-row", 0usize), cx));
+    with(cx, h, |w, _| {
+        assert_eq!(w.find("code-split").selected(), Some(true));
+    });
+    let narrow = |cx: &mut TestAppContext, wide: f32| {
+        cx.simulate_window_resize(h.into(), size(px(wide), px(600.)));
+        with(cx, h, |_, _| ());
+        with(cx, h, |_, _| ());
+    };
+    narrow(cx, 640.);
+    with(cx, h, |w, cx| {
+        assert_eq!(w.find("code-unified").selected(), Some(true));
+        assert!(w.find("code-unified").bounds().right() <= px(640.));
+        w.click("code-split", cx);
+    });
+    narrow(cx, 660.);
+    with(cx, h, |w, _| {
+        assert_eq!(w.find("code-split").selected(), Some(true));
+    });
+}
+
 fn list_asks(app: &support::TestApp, cx: &mut TestAppContext) -> usize {
     let list = json!({"taskId": "t_a"});
     app.calls(cx)
@@ -350,6 +375,22 @@ fn a_cut_diff_shows_its_first_part_and_says_so(cx: &mut TestAppContext) {
     });
     with(cx, h, |w, _| {
         assert!(w.try_find("code-diff").is_some());
+        assert!(w.try_find("code-cut").is_some());
+    });
+}
+
+/// A minified file is one line of megabytes: the page said both that the change was cut and that
+/// there was none (12/23).
+#[gpui_kit::test]
+fn a_diff_cut_in_its_first_line_does_not_say_nothing_changed(cx: &mut TestAppContext) {
+    let mut d = diff("worktree", Some("src/a.rs"));
+    d["truncated"] = json!(true);
+    d["patch"] = json!(PATCH.split("@@").next().unwrap().to_owned() + "@@ -1 +1 @@\n-var a=1;var");
+    let (_now, h) = open_live(cx, d);
+    again(cx);
+    with(cx, h, |w, cx| w.click(("code-row", 0usize), cx));
+    with(cx, h, |w, _| {
+        assert!(w.try_find("code-diff").is_none());
         assert!(w.try_find("code-cut").is_some());
     });
 }

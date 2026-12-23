@@ -39,6 +39,8 @@ pub enum AskReason {
     NotDelivered,
     /// Files on disk belong to no task or run.
     OrphanFiles,
+    /// The PR of a finished task is in trouble and its agent did not get it out.
+    PrNeedsYou,
 }
 
 impl AskReason {
@@ -60,6 +62,7 @@ impl AskReason {
             Self::BlockedInTerminal => "blocked_in_terminal",
             Self::NotDelivered => "not_delivered",
             Self::OrphanFiles => "orphan_files",
+            Self::PrNeedsYou => "pr_needs_you",
         }
     }
 }
@@ -86,6 +89,7 @@ mod tests {
             AskReason::BlockedInTerminal,
             AskReason::NotDelivered,
             AskReason::OrphanFiles,
+            AskReason::PrNeedsYou,
         ] {
             assert_eq!(serde_json::to_value(r).unwrap(), r.as_str());
         }

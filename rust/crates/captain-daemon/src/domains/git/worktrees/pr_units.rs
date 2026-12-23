@@ -129,7 +129,7 @@ impl Worktrees {
     /// A merge of `other` into `sha` that no branch points at yet, made without a working tree, or
     /// the files in conflict. `base`: what both sides are compared with, when git's own choice (their
     /// newest shared commit) is not the right one.
-    pub(super) async fn merged_commit(
+    pub(in crate::domains::git) async fn merged_commit(
         &self,
         repo: &Path,
         sha: &str,

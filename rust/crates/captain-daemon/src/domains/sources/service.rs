@@ -31,8 +31,9 @@ use crate::domains::subscriptions::pr_links::prs_in;
 use crate::runtime::Runtime;
 use crate::store::Store;
 
-/// A PR seen this recently is not looked up again for an agent.
-const FRESH_MS: i64 = 20_000;
+/// A PR seen this recently is not looked up again for an agent. Short: the person merges it, then
+/// asks what is left.
+const FRESH_MS: i64 = 2_000;
 /// How long an agent waits for that second look.
 const LOOK_AGAIN: Duration = Duration::from_secs(15);
 

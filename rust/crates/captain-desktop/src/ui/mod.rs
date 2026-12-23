@@ -19,6 +19,8 @@ pub mod language;
 pub mod launch;
 #[cfg(test)]
 mod launch_scan;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod markdown;
 pub mod marks;
 pub mod menu;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]

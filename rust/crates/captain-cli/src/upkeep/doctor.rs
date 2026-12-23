@@ -14,7 +14,8 @@ use serde_json::{Value, json};
 use super::checks::{
     Check, CheckStatus, claude_hooks_check, claude_trust_file, claude_version_check, config_check,
     connectors_check, daemon_workspace, db_backup_check, gh_check, git_check, global_claude_hooks,
-    home_check, on_path, path_line, proxy_check, short, workspace_check, workspace_trust_check,
+    home_check, home_length_check, on_path, path_line, proxy_check, short, workspace_check,
+    workspace_trust_check,
 };
 use super::desktop_app::{app_check, app_path};
 use super::launchd::{label_for, plist_env_value, plist_path, plist_program};
@@ -424,9 +425,8 @@ pub fn run_checks(d: &Deps<'_>) -> Vec<Check> {
     let ws = ws.as_deref().or_else(|| d.env.get("CAPTAIN_WORKSPACE"));
     checks.push(workspace_check(ws, d.macos));
     checks.extend(workspace_trust_check(&claude_json, ws));
-    if let Some(c) = home_check(&l.home) {
-        checks.push(c);
-    }
+    checks.extend(home_check(&l.home));
+    checks.extend(home_length_check(&l.home, d.macos));
     if d.macos
         && let Some(c) = app_check(
             &app_path(d.env),
@@ -631,7 +631,8 @@ mod tests {
     }
 
     fn world() -> World {
-        let dir = tempfile::tempdir().unwrap();
+        // Not the usual place: on macOS its path alone is longer than a home may be.
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
         let root = dir.path().to_path_buf();
         World { _dir: dir, root }
     }

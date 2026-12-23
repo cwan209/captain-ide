@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { basename, dirname, relative } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -60,34 +60,30 @@ async function doneByHand(): Promise<{ w: World; task: Task; branch: string }> {
   return { w, task, branch };
 }
 
-describe.skipIf(IMPL === 'ts' || !realDaemonAvailable())(
-  'a task marked done by hand',
-  { timeout: 120_000 },
-  () => {
-    test('its work goes out as a PR when the person says so, and not before', async () => {
-      const { w, task, branch } = await doneByHand();
-      const [card] = await offers(w, task.id);
-      expect(card?.body).toContain(`${OFFER} ${branch}, not in main.`);
-      expect(card?.options).toEqual(['Open the PR']);
-      expect(gh(w, 'create')).toEqual([]);
-      expect(heads(w, branch)).toBe('');
+describe.skipIf(!realDaemonAvailable())('a task marked done by hand', { timeout: 120_000 }, () => {
+  test('its work goes out as a PR when the person says so, and not before', async () => {
+    const { w, task, branch } = await doneByHand();
+    const [card] = await offers(w, task.id);
+    expect(card?.body).toContain(`${OFFER} ${branch}, not in main.`);
+    expect(card?.options).toEqual(['Open the PR']);
+    expect(gh(w, 'create')).toEqual([]);
+    expect(heads(w, branch)).toBe('');
 
-      await w.capJson`ask answer ${card?.id ?? ''} --text ${'Open the PR'}`;
-      await until('the PR', () => Promise.resolve(gh(w, 'create').length === 1));
-      expect(heads(w, branch)).toContain(branch);
-      const body = gh(w, 'create')[0]?.join('\n') ?? '';
-      expect(body).toContain('did not pass a verification');
-      expect(body).not.toContain('after its tree passed');
-    });
+    await w.capJson`ask answer ${card?.id ?? ''} --text ${'Open the PR'}`;
+    await until('the PR', () => Promise.resolve(gh(w, 'create').length === 1));
+    expect(heads(w, branch)).toContain(branch);
+    const body = gh(w, 'create')[0]?.join('\n') ?? '';
+    expect(body).toContain('did not pass a verification');
+    expect(body).not.toContain('after its tree passed');
+  });
 
-    test('reopening it closes the card and delivers nothing', async () => {
-      const { w, task, branch } = await doneByHand();
-      await setIntent(w, task.id, 'todo');
-      await until('the card to close', async () =>
-        (await offers(w, task.id)).every((a) => a.state !== 'open'),
-      );
-      expect(gh(w, 'create')).toEqual([]);
-      expect(heads(w, branch)).toBe('');
-    });
-  },
-);
+  test('reopening it closes the card and delivers nothing', async () => {
+    const { w, task, branch } = await doneByHand();
+    await setIntent(w, task.id, 'todo');
+    await until('the card to close', async () =>
+      (await offers(w, task.id)).every((a) => a.state !== 'open'),
+    );
+    expect(gh(w, 'create')).toEqual([]);
+    expect(heads(w, branch)).toBe('');
+  });
+});

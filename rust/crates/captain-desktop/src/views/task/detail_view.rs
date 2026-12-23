@@ -117,6 +117,12 @@ impl DetailPanel {
         self.files.as_ref()
     }
 
+    /// The task's title, as last shown.
+    #[must_use]
+    pub fn title(&self) -> &str {
+        self.detail.as_ref().map_or("", |d| &d.title)
+    }
+
     /// The title gets the task menu, as in the sidebar; picks report through `say`.
     pub fn set_say(&mut self, say: Say) {
         self.say = Some(say);

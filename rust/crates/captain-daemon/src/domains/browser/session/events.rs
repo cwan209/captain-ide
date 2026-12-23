@@ -73,21 +73,22 @@ pub(super) fn console_line(method: &str, p: &Value) -> Option<(String, String)> 
     }
 }
 
-/// What a paused page or iframe gets before it runs.
-async fn prepare_page(cdp: &Cdp, kind: &str, headed: bool, s: Option<&str>) {
+/// What a paused page or iframe gets before it runs. Sent in order and not waited for: a link's new
+/// tab has no renderer until it is let go, so its first answers come only after that.
+fn prepare_page(cdp: &Cdp, kind: &str, headed: bool, s: Option<&str>) {
     if !matches!(kind, "page" | "iframe") {
         return;
     }
     let attach = json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true });
-    let _ = cdp.call("Target.setAutoAttach", attach, s).await;
+    cdp.send("Target.setAutoAttach", attach, s);
     for domain in ["Page.enable", "Runtime.enable", "Log.enable"] {
-        let _ = cdp.call(domain, json!({}), s).await;
+        cdp.send(domain, json!({}), s);
     }
     if kind == "page" && headed {
         // A tab behind another one, or a window without focus, still draws and takes input at full
         // speed: a click in a background tab took 5 s (Mac mini 12/22).
         let on = json!({ "enabled": true });
-        let _ = cdp.call("Emulation.setFocusEmulationEnabled", on, s).await;
+        cdp.send("Emulation.setFocusEmulationEnabled", on, s);
     }
 }
 
@@ -216,7 +217,7 @@ impl Session {
                     .await;
                 return;
             }
-            prepare_page(cdp, &kind, me.headed, s).await;
+            prepare_page(cdp, &kind, me.headed, s);
             if kind == "page" {
                 let late_startup_blank = me.take_late_startup_blank(&ti, &target);
                 if late_startup_blank {
@@ -226,7 +227,12 @@ impl Session {
                     return;
                 }
                 let mut st = me.lock();
-                let run_id = st.claims.get(&target).cloned().flatten();
+                // A tab that a page opened belongs to whoever has that page.
+                let opener = ti.get("openerId").and_then(Value::as_str);
+                let run_id = st.claims.get(&target).cloned().unwrap_or_else(|| {
+                    let from = |t: &&Tab| Some(t.target_id.as_str()) == opener;
+                    st.tabs.values().find(from).and_then(|t| t.run_id.clone())
+                });
                 let id = new_tab_id();
                 st.tabs.insert(
                     id.clone(),
@@ -249,6 +255,7 @@ impl Session {
                         refs: HashMap::new(),
                         console: VecDeque::new(),
                         console_seq: 0,
+                        dialog: None,
                         frame: None,
                         frame_seq: 0,
                         screencast: false,
@@ -260,10 +267,52 @@ impl Session {
                 drop(st);
                 me.changed.notify_waiters();
             }
-            let _ = cdp
-                .call("Runtime.runIfWaitingForDebugger", json!({}), s)
-                .await;
+            cdp.send("Runtime.runIfWaitingForDebugger", json!({}), s);
         });
+    }
+
+    /// Where a tab is now, as Chrome says it.
+    fn note_target(&self, ti: &Value) {
+        let of = |key: &str| ti.get(key).and_then(Value::as_str).unwrap_or("");
+        let mut s = self.lock();
+        if let Some(t) = s.tabs.values_mut().find(|t| t.target_id == of("targetId")) {
+            of("url").clone_into(&mut t.url);
+            of("title").clone_into(&mut t.title);
+        }
+    }
+
+    /// Ask for every tab's address and title: Chrome does not report each change of a title.
+    pub async fn refresh_tabs(&self) {
+        let Ok(r) = self.cdp.call("Target.getTargets", json!({}), None).await else {
+            return;
+        };
+        for ti in r
+            .get("targetInfos")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            self.note_target(ti);
+        }
+    }
+
+    pub(super) fn note_console(&self, session: &str, level: String, text: String) {
+        let at = (self.now_iso)();
+        let mut s = self.lock();
+        let Some(t) = s.tabs.values_mut().find(|t| t.session == session) else {
+            return;
+        };
+        t.console_seq += 1;
+        let seq = t.console_seq;
+        t.console.push_back(ConsoleEntry {
+            seq,
+            level,
+            text,
+            at,
+        });
+        while t.console.len() > CONSOLE_KEEP {
+            t.console.pop_front();
+        }
     }
 
     fn on_event(self: &Arc<Self>, ev: &CdpEvent) {
@@ -283,38 +332,15 @@ impl Session {
                 }
             }
             "Target.targetInfoChanged" => {
-                let ti = ev.params.get("targetInfo").cloned().unwrap_or(Value::Null);
-                let tid = ti.get("targetId").and_then(Value::as_str).unwrap_or("");
-                let mut s = self.lock();
-                if let Some(t) = s.tabs.values_mut().find(|t| t.target_id == tid) {
-                    ti.get("url")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .clone_into(&mut t.url);
-                    ti.get("title")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .clone_into(&mut t.title);
-                }
+                self.note_target(ev.params.get("targetInfo").unwrap_or(&Value::Null));
             }
+            "Page.javascriptDialogOpening" => self.on_dialog(ev),
+            "Page.javascriptDialogClosed" => self.on_dialog_closed(ev),
             "Runtime.consoleAPICalled" | "Runtime.exceptionThrown" | "Log.entryAdded" => {
                 if let (Some(sid), Some((level, text))) =
                     (ev.session.as_deref(), console_line(&ev.method, &ev.params))
                 {
-                    let now = (self.now_iso)();
-                    let mut s = self.lock();
-                    if let Some(t) = s.tabs.values_mut().find(|t| t.session == sid) {
-                        t.console_seq += 1;
-                        t.console.push_back(ConsoleEntry {
-                            seq: t.console_seq,
-                            level,
-                            text,
-                            at: now,
-                        });
-                        while t.console.len() > CONSOLE_KEEP {
-                            t.console.pop_front();
-                        }
-                    }
+                    self.note_console(sid, level, text);
                 }
             }
             "Page.screencastFrame" => {

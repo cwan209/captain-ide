@@ -221,6 +221,24 @@ fn saving_an_edit_sends_the_version_it_started_from(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn cmd_enter_saves_and_enter_does_not(cx: &mut TestAppContext) {
+    let app = open(cx, Some(W2));
+    let saves = |cx: &mut TestAppContext| {
+        let calls = app.calls(cx);
+        calls.iter().filter(|c| c.method == "wiki.edit").count()
+    };
+    app.window(cx, |w, cx| w.click("wiki-edit", cx));
+    app.window(cx, |w, cx| w.input("再加一句。", cx));
+    app.window(cx, |w, cx| w.press("enter", cx));
+    assert_eq!(saves(cx), 0);
+    let mac = cfg!(target_os = "macos");
+    app.window(cx, |w, cx| {
+        w.press(if mac { "cmd-enter" } else { "ctrl-enter" }, cx);
+    });
+    assert_eq!(saves(cx), 1);
+}
+
+#[gpui_kit::test]
 fn undoing_a_save_over_a_newer_edit_changes_nothing_and_says_so(cx: &mut TestAppContext) {
     let app = open_editing(cx, false);
     // Someone saves the page before 撤销 is pressed.
@@ -401,6 +419,35 @@ fn an_unsaved_edit_survives_the_page_being_built_again(cx: &mut TestAppContext) 
     // A cancelled edit does not come back.
     app.window(cx, |w, cx| w.click("wiki-cancel", cx));
     again(cx);
+    app.window(cx, |w, _| assert!(w.try_find("wiki-save").is_none()));
+}
+
+/// Quitting threw a half-edited page away without a question (exploratory test 12/23).
+#[gpui_kit::test]
+fn an_unsaved_edit_survives_a_restart(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let start = |cx: &mut TestAppContext| {
+        // Reads what the last run left on disk and forgets what is in memory.
+        cx.update(|cx| captain_desktop::ui::draft::install(home.path(), cx));
+        cx.update(|cx| cx.set_global(captain_desktop::ui::language::Switched));
+        cx.run_until_parked();
+    };
+    start(cx);
+    let app = open(cx, Some(W2));
+    app.window(cx, |w, cx| w.click("wiki-edit", cx));
+    app.window(cx, |w, cx| w.input("再加一句。", cx));
+    start(cx);
+    cx.update(|cx| {
+        app.store
+            .update(cx, |s, _| s.answer_with(edit_answer(false)));
+    });
+    app.window(cx, |w, cx| w.click("wiki-save", cx));
+    let edit = app.calls(cx).into_iter().rfind(|c| c.method == "wiki.edit");
+    let edit = edit.expect("still editing").params;
+    assert_eq!(edit["expectVersion"], json!(1));
+    assert!(edit["body"].as_str().unwrap().contains("再加一句。"));
+    // Saved: nothing comes back the next time.
+    start(cx);
     app.window(cx, |w, _| assert!(w.try_find("wiki-save").is_none()));
 }
 

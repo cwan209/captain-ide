@@ -60,6 +60,22 @@ fn home_crumbs_and_needs_you_navigate(cx: &mut TestAppContext) {
     });
 }
 
+/// Safe mode starts no agents, and nothing on screen said so (12/23).
+#[gpui_kit::test]
+fn safe_mode_has_a_restart_button_in_the_bar(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    app.window(cx, |w, _| assert!(w.try_find("safe-mode").is_none()));
+    let mut d = support::sample();
+    d.safe_mode = true;
+    app.set_data(cx, d);
+    app.window(cx, |w, _| {
+        assert_eq!(
+            w.find("safe-mode").label(),
+            Some("后台崩溃，任务已停：重启")
+        );
+    });
+}
+
 struct Row {
     picked: Vec<&'static str>,
 }
@@ -191,6 +207,25 @@ fn search_box_opens_a_task_and_new_task_has_a_key(cx: &mut TestAppContext) {
         w.press(captain_desktop::app::shell::KEYS[3], cx);
     });
     assert_eq!(app.route(cx), Route::Settings);
+}
+
+/// The keyboard went to the first button of the window: what was typed was lost, and Enter left the
+/// page.
+#[gpui_kit::test]
+fn closing_the_search_box_gives_the_keyboard_back(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    app.window(cx, |w, cx| w.input("前半句", cx));
+    app.window(cx, |w, cx| {
+        w.press(captain_desktop::app::shell::KEYS[1], cx);
+    });
+    app.window(cx, |w, _| assert!(w.try_find("palette-hit-0").is_some()));
+    app.window(cx, |w, cx| w.press("escape", cx));
+    support::wait(cx, 500);
+    app.window(cx, |w, cx| w.input("后半句", cx));
+    app.window(cx, |w, cx| w.press("enter", cx));
+    let calls = app.calls(cx);
+    let sent = calls.iter().find(|c| c.method == "captain.send");
+    assert_eq!(sent.expect("sent").params["text"], "前半句后半句");
 }
 
 #[gpui_kit::test]

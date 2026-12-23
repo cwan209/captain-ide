@@ -5,6 +5,9 @@ use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
+use crate::Result;
+use crate::error::validation;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanSnippet {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -73,6 +76,11 @@ impl PlanSnippet {
         }
     }
 
+    /// `None` for one that holds only blank lines.
+    fn shown(snippet: Option<&Self>) -> Option<Self> {
+        snippet.map(Self::tidied).filter(|s| !s.code.is_empty())
+    }
+
     /// The path on a line of its own, then a fence longer than any run of backticks inside.
     fn write(&self, out: &mut String) {
         if let Some(path) = &self.path {
@@ -97,7 +105,12 @@ impl PlanParts {
     pub fn tidied(&self) -> Self {
         Self {
             goal: one_line(&self.goal),
-            facts: self.facts.iter().map(|f| one_line(f)).collect(),
+            facts: self
+                .facts
+                .iter()
+                .map(|f| one_line(f))
+                .filter(|f| !f.is_empty())
+                .collect(),
             decisions: self
                 .decisions
                 .iter()
@@ -105,8 +118,8 @@ impl PlanParts {
                     choice: one_line(&d.choice),
                     why: one_line(&d.why),
                     alternative: opt_line(d.alternative.as_ref()),
-                    snippet: d.snippet.as_ref().map(PlanSnippet::tidied),
-                    alternative_snippet: d.alternative_snippet.as_ref().map(PlanSnippet::tidied),
+                    snippet: PlanSnippet::shown(d.snippet.as_ref()),
+                    alternative_snippet: PlanSnippet::shown(d.alternative_snippet.as_ref()),
                 })
                 .collect(),
             risks: self
@@ -124,6 +137,29 @@ impl PlanParts {
                 .map(|n| n.trim().to_owned())
                 .filter(|n| !n.is_empty()),
         }
+    }
+
+    /// Refuses parts whose words were only spaces: such a plan could be written, but never read
+    /// back.
+    pub(crate) fn check(&self) -> Result<()> {
+        let blank = if self.goal.is_empty() {
+            Some("goal")
+        } else if self
+            .decisions
+            .iter()
+            .any(|d| d.choice.is_empty() || d.why.is_empty())
+        {
+            Some("a decision's choice or why")
+        } else if self
+            .risks
+            .iter()
+            .any(|r| r.what.is_empty() || r.consequence.is_empty())
+        {
+            Some("a risk's what or consequence")
+        } else {
+            None
+        };
+        blank.map_or(Ok(()), |what| Err(validation(format!("{what} is blank"))))
     }
 
     /// The same plan as Markdown, for PLAN.md. Headings start at h3: it sits under `## Plan`.
@@ -202,6 +238,37 @@ mod tests {
              Alternative: Prototype in Rust\n\n### Risks\n\n**Done twice**\n\nTwo tasks appear.\n\n\
              ### Notes\n\n```mermaid\nflowchart TD\n```\n"
         );
+    }
+
+    #[test]
+    fn blank_parts_are_left_out_or_refused() {
+        let blank = PlanSnippet {
+            lang: None,
+            path: None,
+            code: "\n \n".into(),
+        };
+        let mut p = PlanParts {
+            goal: "Retry".into(),
+            facts: vec!["  ".into(), "no PR".into()],
+            decisions: vec![PlanDecision {
+                choice: "Python".into(),
+                why: "Quick".into(),
+                alternative: None,
+                snippet: Some(blank),
+                alternative_snippet: None,
+            }],
+            risks: Vec::new(),
+            notes: None,
+        }
+        .tidied();
+        assert_eq!(p.facts, ["no PR"]);
+        assert_eq!(p.decisions[0].snippet, None);
+        assert!(p.check().is_ok());
+        p.decisions[0].why = String::new();
+        assert!(p.check().is_err());
+        p.decisions.clear();
+        p.goal = String::new();
+        assert!(p.check().is_err());
     }
 
     #[test]
