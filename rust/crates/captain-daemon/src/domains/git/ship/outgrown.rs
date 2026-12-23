@@ -43,7 +43,7 @@ pub(super) const FROM: &str = "; its branch was at ";
 pub const NEEDS_YOU: &str = "Its PR needs you: ";
 
 /// How GitHub's source words it (`github_pr`).
-const CONFLICTS: &str = ": conflicts with its base";
+pub(in crate::domains) const CONFLICTS: &str = ": conflicts with its base";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Trouble {

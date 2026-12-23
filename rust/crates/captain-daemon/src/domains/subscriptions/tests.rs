@@ -20,6 +20,7 @@ use crate::runtime::{Phase, Runtime};
 use crate::store::Store;
 use crate::testkit::{FakeRuns, RunCall, create, runtime_with, settle};
 
+mod conflict_card;
 mod restart;
 mod task_prs;
 
