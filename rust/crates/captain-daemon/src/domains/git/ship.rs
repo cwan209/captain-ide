@@ -46,6 +46,7 @@ mod landing;
 pub mod late;
 mod lfs;
 mod missed;
+mod moved_out;
 mod news;
 #[cfg(test)]
 mod no_default_tests;
@@ -497,7 +498,8 @@ impl ShipTrees {
         let done = finished(batch);
         let answers = retry::answered(batch);
         let news = news::news_in(&batch.0);
-        if done.is_empty() && news.is_empty() && answers.is_empty() {
+        let moved = moved_out::moved(batch);
+        if done.is_empty() && news.is_empty() && answers.is_empty() && moved.is_empty() {
             return;
         }
         let seq = batch.0.last().map_or(0, |e| e.seq);
@@ -525,6 +527,11 @@ impl ShipTrees {
                 tokio::spawn(async move { me.retry(&id).await });
             }
             me.act_on_news(news);
+            for m in &moved {
+                if let Err(e) = me.moved_out(m).await {
+                    tracing::warn!(task = m, error = %e, "could not tell whether a moved task was delivered");
+                }
+            }
             for id in done {
                 if let Err(e) = super::outputs::record(&me.store, &me.worktrees, &id) {
                     tracing::warn!(task = id, error = %e, "could not list what a task made");
