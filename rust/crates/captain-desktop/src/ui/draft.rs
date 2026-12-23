@@ -1,6 +1,5 @@
 //! Long texts still being written, kept in a file in Captain's home: quitting the app or switching
-//! its language lost them (exploratory test 12/22). Shorter boxes are kept by `ui::kept`, which
-//! does not outlive the app.
+//! its language lost them (exploratory test 12/22). The other boxes share the file of `ui::kept`.
 
 use std::path::{Path, PathBuf};
 
@@ -27,13 +26,30 @@ impl Writing {
             Self::Chat => "desktop-chat-draft.json",
             Self::NewTask => "desktop-new-task-draft.json",
         };
-        cx.try_global::<Home>().map(|h| h.0.join(name))
+        in_home(name, cx)
+    }
+}
+
+/// Where `name` is kept in Captain's home; `None` before `install`.
+pub(super) fn in_home(name: &str, cx: &App) -> Option<PathBuf> {
+    cx.try_global::<Home>().map(|h| h.0.join(name))
+}
+
+/// Replaces `file` in one step, so a crash while writing leaves the old one. Best effort: a
+/// read-only home only costs the next start the text.
+pub(super) fn write(file: &Path, value: &impl Serialize) {
+    if let Ok(json) = serde_json::to_string(value) {
+        let tmp = file.with_extension("json.tmp");
+        if std::fs::write(&tmp, json).is_ok() {
+            let _ = std::fs::rename(&tmp, file);
+        }
     }
 }
 
 /// Call before the first window opens. Without it (headless tests) nothing is read or written.
 pub fn install(captain_home: &Path, cx: &mut App) {
     cx.set_global(Home(captain_home.to_owned()));
+    super::kept::load(cx);
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,16 +107,10 @@ impl Draft {
     }
 }
 
-/// Best effort: a read-only home only costs the next start the draft.
 fn save(file: &Path, saved: &Saved) {
     if saved.text.trim().is_empty() {
         let _ = std::fs::remove_file(file);
-        return;
-    }
-    if let Ok(json) = serde_json::to_string(saved) {
-        let tmp = file.with_extension("json.tmp");
-        if std::fs::write(&tmp, json).is_ok() {
-            let _ = std::fs::rename(&tmp, file);
-        }
+    } else {
+        write(file, saved);
     }
 }

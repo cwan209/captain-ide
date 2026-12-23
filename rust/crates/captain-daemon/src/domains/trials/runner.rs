@@ -47,6 +47,17 @@ pub struct Judged {
     pub summary: String,
 }
 
+impl Judged {
+    fn unchecked(why: &str) -> Self {
+        Self {
+            result: VerdictResult::Fail,
+            passed: None,
+            total: None,
+            summary: format!("Nothing was checked: {why}"),
+        }
+    }
+}
+
 /// A variant's spend this close to its cap counts as stopped by it: Claude checks the cap between
 /// steps, so a stopped run's last report can sit a little under it.
 const OVER_BUDGET_SHARE: f64 = 0.98;
@@ -264,12 +275,7 @@ impl Trials {
             // Judging it would judge what a pick does not give, and leftovers would be committed
             // to whatever branch is checked out there.
             Ok(Some(why)) => {
-                let judged = Judged {
-                    result: VerdictResult::Fail,
-                    passed: None,
-                    total: None,
-                    summary: format!("Nothing was checked: {why}"),
-                };
+                let judged = Judged::unchecked(&why);
                 return self
                     .end_variant(trial_id, k, outcome, TrialCommands::None, Some(judged))
                     .await;
@@ -295,12 +301,15 @@ impl Trials {
                 .await;
         }
         let repo = self.worktrees.repo_for(Some(&full.trial.task_id)).await?;
-        let cfg = workspace_config::load(&self.rt.config.home);
-        let commands = workspace_config::verify_commands_for(
-            &cfg.verify,
-            &workspace_config::workspace(&self.rt.config),
-            Path::new(&repo),
-        );
+        let commands = match workspace_config::checks_of(&self.rt.config, Path::new(&repo)) {
+            Ok(commands) => commands,
+            Err(e) => {
+                let judged = Judged::unchecked(&e.body.message);
+                return self
+                    .end_variant(trial_id, k, outcome, TrialCommands::None, Some(judged))
+                    .await;
+            }
+        };
         let mut failed = None;
         let jail = worker_jail(&self.rt.config, &self.worktrees, path).await;
         for command in &commands {

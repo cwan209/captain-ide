@@ -70,7 +70,13 @@ fn unsent_comments_survive_a_restart_until_sent() {
     );
     let ids: Vec<u64> = d.of("t_1").iter().map(|x| x.id).collect();
     d.remove("t_1", &ids[..1]);
-    assert_eq!(Drafts::load(file).of("t_1").len(), 1);
+    assert_eq!(Drafts::load(file.clone()).of("t_1").len(), 1);
+
+    let mut second_window = Drafts::load(file.clone());
+    d.put("t_2", draft("here"));
+    second_window.put("t_3", draft("there"));
+    let on_disk = Drafts::load(file);
+    assert_eq!((on_disk.of("t_2").len(), on_disk.of("t_3").len()), (1, 1));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

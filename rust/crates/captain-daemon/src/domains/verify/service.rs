@@ -376,16 +376,11 @@ impl Verify {
             ),
             TaskPlace::Plain { .. } => (None, None),
         };
-        // Read at each verification, so a changed config.json applies without a restart. A tree
-        // without a repository has no build or tests to run (§15.2): the verifier judges alone.
-        let commands = repo.as_ref().map_or_else(Vec::new, |r| {
-            let cfg = workspace_config::load(&self.rt.config.home);
-            workspace_config::verify_commands_for(
-                &cfg.verify,
-                &workspace_config::workspace(&self.rt.config),
-                Path::new(r),
-            )
-        });
+        // A tree without a repository has no build or tests to run (§15.2): the verifier judges alone.
+        let commands = match &repo {
+            Some(r) => workspace_config::checks_of(&self.rt.config, Path::new(r))?,
+            None => Vec::new(),
+        };
         let mut results: Vec<CommandResult> = Vec::new();
         let jail = if commands.is_empty() {
             Jail::default()

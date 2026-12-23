@@ -290,3 +290,22 @@ async fn a_picked_trial_that_did_not_finish_its_task_is_a_stall() {
     c.intent(&t, TaskIntent::Todo);
     assert_eq!(c.found(), vec![], "the person reopened it");
 }
+
+#[tokio::test]
+async fn drafts_left_alone_under_an_approved_task_hold_it_open() {
+    let mut c = Case::new().await;
+    let root = c.task(None, "approved").await;
+    let done = c.task(Some(&root), "approved").await;
+    c.task(Some(&root), "draft").await;
+    let run = c.run(&done, RunRole::Worker, &["working"]);
+    assert_eq!(c.found(), vec![], "other work still runs");
+    c.moved(&run, "exited", None);
+    c.intent(&done, TaskIntent::Done);
+    let left = Why::OnlyDrafts(vec!["T".into()]);
+    assert_eq!(c.found(), vec![(root.clone(), left)]);
+    assert!(c.all()[0].slow, "the person may still be writing it");
+    let ready = c.task(Some(&root), "approved").await;
+    c.startable = vec![ready];
+    c.room = false;
+    assert_eq!(c.found(), vec![], "a subtask still has its turn to come");
+}

@@ -35,6 +35,15 @@ fn archived_roots_carry_their_subtree_depth_first() {
 }
 
 #[test]
+fn the_one_archived_last_comes_first() {
+    let mut nodes = nodes();
+    nodes[5].archived_at = Some("2026-12-23T08:04:00Z".into());
+    let e = entries(&nodes);
+    let roots: Vec<_> = e.iter().map(|e| e.root.id.as_str()).collect();
+    assert_eq!(roots, ["lone", "old"]);
+}
+
+#[test]
 fn delete_needs_a_preview_then_a_confirm_on_the_same_entry() {
     let mut a = Archive::default();
     a.set(entries(&nodes()));

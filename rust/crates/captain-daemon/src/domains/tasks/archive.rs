@@ -6,6 +6,7 @@ use std::sync::Arc;
 use captain_core::TaskTreeParams;
 use captain_core::domains::tasks::IdParams;
 use captain_protocol::CaptainError;
+use futures_util::future::join_all;
 use serde_json::{Map, Value, json};
 
 use super::{ArchiveParams, Tasks};
@@ -56,11 +57,15 @@ impl Tasks {
         // was left without its leader and never finished (D16).
         let mut tries = STOP_TRIES;
         loop {
-            for run in self.live_in_subtree(&p.id)? {
-                self.rt
-                    .run_control()
-                    .stop_run(&run, StopOptions::default())
-                    .await?;
+            // All at once: each may take its few seconds to close, and a tree of five kept the
+            // person waiting for the sum of them (exploratory test 12/23).
+            let live = self.live_in_subtree(&p.id)?;
+            let control = self.rt.run_control();
+            let stops = live
+                .iter()
+                .map(|run| control.stop_run(run, StopOptions::default()));
+            for stopped in join_all(stops).await {
+                stopped?;
             }
             tries -= 1;
             match self.archive_once(p.clone(), call).await {

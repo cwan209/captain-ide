@@ -234,6 +234,27 @@ async fn wait() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_card_about_red_ci_names_the_failed_checks_under_the_address() {
+    let h = H::new().await;
+    h.watch(json!({"source": "gh", "match": {"kind": {"eq": "pr.ci_failed"}}, "actions": [{"do": "ask_user"}]}));
+    let c = change(
+        "pr.ci_failed",
+        "ci_failed@abc",
+        "CI failed on abc",
+        json!({"failing": ["lint"]}),
+    );
+    h.observe(
+        &[("acme/app#12", json!({"state": "OPEN"}))],
+        &[("acme/app#12", c)],
+    );
+    wait().await;
+    assert_eq!(
+        h.open_asks()[0].body,
+        format!("PR acme/app#12: CI failed on abc\n{URL}\nFailed checks: `lint`")
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn global_subscription_asks_once_and_fences_external_text() {
     let h = H::new().await;
     h.watch(json!({"source": "gh", "match": {"kind": {"in": ["pr.commented", "pr.ci_failed"]}}, "actions": [{"do": "ask_user"}]}));

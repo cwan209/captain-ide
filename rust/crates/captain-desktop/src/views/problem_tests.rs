@@ -37,6 +37,7 @@ core:domains/tasks/commands/checks.rs | tree already has worktrees in its reposi
 daemon:domains/git/worktrees.rs | tree works in no repository | task t_1's tree works in no repository
 daemon:domains/plans/check.rs | a plan check of | a plan check of t_1 is already running (r_01a2)
 daemon:domains/tasks.rs | a plan check of | plan.approve: a plan check of this tree is still running; its findings would land on a plan already running
+daemon:domains/code_comments.rs | is paused: no agent would read the comments | task t_1 is paused: no agent would read the comments
 daemon:domains/plans/check.rs | has no subtasks to check | task t_1 has no subtasks to check
 daemon:domains/plans/reviews.rs | no draft plan to review under | no draft plan to review under t_1: its tree has no live draft task, or a leader runs it
 core:domains/comments.rs | a comment needs a body | a comment needs a body
@@ -60,6 +61,7 @@ core:domains/wiki/commands.rs | is taken | slug "x" is taken
 daemon:server/connection.rs | is too large to send | the answer to task.report is too large to send: frame of 17000000 bytes exceeds 16777216
 core:domains/tasks/commands.rs | is at version | task t_1 is at version 5, not 4
 core:domains/comments.rs | is archived | task t_1 is archived
+daemon:domains/git/worktrees/repos.rs | has no repository to run in | "x" (t_1) has no repository to run in: /x is not a git repository
 daemon:domains/git/worktrees/repos.rs | is not a git repository | workspace /x is not a git repository
 daemon:domains/git/worktrees/repos.rs | is in Captain's home, not a repository | /x is in Captain's home, not a repository to work in
 daemon:domains/git/worktrees/repos.rs | has no commit on its default branch | /x has no commit on its default branch to start a worktree from
@@ -71,6 +73,10 @@ daemon:domains/tasks/input.rs | a model is one word | a model is one word, its n
 daemon:domains/tasks/input.rs | a task needs a title | a task needs a title
 daemon:domains/tasks/input.rs | too long to start an agent with | the brief and acceptance criteria are too long to start an agent with: 2000 KB, at most 100 KB
 daemon:dispatch.rs | safe mode | daemon is in safe mode after repeated crashes: it starts no runs
+daemon:domains/connectors/sign_in.rs | paste the whole address | paste the whole address, ending in /oauth/callback?…
+daemon:domains/connectors/sign_in.rs | No code in the reply | No code in the reply.
+daemon:domains/connectors/sign_in.rs | This sign-in link | This sign-in link for jira expired. Start again in Captain.
+daemon:domains/connectors/sign_in.rs | daemon web port | connectors need the daemon web port for the sign-in redirect
 "#;
 
 #[test]
