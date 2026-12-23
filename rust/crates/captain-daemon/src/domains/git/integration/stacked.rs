@@ -282,10 +282,10 @@ mod tests {
             on_removed: None,
             integration: None,
         });
+        // First, so that it stays: each conflict is looked at here, step by step.
+        wt.set_on_merge_problem(Arc::new(|_| {}));
         let asks = Asks::new(Arc::clone(&rt), Arc::clone(&st));
         let integ = Integration::new(Arc::clone(&rt), Arc::clone(&st), &wt, asks);
-        // Looked at here, step by step.
-        wt.set_on_merge_problem(Arc::new(|_| {}));
         let root = create(&st, json!({"title": "root", "prPerSubtask": true}));
         let mut stack: Vec<Task> = Vec::new();
         for (title, file) in [("a", "f.txt"), ("b", "g.txt"), ("c", "f.txt")] {
