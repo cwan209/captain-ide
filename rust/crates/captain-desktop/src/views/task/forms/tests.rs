@@ -41,6 +41,29 @@ fn rerun_starts_stops_first_or_reopens_first() {
 }
 
 #[test]
+fn a_tree_is_rerun_by_a_leader() {
+    let mut d = tree();
+    let calls = rerun(&d, get(&d, "t_1"), "opus");
+    assert_eq!(
+        calls[0].params,
+        json!({"taskId": "t_1", "role": "leader", "model": "opus"})
+    );
+    // Paused or finished with work left: opening it is enough, the scheduler starts its leader.
+    for intent in ["blocked", "cancelled"] {
+        d.nodes[0].intent = intent.into();
+        let calls = rerun(&d, get(&d, "t_1"), "opus");
+        assert_eq!(shape(&calls), ["task.update"], "{intent}");
+        assert!(!calls[0].ok.is_empty());
+    }
+    for n in &mut d.nodes {
+        n.intent = "done".into();
+    }
+    let calls = rerun(&d, get(&d, "t_1"), "opus");
+    assert_eq!(shape(&calls), ["task.update", "run.start"]);
+    assert_eq!(calls[1].params["role"], "leader");
+}
+
+#[test]
 fn rerun_defaults_to_the_tasks_model_without_a_run() {
     let mut d = tree();
     d.nodes[3].model = Some("sonnet".into());
@@ -54,6 +77,12 @@ fn child_needs_a_title() {
     assert!(child(get(&d, "t_1"), "  ").is_none());
     let c = child(get(&d, "t_1"), " 写测试 ").unwrap_or_else(|| unreachable!());
     assert_eq!(c.params, json!({"title": "写测试", "parentId": "t_1"}));
+    assert!(!c.ok.contains("重新打开"));
+    // It was "added" and then never ran, without a word.
+    let mut paused = get(&d, "t_1").clone();
+    paused.intent = "blocked".into();
+    let c = child(&paused, "写测试").unwrap_or_else(|| unreachable!());
+    assert!(c.ok.contains("重新打开"), "{}", c.ok);
 }
 
 #[test]

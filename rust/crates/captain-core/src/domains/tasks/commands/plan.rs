@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::json;
 
+use super::seen::refuse_unseen;
 use super::{
     ApproveParams, ApproveResult, PickResult, archive_ids, cas_load, live_runs_in, ord_for,
     remove_dep_row, reopen_above, write_change,
@@ -37,6 +38,11 @@ impl Core {
                 .iter()
                 .filter(|t| in_subtree.contains(&t.id) && t.phase == TaskPhase::Draft && live(t))
                 .collect();
+            if !drafts.is_empty()
+                && let Some(seen) = &p.seen
+            {
+                refuse_unseen(conn, &root, &tasks, &in_subtree, seen)?;
+            }
             if drafts.is_empty() {
                 return Ok(ApproveResult {
                     approved: Vec::new(),

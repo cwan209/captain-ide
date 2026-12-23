@@ -5,7 +5,7 @@
 //! verifier, who never saw the answer, returned partial.
 
 use captain_adapters::marks::OUTSIDE_SANDBOX;
-use captain_core::domains::tasks::{HistoryItem, HistoryParams, TaskTreeParams};
+use captain_core::domains::tasks::{HistoryItem, TaskTreeParams};
 use captain_core::{Ask, AskKind, AskListParams, AskState, Core};
 use captain_protocol::CaptainError;
 
@@ -84,23 +84,11 @@ pub(super) fn notes(c: &Core, task_id: &str) -> Result<Notes, CaptainError> {
     })
 }
 
-/// Every log line of the task. All pages: they come oldest first, so one page of a busy task
-/// ended before the message that reopened it.
+/// Every log line of the task, oldest first.
 pub(super) fn logged(c: &Core, task_id: &str) -> Result<Vec<HistoryItem>, CaptainError> {
-    let mut out = Vec::new();
-    let mut cursor = None;
-    loop {
-        let page = c.task_history(&HistoryParams {
-            id: task_id.to_owned(),
-            limit: Some(500),
-            cursor,
-        })?;
-        out.extend(page.items.into_iter().filter(|i| i.kind == "task.logged"));
-        cursor = page.next_cursor;
-        if cursor.is_none() {
-            return Ok(out);
-        }
-    }
+    let mut past = c.task_past(task_id)?;
+    past.retain(|i| i.kind == "task.logged");
+    Ok(past)
 }
 
 /// Whether one of `runs` logged this line, or it notes what that run was told.
@@ -119,14 +107,12 @@ pub(super) fn of_one(runs: &[String], actor: &str, text: &str) -> bool {
 /// The task's asks the person answered, oldest first. A leader's answer is the agents deciding
 /// among themselves, not the person, so it does not count.
 pub(super) fn answered(c: &Core, task_id: &str) -> Result<Vec<Ask>, CaptainError> {
-    let page = c.ask_list(&AskListParams {
+    let asks = c.ask_all(&AskListParams {
         state: Some(AskState::Answered),
         task_id: Some(task_id.to_owned()),
-        limit: Some(100),
         ..AskListParams::default()
     })?;
-    Ok(page
-        .items
+    Ok(asks
         .into_iter()
         .rev()
         .filter(|a| a.closed_by.as_deref() == Some("user"))

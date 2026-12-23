@@ -263,6 +263,26 @@ impl Core {
             .or_internal()
     }
 
+    /// When the plan of the tree holding `task_id` was last approved; `None` for one that never
+    /// was a draft.
+    pub fn tree_approved_at(&self, task_id: &str) -> Result<Option<String>> {
+        self.conn
+            .query_row(
+                "WITH RECURSIVE up(id) AS (
+                     SELECT ?1
+                     UNION SELECT t.parent_id FROM tasks t JOIN up ON t.id = up.id
+                     WHERE t.parent_id IS NOT NULL)
+                 SELECT max(e.ts) FROM events e JOIN tasks t ON t.id = e.entity_id
+                 WHERE e.entity = 'task' AND e.type = 'task.updated'
+                   AND t.id IN (SELECT id FROM up) AND t.parent_id IS NULL
+                   AND json_extract(e.payload, '$.before.phase') = 'draft'
+                   AND json_extract(e.payload, '$.after.phase') = 'approved'",
+                [task_id],
+                |r| r.get(0),
+            )
+            .or_internal()
+    }
+
     /// When the person last answered something `actor` asked, or, for Captain, last wrote to it.
     pub fn person_last_told(&self, actor: &str) -> Result<Option<String>> {
         self.conn

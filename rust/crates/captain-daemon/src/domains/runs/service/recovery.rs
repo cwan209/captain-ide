@@ -349,14 +349,12 @@ impl Runs {
         let open = self
             .store
             .query(|c| {
-                c.ask_list(&AskListParams {
+                c.ask_all(&AskListParams {
                     task_id: Some(task_id),
                     state: Some(AskState::Open),
-                    limit: Some(200),
                     ..AskListParams::default()
                 })
             })
-            .map(|l| l.items)
             .unwrap_or_default();
         for a in open {
             if a.kind == AskKind::Interrupted && a.body.contains(&mark) {
@@ -563,12 +561,8 @@ impl Runs {
             }
             let mut refs = vec![rec.root.clone()];
             refs.extend(rec.tree.iter().cloned());
-            let killed = supervisor::proc_tree::kill_recorded(
-                &refs,
-                self.opts.grace,
-                supervisor::proc_tree::list_processes,
-            )
-            .await;
+            let (id, home) = (&rec.run_id, &self.opts.home);
+            let killed = supervisor::left_behind::end(id, home, &refs, self.opts.grace).await;
             if !killed.is_empty() {
                 tracing::warn!(run_id = rec.run_id, pids = ?killed, "killed orphaned run processes");
             }

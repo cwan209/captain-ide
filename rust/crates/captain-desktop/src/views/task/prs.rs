@@ -217,6 +217,11 @@ fn doing(p: &Pr, now_s: i64) -> Option<Words> {
         }
         "you" => (t!("等你处理", "waiting for you"), Tone::NeedsYou),
         "nobody" => (t!("没有 agent 在处理", "no agent is on it"), Tone::NeedsYou),
+        // Its agent's changes are on the PR: the next look is the reviewer's.
+        "watching" if about == Some("review") => (
+            t!("改好了，等审阅者再看", "changed, waiting for the reviewer"),
+            Tone::Muted,
+        ),
         "watching" => {
             let seen = p.polled_at.as_deref().and_then(unix_seconds);
             let ago = seen.map(|at| ago(now_s - at)).unwrap_or_default();

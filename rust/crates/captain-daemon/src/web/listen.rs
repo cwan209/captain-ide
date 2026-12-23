@@ -75,16 +75,13 @@ async fn open(deps: &WebDeps, port: u16, store: Option<&Store>) -> std::io::Resu
 }
 
 fn open_cards(store: &Store) -> Result<Vec<Ask>, CaptainError> {
-    let mut items = store
-        .query(|c| {
-            c.ask_list(&AskListParams {
-                state: Some(AskState::Open),
-                route_to: Some("user".into()),
-                limit: Some(200),
-                ..AskListParams::default()
-            })
-        })?
-        .items;
+    let mut items = store.query(|c| {
+        c.ask_all(&AskListParams {
+            state: Some(AskState::Open),
+            route_to: Some("user".into()),
+            ..AskListParams::default()
+        })
+    })?;
     items.retain(|a| a.is_card(AskReason::PortTaken, LEAD));
     Ok(items)
 }

@@ -248,12 +248,10 @@ impl PlanReviews {
     async fn close_stale(&self) -> Result<(), CaptainError> {
         let stale: Vec<(Ask, Option<TaskNode>)> = self.store.query(|c| {
             let open: Vec<Ask> = c
-                .ask_list(&AskListParams {
+                .ask_all(&AskListParams {
                     state: Some(AskState::Open),
-                    limit: Some(500),
                     ..AskListParams::default()
                 })?
-                .items
                 .into_iter()
                 .filter(|a| a.kind == AskKind::PlanReview)
                 .collect();
@@ -335,12 +333,10 @@ impl PlanReviews {
                     n = node.task.parent_id.as_ref().and_then(|p| nodes.get(p));
                 }
             }
-            Ok(c.ask_list(&AskListParams {
+            Ok(c.ask_all(&AskListParams {
                 state: Some(AskState::Open),
-                limit: Some(500),
                 ..AskListParams::default()
             })?
-            .items
             .into_iter()
             .filter(|a| {
                 a.kind == AskKind::Question

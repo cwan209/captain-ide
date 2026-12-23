@@ -60,17 +60,16 @@ impl ShipTrees {
 
     pub(super) async fn close_settled_cards(self: &Arc<Self>) -> Result<(), CaptainError> {
         let open = self.store.query(|c| {
-            c.ask_list(&AskListParams {
+            c.ask_all(&AskListParams {
                 state: Some(AskState::Open),
                 route_to: Some("user".into()),
-                limit: Some(200),
                 ..AskListParams::default()
             })
         })?;
         let about_landing = |a: &Ask| {
             a.kind == AskKind::Event && { [NO_HOST, OFFER].iter().any(|m| a.body.contains(m)) }
         };
-        for ask in open.items {
+        for ask in open {
             let submodule = submodules::is_card(&ask);
             if !submodule && !about_landing(&ask) {
                 continue;

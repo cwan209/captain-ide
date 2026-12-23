@@ -5,7 +5,6 @@
 use std::collections::HashMap;
 
 use captain_core::domains::runs::RunListParams;
-use captain_core::domains::tasks::HistoryParams;
 use captain_core::{AskKind, AskListParams, Core, RunRole, Size, TaskNode};
 use captain_protocol::CaptainError;
 
@@ -38,12 +37,10 @@ pub struct NodeFacts {
 
 /// Failed checks (`verify_fail` asks, answered or not) on a task.
 pub fn verify_fails(c: &Core, task_id: &str) -> Result<usize, CaptainError> {
-    Ok(c.ask_list(&AskListParams {
+    Ok(c.ask_all(&AskListParams {
         task_id: Some(task_id.to_owned()),
-        limit: Some(200),
         ..AskListParams::default()
     })?
-    .items
     .iter()
     .filter(|a| a.kind == AskKind::VerifyFail)
     .count())
@@ -75,12 +72,7 @@ pub fn facts(c: &Core, n: &TaskNode, now_ms: i64) -> Result<NodeFacts, CaptainEr
         .sum();
     let mark = format!("note: {CONFLICT_NOTE}");
     let conflicts = c
-        .task_history(&HistoryParams {
-            id: n.task.id.clone(),
-            limit: Some(500),
-            cursor: None,
-        })?
-        .items
+        .task_past(&n.task.id)?
         .iter()
         .filter(|i| i.kind == "task.logged" && i.text.starts_with(&mark))
         .count();

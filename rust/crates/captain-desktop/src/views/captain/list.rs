@@ -2,6 +2,7 @@
 //! two thirds of the main thread in a window redrawn at 60 Hz (12/22). It stays on the newest
 //! message until the person scrolls up to read, and goes on with it once they are back at the end.
 
+use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
@@ -10,11 +11,13 @@ use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerStat
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Entity, EntityId, StyleRefinement, Subscription, TestSupportExt as _, div, px,
+    AnyElement, DispatchPhase, Entity, EntityId, ScrollEvent, StyleRefinement, Subscription,
+    TestSupportExt as _, canvas, div, px,
 };
 
 use super::bubbles::Shown;
 use super::chat::{Line, Who};
+use super::still::Still;
 use super::view::CaptainPanel;
 use crate::t;
 
@@ -62,6 +65,7 @@ pub struct List {
     /// The items the state counts, by their Markdown, which stays with a message from one read of
     /// the history to the next; `None` is Captain's empty bubble.
     items: Vec<Option<EntityId>>,
+    still: Still,
     /// The way back to the newest message comes and goes with the scrolling.
     _scrolled: Subscription,
 }
@@ -74,7 +78,12 @@ impl List {
             _scrolled: cx.observe(&state, |_, _, cx| cx.notify()),
             state,
             items: Vec::new(),
+            still: Still::default(),
         }
+    }
+
+    pub fn still(&self) -> Still {
+        self.still.clone()
     }
 
     /// Back to the newest message, and on with it.
@@ -88,6 +97,12 @@ impl List {
         let items: Vec<_> = items.chain(thinking.then_some(None)).collect();
         if items == self.items {
             return;
+        }
+        // The first read of the history is the person opening the chat.
+        if !self.items.is_empty() {
+            let kept: HashSet<u64> = items.iter().flatten().map(|i| i.as_u64()).collect();
+            let now = cx.background_executor().now();
+            self.still.news(now, |m| kept.contains(&m));
         }
         // A page that moved on lost messages at one end and got some at the other: two changes,
         // or everything in between would count as new.
@@ -123,11 +138,27 @@ impl List {
     }
 
     pub fn render(&self, shown: Shown) -> AnyElement {
+        let still = self.still();
         div()
             .id("captain-chat")
             .test_support()
             .flex_1()
             .min_h_0()
+            // Before the list, which keeps the wheel to itself.
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |_, (), window, _| {
+                        window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
+                            if phase == DispatchPhase::Capture {
+                                still.wheel(cx.background_executor().now());
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .size_0(),
+            )
             .child(
                 MessageScroller::new("captain-list", self.state.clone(), move |i, _, cx| {
                     shown.item(i, cx)

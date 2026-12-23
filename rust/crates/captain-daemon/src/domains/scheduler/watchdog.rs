@@ -247,17 +247,13 @@ impl Watchdog {
 
     /// The person's cards, newest first.
     fn cards(&self, state: AskState) -> Result<Vec<Ask>, CaptainError> {
-        Ok(self
-            .store
-            .query(|c| {
-                c.ask_list(&AskListParams {
-                    state: Some(state),
-                    route_to: Some("user".into()),
-                    limit: Some(1000),
-                    ..AskListParams::default()
-                })
-            })?
-            .items)
+        self.store.query(|c| {
+            c.ask_all(&AskListParams {
+                state: Some(state),
+                route_to: Some("user".into()),
+                ..AskListParams::default()
+            })
+        })
     }
 
     fn dismiss(&self, a: &Ask) {

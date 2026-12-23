@@ -8,6 +8,7 @@ pub mod inbox;
 pub mod keyframes;
 mod last_look;
 mod launch;
+pub mod left_behind;
 pub mod output;
 pub mod proc_tree;
 pub mod trust;
@@ -27,12 +28,13 @@ use nix::sys::signal::Signal;
 use serde_json::Value;
 use tokio::io::AsyncWriteExt as _;
 use tokio::sync::watch;
+use tokio_util::task::TaskTracker;
 
 use crate::clock::Clock;
 use crate::terminal::{Attached, TerminalHost, TerminalSink, encode_snapshot};
 pub use backend::ProgramStatus;
 pub use backend::{Backend, Exit, MuxBackend, PtyProcess, PtySpec, Screen};
-use proc_tree::{ProcRecord, collect_tree, kill_recorded, list_processes, signal_group};
+use proc_tree::{ProcRecord, collect_tree, list_processes, signal_group};
 
 pub const DEFAULT_SCROLLBACK: usize = 5000;
 /// The largest side a client may give a run's terminal: the attach schema's bound.
@@ -235,6 +237,8 @@ pub struct Supervisor {
     opts: SupervisorOptions,
     state: Mutex<State>,
     next_sink: AtomicU64,
+    /// Ending what finished runs left running.
+    cleanups: TaskTracker,
 }
 
 impl std::fmt::Debug for Supervisor {
@@ -264,6 +268,7 @@ impl Supervisor {
                 closed: false,
             }),
             next_sink: AtomicU64::new(1),
+            cleanups: TaskTracker::new(),
         })
     }
 
@@ -482,6 +487,8 @@ impl Supervisor {
             )
         });
         futures_util::future::join_all(stops).await;
+        self.cleanups.close();
+        self.cleanups.wait().await;
     }
 }
 

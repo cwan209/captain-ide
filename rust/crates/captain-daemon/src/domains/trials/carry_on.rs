@@ -320,6 +320,7 @@ fn out_of_draft(store: &Store, task_id: &str) -> Result<(), CaptainError> {
     let p = ApproveParams {
         id: task.id.clone(),
         expect_version: task.version,
+        seen: None,
     };
     store.command_as("system", |c, ctx| c.plan_approve(ctx, &p))?;
     Ok(())

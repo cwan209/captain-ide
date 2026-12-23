@@ -5,6 +5,7 @@
 
 pub mod actions;
 pub mod anchor;
+pub mod changed;
 pub mod data;
 pub mod edits;
 pub mod fetch;

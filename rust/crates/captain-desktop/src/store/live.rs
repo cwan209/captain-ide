@@ -74,8 +74,20 @@ impl Dirty {
         if let Some(t) = ev.get("type").and_then(Value::as_str) {
             *data.bumps.entry(t.to_owned()).or_default() += 1;
         }
-        self.other = true;
         let kind = ev.get("type").and_then(Value::as_str).unwrap_or("");
+        // What an agent says or logs about a task leaves the task as it was.
+        if (kind.starts_with("task.") || kind.starts_with("plan."))
+            && !matches!(kind, "task.logged" | "task.commits_changed")
+            && let Some(id) = ev.get("entityId").and_then(Value::as_str)
+        {
+            let hands = data.hands.entry(id.to_owned()).or_default();
+            if ev.get("actor").and_then(Value::as_str) == Some("user") {
+                hands.own += 1;
+            } else {
+                hands.others += 1;
+            }
+        }
+        self.other = true;
         match entity {
             // New commits change only the code page, which refetches on its bump.
             "task" if kind == "task.commits_changed" => {}
@@ -364,6 +376,7 @@ fn refresh(conn: &Connection, data: &mut Data, dirty: Dirty) -> Result<(), Capta
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::model::Hands;
 
     /// The daemon drops a client whose topics it does not know, and the app then never connects.
     #[test]
@@ -391,6 +404,14 @@ mod tests {
         );
         assert!(!d.tree && d.other);
         assert_eq!(data.bumps.get("task.commits_changed"), Some(&1));
+        for actor in ["user", "captain", "run:r_1"] {
+            let ev =
+                json!({"entity": "task", "type": "task.updated", "entityId": "t1", "actor": actor});
+            Dirty::default().note(&ev, &mut data);
+        }
+        let said = json!({"entity": "task", "type": "comment.added", "entityId": "t1", "actor": "run:r_1"});
+        Dirty::default().note(&said, &mut data);
+        assert_eq!(data.hands["t1"], Hands { own: 1, others: 2 });
         let mut d = Dirty::default();
         d.note(&json!({"entity": "task", "type": "trial.done"}), &mut data);
         assert!(d.tree && d.trials);

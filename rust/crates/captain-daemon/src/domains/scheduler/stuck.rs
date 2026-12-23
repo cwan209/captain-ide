@@ -12,13 +12,11 @@ use crate::store::Store;
 const LEAD: &str = "Captain could not start";
 
 fn start_failures(c: &Core, task_id: &str) -> Result<Vec<Ask>, CaptainError> {
-    Ok(c.ask_list(&AskListParams {
+    Ok(c.ask_all(&AskListParams {
         task_id: Some(task_id.to_owned()),
         state: Some(AskState::Open),
-        limit: Some(200),
         ..AskListParams::default()
     })?
-    .items
     .into_iter()
     .filter(|a| a.is_card(AskReason::StartFailed, LEAD))
     .collect())

@@ -75,10 +75,9 @@ impl ShipTrees {
         let open = AskListParams {
             task_id: Some(id.to_owned()),
             state: Some(AskState::Open),
-            limit: Some(200),
             ..AskListParams::default()
         };
-        for a in self.store.query(|c| c.ask_list(&open))?.items {
+        for a in self.store.query(|c| c.ask_all(&open))? {
             if asks_for_order(&a) {
                 let p = DismissParams {
                     id: a.id,

@@ -161,7 +161,59 @@ mod attach {
             pick(item.id, window, cx);
             return;
         };
-        let (id, pick) = (item.id, Rc::clone(pick));
+        ask(question, item, None, pick, window, cx);
+    }
+
+    /// [`choose`] for an item of `build`'s menu, whose question can go out of date while it is open.
+    fn choose_from(build: &Build, item: &Item, pick: &Pick, window: &mut Window, cx: &mut App) {
+        let Some(question) = item.confirm.clone() else {
+            pick(item.id, window, cx);
+            return;
+        };
+        ask(question, item, Some(Rc::clone(build)), pick, window, cx);
+    }
+
+    /// Runs the confirmed `asked`, or asks again when what it asks has changed since: "delete X?"
+    /// also deleted, for good, a subtask that an agent added while the person read the question
+    /// (exploratory test 12/23).
+    fn confirmed(asked: &Item, build: &Build, pick: &Pick, window: &mut Window, cx: &mut App) {
+        let now = build(cx).items().find(|i| i.id == asked.id).cloned();
+        let changed = now.and_then(|i| {
+            let q = i.confirm.clone().filter(|_| i.confirm != asked.confirm)?;
+            Some((q, i))
+        });
+        let Some((question, item)) = changed else {
+            pick(asked.id, window, cx);
+            return;
+        };
+        let question = crate::tf!(
+            "刚刚有变化，请再看一次：{question}",
+            "This has just changed, please look again: {question}"
+        );
+        ask(question, &item, Some(Rc::clone(build)), pick, window, cx);
+    }
+
+    fn ask(
+        question: String,
+        item: &Item,
+        build: Option<Build>,
+        pick: &Pick,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let (asked, then) = (item.clone(), Rc::clone(pick));
+        let pick: Pick = Rc::new(move |id, window, cx| {
+            let Some(build) = build.clone() else {
+                then(id, window, cx);
+                return;
+            };
+            let (asked, then) = (asked.clone(), Rc::clone(&then));
+            // After this dialog has closed, or closing it would close the one that asks again.
+            window.defer(cx, move |window, cx| {
+                confirmed(&asked, &build, &then, window, cx);
+            });
+        });
+        let id = item.id;
         // The OK button repeats the entry ("停止 run"), so the person reads what they confirm.
         let ok = SharedString::from(
             item.confirm_button
@@ -248,7 +300,7 @@ mod attach {
                     cx.stop_propagation();
                     // Closes the menu if it is open (the key came through its focus).
                     window.dispatch_action(Box::new(Cancel), cx);
-                    choose(item, &keys_pick, window, cx);
+                    choose_from(&keys, item, &keys_pick, window, cx);
                 }
             })
             .context_menu(move |mut popup, _, cx| {
@@ -256,15 +308,15 @@ mod attach {
                     popup = match entry {
                         Entry::Separator => popup.separator(),
                         Entry::Item(item) => {
-                            let (shown, clicked, pick) =
-                                (item.clone(), item.clone(), Rc::clone(&pick));
+                            let (shown, clicked) = (item.clone(), item.clone());
+                            let (build, pick) = (Rc::clone(&build), Rc::clone(&pick));
                             let label = SharedString::from(item.label.clone());
                             popup.item(
                                 PopupMenuItem::element(move |_, cx| row(&shown, cx))
                                     .accessibility_label(label)
                                     .disabled(item.disabled)
                                     .on_click(move |_, window, cx| {
-                                        choose(&clicked, &pick, window, cx);
+                                        choose_from(&build, &clicked, &pick, window, cx);
                                     }),
                             )
                         }

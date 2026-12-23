@@ -238,6 +238,19 @@ pub fn subtree_live_runs<'a>(d: &'a Data, n: &Node) -> Vec<&'a Run> {
     runs
 }
 
+/// Whether a leader works on `n`, not a worker: a top-level task with subtasks. A worker started on
+/// it did the whole tree's work again by itself, beside the subtasks (exploratory test, 12/23).
+#[must_use]
+pub fn led(d: &Data, n: &Node) -> bool {
+    n.parent_id.is_none() && d.children(&n.id).next().is_some()
+}
+
+/// Whether some of its subtasks are still to be done.
+#[must_use]
+pub fn open_below(d: &Data, n: &Node) -> bool {
+    d.children(&n.id).any(|c| !closed(c))
+}
+
 fn closed(n: &Node) -> bool {
     matches!(n.intent.as_str(), "done" | "cancelled")
 }
@@ -286,6 +299,15 @@ pub fn entries(d: &Data, n: &Node) -> Vec<Entry> {
         .map(|item| Entry {
             item,
             disabled: match item {
+                Item::Start | Item::Rerun => {
+                    (n.parent_id.is_some() && open_below(d, n)).then_some(t!(
+                        "它由子任务来做：启动要跑的那个子任务",
+                        "Its subtasks do the work: start the one you want to run"
+                    ))
+                }
+                // It ran, and its verdict changed nothing.
+                Item::Verify => (n.intent == "cancelled")
+                    .then_some(t!("已取消：先重新打开", "Cancelled: reopen it first")),
                 Item::Eval => parent.then_some(t!(
                     "评测只对叶子任务：有子任务的任务组合太多",
                     "Eval is for leaf tasks only: a task with subtasks has too many combinations"

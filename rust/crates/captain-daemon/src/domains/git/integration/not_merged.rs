@@ -105,17 +105,13 @@ impl Integration {
     }
 
     fn stuck_cards(&self, task: Option<&str>) -> Result<Vec<Ask>, CaptainError> {
-        let mut open = self
-            .store
-            .query(|c| {
-                c.ask_list(&AskListParams {
-                    task_id: task.map(str::to_owned),
-                    state: Some(AskState::Open),
-                    limit: Some(200),
-                    ..AskListParams::default()
-                })
-            })?
-            .items;
+        let mut open = self.store.query(|c| {
+            c.ask_all(&AskListParams {
+                task_id: task.map(str::to_owned),
+                state: Some(AskState::Open),
+                ..AskListParams::default()
+            })
+        })?;
         open.retain(|a| a.kind == AskKind::Stuck && a.author == "system");
         Ok(open)
     }

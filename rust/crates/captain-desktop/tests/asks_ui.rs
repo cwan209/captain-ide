@@ -330,6 +330,26 @@ fn stopping_a_worker_that_did_not_hand_over_is_confirmed_and_closes_the_card(
     );
 }
 
+/// The box said "write your own answer": nothing told who reads the words (Mac mini 12/23).
+#[gpui_kit::test]
+fn the_box_on_a_card_nobody_runs_says_that_captain_reads_it(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    data.loose_asks = vec![Ask {
+        id: "a_s".into(),
+        task_id: Some("t_a".into()),
+        kind: "stuck".into(),
+        body: "Captain could not start \"加重试\": no such model. Fix it and change the task (or start it by hand); Captain tries again only then, or after a daemon restart.".into(),
+        state: "open".into(),
+        ..Ask::default()
+    }];
+    let app = open(cx, data);
+    app.window(cx, |_, _| ());
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("ask-a_s-send").label(), Some("告诉 Captain"));
+        assert_eq!(w.find("ask-a_s-input").label(), Some("告诉 Captain…"));
+    });
+}
+
 /// Luke 12/22: "Long and not formatted". The title is whole, the evidence waits for a click.
 #[gpui_kit::test]
 fn a_failed_check_reads_line_by_line_and_unfolds(cx: &mut TestAppContext) {

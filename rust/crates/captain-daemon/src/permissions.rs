@@ -574,7 +574,10 @@ mod tests {
             id_params(&spec.params, "", &mut ids);
             for id in ids.iter().filter(|i| !elsewhere.contains(&i.as_str())) {
                 let known = names(method, id.trim_start_matches('.')).is_some()
-                    || (method, id.as_str()) == ("watch.add", ".actions.runId");
+                    || (method, id.as_str()) == ("watch.add", ".actions.runId")
+                    // What the caller read. Only compared with the tree of `id`, which is checked;
+                    // a task that has left that tree must be a conflict, not a refusal.
+                    || (method == "plan.approve" && id.starts_with(".seen."));
                 assert!(
                     known,
                     "{method}{id} names something the scope check ignores"

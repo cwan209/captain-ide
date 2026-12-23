@@ -10,7 +10,8 @@ fn has_han(s: &str) -> bool {
 /// One refusal a line: the file that writes it (under `rust/crates`), the words it is known by,
 /// and a whole message.
 const WRITTEN: &str = r#"
-core:domains/runs/one_worker.rs | already has a worker running | t_1 already has a worker running (r_01a2)
+core:domains/runs/one_worker.rs | already has a | t_1 already has a worker running (r_01a2)
+core:domains/runs/one_worker.rs | already has a | t_1 already has a leader running (r_01a2)
 daemon:domains/runs/service/follow_up.rs | has ended and | run r_01a2 has ended and t_1 already has a worker running (r_01b3)
 core:domains/runs.rs | has ended; nothing to take over | run r_01a2 has ended; nothing to take over
 daemon:domains/runs/service/records.rs | has no live terminal | run r_01a2 has no live terminal
@@ -62,6 +63,8 @@ daemon:server/connection.rs | is too large to send | the answer to task.report i
 core:domains/tasks/commands.rs | is at version | task t_1 is at version 5, not 4
 core:domains/comments.rs | is archived | task t_1 is archived
 daemon:domains/git/worktrees/repos.rs | has no repository to run in | "x" (t_1) has no repository to run in: /x is not a git repository
+daemon:domains/git/worktrees/repos.rs | does not exist | "x" (t_1) has no repository to run in: /x does not exist
+daemon:domains/git/worktrees/repos.rs | the workspace | the workspace /x does not exist
 daemon:domains/git/worktrees/repos.rs | is not a git repository | workspace /x is not a git repository
 daemon:domains/git/worktrees/closed.rs | Captain may not read | Captain may not read /x
 daemon:domains/git/worktrees/repos.rs | is in Captain's home, not a repository | /x is in Captain's home, not a repository to work in

@@ -7,10 +7,11 @@ use captain_core::Task;
 use captain_protocol::{CaptainError, ErrorCode};
 use futures_util::StreamExt as _;
 
+use super::super::cmd::link_back;
 use super::super::land::has_no_origin;
 use super::super::repo_guard;
 use super::closed::check_open;
-use super::pin::check_registered;
+use super::pin::{check_registered, pin_repo};
 use super::scan::Scan;
 use super::{Repos, Worktrees, exists, same_path, validation};
 use crate::domains::proc;
@@ -142,6 +143,11 @@ impl Worktrees {
         match self.resolve_repo(repo.as_deref()).await {
             Ok(_) => Ok(()),
             Err(e) if e.code() == ErrorCode::Validation => {
+                if let Some(r) = &root
+                    && let Some(moved) = self.repo_moved(r)?
+                {
+                    return Err(moved);
+                }
                 let name = root.as_ref().map_or_else(
                     || format!("\"{title}\""),
                     |r| format!("\"{}\" ({})", r.title, r.id),
@@ -158,6 +164,24 @@ impl Worktrees {
             }
             Err(e) => Err(e),
         }
+    }
+
+    /// The tree has work in a repository that is not at its place: another `--repo` is refused then,
+    /// so that is no advice.
+    fn repo_moved(&self, root: &Task) -> Result<Option<CaptainError>, CaptainError> {
+        let all = self.store().query(|c| c.worktrees_in_subtree(&root.id))?;
+        let gone = all.iter().map(|w| Path::new(&w.repo));
+        Ok(gone.into_iter().find(|r| !r.exists()).map(|repo| {
+            let said = format!(
+                "\"{}\" has work in the repository {}, which is not there",
+                root.title,
+                repo.display()
+            );
+            CaptainError::new(ErrorCode::NotFound, said).with_hint(format!(
+                "if you moved it, a link at the old place is enough: {}",
+                link_back("<where it is now>", repo)
+            ))
+        }))
     }
 
     /// The workspace and the repositories in it, also in folders (system.repos).
@@ -237,6 +261,13 @@ impl Worktrees {
                     "`capi repos` lists the repositories; `capi repo create <name>` makes a new one",
                 ),
             );
+        }
+        // It is one, and git refuses it: made by a newer git, or owned by somebody else.
+        let why = top.stderr.trim();
+        if !why.is_empty() && pin_repo(&dir).is_ok() {
+            let said = format!("git refuses the repository {}: {why}", dir.display());
+            return Err(CaptainError::new(ErrorCode::Validation, said)
+                .with_hint("run `git status` there; once that works, try again"));
         }
         if repo.is_none() {
             return Err(validation(format!(

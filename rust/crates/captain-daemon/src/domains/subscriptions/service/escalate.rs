@@ -2,7 +2,6 @@
 
 use std::collections::HashSet;
 
-use captain_core::domains::tasks::HistoryParams;
 use captain_core::{AskListParams, Run, RunState};
 use captain_protocol::{CaptainError, ErrorCode};
 
@@ -128,40 +127,20 @@ impl Subscriptions {
         {
             return Ok(true);
         }
-        let asks = self
-            .store
-            .query(|c| {
-                c.ask_list(&AskListParams {
-                    task_id: Some(h.task_id.clone()),
-                    limit: Some(200),
-                    ..AskListParams::default()
-                })
-            })?
-            .items;
+        let asks = self.store.query(|c| {
+            c.ask_all(&AskListParams {
+                task_id: Some(h.task_id.clone()),
+                ..AskListParams::default()
+            })
+        })?;
         if asks.iter().any(|a| {
             a.created_at.as_str() > since && a.run_id.as_deref().is_some_and(|r| ids.contains(r))
         }) {
             return Ok(true);
         }
-        let mut cursor: Option<String> = None;
-        loop {
-            let p = HistoryParams {
-                id: h.task_id.clone(),
-                limit: Some(500),
-                cursor: cursor.take(),
-            };
-            let page = self.store.query(|c| c.task_history(&p))?;
-            if page
-                .items
-                .iter()
-                .any(|e| e.ts.as_str() > since && actors.contains(&e.actor))
-            {
-                return Ok(true);
-            }
-            match page.next_cursor {
-                None => return Ok(false),
-                Some(c) => cursor = Some(c),
-            }
-        }
+        let past = self.store.query(|c| c.task_past(&h.task_id))?;
+        Ok(past
+            .iter()
+            .any(|e| e.ts.as_str() > since && actors.contains(&e.actor)))
     }
 }

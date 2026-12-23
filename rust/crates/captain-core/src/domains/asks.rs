@@ -458,6 +458,30 @@ impl Core {
 
     /// Newest first; the cursor is the last id of the previous page.
     pub fn ask_list(&self, p: &AskListParams) -> Result<AskPage> {
+        let limit = p.limit.unwrap_or(50);
+        let mut rows = self.select_listed(p, Some(limit.saturating_add(1)))?;
+        let n = usize::try_from(limit).unwrap_or(0).min(rows.len());
+        let more = rows.len() > n;
+        rows.truncate(n);
+        let next_cursor = if more {
+            rows.last().map(|a| a.id.clone())
+        } else {
+            None
+        };
+        Ok(AskPage {
+            items: rows,
+            next_cursor,
+        })
+    }
+
+    /// Every ask that matches, newest first; `limit` does not count. For the daemon's own questions
+    /// ("is there a card about this?"): a task's permission requests are asks too, and a page of
+    /// the newest leaves out the one it looks for.
+    pub fn ask_all(&self, p: &AskListParams) -> Result<Vec<Ask>> {
+        self.select_listed(p, None)
+    }
+
+    fn select_listed(&self, p: &AskListParams, limit: Option<i64>) -> Result<Vec<Ask>> {
         let mut where_: Vec<String> = Vec::new();
         let mut args: Vec<String> = Vec::new();
         let mut add = |cond: &str, v: String| {
@@ -479,27 +503,14 @@ impl Core {
             }
             add("id <", c.clone());
         }
-        let limit = p.limit.unwrap_or(50);
         let sql = format!(
-            "{}{} ORDER BY id DESC LIMIT {}",
+            "{}{} ORDER BY id DESC{}",
             if where_.is_empty() { "" } else { "WHERE " },
             where_.join(" AND "),
-            limit.saturating_add(1)
+            limit.map_or_else(String::new, |n| format!(" LIMIT {n}"))
         );
         let params: Vec<&dyn ToSql> = args.iter().map(|a| a as &dyn ToSql).collect();
-        let mut rows = select_asks(&self.conn, &sql, &params)?;
-        let n = usize::try_from(limit).unwrap_or(0).min(rows.len());
-        let more = rows.len() > n;
-        rows.truncate(n);
-        let next_cursor = if more {
-            rows.last().map(|a| a.id.clone())
-        } else {
-            None
-        };
-        Ok(AskPage {
-            items: rows,
-            next_cursor,
-        })
+        select_asks(&self.conn, &sql, &params)
     }
 
     /// Open asks grouped by top-level tree (design §2): trees in the order the task list shows

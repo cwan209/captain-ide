@@ -49,6 +49,12 @@ fn picking_an_existing_blocker_removes_the_dependency() {
     assert_eq!(add.params, json!({"blockerId": "t_3", "blockedId": "t_2"}));
     d.deps.push(dep("t_3", "t_2"));
     assert_eq!(chosen(&d, &n, Pick::Dep, &t).method, "task.removeDep");
+    let says = |pick| {
+        let all = choices(&d, &n, pick);
+        all.iter().filter(|c| c.text().contains("已经在等")).count()
+    };
+    assert_eq!(says(Pick::Dep), 1, "the list says which one that is");
+    assert_eq!(says(Pick::Move), 0);
     let mv = chosen(&d, &n, Pick::Move, &t);
     assert_eq!(
         mv.params,

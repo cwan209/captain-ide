@@ -452,18 +452,13 @@ impl Verify {
     /// Needs you next to the new result (`t` in the TUI re-verifies straight from that ask).
     fn supersede_fail_asks(&self, task_id: &str) -> Result<(), CaptainError> {
         let open = self.store.query(|c| {
-            c.ask_list(&AskListParams {
+            c.ask_all(&AskListParams {
                 task_id: Some(task_id.to_owned()),
                 state: Some(AskState::Open),
-                limit: Some(200),
                 ..AskListParams::default()
             })
         })?;
-        for ask in open
-            .items
-            .into_iter()
-            .filter(|a| a.kind == AskKind::VerifyFail)
-        {
+        for ask in open.into_iter().filter(|a| a.kind == AskKind::VerifyFail) {
             let p = DismissParams {
                 id: ask.id,
                 reason: Some("verified again".into()),
