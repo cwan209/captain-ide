@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use captain_adapters::{AgentEvent, ApprovalDecision, Approvals};
 use captain_core::domains::asks::ALLOWED_FOR_TASK;
 use captain_core::{Ask, AskKind, AskState, Run, UpdateRunParams};
-use captain_protocol::CaptainError;
+use captain_protocol::{AskReason, CaptainError};
 use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -103,7 +103,11 @@ impl Runs {
                 detail: detail.clone(),
             });
         }
-        self.ask(&run.id, run.task_id.clone(), ask_kind, detail, request_id);
+        if kind == NeedsUser::MessageNotDelivered {
+            self.card(run, ask_kind, AskReason::NotDelivered, detail, Vec::new());
+        } else {
+            self.ask(&run.id, run.task_id.clone(), ask_kind, detail, request_id);
+        }
     }
 
     // ---- approvals ---------------------------------------------------------------------------
