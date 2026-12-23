@@ -1,0 +1,260 @@
+//! The files a task made ([`super::files`]), at the top of its detail: a click opens one the way
+//! the person would look at it, and Finder is one more click away.
+
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use captain_client::{CallOptions, Env};
+use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Context, Entity, SharedString, Task, TestSupportExt as _, Window,
+    div,
+};
+
+use super::editor::Dir;
+use super::files::{self, File, SHOWN};
+use crate::store::Store;
+use crate::store::model::unix_seconds;
+use crate::ui::open_path;
+use crate::ui::parts;
+use crate::ui::paths::Made;
+use crate::ui::tone::Tone;
+use crate::views::sidebar::menu::Say;
+use crate::{t, tf};
+
+pub struct FilesPanel {
+    store: Entity<Store>,
+    task: String,
+    files: Vec<File>,
+    all: bool,
+    /// The task and run news the files were read at.
+    read_at: Option<u64>,
+    /// The read under way; news meanwhile starts one more after it.
+    reading: Option<Task<()>>,
+    say: Option<Say>,
+}
+
+impl std::fmt::Debug for FilesPanel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FilesPanel")
+            .field("task", &self.task)
+            .field("files", &self.files.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl FilesPanel {
+    #[must_use]
+    pub fn new(store: Entity<Store>, say: Option<Say>) -> Self {
+        Self {
+            store,
+            task: String::new(),
+            files: Vec::new(),
+            all: false,
+            read_at: None,
+            reading: None,
+            say,
+        }
+    }
+
+    /// Shows `task`'s files, read again whenever a task or run changed: nothing says that a file
+    /// was written, but the agent that wrote it goes on to do something.
+    pub fn follow(&mut self, task: &str, cx: &mut Context<Self>) {
+        if self.task != task {
+            task.clone_into(&mut self.task);
+            self.files.clear();
+            self.all = false;
+            self.read_at = None;
+            self.reading = None;
+            cx.notify();
+        }
+        let data = self.store.read(cx).data();
+        let news = data.news("task") + data.news("run");
+        if self.reading.is_some() || self.read_at == Some(news) {
+            return;
+        }
+        self.read_at = Some(news);
+        let root = data.node(data.root_of(task));
+        // A task in a repository has its changes on the code tab.
+        let Some(root) = root.filter(|n| n.no_repo) else {
+            return;
+        };
+        let started = root.created_at.as_deref().and_then(unix_seconds);
+        let (tree, dir) = (files::tree_call(task), files::dir_call(task));
+        let store = self.store.read(cx);
+        let opts = CallOptions::default();
+        let tree = store.call(tree.method, &tree.params, &opts, cx);
+        let dir = store.call(dir.method, &dir.params, &opts, cx);
+        self.reading = Some(cx.spawn(async move |this, cx| {
+            // No folder before the task first runs: that is no files, not an error.
+            let (tree, dir) = (tree.await, dir.await);
+            let found = match (tree, dir.map(serde_json::from_value::<Dir>)) {
+                (Ok(tree), Ok(Ok(dir))) => {
+                    cx.background_spawn(async move {
+                        let dir = PathBuf::from(dir.path);
+                        let since = started.filter(|_| !in_captain_home(&dir));
+                        files::read(&dir, files::names(&tree), since)
+                    })
+                    .await
+                }
+                _ => Vec::new(),
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.reading = None;
+                if this.files != found {
+                    this.files = found;
+                    cx.notify();
+                }
+                let task = this.task.clone();
+                this.follow(&task, cx);
+            });
+        }));
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty()
+    }
+
+    fn made(&self, f: &File) -> Made {
+        Made {
+            path: f.path.clone(),
+            task_id: self.task.clone(),
+        }
+    }
+
+    fn row(&self, i: usize, f: &File, now: i64, cx: &mut Context<Self>) -> AnyElement {
+        let name = f.name().0.to_owned();
+        let made = self.made(f);
+        let this = cx.entity();
+        let act = |reveal: bool| {
+            let (made, this) = (made.clone(), this.clone());
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                this.update(cx, |this, cx| this.open(&made, reveal, cx));
+            }
+        };
+        let name = div()
+            .id(SharedString::from(format!("task-file-{i}")))
+            .test_support()
+            .aria_label(SharedString::from(f.path.clone()))
+            .min_w_0()
+            .truncate()
+            .text_sm()
+            .text_color(Tone::Text.hsla(cx))
+            .cursor_pointer()
+            .hover(gpui_kit::Styled::underline)
+            .tooltip(parts::whole(f.path.clone()))
+            .on_click(act(false))
+            .child(name);
+        let note = div()
+            .min_w_0()
+            .truncate()
+            .text_xs()
+            .text_color(Tone::Muted.hsla(cx))
+            .child(f.note(now));
+        let finder = SharedString::from(format!("task-file-finder-{i}"));
+        if i > 0 {
+            return h_flex()
+                .gap_2()
+                .px_2()
+                .child(name.flex_shrink_0().max_w(gpui_kit::relative(0.6)))
+                .child(note.flex_1())
+                .child(
+                    parts::quiet(finder, "Finder")
+                        .xsmall()
+                        .tooltip(t!("在 Finder 里显示", "Show in Finder"))
+                        .on_click(act(true)),
+                )
+                .into_any_element();
+        }
+        // The first is most likely the one the person came for: it says what a click does.
+        v_flex()
+            .gap_1()
+            .px_2()
+            .py_1p5()
+            .rounded_md()
+            .bg(Tone::Surface.hsla(cx).opacity(0.6))
+            .child(name.font_weight(gpui_kit::FontWeight::SEMIBOLD))
+            .child(note)
+            .child(
+                h_flex()
+                    .gap_1()
+                    .flex_wrap()
+                    .child(
+                        parts::primary("task-file-open", t!("打开", "Open"))
+                            .xsmall()
+                            .on_click(act(false)),
+                    )
+                    .child(
+                        parts::secondary(finder, t!("在 Finder 里显示", "Show in Finder"), cx)
+                            .xsmall()
+                            .on_click(act(true)),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn open(&mut self, made: &Made, reveal: bool, cx: &mut Context<Self>) {
+        let done = if reveal {
+            open_path::reveal_made(made, cx)
+        } else {
+            open_path::open_made(made, cx)
+        };
+        let say = self.say.clone();
+        cx.spawn(async move |_, cx| {
+            if let (Some((text, tone)), Some(say)) = (done.await, say) {
+                cx.update(|cx| say(text, tone == Tone::NeedsYou, cx));
+            }
+        })
+        .detach();
+    }
+}
+
+/// Captain makes a folder for a task without a repository, unless the person named one of theirs.
+fn in_captain_home(dir: &std::path::Path) -> bool {
+    let home = Env::from_process().captain_home();
+    let real = |p: &std::path::Path| p.canonicalize().unwrap_or_else(|_| p.to_owned());
+    real(dir).starts_with(real(&home))
+}
+
+impl Render for FilesPanel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let col = v_flex().id("task-files").gap_1p5();
+        if self.files.is_empty() {
+            return col;
+        }
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|d| i64::try_from(d.as_secs()).ok())
+            .unwrap_or_default();
+        let shown = if self.all { self.files.len() } else { SHOWN };
+        let left = self.files.len().saturating_sub(shown);
+        let rows: Vec<_> = self
+            .files
+            .iter()
+            .take(shown)
+            .enumerate()
+            .map(|(i, f)| self.row(i, f, now, cx))
+            .collect();
+        col.child(
+            div()
+                .text_xs()
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .text_color(Tone::Muted.hsla(cx))
+                .child(t!("做出来的文件", "Files it made")),
+        )
+        .children(rows)
+        .when(left > 0, |c| {
+            c.child(
+                parts::quiet("task-files-more", tf!("还有 {left} 个", "{left} more"))
+                    .xsmall()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.all = true;
+                        cx.notify();
+                    })),
+            )
+        })
+    }
+}

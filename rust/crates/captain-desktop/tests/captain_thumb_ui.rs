@@ -119,7 +119,7 @@ fn captain_marks_the_persons_message(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn what_captain_read_stays_marked_after_the_answer(cx: &mut TestAppContext) {
+fn the_eyes_go_once_captain_answers_in_words(cx: &mut TestAppContext) {
     let app = support::open(cx, support::sample());
     let mut rows = vec![row("t_1", "user_text", "有几个任务？")];
     history(cx, &app, &rows, 1, "working");
@@ -128,8 +128,33 @@ fn what_captain_read_stays_marked_after_the_answer(cx: &mut TestAppContext) {
     let marked = place(cx);
     rows.push(row("t_1", "assistant_text", "三个。"));
     history(cx, &app, &rows, 2, "done");
-    assert!(has(&app, "captain-seen-0", cx));
+    assert!(!has(&app, "captain-seen-0", cx));
     assert_eq!(place(cx).size, marked.size);
+}
+
+#[gpui_kit::test]
+fn eyes_that_are_the_whole_reply_stay(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    let mut rows = vec![row("t_1", "user_text", "我下午不在")];
+    history(cx, &app, &rows, 1, "working");
+    rows.push(row("t_1", "assistant_text", "👀"));
+    history(cx, &app, &rows, 2, "done");
+    assert!(has(&app, "captain-seen-0", cx));
+    assert!(!has(&app, "captain-msg-1", cx));
+}
+
+#[gpui_kit::test]
+fn a_message_cut_off_by_a_restart_keeps_its_eyes(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    let mut rows = vec![
+        row("t_1", "user_text", "查一下磁盘"),
+        row("t_1", "tool_call", "df -h"),
+    ];
+    history(cx, &app, &rows, 1, "done");
+    assert!(has(&app, "captain-seen-0", cx));
+    rows.push(row("t_1", "assistant_text", "还剩 50 GB。"));
+    history(cx, &app, &rows, 2, "done");
+    assert!(!has(&app, "captain-seen-0", cx));
 }
 
 #[gpui_kit::test]
@@ -140,7 +165,7 @@ fn a_captain_that_does_nothing_has_seen_nothing(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_message_sent_during_an_answer_is_marked_once_captain_rested(cx: &mut TestAppContext) {
+fn a_message_taken_into_the_answer_before_it_loses_its_eyes(cx: &mut TestAppContext) {
     let app = support::open(cx, support::sample());
     let old = "2026-12-01T00:00:00Z";
     let mut rows = vec![
@@ -149,13 +174,13 @@ fn a_message_sent_during_an_answer_is_marked_once_captain_rested(cx: &mut TestAp
         row_at(old, "t_1", "assistant_text", "都在这里。"),
     ];
     history(cx, &app, &rows, 1, "working");
-    assert!(has(&app, "captain-seen-0", cx));
+    assert!(!has(&app, "captain-seen-0", cx) && has(&app, "captain-seen-1", cx));
     history(cx, &app, &rows, 2, "done");
-    assert!(has(&app, "captain-seen-1", cx));
+    assert!(!has(&app, "captain-seen-1", cx));
     std::thread::sleep(std::time::Duration::from_millis(1100));
     rows.push(row("t_3", "user_text", "谁在跑？"));
     history(cx, &app, &rows, 3, "working");
-    assert!(has(&app, "captain-seen-1", cx));
+    assert!(!has(&app, "captain-seen-1", cx));
     assert!(has(&app, "captain-seen-3", cx));
 }
 
@@ -213,7 +238,7 @@ fn a_message_is_done_once_its_task_is(cx: &mut TestAppContext) {
     };
     task("todo", cx);
     history(cx, &app, &rows, 1, "done");
-    assert!(has(&app, "captain-seen-0", cx) && !has(&app, "captain-done-0", cx));
+    assert!(!has(&app, "captain-seen-0", cx) && !has(&app, "captain-done-0", cx));
     task("done", cx);
     assert!(has(&app, "captain-done-0", cx) && !has(&app, "captain-seen-0", cx));
     // Opened again: not done any more.

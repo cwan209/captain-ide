@@ -1,7 +1,7 @@
 // #105: a PR attaches to its task by its head branch (captain/<task>) or because the task's agent
 // opened it, and not because the agent mentioned it; then the task's agents hear about it, the person's global "my PRs" ask does not
 // duplicate it, merged moves the task to verify, and news for an ended run resumes it.
-import type { Ask, Run, Task } from '@captain/protocol';
+import type { Ask, ResultOf, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
 import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
@@ -20,6 +20,12 @@ async function until(what: string, fn: () => Promise<boolean>, ms = 20_000): Pro
 
 const notes = async (w: World, id: string) =>
   (await w.capJson<{ items: { text: string }[] }>`task history ${id}`).items.map((i) => i.text);
+/** The one PR of a task as its page shows it. */
+const taskPr = async (w: World, id: string) => {
+  const { items } = await w.capJson<ResultOf<'task.prs'>>`task prs ${id}`;
+  expect(items).toHaveLength(1);
+  return items[0];
+};
 const openAsks = async (w: World) =>
   (await w.capJson<{ items: Ask[] }>`ask list --state open`).items.filter(
     (a) => a.kind === 'event',
@@ -65,6 +71,10 @@ describe.skipIf(!realDaemonAvailable())('PR auto-attach', { timeout: 90_000 }, (
     await until('the worker to hear CI failed', async () =>
       Promise.resolve(inputs(w, run.id).some((t) => t.includes('CI failed'))),
     );
+    const failing = await taskPr(w, task.id);
+    expect(failing?.status?.checks).toBe('FAILURE');
+    expect(failing?.doing).toMatchObject({ about: 'ci', runId: run.id });
+    expect(['told', 'working']).toContain(failing?.doing.state);
     // The task handles it; the person's global "my PRs" subscription stays quiet about it.
     expect((await openAsks(w)).filter((a) => a.body.includes('CI failed'))).toEqual([]);
 
@@ -76,6 +86,11 @@ describe.skipIf(!realDaemonAvailable())('PR auto-attach', { timeout: 90_000 }, (
         (await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent === 'done',
       ),
     );
+    // GitHub no longer lists it among the open ones; the task still says it merged.
+    gh.set([]);
+    await w.capJson`source poll gh-mine`;
+    await w.capJson`source poll gh-mine`;
+    expect((await taskPr(w, task.id))?.status?.state).toBe('MERGED');
     const report = await checkInvariants(w);
     expect(report.violations).toEqual([]);
   });

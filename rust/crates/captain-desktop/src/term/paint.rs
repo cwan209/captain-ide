@@ -20,6 +20,7 @@ use super::boxes;
 use super::cells::{self, Run};
 use super::pane::Shared;
 
+/// At the app's normal text size, where a rem is 16 px.
 const FONT_SIZE: f32 = 13.0;
 /// An ended screen's text shrinks to fit down to this; below it nobody could read it.
 const MIN_FONT_SIZE: f32 = 8.0;
@@ -62,13 +63,18 @@ fn cell_size(font_size: f32, window: &Window) -> Size<Pixels> {
     size(w, px(h))
 }
 
-/// The largest text size, within limits, at which `drawn` cells fit in `room`.
-fn fitting(drawn: (u16, u16), cell: Size<Pixels>, room: Size<Pixels>) -> f32 {
+/// The person's text size, in half points as [`fitting`]'s.
+fn full_size(window: &Window) -> f32 {
+    (FONT_SIZE * f32::from(window.rem_size()) / 16. * 2.).round() / 2.
+}
+
+/// The largest text size up to `full` (whose cells are `cell`) at which `drawn` cells fit in `room`.
+fn fitting(drawn: (u16, u16), full: f32, cell: Size<Pixels>, room: Size<Pixels>) -> f32 {
     let wide = f32::from(room.width) / (f32::from(cell.width) * f32::from(drawn.0));
     let high = f32::from(room.height) / (f32::from(cell.height) * f32::from(drawn.1));
     // Half points: the glyph cache keeps few sizes while a pane is dragged.
-    let size = (FONT_SIZE * wide.min(high) * 2.0).floor() / 2.0;
-    size.clamp(MIN_FONT_SIZE, FONT_SIZE)
+    let size = (full * wide.min(high) * 2.0).floor() / 2.0;
+    size.clamp(MIN_FONT_SIZE, full)
 }
 
 /// Smaller than this, the pane is still being laid out: no attach, no resize.
@@ -90,11 +96,12 @@ pub fn prepaint(
     _cx: &mut App,
 ) -> Prepared {
     let started = Instant::now();
-    let mut cell = cell_size(FONT_SIZE, window);
-    let mut font_size = FONT_SIZE;
+    let full = full_size(window);
+    let mut cell = cell_size(full, window);
+    let mut font_size = full;
     let mut sh = shared.borrow_mut();
     if let Some(drawn) = sh.drawn {
-        font_size = fitting(drawn, cell, bounds.size);
+        font_size = fitting(drawn, full, cell, bounds.size);
         cell = cell_size(font_size, window);
     }
     sh.origin = bounds.origin;
@@ -392,7 +399,7 @@ pub fn paint(prep: &Prepared, bounds: Bounds<Pixels>, window: &mut Window, cx: &
         let tag = format!("[{}/{}]", frame.scrolled.0, frame.scrolled.1);
         let line = window.text_system().shape_line(
             tag.clone().into(),
-            px(FONT_SIZE),
+            px(prep.font_size),
             &[TextRun {
                 len: tag.len(),
                 font: font(FAMILY),

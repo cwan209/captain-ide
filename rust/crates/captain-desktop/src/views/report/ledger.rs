@@ -169,6 +169,11 @@ impl Open {
         self.keys.contains(key) || (by_default && !self.shut.contains(key))
     }
 
+    pub fn open(&mut self, key: &str) {
+        self.shut.remove(key);
+        self.keys.insert(key.to_owned());
+    }
+
     pub fn toggle(&mut self, key: &str, by_default: bool) {
         if self.is_open(key, by_default) {
             self.keys.remove(key);

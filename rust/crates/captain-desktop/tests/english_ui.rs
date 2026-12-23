@@ -16,7 +16,7 @@ fn frame_home_and_sidebar_speak_english(cx: &mut TestAppContext) {
     let app = support::open(cx, support::sample());
     app.window(cx, |w, _| {
         assert_eq!(w.find("needs-you").label(), Some("Needs you 1"));
-        assert_eq!(w.find("home-needs-you").label(), Some("Needs you · 1"));
+        assert_eq!(w.find("tray").label(), Some("Needs you · 1"));
         assert_eq!(w.find("captain-input").label(), Some("Talk to Captain"));
     });
     app.go(
@@ -49,16 +49,18 @@ fn needs_you_cards_speak_english(cx: &mut TestAppContext) {
     let app = support::open(cx, support::sample());
     app.go(cx, Route::NeedsYou);
     app.window(cx, |w, _| {
-        assert_eq!(
-            w.find("ask-a_1-current").label(),
-            Some("Keys act on this card")
-        );
+        assert_eq!(w.find("ask-a_1-0").label(), Some("Allow"));
     });
     let mut d = support::sample();
     d.loose_asks.clear();
     app.set_data(cx, d);
     app.window(cx, |w, _| {
-        assert_eq!(w.find("asks-empty").label(), Some("Nothing needs you"));
+        assert_eq!(w.find("needs-you").label(), Some("Nothing needs you"));
+        assert!(
+            w.find("asks-empty")
+                .label()
+                .is_some_and(|l| l.starts_with("Nothing"))
+        );
     });
     set_for_this_thread(None);
 }

@@ -10,7 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, BorderStyle, Bounds, Entity, FontWeight, Hsla, IntoElement, MouseMoveEvent,
     Pixels, SharedString, TestSupportExt as _, Window, canvas, div, point, px, quad, relative,
-    size,
+    rems, size,
 };
 
 use super::costs::Part;
@@ -26,7 +26,8 @@ use crate::{t, tf};
 
 const BAR_H: f32 = 18.0;
 const THIN_H: f32 = 2.0;
-const VALUE_W: f32 = 84.0;
+/// In rems, so that it grows with the text.
+const VALUE_W: f32 = 5.25;
 const STEPS: usize = 5;
 
 /// The view the bars come from, the one they go to, and how far they are.
@@ -173,8 +174,8 @@ fn facts(run: &Run) -> String {
 fn name_col() -> gpui_kit::Div {
     h_flex()
         .w(relative(0.28))
-        .min_w(px(140.0))
-        .max_w(px(260.0))
+        .min_w(rems(8.75))
+        .max_w(rems(16.25))
         .flex_none()
 }
 
@@ -215,7 +216,7 @@ fn step(i: usize, s: &Step, longest: u64, cx: &App) -> impl IntoElement {
         })
         .child(
             muted(format!("{} · {}", dur(s.ms), s.cost), cx)
-                .w(px(VALUE_W + 20.0))
+                .w(rems(VALUE_W + 1.25))
                 .text_right(),
         )
 }
@@ -365,7 +366,7 @@ pub fn row(
         )
         .child(
             div()
-                .w(px(VALUE_W))
+                .w(rems(VALUE_W))
                 .flex_none()
                 .text_right()
                 .text_sm()

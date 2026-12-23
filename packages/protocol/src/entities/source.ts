@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import { ActorSchema, TimestampSchema } from '../common.ts';
-import { SourceIdSchema, SubscriptionIdSchema, TaskIdSchema, RunIdSchema } from '../ids.ts';
+import {
+  AskIdSchema,
+  RunIdSchema,
+  SourceIdSchema,
+  SubscriptionIdSchema,
+  TaskIdSchema,
+} from '../ids.ts';
 
 /**
  * External event sources (§14). A source is polled for a full snapshot; the generic layer compares
@@ -126,3 +132,46 @@ export const PrStatusSchema = z.object({
   headSha: z.string(),
 });
 export type PrStatus = z.infer<typeof PrStatusSchema>;
+
+/** What a PR needs someone for. `approved` needs only the merge. */
+export const PrNeedSchema = z.enum(['ci', 'conflict', 'review', 'comment', 'approved']);
+
+/**
+ * What Captain is doing about a PR (`task.prs`):
+ * `working`: the run told about `about` is in a turn; `told`: it was told and is not;
+ * `you`: there is an open card about it; `nobody`: it needs something and no one is on it;
+ * `watching`: nothing to do, and a source follows it; `none`: it has ended, or no source follows it.
+ */
+export const PrDoingSchema = z.object({
+  state: z.enum(['none', 'watching', 'told', 'working', 'you', 'nobody']),
+  about: PrNeedSchema.nullable(),
+  runId: RunIdSchema.nullable(),
+  askId: AskIdSchema.nullable(),
+});
+
+/** A PR of a task or of one under it. */
+export const TaskPrSchema = z.object({
+  taskId: TaskIdSchema,
+  url: z.string(),
+  /** `owner/repo#12`; null when it is not on GitHub. */
+  key: z.string().nullable(),
+  /** Untrusted: written on GitHub. null while no source has seen the PR. */
+  title: z.string().nullable(),
+  status: PrStatusSchema.nullable(),
+  polledAt: TimestampSchema.nullable(),
+  /** `error`/`backoff`: polls are failing and the rest is as of `polledAt`. */
+  sourceState: SourceStateSchema.nullable(),
+  sourceError: z.string().nullable(),
+  doing: PrDoingSchema,
+});
+
+/** Finished work that got no PR, while the card about it is open. */
+export const FailedPrSchema = z.object({
+  taskId: TaskIdSchema,
+  askId: AskIdSchema,
+  /** `push`: the branch did not reach origin; `open`: it did, but gh opened no PR. */
+  step: z.enum(['push', 'open']),
+  branch: z.string(),
+  /** What git or gh said. */
+  reason: z.string(),
+});

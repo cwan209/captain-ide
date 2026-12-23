@@ -1,9 +1,10 @@
-//! Headless UI test of the 报告 tab: `task.report` read through a fake store and drawn as the
-//! ledger (takeaway, task/run table with foldable steps) and lanes.
+//! Headless UI test of the 报告 tab: `task.report` read through a fake store and drawn as
+//! one list: a row per run with foldable steps, seen as a timeline, by length or by cost.
 #![cfg(any(target_os = "macos", captain_desktop_linux))]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use captain_desktop::store::{Store, model::Data};
+use captain_desktop::views::report::list::{Mode, View};
 use captain_desktop::views::report::page::ReportTab;
 use gpui_kit::{
     AppContext as _, Context, TestAppContext, base::Root, px, size, test::TestWindowExt as _,
@@ -21,11 +22,12 @@ fn report() -> serde_json::Value {
         "segments": [
           {"kind": "llm", "start": "2026-12-19T07:40:00.000Z", "end": "2026-12-19T07:41:00.000Z", "ms": 60_000, "label": "→ Read"},
           {"kind": "tool", "start": "2026-12-19T07:41:00.000Z", "end": "2026-12-19T07:42:00.000Z", "ms": 60_000, "label": "pnpm test", "tool": "Bash", "ok": false}]}],
-      "hints": []})
+      "hints": [{"rule": "repeated_command", "severity": "warn", "message": "pnpm test 跑了 6 次",
+                 "taskId": "t_a", "savingMs": 60_000}]})
 }
 
 #[gpui_kit::test]
-fn draws_a_lane_per_run_with_hoverable_stretches(cx: &mut TestAppContext) {
+fn draws_a_row_per_run_in_three_views(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let store = cx.new(|_| {
         let mut s = Store::fake(Data::default());
@@ -48,45 +50,63 @@ fn draws_a_lane_per_run_with_hoverable_stretches(cx: &mut TestAppContext) {
     let tab = tab.expect("built");
     cx.update(|cx| tab.update(cx, |t, cx| t.open("t_a", cx)));
     cx.run_until_parked();
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
+    let step = |cx: &mut TestAppContext,
+                f: &mut dyn FnMut(&mut gpui_kit::Window, &mut gpui_kit::App)| {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            f(window, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    let label = |window: &gpui_kit::Window, id: &'static str| {
+        window.find(id).label().unwrap_or_default().to_owned()
+    };
+    step(cx, &mut |window, cx| {
         assert_eq!(
-            window.find("lane-0").label(),
-            Some("暗色模式 执行 · sonnet 已结束")
+            label(window, "report-takeaway"),
+            "用了 2m00s，花了 $0.20\n干活的 2m00s 里，50% 是模型在想，50% 是在跑命令。"
         );
+        assert_eq!(label(window, "row-r_1"), "暗色模式 执行 2m00s");
         assert_eq!(
-            window.find("bar-0-1").label(),
-            Some("🔧 脚本·工具 · 1m00s · Bash pnpm test · ✗ 这一步失败了")
+            label(window, "report-total"),
+            "模型在想 1m00s · 50%，在跑命令 1m00s · 50%"
         );
-    })
-    .unwrap();
-    cx.update_window(window.into(), |_, window, cx| {
-        assert_eq!(
-            window.find("report-takeaway").label(),
-            Some("用了 2m00s，花了 $0.20\n干活的 2m00s 里，50% 是模型在想，50% 是在跑命令。")
-        );
-        // The root is open, its run is not: no steps yet.
-        assert_eq!(
-            window.find("row-t:t_a").label(),
-            Some("暗色模式 1 个运行 2m00s $0.20 1 失败")
-        );
+        assert!(label(window, "report-tip").ends_with("指着一段看它在干什么"));
         assert!(window.try_find("steps-r_1").is_none());
-        window.click("row-r:r_1", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
+        // Pointing at the bars names the stretch there: the middle is where the test run begins.
+        window.hover("bars-0", cx);
+    });
+    step(cx, &mut |window, cx| {
+        let tip = label(window, "report-tip");
+        assert!(
+            tip.contains("在跑命令：Bash pnpm test · 1m00s · 失败了"),
+            "{tip}"
+        );
+        window.click("row-r_1", cx);
+    });
+    step(cx, &mut |window, cx| {
         assert!(window.try_find("steps-r_1").is_some());
-        window.click("row-t:t_a", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("row-r:r_1").is_none());
-    })
-    .unwrap();
+        window.click("row-r_1", cx);
+    });
+    // The hint's button opens the run it is about.
+    step(cx, &mut |window, cx| window.click("hint-go-0", cx));
+    step(cx, &mut |window, cx| {
+        assert!(window.try_find("steps-r_1").is_some());
+        // The same row in money, once the third view is picked.
+        cx.update_entity(&tab, |t, cx| {
+            t.show(
+                Mode {
+                    view: View::Cost,
+                    idle: false,
+                },
+                cx,
+            );
+        });
+    });
+    step(cx, &mut |window, _| {
+        assert_eq!(label(window, "row-r_1"), "暗色模式 执行 $0.20");
+    });
     cx.update(|cx| assert_eq!(store.read(cx).fake_calls().len(), 1));
 }
 

@@ -31,6 +31,11 @@ impl TaskTab {
         Self::Trial,
     ];
 
+    /// The tabs a page has, in the order its bar shows them.
+    pub fn shown(main: bool) -> impl Iterator<Item = Self> {
+        Self::ALL.into_iter().filter(move |t| t.on(main) == *t)
+    }
+
     /// The tab itself where the page has it: only a main task's has the tree.
     #[must_use]
     pub fn on(self, main: bool) -> Self {
