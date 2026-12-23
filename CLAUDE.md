@@ -1,6 +1,7 @@
 # Working in this repo
 
-Design: `docs/TECH_DESIGN.md` (architecture, data model, protocol). UI mockups: `design/`.
+Architecture: `docs/ARCHITECTURE.md` (read first). `docs/TECH_DESIGN.md` is the design history that `§x.y` in
+code comments points to; where they differ, the code and ARCHITECTURE.md win. UI mockups: `design/`.
 
 ## Layout
 
