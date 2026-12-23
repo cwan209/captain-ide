@@ -90,14 +90,22 @@ captain_install() {
   # Absolute: the shim and launchd use it from other directories.
   home=$(cd "$home" && pwd)
   chmod 700 "$home"
-  # What an install that was killed left behind: about 30 MB each.
-  for left in "$home"/.install.*; do
-    [ ! -d "$left" ] || kill -0 "${left##*.}" 2>/dev/null || rm -rf "$left"
-  done
+  # One install at a time. A link, because making it and writing our number into it is one step.
+  lock="$home/.install.lock"
+  if ! ln -s "$$" "$lock" 2>/dev/null; then
+    pid=$(readlink "$lock" || true)
+    # A number is used again: only a shell can be another install.
+    case "$(ps -p "${pid:-0}" -o comm= 2>/dev/null)" in
+      *sh) die "another install into $home is running (process $pid); wait for it, then run this again" ;;
+    esac
+    rm -f "$lock"
+    ln -s "$$" "$lock" 2>/dev/null || die "another install into $home has just started; wait for it"
+  fi
+  trap 'rm -rf "$home"/.install.*' EXIT INT TERM
+  # Also what an install that was killed left behind, about 30 MB each.
+  rm -rf "$home"/.install.[0-9]*
   work="$home/.install.$$"
-  rm -rf "$work"
   mkdir -p "$work"
-  trap 'rm -rf "$work"' EXIT INT TERM
 
   # Tests only: a throwaway key. Never set this for a real install.
   if [ "${CAPTAIN_INSTALL_TEST:-}" = 1 ]; then
@@ -280,7 +288,8 @@ captain_install() {
   fi
   mv "$1" "$dest"
   switch_to "$dest"
-  rm -rf "$dest".*
+  # A build is named by its hash; with a dot it is a copy left by this or by a killed install.
+  rm -rf "$home/daemon"/*.*
   cur="$home/daemon/current"
 
   bindir="$HOME/.local/bin"
