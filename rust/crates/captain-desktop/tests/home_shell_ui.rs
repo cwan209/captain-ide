@@ -228,7 +228,7 @@ fn quitting_asks_once_while_a_program_runs(cx: &mut TestAppContext) {
     assert_eq!(LEFT.load(SeqCst), 1, "it waits for the answer");
     app.window(cx, |w, cx| w.click("cancel", cx));
     app.window(cx, |w, _| {
-        assert!(w.try_find("ok").is_none(), "one question, not two")
+        assert!(w.try_find("ok").is_none(), "one question, not two");
     });
     assert_eq!(LEFT.load(SeqCst), 1);
     quit(cx);
