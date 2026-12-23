@@ -13,9 +13,12 @@ use captain_desktop::app::nav;
 use captain_desktop::app::routes::Route;
 use captain_desktop::ui::open_path::OpenWith;
 use captain_desktop::ui::tone::Tone;
+use captain_desktop::views::reader::page::ReaderPage;
 use gpui_kit::base::test_support::texts;
+use gpui_kit::component::Root;
+use gpui_kit::prelude::*;
 use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
-use gpui_kit::{MouseButton, TestAppContext, point, px};
+use gpui_kit::{App, Context, MouseButton, ScrollDelta, TestAppContext, Window, point, px, size};
 
 fn open(cx: &mut TestAppContext, file: &Path) -> support::TestApp {
     let app = support::open(cx, support::sample());
@@ -108,6 +111,9 @@ fn the_editor_button_opens_this_file(cx: &mut TestAppContext) {
     app.window(cx, |w, _| {
         assert_eq!(w.find("reader-opened").label(), Some("ok"));
     });
+    cx.executor().advance_clock(Duration::from_secs(9));
+    cx.run_until_parked();
+    app.window(cx, |w, _| assert!(w.try_find("reader-opened").is_none()));
 }
 
 /// Clicks the link that is all of its paragraph.
@@ -163,4 +169,101 @@ fn a_link_opens_another_file_at_its_line_and_back_returns(cx: &mut TestAppContex
     app.window(cx, |w, cx| w.press(nav::KEYS[1], cx));
     assert_eq!(app.route(cx), reader(&a));
     assert!(shows(&app, "other", cx));
+}
+
+/// How far below the top of the text the words show; draws a few frames first, as a jump takes them.
+fn below_top(app: &support::TestApp, words: &str, cx: &mut TestAppContext) -> Option<f32> {
+    for _ in 0..6 {
+        app.window(cx, |_, _| ());
+    }
+    app.window(cx, |w, _| {
+        let top = w.find("reader-text").bounds().top();
+        let all = texts(w);
+        let line = all.iter().find(|t| t.visible() && t.text() == words)?;
+        Some(f32::from(line.bounds().top() - top))
+    })
+}
+
+#[gpui_kit::test]
+fn a_jump_puts_its_line_at_the_top(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.md");
+    let many = "words\n\n".repeat(200);
+    let text = format!("[down](#part)\n\n{many}## Part\n\n{many}deep\n\n{many}");
+    std::fs::write(&file, &text).unwrap();
+    let app = open(cx, &file);
+    click_link(&app, "down", cx);
+    let at = below_top(&app, "Part", cx).expect("the heading shows");
+    assert!((0. ..80.).contains(&at), "{at}");
+
+    let line = text.lines().position(|l| l == "deep").unwrap() + 1;
+    let path = file.to_str().unwrap().to_owned();
+    let line = u32::try_from(line).ok();
+    app.go(cx, Route::Reader { path, line });
+    let at = below_top(&app, "deep", cx).expect("the line shows");
+    assert!((0. ..80.).contains(&at), "{at}");
+
+    // Changed above, in the middle of the text: the page does not go back to its start.
+    std::fs::write(&file, text.replace("## Part", "new\n\n## Part")).unwrap();
+    look_again(cx);
+    assert!(below_top(&app, "deep", cx).is_some());
+}
+
+#[gpui_kit::test]
+fn the_source_stays_where_it_is_when_the_file_grows(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.md");
+    let text = "words\n\n".repeat(300);
+    std::fs::write(&file, &text).unwrap();
+    let _app = open(cx, &file);
+    // The page in a window of its own, to ask it where it is.
+    let mut page = None;
+    let h = cx.open_window(
+        size(px(900.), px(700.)),
+        |window, cx: &mut Context<Root>| {
+            let view = cx.new(|cx| ReaderPage::new(file.clone(), None, cx));
+            page = Some(view.clone());
+            Root::new(view, window, cx)
+        },
+    );
+    let page = page.unwrap();
+    cx.run_until_parked();
+    let with = |cx: &mut TestAppContext, f: &dyn Fn(&mut Window, &mut App)| {
+        cx.update_window(h.into(), |_, w, cx| {
+            w.render_frame(cx);
+            f(w, cx);
+            w.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    with(cx, &|w, cx| support::click_label(w, "源码", cx));
+    with(cx, &|w, cx| {
+        let by = ScrollDelta::Pixels(point(px(0.), px(-900.)));
+        w.scroll("reader-source", by, cx);
+    });
+    let place = |cx: &mut TestAppContext| page.read_with(cx, ReaderPage::source_scroll);
+    let before = place(cx).expect("the source is shown");
+    assert!(before > 800., "{before}");
+    std::fs::write(&file, format!("{text}more\n")).unwrap();
+    look_again(cx);
+    with(cx, &|_, _| ());
+    assert_eq!(place(cx), Some(before));
+}
+
+#[gpui_kit::test]
+fn a_word_about_an_opened_file_goes_away(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.md");
+    std::fs::write(&file, "[code](a.rs)\n").unwrap();
+    std::fs::write(dir.path().join("a.rs"), "x").unwrap();
+    let app = open(cx, &file);
+    cx.update(|cx| {
+        cx.set_global(OpenWith(Arc::new(|_| ("ok".into(), Tone::Muted))));
+    });
+    click_link(&app, "code", cx);
+    app.window(cx, |w, _| assert!(w.try_find("reader-notice").is_some()));
+    cx.executor().advance_clock(Duration::from_secs(9));
+    cx.run_until_parked();
+    app.window(cx, |w, _| assert!(w.try_find("reader-notice").is_none()));
 }

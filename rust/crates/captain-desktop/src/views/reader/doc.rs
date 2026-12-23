@@ -4,25 +4,35 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use gpui_kit::base::MarkdownExtensions;
-use gpui_kit::base::text::{TextView, TextViewState, TextViewStyle, editor_host::RenderContext};
+use gpui_kit::base::text::{
+    CaretAffinity, TextView, TextViewState, TextViewStyle, editor_host::RenderContext,
+};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Entity, ImageCacheError, ImageSource, Pixels, Resource, ScrollEvent, SharedString,
-    SharedUri, StyleRefinement, Subscription, Task, TestSupportExt as _, Window, div, px,
+    App, Entity, ImageCacheError, ImageSource, ListOffset, Resource, ScrollEvent, SharedString,
+    SharedUri, StyleRefinement, Subscription, Task, TestSupportExt as _, Window, div, px, rems,
 };
 
 use super::file::picture;
 use super::text::{Prepared, prepare};
-use crate::tf;
 use crate::ui::diagram::with_diagrams;
 use crate::ui::tone::Tone;
 use crate::ui::{open_path, parts, paths};
+use crate::{t, tf};
 
-/// Longer lines are hard to read; a wide window leaves the rest empty.
-const WIDEST: f32 = 820.;
+/// Longer lines are hard to read; a wide window leaves the rest empty. In rems, so larger text gets
+/// as many words on a line.
+const WIDEST: f32 = 51.25;
+/// Kept above a line or heading that was jumped to.
+const ABOVE: f32 = 16.;
+/// How many frames a jump may take: the rows on the way are measured first.
+const JUMP_FRAMES: u8 = 60;
+/// How long the word that a link opened stays; one that says why it did not stays longer.
+pub(super) const NOTICE_FOR: Duration = Duration::from_secs(8);
 const MARGIN: f32 = 32.;
 
 #[allow(missing_debug_implementations)] // holds entities
@@ -34,13 +44,35 @@ pub struct Doc {
     pictures: Pictures,
     /// A line of the source to go to once the text is laid out.
     line: Option<u32>,
+    /// Where in the text a jump goes, until it is there, and the frames left for it.
+    jump: Option<Jump>,
+    /// Where the person was when a changed text came. The list starts over with a new number of
+    /// blocks, so it goes back there one frame later.
+    keep: Option<Keep>,
+    /// No text has been laid out yet: a long one takes seconds to parse.
+    loading: Option<Subscription>,
     /// Why the link clicked last did not open, or where it opened.
     notice: Option<(SharedString, Tone)>,
-    /// Replaced, and so dropped, by a newer text.
     /// Waits for a long text to be parsed.
     parsed: Option<Subscription>,
+    /// Replaced, and so dropped, by a newer text.
     #[allow(dead_code)] // held, not read
     preparing: Task<()>,
+}
+
+#[derive(Clone, Copy)]
+struct Jump {
+    /// In the source of the text.
+    at: usize,
+    frames_left: u8,
+    /// It was on screen a frame ago, so `reveal_range` has done its part.
+    seen: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Keep {
+    Parsing(ListOffset),
+    LaidOut(ListOffset),
 }
 
 /// Addresses looked up once: the text asks on every frame.
@@ -48,12 +80,23 @@ type Pictures = Arc<Mutex<HashMap<SharedUri, Option<PathBuf>>>>;
 
 impl Doc {
     pub fn new(source: String, base: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
+        let text = cx.new(|cx| TextViewState::markdown("", cx).hit_testable(true));
+        let loading = cx.observe(&text, |this, text, cx| {
+            let text = text.read(cx);
+            if !text.is_parsing() && !text.rendered_text().source().is_empty() {
+                this.loading = None;
+                cx.notify();
+            }
+        });
         let mut this = Self {
-            text: cx.new(|cx| TextViewState::markdown("", cx)),
+            text,
             headings: HashMap::new(),
             base,
             pictures: Pictures::default(),
             line: None,
+            jump: None,
+            keep: None,
+            loading: (!source.is_empty()).then_some(loading),
             notice: None,
             parsed: None,
             preparing: Task::ready(()),
@@ -70,6 +113,8 @@ impl Doc {
             let _ = this.update(cx, |this, cx| {
                 this.headings = headings;
                 this.pictures = Pictures::default();
+                let place = this.text.read(cx).list_state().logical_scroll_top();
+                this.keep = this.loading.is_none().then_some(Keep::Parsing(place));
                 this.text.update(cx, |s, cx| s.set_text(&text, cx));
                 this.go_to_line(cx);
                 cx.notify();
@@ -101,7 +146,7 @@ impl Doc {
                 "只能打开网页和文件，这个不行：{url}",
                 "Only web pages and files open, not {url}"
             );
-            self.notice = Some((why.into(), Tone::NeedsYou));
+            self.say(why, Tone::NeedsYou, cx);
             return;
         };
         let opened = open_path::open(target, self.base.clone().into_iter().collect(), cx);
@@ -110,8 +155,7 @@ impl Doc {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
-                this.notice = Some((text.into(), tone));
-                cx.notify();
+                this.say(text, tone, cx);
             });
         })
         .detach();
@@ -127,7 +171,7 @@ impl Doc {
                 "这个文件里没有「{name}」",
                 "No section \"{name}\" in this file"
             );
-            self.notice = Some((why.into(), Tone::NeedsYou));
+            self.say(why, Tone::NeedsYou, cx);
         }
     }
 
@@ -160,17 +204,86 @@ impl Doc {
     }
 
     /// Scrolls to the line of the text that starts at `at`; past an empty one, to the next words.
-    fn reveal(&self, at: usize, cx: &mut Context<Self>) -> bool {
-        self.text.update(cx, |s, cx| {
+    fn reveal(&mut self, at: usize, cx: &mut Context<Self>) -> bool {
+        let to = self.text.update(cx, |s, cx| {
             let text = s.rendered_text();
-            let Some(rest) = text.source().get(at..) else {
-                return false;
-            };
+            let rest = text.source().get(at..)?;
             let at = at + rest.len() - rest.trim_start().len();
             let line = rest.trim_start().lines().next().map_or(0, str::len);
-            text.range_for_source(at..at + line)
-                .is_some_and(|r| s.reveal_range(r, cx).is_ok())
+            let range = text.range_for_source(at..at + line)?;
+            s.reveal_range(range, cx).is_ok().then_some(at)
+        });
+        self.jump = to.map(|at| Jump {
+            at,
+            frames_left: JUMP_FRAMES,
+            seen: false,
+        });
+        cx.notify();
+        to.is_some()
+    }
+
+    /// `reveal_range` stops as soon as the line shows, at the bottom edge when it comes from above,
+    /// with what belongs to it out of sight. Moves it to the top once it has been painted.
+    fn finish_jump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(jump) = self.jump else {
+            return;
+        };
+        let text = self.text.read(cx);
+        let list = text.list_state();
+        let view = list.viewport_bounds();
+        let line = text
+            .bounds_for_source_offset(jump.at, CaretAffinity::Downstream)
+            // A caret has no width, so it intersects nothing.
+            .filter(|l| l.top() < view.bottom() && l.bottom() > view.top());
+        if let Some(line) = line.filter(|_| jump.seen) {
+            list.scroll_by(line.top() - view.top() - px(ABOVE));
+            self.jump = None;
+            return;
+        }
+        self.jump = jump.frames_left.checked_sub(1).map(|frames_left| Jump {
+            frames_left,
+            seen: line.is_some(),
+            ..jump
+        });
+        cx.on_next_frame(window, |_, _, cx| cx.notify());
+    }
+
+    fn keep_place(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.text.read(cx);
+        match self.keep {
+            Some(Keep::Parsing(place)) if !text.is_parsing() => {
+                self.keep = Some(Keep::LaidOut(place));
+                cx.on_next_frame(window, |_, _, cx| cx.notify());
+            }
+            Some(Keep::LaidOut(place)) => {
+                self.keep = None;
+                let list = text.list_state();
+                if place.item_ix < list.item_count() && self.jump.is_none() {
+                    list.scroll_to(place);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Says how a link went; that it opened somewhere is news for a moment only.
+    fn say(&mut self, text: String, tone: Tone, cx: &mut Context<Self>) {
+        let text = SharedString::from(text);
+        self.notice = Some((text.clone(), tone));
+        cx.notify();
+        if tone != Tone::Muted {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(NOTICE_FOR).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.notice.as_ref().is_some_and(|(t, _)| *t == text) {
+                    this.notice = None;
+                    cx.notify();
+                }
+            });
         })
+        .detach();
     }
 
     /// Pictures come from files on this Mac only. The view asks nobody else once it has this.
@@ -202,7 +315,9 @@ fn style(cx: &App) -> TextViewStyle {
 }
 
 impl Render for Doc {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.keep_place(window, cx);
+        self.finish_jump(window, cx);
         let this = cx.entity().downgrade();
         let text = TextView::new(&self.text)
             .style(style(cx))
@@ -237,6 +352,17 @@ impl Render for Doc {
                     .w_full()
                     .flex()
                     .justify_center()
+                    .relative()
+                    .children(self.loading.is_some().then(|| {
+                        div()
+                            .id("reader-loading")
+                            .test_support()
+                            .absolute()
+                            .inset_0()
+                            .p_6()
+                            .text_color(Tone::Muted.hsla(cx))
+                            .child(t!("读取中…", "Loading…"))
+                    }))
                     // Beside the column too, where the pointer often rests in a wide window.
                     .on_scroll(cx.listener(|this, ev: &ScrollEvent, window, cx| {
                         let list = this.text.read(cx).list_state().clone();
@@ -249,7 +375,7 @@ impl Render for Doc {
                         div()
                             .h_full()
                             .w_full()
-                            .max_w(Pixels::from(WIDEST))
+                            .max_w(rems(WIDEST))
                             .child(text.px(px(MARGIN)).pt_2()),
                     ),
             )
