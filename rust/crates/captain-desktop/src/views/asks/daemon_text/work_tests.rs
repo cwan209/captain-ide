@@ -78,6 +78,16 @@ fn the_cards_read_well() {
             "disk full",
             Next::OpenTask,
         ),
+        // Checked, then moved out of the tree that would have delivered it.
+        (
+            ask(
+                "event",
+                None,
+                "Task t_1 \"Add login\" passed verification. Its commits are only on the branch captain/t_1, not in main.",
+            ),
+            "captain/t_1",
+            Next::Offer,
+        ),
         (
             ask(
                 "event",
@@ -312,4 +322,13 @@ fn nobody_is_told_to_wait_for_a_cancelled_task() {
         text.contains("已取消的任务") && !text.contains("再试一次"),
         "{text}"
     );
+}
+
+#[test]
+fn checked_work_is_not_said_to_have_failed_its_check() {
+    let body = |mark: &str| {
+        let b = format!("Task t_1 \"x\"{mark}{OFFER}captain/t_1, not in main.");
+        said(&ask("event", None, &b)).unwrap().text
+    };
+    assert_ne!(body(PASSED), body(UNVERIFIED));
 }

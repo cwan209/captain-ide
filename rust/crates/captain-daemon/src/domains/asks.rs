@@ -116,6 +116,15 @@ impl Asks {
     pub fn create(&self, call: &Call, p: CreateParams) -> Result<Ask, CaptainError> {
         let run_task = call.caller.run.as_ref().and_then(|r| r.task_id.clone());
         let task_id = p.task_id.or(run_task);
+        // Archiving a task closes its cards; a new one would wait where nobody looks.
+        if let Some(t) = &task_id
+            && self.store.query(|c| c.task_row(t))?.archived_at.is_some()
+        {
+            return Err(
+                CaptainError::new(ErrorCode::Conflict, format!("task {t} is archived"))
+                    .with_hint("restore it first"),
+            );
+        }
         let route_to = match p.route_to {
             Some(r) => self.reachable(&call.caller, task_id.as_deref(), r)?,
             None => self.default_route(&call.caller, task_id.as_deref())?,

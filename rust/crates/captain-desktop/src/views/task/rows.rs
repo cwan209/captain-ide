@@ -2,9 +2,20 @@
 //! Luke 12/21) and the title bar over its terminal.
 
 use super::menu::is_live;
-use crate::store::model::{Data, Node, usd};
+use crate::store::model::{Data, Dep, Node, usd};
 use crate::views::status::{Status, done_of};
 use crate::{t, tf};
+
+/// The task `x` holds back still waits: neither end is over. A dependency stays after its first
+/// task is done, and a task at work read as still waiting for it.
+#[must_use]
+pub fn still_waits(d: &Data, x: &Dep) -> bool {
+    let over = |id: &str| {
+        d.node(id)
+            .is_some_and(|n| matches!(n.intent.as_str(), "done" | "cancelled"))
+    };
+    !over(&x.blocker_id) && !over(&x.blocked_id)
+}
 
 /// The muted bits after a task's title in the sidebar: `⇠1` (waits on one task), `2/5` (of its
 /// own subtasks done) and, `with_cost`, its cost; each only when there is something to say. The cost
@@ -12,7 +23,11 @@ use crate::{t, tf};
 #[must_use]
 pub fn meta(d: &Data, n: &Node, with_cost: bool) -> Vec<String> {
     let mut out = Vec::new();
-    let waits = d.deps.iter().filter(|x| x.blocked_id == n.id).count();
+    let waits = d
+        .deps
+        .iter()
+        .filter(|x| x.blocked_id == n.id && still_waits(d, x))
+        .count();
     if waits > 0 {
         out.push(format!("⇠{waits}"));
     }

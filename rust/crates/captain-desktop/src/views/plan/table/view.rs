@@ -92,6 +92,8 @@ pub enum TableEvent {
     Talk(String, Point<Pixels>),
     /// The person wants the form with this task's brief, done-when lines, model and effort.
     Form(String),
+    /// The cell that had the keyboard is gone, and nothing else has it.
+    Left,
 }
 
 pub struct TaskTable {
@@ -143,6 +145,7 @@ impl TaskTable {
             cx.subscribe_in(&editor, window, |t, input, ev: &InputEvent, window, cx| {
                 if sends(ev, input, window, cx) {
                     t.commit(window, cx);
+                    t.leave(window, cx);
                 }
             }),
             cx.observe(&editor, |t, _, cx| t.keep_cell(cx)),
@@ -334,10 +337,19 @@ impl TaskTable {
         true
     }
 
-    fn cancel(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    /// A cell closed by a key takes the keyboard with it: ⌘↵ did nothing then (12/23). One closed
+    /// by a click elsewhere has lost it already.
+    fn leave(&self, window: &Window, cx: &mut Context<Self>) {
+        if self.editing.is_none() && self.editor.read(cx).focus_handle(cx).is_focused(window) {
+            cx.emit(TableEvent::Left);
+        }
+    }
+
+    fn cancel(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if ev.keystroke.key == "escape" && self.editing.is_some() {
             cx.stop_propagation();
             self.editing = None;
+            self.leave(window, cx);
             self.keep_cell(cx);
             cx.notify();
         }

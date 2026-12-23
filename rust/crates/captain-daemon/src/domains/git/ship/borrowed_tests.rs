@@ -72,6 +72,28 @@ async fn work_of_an_unfinished_tree_is_not_landed_by_another() {
 }
 
 #[tokio::test]
+async fn a_pr_is_not_named_after_the_work_it_started_from() {
+    let s = Setup::new();
+    let old = create(&s.st, json!({"title": "old"}));
+    let w = s.wt.ensure(&old.id).await.unwrap();
+    commit_file(Path::new(&w.path), "old.txt", "x\n");
+    let new = create(&s.st, json!({"title": "new"}));
+    let w = s.wt.ensure(&new.id).await.unwrap();
+    sh_git(
+        Path::new(&w.path),
+        &["merge", "-q", "--ff-only", &format!("captain/{}", old.id)],
+    );
+    commit_file(Path::new(&w.path), "new.txt", "x\n");
+    let subjects = async |t: &Task| {
+        let branch = format!("captain/{}", t.id);
+        let commits = s.ship.commits(t, &s.ws, &branch, "main").await.unwrap();
+        commits.into_iter().map(|c| c.subject).collect::<Vec<_>>()
+    };
+    assert_eq!(subjects(&new).await, ["edit new.txt"]);
+    assert_eq!(subjects(&old).await, ["edit old.txt"]);
+}
+
+#[tokio::test]
 async fn a_subtask_that_was_merged_here_and_then_moved_away_holds_nothing_back() {
     let s = Setup::new();
     let (old, _, _) = second_moved_to_a_new_tree(&s).await;

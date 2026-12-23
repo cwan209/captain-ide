@@ -2776,7 +2776,7 @@ main ──●──────────────────────
   只用来给 leader 和最后的验证看整体，不推送。两个子任务冲突时问 leader 谁先谁后，不自动把父分支合进去，否则别的子任务会混进它的 PR。
   下层 PR 合并后（看到 `pr.merged` 时，或上层子任务完成时），daemon 把默认分支合进上层分支并把 PR 改成对默认分支。合并以两个分支分开的那个提交为基准，
   所以 squash 合并也不会让下层的改动重新出现；从不改写已推送的提交，真有冲突就问 leader。
-- 顶层分支对 main 的 PR 由 leader 用 `gh pr create` 开（leader 锁死后仍放行）。`config.json` 里 `git.integration: "direct"` 退回 #58 的行为。
+- 顶层分支对 main 的 PR 由 leader 用 `gh pr create` 开（leader 锁死后仍放行）。`config.json` 里 `git.integration: "direct"` 等于给之后开工的每棵树打开 `prPerSubtask`（2026-12-23 改；`pullRequest: "off"` 时不生效）。
 
 **数据**
 
@@ -2827,6 +2827,9 @@ CREATE TABLE task_commits (       -- 哪些提交属于哪个任务
 
 默认用集成分支（已定）：父任务的整体 diff 是精确的，而且大任务做完时恰好产生一个能整体 review 的 PR。代价是多一层分支、
 子任务 PR 不直接进 `main`。`direct` 模式只作为个别仓库的配置项保留。
+
+> 2026-12-23：Rust 版的 `direct` 不再是另一种分支模式，而是“每个子任务一个 PR”（`prPerSubtask`）的默认值，
+> 任务树第一次建 worktree 时定下，之后改设置不影响它。原来的做法把做完的子任务留在本地分支，没有 PR 也没有提示。
 
 ### 19.4 和其他部分怎么接
 

@@ -157,6 +157,12 @@ fn questions_and_requests_but_not_reports() {
         "Which one? I asked earlier.\n\nAll done now."
     ));
     assert!(!asks_the_person("新建并批准了两个子任务"));
+    let address = "`GET /bookings?status=cancelled` 会列出已取消的预订。目前没有需要你处理的事。";
+    assert!(!asks_the_person(address));
+    assert!(!asks_the_person(&address.replace('`', "")));
+    assert!(!asks_the_person("It now reads `a ? b : c`."));
+    assert!(asks_the_person("Which one, `a` or `b`?"));
+    assert!(asks_the_person("用 `/list?all=1` 还是 `/all`?"));
     assert!(!asks_the_person("交给你决定的事已经转交"));
     assert!(!asks_the_person("不需要你处理"));
     assert!(!asks_the_person("在需要你决定时转交给你"));

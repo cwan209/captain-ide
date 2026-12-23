@@ -1,6 +1,6 @@
 //! How a terminal shows what time was spent on.
 
-use super::{Kind, Tone};
+use super::{Kind, Lang, Tone};
 
 /// Every icon is two cells wide in every terminal, so the columns after it line up.
 pub(super) fn icon(k: Kind) -> &'static str {
@@ -14,14 +14,14 @@ pub(super) fn icon(k: Kind) -> &'static str {
     }
 }
 
-pub(super) fn name(k: Kind) -> &'static str {
+pub(super) fn name(k: Kind, lang: Lang) -> &'static str {
     match k {
         Kind::Llm => "LLM",
-        Kind::Tool => "脚本·工具",
-        Kind::Subagent => "子 agent",
-        Kind::WaitPerson => "等人",
+        Kind::Tool => lang.t("脚本·工具", "scripts and tools"),
+        Kind::Subagent => lang.t("子 agent", "subagents"),
+        Kind::WaitPerson => lang.t("等人", "waiting for you"),
         Kind::Captain => "Captain",
-        Kind::Idle => "空闲",
+        Kind::Idle => lang.t("空闲", "idle"),
     }
 }
 

@@ -4,11 +4,11 @@ use unicode_width::UnicodeWidthStr as _;
 
 use super::kind::{icon, tone};
 use super::{
-    COST_W, Kind, RLine, Report, Run, TIME_W, TOK_W, Tone, WIDE, cut, dur, epoch_ms, left,
+    COST_W, Kind, Lang, RLine, Report, Run, TIME_W, TOK_W, Tone, WIDE, cut, dur, epoch_ms, left,
     mini_bar, money, p, rel, right, tokens,
 };
 
-pub(super) fn runs(out: &mut Vec<RLine>, r: &Report, cols: usize) {
+pub(super) fn runs(out: &mut Vec<RLine>, r: &Report, lang: Lang, cols: usize) {
     let mut placed = std::collections::HashSet::new();
     for t in &r.tasks {
         let mine: Vec<&Run> = r
@@ -22,7 +22,7 @@ pub(super) fn runs(out: &mut Vec<RLine>, r: &Report, cols: usize) {
         out.push(vec![p(cut(&format!("── {}", t.title), cols), Tone::Head)]);
         for x in mine {
             placed.insert(x.run_id.as_str());
-            run(out, x, cols);
+            run(out, x, lang, cols);
         }
     }
     let rest: Vec<&Run> = r
@@ -31,20 +31,20 @@ pub(super) fn runs(out: &mut Vec<RLine>, r: &Report, cols: usize) {
         .filter(|x| !placed.contains(x.run_id.as_str()))
         .collect();
     if !rest.is_empty() {
-        out.push(vec![p("── 其他运行", Tone::Head)]);
+        out.push(vec![p(lang.t("── 其他运行", "── Other runs"), Tone::Head)]);
         for x in rest {
-            run(out, x, cols);
+            run(out, x, lang, cols);
         }
     }
 }
 
-fn run(out: &mut Vec<RLine>, x: &Run, cols: usize) {
+fn run(out: &mut Vec<RLine>, x: &Run, lang: Lang, cols: usize) {
     const BAR_W: usize = 8;
     let t = &x.totals;
     let mut facts = vec![
         x.role.clone(),
         x.model.clone(),
-        state_name(&x.state).to_owned(),
+        state_name(&x.state, lang).to_owned(),
         dur(t.agent_ms()),
     ];
     let tk = tokens(&t.tokens);
@@ -53,7 +53,10 @@ fn run(out: &mut Vec<RLine>, x: &Run, cols: usize) {
     }
     facts.push(money(t.cost_usd, t.cost_is_estimate));
     if x.source == "events" {
-        facts.push("只有 Captain 的记录".into());
+        facts.push(
+            lang.t("只有 Captain 的记录", "only Captain's records")
+                .into(),
+        );
     }
     let id = short(&x.run_id);
     let room = cols.saturating_sub(2 + id.width());
@@ -72,7 +75,7 @@ fn run(out: &mut Vec<RLine>, x: &Run, cols: usize) {
     for s in &x.segments {
         let kind = Kind::parse(&s.kind);
         let (icon, tone) = kind.map_or(("❔", Tone::Plain), |k| (icon(k), tone(k)));
-        let mut label = local_label(&s.label);
+        let mut label = local_label(&s.label, lang);
         if let Some(tool) = &s.tool
             && !label.starts_with(tool.as_str())
         {
@@ -117,21 +120,26 @@ fn run(out: &mut Vec<RLine>, x: &Run, cols: usize) {
         ]);
     }
     if x.segments.is_empty() {
-        out.push(vec![p("  （没有分段记录）", Tone::Dim)]);
-    }
-    if x.segments_merged > 0 {
         out.push(vec![p(
-            cut(
-                &format!("  …另有 {} 个短片段并进了相邻的段", x.segments_merged),
-                cols,
-            ),
+            lang.t("  （没有分段记录）", "  (no timeline was recorded)"),
             Tone::Dim,
         )]);
+    }
+    if x.segments_merged > 0 {
+        let n = x.segments_merged;
+        let said = match lang {
+            Lang::Zh => format!("  …另有 {n} 个短片段并进了相邻的段"),
+            Lang::En => format!("  …{n} short pieces are counted in the ones beside them"),
+        };
+        out.push(vec![p(cut(&said, cols), Tone::Dim)]);
     }
 }
 
 /// The session-log parser labels in English; the few fixed forms read better in the UI's words.
-pub(super) fn local_label(label: &str) -> String {
+pub(super) fn local_label(label: &str, lang: Lang) -> String {
+    if lang == Lang::En {
+        return label.to_owned();
+    }
     if label == "waiting for input" {
         return "等输入".into();
     }
@@ -150,7 +158,15 @@ pub(super) fn local_label(label: &str) -> String {
     label.to_owned()
 }
 
-fn state_name(s: &str) -> &str {
+fn state_name(s: &str, lang: Lang) -> &str {
+    if lang == Lang::En {
+        return match s {
+            "waiting_permission" => "waiting for permission",
+            "exited" => "ended",
+            "killed" => "stopped",
+            other => other,
+        };
+    }
     match s {
         "queued" => "排队中",
         "starting" => "启动中",

@@ -16,6 +16,7 @@ use std::process::Command;
 use captain_protocol::{CaptainError, ErrorCode};
 
 use super::Env;
+use super::foreground::daemon_pid;
 use super::launchd::{label_for, plist_path};
 use super::layout::{
     CLI_NAME, InstallLayout, PLATFORM_FILE, REPO, VERSION_FILE, asset_name, install_layout,
@@ -468,28 +469,34 @@ fn update_in(
         shown(new_version.as_deref(), &new_hash)
     ));
 
+    // Re-register launchd only where it is registered now; otherwise just switch the files.
+    let launchd = d.macos && plist_path(d.env, &label_for(&layout.home)).exists();
+    let by_hand = (!launchd).then(|| daemon_pid(&layout.home)).flatten();
+
     let live = (d.live_runs)();
     if live > 0 && !opts.force {
         return Err(CaptainError::new(
             ErrorCode::Conflict,
-            format!("{live} run(s) are live; updating restarts the daemon and interrupts them"),
+            format!("{live} run(s) are live; the restart of the daemon that an update needs interrupts them"),
         )
         .with_hint(
             "wait until they finish, or repeat with --force (they are resumed after the restart)",
         ));
     }
     if d.dry_run {
-        (d.say)(&format!(
-            "dry run: would install {new_hash} and restart the daemon"
-        ));
+        (d.say)(&match by_hand {
+            _ if launchd => format!("dry run: would install {new_hash} and restart the daemon"),
+            Some(pid) => format!(
+                "dry run: would install {new_hash}; the daemon (pid {pid}) is yours to restart after that"
+            ),
+            None => format!("dry run: would install {new_hash}"),
+        });
         return Ok(Outcome::DryRun {
             from: installed.hash.clone(),
             to: new_hash,
         });
     }
 
-    // Re-register launchd only where it is registered now; otherwise just switch the files.
-    let launchd = d.macos && plist_path(d.env, &label_for(&layout.home)).exists();
     let mut cmd = Command::new("sh");
     cmd.arg(&script).arg("--from").arg(&tarball);
     if !launchd {
@@ -527,6 +534,12 @@ fn update_in(
         "updated to {new_hash}; the previous build stays in {} for a rollback",
         installed.dir.display()
     ));
+    if let Some(pid) = by_hand {
+        (d.say)(&format!(
+            "the daemon (pid {pid}) still runs the previous build: {CLI_NAME} daemon stop, then start \
+             it again the way you did, e.g. {CLI_NAME} daemon run"
+        ));
+    }
     Ok(Outcome::Updated {
         from: installed.hash.clone(),
         to: new_hash,

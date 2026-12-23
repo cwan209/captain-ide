@@ -12,7 +12,6 @@ use super::{
     not_found, parse_name_status, parse_numstat,
 };
 use crate::domains::code::paths::inside;
-use crate::domains::git::worktrees::IntegrationMode;
 use crate::domains::git::{git, git_ok, git_ok_untrimmed};
 
 impl Code {
@@ -97,7 +96,6 @@ impl Code {
         path: Option<&str>,
         max: usize,
     ) -> Result<CodeDiff, CaptainError> {
-        let direct = self.worktrees.mode() == IntegrationMode::Direct;
         let own = self.store.query(|c| c.worktree_for_task(task_id))?;
         let mut whole: Option<Computed> = None;
         if let Some(own) = &own {
@@ -106,7 +104,7 @@ impl Code {
                 // Merged into its own parent: the branch now sits on the parent's, so a
                 // fork-point diff is empty. Its merge commit holds the whole subtree's work, as
                 // for a merged leaf.
-                (None, Some(head)) if !direct && !self.branch_moved_on(repo, own, head).await? => {
+                (None, Some(head)) if !self.branch_moved_on(repo, own, head).await? => {
                     Some(self.merged_files(repo, own, head).await?)
                 }
                 _ => None,
@@ -170,7 +168,7 @@ impl Code {
         let children = if path.is_some() { &[][..] } else { children };
         for child in children {
             let task = self.store.query(|c| c.task_row(&child.task_id))?;
-            if let (Some(sha), false) = (&child.merged_sha, direct) {
+            if let Some(sha) = &child.merged_sha {
                 let (from, to, _) = self.merged_range(repo, child, sha).await?;
                 let mut args: Vec<&str> = DIFF.to_vec();
                 args.extend(["--name-only", "-z", &from, &to]);
@@ -221,12 +219,7 @@ impl Code {
             .filter(|(_, ids)| ids.len() > 1)
             .map(|(path, task_ids)| Overlap { path, task_ids })
             .collect();
-        let note = if direct {
-            Some(
-                "git.integration is direct: no combined diff, each subtask is listed on its own"
-                    .to_owned(),
-            )
-        } else if whole.is_none() {
+        let note = if whole.is_none() {
             Some("this task has no branch yet".to_owned())
         } else {
             whole.as_ref().and_then(|w| w.note.clone())

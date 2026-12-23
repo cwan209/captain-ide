@@ -155,7 +155,7 @@ fn named(theirs: &[(Task, Task)]) -> String {
 }
 
 /// The tasks that `id` was a subtask of before it was moved.
-fn parents_before(c: &Core, id: &str) -> Result<Vec<String>, CaptainError> {
+pub(super) fn parents_before(c: &Core, id: &str) -> Result<Vec<String>, CaptainError> {
     let events = c.read_events(&ReadEventsParams {
         limit: Some(i64::MAX),
         entity: Some("task".into()),

@@ -11,7 +11,7 @@
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use captain_core::{
@@ -19,6 +19,7 @@ use captain_core::{
 };
 use captain_protocol::CaptainError;
 
+use super::kept_back::OFF_NOTE;
 use super::units::PARENT_NOTE;
 use super::unverified::sets_intent;
 use super::{ShipTrees, auto_pr, pr_url};
@@ -31,6 +32,16 @@ use crate::domains::workspace_config::PullRequestMode;
 const NAMED_NOTE: &str = "Not delivered when an earlier Captain stopped:";
 /// What `ShipTrees::ask` writes into every card about a verified task.
 pub(super) const CARD_MARK: &str = " passed verification. ";
+
+/// Finished work that went nowhere, and how the person delivers it.
+pub(super) struct Left {
+    pub repo: PathBuf,
+    pub branch: String,
+    pub base: String,
+    /// There is somewhere to open a PR, so one may exist.
+    pub host: bool,
+    pub how: String,
+}
 
 impl ShipTrees {
     pub(super) fn begun(&self, task_id: &str) {
@@ -155,6 +166,17 @@ impl ShipTrees {
 
     /// How the person delivers `task`, when an older daemon stopped before it did.
     async fn left_behind(&self, task: &Task) -> Result<Option<String>, CaptainError> {
+        let Some(left) = self.undelivered(task).await? else {
+            return Ok(None);
+        };
+        if left.host && self.pr_of(&left.repo, &left.branch, "all").await?.is_some() {
+            return Ok(None);
+        }
+        Ok(Some(left.how))
+    }
+
+    /// Checked work that is only on its branch, and that nobody heard of. Does not ask for a PR.
+    pub(super) async fn undelivered(&self, task: &Task) -> Result<Option<Left>, CaptainError> {
         let unit = self.worktrees.is_pr_unit(task)?;
         if task.parent_id.is_some() && !unit {
             return Ok(None);
@@ -179,20 +201,30 @@ impl ShipTrees {
             || self.worktrees.local_origin_dir(repo).await.is_some();
         if local {
             // A subtask lands with its whole tree.
-            return Ok((!unit).then(|| by_hand(repo, &branch)));
+            return Ok((!unit).then(|| Left {
+                how: by_hand(repo, &branch),
+                repo: repo.to_owned(),
+                branch,
+                base,
+                host: false,
+            }));
         }
-        if self.pr_of(repo, &branch, "all").await?.is_some() {
-            return Ok(None);
-        }
-        Ok(Some(format!(
+        let how = format!(
             "{} push {} {branch}, then open a pull request from {branch}",
             git_in(repo),
             self.worktrees.remote_name(repo).await
-        )))
+        );
+        Ok(Some(Left {
+            how,
+            repo: repo.to_owned(),
+            branch,
+            base,
+            host: true,
+        }))
     }
 
     /// Whether the task's history or a card says how shipping ended since it was last done.
-    fn heard_of(&self, task: &Task) -> Result<bool, CaptainError> {
+    pub(super) fn heard_of(&self, task: &Task) -> Result<bool, CaptainError> {
         let (mut heard, mut had_pr, mut since) = (false, false, String::new());
         self.each_past(task, |i| {
             if sets_intent(&i) {
@@ -205,6 +237,7 @@ impl ShipTrees {
                     "Nothing to open",
                     PARENT_NOTE,
                     NAMED_NOTE,
+                    OFF_NOTE,
                 ]
                 .iter()
                 .any(|end| i.text.contains(end));

@@ -134,6 +134,9 @@ impl ShipTrees {
         if self.is_in(repo, &branch_of(&task.id), &base).await {
             return Ok(Some("its work is on the default branch"));
         }
+        if self.went_with_old_tree(task, repo).await? {
+            return Ok(Some("the task it was moved out of delivers it"));
+        }
         let new_pr = self
             .prs_under(&task.id)?
             .iter()

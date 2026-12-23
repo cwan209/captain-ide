@@ -131,3 +131,44 @@ async fn work_that_no_longer_fits_goes_to_a_branch() {
     assert_eq!(sh_git(&ws, &["show", &format!("{branch}:wip.txt")]), "x");
     assert!(!f.wt.has_saved(&t.id).await.unwrap());
 }
+
+/// The daemon was killed after git had made the worktree again and before the work was in it.
+#[tokio::test]
+async fn work_comes_back_into_a_worktree_whose_making_was_cut_off() {
+    let f = fx();
+    let (t, w) = task(&f).await;
+    let p = Path::new(&w.path);
+    commit_file(p, ".gitignore", ".env\n");
+    std::fs::write(p.join("new.txt"), "work\n").unwrap();
+    std::fs::write(p.join(".env"), "KEY=1\n").unwrap();
+    archive(&f, &t).await;
+
+    let notes = f.wt.in_progress_dir();
+    std::fs::create_dir_all(&notes).unwrap();
+    std::fs::write(notes.join(format!("worktree-{}", t.id)), "").unwrap();
+    let r = f.wt.record_of(&t.id).unwrap().unwrap();
+    sh_git(
+        Path::new(&r.repo),
+        &["worktree", "add", "-q", &w.path, &w.branch],
+    );
+    let again = captain_core::domains::worktrees::RecordWorktreeParams {
+        task_id: t.id.clone(),
+        repo: r.repo,
+        path: w.path.clone(),
+        branch: w.branch.clone(),
+        base_sha: w.base_sha.clone(),
+    };
+    f.wt.store()
+        .command_as("system", |c, ctx| c.worktree_record(ctx, &again))
+        .unwrap();
+    // Archived once more before anything ran in it: what is kept stays.
+    let state = f.wt.inspect(&t.id).await.unwrap();
+    f.wt.save_dirty(&state, false).await.unwrap();
+    assert!(f.wt.has_ignored(&t.id));
+
+    f.wt.ensure(&t.id).await.unwrap();
+    let read = |n: &str| std::fs::read_to_string(p.join(n)).unwrap();
+    assert_eq!(read("new.txt"), "work\n");
+    assert_eq!(read(".env"), "KEY=1\n");
+    assert!(!f.wt.has_saved(&t.id).await.unwrap());
+}

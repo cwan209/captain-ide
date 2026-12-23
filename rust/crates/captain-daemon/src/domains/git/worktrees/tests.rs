@@ -186,6 +186,9 @@ async fn direct_mode_cuts_from_default_branch() {
     let ws = dir.path().join("ws");
     init_repo(&ws);
     let rt = runtime_at(&dir.path().join("home"));
+    // Without an origin there are no PRs, and the tree lands as a whole.
+    let url = "https://github.com/acme/app.git";
+    sh_git(&ws, &["remote", "add", "origin", url]);
     let store = store(&rt);
     let wt = Worktrees::new(WorktreeDeps {
         store: Arc::clone(&store),
@@ -476,5 +479,48 @@ async fn a_repository_git_refuses_is_named_with_gits_reason() {
     assert!(
         said.to_string().contains("is not a git repository"),
         "{said}"
+    );
+}
+
+#[tokio::test]
+async fn a_tree_stays_in_its_repository_when_the_workspace_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let rt = runtime_at(&dir.path().join("home"));
+    let store = store(&rt);
+    let at = |ws: &str| {
+        Worktrees::new(WorktreeDeps {
+            store: Arc::clone(&store),
+            workspace: dir.path().join(ws),
+            worktrees_dir: dir.path().join("home/worktrees"),
+            git_env: None,
+            on_removed: None,
+            integration: None,
+        })
+    };
+    let (old, new) = (dir.path().join("old/app"), dir.path().join("new/app"));
+    init_repo(&old);
+    init_repo(&new);
+    let root = create(&store, json!({"title": "x", "repo": "app"}));
+    let kid = |t: &str| create(&store, json!({"title": t, "parentId": root.id}));
+    let (first, second) = (kid("a"), kid("b"));
+    let fresh = create(&store, json!({"title": "y", "repo": "app"}));
+    at("old").ensure(&first.id).await.unwrap();
+
+    let wt = at("new");
+    wt.require_repo(RepoOf::Task(&second.id)).await.unwrap();
+    wt.ensure(&second.id).await.unwrap();
+    let repo = |id: String| {
+        let wt = Arc::clone(&wt);
+        async move { wt.repo_for(Some(&id)).await }
+    };
+    assert!(repo(second.id).await.unwrap().ends_with("old/app"));
+    assert!(repo(fresh.id).await.unwrap().ends_with("new/app"));
+
+    // Gone: the one of the same name is not taken for it.
+    std::fs::rename(&old, dir.path().join("old/moved")).unwrap();
+    let e = repo(kid("c").id).await.unwrap_err();
+    assert!(
+        e.body.message.contains("old/app, which is not there"),
+        "{e}"
     );
 }

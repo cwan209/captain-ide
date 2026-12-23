@@ -365,7 +365,8 @@ fn call_method(
         && globals.fields.is_none()
         && let Ok(r) = crate::report::Report::parse(&result)
     {
-        let _ = writeln!(ctx.out, "{}", report_text(&ctx.env, &r));
+        let lang = crate::report::Lang::parse(params["lang"].as_str());
+        let _ = writeln!(ctx.out, "{}", report_text(&ctx.env, &r, lang));
     } else if let (false, None, Some(text)) = (
         globals.json,
         &globals.fields,
@@ -399,7 +400,7 @@ fn call_method(
 }
 
 /// `capi task report` for a person: the timeline as text, coloured only on a terminal that wants it.
-fn report_text(env: &Env, r: &crate::report::Report) -> String {
+fn report_text(env: &Env, r: &crate::report::Report, lang: crate::report::Lang) -> String {
     use std::io::IsTerminal;
     let tty = std::io::stdout().is_terminal();
     let cols = env
@@ -412,7 +413,7 @@ fn report_text(env: &Env, r: &crate::report::Report) -> String {
         })
         .unwrap_or(100);
     let color = tty && env.get("NO_COLOR").is_none();
-    let lines = crate::report::render(r, cols, color);
+    let lines = crate::report::render(r, lang, cols, color);
     if color {
         crate::report::ansi(&lines)
     } else {

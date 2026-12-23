@@ -579,8 +579,15 @@ impl Core {
                         .hint("unarchive it instead"));
                 }
             }
+            let ids = subtree_ids(conn, &root.id)?;
+            let mut tasks = all_tasks(conn)?;
+            for t in tasks.iter_mut().filter(|t| ids.contains(&t.id)) {
+                t.archived_at = None;
+            }
+            // Archived tasks wait for nothing, so what was linked to them meanwhile passed.
+            refuse_new_deadlock(conn, &tasks, &all_deps(conn)?, "restoring this")?;
             let mut restored = Vec::new();
-            for id in subtree_ids(conn, &root.id)? {
+            for id in ids {
                 let t = load_task(conn, &id)?;
                 if t.archived_at.is_none() {
                     continue;
