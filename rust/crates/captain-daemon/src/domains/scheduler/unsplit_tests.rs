@@ -208,12 +208,35 @@ async fn a_task_without_subtasks_set_to_done_ends_its_leader() {
     let s = scheduler(&h);
     s.pass().await;
     assert!(!stops(&h, &leader), "it is still planning");
+    set_done(&h, &task).await;
+    s.pass().await;
+    assert!(stops(&h, &leader));
+}
+
+async fn set_done(h: &Harness, task: &str) {
     let v = h.ok("task.get", json!({"id": task})).await["task"]["version"].clone();
     h.ok(
         "task.update",
         json!({"id": task, "expectVersion": v, "patch": {"intent": "done"}}),
     )
     .await;
+}
+
+#[tokio::test]
+async fn a_tree_moved_under_another_ends_its_leader_once_done() {
+    let h = Harness::new(true).await;
+    let (task, leader) = planned(&h).await;
+    let top = new_task(&h, json!({"title": "Top", "phase": "draft"})).await;
+    let v = h.ok("task.get", json!({"id": task})).await["task"]["version"].clone();
+    h.ok(
+        "task.move",
+        json!({"id": task, "expectVersion": v, "newParentId": top}),
+    )
+    .await;
+    let s = scheduler(&h);
+    s.pass().await;
+    assert!(!stops(&h, &leader));
+    set_done(&h, &task).await;
     s.pass().await;
     assert!(stops(&h, &leader));
 }
