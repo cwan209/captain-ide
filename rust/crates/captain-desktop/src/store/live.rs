@@ -23,7 +23,7 @@ pub const RUNS_PAGE: usize = 500;
 /// Characters of each brief and acceptance the list of all tasks carries: enough for the folded
 /// text on a task's page, which reads the rest ([`super::Store::load_text`]).
 const LIST_TEXT: usize = 1000;
-const TOPICS: [&str; 6] = ["task", "run", "ask", "captain", "source", "subscription"];
+pub(super) const TOPICS: [&str; 6] = ["task", "run", "ask", "captain", "source", "subscription"];
 
 /// The live connection, shared so calls go out on it.
 pub type Shared = Arc<Mutex<Option<Arc<Connection>>>>;

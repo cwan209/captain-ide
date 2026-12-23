@@ -189,3 +189,32 @@ fn handing_over_twice_leaves_the_draft_in_captains_box(cx: &mut TestAppContext) 
     let last = self::sent(&app, cx).pop().unwrap();
     assert_eq!(last.1["text"], "想到一半");
 }
+
+/// Started again, the page kept the words but wanted a plan again.
+#[gpui_kit::test]
+fn no_plan_first_waits_with_the_words(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let file = home.path().join("desktop-new-task-draft.json");
+    std::fs::write(
+        &file,
+        json!({"text": "清理旧分支", "noPlan": true}).to_string(),
+    )
+    .unwrap();
+    cx.update(|cx| captain_desktop::ui::draft::install(home.path(), cx));
+    let app = support::open(cx, support::sample());
+    app.go(cx, Route::NewTask);
+    let kept =
+        || -> Value { serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap() };
+    let tick = |cx: &mut TestAppContext| {
+        app.window(cx, |w, cx| w.click("new-task-plan", cx));
+        app.window(cx, |_, _| {});
+    };
+    tick(cx);
+    assert_eq!(kept(), json!({"text": "清理旧分支"}));
+    tick(cx);
+    assert_eq!(kept(), json!({"text": "清理旧分支", "noPlan": true}));
+    app.window(cx, |w, cx| w.click("new-task-submit", cx));
+    app.window(cx, |_, _| {});
+    let text = sent(&app, cx)[0].1["text"].as_str().unwrap().to_owned();
+    assert!(!text.contains("先做计划"), "{text}");
+}
