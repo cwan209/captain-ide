@@ -164,7 +164,10 @@ pub fn cards(d: &PlanData) -> Vec<Card> {
         .iter()
         .map(|t| {
             let range = thread_range(&all, doc, t);
-            let quote = if t.quote.is_empty() {
+            let quote = if t.quote.is_empty() && d.node(&t.task_id).is_none() {
+                // Merged or archived since: an empty pair of quotes said nothing (12/23).
+                t!("已经不在计划里的任务", "a task no longer in the plan").to_owned()
+            } else if t.quote.is_empty() {
                 title(t)
             } else {
                 as_read(&t.quote)

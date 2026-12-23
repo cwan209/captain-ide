@@ -1,5 +1,5 @@
-//! The row's right-click menu and its two drags: ⠿ moves a row above the one it is dropped on,
-//! ⇢ makes the row wait for the one it is dropped on.
+//! The row's right-click menu and its two drags: ⠿ moves a row to the place of the one it is
+//! dropped on, ⇢ makes the row wait for the one it is dropped on.
 
 use std::rc::Rc;
 
@@ -13,7 +13,7 @@ use super::super::edits::{Setting, set, starts_alone};
 use super::links::{take_out, take_out_question};
 use super::ops::{Edit, wait_for};
 use super::rows::{TaskRow, children};
-use super::shape::{indent, merge, outdent, place_before, shift};
+use super::shape::{indent, merge, outdent, place_at, shift};
 use super::view::{NUMBER_W, TableEvent, Target, TaskTable};
 use crate::ui::menu::{Menu, MenuExt, Pick};
 use crate::ui::tone::Tone;
@@ -106,7 +106,7 @@ impl TaskTable {
         row.drag_over::<RowDrag>(|s, _, _, cx| s.bg(Tone::Selected.hsla(cx)))
             .drag_over::<WaitDrag>(|s, _, _, cx| s.bg(Tone::Selected.hsla(cx)))
             .on_drop(cx.listener(move |t, d: &RowDrag, _, cx| {
-                let ev = t.dropped(&d.id, &onto, place_before);
+                let ev = t.dropped(&d.id, &onto, place_at);
                 cx.emit(ev);
             }))
             .on_drop(cx.listener(move |t, d: &WaitDrag, _, cx| {

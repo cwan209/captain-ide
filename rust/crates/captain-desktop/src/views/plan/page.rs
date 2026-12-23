@@ -166,6 +166,7 @@ impl PlanPage {
                 }
                 TableEvent::Notice(text, bad) => p.say((text.clone(), *bad), cx),
                 TableEvent::Comment(id) => p.start(Draft::Node(id.clone()), window, cx),
+                TableEvent::Talk(id, at) => p.open_talk(id, *at, window, cx),
                 TableEvent::Form(id) => p.open_form(id, window, cx),
             },
         );
@@ -297,8 +298,10 @@ impl PlanPage {
         self.talk = cards(&self.data);
         self.lay_out(cx);
         if self.comments_inline() {
-            // A comment more or less changes the height of its row, also off screen.
-            self.doc.list.remeasure();
+            // A comment more or less changes the height of its row, also off screen. The list's own
+            // `remeasure` keeps how far through the row the page is, not where: every task added
+            // under it slid the table along (12/23).
+            self.doc.list.remeasure_items(0..self.doc.rows.len());
         }
         self.highlights_stale = true;
         self.follow_thread();
@@ -381,6 +384,9 @@ impl Render for PlanPage {
             self.lay_out(cx);
         }
         let inline = self.comments_inline();
+        if self.table.update(cx, |t, cx| t.pushed_add(window, cx)) {
+            cx.on_next_frame(window, |p, _, cx| p.reveal_add(cx));
+        }
         v_flex()
             .id("plan-page")
             .test_support()
@@ -405,11 +411,13 @@ impl Render for PlanPage {
             .children(inline.then(|| self.strip(cx)).flatten())
             .child(
                 h_flex()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .items_start()
                     .child(self.document(cx))
-                    .children((!inline).then(|| self.column(cx))),
+                    .children((!inline).then(|| self.column(cx)))
+                    .children(inline.then(|| self.toast(cx)).flatten()),
             )
             .children(self.popover(cx))
     }
