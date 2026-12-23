@@ -282,11 +282,6 @@ impl PlanData {
     }
 
     #[must_use]
-    pub fn has_drafts(&self) -> bool {
-        self.live().any(|n| n.phase == "draft")
-    }
-
-    #[must_use]
     pub fn open_threads(&self) -> usize {
         self.threads.iter().filter(|t| !t.resolved()).count()
     }

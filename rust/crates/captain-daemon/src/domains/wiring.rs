@@ -24,7 +24,6 @@ use super::trials::Trials;
 use super::verify::Verify;
 use super::wiki::Wiki;
 use super::workspace_config;
-use crate::daemon::Daemon;
 use crate::domain::Domain;
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -193,12 +192,6 @@ impl TaskDomains {
             Arc::clone(&self.wiki) as Arc<dyn Domain>,
             Arc::clone(&self.new_repos) as Arc<dyn Domain>,
         ]
-    }
-
-    pub fn add_to(&self, daemon: &mut Daemon) {
-        for d in self.domains() {
-            daemon.add(d);
-        }
     }
 }
 

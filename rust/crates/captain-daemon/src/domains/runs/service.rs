@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use captain_adapters::{Adapter, AgentEvent, AgentRole, LaunchPlan, Origin, RawSignal};
-use captain_core::{Ask, AskKind, Run, RunPurpose, RunRecord, RunRole, RunState};
+use captain_core::{Ask, AskKind, Run, RunRecord, RunRole, RunState};
 use captain_protocol::{CaptainError, ErrorCode, Id, IdKind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -518,12 +518,6 @@ impl Runs {
     /// `run.log`: path of a run's output log.
     pub fn log_path(&self, r: &str) -> Result<PathBuf, CaptainError> {
         Ok(PathBuf::from(self.record(r)?.log_path))
-    }
-
-    /// The purpose of a run started again in its place (a resumed plan check is still one).
-    #[must_use]
-    pub fn purpose_of(run: &Run) -> Option<RunPurpose> {
-        run.purpose
     }
 }
 

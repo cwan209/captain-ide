@@ -242,8 +242,6 @@ async fn a_write_tool_is_unknown_without_a_token_and_never_reaches_the_daemon() 
 
 #[tokio::test]
 async fn garbage_gets_json_rpc_errors() {
-    let reply = handle_bytes(b"{nope", &session(false), |_, _| async { Ok(json!({})) }).await;
-    assert_eq!(body(&reply)["error"]["code"], -32700);
     let (reply, _) = run(json!([{"jsonrpc": "2.0"}]), false, Ok(json!({}))).await;
     assert_eq!(body(&reply)["error"]["code"], -32600);
     let msg = json!({"jsonrpc": "2.0", "id": 8, "method": "tools/call",

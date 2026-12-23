@@ -149,12 +149,6 @@ impl Trials {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The run belongs to a live variant of some trial.
-    #[must_use]
-    pub fn is_trial_run(&self, run_id: &str) -> bool {
-        self.lock().by_run.contains_key(run_id)
-    }
-
     fn on_agent_event(self: &Arc<Self>, m: &AgentEventMsg) {
         let budget = {
             let mut st = self.lock();
