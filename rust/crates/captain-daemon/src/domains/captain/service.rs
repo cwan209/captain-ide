@@ -26,6 +26,7 @@ mod crashed;
 mod digest_note;
 mod launch;
 mod made;
+mod part_pr;
 mod policy;
 mod raw;
 mod recall;
