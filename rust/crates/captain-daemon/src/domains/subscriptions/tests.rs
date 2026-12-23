@@ -459,6 +459,11 @@ async fn a_pr_closed_unmerged_blocks_its_task_and_asks() {
     assert_eq!(asks.len(), 1);
     assert!(asks[0].body.starts_with("PR acme/app#12 of task t_"));
     assert!(asks[0].body.ends_with(URL));
+
+    // The person took the task up again: that it is on hold is not true any more.
+    crate::testkit::set_intent(&h.store, &t.id, captain_core::TaskIntent::Todo);
+    wait().await;
+    assert!(h.open_asks().is_empty());
 }
 
 #[tokio::test(start_paused = true)]
