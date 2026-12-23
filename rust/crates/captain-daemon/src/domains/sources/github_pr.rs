@@ -65,6 +65,10 @@ pub struct PrComment {
     pub author: String,
     pub association: String,
     pub trusted: bool,
+    /// Reviews only: whether its author can push to the repository, by GitHub's own word. A member
+    /// of the organization or a collaborator may only be able to read it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_push: bool,
     pub url: String,
     pub body: String,
     /// When others could see it: a review may have been written long before.
@@ -149,7 +153,7 @@ const PR_FIELDS: &str = "
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
   comments(last: 20) { nodes { databaseId url body createdAt authorAssociation author { login } } }
   reviews(last: 20) { nodes { databaseId url body state authorAssociation author { login }
-    submittedAt comments(first: 10) { nodes { path line body replyTo { id } } } } }";
+    authorCanPushToRepository submittedAt comments(first: 10) { nodes { path line body replyTo { id } } } } }";
 
 /// The exact query shape the source sends (the fake gh in test/fake-gh parses it).
 #[must_use]
@@ -245,6 +249,7 @@ fn to_item(node: &Value, viewer: &str, trusted_logins: &HashSet<&str>) -> Option
                 id: id.to_string(),
                 kind: kind.to_owned(),
                 trusted: trusted(&author, &association),
+                can_push: c.get("authorCanPushToRepository") == Some(&Value::Bool(true)),
                 author,
                 association,
                 url: str_or(c, "url", ""),
@@ -508,7 +513,13 @@ pub fn diff(before: &Before, next: &PrItem) -> Vec<Change> {
         Some("CHANGES_REQUESTED") => {
             let last = last_review("CHANGES_REQUESTED");
             let mut extra = Map::new();
-            extra.insert("trusted".into(), last.is_none_or(|l| l.trusted).into());
+            // Out of the comments read, nobody can say who wrote it: that is no trust.
+            extra.insert("trusted".into(), last.is_some_and(|l| l.trusted).into());
+            extra.insert("canPush".into(), last.is_some_and(|l| l.can_push).into());
+            extra.insert(
+                "reviewId".into(),
+                last.map_or(Value::Null, |l| l.id.clone().into()),
+            );
             extra.insert(
                 "author".into(),
                 last.map_or(Value::Null, |l| l.author.clone().into()),

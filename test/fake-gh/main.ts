@@ -26,7 +26,13 @@ function node(pr: z.infer<typeof FakePrSchema>, viewer: string) {
     author: { login: c.author },
     ...(c.review === undefined
       ? {}
-      : { state: c.review, submittedAt: c.at, comments: { nodes: c.inline.map(inline) } }),
+      : {
+          state: c.review,
+          authorCanPushToRepository:
+            c.canPush ?? ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.association),
+          submittedAt: c.at,
+          comments: { nodes: c.inline.map(inline) },
+        }),
   });
   return {
     number: pr.number,
