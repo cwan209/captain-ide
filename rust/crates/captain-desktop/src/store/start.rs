@@ -50,6 +50,9 @@ pub fn should_start(env: &Env, e: &CaptainError) -> bool {
 /// Between two starts: a daemon that dies at once is not started in a loop.
 const PAUSE: Duration = Duration::from_secs(20);
 
+/// How long a daemon that was asked to stop may take.
+const STOPS_WITHIN: Duration = Duration::from_secs(15);
+
 /// Whether to start it now. `last`: when this app did so before.
 #[must_use]
 pub fn is_due(env: &Env, last: Option<Instant>) -> bool {
@@ -60,10 +63,19 @@ pub fn is_due(env: &Env, last: Option<Instant>) -> bool {
 /// Runs `capi daemon start` and waits for it (launchctl returns quickly); with no agent to start,
 /// runs the daemon in the background instead. Returns what to show when neither worked.
 pub fn start_daemon(env: &Env) -> Result<(), String> {
+    through_launchd(env, "start")
+}
+
+/// Stops the daemon that runs and starts it again, the way `start_daemon` starts one. Blocks.
+pub fn restart_daemon(env: &Env) -> Result<(), String> {
+    through_launchd(env, "restart")
+}
+
+fn through_launchd(env: &Env, verb: &str) -> Result<(), String> {
     let exe = std::env::current_exe().ok();
     let capi = capi_path(env, exe.as_deref());
     let out = Command::new(&capi)
-        .args(["daemon", "start"])
+        .args(["daemon", verb])
         .stdin(Stdio::null())
         .output()
         .map_err(|e| tf!("无法运行 {}：{e}", "Cannot run {}: {e}", capi.display()))?;
@@ -76,6 +88,9 @@ pub fn start_daemon(env: &Env) -> Result<(), String> {
         String::from_utf8_lossy(&out.stderr)
     );
     if no_agent(&said) {
+        if verb == "restart" {
+            stop_own(env)?;
+        }
         return run_detached(env, &capi);
     }
     let first = said
@@ -84,9 +99,35 @@ pub fn start_daemon(env: &Env) -> Result<(), String> {
         .unwrap_or("")
         .trim();
     Err(tf!(
-        "capi daemon start 失败：{first}",
-        "capi daemon start failed: {first}"
+        "capi daemon {verb} 失败：{first}",
+        "capi daemon {verb} failed: {first}"
     ))
+}
+
+/// Asks this home's daemon to stop, by the pid it wrote itself, and waits until it did: it takes
+/// its pid file along.
+fn stop_own(env: &Env) -> Result<(), String> {
+    let file = env.captain_home().join("captaind.pid");
+    let Some(pid) = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|s| s.trim().parse::<u32>().ok())
+    else {
+        return Ok(());
+    };
+    // One that is gone already is stopped too.
+    let _ = Command::new("/bin/kill")
+        .arg(pid.to_string())
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let asked = Instant::now();
+    while file.exists() {
+        if asked.elapsed() > STOPS_WITHIN {
+            return Err(t!("无法停下 Captain 后台", "Cannot stop the Captain daemon").to_owned());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
 }
 
 /// launchd's answer when this home has no agent to start.

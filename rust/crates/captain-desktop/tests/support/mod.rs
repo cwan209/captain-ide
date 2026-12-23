@@ -40,6 +40,7 @@ pub fn open(cx: &mut TestAppContext, data: Data) -> TestApp {
 #[allow(dead_code)] // each test binary uses its own part of this module
 pub fn open_wide(cx: &mut TestAppContext, data: Data, width: f32) -> TestApp {
     cx.update(gpui_kit::init);
+    cx.update(captain_desktop::ui::markdown::install);
     let shell = cx.update(|cx| {
         let shell = nav::install(|_| Store::fake(data), cx);
         captain_desktop::app::shell::install(cx);

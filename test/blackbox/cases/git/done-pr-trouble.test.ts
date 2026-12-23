@@ -30,10 +30,10 @@ const told = (w: World) =>
     .map((e) => String(e['text']));
 
 /** A finished task with an open PR, and a hub clone to merge other work in. */
-async function delivered() {
+async function delivered(worker = 'commit-more') {
   const w = await world({
     github: { viewer: 'luke' },
-    agents: { worker: 'commit-more', verifier: 'verify-pass' },
+    agents: { worker, verifier: 'verify-pass' },
     env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1' },
   });
   const gh = w.github;
@@ -161,6 +161,28 @@ describe.skipIf(IMPL === 'ts' || !realDaemonAvailable())(
       expect(await openAsks(w)).toHaveLength(1);
     });
 
+    test.each([
+      ['a conflict git can merge', { mergeable: 'CONFLICTING' }, 'merged main in and pushed'],
+      ['failing CI', { checks: 'FAILURE' }, 'agent (1 of 2)'],
+    ] as const)(
+      '%s is mended when the daemon is killed as it hears of it',
+      async (_, what, note) => {
+        const { w, task, merge, trouble } = await delivered();
+        merge('theirs.txt');
+        const said = async () => (await notes(w, task.id)).filter((t) => t.includes(note)).length;
+        await trouble(what);
+        await w.daemon.kill9();
+        await w.daemon.start();
+        await until('it to be mended', async () => (await said()) > 0);
+        if (note.startsWith('agent'))
+          await until('the agent to be told', async () =>
+            Promise.resolve(told(w).some((t) => t.includes('its CI fails'))),
+          );
+        expect(await said()).toBe(1);
+        expect(await openAsks(w)).toEqual([]);
+      },
+    );
+
     const review = (
       id: number,
       author: string,
@@ -194,6 +216,20 @@ describe.skipIf(IMPL === 'ts' || !realDaemonAvailable())(
       expect((await notes(w, task.id)).some((t) => t.includes('agent (1 of 5)'))).toBe(true);
       expect(await openAsks(w)).toEqual([]);
       expect(creates(w)).toHaveLength(1);
+    });
+
+    test('when its agent changes nothing, the person hears why', async () => {
+      const { w, task, trouble } = await delivered('commit-once');
+      await trouble(review(5, 'kim', 'MEMBER'));
+      await until('the card', async () =>
+        (await openAsks(w)).some((a) => a.body.includes('its agent changed nothing')),
+      );
+      const [ask, ...more] = await openAsks(w);
+      expect(ask?.body).toContain('@kim asked for changes');
+      expect(ask?.body).toContain('It said: Names are never empty here.');
+      expect(ask?.body).toContain('https://github.com/acme/app/pull/1');
+      expect(more).toEqual([]);
+      expect((await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent).toBe('done');
     });
 
     test.each([

@@ -6,12 +6,8 @@ use base64::Engine;
 use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::{Value, json};
 
+use super::element::stale;
 use super::{ConsoleEntry, Frame, LOAD_WAIT, Session, blocked_or, err, snapshot};
-
-fn stale(r: &str) -> CaptainError {
-    err(ErrorCode::NotFound, format!("{r} is no longer on the page"))
-        .with_hint("run capi browser snapshot again for fresh refs")
-}
 
 /// `(code, windowsVirtualKeyCode, text)` for keys that are not plain text.
 fn special_key(key: &str) -> Option<(&'static str, i32, &'static str)> {
@@ -36,8 +32,7 @@ fn special_key(key: &str) -> Option<(&'static str, i32, &'static str)> {
 impl Session {
     async fn eval(&self, session: &str, expr: &str) -> Result<Value, CaptainError> {
         let r = self
-            .cdp
-            .call(
+            .until_dialog(
                 "Runtime.evaluate",
                 json!({ "expression": expr, "returnByValue": true }),
                 Some(session),
@@ -53,7 +48,7 @@ impl Session {
     async fn settle(&self, session: &str, first: Duration) {
         tokio::time::sleep(first).await;
         let deadline = Instant::now() + LOAD_WAIT;
-        while Instant::now() < deadline {
+        while Instant::now() < deadline && !self.in_dialog(session) {
             match self.eval(session, "document.readyState").await {
                 Ok(Value::String(s)) if s == "complete" => return,
                 Err(_) => return,
@@ -88,11 +83,12 @@ impl Session {
     }
 
     pub async fn navigate(&self, id: &str, url: &str) -> Result<(String, String), CaptainError> {
-        let (session, _) = self.tab_session(id)?;
+        let (session, _) = self.ready(id)?;
         let r = self
-            .cdp
-            .call("Page.navigate", json!({ "url": url }), Some(&session))
+            .until_dialog("Page.navigate", json!({ "url": url }), Some(&session))
             .await?;
+        // The page may ask whether to leave it.
+        self.ready(id)?;
         if let Some(e) = r.get("errorText").and_then(Value::as_str) {
             return Err(blocked_or(e, url));
         }
@@ -105,7 +101,7 @@ impl Session {
         id: &str,
         check: impl Fn(&str) -> Result<(), CaptainError>,
     ) -> Result<(String, String), CaptainError> {
-        let (session, _) = self.tab_session(id)?;
+        let (session, _) = self.ready(id)?;
         let h = self
             .cdp
             .call("Page.getNavigationHistory", json!({}), Some(&session))
@@ -121,37 +117,29 @@ impl Session {
         };
         check(prev.get("url").and_then(Value::as_str).unwrap_or(""))?;
         let entry = prev.get("id").cloned().unwrap_or(Value::Null);
-        self.cdp
-            .call(
-                "Page.navigateToHistoryEntry",
-                json!({ "entryId": entry }),
-                Some(&session),
-            )
-            .await?;
+        self.until_dialog(
+            "Page.navigateToHistoryEntry",
+            json!({ "entryId": entry }),
+            Some(&session),
+        )
+        .await?;
+        self.ready(id)?;
         self.settle(&session, Duration::from_millis(100)).await;
         self.where_is(id).await
     }
 
     pub async fn reload(&self, id: &str) -> Result<(String, String), CaptainError> {
-        let (session, _) = self.tab_session(id)?;
-        self.cdp
-            .call("Page.reload", json!({}), Some(&session))
+        let (session, _) = self.ready(id)?;
+        self.until_dialog("Page.reload", json!({}), Some(&session))
             .await?;
+        self.ready(id)?;
         self.settle(&session, Duration::from_millis(100)).await;
         self.where_is(id).await
     }
 
     pub async fn snapshot(&self, id: &str) -> Result<(String, usize), CaptainError> {
-        let (session, _) = self.tab_session(id)?;
-        let r = self
-            .cdp
-            .call("Accessibility.getFullAXTree", json!({}), Some(&session))
-            .await?;
-        let nodes = r
-            .get("nodes")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
+        let (session, _) = self.ready(id)?;
+        let nodes = self.ax_nodes(&session).await?;
         let snap = snapshot::render(&nodes);
         let n = snap.refs.len();
         if let Some(t) = self.lock().tabs.get_mut(id) {
@@ -161,6 +149,7 @@ impl Session {
     }
 
     fn backend_of(&self, id: &str, r: &str) -> Result<(String, i64), CaptainError> {
+        self.ready(id)?;
         let s = self.lock();
         let t = s
             .tabs
@@ -187,6 +176,9 @@ impl Session {
                 Some(&session),
             )
             .await;
+        if self.before_click(&session, node, r).await? {
+            return Ok(());
+        }
         let q = self
             .cdp
             .call(
@@ -216,8 +208,7 @@ impl Session {
             ("mousePressed", "left"),
             ("mouseReleased", "left"),
         ] {
-            self.cdp
-                .call(
+            self.until_dialog(
                     "Input.dispatchMouseEvent",
                     json!({ "type": t, "x": x, "y": y, "button": btn, "clickCount": i32::from(t != "mouseMoved") }),
                     Some(&session),
@@ -236,37 +227,13 @@ impl Session {
         submit: bool,
     ) -> Result<(), CaptainError> {
         let (session, node) = self.backend_of(id, r)?;
-        let obj = self
-            .cdp
-            .call(
-                "DOM.resolveNode",
-                json!({ "backendNodeId": node }),
-                Some(&session),
-            )
-            .await
-            .map_err(|_| stale(r))?;
-        let object_id = obj
-            .get("object")
-            .and_then(|o| o.get("objectId"))
-            .cloned()
-            .ok_or_else(|| stale(r))?;
-        // Focus and select what is there, so typing replaces it.
-        self.cdp
-            .call(
-                "Runtime.callFunctionOn",
-                json!({
-                    "objectId": object_id,
-                    "functionDeclaration": "function(){this.scrollIntoView({block:'center'});this.focus();if(typeof this.select==='function'){this.select();}else{const r=document.createRange();r.selectNodeContents(this);const s=getSelection();s.removeAllRanges();s.addRange(r);}}",
-                }),
-                Some(&session),
-            )
-            .await?;
-        if text.is_empty() {
-            self.key(&session, "Backspace").await?;
-        } else {
-            self.cdp
-                .call("Input.insertText", json!({ "text": text }), Some(&session))
-                .await?;
+        if !self.before_typing(&session, node, r, text).await? {
+            if text.is_empty() {
+                self.key(&session, "Backspace").await?;
+            } else {
+                self.until_dialog("Input.insertText", json!({ "text": text }), Some(&session))
+                    .await?;
+            }
         }
         if submit {
             self.key(&session, "Enter").await?;
@@ -281,21 +248,19 @@ impl Session {
         if !text.is_empty() {
             down["text"] = json!(text);
         }
-        self.cdp
-            .call("Input.dispatchKeyEvent", down, Some(session))
+        self.until_dialog("Input.dispatchKeyEvent", down, Some(session))
             .await?;
-        self.cdp
-            .call(
-                "Input.dispatchKeyEvent",
-                json!({ "type": "keyUp", "key": key, "code": code, "windowsVirtualKeyCode": vk }),
-                Some(session),
-            )
-            .await?;
+        self.until_dialog(
+            "Input.dispatchKeyEvent",
+            json!({ "type": "keyUp", "key": key, "code": code, "windowsVirtualKeyCode": vk }),
+            Some(session),
+        )
+        .await?;
         Ok(())
     }
 
     pub async fn screenshot(&self, id: &str, full_page: bool) -> Result<Vec<u8>, CaptainError> {
-        let (session, _) = self.tab_session(id)?;
+        let (session, _) = self.ready(id)?;
         let r = self
             .cdp
             .call(
@@ -402,13 +367,11 @@ impl Session {
                 if let Some(c) = ev.get("clickCount") {
                     p["clickCount"] = c.clone();
                 }
-                self.cdp
-                    .call("Input.dispatchMouseEvent", p, Some(&session))
+                self.until_dialog("Input.dispatchMouseEvent", p, Some(&session))
                     .await?;
             }
             "wheel" => {
-                self.cdp
-                    .call(
+                self.until_dialog(
                         "Input.dispatchMouseEvent",
                         json!({ "type": "mouseWheel", "x": f("x"), "y": f("y"), "deltaX": f("deltaX"), "deltaY": f("deltaY") }),
                         Some(&session),
@@ -429,8 +392,7 @@ impl Session {
                 if ty == "keyDown" && !text.is_empty() {
                     p["text"] = json!(text);
                 }
-                self.cdp
-                    .call("Input.dispatchKeyEvent", p, Some(&session))
+                self.until_dialog("Input.dispatchKeyEvent", p, Some(&session))
                     .await?;
             }
             "text" => {

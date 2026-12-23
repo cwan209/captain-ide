@@ -45,6 +45,8 @@ pub enum AskReason {
     WorkerBlocked,
     /// A worker ended its turn twice without handing its task over.
     WorkerQuiet,
+    /// The PR of a finished task is in trouble and its agent did not get it out.
+    PrNeedsYou,
 }
 
 impl AskReason {
@@ -69,6 +71,7 @@ impl AskReason {
             Self::NotChecked => "not_checked",
             Self::WorkerBlocked => "worker_blocked",
             Self::WorkerQuiet => "worker_quiet",
+            Self::PrNeedsYou => "pr_needs_you",
         }
     }
 }
@@ -98,6 +101,7 @@ mod tests {
             AskReason::NotChecked,
             AskReason::WorkerBlocked,
             AskReason::WorkerQuiet,
+            AskReason::PrNeedsYou,
         ] {
             assert_eq!(serde_json::to_value(r).unwrap(), r.as_str());
         }
