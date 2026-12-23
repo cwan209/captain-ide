@@ -30,6 +30,31 @@ const WORKTREES: &str = "worktrees";
 /// What names in the folder of the worktrees are made of (`t_<hex>`, `t_<hex>-try-1`).
 const NAME_CHARS: &str = "0123456789_abcdefghijklmnopqrstuvwxyz-";
 
+/// [`NAME_CHARS`] without `c`, as the members of a set. In ranges: macOS refuses the whole profile,
+/// and with it every command of the run, for a set of that many single letters (Mac mini 12/23).
+fn all_but(c: char) -> String {
+    let mut out = String::new();
+    for (from, to) in [('0', '9'), ('a', 'z')] {
+        let before = char::from_u32(u32::from(c).wrapping_sub(1)).unwrap_or(c);
+        let after = char::from_u32(u32::from(c) + 1).unwrap_or(c);
+        let parts = if (from..=to).contains(&c) {
+            [(from, before), (after, to)]
+        } else {
+            [(from, to), (to, from)]
+        };
+        for (a, b) in parts {
+            if a == b {
+                out.push(a);
+            } else if a < b {
+                out.extend([a, '-', b]);
+            }
+        }
+    }
+    // A `-` is a member only as the last.
+    out.extend(['_', '-'].iter().filter(|o| **o != c));
+    out
+}
+
 /// Patterns for every worktree but `own`, those made after this run started included. The folder
 /// cannot be closed as a whole, because a closed path cannot have an open one inside, and Claude's
 /// patterns have no "not": so one for each letter in which another name can differ first, and one
@@ -42,9 +67,8 @@ fn other_worktrees(worktrees: &Path, own: &str) -> Vec<String> {
     }
     let mut out = vec![format!("{base}/{own}?*")];
     for (i, c) in own.char_indices() {
-        let others: String = NAME_CHARS.chars().filter(|o| *o != c).collect();
         let same = own.get(..i).unwrap_or_default();
-        out.push(format!("{base}/{same}[{others}]*"));
+        out.push(format!("{base}/{same}[{}]*", all_but(c)));
     }
     out
 }
@@ -97,9 +121,35 @@ mod tests {
             '?' => after(name).is_some_and(|n| matches(rest, &n)),
             '[' => {
                 let (set, rest) = rest.split_once(']').unwrap();
-                name.starts_with(|c| set.contains(c)) && matches(rest, &after(name).unwrap())
+                name.starts_with(|c| in_set(set, c)) && matches(rest, &after(name).unwrap())
             }
             _ => name.strip_prefix(p).is_some_and(|n| matches(rest, n)),
+        }
+    }
+
+    fn in_set(set: &str, c: char) -> bool {
+        let s: Vec<char> = set.chars().collect();
+        let mut i = 0;
+        while i < s.len() {
+            let range = s.get(i + 1) == Some(&'-') && i + 2 < s.len();
+            let to = if range { s[i + 2] } else { s[i] };
+            if (s[i]..=to).contains(&c) {
+                return true;
+            }
+            i += if range { 3 } else { 1 };
+        }
+        false
+    }
+
+    #[test]
+    fn a_set_holds_every_letter_but_one_in_few_members() {
+        for c in NAME_CHARS.chars() {
+            let set = all_but(c);
+            for o in NAME_CHARS.chars() {
+                assert_eq!(in_set(&set, o), o != c, "{set} {o}");
+            }
+            assert!(set.len() <= 12, "{set}");
+            assert!(!in_set(&set, '/'), "{set}");
         }
     }
 
