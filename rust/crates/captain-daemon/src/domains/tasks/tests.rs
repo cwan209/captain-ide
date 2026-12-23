@@ -360,7 +360,7 @@ async fn startup_asks_once_about_orphans_and_deletes_nothing() {
         .unwrap()
         .items;
     assert_eq!(asks.len(), 1);
-    assert!(asks[0].body.starts_with(super::ORPHAN_ASK));
+    assert!(asks[0].body.starts_with(super::orphans::ORPHAN_ASK));
     assert!(asks[0].body.contains(stray.to_str().unwrap()));
     assert!(stray.exists());
 }

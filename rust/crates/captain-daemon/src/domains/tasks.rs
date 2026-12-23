@@ -2,24 +2,22 @@
 //! them (where a tree runs, agent limits, leaders and their own plans), and what a delete or an
 //! archive leaves to do on disk.
 
-use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use captain_core::domains::comments::{ReplyParams, ThreadIdParams};
 use captain_core::domains::plans::{SetPartsParams, SetProseParams};
 use captain_core::domains::tasks::{
-    AddDepParams, ApproveParams, DeleteParams, HistoryParams, LogParams, UpdateParams,
+    AddDepParams, ApproveParams, HistoryParams, LogParams, UpdateParams,
 };
 use captain_core::{
-    AddCommentParams, AskListParams, AskState, CommentListParams, CreateAskParams, Task,
-    TaskCreateParams, TaskIntent, TaskPhase,
+    AddCommentParams, CommentListParams, Task, TaskCreateParams, TaskIntent, TaskPhase,
 };
-use captain_protocol::{AskReason, CaptainError, ErrorCode, Role};
+use captain_protocol::{CaptainError, ErrorCode, Role};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
-use super::cleanup::{self, Cleanup};
-use super::git::{RepoOf, StillShips, Worktrees, branch_target};
+use super::cleanup::Cleanup;
+use super::git::{RepoOf, Worktrees};
 use super::limits::Limiter;
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
@@ -54,35 +52,8 @@ pub struct ArchiveParams {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct DeleteRequest {
-    pub id: String,
-    pub force: Option<bool>,
-    pub delete_branches: Option<bool>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct TaskIdParam {
     pub task_id: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct PathsParam {
-    pub paths: Vec<String>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DeleteOut {
-    pub tasks: i64,
-    pub runs: i64,
-    pub bytes_freed: u64,
-    pub dirty_worktrees: Vec<String>,
-    pub unmerged_branches: Vec<String>,
-    pub open_prs: Vec<String>,
-    pub repo: Option<String>,
-    pub dir: Option<String>,
-    pub still_ships: Option<StillShips>,
 }
 
 fn to_json<T: Serialize>(v: &T) -> Result<Value, CaptainError> {
@@ -415,221 +386,6 @@ impl Tasks {
         to_json(&out)
     }
 
-    /// §5.9: core deletes rows and purges events in one transaction; directories and branches go
-    /// after.
-    pub async fn delete(&self, p: DeleteRequest, call: &Call) -> Result<DeleteOut, CaptainError> {
-        let dry = call.opts.dry_run;
-        let mut state = self.worktrees.inspect(&p.id).await?;
-        // Which repository it is matters when the workspace holds many (Luke's ~/repos). Read
-        // before the delete: afterwards the task is gone.
-        let repo = match &state.repo {
-            Some(r) => Some(r.clone()),
-            None => self.worktrees.repo_of_tree(&p.id).await?,
-        };
-        let dir = self.worktrees.plain_path_of(&p.id)?;
-        let title = self.store.query(|c| c.task_get(&p.id))?.task.task.title;
-        let still_ships = self.worktrees.still_ships(&p.id).await?;
-        // A tree without a repository keeps its work only in its directory (§15.2): files there
-        // count like uncommitted work.
-        if let Some(plain) = state
-            .plain
-            .clone()
-            .filter(|pl| !pl.files.is_empty() && !self.worktrees.is_persons(Path::new(&pl.path)))
-        {
-            state.dirty.push(plain);
-        }
-        state.dirty.append(&mut state.saved);
-        if !dry {
-            Worktrees::refuse_dirty(&state, p.force == Some(true))?;
-        }
-        // Only --delete-branches removes branches, merged too: they are the person's (12/19).
-        let all_branches = p.delete_branches == Some(true);
-        let branches = if all_branches {
-            [state.merged.as_slice(), &state.unmerged].concat()
-        } else {
-            Vec::new()
-        };
-        // Trials go with their task (§21.6): every variant's worktree, and its branch, which only
-        // ever held an experiment.
-        let trials = self.trials_in(&p.id)?;
-        let trial_repo = match (&state.repo, trials.is_empty()) {
-            (Some(r), _) => Some(r.clone()),
-            (None, false) => self.worktrees.repo_for(Some(&p.id)).await.ok(),
-            (None, true) => None,
-        };
-        let core_p = DeleteParams {
-            id: p.id.clone(),
-            delete_branches: Some(
-                branches
-                    .iter()
-                    .map(|b| branch_target(state.repo.as_deref(), b))
-                    .chain(
-                        trials
-                            .iter()
-                            .map(|(_, b)| branch_target(trial_repo.as_deref(), b)),
-                    )
-                    .collect(),
-            ),
-            extra: Map::new(),
-        };
-        if !dry && !all_branches {
-            self.worktrees.keep_subtree_commits(&state).await?;
-        }
-        let r = self
-            .store
-            .command(call, |c, ctx| c.task_delete(ctx, &core_p))
-            .map_err(live_runs_hint)?;
-        let runs_dir = &self.rt.config.runs_dir;
-        let bytes_freed = cleanup::bytes_of(&r.log_paths, runs_dir);
-        if !dry {
-            if let Some(s) = &still_ships {
-                self.worktrees.note_still_ships(&title, "deleted", s);
-            }
-            // Before the job: git refuses to delete a branch a worktree still has checked out.
-            // Their rows are gone now, so these are found through the repository, not pinned by
-            // row (`remove` does that).
-            for (path, _) in &trials {
-                let path = Path::new(path);
-                if path.exists()
-                    && let Err(e) = self.worktrees.remove(path, true).await
-                {
-                    tracing::warn!(path = %path.display(), error = %e, "trial worktree not removed");
-                }
-            }
-            // Their refs hold what the person was just told would go.
-            for (repo, task) in &state.saved_refs {
-                self.worktrees.drop_saved(Path::new(repo), task).await;
-            }
-            if let Some(job) = &r.cleanup_job_id {
-                cleanup::run_cleanups(&self.store, &self.worktrees, runs_dir, Some(job)).await?;
-            }
-            if let Some(plain) = state
-                .plain
-                .as_ref()
-                .filter(|pl| !self.worktrees.is_persons(Path::new(&pl.path)))
-            {
-                self.worktrees.remove_plain(Path::new(&plain.path)).await?;
-            }
-        }
-        Ok(DeleteOut {
-            tasks: r.tasks,
-            runs: r.runs,
-            bytes_freed,
-            dirty_worktrees: state.dirty.iter().map(|d| d.path.clone()).collect(),
-            unmerged_branches: if all_branches {
-                Vec::new()
-            } else {
-                state.unmerged
-            },
-            open_prs: Vec::new(),
-            repo,
-            dir,
-            still_ships,
-        })
-    }
-
-    pub fn orphans(&self) -> Result<Value, CaptainError> {
-        Ok(json!({
-            "runDirs": cleanup::orphan_run_dirs(&self.store, &self.rt.config.runs_dir),
-            "worktrees": self.worktrees.orphans()?,
-        }))
-    }
-
-    pub async fn remove_orphans(&self, paths: Vec<String>) -> Result<Value, CaptainError> {
-        let mut removed = Vec::new();
-        let mut skipped = Vec::new();
-        for path in paths {
-            let p = Path::new(&path);
-            let ok = cleanup::remove_orphan_run_dir(&self.store, &self.rt.config.runs_dir, p)
-                || self.worktrees.remove_orphan(p).await?;
-            if ok {
-                removed.push(path);
-            } else {
-                skipped.push(path);
-            }
-        }
-        Ok(json!({ "removed": removed, "skipped": skipped }))
-    }
-
-    /// Every trial variant's (worktree path, branch) in a task's subtree. Trials are few, so a
-    /// walk up from each one is cheaper than listing the subtree.
-    fn trials_in(&self, task_ref: &str) -> Result<Vec<(String, String)>, CaptainError> {
-        use crate::permissions::ScopeLookup;
-        let root = self.store.task(task_ref)?.id;
-        let all = self
-            .store
-            .query(|c| c.trial_list(&captain_core::domains::trials::TrialListParams::default()))?;
-        let mut out = Vec::new();
-        for t in all {
-            let mut cur = Some(t.trial.task_id.clone());
-            let mut inside = false;
-            while let Some(id) = cur {
-                if id == root {
-                    inside = true;
-                    break;
-                }
-                cur = self.store.task(&id).ok().and_then(|x| x.parent_id);
-            }
-            if inside {
-                out.extend(t.variants.into_iter().map(|v| (v.worktree_path, v.branch)));
-            }
-        }
-        Ok(out)
-    }
-
-    /// Startup after recovery: the cleanup jobs a crash left pending (§5.9 step 3), then the
-    /// orphan scan (step 4), which lists and asks but never deletes.
-    pub async fn run_pending_cleanups(&self) -> Result<(), CaptainError> {
-        cleanup::run_cleanups(&self.store, &self.worktrees, &self.rt.config.runs_dir, None).await?;
-        self.report_orphans()
-    }
-
-    /// One open ask at a time says what was found; the person removes what they confirm with
-    /// `capi orphans remove`.
-    pub fn report_orphans(&self) -> Result<(), CaptainError> {
-        let mut all = cleanup::orphan_run_dirs(&self.store, &self.rt.config.runs_dir);
-        all.extend(self.worktrees.orphans()?);
-        if all.is_empty() {
-            return Ok(());
-        }
-        tracing::warn!(orphans = ?all, "orphans found");
-        let open = self.store.query(|c| {
-            c.ask_list(&AskListParams {
-                state: Some(AskState::Open),
-                limit: Some(1000),
-                ..AskListParams::default()
-            })
-        })?;
-        if open
-            .items
-            .iter()
-            .any(|a| a.is_card(AskReason::OrphanFiles, ORPHAN_ASK))
-        {
-            return Ok(());
-        }
-        let mut shown: Vec<String> = all.iter().take(20).map(|p| format!("- {p}")).collect();
-        if all.len() > 20 {
-            shown.push(format!("- … and {} more", all.len() - 20));
-        }
-        let p = CreateAskParams {
-            reason: Some(AskReason::OrphanFiles),
-            options: Vec::new(),
-            body: format!(
-                "{ORPHAN_ASK} ({}):\n{}\n\nNothing was deleted. Check them, then `capi orphans list` and `capi orphans remove --params '{{\"paths\":[…]}}' --yes` for the ones to go.",
-                all.len(),
-                shown.join("\n")
-            ),
-            task_id: None,
-            run_id: None,
-            kind: None,
-            route_to: None,
-            request_id: None,
-        };
-        self.store
-            .command_as("system", |c, ctx| c.ask_create(ctx, &p))?;
-        Ok(())
-    }
-
     #[must_use]
     pub fn cleanup(&self) -> Cleanup {
         Cleanup {
@@ -639,8 +395,6 @@ impl Tasks {
         }
     }
 }
-
-const ORPHAN_ASK: &str = "Captain found files no task or run accounts for";
 
 macro_rules! sync_cmd {
     ($reg:expr, $me:expr, $method:literal, $p:ty, $f:ident) => {{
@@ -785,10 +539,12 @@ impl Domain for Tasks {
 
 mod archive;
 pub(crate) mod decided;
+mod deleting;
 pub mod inherit;
 pub mod input;
 mod moves;
 mod new_tree;
+mod orphans;
 mod repo_outside;
 mod reworded;
 mod title_length;
@@ -796,3 +552,7 @@ mod tree;
 
 #[cfg(test)]
 mod tests;
+
+pub use orphans::PathsParam;
+
+pub use deleting::{DeleteOut, DeleteRequest};

@@ -16,14 +16,17 @@
 //! Answering a review instead of approving it is "send back": the note goes to Captain, the tree
 //! stays a draft until it submits again.
 
+mod drafts;
+mod sent_back;
+
+use drafts::{DraftTree, asked_trees, draft_roots, drafted_by_person, lacks_prose, reviews_of};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use captain_core::domains::asks::{AnswerParams, DismissParams};
-use captain_core::domains::tasks::{HistoryParams, TaskTreeParams};
 use captain_core::{
-    Ask, AskKind, AskListParams, AskState, CommentListParams, CommentThreadState, Core,
-    CreateAskParams, RunRole, RunState, TaskIntent, TaskNode, TaskPhase,
+    Ask, AskKind, AskListParams, AskState, CreateAskParams, RunRole, RunState, TaskIntent,
+    TaskNode, TaskPhase,
 };
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::Deserialize;
@@ -35,7 +38,6 @@ use captain_adapters::Origin;
 
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
-use crate::domains::text::utf16_prefix;
 use crate::events::Committed;
 use crate::run_control::{RunChanged, short_id};
 use crate::runtime::Runtime;
@@ -52,13 +54,6 @@ pub const NOTE_MARK: &str = "\n---\n";
 pub struct SubmitParams {
     pub id: String,
     pub note: Option<String>,
-}
-
-/// A draft tree waiting for the person's approval, with the latest change anywhere in it.
-#[derive(Debug, Clone)]
-struct DraftTree {
-    root: TaskNode,
-    changed_at: String,
 }
 
 #[derive(Debug)]
@@ -366,125 +361,6 @@ impl PlanReviews {
         Ok(())
     }
 
-    /// The tree's open comment threads, so a sent-back plan carries everything the user left on it.
-    fn open_comments(core: &Core, root_id: &str) -> Result<Vec<String>, CaptainError> {
-        let open = core.comment_list(&CommentListParams {
-            root_id: Some(root_id.to_owned()),
-            state: Some(CommentThreadState::Open),
-            ..CommentListParams::default()
-        })?;
-        if open.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut out = vec![
-            String::new(),
-            format!(
-                "Open comments on the plan ({}; capi comment list --root-id {} --state open):",
-                open.len(),
-                short_id(root_id)
-            ),
-        ];
-        for t in open.iter().take(10) {
-            let first = t
-                .comments
-                .first()
-                .map(|c| c.body.replace('\n', " "))
-                .unwrap_or_default();
-            let on = if t.field == captain_core::CommentField::Node {
-                String::new()
-            } else {
-                format!(
-                    " on {} \"{}\"",
-                    t.field.as_str(),
-                    utf16_prefix(&t.quote, 60)
-                )
-            };
-            out.push(format!(
-                "- {}{on}: {}",
-                short_id(&t.id),
-                utf16_prefix(&first, 200)
-            ));
-        }
-        if open.len() > 10 {
-            out.push(format!("- … {} more", open.len() - 10));
-        }
-        out.push("Answer and resolve each as you revise (capi comment reply / resolve).".into());
-        Ok(out)
-    }
-
-    /// An answered review whose tree is still a draft was sent back: Captain gets the note.
-    /// How many times the person has sent this tree's plan back since the daemon started.
-    pub fn sent_backs(&self, root_id: &str) -> u32 {
-        self.sent_back
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(root_id)
-            .copied()
-            .unwrap_or_default()
-    }
-
-    async fn forward_sent_back(&self, ask_id: &str) -> Result<(), CaptainError> {
-        let text = self.store.query(|c| {
-            let Ok(got) = c.ask_get(ask_id) else {
-                return Ok(None);
-            };
-            let ask = got.ask;
-            let (AskKind::PlanReview, Some(task_id), Some(answer)) =
-                (ask.kind, &ask.task_id, &ask.answer)
-            else {
-                return Ok(None);
-            };
-            let Some(root) = c.task_nodes()?.remove(task_id) else {
-                return Ok(None);
-            };
-            // The card decides, not who drafted what is there now: with its leader gone, a plan
-            // without subtasks looks like the person's own, and the note reached nobody
-            // (exploratory test 12/23).
-            if !ask.body.contains(PLAN_REVIEW_SEND_BACK)
-                || !draft_roots(c)?.contains_key(&root.task.id)
-            {
-                return Ok(None);
-            }
-            let mut text = vec![
-                format!(
-                    "[plan sent back] The user did not approve the plan \"{}\" ({}). Their note:",
-                    root.task.title,
-                    short_id(&root.task.id)
-                ),
-                answer.clone(),
-            ];
-            text.extend(Self::open_comments(c, &root.task.id)?);
-            text.push(String::new());
-            text.push(format!(
-                "Revise the draft tree (capi task set / task new / task move / task block); it stays a draft. \
-                 When it is ready, run `capi plan submit {} --note \"<what you changed>\"` \
-                 to put it back in their Needs you. Do not approve it yourself.",
-                short_id(&root.task.id)
-            ));
-            let to = planner(c, &root.task.id)?;
-            Ok(Some((root.task.id, to, text.join("\n"))))
-        })?;
-        let Some((root_id, to, text)) = text else {
-            return Ok(());
-        };
-        *self
-            .sent_back
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(root_id.clone())
-            .or_default() += 1;
-        self.comments.discard_for(&root_id, to.as_deref());
-        let rc = self.rt.run_control();
-        let sent = match &to {
-            Some(run) => rc.send_to_run(run, &text, Origin::System).await.map(|_| ()),
-            None => rc.relay_to_captain(&text).await,
-        };
-        if let Err(err) = sent {
-            tracing::warn!(ask = ask_id, error = %err, "could not hand a sent-back plan to its planner");
-        }
-        Ok(())
-    }
-
     /// Bus listener, under the store lock: only reads the batch.
     fn pick(batch: &Committed) -> Work {
         let mut w = Work::default();
@@ -540,138 +416,6 @@ impl PlanReviews {
             tracing::warn!(error = %err, "could not close approval questions");
         }
     }
-}
-
-/// Top-level tasks of the trees with an open question to the person.
-fn asked_trees(c: &Core) -> Result<HashSet<String>, CaptainError> {
-    let nodes = c.task_nodes()?;
-    Ok(c.ask_list(&AskListParams {
-        state: Some(AskState::Open),
-        limit: Some(500),
-        ..AskListParams::default()
-    })?
-    .items
-    .into_iter()
-    .filter(|a| a.kind == AskKind::Question && a.route_to == "user")
-    .filter_map(|a| top_of(&nodes, nodes.get(a.task_id.as_ref()?)?))
-    .collect())
-}
-
-/// Every plan review of a task, newest first.
-fn reviews_of(c: &Core, task_id: &str) -> Result<Vec<Ask>, CaptainError> {
-    Ok(c.ask_list(&AskListParams {
-        task_id: Some(task_id.to_owned()),
-        limit: Some(200),
-        ..AskListParams::default()
-    })?
-    .items
-    .into_iter()
-    .filter(|a| a.kind == AskKind::PlanReview)
-    .collect())
-}
-
-/// Trees waiting for the user's plan approval: live top-level trees holding a live draft node (a
-/// draft root, or Captain's draft split of an approved task), unless a live leader runs the tree:
-/// drafts under it are the leader's to approve.
-fn draft_roots(c: &Core) -> Result<HashMap<String, DraftTree>, CaptainError> {
-    let nodes = c.task_nodes()?;
-    let led: HashSet<String> = c
-        .runs_active()?
-        .into_iter()
-        .filter(|r| r.run.role == RunRole::Leader && r.run.state.is_live())
-        .filter_map(|r| r.run.task_id)
-        .collect();
-    let mut out: HashMap<String, DraftTree> = HashMap::new();
-    let mut changed: HashMap<String, String> = HashMap::new();
-    for n in nodes.values() {
-        let Some(top) = top_of(&nodes, n) else {
-            continue;
-        };
-        let latest = changed.entry(top.clone()).or_default();
-        if n.task.updated_at > *latest {
-            latest.clone_from(&n.task.updated_at);
-        }
-        let Some(root) = nodes.get(&top) else {
-            continue;
-        };
-        // A leader on an approved tree approves Captain's drafts under it; a leader on a draft
-        // tree is writing its plan, which the person reviews like Captain's.
-        let leads_run = led.contains(&root.task.id) && root.task.phase == TaskPhase::Approved;
-        if !is_live_node(root) || leads_run || out.contains_key(&top) {
-            continue;
-        }
-        if n.task.phase == TaskPhase::Draft && is_live_node(n) {
-            out.insert(
-                top,
-                DraftTree {
-                    root: root.clone(),
-                    changed_at: String::new(),
-                },
-            );
-        }
-    }
-    for (id, tree) in &mut out {
-        tree.changed_at = changed
-            .get(id)
-            .cloned()
-            .unwrap_or_else(|| tree.root.task.updated_at.clone());
-    }
-    Ok(out)
-}
-
-/// Every live draft node in the tree was created by the person (TUI or `capi` as the user), so
-/// Captain has no part in it: nothing to send back to it (Mac mini 12/17).
-fn drafted_by_person(c: &Core, root_id: &str) -> Result<bool, CaptainError> {
-    // A leader writing the plan of a tree the person created and kept whole leaves only the
-    // person's own draft root: its plan is still the leader's, and its send-back must reach it
-    // (Mac mini 12/21: the note went nowhere and the review had no 要求修改).
-    if planner(c, root_id)?.is_some() {
-        return Ok(false);
-    }
-    let tree = c.task_tree(&TaskTreeParams {
-        root_id: Some(root_id.to_owned()),
-        ..TaskTreeParams::default()
-    })?;
-    let drafts: Vec<&TaskNode> = tree
-        .nodes
-        .iter()
-        .filter(|n| n.task.phase == TaskPhase::Draft && is_live_node(n))
-        .collect();
-    if drafts.is_empty() {
-        return Ok(false);
-    }
-    for n in drafts {
-        let history = c.task_history(&HistoryParams {
-            id: n.task.id.clone(),
-            limit: Some(500),
-            cursor: None,
-        })?;
-        if !history
-            .items
-            .iter()
-            .any(|i| i.kind == "task.created" && i.actor == "user")
-        {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-/// A tree with subtasks whose top-level task has no prose yet.
-fn lacks_prose(c: &Core, root_id: &str) -> Result<bool, CaptainError> {
-    let tree = c.task_tree(&TaskTreeParams {
-        root_id: Some(root_id.to_owned()),
-        ..TaskTreeParams::default()
-    })?;
-    if tree.nodes.iter().filter(|n| is_live_node(n)).count() < 2 {
-        return Ok(false);
-    }
-    let prose = c
-        .plan_get(root_id)?
-        .plan
-        .map(|p| p.prose)
-        .unwrap_or_default();
-    Ok(prose.trim().is_empty())
 }
 
 fn reminder(root: &TaskNode) -> String {
