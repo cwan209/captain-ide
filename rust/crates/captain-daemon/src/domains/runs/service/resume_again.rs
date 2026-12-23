@@ -127,6 +127,7 @@ impl Runs {
             }
         };
         let next = p.run.clone();
+        self.close_resume_notes(&run, "its session is opened again");
         self.queue(&next.id, waiting);
         if again.note.is_empty() {
             self.note_quiet_resume(&next.id, &self.rt.clock.now_iso());

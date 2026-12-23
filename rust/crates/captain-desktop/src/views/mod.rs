@@ -17,6 +17,7 @@ pub mod problem;
 pub mod problems;
 pub mod reader;
 pub mod report;
+pub mod result;
 pub mod score;
 pub mod settings;
 pub mod sidebar;

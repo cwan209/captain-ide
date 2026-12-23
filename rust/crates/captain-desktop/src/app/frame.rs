@@ -7,8 +7,9 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, App, ClickEvent, Div, Entity, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, SharedString, Subscription, TestSupportExt as _, Window, div, px,
+    AnyView, App, ClickEvent, Div, Entity, Focusable as _, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, SharedString, Subscription, TestSupportExt as _,
+    Window, div, px, rems,
 };
 
 use super::nav::{self, Nav};
@@ -20,6 +21,9 @@ use crate::store::Store;
 use crate::term::pane::tell_cmd;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::ui::typing::in_box;
+use crate::views::asks::held;
+use crate::views::asks::tray::{self, Tray};
 use crate::views::problems::shelf;
 use crate::{t, tf};
 
@@ -32,6 +36,14 @@ pub struct Frame {
     nav: Entity<Nav>,
     sidebar: AnyView,
     strip: Entity<Strip>,
+    tray: Entity<Tray>,
+    tray_open: bool,
+    /// The tray had something to show when last looked at.
+    trayful: bool,
+    /// Cards that pages asked for so far.
+    wants: usize,
+    /// The page the tray was last set for.
+    slot: String,
     /// Most recent last.
     pages: Vec<(String, AnyView)>,
     sidebar_w: f32,
@@ -45,7 +57,20 @@ impl Frame {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (store, nav) = (nav::store(cx), nav::navigator(cx));
         let problems = shelf::shelf(cx);
+        let tray = cx.new(Tray::new);
+        let answers = held::answers(cx);
         let subs = vec![
+            cx.observe_in(&tray, window, |this, _, window, cx| this.look(window, cx)),
+            cx.subscribe_in(&tray, window, |this, _, _: &tray::Closed, window, cx| {
+                this.set_tray(false, window, cx);
+            }),
+            cx.observe_in(&answers, window, |this, answers, window, cx| {
+                // A page points at a card (`held::show`).
+                let wants = answers.read(cx).wants;
+                if std::mem::replace(&mut this.wants, wants) != wants {
+                    this.set_tray(true, window, cx);
+                }
+            }),
             cx.observe(&store, |_, _, cx| cx.notify()),
             cx.observe(&problems, |_, _, cx| cx.notify()),
             cx.observe_in(&nav, window, |this, _, window, cx| this.show(window, cx)),
@@ -59,6 +84,11 @@ impl Frame {
             nav,
             sidebar,
             strip: strip::strip(cx),
+            tray,
+            tray_open: false,
+            trayful: false,
+            wants: answers.read(cx).wants,
+            slot: String::new(),
             pages: Vec::new(),
             sidebar_w: cx
                 .try_global::<sidebar_width::File>()
@@ -87,11 +117,58 @@ impl Frame {
             Some(i) => self.pages.remove(i).1,
             None => pages::page(&route, window, cx),
         };
-        self.pages.push((slot, view));
+        self.pages.push((slot.clone(), view));
         if self.pages.len() > KEEP {
             self.pages.remove(0);
         }
+        // Another tab of the same task leaves the tray as it is.
+        if std::mem::replace(&mut self.slot, slot) != self.slot {
+            self.trayful = self.tray.read(cx).shows(cx);
+            let open = self.trayful && self.opens_itself(window, cx);
+            self.set_tray(open, window, cx);
+        }
         cx.notify();
+    }
+
+    /// Home shows what waits without being asked, where there is room for it beside the chat.
+    fn opens_itself(&self, window: &Window, cx: &App) -> bool {
+        *self.nav.read(cx).current() == Route::Home
+            && window.viewport_size().width >= px(tray::NARROW)
+    }
+
+    fn set_tray(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let was = std::mem::replace(&mut self.tray_open, open);
+        if open && !was {
+            self.tray.update(cx, |t, cx| t.open(window, cx));
+        }
+        cx.notify();
+    }
+
+    /// The cards changed. The first one to come while Home is open opens the tray; it never closes
+    /// by itself, or it would go from under the person's hands with the last answer.
+    fn look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = self.tray.read(cx).shows(cx);
+        let came = now && !std::mem::replace(&mut self.trayful, now);
+        if came && !self.tray_open && self.opens_itself(window, cx) {
+            let typing = in_box(window)
+                || window
+                    .focused(cx)
+                    .is_some_and(|f| f != self.tray.read(cx).focus_handle(cx));
+            self.tray_open = true;
+            // The keyboard stays with whoever is typing.
+            if !typing {
+                self.tray.update(cx, |t, cx| t.open(window, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    /// A key the page let through goes to the open tray.
+    fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tray_open {
+            let tray = self.tray.clone();
+            tray.update(cx, |t, cx| t.key(ev, window, cx));
+        }
     }
 
     fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -108,7 +185,7 @@ impl Frame {
                 t
             };
         }
-        let waiting = data.asks().count();
+        let waiting = held::waiting(data, cx);
         let offline =
             (!data.connected).then(|| crate::store::notice::offline(data.error.as_deref()));
         let mut bar = h_flex().id("title-bar").size_full().pr_3().gap_2();
@@ -146,34 +223,56 @@ impl Frame {
                 .child(shelf::buttons(cx))
                 .on_click(|_, _, cx| cx.stop_propagation()),
         );
-        if waiting > 0 {
-            // Red only here: it is the one thing on the bar that waits on the person.
-            let label = tf!("等你处理 {waiting}", "Needs you {waiting}");
-            bar = bar.child(
-                div()
-                    .id("needs-you")
-                    .test_support()
-                    .aria_label(SharedString::from(label.clone()))
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .text_sm()
-                    .text_color(Tone::NeedsYou.hsla(cx))
-                    .border_1()
-                    .border_color(Tone::NeedsYou.hsla(cx))
-                    .child(label)
-                    // Taken here so a press with a little drift is a click, not a window move.
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                    .on_click(|_, _, cx| nav::go(Route::NeedsYou, cx)),
-            );
-        }
+        bar = bar.child(self.needs_you(waiting, cx));
         // The app's own bar is the window's title bar: macOS keeps only its traffic lights,
         // drawn over the bar's left padding (`TitleBar::title_bar_options` in `app::main`).
         // The kit's bar grows with its content; laid over a box of its own, ours has the
         // window's width and no more.
         let bar = bar.absolute().top_0().left_0();
-        TitleBar::new().child(div().relative().size_full().child(bar))
+        // As tall as the kit's, taller with larger text: its buttons hung out below.
+        TitleBar::new()
+            .h(rems(34. / 16.))
+            .min_h(px(34.))
+            .child(div().relative().size_full().child(bar))
+    }
+}
+
+impl Frame {
+    /// Opens and closes the tray. Red only here: it is the one thing on the bar that waits on the
+    /// person.
+    fn needs_you(&self, waiting: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (label, tone) = if waiting > 0 {
+            let label = tf!("等你处理 {waiting}", "Needs you {waiting}");
+            (label, Tone::NeedsYou)
+        } else {
+            let label = t!("没有等你的事", "Nothing needs you").to_owned();
+            (label, Tone::Muted)
+        };
+        div()
+            .id("needs-you")
+            .test_support()
+            .aria_label(SharedString::from(label.clone()))
+            .aria_expanded(self.tray_open)
+            .flex_none()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .cursor_pointer()
+            .text_sm()
+            .text_color(tone.hsla(cx))
+            .border_1()
+            .border_color(if waiting > 0 { tone } else { Tone::Border }.hsla(cx))
+            .when(self.tray_open, |d| d.bg(Tone::Selected.hsla(cx)))
+            .child(label)
+            // Taken here so a press with a little drift is a click, not a window move.
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            // The click ends here, see `press`; the second of two quick ones is not a press of its own.
+            .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
+                cx.stop_propagation();
+                if ev.click_count() == 1 {
+                    this.set_tray(!this.tray_open, window, cx);
+                }
+            }))
     }
 }
 
@@ -288,12 +387,14 @@ impl Render for Frame {
         tell_cmd(v_flex().id("frame"))
             .relative()
             .size_full()
+            .on_key_down(cx.listener(Self::key_down))
             .bg(Tone::Background.hsla(cx))
             .text_color(Tone::Text.hsla(cx))
             .child(self.title_bar(cx))
             .child(
                 h_flex()
                     .id("frame-body")
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     // Window-wide while dragging, so the pointer can outrun the thin edge.
@@ -312,7 +413,11 @@ impl Render for Frame {
                             .child(self.sidebar.clone())
                             .child(self.edge(cx)),
                     )
-                    .child(div().id("page").flex_1().min_w_0().h_full().children(page)),
+                    .child(div().id("page").flex_1().min_w_0().h_full().children(page))
+                    // That page is the cards already.
+                    .when(self.tray_open && self.slot != Route::NeedsYou.slot(), |b| {
+                        b.child(self.tray.clone())
+                    }),
             )
             .child(self.strip.clone())
     }

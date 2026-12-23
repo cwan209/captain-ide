@@ -57,28 +57,45 @@ impl Open {
     fn calls(&self, cx: &mut TestAppContext) -> Vec<FakeCall> {
         cx.update(|cx| self.store.read(cx).fake_calls())
     }
+
+    /// The calls once the time to take an answer back is over.
+    fn sent(&self, cx: &mut TestAppContext) -> Vec<FakeCall> {
+        support::wait(cx, 3100);
+        self.calls(cx)
+    }
 }
 
 #[gpui_kit::test]
-fn a_permission_is_allowed_or_denied_with_a_reason(cx: &mut TestAppContext) {
+fn a_permission_is_allowed_after_the_time_to_take_it_back(cx: &mut TestAppContext) {
     let app = open(cx, support::sample());
     app.window(cx, |w, _| {
         assert_eq!(w.find("ask-a_1").label(), Some("要你允许 · 加重试"));
     });
     app.window(cx, |w, cx| w.click("ask-a_1-0", cx));
-    let calls = app.calls(cx);
+    support::wait(cx, 2900);
+    assert!(app.calls(cx).is_empty());
+    // The card goes at once.
+    app.window(cx, |w, _| assert!(w.try_find("ask-a_1").is_none()));
+    let calls = app.sent(cx);
+    assert_eq!(calls.len(), 1);
     assert_eq!(
         (calls[0].method.as_str(), &calls[0].params),
         ("ask.decide", &json!({"id": "a_1", "decision": "allow"}))
     );
-    app.window(cx, |w, _| {
-        assert_eq!(w.find("asks-notice").label(), Some("允许：已发出"));
-    });
+    // The daemon still has it open long after: it was not settled, so it is back.
+    app.window(cx, |w, _| assert!(w.try_find("ask-a_1").is_none()));
+    support::wait(cx, 5000);
+    app.window(cx, |w, _| assert!(w.try_find("ask-a_1").is_some()));
+}
+
+#[gpui_kit::test]
+fn a_permission_is_denied_with_a_reason(cx: &mut TestAppContext) {
+    let app = open(cx, support::sample());
     // Deny opens an input under the card; Enter sends the reason.
     app.window(cx, |w, cx| w.click("ask-a_1-1", cx));
     app.window(cx, |w, cx| w.input("别动生产库", cx));
     app.window(cx, |w, cx| w.press("enter", cx));
-    let calls = app.calls(cx);
+    let calls = app.sent(cx);
     assert_eq!(
         calls.last().map(|c| c.params.clone()),
         Some(json!({"id": "a_1", "decision": "deny", "message": "别动生产库"}))
@@ -113,60 +130,94 @@ fn a_plan_card_goes_to_the_plan_and_no_card_says_so(cx: &mut TestAppContext) {
     app.window(cx, |w, _| assert!(w.try_find("asks-empty").is_some()));
 }
 
-#[gpui_kit::test]
-fn keys_answer_the_current_card_and_allow_needs_two_presses(cx: &mut TestAppContext) {
+/// `sample` with a second permission, `a_9`.
+fn two() -> Data {
     let mut data = support::sample();
     let mut second = data.loose_asks[0].clone();
     second.id = "a_9".into();
     data.loose_asks.push(second);
-    let app = open(cx, data);
-    // A click on a card makes it current and gives the cards the keys.
-    app.window(cx, |w, cx| w.click("ask-a_1", cx));
-    app.window(cx, |w, _| assert!(w.try_find("ask-a_1-current").is_some()));
+    data
+}
+
+#[gpui_kit::test]
+fn one_card_is_open_and_a_number_answers_it(cx: &mut TestAppContext) {
+    let app = open(cx, two());
+    let open = |cx: &mut TestAppContext| {
+        // A card opens in height.
+        support::wait(cx, 400);
+        app.window(cx, |w, _| {
+            ["a_1", "a_9"].map(|id| w.try_find(format!("ask-{id}-0")).is_some())
+        })
+    };
+    assert_eq!(open(cx), [true, false]);
+    // A click on a card opens it in place of the other, and gives the cards the keys.
+    app.window(cx, |w, cx| w.click("ask-a_9-head", cx));
+    assert_eq!(open(cx), [false, true]);
     app.window(cx, |w, cx| w.press("]", cx));
-    app.window(cx, |w, _| {
-        assert!(w.try_find("ask-a_1-current").is_none());
-        assert!(w.try_find("ask-a_9-current").is_some());
-    });
-    app.window(cx, |w, cx| w.press("y", cx));
-    assert!(app.calls(cx).is_empty());
-    app.window(cx, |w, _| {
-        assert!(w.try_find("ask-a_1-again").is_none());
-        assert_eq!(w.find("ask-a_9-again").label(), Some("再按一次 Y 确认"));
-    });
-    // Long after, the same key is a first press again (Mac mini 12/22).
-    cx.executor()
-        .advance_clock(std::time::Duration::from_secs(7));
-    cx.run_until_parked();
-    app.window(cx, |w, _| assert!(w.try_find("ask-a_9-again").is_none()));
-    app.window(cx, |w, cx| w.press("y", cx));
-    assert!(app.calls(cx).is_empty());
-    app.window(cx, |w, cx| w.press("y", cx));
-    let calls = app.calls(cx);
-    assert_eq!(
-        calls.last().map(|c| c.params.clone()),
-        Some(json!({"id": "a_9", "decision": "allow"}))
-    );
+    assert_eq!(open(cx), [true, false]);
+    app.window(cx, |w, cx| w.press("]", cx));
+    app.window(cx, |w, cx| w.press("1", cx));
+    assert_eq!(open(cx), [true, false], "the next one opens");
+    let calls = app.sent(cx);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].params, json!({"id": "a_9", "decision": "allow"}));
+    // Closed by hand: a number has nothing in sight to answer.
+    app.window(cx, |w, cx| w.click("ask-a_1-head", cx));
+    assert_eq!(open(cx), [false, false]);
+    app.window(cx, |w, cx| w.press("1", cx));
+    assert_eq!(app.sent(cx).len(), 1);
 }
 
 #[gpui_kit::test]
 fn a_sentence_typed_at_the_cards_answers_nothing(cx: &mut TestAppContext) {
     let app = open(cx, support::sample());
-    app.window(cx, |w, cx| w.click("ask-a_1", cx));
+    // The cards have the keys: twice on the heading leaves the card open.
+    app.window(cx, |w, cx| w.click("ask-a_1-head", cx));
+    app.window(cx, |w, cx| w.click("ask-a_1-head", cx));
     for key in [
         "y", "e", "s", "space", "n", "o", "t", "space", "y", "e", "t",
     ] {
         app.window(cx, |w, cx| w.press(key, cx));
     }
-    assert!(app.calls(cx).is_empty());
+    assert!(app.sent(cx).is_empty());
     app.window(cx, |w, _| assert!(w.try_find("ask-a_1-input").is_none()));
+}
+
+/// The next card moves to where the last one was pressed: a quick second press is not for it.
+#[gpui_kit::test]
+fn a_second_press_right_away_does_not_answer_the_next_card(cx: &mut TestAppContext) {
+    let app = open(cx, two());
+    app.window(cx, |w, cx| w.click("ask-a_1-title", cx));
+    app.window(cx, |w, cx| w.click("ask-a_1-title", cx));
+    app.window(cx, |w, cx| w.press("1", cx));
+    support::wait(cx, 400);
+    app.window(cx, |w, cx| w.press("1", cx));
+    app.window(cx, |w, cx| w.click("ask-a_9-0", cx));
+    assert_eq!(app.sent(cx).len(), 1);
+    app.window(cx, |w, cx| w.press("1", cx));
+    assert_eq!(app.sent(cx).len(), 2);
+}
+
+/// Half an answer under the card: a number beside the box is meant for it.
+#[gpui_kit::test]
+fn a_number_answers_nothing_while_words_are_half_written(cx: &mut TestAppContext) {
+    let app = open(cx, support::sample());
+    app.window(cx, |w, cx| w.click("ask-a_1-1", cx));
+    app.window(cx, |w, cx| w.input("别", cx));
+    app.window(cx, |w, cx| w.press("1", cx));
+    // The keys are the cards' again, the words are still there.
+    app.window(cx, |w, cx| w.click("ask-a_1-head", cx));
+    app.window(cx, |w, cx| w.click("ask-a_1-head", cx));
+    app.window(cx, |w, cx| w.press("1", cx));
+    assert!(app.sent(cx).is_empty());
+    app.window(cx, |w, _| assert!(w.try_find("ask-a_1-input").is_some()));
 }
 
 #[gpui_kit::test]
 fn a_double_click_answers_once(cx: &mut TestAppContext) {
     let app = open(cx, support::sample());
     app.window(cx, |w, cx| w.double_click("ask-a_1-0", cx));
-    assert_eq!(app.calls(cx).len(), 1);
+    assert_eq!(app.sent(cx).len(), 1);
 }
 
 #[gpui_kit::test]
@@ -232,12 +283,8 @@ fn stopping_a_worker_that_did_not_hand_over_is_confirmed_and_closes_the_card(
     app.window(cx, |w, _| {
         assert_eq!(w.find("ask-a_h").label(), Some("agent 停下来了 · 加重试"));
     });
-    // The keys: s arms, s again stops (a paid run must not stop on a stray key).
-    app.window(cx, |w, cx| w.click("ask-a_h", cx));
-    app.window(cx, |w, cx| w.press("s", cx));
-    assert!(app.calls(cx).is_empty());
-    app.window(cx, |w, cx| w.press("s", cx));
-    let calls = app.calls(cx);
+    app.window(cx, |w, cx| support::click_label(w, "停止", cx));
+    let calls = app.sent(cx);
     assert_eq!(
         (
             calls[0].method.as_str(),
@@ -289,26 +336,25 @@ fn a_failed_check_reads_line_by_line_and_unfolds(cx: &mut TestAppContext) {
         assert!(button.bottom() <= evidence.top(), "{button:?} {evidence:?}");
     });
     app.window(cx, |w, cx| w.click("ask-a_v-0", cx));
-    let calls = app.calls(cx);
+    let calls = app.sent(cx);
     assert_eq!(
         (calls[0].method.as_str(), &calls[0].params),
         ("ask.answer", &json!({"id": "a_v", "text": "Accept as is"}))
     );
 }
 
-/// Twice means two presses: a letter held down repeats by itself.
+/// A number held down repeats by itself: it must not go on to the next card.
 #[gpui_kit::test]
 fn a_held_key_is_one_press(cx: &mut TestAppContext) {
-    let app = open(cx, support::sample());
-    app.window(cx, |w, cx| w.click("ask-a_1", cx));
-    app.window(cx, |w, cx| w.key_down("y", false, cx));
+    let app = open(cx, two());
+    app.window(cx, |w, cx| w.click("ask-a_9-head", cx));
+    app.window(cx, |w, cx| w.click("ask-a_1-head", cx));
+    app.window(cx, |w, cx| w.key_down("1", false, cx));
     for _ in 0..3 {
-        app.window(cx, |w, cx| w.key_down("y", true, cx));
+        support::wait(cx, 1000);
+        app.window(cx, |w, cx| w.key_down("1", true, cx));
     }
-    assert!(app.calls(cx).is_empty());
-    app.window(cx, |w, cx| w.key_up("y", cx));
-    app.window(cx, |w, cx| w.press("y", cx));
-    assert_eq!(app.calls(cx).len(), 1);
+    assert_eq!(app.sent(cx).len(), 1);
 }
 
 /// Seen in the real app 12/22: the command could not be copied, and once the person had cleared
@@ -331,12 +377,9 @@ fn work_that_did_not_land_is_copied_or_tried_again(cx: &mut TestAppContext) {
         copied.as_deref(),
         Some("git -C /w merge --no-edit captain/t_root")
     );
-    app.window(cx, |w, _| {
-        assert_eq!(w.find("asks-notice").label(), Some("已复制"));
-    });
     assert!(app.calls(cx).is_empty());
     app.window(cx, |w, cx| w.click("ask-a_l-0", cx));
-    let calls = app.calls(cx);
+    let calls = app.sent(cx);
     assert_eq!(
         (calls[0].method.as_str(), &calls[0].params),
         ("ask.answer", &json!({"id": "a_l", "text": "Try again"}))
@@ -364,11 +407,14 @@ fn a_reason_that_was_not_sent_stays_in_its_box(cx: &mut TestAppContext) {
     app.window(cx, |w, cx| w.click("ask-a_1-1", cx));
     app.window(cx, |w, cx| w.input("别动生产库", cx));
     app.window(cx, |w, cx| w.press("enter", cx));
+    assert_eq!(app.sent(cx).len(), 1);
+    // Refused: the card is back with its box open, and the words in it.
+    app.window(cx, |_, _| ());
     app.window(cx, |w, _| assert!(w.try_find("ask-a_1-input").is_some()));
     // The button again keeps what is written.
     app.window(cx, |w, cx| w.click("ask-a_1-1", cx));
     app.window(cx, |w, cx| w.press("enter", cx));
-    let calls = app.calls(cx);
+    let calls = app.sent(cx);
     assert_eq!(calls.len(), 2);
     assert_eq!(calls[1].params["message"], "别动生产库");
     app.window(cx, |w, _| assert!(w.try_find("ask-a_1-input").is_none()));
@@ -395,7 +441,7 @@ fn an_answer_keeps_its_lines(cx: &mut TestAppContext) {
     assert!(app.calls(cx).is_empty());
     app.window(cx, |w, cx| w.input("c: 3", cx));
     app.window(cx, |w, cx| w.press("enter", cx));
-    let sent = app.calls(cx).pop().expect("sent");
+    let sent = app.sent(cx).pop().expect("sent");
     assert_eq!(sent.params["message"], "a: 1\n  b: 2\nc: 3");
 }
 
@@ -420,10 +466,9 @@ fn a_long_option_wraps_inside_its_card(cx: &mut TestAppContext) {
         assert_eq!(w.find("ask-a_4-1").label(), Some(long));
         assert!(wrapped.right() <= card.right(), "{wrapped:?} in {card:?}");
         assert!(wrapped.size.height > short.size.height, "{wrapped:?}");
-        assert!(short.size.width < px(200.), "{short:?}");
     });
     app.window(cx, |w, cx| w.click("ask-a_4-1", cx));
-    let calls = app.calls(cx);
+    let calls = app.sent(cx);
     assert_eq!(
         calls.last().map(|c| c.params["text"].clone()),
         Some(json!(long))

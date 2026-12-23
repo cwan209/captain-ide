@@ -269,6 +269,74 @@ async fn a_stopped_pty_run_marks_where_its_exit_begins() {
     assert!(kfs.iter().any(|k| k.offset == mark as u64));
 }
 
+/// A full-screen program shows what fits and nothing scrolls back: the replay of a run stopped
+/// under a small terminal had the last few rows only (Mac mini 12/23).
+#[tokio::test]
+async fn a_stopped_full_screen_run_keeps_its_whole_conversation() {
+    let dir = tempfile::tempdir().unwrap();
+    let (sup, _) = supervisor(dir.path());
+    // The terminal ends each `read` after 0.1 s, for the trap to run: macOS's bash 3.2 refuses
+    // `read -t 0.05`, and the loop then filled the terminal with errors and never ended.
+    // It gives up by itself: nothing stops it once an assert has failed, and the test would hang.
+    let script = r"
+draw() {
+  set -- $(stty size); rows=$1; n=$((rows - 4)); [ $n -gt 60 ] && n=60
+  printf '\033[2J\033[H'
+  for ((i = 61 - n; i <= 60; i++)); do printf 'line %d\r\n' $i; done
+  rule='────────────────────────────────────────'
+  printf '\033[%d;1H%s\r\n> \r\n%s' $((rows - 2)) $rule $rule
+}
+trap draw WINCH
+printf '\033[?1049h'; draw
+stty -icanon min 0 time 1
+for ((t = 0; t < 100; t++)); do read -r l && break; done
+printf '\033[?1049lResume this session with'
+";
+    let mut p = plan(script, "s1");
+    p.kind = LaunchKind::Pty;
+    p.file = "/bin/bash".into();
+    p.stdin_lines = None;
+    sup.start("r_1", &p).await.unwrap();
+    let sink = Sink::default();
+    let _client = sup.attach("r_1", 40, 12, Box::new(sink.clone())).unwrap();
+    until(|| {
+        sup.probe("r_1").is_some_and(|s| {
+            s.rows == 12 && s.lines[0] == "line 53" && s.lines.iter().any(|l| l.starts_with('>'))
+        })
+    })
+    .await;
+    let exit = SendAction::Pty {
+        bytes: "/exit\r".into(),
+        require_input_prompt: false,
+    };
+    let opts = StopOptions {
+        exit_actions: vec![exit],
+        at_prompt: Some(&|_| true),
+        ..StopOptions::default()
+    };
+    sup.stop("r_1", opts).await.unwrap();
+    let log = std::fs::read_to_string(dir.path().join("r_1/output.log")).unwrap();
+    let mark = log.find("\x1b]7502;captain-stop\x07").expect(&log);
+    assert!(!log[..mark].contains("/exit"), "{log:?}");
+    let kf = captain_daemon::supervisor::keyframes::read_keyframe(
+        &dir.path().join("r_1/output.kf"),
+        mark as u64,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        (kf.offset, kf.cols, kf.rows),
+        (mark as u64, 40, 12),
+        "at the stop, at the size it had"
+    );
+    assert!(kf.data.contains("line 1\u{1b}[0m\r\n"), "{}", kf.data);
+    assert!(kf.data.contains("line 60"), "{}", kf.data);
+    assert!(!kf.data.contains("1049h") && !kf.data.contains('>'));
+    // Nobody watching saw it drawn again.
+    let seen = String::from_utf8_lossy(&sink.0.lock().unwrap().0).into_owned();
+    assert!(!seen.contains("line 1\r"), "{seen:?}");
+}
+
 #[tokio::test]
 async fn pty_run_types_at_its_prompt_and_answers_terminal_queries() {
     let dir = tempfile::tempdir().unwrap();

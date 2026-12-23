@@ -100,3 +100,20 @@ fn a_parent_loop_in_bad_data_still_ends() {
     let _ = (waits(&d, &it), chain(&d, "b"));
     assert_eq!(nests(&d, "b"), ["c"]);
 }
+
+#[test]
+fn a_task_between_two_subtasks_is_under_way() {
+    let mut d = nested();
+    for n in &mut d.nodes {
+        n.display_state = "todo".into();
+    }
+    d.nodes[5].display_state = "done".into();
+    let status = |id: &str| {
+        let it = items(&d, "m", &open(&["b"]));
+        it.iter().find(|i| i.id == id).map(|i| i.status)
+    };
+    assert_eq!(status("m"), Some(Status::Running));
+    assert_eq!(status("b"), Some(Status::Running));
+    // A question inside is said on the card, not by its state.
+    assert_eq!(status("a"), Some(Status::Todo));
+}

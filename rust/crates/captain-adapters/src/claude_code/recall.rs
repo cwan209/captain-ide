@@ -56,7 +56,7 @@ fn str_at<'a>(v: &'a Value, path: &str) -> Option<&'a str> {
 }
 
 /// The text of a prompt the person gave: not a tool result, a relayed message or Claude's notes.
-fn human_prompt(rec: &Value) -> Option<String> {
+pub(super) fn human_prompt(rec: &Value) -> Option<String> {
     prompt_of(rec, |origin| origin.is_none_or(|k| k == "human"))
 }
 

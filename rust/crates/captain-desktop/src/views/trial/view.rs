@@ -166,9 +166,11 @@ impl TrialPage {
                 .into_any_element();
         }
         if s.list.is_empty() && s.listed() {
+            // An estimate on screen names its own models: not the default ones beside it.
+            let estimating = s.launch.as_ref().is_some_and(|l| !l.go);
             return v_flex()
                 .gap_4()
-                .child(self.blank(cx))
+                .when(!estimating, |d| d.child(self.blank(cx)))
                 .when(self.custom, |d| d.child(self.choose(cx)))
                 .into_any_element();
         }
@@ -197,7 +199,8 @@ impl TrialPage {
 }
 
 impl Render for TrialPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.keep(window, cx);
         let page = div().id("trial").size_full().p_6().overflow_y_scroll();
         if !self.state.leaf {
             let d = self.data(cx).clone();

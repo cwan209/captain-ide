@@ -18,11 +18,18 @@ const CURRENT = readFileSync(
   join(REPO_ROOT, 'rust/crates/captain-daemon/src/domains/captain/task_sizing.md'),
   'utf8',
 );
+/** Added 12/23 (a follow-up goes into the tree it belongs to); taken out first. */
+const WITHOUT_TREES = (() => {
+  const start = CURRENT.indexOf('## First: does it belong to a tree you already have?');
+  const end = CURRENT.indexOf('## Talk it through first', start);
+  if (start < 0 || end < 0) throw new Error('task_sizing.md lost the existing-tree section');
+  return `${CURRENT.slice(0, start)}${CURRENT.slice(end)}`;
+})();
 /** Changed 12/22 (the terminal UI is gone); skills.rs swaps the old words back the same way. */
 const NAMING_TUI = (() => {
   const now = 'A task the person made themselves as a draft is theirs to\n';
-  if (!CURRENT.includes(now)) throw new Error('task_sizing.md lost the own-draft rule');
-  return CURRENT.replace(
+  if (!WITHOUT_TREES.includes(now)) throw new Error('task_sizing.md lost the own-draft rule');
+  return WITHOUT_TREES.replace(
     now,
     'A task the person made themselves as a draft ("新主任务" in the TUI with 先做计划) is theirs to\n',
   );

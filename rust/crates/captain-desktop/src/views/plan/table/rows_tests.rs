@@ -107,3 +107,11 @@ fn the_page_keeps_plan_md_up_to_the_tasks() {
     prose_only(&mut alone, "t_r");
     assert_eq!(alone.markdown, "# 根\n");
 }
+
+#[test]
+fn a_briefs_code_is_told_from_its_words() {
+    let brief = "Wrap it.\n\n```rs\nretry()\n```\nThen test.\n";
+    assert_eq!(code_in(brief), "```rs\nretry()\n```\n\n");
+    assert_eq!(code_in("no code"), "");
+    assert_eq!(code_in("left open\n```\nand the rest"), "");
+}
