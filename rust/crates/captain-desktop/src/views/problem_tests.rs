@@ -53,10 +53,10 @@ core:domains/trials.rs | never ran | variant 2 never ran
 daemon:domains/trials/service.rs | cleaned up | variant 1's branch b_1 is gone (cleaned up 7 days after the pick)
 daemon:domains/git/worktrees/trials.rs | a pick would replace | task t_1's own worktree has uncommitted changes (a.rs); a pick would replace it
 daemon:domains/git/worktrees/trials.rs | before picking again | task t_1's worktree has uncommitted changes (a.rs); commit them before picking again
-daemon:domains/code/service.rs | has no files yet | task t_1 has no files yet
-daemon:domains/code/service.rs | has no worktree or branch yet | task t_1 has no worktree or branch yet
+daemon:domains/code/service/browse.rs | has no files yet | task t_1 has no files yet
+daemon:domains/code/service/browse.rs | has no worktree or branch yet | task t_1 has no worktree or branch yet
 daemon:domains/code/paths.rs | no such file: | no such file: a.rs
-daemon:domains/code/service.rs | is not in this diff | a.rs is not in this diff
+daemon:domains/code/service/changes.rs | is not in this diff | a.rs is not in this diff
 core:domains/wiki/commands.rs | is taken | slug "x" is taken
 daemon:server/connection.rs | is too large to send | the answer to task.report is too large to send: frame of 17000000 bytes exceeds 16777216
 core:domains/tasks/commands.rs | is at version | task t_1 is at version 5, not 4
