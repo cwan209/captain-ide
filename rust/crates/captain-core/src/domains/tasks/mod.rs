@@ -12,8 +12,10 @@ pub use commands::{
     SetLeaderParams, TaskCreateParams, TaskPatch, TaskResult, UnarchiveResult, UpdateParams,
     UpdateResult,
 };
+pub(crate) use queries::NodesCache;
 pub use queries::{
-    BriefResult, HistoryItem, HistoryPage, HistoryParams, TaskGet, TaskTree, TaskTreeParams,
+    BriefResult, HistoryItem, HistoryPage, HistoryParams, TaskGet, TaskNodes, TaskTree,
+    TaskTreeParams,
 };
 
 pub(crate) use commands::write_change;

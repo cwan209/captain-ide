@@ -308,7 +308,10 @@ pub fn run_foreground(config: DaemonConfig) -> Result<i32, CaptainError> {
         // The socket is ours: say which process serves it, so `capi daemon stop` can stop a
         // daemon that launchd does not manage (one run in the foreground).
         let pid_file = PidFile::write(&rt.config.home);
-        let (daemon, store) = assemble(&rt).inspect_err(|e| start_failure.write(e))?;
+        let (daemon, store) = assemble(&rt)
+            // One damaged in part may open and fail only here.
+            .map_err(|e| captain_core::damaged(e, &rt.config.db_path, &rt.config.backups_dir))
+            .inspect_err(|e| start_failure.write(e))?;
         start_failure.clear();
         let epoch = i64::try_from(rt.epoch()).unwrap_or(i64::MAX);
         let outcome = daemon.serve_on(bound).await;

@@ -271,6 +271,74 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     expect(patches()[0]?.[3]).toBe('repos/acme/app/pulls/2');
   });
 
+  // Real Claude 12/23: B had taken A's squash merge in, and C was refused for a conflict with A's
+  // old commits until its leader dropped the order.
+  test('a subtask that waits for a merged one and an open one starts from main and the open one', async () => {
+    const w = await world({
+      github: { viewer: 'luke' },
+      agents: { worker: 'commit-task', verifier: 'verify-pass' },
+      env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1' },
+    });
+    const { task: root } = await w.capJson<{
+      task: Task;
+    }>`task new Root --phase approved --brief go --acceptance ok --pr-per-subtask`;
+    const sub = async (title: string) =>
+      (
+        await w.capJson<{
+          task: Task;
+        }>`task new ${title} --parent ${root.id} --phase approved --brief go --acceptance ok`
+      ).task;
+    const [a, b, c] = [await sub('A'), await sub('B'), await sub('C')];
+    await w.capJson`task block ${a.id} ${c.id}`;
+    await w.capJson`task block ${b.id} ${c.id}`;
+    const as = (dir: string, ...args: string[]) =>
+      execFileSync(
+        'git',
+        ['-C', dir, '-c', 'user.name=hub', '-c', 'user.email=hub@example.com', ...args],
+        { encoding: 'utf8' },
+      );
+    const opened = (t: Task) =>
+      until(`the PR of ${t.title}`, async () =>
+        (await notes(w, t.id)).some((n) => n.includes('opened by Captain, draft')),
+      );
+    await w.cap`run start ${a.id}`;
+    await opened(a);
+    const hub = join(w.home, '..', 'hub');
+    execFileSync('git', ['clone', '-q', w.remote, hub]);
+    as(hub, 'checkout', '-q', 'main');
+    as(hub, 'merge', '-q', '--squash', `origin/captain/${a.id}`);
+    as(hub, 'commit', '-q', '-m', 'A (#1)');
+    as(hub, 'push', '-q', 'origin', 'main');
+    w.github?.set([
+      {
+        repo: 'acme/app',
+        number: 1,
+        headRef: `captain/${a.id}`,
+        baseRef: 'main',
+        state: 'MERGED',
+      },
+    ]);
+    // B starts from the new main and changes the lines A wrote.
+    await w.cap`run start ${b.id}`;
+    await opened(b);
+    const tree = join(w.home, 'worktrees', b.id);
+    writeFileSync(join(tree, `${a.id}.txt`), 'changed by B\n');
+    as(tree, 'commit', '-q', '-am', 'change what A wrote');
+
+    await w.cap`run start ${c.id}`;
+    await until('C to say what it found', async () =>
+      (await notes(w, c.id)).some(
+        (n) => n.includes('found:') && n.includes(a.id) && n.includes(b.id),
+      ),
+    );
+    const got = execFileSync(
+      'git',
+      ['-C', join(w.home, 'worktrees', c.id), 'show', `HEAD:${a.id}.txt`],
+      { encoding: 'utf8' },
+    );
+    expect(got).toBe('changed by B\n');
+  });
+
   // On GitHub nothing stops it: the upper PR says "merged", and main never gets its work.
   test('two stacked PRs merged before anyone looked: the upper one gets another PR', async () => {
     const w = await world({

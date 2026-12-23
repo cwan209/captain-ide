@@ -373,7 +373,10 @@ fn call_method(
             .or_else(|| crate::result::render(&cmd.method, &result))
             .or_else(|| {
                 let person = std::io::IsTerminal::is_terminal(&std::io::stdout());
-                person.then(|| crate::tree::render(&cmd.method, &result))?
+                person.then(|| {
+                    crate::tree::render(&cmd.method, &result)
+                        .or_else(|| crate::lists::render(&cmd.method, &result))
+                })?
             }),
     ) {
         let _ = writeln!(ctx.out, "{text}");

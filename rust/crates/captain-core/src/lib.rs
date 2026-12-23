@@ -27,7 +27,7 @@ pub use backup::{
     parse_backup_name, prune_backups,
 };
 pub use check::{NOT_REPLAYED, StateCheck};
-pub use db::{MIGRATIONS, Migration, OpenOptions};
+pub use db::{MIGRATIONS, Migration, OpenOptions, damaged, restore_newest};
 pub use domains::asks::{AskListParams, AskTreesResult, CreateAskParams, PermissionAsk};
 pub use domains::browser::{BROWSER_EVENTS, BrowserRecordParams, BrowserRecorded};
 pub use domains::captain::{AddMessageParams, CaptainHistoryParams, CheckpointParams, Page};
@@ -73,6 +73,7 @@ type NewCmdId = Box<dyn FnMut() -> String + Send>;
 /// The only door into the database (§4.3). Send, not Sync: the daemon keeps it behind a lock.
 pub struct Core {
     conn: Connection,
+    nodes: domains::tasks::NodesCache,
     new_id: NewId,
     new_cmd_id: NewCmdId,
 }
@@ -89,6 +90,7 @@ impl Core {
     fn with_conn(conn: Connection) -> Self {
         Self {
             conn,
+            nodes: domains::tasks::NodesCache::default(),
             new_id: Box::new(|kind| Id::new(kind).to_string()),
             new_cmd_id: Box::new(uuid_v4_like),
         }

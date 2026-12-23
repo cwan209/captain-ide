@@ -79,15 +79,21 @@ fn forest(seed: u64) -> (Core, Vec<String>) {
 #[test]
 fn a_part_of_the_forest_says_what_all_of_it_says() {
     for seed in 1..=6 {
-        let (core, ids) = forest(seed);
+        let (mut core, ids) = forest(seed);
         let all = core.task_nodes().unwrap();
+        // A write: from here on what was derived for `all` is not used again.
+        let note = serde_json::json!({"id": ids[0], "kind": "note", "text": "x"});
+        core.task_log(&ctx(), &serde_json::from_value(note).unwrap())
+            .unwrap();
         assert!(all.values().any(|n| n.task.archived_at.is_some()));
         for id in &ids {
             assert_eq!(core.task_get(id).unwrap().task, all[id], "seed {seed}");
         }
-        for (root_id, include_archived) in [(None, None), (None, Some(true))]
+        for (root_id, include_archived) in [(None, None)]
             .into_iter()
             .chain(ids.iter().map(|id| (Some(id.clone()), None)))
+            // Last: this one derives them all, and the ones after it would be served from that.
+            .chain([(None, Some(true))])
         {
             let p = TaskTreeParams {
                 root_id,

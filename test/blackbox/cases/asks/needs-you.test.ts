@@ -1,6 +1,8 @@
 // #25 acceptance: an agent's permission request lands in Needs you, the user decides it there, and
 // the agent carries on; a worker's question goes to its leader and the answer comes back.
 // Runs with CAPTAIN_BLACKBOX_REAL=1 (set in CI).
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   ANSWER_IN_TERMINAL,
   decidableInCaptain,
@@ -158,6 +160,25 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, 
         .filter((e) => e.t === 'permission')
         .map((e) => e['approved']),
     ).toEqual([true, true, false, false]);
+    await w.cap`run stop ${run.id} --yes`;
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
+  // Real Claude 12/23: a tree stood still for 40 minutes on "kill" of its own demo server.
+  test('an agent ends what it started without a card, and nothing else', async () => {
+    const w = await world({ agents: { worker: 'kill-own-server' } });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Show the page'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+    const first = await openAsk(w, '--route-to user');
+    const dir = join(w.home, 'worktrees', task.id);
+    const pid = readFileSync(join(dir, 'server.pid'), 'utf8').trim();
+    expect(first.body).toMatch(new RegExp(`kill ${pid} \\d+$`));
+    expect(readFileSync(join(dir, 'own.json'), 'utf8')).toContain('"allow"');
+    await w.capJson`ask decide ${first.id} --decision deny`;
+    await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
+    expect(readFileSync(join(dir, 'both.json'), 'utf8')).toContain('"deny"');
+    const { items } = await w.capJson<{ items: Ask[] }>`ask list --task-id ${task.id}`;
+    expect(items).toHaveLength(1);
     await w.cap`run stop ${run.id} --yes`;
     expect((await checkInvariants(w)).violations).toEqual([]);
   });

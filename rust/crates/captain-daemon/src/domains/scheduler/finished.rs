@@ -58,23 +58,23 @@ impl FinishedTasks {
             }
             Ok(runs)
         })?;
-        for run in runs.into_iter().filter(|r| {
+        let runs = runs.iter().filter(|r| {
             matches!(r.role, RunRole::Worker | RunRole::Leader)
                 && r.trial_id.is_none()
                 && (r.state.is_live() || r.state == captain_core::RunState::Queued)
-        }) {
-            match self
-                .rt
-                .run_control()
-                .stop_run(&run.id, crate::run_control::StopOptions::default())
-                .await
-            {
+        });
+        // Together: each may take seconds to end, and one after the other the last of them worked
+        // on, handed its work over and got it checked in a paused tree (12/23).
+        futures_util::future::join_all(runs.map(async |run| {
+            let opts = crate::run_control::StopOptions::default();
+            match self.rt.run_control().stop_run(&run.id, opts).await {
                 Ok(_) => tracing::info!(task = task_id, run = run.id, "paused: run stopped"),
                 Err(err) => {
                     tracing::warn!(run = run.id, error = %err, "could not stop a paused run");
                 }
             }
-        }
+        }))
+        .await;
         Ok(())
     }
 

@@ -24,6 +24,10 @@ impl Scope {
         Self::around(conn, "archived_at IS NULL", &[])
     }
 
+    pub(super) fn is_all(&self) -> bool {
+        self.0.is_none()
+    }
+
     fn around(conn: &Connection, seeds: &str, params: &[&dyn ToSql]) -> Result<Self> {
         let ids = pluck_strings(
             conn,

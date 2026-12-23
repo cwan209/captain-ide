@@ -19,6 +19,9 @@ use super::split::{Axis, Layout, Node, PaneId};
 /// Makes the pane a split shows; `None` declines (the owner has nothing to show).
 pub type Factory = Box<dyn Fn(&mut Window, &mut Context<TermSplits>) -> Option<Entity<TermPane>>>;
 
+/// The id of the pane the area was made with.
+const FIRST: PaneId = 0;
+
 pub struct TermSplits {
     layout: Layout,
     panes: HashMap<PaneId, Entity<TermPane>>,
@@ -38,8 +41,8 @@ impl TermSplits {
     #[must_use]
     pub fn new(first: Entity<TermPane>) -> Self {
         Self {
-            layout: Layout::single(0),
-            panes: HashMap::from([(0, first)]),
+            layout: Layout::single(FIRST),
+            panes: HashMap::from([(FIRST, first)]),
             next: 1,
             factory: None,
         }
@@ -64,6 +67,23 @@ impl TermSplits {
             .iter()
             .filter_map(|id| self.panes.get(id).cloned())
             .collect()
+    }
+
+    /// The panes but the first one.
+    pub fn others(&self) -> impl Iterator<Item = &Entity<TermPane>> {
+        self.panes
+            .iter()
+            .filter(|(id, _)| **id != FIRST)
+            .map(|(_, p)| p)
+    }
+
+    /// Shows `pane` in the first one's place, also when that was closed; the others go on.
+    pub fn set_first(&mut self, pane: Entity<TermPane>, factory: Factory, cx: &mut Context<Self>) {
+        if self.panes.insert(FIRST, pane).is_none() {
+            self.layout.put_first(FIRST);
+        }
+        self.factory = Some(factory);
+        cx.notify();
     }
 
     /// Adds `pane` next to the focused pane (or the last one) and focuses it.

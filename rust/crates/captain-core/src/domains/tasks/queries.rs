@@ -1,4 +1,6 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use captain_protocol::IdKind;
 use rusqlite::Connection;
@@ -125,8 +127,21 @@ fn newest_verdicts(conn: &Connection, scope: &Scope) -> Result<HashMap<String, V
     Ok(out)
 }
 
-fn nodes(conn: &Connection, scope: &Scope) -> Result<HashMap<String, TaskNode>> {
-    Ok(derive_nodes(&derive_input(conn, scope)?))
+/// Every task with its derived fields, by id.
+pub type TaskNodes = Arc<HashMap<String, TaskNode>>;
+
+/// The forest as last derived, and the state of the database it was derived from. Archived tasks
+/// stay in it, so it only grows: with 1,500 tasks deriving it took 13 ms, and the daemon asks for it
+/// many times for each event (exploratory test, 12/23).
+#[derive(Default)]
+pub(crate) struct NodesCache(RefCell<Option<((u64, i64), TaskNodes)>>);
+
+/// Changes with every write: rows this connection changed, and commits of any other one. A write
+/// that is rolled back counts too, which only costs a derivation.
+fn written(conn: &Connection) -> Result<(u64, i64)> {
+    let mut others = conn.prepare_cached("PRAGMA data_version").or_internal()?;
+    let others = others.query_row([], |r| r.get(0)).or_internal()?;
+    Ok((conn.total_changes(), others))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -196,8 +211,36 @@ const PARENT_BRIEF_MAX: usize = 1500;
 
 impl Core {
     /// Every task with its derived fields, by id.
-    pub fn task_nodes(&self) -> Result<HashMap<String, TaskNode>> {
-        nodes(&self.conn, &Scope::ALL)
+    pub fn task_nodes(&self) -> Result<TaskNodes> {
+        if let Some(nodes) = self.derived()? {
+            return Ok(nodes);
+        }
+        let now = written(&self.conn)?;
+        let nodes = Arc::new(derive_nodes(&derive_input(&self.conn, &Scope::ALL)?));
+        *self.nodes.0.borrow_mut() = Some((now, Arc::clone(&nodes)));
+        Ok(nodes)
+    }
+
+    /// The forest, if nothing was written since it was derived.
+    fn derived(&self) -> Result<Option<TaskNodes>> {
+        let now = written(&self.conn)?;
+        let kept = self.nodes.0.borrow();
+        Ok(kept
+            .as_ref()
+            .filter(|(at, _)| *at == now)
+            .map(|(_, nodes)| Arc::clone(nodes)))
+    }
+
+    /// At least the tasks in `scope`: just those when the forest would have to be derived anew,
+    /// which is after every write.
+    fn nodes_in(&self, scope: &Scope) -> Result<TaskNodes> {
+        if scope.is_all() {
+            return self.task_nodes();
+        }
+        match self.derived()? {
+            Some(nodes) => Ok(nodes),
+            None => Ok(Arc::new(derive_nodes(&derive_input(&self.conn, scope)?))),
+        }
     }
 
     /// Whether an approved subtask of `task_id` is still to be done: the task can't be finished, or
@@ -224,9 +267,10 @@ impl Core {
     pub fn task_get(&self, r: &str) -> Result<TaskGet> {
         let id = resolve_id(&self.conn, IdKind::Task, r)?;
         let scope = Scope::of(&self.conn, &id)?;
-        let mut all = nodes(&self.conn, &scope)?;
-        let task = all
-            .remove(&id)
+        let task = self
+            .nodes_in(&scope)?
+            .get(&id)
+            .cloned()
             .ok_or_else(|| not_found(format!("no task {id}")))?;
         let deps = deps_in(&self.conn, &scope)?;
         Ok(TaskGet {
@@ -260,7 +304,7 @@ impl Core {
             None if include_archived => Scope::ALL,
             None => Scope::live(&self.conn)?,
         };
-        let all = nodes(&self.conn, &scope)?;
+        let all = self.nodes_in(&scope)?;
         let mut kids: HashMap<Option<&str>, Vec<&TaskNode>> = HashMap::new();
         for n in all.values() {
             kids.entry(n.task.parent_id.as_deref()).or_default().push(n);
@@ -330,7 +374,7 @@ impl Core {
         let conn = &self.conn;
         let id = resolve_id(conn, IdKind::Task, r)?;
         let scope = Scope::of(conn, &id)?;
-        let all = nodes(conn, &scope)?;
+        let all = self.nodes_in(&scope)?;
         let task = all
             .get(&id)
             .ok_or_else(|| not_found(format!("no task {r}")))?;
