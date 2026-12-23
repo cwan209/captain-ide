@@ -93,7 +93,7 @@ impl Worktrees {
         }
         let mut on = self.stacked_on(repo, task).await?.into_iter();
         let Some(first) = on.next() else {
-            return self.default_sha(repo).await.map(Some);
+            return self.fresh_default_sha(repo).await.map(Some);
         };
         let start = format!("refs/heads/{}", branch_of(&first.id));
         let mut sha = self.g(repo, &["rev-parse", &start]).await?;
@@ -179,7 +179,7 @@ impl Worktrees {
 
     /// The default branch's plain name, as a PR's base.
     pub async fn default_branch(&self, repo: &Path) -> String {
-        let full = self.default_ref(repo).await;
+        let full = self.local_default_ref(repo).await;
         // GitHub does not know "origin/main".
         full.strip_prefix("refs/heads/")
             .or_else(|| full.strip_prefix("refs/remotes/origin/"))

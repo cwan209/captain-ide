@@ -1,11 +1,14 @@
 //! Which repository a tree works in, and git queries about repositories and branches.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use captain_core::Task;
 use captain_protocol::{CaptainError, ErrorCode};
 use futures_util::StreamExt as _;
 
+use super::super::cmd::{GitOptions, git};
+use super::super::land::has_no_origin;
 use super::super::repo_guard;
 use super::pin::check_registered;
 use super::scan::Scan;
@@ -13,6 +16,9 @@ use super::{Repos, Worktrees, exists, same_path, validation};
 
 /// `git` runs at once while listing: a workspace can hold hundreds of repositories.
 const GIT_CHECKS: usize = 8;
+
+/// A new task waits this long for origin at most, then starts from what is here.
+const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// What [`Worktrees::default_ref`] says when nothing tells which branch is the default.
 pub const NO_DEFAULT: &str = "HEAD";
@@ -248,9 +254,28 @@ impl Worktrees {
             .find(|r| check_registered(path, Path::new(r)).is_ok()))
     }
 
+    /// The default branch as it stands: origin's when the local one is only behind it, else the
+    /// local one. Pull requests are merged on the host, and nobody pulls the person's checkout: work
+    /// that started from it lacked what had just been merged and conflicted with it (12/23).
+    pub async fn default_ref(&self, repo: &Path) -> String {
+        let local = self.local_default_ref(repo).await;
+        let Some(name) = local.strip_prefix("refs/heads/") else {
+            return local;
+        };
+        let origin = format!("refs/remotes/origin/{name}");
+        let count = ["rev-list", "--count", "--left-right"];
+        let range = format!("{local}...{origin}");
+        let apart = self.raw(repo, &[&count[..], &[&range]].concat()).await;
+        // Commits only the person has are theirs to build on; both sides moved: as before.
+        match apart.stdout.trim().split_once('\t') {
+            Some(("0", behind)) if apart.code == 0 && behind != "0" => origin,
+            _ => local,
+        }
+    }
+
     /// The default branch: origin/HEAD's name when set, else main/master, else the repository's
     /// `init.defaultBranch` or its only branch, else HEAD ([`NO_DEFAULT`]). Local first.
-    pub async fn default_ref(&self, repo: &Path) -> String {
+    pub async fn local_default_ref(&self, repo: &Path) -> String {
         let head = self
             .raw(
                 repo,
@@ -298,7 +323,7 @@ impl Worktrees {
             .await;
         let setting = setting.stdout.trim();
         if !setting.is_empty() {
-            let r#ref = self.branch_ref(repo, setting).await;
+            let r#ref = self.named_ref(repo, setting).await;
             if r#ref != setting {
                 return Some(r#ref);
             }
@@ -326,9 +351,32 @@ impl Worktrees {
         names.sort_unstable();
         names.dedup();
         match names.as_slice() {
-            [only] => Some(self.branch_ref(repo, only).await),
+            [only] => Some(self.named_ref(repo, only).await),
             _ => None,
         }
+    }
+
+    /// [`Self::default_sha`] after a look at origin, for work about to start. Offline, or with
+    /// nothing there, it starts from what this repository knows.
+    pub(super) async fn fresh_default_sha(&self, repo: &Path) -> Result<String, CaptainError> {
+        if !has_no_origin(self, repo).await {
+            let name = self.default_branch(repo).await;
+            let opts = GitOptions {
+                network: true,
+                timeout: Some(FETCH_TIMEOUT),
+                ..self.git_options(repo)
+            };
+            let spec = format!("+refs/heads/{name}:refs/remotes/origin/{name}");
+            let got = Box::pin(git(repo, &["fetch", "--quiet", "origin", &spec], &opts)).await;
+            if got.code != 0 {
+                tracing::warn!(
+                    repo = %repo.display(),
+                    why = got.stderr.trim(),
+                    "could not look for newer work on origin"
+                );
+            }
+        }
+        self.default_sha(repo).await
     }
 
     pub(super) async fn default_sha(&self, repo: &Path) -> Result<String, CaptainError> {
@@ -354,9 +402,18 @@ impl Worktrees {
         Ok(r.stdout.trim().to_owned())
     }
 
+    /// [`Self::named_ref`], except for the default branch: that is the one new work starts from
+    /// ([`Self::default_ref`]).
+    pub async fn branch_ref(&self, repo: &Path, name: &str) -> String {
+        if name == self.default_branch(repo).await {
+            return self.default_ref(repo).await;
+        }
+        self.named_ref(repo, name).await
+    }
+
     /// `name` for git: a plain branch name means the tag when there is one of that name, and
     /// nothing at all when only origin has the branch.
-    pub async fn branch_ref(&self, repo: &Path, name: &str) -> String {
+    async fn named_ref(&self, repo: &Path, name: &str) -> String {
         if self.branch_exists(repo, name).await {
             return format!("refs/heads/{name}");
         }
@@ -419,3 +476,7 @@ pub enum RepoOf<'a> {
         no_repo: bool,
     },
 }
+
+#[cfg(test)]
+#[path = "newest_default_tests.rs"]
+mod newest_default_tests;
