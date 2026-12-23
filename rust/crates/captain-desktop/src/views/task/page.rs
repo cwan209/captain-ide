@@ -49,6 +49,7 @@ use crate::views::code::view::CodeView;
 use crate::views::plan::PlanPage;
 use crate::views::problem::was_offline;
 use crate::views::report::page::ReportTab;
+use crate::views::result::page::ResultTab;
 use crate::views::sidebar::menu::Say;
 use crate::views::tree::picture::TreeView;
 use crate::views::trial::page::TrialPage;
@@ -71,6 +72,7 @@ pub fn page(route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
 struct Tabs {
     tree: Option<Entity<TreeView>>,
     plan: Option<Entity<PlanPage>>,
+    result: Option<Entity<ResultTab>>,
     report: Option<Entity<ReportTab>>,
     report_on: Option<String>,
     trial: Option<Entity<TrialPage>>,
@@ -621,6 +623,21 @@ impl TaskPage {
                     .get_or_insert_with(|| cx.new(|cx| CodeView::new(sel.clone(), cx)))
                     .clone();
                 v.update(cx, |c, cx| c.set_task(&sel, cx));
+                v.into_any_element()
+            }
+            TaskTab::Result => {
+                let page = cx.entity().downgrade();
+                let v = self
+                    .tabs
+                    .result
+                    .get_or_insert_with(|| {
+                        let say: Say = Rc::new(move |text, failed, cx| {
+                            let _ = page.update(cx, |p, cx| p.say(text, failed, cx));
+                        });
+                        cx.new(|cx| ResultTab::new(store, say, cx))
+                    })
+                    .clone();
+                v.update(cx, |r, cx| r.open(&sel, cx));
                 v.into_any_element()
             }
             TaskTab::Report => {

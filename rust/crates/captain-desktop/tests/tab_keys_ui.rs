@@ -51,7 +51,7 @@ fn each_digit_opens_the_tab_in_that_place(cx: &mut TestAppContext) {
     assert_eq!(app.route(cx), at(TaskTab::Work));
     // A main task has its tree first, which moves the others by one.
     app.go(cx, Route::task("t_root"));
-    for (key, tab) in [(KEYS[2], TaskTab::Plan), (KEYS[0], TaskTab::Tree)] {
+    for (key, tab) in [(KEYS[2], TaskTab::Result), (KEYS[0], TaskTab::Tree)] {
         app.window(cx, |w, cx| w.press(key, cx));
         let id = "t_root".into();
         assert_eq!(app.route(cx), Route::Task { id, tab });

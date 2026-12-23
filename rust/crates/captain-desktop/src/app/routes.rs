@@ -15,6 +15,7 @@ pub enum TaskTab {
     Tree,
     #[default]
     Work,
+    Result,
     Plan,
     Code,
     Report,
@@ -22,9 +23,10 @@ pub enum TaskTab {
 }
 
 impl TaskTab {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Tree,
         Self::Work,
+        Self::Result,
         Self::Plan,
         Self::Code,
         Self::Report,
@@ -51,6 +53,7 @@ impl TaskTab {
         match self {
             Self::Tree => t!("任务树", "Task tree"),
             Self::Work => t!("工作区", "Workspace"),
+            Self::Result => t!("结果", "Result"),
             Self::Plan => t!("计划", "Plan"),
             Self::Code => t!("代码", "Code"),
             Self::Report => t!("报告", "Report"),
