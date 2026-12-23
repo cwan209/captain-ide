@@ -129,7 +129,8 @@ impl Runs {
             let moved = state_after(run.state, event)
                 .filter(|_| !child)
                 .and_then(|next| self.transition(&id, next, confidence, &signal, None));
-            if run.state == RunState::Errored && moved.is_some() {
+            // In an outage only what it gets done says that it is over, not one more try.
+            if run.state == RunState::Errored && moved.is_some() && !self.in_outage(&id) {
                 self.close_failed_turn(&id);
             }
             if run.state == RunState::Starting
@@ -143,6 +144,7 @@ impl Runs {
             ) {
                 let turn_ended = matches!(event, AgentEvent::TurnEnded { .. });
                 self.limit_is_over_for(&run, turn_ended);
+                self.outage_is_over(&id);
             }
             if moved.is_none() {
                 self.touch(&id, Some(signal), None);
@@ -215,8 +217,12 @@ impl Runs {
                         tokio::spawn(async move { me.on_network_refused(&r, hint).await });
                     }
                 }
-                AgentEvent::Error { kind, message, .. } => {
-                    self.on_failed_turn(&run, *kind, message);
+                AgentEvent::Error {
+                    kind,
+                    message,
+                    retryable,
+                } => {
+                    self.on_failed_turn(&run, *kind, message, *retryable);
                 }
                 AgentEvent::Blocked { .. } => {
                     if let Some(me) = self.me() {

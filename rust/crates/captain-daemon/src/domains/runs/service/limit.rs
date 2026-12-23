@@ -233,24 +233,24 @@ impl Runs {
         tokio::spawn(async move {
             for id in l.waiting {
                 if went_on.as_ref() != Some(&id) {
-                    me.tell_to_go_on(&id).await;
+                    me.tell_to_go_on(&id, GO_ON).await;
                 }
             }
         });
     }
 
     /// False when the run is over, or carried on already.
-    async fn tell_to_go_on(&self, id: &str) -> bool {
+    pub(super) async fn tell_to_go_on(&self, id: &str, text: &str) -> bool {
         let waits = self
             .get(id)
             .is_ok_and(|r| matches!(r.state, RunState::Errored | RunState::Idle));
         if !waits {
             return false;
         }
-        match self.send_to_run(id, GO_ON, Origin::System).await {
+        match self.send_to_run(id, text, Origin::System).await {
             Ok(_) => true,
             Err(e) => {
-                tracing::warn!(run_id = id, error = %e, "could not tell a run to go on after the usage limit");
+                tracing::warn!(run_id = id, error = %e, "could not tell a run to go on");
                 false
             }
         }
@@ -303,7 +303,7 @@ impl Runs {
                 Due::Nobody => return self.lift_limit(None),
                 Due::Try(id) => {
                     self.save_limit();
-                    if self.tell_to_go_on(&id).await {
+                    if self.tell_to_go_on(&id, GO_ON).await {
                         return;
                     }
                     self.forget_waiting(&id);

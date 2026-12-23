@@ -125,6 +125,15 @@ fn a_turn_that_failed_reads_well() {
             ask(
                 "stuck",
                 run,
+                "Claude stopped with an error on \"Say hi\" and waits. Captain has it go on by itself once Claude answers again. Send it a message to try right now.\nClaude says: API Error: 529 Overloaded",
+            ),
+            "529 Overloaded",
+            Next::OpenTask,
+        ),
+        (
+            ask(
+                "stuck",
+                run,
                 "Claude stopped with an error on \"Say hi\" and waits. Once the cause is gone, send it a message and it goes on.\nClaude says: API Error: Rate limit reached",
             ),
             "API Error: Rate limit reached",
@@ -187,6 +196,7 @@ fn the_daemon_still_writes_every_marker() {
             &[
                 "Claude cannot use the model \\\"",
                 "Claude stopped with an error on \\\"",
+                TRIES_AGAIN,
                 "The task could not start again on the model \\\"",
                 "Claude says: ",
                 "to verify ",

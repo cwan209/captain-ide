@@ -19,6 +19,9 @@ use crate::supervisor::StopOptions;
 const BAD_MODEL: &str = "Claude cannot use the model \"";
 const FAILED_TURN: &str = "Claude stopped with an error on \"";
 
+/// Such a card when the error passes; the desktop app reads it too.
+const TRIES_AGAIN: &str = "Captain has it go on by itself once Claude answers again";
+
 /// Offered on the card after the default model.
 const MODELS: [&str; 3] = ["opus", "sonnet", "haiku"];
 
@@ -53,8 +56,9 @@ fn offers(default: &str, bad: &str) -> Vec<String> {
 }
 
 impl Runs {
-    pub(super) fn on_failed_turn(&self, run: &Run, kind: ErrorKind, message: &str) {
+    pub(super) fn on_failed_turn(&self, run: &Run, kind: ErrorKind, message: &str, passes: bool) {
         if kind == ErrorKind::RateLimit {
+            self.outage_is_over(&run.id);
             self.on_limit(run, message);
             return;
         }
@@ -68,6 +72,16 @@ impl Runs {
         }) else {
             return;
         };
+        let next_try = if passes {
+            self.try_again_later(&run.id)
+        } else {
+            self.outage_is_over(&run.id);
+            None
+        };
+        // One card for an outage, however often it was tried meanwhile.
+        if next_try.is_some_and(|n| n > 1) {
+            return;
+        }
         // Told again in the words of the newest failure, never twice.
         self.close_failed_turn(&run.id);
         let title = self
@@ -89,6 +103,12 @@ impl Runs {
             (ErrorKind::Model, false) => (
                 format!(
                     "{BAD_MODEL}{model}\" to verify \"{title}\": there is no such model, or your account may not use it. Stop this run and verify the task again with another model.\nClaude says: {said}"
+                ),
+                Vec::new(),
+            ),
+            _ if next_try.is_some() => (
+                format!(
+                    "{FAILED_TURN}{title}\" and waits. {TRIES_AGAIN}. Send it a message to try right now.\nClaude says: {said}"
                 ),
                 Vec::new(),
             ),
