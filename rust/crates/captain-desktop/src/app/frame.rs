@@ -121,6 +121,7 @@ impl Frame {
     fn rebuild(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sidebar = pages::sidebar(window, cx);
         self.pages.clear();
+        self.tray.update(cx, |t, cx| t.say_again(window, cx));
         self.show(window, cx);
     }
 

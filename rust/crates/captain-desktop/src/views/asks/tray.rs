@@ -77,6 +77,13 @@ impl Tray {
         cx.notify();
     }
 
+    /// The language changed. The tray is not built again as pages are: it knows what the person
+    /// opened, and holds words whose card is gone.
+    pub fn say_again(&self, window: &mut Window, cx: &mut App) {
+        self.cards
+            .update(cx, |cards, cx| cards.say_again(window, cx));
+    }
+
     /// A key nothing on the page wanted.
     pub fn key(&self, ev: &KeyDownEvent, window: &mut Window, cx: &mut App) {
         self.cards

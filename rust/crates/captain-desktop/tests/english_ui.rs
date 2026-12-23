@@ -6,9 +6,11 @@
 mod support;
 
 use captain_desktop::app::routes::{Route, TaskTab};
-use captain_desktop::ui::language::set_for_this_thread;
-use gpui_kit::TestAppContext;
+use captain_desktop::store::model::Ask;
+use captain_desktop::ui::language::{Switched, set_for_this_thread};
+use gpui_kit::base::test_support;
 use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{ElementId, TestAppContext};
 
 #[gpui_kit::test]
 fn frame_home_and_sidebar_speak_english(cx: &mut TestAppContext) {
@@ -84,5 +86,37 @@ fn plan_page_shows_the_file_words_in_english() {
     assert_eq!(shown(md).text, md);
     set_for_this_thread(Some(false));
     assert_eq!(shown(md).text, "## 计划\n\n_大小 M · 批次 1_\n");
+    set_for_this_thread(None);
+}
+
+/// The tray stays as it is when the language changes; pages are built again. Its answer box kept
+/// asking in the old language until its card was answered (exploratory test 12/23).
+#[gpui_kit::test]
+fn an_open_answer_box_changes_its_language(cx: &mut TestAppContext) {
+    set_for_this_thread(Some(false));
+    let mut d = support::sample();
+    d.loose_asks = vec![Ask {
+        id: "a_port".into(),
+        kind: "question".into(),
+        body: "用哪个端口？".into(),
+        options: vec!["8080".into(), "9090".into()],
+        state: "open".into(),
+        ..Ask::default()
+    }];
+    let app = support::open(cx, d);
+    let hint = |cx: &mut TestAppContext| {
+        app.window(cx, |w, _| {
+            let all = test_support::snapshots(w);
+            let inside = ElementId::from("ask-a_port-input");
+            all.iter()
+                .find(|e| e.path().contains(&inside) && e.placeholder().is_some())
+                .and_then(|e| e.placeholder().map(str::to_owned))
+        })
+    };
+    assert_eq!(hint(cx).as_deref(), Some("自己写回答"));
+    set_for_this_thread(Some(true));
+    cx.update(|cx| cx.set_global(Switched));
+    cx.run_until_parked();
+    assert_eq!(hint(cx).as_deref(), Some("Write your own answer"));
     set_for_this_thread(None);
 }
