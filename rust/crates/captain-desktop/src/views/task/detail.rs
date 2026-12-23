@@ -5,6 +5,7 @@ use super::menu::is_live;
 use super::repo::Place;
 use crate::store::model::{Ask, Data, Node, Run, usd};
 use crate::views::score;
+use crate::views::sidebar::rollup::Rollup;
 use crate::views::status::{Status, done_of};
 use crate::{t, tf};
 
@@ -256,7 +257,7 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
     Detail {
         id: n.id.clone(),
         title: n.title.clone(),
-        status: Status::of(d, n),
+        status: Rollup::new(d).status(d, n),
         meta: meta(d, n),
         repo: repo_line(n),
         waits: d

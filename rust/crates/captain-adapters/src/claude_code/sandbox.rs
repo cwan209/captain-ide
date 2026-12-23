@@ -7,6 +7,7 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
+use super::home_files::not_its_own;
 use super::same_file;
 use crate::types::{Confine, SandboxSpec};
 
@@ -290,7 +291,7 @@ pub fn personal_files(s: &SandboxSpec) -> Vec<String> {
 const TTYS: &str = "/dev/ttys*";
 
 /// [`Confine::Personal`]: the same sandbox turned round, everything open but a short list.
-fn personal_sandbox(s: &SandboxSpec, mut deny_read: Vec<String>) -> Value {
+fn personal_sandbox(s: &SandboxSpec, own: &str, mut deny_read: Vec<String>) -> Value {
     let mut deny_write: Vec<String> = CAPTAIN_HOME_ENTRIES
         .iter()
         .map(|e| join(&s.captain_home, &[e]))
@@ -301,6 +302,11 @@ fn personal_sandbox(s: &SandboxSpec, mut deny_read: Vec<String>) -> Value {
                 .into_iter()
                 .filter(|p| Path::new(p).parent().is_some_and(Path::is_dir)),
         )
+        .chain(not_its_own(
+            Path::new(&s.captain_home),
+            Path::new(own),
+            &CAPTAIN_HOME_ENTRIES,
+        ))
         .collect();
     deny_read.extend(HOME_READ_DENY.iter().map(|e| join(&s.user_home, &[e])));
     let may_ask = s.allow_escape != Some(false);
@@ -335,9 +341,9 @@ fn personal_sandbox(s: &SandboxSpec, mut deny_read: Vec<String>) -> Value {
     })
 }
 
-/// The `sandbox` and `permissions` members of the settings file.
+/// The `sandbox` and `permissions` members of the settings file of a run that works in `own`.
 #[must_use]
-pub fn build_sandbox(s: &SandboxSpec) -> Map<String, Value> {
+pub fn build_sandbox(s: &SandboxSpec, own: &str) -> Map<String, Value> {
     let FsRules {
         secrets,
         secret_dirs: dirs,
@@ -400,7 +406,7 @@ pub fn build_sandbox(s: &SandboxSpec) -> Map<String, Value> {
         // Written out: the person's own settings may turn a sandbox on, which the worker's
         // instructions would not match.
         Some(Confine::Nothing) => json!({ "enabled": false }),
-        Some(Confine::Personal) => personal_sandbox(s, deny_read),
+        Some(Confine::Personal) => personal_sandbox(s, own, deny_read),
         None => json!({
             "enabled": true,
             // Inside the sandbox Bash needs no prompt; a retry outside it is a permission request
@@ -571,7 +577,7 @@ mod tests {
     #[test]
     fn same_rules_as_the_settings_file() {
         let s = spec();
-        let settings = build_sandbox(&s);
+        let settings = build_sandbox(&s, "/w");
         let fs = &settings["sandbox"]["filesystem"];
         let r = fs_rules(&s);
         let deny_read: Vec<String> = r.secrets.iter().chain(&r.secret_dirs).cloned().collect();
