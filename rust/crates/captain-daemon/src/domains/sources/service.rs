@@ -10,7 +10,7 @@ use captain_core::domains::sources::{
     ObserveParams, ObservedChange, ObservedItem, PollFailedParams, SourceRef,
 };
 use captain_core::domains::wiki::ArtifactListParams;
-use captain_core::{AddSourceParams, ItemState, SetSourceParams, Source, SourceState};
+use captain_core::{AddSourceParams, ItemState, SetSourceParams, Source, SourceState, TaskIntent};
 use captain_protocol::{CaptainError, ErrorCode};
 use futures_util::FutureExt;
 use futures_util::future::Shared;
@@ -265,10 +265,13 @@ impl Sources {
             .iter()
             .map(|(k, v)| (k.clone(), v.snapshot.clone()))
             .collect();
+        let task_prs = self.store.query(task_prs)?;
         if cfg.mine {
-            let unseen = self.store.query(subtask_prs)?;
+            let unseen = task_prs
+                .iter()
+                .filter(|p| p.ask && !prev.contains_key(&p.key));
             cfg.prs
-                .extend(unseen.into_iter().filter(|k| !prev.contains_key(k)));
+                .extend(unseen.take(ASK_AT_ONCE).map(|p| p.key.clone()));
         }
         let refs = github_pr::refs_to_follow(&cfg, &previous);
         let (args, input) = github_pr::gh_request(&cfg, &refs);
@@ -309,6 +312,15 @@ impl Sources {
                 changes: fresh,
             });
         }
+        // Once it has ended it is no longer asked for, and what it ended as must stay readable.
+        let mut keep = answer.refused;
+        keep.extend(
+            previous
+                .iter()
+                .filter(|(_, s)| s.get("state").and_then(Value::as_str) != Some("OPEN"))
+                .filter(|(k, _)| task_prs.iter().any(|p| p.key == *k))
+                .map(|(k, _)| k.clone()),
+        );
         let params = ObserveParams {
             source: source.id.clone(),
             items: polled
@@ -320,7 +332,7 @@ impl Sources {
                 })
                 .collect(),
             changes,
-            keep: answer.refused,
+            keep,
         };
         let out = self
             .store
@@ -366,10 +378,21 @@ impl Sources {
     }
 }
 
-/// PRs of trees with one PR per subtask, which are asked for by name until a poll has seen them: one
-/// merged before that is never in "my open PRs", and the PR stacked on it would stay behind (Mac
-/// mini 12/22).
-fn subtask_prs(c: &captain_core::Core) -> Result<Vec<String>, CaptainError> {
+/// One request holds this many unseen task PRs at most; the next poll takes the rest.
+const ASK_AT_ONCE: usize = 50;
+
+/// A PR that Captain attached to a task.
+struct TaskPr {
+    key: String,
+    /// Whether to ask for it by name until a poll has seen it: one merged before that is never in
+    /// "my open PRs". Without it the PR stacked on a subtask's would stay behind (Mac mini 12/22),
+    /// and a finished task could not say what became of its PR. Not one of a task that is open
+    /// again: an ending from an earlier round would end this one too.
+    ask: bool,
+}
+
+/// Newest first.
+fn task_prs(c: &captain_core::Core) -> Result<Vec<TaskPr>, CaptainError> {
     let prs = c.artifact_list(&ArtifactListParams {
         kind: Some("pr".into()),
         ..ArtifactListParams::default()
@@ -378,16 +401,23 @@ fn subtask_prs(c: &captain_core::Core) -> Result<Vec<String>, CaptainError> {
         return Ok(Vec::new());
     }
     let tasks = c.task_nodes()?;
-    let own = |task: &str| {
-        let parent = tasks.get(task).and_then(|t| t.task.parent_id.as_deref());
-        parent
-            .and_then(|p| tasks.get(p))
-            .is_some_and(|p| p.task.pr_per_subtask == Some(true))
+    let ask = |task: &str| {
+        let Some(t) = tasks.get(task).map(|n| &n.task) else {
+            return false;
+        };
+        let parent = t.parent_id.as_deref().and_then(|p| tasks.get(p));
+        matches!(t.intent, TaskIntent::Done | TaskIntent::Cancelled)
+            || parent.is_some_and(|p| p.task.pr_per_subtask == Some(true))
     };
     Ok(prs
         .iter()
-        .filter(|a| own(&a.task_id))
-        .flat_map(|a| prs_in(&a.ref_))
-        .map(|(key, _)| key)
+        // One an agent noted may be anybody's; following it would bring the person its news.
+        .filter(|a| a.created_by == "system")
+        .flat_map(|a| {
+            let ask = ask(&a.task_id);
+            prs_in(&a.ref_)
+                .into_iter()
+                .map(move |(key, _)| TaskPr { key, ask })
+        })
         .collect())
 }

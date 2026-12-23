@@ -321,8 +321,11 @@ impl TrialState {
     pub fn pick(&mut self, variant: u32) -> Option<Req> {
         let t = self
             .on_screen()
-            .filter(|t| t.pickable() && self.current().is_none_or(|c| c.id == t.trial))?;
+            .filter(|t| self.current().is_none_or(|c| c.id == t.trial))?;
         let v = t.variants.iter().find(|v| v.variant == variant)?;
+        if !t.can_pick(v) {
+            return None;
+        }
         // One press asks for no words, and the daemon wants a reason for the task's log.
         let reason = if best(&t) == Some(variant) {
             t!("验收全过里最便宜的", "Cheapest of those passing acceptance").to_owned()
@@ -498,11 +501,14 @@ impl TrialState {
         if self.shown.as_ref().is_some_and(|old| old.trial != t.trial) {
             self.compare = Compare::default();
         }
+        let first = self.shown.as_ref().is_none_or(|old| old.trial != t.trial);
         let mut out = Vec::new();
         if moved {
             out.push(Req::Presets);
         }
-        if t.state == "running" && self.starts_missing(&t) {
+        // #0's cost is in the task's runs.
+        let own = t.baseline.is_some() && (first || moved);
+        if own || (t.state == "running" && self.starts_missing(&t)) {
             out.push(Req::Runs {
                 task: t.task.clone(),
             });

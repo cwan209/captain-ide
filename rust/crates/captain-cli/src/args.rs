@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 
 use crate::commands::Command;
 use crate::fields::{FieldInfo, ValueKind, describe_field, kebab, object_shape};
-use crate::file_args::{Given, read_file_arg};
+use crate::file_args::{Given, read_file_arg, twice};
 
 /// Flags every command understands; they are not method params.
 #[derive(Debug, Clone, Default)]
@@ -257,9 +257,9 @@ pub fn parse_params(
             negated = true;
         }
         let flag = flag.ok_or_else(|| unknown_flag(cmd, &spec, raw_name))?;
-        given.note(flag)?;
+        let again = given.note(flag)?;
 
-        let value = flag_value(
+        let mut value = flag_value(
             flag,
             &FlagToken {
                 raw_name,
@@ -271,6 +271,9 @@ pub fn parse_params(
             &params,
             files,
         )?;
+        if again && let Some(prev) = get_in(&params, &flag.target) {
+            value = twice(flag, prev, value)?;
+        }
         set_in(&mut params, &flag.target, value);
         i += 1;
     }
@@ -720,6 +723,9 @@ mod tests {
         assert!(e.to_string().contains("given twice"), "{e}");
         // The same value twice is harmless.
         assert!(parse("comment add t_root --task-id t_root --field node --body hi").is_ok());
+        assert!(parse("task new T --brief a --brief b").is_err());
+        let both = parse("task new T --acceptance a --acceptance b").unwrap();
+        assert_eq!(both["acceptance"], "a\nb");
     }
 
     #[test]

@@ -148,6 +148,8 @@ pub struct Run {
     pub agent_status: Option<String>,
     /// Why it is blocked: permission, question or auth.
     pub agent_status_kind: Option<String>,
+    /// Which version of an eval it works on.
+    pub variant: Option<u32>,
 }
 
 impl Run {

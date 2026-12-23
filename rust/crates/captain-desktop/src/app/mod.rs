@@ -26,6 +26,8 @@ pub mod sidebar_width;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod strip;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod tab_keys;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod task_keys;
 pub mod window_state;
 

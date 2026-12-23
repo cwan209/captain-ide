@@ -97,7 +97,7 @@ fn a_link_to_a_task_opens_the_task(cx: &mut TestAppContext) {
 fn enter_in_the_search_box_searches(cx: &mut TestAppContext) {
     let app = open(cx, None);
     app.window(cx, |w, cx| {
-        w.click("wiki-search", cx);
+        w.click("library-search", cx);
         w.input("数据库", cx);
         w.press("enter", cx);
     });
@@ -110,6 +110,57 @@ fn enter_in_the_search_box_searches(cx: &mut TestAppContext) {
     app.window(cx, |w, _| {
         assert_eq!(w.find(("wiki-row", 0usize)).label(), Some("新决定"));
     });
+}
+
+/// Searching needs no Enter, waits for a pause, and outlives the click on a hit: each page is a
+/// view of its own.
+#[gpui_kit::test]
+fn typing_searches_and_a_hit_keeps_the_words(cx: &mut TestAppContext) {
+    let app = open(cx, Some(W1));
+    let searches = |cx: &mut TestAppContext| {
+        let calls = app.calls(cx).into_iter();
+        calls.filter(|c| c.method == "wiki.search").count()
+    };
+    app.window(cx, |w, cx| {
+        w.click("library-search", cx);
+        w.input("SQ", cx);
+        w.input("Lite", cx);
+    });
+    assert_eq!(searches(cx), 0, "still typing");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    cx.run_until_parked();
+    assert_eq!(searches(cx), 1);
+    app.window(cx, |w, _| {
+        assert!(w.try_find(("wiki-row", 1usize)).is_none(), "one hit");
+    });
+    app.window(cx, |w, cx| w.click(("wiki-row", 0usize), cx));
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("article-title").label(), Some("新决定"));
+        assert!(w.try_find(("wiki-row", 1usize)).is_none(), "still the hits");
+    });
+    let calls = app.calls(cx);
+    let last = calls.iter().rfind(|c| c.method == "wiki.search").unwrap();
+    assert_eq!(last.params, json!({"query": "SQLite"}));
+}
+
+/// The sidebar leads to the shelf, not to a page: it opens on the newest, and back leaves it.
+#[gpui_kit::test]
+fn the_shelf_opens_on_its_newest_page(cx: &mut TestAppContext) {
+    let app = open(cx, None);
+    let first = Route::Wiki {
+        slug: Some("新决定".into()),
+    };
+    assert_eq!(app.route(cx), first);
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("article-title").label(), Some("新决定"));
+    });
+    cx.update(|cx| {
+        let nav = captain_desktop::app::nav::navigator(cx);
+        nav.update(cx, captain_desktop::app::nav::Nav::back);
+    });
+    cx.run_until_parked();
+    assert_eq!(app.route(cx), Route::Home);
 }
 
 fn edit_answer(
@@ -314,18 +365,11 @@ fn a_page_made_or_changed_elsewhere_shows_up_while_reading(cx: &mut TestAppConte
             });
         });
     });
-    // Words not searched yet are not searched for.
-    app.window(cx, |w, cx| {
-        w.click("wiki-search", cx);
-        w.input("数据", cx);
-    });
     look(cx);
     app.window(cx, |w, _| {
         assert_eq!(w.find(("wiki-row", 0usize)).label(), Some("刚写的"));
-        assert_eq!(w.find("wiki-title").label(), Some("改过的标题"));
+        assert_eq!(w.find("article-title").label(), Some("改过的标题"));
     });
-    let calls = app.calls(cx);
-    assert!(calls.iter().all(|c| c.method != "wiki.search"));
     // Out of sight, or while editing, nothing is asked of the open page.
     let shows = |cx: &mut TestAppContext| {
         let calls = app.calls(cx);

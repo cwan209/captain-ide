@@ -1,56 +1,39 @@
-//! One-key answers on the Needs-you cards, platform-free: `]` moves to the next card, a button's
-//! letter runs it on the current card. A letter that does more than open a page only arms on the
-//! first press, so a key meant for another pane can't let an agent through (Luke 12/19).
+//! One-key answers on the Needs-you cards, platform-free: a number presses that button of the open
+//! card, `]` opens the next one. One press is enough, because an answer can be taken back for a
+//! moment (`held`); letters do nothing, so a sentence meant for another box answers no card.
 
 use super::card::Card;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Press {
-    /// Make this card current.
+    /// Open this card.
     Next(String),
-    /// First press of a `twice` key: say "press again".
-    Arm { ask_id: String, key: char },
     /// Run button `button` of card `card` (indexes into the slice given).
     Run { card: usize, button: usize },
-    /// Not a key of the cards. Whoever keeps the armed key drops it: in "say yes", the letters
-    /// between two of the same key are typing, not a second press.
+    /// Not a key of the cards.
     Ignore,
 }
 
-/// What `key` (GPUI's key name, e.g. "y", "]") does with `cards` shown, `current` the selected
-/// card (the first when none) and `armed` the key pressed once before.
+/// What `key` (GPUI's key name, e.g. "1", "]") does with `cards` shown and card `open` open.
 #[must_use]
-pub fn press(
-    cards: &[Card],
-    current: Option<&str>,
-    armed: Option<&(String, char)>,
-    key: &str,
-) -> Press {
-    let at = current
-        .and_then(|c| cards.iter().position(|x| x.ask_id == c))
-        .unwrap_or(0);
-    let Some(card) = cards.get(at) else {
-        return Press::Ignore;
-    };
+pub fn press(cards: &[Card], open: Option<usize>, key: &str) -> Press {
     if key == "]" {
-        let next = cards.get((at + 1) % cards.len()).unwrap_or(card);
-        return Press::Next(next.ask_id.clone());
+        let next = open.map_or(0, |at| (at + 1) % cards.len().max(1));
+        return cards
+            .get(next)
+            .map_or(Press::Ignore, |c| Press::Next(c.ask_id.clone()));
     }
-    let mut chars = key.chars();
-    let (Some(ch), None) = (chars.next(), chars.next()) else {
-        return Press::Ignore;
+    let number = match key.as_bytes() {
+        [n @ b'1'..=b'9'] => usize::from(n - b'1'),
+        _ => return Press::Ignore,
     };
-    let Some(button) = card.buttons.iter().position(|b| b.key == ch) else {
-        return Press::Ignore;
-    };
-    let again = armed.is_some_and(|(id, k)| *id == card.ask_id && *k == ch);
-    if card.buttons[button].twice() && !again {
-        return Press::Arm {
-            ask_id: card.ask_id.clone(),
-            key: ch,
-        };
+    match open.and_then(|at| Some((at, cards.get(at)?))) {
+        Some((card, c)) if number < c.buttons.len() => Press::Run {
+            card,
+            button: number,
+        },
+        _ => Press::Ignore,
     }
-    Press::Run { card: at, button }
 }
 
 #[cfg(test)]
@@ -71,8 +54,11 @@ mod tests {
             label: "",
             title: String::new(),
             path: vec![],
+            version: None,
             body: vec![],
             checks: vec![],
+            command: String::new(),
+            outside: false,
             details: String::new(),
             buttons: vec![
                 b('y', Act::Text(TextKind::Answer)),
@@ -84,36 +70,22 @@ mod tests {
     #[test]
     fn bracket_cycles_through_the_cards() {
         let cards = [card("a"), card("b")];
-        assert_eq!(press(&cards, None, None, "]"), Press::Next("b".into()));
-        assert_eq!(press(&cards, Some("b"), None, "]"), Press::Next("a".into()));
-        assert_eq!(press(&[], None, None, "]"), Press::Ignore);
+        assert_eq!(press(&cards, Some(0), "]"), Press::Next("b".into()));
+        assert_eq!(press(&cards, Some(1), "]"), Press::Next("a".into()));
+        assert_eq!(press(&cards, None, "]"), Press::Next("a".into()));
+        assert_eq!(press(&[], None, "]"), Press::Ignore);
     }
 
     #[test]
-    fn allow_needs_two_presses_on_the_same_card() {
+    fn a_number_presses_that_button_of_the_open_card() {
         let cards = [card("a"), card("b")];
-        let armed = ("a".to_owned(), 'y');
-        assert_eq!(
-            press(&cards, None, None, "y"),
-            Press::Arm {
-                ask_id: "a".into(),
-                key: 'y'
-            }
-        );
-        assert_eq!(
-            press(&cards, None, Some(&armed), "y"),
-            Press::Run { card: 0, button: 0 }
-        );
-        // Armed on another card does not count.
-        assert!(matches!(
-            press(&cards, Some("b"), Some(&armed), "y"),
-            Press::Arm { .. }
-        ));
-        assert_eq!(
-            press(&cards, Some("b"), None, "n"),
-            Press::Run { card: 1, button: 1 }
-        );
-        assert_eq!(press(&cards, None, None, "q"), Press::Ignore);
-        assert_eq!(press(&cards, None, None, "enter"), Press::Ignore);
+        let run = |card, button| Press::Run { card, button };
+        assert_eq!(press(&cards, Some(0), "1"), run(0, 0));
+        assert_eq!(press(&cards, Some(1), "2"), run(1, 1));
+        for key in ["3", "0", "y", "n", "enter", "12"] {
+            assert_eq!(press(&cards, Some(0), key), Press::Ignore, "{key}");
+        }
+        // Every card is shut: a number has nothing in sight to answer.
+        assert_eq!(press(&cards, None, "1"), Press::Ignore);
     }
 }

@@ -2,10 +2,14 @@
 //! "我要的是这个眼睛": a 👀 pill, as in a group chat).
 //! With 👎 and ❓ for what the person would otherwise type (Luke 12/22, "还有什么别的小气泡可以加的").
 //! A thumbs-up is a message like any other, so Captain gets it and can act on it: the person's is
-//! a quote of Captain's message with 👍, 👎 or ❓ under it, Captain's is a reply of only 👍. The chat puts
-//! both on the message they are about. 👀 is no message: Captain has read this one.
+//! a quote of Captain's message with 👍, 👎 or ❓ under it, Captain's is a reply of only 👍 or 👀. The chat
+//! puts both on the message they are about.
+//!
+//! 👀 stands in for an answer, so it is never beside one (Luke 12/22, "Now every message has an eye",
+//! "应该是放了眼睛就不用回复了"): it shows while Captain has read a message and not answered it yet, and stays
+//! only when 👀 is all Captain says back.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -25,12 +29,13 @@ pub const UNCLEAR: &str = "❓";
 /// What the person can put on Captain's messages, in the order it is offered.
 pub const GIVEN: [&str; 3] = [THUMB, DOWN, UNCLEAR];
 
-/// Only a thumbs-up, whatever its skin tone.
+/// The mark that is all Captain says here: 👍 for "ok", 👀 for "read, nothing to add".
 #[must_use]
-pub fn is_thumb(text: &str) -> bool {
-    is_only(THUMB, text)
+pub fn bare(text: &str) -> Option<&'static str> {
+    [THUMB, EYES].into_iter().find(|m| is_only(m, text))
 }
 
+/// Only that mark, whatever its skin tone.
 fn is_only(mark: &str, text: &str) -> bool {
     let tone = |c: char| matches!(c, '\u{1F3FB}'..='\u{1F3FF}' | '\u{FE0F}');
     text.trim()
@@ -65,15 +70,15 @@ pub fn placed(
                 let on = |l: &&Line| l.who == Who::Captain && quote(l).as_deref() == Some(q);
                 Some((before.iter().rposition(on)?, mark))
             }),
-            Who::Captain if is_thumb(&line.text) => {
+            Who::Captain => bare(&line.text).and_then(|mark| {
                 let theirs = |l: &&Line| l.who == Who::You && given(&l.text).is_none();
                 before
                     .iter()
                     .rposition(|l| theirs(l) && l.turn == line.turn)
                     .or_else(|| before.iter().rposition(theirs))
-                    .map(|to| (to, THUMB))
-            }
-            _ => None,
+                    .map(|to| (to, mark))
+            }),
+            Who::You => None,
         };
         if let Some(target) = target {
             on.insert(i, target);
@@ -89,8 +94,13 @@ const GIVEN_BACK: [&str; 2] = [
     "Captain's process ended unexpectedly",
 ];
 
-/// Captain died too often in a row: nobody works on what was given back until the person writes.
-const GAVE_UP: &str = "Captain kept stopping; not started again";
+/// A note of the daemon after which nobody works on what is unanswered until the person writes:
+/// Captain was stopped, died too often in a row or lost its session.
+fn gave_up(note: &str) -> bool {
+    note.starts_with("Captain stopped (")
+        || note == "Captain kept stopping; not started again"
+        || note.ends_with("; the next message starts a fresh one")
+}
 
 /// The person's messages given back to Captain, by the turn that deals with them now. They get no
 /// answer in their own turn, so without this they lost their 👀 for good.
@@ -115,27 +125,28 @@ fn given_back(items: &[Item]) -> HashMap<&str, Vec<&str>> {
     by_turn
 }
 
-/// The turns of the person's messages that Captain is on, if it is working at all. One that waits
-/// behind another input is not seen yet: only a step in its own turn says so.
-fn seen(history: &Value, rest: &Rest) -> HashSet<String> {
+/// The turns of the person's messages that Captain has not answered and is on. One that waits behind
+/// another input is not seen yet: only a step in its own turn says so. `true` when the history
+/// itself says that Captain got it, `false` when that holds only while Captain works.
+fn seen(history: &Value, rest: &Rest) -> HashMap<String, bool> {
     let Ok(page) = Page::deserialize(history) else {
-        return HashSet::new();
+        return HashMap::new();
     };
     let back = given_back(&page.items);
     let mut open: Vec<(&str, bool)> = Vec::new();
-    let mut seen = HashSet::new();
+    let mut seen = HashMap::new();
     for i in &page.items {
         let turn = i.turn_id.as_str();
         match i.kind.as_str() {
             "user_text" if !unix_seconds(&i.created_at).is_none_or(|at| rest.open(at)) => {}
             "user_text" => {
                 if open.is_empty() && i.origin == "user" {
-                    seen.insert(turn.to_owned());
+                    seen.insert(turn.to_owned(), false);
                 }
                 // Given back in this one: whatever came before is over.
                 if let Some(theirs) = back.get(turn) {
                     open.clear();
-                    seen = theirs.iter().map(|t| (*t).to_owned()).collect();
+                    seen = theirs.iter().map(|t| ((*t).to_owned(), true)).collect();
                 }
                 open.push((turn, i.origin == "user"));
             }
@@ -145,15 +156,18 @@ fn seen(history: &Value, rest: &Rest) -> HashSet<String> {
                     for (t, _) in open.drain(..at) {
                         seen.remove(t);
                     }
-                    seen.insert(turn.to_owned());
+                    seen.insert(turn.to_owned(), true);
                 }
             }
             // A task Captain created for it: the answer is still to come.
             "event" if made::created(&i.kind, &i.body).is_some() => {}
-            "event" if i.body == GAVE_UP => {
+            "event" if gave_up(&i.body) => {
                 open.clear();
                 seen.clear();
             }
+            // Any other note the daemon writes into a turn ends nothing: "Resumed after the daemon
+            // restarted" took the 👀 away 15 s before the answer (Mac mini 12/23).
+            "event" if i.origin == "system" && i.body != "interrupted" => {}
             // Answered, stopped or taken back. What came before it went into the same prompt or
             // was lost with an earlier session: nothing will answer it either.
             "assistant_text" | "event" => {
@@ -165,7 +179,7 @@ fn seen(history: &Value, rest: &Rest) -> HashSet<String> {
                         seen.remove(*t);
                     }
                     if let Some((next, true)) = open.first() {
-                        seen.insert((*next).to_owned());
+                        seen.insert((*next).to_owned(), false);
                     }
                 }
             }
@@ -173,68 +187,6 @@ fn seen(history: &Value, rest: &Rest) -> HashSet<String> {
         }
     }
     seen
-}
-
-/// A message without an answer of its own, so far.
-struct Open<'a> {
-    turn: &'a str,
-    person: bool,
-    /// An earlier turn was answered after this one was sent.
-    passed: bool,
-    /// Captain rested since, so it is not waiting any more.
-    rested: bool,
-}
-
-/// The turns of the person's messages that Captain has certainly read, whatever it does now. This
-/// comes from the history alone, so the 👀 is still there after a restart.
-///
-/// Claude can take a message sent while it works into the answer it is writing, and that turn then
-/// never gets its own. So one that was there when an earlier turn was answered is read too, once
-/// Captain went on to a later one or rested. One left behind without such an answer was lost with
-/// its session, for all the history says, and gets nothing.
-fn read_ones(history: &Value, rest: &Rest) -> HashSet<String> {
-    let Ok(page) = Page::deserialize(history) else {
-        return HashSet::new();
-    };
-    let back = given_back(&page.items);
-    let mut open: Vec<Open<'_>> = Vec::new();
-    let mut read = HashSet::new();
-    for i in &page.items {
-        let turn = i.turn_id.as_str();
-        let person = i.origin == "user";
-        let answer = i.kind == "assistant_text";
-        if i.kind == "user_text" {
-            let rested = rest.now() || !unix_seconds(&i.created_at).is_none_or(|at| rest.open(at));
-            open.push(Open {
-                turn,
-                person,
-                passed: false,
-                rested,
-            });
-        } else if answer || i.kind == "tool_call" {
-            if person {
-                read.insert(turn.to_owned());
-            }
-            let theirs = back.get(turn).into_iter().flatten();
-            read.extend(theirs.map(|t| (*t).to_owned()));
-            if let Some(at) = open.iter().position(|o| o.turn == turn) {
-                // It takes them in order. An answered one stays out, one at work stays in.
-                for o in open.drain(..at + usize::from(answer)) {
-                    if o.passed && o.person {
-                        read.insert(o.turn.to_owned());
-                    }
-                }
-            }
-            if answer {
-                for o in &mut open {
-                    o.passed = true;
-                }
-            }
-        }
-    }
-    let left = open.iter().filter(|o| o.person && o.passed && o.rested);
-    read.extend(left.map(|o| o.turn.to_owned()));
-    read
 }
 
 /// Shorter than this Captain only went from one message to the next that waited.
@@ -267,24 +219,18 @@ impl Rest {
         }
     }
 
-    fn now(&self) -> bool {
-        self.since.is_some()
-    }
-
     /// Whether a message sent then can still be on Captain's desk.
     fn open(&self, at: i64) -> bool {
         at >= self.until
     }
 }
 
-/// Which of the person's messages Captain is on or has read, as far as the panel can tell.
+/// Which of the person's messages Captain has read and not answered, as far as the panel can tell.
 #[derive(Debug, Default)]
 pub struct Desk {
     rest: Rest,
     history: Rc<Value>,
-    /// Only while Captain works.
-    on: HashSet<String>,
-    read: HashSet<String>,
+    on: HashMap<String, bool>,
 }
 
 impl Desk {
@@ -295,9 +241,9 @@ impl Desk {
 
     /// Told at every change whether Captain rests, with the time now, also in seconds since 1970.
     pub fn observe(&mut self, rests: bool, now: Instant, unix: i64) {
-        let before = (self.rest.until, self.rest.now());
+        let before = self.rest.until;
         self.rest.observe(rests, now, unix);
-        if (self.rest.until, self.rest.now()) != before {
+        if self.rest.until != before {
             self.look();
         }
     }
@@ -310,16 +256,14 @@ impl Desk {
 
     fn look(&mut self) {
         self.on = seen(&self.history, &self.rest);
-        self.read = read_ones(&self.history, &self.rest);
     }
 
     #[must_use]
     pub fn sees(&self, line: &Line, working: bool) -> bool {
+        // One that was stopped gets no answer any more, and says itself that Captain read it.
         line.who == Who::You
-            // Only what Captain had read can be stopped; the rest is taken back and gone.
-            && (line.sent == Sent::Stopped
-                || self.read.contains(&line.turn)
-                || working && self.on.contains(&line.turn))
+            && line.sent != Sent::Stopped
+            && self.on.get(&line.turn).is_some_and(|got| *got || working)
     }
 }
 
@@ -351,11 +295,12 @@ mod tests {
     #[test]
     fn only_a_bare_thumb_is_one() {
         for yes in ["👍", " 👍\n", "👍🏽", "👍\u{FE0F}"] {
-            assert!(is_thumb(yes), "{yes}");
+            assert_eq!(bare(yes), Some(THUMB), "{yes}");
         }
         for no in ["", "👍 好", "👍👍", "ok"] {
-            assert!(!is_thumb(no), "{no}");
+            assert_eq!(bare(no), None, "{no}");
         }
+        assert_eq!(bare("👀\n"), Some(EYES));
         assert_eq!(
             given("> Captain: Done.\n\n👍"),
             Some(("> Captain: Done.", THUMB))
@@ -382,6 +327,9 @@ mod tests {
             line(Who::You, "t_5", "> Captain: long gone\n\n👍"),
         ];
         assert_eq!(on(&lines), [(2, (0, THUMB)), (5, (4, THUMB))]);
+        lines[2].text = "👀".into();
+        assert_eq!(on(&lines), [(2, (0, EYES)), (5, (4, THUMB))]);
+        lines[2].text = "👍".into();
         lines[5].sent = Sent::Stopped;
         assert_eq!(on(&lines), [(2, (0, THUMB))]);
         lines[6].text = "> Captain: Done.\n\n👎".into();
@@ -424,7 +372,7 @@ mod tests {
     }
 
     fn seen_in(rows: &[(&str, &str, &str)]) -> Vec<String> {
-        let mut seen: Vec<_> = seen(&page(rows), &Rest::default()).into_iter().collect();
+        let mut seen: Vec<_> = seen(&page(rows), &Rest::default()).into_keys().collect();
         seen.sort_unstable();
         seen
     }
@@ -455,50 +403,42 @@ mod tests {
     }
 
     #[test]
-    fn a_message_captain_read_stays_marked() {
-        let user = |turn, kind| (turn, "user", kind);
-        let (ask, next) = (user("t_1", "user_text"), user("t_2", "user_text"));
-        let (did, said) = (user("t_1", "tool_call"), user("t_1", "assistant_text"));
-        let working = Rest::default();
-        let mut resting = Rest::default();
-        resting.observe(true, Instant::now(), 100);
-        let read = |rows: &[(&str, &str, &str)], rest: &Rest| {
-            let mut read: Vec<_> = read_ones(&page(rows), rest).into_iter().collect();
-            read.sort_unstable();
-            read
+    fn a_message_captain_took_up_is_marked_until_the_answer() {
+        let eyes = |rows: &[(&str, &str, &str)], working| {
+            let mut desk = Desk::default();
+            desk.read(Rc::new(page(rows)));
+            desk.sees(&line(Who::You, "t_1", "x"), working)
         };
-        assert!(read(&[ask], &working).is_empty());
-        assert!(read(&[ask], &resting).is_empty(), "not taken yet");
-        assert_eq!(read(&[ask, did], &working), ["t_1"]);
-        assert_eq!(read(&[ask, said], &resting), ["t_1"]);
-        // Sent during the first: waits, or went into that answer. A rest or a later turn tells.
-        assert_eq!(read(&[ask, next, said], &working), ["t_1"]);
-        assert_eq!(read(&[ask, next, said], &resting), ["t_1", "t_2"]);
-        let later = [user("t_3", "user_text"), user("t_3", "tool_call")];
-        let went_on = [&[ask, next, said][..], &later].concat();
-        assert_eq!(read(&went_on, &working), ["t_1", "t_2", "t_3"]);
-        // Nothing was answered after it: lost with its session, for all we know.
-        let lost = [&[ask, said, next][..], &later].concat();
-        assert_eq!(read(&lost, &resting), ["t_1", "t_3"]);
-        // An answer from before this page passes them too, and an agent's news is not marked.
-        let old = ("t_0", "agent", "assistant_text");
-        let news = ("t_4", "agent", "user_text");
-        assert_eq!(read(&[ask, news, old], &resting), ["t_1"]);
+        let ask = ("t_1", "user", "user_text");
+        let did = ("t_1", "user", "tool_call");
+        let said = ("t_1", "user", "assistant_text");
+        assert!(eyes(&[ask], true));
+        assert!(!eyes(&[ask], false), "not taken yet");
+        // Cut off by a restart: still to be answered, also before Captain is back at work.
+        assert!(eyes(&[ask, did], false));
+        assert!(!eyes(&[ask, did, said], true));
+        assert!(!eyes(&[ask, did, said], false));
+        // Taken into a later one's answer.
+        let next = ("t_2", "user", "user_text");
+        let answer = ("t_2", "user", "assistant_text");
+        assert!(!eyes(&[ask, did, next, answer], false));
+        let mut desk = Desk::default();
+        desk.read(Rc::new(page(&[ask, did])));
+        let mut stopped = line(Who::You, "t_1", "x");
+        stopped.sent = Sent::Stopped;
+        assert!(!desk.sees(&stopped, true), "no answer to wait for");
     }
 
     #[test]
     fn a_message_given_back_after_a_restart_keeps_its_mark() {
         let row = |turn: &str, origin: &str, kind: &str, body: &str| json!({"turnId": turn, "origin": origin, "kind": kind, "body": body});
-        let on = |rows: &[Value], rest: &Rest| {
-            let page = json!({"items": rows});
-            let sorted = |set: HashSet<String>| {
-                let mut all: Vec<_> = set.into_iter().collect();
-                all.sort_unstable();
-                all
-            };
-            (sorted(seen(&page, rest)), sorted(read_ones(&page, rest)))
+        let on = |rows: &[Value]| {
+            let mut all: Vec<_> = seen(&json!({"items": rows}), &Rest::default())
+                .into_iter()
+                .collect();
+            all.sort_unstable();
+            all
         };
-        let none: [&str; 0] = [];
         for start in GIVEN_BACK {
             let told = format!(
                 "{start} while you were working. Oldest first:\n\n1. The person: a story\n\n2. The person: and a poem\n\nCheck what you already did."
@@ -510,17 +450,28 @@ mod tests {
                 row("t_r", "system", "user_text", &told),
                 row("t_3", "user", "user_text", "sent after it"),
             ];
-            let (now, read) = on(&rows, &Rest::default());
-            assert_eq!(now, ["t_1", "t_2"], "at work on them, not on the later one");
-            assert_eq!(read, none);
-            // Given up on: nobody is on them.
-            let gave_up = [&rows[..4], &[row("t_r", "system", "event", GAVE_UP)]].concat();
-            assert_eq!(on(&gave_up, &Rest::default()).0, none);
+            let theirs = [("t_1".to_owned(), true), ("t_2".to_owned(), true)];
+            assert_eq!(on(&rows), theirs, "at work on them, not on the later one");
+            let note =
+                |body: &str| on(&[&rows[..4], &[row("t_r", "system", "event", body)]].concat());
+            for still in [
+                "Resumed after the daemon restarted",
+                "Captain stopped unexpectedly; starting it again",
+                "Checkpoint 1a2b written",
+            ] {
+                assert_eq!(note(still), theirs, "{still}");
+            }
+            for over in [
+                "interrupted",
+                "Captain stopped (killed)",
+                "Captain kept stopping; not started again",
+                "Could not resume Captain's session (failed, exit 1); the next message starts a fresh one",
+            ] {
+                assert!(note(over).is_empty(), "{over}");
+            }
 
             rows.push(row("t_r", "system", "assistant_text", "Once upon a time"));
-            let (now, read) = on(&rows, &Rest::default());
-            assert_eq!(now, ["t_3"]);
-            assert_eq!(read, ["t_1", "t_2"], "answered there");
+            assert_eq!(on(&rows), [("t_3".to_owned(), false)], "answered there");
         }
     }
 }

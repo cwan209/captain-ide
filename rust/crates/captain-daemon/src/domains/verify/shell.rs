@@ -333,4 +333,47 @@ mod tests {
         let db = shell_command("echo x > ../../captain.db", &wt, t, &jail).await;
         assert!(!db.ok, "{}", db.output);
     }
+
+    /// A test that a worker wrote must not read what the person types in a terminal of theirs, nor
+    /// write on its screen, and must still be able to make a pty of its own.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn seatbelt_keeps_other_terminals_closed() {
+        use std::io::Read;
+
+        let d = tempfile::tempdir().unwrap();
+        let wt = d.path().join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        let jail = Jail::new(
+            &host(d.path()),
+            Some(&paths(&d.path().join("captain"), &wt)),
+        );
+        let t = Duration::from_secs(20);
+
+        let mut theirs = captain_mux::pty::Pty::spawn(&captain_mux::pty::PtySpec {
+            argv: ["/bin/sh", "-c", "tty; exec sleep 60"]
+                .map(str::to_owned)
+                .into(),
+            cwd: None,
+            env: captain_mux::pty::Env::Inherit(Vec::new()),
+            cols: 80,
+            rows: 24,
+        })
+        .unwrap();
+        let mut buf = [0u8; 256];
+        let n = theirs.reader().unwrap().read(&mut buf).unwrap();
+        let tty = String::from_utf8_lossy(&buf[..n]).trim().to_owned();
+        assert!(tty.starts_with("/dev/ttys"), "{tty}");
+
+        for cmd in [format!(": < {tty}"), format!(": > {tty}")] {
+            let r = shell_command(&cmd, &wt, t, &jail).await;
+            assert!(!r.ok, "{cmd}: {}", r.output);
+            assert!(r.output.contains("not permitted"), "{}", r.output);
+        }
+        theirs.kill(9).unwrap();
+        theirs.wait().unwrap();
+
+        let own = shell_command("script -q /dev/null echo own-pty", &wt, t, &jail).await;
+        assert!(own.output.contains("own-pty"), "{}", own.output);
+    }
 }

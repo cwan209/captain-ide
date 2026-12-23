@@ -166,9 +166,11 @@ impl TrialPage {
                 .into_any_element();
         }
         if s.list.is_empty() && s.listed() {
+            // An estimate on screen names its own models: not the default ones beside it.
+            let estimating = s.launch.as_ref().is_some_and(|l| !l.go);
             return v_flex()
                 .gap_4()
-                .child(self.blank(cx))
+                .when(!estimating, |d| d.child(self.blank(cx)))
                 .when(self.custom, |d| d.child(self.choose(cx)))
                 .into_any_element();
         }
