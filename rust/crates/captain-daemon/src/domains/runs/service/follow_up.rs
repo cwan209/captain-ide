@@ -114,7 +114,8 @@ impl Runs {
     ) -> Result<(SendOutcome, String), CaptainError> {
         let run = self.get(r)?;
         let Some(task) = self.answers_for(&run)? else {
-            return Ok((self.send_to_run(&run.id, text, origin).await?, run.id));
+            let sent = self.send_with_tools(&run.id, text, origin).await?;
+            return Ok((sent, run.id));
         };
         // One at a time: two quick messages must not resume one session twice.
         let _one = self.reviving.lock().await;
@@ -142,7 +143,7 @@ impl Runs {
             // is a worker being stopped because the task just finished, or a read-only session of
             // a task that was reopened: it is resumed with the other access.
             if self.is_follow_up(&last.id) == finished(task.intent) {
-                return Ok((self.send_to_run(&last.id, text, origin).await?, last.id));
+                return Ok((self.send_up(&last.id, text, origin).await?, last.id));
             }
             let opts = StopOptions {
                 finished: true,
@@ -234,13 +235,28 @@ impl Runs {
         {
             note = format!("{}\n\n{note}", caught_up(&up, prev.role));
         }
-        let brief = fresh_brief(task, &note);
-        let resumable = prev.session_ref.is_some()
-            && Path::new(&prev.cwd).is_dir()
+        self.go_on_as_new(prev, task, note).await
+    }
+
+    /// Its conversation can go on in a new process.
+    pub(super) fn resumable(&self, run: &Run) -> bool {
+        run.session_ref.is_some()
+            && Path::new(&run.cwd).is_dir()
             && self
                 .adapters
-                .get(&prev.adapter)
-                .is_some_and(|a| a.capabilities().resume);
+                .get(&run.adapter)
+                .is_some_and(|a| a.capabilities().resume)
+    }
+
+    /// The same without a look at the task's branch.
+    pub(super) async fn go_on_as_new(
+        self: &Arc<Self>,
+        prev: &Run,
+        task: &Task,
+        note: String,
+    ) -> Result<(), CaptainError> {
+        let brief = fresh_brief(task, &note);
+        let resumable = self.resumable(prev);
         let mut req = StartRunRequest::new(&task.id, prev.role, brief.clone(), prev.model.clone());
         req.effort.clone_from(&prev.effort);
         req.follow_up = finished(task.intent);
