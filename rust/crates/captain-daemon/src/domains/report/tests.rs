@@ -521,6 +521,21 @@ fn a_wait_for_the_person_is_no_command_to_save() {
     let found = rules(&input);
     let repeated: Vec<_> = found.iter().filter(|h| h.0 == "repeated_command").collect();
     assert_eq!(repeated, [&("repeated_command", Some(160_000))]);
+    // Many runs of a quick one leave nothing to save (exploratory TQ42).
+    let quick = RunInput {
+        steps: Some(
+            (0..8)
+                .map(|i| tool(i * 10, i * 10 + 1, "git status"))
+                .collect(),
+        ),
+        asks: vec![],
+        ..input.clone()
+    };
+    let found = rules(&quick);
+    assert!(
+        !found.iter().any(|h| h.0 == "repeated_command"),
+        "{found:?}"
+    );
     assert!(!found.iter().any(|h| h.0 == "slow_tool"), "{found:?}");
 
     // No log yet: a run that has just started is no gap in the record.
