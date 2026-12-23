@@ -165,7 +165,8 @@ fn damage(path: &Path) -> Option<String> {
 
 /// `e` as it is, unless the file is damaged: "file is not a database" named neither the file nor
 /// the backups beside it (exploratory I65, 12/23).
-fn damaged(e: CaptainError, path: &Path, backups: &Path) -> CaptainError {
+#[must_use]
+pub fn damaged(e: CaptainError, path: &Path, backups: &Path) -> CaptainError {
     let Some(what) = damage(path) else {
         return e;
     };
