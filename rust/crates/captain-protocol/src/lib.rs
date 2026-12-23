@@ -17,3 +17,7 @@ pub use api::{Api, MethodSpec, Perm, Role};
 pub use error::{CaptainError, ErrorBody, ErrorCode};
 pub use id::{Id, IdKind};
 pub use version::{PROTOCOL_VERSION, is_compatible_protocol};
+
+/// Added by `capi hook` to a hook's payload: the Claude process that ran the hook. Not Claude's own
+/// field, and only between `capi` and the daemon.
+pub const HOOK_CLAUDE_PID: &str = "captain_claude_pid";
