@@ -2,7 +2,7 @@
 // wait and waited for good, with no card left to answer, and the eval never ended.
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 import { verifyWith } from './done-trial.ts';
 
 afterEach(closeAllWorlds);
@@ -15,7 +15,7 @@ async function until(what: string, ok: () => Promise<boolean>): Promise<void> {
   }
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'a question closed without an answer',
   { timeout: 120_000 },
   () => {

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import type { Ask, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import type { FakePr } from '../../../fake-gh/state.ts';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -77,7 +77,7 @@ async function delivered() {
 const creates = (w: World) =>
   (w.github?.calls() ?? []).filter((a) => a[0] === 'pr' && a[1] === 'create');
 
-describe.skipIf(IMPL === 'ts' || !realDaemonAvailable())(
+describe.skipIf(!realDaemonAvailable())(
   "trouble on a finished task's PR",
   { timeout: 120_000 },
   () => {

@@ -4,7 +4,7 @@ import type { Run, Task } from '@captain/protocol';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -27,30 +27,26 @@ async function started(w: World, file: string): Promise<Run> {
   return run;
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
-  'the session of a run',
-  { timeout: 120_000 },
-  () => {
-    test('a Claude the agent started by itself does not change it', async () => {
-      const w = await world({ agents: { worker: 'forks-itself' } });
-      const run = await started(w, 'forked');
-      // The fork ended its turn, the agent has not.
-      expect(await get(w, run.id)).toMatchObject({ sessionRef: run.sessionRef, state: 'working' });
+describe.skipIf(!realDaemonAvailable())('the session of a run', { timeout: 120_000 }, () => {
+  test('a Claude the agent started by itself does not change it', async () => {
+    const w = await world({ agents: { worker: 'forks-itself' } });
+    const run = await started(w, 'forked');
+    // The fork ended its turn, the agent has not.
+    expect(await get(w, run.id)).toMatchObject({ sessionRef: run.sessionRef, state: 'working' });
 
-      await w.daemon.kill9();
-      await w.daemon.start();
-      await until('the run that carries on', async () =>
-        (await runs(w)).some((r) => r.resumedFrom === run.id && r.sessionRef === run.sessionRef),
-      );
-    });
+    await w.daemon.kill9();
+    await w.daemon.start();
+    await until('the run that carries on', async () =>
+      (await runs(w)).some((r) => r.resumedFrom === run.id && r.sessionRef === run.sessionRef),
+    );
+  });
 
-    test('the person’s own /clear does', async () => {
-      const w = await world({ agents: { worker: 'clears-itself' } });
-      const run = await started(w, 'cleared');
-      await until(
-        'the new session',
-        async () => (await get(w, run.id))?.sessionRef === '00000000-0000-4000-8000-000000000c1e',
-      );
-    });
-  },
-);
+  test('the person’s own /clear does', async () => {
+    const w = await world({ agents: { worker: 'clears-itself' } });
+    const run = await started(w, 'cleared');
+    await until(
+      'the new session',
+      async () => (await get(w, run.id))?.sessionRef === '00000000-0000-4000-8000-000000000c1e',
+    );
+  });
+});
