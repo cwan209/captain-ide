@@ -281,7 +281,7 @@ pub fn open_edit(
                     .gap_2()
                     .child(label(t!("标题", "Title"), cx))
                     .child(Input::new(&f.title).id("form-title"))
-                    .child(label("brief", cx))
+                    .child(label(t!("说明", "Brief"), cx))
                     .child(div().id("form-brief").child(Textarea::new(&f.brief)))
                     .child(label(
                         t!("完成条件（验收）", "Done when (verification)"),

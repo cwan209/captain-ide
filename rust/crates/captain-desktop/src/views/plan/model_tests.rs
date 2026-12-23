@@ -124,6 +124,9 @@ fn the_bar_says_when_the_plan_changed_after_it_was_submitted() {
         n.updated_at = "2026-12-20T11:00:17.000Z".into();
     }
     assert_eq!(line(&d), None);
+    // A restart brought the leader back.
+    d.nodes[0].updated_at = "2026-12-20T11:00:50.000Z".into();
+    assert_eq!(line(&d), None);
     d.nodes[1].updated_at = "2026-12-20T11:00:52.100Z".into();
     d.nodes[2].updated_at = "2026-12-20T11:00:53.000Z".into();
     assert_eq!(

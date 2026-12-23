@@ -76,10 +76,12 @@ pub fn bar(d: &PlanData) -> Option<Bar> {
         lines.push(tf!("{}：{note}", "{}: {note}", note_author(d, &ask.author)));
     }
     // Captain often answers the comments by editing the tree without submitting again: the note
-    // above then describes a plan that has since moved (dogfood #604).
+    // above then describes a plan that has since moved (dogfood #604). The root does not count: a
+    // restart that brings its leader back touches it, and nobody changed the plan (12/23).
     let changed = d
         .nodes
         .iter()
+        .filter(|n| n.id != d.root_id)
         .filter(|n| !ask.created_at.is_empty() && n.updated_at > ask.created_at)
         .count();
     if changed > 0 {
@@ -210,7 +212,7 @@ pub fn waits_for_reply(d: &PlanData) -> bool {
 }
 
 /// A quote as the page reads it: it is PLAN.md source, so `load` showed its backticks (#658).
-fn as_read(quote: &str) -> String {
+pub(super) fn as_read(quote: &str) -> String {
     quote.replace("**", "").replace('`', "")
 }
 

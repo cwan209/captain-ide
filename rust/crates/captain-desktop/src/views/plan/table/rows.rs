@@ -249,27 +249,43 @@ fn numbered(s: &str) -> Option<usize> {
 }
 
 /// The acceptance field from its lines, as the daemon stores it. Numbered lines are numbered
-/// again, so lines split off or merged in still count from 1.
+/// again, so lines split off or merged in still count from 1. Each list counts for itself: a
+/// heading or sub-points between its lines are not counted (12/23).
 #[must_use]
 pub fn join(lines: &[Line]) -> String {
-    lines
-        .iter()
-        .enumerate()
-        .map(|(i, l)| {
-            let lead = l.prefix.len() - l.prefix.trim_start().len();
-            let prefix = match numbered(&l.prefix[lead..]) {
-                Some(len) => format!(
-                    "{}{}{}",
-                    &l.prefix[..lead],
-                    i + 1,
-                    &l.prefix[lead + len - 2..]
-                ),
-                None => l.prefix.clone(),
-            };
-            format!("{prefix}{}", l.text)
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    // The last numbered line at each indent: (indent, its number, where).
+    let mut counts: Vec<(usize, usize, usize)> = Vec::new();
+    for (i, l) in lines.iter().enumerate() {
+        let lead = l.prefix.len() - l.prefix.trim_start().len();
+        let marker = &l.prefix[lead..];
+        // Lines further in than this one belong to a list that ended.
+        counts.retain(|(at, ..)| *at <= lead);
+        let Some(len) = numbered(marker) else {
+            out.push(format!("{}{}", l.prefix, l.text));
+            continue;
+        };
+        let before = counts.iter().position(|(at, ..)| *at == lead);
+        let n = match before.and_then(|b| counts.get(b)) {
+            // A list of its own, below something else.
+            Some((_, _, at))
+                if marker.starts_with("1.") | marker.starts_with("1)") && at + 1 < i =>
+            {
+                1
+            }
+            Some((_, n, _)) => n + 1,
+            None => 1,
+        };
+        counts.retain(|(at, ..)| *at != lead);
+        counts.push((lead, n, i));
+        out.push(format!(
+            "{}{n}{}{}",
+            &l.prefix[..lead],
+            &marker[len - 2..],
+            l.text
+        ));
+    }
+    out.join("\n")
 }
 
 #[cfg(test)]
