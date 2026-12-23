@@ -136,7 +136,9 @@ fn refuse_lost_database(path: &Path, backups: &Path) -> Result<()> {
     )))
 }
 
-fn restore_newest(path: &Path, newest: &BackupInfo) -> String {
+/// Every step back to the backup `newest` of the database at `path`.
+#[must_use]
+pub fn restore_newest(path: &Path, newest: &BackupInfo) -> String {
     format!(
         "restore the newest one (everything after {} is lost): {}",
         newest.at,
