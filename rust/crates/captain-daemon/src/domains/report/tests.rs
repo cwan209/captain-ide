@@ -454,3 +454,50 @@ fn fixed_segment_labels_read_in_english() {
     assert_eq!(label("4 次Bash（合并）"), "4 × Bash (merged)");
     assert_eq!(label("cargo test"), "cargo test");
 }
+
+#[test]
+fn a_wait_for_the_person_is_no_command_to_save() {
+    let tool = |a, b, cmd| step(StepKind::Tool, a, b, cmd, None);
+    let mut input = RunInput {
+        run: run("r_1", "t_a", 0, 0, Some(1000), 1.0),
+        steps: Some(vec![
+            // Three questions, two of them open at once.
+            tool(0, 200, "capi ask"),
+            tool(0, 210, "capi ask"),
+            tool(300, 460, "capi ask"),
+            // A test run three times; the first one waited for a permission.
+            tool(500, 620, "cargo test"),
+            tool(700, 780, "cargo test"),
+            tool(800, 880, "cargo test"),
+        ]),
+        asks: vec![
+            ask("r_1", 1, Some(199), "user"),
+            ask("r_1", 1, Some(209), "user"),
+            ask("r_1", 301, Some(459), "user"),
+            ask("r_1", 500, Some(540), "user"),
+        ],
+    };
+    let rules = |input: &RunInput| {
+        let (r, segs) = build_run(input, ms(&at(1000)), 400);
+        let view = RunView {
+            run: &r,
+            segs: &segs,
+            task: None,
+            trial: false,
+            lang: Lang::Zh,
+        };
+        hints(&[view], None, Lang::Zh)
+            .into_iter()
+            .map(|h| (h.rule, h.saving_ms))
+            .collect::<Vec<_>>()
+    };
+    let found = rules(&input);
+    let repeated: Vec<_> = found.iter().filter(|h| h.0 == "repeated_command").collect();
+    assert_eq!(repeated, [&("repeated_command", Some(160_000))]);
+    assert!(!found.iter().any(|h| h.0 == "slow_tool"), "{found:?}");
+
+    // No log yet: a run that has just started is no gap in the record.
+    input.steps = None;
+    input.run.ended_at = None;
+    assert!(!rules(&input).iter().any(|h| h.0 == "no_session_log"));
+}
