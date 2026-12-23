@@ -127,3 +127,14 @@ fn lines_added_above_in_the_same_function_do_not_lose_the_comment() {
         None
     );
 }
+
+#[test]
+fn a_nearer_copy_with_other_lines_around_does_not_take_the_comment() {
+    let before = "use x;\nlet a = parsed\n    .methods\n    .keys();\n";
+    let copy = "let a = parsed\n    .methods\n    .values();\n\n";
+    assert_eq!(moved(before, 3, &format!("{copy}{before}")), Some(7));
+    // The lines above are the same in one place only.
+    let before = "fn f() {\n  a();\n  x();\n}\nfn g() {\n  a();\n  x();\n}\n";
+    let more = before.replacen("  a();\n", "  a();\n  b();\n  x();\n  c();\n", 1);
+    assert_eq!(moved(before, 7, &more), Some(10));
+}
