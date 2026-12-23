@@ -184,6 +184,17 @@ fn a_sentence_typed_at_the_cards_answers_nothing(cx: &mut TestAppContext) {
     }
     assert!(app.sent(cx).is_empty());
     app.window(cx, |w, _| assert!(w.try_find("ask-a_1-input").is_none()));
+    // Nor does a number in it: "yet 12" (walk-through 12/23, typed on Home before its box had the
+    // keyboard).
+    for key in ["space", "1", "2"] {
+        support::wait(cx, 300);
+        app.window(cx, |w, cx| w.press(key, cx));
+    }
+    assert!(app.sent(cx).is_empty());
+    // By itself again, it answers.
+    support::wait(cx, 2100);
+    app.window(cx, |w, cx| w.press("1", cx));
+    assert_eq!(app.sent(cx).len(), 1);
 }
 
 /// The next card moves to where the last one was pressed: a quick second press is not for it.
