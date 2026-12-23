@@ -1,0 +1,360 @@
+//! What the PR strip on the task page says (Luke 12/22: "pr 很重要，应该一眼就能看到"): `task.prs`
+//! read leniently, put in order, in words. The strip itself is [`super::prs_view`].
+//!
+//! Red only where the person is needed: a failing check an agent is on is amber.
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::links::PrStatus;
+use super::menu::calls::Call;
+use crate::store::model::{ago, unix_seconds};
+use crate::ui::tone::Tone;
+use crate::{t, tf};
+
+/// More open PRs than this fold away, so the strip leaves the page its room.
+const AT_ONCE: usize = 3;
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Doing {
+    pub state: String,
+    pub about: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Pr {
+    pub task_id: String,
+    pub url: String,
+    pub key: Option<String>,
+    pub title: Option<String>,
+    pub status: Option<PrStatus>,
+    pub polled_at: Option<String>,
+    pub source_state: Option<String>,
+    pub doing: Doing,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Failed {
+    pub task_id: String,
+    pub step: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Prs {
+    pub items: Vec<Pr>,
+    pub failed: Vec<Failed>,
+}
+
+#[must_use]
+pub fn fetch(task: &str) -> Call {
+    Call::new("task.prs", json!({"id": task}), "")
+}
+
+/// An unreadable answer is no PRs.
+#[must_use]
+pub fn read(result: &Value) -> Prs {
+    serde_json::from_value(result.clone()).unwrap_or_default()
+}
+
+/// What a row's button does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Act {
+    /// Opens the PR in the browser.
+    Open(String),
+    /// The task page with the card about it.
+    Handle(String),
+}
+
+pub type Words = (String, Tone);
+
+/// One line of the strip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    /// Its place in the order, the most urgent first.
+    rank: u8,
+    pub state: Words,
+    pub title: String,
+    /// The repository, and the subtask it belongs to.
+    pub place: String,
+    pub facts: Vec<Words>,
+    pub doing: Option<Words>,
+    /// An agent is at it right now.
+    pub busy: bool,
+    pub act: Act,
+    /// No source has read it yet: its URL, for 刷新状态.
+    pub unread: Option<String>,
+}
+
+impl Row {
+    /// Merged or closed.
+    #[must_use]
+    pub const fn ended(&self) -> bool {
+        self.rank >= ENDED
+    }
+
+    /// All of it in one line, for screen readers and tests.
+    #[must_use]
+    pub fn label(&self) -> String {
+        let facts = self.facts.iter().map(|(t, _)| t.as_str());
+        [self.state.0.as_str(), &self.title, &self.place]
+            .into_iter()
+            .chain(facts)
+            .chain(self.doing.iter().map(|(t, _)| t.as_str()))
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+}
+
+const YOURS: u8 = 0;
+const AGENTS: u8 = 1;
+const QUIET: u8 = 2;
+const ENDED: u8 = 3;
+
+fn place(repo: &str, task: &str, page: &str, title: &dyn Fn(&str) -> Option<String>) -> String {
+    let from = (task != page)
+        .then(|| title(task))
+        .flatten()
+        .map(|t| tf!("子任务「{t}」", "subtask “{t}”"));
+    match (repo.is_empty(), from) {
+        (false, Some(f)) => format!("{repo} · {f}"),
+        (true, Some(f)) => f,
+        (_, None) => repo.to_owned(),
+    }
+}
+
+/// Checks, review and conflicts of an open PR. `yours`: nobody but the person is on what is wrong.
+fn facts(s: &PrStatus, yours: bool) -> Vec<Words> {
+    let bad = if yours { Tone::NeedsYou } else { Tone::Caution };
+    let checks = match s.checks.as_deref() {
+        Some("SUCCESS") => Some((t!("CI 过了", "CI passed").into(), Tone::Success)),
+        Some("FAILURE" | "ERROR") => Some((t!("CI 没过", "CI failed").into(), bad)),
+        Some("PENDING" | "EXPECTED") => Some((t!("CI 在跑", "CI running").into(), Tone::Muted)),
+        Some(other) => Some((format!("CI {other}"), Tone::Muted)),
+        None => None,
+    };
+    let review = match s.review.as_deref() {
+        Some("APPROVED") => Some((t!("已批准", "approved"), Tone::Success)),
+        Some("CHANGES_REQUESTED") => Some((t!("要求修改", "changes requested"), bad)),
+        Some("REVIEW_REQUIRED") => Some((t!("等 review", "awaiting review"), Tone::Muted)),
+        _ => None,
+    };
+    let merge = match s.mergeable.as_str() {
+        "CONFLICTING" => Some((t!("有冲突", "conflicts"), bad)),
+        "MERGEABLE" => Some((t!("没有冲突", "no conflicts"), Tone::Muted)),
+        _ => None,
+    };
+    let owned = |(text, tone): (&str, Tone)| (text.to_owned(), tone);
+    checks
+        .into_iter()
+        .chain(review.map(owned))
+        .chain(merge.map(owned))
+        .collect()
+}
+
+/// What Captain is doing about an open PR.
+fn doing(p: &Pr, now_s: i64) -> Option<Words> {
+    let about = p.doing.about.as_deref();
+    let (text, tone) = match p.doing.state.as_str() {
+        "working" => (
+            match about {
+                Some("ci") => t!("agent 正在修 CI", "an agent is fixing CI"),
+                Some("conflict") => t!("agent 正在解决冲突", "an agent is resolving conflicts"),
+                Some("review") => t!(
+                    "agent 正在按 review 修改",
+                    "an agent is addressing the review"
+                ),
+                _ => t!("agent 正在看评论", "an agent is reading the comments"),
+            },
+            Tone::Running,
+        ),
+        "told" => (
+            t!(
+                "已告诉 agent，它现在没在动",
+                "an agent was told, but is idle"
+            ),
+            Tone::Caution,
+        ),
+        "you" if about == Some("approved") => {
+            (t!("等你合并", "waiting for you to merge"), Tone::NeedsYou)
+        }
+        "you" => (t!("等你处理", "waiting for you"), Tone::NeedsYou),
+        "nobody" => (t!("没有 agent 在处理", "no agent is on it"), Tone::NeedsYou),
+        "watching" => {
+            let seen = p.polled_at.as_deref().and_then(unix_seconds);
+            let ago = seen.map(|at| ago(now_s - at)).unwrap_or_default();
+            let failing = p.source_state.as_deref().is_some_and(|s| s != "ok");
+            return Some(if failing {
+                (
+                    tf!(
+                        "读不到 GitHub，这是{ago}的状态",
+                        "cannot reach GitHub; as of {ago}"
+                    ),
+                    Tone::Caution,
+                )
+            } else {
+                (
+                    tf!("在盯着，{ago}看过", "watching, checked {ago}"),
+                    Tone::Muted,
+                )
+            });
+        }
+        _ => return None,
+    };
+    Some((text.to_owned(), tone))
+}
+
+fn row(p: &Pr, page: &str, title: &dyn Fn(&str) -> Option<String>, now_s: i64) -> Row {
+    let (repo, number) = p
+        .key
+        .as_deref()
+        .and_then(|k| k.rsplit_once('#'))
+        .unwrap_or_default();
+    let name = p.title.clone().unwrap_or_default();
+    let name = match (number.is_empty(), name.is_empty()) {
+        (false, _) => format!("#{number} {name}").trim_end().to_owned(),
+        (true, false) => name,
+        (true, true) => p.url.clone(),
+    };
+    let yours = matches!(p.doing.state.as_str(), "you" | "nobody");
+    let (state, rank) = match p.status.as_ref().map(|s| (s.state.as_str(), s.draft)) {
+        Some(("MERGED", _)) => ((t!("已合并", "Merged"), Tone::Success), ENDED),
+        Some(("CLOSED", _)) => ((t!("已关闭", "Closed"), Tone::Muted), ENDED),
+        Some((_, draft)) => {
+            let word = if draft {
+                t!("草稿", "Draft")
+            } else {
+                t!("开着", "Open")
+            };
+            let rank = match p.doing.state.as_str() {
+                "you" | "nobody" => YOURS,
+                "working" | "told" => AGENTS,
+                _ => QUIET,
+            };
+            ((word, Tone::Text), rank)
+        }
+        None => ((t!("未知", "Unknown"), Tone::Muted), QUIET),
+    };
+    let open = p.status.as_ref().filter(|_| rank < ENDED);
+    let unread = p.status.is_none();
+    Row {
+        rank,
+        state: (state.0.to_owned(), state.1),
+        title: name,
+        place: place(repo, &p.task_id, page, title),
+        facts: match open {
+            Some(s) => facts(s, yours),
+            None if unread => vec![(
+                t!("还没从 GitHub 读到状态", "Not read from GitHub yet").to_owned(),
+                Tone::Muted,
+            )],
+            None => Vec::new(),
+        },
+        doing: open.and_then(|_| doing(p, now_s)),
+        busy: open.is_some() && p.doing.state == "working",
+        act: Act::Open(p.url.clone()),
+        unread: (unread && p.key.is_some()).then(|| p.url.clone()),
+    }
+}
+
+fn failed_row(f: &Failed, page: &str, title: &dyn Fn(&str) -> Option<String>) -> Row {
+    let (state, what) = if f.step == "push" {
+        (t!("没推上去", "Not pushed"), t!("推送失败", "Push failed"))
+    } else {
+        (
+            t!("没开成", "Not opened"),
+            t!("推上去了，但 PR 没开成", "Pushed, but no PR was opened"),
+        )
+    };
+    let why = f.reason.lines().next().unwrap_or_default();
+    Row {
+        rank: YOURS,
+        state: (state.to_owned(), Tone::NeedsYou),
+        title: title(&f.task_id).unwrap_or_default(),
+        place: String::new(),
+        facts: vec![(tf!("{what}：{why}", "{what}: {why}"), Tone::NeedsYou)],
+        doing: Some((t!("等你处理", "waiting for you").to_owned(), Tone::NeedsYou)),
+        busy: false,
+        act: Act::Handle(if f.task_id.is_empty() {
+            page.to_owned()
+        } else {
+            f.task_id.clone()
+        }),
+        unread: None,
+    }
+}
+
+/// The rows for the page of `page`: what waits on the person, then what an agent is on, then the
+/// rest; those that ended last. `title` names a task.
+#[must_use]
+pub fn rows(prs: &Prs, page: &str, title: &dyn Fn(&str) -> Option<String>, now_s: i64) -> Vec<Row> {
+    let mut rows: Vec<Row> = prs
+        .failed
+        .iter()
+        .map(|f| failed_row(f, page, title))
+        .chain(prs.items.iter().map(|p| row(p, page, title, now_s)))
+        .collect();
+    rows.sort_by_key(|r| r.rank);
+    rows
+}
+
+/// How many of `rows` show without unfolding: the open ones, up to three, or the last that ended.
+#[must_use]
+pub fn shown(rows: &[Row]) -> usize {
+    let open = rows.iter().filter(|r| !r.ended()).count();
+    open.clamp(1, AT_ONCE).min(rows.len())
+}
+
+/// `还有 3 个（2 个已结束）`, for the fold.
+#[must_use]
+pub fn more(hidden: &[Row]) -> String {
+    let (n, ended) = (hidden.len(), hidden.iter().filter(|r| r.ended()).count());
+    match ended {
+        0 => tf!("还有 {n} 个", "{n} more"),
+        _ if ended == n => tf!("还有 {n} 个已合并或关闭", "{n} more, merged or closed"),
+        _ => tf!(
+            "还有 {n} 个，其中 {ended} 个已合并或关闭",
+            "{n} more, {ended} of them merged or closed"
+        ),
+    }
+}
+
+/// `5 个 PR · 1 个等你 · 1 个 agent 在处理`; a single one speaks for itself.
+#[must_use]
+pub fn summary(rows: &[Row]) -> Vec<Words> {
+    if rows.len() < 2 {
+        return Vec::new();
+    }
+    let count = |rank| rows.iter().filter(|r| r.rank == rank).count();
+    // A push that failed has a row but no PR yet.
+    let n = rows
+        .iter()
+        .filter(|r| matches!(r.act, Act::Open(_)))
+        .count();
+    let (yours, agents) = (count(YOURS), count(AGENTS));
+    let mut out = Vec::new();
+    if n > 0 {
+        out.push((tf!("{n} 个 PR", "{n} PRs"), Tone::Muted));
+    }
+    if yours > 0 {
+        out.push((
+            tf!("{yours} 个等你", "{yours} waiting for you"),
+            Tone::NeedsYou,
+        ));
+    }
+    if agents > 0 {
+        out.push((
+            tf!("{agents} 个交给了 agent", "{agents} with an agent"),
+            Tone::Running,
+        ));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests;

@@ -9,6 +9,7 @@ pub mod links;
 pub mod menu;
 pub mod pick;
 pub mod pr_track;
+pub mod prs;
 pub mod replay;
 pub mod repo;
 pub mod requests;
