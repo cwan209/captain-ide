@@ -127,9 +127,56 @@ pub fn role_prompt(
         .join("\n\n")
 }
 
+/// What a worker is told instead when nothing confines its Bash (`agents.workerLimits: auto`): each
+/// part of its instructions about the sandbox, and the words in its place.
+const NO_SANDBOX: [(&str, &str); 4] = [
+    (
+        "(`gh` cannot check certificates in your sandbox)",
+        "(Captain follows the PR that `capi` opens)",
+    ),
+    (
+        "Commands run without asking inside your sandbox, except a few dangerous ones (force pushes, merging PRs with `gh pr merge`, sudo…), which are refused;",
+        "Your commands run on the person’s own machine with no sandbox around them; Claude Code’s auto mode checks each one. A few are always refused: merging PRs with `gh pr merge`, pushing to the default branch, and making or switching branches;",
+    ),
+    (
+        "Commands run without asking inside your sandbox, except a few dangerous ones (sudo…), which are refused.",
+        "Your commands run on the person’s own machine with no sandbox around them; Claude Code’s auto mode checks each one.",
+    ),
+    (
+        r#"A command the sandbox stops (writing outside this directory, an unlisted host, a socket such as Docker’s) may be retried outside it only with the person’s approval. You ask by running it again with `dangerouslyDisableSandbox: true`: Captain then shows the person a card with the command, and it runs only if they allow it. Do that for every blocked command the task needs, even when the brief says to skip what is blocked or not to work around it: asking is not a workaround, and it is their decision. Do it only when the task truly needs it, one command per request and exactly the command the task calls for, never a chain or a script, with a description that says what it changes or deletes and where (“deletes the Go module cache, ~/go/pkg/mod, about 64 GB; Go downloads it again when needed”). An approval covers that one command: ask again for the next."#,
+        r#"Change or delete things outside this directory only when the task calls for it, and only what it names. When auto mode blocks a command, read its reason. If the task can be done well another way, do that; never dress the same command up so that it gets through. If the task needs exactly that command, the person decides: ask with `capi ask create "<the exact command, what it changes or deletes and where>" --route-to user --options "Yes, run it" --options "No"`, and run it again only after they said yes."#,
+    ),
+];
+
+/// A worker's instructions for a run without a sandbox.
+#[must_use]
+pub fn without_sandbox(prompt: &str) -> String {
+    NO_SANDBOX
+        .iter()
+        .fold(prompt.to_owned(), |p, (from, to)| p.replace(from, to))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_worker_without_a_sandbox_is_not_told_of_one() {
+        for (from, _) in NO_SANDBOX {
+            assert!(
+                WORKER.contains(from) || PLAIN_WORKER.contains(from),
+                "{from}"
+            );
+        }
+        for place in [None, Some(Place::Plain)] {
+            let with = role_prompt(AgentRole::Worker, place, TaskLanguage::Other, None);
+            let p = without_sandbox(&with);
+            assert!(with.contains("dangerouslyDisableSandbox"), "{place:?}");
+            assert!(!p.contains("dangerouslyDisableSandbox"), "{place:?}");
+            assert!(!p.contains("your sandbox"), "{place:?}");
+            assert!(p.contains("When auto mode blocks a command"), "{place:?}");
+        }
+    }
 
     #[test]
     fn only_captain_is_told_about_the_thumbs_up() {

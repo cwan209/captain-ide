@@ -34,6 +34,19 @@ struct AgentsSection {
     load_user_settings: Option<bool>,
     user_mcp: Option<bool>,
     permission_mode: Option<AgentMode>,
+    worker_limits: Option<WorkerLimits>,
+}
+
+/// `agents.workerLimits`: what holds a worker's commands. Other roles, trial variants and sessions
+/// about a finished task keep their sandbox whatever it says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkerLimits {
+    /// Claude's auto mode alone (Luke 12/23). Only with `permissionMode: auto`.
+    #[default]
+    Auto,
+    /// Also Captain's sandbox and its list of refused commands, as before 12/23.
+    Sandbox,
 }
 
 /// `agents.permissionMode`: how a run handles a call no rule covers. `auto`: every role, the ones
@@ -66,6 +79,7 @@ pub struct AgentConfig {
     load_user_settings: bool,
     user_mcp: bool,
     mode: AgentMode,
+    worker_limits: WorkerLimits,
     pub errors: Vec<String>,
 }
 
@@ -78,6 +92,7 @@ impl Default for AgentConfig {
             load_user_settings: true,
             user_mcp: true,
             mode: AgentMode::default(),
+            worker_limits: WorkerLimits::default(),
             errors: Vec::new(),
         }
     }
@@ -114,6 +129,7 @@ impl AgentConfig {
                     out.load_user_settings = a.load_user_settings != Some(false);
                     out.user_mcp = a.user_mcp != Some(false);
                     out.mode = a.permission_mode.unwrap_or_default();
+                    out.worker_limits = a.worker_limits.unwrap_or_default();
                 }
                 Err(e) => {
                     out = out.unreadable(format!("config.json: ignoring \"agents\": {e}"));
@@ -133,8 +149,17 @@ impl AgentConfig {
 
     fn unreadable(mut self, error: String) -> Self {
         self.mode = AgentMode::AcceptEdits;
+        self.worker_limits = WorkerLimits::Sandbox;
         self.errors.push(error);
         self
+    }
+
+    /// Whether auto mode alone judges what a worker with `policy` runs. Without auto mode nothing
+    /// would, so the sandbox stays.
+    #[must_use]
+    pub fn frees_worker(&self, policy: &RunPolicy) -> bool {
+        self.worker_limits == WorkerLimits::Auto
+            && policy.permission_mode == Some(PermissionMode::Auto)
     }
 
     fn checked(&mut self, m: McpSection) -> Option<McpSection> {
@@ -556,5 +581,36 @@ mod tests {
         assert_eq!(p.claude_ai_connectors, Some(false));
         assert_eq!(p.allowed_tools.unwrap(), ["Bash"]);
         assert_eq!(p.gate_user_mcp, None);
+    }
+
+    #[test]
+    fn workers_are_free_by_default_and_never_without_auto_mode() {
+        let home = tempfile::tempdir().unwrap();
+        let free = |config: Option<&str>| {
+            if let Some(c) = config {
+                std::fs::write(home.path().join("config.json"), c).unwrap();
+            }
+            let cfg = AgentConfig::load(home.path());
+            let p = RunPolicy::default();
+            cfg.frees_worker(&apply(
+                p,
+                &cfg,
+                home.path(),
+                RunRole::Worker,
+                "T",
+                None,
+                false,
+            ))
+        };
+        assert!(free(None));
+        assert!(free(Some(r#"{"agents":{"workerLimits":"auto"}}"#)));
+        for kept in [
+            r#"{"agents":{"workerLimits":"sandbox"}}"#,
+            r#"{"agents":{"permissionMode":"acceptEdits"}}"#,
+            r#"{"agents":{"workerLimits":"none"}}"#,
+            r#"{"agents":{"workerLimits":"auto"},}"#,
+        ] {
+            assert!(!free(Some(kept)), "{kept}");
+        }
     }
 }

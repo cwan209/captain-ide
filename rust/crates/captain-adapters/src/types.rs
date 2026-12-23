@@ -105,6 +105,10 @@ pub struct RunPolicy {
     pub sandbox_escape: Option<bool>,
     /// `Some(false)`: a sandboxed Bash command still needs an allow rule (a leader's lock).
     pub sandbox_auto_allow: Option<bool>,
+    /// `Some(true)`: no Bash sandbox, Claude's auto mode alone judges a command. Captain's own
+    /// secrets stay closed to the file tools.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_sandbox: Option<bool>,
     /// The cwd and its git directory are read-only (a leader).
     pub read_only_cwd: Option<bool>,
     /// Sandboxed commands may listen on localhost ports (workers, verifiers).
@@ -154,6 +158,10 @@ pub struct SandboxSpec {
     pub read_only_dirs: Option<Vec<String>>,
     pub allow_local_binding: Option<bool>,
     pub ssh_agent_socket: Option<String>,
+    /// `Some(true)`: Bash is not confined ([`RunPolicy::no_sandbox`]); only the permission rules
+    /// that keep file tools off Captain's secrets are written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub off: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

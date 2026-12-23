@@ -283,8 +283,11 @@ pub fn build_sandbox(s: &SandboxSpec) -> Map<String, Value> {
     }
 
     let mut out = Map::new();
-    out.insert(
-        "sandbox".into(),
+    let sandbox = if s.off == Some(true) {
+        // Written out: the person's own settings may turn a sandbox on, which the worker's
+        // instructions would not match.
+        json!({ "enabled": false })
+    } else {
         json!({
             "enabled": true,
             // Inside the sandbox Bash needs no prompt; a retry outside it is a permission request
@@ -293,8 +296,9 @@ pub fn build_sandbox(s: &SandboxSpec) -> Map<String, Value> {
             "allowUnsandboxedCommands": s.allow_escape != Some(false),
             "filesystem": { "denyRead": deny_read, "allowWrite": allow_write, "denyWrite": deny_write },
             "network": network,
-        }),
-    );
+        })
+    };
+    out.insert("sandbox".into(), sandbox);
     out.insert("permissions".into(), json!({ "deny": deny }));
     out
 }
@@ -318,6 +322,7 @@ mod tests {
             read_only_dirs: None,
             allow_local_binding: None,
             ssh_agent_socket: None,
+            off: None,
         }
     }
 

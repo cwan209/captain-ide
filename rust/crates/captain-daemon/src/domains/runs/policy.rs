@@ -62,6 +62,22 @@ pub const DANGEROUS_BASH: &[&str] = &[
     "Bash(capi upgrade*)",
 ];
 
+/// The part of [`DANGEROUS_BASH`] that is about how work lands, not about what is safe to run: only
+/// Captain merges, and a task's work leaves on its own branch. It holds without a sandbox too.
+const LANDING_BASH: &[&str] = &[
+    "Bash(git push *--mirror*)",
+    "Bash(git push *--all*)",
+    "Bash(git push *:**)",
+    "Bash(git push *-try-*)",
+    "Bash(git push * main)",
+    "Bash(git push * master)",
+    "Bash(gh pr merge*)",
+    "Bash(capi daemon *)",
+    "Bash(capi uninstall*)",
+    "Bash(capi self-update*)",
+    "Bash(capi upgrade*)",
+];
+
 /// Every role but Captain: Bash runs without asking, except [`DANGEROUS_BASH`].
 const OPEN_BASH_ALLOW: &[&str] = &["Bash", "Read", "Grep", "Glob"];
 
@@ -170,6 +186,25 @@ pub fn with_trial_rules(policy: RunPolicy) -> RunPolicy {
     deny.extend(owned(TRIAL_DENY));
     p.deny_rules = Some(deny);
     p.sandbox_escape = Some(false);
+    p
+}
+
+/// A worker under `agents.workerLimits: auto` (Luke 12/23: "Remove the restrictions on workers ,
+/// rely on auto mode for checking"): no sandbox, and of the refused commands only those about how
+/// work lands. Bash loses its blanket allow: auto mode ignores it, and where Claude cannot run in
+/// auto mode it would leave every command unchecked.
+#[must_use]
+pub fn without_worker_limits(policy: RunPolicy) -> RunPolicy {
+    let mut p = policy;
+    if let Some(allow) = p.allow_rules.as_mut() {
+        allow.retain(|r| r != "Bash");
+    }
+    if let Some(deny) = p.deny_rules.as_mut() {
+        deny.retain(|r| {
+            !DANGEROUS_BASH.contains(&r.as_str()) || LANDING_BASH.contains(&r.as_str())
+        });
+    }
+    p.no_sandbox = Some(true);
     p
 }
 
@@ -285,5 +320,24 @@ mod tests {
             with_role_rules(RunRole::Captain, None),
             RunPolicy::default()
         );
+    }
+
+    #[test]
+    fn a_worker_without_limits_keeps_only_the_rules_about_landing() {
+        assert!(LANDING_BASH.iter().all(|r| DANGEROUS_BASH.contains(r)));
+        let mut p = with_role_rules(RunRole::Worker, None);
+        p.deny_rules
+            .get_or_insert_default()
+            .push("Bash(mine *)".into());
+        let p = without_worker_limits(p);
+        assert_eq!(p.no_sandbox, Some(true));
+        assert_eq!(p.allow_rules, Some(owned(&["Read", "Grep", "Glob"])));
+        let mut want = owned(LANDING_BASH);
+        want.extend(owned(STAY_ON_TASK_BRANCH));
+        want.push("Bash(mine *)".into());
+        let (mut got, mut want) = (p.deny_rules.unwrap_or_default(), want);
+        got.sort();
+        want.sort();
+        assert_eq!(got, want);
     }
 }

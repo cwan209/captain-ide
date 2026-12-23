@@ -89,7 +89,7 @@ pub fn build_settings(
     // approve a retry outside it, or one that opens extra hosts, too. Luke 12/16: such a retry asks
     // him, through this hook. A run that may not leave its sandbox gets extra hosts refused.
     let mut pre = Vec::new();
-    if let Some(s) = sandbox {
+    if let Some(s) = sandbox.filter(|s| s.off != Some(true)) {
         let locked = if s.allow_escape == Some(false) {
             " --sandbox-locked"
         } else {
