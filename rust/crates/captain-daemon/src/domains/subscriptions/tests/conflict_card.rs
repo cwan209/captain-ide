@@ -55,3 +55,22 @@ async fn it_goes_when_the_task_has_its_agent_again() {
     live_run(&h.store, Some(&task.id), RunRole::Worker);
     assert_eq!(after_a_poll(&h, "CONFLICTING", &head).await, 0);
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_one_of_shipping_goes_when_the_pr_merges_again() {
+    let h = H::new().await;
+    h.watch(json!({"source": "gh", "match": {"kind": {"eq": "pr.merged"}}, "actions": [{"do": "ask_user"}]}));
+    let task = create(&h.store, json!({"title": "Waiting list"}));
+    let head = format!("captain/{}", task.id);
+    let ask = serde_json::from_value(json!({
+        "kind": "event", "routeTo": "user", "taskId": task.id, "reason": "pr_needs_you",
+        "body": format!("Task x \"Waiting list\": Its PR needs you: PR {KEY}: conflicts with its base. Reopen the task and say what to do, or fix the PR yourself.\nhttps://github.com/acme/app/pull/12"),
+    }))
+    .unwrap();
+    h.store
+        .command_as("system", |c, ctx| c.ask_create(ctx, &ask))
+        .unwrap();
+    live_run(&h.store, Some(&task.id), RunRole::Worker);
+    assert_eq!(after_a_poll(&h, "CONFLICTING", &head).await, 1);
+    assert_eq!(after_a_poll(&h, "MERGEABLE", &head).await, 0);
+}
