@@ -6,6 +6,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use captain_daemon::events::{EventLog, MemoryEventLog};
@@ -745,5 +746,57 @@ async fn an_answer_too_large_for_a_frame_is_an_error() {
     // The connection goes on.
     let r = c.call("system.status", json!({})).await;
     assert_eq!(r["ok"], true, "{r}");
+    d.stop().await;
+}
+
+/// Every answer used to be kept in memory: 5 clients took 4 GB, and the rest waited seconds.
+#[tokio::test]
+async fn a_client_that_does_not_read_gets_no_more_answers() {
+    #[derive(Default)]
+    struct Counts(AtomicUsize, AtomicUsize);
+    impl Domain for Counts {
+        fn name(&self) -> &'static str {
+            "counts"
+        }
+        fn register(self: Arc<Self>, reg: &mut Registry) -> Result<(), CaptainError> {
+            let me = Arc::clone(&self);
+            reg.sync("task.brief", move |_: Value, _: &Call| {
+                me.0.fetch_add(1, Ordering::SeqCst);
+                Ok(json!({ "brief": "x".repeat(512 * 1024) }))
+            })?;
+            reg.sync("task.archive", move |_: Value, _: &Call| {
+                self.1.fetch_add(1, Ordering::SeqCst);
+                Ok(json!({}))
+            })
+        }
+    }
+    let counts = Arc::new(Counts::default());
+    let domain = Arc::clone(&counts);
+    let d = start(move |_, daemon| _ = daemon.add(domain)).await;
+    let mut c = Client::user(&d.socket, &d.home).await;
+    for id in 100..140 {
+        let method = if id == 139 {
+            "task.archive"
+        } else {
+            "task.brief"
+        };
+        c.send(&json!({ "t": "req", "id": id, "method": method, "params": { "id": "t_abcd" } }))
+            .await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let answered = counts.0.load(Ordering::SeqCst);
+    assert!((1..8).contains(&answered), "{answered} answers kept");
+    // Reading makes room for more, in order.
+    for id in 100..120 {
+        assert_eq!(c.recv().await.unwrap()["id"], id);
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let answered = counts.0.load(Ordering::SeqCst);
+    assert!((20..28).contains(&answered), "{answered} answers kept");
+    // It leaves: what it only wanted to read is dropped, what it wanted changed is not.
+    drop(c);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(counts.0.load(Ordering::SeqCst) <= answered + 1);
+    assert_eq!(counts.1.load(Ordering::SeqCst), 1);
     d.stop().await;
 }

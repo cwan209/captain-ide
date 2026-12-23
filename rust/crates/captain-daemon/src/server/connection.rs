@@ -17,7 +17,7 @@ use captain_protocol::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 use tokio_util::sync::CancellationToken;
 
 use crate::bus::Subscription;
@@ -115,6 +115,8 @@ enum Out {
 struct Outbox {
     tx: mpsc::UnboundedSender<Out>,
     queued: Arc<AtomicUsize>,
+    /// Told after each frame the peer took.
+    drained: Arc<Notify>,
     ended: Arc<AtomicBool>,
 }
 
@@ -173,6 +175,17 @@ impl Outbox {
 
     fn backlog(&self) -> usize {
         self.queued.load(Ordering::SeqCst)
+    }
+
+    /// Waits until the peer has read most of what is queued for it. A peer that asks and does not
+    /// read would otherwise have every answer kept in memory.
+    async fn room(&self, closed: &CancellationToken) {
+        while self.backlog() > MAX_BACKLOG && !closed.is_cancelled() {
+            tokio::select! {
+                () = self.drained.notified() => {}
+                () = closed.cancelled() => {}
+            }
+        }
     }
 
     fn reject(&self, error: &ErrorBody) {
@@ -287,9 +300,11 @@ pub async fn serve_transport<R: ChunkReader, W: FrameWriter>(
     let outbox = Outbox {
         tx,
         queued: Arc::new(AtomicUsize::new(0)),
+        drained: Arc::new(Notify::new()),
         ended: Arc::new(AtomicBool::new(false)),
     };
     let queued = Arc::clone(&outbox.queued);
+    let drained = Arc::clone(&outbox.drained);
     let writer_task = tokio::spawn(async move {
         while let Some(out) = rx.recv().await {
             match out {
@@ -299,6 +314,7 @@ pub async fn serve_transport<R: ChunkReader, W: FrameWriter>(
                         break;
                     }
                     queued.fetch_sub(n, Ordering::SeqCst);
+                    drained.notify_one();
                 }
                 Out::End => break,
             }
@@ -316,6 +332,11 @@ pub async fn serve_transport<R: ChunkReader, W: FrameWriter>(
     let credentials = Arc::clone(&rt);
     let req_task = tokio::spawn(async move {
         while let Some((caller, id, method, params, opts)) = req_rx.recv().await {
+            req_outbox.room(&req_cancel).await;
+            // Nobody is left to read this answer. A change that was asked for is still made.
+            if req_cancel.is_cancelled() && !changes_something(&method) {
+                continue;
+            }
             let answer =
                 match still_valid(&caller, credentials.runs().as_ref(), &credentials.tokens) {
                     Ok(()) => {
@@ -386,6 +407,10 @@ struct Conn {
     /// Set when the client is the desktop app.
     app: Option<AppHere>,
     req_tx: mpsc::UnboundedSender<(Caller, u64, String, Value, CallOptions)>,
+}
+
+fn changes_something(method: &str) -> bool {
+    !Api::get().is_ok_and(|api| api.method(method).is_ok_and(|spec| !spec.mutates))
 }
 
 fn usage(message: &str) -> ErrorBody {
