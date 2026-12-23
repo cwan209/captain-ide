@@ -5,7 +5,7 @@
 use gpui_kit::component::input::{InputState, TextareaState};
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, SharedString, Subscription, Task, Window};
+use gpui_kit::{App, Entity, SharedString, Subscription, Task, WeakEntity, Window};
 use serde_json::{Value, json};
 
 use super::edit::{Draft, Saved};
@@ -13,10 +13,13 @@ use super::kept::Kept;
 use super::model::{Item, Shown, list_call, list_items, search_items, shown};
 use crate::app::nav::{self, Moved};
 use crate::app::routes::Route;
+use crate::app::strip;
+use crate::views::Call;
 use crate::views::library::view as library;
-use crate::views::problem::was_offline;
+use crate::views::problem::{self, was_offline};
 use crate::{t, tf};
 use captain_client::CallOptions;
+use captain_protocol::ErrorCode;
 
 /// Builds the view for a `Wiki` route.
 pub fn page(route: &Route, window: &mut Window, cx: &mut App) -> gpui_kit::AnyView {
@@ -329,10 +332,17 @@ impl WikiView {
             let Some((draft, _)) = &mut this.editing else {
                 return;
             };
+            let before = draft.base().to_owned();
             match draft.on_save(reply) {
                 Saved::Ok => {
+                    let (back, page) = (draft.undo_call(&before), cx.weak_entity());
+                    strip::done(
+                        t!("已保存", "Saved"),
+                        move |cx| put_back(&back, page, cx),
+                        cx,
+                    );
                     this.close_editor(cx);
-                    this.notice = Some(t!("已保存", "Saved").into());
+                    this.notice = None;
                     this.load_page(cx);
                 }
                 Saved::Conflict => {
@@ -361,6 +371,34 @@ impl WikiView {
             }
         });
     }
+}
+
+/// 撤销 after a save: the text from before, unless someone has changed the page since.
+fn put_back(call: &Call, page: WeakEntity<WikiView>, cx: &mut App) {
+    let store = nav::store(cx);
+    let sent = store
+        .read(cx)
+        .call(call.method, &call.params, &CallOptions::default(), cx);
+    cx.spawn(async move |cx| {
+        let reply = sent.await;
+        cx.update(|cx| match reply {
+            Ok(_) => {
+                let _ = page.update(cx, WikiView::read_again);
+            }
+            Err(e) if e.code() == ErrorCode::Conflict => strip::failed(
+                t!(
+                    "没有撤销：别人又改过这页",
+                    "Not undone: someone has changed this page since"
+                ),
+                cx,
+            ),
+            Err(e) => strip::failed(
+                tf!("没有撤销：{}", "Not undone: {}", problem::reason(&e)),
+                cx,
+            ),
+        });
+    })
+    .detach();
 }
 
 /// Page titles by the route's slug or id, for the breadcrumb: the route alone has no title.

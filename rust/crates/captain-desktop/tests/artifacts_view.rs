@@ -11,24 +11,18 @@ use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 use serde_json::{Value, json};
 
-const W1: &str = "w_00000000000000000000000000000001";
-
 fn art(n: u8, task: &str, kind: &str, r: &str, title: &str) -> Value {
     json!({"id": format!("af_{n:032x}"), "taskId": task, "kind": kind, "ref": r, "title": title,
-        "state": "final", "createdBy": "captain", "createdAt": "2026-12-20T00:00:00Z"})
+        "state": "final", "createdBy": "captain", "createdAt": format!("2026-12-2{n}T00:00:00Z")})
 }
 
-#[gpui_kit::test]
-fn the_outputs_shelf_leaves_wiki_pages_to_the_knowledge_shelf(cx: &mut TestAppContext) {
+fn open(cx: &mut TestAppContext, items: Vec<Value>) -> support::TestApp {
     let app = support::open(cx, support::sample());
     cx.update(|cx| {
         app.store.update(cx, |s, _| {
-            s.answer_with(|method, _| {
+            s.answer_with(move |method, _| {
                 Ok(match method {
-                    "artifact.list" => json!({"items": [
-                        art(1, "t_a", "pr", "https://github.com/o/r/pull/7", "加重试"),
-                        art(2, "t_b", "wiki", W1, "测试约定"),
-                    ]}),
+                    "artifact.list" => json!({"items": items}),
                     "wiki.list" => json!({"items": []}),
                     _ => json!({}),
                 })
@@ -36,18 +30,71 @@ fn the_outputs_shelf_leaves_wiki_pages_to_the_knowledge_shelf(cx: &mut TestAppCo
         });
     });
     app.go(cx, Route::Artifacts);
+    app
+}
+
+#[gpui_kit::test]
+fn the_outputs_shelf_leaves_wiki_pages_to_the_knowledge_shelf(cx: &mut TestAppContext) {
+    let app = open(
+        cx,
+        vec![
+            art(
+                1,
+                "t_a",
+                "pr",
+                "https://github.com/o/r/pull/7",
+                "加重试的 PR",
+            ),
+            art(2, "t_b", "wiki", "w_1", "测试约定"),
+        ],
+    );
     app.window(cx, |w, _| {
-        assert_eq!(w.find("artifact-Pull request-0").label(), Some("加重试"));
-        assert!(w.try_find("artifact-Wiki-0").is_none());
-        assert!(w.try_find("library-outputs").is_some());
+        assert_eq!(w.find(("output-row", 0usize)).label(), Some("加重试的 PR"));
+        assert!(w.try_find(("output-row", 1usize)).is_none());
+        assert_eq!(w.find("output-task").label(), Some("加重试"));
     });
-    let calls = app.calls(cx);
-    assert_eq!(calls[0].method, "artifact.list");
     // The other shelf is one click away, and back.
-    app.window(cx, |w, cx| w.click("library-knowledge", cx));
+    app.window(cx, |w, cx| support::click_label(w, "知识", cx));
     assert_eq!(app.route(cx), Route::Wiki { slug: None });
     app.window(cx, |w, cx| support::click_label(w, "成品", cx));
     assert_eq!(app.route(cx), Route::Artifacts);
+    app.window(cx, |w, cx| w.click("output-task", cx));
+    assert_eq!(app.route(cx), Route::task("t_a"));
+}
+
+#[gpui_kit::test]
+fn a_file_is_read_in_place_and_a_missing_one_says_so(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let there = dir.path().join("week.md");
+    std::fs::write(&there, "这周合了 31 个 PR").unwrap();
+    let gone = dir.path().join("gone.md");
+    let app = open(
+        cx,
+        vec![
+            art(2, "t_a", "report", &there.to_string_lossy(), "周报"),
+            art(1, "t_b", "report", &gone.to_string_lossy(), "旧周报"),
+        ],
+    );
+    // The newest is open.
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("article-title").label(), Some("周报"));
+        assert!(w.try_find("output-note").is_none());
+        assert!(w.try_find("output-open").is_some());
+    });
+    app.window(cx, |w, cx| w.click(("output-row", 1usize), cx));
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("output-note").label(), Some("文件已经不在了。"));
+    });
+    // A search over titles and tasks narrows the list and leaves the open one alone.
+    app.window(cx, |w, cx| {
+        w.click("library-search", cx);
+        w.input("加重试", cx);
+    });
+    app.window(cx, |w, _| {
+        assert_eq!(w.find(("output-row", 0usize)).label(), Some("周报"));
+        assert!(w.try_find(("output-row", 1usize)).is_none());
+        assert_eq!(w.find("article-title").label(), Some("旧周报"));
+    });
 }
 
 #[gpui_kit::test]
@@ -68,9 +115,9 @@ fn a_relative_path_opens_in_the_folder_its_task_works_in(cx: &mut TestAppContext
             s.answer_with(move |method, p| {
                 Ok(match method {
                     "artifact.list" => json!({"items": [
-                        art(1, "t_b", "report", "docs/run.log", "日志"),
-                        art(2, "t_b", "report", "docs/gone.md", "没了"),
-                        art(3, "t_b", "report", "docs/report.md", "报告"),
+                        art(3, "t_b", "report", "docs/run.log", "日志"),
+                        art(2, "t_b", "report", "docs/report.md", "报告"),
+                        art(1, "t_b", "report", "docs/gone.md", "没了"),
                     ]}),
                     "wiki.list" => json!({"items": []}),
                     "code.dir" => {
@@ -83,37 +130,42 @@ fn a_relative_path_opens_in_the_folder_its_task_works_in(cx: &mut TestAppContext
         });
     });
     app.go(cx, Route::Artifacts);
+    // It is read here from that folder, and the button opens it from there.
     app.window(cx, |w, cx| {
-        w.click("artifact-计划、报告和文件-0", cx);
+        assert!(w.try_find("output-note").is_none());
+        w.click("output-open", cx);
     });
     cx.run_until_parked();
     assert_eq!(*opened.lock().unwrap(), [dir.path().join("docs/run.log")]);
-    app.window(cx, |w, _| {
-        assert!(w.try_find("artifact-not-opened").is_none());
-    });
-
+    // A Markdown file opens as a page of its own, not in the editor.
     app.window(cx, |w, cx| {
-        w.click("artifact-计划、报告和文件-1", cx);
+        assert!(w.try_find("output-not-opened").is_none());
+        w.click(("output-row", 1usize), cx);
     });
     cx.run_until_parked();
-    app.window(cx, |w, _| {
-        let said = w.find("artifact-not-opened").label().map(str::to_owned);
-        assert_eq!(said.as_deref(), Some("找不到文件 docs/gone.md"));
-    });
-    // A Markdown file is read here, not in the editor.
-    app.window(cx, |w, cx| {
-        w.click("artifact-计划、报告和文件-2", cx);
-    });
+    app.window(cx, |w, cx| w.click("output-open", cx));
     cx.run_until_parked();
     let path = dir.path().join("docs/report.md");
     let path = path.to_str().unwrap().to_owned();
     assert_eq!(app.route(cx), Route::Reader { path, line: None });
     assert_eq!(opened.lock().unwrap().len(), 1);
+    app.go(cx, Route::Artifacts);
+    app.window(cx, |w, cx| w.click(("output-row", 2usize), cx));
+    cx.run_until_parked();
+    app.window(cx, |w, cx| {
+        assert_eq!(w.find("output-note").label(), Some("文件已经不在了。"));
+        w.click("output-open", cx);
+    });
+    cx.run_until_parked();
+    app.window(cx, |w, _| {
+        let said = w.find("output-not-opened").label().map(str::to_owned);
+        assert_eq!(said.as_deref(), Some("找不到文件 docs/gone.md"));
+    });
     // The notice was about that click: gone when the person comes back.
     app.go(cx, Route::Home);
     app.go(cx, Route::Artifacts);
     app.window(cx, |w, _| {
-        assert!(w.try_find("artifact-not-opened").is_none());
+        assert!(w.try_find("output-not-opened").is_none());
     });
 }
 
@@ -166,8 +218,8 @@ fn a_page_opens_in_the_browser_but_never_a_script_that_looks_like_one(cx: &mut T
             s.answer_with(move |method, _| {
                 Ok(match method {
                     "artifact.list" => json!({"items": [
-                        art(1, "t_b", "report", "report.html", "报告"),
-                        art(2, "t_b", "report", "fake.html", "假的"),
+                        art(2, "t_b", "report", "report.html", "报告"),
+                        art(1, "t_b", "report", "fake.html", "假的"),
                     ]}),
                     "wiki.list" => json!({"items": []}),
                     "code.dir" => {
@@ -180,8 +232,10 @@ fn a_page_opens_in_the_browser_but_never_a_script_that_looks_like_one(cx: &mut T
     });
     app.go(cx, Route::Artifacts);
     let page = dir.path().canonicalize().unwrap().join("report.html");
-    for row in ["artifact-计划、报告和文件-0", "artifact-计划、报告和文件-1"] {
-        app.window(cx, |w, cx| w.click(row, cx));
+    // The newest is on top: the page, then the script.
+    for row in [0usize, 1] {
+        app.window(cx, |w, cx| w.click(("output-row", row), cx));
+        app.window(cx, |w, cx| w.click("output-open", cx));
         cx.run_until_parked();
         assert_eq!(cx.opened_path().as_ref(), Some(&page));
     }

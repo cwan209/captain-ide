@@ -324,24 +324,3 @@ pub fn task_link(
     });
     link(id, label, role, mark, Some(Route::opening(data, task)), cx)
 }
-
-/// The switch of the outputs page, until that page stands in the same frame.
-pub fn shelves(on: Shelf, cx: &App) -> impl IntoElement + use<> {
-    h_flex()
-        .id("library-shelves")
-        .w_full()
-        .flex_none()
-        .gap_1()
-        .px_2()
-        .py_1()
-        .border_b_1()
-        .border_color(Tone::Border.hsla(cx))
-        .children(Shelf::ALL.map(|s| {
-            let b = if s == on {
-                parts::primary(s.key(), s.label())
-            } else {
-                parts::quiet(s.key(), s.label())
-            };
-            b.on_click(move |_, _, cx| nav::go(s.route(), cx))
-        }))
-}

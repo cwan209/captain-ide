@@ -75,6 +75,7 @@ mod pages {
         archive(&mut cx, &mut run);
         library(&mut cx, &mut run);
         problems(&mut cx, &mut run);
+        outputs(&mut cx, &mut run);
 
         let failures = compare_all(&run.shots, &run.out);
         assert!(
@@ -163,6 +164,21 @@ mod pages {
         run.go(cx, Route::Wiki { slug });
         run.settle(cx);
         run.shot(cx, "l-02-library-knowledge");
+    }
+
+    /// The other shelf, on an output that is plain text. Last, because the time it takes would
+    /// bring back the card answered in [`home`] (`asks/held.rs`); here the daemon has closed it.
+    fn outputs(cx: &mut HeadlessAppContext, run: &mut Run) {
+        cx.update(|cx| {
+            nav::store(cx).update(cx, |s, cx| {
+                let mut data = home_data();
+                data.loose_asks.retain(|a| a.id != "a_1");
+                s.set_data(data, cx);
+            });
+        });
+        run.go(cx, Route::Artifacts);
+        run.settle(cx);
+        run.shot(cx, "l-03-library-outputs");
     }
 
     fn wiki_page(id: &str, title: &str, kind: &str, author: &str) -> Value {

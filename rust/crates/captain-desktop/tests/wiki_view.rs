@@ -173,9 +173,18 @@ fn edit_answer(
                 "version 1 != 2",
             ));
         }
-        answer(method, params)
+        let mut out = answer(method, params)?;
+        if method == "wiki.edit" {
+            out["page"] = page(W2, "新决定", "current");
+            out["page"]["version"] = json!(SAVED);
+            out["page"]["body"] = params["body"].clone();
+        }
+        Ok(out)
     }
 }
+
+/// The version a save makes in these tests.
+const SAVED: u64 = 7;
 
 fn open_editing(cx: &mut TestAppContext, conflict: bool) -> support::TestApp {
     let app = open(cx, Some(W2));
@@ -200,8 +209,31 @@ fn saving_an_edit_sends_the_version_it_started_from(cx: &mut TestAppContext) {
     assert_eq!(edit.params["expectVersion"], json!(1));
     assert!(edit.params["body"].as_str().unwrap().contains("再加一句。"));
     app.window(cx, |w, _| {
-        assert_eq!(w.find("wiki-notice").label(), Some("已保存"));
+        assert_eq!(w.find("strip").label(), Some("已保存"));
         assert!(w.try_find("wiki-save").is_none());
+    });
+    // 撤销 puts the old text back, on top of the version the save made.
+    app.window(cx, |w, cx| w.click("strip-undo", cx));
+    let undo = app.calls(cx).into_iter().rfind(|c| c.method == "wiki.edit");
+    let undo = undo.unwrap().params;
+    assert!(!undo["body"].as_str().unwrap().contains("再加一句。"));
+    assert_eq!(undo["expectVersion"], json!(SAVED));
+}
+
+#[gpui_kit::test]
+fn undoing_a_save_over_a_newer_edit_changes_nothing_and_says_so(cx: &mut TestAppContext) {
+    let app = open_editing(cx, false);
+    // Someone saves the page before 撤销 is pressed.
+    cx.update(|cx| {
+        app.store
+            .update(cx, |s, _| s.answer_with(edit_answer(true)));
+    });
+    app.window(cx, |w, cx| w.click("strip-undo", cx));
+    app.window(cx, |w, _| {
+        assert_eq!(
+            w.find("strip-words").label(),
+            Some("没有撤销：别人又改过这页")
+        );
     });
 }
 
