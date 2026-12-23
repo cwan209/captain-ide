@@ -47,9 +47,8 @@ fn hook_env(env: &Env) -> HookEnv {
         .get("HOME")
         .map_or_else(|| PathBuf::from("/"), PathBuf::from);
     // Unlike other commands, hooks ignore CAPTAIN_DEV: the daemon always sets CAPTAIN_HOME for runs.
-    let captain_home = env
-        .get("CAPTAIN_HOME")
-        .map_or_else(|| home.join(".captain"), PathBuf::from);
+    let captain_home =
+        non_empty("CAPTAIN_HOME").map_or_else(|| home.join(".captain"), PathBuf::from);
     HookEnv {
         run_id: non_empty("CAPTAIN_RUN_ID"),
         token: non_empty("CAPTAIN_RUN_TOKEN"),

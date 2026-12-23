@@ -5,7 +5,7 @@ use std::io::ErrorKind;
 use captain_protocol::CaptainError;
 use serde_json::Value;
 
-use crate::args::{Files, Flag, usage};
+use crate::args::{CommandSpec, Files, Flag, usage};
 
 pub fn read_file_arg(files: &dyn Files, path: &str, flag: &str) -> Result<String, CaptainError> {
     let r = if path == "-" {
@@ -60,6 +60,21 @@ pub fn twice(flag: &Flag, prev: &Value, value: Value) -> Result<Value, CaptainEr
     }
     Err(usage(format!("--{} given twice", flag.name))
         .with_hint(format!("give --{} once", flag.name)))
+}
+
+/// `--brief -` made a task whose whole brief was a dash, and dropped what was piped in (I62, 12/23).
+pub fn dash_is_no_text(flag: &Flag, spec: &CommandSpec, v: &Value) -> Result<(), CaptainError> {
+    if flag.file || v.as_str() != Some("-") {
+        return Ok(());
+    }
+    let twin = spec
+        .flags
+        .iter()
+        .find(|f| f.file && f.target == flag.target);
+    twin.map_or(Ok(()), |f| {
+        Err(usage(format!("--{} is the text itself, not -", flag.name))
+            .with_hint(format!("to read it from stdin: --{} -", f.name)))
+    })
 }
 
 #[cfg(test)]
