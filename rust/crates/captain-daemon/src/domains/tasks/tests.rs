@@ -363,6 +363,25 @@ async fn startup_asks_once_about_orphans_and_deletes_nothing() {
     assert!(asks[0].body.starts_with(super::orphans::ORPHAN_ASK));
     assert!(asks[0].body.contains(stray.to_str().unwrap()));
     assert!(stray.exists());
+
+    // The card follows what is on disk, whoever removed it.
+    let open = || {
+        let p = captain_core::AskListParams {
+            state: Some(captain_core::AskState::Open),
+            ..Default::default()
+        };
+        h.store.query(|c| c.ask_list(&p)).unwrap().items
+    };
+    let other = stray.with_file_name("r_0123456789abcdef0123456789abcdee");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::remove_dir_all(&stray).unwrap();
+    h.domains.tasks.run_pending_cleanups().await.unwrap();
+    let now = open();
+    assert_eq!(now.len(), 1);
+    assert!(now[0].body.contains(other.to_str().unwrap()));
+    let gone = vec![other.to_str().unwrap().to_owned()];
+    h.domains.tasks.remove_orphans(gone).await.unwrap();
+    assert!(!other.exists() && open().is_empty());
 }
 
 #[tokio::test]

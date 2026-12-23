@@ -113,6 +113,11 @@ impl Integration {
         }
         let me = Arc::clone(self);
         tokio::spawn(async move {
+            for id in &done {
+                if let Err(e) = me.close_solved_by_hand(id).await {
+                    tracing::warn!(task = id, error = %e, "could not close the conflict cards of a finished task");
+                }
+            }
             let mut parents: Vec<String> = Vec::new();
             for id in done {
                 if let Ok(Some(p)) = me
@@ -700,11 +705,28 @@ mod tests {
         );
         integ.integrate(root).await;
         assert_eq!(open().len(), 1, "it still conflicts");
+        set_intent(st, root, TaskIntent::Done);
+        integ.close_solved_by_hand(root).await.unwrap();
+        assert_eq!(open().len(), 1, "finished without it");
+        set_intent(st, root, TaskIntent::Todo);
 
         commit_file(Path::new(child), "README.md", "from root\n");
         let into = wt.integrate(root).await.unwrap();
         assert!(into.is_empty(), "{into:?}");
         integ.integrate(root).await;
+        assert!(open().is_empty(), "{:?}", open());
+
+        // Merged by the check of the task above instead, which asks nobody here.
+        integ.on_problem(p).await;
+        integ.close_solved_by_hand(root).await.unwrap();
+        assert_eq!(open().len(), 1, "the tree goes on");
+        set_intent(st, root, TaskIntent::Done);
+        for _ in 0..200 {
+            if open().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
         assert!(open().is_empty(), "{:?}", open());
     }
 }
