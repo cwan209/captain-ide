@@ -36,6 +36,8 @@ use units::Base;
 mod again;
 mod cards;
 mod landing;
+#[cfg(test)]
+mod no_default_tests;
 mod offline;
 mod open_pr;
 #[cfg(test)]

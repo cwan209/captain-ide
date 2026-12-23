@@ -10,6 +10,8 @@ const GOES_ON: &str = " and Captain goes on by itself: ";
 const ELSEWHERE: &str = "It is not delivered: ";
 const ELSEWHERE_END: &str = " Put that work on the task's branch";
 const PR_BELOW: &str = "The PR below ";
+const NO_DEFAULT: &str = " has no main or master, and more than one other branch";
+const NAME_IT: &str = "Name it with `";
 const NOT_POINTED: &str = " was merged, but gh could not point this one at ";
 
 pub(super) fn undelivered(rest: &str) -> Option<Said> {
@@ -47,6 +49,17 @@ pub(super) fn undelivered(rest: &str) -> Option<Said> {
                 "The work is done, but some of it is not on the task's branch, so it is not delivered: {why}.\nPut it on the task's branch, then click “Verify again”."
             ),
             Next::Verify,
+        );
+    }
+    if rest.contains(NO_DEFAULT) {
+        let name = between(rest, NAME_IT, "`")?;
+        return some(
+            label,
+            tf!(
+                "任务做完了，但仓库里没有 main 或 master，别的分支又不止一个，Captain 不知道该合到哪个，所以没有合入。代码还在任务的分支上。\n告诉它主分支叫什么，再点「再试一次」：\n{name}",
+                "The work is done, but the repository has no main or master and more than one other branch, so Captain cannot tell where to merge it. It is still on the task's branch.\nName the main branch, then click “Try again”:\n{name}"
+            ),
+            Next::Deliver,
         );
     }
     let (_, to) = rest.strip_prefix(PR_BELOW)?.split_once(NOT_POINTED)?;
@@ -97,6 +110,13 @@ mod tests {
             ),
             (
                 card(
+                    "Captain could not deliver it: /w/a has no main or master, and more than one other branch, so Captain can't tell which one finished work goes into. Name it with `git -C /w/a config init.defaultBranch <branch>`, then try again. Nothing is lost: the work is on the branch captain/t_1.",
+                ),
+                "\ngit -C /w/a config init.defaultBranch <branch>",
+                Next::Deliver,
+            ),
+            (
+                card(
                     "The PR below https://github.com/o/r/pull/7 was merged, but gh could not point this one at main: HTTP 422\n",
                 ),
                 "HTTP 422",
@@ -108,7 +128,10 @@ mod tests {
     #[test]
     fn the_daemon_still_writes_every_marker() {
         daemon_writes(&[
-            ("git/ship/units.rs", &[HELD_BACK, ELSEWHERE, ELSEWHERE_END]),
+            (
+                "git/ship/units.rs",
+                &[HELD_BACK, ELSEWHERE, ELSEWHERE_END, NO_DEFAULT, NAME_IT],
+            ),
             (
                 "git/ship/submodules.rs",
                 &[
