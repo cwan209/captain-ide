@@ -53,6 +53,20 @@ impl Trials {
         }
     }
 
+    pub(crate) fn is_closing(&self, trial_id: &str) -> bool {
+        self.lock().closing.contains(trial_id)
+    }
+
+    /// A run takes seconds to start, and nobody knew of it until then: the trial stopped in that
+    /// time, and its agent stayed for good (exploratory C26, 12/23).
+    pub(crate) async fn started_too_late(&self, trial_id: &str, run_id: &str) -> bool {
+        let late = self.is_closing(trial_id);
+        if late {
+            self.stop_quietly(run_id).await;
+        }
+        late
+    }
+
     pub(super) async fn stop_quietly(&self, run_id: &str) {
         let live = self
             .store
@@ -143,7 +157,8 @@ impl Trials {
     }
 
     /// Stop every live run of the trial and measure what each unfinished variant spent.
-    async fn close_all(&self, full: &TrialFull) -> Vec<VariantEndParams> {
+    pub(super) async fn close_all(&self, full: &TrialFull) -> Vec<VariantEndParams> {
+        self.lock().closing.insert(full.trial.id.clone());
         let mut out = Vec::new();
         for row in full
             .variants

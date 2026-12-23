@@ -30,6 +30,7 @@ use crate::run_control::{StartRunRequest, StopOptions, short_id};
 
 pub(super) mod asking;
 mod brief;
+pub(super) mod cancelled;
 mod numbers;
 pub(super) mod restart;
 mod stop;
@@ -349,6 +350,9 @@ impl Trials {
         let k = row.variant;
         let trial_id = full.trial.id.clone();
         let before = self.worktrees.state(Path::new(&row.worktree_path)).await?;
+        if self.is_closing(&trial_id) {
+            return Ok(());
+        }
         let version = RunTrial {
             trial_id: trial_id.clone(),
             variant: k,
@@ -365,6 +369,9 @@ impl Trials {
         req.trial = Some(version);
         match self.rt.run_control().start_run(req, "system").await {
             Ok(v) => {
+                if self.started_too_late(&trial_id, &v.id).await {
+                    return Ok(());
+                }
                 self.save_judging(&trial_id, k, commands_result, &before);
                 {
                     let mut st = self.lock();

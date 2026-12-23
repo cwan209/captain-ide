@@ -18,7 +18,7 @@ pub mod stats;
 
 pub use service::TrialPicks;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
@@ -100,6 +100,8 @@ pub(crate) struct State {
     pub by_run: HashMap<String, (String, i64)>,
     /// A leader's trial over its budget cap, waiting for the person's yes (ask id → the start).
     pub pending: HashMap<String, start::Pending>,
+    /// Trials being stopped, or stopped: nothing of theirs starts any more.
+    pub closing: HashSet<String>,
     pub subs: Vec<Subscription>,
 }
 
@@ -274,6 +276,9 @@ impl Domain for Trials {
             if runner::asking::touches_asks(b) && !me.lock().variants.is_empty() {
                 let me = Arc::clone(&me);
                 tokio::spawn(async move { me.asks_changed() });
+            }
+            if runner::cancelled::cancels_a_task(b) {
+                tokio::spawn(Arc::clone(&me).stop_cancelled());
             }
             let answered = me.answered_pending(b);
             if !answered.is_empty() {
