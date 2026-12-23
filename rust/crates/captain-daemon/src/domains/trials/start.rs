@@ -137,7 +137,7 @@ impl Trials {
                 "workers and verifiers can't start trials (no trials inside trials)",
             ));
         }
-        let cfg = budget::load(&self.rt.config.home);
+        let cfg = budget::load_to_spend(&self.rt.config.home)?;
         let resolved = budget::resolve(
             &cfg,
             p.variants.as_deref(),
