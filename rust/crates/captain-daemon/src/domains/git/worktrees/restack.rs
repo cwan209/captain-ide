@@ -5,12 +5,17 @@
 //! keeps exactly its own changes and never rewrites what was already pushed.
 
 use std::path::Path;
+use std::time::Duration;
 
 use captain_core::Task;
 use captain_protocol::CaptainError;
 
 use super::{Worktrees, branch_of};
 use crate::domains::git::cmd::{GitOptions, git};
+use crate::domains::proc::Output;
+
+const FETCH_AGAIN: usize = 5;
+const FETCH_PAUSE: Duration = Duration::from_millis(300);
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Restacked {
@@ -99,9 +104,6 @@ impl Worktrees {
     ) -> Result<Restacked, CaptainError> {
         let (default, onto) = self.fetch_default(repo).await?;
         let full = format!("refs/heads/{}", branch_of(&unit.id));
-        if self.is_ancestor(repo, &onto, &full).await {
-            return Ok(Restacked::Done);
-        }
         let old = self.g(repo, &["rev-parse", &full]).await?;
         let message = format!("Merge {default}");
         match self
@@ -123,12 +125,8 @@ impl Worktrees {
     /// The ref for origin's copy of `branch`, as origin has it now.
     pub async fn fetch_branch(&self, repo: &Path, branch: &str) -> Result<String, CaptainError> {
         let onto = format!("refs/remotes/origin/{branch}");
-        let opts = GitOptions {
-            network: true,
-            ..self.git_options(repo)
-        };
         let spec = format!("+refs/heads/{branch}:{onto}");
-        let fetched = Box::pin(git(repo, &["fetch", "--quiet", "origin", &spec], &opts)).await;
+        let fetched = self.fetch(repo, &spec, None).await;
         if fetched.code != 0 {
             return Err(super::internal(format!(
                 "could not fetch {branch} from origin: {}",
@@ -136,6 +134,26 @@ impl Worktrees {
             )));
         }
         Ok(onto)
+    }
+
+    /// Fetches one branch. After a merge every open PR may be looked after at once, and agents fetch
+    /// too: of two that move the same ref, git refuses the second, which only has to look again.
+    pub(super) async fn fetch(&self, repo: &Path, spec: &str, timeout: Option<Duration>) -> Output {
+        let opts = GitOptions {
+            network: true,
+            timeout,
+            ..self.git_options(repo)
+        };
+        let args = ["fetch", "--quiet", "origin", spec];
+        let mut out = Box::pin(git(repo, &args, &opts)).await;
+        for _ in 0..FETCH_AGAIN {
+            if out.code == 0 || !out.stderr.contains("cannot lock ref") {
+                break;
+            }
+            tokio::time::sleep(FETCH_PAUSE).await;
+            out = Box::pin(git(repo, &args, &opts)).await;
+        }
+        out
     }
 
     /// Brings in the commits somebody pushed to `unit`'s own branch on origin.
@@ -146,12 +164,8 @@ impl Worktrees {
         // Before the fetch: every commit this repository has seen that branch at so far.
         let seen = ["log", "-g", "--format=%H %gs", &theirs, "--"];
         let seen = self.raw(repo, &seen).await;
-        let opts = GitOptions {
-            network: true,
-            ..self.git_options(repo)
-        };
         let spec = format!("+{full}:{theirs}");
-        let fetched = Box::pin(git(repo, &["fetch", "--quiet", "origin", &spec], &opts)).await;
+        let fetched = self.fetch(repo, &spec, None).await;
         if fetched.code != 0 || seen.code != 0 || seen.stdout.trim().is_empty() {
             return Ok(Theirs::Unknown);
         }
@@ -386,5 +400,20 @@ mod tests {
             Restacked::Conflicts(vec!["notes.txt".into()])
         );
         assert_eq!(sh_git(&s.upper_dir, &["rev-parse", "HEAD"]), head);
+    }
+
+    /// Exploratory round 3, 12/23: a card said "cannot lock ref 'refs/remotes/origin/main'".
+    #[tokio::test]
+    async fn fetching_the_same_branch_many_times_at_once_is_fine() {
+        let s = stack().await;
+        for n in 0..5 {
+            commit_file(&s.hub, "more.txt", &format!("{n}\n"));
+            sh_git(&s.hub, &["push", "-q", "origin", "main"]);
+            let one = || s.worktrees.fetch_default(&s.repo);
+            let all = tokio::join!(one(), one(), one(), one(), one(), one());
+            for got in [all.0, all.1, all.2, all.3, all.4, all.5] {
+                assert_eq!(got.unwrap().0, "main");
+            }
+        }
     }
 }
