@@ -11,7 +11,7 @@ use captain_core::domains::worktrees::MergedParams;
 use captain_core::{Ask, AskKind, AskListParams, AskState, TaskIntent};
 use captain_protocol::CaptainError;
 
-use super::unverified::OFFER;
+use super::unverified::is_offer;
 use super::{ShipTrees, submodules};
 use crate::domains::git::cmd::{git, git_ok};
 use crate::domains::git::land::{NO_HOST, RETRIED};
@@ -66,9 +66,8 @@ impl ShipTrees {
                 ..AskListParams::default()
             })
         })?;
-        let about_landing = |a: &Ask| {
-            a.kind == AskKind::Event && { [NO_HOST, OFFER].iter().any(|m| a.body.contains(m)) }
-        };
+        let about_landing =
+            |a: &Ask| a.kind == AskKind::Event && (is_offer(a) || a.body.contains(NO_HOST));
         for ask in open {
             let submodule = submodules::is_card(&ask);
             if !submodule && !about_landing(&ask) {
@@ -123,7 +122,7 @@ impl ShipTrees {
         let (tip, main) = (format!("refs/heads/{branch}"), format!("refs/heads/{base}"));
         let inside = ["merge-base", "--is-ancestor", &tip, &main];
         if Box::pin(git(repo, &inside, &opts)).await.code != 0 {
-            if ask.body.contains(OFFER) {
+            if is_offer(ask) {
                 return self.offer_settled(ask, &task, repo).await;
             }
             let retried = ask.body.contains(RETRIED) && !self.worktrees.is_cut_off(repo);

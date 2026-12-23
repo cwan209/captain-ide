@@ -14,7 +14,7 @@ use captain_core::{
     Ask, AskKind, AskListParams, AskState, BackupInfo, BackupKind, CreateAskParams, list_backups,
     restore_newest,
 };
-use captain_protocol::{CaptainError, ErrorCode};
+use captain_protocol::{AskReason, CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
 
 use crate::clock::{iso_from_ms, ms_from_iso};
@@ -224,7 +224,7 @@ impl Backups {
                 ..AskListParams::default()
             })
         })?;
-        open.retain(|a| a.author == "system" && a.body.starts_with(NO_BACKUP));
+        open.retain(|a| a.is_card(AskReason::BackupFailed, NO_BACKUP));
         Ok(open)
     }
 
@@ -268,6 +268,7 @@ impl Backups {
             Some(b) => format!("The newest good backup is from {}.", b.at),
         };
         let p = CreateAskParams {
+            reason: Some(AskReason::BackupFailed),
             body: format!("{NO_BACKUP}{why}. {then}"),
             kind: Some(AskKind::Stuck),
             route_to: Some("user".into()),
@@ -407,6 +408,7 @@ mod tests {
             "captain.db-wal",
         ] {
             assert!(cards[0].body.contains(said), "{}", cards[0].body);
+            assert!(cards[0].is_for(AskReason::BackupFailed));
         }
 
         rt.clock.advance(opts.interval_ms + 60_000);
