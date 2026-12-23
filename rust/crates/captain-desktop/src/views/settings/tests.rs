@@ -79,17 +79,30 @@ fn set_keys_show_plainly_and_secrets_never() {
 }
 
 #[test]
-fn a_broken_file_says_so() {
-    assert!(
-        parsed("{")
-            .problem
-            .is_some_and(|p| p.contains("不是合法 JSON"))
+fn a_file_the_daemon_cannot_read_says_so_and_shows_what_agents_run_with() {
+    for raw in ["{", "[1]", r#"{"agents":{"permissionMode":"yolo"}}"#] {
+        let s = parsed(raw);
+        let said = s.problem.unwrap_or_default();
+        assert!(said.contains("acceptEdits、sandbox"), "{raw}: {said}");
+        for (key, value) in [
+            ("agents.permissionMode", "acceptEdits"),
+            ("agents.workerLimits", "sandbox"),
+        ] {
+            let row = s.rows.iter().find(|r| r.key == key).unwrap();
+            assert_eq!(row.value, value, "{raw}: {key}");
+        }
+    }
+    assert!(parsed("{").lines.is_empty());
+}
+
+#[test]
+fn a_typo_is_named_and_the_file_still_shows() {
+    let s = parsed(r#"{"agnets":{}}"#);
+    assert_eq!(
+        s.problem.as_deref(),
+        Some("没有 agnets 这个设置，可能拼错了")
     );
-    assert!(
-        parsed("[1]")
-            .problem
-            .is_some_and(|p| p.contains("JSON 对象"))
-    );
+    assert!(!s.lines.is_empty());
 }
 
 #[test]
