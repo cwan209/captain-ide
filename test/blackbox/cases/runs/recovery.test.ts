@@ -48,6 +48,28 @@ describe.skipIf(!realDaemonAvailable())('runs: recovery after a daemon crash', (
     await w.capJson`wait --any ${next?.id ?? ''}:idle --timeout 60s`;
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
+
+  // Exploratory 12/23: with twelve agents at work Captain answered nothing for 14 s after a crash.
+  test('the daemon answers before the agents that were working are up again', async () => {
+    const w = await world({ agents: { worker: 'busy-long' } });
+    const cut: Run[] = [];
+    for (const t of ['One', 'Two', 'Three', 'Four']) {
+      const { task } = await w.capJson<{ task: Task }>`task new ${t}`;
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      await w.capJson`wait --any ${run.id}:working --timeout 30s`;
+      cut.push(run);
+    }
+
+    await w.daemon.kill9();
+    await w.daemon.start();
+
+    const next = (await runs(w)).filter((r) => cut.some((c) => c.id === r.resumedFrom));
+    expect(next).toHaveLength(4);
+    expect(next.filter((r) => r.state === 'queued').length).toBeGreaterThanOrEqual(1);
+    for (const r of next) await w.capJson`wait --any ${r.id}:working --timeout 60s`;
+    expect((await w.capJson<{ items: Ask[] }>`ask list`).items).toEqual([]);
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
 });
 
 describe.skipIf(!realDaemonAvailable())('runs: reaper', () => {
