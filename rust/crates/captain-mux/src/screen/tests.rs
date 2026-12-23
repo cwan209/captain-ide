@@ -194,3 +194,13 @@ fn a_sequence_given_up_ends() {
     assert!(s.write(b"\x1b]9;hi\x18").notify.is_empty());
     assert_eq!(s.write(b"\x1b]9;hi\x07").notify.len(), 1);
 }
+
+#[test]
+fn a_snapshot_keeps_the_rows_below_an_emptied_one() {
+    let mut a = Screen::new(10, 5, 100);
+    a.write(b"abcdefghijkl\r\nbelow\x1b[2;1H\x1b[2K");
+    assert_eq!(a.probe().lines, vec!["abcdefghij", "", "below", "", ""]);
+    let mut b = Screen::new(10, 5, 100);
+    b.write(a.snapshot_ansi(true).as_bytes());
+    assert_eq!(a.probe(), b.probe());
+}

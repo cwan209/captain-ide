@@ -71,12 +71,25 @@ impl Screen {
         })
     }
 
+    /// Whether a row goes on in the next one. Not when that one was emptied since: nothing would be
+    /// written there, so a terminal that gets these bytes would stay on this row, and everything
+    /// below would stand a row too high.
+    fn goes_on(&self, y: i32) -> bool {
+        let grid = self.term.grid();
+        let last = Column(grid.columns() - 1);
+        let wraps = |y: i32| grid[Line(y)][last].flags.contains(Flags::WRAPLINE);
+        let end = i32::try_from(grid.screen_lines()).unwrap_or(0);
+        wraps(y)
+            && y + 1 < end
+            && (wraps(y + 1) || (0..=last.0).any(|x| !is_blank(&grid[Line(y + 1)][Column(x)])))
+    }
+
     /// One row with its colours and attributes; whether it goes on in the next one.
     pub(super) fn row_ansi(&self, y: i32, out: &mut String) -> bool {
         let grid = self.term.grid();
         let cols = grid.columns();
         let row = &grid[Line(y)];
-        let wrapped = row[Column(cols - 1)].flags.contains(Flags::WRAPLINE);
+        let wrapped = self.goes_on(y);
         // Trailing default blanks are left out unless the row wraps: the wrap only happens if
         // the full width is written.
         let mut end = cols;
