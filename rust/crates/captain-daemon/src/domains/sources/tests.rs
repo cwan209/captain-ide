@@ -400,3 +400,85 @@ async fn an_ended_pr_keeps_its_last_state_only_when_it_is_a_tasks() {
     assert_eq!(other["found"], false);
     assert_eq!(h.events("source.observed").len(), 2);
 }
+
+/// Luke's work Mac 12/23: the task was open and its PR was not among "my open PRs", so nothing
+/// ever read it and the task page said "not read yet" for good.
+#[tokio::test(start_paused = true)]
+async fn an_open_tasks_pr_is_read_by_name_soon_after_it_is_attached() {
+    use crate::domains::subscriptions::pr_links::record_pr;
+    let gh = FakeGh::new(answer(vec![]));
+    let h = H::new(&gh);
+    Arc::clone(&h.domain).start().await.unwrap();
+    h.ok("source.add", json!({"name": "mine", "kind": "github-pr"}))
+        .await;
+    let w: captain_core::AddWatchParams = serde_json::from_value(
+        json!({"match": {"kind": {"eq": "pr.ci_failed"}}, "actions": [{"do": "ask_user"}]}),
+    )
+    .unwrap();
+    h.store
+        .command_as("user", |c, ctx| c.watch_add(ctx, &w))
+        .unwrap();
+    settle().await;
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert_eq!(gh.calls(), 1);
+
+    let out = |pull: Value, errors: Value| {
+        GhOutput {
+        code: 1,
+        stdout: json!({"data": {
+            "viewer": {"login": "luke", "pullRequests": {"nodes": []}}, "p0": pull}, "errors": errors})
+        .to_string(),
+        stderr: "gh: it failed".into(),
+    }
+    };
+    gh.set(out(
+        Value::Null,
+        json!([{"type": "FORBIDDEN", "path": ["p0"], "message": "Resource protected by organization SAML enforcement."}]),
+    ));
+    let task = crate::testkit::create(&h.store, json!({"title": "Feature"}));
+    record_pr(&h.store, &task.id, "https://github.com/acme/app/pull/12");
+    settle().await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    settle().await;
+    assert_eq!(gh.calls(), 2, "it does not wait for the next interval");
+    let p = h.ok("task.prs", json!({"id": task.id})).await["items"][0].clone();
+    assert_eq!(
+        (&p["status"], &p["sourceState"]),
+        (&Value::Null, &json!("error"))
+    );
+    assert_eq!(
+        p["sourceError"],
+        "Resource protected by organization SAML enforcement. (gh is signed in as luke)"
+    );
+
+    // Whether it merged in this round of the task or an earlier one nobody saw: shown, not acted on.
+    gh.set(out(
+        json!({"pullRequest": pr(json!({"state": "MERGED"}))}),
+        json!([]),
+    ));
+    h.ok("source.poll", json!({"source": "mine"})).await;
+    let p = h.ok("task.prs", json!({"id": task.id})).await["items"][0].clone();
+    assert_eq!(p["status"]["state"], "MERGED");
+    assert_eq!(p["sourceError"], Value::Null);
+    assert_eq!(h.events("source.observed").len(), 0);
+
+    // A poll that fails as a whole says so for a PR it never got to.
+    let next = crate::testkit::create(&h.store, json!({"title": "Next"}));
+    record_pr(&h.store, &next.id, "https://github.com/acme/app/pull/13");
+    gh.set(GhOutput {
+        code: 4,
+        stdout: String::new(),
+        stderr: "To get started with GitHub CLI, please run:  gh auth login".into(),
+    });
+    let bad = h
+        .call(
+            "source.poll",
+            json!({"source": "mine"}),
+            CallOptions::default(),
+        )
+        .await;
+    assert!(bad.is_err());
+    let p = h.ok("task.prs", json!({"id": next.id})).await["items"][0].clone();
+    assert!(p["sourceError"].as_str().unwrap().contains("gh auth login"));
+    h.domain.clone().stop().await;
+}

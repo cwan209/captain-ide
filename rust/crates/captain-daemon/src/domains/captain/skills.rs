@@ -27,6 +27,7 @@ const EARLIER_DEFAULTS: &[&str] = &[
     "d7cd14070e77d88eedc0d83e187745e6e44d75a861c5bf377738ac89deb655f4",
     "db2c95e0fa673c81f4aa9aed1d147b5e0fef74157d21e2c211d3983fe95de0e3",
     "486bdb64faaa3f1a2a214ae4b1d8534b5813c25024163e2373991116014f156c",
+    "3570c5d0941b64e32dafea831d43c83b53d1aaeb49623463a08c135970eb8f28",
 ];
 
 fn sha256_hex(text: &[u8]) -> String {
@@ -171,9 +172,23 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "mine");
     }
 
+    /// The default as shipped until 12/23, when it did not say that a follow-up goes into the tree
+    /// it belongs to (Luke 12/23).
+    fn old_without_trees() -> String {
+        let start = TASK_SIZING_SKILL
+            .find("## First: does it belong to a tree you already have?")
+            .unwrap();
+        let end = TASK_SIZING_SKILL.find("## Talk it through first").unwrap();
+        format!(
+            "{}{}",
+            &TASK_SIZING_SKILL[..start],
+            &TASK_SIZING_SKILL[end..]
+        )
+    }
+
     /// The default as shipped until 12/22, when the terminal UI was removed.
     fn old_naming_the_tui() -> String {
-        TASK_SIZING_SKILL.replace(
+        old_without_trees().replace(
             "themselves as a draft is",
             "themselves as a draft (\"新主任务\" in the TUI with 先做计划) is",
         )
@@ -254,6 +269,10 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let p = task_sizing_path(home.path());
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        assert_eq!(
+            sha256_hex(old_without_trees().as_bytes()),
+            "3570c5d0941b64e32dafea831d43c83b53d1aaeb49623463a08c135970eb8f28"
+        );
         assert_eq!(
             sha256_hex(old_naming_the_tui().as_bytes()),
             "486bdb64faaa3f1a2a214ae4b1d8534b5813c25024163e2373991116014f156c"

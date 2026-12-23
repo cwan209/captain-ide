@@ -18,15 +18,14 @@ use gpui_kit::{
     AnyElement, AnyView, App, Context, Entity, FocusHandle, Focusable as _, SharedString,
     Subscription, TestSupportExt as _, Window, div, px,
 };
-use serde_json::json;
 
 use super::detail::detail;
 use super::detail_view::DetailPanel;
 use super::empty;
-use super::links::{Artifact, WikiPage, fetches, groups, parse, pr_fetch, pr_line};
+use super::links::{Artifact, WikiPage, fetches, groups, parse};
 use super::links_view::{LinkEvent, LinksPanel};
 use super::menu::calls::Call;
-use super::pr_track;
+use super::prs_view::PrStrip;
 use super::replay;
 use super::rows::terminal_title;
 use super::run::run;
@@ -121,6 +120,8 @@ pub struct TaskPage {
     /// The right column's saved width when the page opened ([`side_width`]).
     side: f32,
     links: Entity<LinksPanel>,
+    /// The PRs of this task and those under it, above every tab.
+    prs: Entity<PrStrip>,
     /// What this task and those under it wait on the person for.
     asks: Entity<Cards>,
     pane: Option<Pane>,
@@ -157,6 +158,7 @@ impl TaskPage {
         let root = store.read(cx).data().root_of(id).to_owned();
         let main = root == id;
         let links = cx.new(|_| LinksPanel::default());
+        let prs = cx.new(|cx| PrStrip::new(store.clone(), id.to_owned(), cx));
         let detail = cx.new(|_| DetailPanel::new(store.clone()));
         let page = cx.weak_entity();
         let say_to = page.clone();
@@ -198,6 +200,7 @@ impl TaskPage {
             detail,
             side,
             links,
+            prs,
             asks: cx.new(|cx| Cards::new(Some(id.to_owned()), cx)),
             pane: None,
             input,
@@ -251,6 +254,7 @@ impl TaskPage {
             }
             _ => {
                 self.away = true;
+                self.prs.update(cx, |p, cx| p.follow(false, cx));
                 self.tabs.focused = None;
                 // Said about one click; the next visit is about something else.
                 let missed = self.not_opened.take();
@@ -294,6 +298,8 @@ impl TaskPage {
         if data.connected {
             self.notice.take_if(|(text, _)| was_offline(text));
         }
+        let here = !self.away;
+        self.prs.update(cx, |p, cx| p.follow(here, cx));
         self.terminal_again(cx);
         self.follow_run(cx);
         let bump = data.news("task");
@@ -390,53 +396,8 @@ impl TaskPage {
                 let title = |id: &str| data.node(id).map(|n| n.title.clone());
                 let g = groups(&root, &made, &used, &title);
                 let g = shipped::merge(g, &shipped::read(&history));
-                let prs: Vec<String> = g
-                    .iter()
-                    .flat_map(|g| g.links.iter().filter_map(|l| l.pr.clone()))
-                    .collect();
+                let g = shipped::without_known_prs(g, &made);
                 this.links.update(cx, |l, cx| l.set_groups(g, cx));
-                for url in prs {
-                    this.refresh_pr(url, false, cx);
-                }
-            });
-        })
-        .detach();
-    }
-
-    /// `follow`: the person asked (刷新状态), so a PR no source polls gets followed and polled
-    /// first ([`pr_track`]); the page's own reads never add a source.
-    fn refresh_pr(&mut self, url: String, follow: bool, cx: &mut Context<Self>) {
-        let c = pr_fetch(&url);
-        let first = self
-            .store
-            .read(cx)
-            .call(c.method, &c.params, &CallOptions::default(), cx);
-        cx.spawn(async move |this, cx| {
-            let call = |c: Call, cx: &mut gpui_kit::AsyncApp| {
-                this.update(cx, |this, cx| {
-                    let store = this.store.read(cx);
-                    store.call(c.method, &c.params, &CallOptions::default(), cx)
-                })
-            };
-            let mut look = first.await.ok();
-            if follow && !look.as_ref().is_some_and(pr_track::tracked) {
-                if let Ok(list) = call(Call::new("source.list", json!({}), ""), cx)
-                    && let Ok(list) = list.await
-                    && let Some(add) = pr_track::follow_call(&list, &url)
-                    && let Ok(added) = call(add, cx)
-                {
-                    let _ = added.await;
-                }
-                if let Ok(polled) = call(pr_track::poll_call(), cx) {
-                    let _ = polled.await;
-                }
-                if let Ok(again) = call(pr_fetch(&url), cx) {
-                    look = again.await.ok();
-                }
-            }
-            let line = look.and_then(|v| pr_line(&v));
-            let _ = this.update(cx, |this, cx| {
-                this.links.update(cx, |l, cx| l.set_pr(&url, line, cx));
             });
         })
         .detach();
@@ -444,7 +405,6 @@ impl TaskPage {
 
     fn link_event(&mut self, _: Entity<LinksPanel>, ev: &LinkEvent, cx: &mut Context<Self>) {
         match ev {
-            LinkEvent::RefreshPr(url) => self.refresh_pr(url.clone(), true, cx),
             LinkEvent::Wiki(slug) => nav::go(
                 Route::Wiki {
                     slug: Some(slug.clone()),
@@ -783,6 +743,7 @@ impl Render for TaskPage {
             .test_support()
             .size_full()
             .child(self.tabs(cx))
+            .child(self.prs.clone())
             .child(div().flex_1().min_h_0().child(body))
     }
 }

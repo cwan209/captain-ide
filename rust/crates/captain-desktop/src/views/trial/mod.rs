@@ -10,6 +10,8 @@ pub mod diff;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod diffview;
 pub mod head;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod kept;
 pub mod labels;
 pub mod launch;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]

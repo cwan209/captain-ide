@@ -150,10 +150,6 @@ impl Domain for SubscriptionsDomain {
             s.store().command(call, |c, ctx| c.watch_remove(ctx, &p))
         })?;
         let s = Arc::clone(&self.service);
-        reg.sync("task.prs", move |p: IdParams, _: &Call| {
-            s.store().query(|c| task_prs::task_prs(c, &p.id))
-        })?;
-        let s = Arc::clone(&self.service);
         reg.sync("watch.test", move |p: TestParams, _: &Call| {
             Ok(serde_json::json!({ "hits": s.test(&p)? }))
         })

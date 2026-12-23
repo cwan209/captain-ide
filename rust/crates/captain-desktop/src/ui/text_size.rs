@@ -58,7 +58,7 @@ mod apply {
     use std::path::PathBuf;
 
     use gpui_kit::component::Theme;
-    use gpui_kit::{App, Global, px};
+    use gpui_kit::{App, Global, Window, px};
 
     use super::{NORMAL, load, save};
 
@@ -97,6 +97,12 @@ mod apply {
         apply(percent, cx);
     }
 
+    /// How large text is in this window, 1 at the normal size: for what is not measured in rems.
+    #[must_use]
+    pub fn scale(window: &Window) -> f32 {
+        f32::from(window.rem_size()) / REM
+    }
+
     fn apply(percent: u16, cx: &mut App) {
         let scale = f32::from(percent) / 100.;
         Theme::update(cx, |theme| {
@@ -107,7 +113,7 @@ mod apply {
 }
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
-pub use apply::{current, install, set};
+pub use apply::{current, install, scale, set};
 
 #[cfg(test)]
 mod tests {

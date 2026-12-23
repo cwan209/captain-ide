@@ -58,6 +58,16 @@ pub struct Summary {
 }
 
 impl Summary {
+    /// What its route calls it: readable where it has a slug, so the breadcrumb shows no id.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        if self.slug.is_empty() {
+            &self.id
+        } else {
+            &self.slug
+        }
+    }
+
     #[must_use]
     pub fn superseded(&self) -> bool {
         self.state == "superseded"

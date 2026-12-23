@@ -22,6 +22,7 @@ fn data() -> PlanData {
             plan: Some(Plan {
                 prose: String::new(),
                 version: 1,
+                parts: None,
             }),
             markdown: "# 登录改版\n\n### 1 后端\n\n重试三次\n".into(),
             sections: vec![

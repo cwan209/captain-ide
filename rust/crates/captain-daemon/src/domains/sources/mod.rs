@@ -6,6 +6,7 @@ pub mod defaults;
 pub mod github_pr;
 mod known;
 pub mod pr_status;
+pub mod reads;
 pub mod scheduler;
 pub mod service;
 
@@ -14,12 +15,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use captain_core::domains::sources::SourceRef;
+use captain_core::domains::tasks::IdParams;
 use captain_core::{AddSourceParams, AskKind, CreateAskParams, SetSourceParams};
 use captain_protocol::CaptainError;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::domain::{BoxFuture, Call, Domain, Registry};
+use crate::domains::subscriptions::task_prs;
 use crate::runtime::Runtime;
 use crate::store::Store;
 use scheduler::SourceScheduler;
@@ -152,6 +155,11 @@ impl Domain for SourcesDomain {
         let s = Arc::clone(&self.service);
         reg.sync("source.item", move |p: ItemParams, _: &Call| {
             s.store().query(|c| c.source_item(&p.source, &p.key))
+        })?;
+        let s = Arc::clone(&self.service);
+        reg.sync("task.prs", move |p: IdParams, _: &Call| {
+            s.store()
+                .query(|c| task_prs::task_prs(c, &p.id, &|key| s.reads.why(key)))
         })?;
         let s = Arc::clone(&self.service);
         reg.sync("source.pr", move |p: PrParams, _: &Call| s.pr(&p.pr))

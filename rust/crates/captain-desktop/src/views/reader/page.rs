@@ -1,0 +1,278 @@
+//! The page of one Markdown file (route `Reader { path }`): its text as a document, its source when
+//! asked, and the ways out of the app. The file is read again while the page is on screen, so a
+//! report an agent is still writing grows as you read.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use gpui_kit::component::h_flex;
+use gpui_kit::component::input::{Editor, EditorState};
+use gpui_kit::component::v_flex;
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, AnyView, App, Entity, FontWeight, SharedString, Task, TestSupportExt as _, Window,
+    div, relative,
+};
+
+use super::doc::Doc;
+use super::file::{Read, Stamp, read, stamp};
+use crate::app::nav;
+use crate::app::routes::Route;
+use crate::t;
+use crate::ui::tone::Tone;
+use crate::ui::{open_path, parts};
+
+/// How often the file is looked at while its page is on screen.
+const EVERY: Duration = Duration::from_secs(2);
+
+/// Builds the page for a `Reader` route.
+pub fn page(route: &Route, _: &mut Window, cx: &mut App) -> AnyView {
+    let path = match route {
+        Route::Reader { path } => PathBuf::from(path),
+        _ => PathBuf::new(),
+    };
+    cx.new(|cx| ReaderPage::new(path, cx)).into()
+}
+
+enum Shown {
+    Reading,
+    Text {
+        source: String,
+        doc: Entity<Doc>,
+        /// Made at the first look at the source, which has the window an editor needs.
+        editor: Option<Entity<EditorState>>,
+    },
+    Note(&'static str),
+}
+
+#[allow(missing_debug_implementations)] // holds entities
+pub struct ReaderPage {
+    path: PathBuf,
+    /// The file as it was read last.
+    stamp: Option<Stamp>,
+    shown: Shown,
+    source: bool,
+    notice: Option<(SharedString, Tone)>,
+    /// Reads the file, then looks for changes; dropped with the page.
+    _watch: Task<()>,
+}
+
+impl ReaderPage {
+    pub fn new(path: PathBuf, cx: &mut Context<Self>) -> Self {
+        let watch = cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(look) = this.update(cx, |this: &mut Self, cx| this.look(cx)) else {
+                    return;
+                };
+                look.await;
+                cx.background_executor().timer(EVERY).await;
+            }
+        });
+        Self {
+            path,
+            stamp: None,
+            shown: Shown::Reading,
+            source: false,
+            notice: None,
+            _watch: watch,
+        }
+    }
+
+    /// Reads the file if it changed since it was read last. Kept pages live on out of sight: only
+    /// the one on screen looks.
+    fn look(&mut self, cx: &mut Context<Self>) -> Task<()> {
+        let here = matches!(nav::navigator(cx).read(cx).current(), Route::Reader { path } if Path::new(path) == self.path);
+        let first = matches!(self.shown, Shown::Reading);
+        if !here && !first {
+            return Task::ready(());
+        }
+        let (path, was) = (self.path.clone(), self.stamp);
+        let got = cx.background_spawn(async move {
+            let now = stamp(&path);
+            (first || now != was).then(|| (now, read(&path)))
+        });
+        cx.spawn(async move |this, cx| {
+            if let Some((now, got)) = got.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.stamp = now;
+                    this.show(got, cx);
+                    cx.notify();
+                });
+            }
+        })
+    }
+
+    fn show(&mut self, got: Read, cx: &mut Context<Self>) {
+        self.shown = match got {
+            Read::Text(text) => {
+                let doc = if let Shown::Text { source, doc, .. } = &self.shown {
+                    if *source == text {
+                        return;
+                    }
+                    doc.update(cx, |d, cx| d.set(text.clone(), cx));
+                    doc.clone()
+                } else {
+                    let base = self.path.parent().map(Path::to_owned);
+                    cx.new(|cx| Doc::new(text.clone(), base, cx))
+                };
+                Shown::Text {
+                    source: text,
+                    doc,
+                    editor: None,
+                }
+            }
+            Read::TooLong => Shown::Note(t!(
+                "文件超过 256 KB，请在编辑器里打开。",
+                "The file is over 256 KB; open it in the editor."
+            )),
+            Read::NotText => Shown::Note(t!("这不是文本文件。", "This is not a text file.")),
+            Read::Missing => Shown::Note(t!("文件已经不在了。", "The file is no longer there.")),
+        };
+    }
+
+    fn edit(&mut self, cx: &mut Context<Self>) {
+        let opened = open_path::edit(&self.path, cx);
+        cx.spawn(async move |this, cx| {
+            let notice = opened.await;
+            let _ = this.update(cx, |this, cx| {
+                this.notice = notice.map(|(text, tone)| (text.into(), tone));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let name = self.path.file_name().unwrap_or_default();
+        let name = SharedString::from(name.to_string_lossy().into_owned());
+        let folder = self.path.parent().map(shown_folder).unwrap_or_default();
+        let text = matches!(self.shown, Shown::Text { .. });
+        h_flex()
+            .w_full()
+            .flex_none()
+            .px_4()
+            .py_2()
+            .gap_2()
+            .border_b_1()
+            .border_color(Tone::Border.hsla(cx))
+            .child(
+                div()
+                    .id("reader-name")
+                    .test_support()
+                    .aria_label(name.clone())
+                    .flex_none()
+                    .max_w(relative(0.5))
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(name),
+            )
+            .child(
+                div()
+                    .id("reader-folder")
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .text_color(Tone::Muted.hsla(cx))
+                    .tooltip(parts::whole(folder.clone()))
+                    .child(folder),
+            )
+            .when(text, |d| {
+                let view = cx.entity().downgrade();
+                d.child(parts::segmented(
+                    "reader-view",
+                    [t!("排版", "Rendered"), t!("源码", "Source")],
+                    usize::from(self.source),
+                    move |i, _, cx| {
+                        let _ = view.update(cx, |this, cx| {
+                            this.source = i == 1;
+                            cx.notify();
+                        });
+                    },
+                ))
+            })
+            .child(
+                parts::secondary("reader-edit", t!("在编辑器打开", "Open in editor"), cx)
+                    .on_click(cx.listener(|this, _, _, cx| this.edit(cx))),
+            )
+            .child(
+                parts::secondary("reader-reveal", t!("在访达里看", "Show in Finder"), cx)
+                    .on_click(cx.listener(|this, _, _, cx| cx.reveal_path(&this.path))),
+            )
+    }
+
+    fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        match &mut self.shown {
+            Shown::Reading => note(t!("读取中…", "Loading…"), cx),
+            Shown::Note(text) => note(text, cx),
+            Shown::Text { doc, .. } if !self.source => doc.clone().into_any_element(),
+            Shown::Text { source, editor, .. } => {
+                let editor = editor.get_or_insert_with(|| {
+                    cx.new(|cx| {
+                        EditorState::new(window, cx)
+                            .language("markdown")
+                            .line_number(true)
+                            .soft_wrap(true)
+                            .default_value(source.clone())
+                    })
+                });
+                div()
+                    .id("reader-source")
+                    .test_support()
+                    .size_full()
+                    .font_family(crate::ui::mono(cx))
+                    .text_sm()
+                    .child(
+                        Editor::new(editor)
+                            .readonly(true)
+                            .bordered(false)
+                            .h(relative(1.)),
+                    )
+                    .into_any_element()
+            }
+        }
+    }
+}
+
+fn note(text: &'static str, cx: &App) -> AnyElement {
+    div()
+        .id("reader-note")
+        .test_support()
+        .aria_label(text)
+        .p_6()
+        .text_color(Tone::Muted.hsla(cx))
+        .child(text)
+        .into_any_element()
+}
+
+/// The folder as people write it: `~/work/notes`.
+fn shown_folder(folder: &Path) -> SharedString {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let short = home.and_then(|h| Some(PathBuf::from("~").join(folder.strip_prefix(h).ok()?)));
+    let folder = short.unwrap_or_else(|| folder.to_owned());
+    folder.to_string_lossy().into_owned().into()
+}
+
+impl Render for ReaderPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let bar = self.bar(cx);
+        let body = self.body(window, cx);
+        v_flex()
+            .id("reader")
+            .size_full()
+            .text_color(Tone::Text.hsla(cx))
+            .child(bar)
+            .children(self.notice.clone().map(|(text, tone)| {
+                div()
+                    .id("reader-opened")
+                    .test_support()
+                    .aria_label(text.clone())
+                    .px_4()
+                    .py_1()
+                    .text_sm()
+                    .text_color(tone.hsla(cx))
+                    .child(text)
+            }))
+            .child(div().flex_1().min_h_0().w_full().child(body))
+    }
+}

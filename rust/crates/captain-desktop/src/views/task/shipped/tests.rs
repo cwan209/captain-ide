@@ -104,6 +104,24 @@ fn prs_from_notes_join_the_pr_group_once() {
 }
 
 #[test]
+fn a_pr_the_daemon_recorded_is_left_to_the_strip() {
+    let artifact = Artifact {
+        id: "af_1".into(),
+        kind: "pr".into(),
+        target: "https://github.com/o/r/pull/9".into(),
+        ..Artifact::default()
+    };
+    let shipped = read(&[
+        note("PR attached (opened by Captain): https://github.com/o/r/pull/9"),
+        note("PR attached (opened by Captain): https://github.com/o/r/pull/7"),
+    ]);
+    let left = without_known_prs(merge(Vec::new(), &shipped), &[artifact]);
+    let urls: Vec<_> = left.iter().flat_map(|g| &g.links).collect();
+    assert_eq!(urls.len(), 1);
+    assert_eq!(urls[0].pr.as_deref(), Some("https://github.com/o/r/pull/7"));
+}
+
+#[test]
 fn failures_need_the_person() {
     for n in [
         "Could not push captain/t_1 to origin: denied",
