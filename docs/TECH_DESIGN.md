@@ -2296,7 +2296,7 @@ Agent 相关的两项（12/15，Luke 定，`daemon/src/agentConfig.ts`）：
 - `agents.workerLimits`（12/23，Luke："Remove the restrictions on workers , rely on auto mode for checking"，之后在卡片上选了
   "只保护个人配置和密钥"；`"personal"` 默认 | `"auto"` | `"sandbox"`）：worker 的命令由 Claude 的 auto mode 判断。
   - `personal`：沙箱反过来用，文件和网络全开，只关一张短名单：不能写 shell 配置、`~/.ssh`、`~/.gitconfig`、`~/.claude`、
-    LaunchAgents、`~/.npmrc` 这类登录文件和 Captain 自己的文件，碰不到用户的其他终端（`/dev/ttys*`，那里可能正在输密码），不能读 Captain 的密钥、`~/.ssh` 的私钥、`~/.aws` 等登录信息。Bash 由沙箱挡，
+    LaunchAgents、`~/.npmrc` 这类登录文件和 Captain 自己的文件（整个 `~/.captain`，只留自己的工作目录和 socket；其他任务的 worktree 按名字的模式挡，启动后新建的也算），碰不到用户的其他终端（`/dev/ttys*`，那里可能正在输密码），不能读 Captain 的密钥、`~/.ssh` 的私钥、`~/.aws` 等登录信息。Bash 由沙箱挡，
     Edit/Write 由 `--keep-out` hook 对同一张名单问人（沙箱管不住它们；不用 deny 规则，因为 Claude 会把它也用在 `>>` 上，点了允许
     也过不去）。真要碰时出一张卡片：Bash 用 `dangerouslyDisableSandbox` 重跑，Edit/Write 自己就会问。私钥和云登录信息另有 Read deny
     规则。`kill`、`ps`、`pgrep`、`lsof` 不进沙箱（沙箱看不到别的进程，worker 停不掉自己起的服务），由 auto mode 判断。
