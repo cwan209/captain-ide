@@ -93,7 +93,7 @@ impl ShipTrees {
     /// second PR of a task then had the title and text of the first (real use, 12/23). Nor those
     /// of the subtasks a subtask builds on, which stay in its branch after they were squashed:
     /// each PR of the tree had the first one's title.
-    async fn commits(
+    pub(super) async fn commits(
         &self,
         task: &Task,
         repo_p: &Path,

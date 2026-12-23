@@ -50,6 +50,14 @@ pub fn sig_in(d: &DiffResult, path: &str) -> Option<Sig> {
         .map(|f| Sig::of(d, f))
 }
 
+/// Whether a patch got as far as its first changed lines: one cut inside a very long first line (a
+/// minified file) has only its head.
+#[must_use]
+pub fn has_lines(patch: &str) -> bool {
+    let mut lines = patch.lines().skip_while(|l| !l.starts_with("@@ "));
+    lines.nth(1).is_some()
+}
+
 /// One file's patch as the daemon sent it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Patch {

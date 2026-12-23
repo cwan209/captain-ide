@@ -20,6 +20,8 @@ pub mod palette;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod panes;
 pub mod recent;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod safe_mode;
 pub mod search;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod shell;
@@ -63,6 +65,7 @@ fn open_main_window() {
             crate::ui::appearance::install(crate::ui::appearance::path(&env.captain_home()), cx);
             crate::ui::text_size::install(crate::ui::text_size::path(&env.captain_home()), cx);
             crate::ui::language::install(crate::ui::language::path(&env.captain_home()), cx);
+            crate::ui::markdown::install(cx);
             cx.set_global(sidebar_width::File(sidebar_width::path(
                 &env.captain_home(),
             )));

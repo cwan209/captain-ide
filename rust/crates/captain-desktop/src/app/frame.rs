@@ -15,6 +15,7 @@ use gpui_kit::{
 use super::nav::{self, Nav};
 use super::pages;
 use super::routes::Route;
+use super::safe_mode::SafeMode;
 use super::sidebar_width;
 use super::strip::{self, Strip};
 use crate::store::Store;
@@ -48,6 +49,7 @@ pub struct Frame {
     sidebar_w: f32,
     /// The sidebar's edge is being dragged.
     resizing: bool,
+    safe_mode: Entity<SafeMode>,
     _subs: Vec<Subscription>,
 }
 
@@ -93,6 +95,7 @@ impl Frame {
                 .try_global::<sidebar_width::File>()
                 .map_or(sidebar_width::DEFAULT, |f| sidebar_width::load(&f.0)),
             resizing: false,
+            safe_mode: cx.new(|_| SafeMode::default()),
             _subs: subs,
         };
         this.show(window, cx);
@@ -202,6 +205,9 @@ impl Frame {
                         d.tooltip(move |window, cx| Tooltip::new(detail.clone()).build(window, cx))
                     }),
             );
+        }
+        if data.connected && data.safe_mode {
+            bar = bar.child(self.safe_mode.clone());
         }
         if let Some(note) = crate::store::notice::outdated(
             captain_client::env::COMPILED_BUILD_HASH,

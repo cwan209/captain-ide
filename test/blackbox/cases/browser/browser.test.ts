@@ -52,6 +52,21 @@ async function devServer(captainPort: () => number): Promise<{ server: Server; p
       res.end(`<title>Other</title><h1>Other page on ${host}</h1>`);
       return;
     }
+    if (req.url === '/controls') {
+      res.end(`<title>Controls</title><script>
+        const say = (t) => { document.getElementById('out').textContent = t; };
+      </script>
+      <button onclick="say('sure: ' + confirm('Really?'))">Ask</button>
+      <select aria-label="City" onchange="say('city ' + this.value)"><option>Oslo<option>Rome</select>
+      <input aria-label="Day" type="date" onchange="say('day ' + this.value)">
+      <button disabled>Later</button>
+      <div style="position:relative"><button>Under</button><div style="position:absolute;inset:0;background:#ccc"></div></div>
+      <iframe srcdoc="<button onclick=&quot;this.textContent='Paid'&quot;>Pay</button>"></iframe>
+      <a href="/other" target="_blank">New tab</a>
+      <button onclick="addEventListener('beforeunload', (e) => e.preventDefault())">Guard</button>
+      <p id="out"></p>`);
+      return;
+    }
     if (req.url === '/sneaky') {
       res.end(`<title>Sneaky</title><script>
         fetch('http://127.0.0.1:${String(captainPort())}/')
@@ -399,6 +414,67 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
           session: { state: string };
         }>`browser list --task-id ${first.id}`;
         expect(session.state).toBe('stopped');
+      } finally {
+        server.close();
+      }
+    }, 120_000);
+
+    test('dialogs, new tabs, frames and odd controls work, or say why not', async () => {
+      const { server, port } = await devServer(() => 1);
+      try {
+        const w = await world({
+          agents: { worker: 'captain-exec' },
+          env: { CAPTAIN_CHROME: CHROME ?? '', CAPTAIN_BROWSER_HEADED: '0' },
+        });
+        const { task } = await w.capJson<{ task: Task }>`task new ${'Web app'}`;
+        const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+        await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
+        const sh = workerShell(w, run);
+        const site = `http://127.0.0.1:${String(port)}`;
+        const opened = await sh<{ tab: Tab }>(`browser open ${site}/controls`);
+        const b = opened.env.data?.tab.id ?? '';
+        const page = async () =>
+          (await sh<{ text: string }>(`browser snapshot ${b}`)).env.data?.text ?? '';
+        const act = async (verb: 'click' | 'type', name: string, rest = '') => {
+          const line = (await page()).split('\n').find((l) => l.includes(name)) ?? '';
+          const ref = /ref=(e\d+)/.exec(line)?.[1] ?? `no ref for ${name}`;
+          return (await sh(`browser ${verb} ${b} ${ref} ${rest}`)).env;
+        };
+
+        // Nobody sees a headless page: Captain answers its dialogs, and says so.
+        const began = Date.now();
+        expect((await act('click', '"Ask"')).ok).toBe(true);
+        expect(await page()).toContain('sure: false');
+        expect(Date.now() - began).toBeLessThan(15_000);
+        const logs = await sh<{ entries: { text: string }[] }>(`browser console ${b} --since 0`);
+        expect(JSON.stringify(logs.env.data)).toContain('Captain answered Cancel');
+
+        expect((await act('type', 'combobox "City"', '--text Rome')).ok).toBe(true);
+        expect(await page()).toContain('city Rome');
+        expect((await act('type', 'combobox "City"', '--text Mars')).error?.message).toContain(
+          'no such option',
+        );
+        expect((await act('type', 'spinbutton "Day', '--text 2026-12-25')).ok).toBe(true);
+        expect(await page()).toContain('day 2026-12-25');
+        expect((await act('click', '"Later"')).error?.message).toContain('is disabled');
+        expect((await act('click', '"Under"')).error?.message).toContain('is covered');
+        expect((await act('click', '"Pay"')).ok).toBe(true);
+        expect(await page()).toContain('"Paid"');
+
+        // A link's new tab loads at once and is the worker's own.
+        expect((await act('click', '"New tab"')).ok).toBe(true);
+        let fresh: Tab | undefined;
+        for (let i = 0; i < 20 && fresh === undefined; i++) {
+          const list = await sh<{ session: { tabs: Tab[] } }>('browser list');
+          fresh = list.env.data?.session.tabs.find((t) => t.title === 'Other');
+        }
+        expect(fresh?.runId).toBe(run.id);
+
+        // A page that asks before it is left does not hold the agent.
+        expect((await act('click', '"Guard"')).ok).toBe(true);
+        const left = await sh<{ title: string }>(`browser goto ${b} ${site}/other`);
+        expect(left.env.data?.title).toBe('Other');
+        await w.cap`run stop ${run.id} --yes`;
       } finally {
         server.close();
       }

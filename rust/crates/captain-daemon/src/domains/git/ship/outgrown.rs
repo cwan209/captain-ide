@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::PoisonError;
 
 use captain_core::{RunRole, Task, TaskIntent};
-use captain_protocol::CaptainError;
+use captain_protocol::{AskReason, CaptainError};
 use serde_json::Value;
 
 use super::landing::STOP_WAIT;
@@ -35,10 +35,12 @@ const MAX_REVIEWS: usize = 5;
 pub(super) const BACK_NOTE: &str = "its PR needs work:";
 /// Starts the note of a merge that git could make.
 pub(super) const MERGED_NOTE: &str = "Its PR conflicted with ";
-/// Starts the card, and the note of it.
-pub(super) const NEEDS_YOU: &str = "Its PR needs you: ";
 /// Ends that note, before the commit the PR's base was at.
 pub(super) const AT_BASE: &str = "; its base was at ";
+/// Stands before that, with the commit its branch was at.
+pub(super) const FROM: &str = "; its branch was at ";
+/// Starts the card when an agent could not help.
+pub const NEEDS_YOU: &str = "Its PR needs you: ";
 
 /// How GitHub's source words it (`github_pr`).
 const CONFLICTS: &str = ": conflicts with its base";
@@ -242,8 +244,9 @@ impl ShipTrees {
         };
         let opts = self.worktrees.git_options(repo);
         let at = Box::pin(git_ok(repo, &["rev-parse", "--short=12", &onto], &opts)).await?;
+        let head = Box::pin(git_ok(repo, &["rev-parse", "--short=12", &branch], &opts)).await?;
         let log = format!(
-            "{mark} {what}; sent back to its agent ({} of {}){AT_BASE}{at}",
+            "{mark} {what}; sent back to its agent ({} of {}){FROM}{head}{AT_BASE}{at}",
             failed + 1,
             trouble.max()
         );
@@ -309,7 +312,7 @@ impl ShipTrees {
 
     fn ask_about(&self, task: &Task, o: &Observed, more: &str) -> Result<(), CaptainError> {
         let checks = failing::line(&o.change.data).map_or_else(String::new, |l| format!("\n{l}"));
-        self.ask_offering(
+        self.card(
             task,
             &format!(
                 "{NEEDS_YOU}{}.{more} Reopen the task and say what to do, or fix the PR yourself.\n{}{checks}",
@@ -317,6 +320,7 @@ impl ShipTrees {
                 o.url()
             ),
             &[],
+            Some(AskReason::PrNeedsYou),
         )
     }
 }
