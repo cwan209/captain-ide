@@ -7,6 +7,7 @@ use captain_core::{Run, RunListParams, RunRole, RunState, Watch};
 use captain_protocol::CaptainError;
 use serde_json::Value;
 
+use super::unheard::{self, HANDLING};
 use super::{Handling, Observed, Subscriptions, closed, event_ask, todo};
 use crate::domains::git::ship::outgrown::hears_later;
 use crate::run_control::{Resume, StartRunRequest, short_id};
@@ -72,7 +73,7 @@ impl Subscriptions {
             self.tell(
                 &run.id,
                 &format!(
-                    "{}. You are handling this; {}{}",
+                    "{}{HANDLING} {}{}",
                     o.line(),
                     o.detail_hint(),
                     todo(&o.change.kind)
@@ -251,6 +252,10 @@ impl Subscriptions {
             Some(t) => Some(self.store.query(|c| c.task_get(t))?.task.task),
             None => None,
         };
+        let lines = self.still_true(task.as_ref(), lines).await;
+        if lines.is_empty() {
+            return Ok(());
+        }
         let open = task.as_ref().is_some_and(|t| !closed(t));
         let rc = self.rt.run_control();
         if open
@@ -274,18 +279,11 @@ impl Subscriptions {
             }
         }
         if let Some(t) = &task
-            && hears_later(&self.rt.config, t, lines)
+            && hears_later(&self.rt.config, t, &lines)
         {
             return Ok(());
         }
-        let p = event_ask(
-            format!(
-                "Could not deliver to run {} (it ended):\n{}",
-                short_id(&run.id),
-                lines.join("\n")
-            ),
-            run.task_id.clone(),
-        );
+        let p = event_ask(unheard::card(task.as_ref(), &lines), run.task_id.clone());
         self.store
             .command_as("system", |c, ctx| c.ask_create(ctx, &p))?;
         Ok(())

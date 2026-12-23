@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use crate::caller::Caller;
 use crate::dispatch::Dispatcher;
 use crate::domain::{CallOptions, Registry};
+use crate::domains::git::worktrees::Worktrees;
 use crate::domains::sources::{GhOutput, WatchDomains};
 use crate::domains::wiring::TaskDomains;
 use crate::runtime::{Phase, Runtime};
@@ -23,6 +24,7 @@ use crate::testkit::{FakeRuns, RunCall, create, runtime_with, settle};
 mod conflict_card;
 mod restart;
 mod task_prs;
+mod unheard;
 
 /// A run with a session, waiting for input.
 fn live_run(store: &Store, task: Option<&str>, role: RunRole) -> captain_core::Run {
@@ -46,6 +48,7 @@ struct H {
     store: Arc<Store>,
     runs: Arc<FakeRuns>,
     dispatcher: Dispatcher,
+    worktrees: Arc<Worktrees>,
     source: String,
     watch: WatchDomains,
 }
@@ -93,6 +96,7 @@ impl H {
                 ("CAPTAIN_COALESCE_S", "0.05"),
                 ("CAPTAIN_WAKE_MIN_INTERVAL_S", "0.05"),
                 ("CAPTAIN_ESCALATE_S", "1"),
+                ("CAPTAIN_AUTO_PR", "1"),
             ],
         );
         let db = dir.path().join("captain.db");
@@ -127,6 +131,7 @@ impl H {
             store,
             runs,
             dispatcher,
+            worktrees: Arc::clone(&tasks.worktrees),
             source: String::new(),
             watch,
         }
