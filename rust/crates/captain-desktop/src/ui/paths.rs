@@ -59,6 +59,19 @@ pub fn openable(uri: &str) -> bool {
     SCHEMES.iter().any(|p| lower.starts_with(p)) && !uri.chars().any(char::is_control)
 }
 
+/// `other.md#part` without the part: it opens the file. `#L12` stays, a line that [`from_uri`] reads.
+#[must_use]
+pub fn without_part(url: &str) -> &str {
+    match url.split_once('#') {
+        Some((file, part))
+            if !file.is_empty() && !url.contains("://") && !part.starts_with('L') =>
+        {
+            file
+        }
+        _ => url,
+    }
+}
+
 /// A link's destination (OSC 8, Markdown): an address, a `file:` URI or a plain path.
 #[must_use]
 pub fn from_uri(uri: &str) -> Option<Target> {

@@ -7,8 +7,9 @@ mod support;
 use captain_desktop::app::routes::Route;
 use captain_desktop::ui::open_path::OpenWith;
 use captain_desktop::ui::tone::Tone;
-use gpui_kit::TestAppContext;
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::base::test_support::texts;
+use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
+use gpui_kit::{MouseButton, TestAppContext, point, px};
 use serde_json::{Value, json};
 
 fn art(n: u8, task: &str, kind: &str, r: &str, title: &str) -> Value {
@@ -240,4 +241,45 @@ fn a_page_opens_in_the_browser_but_never_a_script_that_looks_like_one(cx: &mut T
         assert_eq!(cx.opened_path().as_ref(), Some(&page));
     }
     assert_eq!(*edited.lock().unwrap(), [dir.path().join("fake.html")]);
+}
+
+/// Clicks the link that is all of its paragraph.
+fn click_link(app: &support::TestApp, words: &str, cx: &mut TestAppContext) {
+    app.window(cx, |w, cx| {
+        let all = texts(w);
+        let line = all.iter().find(|t| t.text() == words).expect("the link");
+        let at = line.bounds().origin + point(px(6.), px(8.));
+        w.pointer_down(at, MouseButton::Left, cx);
+        w.pointer_up(at, MouseButton::Left, cx);
+    });
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_report_opens_web_pages_and_the_files_beside_it_and_nothing_else(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let report = dir.path().join("report.md");
+    let text = "[run](x-run:me)\n\n[web](https://a.b/c)\n\n[more](data.md#part)\n\n\
+        ![chart](https://a.b/chart.png)\n";
+    std::fs::write(&report, text).unwrap();
+    std::fs::write(dir.path().join("data.md"), "x").unwrap();
+    let app = open(
+        cx,
+        vec![art(1, "t_a", "report", &report.to_string_lossy(), "报告")],
+    );
+    click_link(&app, "run", cx);
+    assert_eq!(cx.opened_url(), None);
+    app.window(cx, |w, _| {
+        let said = w.find("strip-words").label().map(str::to_owned);
+        assert!(said.is_some_and(|s| s.contains("x-run:me")));
+    });
+    click_link(&app, "web", cx);
+    assert_eq!(cx.opened_url().as_deref(), Some("https://a.b/c"));
+    // A picture on the web is a link: reading a report tells nobody.
+    app.window(cx, |w, _| {
+        assert!(texts(w).iter().any(|t| t.text().contains("chart")));
+    });
+    click_link(&app, "more", cx);
+    let path = dir.path().join("data.md").to_str().unwrap().to_owned();
+    assert_eq!(app.route(cx), Route::Reader { path, line: None });
 }

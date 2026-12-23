@@ -21,6 +21,7 @@ use crate::ui::diagram::with_diagrams;
 use crate::ui::menu::{Menu, MenuExt as _};
 use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::views::captain::links;
 
 impl PlanPage {
     /// Puts what was read into the list. The page stays where it was scrolled to.
@@ -197,6 +198,16 @@ impl PlanPage {
             .into_any_element()
     }
 
+    fn follow_link(&self, url: &str, cx: &mut Context<Self>) {
+        let opened = links::open_in_task(url, &self.data.root_id, cx);
+        cx.spawn(async move |this, cx| {
+            if let Some((text, tone)) = opened.await {
+                let _ = this.update(cx, |p, cx| p.say((text, tone == Tone::NeedsYou), cx));
+            }
+        })
+        .detach();
+    }
+
     /// One piece of the text as Markdown shows it.
     fn piece(&self, i: usize, cx: &mut Context<Self>) -> AnyElement {
         self.piece_with(i, |v| v, cx)
@@ -210,11 +221,18 @@ impl PlanPage {
         look: impl FnOnce(TextView) -> TextView,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let this = cx.entity().downgrade();
+        let (this, linked) = (cx.entity().downgrade(), cx.entity().downgrade());
         let view = self.doc.view(i).map(look).map(|v| {
             // Task text is plain words, not HTML: `<name>` must show as written.
             v.markdown_extensions(with_diagrams(MarkdownExtensions::default().raw_html(false)))
                 .selectable(true)
+                // An agent wrote the plan: without this a link could start anything on this Mac.
+                .on_link_click(move |url, ev, _, cx| {
+                    if !ev.is_right_click() {
+                        let _ = linked.update(cx, |p, cx| p.follow_link(url, cx));
+                    }
+                })
+                .link_tooltip(|url, window, cx| parts::whole(url.clone())(window, cx))
                 .on_selection_change(move |sel, window, cx| {
                     let Some(sel) = sel.filter(|s| s.source_range.is_some()) else {
                         return;

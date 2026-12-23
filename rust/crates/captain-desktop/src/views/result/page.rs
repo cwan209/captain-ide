@@ -21,12 +21,11 @@ use crate::store::Store;
 use crate::store::model::{Data, Node};
 use crate::ui::diagram::with_diagrams;
 use crate::ui::meant::as_meant;
-use crate::ui::open_path;
 use crate::ui::parts;
-use crate::ui::paths::{Made, Target, from_uri};
 use crate::ui::tone::Tone;
 use crate::views::asks::verdict::Mark;
 use crate::views::captain::bubbles::{now_secs, text_style};
+use crate::views::captain::links;
 use crate::views::problem::reason;
 use crate::views::sidebar::menu::Say;
 use crate::views::status_mark::StatusMark;
@@ -198,17 +197,7 @@ impl ResultTab {
 
     /// A link the agent wrote: an address in the browser, anything else as a file of the task.
     fn follow_link(&self, url: &str, cx: &mut Context<Self>) {
-        let path = match from_uri(url) {
-            Some(Target::Url(u)) => return cx.open_url(&u),
-            Some(Target::File(f)) => f.into_iter().next().map(|p| p.path),
-            _ => None,
-        };
-        let Some(path) = path else { return };
-        let made = Made {
-            path,
-            task_id: self.task.clone(),
-        };
-        let (done, say) = (open_path::open_made(&made, cx), self.say.clone());
+        let (done, say) = (links::open_in_task(url, &self.task, cx), self.say.clone());
         cx.spawn(async move |_, cx| {
             if let Some((text, tone)) = done.await {
                 cx.update(|cx| say(text, tone == Tone::NeedsYou, cx));

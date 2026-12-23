@@ -39,7 +39,7 @@ pub struct Doc {
     headings: HashMap<String, usize>,
     /// The folder of the text: its links and pictures start there.
     base: Option<PathBuf>,
-    pictures: Pictures,
+    pictures: Looked,
     /// A line of the source to go to once the text is laid out.
     line: Option<u32>,
     /// Where in the text a jump goes, until it is there, and the frames left for it.
@@ -74,7 +74,28 @@ enum Keep {
 }
 
 /// Addresses looked up once: the text asks on every frame.
-type Pictures = Arc<Mutex<HashMap<SharedUri, Option<PathBuf>>>>;
+pub type Looked = Arc<Mutex<HashMap<SharedUri, Option<PathBuf>>>>;
+
+/// Pictures come from files on this Mac only, a relative one from `base`. The view asks nobody else
+/// once it has this.
+pub fn on_this_mac(
+    looked: &Looked,
+    base: Option<PathBuf>,
+) -> impl Fn(&SharedUri) -> ImageSource + Send + Sync + 'static {
+    let looked = Arc::clone(looked);
+    move |uri| {
+        let mut looked = looked.lock().unwrap_or_else(PoisonError::into_inner);
+        let file = looked
+            .entry(uri.clone())
+            .or_insert_with(|| picture(uri.as_ref(), base.as_deref()));
+        match file {
+            Some(p) => ImageSource::Resource(Resource::Path(p.clone().into())),
+            None => ImageSource::Custom(Arc::new(|_, _| {
+                Some(Err(ImageCacheError::Asset("not on this Mac".into())))
+            })),
+        }
+    }
+}
 
 impl Doc {
     pub fn new(source: String, base: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
@@ -91,7 +112,7 @@ impl Doc {
             text,
             headings: HashMap::new(),
             base,
-            pictures: Pictures::default(),
+            pictures: Looked::default(),
             line: None,
             jump: None,
             keep: None,
@@ -111,7 +132,7 @@ impl Doc {
             let Prepared { text, headings } = prepared.await;
             let _ = this.update(cx, |this, cx| {
                 this.headings = headings;
-                this.pictures = Pictures::default();
+                this.pictures = Looked::default();
                 let place = this.text.read(cx).list_state().logical_scroll_top();
                 this.keep = this.loading.is_none().then_some(Keep::Parsing(place));
                 this.text.update(cx, |s, cx| s.set_text(&text, cx));
@@ -129,7 +150,7 @@ impl Doc {
     /// The folder of the text, when it is known only later.
     pub fn set_base(&mut self, base: Option<PathBuf>, cx: &mut Context<Self>) {
         self.base = base;
-        self.pictures = Pictures::default();
+        self.pictures = Looked::default();
         cx.notify();
     }
 
@@ -140,12 +161,7 @@ impl Doc {
             self.go_to(name, cx);
             return;
         }
-        // `other.md#part` opens the file; `#L12` is a line, which `from_uri` reads.
-        let file = match url.split_once('#') {
-            Some((file, part)) if !url.contains("://") && !part.starts_with('L') => file,
-            _ => url,
-        };
-        let Some(target) = paths::from_uri(file) else {
+        let Some(target) = paths::from_uri(paths::without_part(url)) else {
             let why = tf!(
                 "只能打开网页和文件，这个不行：{url}",
                 "Only web pages and files open, not {url}"
@@ -289,23 +305,6 @@ impl Doc {
         })
         .detach();
     }
-
-    /// Pictures come from files on this Mac only. The view asks nobody else once it has this.
-    fn image_source(&self) -> impl Fn(&SharedUri) -> ImageSource + Send + Sync + 'static {
-        let (known, base) = (Arc::clone(&self.pictures), self.base.clone());
-        move |uri| {
-            let mut known = known.lock().unwrap_or_else(PoisonError::into_inner);
-            let file = known
-                .entry(uri.clone())
-                .or_insert_with(|| picture(uri.as_ref(), base.as_deref()));
-            match file {
-                Some(p) => ImageSource::Resource(Resource::Path(p.clone().into())),
-                None => ImageSource::Custom(Arc::new(|_, _| {
-                    Some(Err(ImageCacheError::Asset("not on this Mac".into())))
-                })),
-            }
-        }
-    }
 }
 
 /// Links are blue: the theme gives them the text's colour.
@@ -325,7 +324,7 @@ impl Render for Doc {
             .markdown_extensions(with_diagrams(MarkdownExtensions::default().frontmatter()))
             .image_source(pictures::own(
                 self.text.entity_id(),
-                self.image_source(),
+                on_this_mac(&self.pictures, self.base.clone()),
                 cx,
             ))
             .selectable(true)

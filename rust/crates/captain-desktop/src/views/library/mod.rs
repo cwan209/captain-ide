@@ -4,6 +4,8 @@
 //! twice. The data stays two (`wiki.*`, `artifact.*`); only the way in is one.
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod article;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod view;
 
 use crate::app::routes::Route;

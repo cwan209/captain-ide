@@ -3,7 +3,6 @@
 //! navigates, so back/forward and the breadcrumb work as everywhere else.
 
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
-use gpui_kit::component::text::TextViewState;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, SharedString, Subscription, Task, WeakEntity, Window};
 use serde_json::{Value, json};
@@ -14,11 +13,12 @@ use super::model::{Item, Shown, list_call, list_items, search_items, shown};
 use crate::app::nav::{self, Moved};
 use crate::app::routes::Route;
 use crate::app::strip;
-use crate::ui::meant::as_meant;
 use crate::ui::typing::sends;
 use crate::views::Call;
+use crate::views::library::article::Text;
 use crate::views::library::view as library;
 use crate::views::problem::{self, was_offline};
+use crate::views::reader::text::prepare;
 use crate::{t, tf};
 use captain_client::CallOptions;
 use captain_protocol::ErrorCode;
@@ -40,7 +40,7 @@ pub struct WikiView {
     /// The list was read, so an empty one means there is nothing.
     pub(super) listed: bool,
     pub(super) shown: Option<Shown>,
-    pub(super) body: Option<Entity<TextViewState>>,
+    pub(super) body: Option<Text>,
     /// What the list was last asked for; the search box may hold words not searched yet.
     pub(super) query: String,
     /// Why the list or the page could not be read; shown in place, muted.
@@ -50,7 +50,7 @@ pub struct WikiView {
     /// The last save's outcome, in words.
     pub(super) notice: Option<SharedString>,
     /// After a crossed save: the newer version someone else saved, shown under the editor.
-    pub(super) theirs: Option<Entity<TextViewState>>,
+    pub(super) theirs: Option<Text>,
     /// Keeps the draft as it is typed, while editing.
     typing: Option<[Subscription; 2]>,
     _subs: Vec<Subscription>,
@@ -219,7 +219,7 @@ impl WikiView {
 
     pub(super) fn show(&mut self, slug: &str, s: Shown, cx: &mut Context<Self>) {
         let body = super::model::body_under_title(&s.page);
-        self.body = Some(cx.new(|cx| TextViewState::markdown(&as_meant(&body), cx)));
+        self.body = Some(Text::new(&prepare(&body).text, None, cx));
         remember_title(slug, &s.page.summary.title, cx);
         self.shown = Some(s);
     }
@@ -242,7 +242,7 @@ impl WikiView {
             this.update_in(cx, |this, window, cx| {
                 if let Ok(s) = reply.and_then(shown) {
                     let body = super::model::body_under_title(&s.page);
-                    this.body = Some(cx.new(|cx| TextViewState::markdown(&as_meant(&body), cx)));
+                    this.body = Some(Text::new(&prepare(&body).text, None, cx));
                     this.shown = Some(s);
                 }
                 this.open_editor(window, cx);
@@ -406,7 +406,7 @@ impl WikiView {
             if let (Ok(s), Some((draft, _))) = (reply.and_then(shown), &mut this.editing) {
                 draft.rebase(&s.page);
                 let body = super::model::readable_body(&s.page.body);
-                this.theirs = Some(cx.new(|cx| TextViewState::markdown(&as_meant(&body), cx)));
+                this.theirs = Some(Text::new(&prepare(&body).text, None, cx));
                 this.keep(cx);
             }
         });
