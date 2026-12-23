@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use super::labels::verifying;
 use super::model::{TrialView, Variant, parse};
+use super::waits::{self, Wait};
 use crate::store::model::unix_seconds;
 
 /// Time scales the bars are measured on while the race is open, in seconds. A step at a time, or
@@ -76,8 +77,10 @@ impl Stage {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Lane {
     pub stage: Stage,
-    /// The worker's time so far, or in all.
+    /// The worker's time so far, or in all, without its waits for the person.
     pub seconds: Option<f64>,
+    /// How long it waited for the person's answers.
+    pub waited: i64,
     /// How long its bars are, 0 to 1.
     pub cost: f32,
     pub time: f32,
@@ -120,6 +123,7 @@ pub fn lanes(
     t: &TrialView,
     runs: &[RunTimes],
     asking: &[String],
+    waits: &[Wait],
     own_cost: Option<f64>,
     now: i64,
 ) -> Vec<Lane> {
@@ -130,10 +134,15 @@ pub fn lanes(
     };
     #[allow(clippy::cast_precision_loss)]
     let so_far = |v: &Variant| began(v).map(|at| (now - at).max(0) as f64);
-    let seconds = |v: &Variant| match v.duration_sec {
-        // No clock runs in an eval that ended.
-        None if open => so_far(v),
-        known => known,
+    let waited = |v: &Variant| waits::waited(waits, v.run.as_deref(), now);
+    #[allow(clippy::cast_precision_loss)]
+    let seconds = |v: &Variant| {
+        let all = match v.duration_sec {
+            // No clock runs in an eval that ended.
+            None if open => so_far(v),
+            known => known,
+        };
+        all.map(|s| (s - waited(v) as f64).max(0.0))
     };
     let asks = |v: &Variant| v.run.as_ref().is_some_and(|r| asking.contains(r));
     let longest = t.variants.iter().filter_map(seconds).fold(0.0, f64::max);
@@ -151,6 +160,7 @@ pub fn lanes(
         .map(|v| Lane {
             stage: stage(v, began(v).is_some(), asks(v), open),
             seconds: seconds(v),
+            waited: waited(v),
             cost: part(v.cost_usd.unwrap_or(0.0), dearest),
             time: part(seconds(v).unwrap_or(0.0), scale),
         })
@@ -168,7 +178,7 @@ pub fn own_part(t: &TrialView, own_cost: f64) -> f32 {
     part(own_cost, most_spent(t, Some(own_cost)))
 }
 
-/// `6:05`, `1:02:09`: a clock that runs, where a finished time reads `6m`.
+/// `6:05`, `1:02:09`: a clock that runs, where a finished time reads `6m05s`.
 #[must_use]
 pub fn clock(seconds: f64) -> String {
     #[allow(clippy::cast_possible_truncation)]
