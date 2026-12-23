@@ -300,15 +300,10 @@ async fn drafts_and_cards_for_the_leader() {
     assert_eq!(c.found(), vec![(kid, Why::Ended(run))]);
 }
 
-#[tokio::test]
-async fn a_picked_trial_that_did_not_finish_its_task_is_a_stall() {
-    use captain_core::domains::trials::{
-        CreateTrialParams, NewTrialVariant, PickParams, VariantEndParams, VariantRunParams,
-    };
-    let c = Case::new().await;
-    let t = c.task(None, "approved").await;
+fn trial_of(c: &Case, task: &str) -> String {
+    use captain_core::domains::trials::{CreateTrialParams, NewTrialVariant};
     let p = CreateTrialParams {
-        task_id: t.clone(),
+        task_id: task.to_owned(),
         brief_snapshot: "b".into(),
         brief_hash: "h".into(),
         base_sha: "0".repeat(40),
@@ -325,9 +320,45 @@ async fn a_picked_trial_that_did_not_finish_its_task_is_a_stall() {
             .collect(),
         id: None,
     };
+    let created =
+        c.h.store
+            .command_as("user", |c, ctx| c.trial_create(ctx, &p));
+    created.unwrap().trial.trial.id
+}
+
+/// It had asked its leader, which did nothing with it: the eval ran for good.
+#[tokio::test]
+async fn an_agent_of_an_eval_that_nobody_answers_is_a_stall() {
+    let c = Case::new().await;
+    let t = c.task(None, "approved").await;
+    let trial_id = trial_of(&c, &t);
+    let runs = [1, 2].map(|variant| {
+        let run_id = c.run(&t, RunRole::Worker, &["working"]);
+        let p = captain_core::domains::trials::VariantRunParams {
+            trial_id: trial_id.clone(),
+            variant,
+            run_id: run_id.clone(),
+        };
+        c.h.store
+            .command_as("system", |c, ctx| c.trial_variant_set_run(ctx, &p))
+            .unwrap();
+        run_id
+    });
+    c.moved(&runs[0], "idle", None);
+    assert_eq!(c.found(), vec![], "the other one works");
+    c.moved(&runs[1], "exited", None);
+    assert_eq!(c.found(), vec![(t.clone(), Why::Quiet(runs[0].clone()))]);
+    c.card(&t, "user");
+    assert_eq!(c.found(), vec![], "the person is asked");
+}
+
+#[tokio::test]
+async fn a_picked_trial_that_did_not_finish_its_task_is_a_stall() {
+    use captain_core::domains::trials::{PickParams, VariantEndParams, VariantRunParams};
+    let c = Case::new().await;
+    let t = c.task(None, "approved").await;
+    let trial_id = trial_of(&c, &t);
     let store = &c.h.store;
-    let created = store.command_as("user", |c, ctx| c.trial_create(ctx, &p));
-    let trial_id = created.unwrap().trial.trial.id;
     let elsewhere = c.task(None, "approved").await;
     for variant in [1, 2] {
         let p = VariantRunParams {
