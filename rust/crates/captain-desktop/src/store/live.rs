@@ -13,6 +13,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::model::{Ask, AskTree, Captain, Data, Dep, Node, Run, Spent};
+use super::picks;
 use crate::{t, tf};
 
 /// Events come in bursts (a run's hooks, a tree materializing): one refetch per burst.
@@ -43,6 +44,7 @@ pub struct Dirty {
     pub runs: bool,
     pub asks: bool,
     pub captain: bool,
+    pub trials: bool,
     /// Counted in `bumps` only.
     pub other: bool,
 }
@@ -53,6 +55,7 @@ impl Dirty {
         runs: true,
         asks: true,
         captain: true,
+        trials: true,
         other: false,
     };
 
@@ -69,7 +72,10 @@ impl Dirty {
         match entity {
             // New commits change only the code page, which refetches on its bump.
             "task" if kind == "task.commits_changed" => {}
-            "task" => self.tree = true,
+            "task" => {
+                self.tree = true;
+                self.trials |= kind.starts_with("trial.");
+            }
             // A run's state shows in its node's display state; Captain's run in its status, and an
             // eval variant's spend in Captain's title.
             "run" => {
@@ -254,8 +260,16 @@ fn refresh(conn: &Connection, data: &mut Data, dirty: Dirty) -> Result<(), Capta
     }
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "camelCase")]
-    struct Trials {
+    struct Presets {
         spent_today_usd: Option<f64>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Trials {
+        items: Vec<picks::Row>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Shown {
+        baseline: Option<Value>,
     }
     #[derive(serde::Deserialize)]
     struct Runs {
@@ -289,7 +303,7 @@ fn refresh(conn: &Connection, data: &mut Data, dirty: Dirty) -> Result<(), Capta
         let mut c = call::<Captain>(conn, "captain.status", &json!({}))?;
         c.spent = call::<Cost>(conn, "run.cost", &json!({}))?.captain;
         // A daemon without trials, or a config it cannot read, just leaves the title without it.
-        c.trial_spent_usd = call::<Trials>(conn, "trial.presets", &json!({}))
+        c.trial_spent_usd = call::<Presets>(conn, "trial.presets", &json!({}))
             .ok()
             .and_then(|t| t.spent_today_usd);
         data.captain = Some(c);
@@ -298,6 +312,18 @@ fn refresh(conn: &Connection, data: &mut Data, dirty: Dirty) -> Result<(), Capta
         let asks: Asks = call(conn, "ask.trees", &json!({"routeTo": "user"}))?;
         data.ask_trees = asks.trees;
         data.loose_asks = asks.loose;
+    }
+    if dirty.trials {
+        // A daemon without trials has none that wait.
+        let rows = call::<Trials>(conn, "trial.list", &json!({}));
+        let over = picks::over(rows.map(|t| t.items).unwrap_or_default());
+        // One on a task with work of its own only compares: the daemon refuses every pick.
+        let compares = |row: &picks::Row| {
+            call::<Shown>(conn, "trial.show", &json!({"trialId": row.id}))
+                .is_ok_and(|t| t.baseline.is_some())
+        };
+        let waits = over.into_iter().filter(|row| !compares(row));
+        data.picks = waits.map(picks::ask).collect();
     }
     Ok(())
 }
@@ -332,6 +358,9 @@ mod tests {
         );
         assert!(!d.tree && d.other);
         assert_eq!(data.bumps.get("task.commits_changed"), Some(&1));
+        let mut d = Dirty::default();
+        d.note(&json!({"entity": "task", "type": "trial.done"}), &mut data);
+        assert!(d.tree && d.trials);
         let mut w = Dirty::default();
         w.note(&json!({"entity": "wiki"}), &mut data);
         assert_eq!(

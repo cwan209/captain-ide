@@ -13,7 +13,7 @@ use gpui_kit::{
 
 use super::body;
 use super::card::{self, Act, Card, Kind};
-use super::quiet::columns;
+use super::quiet::{self, columns};
 use super::texts::Texts;
 use super::view::{Cards, inline};
 use crate::t;
@@ -164,7 +164,7 @@ impl Cards {
     }
 
     /// The heading every card shows; a click opens or closes the card.
-    fn head(&self, c: &Card, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn head(&self, c: &Card, open: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         // On the task's own page its name stands above (Luke 12/23).
         let here = c.task_id.is_some() && c.task_id == self.under;
         let id = c.ask_id.clone();
@@ -173,7 +173,16 @@ impl Cards {
         let (beside, title) = if here {
             (String::new(), None)
         } else if c.task_id.is_none() {
-            (c.title.clone(), None)
+            // "Captain asks you" has said the name.
+            let named = c.label.starts_with(c.title.as_str());
+            (
+                if named {
+                    String::new()
+                } else {
+                    c.title.clone()
+                },
+                None,
+            )
         } else {
             (c.path.join(" › "), Some(c.title.clone()))
         };
@@ -236,6 +245,16 @@ impl Cards {
                     .whitespace_normal()
                     .child(t)
             }))
+            .children(quiet::gist(c).filter(|_| !open).map(|g| {
+                div()
+                    .id(SharedString::from(format!("ask-{id}-gist")))
+                    .test_support()
+                    .aria_label(SharedString::from(g.clone()))
+                    .text_sm()
+                    .whitespace_normal()
+                    .line_clamp(2)
+                    .child(g)
+            }))
     }
 
     /// What the open card says and offers.
@@ -294,7 +313,7 @@ impl Cards {
                 let id = id.clone();
                 cx.listener(move |this, _, _, _| this.turn_to(&id))
             })
-            .child(self.head(c, cx))
+            .child(self.head(c, open, cx))
             .child(motion::fold(fold, open, window, cx, |_, _| inside))
             .into_any_element()
     }

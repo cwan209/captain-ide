@@ -35,6 +35,8 @@ use crate::{t, tf};
 mod find;
 mod links;
 mod menu;
+mod replayed;
+mod select;
 mod status;
 mod tab_keys;
 
@@ -80,6 +82,9 @@ pub struct Shared {
     pub status: Option<String>,
     /// The size of an ended full screen: it can't wrap again, so a small pane shrinks its text.
     pub drawn: Option<(u16, u16)>,
+    /// The program is the person's own, on the app's pty: nobody else shares its size, so it may be
+    /// as narrow as its pane.
+    pub own: bool,
     /// Nothing more comes: the status strip stays, so the screen leaves it room.
     ended: bool,
     /// The person has typed into this pane.
@@ -175,7 +180,7 @@ pub struct TermPane {
     pub label: String,
     focus: FocusHandle,
     wheel_px: f32,
-    selecting: bool,
+    selecting: Option<select::Drag>,
     /// The left button went down on a link: its drag and release are not the program's either.
     on_link: bool,
     roots: Option<links::Roots>,
@@ -203,6 +208,7 @@ impl TermPane {
             perf: PanePerf::default(),
             status: None,
             drawn: None,
+            own: false,
             ended: false,
             typed: false,
             search: Search::default(),
@@ -216,7 +222,7 @@ impl TermPane {
             label,
             focus: cx.focus_handle(),
             wheel_px: 0.0,
-            selecting: false,
+            selecting: None,
             on_link: false,
             roots: None,
             notice: None,
@@ -397,8 +403,12 @@ impl TermPane {
                 sh.send(&b);
             }
         } else {
-            sh.screen.select_start(col, row, ev.modifiers.alt);
-            self.selecting = true;
+            match ev.click_count {
+                2 => sh.screen.select_whole(col, row, false),
+                3.. => sh.screen.select_whole(col, row, true),
+                _ => sh.screen.select_start(col, row, ev.modifiers.alt),
+            }
+            self.selecting = Some(select::Drag::default());
         }
         drop(sh);
         cx.notify();
@@ -408,14 +418,14 @@ impl TermPane {
         if self.hover_link(ev.position, ev.modifiers) {
             cx.notify();
         }
-        if ev.pressed_button != Some(MouseButton::Left) || self.on_link {
+        // A selection follows the pointer out of the pane too: `select.rs`.
+        if ev.pressed_button != Some(MouseButton::Left) || self.on_link || self.selecting.is_some()
+        {
             return;
         }
         let mut sh = self.shared.borrow_mut();
         let (col, row) = sh.cell_at(ev.position);
-        if self.selecting {
-            sh.screen.select_update(col, row);
-        } else if sh.screen.mode().contains(TermMode::MOUSE_DRAG)
+        if sh.screen.mode().contains(TermMode::MOUSE_DRAG)
             && let Some(b) = mouse::report(sh.screen.mode(), Button::Left, col, row, true, true)
         {
             sh.send(&b);
@@ -428,10 +438,12 @@ impl TermPane {
         if std::mem::take(&mut self.on_link) {
             return;
         }
+        if self.selecting.take().is_some() {
+            cx.notify();
+            return;
+        }
         let mut sh = self.shared.borrow_mut();
-        if self.selecting {
-            self.selecting = false;
-        } else if mouse::reporting(sh.screen.mode()) {
+        if mouse::reporting(sh.screen.mode()) {
             let (col, row) = sh.cell_at(ev.position);
             if let Some(b) = mouse::report(sh.screen.mode(), Button::Left, col, row, false, false) {
                 sh.send(&b);
@@ -602,6 +614,7 @@ impl Render for TermPane {
                             window.with_content_mask(Some(mask), |window| {
                                 super::paint::paint(&prepared, bounds, window, cx);
                             });
+                            select::follow(&this, window, cx);
                             window.handle_input(&focus, ElementInputHandler::new(bounds, this), cx);
                         },
                     )

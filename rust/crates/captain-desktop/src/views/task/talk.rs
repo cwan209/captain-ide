@@ -86,10 +86,17 @@ pub fn calls(talk: Talk, n: &Node, run: &str, text: &str, reopen: bool) -> Vec<C
 }
 
 /// What the terminal's title adds about a session answering about a finished task: that it can
-/// only answer, and that it is a new one when the old could not be resumed.
+/// only answer, and that it is a new one when the old could not be resumed. Nothing about the run
+/// that was working when the person finished the task: it is being stopped, and answers nobody.
 #[must_use]
 pub fn title_note(n: &Node, r: &Run) -> Option<&'static str> {
     if !finished(n) || !matches!(r.role.as_str(), "worker" | "leader") {
+        return None;
+    }
+    // The task changes last when it is finished; starting a run does not change it.
+    if let (Some(run), Some(task)) = (&r.created_at, &n.updated_at)
+        && run < task
+    {
         return None;
     }
     Some(if r.resumed_from.is_some() {
@@ -142,5 +149,22 @@ mod tests {
         assert_eq!(methods, ["task.update", "run.send"]);
         assert_eq!(c[0].params["patch"]["intent"], "todo");
         assert_eq!(calls(Talk::Ask, &n, "r_1", "hi", false).len(), 1);
+    }
+
+    /// Marked done while its agent worked: for the seconds until that is stopped the title said
+    /// "a new session, the old conversation is lost" (found 12/23).
+    #[test]
+    fn a_run_from_before_the_task_was_finished_answers_nobody() {
+        let mut n = node("t_1", None);
+        n.intent = "done".into();
+        n.updated_at = Some("2026-12-23T06:10:00.000Z".into());
+        let run = |at: &str| Run {
+            role: "worker".into(),
+            created_at: Some(at.into()),
+            ..Run::default()
+        };
+        assert_eq!(title_note(&n, &run("2026-12-23T06:09:00.000Z")), None);
+        let new = title_note(&n, &run("2026-12-23T06:11:00.000Z"));
+        assert!(new.is_some_and(|t| t.contains("新会话")));
     }
 }

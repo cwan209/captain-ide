@@ -48,7 +48,7 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
     });
 
     test('no result passed: the card says that, and an ordinary worker can take over', async () => {
-      const { w, kid } = await planned('verify-partial');
+      const { w, kid } = await planned('verify-fail');
       expect((await openAsks(w))[0]?.body).toContain('no result passed its check');
       const { run } = await w.capJson<{ run: Run }>`run start ${kid}`;
       expect(run.role).toBe('worker');

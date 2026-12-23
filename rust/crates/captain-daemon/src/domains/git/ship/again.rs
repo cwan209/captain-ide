@@ -119,6 +119,12 @@ impl ShipTrees {
         Ok(Past::Needs(Some(format!("{} is {was}", last.url))))
     }
 
+    /// The last commit of `branch` that its newest PR brought into the base, if it was merged.
+    pub(super) async fn merged_head(&self, repo_p: &Path, branch: &str) -> Option<String> {
+        let last = self.last_pr(repo_p, branch).await?;
+        (last.state == "MERGED").then_some(last.head_ref_oid)
+    }
+
     async fn last_pr(&self, repo_p: &Path, branch: &str) -> Option<Pr> {
         let fields = "number,url,state,headRefOid,baseRefName,isCrossRepository";
         let args = [

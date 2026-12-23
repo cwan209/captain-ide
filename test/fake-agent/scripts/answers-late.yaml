@@ -1,0 +1,10 @@
+# A worker whose task is checked faster than it writes: it hands the task over, goes on for a few
+# seconds, and only then ends its turn with the words the person reads.
+- sh: |
+    set -e
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    TASK=$(capi whoami --json | $J data.taskId)
+    VERSION=$(capi task get "$TASK" --json | $J data.task.version)
+    capi task set "$TASK" --intent verify --expect-version "$VERSION" --json
+- sleep: 12s
+- stop: 'Pump them up to 2.5 bar.'

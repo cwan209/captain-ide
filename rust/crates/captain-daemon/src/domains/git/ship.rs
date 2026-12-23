@@ -11,7 +11,7 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use captain_core::domains::tasks::LogParams;
-use captain_core::{AskKind, CreateAskParams, Task, TaskIntent, TaskTreeParams, VerdictResult};
+use captain_core::{AskKind, CreateAskParams, Task, TaskIntent, VerdictResult};
 use captain_protocol::CaptainError;
 use regex::Regex;
 
@@ -36,12 +36,19 @@ use units::Base;
 mod again;
 mod cards;
 mod landing;
+#[cfg(test)]
+mod no_default_tests;
 mod offline;
 mod open_pr;
+pub mod outgrown;
 #[cfg(test)]
 mod own_work_tests;
+mod pr_text;
+#[cfg(test)]
+mod pr_text_tests;
 mod retry;
 mod rewritten;
+mod skipped_hook;
 mod stack;
 mod submodules;
 mod theirs;
@@ -288,11 +295,13 @@ impl ShipTrees {
             )?,
             Past::Needs(None) => {}
         }
-        let body = format!("{}{}", base.note(), self.body(task)?);
+        let text = self.pr_text(task, repo_p, branch, base).await?;
+        let hook = self.skipped_hook(repo_p).await;
+        let body = format!("{}{}{}", base.note(), text.body, hook.in_pr());
         let new = NewPr {
             branch,
             base: &base.branch,
-            title: &task.title,
+            title: &text.title,
             body: &body,
             draft: mode == PullRequestMode::Draft,
         };
@@ -332,63 +341,14 @@ impl ShipTrees {
         let draft = if new.draft { ", draft" } else { "" };
         self.note(
             &task.id,
-            format!("PR attached (opened by Captain{draft}): {url}"),
+            format!(
+                "PR attached (opened by Captain{draft}): {url}{}",
+                hook.in_history()
+            ),
         )?;
         record_pr(&self.store, &task.id, &url);
         tracing::info!(task = task.id, url, "finished tree shipped");
         Ok(Some(url))
-    }
-
-    /// The default PR text. A task still being worked on may carry an old failed verdict, which
-    /// says nothing about what the PR holds now.
-    fn body(&self, task: &Task) -> Result<String, CaptainError> {
-        let passed = task.intent == TaskIntent::Done;
-        let verdict = self
-            .store
-            .query(|c| c.verdict_list(&task.id))?
-            .into_iter()
-            .next()
-            .filter(|_| passed);
-        let tree = self.store.query(|c| {
-            c.task_tree(&TaskTreeParams {
-                root_id: Some(task.id.clone()),
-                ..TaskTreeParams::default()
-            })
-        })?;
-        let kids: Vec<String> = tree
-            .nodes
-            .iter()
-            .filter(|n| n.task.id != task.id)
-            .map(|n| format!("- {}", n.task.title))
-            .collect();
-        let parts = [
-            task.brief.clone(),
-            if task.acceptance.is_empty() {
-                String::new()
-            } else {
-                format!("## Acceptance\n\n{}", task.acceptance)
-            },
-            if kids.is_empty() {
-                String::new()
-            } else {
-                format!("## Tasks\n\n{}", kids.join("\n"))
-            },
-            verdict.map_or_else(String::new, |v| format!("## Verification\n\n{}", v.summary)),
-            format!(
-                "_Opened by Captain for task {} {}._",
-                short_id(&task.id),
-                if passed {
-                    "after its tree passed verification"
-                } else {
-                    "before its verification"
-                }
-            ),
-        ];
-        Ok(parts
-            .into_iter()
-            .filter(|s| !s.trim().is_empty())
-            .collect::<Vec<_>>()
-            .join("\n\n"))
     }
 
     fn note(&self, id: &str, text: String) -> Result<(), CaptainError> {
@@ -430,7 +390,14 @@ impl ShipTrees {
 
     fn on_committed(self: &Arc<Self>, batch: &Committed) {
         for o in batch.0.iter().filter_map(|e| Observed::of_event(&e.json)) {
-            if o.change.kind == "pr.merged" {
+            if outgrown::is_trouble(&o.change.kind) {
+                let me = Arc::clone(self);
+                tokio::spawn(async move {
+                    if let Err(e) = me.on_trouble(&o).await {
+                        tracing::error!(pr = o.item_key, error = %e, "nobody mends a finished task's PR");
+                    }
+                });
+            } else if o.change.kind == "pr.merged" {
                 let me = Arc::clone(self);
                 tokio::spawn(async move {
                     if let Err(e) = me.on_merged(&o).await {

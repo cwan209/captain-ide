@@ -7,11 +7,14 @@ use std::rc::Rc;
 
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::dialog::Dialog;
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{
+    Input, InputEvent, InputState, SelectAll, Textarea, TextareaState,
+};
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Entity, SharedString, Subscription, TestSupportExt as _, Window, div,
+    AnyElement, App, Entity, Focusable as _, SharedString, Subscription, TestSupportExt as _,
+    Window, div,
 };
 
 use super::form_state::{self, FormSend, FormState, close};
@@ -123,6 +126,20 @@ fn input(window: &mut Window, cx: &mut App, value: &str, hint: &str) -> Entity<I
     })
 }
 
+/// Selects what is in the box once it is on screen, so that typing replaces it: "haiku" typed in
+/// front of the last model reran the task with "haikuopus" (found 12/23).
+fn type_over(input: &Entity<InputState>, window: &Window) {
+    let input = input.downgrade();
+    window.on_next_frame(move |window, _| {
+        window.on_next_frame(move |window, cx| {
+            if let Some(input) = input.upgrade() {
+                window.focus(&input.focus_handle(cx), cx);
+                window.dispatch_action(Box::new(SelectAll), cx);
+            }
+        });
+    });
+}
+
 fn textarea(window: &mut Window, cx: &mut App, value: &str) -> Entity<TextareaState> {
     let value = value.to_owned();
     cx.new(|cx| {
@@ -154,6 +171,7 @@ pub fn open_rerun(
         }
     });
     let enter = enter_submits(&[&model], &submit, window, cx);
+    type_over(&model, window);
     window.open_dialog(cx, move |dialog, _, cx| {
         let _ = &enter;
         let hint = tf!("常用：{}", "Common: {}", MODELS.join(" / "));
@@ -281,7 +299,7 @@ pub fn open_edit(
                     .gap_2()
                     .child(label(t!("标题", "Title"), cx))
                     .child(Input::new(&f.title).id("form-title"))
-                    .child(label(t!("说明", "Brief"), cx))
+                    .child(label(t!("任务说明", "Brief"), cx))
                     .child(div().id("form-brief").child(Textarea::new(&f.brief)))
                     .child(label(
                         t!("完成条件（验收）", "Done when (verification)"),

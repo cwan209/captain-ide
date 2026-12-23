@@ -37,6 +37,12 @@ impl Status {
         {
             return Self::NeedsYou;
         }
+        Self::work(d, n)
+    }
+
+    /// Where the work itself is, whatever waits on the person beside it.
+    #[must_use]
+    pub fn work(d: &Data, n: &Node) -> Self {
         if n.is_option && n.archived_at.is_none() {
             return Self::Option;
         }

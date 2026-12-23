@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 
 use crate::store::model::Data;
+use crate::store::picks;
 use crate::{t, tf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,7 +36,11 @@ pub fn changes(before: &Data, after: &Data) -> Vec<Note> {
                 || t!("等你处理", "Needs you").to_owned(),
                 |n| tf!("等你处理：{}", "Needs you: {}", n.title),
             ),
-            body: first_line(&ask.body),
+            body: if ask.kind == picks::KIND {
+                t!("评测跑完了，等你选", "Eval done, waits for your pick").to_owned()
+            } else {
+                first_line(&ask.body)
+            },
             task_id: ask.task_id.clone(),
         });
     }

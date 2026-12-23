@@ -167,3 +167,21 @@ fn a_message_on_its_way_is_not_taken_for_an_older_one_with_its_words(cx: &mut Te
         assert_eq!(w.find("captain-msg-2").label(), Some("你：可以"));
     });
 }
+
+/// The message before it has the button by the second click, and Captain may be at work on that
+/// one: it was stopped (12/23).
+#[gpui_kit::test]
+fn a_double_click_takes_back_one_message(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    let rows = [
+        row("t_1", "user_text", "先做这个"),
+        row("t_2", "user_text", "再做那个"),
+    ];
+    history(cx, &app, &rows, 1);
+    app.window(cx, |w, cx| w.double_click("captain-recall", cx));
+    cx.run_until_parked();
+    let calls = app.calls(cx);
+    let back = calls.iter().filter(|c| c.method == "captain.recall");
+    let texts: Vec<_> = back.filter_map(|c| c.params["text"].as_str()).collect();
+    assert_eq!(texts, ["再做那个"]);
+}

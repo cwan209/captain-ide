@@ -38,6 +38,15 @@ pub struct Line {
     pub turn: String,
 }
 
+/// Pasted text as it can be typed into Captain's terminal. The daemon drops control characters:
+/// lines that end in `\r` (Excel) ran together there, and the message showed twice, for the history
+/// had other words than were sent.
+#[must_use]
+pub fn plain(text: &str) -> String {
+    let lines = text.replace("\r\n", "\n").replace('\r', "\n");
+    lines.replace(|c: char| c.is_control() && !matches!(c, '\n' | '\t'), "")
+}
+
 impl Line {
     /// A message just sent, found in the history: only there does it have its turn and time.
     #[must_use]
@@ -352,6 +361,12 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn pasted_text_keeps_its_lines_and_loses_its_controls() {
+        assert_eq!(plain("a\r\nb\tc\rd\n"), "a\nb\tc\nd\n");
+        assert_eq!(plain("\u{1b}[31mred\u{7}"), "[31mred");
+    }
 
     #[test]
     fn a_stamp_says_the_time_and_the_day_only_when_it_is_not_today() {

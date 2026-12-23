@@ -119,6 +119,6 @@ impl CaptainPanel {
             return;
         }
         // The message may be far up, and nothing new shows at the end: the list stays there.
-        self.send_text(text, window, cx);
+        self.send_text(&text, window, cx);
     }
 }

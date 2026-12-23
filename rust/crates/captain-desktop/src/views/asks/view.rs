@@ -238,6 +238,13 @@ impl Cards {
                 },
                 cx,
             ),
+            Act::OpenEval(task) => nav::go(
+                Route::Task {
+                    id: task.clone(),
+                    tab: TaskTab::Trial,
+                },
+                cx,
+            ),
             Act::OpenTask(task) => nav::go(Route::task(task.clone()), cx),
             Act::OpenConnectors => nav::go(Route::Connectors, cx),
             Act::Copy(text) => Self::copy(text.clone(), cx),

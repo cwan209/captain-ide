@@ -55,6 +55,26 @@ fn wheel(app: &support::TestApp, cx: &mut TestAppContext, page: &'static str, dy
     app.window(cx, |w, cx| w.dispatch_event(PlatformInput::Scroll(ev), cx));
 }
 
+/// Of two questions the closed one said only "Captain asks you" (exploratory 12/23).
+#[gpui_kit::test]
+fn a_closed_card_shows_its_question(cx: &mut TestAppContext) {
+    let mut d = many();
+    d.loose_asks.truncate(2);
+    d.loose_asks[1].body = "发布说明写中文还是英文？".into();
+    let app = at_the_cards(cx, d);
+    let gist = |cx: &mut TestAppContext, i: usize| {
+        app.window(cx, |w, _| {
+            w.try_find(format!("ask-a_{i}-gist"))
+                .and_then(|g| g.label().map(str::to_owned))
+        })
+    };
+    assert_eq!(gist(cx, 0), None);
+    assert_eq!(gist(cx, 1).as_deref(), Some("发布说明写中文还是英文？"));
+    app.window(cx, |w, cx| w.click("ask-a_1-head", cx));
+    assert!(gist(cx, 0).is_some());
+    assert_eq!(gist(cx, 1), None);
+}
+
 /// `]` opened a card below the window and the next key answered it unseen (12/22).
 #[gpui_kit::test]
 fn a_number_answers_no_card_out_of_sight(cx: &mut TestAppContext) {
