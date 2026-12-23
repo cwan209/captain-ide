@@ -65,6 +65,26 @@ const past = (branch: string, state: 'OPEN' | 'MERGED' | 'CLOSED', headSha: stri
   headSha,
 });
 
+// Real Claude, 12/23: the second PR showed the first one's work, and its text did not say so.
+test.skipIf(!realDaemonAvailable())(
+  'a PR that builds on the open PR of another tree names it as the one to merge first',
+  { timeout: 180_000 },
+  async () => {
+    const { w, task, branch } = await shipped();
+    const { task: next } = await w.capJson<{
+      task: Task;
+    }>`task new Farewell --phase approved --brief hi --acceptance ok`;
+    execFileSync('git', ['-C', w.repo, 'branch', `captain/${next.id}`, branch]);
+    await w.capJson`run start ${next.id}`;
+    await until('its PR', () => Promise.resolve(creates(w).length === 2));
+    const pr = creates(w)[1] ?? [];
+    const text = pr[pr.indexOf('--body') + 1] ?? '';
+    expect(text).toContain('Merge first: https://github.com/acme/app/pull/1 ("Greeting").');
+    expect(text).toContain(`- work on ${next.id}`);
+    expect(text).not.toContain(`- work on ${task.id}`);
+  },
+);
+
 describe.skipIf(!realDaemonAvailable())(
   'a task finished again after its PR ended',
   { timeout: 180_000 },

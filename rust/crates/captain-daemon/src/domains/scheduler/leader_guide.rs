@@ -76,6 +76,7 @@ You do not implement it, and you never approve it yourself.
    limit (`maxChildrenPerAgent` in `capi whoami` counts what you add after the approval). Acceptance criteria are checkable by reading the code or
    running a command, several as a numbered list, one per line. A subtask that needs another's
    files waits for it: `capi task block <first> <second>`; order written only in words is ignored.
+   `<first>` may be a task of another tree whose work yours builds on.
    A task one worker can do needs no subtasks: its brief and acceptance are the plan.
    In a repository, by default subtask branches are merged into this task's branch, and Captain
    sends the whole task out as one draft PR once it has passed its check; without a GitHub remote
