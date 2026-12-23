@@ -661,7 +661,10 @@ fn own_draft_steps(check: &Check, who: &str) -> String {
         format!("1. Read them: `capi comment list --root-id {root} --state open` (author = the checker run, label = kind; reply to the thread id)."),
         "2. Each finding you agree with: fix the tree now (`capi task set <id> --expect-version <v> --acceptance/--brief …`, <v> from `capi task get <id> --json`; `capi task block <first> <then>` for order, `capi task new … --parent <id>` to split), then `capi comment reply <thread> --body \"<what you changed>\"` and `capi comment resolve <thread>`.".to_owned(),
         "3. Each one you disagree with, or that only the person can decide: `capi comment reply <thread> --body \"<your reason, or the question for them>\"` and leave it open.".to_owned(),
-        "4. Then tell the person in two or three lines what you fixed and what is left for them. The plan stays in their Needs you: do not submit it again for these fixes.".to_owned(),
+        // Told never to submit again, a leader split a task in three and the card still described
+        // the plan before that (real Claude, 12/23). Its own fixes start no second check.
+        format!("4. The person reads the note you submitted above the plan. If your fixes made it wrong or incomplete (tasks added, split, dropped or reordered, a decision changed), submit once more with a note that describes the plan as it is now, not only the fixes: `capi plan submit {root} --note \"…\"`; that starts no new check. If the note still holds, do not submit again: the plan stays in their Needs you."),
+        "5. Then tell the person in two or three lines what you fixed and what is left for them.".to_owned(),
     ]
     .join("\n")
 }

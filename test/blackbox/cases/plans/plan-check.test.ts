@@ -203,9 +203,13 @@ describe.skipIf(!realDaemonAvailable())('plan check on submit', { timeout: 120_0
     expect(heard).toContain(
       'If the person already told you how to handle check findings on this plan',
     );
-    // Submitting still filed the review for the person.
-    const asks = await w.capJson<{ items: { kind: string }[] }>`ask list --task-id ${r?.id ?? ''}`;
-    expect(asks.items.map((a) => a.kind)).toContain('plan_review');
+    // The fixes changed the plan, so its note is written again: one review waits, with that note.
+    expect(heard).toContain(`capi plan submit ${r?.id ?? ''} --note`);
+    const asks = await w.capJson<{
+      items: { kind: string; state: string; body: string }[];
+    }>`ask list --task-id ${r?.id ?? ''}`;
+    const open = asks.items.filter((a) => a.kind === 'plan_review' && a.state === 'open');
+    expect(open.map((a) => a.body.split('\n---\n')[1])).toEqual(['two steps, the API first']);
   });
 
   // Rust only (the TS daemon is frozen): before, only a daemon log line said it (Mac mini 12/21).
