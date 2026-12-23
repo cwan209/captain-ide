@@ -24,6 +24,7 @@ use serde_json::Value;
 pub mod answers;
 mod brief;
 mod changed;
+mod died;
 mod findings;
 mod judge;
 mod leader;
@@ -37,6 +38,7 @@ mod recovery;
 mod reworded;
 mod rework;
 mod settle;
+pub(crate) mod told;
 mod withdraw;
 
 pub(crate) use reworded::reworded_since;
@@ -55,6 +57,7 @@ use crate::events::Committed;
 use crate::run_control::RunChanged;
 use crate::runtime::Runtime;
 use crate::store::Store;
+use died::{Died, Kept};
 
 /// Failed verifier checks on one task before its next failure goes to the person, not the leader.
 pub const MAX_FAILED_CHECKS: usize = 3;
@@ -156,6 +159,9 @@ struct Panel {
     /// The worktree's HEAD and status when they started: a verifier must leave it as it was.
     before: String,
     retried: bool,
+    /// Tries after a pause so far (died.rs).
+    pauses: usize,
+    died: Died,
     /// When the check began: a person's words to the worker shortly before it (#392) mean the
     /// worker may still be acting on them.
     started: Instant,
@@ -438,7 +444,7 @@ impl Verify {
             .await?;
         let judge = self.leaf_judge(task)?;
         let runs = self
-            .start_panel(&task.id, models, brief, (false, since, worded), judge)
+            .start_panel(&task.id, models, brief, Kept::first(since, worded), judge)
             .await?;
         Ok(VerifyOut {
             verdict: None,
@@ -602,6 +608,9 @@ impl Verify {
                             || run.state.is_terminal()) =>
                 {
                     p.silent.insert(run.id.clone());
+                    if run.state == RunState::Exited {
+                        p.died = Died::Yes;
+                    }
                     Some(p.id)
                 }
                 _ => None,
@@ -640,7 +649,7 @@ impl Verify {
                 tracing::error!(task = task_id, branch = kept.branch, error = %err, "could not tell of a change undone");
             }
             if !self.reworded(task_id, flight.worded)? {
-                let kept = (true, flight.since, flight.worded);
+                let kept = flight.again();
                 self.start_panel(task_id, flight.models, flight.brief, kept, None)
                     .await?;
                 return Ok(());
@@ -651,13 +660,13 @@ impl Verify {
                 .check_reworded(task_id, &flight.models, flight.since)
                 .await;
         }
-        if !flight.silent.is_empty() && !flight.retried {
+        if !flight.silent.is_empty() && (!flight.retried || flight.waits()) {
             // Haiku sometimes ends its turn without the one command that matters; once more, fresh.
             tracing::warn!(
                 task = task_id,
                 "verifier ended without a verdict; starting it again"
             );
-            let kept = (true, flight.since, flight.worded);
+            let kept = flight.again();
             self.start_panel(task_id, flight.models, flight.brief, kept, None)
                 .await?;
             return Ok(());

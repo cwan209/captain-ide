@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use captain_protocol::CaptainError;
 
+use super::died::Died;
 use super::not_checked::Failed;
 use super::{Flight, Verify};
 
@@ -50,6 +51,15 @@ impl Verify {
         let _acting = self.acting.read().await;
         // Those who deliver a task that becomes done are about to stop too.
         if self.stopping() {
+            return Ok(());
+        }
+        let waits = matches!(
+            self.lock().in_flight.get(task_id),
+            Some(Flight::Panel(p))
+                if p.id == panel && !p.starting && p.answered() && p.waits() && p.died == Died::Yes
+        );
+        if waits {
+            self.after_pause(task_id, panel, run_id);
             return Ok(());
         }
         let flight = {

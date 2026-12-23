@@ -124,24 +124,24 @@ impl Rows {
         }
     }
 
-    /// ↑/↓ in the list.
-    pub fn step(&mut self, d: &Data, down: bool) {
+    /// The task in the row under `id`'s, or over it. While `id` is folded away its row is that of
+    /// the closest task above it that shows.
+    #[must_use]
+    pub fn beside<'a>(&self, d: &'a Data, id: &str, down: bool) -> Option<&'a Node> {
         let rows = self.rows(d);
-        if rows.is_empty() {
-            return;
+        let mut up = Some(id);
+        while let Some(at) = up {
+            if let Some(i) = rows.iter().position(|r| r.node.id == at) {
+                let to = match (down, at == id) {
+                    (true, _) => i + 1,
+                    (false, true) => i.checked_sub(1)?,
+                    (false, false) => i,
+                };
+                return rows.get(to).map(|r| r.node);
+            }
+            up = d.node(at).and_then(|n| n.parent_id.as_deref());
         }
-        let cur = self
-            .sel
-            .as_deref()
-            .and_then(|s| rows.iter().position(|r| r.node.id == s))
-            .unwrap_or(0);
-        let next = if down {
-            (cur + 1).min(rows.len() - 1)
-        } else {
-            cur.saturating_sub(1)
-        };
-        let id = rows[next].node.id.clone();
-        self.select(d, &id);
+        None
     }
 
     /// The main task the person is on: the selected task's, or the first before any pick.

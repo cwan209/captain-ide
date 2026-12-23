@@ -3,10 +3,10 @@
 //! length, 花费 shows what the run's money went on. A bar knows its place in all three, so the view
 //! can slide it from one to the next. Platform-free; `list_view` paints it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use super::costs::{Part, breakdown, run_parts};
-use super::fmt::{dur, pct, small_money};
+use super::fmt::{dur, epoch_ms, pct, small_money};
 use super::ledger::{active_ms, kind_phrase};
 use super::model::{Kind, Report, Run, Totals};
 use super::timeline::{Lane, layout};
@@ -149,16 +149,19 @@ impl Item {
     #[must_use]
     pub fn hit(&self, m: Mode, x: f64, px: f64) -> Option<usize> {
         let slack = 1.5 / px.max(1.0);
-        let near = |by: f64| {
+        // Where one stretch ends the next begins: that point is the next one's.
+        let on = |p: Place| x >= p.left && x < p.left + p.width;
+        let beside = |p: Place| x >= p.left - slack && x <= p.left + p.width + slack;
+        let last = |over: &dyn Fn(Place) -> bool| {
             self.bars.iter().rposition(|b| {
                 let p = b.place(m);
-                p.alpha > 0.0 && x >= p.left - by && x <= p.left + p.width + by
+                p.alpha > 0.0 && over(p)
             })
         };
         let life = |i: usize| self.bars.get(i).is_some_and(|b| b.what == What::Life);
-        match near(0.0) {
+        match last(&on) {
             Some(i) if !life(i) => Some(i),
-            exact => near(slack).or(exact),
+            exact => last(&beside).or(exact),
         }
     }
 }
@@ -178,6 +181,52 @@ fn share(part: u64, whole: u64) -> f64 {
     part as f64 / whole.max(1) as f64
 }
 
+/// Which kind owns an instant that several stretches cover, lowest first: the daemon's order
+/// (`SegmentKind`), so a row adds up to the run's totals.
+fn rank(kind: Option<Kind>) -> u8 {
+    match kind {
+        Some(Kind::WaitPerson) => 0,
+        Some(Kind::Llm) => 1,
+        Some(Kind::Subagent) => 2,
+        Some(Kind::Tool) => 3,
+        Some(Kind::Captain) => 4,
+        Some(Kind::Idle) => 5,
+        None => 6,
+    }
+}
+
+/// The time each stretch owns. Steps that ran side by side share their time instead of counting
+/// it twice (Mac mini 12/23: a row said 3m27s for a run of 1m59s).
+fn owned_ms(run: &Run) -> Vec<u64> {
+    let mut edges = Vec::new();
+    for (i, s) in run.segments.iter().enumerate() {
+        if let (Some(a), Some(b)) = (epoch_ms(&s.start), epoch_ms(&s.end))
+            && b > a
+        {
+            let key = (rank(Kind::parse(&s.kind)), i);
+            edges.extend([(a, true, key), (b, false, key)]);
+        }
+    }
+    edges.sort_unstable();
+    let mut own = vec![0; run.segments.len()];
+    let mut open = BTreeSet::new();
+    let mut last = 0;
+    for (at, starts, key) in edges {
+        if let Some((_, i)) = open.first()
+            && let Some(ms) = own.get_mut(*i)
+        {
+            *ms += u64::try_from(at - last).unwrap_or(0);
+        }
+        last = at;
+        if starts {
+            open.insert(key);
+        } else {
+            open.remove(&key);
+        }
+    }
+    own
+}
+
 /// The stretches of a run in order, each where it is on the axis and pushed against the last.
 fn stretches(run: &Run, lane: &Lane, longest: u64, longest_idle: u64) -> Vec<Bar> {
     let placed: HashMap<usize, Span> = lane
@@ -188,20 +237,44 @@ fn stretches(run: &Run, lane: &Lane, longest: u64, longest_idle: u64) -> Vec<Bar
     let mut life = Bar::new(What::Life);
     life.line = Some((lane.from, lane.to - lane.from));
     let mut out = vec![life];
-    let (mut at, mut at_idle) = (0u64, 0u64);
-    for (i, s) in run.segments.iter().enumerate() {
+    let own = owned_ms(run);
+    let (active, whole) = lengths(run);
+    // Steps the daemon merged cover their gaps too: the bars still add up to the run's figure.
+    let parts = |idle: bool| -> u64 {
+        let of = run.segments.iter().zip(&own);
+        of.filter(|(s, _)| (s.kind == "idle") == idle)
+            .map(|x| x.1)
+            .sum()
+    };
+    let (fit, fit_idle) = (
+        share(active, parts(false)),
+        share(whole - active, parts(true)),
+    );
+    let (mut at, mut at_idle) = (0.0, 0.0);
+    for (i, (s, ms)) in run.segments.iter().zip(&own).enumerate() {
         let kind = Kind::parse(&s.kind);
+        let idle = kind == Some(Kind::Idle);
+        let fit = if idle { fit_idle } else { fit };
+        let (width, width_idle) = (share(*ms, longest) * fit, share(*ms, longest_idle) * fit);
         let mut b = Bar::new(What::Stretch(kind, i));
         b.failed = s.ok == Some(false);
         b.line = placed.get(&i).copied();
-        if kind != Some(Kind::Idle) {
-            b.time = Some((share(at, longest), share(s.ms, longest)));
-            at += s.ms;
+        // A step that ran wholly beside others adds no time.
+        if *ms > 0 {
+            if !idle {
+                b.time = Some((at, width));
+                at += width;
+            }
+            b.time_idle = Some((at_idle, width_idle));
+            at_idle += width_idle;
         }
-        b.time_idle = Some((share(at_idle, longest_idle), share(s.ms, longest_idle)));
-        at_idle += s.ms;
         out.push(b);
     }
+    // Drawn last = on top: what the time counts as, such as a wait over the tool that asks.
+    out.sort_by_key(|b| match b.what {
+        What::Stretch(kind, _) => u8::MAX - rank(kind),
+        _ => 0,
+    });
     if run.segments.is_empty() {
         out.extend(sums(&run.totals, longest, longest_idle));
     }
@@ -241,19 +314,9 @@ fn money(parts: &[(Part, f64)], dearest: f64) -> Vec<Bar> {
         .collect()
 }
 
-/// How long a row's bar gets: its stretches, or its totals when nobody recorded any.
+/// How long a run took, without and with idle: the daemon's own totals.
 fn lengths(x: &Run) -> (u64, u64) {
-    if x.segments.is_empty() {
-        return (active_ms(&x.totals), x.totals.agent_ms());
-    }
-    let all = x.segments.iter().map(|s| s.ms).sum();
-    let idle: u64 = x
-        .segments
-        .iter()
-        .filter(|s| s.kind == "idle")
-        .map(|s| s.ms)
-        .sum();
-    (all - idle, all)
+    (active_ms(&x.totals), x.totals.agent_ms())
 }
 
 fn total(r: &Report) -> Vec<Bar> {

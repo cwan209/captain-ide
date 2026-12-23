@@ -1,6 +1,7 @@
 //! Finishing verifications a daemon restart cut short (#245).
 
 use super::super::in_flight::Saved;
+use super::died::Died;
 use super::{Panel, Seen, Verify};
 use crate::run_control::short_id;
 use captain_core::{AskKind, AskListParams, Core, ReadEventsParams, TaskIntent, Verdict};
@@ -110,6 +111,8 @@ impl Verify {
                     brief: String::new(),
                     before: saved.before.unwrap_or_default(),
                     retried: true,
+                    pauses: 0,
+                    died: Died::No,
                     started: Instant::now(),
                     seq: i64::MAX,
                     since,

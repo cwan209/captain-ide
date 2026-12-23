@@ -9,12 +9,12 @@ use gpui_kit::component::{Icon, IconName, h_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, FontWeight, Hsla, MouseButton, SharedString, TestSupportExt as _, TextRun,
-    Window, div, px, radians,
+    Window, div, point, px, radians,
 };
 
 use super::super::rollup::Rollup;
 use super::super::rows::{Line, Row};
-use super::{Sidebar, TASKS};
+use super::{Sidebar, TASKS, sized, text_scale};
 use crate::app::nav;
 use crate::app::routes::Route;
 use crate::store::model::{Data, Node};
@@ -45,7 +45,7 @@ const BAR_PAD: f32 = 7.;
 /// Deeper subtasks stay at this indent, or their titles have no room left.
 const DEEPEST: u8 = 6;
 
-/// Where a row is in what scrolls.
+/// Where a row is: in the list, or, for the pill, in the sidebar.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Place {
     y: f32,
@@ -55,6 +55,19 @@ pub(super) struct Place {
 impl Place {
     pub(super) const fn new(y: f32, height: f32) -> Self {
         Self { y, height }
+    }
+
+    /// The least scrolling from `top` that shows all of it in a list `view` high.
+    fn in_view(self, top: f32, view: f32) -> f32 {
+        top.max(self.y + self.height - view).min(self.y)
+    }
+
+    /// Where the part of it that shows is in the sidebar, with the list scrolled by `top`: the
+    /// pill is drawn outside the list, so nothing else keeps it out from behind the heading.
+    fn under_heading(self, top: f32) -> Self {
+        let y = (self.y - top).max(0.);
+        let end = (self.y + self.height - top).max(0.);
+        Self::new(TASKS + y, end - y)
     }
 
     fn towards(self, to: Self, t: f32) -> Self {
@@ -98,8 +111,8 @@ impl Pill {
                 .absolute()
                 .left_0()
                 .w_full()
-                .top(px(at.y))
-                .h(px(at.height))
+                .top(sized(at.y))
+                .h(sized(at.height))
                 .rounded_md()
                 .bg(Tone::Selected.hsla(cx))
                 .into_any_element(),
@@ -111,7 +124,8 @@ pub(super) struct Tasks {
     /// The rows in view.
     pub(super) rows: Vec<AnyElement>,
     pub(super) height: f32,
-    /// The row of the task on the page, or of the closest one above it while that is folded away.
+    /// Where in the sidebar the row of the task on the page is, or of the closest one above it
+    /// while that is folded away.
     pub(super) chosen: Option<(String, Place)>,
 }
 
@@ -137,7 +151,8 @@ impl Sidebar {
     ) -> Tasks {
         self.open_trees(window, cx);
         let d = self.store.read(cx).data();
-        let width = f32::from(self.room.width);
+        let scale = text_scale(window);
+        let width = f32::from(self.room.width) / scale;
         let lines = self.rows.lines(
             d,
             &mut |r| self.height(d, r, width, window),
@@ -154,15 +169,24 @@ impl Sidebar {
         let mut chosen = None;
         while let Some(id) = up {
             if let Some(l) = lines.iter().find(|l| l.row.node.id == id) {
-                chosen = Some((format!("task-{id}"), Place::new(TASKS + l.y, l.shown)));
+                chosen = Some((format!("task-{id}"), Place::new(l.y, l.shown)));
                 break;
             }
             up = d.node(id).and_then(|n| n.parent_id.as_deref());
         }
         // The list may have become shorter than it is scrolled; GPUI sees to that after this.
-        let view = f32::from(self.room.height);
-        let top = -f32::from(self.scroll.offset().y);
-        let top = top.min(TASKS + height - view).max(0.) - TASKS;
+        let view = f32::from(self.room.height) / scale;
+        let mut top = -f32::from(self.scroll.offset().y) / scale;
+        if self.reveal {
+            if let Some((_, row)) = &chosen {
+                top = row.in_view(top, view);
+                let x = self.scroll.offset().x;
+                self.scroll.set_offset(point(x, px(-top * scale)));
+            }
+            // Trees that open or shut still move the row.
+            self.reveal = self.shares.values().any(|s| *s > 0. && *s < 1.);
+        }
+        let top = top.min(height - view).max(0.);
         let shown: Vec<Shown> = (lines.iter())
             .filter(|l| l.bottom() > top && l.y < top + view)
             .map(|l| Shown {
@@ -176,20 +200,20 @@ impl Sidebar {
             .collect();
         let rows = if lines.is_empty() {
             let none = div()
-                .px(px(SIDE))
+                .px(sized(SIDE))
                 .text_sm()
                 .text_color(Tone::Muted.hsla(cx))
                 .child(t!("还没有任务", "No tasks yet"));
             vec![none.into_any_element()]
         } else {
             let below = Rollup::new(d);
-            let row = |r: &Shown| self.task_row(r, &below, cx);
+            let row = |r: &Shown| self.task_row(r, &below, scale, cx);
             shown.iter().filter_map(row).collect()
         };
         Tasks {
             rows,
             height,
-            chosen,
+            chosen: chosen.map(|(key, row)| (key, row.under_heading(top))),
         }
     }
 
@@ -237,7 +261,13 @@ impl Sidebar {
         if title > room - 1. { 2. } else { 1. }
     }
 
-    fn task_row(&self, row: &Shown, below: &Rollup, cx: &Context<Self>) -> Option<AnyElement> {
+    fn task_row(
+        &self,
+        row: &Shown,
+        below: &Rollup,
+        scale: f32,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
         let d = self.store.read(cx).data();
         let n = d.node(&row.id)?;
         let id = n.id.clone();
@@ -248,17 +278,19 @@ impl Sidebar {
         let two = main && row.place.height > 2. * MAIN_PAD + 2. * LINE;
         let head = h_flex()
             .items_start()
-            .gap(px(GAP))
-            .child(div().mt(px((LINE - MARK) / 2.)).child(StatusMark::new(
-                SharedString::from(format!("mark-{id}")),
-                status,
-            )))
+            .gap(sized(GAP))
+            .child(
+                div().mt(sized((LINE - MARK) / 2.)).child(
+                    StatusMark::new(SharedString::from(format!("mark-{id}")), status)
+                        .size(px(MARK * scale)),
+                ),
+            )
             .child(self.title(n, two))
             .when(self.unseen.is_new(&id), |h| {
                 h.child(
                     div()
                         .flex_none()
-                        .text_size(px(META))
+                        .text_size(sized(META))
                         .px_1()
                         .rounded_sm()
                         .border_1()
@@ -280,18 +312,18 @@ impl Sidebar {
                 status.label()
             )))
             .w_full()
-            .h(px(row.place.height))
-            .pl(px(indent(row.depth)))
-            .pr(px(SIDE))
-            .pt(px(if main {
+            .h(sized(row.place.height))
+            .pl(sized(indent(row.depth)))
+            .pr(sized(SIDE))
+            .pt(sized(if main {
                 MAIN_PAD
             } else {
                 (SUBTASK - LINE) / 2.
             }))
             .rounded_md()
             .cursor_pointer()
-            .text_size(px(TITLE))
-            .line_height(px(LINE))
+            .text_size(sized(TITLE))
+            .line_height(sized(LINE))
             .hover(|s| s.bg(Tone::Selected.hsla(cx).opacity(0.5)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 let to = Route::opening(this.store.read(cx).data(), &open_id);
@@ -302,9 +334,9 @@ impl Sidebar {
                 let bar = SharedString::from(format!("bar-{id}"));
                 l.child(
                     div()
-                        .pt(px(BAR_PAD))
-                        .pl(px(MARK + GAP))
-                        .child(progress::segments(bar, steps(d, &id), px(BAR))),
+                        .pt(sized(BAR_PAD))
+                        .pl(sized(MARK + GAP))
+                        .child(progress::segments(bar, steps(d, &id), px(BAR * scale))),
                 )
             });
         let line = self.with_menu(&id, Self::pointed(&id, line, cx), cx);
@@ -313,8 +345,8 @@ impl Sidebar {
                 .absolute()
                 .left_0()
                 .w_full()
-                .top(px(TASKS + row.place.y))
-                .h(px(row.visible))
+                .top(sized(row.place.y))
+                .h(sized(row.visible))
                 .overflow_hidden()
                 .child(line)
                 .into_any_element(),
@@ -350,7 +382,7 @@ impl Sidebar {
                 .test_support()
                 .aria_label(SharedString::from(text.clone()))
                 .flex_none()
-                .text_size(px(META))
+                .text_size(sized(META))
                 .text_color(Tone::Muted.hsla(cx))
                 .child(text)
                 .into_any_element()
@@ -372,14 +404,14 @@ impl Sidebar {
             })
             .flex_none()
             .justify_center()
-            .w(px(TRIANGLE))
-            .h(px(LINE))
+            .w(sized(TRIANGLE))
+            .h(sized(LINE))
             .rounded_sm()
             .text_color(Tone::Muted.hsla(cx))
             .hover(|s| s.text_color(Tone::Text.hsla(cx)))
             .child(
                 Icon::new(IconName::ChevronRight)
-                    .size(px(12.))
+                    .size(sized(12.))
                     .rotate(radians(turned * std::f32::consts::FRAC_PI_2)),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -449,7 +481,8 @@ fn indent(depth: usize) -> f32 {
     }
 }
 
-/// How wide `text` is on one line. GPUI remembers what it laid out in the last frame.
+/// How wide `text` is on one line at the normal text size. GPUI remembers
+/// what it laid out in the last frame.
 fn measure(text: &str, size: f32, weight: FontWeight, window: &Window) -> f32 {
     let mut font = window.text_style().font();
     font.weight = weight;

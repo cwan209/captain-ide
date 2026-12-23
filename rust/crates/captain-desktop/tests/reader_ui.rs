@@ -9,6 +9,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use captain_desktop::app::nav;
 use captain_desktop::app::routes::Route;
 use captain_desktop::ui::open_path::OpenWith;
 use captain_desktop::ui::tone::Tone;
@@ -25,6 +26,7 @@ fn open(cx: &mut TestAppContext, file: &Path) -> support::TestApp {
 fn reader(file: &Path) -> Route {
     Route::Reader {
         path: file.to_str().unwrap().into(),
+        line: None,
     }
 }
 
@@ -141,4 +143,24 @@ fn links_lead_down_the_page_and_say_what_does_not_open(cx: &mut TestAppContext) 
     click_link(&app, "down", cx);
     assert_eq!(notice(&app, cx), None);
     assert!(shows(&app, "The end", cx));
+}
+
+#[gpui_kit::test]
+fn a_link_opens_another_file_at_its_line_and_back_returns(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = (dir.path().join("a.md"), dir.path().join("b.md"));
+    std::fs::write(&a, "[other](b.md#L402)\n\n[top](b.md)\n").unwrap();
+    let many = "words\n\n".repeat(200);
+    std::fs::write(&b, format!("first\n\n{many}deep words\n\n{many}")).unwrap();
+    let app = open(cx, &a);
+    click_link(&app, "other", cx);
+    let path = b.to_str().unwrap().to_owned();
+    let line = Some(402);
+    assert_eq!(app.route(cx), Route::Reader { path, line });
+    assert!(shows(&app, "deep words", cx));
+    assert!(!shows(&app, "first", cx));
+
+    app.window(cx, |w, cx| w.press(nav::KEYS[1], cx));
+    assert_eq!(app.route(cx), reader(&a));
+    assert!(shows(&app, "other", cx));
 }

@@ -7,7 +7,7 @@ use std::time::SystemTime;
 
 /// Longer files are for the editor: the Markdown parser takes four times as long for twice the
 /// text, 0.5 to 3 seconds at this size (12/22).
-const MOST: u64 = 256 * 1024;
+pub const MOST: u64 = 256 * 1024;
 /// A picture in a file; larger ones are not worth the memory.
 const MOST_PICTURE: u64 = 20 * 1024 * 1024;
 

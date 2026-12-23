@@ -404,21 +404,17 @@ pub fn paint(prep: &Prepared, bounds: Bounds<Pixels>, window: &mut Window, cx: &
                 len: tag.len(),
                 font: font(FAMILY),
                 color: hsla(frame.background),
-                background_color: Some(hsla(prep.shared.borrow().palette.foreground)),
+                background_color: None,
                 underline: None,
                 strikethrough: None,
             }],
             None,
         );
-        let x = origin.x + bounds.size.width - line.width;
-        let _ = line.paint(
-            point(x, origin.y),
-            cell.height,
-            TextAlign::Left,
-            None,
-            window,
-            cx,
-        );
+        let at = point(origin.x + bounds.size.width - line.width, origin.y);
+        // `paint` draws the glyphs only: without a ground of its own the tag was dark on dark.
+        let ground = hsla(prep.shared.borrow().palette.foreground);
+        window.paint_quad(fill(Bounds::new(at, size(line.width, cell.height)), ground));
+        let _ = line.paint(at, cell.height, TextAlign::Left, None, window, cx);
     }
     let mut sh = prep.shared.borrow_mut();
     sh.perf.paint.push(prep.started.elapsed());

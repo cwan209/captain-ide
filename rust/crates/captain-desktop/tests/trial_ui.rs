@@ -7,6 +7,7 @@ use captain_desktop::store::{
     Store,
     model::{Ask, Data},
 };
+use captain_desktop::views::asks::held;
 use captain_desktop::views::trial::page::TrialPage;
 use gpui_kit::{
     AppContext as _, Context, Entity, TestAppContext, WindowHandle, base::Root, px, size,
@@ -346,6 +347,10 @@ fn a_running_version_ticks_and_offers_no_choice(cx: &mut TestAppContext) {
         assert!(window.find("answer-1").visible());
     })
     .unwrap();
+    // The button points at that very question.
+    click(handle, "answer-1", cx);
+    let wanted = cx.update(|cx| held::answers(cx).read(cx).wanted.clone());
+    assert_eq!(wanted, "a_1");
 }
 
 /// Mac mini 12/23: a stopped eval's version with no changes became the task's work.

@@ -101,6 +101,7 @@ fn a_file_is_read_in_place_and_a_missing_one_says_so(cx: &mut TestAppContext) {
 fn a_relative_path_opens_in_the_folder_its_task_works_in(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("docs")).unwrap();
+    std::fs::write(dir.path().join("docs/run.log"), "x").unwrap();
     std::fs::write(dir.path().join("docs/report.md"), "x").unwrap();
     let opened = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let app = support::open(cx, support::sample());
@@ -114,6 +115,7 @@ fn a_relative_path_opens_in_the_folder_its_task_works_in(cx: &mut TestAppContext
             s.answer_with(move |method, p| {
                 Ok(match method {
                     "artifact.list" => json!({"items": [
+                        art(3, "t_b", "report", "docs/run.log", "日志"),
                         art(2, "t_b", "report", "docs/report.md", "报告"),
                         art(1, "t_b", "report", "docs/gone.md", "没了"),
                     ]}),
@@ -134,11 +136,21 @@ fn a_relative_path_opens_in_the_folder_its_task_works_in(cx: &mut TestAppContext
         w.click("output-open", cx);
     });
     cx.run_until_parked();
-    assert_eq!(*opened.lock().unwrap(), [dir.path().join("docs/report.md")]);
+    assert_eq!(*opened.lock().unwrap(), [dir.path().join("docs/run.log")]);
+    // A Markdown file opens as a page of its own, not in the editor.
     app.window(cx, |w, cx| {
         assert!(w.try_find("output-not-opened").is_none());
         w.click(("output-row", 1usize), cx);
     });
+    cx.run_until_parked();
+    app.window(cx, |w, cx| w.click("output-open", cx));
+    cx.run_until_parked();
+    let path = dir.path().join("docs/report.md");
+    let path = path.to_str().unwrap().to_owned();
+    assert_eq!(app.route(cx), Route::Reader { path, line: None });
+    assert_eq!(opened.lock().unwrap().len(), 1);
+    app.go(cx, Route::Artifacts);
+    app.window(cx, |w, cx| w.click(("output-row", 2usize), cx));
     cx.run_until_parked();
     app.window(cx, |w, cx| {
         assert_eq!(w.find("output-note").label(), Some("文件已经不在了。"));
@@ -149,7 +161,7 @@ fn a_relative_path_opens_in_the_folder_its_task_works_in(cx: &mut TestAppContext
         let said = w.find("output-not-opened").label().map(str::to_owned);
         assert_eq!(said.as_deref(), Some("找不到文件 docs/gone.md"));
     });
-    // It was about that click: gone when the person comes back.
+    // The notice was about that click: gone when the person comes back.
     app.go(cx, Route::Home);
     app.go(cx, Route::Artifacts);
     app.window(cx, |w, _| {

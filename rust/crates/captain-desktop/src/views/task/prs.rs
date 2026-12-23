@@ -12,6 +12,8 @@ use crate::store::model::{ago, unix_seconds};
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
+mod unread;
+
 /// More open PRs than this fold away, so the strip leaves the page its room.
 const AT_ONCE: usize = 3;
 
@@ -32,6 +34,7 @@ pub struct Pr {
     pub status: Option<PrStatus>,
     pub polled_at: Option<String>,
     pub source_state: Option<String>,
+    pub source_error: Option<String>,
     pub doing: Doing,
 }
 
@@ -80,6 +83,14 @@ fn only_merge_left(s: &PrStatus) -> bool {
         && s.mergeable == "MERGEABLE"
 }
 
+/// How the strip's own look at GitHub goes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Look {
+    pub busy: bool,
+    /// Why it brought nothing, for a PR `task.prs` has no reason about.
+    pub failed: Option<String>,
+}
+
 /// What a row's button does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Act {
@@ -102,11 +113,13 @@ pub struct Row {
     pub place: String,
     pub facts: Vec<Words>,
     pub doing: Option<Words>,
-    /// An agent is at it right now.
+    /// Why GitHub could not be read and what to do; as long as it needs to be.
+    pub note: Option<Words>,
+    /// An agent is at it, or it is being read, right now.
     pub busy: bool,
     pub act: Act,
-    /// No source has read it yet: its URL, for 刷新状态.
-    pub unread: Option<String>,
+    /// It has no state, or an old one, and 刷新状态 could read it.
+    pub refresh: bool,
 }
 
 impl Row {
@@ -123,7 +136,7 @@ impl Row {
         [self.state.0.as_str(), &self.title, &self.place]
             .into_iter()
             .chain(facts)
-            .chain(self.doing.iter().map(|(t, _)| t.as_str()))
+            .chain(self.doing.iter().chain(&self.note).map(|(t, _)| t.as_str()))
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
             .join(" · ")
@@ -211,8 +224,8 @@ fn doing(p: &Pr, now_s: i64) -> Option<Words> {
             return Some(if failing {
                 (
                     tf!(
-                        "读不到 GitHub，这是{ago}的状态",
-                        "cannot reach GitHub; as of {ago}"
+                        "没读到最新的，这是 {ago}的状态",
+                        "not up to date, as of {ago}"
                     ),
                     Tone::Caution,
                 )
@@ -228,13 +241,55 @@ fn doing(p: &Pr, now_s: i64) -> Option<Words> {
     Some((text.to_owned(), tone))
 }
 
-fn row(p: &Pr, page: &str, title: &dyn Fn(&str) -> Option<String>, now_s: i64) -> Row {
+/// The state and the note of a PR nobody has read yet.
+fn unread_words(p: &Pr, look: &Look) -> (Words, Option<Words>) {
+    let why = if p.key.is_none() {
+        Some(
+            t!(
+                "Captain 只能读 github.com 上的 PR。",
+                "Captain only reads PRs on github.com."
+            )
+            .to_owned(),
+        )
+    } else if look.busy {
+        None
+    } else {
+        p.source_error
+            .as_ref()
+            .or(look.failed.as_ref())
+            .map(|e| unread::explain(e))
+    };
+    match why {
+        Some(why) => (
+            (t!("读不到", "Can't read").to_owned(), Tone::Caution),
+            Some((why, Tone::Caution)),
+        ),
+        None if look.busy => ((t!("读取中", "Reading").to_owned(), Tone::Muted), None),
+        None => (
+            (t!("没读到", "Not read").to_owned(), Tone::Muted),
+            Some((
+                t!(
+                    "还没从 GitHub 读到状态，点「刷新状态」再读一次。",
+                    "GitHub has not answered about it yet. Refresh to try again."
+                )
+                .to_owned(),
+                Tone::Muted,
+            )),
+        ),
+    }
+}
+
+fn row(p: &Pr, page: &str, title: &dyn Fn(&str) -> Option<String>, look: &Look, now_s: i64) -> Row {
     let (repo, number) = p
         .key
         .as_deref()
         .and_then(|k| k.rsplit_once('#'))
         .unwrap_or_default();
-    let name = p.title.clone().unwrap_or_default();
+    // Until GitHub gives its title, its task's says more than a bare number.
+    let own = p.title.clone().filter(|t| !t.is_empty());
+    let borrowed = own.is_none().then(|| title(&p.task_id)).flatten();
+    let page = if borrowed.is_some() { &p.task_id } else { page };
+    let name = own.or(borrowed).unwrap_or_default();
     let name = match (number.is_empty(), name.is_empty()) {
         (false, _) => format!("#{number} {name}").trim_end().to_owned(),
         (true, false) => name,
@@ -257,27 +312,29 @@ fn row(p: &Pr, page: &str, title: &dyn Fn(&str) -> Option<String>, now_s: i64) -
             };
             ((word, Tone::Text), rank)
         }
-        None => ((t!("未知", "Unknown"), Tone::Muted), QUIET),
+        None => (("", Tone::Muted), QUIET),
     };
     let open = p.status.as_ref().filter(|_| rank < ENDED);
     let unread = p.status.is_none();
+    let (state, note) = if unread {
+        unread_words(p, look)
+    } else {
+        let failing = p.source_state.as_deref().is_some_and(|s| s != "ok");
+        let why = p.source_error.as_ref().filter(|_| failing && rank < ENDED);
+        let note = why.map(|e| (unread::explain(e), Tone::Caution));
+        ((state.0.to_owned(), state.1), note)
+    };
     Row {
         rank,
-        state: (state.0.to_owned(), state.1),
+        state,
         title: name,
         place: place(repo, &p.task_id, page, title),
-        facts: match open {
-            Some(s) => facts(s, yours),
-            None if unread => vec![(
-                t!("还没从 GitHub 读到状态", "Not read from GitHub yet").to_owned(),
-                Tone::Muted,
-            )],
-            None => Vec::new(),
-        },
+        facts: open.map_or_else(Vec::new, |s| facts(s, yours)),
         doing: open.and_then(|_| doing(p, now_s)),
-        busy: open.is_some() && p.doing.state == "working",
+        busy: (open.is_some() && p.doing.state == "working") || (unread && look.busy),
         act: Act::Open(p.url.clone()),
-        unread: (unread && p.key.is_some()).then(|| p.url.clone()),
+        refresh: p.key.is_some() && (unread || note.is_some()),
+        note,
     }
 }
 
@@ -298,25 +355,32 @@ fn failed_row(f: &Failed, page: &str, title: &dyn Fn(&str) -> Option<String>) ->
         place: String::new(),
         facts: vec![(tf!("{what}：{why}", "{what}: {why}"), Tone::NeedsYou)],
         doing: Some((t!("等你处理", "waiting for you").to_owned(), Tone::NeedsYou)),
+        note: None,
         busy: false,
         act: Act::Handle(if f.task_id.is_empty() {
             page.to_owned()
         } else {
             f.task_id.clone()
         }),
-        unread: None,
+        refresh: false,
     }
 }
 
 /// The rows for the page of `page`: what waits on the person, then what an agent is on, then the
 /// rest; those that ended last. `title` names a task.
 #[must_use]
-pub fn rows(prs: &Prs, page: &str, title: &dyn Fn(&str) -> Option<String>, now_s: i64) -> Vec<Row> {
+pub fn rows(
+    prs: &Prs,
+    page: &str,
+    title: &dyn Fn(&str) -> Option<String>,
+    look: &Look,
+    now_s: i64,
+) -> Vec<Row> {
     let mut rows: Vec<Row> = prs
         .failed
         .iter()
         .map(|f| failed_row(f, page, title))
-        .chain(prs.items.iter().map(|p| row(p, page, title, now_s)))
+        .chain(prs.items.iter().map(|p| row(p, page, title, look, now_s)))
         .collect();
     rows.sort_by_key(|r| r.rank);
     rows

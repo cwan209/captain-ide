@@ -9,8 +9,8 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Entity, FontWeight, Pixels, ScrollHandle, SharedString, Size, Subscription,
-    TestSupportExt as _, Window, canvas, div, px, size,
+    App, Entity, FontWeight, Pixels, Rems, ScrollHandle, SharedString, Size, Subscription,
+    TestSupportExt as _, Window, canvas, div, px, rems, size,
 };
 use std::collections::HashMap;
 
@@ -33,10 +33,24 @@ mod tasks;
 const NOTICE_FOR: std::time::Duration = std::time::Duration::from_secs(6);
 /// The app's bundled icons have none.
 const HOUSE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linejoin="round"><path d="M3 10.8 12 3l9 7.8V21h-6v-6H9v6H3z"/></svg>"##;
-/// What scrolls, from its top: Home, the 任务 heading, then the tasks.
+/// From the top: Home and the 任务 heading, which stay, then the tasks, which scroll.
+/// Every length here is what it is at the normal text size; [`sized`] makes it follow the size the
+/// person chose, so that a row still holds its text.
 const HOME: f32 = 36.;
 const HEADING: f32 = 42.;
 const TASKS: f32 = HOME + HEADING;
+
+/// The normal rem size.
+const REM: f32 = 16.;
+
+fn sized(length: f32) -> Rems {
+    rems(length / REM)
+}
+
+/// How many times larger than normal the text is.
+fn text_scale(window: &Window) -> f32 {
+    f32::from(window.rem_size()) / REM
+}
 
 #[allow(missing_debug_implementations)] // holds entities
 pub struct Sidebar {
@@ -53,11 +67,14 @@ pub struct Sidebar {
     /// The row right-clicked last: its name would cover the menu's first entries.
     pressed: Option<String>,
     scroll: ScrollHandle,
-    /// The room the scrolled part has, as last laid out.
+    /// The room the task list has, as last laid out.
     room: Size<Pixels>,
     /// How far each tree on screen is open, 0 to 1, as last drawn.
     shares: HashMap<String, f32>,
     pill: Pill,
+    /// The task of the page, and whether its row still has to be scrolled into view.
+    on: Option<String>,
+    reveal: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -84,6 +101,7 @@ impl Sidebar {
                 cx.notify();
             }),
         ];
+        crate::app::task_keys::follow(cx.entity().downgrade(), cx);
         let mut unseen = Unseen::default();
         unseen.update(store.read(cx).data());
         Self {
@@ -100,6 +118,8 @@ impl Sidebar {
             room: size(px(crate::app::sidebar_width::DEFAULT - 16.), px(600.)),
             shares: HashMap::new(),
             pill: Pill::default(),
+            on: None,
+            reveal: false,
             _subs: subs,
         }
     }
@@ -153,9 +173,25 @@ impl Sidebar {
         let d = store.data();
         if d.node(id).is_some() {
             self.rows.go(d, id);
+            if self.on.as_deref() != Some(id) {
+                self.on = Some(id.to_owned());
+                self.reveal = true;
+            }
             let root = d.root_of(id).to_owned();
             self.unseen.seen(&root);
         }
+    }
+
+    /// Where the task in the next row opens, or in the one over it. From a page that is no task's,
+    /// back to the task the person was on.
+    #[must_use]
+    pub fn beside(&self, down: bool, cx: &App) -> Option<Route> {
+        let d = self.store.read(cx).data();
+        let to = match self.nav.read(cx).current() {
+            Route::Task { id, .. } => self.rows.beside(d, id, down)?,
+            _ => self.rows.selected(d)?,
+        };
+        Some(Route::opening(d, &to.id))
     }
 
     /// The row over the tasks. The pill marks it on its page.
@@ -165,25 +201,25 @@ impl Sidebar {
             .id("sidebar-home")
             .test_support()
             .aria_label(label)
-            .h(px(HOME))
-            .px(px(10.))
-            .gap(px(9.))
+            .h(sized(HOME))
+            .px(sized(10.))
+            .gap(sized(9.))
             .rounded_md()
             .cursor_pointer()
-            .text_size(px(14.))
+            .text_size(sized(14.))
             .font_weight(FontWeight::MEDIUM)
             .hover(|s| s.bg(Tone::Selected.hsla(cx).opacity(0.5)))
             .on_click(|_, _, cx| nav::go(Route::Home, cx))
-            .child(Icon::default().data(HOUSE).size(px(14.)))
+            .child(Icon::default().data(HOUSE).size(sized(14.)))
             .child(label)
     }
 
-    fn heading(route: &Route, cx: &App) -> impl IntoElement {
+    fn heading(route: &Route, cx: &App) -> impl IntoElement + use<> {
         h_flex()
-            .h(px(HEADING))
+            .h(sized(HEADING))
             .pt_3()
-            .pl(px(10.))
-            .pr(px(2.))
+            .pl(sized(10.))
+            .pr(sized(2.))
             .text_xs()
             .text_color(Tone::Muted.hsla(cx))
             .child(div().flex_1().child(t!("任务", "Tasks")))
@@ -215,10 +251,10 @@ impl Sidebar {
                 .flex_grow(1.)
                 .flex_shrink_0()
                 .justify_center()
-                .h(px(34.))
-                .px(px(5.))
+                .h(sized(34.))
+                .px(sized(5.))
                 .rounded_md()
-                .text_size(px(13.))
+                .text_size(sized(13.))
                 .cursor_pointer()
                 .hover(|s| s.bg(Tone::Selected.hsla(cx).opacity(0.5)))
                 .when(chosen, |r| {
@@ -260,7 +296,7 @@ impl Sidebar {
             ))
     }
 
-    /// Takes the room of the scrolled part each time it is laid out, and draws again when it
+    /// Takes the room of the task list each time it is laid out, and draws again when it
     /// changed: how many lines a title needs and which rows are in view depend on it.
     fn measured(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let (this, before) = (cx.entity().downgrade(), self.room);
@@ -303,22 +339,33 @@ impl Render for Sidebar {
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .child(self.measured(cx))
+                    .overflow_hidden()
+                    // Not in the list: it also slides between Home and a task.
+                    .children(pill)
+                    .child(Self::home(cx))
+                    .child(Self::heading(&route, cx))
                     .child(
+                        // By the same length as the pill, or the two round to different pixels.
                         div()
-                            .id("sidebar-scroll")
-                            .size_full()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
+                            .absolute()
+                            .top(sized(TASKS))
+                            .bottom_0()
+                            .left_0()
+                            .w_full()
+                            .child(self.measured(cx))
                             .child(
                                 div()
-                                    .relative()
-                                    .w_full()
-                                    .h(px(TASKS + tasks.height))
-                                    .children(pill)
-                                    .child(Self::home(cx))
-                                    .child(Self::heading(&route, cx))
-                                    .children(tasks.rows),
+                                    .id("sidebar-scroll")
+                                    .size_full()
+                                    .overflow_y_scroll()
+                                    .track_scroll(&self.scroll)
+                                    .child(
+                                        div()
+                                            .relative()
+                                            .w_full()
+                                            .h(sized(tasks.height))
+                                            .children(tasks.rows),
+                                    ),
                             ),
                     ),
             )

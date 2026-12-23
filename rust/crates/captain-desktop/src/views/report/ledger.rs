@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::fmt::{count, dur, money, pct, tokens};
+use super::fmt::{count, dur, epoch_ms, money, pct, tokens};
 use super::model::{Kind, Report, Run, Segment, Task, Totals, local_label, role_name};
 use crate::{t, tf};
 
@@ -401,19 +401,51 @@ pub struct Step {
     pub code: bool,
 }
 
-/// The run's `n` longest working stretches, longest first; idle and waits are not steps.
+/// The run's `n` longest working stretches, longest first; idle and waits are not steps, and a tool
+/// that asked the person took only the time around the wait.
 #[must_use]
 pub fn slowest(x: &Run, n: usize) -> Vec<Step> {
-    let mut steps: Vec<&Segment> = x
+    let waits = waits(x);
+    let mut steps: Vec<(u64, &Segment)> = x
         .segments
         .iter()
         .filter(|s| !matches!(s.kind.as_str(), "idle" | "wait_person"))
+        .map(|s| (s.ms.saturating_sub(waited_ms(s, &waits)), s))
         .collect();
-    steps.sort_by_key(|a| std::cmp::Reverse(a.ms));
-    steps.into_iter().take(n).map(step).collect()
+    steps.sort_by_key(|(ms, _)| std::cmp::Reverse(*ms));
+    let longest = steps.into_iter().take(n);
+    longest.map(|(ms, s)| step(s, ms)).collect()
 }
 
-fn step(s: &Segment) -> Step {
+/// When the run waited for the person, each instant once.
+fn waits(x: &Run) -> Vec<(i64, i64)> {
+    let mut all: Vec<_> = x
+        .segments
+        .iter()
+        .filter(|s| s.kind == "wait_person")
+        .filter_map(|s| Some((epoch_ms(&s.start)?, epoch_ms(&s.end)?)))
+        .collect();
+    all.sort_unstable();
+    let mut until = i64::MIN;
+    for w in &mut all {
+        w.0 = w.0.max(until);
+        until = until.max(w.1);
+    }
+    all
+}
+
+/// How much of a step was such a wait.
+fn waited_ms(s: &Segment, waits: &[(i64, i64)]) -> u64 {
+    let (Some(a), Some(b)) = (epoch_ms(&s.start), epoch_ms(&s.end)) else {
+        return 0;
+    };
+    waits
+        .iter()
+        .map(|w| u64::try_from(b.min(w.1) - a.max(w.0)).unwrap_or(0))
+        .sum()
+}
+
+fn step(s: &Segment, ms: u64) -> Step {
     let kind = Kind::parse(&s.kind);
     let mut label = local_label(&s.label);
     if let Some(tool) = &s.tool
@@ -424,7 +456,7 @@ fn step(s: &Segment) -> Step {
     Step {
         kind,
         label,
-        ms: s.ms,
+        ms,
         cost: s.cost_usd.map_or_else(|| "—".into(), |c| money(c, false)),
         failed: s.ok == Some(false),
         code: kind == Some(Kind::Tool),
