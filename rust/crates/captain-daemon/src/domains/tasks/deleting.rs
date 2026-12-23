@@ -11,6 +11,7 @@ use super::{Tasks, live_runs_hint};
 use crate::domain::Call;
 use crate::domains::cleanup;
 use crate::domains::git::{StillShips, Worktrees, branch_target};
+use crate::domains::subscriptions::task_prs::task_prs;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -49,6 +50,7 @@ impl Tasks {
         let dir = self.worktrees.plain_path_of(&p.id)?;
         let title = self.store.query(|c| c.task_get(&p.id))?.task.task.title;
         let still_ships = self.worktrees.still_ships(&p.id).await?;
+        let open_prs = self.open_prs(&p.id)?;
         // A tree without a repository keeps its work only in its directory (§15.2): files there
         // count like uncommitted work.
         if let Some(plain) = state
@@ -139,11 +141,22 @@ impl Tasks {
             } else {
                 state.unmerged
             },
-            open_prs: Vec::new(),
+            open_prs,
             repo,
             dir,
             still_ships,
         })
+    }
+
+    /// The PRs of a task's subtree that stay open on GitHub, where nothing here points to them any
+    /// more. As last read: one nobody has looked at yet is not among them.
+    fn open_prs(&self, id: &str) -> Result<Vec<String>, CaptainError> {
+        let prs = self.store.query(|c| task_prs(c, id, &|_| None))?;
+        let open = prs
+            .items
+            .into_iter()
+            .filter(|pr| pr.status.as_ref().is_some_and(|s| s.state == "OPEN"));
+        Ok(open.map(|pr| pr.url).collect())
     }
 
     /// Every trial variant's (worktree path, branch) in a task's subtree. Trials are few, so a

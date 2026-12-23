@@ -58,6 +58,44 @@ pub fn fetch(task: &str) -> Call {
     Call::new("task.prs", json!({"id": task}), "")
 }
 
+/// The task whose PRs nobody looks after once `call` went through: it is archived, deleted or
+/// cancelled, and Captain closes no PR on GitHub.
+#[must_use]
+pub fn left_open_by(call: &Call) -> Option<String> {
+    let gone = match call.method {
+        "task.archive" | "task.delete" => true,
+        "task.update" => {
+            call.params.pointer("/patch/intent").and_then(Value::as_str) == Some("cancelled")
+        }
+        _ => false,
+    };
+    let id = call.params.get("id").and_then(Value::as_str)?;
+    gone.then(|| id.to_owned())
+}
+
+/// What to add to the notice about the open ones among `task.prs`; empty without any.
+#[must_use]
+pub fn still_open(result: &Value) -> String {
+    let open: Vec<String> = read(result)
+        .items
+        .into_iter()
+        .filter(|p| p.status.as_ref().is_some_and(|s| s.state == "OPEN"))
+        .map(|p| p.key.unwrap_or(p.url))
+        .collect();
+    match open.as_slice() {
+        [] => String::new(),
+        [one] => tf!(
+            "。它的 PR {one} 在 GitHub 上还开着",
+            ". Its PR {one} is still open on GitHub"
+        ),
+        [first, ..] => tf!(
+            "。它有 {} 个 PR 在 GitHub 上还开着（{first} 等）",
+            ". {} of its PRs are still open on GitHub ({first} and others)",
+            open.len()
+        ),
+    }
+}
+
 /// An unreadable answer is no PRs.
 #[must_use]
 pub fn read(result: &Value) -> Prs {

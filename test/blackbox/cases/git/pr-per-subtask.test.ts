@@ -138,6 +138,12 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
       (await notes(w, c.id)).some((x) => x.includes('The PR below was merged')),
     );
     expect(await cancelling(a)).toBeUndefined();
+    // Deleting leaves an open PR on GitHub, and nothing here points to it then: said before.
+    const leaves = async (t: Task) =>
+      (await w.capJson<{ openPrs: string[] }>`task delete ${t.id} --dry-run`).openPrs;
+    expect(await leaves(a)).toEqual([]);
+    expect(await leaves(b)).toEqual([expect.stringMatching(new RegExp(`/pull/${n(b)}$`))]);
+    expect(await leaves(root)).toHaveLength(2);
     const edits = (w.github?.calls() ?? []).filter((x) => x[2] === 'PATCH');
     expect(edits).toHaveLength(1);
     expect(edits[0]?.[3]).toBe(`repos/acme/app/pulls/${n(c)}`);
