@@ -5,13 +5,14 @@
 //! refetched when the store sees task events.
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use captain_client::CallOptions;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, App, ClickEvent, Context, FontWeight, SharedString, Subscription, TestSupportExt as _,
-    WeakEntity, Window, div, px,
+    AnyView, App, ClickEvent, Context, FontWeight, SharedString, Subscription, Task,
+    TestSupportExt as _, WeakEntity, Window, div, px,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -38,7 +39,26 @@ pub struct ArchivePage {
     /// The last question asked, still drawn while it folds away.
     asked: Option<(String, String)>,
     loaded: bool,
+    reading: Reading,
+    rows: usize,
     _follow: Subscription,
+}
+
+/// Rows drawn at first, and with each press on "more". Every row is laid out for each frame.
+const ROWS: usize = 100;
+/// Between two reads that nobody asked for. With a year of archived tasks one takes the daemon
+/// up to half a second, and working agents change something all the time.
+const REST: Duration = Duration::from_secs(3);
+
+/// One read at a time.
+#[derive(Default)]
+struct Reading {
+    on_its_way: bool,
+    /// Something changed since the last one was asked for.
+    stale: bool,
+    /// The person changed something while one was on its way: the next one follows at once.
+    at_once: bool,
+    rest: Option<Task<()>>,
 }
 
 impl std::fmt::Debug for ArchivePage {
@@ -62,15 +82,21 @@ impl ArchivePage {
             if store.read(cx).data().connected {
                 p.state.notice.take_if(|text| was_offline(text));
             }
-            Self::load(cx);
+            p.reading.stale = true;
+            if p.reading.rest.is_none() && !p.reading.on_its_way {
+                p.load(cx);
+            }
         });
-        Self::load(cx);
-        Self {
+        let mut page = Self {
             state: Archive::default(),
             asked: None,
             loaded: false,
+            reading: Reading::default(),
+            rows: ROWS,
             _follow: follow,
-        }
+        };
+        page.load(cx);
+        page
     }
 
     #[must_use]
@@ -78,7 +104,13 @@ impl ArchivePage {
         &self.state
     }
 
-    fn load(cx: &mut Context<Self>) {
+    fn load(&mut self, cx: &mut Context<Self>) {
+        if self.reading.on_its_way {
+            self.reading.at_once = true;
+            return;
+        }
+        self.reading.stale = false;
+        self.reading.on_its_way = true;
         let params = json!({"depth": 32, "includeArchived": true, "maxText": 0});
         let task = nav::store(cx)
             .read(cx)
@@ -87,16 +119,33 @@ impl ArchivePage {
             let res = task.await;
             let _ = this.update(cx, |p, cx| {
                 p.loaded = true;
+                p.reading.on_its_way = false;
+                p.reading.rest = Some(Self::rest(cx));
                 match res {
                     Ok(v) => p.state.set(entries(&parse(&v))),
                     Err(e) => {
                         p.state.notice = Some(failed(t!("读归档", "Loading archive"), &e));
                     }
                 }
+                if std::mem::take(&mut p.reading.at_once) {
+                    p.load(cx);
+                }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    fn rest(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(REST).await;
+            let _ = this.update(cx, |p, cx| {
+                p.reading.rest = None;
+                if p.reading.stale {
+                    p.load(cx);
+                }
+            });
+        })
     }
 
     fn act(&mut self, act: Act, window: &Window, cx: &mut Context<Self>) {
@@ -172,7 +221,7 @@ impl ArchivePage {
                     (_, Err(e)) => p.state.notice = Some(failed(t!("删除", "Delete"), &e)),
                 }
                 if reload {
-                    Self::load(cx);
+                    p.load(cx);
                 }
                 cx.notify();
             });
@@ -343,7 +392,7 @@ fn parse(v: &Value) -> Vec<Node> {
 impl Render for ArchivePage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = jiff::Timestamp::now().as_second();
-        let list: Vec<_> = (0..self.state.entries.len())
+        let list: Vec<_> = (0..self.state.entries.len().min(self.rows))
             .map(|i| self.entry(i, now, window, cx).into_any_element())
             .collect();
         let empty = (self.loaded && list.is_empty()).then(|| {
@@ -352,6 +401,16 @@ impl Render for ArchivePage {
                 .text_center()
                 .text_color(Tone::Muted.hsla(cx))
                 .child(t!("没有归档的任务", "No archived tasks"))
+        });
+        let left = self.state.entries.len() - list.len();
+        let more = (left > 0).then(|| {
+            let text = tf!("再显示一些（还有 {left} 个）", "Show more ({left} left)");
+            let more =
+                parts::secondary("archive-more", text, cx).on_click(cx.listener(|p, _, _, cx| {
+                    p.rows += ROWS;
+                    cx.notify();
+                }));
+            h_flex().py_4().justify_center().child(more)
         });
         let notice = self.state.notice.clone().map(|text| {
             parts::closable(
@@ -391,7 +450,8 @@ impl Render for ArchivePage {
                     )
                     .children(notice.map(|n| div().pb_3().child(n)))
                     .children(empty)
-                    .children(list),
+                    .children(list)
+                    .children(more),
             )
     }
 }
