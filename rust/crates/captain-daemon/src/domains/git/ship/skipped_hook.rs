@@ -6,6 +6,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use super::ShipTrees;
+use super::lfs::is_lfs_hook;
 use crate::domains::git::cmd::git;
 
 const HOOK: &str = "pre-push";
@@ -41,8 +42,9 @@ fn has_hook(dir: &Path) -> bool {
     if dir.ends_with(".husky/_") {
         return dir.with_file_name(HOOK).is_file();
     }
-    std::fs::metadata(dir.join(HOOK))
-        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    let file = dir.join(HOOK);
+    std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        && !std::fs::read_to_string(&file).is_ok_and(|text| is_lfs_hook(&text))
 }
 
 impl ShipTrees {
