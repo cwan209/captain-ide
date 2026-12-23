@@ -293,3 +293,29 @@ fn the_tree_follows_the_text_size(cx: &mut TestAppContext) {
     let back = place(&app, cx, "node-t_why").size.width / normal.size.width;
     assert!((back - 1.).abs() < 0.02, "{back}");
 }
+
+#[gpui_kit::test]
+fn the_main_task_says_that_a_subtask_waits_for_the_person(cx: &mut TestAppContext) {
+    let app = open(cx, 1280., "t_root");
+    let said = |app: &TestApp, cx: &mut TestAppContext| {
+        app.window(cx, |w, _| {
+            w.find("node-t_root").label().unwrap_or_default().to_owned()
+        })
+    };
+    assert_eq!(said(&app, cx), "修好登录 等你处理");
+}
+
+#[gpui_kit::test]
+fn the_buttons_cover_no_card_in_a_small_window_with_large_text(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let mut data = nested();
+    let more = ["t_1", "t_2", "t_3", "t_4", "t_5"].map(|id| node(id, Some("t_root"), id, "todo"));
+    data.nodes.extend(more);
+    let app = support::open_wide(cx, data, 900.);
+    app.go(cx, at("t_root"));
+    cx.update(|cx| text_size::install(text_size::path(home.path()), cx));
+    cx.update(|cx| text_size::set(140, cx));
+    settle(&app, cx);
+    let (fit, main) = (place(&app, cx, "tree-fit"), place(&app, cx, "node-t_root"));
+    assert!(fit.bottom() < main.top(), "{fit:?} {main:?}");
+}
