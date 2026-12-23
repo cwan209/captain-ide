@@ -23,6 +23,10 @@ use crate::ui::tone::Tone;
 
 /// How long 撤销 stays for something already done, and how long plain words stay.
 pub const SHOW: Duration = Duration::from_secs(4);
+/// How long a failure stays, counted while the person has the app in front.
+const FAILED: Duration = Duration::from_secs(30);
+/// Above Captain's box and its image button, which a failure covered (real Claude, 12/23).
+const BOTTOM: f32 = 92. / 16.;
 const RISE: Duration = Duration::from_millis(220);
 
 type Undo = Box<dyn FnOnce(&mut App)>;
@@ -127,14 +131,35 @@ pub fn say(text: impl Into<SharedString>, cx: &mut App) {
     .detach();
 }
 
-/// What went wrong. It stays until the person closes it or the next words come.
+/// What went wrong. It stays until the person closes it, the next words come, or it stood there for
+/// [`FAILED`].
 pub fn failed(text: impl Into<SharedString>, cx: &mut App) {
     failed_until(text, cx);
 }
 
 /// [`failed`], with what [`over`] takes once it has worked after all.
 pub fn failed_until(text: impl Into<SharedString>, cx: &mut App) -> usize {
-    put_words(text.into(), true, cx)
+    let turn = put_words(text.into(), true, cx);
+    cx.spawn(async move |cx| {
+        let tick = Duration::from_secs(1);
+        let mut seen = Duration::ZERO;
+        while seen < FAILED {
+            cx.background_executor().timer(tick).await;
+            let (shown, front) = cx.update(|cx| {
+                let shown = strip(cx).read(cx).words.as_ref().map(|w| w.turn);
+                (shown == Some(turn), cx.active_window().is_some())
+            });
+            if !shown {
+                return;
+            }
+            if front {
+                seen += tick;
+            }
+        }
+        cx.update(|cx| over(turn, cx));
+    })
+    .detach();
+    turn
 }
 
 /// The failure `turn` is over: its words go, if they are still the ones shown.
@@ -202,7 +227,16 @@ fn boxed(
                 .pl_4()
                 .pr_3()
                 .py_2()
-                .child(div().flex_1().min_w_0().line_clamp(3).child(text.clone()))
+                .child(
+                    // All of it: cut off, a failure did not say what to do about it.
+                    div()
+                        .id("strip-text")
+                        .flex_1()
+                        .min_w_0()
+                        .max_h(rems(12.))
+                        .overflow_y_scroll()
+                        .child(text.clone()),
+                )
                 .child(side),
         );
     div().w_full().child(what).with_animation(
@@ -245,7 +279,7 @@ impl Render for Strip {
         v_flex()
             .absolute()
             .right(px(24.))
-            .bottom(px(24.))
+            .bottom(rems(BOTTOM))
             .w(rems(360. / 16.))
             .max_w(relative(0.9))
             .gap_2()

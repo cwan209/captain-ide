@@ -267,8 +267,10 @@ pub fn outdent(d: &PlanData, n: &PlanNode) -> Result<Action, String> {
     Ok(move_to(n, grand, next_sibling(d, parent)))
 }
 
-/// Dropping row `moving` on row `target` puts it right above `target`, at `target`'s level.
-pub fn place_before(d: &PlanData, moving: &PlanNode, target: &PlanNode) -> Result<Action, String> {
+/// Dropping row `moving` on row `target` puts it in `target`'s place and level: a row that comes
+/// from above goes below it. Always above, a row dropped on the next one stayed where it was, and
+/// no row could be made the last (12/23).
+pub fn place_at(d: &PlanData, moving: &PlanNode, target: &PlanNode) -> Result<Action, String> {
     let parent = target.parent_id.as_deref().ok_or_else(no_root_move)?;
     if moving.parent_id.is_none() {
         return Err(no_root_move());
@@ -285,7 +287,15 @@ pub fn place_before(d: &PlanData, moving: &PlanNode, target: &PlanNode) -> Resul
         }
         cur = d.node(c).and_then(|n| n.parent_id.as_deref());
     }
-    Ok(move_to(moving, parent, Some(target)))
+    let kids = children(d, parent);
+    let at = |id: &str| kids.iter().position(|k| k.id == id);
+    let below = matches!((at(&moving.id), at(&target.id)), (Some(m), Some(t)) if m < t);
+    let before = if below {
+        next_sibling(d, target)
+    } else {
+        Some(target)
+    };
+    Ok(move_to(moving, parent, before))
 }
 
 fn no_root_move() -> String {

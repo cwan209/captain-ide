@@ -172,9 +172,9 @@ pub fn list_items(v: Value) -> Result<Vec<Item>, CaptainError> {
 }
 
 /// The words of a hit on one line: its marks, code fences and line starts (`#`, `-`, `>`) say
-/// nothing in a list row.
+/// nothing in a list row, and neither do the marks of bold and code.
 fn one_line(snippet: &str) -> String {
-    let words = snippet.replace(['[', ']'], "");
+    let words = snippet.replace(['[', ']'], "").replace("**", "");
     let lines = words
         .lines()
         .map(str::trim)
@@ -188,7 +188,7 @@ fn one_line(snippet: &str) -> String {
             }
         })
         .filter(|l| !l.is_empty());
-    lines.collect::<Vec<_>>().join(" ")
+    lines.collect::<Vec<_>>().join(" ").replace('`', "")
 }
 
 /// Search hits keep the daemon's rank. The daemon wraps each hit in `[` `]` (FTS5 `snippet`);
@@ -330,4 +330,16 @@ pub fn readable_body(body: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// The body under the page's title: agents often open it with the title once more.
+#[must_use]
+pub fn body_under_title(page: &Page) -> String {
+    let body = readable_body(&page.body);
+    let mut rest = body.trim_start().splitn(2, '\n');
+    let first = rest.next().and_then(|l| l.strip_prefix("# "));
+    if first.is_some_and(|l| l.trim() == page.summary.title.trim()) {
+        return rest.next().unwrap_or_default().trim_start().to_owned();
+    }
+    body
 }

@@ -56,8 +56,9 @@ pub fn opened() -> &'static str {
     t!("浏览器已打开", "Browser opened")
 }
 
-/// Whether `notice` is the waiting line, which must not fade before the outcome arrives.
+/// Whether `notice` is a waiting line (they end in `…`), which must not fade before the outcome
+/// arrives: archiving a tree of busy agents outlasted it.
 #[must_use]
 pub fn is_pending(notice: &str) -> bool {
-    notice == opening()
+    notice.ends_with('…')
 }

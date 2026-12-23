@@ -17,6 +17,7 @@ use crate::config::DaemonConfig;
 use crate::domains::git::cmd::git_ok;
 use crate::domains::git::send_back::{SendBack, logged};
 use crate::domains::git::worktrees::{Restacked, branch_of};
+use crate::domains::sources::failing;
 use crate::domains::subscriptions::pr_links::task_of_branch;
 use crate::domains::subscriptions::service::Observed;
 use crate::domains::workspace_config::PullRequestMode;
@@ -293,10 +294,11 @@ impl ShipTrees {
     }
 
     fn ask_about(&self, task: &Task, o: &Observed, more: &str) -> Result<(), CaptainError> {
+        let checks = failing::line(&o.change.data).map_or_else(String::new, |l| format!("\n{l}"));
         self.ask_offering(
             task,
             &format!(
-                "Its PR needs you: {}.{more} Reopen the task and say what to do, or fix the PR yourself.\n{}",
+                "Its PR needs you: {}.{more} Reopen the task and say what to do, or fix the PR yourself.\n{}{checks}",
                 o.change.summary,
                 o.url()
             ),

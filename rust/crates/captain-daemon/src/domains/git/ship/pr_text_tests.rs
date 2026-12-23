@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use captain_core::domains::tasks::AddDepParams;
 use serde_json::json;
 
 use super::landing::tests::Setup;
@@ -77,6 +78,46 @@ async fn the_pr_says_what_changed_not_what_the_worker_was_told() {
     );
     assert!(!text.body.contains("不要复制一份"), "{}", text.body);
     assert!(text.body.contains("逾期从到期日算"), "{}", text.body);
+}
+
+/// Real use, 12/23: three PRs of one tree had the first one's title.
+#[tokio::test]
+async fn a_subtasks_pr_leaves_out_the_one_it_builds_on() {
+    let s = Setup::new();
+    let root = create(&s.st, json!({"title": "root", "prPerSubtask": true}));
+    let sub = |title: &str| create(&s.st, json!({"title": title, "parentId": root.id}));
+    let (a, b) = (sub("a"), sub("b"));
+    let dep = AddDepParams {
+        blocker_id: a.id.clone(),
+        blocked_id: b.id.clone(),
+    };
+    s.st.command_as("user", |c, ctx| c.task_add_dep(ctx, &dep))
+        .unwrap();
+    let commit = |dir: &Path, file: &str, message: &str| {
+        std::fs::write(dir.join(file), "x\n").unwrap();
+        sh_git(dir, &["add", file]);
+        sh_git(dir, &["commit", "-qm", message]);
+    };
+    let wa = s.wt.ensure(&a.id).await.unwrap();
+    commit(Path::new(&wa.path), "a.txt", "feat: queue");
+    let wb = s.wt.ensure(&b.id).await.unwrap();
+    let dir = Path::new(&wb.path);
+    sh_git(dir, &["merge", "-q", &branch_of(&a.id)]);
+    commit(dir, "b.txt", "feat: tell the next in line");
+    // Squashed into main, a's own commit is still in b's branch and not in main.
+    sh_git(&s.ws, &["merge", "-q", "--squash", &branch_of(&a.id)]);
+    sh_git(&s.ws, &["commit", "-qm", "feat: queue (#1)"]);
+    let base = Base {
+        branch: "main".into(),
+        ..Base::default()
+    };
+    let text = s
+        .ship
+        .pr_text(&b, &s.ws, &branch_of(&b.id), &base)
+        .await
+        .unwrap();
+    assert_eq!(text.title, "feat: tell the next in line");
+    assert!(!text.body.contains("queue"), "{}", text.body);
 }
 
 #[test]

@@ -258,12 +258,50 @@ impl Worktrees {
             if base.code != 0 || self.is_ancestor(cwd, sha, "HEAD").await {
                 continue;
             }
-            if self.merge_one(parent_id, cwd, name, sha).await?.is_some() {
+            if !self.merge_default(parent_id, cwd, name, sha).await? {
                 break;
             }
             return self.merge_one(parent_id, cwd, branch, &from).await;
         }
         Ok(failed)
+    }
+
+    /// Merges the default branch, as far as `sha`, into a branch whose own work is in it squashed.
+    /// Once others changed those lines too, the whole does not merge at once: git compares both with
+    /// a time before either (Mac mini 12/23). It does up to the squash, where both sides say the
+    /// same, and from there only the others' changes are left. `false`: it really conflicts.
+    async fn merge_default(
+        &self,
+        parent_id: &str,
+        cwd: &Path,
+        name: &str,
+        sha: &str,
+    ) -> Result<bool, CaptainError> {
+        // Every round ends with more of the default branch merged.
+        while let Some((files, _)) = self.merge_one(parent_id, cwd, name, sha).await? {
+            if files.is_empty() {
+                return Ok(false);
+            }
+            let range = format!("HEAD..{sha}");
+            let mut list = vec!["rev-list", "--first-parent", "-n", "100", &range, "--"];
+            list.extend(files.iter().map(String::as_str));
+            let steps = self.raw(cwd, &list).await.stdout;
+            let mut next = None;
+            for step in steps.lines().filter(|c| *c != sha) {
+                let tried = self.merged_commit(cwd, "HEAD", step, None, name).await?;
+                if tried.is_ok() {
+                    next = Some(step);
+                    break;
+                }
+            }
+            let Some(step) = next else {
+                return Ok(false);
+            };
+            if self.merge_one(parent_id, cwd, name, step).await?.is_some() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// One `git merge --no-ff` of `from`, named `branch` in the message; `None` when it merged, else the conflicting files and git's output

@@ -101,6 +101,7 @@ pub fn reopen(problem: Problem, window: &mut Window, cx: &mut App) {
 fn show(problem: Problem, picture: RgbaImage, window: &mut Window, cx: &mut App) {
     let compose = cx.new(|cx| Compose::new(problem, picture, window, cx));
     let weak = compose.downgrade();
+    let input = compose.read(cx).input.focus_handle(cx);
     shelf::shelf(cx).update(cx, |s, _| s.open = Some(weak));
     window.open_dialog(cx, move |dialog, window, cx| {
         let me = compose.clone();
@@ -118,6 +119,8 @@ fn show(problem: Problem, picture: RgbaImage, window: &mut Window, cx: &mut App)
             })
             .child(compose.clone())
     });
+    // Only now: closing gives the keyboard back to what had it when the box opened.
+    window.focus(&input, cx);
 }
 
 #[allow(missing_debug_implementations)] // view state
@@ -158,7 +161,6 @@ impl Compose {
                 this.save(window, cx);
             }
         });
-        window.focus(&input.read(cx).focus_handle(cx), cx);
         Self {
             small: shrink(&picture, shown, window.scale_factor()),
             picture: Arc::new(picture),

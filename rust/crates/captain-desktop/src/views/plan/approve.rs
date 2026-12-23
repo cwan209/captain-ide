@@ -19,6 +19,19 @@ struct Approving(Option<String>);
 
 impl Global for Approving {}
 
+/// The last refusal in the strip and its plan: approving that plan again takes it away.
+#[derive(Default)]
+struct Refused(Option<(String, usize)>);
+
+impl Global for Refused {}
+
+fn forget_refusal(root: &str, cx: &mut App) {
+    let last = cx.default_global::<Refused>();
+    if let Some((_, turn)) = last.0.take_if(|(of, _)| of == root) {
+        strip::over(turn, cx);
+    }
+}
+
 /// The approval of `root` was answered. Another plan's stays.
 fn settled(root: &str, cx: &mut App) {
     if cx.default_global::<Approving>().0.as_deref() == Some(root) {
@@ -40,6 +53,7 @@ impl PlanPage {
             return;
         }
         let root = self.data.root_id.clone();
+        forget_refusal(&root, cx);
         cx.set_global(Approving(Some(root.clone())));
         let opts = CallOptions::default();
         let reply = self
@@ -52,7 +66,8 @@ impl PlanPage {
                 settled(&root, cx);
                 // Not on the page: the person may be elsewhere by now.
                 if let Err(e) = &r {
-                    strip::failed(refusal(&a, e), cx);
+                    let turn = strip::failed_until(refusal(&a, e), cx);
+                    cx.set_global(Refused(Some((root, turn))));
                 }
                 let _ = page.update(cx, PlanPage::reread);
             });

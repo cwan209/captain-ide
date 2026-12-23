@@ -2,7 +2,7 @@
 //! on the right (superseded banner, markdown body, links both ways). Clicking a page or a link
 //! navigates, so back/forward and the breadcrumb work as everywhere else.
 
-use gpui_kit::component::input::{InputState, TextareaState};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, SharedString, Subscription, Task, WeakEntity, Window};
@@ -14,6 +14,7 @@ use super::model::{Item, Shown, list_call, list_items, search_items, shown};
 use crate::app::nav::{self, Moved};
 use crate::app::routes::Route;
 use crate::app::strip;
+use crate::ui::typing::sends;
 use crate::views::Call;
 use crate::views::library::view as library;
 use crate::views::problem::{self, was_offline};
@@ -50,7 +51,7 @@ pub struct WikiView {
     /// After a crossed save: the newer version someone else saved, shown under the editor.
     pub(super) theirs: Option<Entity<TextViewState>>,
     /// Keeps the draft as it is typed, while editing.
-    typing: Option<Subscription>,
+    typing: Option<[Subscription; 2]>,
     _subs: Vec<Subscription>,
     /// Looks for changes made elsewhere; dropped with the page.
     _watch: Task<()>,
@@ -93,6 +94,7 @@ impl WikiView {
                         && *slug == this.slug
                     {
                         library::same_words(&this.search, window, cx);
+                        this.same_draft(window, cx);
                         this.read_again(cx);
                     }
                 },
@@ -215,7 +217,7 @@ impl WikiView {
     }
 
     pub(super) fn show(&mut self, slug: &str, s: Shown, cx: &mut Context<Self>) {
-        let body = super::model::readable_body(&s.page.body);
+        let body = super::model::body_under_title(&s.page);
         self.body = Some(cx.new(|cx| TextViewState::markdown(&body, cx)));
         remember_title(slug, &s.page.summary.title, cx);
         self.shown = Some(s);
@@ -238,7 +240,7 @@ impl WikiView {
             let reply = task.await;
             this.update_in(cx, |this, window, cx| {
                 if let Ok(s) = reply.and_then(shown) {
-                    let body = super::model::readable_body(&s.page.body);
+                    let body = super::model::body_under_title(&s.page);
                     this.body = Some(cx.new(|cx| TextViewState::markdown(&body, cx)));
                     this.shown = Some(s);
                 }
@@ -270,7 +272,22 @@ impl WikiView {
     ) -> Entity<TextareaState> {
         let body = draft.text.clone();
         let text = cx.new(|cx| TextareaState::new(window, cx).default_value(body));
-        self.typing = Some(cx.observe(&text, |this, _, cx| this.keep(cx)));
+        self.typing = Some([
+            cx.observe(&text, |this, _, cx| this.keep(cx)),
+            // ⌘↵, as in the forms: Enter alone is a new line.
+            cx.subscribe_in(&text, window, |this, text, ev: &InputEvent, window, cx| {
+                let cmd = matches!(
+                    ev,
+                    InputEvent::PressEnter {
+                        secondary: true,
+                        ..
+                    }
+                );
+                if cmd && sends(ev, text, window, cx) {
+                    this.save(cx);
+                }
+            }),
+        ]);
         self.editing = Some((draft, text.clone()));
         text
     }
@@ -289,14 +306,34 @@ impl WikiView {
         }
     }
 
+    /// The page is shown again. Under its other name it may have been edited on, saved or cancelled.
+    fn same_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(slug) = self.slug.clone() else {
+            return;
+        };
+        let mine = self.editing.as_ref().and_then(|(draft, text)| {
+            let mut draft = draft.clone();
+            draft.text = text.read(cx).value().to_string();
+            draft.dirty().then_some(draft.text)
+        });
+        let kept = Kept::of(&slug, cx).map(|k| k.draft.text);
+        if mine != kept {
+            self.typing = None;
+            self.editing = None;
+            self.theirs = None;
+            self.notice = None;
+            self.resume(window, cx);
+        }
+    }
+
     fn keep(&self, cx: &mut Context<Self>) {
-        let (Some(slug), Some((draft, text))) = (&self.slug, &self.editing) else {
+        let Some((draft, text)) = &self.editing else {
             return;
         };
         let mut draft = draft.clone();
         draft.text = text.read(cx).value().to_string();
         let crossed = self.theirs.is_some();
-        Kept { draft, crossed }.keep(slug, cx);
+        Kept { draft, crossed }.keep(cx);
     }
 
     /// The editor closes: saved, cancelled or nothing changed.

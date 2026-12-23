@@ -4,7 +4,9 @@
 //! case, and most of the 12/22 exploratory finds (Y2, G8, X3) were a case none of them had.
 //!
 //! What a person decided is not a stall: a paused tree, a draft, a task they never started or
-//! stopped themselves, an agent they talk to in its terminal.
+//! stopped themselves, an agent they talk to in its terminal. But when drafts are all that is left
+//! under an approved task, the person may have forgotten them: the tree showed "running" for good
+//! (exploratory test 12/23).
 
 use std::collections::{HashMap, HashSet};
 
@@ -40,6 +42,8 @@ pub(super) enum Why {
     Quiet(String),
     /// Its agent waits for something only a person can give, and no card says so.
     Waiting(String),
+    /// All that is left under it are drafts nobody approved, by their titles.
+    OnlyDrafts(Vec<String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -260,9 +264,16 @@ impl<'a> Look<'a> {
             .flatten()
             .filter_map(|k| self.nodes.get(k))
             .collect();
-        // It waits for them: each answers for itself, a draft for the person's approval.
-        if kids.iter().any(|k| !finished(k)) {
-            return Ok(None);
+        // It waits for them, and each answers for itself. Slow: the person may be writing them.
+        let mut left: Vec<&TaskNode> = kids.iter().copied().filter(|k| !finished(k)).collect();
+        if !left.is_empty() {
+            left.retain(|k| !k.task.is_option);
+            let forgotten = !left.is_empty()
+                && left.iter().all(|k| k.task.phase == TaskPhase::Draft)
+                && self.tree_is_quiet(n);
+            left.sort_by(|a, b| a.task.ord.total_cmp(&b.task.ord));
+            let titles = left.iter().map(|k| k.task.title.clone()).collect();
+            return Ok(forgotten.then_some((Why::OnlyDrafts(titles), true)));
         }
         if t.intent == TaskIntent::Verify {
             let by_person = self.last_set(&t.id)?.is_some_and(|(who, _)| who == "user");

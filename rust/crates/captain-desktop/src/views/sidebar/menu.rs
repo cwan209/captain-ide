@@ -144,6 +144,9 @@ fn run(
     // Claude gets a few seconds to close by itself, and nothing moved meanwhile (Mac mini 12/22).
     if calls.iter().any(|c| c.method == "run.stop") {
         say(t!("正在停止…", "Stopping…").to_owned(), false, cx);
+    } else if calls.iter().any(|c| c.method == "task.archive") {
+        // It stops the tree's agents first.
+        say(t!("正在归档…", "Archiving…").to_owned(), false, cx);
     }
     let task = outcome(&store, calls, cx);
     cx.spawn(async move |cx| {
@@ -162,6 +165,7 @@ fn run(
         match outcome {
             Outcome::Notice(text, tone) => cx.update(|cx| say(text, tone == Tone::NeedsYou, cx)),
             Outcome::Leftovers(left, call) => {
+                cx.update(|cx| say(String::new(), false, cx));
                 let _ = cx.update_window(window, |_, window, cx| {
                     let send: Send = Rc::new(move |calls, window, cx| {
                         run(say.clone(), store.clone(), calls, None, window, cx);
@@ -175,7 +179,7 @@ fn run(
                     still_ships_view::open(&ships, &call, window, cx);
                 });
             }
-            Outcome::Quiet => {}
+            Outcome::Quiet => cx.update(|cx| say(String::new(), false, cx)),
         }
     })
     .detach();

@@ -10,6 +10,7 @@ use captain_protocol::CaptainError;
 use super::ShipTrees;
 use super::landing::STOP_WAIT;
 use super::outgrown::{AT_BASE, BACK_NOTE, MAX_FIXES, MAX_ROUNDS};
+use super::pr_refresh::api_path;
 use crate::domains::asks::Asks;
 use crate::domains::git::cmd::{git_ok, run_gh};
 use crate::domains::git::send_back::SendBack;
@@ -154,11 +155,9 @@ impl ShipTrees {
         if !self.pushed(task, repo_p, branch).await? {
             return Ok(());
         }
-        let base = self.base_of(task, repo_p).await?.branch;
-        // Not `gh pr edit`: older versions also ask for Projects (classic), which GitHub removed,
-        // and fail after that whatever they were told to change.
-        let path = url.trim_start_matches("https://github.com/");
-        let path = format!("repos/{}", path.replace("/pull/", "/pulls/"));
+        let on = self.base_of(task, repo_p).await?;
+        let base = &on.branch;
+        let path = api_path(url);
         let field = format!("base={base}");
         let edit = ["api", "-X", "PATCH", &path, "-f", &field, "--silent"];
         let r = Box::pin(run_gh(&edit, &self.gh(repo_p))).await;
@@ -173,6 +172,8 @@ impl ShipTrees {
                 &[],
             );
         }
+        // It said that it is stacked on that one.
+        self.refresh_text(task, repo_p, &on, url).await;
         self.note(
             &task.id,
             format!("The PR below was merged: {url} now has {base} merged in and goes against it."),

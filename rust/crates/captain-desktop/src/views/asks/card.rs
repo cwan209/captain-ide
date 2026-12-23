@@ -63,13 +63,13 @@ impl Kind {
             // still says it is a question.
             || a.body.starts_with(ASK_USER_QUESTION);
         match a.kind.as_str() {
+            _ if a.is_note() => Self::Note,
             "permission" if asks_question => Self::TerminalQuestion,
             "permission" if a.body.ends_with(ANSWER_IN_TERMINAL) => Self::TerminalPermission,
             "permission" => Self::Permission,
             "plan_review" => Self::PlanReview,
             picks::KIND => Self::PickVersion,
             "verify_fail" => Self::VerifyFail,
-            "interrupted" if a.is_note() => Self::Note,
             "interrupted" => Self::Interrupted,
             _ if wording::is_void(a) => Self::Void,
             _ if wording::is_blocked(a) => Self::Blocked,

@@ -39,7 +39,12 @@ pub(super) struct Commit {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Past {
     /// This PR carries the work; what to say about it.
-    Has { url: String, note: String },
+    Has {
+        url: String,
+        note: String,
+        /// It can still be merged, so its text matters.
+        open: bool,
+    },
     /// No PR does. The one before, if any, for the note.
     Needs(Option<String>),
 }
@@ -70,6 +75,7 @@ impl ShipTrees {
             Ok(Past::Has {
                 url: last.url.clone(),
                 note,
+                open: last.state == "OPEN",
             })
         };
         if last.state == "OPEN" {

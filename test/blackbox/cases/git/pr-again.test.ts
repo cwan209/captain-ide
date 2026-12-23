@@ -131,6 +131,11 @@ describe.skipIf(IMPL === 'ts' || !realDaemonAvailable())(
         (await notes(w, task.id)).some((t) => t.includes('it already has a PR')),
       );
       expect(creates(w)).toHaveLength(1);
+      // Its text is Captain's own, so it tells of the new commit too.
+      const edits = () => (w.github?.calls() ?? []).filter((a) => a[2] === 'PATCH');
+      await until('its text to follow', () => Promise.resolve(edits().length === 1));
+      const line = `- work on ${task.id}`;
+      expect(edits()[0]?.find((a) => a.startsWith('body='))).toContain(`${line}\n${line}\n`);
       git('fetch', '-q');
       w.github?.set([past(branch, 'CLOSED', git('rev-parse', `origin/${branch}`))]);
       await oneMore(w, task);

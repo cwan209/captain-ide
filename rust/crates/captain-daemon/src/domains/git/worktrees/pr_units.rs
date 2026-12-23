@@ -401,6 +401,36 @@ mod tests {
         assert_eq!(now, "one\n2\nthree\n");
     }
 
+    /// Mac mini 12/23: a subtask added to a tree whose PRs had all been merged, after another
+    /// tree's PR had changed the same lines, went back to its leader for four files in conflict.
+    #[tokio::test]
+    async fn a_subtask_added_after_all_was_merged_and_changed_again_is_no_conflict() {
+        let tree = Tree::new(true);
+        let a = tree.task("a", &tree.root, &[]);
+        let b = tree.task("b", &tree.root, &[&a]);
+        let c = tree.task("c", &tree.root, &[]);
+        let land = |t: &Task| {
+            sh_git(&tree.repo, &["merge", "--squash", &branch_of(&t.id)]);
+            sh_git(&tree.repo, &["commit", "-q", "-m", &t.title]);
+        };
+        commit_file(&tree.repo, "same.txt", "zero\n");
+        tree.work(&a, "same.txt", "one\ntwo\nthree\n").await;
+        tree.work(&b, "same.txt", "one\nTWO\nthree\n").await;
+        tree.worktrees.integrate(&tree.root.id).await.unwrap();
+        land(&a);
+        sh_git(&tree.repo, &["checkout", &branch_of(&b.id), "--", "."]);
+        sh_git(&tree.repo, &["commit", "-q", "-m", "b"]);
+        commit_file(&tree.repo, "same.txt", "one\nTWO, others\nthree\n");
+        commit_file(&tree.repo, "same.txt", "one\nTWO, others\nthree\nfour\n");
+        tree.work(&c, "same.txt", "one\nTWO, others\n3\nfour\n")
+            .await;
+        let all = tree.worktrees.integrate(&tree.root.id).await.unwrap();
+        assert!(all.is_empty(), "{all:?}");
+        let root = tree.worktrees.ensure(&tree.root.id).await.unwrap();
+        let now = std::fs::read_to_string(Path::new(&root.path).join("same.txt")).unwrap();
+        assert_eq!(now, "one\nTWO, others\n3\nfour\n");
+    }
+
     #[tokio::test]
     async fn a_real_conflict_after_a_squash_merge_is_still_one() {
         let tree = Tree::new(true);

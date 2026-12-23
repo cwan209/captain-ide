@@ -152,3 +152,40 @@ async fn an_agents_own_card_the_person_dismissed_is_not_told_again() {
     passes(&h, 3 * PASSES);
     assert_eq!(open(&h).len(), 0);
 }
+
+#[tokio::test]
+async fn forgotten_drafts_get_a_card_that_keeps_up_with_them() {
+    let h = Harness::new(true).await;
+    let new = async |title: &str, phase: &str, parent: Option<&str>| {
+        let mut p = json!({"title": title, "brief": "b", "acceptance": "a", "phase": phase});
+        if let Some(parent) = parent {
+            p["parentId"] = json!(parent);
+        }
+        let v = h.ok("task.create", p).await;
+        v["task"]["id"].as_str().unwrap().to_owned()
+    };
+    let root = new("Shop", "approved", None).await;
+    let docs = new("Docs", "draft", Some(&root)).await;
+    let demo = new("Demo", "draft", Some(&root)).await;
+    passes(&h, SLOW_PASSES - 1);
+    assert_eq!(open(&h).len(), 0);
+    passes(&h, 1);
+    let card = open(&h).remove(0);
+    assert_eq!(
+        card.body,
+        format!(
+            "Nothing is moving \"Shop\" ({}): all that is left under it are drafts nobody approved. Approve them on the plan page (or `capi plan approve <draft>`), or delete those no longer needed. Drafts: \"Docs\", \"Demo\".",
+            short_id(&root)
+        )
+    );
+    h.ok("task.delete", json!({"id": docs})).await;
+    passes(&h, 1);
+    let cards = open(&h);
+    assert_eq!(cards.len(), 1, "a new card, without the draft that is gone");
+    assert!(cards[0].body.ends_with("Drafts: \"Demo\"."));
+    let v = h.ok("task.get", json!({"id": demo})).await["task"]["version"].clone();
+    h.ok("plan.approve", json!({"id": demo, "expectVersion": v}))
+        .await;
+    passes(&h, 1);
+    assert_eq!(open(&h).len(), 0);
+}

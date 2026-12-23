@@ -3,12 +3,12 @@
 
 use captain_core::domains::asks::DismissParams;
 use captain_core::{Ask, AskKind, AskListParams, AskState, Core, CreateAskParams};
-use captain_protocol::CaptainError;
+use captain_protocol::{AskReason, CaptainError};
 
 use crate::run_control::{cut_off, stopped_early};
 use crate::store::Store;
 
-/// Every ask this module raises starts so: how it finds its own asks again.
+/// Every ask this module raises starts so: how one from before 1.50.0 is known.
 const LEAD: &str = "Captain could not start";
 
 fn start_failures(c: &Core, task_id: &str) -> Result<Vec<Ask>, CaptainError> {
@@ -20,7 +20,7 @@ fn start_failures(c: &Core, task_id: &str) -> Result<Vec<Ask>, CaptainError> {
     })?
     .items
     .into_iter()
-    .filter(|a| a.kind == AskKind::Stuck && a.body.starts_with(LEAD))
+    .filter(|a| a.is_card(AskReason::StartFailed, LEAD))
     .collect())
 }
 
@@ -69,6 +69,7 @@ pub fn raise_start_failure(
         ),
         task_id: Some(task_id.to_owned()),
         kind: Some(AskKind::Stuck),
+        reason: Some(AskReason::StartFailed),
         route_to: Some("user".into()),
         ..CreateAskParams::default()
     };

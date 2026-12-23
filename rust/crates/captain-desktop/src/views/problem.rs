@@ -75,6 +75,7 @@ pub fn known(e: &CaptainError) -> Option<String> {
             .or_else(|| tasks(m))
             .or_else(|| trials(m))
             .or_else(|| pages(m))
+            .or_else(|| sign_ins(m))
             .or_else(|| anywhere(e.code(), m))
             .map(own)
     })
@@ -106,8 +107,12 @@ pub fn in_text(m: &str) -> Option<String> {
     with_place(m).or_else(|| git_says(m).map(own))
 }
 
+const NO_REPO: &str = " has no repository to run in: ";
+
 /// Refusals about a folder keep its path: which folder is the whole point.
 fn with_place(m: &str) -> Option<String> {
+    // The task it is about, with its id, comes before the folder.
+    let m = m.split_once(NO_REPO).map_or(m, |(_, why)| why);
     let before = |end: &str| m.split_once(end).map(|(p, _)| p);
     if let Some((_, p)) = before(" is not there").and_then(|m| m.split_once("the folder ")) {
         return Some(tf!(
@@ -306,6 +311,11 @@ fn tasks(m: &str) -> Option<&'static str> {
             "没有等审阅的计划：可能已经批准了",
             "there is no plan waiting for review; it may already be approved"
         )
+    } else if has(" is paused: no agent would read the comments") {
+        t!(
+            "任务停着，没有 agent 会看到。先右键任务点「重新打开」，再发",
+            "the task is paused, so no agent would see it: right-click the task, choose Reopen, then send"
+        )
     } else if has("a comment needs a body") {
         t!("评论不能是空的", "a comment can't be empty")
     } else if has("\" appears more than once in the ") {
@@ -381,6 +391,25 @@ fn pages(m: &str) -> Option<&'static str> {
             t!(
                 "已经有同名的页面，换个名字",
                 "a page with this name already exists; pick another name"
+            )
+        } else {
+            return None;
+        },
+    )
+}
+
+/// The address a browser on another device landed on after signing in to a connector.
+fn sign_ins(m: &str) -> Option<&'static str> {
+    Some(
+        if m.contains("paste the whole address") || m.contains("No code in the reply") {
+            t!(
+                "要粘贴登录后浏览器地址栏里的整个地址，里面有 /oauth/callback?",
+                "paste the whole address the browser landed on; it has /oauth/callback? in it"
+            )
+        } else if m.contains("This sign-in link") {
+            t!(
+                "这次登录已经作废，重新点“登录”再来一次",
+                "that sign-in is no longer valid; click “Sign in” and start again"
             )
         } else {
             return None;
