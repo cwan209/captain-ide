@@ -61,8 +61,8 @@ impl TrialPage {
         let picked = |t: &TrialView| t.picked_variant.is_some();
         if picked(t) && !self.state.shown.as_ref().is_some_and(picked) {
             h.why = t!(
-                "撤销的时间过了，任务就用这一份改动。",
-                "Once Undo is gone, the task uses this version."
+                "正在把任务换成这一份改动…",
+                "The task is taking over this version…"
             )
             .into();
         }
@@ -199,7 +199,8 @@ impl TrialPage {
 }
 
 impl Render for TrialPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.keep(window, cx);
         let page = div().id("trial").size_full().p_6().overflow_y_scroll();
         if !self.state.leaf {
             let d = self.data(cx).clone();

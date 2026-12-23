@@ -21,6 +21,7 @@ pub fn page(route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
         Route::NeedsYou => crate::views::asks::page::page(window, cx),
         Route::NewTask => crate::views::newtask::page::page(route, window, cx),
         Route::Problems => crate::views::problems::page::page(window, cx),
+        Route::Reader { .. } => crate::views::reader::page::page(route, window, cx),
         Route::Task { .. } => crate::views::task::page::page(route, window, cx),
         Route::Wiki { .. } => crate::views::wiki::view::page(route, window, cx),
         Route::Settings => crate::views::settings::view::page(route, window, cx),

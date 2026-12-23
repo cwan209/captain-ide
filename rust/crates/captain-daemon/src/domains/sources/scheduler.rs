@@ -11,7 +11,7 @@ use captain_protocol::CaptainError;
 use tokio::sync::mpsc;
 use tokio::task::{AbortHandle, JoinHandle};
 
-use super::service::Sources;
+use super::service::{Sources, waits_for_a_look};
 use crate::bus::Subscription;
 use crate::events::Committed;
 
@@ -60,6 +60,14 @@ fn replans(e: &crate::events::PublishedEvent) -> bool {
     )
 }
 
+/// A task got a PR: its page should not wait a whole interval to say how the PR stands.
+fn names_a_pr(e: &crate::events::PublishedEvent) -> bool {
+    e.json.get("type").and_then(serde_json::Value::as_str) == Some("artifact.added")
+}
+
+/// Gives a poll that is running time to end: a second one meanwhile would only share its answer.
+const LOOK_AFTER_MS: u64 = 1000;
+
 impl SourceScheduler {
     #[must_use]
     pub fn new(service: Arc<Sources>, on_broken: OnBroken, random: Random) -> Arc<Self> {
@@ -81,16 +89,20 @@ impl SourceScheduler {
     /// Needs a tokio runtime: timers are tasks.
     pub fn start(self: &Arc<Self>, bus: &crate::bus::Bus) {
         // The listener runs under the store lock: it only pokes a worker that re-reads later.
-        let (tx, mut rx) = mpsc::unbounded_channel::<()>();
+        let (tx, mut rx) = mpsc::unbounded_channel::<bool>();
         let sub = bus.on(move |b: &Committed| {
-            if b.0.iter().any(replans) {
-                let _ = tx.send(());
+            let new_pr = b.0.iter().any(names_a_pr);
+            if new_pr || b.0.iter().any(replans) {
+                let _ = tx.send(new_pr);
             }
         });
         let me = Arc::clone(self);
         let worker = tokio::spawn(async move {
-            while rx.recv().await.is_some() {
+            while let Some(new_pr) = rx.recv().await {
                 me.replan();
+                if new_pr {
+                    me.look_soon();
+                }
             }
         });
         let mut st = self.lock();
@@ -170,6 +182,33 @@ impl SourceScheduler {
                 self.delay(&s)
             };
             self.plan(&s.id, ms);
+        }
+    }
+
+    /// Brings the next poll forward for every used source that has yet to see a task's PR. One that
+    /// is polling right now has no timer and gets one: that poll did not ask for the PR yet.
+    fn look_soon(self: &Arc<Self>) {
+        let due = self.used().and_then(|used| {
+            self.service.store().query(|c| {
+                let mut due = Vec::new();
+                for s in c.source_list()? {
+                    if s.enabled && used.contains(&s.id) && waits_for_a_look(c, &s)? {
+                        due.push(s.id);
+                    }
+                }
+                Ok(due)
+            })
+        });
+        match due {
+            Ok(due) => {
+                for id in due {
+                    if let Some((_, t)) = self.lock().timers.remove(&id) {
+                        t.abort();
+                    }
+                    self.plan(&id, LOOK_AFTER_MS);
+                }
+            }
+            Err(err) => tracing::warn!(error = %err, "could not look for new PRs"),
         }
     }
 

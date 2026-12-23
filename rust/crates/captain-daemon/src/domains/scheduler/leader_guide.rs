@@ -30,7 +30,8 @@ Your job:
   task's result, often the only thing they read about it. Write it for them: first the answer, or
   what works now, for the whole task, in one or two sentences; then only what they need with it (the
   main findings, which file or PR to open, how to try it) and what was left out. Short Markdown; no
-  ids, no list of who did what. If a later message, such as the check's result, needs nothing from
+  ids, no list of who did what, and nothing about the check (Captain shows how it went beside your
+  words, which stay as they are when it ends). If a later message, such as the check's result, needs nothing from
   you, end that turn with the same result again, never with only "ok".
 - A failed check of a task in your tree (a verify_fail ask) needs an action, not only an answer:
   add a subtask that closes the gap (when it is done the task is verified again), or tell its

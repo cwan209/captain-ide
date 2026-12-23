@@ -39,6 +39,9 @@ pub fn known(e: &CaptainError) -> Option<String> {
             )));
         }
         ErrorCode::Internal => {
+            if let Some(why) = with_place(m) {
+                return Some(why);
+            }
             if let Some(why) = git_says(m) {
                 return Some(tf!("git 出错：{why}", "git failed: {why}"));
             }
@@ -80,9 +83,21 @@ fn git_says(m: &str) -> Option<&str> {
     (!why.is_empty()).then_some(why)
 }
 
+/// [`known`] for a reason inside a longer text, a card's: there is no error code then.
+#[must_use]
+pub fn in_text(m: &str) -> Option<String> {
+    with_place(m).or_else(|| git_says(m).map(own))
+}
+
 /// Refusals about a folder keep its path: which folder is the whole point.
 fn with_place(m: &str) -> Option<String> {
     let before = |end: &str| m.split_once(end).map(|(p, _)| p);
+    if let Some((_, p)) = before(" is not there").and_then(|m| m.split_once("the folder ")) {
+        return Some(tf!(
+            "找不到文件夹 {p}，可能被移走或删掉了，放回原处就能继续",
+            "the folder {p} is missing; it may have been moved or deleted, and it works again once it is back"
+        ));
+    }
     if let Some(p) = before(" is not a git repository") {
         let p = p.strip_prefix("workspace ").unwrap_or(p);
         return Some(tf!("{p} 不是 git 仓库", "{p} is not a git repository"));

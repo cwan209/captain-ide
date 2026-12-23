@@ -48,7 +48,14 @@ mod screens {
             gpui_kit::platform::current_headless_renderer,
         );
         cx.update(gpui_kit::init);
-        cx.update(|cx| Theme::change(ThemeMode::Light, None, cx));
+        cx.update(|cx| {
+            let m = if std::env::var_os("CAPTAIN_DESKTOP_SCREENS_DARK").is_some() {
+                ThemeMode::Dark
+            } else {
+                ThemeMode::Light
+            };
+            Theme::change(m, None, cx);
+        });
         let (handle, app) = open(&mut cx);
         let mut session = Session::new();
         session.add_window(handle);
@@ -74,15 +81,29 @@ mod screens {
         run.line(&mut cx, "frame 2");
         run.expect_label(&mut cx, "id:plan-notice", "评论已加");
         run.shot(&mut cx, "03-plan-commented");
-        // A click on the highlighted words opens their thread right there.
+        // A click on the highlighted words opens their thread right there. The line about the sent
+        // comment pushed them down.
+        let (from, to) = selection_points(&mut cx, &app);
         let mid = (f32::midpoint(from.0, to.0), from.1);
         run.line(&mut cx, &format!("click {} {}", mid.0, mid.1));
         run.line(&mut cx, "frame 2");
+        run.line(&mut cx, "find id:plan-pop-send");
         run.shot(&mut cx, "03b-plan-thread");
         run.line(&mut cx, "key escape");
-        // The task table sits under the prose.
-        run.line(&mut cx, "scroll 300 400 0 -600");
+        // The task table sits under the decisions.
+        run.line(&mut cx, "scroll 300 400 0 -1600");
         run.shot(&mut cx, "03c-plan-table");
+
+        run.line(
+            &mut cx,
+            "click id:table-fold-t_00000000000000000000000000000004",
+        );
+        run.line(&mut cx, "scroll 300 400 0 -300");
+        run.shot(&mut cx, "03d-plan-task-code");
+        // The other choice of a decision shows its own code.
+        run.line(&mut cx, "scroll 300 400 0 800");
+        run.line(&mut cx, "click id:plan-swap-1");
+        run.shot(&mut cx, "03e-plan-other-choice");
 
         run.line(&mut cx, "click id:tab-diff");
         run.line(&mut cx, "wait 300");
@@ -144,9 +165,9 @@ mod screens {
         let quote = "最多重试 3 次";
         let at = plan::markdown().find(quote).expect("quote in plan");
         cx.update(|cx| {
-            let text = app.read(cx).plan.read(cx).text().read(cx);
+            let text = app.read(cx).plan.read(cx).text();
             let caret = |offset, affinity| {
-                text.bounds_for_source_offset(offset, affinity)
+                text.bounds_at(offset, affinity, cx)
                     .expect("the plan was painted")
             };
             let a = caret(at, CaretAffinity::Downstream);

@@ -44,7 +44,12 @@ impl TaskPage {
 
     /// Reads the ended run's last screen into its pane.
     pub(super) fn replay(&mut self, cx: &mut Context<Self>) {
-        let Some(run) = self.pane.as_ref().map(|p| p.run.clone()) else {
+        let Some(run) = self
+            .next
+            .as_ref()
+            .or(self.pane.as_ref())
+            .map(|p| p.run.clone())
+        else {
             return;
         };
         let data = self.store.read(cx).data();
@@ -70,12 +75,15 @@ impl TaskPage {
             };
             let got = replay::load(call, &run, &state, exit_code, boxed).await;
             let _ = this.update(cx, |this, cx| {
-                let Some(p) = this.pane.as_mut().filter(|p| p.run == run) else {
-                    return;
-                };
                 if this.replays != turn {
                     return;
                 }
+                if this.next.as_ref().is_some_and(|p| p.run == run) {
+                    this.pane = this.next.take();
+                }
+                let Some(p) = this.pane.as_mut().filter(|p| p.run == run) else {
+                    return;
+                };
                 p.unread = got.is_err();
                 let events = got.unwrap_or_else(|e| replay::unread(&e, &state, exit_code));
                 p.first.update(cx, |t, cx| {
@@ -85,6 +93,7 @@ impl TaskPage {
                         t.feed(ev, cx);
                     }
                 });
+                cx.notify();
             });
         })
         .detach();

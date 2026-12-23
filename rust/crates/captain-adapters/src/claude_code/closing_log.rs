@@ -3,6 +3,7 @@
 
 use serde_json::Value;
 
+use super::recall::human_prompt;
 use crate::types::ClosingReply;
 
 /// Reads replies in order. Claude writes one reply as several lines, one per part, all with the
@@ -12,13 +13,24 @@ struct Reader {
     id: String,
     parts: Vec<String>,
     last: Option<ClosingReply>,
+    /// Between two turns.
+    idle: bool,
+    /// The person began this turn after the agent had said its result: a "thanks" and its "you are
+    /// welcome" are no new result (Mac mini 12/23), unless the work is handed over again in it.
+    talk: bool,
 }
+
+/// All notes Captain types into a session it resumed hold this: they are not the person's.
+const RESUMED: &str = "Captain restarted";
 
 impl Reader {
     fn line(&mut self, rec: &Value) {
         let is = |key: &str| rec.get(key).and_then(Value::as_bool) == Some(true);
-        if is("isSidechain") || is("isApiErrorMessage") || str_at(rec, "type") != Some("assistant")
-        {
+        if is("isSidechain") || is("isApiErrorMessage") {
+            return;
+        }
+        if str_at(rec, "type") != Some("assistant") {
+            self.prompt(rec, is("isMeta"));
             return;
         }
         let Some(message) = rec.get("message") else {
@@ -34,6 +46,9 @@ impl Reader {
         }
         let content = message.get("content").and_then(Value::as_array);
         for item in content.into_iter().flatten() {
+            if hands_over(item) {
+                self.talk = false;
+            }
             if str_at(item, "type") == Some("text")
                 && let Some(text) = str_at(item, "text").map(str::trim)
                 && !text.is_empty()
@@ -43,7 +58,9 @@ impl Reader {
         }
         // Words before a tool call are a step on the way, not the end of the turn.
         let ended = str_at(message, "stop_reason").is_some_and(|s| s != "tool_use");
+        self.idle = ended;
         if ended
+            && !self.talk
             && !self.parts.is_empty()
             && let Some(at) = str_at(rec, "timestamp")
         {
@@ -53,13 +70,35 @@ impl Reader {
             });
         }
     }
+
+    /// A line that is no reply: it may begin a turn, or bring news into one.
+    fn prompt(&mut self, rec: &Value, meta: bool) {
+        let kind = |at: &str| rec.pointer(at).and_then(Value::as_str);
+        let from = kind("/origin/kind").or_else(|| kind("/attachment/origin/kind"));
+        if from.is_some_and(|k| k != "human") {
+            // Captain's news, such as "every subtask is done": what follows is about the work.
+            self.talk = false;
+        } else if self.idle
+            && !meta
+            && let Some(p) = human_prompt(rec).filter(|p| !p.trim().is_empty())
+        {
+            self.talk = self.last.is_some() && !p.contains(RESUMED);
+        }
+    }
+}
+
+/// `capi task set <id> --intent verify`.
+fn hands_over(item: &Value) -> bool {
+    let command = item.pointer("/input/command").and_then(Value::as_str);
+    command.is_some_and(|c| c.contains("--intent verify") || c.contains("--intent=verify"))
 }
 
 fn str_at<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str)
 }
 
-/// The closing words of one transcript; `None` when no turn ended with any.
+/// The closing words of one transcript, not what was said to the person about them later; `None`
+/// when no turn ended with any.
 #[must_use]
 pub fn closing(log: &str) -> Option<ClosingReply> {
     let mut r = Reader::default();
@@ -112,6 +151,48 @@ mod tests {
         let got = got.unwrap();
         assert_eq!(got.text, "# Done\n\n- one\n- two");
         assert_eq!(got.at, "T4");
+    }
+
+    fn prompt(kind: &str, text: &str) -> Value {
+        json!({"type": "user", "origin": {"kind": kind}, "message": {"content": text}})
+    }
+
+    #[test]
+    fn talk_after_the_result_does_not_replace_it() {
+        let said = |id: &str, t: &str| reply(id, "T", Some("end_turn"), &text(t));
+        let mut lines = vec![
+            prompt("human", "the brief"),
+            said("m1", "Use SQLite."),
+            prompt("human", "谢谢，收到了。"),
+            said("m2", "You are welcome."),
+        ];
+        assert_eq!(read(&lines).unwrap().text, "Use SQLite.");
+        // Looking something up for an answer is still talk.
+        lines.push(prompt("human", "why?"));
+        let look = json!([{"type": "tool_use", "name": "Bash", "input": {"command": "ls"}}]);
+        lines.push(reply("m3", "T", Some("tool_use"), &look));
+        lines.push(json!({"type": "user", "message": {"content": [{"type": "tool_result"}]}}));
+        lines.push(said("m4", "It is one file."));
+        assert_eq!(read(&lines).unwrap().text, "Use SQLite.");
+
+        let mut again = lines.clone();
+        again.push(prompt("human", "add a table"));
+        let over = json!([{"type": "tool_use", "name": "Bash",
+            "input": {"command": "capi task set t_1 --intent verify --expect-version 7"}}]);
+        again.push(reply("m5", "T", Some("tool_use"), &over));
+        again.push(said("m6", "Use SQLite, see the table."));
+        assert_eq!(read(&again).unwrap().text, "Use SQLite, see the table.");
+
+        let mut news = prompt("peer", "Every subtask is done.");
+        news["isMeta"] = json!(true);
+        for next in [
+            news,
+            prompt("human", "Captain restarted and your session was resumed."),
+        ] {
+            let mut more = lines.clone();
+            more.extend([next, said("m7", "All of it works.")]);
+            assert_eq!(read(&more).unwrap().text, "All of it works.");
+        }
     }
 
     #[test]

@@ -18,7 +18,6 @@ use std::time::{Duration, Instant};
 
 use super::bubbles::{self, OnLink, Shown, Thinking};
 use super::chat::{self, Line};
-use super::draft::{self, Draft};
 use super::input_box;
 use super::links::{self, Links};
 use super::list::{List, Row};
@@ -39,6 +38,7 @@ use crate::store::model::Data;
 use crate::t;
 use crate::term::pane::{Connect, TermPane};
 use crate::term::source::Source;
+use crate::ui::draft::{self, Draft, Writing};
 use crate::ui::tone::Tone;
 use crate::ui::{open_path, parts};
 use crate::views::failed;
@@ -191,7 +191,7 @@ impl CaptainPanel {
             input,
             tray,
             quote,
-            draft: Draft::default(),
+            draft: Draft::new(Writing::Chat),
             picker,
             terminal: false,
             chat: Vec::new(),
@@ -217,7 +217,7 @@ impl CaptainPanel {
             links: Links::default(),
             _subs: subs,
         };
-        this.fill(&draft::load(cx), window, cx);
+        this.fill(&draft::load(Writing::Chat, cx), window, cx);
         this.sync_pane(cx);
         this.sync_chat(cx);
         // ⌘J or a new task on another page built this one.

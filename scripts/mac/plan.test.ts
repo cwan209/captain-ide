@@ -7,8 +7,10 @@ import {
   diskProblem,
   driverProblems,
   gateAction,
+  hangingTests,
   keepBuild,
   macCheckPassed,
+  processTree,
   pullHead,
   scopeOf,
 } from './plan.ts';
@@ -59,6 +61,16 @@ describe('Mac mini check', () => {
     expect(driverProblems(found, 'quit\n')).toHaveLength(1);
     const demo = readFileSync('rust/crates/captain-desktop/tests/e2e/demo.driver', 'utf8');
     expect(driverProblems('', demo).length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('names the test that hangs, and finds what a step started', () => {
+    const slow = (name: string) => `test ${name} has been running for over 60 seconds\n`;
+    expect(hangingTests(`${slow('a::stuck')}${slow('b::slow')}test b::slow ... ok\n`)).toEqual([
+      'a::stuck',
+    ]);
+    expect(processTree('  10 1\n  11 10\n  12 11\n  13 1\n 100 12\n', 10)).toEqual([
+      10, 11, 12, 100,
+    ]);
   });
 
   it('lets a release through on the full check only', () => {
