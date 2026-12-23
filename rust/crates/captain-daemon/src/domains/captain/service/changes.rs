@@ -70,9 +70,10 @@ impl Captain {
                     .and_then(|a| a.get("intent"))
                     .and_then(Value::as_str);
                 match intent {
-                    Some(i @ ("verify" | "blocked" | "done")) => {
-                        self.task_news(&e.entity_id, i, actor)
-                    }
+                    Some("done") => self
+                        .task_news(&e.entity_id, "done", actor)
+                        .or_else(|| self.part_again_news(&e.entity_id)),
+                    Some(i @ ("verify" | "blocked")) => self.task_news(&e.entity_id, i, actor),
                     _ => self.structure_news(kind, &e.entity_id, j, actor),
                 }
             }
