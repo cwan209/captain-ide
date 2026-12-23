@@ -282,6 +282,25 @@ fn the_next_card_takes_keys_after_a_click_on_the_text_of_the_last(cx: &mut TestA
     }
 }
 
+/// After a card was answered by keys the words for Captain went nowhere, and going Home, where the
+/// app already was, did not help (keys only, 12/23).
+#[gpui_kit::test]
+fn the_home_key_on_home_gives_the_chat_the_keyboard(cx: &mut TestAppContext) {
+    let app = open(cx, questions());
+    app.window(cx, |w, cx| w.click("ask-a_0-body", cx));
+    app.window(cx, |w, cx| w.press("1", cx));
+    wait(cx, 600);
+    app.window(cx, |w, cx| {
+        w.press(captain_desktop::app::nav::KEYS[0], cx);
+    });
+    app.window(cx, |w, cx| w.input("继续 1", cx));
+    app.window(cx, |w, cx| w.press("enter", cx));
+    assert_eq!(answers(&app, cx), 1);
+    let calls = app.calls(cx);
+    let sent = calls.iter().find(|c| c.method == "captain.send");
+    assert_eq!(sent.map(|c| &c.params["text"]), Some(&"继续 1".into()));
+}
+
 /// Half an answer written, then an offered one pressed: it said "answered elsewhere" (12/23).
 #[gpui_kit::test]
 fn words_beside_a_chosen_answer_are_not_blamed_on_someone_else(cx: &mut TestAppContext) {

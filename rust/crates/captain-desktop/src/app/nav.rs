@@ -116,7 +116,9 @@ pub fn install(build: impl FnOnce(&mut Context<Store>) -> Store, cx: &mut App) -
     };
     cx.set_global(shell.clone());
     // App-level, so they work whatever has focus (or nothing does).
-    on_page_key(cx, |_: &GoHome, cx| go(Route::Home, cx));
+    // On Home it still hands the keyboard back to the chat box: after a card was answered by keys,
+    // nothing else did (exploratory test 12/23: the words typed next were lost).
+    on_page_key(cx, |_: &GoHome, cx| look(Route::Home, cx));
     on_page_key(cx, |_: &GoBack, cx| navigator(cx).update(cx, Nav::back));
     on_page_key(cx, |_: &GoForward, cx| {
         navigator(cx).update(cx, Nav::forward);

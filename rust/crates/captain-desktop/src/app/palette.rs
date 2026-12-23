@@ -1,4 +1,5 @@
-//! The ⌘K box: type part of a task's name, ⏎ or click opens it. Arrow keys move the choice.
+//! The ⌘K box: type part of the name of a task or a page, ⏎ or click opens it. Arrow keys move the
+//! choice.
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
@@ -10,16 +11,47 @@ use gpui_kit::{
 
 use super::nav;
 use super::routes::Route;
-use super::search::{Hit, search};
+use super::search::search;
 use crate::t;
 use crate::ui::tone::Tone;
+use crate::views::library::{self, Shelf};
 
 const LIMIT: usize = 12;
+
+/// One line of the list, and where it leads.
+struct Found {
+    title: String,
+    path: String,
+    to: Route,
+}
+
+/// The pages of the sidebar's last line, which no key opens. The English name finds one too: it
+/// takes no switch of the input method.
+fn pages(query: &str) -> Vec<Found> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    [
+        (library::name(), "library", Shelf::Knowledge.route()),
+        (t!("连接器", "Connectors"), "connectors", Route::Connectors),
+        (t!("归档", "Archive"), "archive", Route::Archive),
+        (t!("设置", "Settings"), "settings", Route::Settings),
+    ]
+    .into_iter()
+    .filter(|(title, english, _)| title.starts_with(&q) || english.starts_with(&q))
+    .map(|(title, _, to)| Found {
+        title: title.to_owned(),
+        path: t!("页面", "Page").to_owned(),
+        to,
+    })
+    .collect()
+}
 
 #[allow(missing_debug_implementations)] // holds an input entity
 pub struct Palette {
     input: Entity<InputState>,
-    hits: Vec<Hit>,
+    hits: Vec<Found>,
     chosen: usize,
     _sub: Subscription,
 }
@@ -27,7 +59,7 @@ pub struct Palette {
 impl Palette {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t!("搜索任务名", "Search task names"))
+            InputState::new(window, cx).placeholder(t!("搜索任务或页面", "Search tasks and pages"))
         });
         let sub = cx.subscribe_in(
             &input,
@@ -50,15 +82,20 @@ impl Palette {
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let query = self.input.read(cx).value().to_string();
-        self.hits = search(nav::store(cx).read(cx).data(), &query, LIMIT);
+        let data = nav::store(cx).read(cx).data();
+        let tasks = search(data, &query, LIMIT).into_iter().map(|h| Found {
+            to: Route::opening(data, &h.id),
+            title: h.title,
+            path: h.path,
+        });
+        self.hits = tasks.chain(pages(&query)).collect();
         self.chosen = 0;
         cx.notify();
     }
 
     fn open(&self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(hit) = self.hits.get(i) {
-            let to = Route::opening(nav::store(cx).read(cx).data(), &hit.id);
-            nav::go(to, cx);
+            nav::go(hit.to.clone(), cx);
             window.close_dialog(cx);
         }
     }

@@ -15,8 +15,8 @@ use rusqlite::Connection;
 use rusqlite::backup::Backup;
 use serde::Serialize;
 
-use crate::error::{OrInternal, internal};
-use crate::{Core, Result};
+use crate::error::{ErrorExt, OrInternal, internal};
+use crate::{CaptainError, Core, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -221,7 +221,8 @@ pub(crate) fn backup_before_migrate(
     let name = format!("captain-v{from_version}-premigrate-{}.db", stamp(now)?);
     let tmp = TempFile(dir.join(format!(".{name}.tmp")));
     let target = tmp.0.to_string_lossy().into_owned();
-    conn.execute("VACUUM INTO ?1", [&target]).or_internal()?;
+    conn.execute("VACUUM INTO ?1", [&target])
+        .map_err(|e| not_copied(conn, dir, from_version, &e))?;
     finish(
         &tmp.0,
         &dir.join(&name),
@@ -229,6 +230,26 @@ pub(crate) fn backup_before_migrate(
         now,
         Some(from_version),
     )
+}
+
+/// Most likely the disk has no room for a second copy: only "database or disk is full" was said, and
+/// not that it was about an upgrade, nor how much it needs (exploratory test, 12/23).
+fn not_copied(conn: &Connection, dir: &Path, from: i64, e: &rusqlite::Error) -> CaptainError {
+    let bytes = conn
+        .query_row(
+            "SELECT page_count * page_size FROM pragma_page_count, pragma_page_size",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap_or(0);
+    let mb = bytes / 1_000_000 + 1;
+    internal(format!(
+        "the database (v{from}) was not upgraded: copying it first failed: {e}"
+    ))
+    .hint(format!(
+        "nothing was changed; the copy needs about {mb} MB in \"{}\": free some space, then start Captain again",
+        dir.display()
+    ))
 }
 
 /// After a migration went through: all but the newest copies go.

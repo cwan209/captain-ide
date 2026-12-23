@@ -416,3 +416,34 @@ fn a_damaged_database_says_so_and_names_the_backup() {
         assert!(hint.contains(&copy.path.display().to_string()), "{hint}");
     }
 }
+
+#[test]
+fn an_upgrade_that_cannot_copy_the_database_first_says_what_it_needs() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("captain.db");
+    let old = OpenOptions {
+        migrations: Some(&MIGRATIONS[..12]),
+        ..OpenOptions::default()
+    };
+    drop(Core::open(&path, &old).unwrap());
+    let backups = dir.path().join("backups");
+    // Stands for a full disk: a folder where the copy would be written.
+    fs::create_dir_all(backups.join(".captain-v12-premigrate-20261223T000000Z.db.tmp")).unwrap();
+    let e = Core::open(
+        &path,
+        &OpenOptions {
+            backups_dir: Some(backups),
+            now: Some("2026-12-23T00:00:00.000Z".into()),
+            migrations: None,
+        },
+    )
+    .unwrap_err();
+    assert!(e.body.message.contains("(v12) was not upgraded"), "{e}");
+    let hint = e.body.hint.unwrap();
+    assert!(hint.contains("about 1 MB"), "{hint}");
+    let conn = Connection::open(&path).unwrap();
+    let v: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(v, 12, "still the old one");
+}
