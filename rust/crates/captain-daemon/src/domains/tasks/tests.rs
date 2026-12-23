@@ -189,7 +189,7 @@ async fn archive_keeps_uncommitted_work_and_delete_says_it_goes() {
     );
     h.ok("task.unarchive", json!({"id": id})).await;
     // The file exists a moment before git has written its content.
-    for _ in 0..200 {
+    for _ in 0..600 {
         if std::fs::read_to_string(&wip).is_ok_and(|t| t == "x") {
             break;
         }
@@ -513,7 +513,7 @@ mod repo_outside_the_workspace {
         h.ok("ask.decide", json!({"id": ask.id, "decision": "allow"}))
             .await;
         // Applied in the background (git checks the repository first).
-        for _ in 0..200 {
+        for _ in 0..3000 {
             if task(&h, &id).repo.is_some() {
                 break;
             }

@@ -4,7 +4,7 @@
 //! y/N first), the parent's criterion still read "after delete 1 the item is gone", and the
 //! verifier, who never saw the answer, returned partial.
 
-use captain_adapters::claude_code::approval::OUTSIDE_SANDBOX_MARK;
+use captain_adapters::marks::OUTSIDE_SANDBOX;
 use captain_core::domains::tasks::{HistoryItem, HistoryParams, TaskTreeParams};
 use captain_core::{Ask, AskKind, AskListParams, AskState, Core};
 use captain_protocol::CaptainError;
@@ -183,7 +183,7 @@ fn refusals(asks: &[Ask]) -> Vec<String> {
 /// in the worker's evidence and called it a way around the sandbox (Mac mini 12/22).
 fn allowed_outside(asks: &[Ask]) -> Vec<String> {
     asks.iter()
-        .filter(|a| a.kind == AskKind::Permission && a.body.contains(OUTSIDE_SANDBOX_MARK))
+        .filter(|a| a.kind == AskKind::Permission && a.body.contains(OUTSIDE_SANDBOX))
         .filter(|a| a.answer.as_deref().is_some_and(|s| s.starts_with("allow")))
         .map(|a| clip(&one_line(&a.body), 300))
         .collect()
