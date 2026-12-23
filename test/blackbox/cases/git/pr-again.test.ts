@@ -84,6 +84,11 @@ describe.skipIf(IMPL === 'ts' || !realDaemonAvailable())(
       await until('it to be noted', async () =>
         (await notes(w, task.id)).some((t) => t.includes('/pull/2')),
       );
+      // It speaks of the new work only: the first PR's title came back word for word (12/23).
+      const second = creates(w)[1] ?? [];
+      const text = second[second.indexOf('--body') + 1] ?? '';
+      expect(text.match(/^- /gm)).toHaveLength(1);
+      expect(text).not.toContain('Greeting (#1)');
       const said = (await notes(w, task.id)).join('\n');
       expect(said).toContain('gets a new one: https://github.com/acme/app/pull/1 is merged');
       // The same line's file changed on both sides, and still: one added line, no conflict.

@@ -87,22 +87,37 @@ pub(super) fn title(task: &Task, commits: &[Commit], shared: bool) -> String {
 }
 
 impl ShipTrees {
-    /// The branch's own commits, oldest first; none when git cannot say.
+    /// The commits the PR would show, oldest first; none when git cannot say. Not those of an
+    /// earlier PR of the branch that was merged: a squash leaves them out of the base, and the
+    /// second PR of a task then had the title and text of the first (real use, 12/23).
     async fn commits(&self, repo_p: &Path, branch: &str, base: &str) -> Vec<Commit> {
-        let base = self.worktrees.branch_ref(repo_p, base).await;
-        let range = format!("{base}..refs/heads/{branch}");
-        let log = Box::pin(git(
-            repo_p,
-            &[
-                "log",
-                "--reverse",
-                "--no-merges",
-                "--format=%s%x1f%b%x1e",
-                &range,
-            ],
-            &self.worktrees.git_options(repo_p),
-        ))
-        .await;
+        let opts = self.worktrees.git_options(repo_p);
+        let mut out = vec![format!("refs/remotes/origin/{base}")];
+        out.extend(self.merged_head(repo_p, branch).await);
+        let mut known = vec![format!(
+            "^{}",
+            self.worktrees.branch_ref(repo_p, base).await
+        )];
+        for r in out {
+            let there = format!("{r}^{{commit}}");
+            if Box::pin(git(repo_p, &["cat-file", "-e", &there], &opts))
+                .await
+                .code
+                == 0
+            {
+                known.push(format!("^{r}"));
+            }
+        }
+        let tip = format!("refs/heads/{branch}");
+        let mut args = vec![
+            "log",
+            "--reverse",
+            "--no-merges",
+            "--format=%s%x1f%b%x1e",
+            &tip,
+        ];
+        args.extend(known.iter().map(String::as_str));
+        let log = Box::pin(git(repo_p, &args, &opts)).await;
         if log.code == 0 {
             parse(&log.stdout)
         } else {
