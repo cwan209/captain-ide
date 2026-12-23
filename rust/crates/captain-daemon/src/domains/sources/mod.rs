@@ -164,7 +164,10 @@ impl Domain for SourcesDomain {
                 .query(|c| task_prs::task_prs(c, &p.id, &|key| s.reads.why(key)))
         })?;
         let s = Arc::clone(&self.service);
-        reg.sync("source.pr", move |p: PrParams, _: &Call| s.pr(&p.pr))
+        reg.method("source.pr", move |p: PrParams, call: Call| {
+            let s = Arc::clone(&s);
+            Box::pin(async move { s.pr_for(&call, &p.pr).await })
+        })
     }
 
     fn start(self: Arc<Self>) -> BoxFuture<'static, Result<(), CaptainError>> {
