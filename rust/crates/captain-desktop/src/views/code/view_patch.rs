@@ -9,7 +9,7 @@ use gpui_kit::{AnyElement, TestSupportExt as _, div};
 use super::super::editor_line::first_line;
 use super::super::grammars::with_languages;
 use super::super::model::{DiffResult, DiffView, diff_call, parse};
-use super::super::patches::{Patch, Sig, sig_in};
+use super::super::patches::{Patch, Sig, has_lines, sig_in};
 use super::{BUILT_MAX, CodeView, Shown};
 use crate::ui::tone::Tone;
 use crate::views::task::editor::first_changed_line;
@@ -118,13 +118,23 @@ impl CodeView {
 
     /// Said over a patch whose end is missing.
     pub(super) fn cut_line(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
-        let Shown::Patch { cut: true, .. } = &self.shown else {
+        let Shown::Patch {
+            cut: true, text, ..
+        } = &self.shown
+        else {
             return None;
         };
-        let text = t!(
-            "这个文件的改动太长，只显示前面一部分，后面的没有显示",
-            "This file's changes are too long: only the first part is shown"
-        );
+        let text = if has_lines(text) {
+            t!(
+                "这个文件的改动太长，只显示前面一部分，后面的没有显示",
+                "This file's changes are too long: only the first part is shown"
+            )
+        } else {
+            t!(
+                "这个文件有改动，但一行太长，这里显示不了，请在编辑器里看",
+                "This file has changes, but its lines are too long to show here: see them in the editor"
+            )
+        };
         Some(
             div()
                 .id("code-cut")

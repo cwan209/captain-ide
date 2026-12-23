@@ -16,7 +16,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Div, Entity, ObjectFit, SharedString, StyleRefinement,
     TestSupportExt as _, Window,
-    base::text::{TextView, TextViewStyle, editor_host::RenderContext},
+    base::text::{TextView, TextViewStyle},
     div, img, px, relative,
 };
 
@@ -278,13 +278,10 @@ fn hover_group(i: usize) -> SharedString {
 }
 
 /// Links are blue: the theme gives them the text's colour. Its quote line is its border colour,
-/// near black on a dark bubble (Mac mini 12/22), and its table header is grey on grey there.
+/// near black on a dark bubble (Mac mini 12/22).
 pub fn text_style(cx: &App) -> TextViewStyle {
-    RenderContext::from_app(cx)
-        .style()
-        .clone()
+    crate::ui::markdown::style(cx)
         .with_link(Tone::Series(0).hsla(cx))
-        .with_table_head(StyleRefinement::default().text_color(Tone::Text.hsla(cx)))
         .with_blockquote_style(StyleRefinement::default().border_color(Tone::Muted.hsla(cx)))
 }
 

@@ -3,6 +3,9 @@
 #![cfg(any(target_os = "macos", captain_desktop_linux))]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+mod support;
+
+use captain_desktop::app::routes::{Route, TaskTab};
 use captain_desktop::store::{Store, model::Data};
 use captain_desktop::views::report::list::{Mode, View};
 use captain_desktop::views::report::page::ReportTab;
@@ -150,4 +153,52 @@ fn a_working_agents_report_is_read_again_while_on_screen(cx: &mut TestAppContext
     cx.executor().advance_clock(Duration::from_secs(6));
     cx.run_until_parked();
     assert_eq!(reads(cx), 2);
+}
+
+/// A report left open behind other pages read the agents' logs again at every change (12/23).
+#[gpui_kit::test]
+fn a_report_left_behind_reads_nothing_until_it_is_back(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(|method, _| {
+                Ok(if method == "task.report" {
+                    report()
+                } else {
+                    json!({"items": []})
+                })
+            });
+        });
+    });
+    let tab = |tab| Route::Task {
+        id: "t_a".into(),
+        tab,
+    };
+    let mut news = 0;
+    let mut reads = |cx: &mut TestAppContext| {
+        news += 1;
+        let mut data = app.store.read_with(cx, |s, _| s.data().clone());
+        data.bumps.insert("task".into(), news);
+        app.set_data(cx, data);
+        // Twice: a read at the end of the wait is a draw later.
+        support::wait(cx, 6000);
+        support::wait(cx, 6000);
+        let calls = app.calls(cx);
+        calls.iter().filter(|c| c.method == "task.report").count()
+    };
+    app.go(cx, tab(TaskTab::Report));
+    let first = reads(cx);
+    let there = reads(cx);
+    assert!(there > first);
+    for away in [Route::Settings, tab(TaskTab::Work)] {
+        app.go(cx, away);
+        let left = reads(cx);
+        assert_eq!(reads(cx), left);
+        app.go(cx, tab(TaskTab::Report));
+        support::wait(cx, 6000);
+        support::wait(cx, 6000);
+        let calls = app.calls(cx);
+        let back = calls.iter().filter(|c| c.method == "task.report").count();
+        assert_eq!(back, left + 1);
+    }
 }
