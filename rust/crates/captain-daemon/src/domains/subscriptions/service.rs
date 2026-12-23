@@ -3,7 +3,7 @@
 //! by someone outside the repo) never wake an agent: they become an ask for the user (§22.4).
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, LazyLock, Weak};
 use std::time::Duration;
 
 use captain_adapters::text::js_prefix;
@@ -20,6 +20,7 @@ use crate::config::DaemonConfig;
 use crate::domain::BoxFuture;
 use crate::domains::git::ship::outgrown::looks_after;
 use crate::domains::sources::failing;
+use crate::domains::verify::in_flight::InFlightFile;
 use crate::runtime::Runtime;
 use crate::store::Store;
 
@@ -31,7 +32,7 @@ mod wake;
 pub use restart::{Fired, Unrouted};
 
 /// A change as a `source.observed` event carries it (protocol `ChangeSchema`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ChangeView {
     pub kind: String,
     pub observation_key: String,
@@ -39,7 +40,7 @@ pub struct ChangeView {
     pub data: Map<String, Value>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Observed {
     pub source_id: String,
     pub source: String,
@@ -128,7 +129,8 @@ pub type LeaderFor = Box<dyn Fn(&str) -> Option<Run> + Send + Sync>;
 pub type HeadOf = Arc<dyn Fn(String) -> BoxFuture<'static, Option<String>> + Send + Sync>;
 
 /// An event a run was told to handle, waiting for a sign that it did.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Handling {
     run_id: String,
     task_id: String,
@@ -194,7 +196,10 @@ pub struct Subscriptions {
     me: Weak<Self>,
     coalescer: Arc<Coalescer>,
     outbox: Outbox,
-    handling: Mutex<HashMap<String, Handling>>,
+    /// On disk: a restart would otherwise forget who was told, and nobody took over.
+    handling: InFlightFile<Handling>,
+    /// When this daemon began (clock ms): the time it was away does not count as silence.
+    began: i64,
 }
 
 impl std::fmt::Debug for Subscriptions {
@@ -298,8 +303,11 @@ impl Subscriptions {
                     }
                 }),
             );
+            let handling = InFlightFile::named(&rt.config.home, "pr-handling.json");
+            handling.load();
             Self {
                 outbox: Outbox::open(&rt.config.home),
+                began: rt.clock.now_ms(),
                 rt,
                 store,
                 cfg,
@@ -307,13 +315,9 @@ impl Subscriptions {
                 head_of,
                 me: me.clone(),
                 coalescer,
-                handling: Mutex::new(HashMap::new()),
+                handling,
             }
         })
-    }
-
-    fn handling(&self) -> MutexGuard<'_, HashMap<String, Handling>> {
-        self.handling.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn now(&self) -> String {
