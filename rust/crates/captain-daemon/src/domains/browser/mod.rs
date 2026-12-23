@@ -23,7 +23,8 @@ pub mod snapshot;
 
 use params::{
     Acted, AllowParams, ConsoleParams, EvidenceParams, FrameParams, GotoParams, InputParams,
-    OpenParams, RefParams, ShotParams, TabParams, TaskOpt, TaskReq, TypeParams, tab_out,
+    OpenParams, PressParams, RefParams, ResizeParams, ShotParams, TabParams, TaskOpt, TaskReq,
+    TypeParams, tab_out,
 };
 
 use std::collections::HashMap;
@@ -561,6 +562,8 @@ impl Domain for Browser {
         handler!(reg, &self, "browser.screenshot", ShotParams, screenshot);
         handler!(reg, &self, "browser.click", RefParams, click);
         handler!(reg, &self, "browser.type", TypeParams, type_text);
+        handler!(reg, &self, "browser.press", PressParams, press);
+        handler!(reg, &self, "browser.resize", ResizeParams, resize);
         handler!(reg, &self, "browser.goto", GotoParams, goto);
         handler!(reg, &self, "browser.back", TabParams, back);
         handler!(reg, &self, "browser.reload", TabParams, reload);

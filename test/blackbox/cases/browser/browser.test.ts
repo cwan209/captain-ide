@@ -480,6 +480,44 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
       }
     }, 120_000);
 
+    // Real Claude (12/23): nobody could show that a page works from the keyboard or on a phone, so the
+    // person had to decide on that criterion.
+    test('keys move the focus and a tab takes the size of a phone', async () => {
+      const { server, port } = await devServer(() => 0);
+      try {
+        const w = await world({
+          agents: { worker: 'captain-exec' },
+          env: { CAPTAIN_CHROME: CHROME ?? '', CAPTAIN_BROWSER_HEADED: '0' },
+        });
+        const { task } = await w.capJson<{
+          task: Task;
+        }>`task new Keys --phase approved --brief ${'b'} --acceptance ${'a'}`;
+        const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+        const sh = workerShell(w, run);
+        const opened = await sh<{ tab: Tab }>(`browser open http://127.0.0.1:${String(port)}/`);
+        const b = opened.env.data?.tab.id ?? '';
+        const text = async () =>
+          (await sh<{ text: string }>(`browser snapshot ${b}`)).env.data?.text ?? '';
+        expect(await text()).not.toContain('focused');
+        expect((await sh(`browser press ${b} Tab`)).code).toBe(0);
+        expect(await text()).toMatch(/textbox "Email".*focused/);
+        expect((await sh(`browser press ${b} Tab`)).code).toBe(0);
+        expect(await text()).toMatch(/button "Go".*focused/);
+        expect((await sh(`browser press ${b} Tab --shift`)).code).toBe(0);
+        expect(await text()).toMatch(/textbox "Email".*focused/);
+        expect((await sh(`browser press ${b} Enter`)).code).toBe(0);
+        expect(await text()).toContain('Hello');
+        expect((await sh(`browser press ${b} F5`)).code).not.toBe(0);
+
+        expect((await sh(`browser resize ${b} 390 844`)).code).toBe(0);
+        const shot = await sh<{ path: string }>(`browser screenshot ${b}`);
+        const png = readFileSync(shot.env.data?.path ?? '');
+        expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([390, 844]);
+      } finally {
+        server.close();
+      }
+    }, 120_000);
+
     test("an agent cannot use another tree's tab", async () => {
       const { server, port } = await devServer(() => 1);
       try {

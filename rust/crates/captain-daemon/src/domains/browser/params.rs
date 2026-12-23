@@ -54,6 +54,20 @@ pub(super) struct TypeParams {
 }
 
 #[derive(Debug, Deserialize)]
+pub(super) struct PressParams {
+    pub(super) tab: String,
+    pub(super) key: String,
+    pub(super) shift: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct ResizeParams {
+    pub(super) tab: String,
+    pub(super) width: u32,
+    pub(super) height: u32,
+}
+
+#[derive(Debug, Deserialize)]
 pub(super) struct GotoParams {
     pub(super) tab: String,
     pub(super) url: String,

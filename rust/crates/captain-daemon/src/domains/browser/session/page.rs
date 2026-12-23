@@ -9,10 +9,14 @@ use serde_json::{Value, json};
 use super::element::stale;
 use super::{ConsoleEntry, Frame, LOAD_WAIT, Session, blocked_or, err, snapshot};
 
+/// Shift in a CDP key event's `modifiers`.
+const SHIFT: u8 = 8;
+
 /// `(code, windowsVirtualKeyCode, text)` for keys that are not plain text.
 fn special_key(key: &str) -> Option<(&'static str, i32, &'static str)> {
     Some(match key {
         "Enter" => ("Enter", 13, "\r"),
+        "Space" => ("Space", 32, " "),
         "Backspace" => ("Backspace", 8, ""),
         "Tab" => ("Tab", 9, ""),
         "Escape" => ("Escape", 27, ""),
@@ -242,9 +246,37 @@ impl Session {
         Ok(())
     }
 
+    pub async fn press(&self, id: &str, key: &str, shift: bool) -> Result<(), CaptainError> {
+        if special_key(key).is_none() {
+            return Err(err(ErrorCode::Validation, format!("no key named {key}")));
+        }
+        let (session, _) = self.ready(id)?;
+        self.key_with(&session, key, if shift { SHIFT } else { 0 })
+            .await?;
+        self.settle(&session, Duration::from_millis(300)).await;
+        Ok(())
+    }
+
+    pub async fn resize(&self, id: &str, width: u32, height: u32) -> Result<(), CaptainError> {
+        let (session, _) = self.ready(id)?;
+        self.until_dialog(
+            "Emulation.setDeviceMetricsOverride",
+            json!({ "width": width, "height": height, "deviceScaleFactor": 0, "mobile": false }),
+            Some(&session),
+        )
+        .await?;
+        self.settle(&session, Duration::from_millis(300)).await;
+        Ok(())
+    }
+
     async fn key(&self, session: &str, key: &str) -> Result<(), CaptainError> {
+        self.key_with(session, key, 0).await
+    }
+
+    async fn key_with(&self, session: &str, key: &str, mods: u8) -> Result<(), CaptainError> {
         let (code, vk, text) = special_key(key).unwrap_or((key, 0, ""));
-        let mut down = json!({ "type": if text.is_empty() { "rawKeyDown" } else { "keyDown" }, "key": key, "code": code, "windowsVirtualKeyCode": vk });
+        let key = if key == "Space" { " " } else { key };
+        let mut down = json!({ "type": if text.is_empty() { "rawKeyDown" } else { "keyDown" }, "key": key, "code": code, "windowsVirtualKeyCode": vk, "modifiers": mods });
         if !text.is_empty() {
             down["text"] = json!(text);
         }
@@ -252,7 +284,7 @@ impl Session {
             .await?;
         self.until_dialog(
             "Input.dispatchKeyEvent",
-            json!({ "type": "keyUp", "key": key, "code": code, "windowsVirtualKeyCode": vk }),
+            json!({ "type": "keyUp", "key": key, "code": code, "windowsVirtualKeyCode": vk, "modifiers": mods }),
             Some(session),
         )
         .await?;

@@ -20,6 +20,24 @@ export const BrowserTabIdSchema = z
 /** An `e<n>` ref from the tab's latest snapshot. */
 const RefSchema = z.string().regex(/^e\d{1,6}$/, 'expected a ref from browser snapshot (e12)');
 
+/** Named keys only: text goes through `type`, which never fills in secrets. */
+export const BrowserKeySchema = z.enum([
+  'Tab',
+  'Enter',
+  'Space',
+  'Escape',
+  'Backspace',
+  'Delete',
+  'ArrowLeft',
+  'ArrowUp',
+  'ArrowRight',
+  'ArrowDown',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+]);
+
 /** Who drives the tree's browser: agents (within allowHosts) or the person, who took it over. */
 export const BrowserControlSchema = z.enum(['agent', 'user']);
 
@@ -169,6 +187,35 @@ export const browserMethods = defineMethods('browser', {
     cli: {
       positional: ['tab', 'ref'],
       examples: ['capi browser type b_3f2a e15 --text "hello" --submit'],
+    },
+  }),
+
+  press: method({
+    summary:
+      'Press one key in the tab, as a person at the keyboard would: what has the focus gets it (the snapshot says focused).',
+    params: TabParams.extend({ key: BrowserKeySchema, shift: z.boolean().optional() }),
+    result: Acted,
+    mutates: true,
+    perm: WRITE,
+    cli: {
+      positional: ['tab', 'key'],
+      examples: ['capi browser press b_3f2a Tab', 'capi browser press b_3f2a Tab --shift'],
+    },
+  }),
+
+  resize: method({
+    summary:
+      'Show the page at this width and height in CSS pixels, a phone for example. Stays until the tab closes.',
+    params: TabParams.extend({
+      width: z.int().min(200).max(4000),
+      height: z.int().min(200).max(4000),
+    }),
+    result: Acted,
+    mutates: true,
+    perm: WRITE,
+    cli: {
+      positional: ['tab', 'width', 'height'],
+      examples: ['capi browser resize b_3f2a 390 844'],
     },
   }),
 
