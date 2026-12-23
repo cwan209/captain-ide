@@ -49,6 +49,7 @@ const FILL: &str = r"function(text){
   }
   if(type==='file') return 'takes files: Captain cannot choose files';
   if(['checkbox','radio','button','submit','reset','image'].includes(type)) return 'does not take text: click it';
+  if(type==='number'&&text.trim()&&isNaN(text.trim())) return 'takes only a number';
   const form={date:'2026-12-31',time:'23:59','datetime-local':'2026-12-31T23:59',month:'2026-12',week:'2026-W52',color:'#1e90ff',range:'50'}[type];
   if(form){
     const old=el.value;

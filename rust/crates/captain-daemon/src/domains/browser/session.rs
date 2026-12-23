@@ -4,6 +4,7 @@
 //! Every target (tab, popup, out-of-process iframe, worker) is attached paused, gets request
 //! interception, and only then runs: nothing loads before the guard is in place.
 
+mod clickable;
 mod dialogs;
 mod element;
 mod events;

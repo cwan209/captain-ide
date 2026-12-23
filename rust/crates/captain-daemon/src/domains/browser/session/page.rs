@@ -144,7 +144,7 @@ impl Session {
     pub async fn snapshot(&self, id: &str) -> Result<(String, usize), CaptainError> {
         let (session, _) = self.ready(id)?;
         let nodes = self.ax_nodes(&session).await?;
-        let snap = snapshot::render(&nodes);
+        let snap = snapshot::render(&nodes, &self.hands_on(&session).await);
         let n = snap.refs.len();
         if let Some(t) = self.lock().tabs.get_mut(id) {
             t.refs = snap.refs;
@@ -170,6 +170,51 @@ impl Session {
         Ok((t.session.clone(), node))
     }
 
+    /// The middle of the element, in the page's window.
+    async fn center(&self, session: &str, node: i64, r: &str) -> Result<(f64, f64), CaptainError> {
+        let q = self
+            .cdp
+            .call(
+                "DOM.getContentQuads",
+                json!({ "backendNodeId": node }),
+                Some(session),
+            )
+            .await
+            .map_err(|_| stale(r))?;
+        let quad: Vec<f64> = q
+            .pointer("/quads/0")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_f64).collect())
+            .unwrap_or_default();
+        if quad.len() < 8 {
+            return Err(err(
+                ErrorCode::Conflict,
+                format!("{r} is not visible on the page"),
+            ));
+        }
+        Ok((
+            (quad[0] + quad[2] + quad[4] + quad[6]) / 4.0,
+            (quad[1] + quad[3] + quad[5] + quad[7]) / 4.0,
+        ))
+    }
+
+    async fn mouse(
+        &self,
+        session: &str,
+        what: &str,
+        (x, y): (f64, f64),
+    ) -> Result<(), CaptainError> {
+        let moved = what == "mouseMoved";
+        let button = if moved { "none" } else { "left" };
+        self.until_dialog(
+            "Input.dispatchMouseEvent",
+            json!({ "type": what, "x": x, "y": y, "button": button, "clickCount": i32::from(!moved) }),
+            Some(session),
+        )
+        .await?;
+        Ok(())
+    }
+
     pub async fn click(&self, id: &str, r: &str) -> Result<(), CaptainError> {
         let (session, node) = self.backend_of(id, r)?;
         let _ = self
@@ -183,42 +228,21 @@ impl Session {
         if self.before_click(&session, node, r).await? {
             return Ok(());
         }
-        let q = self
-            .cdp
-            .call(
-                "DOM.getContentQuads",
-                json!({ "backendNodeId": node }),
-                Some(&session),
-            )
-            .await
-            .map_err(|_| stale(r))?;
-        let quad: Vec<f64> = q
-            .get("quads")
-            .and_then(Value::as_array)
-            .and_then(|a| a.first())
-            .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_f64).collect())
-            .unwrap_or_default();
-        if quad.len() < 8 {
-            return Err(err(
-                ErrorCode::Conflict,
-                format!("{r} is not visible on the page"),
-            ));
+        let mut at = self.center(&session, node, r).await?;
+        self.mouse(&session, "mouseMoved", at).await?;
+        // Moving there can move it: a menu that was open under the mouse closes, and the press
+        // landed beside the button (exploratory test 12/23).
+        for _ in 0..5 {
+            let now = self.center(&session, node, r).await?;
+            if (now.0 - at.0).abs() < 1.0 && (now.1 - at.1).abs() < 1.0 {
+                break;
+            }
+            at = now;
+            self.mouse(&session, "mouseMoved", at).await?;
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        let x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4.0;
-        let y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4.0;
-        for (t, btn) in [
-            ("mouseMoved", "none"),
-            ("mousePressed", "left"),
-            ("mouseReleased", "left"),
-        ] {
-            self.until_dialog(
-                    "Input.dispatchMouseEvent",
-                    json!({ "type": t, "x": x, "y": y, "button": btn, "clickCount": i32::from(t != "mouseMoved") }),
-                    Some(&session),
-                )
-                .await?;
-        }
+        self.mouse(&session, "mousePressed", at).await?;
+        self.mouse(&session, "mouseReleased", at).await?;
         self.settle(&session, Duration::from_millis(300)).await;
         Ok(())
     }
