@@ -296,6 +296,7 @@ pub fn parse_params(
                     .join(" ")
             )
         };
+        let hint = format!("{hint}{}", given.options_left(&spec));
         return Err(usage(format!("unexpected argument: {extra}")).with_hint(hint));
     }
     for (raw, (key, field)) in positional.iter().zip(&spec.positional) {

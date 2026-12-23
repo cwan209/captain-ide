@@ -24,6 +24,9 @@ pub fn read_file_arg(files: &dyn Files, path: &str, flag: &str) -> Result<String
     })
 }
 
+/// More than these help nobody; `--help` has them all.
+const MOST_OPTIONS: usize = 4;
+
 /// How each param was given so far. `--brief a --brief-file b` used to drop one of the two without
 /// a word.
 #[derive(Debug, Default)]
@@ -42,6 +45,32 @@ impl Given {
         let again = self.0.iter().any(|f| f.target == flag.target);
         self.0.push(flag.clone());
         Ok(again)
+    }
+
+    /// What a stray word was probably meant for: `ask answer a_1 red` wants `--text`. The required
+    /// options that are missing, else those there are.
+    #[must_use]
+    pub fn options_left(&self, spec: &CommandSpec) -> String {
+        let positional = |f: &Flag| {
+            spec.positional
+                .iter()
+                .any(|(k, _)| f.target == [k.as_str()])
+        };
+        let mut left: Vec<&Flag> = spec
+            .flags
+            .iter()
+            .filter(|f| !f.file && !f.duration && f.target.len() == 1 && !positional(f))
+            .filter(|f| !self.0.iter().any(|g| g.target == f.target))
+            .collect();
+        // `--task` is `--task-id`.
+        left.dedup_by(|b, a| a.target == b.target);
+        let needed: Vec<&Flag> = left.iter().copied().filter(|f| !f.field.optional).collect();
+        let shown = if needed.is_empty() { left } else { needed };
+        if shown.is_empty() || shown.len() > MOST_OPTIONS {
+            return String::new();
+        }
+        let names: Vec<String> = shown.iter().map(|f| format!("--{}", f.name)).collect();
+        format!(" Other values go with an option: {}", names.join(", "))
     }
 }
 

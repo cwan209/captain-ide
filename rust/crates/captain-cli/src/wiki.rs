@@ -168,40 +168,60 @@ pub fn edit_in_editor(
             .map_err(io)?;
         f.write_all(before.as_bytes()).map_err(io)?;
     }
-    let status = editor_command(env, &file).status();
-    let after = std::fs::read_to_string(&file);
-    let _ = std::fs::remove_file(&file);
-    let status = status.map_err(io)?;
-    if !status.success() {
-        return Err(CaptainError::new(
-            ErrorCode::Validation,
-            format!("the editor exited with {status}; nothing saved"),
-        ));
+    let status = editor_command(env, &file).status().map_err(io)?;
+    let after = std::fs::read(&file).map_err(io)?;
+    if after == before.as_bytes() {
+        let _ = std::fs::remove_file(&file);
+        return if status.success() {
+            Ok(None)
+        } else {
+            Err(editor_failed(status))
+        };
     }
-    let after = after.map_err(io)?;
-    if after == before {
-        return Ok(None);
+    let saved = if status.success() {
+        save(conn, &page, after)
+    } else {
+        Err(editor_failed(status))
+    };
+    match saved {
+        Ok(r) => {
+            let _ = std::fs::remove_file(&file);
+            Ok(Some(r))
+        }
+        Err(e) => Err(still_there(e, &file, &page)),
     }
+}
+
+fn editor_failed(status: std::process::ExitStatus) -> CaptainError {
+    CaptainError::new(
+        ErrorCode::Validation,
+        format!("the editor ended with {status}; nothing saved"),
+    )
+}
+
+fn save(conn: &Connection, page: &Value, body: Vec<u8>) -> Result<Value, CaptainError> {
+    let body = String::from_utf8(body)
+        .map_err(|_| CaptainError::new(ErrorCode::Validation, "the text is not UTF-8"))?;
     let params = json!({
-        "id": s(&page, "id"),
+        "id": s(page, "id"),
         "expectVersion": page.get("version").cloned().unwrap_or(Value::Null),
-        "body": after,
+        "body": body,
     });
     conn.call("wiki.edit", &params, &CallOptions::default())
-        .map(Some)
-        .map_err(|e| {
-            if e.code() == ErrorCode::Conflict {
-                // The temp file is gone: keep the text somewhere the person can find it.
-                let keep = std::env::temp_dir().join(format!("capi-wiki-{}.md", s(&page, "slug")));
-                let _ = std::fs::write(&keep, &after);
-                e.with_hint(format!(
-                    "someone saved it meanwhile; your text is in {}",
-                    keep.display()
-                ))
-            } else {
-                e
-            }
-        })
+}
+
+/// The person's text stays in the file the editor had, whatever went wrong: only a conflict kept it,
+/// and an hour of work was gone when the daemon stopped meanwhile (exploratory I64, 12/23).
+fn still_there(e: CaptainError, file: &Path, page: &Value) -> CaptainError {
+    let why = if e.code() == ErrorCode::Conflict {
+        "someone saved it meanwhile; your"
+    } else {
+        "your"
+    };
+    let (file, slug) = (file.display(), s(page, "slug"));
+    e.with_hint(format!(
+        "{why} text is in {file}; to save it: `capi wiki edit {slug} --body-file {file} --expect-version <n>`, where `capi wiki show {slug}` says the version"
+    ))
 }
 
 #[cfg(test)]
