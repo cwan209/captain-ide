@@ -1,6 +1,7 @@
 //! Finished work Captain holds back until the person has done something, whichever way it goes out.
 
 use super::standing::left_out;
+use super::work::bullets;
 use super::{Next, Said, between, reason, some};
 use crate::{t, tf};
 
@@ -13,6 +14,18 @@ const PR_BELOW: &str = "The PR below ";
 const NO_DEFAULT: &str = " has no main or master, and more than one other branch";
 const NAME_IT: &str = "Name it with `";
 const NOT_POINTED: &str = " was merged, but gh could not point this one at ";
+const REMOTES: &str = "This repository has several remotes (";
+const REMOTES_END: &str = ") and none is called origin";
+const SAY_WHICH: &str = "Say which one: ";
+const THEN_AGAIN: &str = ", then try again. Or merge it";
+const BARE: &str = " is a bare repository and none of its worktrees is on ";
+const TO_MOVE: &str = " to it: ";
+const NO_CONFLICT: &str =
+    "and named no conflict. Files left uncommitted in the task's own directory";
+const TO_MERGE: &str = " To merge it: ";
+const MERGED_INTO: &str = " was merged into ";
+const BEFORE: &str = ", whose own PR was merged before, so its work is not on ";
+const ANOTHER: &str = ". It needs another PR.";
 
 pub(super) fn undelivered(rest: &str) -> Option<Said> {
     let label = t!("没能交付", "Not delivered");
@@ -62,6 +75,9 @@ pub(super) fn undelivered(rest: &str) -> Option<Said> {
             Next::Deliver,
         );
     }
+    if let Some(said) = elsewhere(rest) {
+        return Some(said);
+    }
     let (_, to) = rest.strip_prefix(PR_BELOW)?.split_once(NOT_POINTED)?;
     let (base, why) = to.split_once(": ")?;
     let why = reason(why);
@@ -73,6 +89,43 @@ pub(super) fn undelivered(rest: &str) -> Option<Said> {
         ),
         Next::OpenTask,
     )
+}
+
+/// Delivery that stops at how the repository is set up, or at the PR it went into.
+fn elsewhere(rest: &str) -> Option<Said> {
+    let mut next = Next::Deliver;
+    let text = if rest.starts_with(REMOTES) {
+        let names = bullets(between(rest, REMOTES, REMOTES_END)?);
+        let config = between(rest, SAY_WHICH, THEN_AGAIN)?;
+        tf!(
+            "任务做完了，但仓库有几个远程，没有一个叫 origin，Captain 不知道该推到哪个、在哪里开 PR：\n{names}\n选一个，把名字填进去运行，再点「再试一次」：\n{config}",
+            "The work is done, but the repository has several remotes and none is called origin, so Captain cannot tell where to push it and open the PR:\n{names}\nPut the name of one in this command and run it, then click “Try again”:\n{config}"
+        )
+    } else if rest.contains(BARE) {
+        let base = between(rest, BARE, ". ")?;
+        let by_hand = rest.rsplit_once(TO_MOVE)?.1.trim();
+        // Before "is on another branch" in `work`, which told the person to switch back: there is
+        // nothing to switch in a bare repository (exploratory test 12/23).
+        tf!(
+            "任务做完了，但这是一个 bare 仓库，也没有哪个 worktree 在 {base} 上，Captain 没有地方合并。要把 {base} 移到任务的提交上，运行：\n{by_hand}",
+            "The work is done, but this is a bare repository and none of its worktrees is on {base}, so Captain has no place to merge it. To move {base} to the task's work, run:\n{by_hand}"
+        )
+    } else if rest.contains(NO_CONFLICT) {
+        let by_hand = rest.rsplit_once(TO_MERGE)?.1.trim();
+        tf!(
+            "任务做完了，但 git 没能把它和先合入主分支的改动合到一起，也没说哪里冲突。多半是任务自己的文件夹里还有没提交的文件。先把它们提交，再点「再试一次」，或者自己合并：\n{by_hand}",
+            "The work is done, but git could not combine it with what landed first, and named no conflict. Most likely the task's own folder still has uncommitted files. Commit them and click “Try again”, or merge it yourself:\n{by_hand}"
+        )
+    } else {
+        let (url, what) = rest.split_once(MERGED_INTO)?;
+        let (into, base) = what.strip_suffix(ANOTHER)?.split_once(BEFORE)?;
+        next = Next::OpenTask;
+        tf!(
+            "它的 PR 合进了 {into}，但 {into} 自己的 PR 在那之前就合并了，所以这些代码不在 {base} 里。要再开一个 PR。\n{url}",
+            "Its PR was merged into {into}, but the PR of {into} had been merged before that, so this work is not in {base}. It needs another PR.\n{url}"
+        )
+    };
+    some(t!("没能交付", "Not delivered"), text, next)
 }
 
 #[cfg(test)]
@@ -122,6 +175,34 @@ mod tests {
                 "HTTP 422",
                 Next::OpenTask,
             ),
+            (
+                card(
+                    "This repository has several remotes (fork, upstream) and none is called origin, so Captain does not know where to push the work and open its pull request. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. Say which one: git -C /w/a config remote.pushDefault <name>, then try again. Or merge it into main without a pull request: git -C /w/a merge --no-edit captain/t_1",
+                ),
+                "- fork\n- upstream\n",
+                Next::Deliver,
+            ),
+            (
+                card(
+                    "There is no PR host, so Captain merges finished work into main itself, but /w/a.git is a bare repository and none of its worktrees is on main. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. To move main to it: git -C /w/a.git fetch . captain/t_1:main",
+                ),
+                "\ngit -C /w/a.git fetch . captain/t_1:main",
+                Next::Deliver,
+            ),
+            (
+                card(
+                    "There is no PR host, so Captain merges finished work into main itself, but git could not combine it with the other work that landed there first, and named no conflict. Files left uncommitted in the task's own directory are the usual cause. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. To merge it: git -C /w/a merge --no-edit captain/t_1",
+                ),
+                "\ngit -C /w/a merge --no-edit captain/t_1",
+                Next::Deliver,
+            ),
+            (
+                card(
+                    "https://github.com/o/r/pull/8 was merged into captain/t_9, whose own PR was merged before, so its work is not on main. It needs another PR.",
+                ),
+                "\nhttps://github.com/o/r/pull/8",
+                Next::OpenTask,
+            ),
         ]);
     }
 
@@ -141,6 +222,12 @@ mod tests {
                 ],
             ),
             ("git/ship/stack.rs", &[PR_BELOW, NOT_POINTED]),
+            (
+                "git/land.rs",
+                &[REMOTES, REMOTES_END, SAY_WHICH, THEN_AGAIN, BARE, TO_MOVE],
+            ),
+            ("git/ship/landing.rs", &[NO_CONFLICT, TO_MERGE]),
+            ("git/ship/missed.rs", &[MERGED_INTO, BEFORE, ANOTHER]),
         ]);
     }
 }
