@@ -101,6 +101,8 @@ pub struct SubtreeWorktrees {
     /// Archived tasks' uncommitted work, kept by the archive; and the (repository, task) of each.
     pub saved: Vec<DirtyDir>,
     pub saved_refs: Vec<(String, String)>,
+    /// Archived tasks with ignored files kept (`ignored.rs`).
+    pub ignored: Vec<String>,
     /// Task branches that still exist, split by whether the default branch contains them.
     pub merged: Vec<String>,
     pub unmerged: Vec<String>,
@@ -651,6 +653,7 @@ mod closed;
 mod exclude;
 mod gone;
 mod half_merged;
+mod ignored;
 mod language;
 mod lazy;
 mod left_out;
