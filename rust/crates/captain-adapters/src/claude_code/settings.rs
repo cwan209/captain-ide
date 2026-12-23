@@ -195,7 +195,12 @@ pub fn build_settings(
         out.insert("disableClaudeAiConnectors".into(), json!(true));
     }
     if let Some(s) = sandbox {
-        out.extend(build_sandbox(s));
+        let own = match writes {
+            Writes::OnlyIn(dir) => dir,
+            Writes::KeepOut { own, .. } => own,
+            Writes::Unchecked => "",
+        };
+        out.extend(build_sandbox(s, own));
     }
     Value::Object(out)
 }
