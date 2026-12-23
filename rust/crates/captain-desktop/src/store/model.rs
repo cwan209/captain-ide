@@ -330,6 +330,8 @@ pub struct Data {
     /// The connected daemon's build (`system.status`): differs from this app's after an upgrade
     /// that replaced Captain.app while it ran (see `store::notice::outdated`).
     pub daemon_build: Option<String>,
+    /// The daemon crashed repeatedly and starts no agents until it is restarted.
+    pub safe_mode: bool,
 }
 
 impl Data {

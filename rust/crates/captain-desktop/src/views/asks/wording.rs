@@ -150,8 +150,8 @@ pub fn person_text(a: &Ask) -> Option<String> {
 fn interrupted(b: &str) -> &'static str {
     if b.contains("safe mode") {
         t!(
-            "Captain 后台连续崩溃，进了安全模式，这个任务的 agent 没有接着跑。查清崩溃原因后重启后台，它会接着跑。",
-            "Captain's background service crashed repeatedly and is in safe mode, so this task's agent was not resumed. Find the cause of the crashes, then restart the service: the agent carries on then."
+            "Captain 后台连续崩溃，进了安全模式，这个任务的 agent 没有接着跑。点窗口顶部的“重启”，它会接着跑。",
+            "Captain's background service crashed repeatedly and is in safe mode, so this task's agent was not resumed. Click “restart” at the top of the window: the agent carries on then."
         )
     } else if b.contains("resuming it failed") || b.contains("cannot be resumed") {
         t!(
