@@ -136,7 +136,7 @@ impl ShipTrees {
         let branch = branch_of(&task.id);
         for lower in self.worktrees.stacked_on(repo_p, task).await? {
             let below = branch_of(&lower.id);
-            if self.pr_of(repo_p, &below, "merged").await.is_some()
+            if self.pr_of(repo_p, &below, "merged").await?.is_some()
                 && !self.restacked(task, &lower, repo_p).await?
             {
                 return Ok(None);
@@ -169,7 +169,7 @@ impl ShipTrees {
                 let branch = branch_of(&below.id);
                 self.settled(&below.id).await;
                 if !self.has_commits(repo_p, &branch, &default).await?
-                    || self.pr_of(repo_p, &branch, "merged").await.is_some()
+                    || self.pr_of(repo_p, &branch, "merged").await?.is_some()
                 {
                     continue;
                 }
@@ -177,7 +177,7 @@ impl ShipTrees {
                     base.also.push(branch);
                     continue;
                 }
-                let pr = self.pr_of(repo_p, &branch, "open").await;
+                let pr = self.pr_of(repo_p, &branch, "open").await?;
                 // GitHub needs the base branch; without a PR it may not have been pushed.
                 if pr.is_none()
                     && let Err(why) = self.push_branch(repo_p, &branch).await

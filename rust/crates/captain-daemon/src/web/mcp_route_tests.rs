@@ -26,6 +26,15 @@ async fn post(
     headers: &[(&str, &str)],
     body: &Value,
 ) -> (StatusCode, Value) {
+    post_raw(h, bearer, headers, body.to_string()).await
+}
+
+async fn post_raw(
+    h: &Harness,
+    bearer: Option<&str>,
+    headers: &[(&str, &str)],
+    body: String,
+) -> (StatusCode, Value) {
     let mut req = Request::post(MCP_PATH).header("content-type", "application/json");
     if let Some(b) = bearer {
         req = req.header("authorization", format!("Bearer {b}"));
@@ -34,7 +43,7 @@ async fn post(
         req = req.header(*k, *v);
     }
     let res = router(Arc::clone(&h.rt), h.dispatcher.clone())
-        .oneshot(req.body(Body::from(body.to_string())).unwrap())
+        .oneshot(req.body(Body::from(body)).unwrap())
         .await
         .unwrap();
     let status = res.status();
@@ -68,6 +77,16 @@ async fn no_or_a_wrong_token_is_401() {
         post(&h, Some(&fake), &[], &msg).await.0,
         StatusCode::UNAUTHORIZED
     );
+}
+
+#[tokio::test]
+async fn a_body_that_is_not_json_is_a_parse_error() {
+    let h = Harness::new(false).await;
+    let b = token(&h, false, None);
+    let (s, e) = post_raw(&h, Some(&b), &[], "{nope".into()).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert_eq!(e["error"]["code"], -32700);
+    assert_eq!(e["id"], Value::Null);
 }
 
 #[tokio::test]

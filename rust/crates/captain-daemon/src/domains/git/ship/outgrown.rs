@@ -283,7 +283,7 @@ impl ShipTrees {
         task: &Task,
         repo: &Path,
     ) -> Result<Option<String>, CaptainError> {
-        let base = match self.last_pr(repo, &branch_of(&task.id)).await {
+        let base = match self.last_pr(repo, &branch_of(&task.id)).await? {
             Some(pr) if pr.state == "OPEN" => pr.base_ref_name,
             Some(_) => return Ok(None),
             None => self.base_of(task, repo).await?.branch,

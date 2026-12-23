@@ -128,7 +128,7 @@ impl Worktrees {
         out.retain(|(parent, _)| parent.as_ref().is_none_or(|p| !all.contains(p)));
         // After its PR was merged people delete the branches: a squash has the work, but none of
         // these commits.
-        if out.iter().any(|(_, l)| l.gone.is_some()) && delivered(self, repo, &own.branch).await {
+        if out.iter().any(|(_, l)| l.gone.is_some()) && delivered(self, repo, &own.branch).await? {
             out.retain(|(_, l)| l.gone.is_none());
         }
         Ok(out.into_iter().map(|(_, l)| l).collect())

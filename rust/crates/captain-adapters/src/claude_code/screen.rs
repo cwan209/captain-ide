@@ -48,11 +48,6 @@ pub fn popup_dismiss_keys(screen: &ScreenProbe) -> Option<&'static str> {
 static EMPTY_PROMPT: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"^\s*[│|]?\s*[>❯]\s?$").ok());
 
-#[must_use]
-pub fn has_dialog(screen: &ScreenProbe) -> bool {
-    dialog_in(&screen.lines)
-}
-
 pub(super) fn dialog_in(lines: &[String]) -> bool {
     let text = lines.join("\n");
     // A pattern that failed to compile counts as a dialog: lean towards "no".
@@ -133,7 +128,6 @@ mod tests {
             0,
         );
         assert_eq!(popup_dismiss_keys(&lsp), Some("\u{1b}"));
-        assert!(has_dialog(&lsp));
         // Only that dialog: a permission question is the person's, never closed for them.
         assert_eq!(
             popup_dismiss_keys(&probe(

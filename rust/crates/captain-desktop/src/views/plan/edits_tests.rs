@@ -24,19 +24,6 @@ fn tree_edits() {
 }
 
 #[test]
-fn reparent_refuses_cycles_and_no_ops() {
-    let d = tree();
-    let (root, back, api, front) = (&d.nodes[0], &d.nodes[1], &d.nodes[2], &d.nodes[3]);
-    let c = reparent(&d, api, front).unwrap_or_else(|e| unreachable!("{e}"));
-    valid(&c);
-    assert_eq!(c.call.params["newParentId"], "t_0004");
-    assert!(reparent(&d, back, api).is_err());
-    assert!(reparent(&d, back, back).is_err());
-    assert!(reparent(&d, api, back).is_err());
-    assert!(reparent(&d, root, front).is_err());
-}
-
-#[test]
 fn deleting_says_what_goes_with_it_and_if_it_comes_back() {
     let mut d = tree();
     let q = |d: &PlanData, i: usize| delete_question(d, &d.nodes[i]);

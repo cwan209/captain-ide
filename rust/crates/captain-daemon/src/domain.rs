@@ -216,11 +216,6 @@ impl Registry {
             },
         )
     }
-
-    #[must_use]
-    pub fn domain_of(&self, method: &str) -> Option<&'static str> {
-        self.entries.get(method).map(|e| e.domain)
-    }
 }
 
 fn wrap<P, R, F, Fut>(method: &str, f: F) -> Handler

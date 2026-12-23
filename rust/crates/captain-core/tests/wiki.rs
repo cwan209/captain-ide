@@ -55,7 +55,7 @@ fn slugs_are_readable_and_unique() {
     assert_eq!(a.result.page.slug, "cache-sqlite-not-redis");
     assert_eq!(b.result.page.slug, "cache-sqlite-not-redis-2");
     assert_eq!(zh.result.page.slug, "缓存-方案");
-    assert_eq!(c.wiki_get("缓存-方案").unwrap().id, zh.result.page.id);
+    assert_eq!(c.wiki_show("缓存-方案").unwrap().page.id, zh.result.page.id);
 }
 
 #[test]

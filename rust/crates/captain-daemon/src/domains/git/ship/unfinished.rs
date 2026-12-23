@@ -42,7 +42,7 @@ impl ShipTrees {
 
     pub(super) fn failed(&self, task: &Task, why: &str) -> Result<(), CaptainError> {
         let branch = branch_of(&task.id);
-        self.ask(
+        self.not_sent(
             task,
             &format!(
                 "Captain could not deliver it: {why}. Nothing is lost: the work is on the branch {branch}."
@@ -181,7 +181,7 @@ impl ShipTrees {
             // A subtask lands with its whole tree.
             return Ok((!unit).then(|| by_hand(repo, &branch)));
         }
-        if self.pr_of(repo, &branch, "all").await.is_some() {
+        if self.pr_of(repo, &branch, "all").await?.is_some() {
             return Ok(None);
         }
         Ok(Some(format!(

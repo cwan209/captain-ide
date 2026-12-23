@@ -228,9 +228,27 @@ describe('install.sh', () => {
       writeFileSync(join(shims, 'tar'), '#!/bin/sh\nkill -TERM $PPID\n', { mode: 0o755 });
       const path = `${shims}:${process.env['PATH'] ?? ''}`;
       const r = install(home, tarball, { PATH: path });
-      expect(r.stderr).toBe('');
+      expect(r.stderr).toBe('captain: stopped, nothing was changed; run this again to finish\n');
       expect(r.status).toBe(143);
       expect(readdirSync(join(home, '.captain'))).toEqual([]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test('an install told to stop while it replaces the build finishes first', () => {
+    const home = mkdtempSync(join(tmpdir(), 'cpt-home-'));
+    try {
+      const shims = join(home, 'shims');
+      mkdirSync(shims);
+      // `mv` runs only once the build is being put in place.
+      const mv = '#!/bin/sh\nkill -INT $PPID\nkill -TERM $PPID\nexec /bin/mv "$@"\n';
+      writeFileSync(join(shims, 'mv'), mv, { mode: 0o755 });
+      const path = `${shims}:${process.env['PATH'] ?? ''}`;
+      const r = install(home, tarball, { PATH: path });
+      expect(r.status).toBe(0);
+      expect(r.stdout).toContain('done');
+      expect(readdirSync(join(home, '.captain', 'daemon'))).toHaveLength(2);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

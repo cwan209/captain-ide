@@ -45,17 +45,6 @@ pub fn outcome_label(v: &Variant) -> (&'static str, Look) {
     }
 }
 
-#[must_use]
-pub fn state_label(s: &str) -> &'static str {
-    match s {
-        "running" => t!("运行中", "Running"),
-        "done" => t!("跑完了，待选", "Finished, pick one"),
-        "stopped" => t!("已停", "Stopped"),
-        "picked" => t!("已选", "Picked"),
-        _ => "—",
-    }
-}
-
 /// `通过 12/12`, `部分 10/12`, `命令挂`, or `—` before the verifier has spoken.
 #[must_use]
 pub fn verdict_label(v: Option<&Verify>) -> (String, Look) {

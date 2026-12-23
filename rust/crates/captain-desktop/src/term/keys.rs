@@ -74,18 +74,37 @@ pub struct Modes {
     pub kitty: u8,
     /// DECCKM: arrows and Home/End as `SS3 x` instead of `CSI x`.
     pub app_cursor: bool,
+    /// A command line has the keys, not a full-screen program: [`edits_line`] applies.
+    pub line: bool,
 }
 
 /// The bytes for `press`, or `None` when the key belongs to the app (⌘ shortcuts) or types nothing.
 #[must_use]
 pub fn encode(press: &KeyPress, modes: Modes) -> Option<Vec<u8>> {
     if press.mods.cmd {
-        return None;
+        return edits_line(press).filter(|_| modes.line).map(|b| vec![b]);
     }
     if modes.kitty == 0 {
         legacy(press, modes)
     } else {
         kitty(press, modes)
+    }
+}
+
+/// ⌘←, ⌘→ and ⌘⌫ as the Mac's text fields have them, in the control bytes shells and Claude Code
+/// edit their line with: start, end, clear (Ghostty and VS Code send the same). A full-screen
+/// program would take them for something else: vim's Ctrl+A changes the number under the cursor.
+fn edits_line(press: &KeyPress) -> Option<u8> {
+    let only_cmd = Mods {
+        cmd: true,
+        ..Mods::default()
+    };
+    match press.key {
+        _ if press.mods != only_cmd => None,
+        Key::Left => Some(0x01),
+        Key::Right => Some(0x05),
+        Key::Backspace => Some(0x15),
+        _ => None,
     }
 }
 
@@ -162,6 +181,14 @@ fn legacy(press: &KeyPress, modes: Modes) -> Option<Vec<u8>> {
         }
         v
     };
+    // The word keys of Terminal.app and VS Code. The Mac's own zsh knows no other: `CSI 1;3D`
+    // typed `;3D` into the command (12/23).
+    let only_alt = m.alt && !m.shift && !m.ctrl;
+    match press.key {
+        Key::Left if only_alt => return Some(b"\x1bb".to_vec()),
+        Key::Right if only_alt => return Some(b"\x1bf".to_vec()),
+        _ => {}
+    }
     if let Some(s) = shape(press.key) {
         return Some(shaped(&s, m, modes.app_cursor, ""));
     }

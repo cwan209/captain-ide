@@ -121,7 +121,7 @@ impl ShipTrees {
             )
         })?;
         // Open ones only: a merged or closed PR does not carry the new commits anywhere.
-        let known = self.pr_of(repo_p, &branch, "open").await;
+        let known = self.pr_of(repo_p, &branch, "open").await?;
         let created = known.is_none();
         // `off` stops the PR nobody asked for; this one was asked for, so it is a draft then too.
         let draft = workspace_config::load(&self.rt.config.home)

@@ -150,7 +150,7 @@ impl Worktrees {
         let mut found: Option<StillShips> = None;
         for (has, t, w, tip) in above {
             // Its own PR is merged: nothing of it ships any more.
-            if delivered(self, repo, &w.branch).await {
+            if delivered(self, repo, &w.branch).await? {
                 continue;
             }
             let on = self.stacked_on(repo, &t).await?;
@@ -200,7 +200,7 @@ impl Worktrees {
             }
         }
         // Merged by a squash: the default branch has the changes, though not these commits.
-        if found.is_some() && delivered(self, repo, &rec.branch).await {
+        if found.is_some() && delivered(self, repo, &rec.branch).await? {
             return Ok(None);
         }
         Ok(found)

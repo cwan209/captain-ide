@@ -74,6 +74,27 @@ describe.skipIf(!realDaemonAvailable())('worker handover', { timeout: 90_000 }, 
     expect((await stuck())[0]?.body).toMatch(/ended its turn twice/);
   });
 
+  // Exploratory C20 (12/23): turns are looked at in batches, so the card about the worker came
+  // after the cancel had stopped it, and stayed in Needs you.
+  test.each(['cancelled', 'blocked'])(
+    'no card about a worker whose tree the person just set %s',
+    async (intent) => {
+      const w = await world({
+        agents: { worker: 'says-done' },
+        env: { CAPTAIN_WORKER_HANDOVER: '1' },
+      });
+      const { root, part } = await tree(w);
+      const { run } = await w.capJson<{ run: Run }>`run start ${part.id}`;
+      await until('the reminder', () =>
+        Promise.resolve(inputsOf(w, run.id).some((t) => t.includes('is still todo'))),
+      );
+      await w.capJson`task set ${root.id} --intent ${intent} --expect-version ${String(root.version)}`;
+      await new Promise((r) => setTimeout(r, 5000));
+      const { items } = await w.capJson<{ items: Ask[] }>`ask list --task-id ${part.id}`;
+      expect(items.filter((a) => a.state === 'open')).toEqual([]);
+    },
+  );
+
   // Desktop dogfood #594: a 直接跑 task's worker logged its result and sat idle for good. Only a
   // worker the person talks to in its terminal is left alone (unit-tested in the scheduler).
   test("a main task's worker nobody spoke to that stops quietly is reminded, then the person asked", async () => {

@@ -104,7 +104,12 @@ pub fn child(parent: &Node, title: &str) -> Option<Call> {
             "task.create",
             json!({"title": title, "parentId": parent.id}),
             match parent.intent.as_str() {
-                "blocked" | "cancelled" => tf!(
+                "blocked" => tf!(
+                    "已加子任务「{title}」，「{}」继续后才会开始",
+                    "Added subtask “{title}”; it starts once “{}” is resumed",
+                    parent.title
+                ),
+                "cancelled" => tf!(
                     "已加子任务「{title}」，重新打开「{}」后才会开始",
                     "Added subtask “{title}”; it starts once “{}” is reopened",
                     parent.title

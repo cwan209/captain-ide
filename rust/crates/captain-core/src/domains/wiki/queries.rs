@@ -164,10 +164,6 @@ impl Core {
         Ok(pages.into_iter().map(summary).collect())
     }
 
-    pub fn wiki_get(&self, r: &str) -> Result<WikiPage> {
-        resolve_page(&self.conn, r)
-    }
-
     pub fn wiki_show(&self, r: &str) -> Result<WikiShow> {
         let page = resolve_page(&self.conn, r)?;
         let links: Vec<Link> = select(
