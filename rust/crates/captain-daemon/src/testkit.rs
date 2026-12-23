@@ -177,6 +177,8 @@ pub enum RunCall {
 pub struct FakeRuns {
     pub store: Arc<Store>,
     pub calls: std::sync::Mutex<Vec<RunCall>>,
+    /// Each run has ended by itself before its start is answered.
+    pub die_at_once: std::sync::atomic::AtomicBool,
 }
 
 impl FakeRuns {
@@ -184,6 +186,7 @@ impl FakeRuns {
         Arc::new(Self {
             store: Arc::clone(store),
             calls: std::sync::Mutex::default(),
+            die_at_once: false.into(),
         })
     }
     pub fn calls(&self) -> Vec<RunCall> {
@@ -204,7 +207,20 @@ impl crate::run_control::RunControl for FakeRuns {
         let role = req.role;
         let task = req.task_id.clone();
         self.push(RunCall::Start(req));
-        let run = live_run(&self.store, task.as_deref(), role);
+        let mut run = live_run(&self.store, task.as_deref(), role);
+        if self.die_at_once.load(std::sync::atomic::Ordering::Relaxed) {
+            let p = captain_core::domains::runs::TransitionParams {
+                id: run.id.clone(),
+                to: captain_core::RunState::Exited,
+                confidence: captain_core::Confidence::Certain,
+                signal: None,
+                exit_code: Some(Some(127)),
+            };
+            let ended = self
+                .store
+                .command_as("system", |c, ctx| c.run_transition(ctx, &p));
+            run = ended.unwrap().run.run;
+        }
         Box::pin(async move { Ok(run) })
     }
     fn stop_run<'a>(
