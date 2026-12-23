@@ -14,7 +14,8 @@ use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{CursorShape, Processor, Rgb};
 
 use crate::status::{self, Osc7501, ProgramStatus};
-use crate::style::{Style, cell_style, sgr};
+
+mod conversation;
 
 /// The answer to a program that asks for the default colours.
 const FOREGROUND: Rgb = Rgb {
@@ -534,42 +535,8 @@ impl Screen {
             0
         };
         let bottom = i32::try_from(grid.screen_lines()).unwrap_or(0);
-        let cols = grid.columns();
         for y in top..bottom {
-            let row = &grid[Line(y)];
-            let wrapped = row[Column(cols - 1)].flags.contains(Flags::WRAPLINE);
-            // Trailing default blanks are left out unless the row wraps: the wrap only happens if
-            // the full width is written.
-            let mut end = cols;
-            if !wrapped {
-                while end > 0 && is_blank(&row[Column(end - 1)]) {
-                    end -= 1;
-                }
-            }
-            let mut style: Option<Style> = None;
-            let mut x = 0;
-            while x < end {
-                let c = &row[Column(x)];
-                if c.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                    x += 1;
-                    continue;
-                }
-                let s = cell_style(c, &self.term);
-                if style != Some(s) {
-                    sgr(&mut out, s);
-                    style = Some(s);
-                }
-                let ch = if c.c == '\0' || c.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER) {
-                    ' '
-                } else {
-                    c.c
-                };
-                out.push(ch);
-                if let Some(zw) = c.zerowidth() {
-                    out.extend(zw.iter());
-                }
-                x += 1;
-            }
+            let wrapped = self.row_ansi(y, &mut out);
             out.push_str("\x1b[0m");
             if y + 1 < bottom && !wrapped {
                 out.push_str("\r\n");
