@@ -165,7 +165,6 @@ impl AbsentNotices {
             .args(cards)
             .env("CAPTAIN_HOME", &self.rt.config.home)
             .stdin(Stdio::null())
-            .stderr(Stdio::null())
             .kill_on_drop(true)
             .output();
         let out = tokio::time::timeout(ANSWERS_WITHIN, app)
@@ -173,7 +172,8 @@ impl AbsentNotices {
             .map_err(|_| "the app did not finish in time".to_owned())?
             .map_err(|e| e.to_string())?;
         if !out.status.success() {
-            return Err(format!("the app stopped with {}", out.status));
+            let said = String::from_utf8_lossy(&out.stderr);
+            return Err(format!("{}: {}", out.status, said.trim()));
         }
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
