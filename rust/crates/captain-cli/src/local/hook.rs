@@ -16,7 +16,7 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use captain_client::{ClientOptions, Connection, Credential, Env};
-use captain_protocol::{CaptainError, ErrorCode};
+use captain_protocol::{CaptainError, ErrorCode, HOOK_CLAUDE_PID};
 use serde_json::{Value, json};
 
 use crate::app::Ctx;
@@ -69,7 +69,8 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
     let env = hook_env(&ctx.env);
     let at = now_iso();
     let raw = read_stdin(BUDGET);
-    let payload: Value = serde_json::from_str(&raw).unwrap_or_else(|_| Value::String(raw.clone()));
+    let mut payload: Value =
+        serde_json::from_str(&raw).unwrap_or_else(|_| Value::String(raw.clone()));
     let (Some(event), Some(run_id), Some(token)) = (event, env.run_id.clone(), env.token.clone())
     else {
         return Ok(0);
@@ -132,6 +133,15 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, _g: &GlobalOpts) -> Result<i32, C
             let _ = ctx.out.write_all(out.as_bytes());
         }
         return Ok(0);
+    }
+    // Claude tells every hook which process runs it. A Claude it started itself has this run's id too.
+    if let Some(pid) = ctx
+        .env
+        .get("CLAUDE_PID")
+        .and_then(|p| p.parse::<i32>().ok())
+        && let Some(o) = payload.as_object_mut()
+    {
+        o.insert(HOOK_CLAUDE_PID.to_owned(), json!(pid));
     }
     let waits = event == "PermissionRequest";
     let budget = if waits { APPROVAL_BUDGET } else { BUDGET };

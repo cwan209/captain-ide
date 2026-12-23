@@ -38,6 +38,8 @@ pub(super) struct Typing {
     pub at: usize,
     pub kind: TextKind,
     pub state: Entity<TextareaState>,
+    /// The person pressed one of the card's answers instead of sending these words.
+    pub chose: bool,
     _subs: [Subscription; 2],
 }
 
@@ -225,6 +227,9 @@ impl Cards {
         match &b.act {
             Act::Call(send) => {
                 self.leave(c, cx);
+                if let Some(t) = self.boxes.iter_mut().find(|t| t.ask_id == c.ask_id) {
+                    t.chose = true;
+                }
                 held::answer(c, send.clone(), None, cx);
                 // A click on the card's text gave that the keyboard, and it goes with the card: the
                 // next card then took no key (real keys, Mac mini 12/23). A button pressed while
@@ -458,6 +463,7 @@ impl Cards {
             at: 0,
             kind,
             state,
+            chose: false,
             _subs: [sub, kept],
         });
         cx.notify();
@@ -542,6 +548,8 @@ impl Cards {
         for t in &mut self.boxes {
             if let Some(at) = cards.iter().position(|c| c.ask_id == t.ask_id) {
                 t.at = at;
+                // It came back: the answer did not go through.
+                t.chose = false;
             }
         }
         self.boxes
