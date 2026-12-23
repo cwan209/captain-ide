@@ -494,6 +494,28 @@ fn work_that_did_not_land_is_tried_again_with_a_button_or_its_command_copied() {
 }
 
 #[test]
+fn work_nobody_checked_is_delivered_with_a_button() {
+    let body = "Task t_1 \"x\" was marked done without passing verification. Its commits are only on the branch captain/t_1, not in main.";
+    for (offers, label) in [("Open the PR", "开 PR"), ("Merge it", "合入主分支")] {
+        let mut a = ask("a_1", Some("t_1"), "event", body);
+        a.options = vec![offers.into()];
+        let d = data(vec![a]);
+        let c = card(&d, &d.loose_asks[0]);
+        assert_eq!(
+            (c.label, labels(&c)),
+            ("还没交付", format!("{label} · 打开任务 · 不处理"))
+        );
+        let Act::Call(deliver) = &c.buttons[0].act else {
+            panic!("{:?}", c.buttons[0])
+        };
+        assert_eq!(
+            deliver.call,
+            Call::new("ask.answer", json!({"id": "a_1", "text": offers}))
+        );
+    }
+}
+
+#[test]
 fn a_refused_browser_host_is_allowed_with_a_button_instead_of_typing_yes() {
     let body = "Allow agents to use the shared browser on example.com for this task tree? An agent was refused it: agents may act only on localhost and the tree's allowed hosts. Answer \"yes\" to allow it (as `capi browser allow t_1 example.com` would); anything else declines.";
     let d = data(vec![ask("a_1", Some("t_1"), "question", body)]);

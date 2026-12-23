@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::PoisonError;
 use std::time::Duration;
 
-use captain_core::domains::wiki::ArtifactListParams;
+use captain_core::domains::wiki::{Artifact, ArtifactListParams};
 use captain_core::{Task, TaskIntent, TaskTreeParams};
 use captain_protocol::CaptainError;
 
@@ -89,7 +89,7 @@ impl ShipTrees {
 
     /// Only the task's branch is delivered: work that is somewhere else gets a card instead. Its
     /// check looks too, but a person can set a task done without one.
-    async fn on_branch(&self, task: &Task) -> Result<bool, CaptainError> {
+    pub(super) async fn on_branch(&self, task: &Task) -> Result<bool, CaptainError> {
         let OnBranch::Stray(why) = self.worktrees.settle_branch(&task.id).await? else {
             return Ok(true);
         };
@@ -197,9 +197,23 @@ impl ShipTrees {
         }
     }
 
+    /// The PRs on record for a task and everything below it.
+    pub(super) fn prs_under(&self, id: &str) -> Result<Vec<Artifact>, CaptainError> {
+        let p = ArtifactListParams {
+            root_id: Some(id.to_owned()),
+            kind: Some("pr".into()),
+            ..ArtifactListParams::default()
+        };
+        self.store.query(|c| c.artifact_list(&p))
+    }
+
     /// The top-level task's subtasks went out as PRs, so it opens none. Not so where there is no
     /// PR host: nothing went anywhere, and the tree lands as a whole.
-    async fn units_have_prs(&self, root: &Task, repo_p: &Path) -> Result<bool, CaptainError> {
+    pub(super) async fn units_have_prs(
+        &self,
+        root: &Task,
+        repo_p: &Path,
+    ) -> Result<bool, CaptainError> {
         if root.pr_per_subtask != Some(true) || has_no_origin(&self.worktrees, repo_p).await {
             return Ok(false);
         }
@@ -217,14 +231,7 @@ impl ShipTrees {
         if !split || self.worktrees.local_origin_dir(repo_p).await.is_none() {
             return Ok(split);
         }
-        let prs = self.store.query(|c| {
-            c.artifact_list(&ArtifactListParams {
-                root_id: Some(root.id.clone()),
-                kind: Some("pr".into()),
-                ..ArtifactListParams::default()
-            })
-        })?;
-        Ok(!prs.is_empty())
+        Ok(!self.prs_under(&root.id)?.is_empty())
     }
 }
 

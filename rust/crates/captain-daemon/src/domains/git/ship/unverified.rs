@@ -1,0 +1,180 @@
+//! A task marked done without a passed check (exploratory TP4, 12/23). Only verified work goes out by
+//! itself, so its commits stayed on its branch, the task looked finished, and nobody was told. The
+//! person hears it on a card and decides there; nothing leaves the branch without their answer.
+
+use std::path::Path;
+
+use captain_core::domains::tasks::{HistoryItem, HistoryParams};
+use captain_core::{Ask, AskListParams, AskState, Task, VerdictResult};
+use captain_protocol::CaptainError;
+
+use super::unfinished::CARD_MARK;
+use super::{ShipTrees, git};
+use crate::domains::git::land::has_no_origin;
+use crate::domains::git::worktrees::{OnBranch, branch_of};
+
+/// In place of [`CARD_MARK`] on every card about such a task.
+pub(crate) const UNVERIFIED_MARK: &str = " was marked done without passing verification. ";
+/// Tells the card that offers to deliver the work from one that says why it did not go out.
+pub(super) const OFFER: &str = "Its commits are only on the branch ";
+/// The answers it offers. The desktop card shows them in the person's language and sends these.
+pub(super) const OPEN_PR: &str = "Open the PR";
+pub(super) const MERGE: &str = "Merge it";
+
+/// Whether the person said on such a card to deliver the work.
+pub(super) fn says_deliver(ask: &Ask) -> bool {
+    ask.body.contains(OFFER)
+        && ask
+            .answer
+            .as_deref()
+            .is_some_and(|a| [OPEN_PR, MERGE].contains(&a.trim()))
+}
+
+impl ShipTrees {
+    pub(super) fn passed(&self, task_id: &str) -> Result<bool, CaptainError> {
+        let verdicts = self.store.query(|c| c.verdict_list(task_id))?;
+        Ok(verdicts
+            .first()
+            .is_some_and(|v| v.result == VerdictResult::Pass))
+    }
+
+    pub(super) fn mark(&self, task_id: &str) -> Result<&'static str, CaptainError> {
+        Ok(if self.passed(task_id)? {
+            CARD_MARK
+        } else {
+            UNVERIFIED_MARK
+        })
+    }
+
+    /// Whether the person said so since the task was last done: work of a reopened task is new.
+    pub(super) fn told_to_deliver(&self, task: &Task) -> Result<bool, CaptainError> {
+        let asks = self.asks_of(task)?;
+        if !asks.iter().any(says_deliver) {
+            return Ok(false);
+        }
+        let since = self.done_since(task)?;
+        Ok(asks
+            .iter()
+            .any(|a| says_deliver(a) && a.answered_at.as_ref() >= Some(&since)))
+    }
+
+    /// Says that the work of `task` is on its branch only, once each time the task is done.
+    pub(super) async fn offer(&self, task: &Task, repo: &str) -> Result<(), CaptainError> {
+        if task.archived_at.is_some() {
+            return Ok(());
+        }
+        let repo = Path::new(repo);
+        let host = !has_no_origin(&self.worktrees, repo).await
+            && self.worktrees.local_origin_dir(repo).await.is_none();
+        // Without a PR host a subtask lands with its whole tree.
+        if (task.parent_id.is_some() && !host) || self.units_have_prs(task, repo).await? {
+            return Ok(());
+        }
+        let since = self.done_since(task)?;
+        let offered = self.asks_of(task)?.into_iter().any(|a| {
+            a.body.contains(OFFER) && (a.state == AskState::Open || a.created_at >= since)
+        });
+        if offered {
+            return Ok(());
+        }
+        // Work that is not even on the branch has a card of its own.
+        if matches!(
+            self.worktrees.settle_branch(&task.id).await?,
+            OnBranch::Stray(_)
+        ) {
+            return self.on_branch(task).await.map(|_| ());
+        }
+        let branch = branch_of(&task.id);
+        let base = self.worktrees.default_branch(repo).await;
+        if !self.has_commits(repo, &branch, &base).await
+            || self.is_in(repo, &branch, &base).await
+            || (host && self.in_a_pr(task, repo, &branch).await?)
+        {
+            return Ok(());
+        }
+        let answer = if host { OPEN_PR } else { MERGE };
+        self.ask_offering(task, &format!("{OFFER}{branch}, not in {base}."), &[answer])
+    }
+
+    /// Why a card with the offer has nothing left to ask, if so. Reopening and a merge into the
+    /// local default branch are seen for every card.
+    pub(super) async fn offer_settled(
+        &self,
+        ask: &Ask,
+        task: &Task,
+        repo: &Path,
+    ) -> Result<Option<&'static str>, CaptainError> {
+        let base = self.worktrees.default_branch(repo).await;
+        if self.is_in(repo, &branch_of(&task.id), &base).await {
+            return Ok(Some("its work is on the default branch"));
+        }
+        let new_pr = self
+            .prs_under(&task.id)?
+            .iter()
+            .any(|p| p.created_at > ask.created_at);
+        Ok(new_pr.then_some("its work has a pull request"))
+    }
+
+    /// Whether the default branch has the work, here or as last fetched from origin.
+    async fn is_in(&self, repo: &Path, branch: &str, base: &str) -> bool {
+        if self.holds(repo, branch, base).await {
+            return true;
+        }
+        let (tip, theirs) = (
+            format!("refs/heads/{branch}"),
+            format!("refs/remotes/origin/{base}"),
+        );
+        let inside = ["merge-base", "--is-ancestor", &tip, &theirs];
+        let opts = self.worktrees.git_options(repo);
+        Box::pin(git(repo, &inside, &opts)).await.code == 0
+    }
+
+    fn asks_of(&self, task: &Task) -> Result<Vec<Ask>, CaptainError> {
+        let p = AskListParams {
+            task_id: Some(task.id.clone()),
+            ..AskListParams::default()
+        };
+        Ok(self.store.query(|c| c.ask_list(&p))?.items)
+    }
+
+    fn done_since(&self, task: &Task) -> Result<String, CaptainError> {
+        let mut since = String::new();
+        self.each_past(task, |i| {
+            if sets_intent(&i) {
+                since = i.ts;
+            }
+        })?;
+        Ok(since)
+    }
+
+    /// The task's history, oldest first.
+    pub(super) fn each_past(
+        &self,
+        task: &Task,
+        mut see: impl FnMut(HistoryItem),
+    ) -> Result<(), CaptainError> {
+        let mut cursor = None;
+        loop {
+            let page = self.store.query(|c| {
+                c.task_history(&HistoryParams {
+                    id: task.id.clone(),
+                    limit: Some(500),
+                    cursor: cursor.clone(),
+                })
+            })?;
+            page.items.into_iter().for_each(&mut see);
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                return Ok(());
+            }
+        }
+    }
+}
+
+pub(super) fn sets_intent(i: &HistoryItem) -> bool {
+    i.kind == "task.updated" && i.text.contains("intent: ")
+}
+
+#[cfg(test)]
+#[path = "unverified_tests.rs"]
+mod tests;
