@@ -83,3 +83,54 @@ async fn a_worker_is_not_told_of_its_own_change_or_of_one_before_it_started() {
     wait().await;
     assert_eq!(told(&h, &run), Vec::<String>::new());
 }
+
+#[tokio::test]
+async fn a_leader_hears_that_the_goal_of_its_tree_changed() {
+    let h = harness().await;
+    let id = task(&h).await;
+    let child = h
+        .ok("task.create", json!({"title": "Part", "parentId": id}))
+        .await["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let leader = h.agent(RunRole::Leader, Some(&id)).run.unwrap().id;
+    let worker = h.agent(RunRole::Worker, Some(&child)).run.unwrap().id;
+    change(&h, &id, json!({"brief": "CSV, not JSON"})).await;
+    wait().await;
+    let heard = told(&h, &leader);
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert!(heard[0].contains("compare its subtasks with the new text"));
+    assert_eq!(told(&h, &worker), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_leader_leaves_its_plan_alone_while_the_person_reads_it() {
+    let h = harness().await;
+    // Not `task`: a review of a plan that is no draft is closed as answered.
+    let id = h
+        .ok(
+            "task.create",
+            json!({"title": "Export", "brief": "b", "acceptance": "- a", "phase": "draft"}),
+        )
+        .await["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let leader = h.agent(RunRole::Leader, Some(&id)).run.unwrap().id;
+    let review = captain_core::CreateAskParams {
+        task_id: Some(id.clone()),
+        body: "plan".into(),
+        kind: Some(captain_core::AskKind::PlanReview),
+        route_to: Some("user".into()),
+        ..Default::default()
+    };
+    h.store
+        .command_as("system", |c, ctx| c.ask_create(ctx, &review))
+        .unwrap();
+    change(&h, &id, json!({"brief": "CSV, not JSON"})).await;
+    wait().await;
+    let heard = told(&h, &leader);
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert!(heard[0].contains("leave the plan as it is until they answer"));
+}
