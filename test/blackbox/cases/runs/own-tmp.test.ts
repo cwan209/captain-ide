@@ -5,7 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { live, setIntent, until, workers } from '../m3/live-tree.ts';
 
 afterEach(closeAllWorlds);
@@ -19,7 +19,7 @@ async function started(w: World, title: string): Promise<{ task: Task; run: Run 
   return { task, run };
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')('a temporary directory per run', () => {
+describe.skipIf(!realDaemonAvailable())('a temporary directory per run', () => {
   test('is its own, stays for a resumed session and goes with the task', async () => {
     const w = await world({ agents: { worker: 'writes-back' } });
     const a = await started(w, 'Free disk space');
