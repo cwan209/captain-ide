@@ -36,12 +36,13 @@ fn data(asks: Vec<Ask>) -> Data {
     }
 }
 
-fn keys(c: &Card) -> String {
-    c.buttons.iter().map(|b| b.key).collect()
+fn labels(c: &Card) -> String {
+    let labels: Vec<&str> = c.buttons.iter().map(|b| b.label.as_str()).collect();
+    labels.join(" · ")
 }
 
 #[test]
-fn permission_allows_on_a_double_key_denies_with_a_reason_and_routes_to_a_live_leader() {
+fn permission_allows_at_once_denies_with_a_reason_and_routes_to_a_live_leader() {
     let mut d = data(vec![ask(
         "a_1",
         Some("t_2"),
@@ -51,9 +52,8 @@ fn permission_allows_on_a_double_key_denies_with_a_reason_and_routes_to_a_live_l
     let c = card(&d, &d.loose_asks[0]);
     assert_eq!((c.kind.label(), c.title.as_str()), ("要你允许", "子任务"));
     assert_eq!(c.path, vec!["主任务".to_owned()]);
-    assert_eq!(keys(&c), "yn");
+    assert_eq!(labels(&c), "允许 · 拒绝…");
     let allow = &c.buttons[0];
-    assert!(allow.twice());
     let Act::Call(call) = &allow.act else {
         panic!("{allow:?}")
     };
@@ -82,7 +82,7 @@ fn permission_allows_on_a_double_key_denies_with_a_reason_and_routes_to_a_live_l
         },
     );
     let c = card(&d, &d.loose_asks[0]);
-    assert_eq!(keys(&c), "ynr");
+    assert_eq!(labels(&c), "允许 · 拒绝… · 转给负责人");
     let Act::Call(route) = &c.buttons[2].act else {
         panic!()
     };
@@ -91,7 +91,7 @@ fn permission_allows_on_a_double_key_denies_with_a_reason_and_routes_to_a_live_l
     if let Some(r) = d.runs.get_mut("r_lead") {
         r.ended_at = Some("2026-12-20T00:00:00Z".into());
     }
-    assert_eq!(keys(&card(&d, &d.loose_asks[0])), "yn");
+    assert_eq!(labels(&card(&d, &d.loose_asks[0])), "允许 · 拒绝…");
 }
 
 #[test]
@@ -147,21 +147,20 @@ fn each_kind_gets_its_buttons_and_daemon_text_reads_in_chinese() {
         total: Some(5),
     });
     let cs = cards(&d);
-    let summary: Vec<(Kind, String)> = cs.iter().map(|c| (c.kind, keys(c))).collect();
+    let summary: Vec<(Kind, String)> = cs.iter().map(|c| (c.kind, labels(c))).collect();
     assert_eq!(
         summary,
         vec![
-            (Kind::PlanReview, "p".into()),
-            (Kind::VerifyFail, "atx".into()),
-            (Kind::Interrupted, "oxa".into()),
-            (Kind::Question, "ax".into()),
-            (Kind::Void, "tax".into()),
+            (Kind::PlanReview, "去计划页".into()),
+            (Kind::VerifyFail, "说要怎么改… · 重新验收 · 不处理".into()),
+            (Kind::Interrupted, "打开任务 · 知道了 · 给它留话".into()),
+            (Kind::Question, "回答 · 不处理".into()),
+            (Kind::Void, "重新验收 · 回答 · 不处理".into()),
         ]
     );
     assert_eq!(cs[0].buttons[0].act, Act::OpenPlan("t_1".into()));
     assert_eq!(cs[0].body, vec!["看过、批准后才开始运行。".to_owned()]);
     assert_eq!(cs[1].body, ["tests failed", "说说要怎么改。"]);
-    assert!(cs[1].buttons[1].twice());
     assert!(!cs[2].body[0].contains("r_1"), "{:?}", cs[2].body);
     assert_eq!((cs[3].title.as_str(), cs[3].path.len()), ("Captain", 0));
     assert!(cs[4].body[0].starts_with("检查过程中"));
@@ -177,10 +176,15 @@ fn a_failed_check_is_accepted_with_the_daemon_s_words() {
     );
     a.options = vec![verdict::ACCEPT.into()];
     let c = &cards(&data(vec![a]))[0];
-    assert_eq!((c.label, keys(c).as_str()), ("没法全部验收", "yatx"));
+    assert_eq!(
+        (c.label, labels(c).as_str()),
+        (
+            "没法全部验收",
+            "就这样接受 · 说要怎么改… · 重新验收 · 不处理"
+        )
+    );
     assert!(c.body[1].starts_with("没有哪条没过"), "{:?}", c.body);
     assert_eq!(c.checks.len(), 2);
-    assert!(c.buttons[0].twice());
     let Act::Call(s) = &c.buttons[0].act else {
         panic!("{:?}", c.buttons[0]);
     };
@@ -209,7 +213,10 @@ fn a_worker_that_stops_after_a_failed_check_shares_its_card() {
     let cs = cards(&d);
     assert_eq!((cs.len(), d.asks().count()), (1, 1));
     let c = &cs[0];
-    assert_eq!((c.kind, keys(c).as_str()), (Kind::VerifyFail, "atx"));
+    assert_eq!(
+        (c.kind, labels(c).as_str()),
+        (Kind::VerifyFail, "说要怎么改… · 重新验收 · 不处理")
+    );
     assert!(c.body[1].starts_with("worker 也停下来了"), "{:?}", c.body);
     assert_eq!(
         c.details,
@@ -314,13 +321,17 @@ fn a_run_that_carried_on_after_a_restart_is_a_quiet_note_without_ids() {
     let cs = cards(&d);
     let summary: Vec<(&str, Kind, String)> = cs
         .iter()
-        .map(|c| (c.ask_id.as_str(), c.kind, keys(c)))
+        .map(|c| (c.ask_id.as_str(), c.kind, labels(c)))
         .collect();
     assert_eq!(
         summary,
         vec![
-            ("a_2", Kind::Interrupted, "oxa".into()),
-            ("a_1", Kind::Note, "x".into()),
+            (
+                "a_2",
+                Kind::Interrupted,
+                "打开任务 · 知道了 · 给它留话".into()
+            ),
+            ("a_1", Kind::Note, "知道了".into()),
         ]
     );
     for c in &cs {
@@ -343,7 +354,7 @@ fn a_worker_that_did_not_hand_over_reads_in_chinese_with_its_last_words_and_thre
     for bad in ["r_0c4e", "t_d7ff", "capi", "Worker", "Decide"] {
         assert!(!text.contains(bad), "{bad} in {text}");
     }
-    assert_eq!(keys(&c), "vasx");
+    assert_eq!(labels(&c), "交给验收 · 回复它 · 停止 · 不处理");
     let Act::Call(verify) = &c.buttons[0].act else {
         panic!("{:?}", c.buttons[0].act)
     };
@@ -353,7 +364,7 @@ fn a_worker_that_did_not_hand_over_reads_in_chinese_with_its_last_words_and_thre
     let Act::Call(stop) = &c.buttons[2].act else {
         panic!("{:?}", c.buttons[2].act)
     };
-    assert_eq!((stop.call.method, c.buttons[2].twice()), ("run.stop", true));
+    assert_eq!(stop.call.method, "run.stop");
     assert!(
         stop.call.confirmed,
         "the daemon refuses an unconfirmed run.stop"
@@ -372,7 +383,7 @@ fn a_worker_that_set_its_task_blocked_reads_as_not_done_with_its_reason() {
     for bad in ["r_0c4e", "t_d7ff", "capi", "Decide"] {
         assert!(!text.contains(bad), "{bad} in {text}");
     }
-    assert_eq!(keys(&c), "vasx");
+    assert_eq!(labels(&c), "交给验收 · 回复它 · 停止 · 不处理");
     // Right after the person's own "no", it is the outcome of that, not a new problem.
     let body = body.replace(
         "finish it. Its",
@@ -399,7 +410,7 @@ fn only_a_command_leaving_the_sandbox_can_be_allowed_for_the_task() {
         let a = d.loose_asks.iter().find(|a| a.id == id).unwrap();
         card(&d, a)
     };
-    assert_eq!(keys(&of("a_1")), "ytn");
+    assert_eq!(labels(&of("a_1")), "允许这一次 · 这个任务里都允许 · 拒绝…");
     let c = of("a_1");
     assert_eq!(
         (c.body.concat().as_str(), c.outside),
@@ -413,8 +424,8 @@ fn only_a_command_leaving_the_sandbox_can_be_allowed_for_the_task() {
         panic!("a call")
     };
     assert_eq!(send.call.params["scope"], "task");
-    assert_eq!(keys(&of("a_2")), "yn");
-    assert_eq!(keys(&of("a_3")), "yn");
+    assert_eq!(labels(&of("a_2")), "允许 · 拒绝…");
+    assert_eq!(labels(&of("a_3")), "允许 · 拒绝…");
 }
 
 #[test]
@@ -423,9 +434,8 @@ fn a_question_with_options_gets_a_button_for_each_then_answer_and_dismiss() {
     a.options = vec!["Postgres".into(), "SQLite".into()];
     let d = data(vec![a]);
     let c = card(&d, &d.loose_asks[0]);
-    assert_eq!(keys(&c), "12ax");
+    assert_eq!(labels(&c), "Postgres · SQLite · 自己写… · 不处理");
     assert_eq!(c.buttons[1].label, "SQLite");
-    assert!(c.buttons[1].twice(), "it answers the agent");
     let Act::Call(call) = &c.buttons[1].act else {
         panic!("{:?}", c.buttons[1])
     };
@@ -442,7 +452,10 @@ fn a_task_that_could_not_start_offers_to_try_again_instead_of_an_answer_nobody_r
     a.run_id = None;
     let d = data(vec![a]);
     let c = card(&d, &d.loose_asks[0]);
-    assert_eq!((c.label, keys(&c).as_str()), ("启动不了", "rox"));
+    assert_eq!(
+        (c.label, labels(&c).as_str()),
+        ("启动不了", "重试 · 打开任务 · 不处理")
+    );
     let Act::Call(again) = &c.buttons[0].act else {
         panic!("{:?}", c.buttons[0])
     };
@@ -451,9 +464,7 @@ fn a_task_that_could_not_start_offers_to_try_again_instead_of_an_answer_nobody_r
         Call::new("run.start", json!({"taskId": "t_1", "role": "leader"}))
     );
     assert_eq!(again.after.as_ref().map(|c| c.method), Some("ask.dismiss"));
-    assert!(c.buttons[0].twice(), "it starts a paid run");
     assert_eq!(c.buttons[1].act, Act::OpenTask("t_1".into()));
-    assert!(!c.buttons[1].twice(), "it only opens a page");
 }
 
 const DIRTY: &str = "Task t_1 \"x\" passed verification. There is no PR host, so Captain merges finished work into main itself, but /w has uncommitted changes, which Captain never touches. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. Commit or stash your changes, then run: git -C /w merge --no-edit captain/t_1";
@@ -463,7 +474,10 @@ const DIRTY: &str = "Task t_1 \"x\" passed verification. There is no PR host, so
 fn work_that_did_not_land_is_tried_again_with_a_button_or_its_command_copied() {
     let d = data(vec![ask("a_1", Some("t_1"), "event", DIRTY)]);
     let c = card(&d, &d.loose_asks[0]);
-    assert_eq!((c.label, keys(&c).as_str()), ("没能交付", "rcox"));
+    assert_eq!(
+        (c.label, labels(&c).as_str()),
+        ("没能交付", "再试一次 · 复制命令 · 打开任务 · 不处理")
+    );
     let Act::Call(again) = &c.buttons[0].act else {
         panic!("{:?}", c.buttons[0])
     };
@@ -475,7 +489,6 @@ fn work_that_did_not_land_is_tried_again_with_a_button_or_its_command_copied() {
         c.buttons[1].act,
         Act::Copy("git -C /w merge --no-edit captain/t_1".into())
     );
-    assert!(!c.buttons[1].twice());
 }
 
 #[test]
@@ -483,7 +496,10 @@ fn a_refused_browser_host_is_allowed_with_a_button_instead_of_typing_yes() {
     let body = "Allow agents to use the shared browser on example.com for this task tree? An agent was refused it: agents may act only on localhost and the tree's allowed hosts. Answer \"yes\" to allow it (as `capi browser allow t_1 example.com` would); anything else declines.";
     let d = data(vec![ask("a_1", Some("t_1"), "question", body)]);
     let c = card(&d, &d.loose_asks[0]);
-    assert_eq!((c.label, keys(&c).as_str()), ("要你允许", "yn"));
+    assert_eq!(
+        (c.label, labels(&c).as_str()),
+        ("要你允许", "允许 · 不允许")
+    );
     let answers: Vec<_> = c
         .buttons
         .iter()
@@ -493,7 +509,6 @@ fn a_refused_browser_host_is_allowed_with_a_button_instead_of_typing_yes() {
         })
         .collect();
     assert_eq!(answers, [json!("yes"), json!("no")]);
-    assert!(c.buttons[0].twice());
 }
 
 #[test]
@@ -531,7 +546,6 @@ fn two_cards_go_somewhere_other_than_the_task() {
         &ask("Sign in to the connector \"jira\" again. Its sign-in has expired."),
     );
     assert_eq!(c.buttons[0].act, Act::OpenConnectors);
-    assert!(!c.buttons[0].twice());
     // Captain waits for this card to be closed, so "Dismiss" would say the opposite.
     let c = card(
         &d,

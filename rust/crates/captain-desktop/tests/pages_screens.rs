@@ -104,7 +104,7 @@ mod pages {
         run.shot(cx, "n-04-connector-sign-in");
     }
 
-    /// Line H: Home with a permission and a plan card in the tray, one answered and held, and the
+    /// Line H: Home with a permission and a plan card in the tray, one answered, and the
     /// sidebar's task menu.
     fn home(cx: &mut HeadlessAppContext, run: &mut Run) {
         cx.update(|cx| nav::store(cx).update(cx, |s, cx| s.set_data(home_data(), cx)));
@@ -113,10 +113,7 @@ mod pages {
         step(cx, 600);
         run.shot(cx, "h-01-home");
         run.line(cx, "click id:ask-a_1-0");
-        run.label(cx, "id:strip", "已选「允许」，3 秒后送出");
         step(cx, 600);
-        run.shot(cx, "h-02-allow-held");
-        step(cx, 3000);
         run.line(cx, "click id:task-t_root right");
         run.shot(cx, "h-03-sidebar-menu");
         run.line(cx, "key escape");

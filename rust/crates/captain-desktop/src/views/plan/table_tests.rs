@@ -461,3 +461,54 @@ fn a_split_carries_the_waits_it_can(cx: &mut TestAppContext) {
     assert!(calls(cx, &store, "task.delete").is_empty());
     assert!(notice(cx, &page).is_some_and(|n| n.contains("等待关系没接到")));
 }
+
+/// Switching the language builds the page again; a half-edited cell went with the old one (12/22).
+#[gpui_kit::test]
+fn a_half_edited_cell_survives_the_page_being_built_again(cx: &mut TestAppContext) {
+    let (h, _, store) = open_table(cx);
+    let again = |cx: &mut TestAppContext, acceptance: &str| {
+        let page = h
+            .update(cx, |root, window, cx| {
+                let view = cx.new(|cx| PlanPage::new("t_0001", window, cx));
+                *root = Root::new(view.clone(), window, cx);
+                view
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let mut d = plan();
+        d.nodes[1].acceptance = acceptance.into();
+        d.nodes.push(node("t_0003", Some("t_0001"), "前端"));
+        cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
+        cx.run_until_parked();
+    };
+    act(cx, h, |w, cx| w.click("table-title-t_0003", cx));
+    act(cx, h, |w, cx| w.input("网页", cx));
+    again(cx, "- 返回 200\n- 有测试");
+    act(cx, h, |w, cx| {
+        assert_eq!(w.find("table-editor").value(), Some("网页"));
+        w.click("table-editor", cx);
+        w.press("enter", cx);
+    });
+    let sent = calls(cx, &store, "task.update");
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].params["id"], "t_0003");
+    assert_eq!(sent[0].params["patch"]["title"], "网页");
+    // A line whose place another one took meanwhile is added, not written over that one.
+    act(cx, h, |w, cx| w.click("table-line-t_0002-1", cx));
+    act(cx, h, |w, cx| w.input("有三条测试", cx));
+    again(cx, "- 返回 200\n- 有日志");
+    act(cx, h, |w, cx| w.click("table-editor", cx));
+    act(cx, h, |w, cx| w.press("enter", cx));
+    let sent = calls(cx, &store, "task.update");
+    let lines = sent[1].params["patch"]["acceptance"].as_str().unwrap();
+    assert!(
+        lines.contains("有日志") && lines.contains("有三条测试"),
+        "{lines}"
+    );
+    // Dropped with Esc: it does not come back.
+    act(cx, h, |w, cx| w.click("table-title-t_0003", cx));
+    act(cx, h, |w, cx| w.input("不要了", cx));
+    act(cx, h, |w, cx| w.press("escape", cx));
+    again(cx, "- 返回 200");
+    act(cx, h, |w, _| assert!(w.try_find("table-editor").is_none()));
+}

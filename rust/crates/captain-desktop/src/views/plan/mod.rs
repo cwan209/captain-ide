@@ -11,6 +11,8 @@ pub mod fetch;
 pub mod fold;
 pub mod labels;
 pub mod model;
+pub mod parts;
+pub mod pieces;
 pub mod table;
 
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
@@ -21,6 +23,14 @@ mod approve_tests;
 mod bar;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod comments;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod document;
+#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
+mod document_tests;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub use document::Document;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod flow;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod merging;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
@@ -34,9 +44,15 @@ mod diagram_tests;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod page_tests;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod parts_view;
+#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
+mod parts_view_tests;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod popover;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod popover_tests;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod swaps;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod table_edit;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]

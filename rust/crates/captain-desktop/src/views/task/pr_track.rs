@@ -51,6 +51,8 @@ struct Sources {
 #[serde(default)]
 struct SourceRow {
     name: String,
+    kind: String,
+    enabled: Option<bool>,
     config: Map<String, Value>,
 }
 
@@ -85,10 +87,22 @@ pub fn follow_call(sources: &Value, url: &str) -> Option<Call> {
     ))
 }
 
-/// One poll of `desktop-prs` now, so the status is there to read.
+/// The sources that read the person's own PRs, by name: they ask for a task's PR too.
 #[must_use]
-pub fn poll_call() -> Call {
-    Call::new("source.poll", json!({"source": SOURCE}), "")
+pub fn mine(sources: &Value) -> Vec<String> {
+    let list: Sources = serde_json::from_value(sources.clone()).unwrap_or_default();
+    list.items
+        .into_iter()
+        .filter(|s| s.kind == "github-pr" && s.enabled != Some(false))
+        .filter(|s| s.config.get("mine").and_then(Value::as_bool) != Some(false))
+        .map(|s| s.name)
+        .collect()
+}
+
+/// One poll of `source` now, so the status is there to read.
+#[must_use]
+pub fn poll_call(source: &str) -> Call {
+    Call::new("source.poll", json!({"source": source}), "")
 }
 
 #[cfg(test)]

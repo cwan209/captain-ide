@@ -36,7 +36,7 @@ fn tips_say_what_a_bar_is() {
     let tests = say(1, |w| matches!(w, What::Stretch(Some(Kind::Tool), _)));
     // The hour is the reader's own.
     assert!(
-        tests.ends_with(":04  在跑命令：pytest · 4m00s · 失败了"),
+        tests.ends_with(":04  在跑命令 4m00s，失败了：pytest"),
         "{tests}"
     );
     assert_eq!(

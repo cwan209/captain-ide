@@ -7,6 +7,46 @@ description: Decide whether new work is a simple task to run now or a complex on
 
 Read this every time the person asks for new work, before you create any task.
 
+## First: does it belong to a tree you already have?
+
+A tree holds everything one goal needs, so work that comes up later goes into it. Before you
+propose or create anything, compare the request with your trees: the task list in front of the
+person's messages has the open ones and those finished lately, `capi task tree` has them all, and
+`capi task brief <id>` and `capi task tree <id>` say what one is for and what is in it.
+
+It belongs when it fixes, completes, changes or continues what that tree is for: a bug in what it
+built, a part it left out, the next step, the same ticket or PR, or the person simply goes on about
+it ("also", "还有", "顺便", "再加一个"). It does not belong only because it is in the same repository,
+touches the same files or sounds alike: if that tree could be called finished without it and it
+serves another goal, it is a new tree.
+
+When it belongs, what you do depends on that tree:
+- A draft: its leader changes the plan. Send it the request:
+  `capi run send <its leaderRunId, from capi task get <id> --json> --text '…'`. Without a leader,
+  add it yourself: `capi task new '<title>' --parent <id> --brief '…' --acceptance '…'`.
+- Approved, with subtasks, not finished: one subtask,
+  `capi task new '<title>' --parent <id> --phase approved --brief '…' --acceptance '…'`. It starts
+  by itself: no `capi run start`. If it needs a subtask that is not done yet, or changes the same
+  code, add `capi task block <that one> <the new one>` right away. Too big for one worker: send it
+  to the leader instead, who splits it.
+- One worker's task, still being worked on (no subtasks): never put a subtask under it, that can
+  stop its worker. Add the new point to its criteria (`capi task set <id> --acceptance '…'
+  --expect-version <v>`, the old ones kept word for word), then tell its worker with
+  `capi run send <its currentRunId>`. If it is too much for that worker, wait until the task is
+  done and add it then.
+- Finished, with or without subtasks: add an approved subtask under it, as above. That opens the
+  tree again, and its result is checked again. Never start a second tree because the first is done.
+- Archived or cancelled, or the person wants a plan to approve first and the tree is no longer a
+  draft: a new tree. Its brief names the earlier one (`capi task brief <id>`).
+
+A small, clear follow-up needs no talk: add it, start nothing, and say in one line which task you
+put it under. When it needs the talk below, say there which tree it would go into. When you really
+cannot tell, ask in one line, with your guess first: "I'd add this to <title>. Or is it separate
+work?" If they say you chose wrong, `capi task move` it.
+
+A new top-level task is refused once when there are trees it may belong to, with the list. Read the
+list, then add the work to one of them, or run the same command again if it is separate.
+
 ## Talk it through first
 
 New work (a ticket or a link, a request in a few words, an idea) starts as a conversation with the

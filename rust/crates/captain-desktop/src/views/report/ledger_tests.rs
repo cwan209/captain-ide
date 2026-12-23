@@ -164,3 +164,26 @@ fn plan_checks_have_a_row_and_count_in_the_root() {
     assert!(!rows[1].expandable);
     assert_eq!(figures(&r)[3].1, "~$0.31");
 }
+
+#[test]
+fn a_tool_that_asked_the_person_is_as_long_as_its_own_work() {
+    let mut r = report();
+    let run = &mut r.runs[1];
+    let seg = |kind: &str, from: u32, to: u32, label: &str| {
+        let at = |s: u32| format!("2026-12-21T07:00:{s:02}.000Z");
+        json!({"kind": kind, "start": at(from), "end": at(to), "ms": (to - from) * 1000, "label": label})
+    };
+    // Two questions open at once are one wait.
+    run.segments = serde_json::from_value(json!([
+        seg("tool", 0, 40, "ask"),
+        seg("wait_person", 1, 30, "which?"),
+        seg("wait_person", 10, 39, "and this?"),
+        seg("tool", 40, 45, "make")
+    ]))
+    .unwrap();
+    let steps: Vec<_> = slowest(run, 5)
+        .into_iter()
+        .map(|s| (s.label, s.ms))
+        .collect();
+    assert_eq!(steps, [("make".to_owned(), 5000), ("ask".to_owned(), 2000)]);
+}

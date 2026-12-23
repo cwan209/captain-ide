@@ -1,13 +1,12 @@
-//! The strip at the bottom right that says what was just done and takes it back: one press does a
-//! thing, and 撤销 stands there for a moment instead of a question before it (Luke 12/22, design).
+//! The strip at the bottom right that says what was just done.
 //!
-//! - [`done`]: it has happened (已保存); 撤销 does the opposite.
-//! - [`hold`]: it has not happened yet. It goes out when its time is up, when the next thing takes
-//!   the strip, or when the app quits; until then 撤销 means it never happened. For what cannot be
-//!   taken back once the daemon has it, such as an answer to an agent.
-//! - [`say`] and [`failed`]: words without 撤销. They stand above it and never cut its time short.
+//! - [`done`]: it has happened (已保存); 撤销 stands there for a moment and does the opposite.
+//! - [`say`] and [`failed`]: words without 撤销, above it.
 //!
-//! It lives in the app, not on a page: going elsewhere or closing the window loses nothing.
+//! Nothing waits here before it happens: an answer goes out at once (Luke 12/23, who had it wait
+//! 3 seconds for 撤销 before).
+//!
+//! It lives in the app, not on a page: going elsewhere loses nothing. So do the calls in [`send`].
 
 use std::time::Duration;
 
@@ -15,33 +14,23 @@ use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, ElementId, Entity, Global, SharedString,
-    Subscription, Task, TestSupportExt as _, Window, div, px, relative,
+    Subscription, Task, TestSupportExt as _, Window, div, px, relative, rems,
 };
 
 use crate::t;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 
-/// How long an act waits for 撤销.
-pub const HOLD: Duration = Duration::from_secs(3);
 /// How long 撤销 stays for something already done, and how long plain words stay.
 pub const SHOW: Duration = Duration::from_secs(4);
-/// The line that runs out over a held act moves this often. Each step redraws the window, so it is
-/// far from every frame.
-const STEP: Duration = Duration::from_millis(50);
 const RISE: Duration = Duration::from_millis(220);
 
-type Act = Box<dyn FnOnce(&mut App) -> Task<()>>;
 type Undo = Box<dyn FnOnce(&mut App)>;
 
 struct Undoable {
     turn: usize,
     text: SharedString,
     undo: Undo,
-    /// What is still to be done; nothing for a thing already done.
-    act: Option<Act>,
-    /// The share of its time that is left.
-    left: f32,
 }
 
 struct Words {
@@ -57,6 +46,8 @@ pub struct Strip {
     words: Option<Words>,
     /// Counts what was shown, so an old timer leaves what came after it alone.
     turns: usize,
+    /// Calls on their way to the daemon.
+    sending: Vec<Task<()>>,
     _quit: Option<Subscription>,
 }
 
@@ -70,9 +61,9 @@ pub fn strip(cx: &mut App) -> Entity<Strip> {
         return held.0.clone();
     }
     let quit = cx.on_app_quit(|cx| {
-        let sent = send_held(cx);
+        let sending = strip(cx).update(cx, |s, _| std::mem::take(&mut s.sending));
         async move {
-            if let Some(sent) = sent {
+            for sent in sending {
                 sent.await;
             }
         }
@@ -85,22 +76,39 @@ pub fn strip(cx: &mut App) -> Entity<Strip> {
     strip
 }
 
+/// Keeps `task`, a call the person made, until it is over: the page may close meanwhile, and at quit
+/// the app waits a moment for it.
+pub fn send(task: Task<()>, cx: &mut App) {
+    strip(cx).update(cx, |s, _| {
+        s.sending.retain(|t| !t.is_ready());
+        s.sending.push(task);
+    });
+}
+
 /// Says `text` was done, with 撤销 for [`SHOW`]. `undo` does the opposite; when that fails, it is
 /// `undo`'s to say so with [`failed`].
 pub fn done(text: impl Into<SharedString>, undo: impl FnOnce(&mut App) + 'static, cx: &mut App) {
-    show(text.into(), None, Box::new(undo), SHOW, cx);
-}
-
-/// Does `act` in [`HOLD`] unless the person takes it back; `undo` then puts the page back as it
-/// was. The page shows it as done at once. `act` starts the call and returns the task that waits
-/// for its answer: at quit the app waits a moment for it.
-pub fn hold(
-    text: impl Into<SharedString>,
-    act: impl FnOnce(&mut App) -> Task<()> + 'static,
-    undo: impl FnOnce(&mut App) + 'static,
-    cx: &mut App,
-) {
-    show(text.into(), Some(Box::new(act)), Box::new(undo), HOLD, cx);
+    let strip = strip(cx);
+    let turn = strip.update(cx, |s, cx| {
+        s.turns += 1;
+        s.undoable = Some(Undoable {
+            turn: s.turns,
+            text: text.into(),
+            undo: Box::new(undo),
+        });
+        cx.notify();
+        s.turns
+    });
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(SHOW).await;
+        strip.update(cx, |s, cx| {
+            if s.undoable.as_ref().is_some_and(|u| u.turn == turn) {
+                s.undoable = None;
+                cx.notify();
+            }
+        });
+    })
+    .detach();
 }
 
 /// Plain words that go by themselves.
@@ -124,26 +132,6 @@ pub fn failed(text: impl Into<SharedString>, cx: &mut App) {
     put_words(text.into(), true, cx);
 }
 
-/// Something waits for its time to go out.
-#[must_use]
-pub fn holds(cx: &mut App) -> bool {
-    strip(cx)
-        .read(cx)
-        .undoable
-        .as_ref()
-        .is_some_and(|u| u.act.is_some())
-}
-
-/// Does the held act now, if there is one, and takes 撤销 away.
-pub fn send_held(cx: &mut App) -> Option<Task<()>> {
-    let was = strip(cx).update(cx, |s, cx| {
-        cx.notify();
-        s.undoable.take()
-    });
-    // Outside the update: the act may speak through the strip.
-    Some(was?.act?(cx))
-}
-
 /// Takes back what the strip shows.
 pub fn undo(cx: &mut App) {
     let was = strip(cx).update(cx, |s, cx| {
@@ -165,52 +153,6 @@ fn put_words(text: SharedString, failed: bool, cx: &mut App) -> usize {
     })
 }
 
-fn show(text: SharedString, act: Option<Act>, undo: Undo, time: Duration, cx: &mut App) {
-    // There is one 撤销: what it stood for until now is settled.
-    if let Some(sent) = send_held(cx) {
-        sent.detach();
-    }
-    let strip = strip(cx);
-    let drains = act.is_some() && !cx.reduce_motion();
-    let turn = strip.update(cx, |s, cx| {
-        s.turns += 1;
-        s.undoable = Some(Undoable {
-            turn: s.turns,
-            text,
-            undo,
-            act,
-            left: 1.,
-        });
-        cx.notify();
-        s.turns
-    });
-    cx.spawn(async move |cx| {
-        let current = |s: &Strip| s.undoable.as_ref().is_some_and(|u| u.turn == turn);
-        let step = if drains { STEP } else { time };
-        let mut gone = Duration::ZERO;
-        while gone < time {
-            cx.background_executor().timer(step).await;
-            gone += step;
-            let left = 1. - gone.as_secs_f32() / time.as_secs_f32();
-            let here = strip.update(cx, |s, cx| {
-                let here = current(s);
-                if let Some(u) = s.undoable.as_mut().filter(|_| here) {
-                    u.left = left.max(0.);
-                    cx.notify();
-                }
-                here
-            });
-            if !here {
-                return;
-            }
-        }
-        if let Some(sent) = cx.update(send_held) {
-            sent.await;
-        }
-    })
-    .detach();
-}
-
 impl Strip {
     fn close_words(&mut self, cx: &mut Context<Self>) {
         self.words = None;
@@ -218,13 +160,12 @@ impl Strip {
     }
 }
 
-/// One box of the strip, coming in once per `turn`. `left`: the line that runs out.
+/// One box of the strip, coming in once per `turn`.
 fn boxed(
     (id, turn): (&'static str, usize),
     text: &SharedString,
     edge: Tone,
     side: AnyElement,
-    left: Option<f32>,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let what = v_flex()
@@ -249,8 +190,7 @@ fn boxed(
                 .py_2()
                 .child(div().flex_1().min_w_0().line_clamp(3).child(text.clone()))
                 .child(side),
-        )
-        .children(left.map(|left| div().h(px(3.)).w(relative(left)).bg(Tone::Text.hsla(cx))));
+        );
     div().w_full().child(what).with_animation(
         ElementId::from(("strip-in", turn)),
         Animation::new(RISE),
@@ -274,19 +214,17 @@ impl Render for Strip {
                 Tone::Border
             };
             let side = div().children(close).into_any_element();
-            boxed(("strip-words", w.turn), &w.text, edge, side, None, cx)
+            boxed(("strip-words", w.turn), &w.text, edge, side, cx)
         });
         let undoable = self.undoable.as_ref().map(|u| {
             let button = parts::secondary("strip-undo", t!("撤销", "Undo"), cx)
                 .flex_none()
                 .on_click(|_, _, cx| undo(cx));
-            let left = u.act.is_some().then_some(u.left);
             boxed(
                 ("strip", u.turn),
                 &u.text,
                 Tone::Border,
                 button.into_any_element(),
-                left,
                 cx,
             )
         });
@@ -294,7 +232,7 @@ impl Render for Strip {
             .absolute()
             .right(px(24.))
             .bottom(px(24.))
-            .w(px(360.))
+            .w(rems(360. / 16.))
             .max_w(relative(0.9))
             .gap_2()
             .text_sm()

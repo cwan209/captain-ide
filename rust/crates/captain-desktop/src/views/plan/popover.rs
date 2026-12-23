@@ -16,7 +16,7 @@ use gpui_kit::{
 use super::actions::toggle_resolved;
 use super::anchor::{highlights, quote_at};
 use super::comments::Draft;
-use super::model::{Card, cards};
+use super::model::Card;
 use super::page::PlanPage;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
@@ -74,7 +74,26 @@ impl PlanPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.show_pop(Pop::Thread(id.clone()), Draft::Reply(id), at, window, cx);
+        let words = self.words_of(&id);
+        let in_table = self
+            .data
+            .threads
+            .iter()
+            .any(|t| t.id == id && t.state != "orphaned" && t.task_id != self.data.root_id);
+        self.last_thread = Some(id.clone());
+        if self.show_pop(Pop::Thread(id.clone()), Draft::Reply(id), at, window, cx) {
+            // L23 (12/22): the box opened, and the person had to look for what it was about.
+            if self.shut && words.as_ref().is_some_and(|r| self.doc.in_brief(r.start)) {
+                self.shut = false;
+                self.lay_out(cx);
+            }
+            match words {
+                Some(r) => self.doc.reveal(&r, cx),
+                None if in_table => self.doc.reveal_tasks(),
+                None => {}
+            }
+            self.highlights_stale = true;
+        }
     }
 
     /// The open box holds words that were not sent. Only 取消 and Esc drop them (exploratory test
@@ -161,7 +180,10 @@ impl PlanPage {
 
     pub(super) fn close_pop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.pop.take().is_some() {
+            self.highlights_stale = true;
             self.drafting = Draft::Comment;
+            // What went wrong was about this box; the next one showed it as its own.
+            self.notice.take_if(|(_, bad)| *bad);
             self.pop_input
                 .update(cx, |s, cx| s.set_value("", window, cx));
             window.focus(&self.focus, cx);
@@ -184,6 +206,32 @@ impl PlanPage {
         if n != self.pop_seen {
             self.pop_seen = n;
             self.pop_scroll.scroll_to_bottom();
+        }
+    }
+
+    /// Where a thread's words are in PLAN.md.
+    fn words_of(&self, id: &str) -> Option<Range<usize>> {
+        let card = self.talk.iter().find(|c| c.id == id)?;
+        card.range.clone()
+    }
+
+    /// The open comment after (or before) the last one opened, round the end; else the first.
+    pub(super) fn step_thread(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.talk.iter().filter(|c| !c.resolved);
+        let ids: Vec<String> = open.map(|c| c.id.clone()).collect();
+        let n = ids.len();
+        // The press on the button already closed the box, so it can't say which one was open.
+        let now = ids
+            .iter()
+            .position(|x| Some(x) == self.last_thread.as_ref());
+        let next = match (now, back) {
+            (Some(i), false) => (i + 1) % n.max(1),
+            (Some(0) | None, true) => n.saturating_sub(1),
+            (Some(i), true) => i - 1,
+            (None, false) => 0,
+        };
+        if let Some(id) = ids.into_iter().nth(next) {
+            self.open_thread(id, None, window, cx);
         }
     }
 
@@ -211,8 +259,8 @@ impl PlanPage {
         if moved || ev.click_count > 1 {
             return;
         }
-        let hit = self.doc.read(cx).source_offset_for_point(ev.position);
-        let thread = hit.and_then(|h| self.thread_at(self.labels.to_source(h.offset())));
+        let hit = self.doc.source_at(ev.position, cx);
+        let thread = hit.and_then(|h| self.thread_at(h));
         if let Some(id) = thread {
             self.open_thread(id, Some(ev.position), window, cx);
         }
@@ -223,27 +271,20 @@ impl PlanPage {
     fn pop_place(&self, cx: &Context<Self>) -> Result<Bounds<Pixels>, Point<Pixels>> {
         let end = match &self.pop {
             Some(Pop::New(r)) => Some(r.end),
-            Some(Pop::Thread(id)) => cards(&self.data)
-                .into_iter()
-                .find(|c| &c.id == id)
-                .and_then(|c| c.range)
-                .map(|r| r.end),
+            Some(Pop::Thread(id)) => self.words_of(id).map(|r| r.end),
             None => None,
         };
-        let doc = self.doc.read(cx);
-        end.and_then(|e| {
-            doc.bounds_for_source_offset(self.labels.to_shown(e), CaretAffinity::Upstream)
-        })
-        .ok_or_else(|| {
-            self.pop_at
-                .unwrap_or_else(|| doc.bounds().origin + point(px(24.), px(24.)))
-        })
+        end.and_then(|e| self.doc.bounds_at(e, CaretAffinity::Upstream, cx))
+            .ok_or_else(|| {
+                self.pop_at
+                    .unwrap_or_else(|| self.doc.origin() + point(px(24.), px(24.)))
+            })
     }
 
     pub(super) fn popover(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let pop = self.pop.clone()?;
         let card = match &pop {
-            Pop::Thread(id) => Some(cards(&self.data).into_iter().find(|c| &c.id == id)?),
+            Pop::Thread(id) => Some(self.talk.iter().find(|c| &c.id == id)?.clone()),
             Pop::New(_) => None,
         };
         let place = self.pop_place(cx);
