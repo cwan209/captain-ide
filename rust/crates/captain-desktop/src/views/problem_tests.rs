@@ -1,6 +1,6 @@
 use captain_protocol::{CaptainError, ErrorCode};
 
-use super::{known, reason, was_offline};
+use super::{in_text, known, reason, was_offline};
 use crate::ui::language::set_for_this_thread;
 
 fn has_han(s: &str) -> bool {
@@ -194,4 +194,12 @@ fn a_missing_claude_is_not_an_internal_error() {
         "claude is not installed, or not on the daemon's PATH (`capi doctor` checks)",
     );
     assert!(reason(&e).starts_with("没找到 claude：先装 Claude Code"));
+}
+
+#[test]
+fn a_deleted_task_folder_comes_back_on_a_retry() {
+    let said = in_text("/h/worktrees/t_1 does not exist").unwrap();
+    assert!(said.contains("重新建一个"), "{said}");
+    let said = in_text("/w/app does not exist").unwrap();
+    assert!(said.contains("放回原处"), "{said}");
 }
