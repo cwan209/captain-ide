@@ -19,7 +19,8 @@ use serde_json::Value;
 
 use super::editor_line::{line_in_view, new_line_for_old};
 use super::grammars;
-use super::model::{Body, DiffResult, ReadResult, Row, diff_call, parse, read_call};
+use super::model::{Body, ReadResult, Row, diff_call, parse, read_call};
+use super::note::diff_note;
 use super::notes::Notes;
 use super::patches::has_lines;
 use super::review::{counts, gone};
@@ -674,34 +675,6 @@ fn no_repo_note() -> String {
         "This task has no repo and no diff: below are the files in its folder"
     )
     .to_owned()
-}
-
-/// The daemon's words for a task sent back after its merge (`code/service/landed.rs`).
-const SINCE_MERGE: &str = "merged before: only what changed since then is shown";
-
-/// The diff's own note, and whether files are missing from the list.
-fn diff_note(d: &DiffResult) -> Option<String> {
-    let note = match d.note.as_deref() {
-        Some(SINCE_MERGE) => Some(
-            t!(
-                "之前已经合并过一次，这里只有合并之后的改动",
-                "Merged before: only what changed since then is shown"
-            )
-            .to_owned(),
-        ),
-        n => n.map(str::to_owned),
-    };
-    let cut = d.truncated.then(|| {
-        t!(
-            "新文件太多，没有全部列出来",
-            "Too many new files: not all of them are listed"
-        )
-        .to_owned()
-    });
-    match (note, cut) {
-        (Some(n), Some(c)) => Some(format!("{n}\n{c}")),
-        (n, c) => n.or(c),
-    }
 }
 
 /// A file row's label and grey line, the file it opens, or the subtask it goes to.
