@@ -10,10 +10,12 @@ use gpui_kit::base::text::{MarkdownNode, markdown_ast::Node};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Entity, SharedString, Subscription, TestSupportExt as _,
-    Window, div,
+    AnyElement, App, ClipboardItem, Entity, EntityId, SharedString, Subscription,
+    TestSupportExt as _, Window, canvas, div,
 };
 
+use super::still::{Key, Still};
+use crate::app::strip;
 use crate::term::pane::{Connect, TermPane};
 use crate::term::source::Source;
 use crate::ui::parts;
@@ -62,9 +64,14 @@ pub fn command(lang: &str, code: &str) -> Option<Command> {
     (!text.is_empty()).then_some(Command { text, shell })
 }
 
-/// `ext` with shell blocks drawn with ▶ and a copy button.
+/// `ext` with shell blocks of message `message` drawn with ▶ and a copy button.
 #[must_use]
-pub fn extend(ext: MarkdownExtensions, on_run: OnRun) -> MarkdownExtensions {
+pub fn extend(
+    ext: MarkdownExtensions,
+    message: EntityId,
+    on_run: OnRun,
+    still: Still,
+) -> MarkdownExtensions {
     ext.block_parser(|node, _| {
         let Node::Code(code) = node else { return None };
         let lang = code.lang.clone().unwrap_or_default();
@@ -77,7 +84,10 @@ pub fn extend(ext: MarkdownExtensions, on_run: OnRun) -> MarkdownExtensions {
         Some(MarkdownNode::new(NAME, block).text(text))
     })
     .block_renderer(NAME, move |node, _, cx| match node.data::<Block>() {
-        Some(b) => render(b, block_key(node), &on_run, cx),
+        Some(b) => {
+            let key = (message.as_u64(), block_key(node));
+            render(b, key, &on_run, &still, cx)
+        }
         None => div().into_any_element(),
     })
 }
@@ -88,7 +98,9 @@ fn block_key(node: &MarkdownNode) -> usize {
     node.source_range().map_or(0, |r| r.start)
 }
 
-fn render(b: &Block, key: usize, on_run: &OnRun, cx: &App) -> AnyElement {
+fn render(b: &Block, id: Key, on_run: &OnRun, still: &Still, cx: &App) -> AnyElement {
+    let key = id.1;
+    let (place, still) = (still.clone(), still.clone());
     let cmd = command(&b.lang, &b.code).unwrap_or_default();
     let copy = b.code.clone();
     let on_run = Arc::clone(on_run);
@@ -131,7 +143,30 @@ fn render(b: &Block, key: usize, on_run: &OnRun, cx: &App) -> AnyElement {
                         t!("▶ 运行", "▶ Run"),
                         cx,
                     )
-                    .on_click(move |_, window, cx| on_run(cmd.clone(), window, cx)),
+                    .on_click(move |_, window, cx| {
+                        if still.takes_press(id, cx.background_executor().now()) {
+                            on_run(cmd.clone(), window, cx);
+                        } else {
+                            strip::say(
+                                t!(
+                                    "对话刚刚动了，没有运行。看清命令再点一次。",
+                                    "The chat just moved, so nothing ran. Check the command and press again."
+                                ),
+                                cx,
+                            );
+                        }
+                    })
+                    .child(
+                        canvas(
+                            move |b, _, cx| {
+                                let now = cx.background_executor().now();
+                                place.drawn(id, f32::from(b.top()), now);
+                            },
+                            |_, (), _, _| {},
+                        )
+                        .absolute()
+                        .size_0(),
+                    ),
                 ),
         )
         .child(
