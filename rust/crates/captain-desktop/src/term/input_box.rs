@@ -7,7 +7,7 @@
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, SharedString, Subscription, Window, div};
+use gpui_kit::{App, Entity, Focusable as _, SharedString, Subscription, Window, div};
 
 /// The box starts one row tall and grows with ⇧⏎ lines up to this many before it scrolls.
 const MIN_ROWS: usize = 1;
@@ -74,6 +74,12 @@ impl TermInput {
     /// Keeps what is written here under `key` for the next box with that key (`ui::kept`).
     pub fn keep(&mut self, key: String, window: &mut Window, cx: &mut Context<Self>) {
         self.kept = Some(crate::ui::kept::keep(key, &self.input, window, cx));
+    }
+
+    /// The person is writing here.
+    #[must_use]
+    pub fn has_keys(&self, window: &Window, cx: &App) -> bool {
+        self.input.read(cx).focus_handle(cx).is_focused(window)
     }
 
     /// The trimmed message, clearing the box: for an owner's own send button. `None` when empty.
