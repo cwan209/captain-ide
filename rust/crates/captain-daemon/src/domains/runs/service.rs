@@ -51,6 +51,7 @@ mod start;
 mod start_again;
 mod started_over;
 mod unread;
+mod variants;
 use start_again::StartAgain;
 
 /// Starts of one request at a trust dialog before the person is asked instead (#173).
@@ -241,6 +242,8 @@ struct State {
     preparing: Vec<String>,
     /// Runs the daemon stops because their work is finished: they end `exited`, not `killed`.
     finishing: HashSet<String>,
+    /// Trial variants a restart cut off, and what they were doing (`variants.rs`).
+    cut_variants: HashMap<String, RunState>,
     /// Runs told to stop, until they end: what they still do in that time changes no status.
     stopping: HashSet<String>,
     /// Runs the person stopped: their end is no news for Captain (desktop acceptance 12/20).

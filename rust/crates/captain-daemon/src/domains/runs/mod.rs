@@ -605,6 +605,14 @@ impl RunControl for RunsDomain {
         Box::pin(self.write(run_id, text, words, origin))
     }
 
+    fn resume_variant<'a>(
+        &'a self,
+        run_id: &'a str,
+        policy: captain_adapters::RunPolicy,
+    ) -> BoxFuture<'a, Result<Run, CaptainError>> {
+        Box::pin(self.runs.resume_variant(run_id, policy))
+    }
+
     fn is_stopping(&self, run_id: &str) -> bool {
         self.runs.is_stopping(run_id)
     }

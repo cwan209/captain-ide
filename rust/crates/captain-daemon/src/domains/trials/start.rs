@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::budget::{self, Resolved, VariantSpec};
+use super::runner::cost_of;
 use super::{Live, Phase, Trials, last_try_number, variant_branch, variant_path};
 use crate::clock::iso_from_ms;
 use crate::domain::Call;
@@ -366,9 +367,11 @@ impl Trials {
             trial_id: trial_id.to_owned(),
             variant: k,
         });
+        // Less what earlier runs of it spent: a restart may have cut them off.
+        let spent = cost_of(&self.runs_of(full, k, RunRole::Worker)).unwrap_or(0.0);
         let cap = budget::per_variant_cap(full.trial.budget_usd, full.variants.len());
         req.policy = Some(RunPolicy {
-            max_budget_usd: Some(cap),
+            max_budget_usd: Some((cap - spent).max(0.01)),
             ..RunPolicy::default()
         });
         match self.rt.run_control().start_run(req, "system").await {

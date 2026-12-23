@@ -2,8 +2,8 @@
 
 use super::{
     Arc, Call, CaptainError, ErrorCode, Phase, RunRole, RunState, StopOptions, StopTrialParams,
-    TrialCommands, TrialFull, TrialListParams, TrialOutcome, TrialState, Trials, Value,
-    VariantEndParams, WIND_DOWN_POLLS, json, short_id,
+    TrialFull, TrialOutcome, TrialState, Trials, Value, VariantEndParams, WIND_DOWN_POLLS, json,
+    short_id,
 };
 
 use captain_core::domains::runs::UsageParams;
@@ -161,40 +161,8 @@ impl Trials {
                 self.stop_quietly(r).await;
             }
             out.push(self.usage(full, row, live.as_ref()).await);
+            self.forget_saved(&full.trial.id, row.variant);
         }
         out
-    }
-
-    /// At startup: a variant cut by the restart is not resumed (its numbers would not compare);
-    /// it ends as failed, and a trial whose variants have all ended is done.
-    pub(crate) async fn recover(&self) -> Result<(), CaptainError> {
-        let running = self.store.query(|c| {
-            c.trial_list(&TrialListParams {
-                task_id: None,
-                state: Some(TrialState::Running),
-            })
-        })?;
-        for full in running {
-            let t = &full.trial;
-            for row in full
-                .variants
-                .iter()
-                .filter(|v| matches!(v.outcome, TrialOutcome::Running | TrialOutcome::Asked))
-            {
-                if let Some(r) = &row.run_id {
-                    self.stop_quietly(r).await;
-                }
-                self.end_variant_with(
-                    &t.id,
-                    row.variant,
-                    TrialOutcome::Failed,
-                    TrialCommands::None,
-                    None,
-                    Some("Captain restarted while this variant ran".into()),
-                )
-                .await?;
-            }
-        }
-        Ok(())
     }
 }
