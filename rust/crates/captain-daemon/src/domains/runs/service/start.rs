@@ -171,6 +171,32 @@ impl Runs {
         let _ = self.mcp_proxy.set(source);
     }
 
+    /// The person has words in `run`'s own terminal that they have not sent.
+    #[must_use]
+    pub fn has_unsent_words(&self, run: &Run) -> bool {
+        let Ok(adapter) = self.adapter(&run.adapter) else {
+            return false;
+        };
+        self.sup
+            .probe(&run.id)
+            .is_some_and(|s| adapter.box_has_text(&s))
+    }
+
+    /// The connectors a run of `role` started now would get, each with the tools it may use
+    /// beyond reading.
+    #[must_use]
+    pub fn connector_tools(&self, role: RunRole) -> BTreeMap<String, Vec<String>> {
+        let Some(source) = self.mcp_proxy.get() else {
+            return BTreeMap::new();
+        };
+        let names: Vec<String> = source.servers_for(role, "").keys().cloned().collect();
+        let mut tools = source.auto_approve_for(&names);
+        for name in names {
+            tools.entry(name).or_default();
+        }
+        tools
+    }
+
     pub async fn start_run(&self, req: StartRunRequest, actor: &str) -> Result<Run, CaptainError> {
         self.start_run_as(req, actor, None).await
     }
