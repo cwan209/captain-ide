@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use captain_adapters::Origin;
 use captain_core::domains::runs::RunListParams;
-use captain_core::{Core, Run, RunRole, TaskIntent};
+use captain_core::{Core, Run, RunRole, Task, TaskIntent};
 use captain_protocol::CaptainError;
 use serde_json::Value;
 
@@ -74,17 +74,17 @@ impl Tasks {
             return Ok(());
         }
         let id = short_id(&t.task);
-        let text = if t.done {
-            format!(
-                "[captain] Task {id} \"{title}\", which your task builds on, was finished after you started. Its work is on the branch {branch}: if yours does not have it yet, run `git merge --no-edit {branch}`, then change what no longer fits before you hand over.",
-                branch = branch_of(&t.task)
-            )
-        } else {
-            format!(
-                "[captain] Task {id} \"{title}\", which your task builds on, was opened again: its result may change. See what is asked of it now (`capi task brief {id}`), and go on with what does not depend on that. You hear when it is done again."
-            )
-        };
-        for run in runs {
+        for (run, place) in runs {
+            let text = if t.done {
+                format!(
+                    "[captain] Task {id} \"{title}\", which your task builds on, was finished after you started. {}, then change what no longer fits before you hand over.",
+                    place.where_it_is(&t.task)
+                )
+            } else {
+                format!(
+                    "[captain] Task {id} \"{title}\", which your task builds on, was opened again: its result may change. See what is asked of it now (`capi task brief {id}`), and go on with what does not depend on that. You hear when it is done again."
+                )
+            };
             self.rt
                 .run_control()
                 .send_to_run(&run.id, &text, Origin::System)
@@ -94,13 +94,61 @@ impl Tasks {
     }
 }
 
+/// Where an agent finds the work its task builds on. One in a plain folder was told to merge a
+/// branch that is not there (exploratory test 12/23).
+#[derive(Debug, Clone, Copy)]
+enum Place {
+    /// In a branch of the agent's own repository.
+    Branch,
+    /// In the plain folder the whole tree works in.
+    Folder,
+    /// Another repository, or another tree's folder.
+    Elsewhere,
+}
+
+impl Place {
+    /// `done` and `builder` are the main tasks: they hold the repository.
+    fn of(done: &Task, builder: &Task) -> Self {
+        match (done.no_repo, builder.no_repo) {
+            (true, true) if done.id == builder.id => Self::Folder,
+            (false, false) if done.repo == builder.repo => Self::Branch,
+            _ => Self::Elsewhere,
+        }
+    }
+
+    fn where_it_is(self, task: &str) -> String {
+        match self {
+            Self::Branch => {
+                let branch = branch_of(task);
+                format!(
+                    "Its work is on the branch {branch}: if yours does not have it yet, run `git merge --no-edit {branch}`"
+                )
+            }
+            Self::Folder => "Its files are in the folder you work in: read them again".to_owned(),
+            Self::Elsewhere => format!(
+                "Its work is not in the place you work in: see what it made (`capi artifact list --task-id {}`)",
+                short_id(task)
+            ),
+        }
+    }
+}
+
+fn root_of(core: &Core, id: &str) -> Result<Task, CaptainError> {
+    let mut t = core.task_row(id)?;
+    while let Some(parent) = &t.parent_id {
+        t = core.task_row(parent)?;
+    }
+    Ok(t)
+}
+
 /// The agents at work on the tasks that wait for `t` and on the subtasks of those (a group in a
 /// tree has no agent of its own), that began before it and did not do it.
-fn builders(core: &Core, t: &Turn) -> Result<(String, Vec<Run>), CaptainError> {
+fn builders(core: &Core, t: &Turn) -> Result<(String, Vec<(Run, Place)>), CaptainError> {
     let got = core.task_get(&t.task)?;
     if got.blocks.is_empty() {
         return Ok((String::new(), Vec::new()));
     }
+    let root = root_of(core, &t.task)?;
     let nodes = core.task_nodes()?;
     let mut below: HashMap<&str, Vec<&str>> = HashMap::new();
     for n in nodes.values() {
@@ -118,18 +166,20 @@ fn builders(core: &Core, t: &Turn) -> Result<(String, Vec<Run>), CaptainError> {
             continue;
         }
         todo.extend(below.get(id).into_iter().flatten());
+        let place = Place::of(&root, &root_of(core, id)?);
         let runs = core.run_list(&RunListParams {
             task_id: Some(id.to_owned()),
             limit: Some(50),
             ..RunListParams::default()
         })?;
-        out.extend(runs.items.into_iter().filter(|r| {
+        let at_work = runs.items.into_iter().filter(|r| {
             matches!(r.role, RunRole::Worker | RunRole::Leader)
                 && r.trial_id.is_none()
                 && r.state.is_live()
                 && r.created_at < t.at
                 && t.actor != format!("run:{}", r.id)
-        }));
+        });
+        out.extend(at_work.map(|r| (r, place)));
     }
     Ok((got.task.task.title, out))
 }

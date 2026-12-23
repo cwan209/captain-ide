@@ -100,3 +100,41 @@ async fn an_agent_in_a_group_hears_of_what_the_group_waited_for() {
     set(&h, &a, "done").await;
     assert_eq!(told(&h, &run).len(), 2);
 }
+
+/// A tree without a repository has no branches: its agents share one folder.
+#[tokio::test]
+async fn in_a_plain_folder_nobody_is_told_to_merge() {
+    let h = Harness::new(true).await;
+    let new = |title: &str, parent: Option<&str>| {
+        let mut v = json!({"title": title, "brief": "b", "acceptance": "- a"});
+        match parent {
+            Some(p) => v["parentId"] = json!(p),
+            None => v["noRepo"] = json!(true),
+        }
+        v
+    };
+    let id = |v: Value| v["task"]["id"].as_str().unwrap().to_owned();
+    let root = id(h.ok("task.create", new("Trip", None)).await);
+    let a = id(h
+        .ok("task.create", new("Hotels", Some(root.as_str())))
+        .await);
+    let b = id(h
+        .ok("task.create", new("Budget", Some(root.as_str())))
+        .await);
+    let other = id(h.ok("task.create", new("Packing", None)).await);
+    for blocked in [&b, &other] {
+        let dep = json!({"blockerId": a, "blockedId": blocked});
+        h.ok("task.addDep", dep).await;
+    }
+    set(&h, &a, "done").await;
+    let runs = [&b, &other].map(|t| h.agent(RunRole::Worker, Some(t)).run.unwrap().id);
+    set(&h, &a, "todo").await;
+    set(&h, &a, "done").await;
+    let heard = runs.map(|r| told(&h, &r).pop().unwrap());
+    assert!(heard[0].contains("in the folder you work in"), "{heard:?}");
+    assert!(
+        heard[1].contains("capi artifact list --task-id t_"),
+        "{heard:?}"
+    );
+    assert!(!heard.concat().contains("git merge"), "{heard:?}");
+}
