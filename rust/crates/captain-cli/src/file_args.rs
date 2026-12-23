@@ -3,6 +3,7 @@
 use std::io::ErrorKind;
 
 use captain_protocol::CaptainError;
+use serde_json::Value;
 
 use crate::args::{Files, Flag, usage};
 
@@ -29,7 +30,8 @@ pub fn read_file_arg(files: &dyn Files, path: &str, flag: &str) -> Result<String
 pub struct Given(Vec<Flag>);
 
 impl Given {
-    pub fn note(&mut self, flag: &Flag) -> Result<(), CaptainError> {
+    /// Says whether its param was given before.
+    pub fn note(&mut self, flag: &Flag) -> Result<bool, CaptainError> {
         let clash = |f: &&Flag| f.target == flag.target && f.file != flag.file;
         if let Some(other) = self.0.iter().find(clash) {
             return Err(usage(format!(
@@ -37,9 +39,27 @@ impl Given {
                 other.name, flag.name
             )));
         }
+        let again = self.0.iter().any(|f| f.target == flag.target);
         self.0.push(flag.clone());
-        Ok(())
+        Ok(again)
     }
+}
+
+/// A flag given again used to replace the first one without a word: `task new --acceptance a
+/// --acceptance b` made a task that was checked for `b` only (Mac mini 12/22). Criteria stand one
+/// per line, so those add up; any other text or number has to be given once.
+pub fn twice(flag: &Flag, prev: &Value, value: Value) -> Result<Value, CaptainError> {
+    match (prev, &value) {
+        (Value::String(a), Value::String(b)) if a != b => {
+            if flag.target.last().is_some_and(|t| t == "acceptance") {
+                return Ok(Value::String(format!("{}\n{b}", a.trim_end())));
+            }
+        }
+        (Value::Number(a), Value::Number(b)) if a != b => {}
+        _ => return Ok(value),
+    }
+    Err(usage(format!("--{} given twice", flag.name))
+        .with_hint(format!("give --{} once", flag.name)))
 }
 
 #[cfg(test)]

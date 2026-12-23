@@ -116,6 +116,8 @@ export const PENDING: readonly MethodName[] = [
   'comment.review',
   // Plans in parts (1.44) are Rust only.
   'plan.setParts',
+  // An agent's closing words (1.48) are Rust only.
+  'task.result',
 ];
 
 export interface HandlerDeps {

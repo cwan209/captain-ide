@@ -791,6 +791,13 @@
       ],
       "hidden": false
     },
+    "task.result": {
+      "summary": "What a task's agents said when they finished: the closing reply of its own agent, and a shortened one for each direct subtask.",
+      "examples": [
+        "capi task result t_9c1d"
+      ],
+      "hidden": false
+    },
     "task.tree": {
       "summary": "A subtree (or all top-level tasks) with derived state and badges, as a flat list.",
       "examples": [
