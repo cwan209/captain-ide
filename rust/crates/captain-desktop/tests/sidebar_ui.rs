@@ -440,3 +440,39 @@ fn home_and_new_task_stay_while_the_tasks_scroll(cx: &mut TestAppContext) {
         assert_eq!(height > 0., shown, "{height}");
     }
 }
+
+/// 刚完成, the count and the cost left a finished tree's title a few letters.
+#[gpui_kit::test]
+fn a_tree_that_just_finished_keeps_its_title_and_unfolds_when_it_grows(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    let mut tree = support::node("t_big", None, "整理文档和示例", "running");
+    tree.badges.total = 1;
+    tree.badges.cost_usd = 12.5;
+    data.nodes.push(tree);
+    let part = support::node("t_big1", Some("t_big"), "写说明", "running");
+    data.nodes.push(part);
+    let app = support::open(cx, data.clone());
+    let set = |data: &mut captain_desktop::store::model::Data, state: &str| {
+        for n in data.nodes.iter_mut().filter(|n| n.id.starts_with("t_big")) {
+            n.display_state = state.into();
+        }
+    };
+    set(&mut data, "done");
+    app.set_data(cx, data.clone());
+    app.window(cx, |w, cx| w.hover("task-t_big", cx));
+    app.window(cx, |w, _| {
+        assert!(w.try_find("just-done-t_big").is_some());
+        assert!(w.try_find("task-meta-t_big").is_none());
+        assert!(w.try_find("task-t_big1").is_none());
+    });
+    set(&mut data, "running");
+    let more = support::node("t_big2", Some("t_big"), "再补一段", "todo");
+    data.nodes.push(more);
+    app.set_data(cx, data);
+    settle(&app, cx);
+    app.window(cx, |w, _| {
+        assert!(w.try_find("task-t_big2").is_some());
+        assert!(w.try_find("just-done-t_big").is_none());
+        assert!(w.try_find("task-t_a").is_none(), "one tree is open");
+    });
+}

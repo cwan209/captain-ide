@@ -246,13 +246,14 @@ impl Sidebar {
     /// One or two. The cost under the pointer is left out: a row must not grow when pointed at.
     fn title_lines(&self, d: &Data, r: &Row, width: f32, window: &Window) -> f32 {
         let mut room = width - 2. * SIDE - MARK - GAP;
-        let meta = rows::meta(d, r.node, false).join(" · ");
-        if !meta.is_empty() {
-            room -= measure(&meta, META, FontWeight::NORMAL, window) + GAP;
-        }
         if self.unseen.is_new(&r.node.id) {
             // Its text, its padding and its border.
             room -= measure(just_done(), META, FontWeight::NORMAL, window) + 10. + GAP;
+        } else {
+            let meta = rows::meta(d, r.node, false).join(" · ");
+            if !meta.is_empty() {
+                room -= measure(&meta, META, FontWeight::NORMAL, window) + GAP;
+            }
         }
         if r.has_children {
             room -= TRIANGLE + GAP;
@@ -275,6 +276,7 @@ impl Sidebar {
         let main = row.depth == 0;
         let open_id = id.clone();
         let hovered = self.hovered.as_deref() == Some(id.as_str());
+        let just_finished = self.unseen.is_new(&id);
         let two = main && row.place.height > 2. * MAIN_PAD + 2. * LINE;
         let head = h_flex()
             .items_start()
@@ -286,9 +288,13 @@ impl Sidebar {
                 ),
             )
             .child(self.title(n, two))
-            .when(self.unseen.is_new(&id), |h| {
+            // Instead of the count, which says no more once all is done: both left the title a few
+            // letters.
+            .when(just_finished, |h| {
                 h.child(
                     div()
+                        .id(SharedString::from(format!("just-done-{id}")))
+                        .test_support()
                         .flex_none()
                         .text_size(sized(META))
                         .px_1()
@@ -299,7 +305,9 @@ impl Sidebar {
                         .child(just_done()),
                 )
             })
-            .children(Self::meta(d, n, hovered, cx))
+            .when(!just_finished, |h| {
+                h.children(Self::meta(d, n, hovered, cx))
+            })
             .when(row.has_children, |h| {
                 h.child(self.triangle(&id, row.open, cx))
             });

@@ -110,6 +110,18 @@ impl Rows {
         }
     }
 
+    /// A finished tree got more work: it unfolds, so that the new subtask is seen, folded by hand or
+    /// not. While the person is `on_a_task` of another tree, that one stays the open one.
+    pub fn grew(&mut self, d: &Data, root: &str, on_a_task: bool) {
+        if self.current_root(d).as_deref() != Some(root) {
+            if on_a_task {
+                return;
+            }
+            self.select(d, root);
+        }
+        self.folded.remove(root);
+    }
+
     /// The disclosure triangle: selects the task and folds or unfolds its tree.
     pub fn toggle(&mut self, d: &Data, id: &str) {
         // Read first: selecting another main task opens it, and it was then folded again (Y24).
