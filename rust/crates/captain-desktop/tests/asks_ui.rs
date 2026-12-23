@@ -58,24 +58,21 @@ impl Open {
         cx.update(|cx| self.store.read(cx).fake_calls())
     }
 
-    /// The calls once the time to take an answer back is over.
+    /// The calls once what was pressed has settled.
     fn sent(&self, cx: &mut TestAppContext) -> Vec<FakeCall> {
-        support::wait(cx, 3100);
+        support::wait(cx, 600);
         self.calls(cx)
     }
 }
 
 #[gpui_kit::test]
-fn a_permission_is_allowed_after_the_time_to_take_it_back(cx: &mut TestAppContext) {
+fn a_permission_is_allowed_at_once(cx: &mut TestAppContext) {
     let app = open(cx, support::sample());
     app.window(cx, |w, _| {
         assert_eq!(w.find("ask-a_1").label(), Some("要你允许 · 加重试"));
     });
     app.window(cx, |w, cx| w.click("ask-a_1-0", cx));
-    support::wait(cx, 2900);
-    assert!(app.calls(cx).is_empty());
-    // The card goes at once.
-    app.window(cx, |w, _| assert!(w.try_find("ask-a_1").is_none()));
+    assert_eq!(app.calls(cx).len(), 1, "it goes out at once");
     let calls = app.sent(cx);
     assert_eq!(calls.len(), 1);
     assert_eq!(

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use captain_client::CallOptions;
 use gpui_kit::component::input::InputState;
-use gpui_kit::{App, AppContext as _, Context, Entity, Subscription, Task, WeakEntity, Window};
+use gpui_kit::{AppContext as _, Context, Entity, Subscription, Window};
 
 use super::req::Req;
 use super::state::{Notice, TrialState};
@@ -188,42 +188,49 @@ impl TrialPage {
         self.send(reqs, cx);
     }
 
-    /// One press picks: the merge and the clean-up cannot be taken back, so they wait for 撤销.
+    /// One press picks, at once.
     pub(super) fn pick(&mut self, variant: u32, cx: &mut Context<Self>) {
         if let Some(req) = self.state.pick(variant) {
-            let said = tf!(
-                "已选 #{variant}，其他几份的文件会清理",
-                "Picked #{variant}; the other versions' files will be cleaned up"
-            );
-            self.hold(said, req, cx);
+            self.write(req, cx);
         }
     }
 
     pub(super) fn stop(&mut self, cx: &mut Context<Self>) {
         if let Some(req) = self.state.stop() {
-            let said = t!(
-                "停止评测，已经花的钱不退",
-                "Stopping the eval; what was spent is spent"
-            );
-            self.hold(said.to_owned(), req, cx);
+            self.write(req, cx);
         }
     }
 
-    fn hold(&mut self, said: String, req: Req, cx: &mut Context<Self>) {
+    /// Sends a pick or a stop. The page may show something else by the time of the answer, or be
+    /// gone: a refusal is said on the strip.
+    fn write(&mut self, req: Req, cx: &mut Context<Self>) {
         self.state.notice = None;
-        let (page, undone, back) = (cx.weak_entity(), cx.weak_entity(), req.clone());
-        let store = self.store.clone();
-        let act = move |cx: &mut App| send_held(&store, page, req, cx);
-        let undo = move |cx: &mut App| {
-            let _ = undone.update(cx, |p, cx| {
-                p.state.let_go(&back);
-                cx.notify();
-            });
-        };
-        // What the strip held before goes out now and may be this page's own: not while the page
-        // is being updated.
-        cx.defer(move |cx| strip::hold(said, act, undo, cx));
+        self.state.busy = req.busy();
         cx.notify();
+        let opts = CallOptions {
+            confirmed: req.confirmed(),
+            ..CallOptions::default()
+        };
+        let store = self.store.read(cx);
+        let call = store.call(req.method(), &req.params(), &opts, cx);
+        let sent = cx.spawn(async move |page, cx| {
+            let result = call.await;
+            if let Err(e) = &result {
+                let why = problem::reason(e);
+                let said = if matches!(req, Req::Stop { .. }) {
+                    tf!("评测没停下来：{why}", "The eval was not stopped: {why}")
+                } else {
+                    tf!("没选成：{why}", "The pick did not go through: {why}")
+                };
+                cx.update(|cx| strip::failed(said, cx));
+            }
+            let _ = page.update(cx, |p, cx| {
+                let next = p.state.reply(&req, result);
+                p.sync_diff(cx);
+                p.send(next, cx);
+            });
+        });
+        strip::send(sent, cx);
     }
 
     pub(super) fn submit_custom(&mut self, cx: &mut Context<Self>) {
@@ -247,42 +254,4 @@ impl TrialPage {
             }
         }
     }
-}
-
-/// Sends a held pick or stop. The page may show something else by now, or be gone: the call goes
-/// out all the same, and a refusal is said on the strip.
-fn send_held(
-    store: &Entity<Store>,
-    page: WeakEntity<TrialPage>,
-    req: Req,
-    cx: &mut App,
-) -> Task<()> {
-    let _ = page.update(cx, |p, cx| {
-        if p.state.holds(&req) {
-            p.state.busy = req.busy();
-            cx.notify();
-        }
-    });
-    let opts = CallOptions {
-        confirmed: req.confirmed(),
-        ..CallOptions::default()
-    };
-    let call = store.read(cx).call(req.method(), &req.params(), &opts, cx);
-    cx.spawn(async move |cx| {
-        let result = call.await;
-        if let Err(e) = &result {
-            let why = problem::reason(e);
-            let said = if matches!(req, Req::Stop { .. }) {
-                tf!("评测没停下来：{why}", "The eval was not stopped: {why}")
-            } else {
-                tf!("没选成：{why}", "The pick did not go through: {why}")
-            };
-            cx.update(|cx| strip::failed(said, cx));
-        }
-        let _ = page.update(cx, |p, cx| {
-            let next = p.state.reply(&req, result);
-            p.sync_diff(cx);
-            p.send(next, cx);
-        });
-    })
 }

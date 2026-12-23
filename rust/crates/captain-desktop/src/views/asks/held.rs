@@ -1,12 +1,12 @@
-//! Answers given and not sent yet. One press answers a card; it goes at once, and the strip holds
-//! the answer for the moment in which 撤销 brings the card back (`app::strip`). Kept in the app: the
-//! page the card stood on may be gone by the time the answer goes out, and every place that shows
-//! or counts cards has to agree.
+//! Answers just given. One press answers a card; the answer goes out at once and the card goes with
+//! it, ahead of the daemon's word. When it does not go through, the card comes back with what was
+//! written on it. Kept in the app: every place that shows or counts cards has to agree.
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use captain_client::CallOptions;
+use captain_protocol::ErrorCode;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, Global, Task};
 
@@ -14,22 +14,19 @@ use super::card::{Card, Send, TextKind};
 use super::view::kept_as;
 use crate::app::{nav, strip};
 use crate::store::model::Data;
+use crate::t;
 use crate::ui::kept;
 use crate::views::failed;
-use crate::{t, tf};
 
 /// A sent answer's card comes back when the daemon still has the ask open after this long.
 const CLOSES_WITHIN: Duration = Duration::from_secs(5);
 /// A press this soon after an answer was the second half of it, not one for the next card.
 const SETTLE: Duration = Duration::from_millis(500);
-/// Of a long answer, the strip shows this much.
-const SAID: usize = 40;
-
 #[derive(Debug, Default)]
 pub struct Answers {
     /// Asks whose card is off the screen though the daemon has them open.
     away: HashSet<String>,
-    /// The card last taken back or refused, with the box its words were in. One answered elsewhere
+    /// The card whose answer last failed, with the box its words were in. One answered elsewhere
     /// meanwhile comes back for its words alone.
     pub back: Option<(Card, Option<TextKind>)>,
     /// Counts what came back, so that each list of cards turns to it once.
@@ -81,44 +78,18 @@ pub fn settling(cx: &App) -> bool {
     last.is_some_and(|at| cx.background_executor().now().duration_since(at) < SETTLE)
 }
 
-/// Answers `card` with `send`, unless the person takes it back in time. `said` is what they chose
-/// or wrote, `kind` the box they wrote in: its words stay kept until they went through.
-pub fn answer(card: &Card, said: &str, send: Send, kind: Option<TextKind>, cx: &mut App) {
+/// Answers `card` with `send`. `kind` is the box the person wrote in: its words stay kept until they
+/// went through.
+pub fn answer(card: &Card, send: Send, kind: Option<TextKind>, cx: &mut App) {
     let id = card.ask_id.clone();
     let now = cx.background_executor().now();
-    let shown = short(said);
-    let text = match kind {
-        Some(TextKind::Answer) => tf!(
-            "已回答「{shown}」，3 秒后送出",
-            "Answered “{shown}”; it goes out in 3 seconds"
-        ),
-        _ => tf!(
-            "已选「{shown}」，3 秒后送出",
-            "Chose “{shown}”; it goes out in 3 seconds"
-        ),
-    };
     answers(cx).update(cx, |a, cx| {
         a.away.insert(id);
         a.last = Some(now);
         cx.notify();
     });
-    let (given, undone) = (card.clone(), card.clone());
-    strip::hold(
-        text,
-        move |cx| deliver(given, send, kind, cx),
-        move |cx| bring_back(undone, kind, cx),
-        cx,
-    );
-}
-
-fn short(said: &str) -> String {
-    // It stands between 「」 itself.
-    let said = said.replace('「', "『").replace('」', "』"); // lang: as-is
-    let line = said.lines().next().unwrap_or_default().trim();
-    if line.chars().count() <= SAID && line.len() == said.trim().len() {
-        return line.to_owned();
-    }
-    format!("{}…", line.chars().take(SAID).collect::<String>())
+    let task = deliver(card.clone(), send, kind, cx);
+    strip::send(task, cx);
 }
 
 /// Puts `card` back in front, with its box open when words were written in it.
@@ -135,10 +106,6 @@ fn bring_back(card: Card, kind: Option<TextKind>, cx: &mut App) {
 fn deliver(card: Card, send: Send, kind: Option<TextKind>, cx: &mut App) -> Task<()> {
     let id = card.ask_id.clone();
     let store = nav::store(cx);
-    if !store.read(cx).data().all_asks().any(|a| a.id == id) {
-        answered_elsewhere(card, kind, cx);
-        return Task::ready(());
-    }
     let opts = CallOptions {
         confirmed: send.call.confirmed,
         ..CallOptions::default()
@@ -149,6 +116,13 @@ fn deliver(card: Card, send: Send, kind: Option<TextKind>, cx: &mut App) -> Task
     cx.spawn(async move |cx| {
         if let Err(e) = reply.await {
             cx.update(|cx| {
+                let open = store.read(cx).data().all_asks().any(|a| a.id == id);
+                // The daemon may refuse it before its news of the closed ask gets here.
+                let closed =
+                    e.code() == ErrorCode::Conflict && e.to_string().contains(" is already ");
+                if closed || !open {
+                    return answered_elsewhere(card, kind, cx);
+                }
                 strip::failed(failed(&send.label, &e), cx);
                 bring_back(card, kind, cx);
             });
@@ -182,7 +156,7 @@ fn deliver(card: Card, send: Send, kind: Option<TextKind>, cx: &mut App) -> Task
     })
 }
 
-/// The ask was closed while its answer was held: say so, and leave what was written where its card
+/// The ask was closed before its answer got to the daemon: say so, and leave what was written where its card
 /// was (`super::left`).
 fn answered_elsewhere(card: Card, kind: Option<TextKind>, cx: &mut App) {
     let written = kind.is_some_and(|kind| kept::has(&kept_as(&card.ask_id, kind), cx));

@@ -211,7 +211,7 @@ fn a_pick_gives_its_own_reason_and_needs_a_finished_trial() {
         other => panic!("{other:?}"),
     };
     assert_eq!(reason(best.clone()).1, "验收全过里最便宜的");
-    // It shows as picked at once, so there is nothing more to pick until it is taken back.
+    // It shows as picked at once, so there is nothing more to pick unless it fails.
     let picked = |s: &TrialState| s.on_screen().and_then(|t| t.picked_variant);
     assert_eq!(picked(&s), Some(1));
     assert_eq!(s.pick(2), None);
@@ -244,13 +244,12 @@ fn a_held_pick_stays_on_its_own_trial() {
 }
 
 #[test]
-fn leaving_the_task_does_not_forget_a_held_pick() {
+fn leaving_the_task_does_not_forget_a_pick_on_its_way() {
     let mut s = opened();
-    let held = s.pick(1).expect("picked");
+    assert!(s.pick(1).is_some());
     s.open("t_2", true);
     s.open("t_1", true);
     s.shown = opened().shown;
-    assert!(s.holds(&held));
     assert_eq!(s.pick(2), None);
 }
 
