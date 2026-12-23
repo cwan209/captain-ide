@@ -1,12 +1,14 @@
 //! The code tab's patches: kept ones shown at once, fetched ahead one at a time, built diffs
 //! reused when going back. Part of [`super::CodeView`]; split off to keep `view.rs` small.
 
-use gpui_kit::component::diff::{DiffFile, DiffParseOptions, DiffSide, DiffState};
+use gpui_kit::component::diff::{
+    DiffFile, DiffLinePosition, DiffParseOptions, DiffSide, DiffState,
+};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, TestSupportExt as _, div};
+use gpui_kit::{AnyElement, App, TestSupportExt as _, div};
 
-use super::super::editor_line::first_line;
+use super::super::editor_line::{first_line, same_text};
 use super::super::grammars::with_languages;
 use super::super::model::{DiffResult, DiffView, diff_call, parse};
 use super::super::patches::{Patch, Sig, has_lines, sig_in};
@@ -46,7 +48,12 @@ impl CodeView {
             top = state
                 .read(cx)
                 .top_visible_line(DiffSide::Modified)
-                .filter(|l| past || u32::try_from(l.line()).is_ok_and(|n| n > first_line(q)));
+                .filter(|l| past || u32::try_from(l.line()).is_ok_and(|n| n > first_line(q)))
+                .map(|l| {
+                    let at = u32::try_from(l.line()).unwrap_or(u32::MAX);
+                    let now = same_text(q, &text, at);
+                    DiffLinePosition::new(path.to_owned(), l.side(), now as usize)
+                });
         }
         let kept = self
             .built
@@ -98,6 +105,14 @@ impl CodeView {
             cut,
             state,
         };
+    }
+
+    /// Lines or words of the open diff are selected: a new diff would drop them.
+    pub(in crate::views::code) fn has_selection(&self, cx: &App) -> bool {
+        matches!(&self.shown, Shown::Patch { state, .. } if {
+            let s = state.read(cx);
+            s.selected_lines().is_some() || !s.selected_text(cx).is_empty()
+        })
     }
 
     /// A file that left the diff: its comments, the one being written too, are still there.

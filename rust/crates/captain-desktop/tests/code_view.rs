@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use captain_desktop::app::routes::{Route, TaskTab};
+use captain_desktop::store::model::Run;
 use captain_desktop::views::code::view::CodeView;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
@@ -398,4 +399,77 @@ fn a_diff_cut_in_its_first_line_does_not_say_nothing_changed(cx: &mut TestAppCon
 fn with_cut(d: &mut Value) {
     d["truncated"] = json!(true);
     d["patch"] = json!(PATCH.replace("+1,2 @@", "+1,900 @@") + "+hal");
+}
+
+/// An agent's edits come with no event, and its commits only when its turn ends: while it works
+/// the open tab asks by itself. Not once the agent has stopped, nor behind another tab.
+#[gpui_kit::test]
+fn the_list_is_kept_current_while_an_agent_works(cx: &mut TestAppContext) {
+    let mut d = support::sample();
+    let run = |status: &str| Run {
+        id: "r_1".into(),
+        task_id: Some("t_a".into()),
+        state: "working".into(),
+        agent_status: Some(status.into()),
+        ..Run::default()
+    };
+    d.runs.insert("r_1".into(), run("done"));
+    let idle = d.clone();
+    d.runs.insert("r_1".into(), run("working"));
+    let app = support::open(cx, d);
+    let to = |tab| Route::Task {
+        id: "t_a".into(),
+        tab,
+    };
+    app.go(cx, to(TaskTab::Code));
+    app.window(cx, |_, _| ());
+    let pass = |cx: &mut TestAppContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(6));
+        cx.run_until_parked();
+    };
+    let first = list_asks(&app, cx);
+    pass(cx);
+    assert_eq!(list_asks(&app, cx), first + 1);
+    app.go(cx, to(TaskTab::Work));
+    pass(cx);
+    assert_eq!(list_asks(&app, cx), first + 1, "nobody is looking");
+    app.go(cx, to(TaskTab::Code));
+    pass(cx);
+    let before = list_asks(&app, cx);
+    app.set_data(cx, idle);
+    pass(cx);
+    let after = list_asks(&app, cx);
+    assert_eq!(after, before + 1, "what the end of the turn wrote");
+    pass(cx);
+    assert_eq!(list_asks(&app, cx), after, "nobody is working");
+}
+
+/// Lines the agent adds above what the person reads do not push it out of sight.
+#[gpui_kit::test]
+fn a_diff_that_grows_above_keeps_the_text_in_view(cx: &mut TestAppContext) {
+    let long = |above: usize| {
+        let lines: String = (0..above)
+            .map(|n| format!("+new {n}\n"))
+            .chain((0..400).map(|n| format!("+line {n}\n")))
+            .collect();
+        json!(format!(
+            "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -0,0 +1,{} @@\n{lines}",
+            400 + above
+        ))
+    };
+    let mut d = diff("worktree", Some("src/a.rs"));
+    d["patch"] = long(0);
+    let (now, h) = open_live(cx, d);
+    with(cx, h, |w, cx| w.click(("code-row", 0usize), cx));
+    with(cx, h, |w, cx| {
+        let by = gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-2000.)));
+        w.scroll("code-diff", by, cx);
+    });
+    with(cx, h, |_, _| ());
+    let before = editor_target(cx).unwrap().1.unwrap();
+    now.borrow_mut()["patch"] = long(30);
+    again(cx);
+    with(cx, h, |_, _| ());
+    assert_eq!(editor_target(cx).unwrap().1, Some(before + 30));
 }

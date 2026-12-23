@@ -88,6 +88,8 @@ pub struct CodeView {
     prefetching: bool,
     /// The list will be asked for again shortly.
     later: bool,
+    /// Lists asked for and not answered yet.
+    asking: usize,
     notes: Entity<Notes>,
     /// Where the comments go in the shown diff, and what that was worked out from.
     marks: (u64, Option<Arc<str>>, Vec<DiffAnnotation>),
@@ -140,12 +142,22 @@ impl CodeView {
             built: Vec::new(),
             prefetching: false,
             later: false,
+            asking: 0,
             notes,
             marks: (0, None, Vec::new()),
             _subs: subs,
         };
         this.refresh(false, cx);
+        Self::keep_current(cx);
         this
+    }
+
+    pub(super) const fn asking(&self) -> bool {
+        self.asking > 0
+    }
+
+    pub(super) fn task(&self) -> &str {
+        &self.task_id
     }
 
     /// The tree list selected another node.
@@ -206,10 +218,12 @@ impl CodeView {
     }
 
     /// Ask for the list again. `follow`: the open file too; a click asked for that one already.
-    fn relist(&mut self, follow: bool, cx: &mut Context<Self>) {
+    pub(super) fn relist(&mut self, follow: bool, cx: &mut Context<Self>) {
         self.state.asked(&self.task_id, Instant::now());
+        self.asking += 1;
         let task = self.task_id.clone();
         Self::send(&diff_call(&task, None), cx, move |this, reply, cx| {
+            this.asking -= 1;
             let here = this.task_id == task;
             if let Some(next) = this.state.on_diff(&task, reply) {
                 Self::send(&next, cx, move |this, reply, _| {

@@ -22,6 +22,38 @@ pub(super) fn first_line(patch: &str) -> u32 {
         .map_or(1, |(_, n)| n)
 }
 
+/// The lines of the new file that a patch shows, with their numbers.
+fn new_side(patch: &str) -> Vec<(u32, &str)> {
+    let mut at = None;
+    let mut out = Vec::new();
+    for l in patch.lines() {
+        if let Some(header) = l.strip_prefix("@@ ") {
+            at = hunk_starts(header).map(|(_, n)| n);
+        } else if let Some(n) = at.as_mut()
+            && let Some(text) = l.strip_prefix([' ', '+'])
+        {
+            out.push((*n, text));
+            *n += 1;
+        }
+    }
+    out
+}
+
+/// Where the text at line `at` of the old patch is in the new one: found by it and the two lines
+/// after it, the nearest if there are several. `at` itself when that text is gone.
+pub(super) fn same_text(old: &str, new: &str, at: u32) -> u32 {
+    let (old, new) = (new_side(old), new_side(new));
+    let Some(from) = old.iter().position(|(n, _)| *n >= at) else {
+        return at;
+    };
+    let here = &old[from..old.len().min(from + 3)];
+    new.windows(here.len())
+        .filter(|w| w.iter().map(|l| l.1).eq(here.iter().map(|l| l.1)))
+        .map(|w| w[0].0)
+        .min_by_key(|n| n.abs_diff(at))
+        .unwrap_or(at)
+}
+
 /// The new file's line that stands where line `old` of the old file was: the line it was replaced
 /// by, else the one that now follows the deletion. `None` when the patch does not show `old`.
 #[must_use]
@@ -97,6 +129,19 @@ mod tests {
         }
         let emptied = "@@ -1,2 +0,0 @@\n-a\n-b\n";
         assert_eq!(new_line_for_old(emptied, 2), Some(1));
+    }
+
+    #[test]
+    fn the_text_being_read_is_found_where_it_moved_to() {
+        let was = "@@ -0,0 +1,6 @@\n+a\n+b\n+c\n+d\n+e\n+f\n";
+        let pushed = "@@ -0,0 +1,8 @@\n+x\n+y\n+a\n+b\n+c\n+d\n+e\n+f\n";
+        assert_eq!(same_text(was, pushed, 3), 5);
+        assert_eq!(same_text(was, was, 3), 3);
+        assert_eq!(same_text(was, "@@ -0,0 +1,1 @@\n+z\n", 3), 3, "gone");
+        // The same lines more than once: the nearest.
+        let twice = "@@ -0,0 +1,7 @@\n+c\n+d\n+e\n+x\n+c\n+d\n+e\n";
+        assert_eq!(same_text(was, twice, 3), 1);
+        assert_eq!(same_text(was, twice, 9), 9, "past the end");
     }
 
     #[test]
