@@ -4,6 +4,7 @@
 //!   mini 12/23). A zero-width space on the inner side makes it bold, and nothing else changes.
 //! - Links to files with a space in their name, which Markdown ends at the space:
 //!   `[周报](报告 v2/周报.md)` showed as written.
+//! - A bare address with Chinese right after it, which Markdown reads as part of the address.
 //! - Code that starts on a list item's own line and goes on without its indent. Markdown ends the
 //!   code there, and the parser panics when the next line starts with `-`.
 //! - A line of hundreds of `>`: a quote for each overflows the parser's stack.
@@ -43,7 +44,7 @@ pub fn as_meant(text: &str) -> String {
         if start.starts_with(TOO_DEEP) {
             out.push('\\');
         }
-        out.push_str(&bold_line(&link_line(line)));
+        out.push_str(&bold_line(&address_line(&link_line(line))));
     }
     out
 }
@@ -120,6 +121,57 @@ fn link_line(line: &str) -> String {
     out
 }
 
+/// `line` with an end to each bare address that Chinese follows: `见 https://a.b/9，先别合并` was one
+/// link to the end of the sentence, and opened nothing (real Claude, 12/23).
+fn address_line(line: &str) -> String {
+    let code = code_spans(line);
+    let mut code = code.iter().peekable();
+    let mut out = String::with_capacity(line.len() + 8);
+    let mut done = 0;
+    for (sep, _) in line.match_indices("://") {
+        let head = &line[done..sep];
+        let Some(scheme) = ["https", "http"].into_iter().find(|s| head.ends_with(s)) else {
+            continue;
+        };
+        let at = sep - scheme.len();
+        while code.next_if(|c| c.end <= at).is_some() {}
+        // A link's destination, its words, or an address with an end already.
+        let taken = line[..at].ends_with("](") || line[..at].ends_with(['[', '<', '"', '\'']);
+        if taken || code.peek().is_some_and(|c| c.contains(&at)) {
+            continue;
+        }
+        let Some(end) = chinese_after(&line[at..]) else {
+            continue;
+        };
+        out.push_str(&line[done..at]);
+        out.push('<');
+        out.push_str(&line[at..at + end]);
+        out.push('>');
+        done = at + end;
+    }
+    out.push_str(&line[done..]);
+    out
+}
+
+/// Where the address that `rest` starts with ends, when Chinese and not a space follows it. A
+/// Chinese word after `/` or `=` is the address's own: `/wiki/餐馆`, `?q=餐馆`.
+fn chinese_after(rest: &str) -> Option<usize> {
+    let mut before = ' ';
+    for (i, c) in rest.char_indices().take(LONGEST) {
+        if c.is_whitespace() || matches!(c, '<' | '>' | '`' | '|' | '[' | ']' | '\\') {
+            return None;
+        }
+        if chinese_sign(c) || (chinese(c) && before.is_ascii_alphanumeric()) {
+            let address =
+                rest[..i].trim_end_matches(['.', ',', ':', ';', '!', '?', '*', '_', '~', ')', '(']);
+            return (!address.ends_with('/') || address.matches('/').count() > 2)
+                .then_some(address.len());
+        }
+        before = c;
+    }
+    None
+}
+
 /// No file's name is longer. Looked for to the end of the line, one with many openings took minutes.
 const LONGEST: usize = 1024;
 
@@ -194,6 +246,11 @@ fn sign(c: char) -> bool {
     !c.is_alphanumeric() && !c.is_whitespace()
 }
 
+fn chinese_sign(c: char) -> bool {
+    matches!(c, '\u{3001}'..='\u{301F}' | '\u{FF01}'..='\u{FF0F}' | '\u{FF1A}'..='\u{FF20}')
+        || "“”‘’—…·".contains(c)
+}
+
 /// A Chinese character (or kana): not its punctuation, which needs no help.
 fn chinese(c: char) -> bool {
     c.is_alphanumeric()
@@ -255,6 +312,42 @@ mod tests {
         for part in ["[a](", "`x`[a](", "[a](b c.md)"] {
             let _ = as_meant(&part.repeat(50_000));
         }
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn a_bare_address_ends_where_chinese_begins() {
+        for (text, want) in [
+            (
+                "先别合并 https://a.b/pull/9，它在改",
+                "先别合并 <https://a.b/pull/9>，它在改",
+            ),
+            (
+                "在http://localhost:4000打开，或 https://a.b/9。",
+                "在<http://localhost:4000>打开，或 <https://a.b/9>。",
+            ),
+            ("（https://a.b/x_1）", "（<https://a.b/x_1>）"),
+            ("**https://a.b/9**，好", "**<https://a.b/9>**，好"),
+            (
+                "https://a.b/wiki/餐馆?q=订位，见",
+                "<https://a.b/wiki/餐馆?q=订位>，见",
+            ),
+        ] {
+            assert_eq!(as_meant(text).replace(NOTHING, ""), want);
+        }
+        for text in [
+            "https://a.b/9 先看",
+            "[看](https://a.b/9，好)",
+            "[https://a.b/9，好](https://a.b/9)",
+            "<https://a.b/9>，好",
+            "`https://a.b/9，好`",
+            "https://，好",
+            "```\nhttps://a.b/9，好\n```",
+        ] {
+            assert_eq!(as_meant(text), text);
+        }
+        let start = std::time::Instant::now();
+        let _ = as_meant(&"`x`https://a".repeat(50_000));
         assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
     }
 

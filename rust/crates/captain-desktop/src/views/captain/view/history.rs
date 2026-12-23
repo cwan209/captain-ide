@@ -15,6 +15,7 @@ use super::super::refs::Known;
 use super::super::{attach, pages, rich};
 use super::CaptainPanel;
 use crate::ui::meant::as_meant;
+use crate::ui::pictures;
 
 impl CaptainPanel {
     /// Reads the conversation again when Captain's events moved since the last read.
@@ -181,8 +182,12 @@ pub(super) fn markdown(
     known: &Known,
     cx: &mut Context<CaptainPanel>,
 ) -> Entity<TextViewState> {
+    let has_pictures = rich::has_image(text);
     let text = &attach::pictures(text).0;
     let md = cx.new(|cx| TextViewState::markdown(&shown_text(text, known), cx));
+    if has_pictures {
+        pictures::hold(&md, cx);
+    }
     cx.observe(&md, |_, _, cx| cx.notify()).detach();
     if rich::has_image(text) {
         // gpui-kit keeps a block's first measured height; an image that loads later stayed cut

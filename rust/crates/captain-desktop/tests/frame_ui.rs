@@ -313,6 +313,69 @@ fn the_search_box_finds_the_pages_too(cx: &mut TestAppContext) {
     }
 }
 
+fn many(n: usize) -> captain_desktop::store::model::Data {
+    let mut data = support::sample();
+    data.nodes.extend(
+        (0..n).map(|i| support::node(&format!("m_{i}"), None, &format!("杂事 {i}"), "todo")),
+    );
+    data
+}
+
+/// With long names above it, a task's own name had no room left in the search box.
+#[gpui_kit::test]
+fn search_box_shows_the_name_of_a_task_under_long_ones(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    data.nodes[0].title =
+        "把订单服务从单体里拆出来，数据库也分开，旧接口保留三个月再下线".repeat(2);
+    let app = support::open(cx, data);
+    app.window(cx, |w, cx| {
+        w.press(captain_desktop::app::shell::KEYS[1], cx);
+    });
+    app.window(cx, |w, cx| w.input("加重", cx));
+    app.window(cx, |w, _| {
+        let name = w.find("palette-title-0").bounds();
+        let row = w.find("palette-hit-0").bounds();
+        assert!(name.size.width > gpui_kit::px(20.), "{name:?}");
+        assert!(name.right() < row.right(), "{name:?} {row:?}");
+    });
+}
+
+#[gpui_kit::test]
+fn search_box_says_when_there_are_more_and_drops_a_task_that_is_gone(cx: &mut TestAppContext) {
+    let app = support::open(cx, many(14));
+    app.window(cx, |w, cx| {
+        w.press(captain_desktop::app::shell::KEYS[1], cx);
+    });
+    app.window(cx, |w, _| {
+        assert!(w.try_find("palette-hit-12").is_none());
+        let more = w.find("palette-more").label().map(str::to_owned);
+        assert!(more.is_some_and(|m| m.contains("还有 3 个")));
+    });
+    // The choice is on 杂事 1; 杂事 0, above it, goes: the choice stays.
+    app.window(cx, |w, cx| {
+        w.press("down", cx);
+        w.press("down", cx);
+    });
+    let mut data = many(14);
+    data.nodes.retain(|n| n.id != "m_0");
+    app.set_data(cx, data);
+    app.window(cx, |w, cx| w.press("enter", cx));
+    assert_eq!(app.route(cx), Route::task("m_1"));
+}
+
+/// A link from a library page, say, to a task archived since.
+#[gpui_kit::test]
+fn a_task_that_is_gone_says_so(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    app.go(cx, Route::task("t_long_gone"));
+    app.window(cx, |w, _| {
+        assert!(w.try_find("term-empty").is_none());
+        assert!(w.try_find("term-gone").is_some());
+    });
+    app.window(cx, |w, cx| w.click("term-gone-archive", cx));
+    assert_eq!(app.route(cx), Route::Archive);
+}
+
 /// The keyboard went to the first button of the window: what was typed was lost, and Enter left the
 /// page.
 #[gpui_kit::test]

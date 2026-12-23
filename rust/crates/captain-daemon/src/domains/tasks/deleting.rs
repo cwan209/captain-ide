@@ -117,9 +117,7 @@ impl Tasks {
                 }
             }
             // Their refs hold what the person was just told would go.
-            for (repo, task) in &state.saved_refs {
-                self.worktrees.drop_saved(Path::new(repo), task).await;
-            }
+            self.worktrees.drop_kept(&state).await;
             if let Some(job) = &r.cleanup_job_id {
                 cleanup::run_cleanups(&self.store, &self.worktrees, runs_dir, Some(job)).await?;
             }

@@ -19,7 +19,7 @@ use super::file::picture;
 use super::text::{Prepared, prepare};
 use crate::ui::diagram::with_diagrams;
 use crate::ui::tone::Tone;
-use crate::ui::{open_path, parts, paths};
+use crate::ui::{open_path, parts, paths, pictures};
 use crate::{t, tf};
 
 /// Longer lines are hard to read; a wide window leaves the rest empty. In rems, so larger text gets
@@ -86,6 +86,7 @@ impl Doc {
                 cx.notify();
             }
         });
+        pictures::hold(&text, cx);
         let mut this = Self {
             text,
             headings: HashMap::new(),
@@ -118,6 +119,11 @@ impl Doc {
                 cx.notify();
             });
         });
+    }
+
+    /// The text went out of sight: it lets go of its pictures, which may be drawn again meanwhile.
+    pub fn rest(&self, cx: &mut Context<Self>) {
+        pictures::drop_read(self.text.entity_id(), cx);
     }
 
     /// The folder of the text, when it is known only later.
@@ -317,7 +323,11 @@ impl Render for Doc {
         let text = TextView::new(&self.text)
             .style(style(cx))
             .markdown_extensions(with_diagrams(MarkdownExtensions::default().frontmatter()))
-            .image_source(self.image_source())
+            .image_source(pictures::own(
+                self.text.entity_id(),
+                self.image_source(),
+                cx,
+            ))
             .selectable(true)
             .scrollable(true)
             .on_link_click(move |url, _, _, cx| {

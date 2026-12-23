@@ -68,6 +68,7 @@ impl Worktrees {
         if dry_run {
             return Ok(out);
         }
+        self.keep_ignored(state).await?;
         for (w, sha) in snaps {
             let repo = Path::new(&w.repo);
             // One already there was never brought back: it is somebody's work too.
@@ -108,6 +109,9 @@ impl Worktrees {
 
     /// The task is archived with uncommitted work kept.
     pub async fn has_saved(&self, task_id: &str) -> Result<bool, CaptainError> {
+        if self.has_ignored(task_id) {
+            return Ok(true);
+        }
         Ok(match self.record_of(task_id)? {
             Some(r) => self.saved_sha(Path::new(&r.repo), task_id).await.is_some(),
             None => false,
@@ -210,6 +214,7 @@ impl Worktrees {
     /// Puts kept work back into a worktree just made again. It never fails the worktree: work
     /// that no longer fits the branch goes to a branch of its own, and the task's log says so.
     pub(super) async fn bring_back(&self, task_id: &str, dir: &Path, repo: &Path) {
+        self.bring_back_ignored(task_id, dir);
         let Some(sha) = self.saved_sha(repo, task_id).await else {
             return;
         };
