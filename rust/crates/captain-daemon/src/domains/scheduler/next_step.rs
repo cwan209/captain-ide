@@ -252,7 +252,8 @@ impl<'a> Look<'a> {
         if t.archived_at.is_some() || t.is_option || finished(n) {
             return Ok(Next::Settled);
         }
-        if t.phase != TaskPhase::Approved {
+        // A draft somebody worked on all the same is checked like any other task.
+        if t.phase != TaskPhase::Approved && t.intent != TaskIntent::Verify {
             return self.not_planned(n);
         }
         let above = self.above(n);
@@ -333,9 +334,11 @@ impl<'a> Look<'a> {
             return Ok(Next::Check { by_person }.or_wait(self.out.auto_verify, Wait::Person));
         }
         if !kids.is_empty() {
-            // The person reopened it: they are about to say what is missing.
+            // The person reopened it: they are about to say what is missing. Once new work under it is
+            // finished, they have.
             let by_person = self.last_set(&t.id)?.is_some_and(|(who, _)| who == "user")
-                && self.reopened(&t.id)?;
+                && self.reopened(&t.id)?
+                && !self.c.news_since_last_status(&t.id)?;
             // Without automatic checks, verifying is theirs too.
             let ours = self.out.auto_verify && !by_person;
             if !ours {
