@@ -174,6 +174,7 @@ describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, 
     const pid = readFileSync(join(dir, 'server.pid'), 'utf8').trim();
     expect(first.body).toMatch(new RegExp(`kill ${pid} \\d+$`));
     expect(readFileSync(join(dir, 'own.json'), 'utf8')).toContain('"allow"');
+    expect(readFileSync(join(dir, 'held.json'), 'utf8')).toContain('"allow"');
     await w.capJson`ask decide ${first.id} --decision deny`;
     await w.capJson`wait --any ${run.id}:idle --timeout 60s`;
     expect(readFileSync(join(dir, 'both.json'), 'utf8')).toContain('"deny"');
