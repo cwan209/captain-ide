@@ -37,7 +37,7 @@ const MAX_FIXES: usize = 3;
 const BACK_NOTE: &str = "landing:";
 /// Only commits made by hand can move the default branch during a turn.
 const TRIES: usize = 3;
-const STOP_WAIT: Duration = Duration::from_secs(15);
+pub(super) const STOP_WAIT: Duration = Duration::from_secs(15);
 
 /// Why a tree goes back to its agent.
 enum Problem {

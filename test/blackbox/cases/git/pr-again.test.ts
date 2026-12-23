@@ -108,6 +108,26 @@ describe.skipIf(IMPL === 'ts' || !realDaemonAvailable())(
       await until('the second PR', () => Promise.resolve(creates(w).length === 2));
     });
 
+    test('a reviewer pushed to the open PR: both their commit and the new work are in it', async () => {
+      const { w, task, branch } = await shipped();
+      const git = hubOf(w);
+      git('checkout', '-q', branch);
+      git('commit', '-q', '--allow-empty', '-m', 'Apply suggestion from code review');
+      git('push', '-q', 'origin', branch);
+      const theirs = git('rev-parse', 'HEAD');
+      w.github?.set([past(branch, 'OPEN', theirs)]);
+
+      await oneMore(w, task);
+      await until('the open PR to be found', async () =>
+        (await notes(w, task.id)).some((t) => t.includes('it already has a PR')),
+      );
+      git('fetch', '-q');
+      git('merge-base', '--is-ancestor', theirs, `origin/${branch}`);
+      expect(git('rev-parse', `origin/${branch}`)).not.toBe(theirs);
+      expect((await notes(w, task.id)).join('\n')).toContain('Somebody pushed 1 commit(s)');
+      expect((await w.capJson<{ items: unknown[] }>`ask list --state open`).items).toEqual([]);
+    });
+
     test('nothing new since the merge: no second PR', async () => {
       const { w, task, branch } = await shipped();
       const git = hubOf(w);

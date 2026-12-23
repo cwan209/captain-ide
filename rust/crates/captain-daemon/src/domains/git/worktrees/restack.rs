@@ -22,6 +22,22 @@ pub enum Restacked {
     Busy(String),
 }
 
+/// What became of commits that origin's copy of a task's branch has and the task lacks.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Theirs {
+    /// This many are in the task's branch now.
+    Merged(String),
+    /// Nothing changed; these files need an agent.
+    Conflicts(Vec<String>),
+    /// Nothing changed: the worktree could not take the merge.
+    Busy(String),
+    /// Commits pushed earlier are gone from origin, which is at this one now. Merging would bring
+    /// back what somebody took out.
+    Rewritten(String),
+    /// Origin did not answer, or nothing says what was there before.
+    Unknown,
+}
+
 impl Worktrees {
     /// Brings origin's default branch into `unit`'s branch after `lower`'s PR was merged there.
     pub async fn restack(
@@ -78,6 +94,46 @@ impl Worktrees {
             Err(files) => return Ok(Restacked::Conflicts(files)),
         };
         self.advance(repo, unit, &full, &old, &new).await
+    }
+
+    /// Brings in the commits somebody pushed to `unit`'s own branch on origin.
+    pub async fn take_theirs(&self, repo: &Path, unit: &Task) -> Result<Theirs, CaptainError> {
+        let branch = branch_of(&unit.id);
+        let full = format!("refs/heads/{branch}");
+        let theirs = format!("refs/remotes/origin/{branch}");
+        // Before the fetch: every commit this repository has seen that branch at so far.
+        let seen = ["log", "-g", "--format=%H", &theirs, "--"];
+        let seen = self.raw(repo, &seen).await;
+        let opts = GitOptions {
+            network: true,
+            ..self.git_options(repo)
+        };
+        let spec = format!("+{full}:{theirs}");
+        let fetched = Box::pin(git(repo, &["fetch", "--quiet", "origin", &spec], &opts)).await;
+        if fetched.code != 0 || seen.code != 0 || seen.stdout.trim().is_empty() {
+            return Ok(Theirs::Unknown);
+        }
+        for sha in seen.stdout.lines() {
+            if !self.is_ancestor(repo, sha, &theirs).await {
+                let now = self.g(repo, &["rev-parse", &theirs]).await?;
+                return Ok(Theirs::Rewritten(now));
+            }
+        }
+        let old = self.g(repo, &["rev-parse", &full]).await?;
+        let range = format!("{old}..{theirs}");
+        let count = self.g(repo, &["rev-list", "--count", &range]).await?;
+        let message = format!("Merge origin/{branch}");
+        let new = match self
+            .merged_commit(repo, &old, &theirs, None, &message)
+            .await?
+        {
+            Ok(sha) => sha,
+            Err(files) => return Ok(Theirs::Conflicts(files)),
+        };
+        Ok(match self.advance(repo, unit, &full, &old, &new).await? {
+            Restacked::Busy(why) => Theirs::Busy(why),
+            _ => Theirs::Merged(count),
+        })
     }
 
     /// Moves a branch to `new`, a commit on top of it, with its files where it is checked out.

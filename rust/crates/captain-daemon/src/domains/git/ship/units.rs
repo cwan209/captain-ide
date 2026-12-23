@@ -135,8 +135,7 @@ impl ShipTrees {
             )?;
             return Ok(None);
         }
-        if let Err(why) = self.push_branch(repo_p, &branch).await {
-            self.not_sent(task, &why)?;
+        if !self.pushed(task, repo_p, &branch).await? {
             return Ok(None);
         }
         self.open_pr(task, repo_p, &branch, &base, mode).await

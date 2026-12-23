@@ -44,6 +44,7 @@ mod retry;
 mod rewritten;
 mod stack;
 mod submodules;
+mod theirs;
 mod unfinished;
 mod units;
 
@@ -196,8 +197,7 @@ impl ShipTrees {
             self.land_tree(task, repo_p, &branch, base).await?;
             return Ok(None);
         }
-        if let Err(why) = self.push_branch(repo_p, &branch).await {
-            self.not_sent(task, &why)?;
+        if !self.pushed(task, repo_p, &branch).await? {
             return Ok(None);
         }
         let base = Base {
