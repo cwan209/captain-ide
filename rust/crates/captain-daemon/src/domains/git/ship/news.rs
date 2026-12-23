@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use captain_core::domains::tasks::HistoryParams;
 use captain_core::{RunListParams, RunRole, Task, TaskIntent};
 use captain_protocol::CaptainError;
 use serde_json::Value;
@@ -147,26 +146,12 @@ impl ShipTrees {
 
     /// When and what was noted on the task from `since` on, oldest first.
     fn notes_since(&self, id: &str, since: &str) -> Result<Vec<(String, String)>, CaptainError> {
-        let (mut out, mut cursor) = (Vec::new(), None);
-        loop {
-            let page = self.store.query(|c| {
-                c.task_history(&HistoryParams {
-                    id: id.to_owned(),
-                    limit: Some(500),
-                    cursor: cursor.clone(),
-                })
-            })?;
-            let items = page.items.into_iter();
-            out.extend(
-                items
-                    .filter(|i| i.kind == "task.logged" && i.ts.as_str() >= since)
-                    .filter_map(|i| Some((i.ts, i.text.strip_prefix("note: ")?.to_owned()))),
-            );
-            cursor = page.next_cursor;
-            if cursor.is_none() {
-                return Ok(out);
-            }
-        }
+        let past = self.store.query(|c| c.task_past(id))?;
+        Ok(past
+            .into_iter()
+            .filter(|i| i.kind == "task.logged" && i.ts.as_str() >= since)
+            .filter_map(|i| Some((i.ts, i.text.strip_prefix("note: ")?.to_owned())))
+            .collect())
     }
 
     fn agent_since(&self, task: &Task, at: &str) -> Result<bool, CaptainError> {

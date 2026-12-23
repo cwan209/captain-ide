@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use captain_core::domains::tasks::{HistoryParams, TaskTreeParams};
+use captain_core::domains::tasks::TaskTreeParams;
 use captain_core::{Ask, AskKind, AskListParams, AskState, Core, RunRole, TaskNode, TaskPhase};
 use captain_protocol::CaptainError;
 
@@ -110,13 +110,8 @@ pub(super) fn drafted_by_person(c: &Core, root_id: &str) -> Result<bool, Captain
         return Ok(false);
     }
     for n in drafts {
-        let history = c.task_history(&HistoryParams {
-            id: n.task.id.clone(),
-            limit: Some(500),
-            cursor: None,
-        })?;
-        if !history
-            .items
+        let past = c.task_past(&n.task.id)?;
+        if !past
             .iter()
             .any(|i| i.kind == "task.created" && i.actor == "user")
         {

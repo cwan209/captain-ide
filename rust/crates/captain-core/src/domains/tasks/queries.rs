@@ -442,6 +442,18 @@ impl Core {
         })
     }
 
+    /// The whole history, oldest first. For the daemon's own questions ("did the person say
+    /// something to this run?"): a page holds the oldest entries, so on a busy task it ends before
+    /// what happened last.
+    pub fn task_past(&self, id: &str) -> Result<Vec<HistoryItem>> {
+        let all = self.task_history(&HistoryParams {
+            id: id.to_owned(),
+            limit: Some(i64::MAX - 1),
+            cursor: None,
+        })?;
+        Ok(all.items)
+    }
+
     pub fn task_history(&self, p: &HistoryParams) -> Result<HistoryPage> {
         let id = resolve_id(&self.conn, IdKind::Task, &p.id)?;
         let limit = p.limit.unwrap_or(100);

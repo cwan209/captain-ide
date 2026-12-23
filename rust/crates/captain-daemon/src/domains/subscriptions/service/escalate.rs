@@ -2,7 +2,6 @@
 
 use std::collections::HashSet;
 
-use captain_core::domains::tasks::HistoryParams;
 use captain_core::{AskListParams, Run, RunState};
 use captain_protocol::{CaptainError, ErrorCode};
 
@@ -139,25 +138,9 @@ impl Subscriptions {
         }) {
             return Ok(true);
         }
-        let mut cursor: Option<String> = None;
-        loop {
-            let p = HistoryParams {
-                id: h.task_id.clone(),
-                limit: Some(500),
-                cursor: cursor.take(),
-            };
-            let page = self.store.query(|c| c.task_history(&p))?;
-            if page
-                .items
-                .iter()
-                .any(|e| e.ts.as_str() > since && actors.contains(&e.actor))
-            {
-                return Ok(true);
-            }
-            match page.next_cursor {
-                None => return Ok(false),
-                Some(c) => cursor = Some(c),
-            }
-        }
+        let past = self.store.query(|c| c.task_past(&h.task_id))?;
+        Ok(past
+            .iter()
+            .any(|e| e.ts.as_str() > since && actors.contains(&e.actor)))
     }
 }
