@@ -38,6 +38,7 @@ mod cards;
 mod landing;
 mod offline;
 mod open_pr;
+pub mod outgrown;
 #[cfg(test)]
 mod own_work_tests;
 mod retry;
@@ -435,7 +436,14 @@ impl ShipTrees {
 
     fn on_committed(self: &Arc<Self>, batch: &Committed) {
         for o in batch.0.iter().filter_map(|e| Observed::of_event(&e.json)) {
-            if o.change.kind == "pr.merged" {
+            if outgrown::is_trouble(&o.change.kind) {
+                let me = Arc::clone(self);
+                tokio::spawn(async move {
+                    if let Err(e) = me.on_trouble(&o).await {
+                        tracing::error!(pr = o.item_key, error = %e, "nobody mends a finished task's PR");
+                    }
+                });
+            } else if o.change.kind == "pr.merged" {
                 let me = Arc::clone(self);
                 tokio::spawn(async move {
                     if let Err(e) = me.on_merged(&o).await {
