@@ -73,6 +73,7 @@ mod pages {
         connectors(&mut cx, &mut run);
         home(&mut cx, &mut run);
         archive(&mut cx, &mut run);
+        library(&mut cx, &mut run);
         problems(&mut cx, &mut run);
 
         let failures = compare_all(&run.shots, &run.out);
@@ -143,8 +144,26 @@ mod pages {
     fn archive(cx: &mut HeadlessAppContext, run: &mut Run) {
         run.go(cx, Route::Archive);
         run.line(cx, "click id:delete-t_old2");
-        run.find(cx, "id:armed-t_old2");
+        run.settle(cx);
         run.shot(cx, "l-01-archive");
+    }
+
+    /// A replaced page, between the list and what it has to do with.
+    fn library(cx: &mut HeadlessAppContext, run: &mut Run) {
+        let slug = Some("登录改用短信验证码".into());
+        run.go(cx, Route::Wiki { slug });
+        run.settle(cx);
+        run.shot(cx, "l-02-library-knowledge");
+    }
+
+    fn wiki_page(id: &str, title: &str, kind: &str, author: &str) -> Value {
+        let old = id == "w_3";
+        json!({"id": id, "slug": title, "title": title, "kind": kind, "author": author,
+            "state": if old { "superseded" } else { "current" },
+            "supersededBy": if old { json!("w_1") } else { Value::Null },
+            "supersededReason": if old { json!("短信会晚到，还要花钱") } else { Value::Null },
+            "labels": [], "createdAt": "2025-12-09T04:00:00Z", "updatedAt": "2025-12-09T04:00:00Z",
+            "version": 1, "body": "用短信验证码代替密码。\n\n## 为什么\n\n- 用户不用记密码\n- 每个手机都能收"})
     }
 
     fn home_data() -> Data {
@@ -229,6 +248,31 @@ mod pages {
                     old("t_old3", None, "修 README 里的死链接", "2025-12-16T04:00:00Z", 0.06),
                 ]})
             }
+            "wiki.list" => json!({"items": [
+                wiki_page("w_1", "登录改用 passkey", "decision", "captain"),
+                wiki_page("w_2", "现有的 4 个登录入口", "research", "captain"),
+                wiki_page("w_3", "登录改用短信验证码", "decision", "user"),
+            ]}),
+            "wiki.show" => json!({
+            "page": wiki_page("w_3", "登录改用短信验证码", "decision", "user"),
+            "links": [
+                {"direction": "out", "role": "source", "kind": "task", "id": "t_b",
+                    "title": "写测试", "state": "done", "deleted": false},
+                {"direction": "in", "role": "supersedes", "kind": "wiki", "id": "w_1",
+                    "title": "登录改用 passkey", "state": "current", "deleted": false},
+            ]}),
+            "artifact.list" => {
+                let made = |id: &str, task: &str, kind: &str, r: &str, title: &str| {
+                    json!({"id": id, "taskId": task, "kind": kind, "ref": r, "title": title,
+                        "state": "final", "createdBy": "captain",
+                        "createdAt": "2025-12-20T04:00:00Z"})
+                };
+                json!({"items": [
+                    made("af_1", "t_b", "evidence", "14 条接口测试全过，用时 6 秒。", "注册接口测试：14 条全过"),
+                    made("af_2", "t_a", "pr", "https://github.com/o/r/pull/7", "给 capi 加重试"),
+                    made("af_3", "t_docs", "report", "/nowhere/week.md", "第 51 周周报"),
+                ]})
+            }
             "task.delete" => json!({"tasks": 1, "runs": 5, "bytesFreed": 0, "dirtyWorktrees": [],
                 "unmergedBranches": ["b"], "openPrs": [], "repo": "/w/captain-ide"}),
             _ => json!({}),
@@ -279,6 +323,13 @@ mod pages {
             cx.update(|cx| nav::go(to, cx));
             cx.run_until_parked();
             self.line(cx, "frame 2");
+        }
+
+        /// Folds, fades and slides run on the clock.
+        fn settle(&mut self, cx: &mut HeadlessAppContext) {
+            self.line(cx, "frame 2");
+            cx.advance_clock(std::time::Duration::from_secs(1));
+            cx.run_until_parked();
         }
 
         fn shot(&mut self, cx: &mut HeadlessAppContext, name: &str) {
