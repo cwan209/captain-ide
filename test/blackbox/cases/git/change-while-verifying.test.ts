@@ -7,7 +7,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { checkInvariants } from '../../invariants.ts';
 import { child, node, setIntent, sleep, until } from '../m3/live-tree.ts';
 
@@ -60,7 +60,7 @@ async function landsWhole(w: World, id: string, kid: string, checks: number): Pr
   expect((await checkInvariants(w)).violations).toEqual([]);
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'a task that changes while it is verified',
   { timeout: 180_000 },
   () => {

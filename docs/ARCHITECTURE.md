@@ -1,0 +1,132 @@
+# Captain 架构（现在的样子）
+
+这份文档说 Captain **现在**怎么搭的，改代码前先读它。细节在每个模块开头的 `//!` 注释里，这里只说从单个文件里看不出来的东西。
+[`TECH_DESIGN.md`](TECH_DESIGN.md) 是 2026-12-14 起的设计记录：代码注释里的 `§x.y` 指它的章节，"为什么这样定"去那里查；
+两边不一致时，以代码和这份文档为准。线上协议看 [`PROTOCOL.md`](PROTOCOL.md)。
+
+## 1. 一句话
+
+Captain 是一个人用的、以任务为单位的 agent IDE。后台进程 `captaind` 持有所有 agent 的终端、唯一的数据库和唯一的写路径；
+`capi`（命令行）、Captain.app（桌面版）、网页版和 agent 自己都是它的客户端。关掉窗口，agent 继续干活。
+
+```mermaid
+flowchart LR
+  APP["Captain.app<br/>captain-desktop"] --> SOCK
+  CLI["capi<br/>captain-cli"] --> SOCK
+  WEB["网页版<br/>packages/ui"] --> HTTP
+  subgraph D["captaind（captain-daemon，和 capi 是同一个二进制）"]
+    SOCK["Unix socket"] --> DISP["dispatch：参数、权限、结果检查"]
+    HTTP["127.0.0.1 HTTP / WebSocket"] --> DISP
+    DISP --> DOM["domains"]
+    DOM --> CORE["captain-core：SQLite"]
+    DOM --> ADP["captain-adapters：Claude Code"]
+    DOM --> SUP["supervisor：进程、pty、画面"]
+  end
+  SUP --> AG["agent 进程"]
+  AG -- "capi hook / capi 命令" --> SOCK
+```
+
+## 2. Crate
+
+| crate | 负责 | 不许 |
+|---|---|---|
+| `captain-protocol` | 协议的帧、错误码、id；内嵌 `packages/protocol/api/` 的快照，按它检查参数和结果 | 做 IO |
+| `captain-core` | 数据库、迁移（`migrations/`）、所有写命令和查询 | 碰数据库和备份以外的 IO；写命令里 `await` |
+| `captain-adapters` | 把 Captain 的意思翻译成某个 agent 程序的启动参数、按键、hook，再翻译回来 | 起进程（那是 supervisor 的事） |
+| `captain-mux` | 一个 pty、它的终端模拟、程序上报的状态 | 知道"任务"是什么 |
+| `captain-daemon` | 把上面几个接起来：服务端、权限、所有业务 domain | |
+| `captain-client` | 连 daemon 的客户端库（阻塞式，每条连接一个读线程） | |
+| `captain-cli` | `capi`；命令由协议的方法表生成 | 从命令行代码里直接调 daemon |
+| `captain-desktop` | Captain.app（GPUI） | 绕过协议 |
+
+依赖方向在根目录 `CLAUDE.md` 的表里。TypeScript 只剩协议的源头（`packages/protocol`）、网页版（`packages/ui`，不再维护）、黑盒测试和脚本。
+
+## 3. 一次调用怎么走
+
+1. 连接先 `hello`，此时就定下**对方是谁**（`caller.rs`）：拿 `user.key` 的是人，拿 run token 的是某个 agent，拿外部 token 的是外部客户端。
+2. `dispatch.rs`：查方法 → 看 daemon 现在能不能接（启动中、安全模式、正在停）→ 按快照检查参数 → `permissions.rs` 按协议里声明的规则查权限 → 调 handler → 再按快照检查结果。handler 只管干活。
+3. handler 通过 `Store` 调 core 的一个命令。**每个命令是一个同步事务**，状态、事件、幂等记录一起提交。
+4. 提交以后 `Store` 把事件发到 `bus`。别的 domain 和订阅的客户端由此知道有变化；反向依赖都走 bus，不直接互相调用。
+
+所以：想改状态，就加或改 core 的命令，不要在别处写数据库；想对变化做反应，就监听 bus。
+
+加一个协议方法要先占版本号，做法见 `PROTOCOL.md`。
+
+## 4. 数据
+
+都在 `~/.captain`（`CAPTAIN_HOME` 可改；路径集中在 `config.rs`）：
+
+| | |
+|---|---|
+| `captain.db` | SQLite，唯一的真相源。迁移前自动备份到 `backups/`，每天也备份一次 |
+| `config.json` | 人写的配置。每次用时现读，某一节写错只丢那一节 |
+| `runs/<run>/` | 每次运行的设置文件、终端原始输出、关键帧 |
+| `worktrees/<task>` | 每个任务一个 git worktree，分支 `captain/<task>` |
+| `spool/` | daemon 连不上时 hook 先写在这里，启动时补收 |
+| `captaind.sock`、`captaind.pid`、`captaind.start-error` | socket、进程号、上次为什么没起来 |
+
+**任务**（定义）和**运行**（run，一次 agent 进程）是分开的：同一个任务可以跑很多次。任务存的是 phase（草稿、已批准）和 intent
+（todo、blocked、verify、done、cancelled）；界面上看到的状态（running、ready、failed 等）由 `core/domains/tasks/derive.rs`
+每次从 intent、当前 run 和依赖**算出来，从不存**。想改"显示成什么状态"，只改那里。
+
+**Needs you 卡片**（ask）是 daemon 找人的唯一方式。daemon 自己处理不了的失败都应该变成一张卡，只写日志等于没人知道。
+
+## 5. 一个任务从头到尾
+
+| 步骤 | 代码（`captain-daemon/src/domains/`） |
+|---|---|
+| 建任务、拆子任务、改计划；人评审和批准 | `tasks`、`plans` |
+| 批准后，从没有子任务、依赖已完成的叶子开始起 worker；有子任务的顶层任务起一个 leader | `scheduler/mod.rs`、`scheduler/leaders.rs` |
+| 准备 worktree：顶层从默认分支切，子任务从父任务的分支切 | `git/worktrees.rs` |
+| 起 agent，跟踪状态，处理权限请求、限额、断网 | `runs` |
+| agent 说做完了：先跑人配置的检查命令，通过后由一个只读 verifier 判断 | `verify` |
+| 通过的子任务合进父任务的分支；冲突退回给 worker 解决 | `git/integration.rs` |
+| 整棵树通过：推分支、开 draft PR；没有 PR 平台就直接落到默认分支 | `git/ship.rs`、`git/land.rs` |
+| 停掉做完的 agent，清理 | `scheduler/finished.rs`、`cleanup.rs` |
+
+**不变量**：一个已批准、没做完的任务，要么有 agent 在做，要么在排队，要么在等依赖，要么在检查，要么有一张卡。规则写在
+`scheduler/stalled.rs`；`watchdog.rs` 发现违反时只出卡，不替别人补动作，真正的 bug 在该负责下一步的那段代码里。
+
+现在的弱点：没有一个地方写着"这个任务下一步是什么"，每个 domain 各管自己那种情况。加新情况时，先在 `stalled.rs` 里想清楚它属于哪一类。
+
+另外几个独立的 domain：`captain`（常驻的协调 agent）、`trials`（同一任务用不同模型各做一遍）、`sources` 和 `subscriptions`（轮询 GitHub 等，按规则唤醒 agent）、
+`connectors`（替 agent 登录 MCP 服务，令牌不给 agent）、`browser`（agent 和人共看的 Chrome）、`report`（时间和 token 花在哪）、`wiki`。
+
+## 6. 启动、停止、崩溃
+
+启动顺序在 `daemon.rs`：拿 home 锁和 socket（保证只有一个 daemon）→ 开数据库、迁移、epoch 加一 → 起网页端口（agent 的 MCP 配置要用它）→
+按登记顺序启动各 domain。`runs` 排第一，因为要先收回 spool、清理孤儿进程、接回被打断的 run，之后才允许调度新的活。停止时倒序。
+
+daemon 停了，agent 也跟着停；下次启动用 agent 自己的会话恢复接着跑。一分钟内崩溃三次进**安全模式**：不接回、不调度，人仍能查看和修改任务。
+登记 domain 时，`add` 表示安全模式下照常启动，`add_background` 表示不启动。
+
+daemon 可能在任何两行之间被杀。跨多步的动作，要么每步可以重做，要么启动时有代码把它做完。
+
+## 7. Agent 程序
+
+`captain-adapters` 的 `Adapter` trait 是和 agent 程序之间的边界，现在只有 `claude_code`。daemon 不该知道 Claude 的参数名、画面长相和文件位置。
+目前还没完全做到：模型名、工作区信任、部分角色提示和沙箱规则仍在 daemon 里或直接引用 `claude_code`。新代码不要再加这种引用。
+
+`supervisor` 是 daemon 里唯一碰 agent 进程的地方，它不知道任务和数据库。
+
+## 8. 安全边界
+
+- agent 是不可信的：它的身份是 run token，只能动自己的任务或子树；破坏性操作要人在卡片或确认页上点。
+- agent 的 Bash 在 Claude Code 自带的沙箱里跑；Read、Edit 工具不受沙箱管，靠权限规则另外挡（`claude_code/sandbox.rs`）。钥匙串没有挡住（§22.8）。
+- 外部文本（PR 评论、issue、网页）是数据，不是指令。
+- daemon 用人的 git 和 gh 登录推分支、开 PR。
+
+## 9. 桌面版
+
+`store` 用协议的事件流维持一份 daemon 状态的缓存；`views` 每个页面分"数据"（不依赖平台，Linux 上能测）和"画"（GPUI）两部分；
+`term` 是内嵌终端；`app` 是窗口、导航和快捷键。
+
+## 10. 测试
+
+| | 测什么 |
+|---|---|
+| `cargo test` | 每个 crate 的单元测试；domain 用 `testkit.rs` 的内存库 |
+| `test/blackbox` | **行为的规格**：真 daemon、真 `capi`、假 agent，只看外部能看到的结果 |
+| `test/smoke`、夜间冒烟 | 真机、真 Claude |
+
+哪些检查在哪里跑，见根目录 `CLAUDE.md`。

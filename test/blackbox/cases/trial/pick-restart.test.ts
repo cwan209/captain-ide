@@ -6,7 +6,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ask, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { doneTrial, git } from './done-trial.ts';
 
 afterEach(closeAllWorlds);
@@ -64,7 +64,7 @@ function secondPick(w: World, taskId: string): (() => void)[] {
   ];
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'a daemon killed in the middle of a pick',
   { timeout: 240_000 },
   () => {

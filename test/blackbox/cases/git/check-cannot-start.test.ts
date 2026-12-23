@@ -6,7 +6,7 @@ import { mkdirSync, renameSync, rmdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { checkInvariants } from '../../invariants.ts';
 import { node, sleep, until } from '../m3/live-tree.ts';
 
@@ -53,38 +53,34 @@ async function oneCard(w: World, id: string): Promise<Ask> {
   return card;
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
-  'a check that cannot start',
-  { timeout: 120_000 },
-  () => {
-    const start = () =>
-      world({
-        agents: { worker: 'gated-commit', verifier: 'verify-pass' },
-        env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_SCHEDULER: '1' },
-      });
-
-    test('repository moved away: one card; moved back and verified again, it finishes', async () => {
-      const w = await start();
-      const id = await committed(w);
-      renameSync(w.repo, `${w.repo}-moved`);
-      mkdirSync(w.repo); // the test's own capi runs in it
-      open(w, id);
-      await oneCard(w, id);
-      rmdirSync(w.repo);
-      renameSync(`${w.repo}-moved`, w.repo);
-      await w.capJson`task verify ${id}`;
-      await until('done', async () => (await node(w, id)).intent === 'done', 60_000);
-      expect(await openAsks(w)).toEqual([]);
-      expect((await checkInvariants(w)).violations).toEqual([]);
+describe.skipIf(!realDaemonAvailable())('a check that cannot start', { timeout: 120_000 }, () => {
+  const start = () =>
+    world({
+      agents: { worker: 'gated-commit', verifier: 'verify-pass' },
+      env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_SCHEDULER: '1' },
     });
 
-    test('branch deleted: one card', async () => {
-      const w = await start();
-      const id = await committed(w);
-      execFileSync('git', ['update-ref', '-d', `refs/heads/captain/${id}`], { cwd: w.repo });
-      open(w, id);
-      await oneCard(w, id);
-      expect((await checkInvariants(w)).violations).toEqual([]);
-    });
-  },
-);
+  test('repository moved away: one card; moved back and verified again, it finishes', async () => {
+    const w = await start();
+    const id = await committed(w);
+    renameSync(w.repo, `${w.repo}-moved`);
+    mkdirSync(w.repo); // the test's own capi runs in it
+    open(w, id);
+    await oneCard(w, id);
+    rmdirSync(w.repo);
+    renameSync(`${w.repo}-moved`, w.repo);
+    await w.capJson`task verify ${id}`;
+    await until('done', async () => (await node(w, id)).intent === 'done', 60_000);
+    expect(await openAsks(w)).toEqual([]);
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+
+  test('branch deleted: one card', async () => {
+    const w = await start();
+    const id = await committed(w);
+    execFileSync('git', ['update-ref', '-d', `refs/heads/captain/${id}`], { cwd: w.repo });
+    open(w, id);
+    await oneCard(w, id);
+    expect((await checkInvariants(w)).violations).toEqual([]);
+  });
+});

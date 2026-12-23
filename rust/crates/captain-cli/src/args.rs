@@ -1,4 +1,4 @@
-//! Command-line words → method params (TS `packages/cli/src/args.ts`, same flags and rules).
+//! Command-line words → method params.
 
 use std::collections::HashSet;
 

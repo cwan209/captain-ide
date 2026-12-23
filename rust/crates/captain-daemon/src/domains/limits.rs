@@ -71,9 +71,9 @@ impl Limiter {
         store: &Store,
         draft: bool,
     ) -> Result<(), CaptainError> {
-        let Some(run) = &caller.run else {
+        if caller.run.is_none() {
             return Ok(());
-        };
+        }
         if let Some(p) = parent {
             let depth = store.query(|c| c.task_depth(p))? + 1;
             if depth > i64::from(self.values.max_tree_depth) {
@@ -91,25 +91,47 @@ impl Limiter {
         // count locked it out after its eighth task ever. Drafts do nothing until a person
         // approves them, so Captain counts only approved tasks, per hour. Workers and leaders keep
         // the lifetime count: each run is one task's worth of work.
+        //
+        // The limit is against an agent that goes on by itself, so what the person says starts the
+        // count again. Without that a busy hour refused every new request, and the card "may I make
+        // one more?" changed nothing when it was answered (real use, 12/23).
         if caller.kind == Role::Captain && draft {
             return Ok(());
         }
-        let made = if caller.kind == Role::Captain {
-            let since = iso_from_ms(self.clock.now_ms() - 3_600_000);
-            store.query(|c| c.count_approved_created_since(&caller.actor, &since))?
+        let told = store
+            .query(|c| c.person_last_told(&caller.actor))?
+            .unwrap_or_default();
+        let (made, hint) = if caller.kind == Role::Captain {
+            let since = iso_from_ms(self.clock.now_ms() - 3_600_000).max(told);
+            (
+                store.query(|c| c.count_approved_created_since(&caller.actor, &since))?,
+                "create it with `--phase draft`: drafts have no limit and the person approves them; or ask the person (`capi ask create`): once they answer you may go on",
+            )
         } else {
-            store.query(|c| c.count_events_by("task.created", &caller.actor))?
+            (
+                store.query(|c| c.count_created_since(&caller.actor, &told))?,
+                "ask (`capi ask create --route-to user`) if the work really needs more tasks: once the person answers you may go on",
+            )
         };
         if made >= i64::from(self.values.max_children_per_agent) {
+            let hour = if caller.kind == Role::Captain {
+                " in the last hour"
+            } else {
+                ""
+            };
             return Err(limit(
                 format!(
-                    "run {} already created {made} tasks (limit {})",
-                    run.id, self.values.max_children_per_agent
+                    "you created {made} tasks{hour} without a word from the person (limit {})",
+                    self.values.max_children_per_agent
                 ),
-                "ask the person (capi ask) if the work really needs more tasks",
+                hint,
                 "maxChildrenPerAgent",
             ));
         }
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "limits_tests.rs"]
+mod tests;

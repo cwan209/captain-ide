@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { IMPL, asCaptain, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
+import { asCaptain, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -38,7 +38,7 @@ interface Created {
   remote: { state: string; url: string | null; askId: string | null; error: string | null };
 }
 
-describe.skipIf(IMPL === 'ts' || !realDaemonAvailable())('repo.create', { timeout: 90_000 }, () => {
+describe.skipIf(!realDaemonAvailable())('repo.create', { timeout: 90_000 }, () => {
   test("the person's new repo is a place a task can run, and --github pushes it", async () => {
     const w = await world({ github: { viewer: 'viewer' } });
     const r = await w.capJson<Created>`repo create notes-app --description ${'Notes'} --github`;

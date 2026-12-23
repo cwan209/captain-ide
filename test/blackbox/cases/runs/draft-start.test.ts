@@ -2,11 +2,11 @@
 // the leader that writes it (12/22).
 import type { Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { asCaptain, closeAllWorlds, IMPL, realDaemonAvailable, world } from '../../harness.ts';
+import { asCaptain, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
-describe.skipIf(IMPL === 'ts' || !realDaemonAvailable())('starting a draft task', () => {
+describe.skipIf(!realDaemonAvailable())('starting a draft task', () => {
   test('Captain starts its leader, not its work; the person starts either', async () => {
     const w = await world({ agents: { captain: 'captain-exec', worker: 'idle', leader: 'idle' } });
     const { task } = await w.capJson<{

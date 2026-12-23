@@ -1,5 +1,5 @@
 //! What `capi` prints (TECH_DESIGN §10.3): the JSON envelope for agents, a plain YAML-like form for
-//! people. Same shapes as the TS `capi` (`packages/cli/src/output.ts`).
+//! people.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;

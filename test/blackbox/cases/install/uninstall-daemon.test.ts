@@ -4,7 +4,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
-import { CLI_IMPL, closeAllWorlds, IMPL, realDaemonAvailable, world } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -18,7 +18,7 @@ function alive(pid: number): boolean {
 }
 
 test.skipIf(
-  !realDaemonAvailable() || IMPL !== 'rust' || CLI_IMPL !== 'rust' || process.platform === 'darwin', // It would call launchctl on the developer's own session.
+  !realDaemonAvailable() || process.platform === 'darwin', // It would call launchctl on the developer's own session.
 )('uninstall stops a foreground daemon and keeps the data', { timeout: 90_000 }, async () => {
   const w = await world();
   const pid = w.daemon.pid();

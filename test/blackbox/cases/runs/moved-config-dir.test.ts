@@ -5,7 +5,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 const made: string[] = [];
 afterEach(async () => {
@@ -16,7 +16,7 @@ afterEach(async () => {
 const runs = async (w: World): Promise<Run[]> =>
   (await w.capJson<{ items: Run[] }>`run list --limit 100`).items;
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')('another CLAUDE_CONFIG_DIR', () => {
+describe.skipIf(!realDaemonAvailable())('another CLAUDE_CONFIG_DIR', () => {
   test(
     'a restart without it, and one back again, keep the session',
     { timeout: 90_000 },

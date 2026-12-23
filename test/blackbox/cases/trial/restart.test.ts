@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { git, verifyWith } from './done-trial.ts';
 
 afterEach(closeAllWorlds);
@@ -49,7 +49,7 @@ async function ended(w: World, task: Task, id: string) {
   return { variant: view.variants[0], workers: of('worker'), verifiers: of('verifier') };
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'a daemon restart during a trial',
   { timeout: 180_000 },
   () => {

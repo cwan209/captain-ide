@@ -3,7 +3,7 @@
 // started again and told what it had not answered. Rust daemon only.
 import type { Ask, CaptainMessage, Run } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -49,7 +49,7 @@ async function hello(): Promise<World> {
   return w;
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   "Captain's process dies while the daemon stays up",
   { timeout: 90_000 },
   () => {

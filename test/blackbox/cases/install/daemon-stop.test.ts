@@ -2,7 +2,7 @@
 // foreground) by the pid file in its home, and says so when none is running. Rust only: TS v1 is
 // frozen and only knows launchd.
 import { afterEach, expect, test } from 'vitest';
-import { CLI_IMPL, closeAllWorlds, IMPL, realDaemonAvailable, world } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -15,7 +15,7 @@ function alive(pid: number): boolean {
   }
 }
 
-test.skipIf(!realDaemonAvailable() || IMPL !== 'rust' || CLI_IMPL !== 'rust')(
+test.skipIf(!realDaemonAvailable())(
   'capi daemon stop stops a foreground daemon of this home only',
   { timeout: 60_000 },
   async () => {

@@ -678,7 +678,7 @@ impl Subscriptions {
             }
             if d.get("trusted") != Some(&Value::Bool(true)) && task_id.is_some() {
                 lines.push(
-                    "The author is not trusted, so no agent was woken. Forward it if it matters."
+                    "GitHub does not say that the author can push to this repository, so no agent was woken. Forward it if it matters."
                         .into(),
                 );
             }

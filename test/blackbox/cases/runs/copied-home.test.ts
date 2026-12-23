@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { cpSync, rmSync } from 'node:fs';
 import type { Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, daemonCommand, IMPL, realDaemonAvailable, world } from '../../harness.ts';
+import { closeAllWorlds, daemonCommand, realDaemonAvailable, world } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -27,7 +27,7 @@ async function until(what: string, fn: () => Promise<boolean> | boolean, ms = 30
   }
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')('runs: a copied home', () => {
+describe.skipIf(!realDaemonAvailable())('runs: a copied home', () => {
   test("a daemon on a copy leaves the original's agents alone; the original still reaps them", async () => {
     const w = await world({ agents: { worker: 'survives-hup' } });
     const { task } = await w.capJson<{ task: Task }>`task new ${'Long job'}`;

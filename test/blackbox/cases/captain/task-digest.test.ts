@@ -3,7 +3,7 @@
 // list changed since Captain last saw it.
 import type { Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -25,7 +25,7 @@ async function sent(w: World, text: string): Promise<string> {
   }
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   "the task list in front of the person's message",
   { timeout: 90_000 },
   () => {

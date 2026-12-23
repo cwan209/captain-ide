@@ -203,6 +203,15 @@ impl TrialPicks {
                 pick_cut_off(&self.store, task_id, &pick.trial_id, pick.variant, &e);
             }
         }
-        self.saved.forget(task_id);
+        self.over(task_id);
+    }
+
+    /// A stop refuses git and every write, so what comes after the pick's record may not have
+    /// happened: the next daemon goes through it again (exploratory C9, 12/23: the other variants'
+    /// directories stayed for good).
+    pub(super) fn over(&self, task_id: &str) {
+        if !self.rt.shutdown.is_cancelled() {
+            self.saved.forget(task_id);
+        }
     }
 }

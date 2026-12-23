@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
-import { daemonCommand, IMPL, realDaemonAvailable } from '../../harness.ts';
+import { daemonCommand, realDaemonAvailable } from '../../harness.ts';
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -22,7 +22,7 @@ async function until(what: string, ok: () => boolean, ms: number): Promise<void>
   }
 }
 
-test.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+test.skipIf(!realDaemonAvailable())(
   'the daemon stops on SIGTERM after its log pipe closed',
   { timeout: 60_000 },
   async () => {

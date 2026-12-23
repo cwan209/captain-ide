@@ -1,4 +1,4 @@
-//! Ported from packages/daemon/test/connectors.test.ts, against a real fake remote on loopback.
+//! Connectors against a real fake remote on loopback.
 
 use std::collections::HashMap;
 use std::os::unix::fs::PermissionsExt;

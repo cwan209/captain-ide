@@ -4,7 +4,7 @@ import { execFileSync, execSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { IMPL, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 import { checkInvariants } from '../../invariants.ts';
 import { node, until } from '../m3/live-tree.ts';
 
@@ -15,7 +15,7 @@ const git = (cwd: string, ...args: string[]) =>
 const ME = ['-c', 'user.name=t', '-c', 'user.email=t@example.com'];
 const LOCAL = ['-c', 'protocol.file.allow=always'];
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'a tree that points at an unpushed submodule commit',
   { timeout: 120_000 },
   () => {

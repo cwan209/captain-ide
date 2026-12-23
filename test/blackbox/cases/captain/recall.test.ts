@@ -2,7 +2,7 @@
 // already works on stops its turn, an answered one stays. Rust daemon only.
 import type { CaptainMessage, Run } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -48,7 +48,7 @@ async function say(w: World, id: string, text: string): Promise<void> {
   await until(`"${text}" in the history`, async () => (await said(w, text)).length === 1);
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'taking back a message to Captain',
   { timeout: 120_000 },
   () => {

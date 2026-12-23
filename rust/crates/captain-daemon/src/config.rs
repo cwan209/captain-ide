@@ -1,5 +1,4 @@
-//! Where everything lives and the knobs read from the environment, the same variables as the TS
-//! daemon (packages/daemon/src/config.ts) so the black-box harness drives both the same way.
+//! Where everything lives and the knobs read from the environment.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

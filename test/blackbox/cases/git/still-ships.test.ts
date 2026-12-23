@@ -3,7 +3,7 @@
 // them out.
 import { execFileSync } from 'node:child_process';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 import { approve, approvedTree, node, until } from '../m3/live-tree.ts';
 
 afterEach(closeAllWorlds);
@@ -23,7 +23,7 @@ interface StillShips {
   undo: string;
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'a finished subtask that goes away before its tree ships',
   { timeout: 120_000 },
   () => {

@@ -23,7 +23,7 @@ pub struct Config {
     /// More PRs to follow, as `owner/repo#12`.
     #[serde(default)]
     pub prs: Vec<String>,
-    /// Logins trusted besides the gh user and OWNER/MEMBER/COLLABORATOR (§22.4), e.g. bots.
+    /// Logins trusted besides the gh user and those who can push (§22.4), e.g. bots.
     #[serde(default)]
     pub trusted_logins: Vec<String>,
 }
@@ -45,6 +45,11 @@ impl Config {
 
 const TRUSTED_ASSOCIATIONS: [&str; 3] = ["OWNER", "MEMBER", "COLLABORATOR"];
 
+/// Belongs to the repository, which does not say that they can push to it.
+pub(super) fn may_only_read(association: &str) -> bool {
+    matches!(association, "MEMBER" | "COLLABORATOR")
+}
+
 /// A comment on a line of the code, as part of a review.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InlineComment {
@@ -64,6 +69,8 @@ pub struct PrComment {
     pub kind: String,
     pub author: String,
     pub association: String,
+    /// A review: its author can push, by GitHub's own word. A comment: its author belongs to the
+    /// repository; whether they can push is asked when it is new, see [`super::writers`].
     pub trusted: bool,
     pub url: String,
     pub body: String,
@@ -149,7 +156,7 @@ const PR_FIELDS: &str = "
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
   comments(last: 20) { nodes { databaseId url body createdAt authorAssociation author { login } } }
   reviews(last: 20) { nodes { databaseId url body state authorAssociation author { login }
-    submittedAt comments(first: 10) { nodes { path line body replyTo { id } } } } }";
+    authorCanPushToRepository submittedAt comments(first: 10) { nodes { path line body replyTo { id } } } } }";
 
 /// The exact query shape the source sends (the fake gh in test/fake-gh parses it).
 #[must_use]
@@ -224,9 +231,7 @@ fn to_item(node: &Value, viewer: &str, trusted_logins: &HashSet<&str>) -> Option
         .get("nameWithOwner")?
         .as_str()?
         .to_owned();
-    let trusted = |author: &str, assoc: &str| {
-        author == viewer || TRUSTED_ASSOCIATIONS.contains(&assoc) || trusted_logins.contains(author)
-    };
+    let named = |author: &str| author == viewer || trusted_logins.contains(author);
     let mut comments = Vec::new();
     for (key, kind) in [("comments", "comment"), ("reviews", "review")] {
         for c in nodes(node, key) {
@@ -244,7 +249,12 @@ fn to_item(node: &Value, viewer: &str, trusted_logins: &HashSet<&str>) -> Option
             comments.push(PrComment {
                 id: id.to_string(),
                 kind: kind.to_owned(),
-                trusted: trusted(&author, &association),
+                trusted: named(&author)
+                    || if kind == "review" {
+                        c.get("authorCanPushToRepository") == Some(&Value::Bool(true))
+                    } else {
+                        TRUSTED_ASSOCIATIONS.contains(&association.as_str())
+                    },
                 author,
                 association,
                 url: str_or(c, "url", ""),
@@ -508,7 +518,12 @@ pub fn diff(before: &Before, next: &PrItem) -> Vec<Change> {
         Some("CHANGES_REQUESTED") => {
             let last = last_review("CHANGES_REQUESTED");
             let mut extra = Map::new();
-            extra.insert("trusted".into(), last.is_none_or(|l| l.trusted).into());
+            // Out of the comments read, nobody can say who wrote it: that is no trust.
+            extra.insert("trusted".into(), last.is_some_and(|l| l.trusted).into());
+            extra.insert(
+                "reviewId".into(),
+                last.map_or(Value::Null, |l| l.id.clone().into()),
+            );
             extra.insert(
                 "author".into(),
                 last.map_or(Value::Null, |l| l.author.clone().into()),
@@ -539,7 +554,9 @@ pub fn diff(before: &Before, next: &PrItem) -> Vec<Change> {
             continue;
         }
         let mut extra = Map::new();
-        extra.insert("trusted".into(), c.trusted.into());
+        // A member may only be able to read the repository: not trusted until GitHub says more.
+        let sure = c.kind == "review" || c.author == next.viewer || !may_only_read(&c.association);
+        extra.insert("trusted".into(), (c.trusted && sure).into());
         extra.insert("author".into(), c.author.clone().into());
         extra.insert("association".into(), c.association.clone().into());
         extra.insert("commentId".into(), c.id.clone().into());

@@ -6,7 +6,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Artifact, Ask, LinkView, Run, Task, WikiPage } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -38,7 +38,7 @@ function workerShell(w: World, run: Run) {
   };
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL === 'ts')('wiki and artifacts', () => {
+describe.skipIf(!realDaemonAvailable())('wiki and artifacts', () => {
   test('pages, CAS, search, supersede, links, and a deleted task', async () => {
     const w = await world();
     const { task: root } = await w.capJson<{ task: Task }>`task new ${'Cache layer'}`;
