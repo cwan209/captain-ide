@@ -83,17 +83,20 @@ impl Worktrees {
         self.moving_file(repo).exists()
     }
 
-    /// `git merge --ff-only` to `sha` in the clean checkout of `repo`. When git does not get there,
+    /// `git merge --ff-only` of `base` to `sha` in the clean checkout of `repo`. Refused when the
+    /// person has switched to another branch by now, which would get the work in its place. When git does not get there,
     /// what it had done is undone; `Err`: not (all) of it could be.
     ///
     /// One at a time per repository, as for [`Self::put_right`]: the caller holds its turn.
     pub(super) async fn fast_forward(
         &self,
         repo: &Path,
+        base: &str,
         prev: &str,
         sha: &str,
     ) -> Result<Output, Left> {
         let opts = self.git_options(repo);
+        let base = format!("refs/heads/{base}");
         let file = self.moving_file(repo);
         let added = changes(repo, prev, sha, &opts).await?;
         let there: Vec<String> = added
@@ -111,13 +114,18 @@ impl Worktrees {
             there,
             stage: swaps.then(|| stage.clone()),
         };
+        // As late as can be: comparing the two takes a while in a large repository.
+        if !is_on(repo, &base, &opts).await {
+            clear(&stage);
+            return Ok(stopped(SWITCHED));
+        }
         write(&file, &moving).map_err(why)?;
         let with_pid = GitOptions {
             pid_file: Some(file.with_extension("pid")),
             ..opts.clone()
         };
         let out = if swaps {
-            swap_in(repo, &moving, &stage, added.into_iter(), &with_pid).await
+            swap_in(repo, &base, &moving, &stage, added.into_iter(), &with_pid).await
         } else {
             let args = [
                 "merge",
@@ -252,13 +260,12 @@ async fn can_swap(repo: &Path, prev: &str, sha: &str, stage: &Path, opts: &GitOp
 /// The fast-forward with [`Swap`]: the files, then the index, then the branch, as git does it.
 async fn swap_in(
     repo: &Path,
+    base: &str,
     m: &Moving,
     stage: &Path,
     files: impl Iterator<Item = (String, char)>,
     opts: &GitOptions,
 ) -> Result<Output, Left> {
-    let head = ["symbolic-ref", "--quiet", "HEAD"];
-    let on = opts.run(repo, &head).await;
     let mut swap = Swap::look(repo, stage, files);
     // As before a landing, staged changes included.
     let clean = ["status", "--porcelain", "--untracked-files=no"];
@@ -316,14 +323,14 @@ async fn swap_in(
         return Ok(out);
     }
     // Not `git merge`: it can write files once more, and has nothing left to do but this.
-    if on.code != 0 || opts.run(repo, &head).await.stdout != on.stdout {
-        return Ok(stopped("the branch was switched while Captain was merging"));
+    if !is_on(repo, base, opts).await {
+        return Ok(stopped(SWITCHED));
     }
     let args = [
         "update-ref",
         "-m",
         "merge: Fast-forward",
-        on.stdout.trim(),
+        base,
         &m.sha,
         &m.prev,
     ];
@@ -341,6 +348,14 @@ async fn settle(repo: &Path, stage: &Path, opts: &GitOptions) {
     };
     let args = ["update-index", "-q", "--refresh"];
     let _ = slow.run(repo, &args).await;
+}
+
+const SWITCHED: &str = "the branch was switched while Captain was merging";
+
+/// Whether `repo`'s checkout is on the branch `full`.
+async fn is_on(repo: &Path, full: &str, opts: &GitOptions) -> bool {
+    let on = opts.run(repo, &["symbolic-ref", "--quiet", "HEAD"]).await;
+    on.code == 0 && on.stdout.trim() == full
 }
 
 fn stopped(why: &str) -> Output {
