@@ -24,6 +24,7 @@ use crate::runtime::Runtime;
 use crate::store::Store;
 
 mod not_merged;
+mod stacked;
 
 /// How often a conflicting subtask goes back to a worker before a person or leader is asked.
 /// Two: one fix, and one more for a sibling that landed while the first fix was being verified.
@@ -129,14 +130,20 @@ impl Integration {
 
     async fn on_problem(&self, p: MergeProblem) {
         // Its branch is its own PR (`pr_units.rs`): the usual fix, merging the parent's branch in,
-        // would put every other subtask's work into that PR. How to order them is a decision.
+        // would put every other subtask's work into that PR. Those stacked on it take its change in;
+        // how to order two that are not in order is a decision.
         let unit = self
             .store
             .query(|c| c.task_get(&p.task_id))
             .and_then(|t| self.worktrees.is_pr_unit(&t.task.task))
             .unwrap_or(false);
-        if !p.conflicts.is_empty() && !unit {
-            match self.send_back(&p).await {
+        if !p.conflicts.is_empty() {
+            let sent = if unit {
+                self.send_back_stacked(&p).await
+            } else {
+                self.send_back(&p).await
+            };
+            match sent {
                 Ok(true) => return,
                 Ok(false) => {}
                 Err(e) => {
@@ -144,7 +151,7 @@ impl Integration {
                 }
             }
         }
-        if let Err(e) = self.ask(&p, unit) {
+        if let Err(e) = self.ask(&p, unit).await {
             tracing::error!(task = p.task_id, error = %e, "could not report a merge problem");
         }
     }
@@ -186,7 +193,7 @@ impl Integration {
         Ok(logged.iter().filter(|t| t.starts_with(&mark)).count())
     }
 
-    fn ask(&self, p: &MergeProblem, unit: bool) -> Result<(), CaptainError> {
+    async fn ask(&self, p: &MergeProblem, unit: bool) -> Result<(), CaptainError> {
         let task = self.store.query(|c| c.task_get(&p.task_id))?.task.task;
         let what = if p.conflicts.is_empty() {
             format!(
@@ -202,13 +209,16 @@ impl Integration {
         } else {
             String::new()
         };
+        let mut above = Vec::new();
+        if unit && let Some(w) = self.store.query(|c| c.worktree_for_task(&p.task_id))? {
+            let repo = std::path::Path::new(&w.repo);
+            above = self.worktrees.stacked_above(repo, &p.task_id).await?;
+        }
         let body = if unit {
+            let advice = self.advice(p, &above);
             format!(
-                "\"{}\" (branch {}{OWN_PR} of this plan: {what}. Whichever of the two PRs merges second will conflict on GitHub. Pick which goes first, record it (`capi task block <first> {short}`), reopen this one (`capi task set {short} --intent todo --expect-version <v>`) and tell its worker to merge the first one's branch into its own and resolve the conflict; its PR then contains both. Until then {}, where Captain collects the whole plan's work for the last check, lacks this subtask.",
-                task.title,
-                p.branch,
-                p.into,
-                short = short_id(&p.task_id)
+                "\"{}\" (branch {}{OWN_PR} of this plan: {what}. {advice} Until then {}, where Captain collects the whole plan's work for the last check, lacks this subtask.",
+                task.title, p.branch, p.into
             )
         } else {
             format!(

@@ -158,44 +158,59 @@ impl Worktrees {
                         "subtask merged into its parent branch"
                     );
                 }
-                Some((conflicts, detail)) => {
-                    let p = MergeProblem {
-                        task_id: child.task_id.clone(),
-                        parent_id: parent_id.to_owned(),
-                        branch: child.branch.clone(),
-                        into: parent.branch.clone(),
-                        conflicts,
-                        detail,
-                    };
-                    let head = self
-                        .g(
-                            repo_p,
-                            &["rev-parse", &format!("refs/heads/{}", child.branch)],
-                        )
-                        .await?;
-                    let into = self
-                        .g(
-                            repo_p,
-                            &["rev-parse", &format!("refs/heads/{}", parent.branch)],
-                        )
-                        .await?;
-                    // The version: handed over again with nothing resolved, it is news again.
-                    // Without it that second time reached nobody (exploratory D14).
-                    let version = self.task(&child.task_id)?.version;
-                    let key = format!("{}:{version}:{head}:{into}", child.task_id);
-                    let fresh = self
-                        .reported
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .insert(key);
-                    if fresh && let Some(f) = self.on_merge_problem.get() {
-                        f(&p);
-                    }
-                    problems.push(p);
-                }
+                Some((conflicts, detail)) => problems.push(MergeProblem {
+                    task_id: child.task_id,
+                    parent_id: parent_id.to_owned(),
+                    branch: child.branch,
+                    into: parent.branch.clone(),
+                    conflicts,
+                    detail,
+                }),
             }
         }
-        Ok(problems)
+        // One merged after it may have brought it along, its conflict resolved: a subtask whose PR
+        // is stacked on this one's.
+        let mut left = Vec::new();
+        for p in problems {
+            let own = format!("refs/heads/{}", p.branch);
+            let into = format!("refs/heads/{}", p.into);
+            if p.conflicts.is_empty() || !self.is_ancestor(repo_p, &own, &into).await {
+                self.report(repo_p, &p, &own, &into).await?;
+                left.push(p);
+            }
+        }
+        Ok(left)
+    }
+
+    /// Tells about a problem that is news.
+    async fn report(
+        &self,
+        repo: &Path,
+        p: &MergeProblem,
+        own: &str,
+        into: &str,
+    ) -> Result<(), CaptainError> {
+        let head = self.g(repo, &["rev-parse", own]).await?;
+        let into = self.g(repo, &["rev-parse", into]).await?;
+        // The version: handed over again with nothing resolved, it is news again.
+        // Without it that second time reached nobody (exploratory D14).
+        let task = self.task(&p.task_id)?;
+        let mut key = format!("{}:{}:{head}:{into}", p.task_id, task.version);
+        // The same for those whose PRs are stacked on it, which are the ones that resolve it.
+        if self.is_pr_unit(&task)? {
+            for t in self.stacked_above(repo, &task.id).await? {
+                key = format!("{key}:{}:{}", t.id, t.version);
+            }
+        }
+        let fresh = self
+            .reported
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key);
+        if fresh && let Some(f) = self.on_merge_problem.get() {
+            f(p);
+        }
+        Ok(())
     }
 
     /// The person's identity when git has one, else `-c` arguments for a plain Captain one: a merge

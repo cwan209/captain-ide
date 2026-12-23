@@ -12,7 +12,7 @@ use captain_core::{Task, TaskIntent};
 use captain_protocol::{CaptainError, ErrorCode};
 
 use super::pin::refs;
-use super::{Worktrees, branch_of, internal};
+use super::{MergeProblem, Worktrees, branch_of, internal};
 use crate::domains::git::land::has_no_origin;
 
 impl Worktrees {
@@ -64,8 +64,66 @@ impl Worktrees {
         Ok(out)
     }
 
+    /// The parent's branch or another of its subtasks has all of `p`'s commits by now: it comes
+    /// along with that one, whose own merge is looked at by itself.
+    pub async fn taken_in(&self, repo: &Path, p: &MergeProblem) -> Result<bool, CaptainError> {
+        if self.contains(repo, &p.into, &p.branch).await {
+            return Ok(true);
+        }
+        for w in self.store().query(captain_core::Core::worktrees_all)? {
+            let t = self.task(&w.task_id)?;
+            if t.id != p.task_id
+                && t.parent_id.as_ref() == Some(&p.parent_id)
+                && t.archived_at.is_none()
+                && t.intent != TaskIntent::Cancelled
+                && self.contains(repo, &w.branch, &p.branch).await
+                // Two branches at the same commit contain each other.
+                && !self.contains(repo, &p.branch, &w.branch).await
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The units stacked right on `task_id` that lack some of its commits.
+    pub async fn stacked_above(
+        &self,
+        repo: &Path,
+        task_id: &str,
+    ) -> Result<Vec<Task>, CaptainError> {
+        let Some(parent) = self.task(task_id)?.parent_id else {
+            return Ok(Vec::new());
+        };
+        let below = branch_of(task_id);
+        let mut above = Vec::new();
+        for w in self.store().query(captain_core::Core::worktrees_all)? {
+            let t = self.task(&w.task_id)?;
+            if t.id != task_id
+                && t.parent_id.as_deref() == Some(&parent)
+                && t.archived_at.is_none()
+                && t.intent != TaskIntent::Cancelled
+                && self.branch_exists(repo, &w.branch).await
+                && !self.contains(repo, &w.branch, &below).await
+                && self
+                    .stacked_on(repo, &t)
+                    .await?
+                    .iter()
+                    .any(|b| b.id == task_id)
+            {
+                above.push(t);
+            }
+        }
+        Ok(above)
+    }
+
     /// `branch` has every commit of `other`.
-    async fn contains(&self, repo: &Path, branch: &str, other: &str) -> bool {
+    pub(in crate::domains::git) async fn contains(
+        &self,
+        repo: &Path,
+        branch: &str,
+        other: &str,
+    ) -> bool {
         let (b, o) = (
             format!("refs/heads/{branch}"),
             format!("refs/heads/{other}"),
@@ -358,6 +416,32 @@ mod tests {
         let all = tree.worktrees.integrate(&tree.root.id).await.unwrap();
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].conflicts, ["same.txt"]);
+    }
+
+    /// Exploratory 12/23: the card about the lower one stayed after the upper one had resolved it.
+    #[tokio::test]
+    async fn what_the_upper_one_resolved_is_no_problem_of_the_lower_one() {
+        let tree = Tree::new(true);
+        let a = tree.task("a", &tree.root, &[]);
+        let b = tree.task("b", &tree.root, &[&a]);
+        tree.work(&a, "a.txt", "a\n").await;
+        tree.work(&b, "same.txt", "b\n").await;
+        let integrate = || tree.worktrees.integrate(&tree.root.id);
+        assert!(integrate().await.unwrap().is_empty());
+        let above = || tree.worktrees.stacked_above(&tree.repo, &a.id);
+        assert!(above().await.unwrap().is_empty());
+        let at = tree.worktrees.ensure(&a.id).await.unwrap().path;
+        commit_file(Path::new(&at), "same.txt", "a\n");
+        let all = integrate().await.unwrap();
+        assert_eq!(all.len(), 1, "{all:?}");
+        assert_eq!(all[0].task_id, a.id);
+        assert_eq!(above().await.unwrap()[0].id, b.id);
+
+        let at = tree.worktrees.ensure(&b.id).await.unwrap().path;
+        let merge = ["merge", "-q", "-X", "ours", "--no-edit", &branch_of(&a.id)];
+        sh_git(Path::new(&at), &merge);
+        assert!(integrate().await.unwrap().is_empty());
+        assert!(above().await.unwrap().is_empty());
     }
 
     #[tokio::test]

@@ -8,8 +8,11 @@ use captain_core::{AskKind, CreateAskParams, Task, TaskIntent, TaskTreeParams};
 use captain_protocol::CaptainError;
 
 use super::ShipTrees;
+use super::landing::STOP_WAIT;
+use super::outgrown::{AT_BASE, BACK_NOTE, MAX_FIXES, MAX_ROUNDS};
 use crate::domains::asks::Asks;
-use crate::domains::git::cmd::run_gh;
+use crate::domains::git::cmd::{git_ok, run_gh};
+use crate::domains::git::send_back::SendBack;
 use crate::domains::git::worktrees::{Restacked, branch_of};
 use crate::domains::subscriptions::pr_links::task_of_branch;
 use crate::domains::subscriptions::service::Observed;
@@ -61,7 +64,7 @@ impl ShipTrees {
     }
 
     /// Brings the default branch into `upper` after `lower` landed there; `false` when that needs
-    /// someone, who was asked.
+    /// its agent, who was told, or the person, who was asked.
     pub(super) async fn restacked(
         &self,
         upper: &Task,
@@ -70,7 +73,12 @@ impl ShipTrees {
     ) -> Result<bool, CaptainError> {
         let why = match self.worktrees.restack(repo_p, upper, lower).await? {
             Restacked::Done => return Ok(true),
-            Restacked::Conflicts(files) => format!("conflicts in {}", files.join(", ")),
+            Restacked::Conflicts(files) => {
+                if self.told_agent(upper, lower, repo_p, &files).await? {
+                    return Ok(false);
+                }
+                format!("conflicts in {}", files.join(", "))
+            }
             Restacked::Busy(why) => format!("git said: {why}"),
         };
         let default = self.worktrees.default_branch(repo_p).await;
@@ -92,6 +100,48 @@ impl ShipTrees {
         self.store
             .command_as("system", |c, ctx| c.ask_create(ctx, &p))?;
         Ok(false)
+    }
+
+    /// The conflict is its agent's work, as any other of its PR (`outgrown.rs`); when that is done,
+    /// the PR follows. `false`: it tried often enough.
+    async fn told_agent(
+        &self,
+        upper: &Task,
+        lower: &Task,
+        repo_p: &Path,
+        files: &[String],
+    ) -> Result<bool, CaptainError> {
+        let now = self.store.query(|c| c.task_get(&upper.id))?.task.task;
+        if now.intent != TaskIntent::Done {
+            return Ok(true);
+        }
+        let (default, onto) = self.worktrees.fetch_default(repo_p).await?;
+        let mark = format!("{BACK_NOTE} conflict:");
+        let (failed, all) = self.tries(&now, repo_p, &branch_of(&now.id), &mark).await?;
+        if failed >= MAX_FIXES || all >= MAX_ROUNDS {
+            return Ok(false);
+        }
+        let opts = self.worktrees.git_options(repo_p);
+        let at = Box::pin(git_ok(repo_p, &["rev-parse", "--short=12", &onto], &opts)).await?;
+        let files = files.join(", ");
+        let log = format!(
+            "{mark} the PR below it was merged, and it conflicts with {default} in {files}; sent back to its agent ({} of {MAX_FIXES}){AT_BASE}{at}",
+            failed + 1
+        );
+        let id = &now.id;
+        let note = format!(
+            "[captain] Task {} \"{}\" was done. The PR of \"{}\", which its own PR is stacked on, was merged, and now this branch conflicts with {default} in {files}. The task is open again; resolving this is your job. Run `git fetch origin {default}` and `git merge {onto}`, fix every conflicted file so that both sides' work survives (see what landed with `git log HEAD..{onto}` and `git diff HEAD...{onto}`), remove the markers, `git add` the files and `git commit --no-edit`. Never `git merge --abort` and leave it, and never force a push. Then run the task's checks again, log evidence, and hand it over: `capi task set {id} --intent verify --expect-version <version from capi task get>`. Captain updates the PR when it is done.\n\nAsk (`capi ask create`) only if you cannot tell what is right.",
+            short_id(id),
+            now.title,
+            lower.title
+        );
+        let back = SendBack {
+            rt: &self.rt,
+            store: &self.store,
+            stop_wait: STOP_WAIT,
+        };
+        back.send(&now, log, &note).await?;
+        Ok(true)
     }
 
     async fn retarget(

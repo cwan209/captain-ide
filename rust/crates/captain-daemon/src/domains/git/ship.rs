@@ -6,12 +6,12 @@
 //! With no PR host (no origin, or one on this disk), the tree lands on the default branch instead
 //! (`land.rs`, #347).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use captain_core::domains::tasks::LogParams;
-use captain_core::{AskKind, CreateAskParams, Task, TaskIntent};
+use captain_core::{AskKind, AskListParams, AskState, CreateAskParams, Task, TaskIntent};
 use captain_protocol::CaptainError;
 use regex::Regex;
 
@@ -83,6 +83,8 @@ pub struct ShipTrees {
     store: Arc<Store>,
     worktrees: Arc<Worktrees>,
     in_flight: Mutex<HashSet<String>>,
+    /// PRs that conflicted while their task was open (`outgrown.rs`).
+    conflicts: Mutex<HashMap<String, Observed>>,
     /// One landing at a time per repository (`landing.rs`).
     landing: Locks,
     /// Tasks being pushed, opened as a PR or landed, for the next daemon to finish
@@ -122,6 +124,7 @@ impl ShipTrees {
             store,
             worktrees,
             in_flight: Mutex::default(),
+            conflicts: Mutex::default(),
             landing: Mutex::default(),
             saved,
             heard,
@@ -402,6 +405,17 @@ impl ShipTrees {
             run_id: None,
             request_id: None,
         };
+        // Its PR conflicts, is looked at again and still does: the person has that card already.
+        let open = AskListParams {
+            task_id: Some(task.id.clone()),
+            state: Some(AskState::Open),
+            limit: Some(200),
+            ..AskListParams::default()
+        };
+        let open = self.store.query(|c| c.ask_list(&open))?.items;
+        if open.iter().any(|a| a.body == p.body) {
+            return Ok(());
+        }
         self.store
             .command_as("system", |c, ctx| c.ask_create(ctx, &p))?;
         self.note(&task.id, text.to_owned())
@@ -448,6 +462,9 @@ impl ShipTrees {
                 }
                 if let Err(e) = me.ship(&id).await {
                     tracing::error!(task = id, error = %e, "shipping a finished tree failed");
+                }
+                if let Err(e) = me.kept_conflict(&id).await {
+                    tracing::error!(task = id, error = %e, "nobody mends a finished task's PR");
                 }
             }
         });

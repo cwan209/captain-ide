@@ -24,7 +24,7 @@ use super::outbox::Outbox;
 use crate::clock::ms_from_iso;
 use crate::config::DaemonConfig;
 use crate::domain::BoxFuture;
-use crate::domains::git::ship::outgrown::looks_after;
+use crate::domains::git::ship::outgrown::{hears_later, looks_after};
 use crate::run_control::{Resume, StartRunRequest, short_id};
 use crate::runtime::{Phase, Runtime};
 use crate::store::Store;
@@ -1124,6 +1124,11 @@ impl Subscriptions {
                     tracing::warn!(run = %run.id, error = %err, "resume for source news failed");
                 }
             }
+        }
+        if let Some(t) = &task
+            && hears_later(&self.rt.config, t, lines)
+        {
+            return Ok(());
         }
         let p = event_ask(
             format!(
