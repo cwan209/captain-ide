@@ -287,7 +287,10 @@ fn an_empty_file_says_so(cx: &mut TestAppContext) {
 fn a_wide_table_scrolls_to_its_last_column(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("wide.md");
-    let row = |what: &str| (0..40).map(|i| format!("| {what}{i} ")).collect::<String>() + "|\n";
+    let row = |what: &str| {
+        let cells: Vec<_> = (0..40).map(|i| format!("{what}{i}")).collect();
+        format!("| {} |\n", cells.join(" | "))
+    };
     std::fs::write(
         &file,
         row("col") + &"|---".repeat(40) + "|\n" + &row("v").repeat(60),
