@@ -172,6 +172,11 @@ fn sanitize_part(line: &str, part: Range<usize>, links: &path_links::Line<'_>, o
             rest = &rest[end..];
             continue;
         }
+        if let Some((dest, e)) = destination(&line[..at(rest)], rest) {
+            out.push_str(&dest);
+            rest = &rest[e..];
+            continue;
+        }
         let end = rest.bytes().take(MAX_TAG).position(|b| b == b'>');
         let end = end.map(|e| e + 1);
         if let Some((tag, e)) = end.and_then(|e| allowed(&rest[..e]).map(|t| (t, e))) {
@@ -183,6 +188,30 @@ fn sanitize_part(line: &str, part: Range<usize>, links: &path_links::Line<'_>, o
         }
     }
     links.prose(at(rest), rest, out);
+}
+
+/// The `<a b.md>` of `[words](<a b.md>)`, which is how Markdown writes a path with spaces, as a
+/// destination without the brackets, and its length as written: a `<` must never get to the parser.
+fn destination(before: &str, rest: &str) -> Option<(String, usize)> {
+    let words = before.strip_suffix("](")?;
+    if words.ends_with('\\') || !words.contains('[') {
+        return None;
+    }
+    let inner = rest.strip_prefix('<')?;
+    let end = inner.bytes().take(MAX_TAG).position(|b| b == b'>')?;
+    let (dest, after) = (&inner[..end], &inner[end + 1..]);
+    if dest.is_empty() || dest.contains('<') || !after.starts_with([')', ' ']) {
+        return None;
+    }
+    let mut out = String::with_capacity(dest.len());
+    for c in dest.chars() {
+        if c.is_ascii_whitespace() || c.is_ascii_control() || "()\\`*_".contains(c) {
+            let _ = write!(out, "%{:02X}", u32::from(c));
+        } else {
+            out.push(c);
+        }
+    }
+    Some((out, end + 2))
 }
 
 /// The tag as it goes to the parser, if it may: `<u>`, `</u>`, `<mark color="blue">`, an
@@ -328,6 +357,19 @@ mod tests {
         assert_eq!(sanitize("`__init__`, **b**"), "`__init__`, **b**");
         assert_eq!(sanitize("<https://a.b/__x__/c>"), "<https://a.b/__x__/c>");
         assert_eq!(sanitize("a __two words__ b"), "a __two words__ b");
+    }
+
+    #[test]
+    fn a_destination_in_angle_brackets_is_a_link() {
+        assert_eq!(
+            sanitize("见 [第二轮](</a b/第二轮 (1).md>)。"),
+            "见 [第二轮](/a%20b/第二轮%20%281%29.md)。"
+        );
+        assert_eq!(sanitize("[a](<a.md> \"t\")"), "[a](a.md \"t\")");
+        assert_eq!(sanitize("[a](<https://x.y/%20>)"), "[a](https://x.y/%20)");
+        // No link before it: a tag is text, as everywhere.
+        assert_eq!(sanitize("f](<img src=x>)"), "f](\\<img src=x>)");
+        assert_eq!(sanitize("[a](<b"), "[a](\\<b");
     }
 
     #[test]
