@@ -2,7 +2,7 @@
 // 12/22: it stayed in todo). Rust only.
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { checkInvariants } from '../../invariants.ts';
 import {
   approve,
@@ -32,7 +32,7 @@ async function finished(w: World, id: string): Promise<void> {
   expect((await checkInvariants(w)).violations).toEqual([]);
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'a tree without a leader at work',
   { timeout: 120_000 },
   () => {

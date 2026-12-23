@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import type { Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -25,52 +25,48 @@ const newTask = async (w: World, title: string, parent?: string) =>
       : w.capJson<{ task: Task }>`task new ${title} --phase approved --parent ${parent}`)
   ).task;
 
-describe.skipIf(IMPL === 'ts' || !realDaemonAvailable())(
-  'a worker opens its PR',
-  { timeout: 120_000 },
-  () => {
-    test('one draft PR from its branch, updated by later commits, reused when the task passes', async () => {
-      const w = await world({
-        github: { viewer: 'luke' },
-        agents: { worker: 'pr-task', verifier: 'verify-pass' },
-        env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1' },
-      });
-      const task = await newTask(w, 'Add greeting');
-      const branch = `captain/${task.id}`;
-      await w.capJson`run start ${task.id}`;
-      await until('the finished task to ship', async () =>
-        (await notes(w, task.id)).some((t) => t.includes('it already has a PR')),
-      );
-
-      const said = await notes(w, task.id);
-      expect(said.find((t) => t.includes('before a commit:'))).toContain('has no commits');
-      expect(said.find((t) => t.includes('first:'))).toMatch(/"created":\s*true/);
-      expect(said.find((t) => t.includes('second:'))).toMatch(/"created":\s*false/);
-      expect(said.filter((t) => t.includes('PR attached'))).toHaveLength(1);
-      expect(said.some((t) => t.includes('opened by its worker, draft'))).toBe(true);
-
-      const creates = (w.github?.calls() ?? []).filter((a) => a[1] === 'create');
-      expect(creates).toHaveLength(1);
-      expect(creates[0]).toEqual(
-        expect.arrayContaining(['--draft', '--head', branch, '--base', 'main', 'Say hi']),
-      );
-      const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
-      expect(git('-C', w.remote, 'log', '--format=%s', `main..${branch}`)).toBe('two\none');
-
-      const prs = await w.capJson<{
-        items: { kind: string }[];
-      }>`artifact list --task-id ${task.id}`;
-      expect(prs.items.filter((a) => a.kind === 'pr')).toHaveLength(1);
+describe.skipIf(!realDaemonAvailable())('a worker opens its PR', { timeout: 120_000 }, () => {
+  test('one draft PR from its branch, updated by later commits, reused when the task passes', async () => {
+    const w = await world({
+      github: { viewer: 'luke' },
+      agents: { worker: 'pr-task', verifier: 'verify-pass' },
+      env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1' },
     });
+    const task = await newTask(w, 'Add greeting');
+    const branch = `captain/${task.id}`;
+    await w.capJson`run start ${task.id}`;
+    await until('the finished task to ship', async () =>
+      (await notes(w, task.id)).some((t) => t.includes('it already has a PR')),
+    );
 
-    test('a subtask has none of its own', async () => {
-      const w = await world({ github: { viewer: 'luke' }, agents: {} });
-      const root = await newTask(w, 'Root');
-      const child = await newTask(w, 'Part', root.id);
-      const r = await w.cap`task pr ${child.id}`;
-      expect(r.code).not.toBe(0);
-      expect(r.stderr + r.stdout).toContain('is a subtask');
-      expect(w.github?.calls() ?? []).toEqual([]);
-    });
-  },
-);
+    const said = await notes(w, task.id);
+    expect(said.find((t) => t.includes('before a commit:'))).toContain('has no commits');
+    expect(said.find((t) => t.includes('first:'))).toMatch(/"created":\s*true/);
+    expect(said.find((t) => t.includes('second:'))).toMatch(/"created":\s*false/);
+    expect(said.filter((t) => t.includes('PR attached'))).toHaveLength(1);
+    expect(said.some((t) => t.includes('opened by its worker, draft'))).toBe(true);
+
+    const creates = (w.github?.calls() ?? []).filter((a) => a[1] === 'create');
+    expect(creates).toHaveLength(1);
+    expect(creates[0]).toEqual(
+      expect.arrayContaining(['--draft', '--head', branch, '--base', 'main', 'Say hi']),
+    );
+    const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+    expect(git('-C', w.remote, 'log', '--format=%s', `main..${branch}`)).toBe('two\none');
+
+    const prs = await w.capJson<{
+      items: { kind: string }[];
+    }>`artifact list --task-id ${task.id}`;
+    expect(prs.items.filter((a) => a.kind === 'pr')).toHaveLength(1);
+  });
+
+  test('a subtask has none of its own', async () => {
+    const w = await world({ github: { viewer: 'luke' }, agents: {} });
+    const root = await newTask(w, 'Root');
+    const child = await newTask(w, 'Part', root.id);
+    const r = await w.cap`task pr ${child.id}`;
+    expect(r.code).not.toBe(0);
+    expect(r.stderr + r.stdout).toContain('is a subtask');
+    expect(w.github?.calls() ?? []).toEqual([]);
+  });
+});

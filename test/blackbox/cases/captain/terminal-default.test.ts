@@ -4,7 +4,7 @@
 // the TS daemon keeps the headless dock (CAPTAIN_CAPTAIN_TERMINAL is off in test mode unless =1).
 import type { CaptainMessage, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -29,7 +29,7 @@ async function until<T>(fn: () => Promise<T | false>, what: string, ms = 30_000)
   }
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'captain in a terminal by default',
   { timeout: 120_000 },
   () => {

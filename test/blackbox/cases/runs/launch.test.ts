@@ -5,7 +5,7 @@
 // mini, the fake agent has no sandbox.)
 import type { Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -47,13 +47,9 @@ describe.skipIf(!realDaemonAvailable())('agent launch (#181)', { timeout: 120_00
     );
     for (const run of await runs(w)) {
       const args = startArgs(w, run.id);
-      if (IMPL === 'rust') {
-        // Luke 12/21: agents get the person's own skills, settings and MCP, like Claude Code.
-        expect(args, run.role).not.toContain('--strict-mcp-config');
-        expect(args, run.role).not.toContain('--setting-sources');
-      } else {
-        expect(args, run.role).toContain('--strict-mcp-config');
-      }
+      // Luke 12/21: agents get the person's own skills, settings and MCP, like Claude Code.
+      expect(args, run.role).not.toContain('--strict-mcp-config');
+      expect(args, run.role).not.toContain('--setting-sources');
       expect(promptOf(args), run.role).toContain('Your task is written in Chinese');
       if (run.role === 'leader') {
         expect(promptOf(args)).toContain('Pushing is never the person’s job');
@@ -85,12 +81,10 @@ describe.skipIf(!realDaemonAvailable())('agent launch (#181)', { timeout: 120_00
     expect(up.code).toBe(0);
     expect((await w.capJson<{ task: Task }>`task get ${b.id}`).task.title).toBe('B2');
 
-    if (IMPL === 'rust') {
-      // Captain's first command in the desktop dogfood (#593): the task list is the tree.
-      const list = await w.cap`task list --json`;
-      expect(list.code).toBe(0);
-      expect(list.stderr).toContain('capi task tree');
-    }
+    // Captain's first command in the desktop dogfood (#593): the task list is the tree.
+    const list = await w.cap`task list --json`;
+    expect(list.code).toBe(0);
+    expect(list.stderr).toContain('capi task tree');
 
     const unknown = await w.cap`task frobnicate ${a.id}`;
     expect(unknown.code).toBe(2);

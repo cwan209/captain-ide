@@ -4,7 +4,7 @@
 // its parent was cancelled started all the same (D23). Rust only: the TS daemon is frozen.
 import type { Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { checkInvariants } from '../../invariants.ts';
 import {
   approve,
@@ -21,7 +21,7 @@ import {
 
 afterEach(closeAllWorlds);
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'a status the person sets while a worker is at work',
   { timeout: 90_000 },
   () => {

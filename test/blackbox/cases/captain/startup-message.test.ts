@@ -5,7 +5,7 @@
 // Rust daemon only.
 import type { Run } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -26,7 +26,7 @@ async function until<T>(
 const input = (w: World, text: string) =>
   w.agentLog().find((e) => e.t === 'input' && String(e['text']).includes(text));
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'a message sent while Captain starts',
   { timeout: 120_000 },
   () => {

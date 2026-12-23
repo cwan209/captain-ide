@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -65,7 +65,7 @@ async function ledTree(w: World, title: string): Promise<{ child: Task; leader: 
 /** Lets news that is on its way reach the leaders and their turns end. */
 const quiet = () => new Promise((r) => setTimeout(r, 2500));
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'leaders across a daemon restart',
   { timeout: 120_000 },
   () => {

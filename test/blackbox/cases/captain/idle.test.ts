@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Ask, CaptainMessage, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -139,7 +139,7 @@ describe.skipIf(!realDaemonAvailable())('captain idle', { timeout: 90_000 }, () 
     expect(answer).toContain('Tailscale');
   });
 
-  test.skipIf(IMPL !== 'rust')('words on a card no agent waits on reach Captain', async () => {
+  test('words on a card no agent waits on reach Captain', async () => {
     // Mac mini 12/23: what the person typed on a card of the daemon went nowhere, and the card
     // was gone.
     const ws = mkdtempSync(join(tmpdir(), 'captain-ws-'));
@@ -172,31 +172,28 @@ describe.skipIf(!realDaemonAvailable())('captain idle', { timeout: 90_000 }, () 
     expect(said).toMatch(/> Needs-you card of task t_\w+: Captain could not start .*Rates/);
   });
 
-  test.skipIf(IMPL !== 'rust')(
-    'an answer given while Captain is off starts it and reaches it',
-    async () => {
-      // Desktop acceptance 12/20 (Rust daemon; the TS daemon is frozen): the answer went only to a live Captain run, so one given while
-      // Captain was stopped was dropped and Captain never heard it.
-      const w = await world({ agents: { captain: 'captain-asks' } });
-      const sent = await w.capJson<{ runId: string }>`captain send ${'need a decision'}`;
-      const [asked] = await until(async () => {
-        const a = await captainAsks(w);
-        return a.length > 0 ? a : false;
-      }, 'ask from Captain');
-      await idleCaptain(w, null);
-      await w.capJson`run stop ${sent.runId} --yes`;
-      await until(async () => {
-        const s = await w.capJson<Status>`captain status`;
-        return s.run?.id !== sent.runId || s.run.state === 'killed' ? true : false;
-      }, 'Captain off');
-
-      await w.capJson`ask answer ${asked?.id ?? ''} --text ${'Tailscale'}`;
-      await until(
-        () => Promise.resolve(inputs(w, 'Answer to your question') === 1),
-        'answer delivered',
-      );
+  test('an answer given while Captain is off starts it and reaches it', async () => {
+    // Desktop acceptance 12/20 (Rust daemon; the TS daemon is frozen): the answer went only to a live Captain run, so one given while
+    // Captain was stopped was dropped and Captain never heard it.
+    const w = await world({ agents: { captain: 'captain-asks' } });
+    const sent = await w.capJson<{ runId: string }>`captain send ${'need a decision'}`;
+    const [asked] = await until(async () => {
+      const a = await captainAsks(w);
+      return a.length > 0 ? a : false;
+    }, 'ask from Captain');
+    await idleCaptain(w, null);
+    await w.capJson`run stop ${sent.runId} --yes`;
+    await until(async () => {
       const s = await w.capJson<Status>`captain status`;
-      expect(s.run?.id).not.toBe(sent.runId);
-    },
-  );
+      return s.run?.id !== sent.runId || s.run.state === 'killed' ? true : false;
+    }, 'Captain off');
+
+    await w.capJson`ask answer ${asked?.id ?? ''} --text ${'Tailscale'}`;
+    await until(
+      () => Promise.resolve(inputs(w, 'Answer to your question') === 1),
+      'answer delivered',
+    );
+    const s = await w.capJson<Status>`captain status`;
+    expect(s.run?.id).not.toBe(sent.runId);
+  });
 });

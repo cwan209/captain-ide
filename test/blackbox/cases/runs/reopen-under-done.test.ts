@@ -4,7 +4,7 @@
 import type { Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { checkInvariants } from '../../invariants.ts';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -28,7 +28,7 @@ const runsOf = async (w: World, id: string, role: Run['role']) =>
   );
 
 // Rust daemon only: the TS packages are frozen.
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'reopening work under a finished tree',
   { timeout: 120_000 },
   () => {

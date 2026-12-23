@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from '
 import { join } from 'node:path';
 import type { Ask, CaptainMessage, Run } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 const made: string[] = [];
 afterEach(async () => {
@@ -28,7 +28,7 @@ async function waitFor<T>(what: string, get: () => Promise<T | undefined>): Prom
 const openAsks = async (w: World) =>
   (await w.capJson<{ items: Ask[] }>`ask list --state open`).items;
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'Captain in an untrusted workspace',
   { timeout: 90_000 },
   () => {
