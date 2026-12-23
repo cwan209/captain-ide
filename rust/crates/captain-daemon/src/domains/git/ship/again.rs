@@ -3,6 +3,7 @@
 //! reopened task's new work stayed on its branch and nobody was told. Only an open PR, or one that
 //! already holds the branch's newest commit, is this work's PR; anything newer gets another.
 
+use std::fmt::Write as _;
 use std::path::Path;
 
 use captain_core::Task;
@@ -124,13 +125,24 @@ impl ShipTrees {
         let full = format!("refs/heads/{branch}");
         self.fetch_head(repo_p, &last).await;
         let inside = ["merge-base", "--is-ancestor", &full, &last.head_ref_oid];
-        if Box::pin(git(repo_p, &inside, &opts)).await.code == 0 {
+        let missed = self.missed_main(repo_p, &last).await;
+        if !missed && Box::pin(git(repo_p, &inside, &opts)).await.code == 0 {
             return has(format!(
                 "No new PR: everything on {branch} was in {}, which is {was}.",
                 last.url
             ));
         }
         let mut ended = format!("{} is {was}", last.url);
+        if missed {
+            let _ = write!(ended, " into {}, not into {base}", last.base_ref_name);
+            let onto = self.worktrees.branch_ref(repo_p, base).await;
+            let same = ["diff", "--quiet", &onto, &full, "--"];
+            if Box::pin(git(repo_p, &same, &opts)).await.code == 0 {
+                return has(format!(
+                    "No new PR: {base} already has everything on {branch}."
+                ));
+            }
+        }
         if last.state == "MERGED"
             && last.base_ref_name == base
             && base == self.worktrees.default_branch(repo_p).await
@@ -200,7 +212,7 @@ impl ShipTrees {
     }
 
     /// The PR may have ended with commits this repository never had ("Update branch" on GitHub).
-    async fn fetch_head(&self, repo_p: &Path, pr: &Pr) {
+    pub(super) async fn fetch_head(&self, repo_p: &Path, pr: &Pr) {
         let opts = GitOptions {
             network: true,
             ..self.worktrees.git_options(repo_p)

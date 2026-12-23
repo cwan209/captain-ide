@@ -270,4 +270,68 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     await until('its PR to go against main', () => Promise.resolve(patches().length > 0));
     expect(patches()[0]?.[3]).toBe('repos/acme/app/pulls/2');
   });
+
+  // On GitHub nothing stops it: the upper PR says "merged", and main never gets its work.
+  test('two stacked PRs merged before anyone looked: the upper one gets another PR', async () => {
+    const w = await world({
+      github: { viewer: 'luke' },
+      agents: { worker: 'commit-task', verifier: 'verify-pass' },
+      env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1' },
+    });
+    const { task: root } = await w.capJson<{
+      task: Task;
+    }>`task new Root --phase approved --brief go --acceptance ok --pr-per-subtask`;
+    const sub = async (title: string) =>
+      (
+        await w.capJson<{
+          task: Task;
+        }>`task new ${title} --parent ${root.id} --phase approved --brief go --acceptance ok`
+      ).task;
+    const [a, b] = [await sub('A'), await sub('B')];
+    await w.capJson`task block ${a.id} ${b.id}`;
+    for (const t of [a, b]) {
+      await w.cap`run start ${t.id}`;
+      await until(`the PR of ${t.title}`, async () =>
+        (await notes(w, t.id)).some((n) => n.includes('opened by Captain, draft')),
+      );
+    }
+    await w.capJson`source add gh-mine --kind github-pr`;
+    await w.capJson`source poll gh-mine`;
+    const hub = join(w.home, '..', 'hub');
+    execFileSync('git', ['clone', '-q', w.remote, hub]);
+    const git = (...args: string[]) =>
+      execFileSync(
+        'git',
+        ['-C', hub, '-c', 'user.name=hub', '-c', 'user.email=hub@example.com', ...args],
+        { encoding: 'utf8' },
+      ).trim();
+    const squash = (t: Task, into: string) => {
+      const headSha = git('rev-parse', `origin/captain/${t.id}`);
+      git('checkout', '-q', into);
+      git('merge', '-q', '--squash', `origin/captain/${t.id}`);
+      git('commit', '-q', '-m', t.title);
+      git('push', '-q', 'origin', into);
+      return {
+        headRef: `captain/${t.id}`,
+        baseRef: into,
+        headSha,
+        mergeSha: git('rev-parse', 'HEAD'),
+      };
+    };
+    const merged = [squash(a, 'main'), squash(b, `captain/${a.id}`)];
+    w.github?.set(
+      merged.map((m, i) => ({ repo: 'acme/app', number: i + 1, state: 'MERGED' as const, ...m })),
+    );
+    await w.capJson`source poll gh-mine`;
+    const creates = () =>
+      (w.github?.calls() ?? []).filter((x) => x[0] === 'pr' && x[1] === 'create');
+    await until('another PR', () => Promise.resolve(creates().length === 3));
+    const again = creates()[2] ?? [];
+    expect(flag(again, '--head')).toBe(`captain/${b.id}`);
+    expect(flag(again, '--base')).toBe('main');
+    expect(flag(again, '--title')).toBe(`work on ${b.id}`);
+    git('fetch', '-q');
+    expect(git('diff', '--name-only', 'origin/main', `origin/captain/${b.id}`)).toBe(`${b.id}.txt`);
+    expect((await notes(w, b.id)).some((n) => n.includes('is not on main'))).toBe(true);
+  });
 });

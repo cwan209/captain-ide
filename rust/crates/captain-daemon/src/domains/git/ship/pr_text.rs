@@ -129,7 +129,9 @@ impl ShipTrees {
             if let Some(range) = self.back_again(repo_p, branch, base, &last).await {
                 found = self.log(repo_p, &range, &below).await;
             }
-            out.push(last.head_ref_oid);
+            if !self.missed_main(repo_p, &last).await {
+                out.push(last.head_ref_oid);
+            }
         }
         out.extend(below);
         let range = [

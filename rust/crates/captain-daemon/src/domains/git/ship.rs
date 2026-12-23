@@ -41,6 +41,7 @@ mod cards;
 mod heard;
 mod landing;
 mod lfs;
+mod missed;
 mod news;
 #[cfg(test)]
 mod no_default_tests;
