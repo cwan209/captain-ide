@@ -28,6 +28,11 @@ const CLICK: &str = r"function(){
   if(!hit||el.contains(hit)||hit.contains(el)) return null;
   const labels=[...(el.labels||[]),el.closest('label')];
   if(labels.some(l=>l&&l.contains(hit))) return null;
+  // A hidden checkbox under its neighbours, such as the stars of a rating: its label is what one sees.
+  if(tag==='INPUT'&&(el.type==='checkbox'||el.type==='radio')) for(const l of labels){
+    const m=l&&l.getClientRects()[0], on=m&&root.elementFromPoint(m.x+m.width/2,m.y+m.height/2);
+    if(on&&l.contains(on)){l.click();return 'done';}
+  }
   return 'is covered by another element';
 }";
 
