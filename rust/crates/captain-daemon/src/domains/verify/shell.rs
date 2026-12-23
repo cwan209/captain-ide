@@ -13,6 +13,7 @@ use std::time::Duration;
 use captain_adapters::SandboxSpec;
 use captain_adapters::claude_code::launch::ENV_ALLOWLIST;
 use captain_adapters::claude_code::sandbox::seatbelt_profile;
+use captain_protocol::network_env::network_env;
 
 use crate::domains::proc::{self, Spec};
 
@@ -49,7 +50,7 @@ pub struct JailPaths {
     pub tmp_dirs: Vec<String>,
 }
 
-/// The agents' allowlist (HOME, PATH, TMPDIR, LANG…): no `CAPTAIN_*` token, no user key, no
+/// The agents' allowlist (HOME, PATH, TMPDIR, LANG…) and the way to the network: no `CAPTAIN_*` token, no user key, no
 /// variable that points a tool at a credential the daemon happens to hold.
 #[must_use]
 pub fn verify_env(host: &BTreeMap<String, String>) -> BTreeMap<String, String> {
@@ -60,6 +61,7 @@ pub fn verify_env(host: &BTreeMap<String, String>) -> BTreeMap<String, String> {
                 .filter(|v| !v.is_empty())
                 .map(|v| ((*k).to_owned(), v.clone()))
         })
+        .chain(network_env(host))
         .collect()
 }
 
@@ -208,6 +210,8 @@ pub async fn shell_command(
 
 #[cfg(test)]
 mod tests {
+    use captain_protocol::network_env::NETWORK_ENV;
+
     use super::*;
 
     fn host(home: &Path) -> BTreeMap<String, String> {
@@ -256,7 +260,11 @@ mod tests {
         let env = verify_env(&host(d.path()));
         assert!(!env.contains_key("CAPTAIN_RUN_TOKEN"));
         assert!(!env.contains_key("CAPTAIN_USER_KEY"));
-        assert!(env.keys().all(|k| ENV_ALLOWLIST.contains(&k.as_str())));
+        assert!(
+            env.keys().all(|k| {
+                ENV_ALLOWLIST.contains(&k.as_str()) || NETWORK_ENV.contains(&k.as_str())
+            })
+        );
         assert_eq!(
             env.get("HOME").map(String::as_str),
             d.path().to_str(),

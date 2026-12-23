@@ -120,7 +120,7 @@ fn sample_of(r: &captain_core::domains::trials::TrialResultRow) -> Sample {
 }
 
 pub struct TrialPicks {
-    rt: Arc<Runtime>,
+    pub(super) rt: Arc<Runtime>,
     pub(super) store: Arc<Store>,
     pub(super) worktrees: Arc<Worktrees>,
     pub(super) code: Arc<Code>,
@@ -186,7 +186,7 @@ impl TrialPicks {
         // A pick refused on the way is over too: the person decides again, not the next daemon.
         self.saved.set(&full.trial.task_id, pick.clone());
         let out = self.go(&full, &pick, Some(call)).await;
-        self.saved.forget(&full.trial.task_id);
+        self.over(&full.trial.task_id);
         out
     }
 

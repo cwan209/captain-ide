@@ -133,6 +133,7 @@ async fn a_push_that_failed_is_listed_while_its_card_is_open() {
     let task = create(&h.store, json!({"title": "Docs"}));
     let card = |how: &str, text: &str| {
         let p = captain_core::CreateAskParams {
+            reason: None,
             options: Vec::new(),
             body: format!("Task {} \"Docs\"{how}{text}", task.id),
             task_id: Some(task.id.clone()),

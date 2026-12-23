@@ -3,7 +3,7 @@
 // install.sh, and BUILD_HASH. No Node and no native modules: the tarball runs on its own.
 //
 //   node scripts/release/build-rust.ts [--out dist/release] [--target <rust triple>] [--no-ui]
-//                                      [--no-desktop] [--version <tag>]
+//                                      [--no-desktop] [--version <tag> | --test-app]
 //
 // Output: <out>/captain-<hash>-<os>-<arch>.tar.gz and its .sha256. Sign it separately with
 // scripts/release/sign.ts on the machine that holds the offline key. The build hash is compiled
@@ -17,6 +17,8 @@
 // macOS tarballs also carry Captain.app (the GPUI desktop client, rust/crates/captain-desktop/bundle),
 // which install.sh puts in ~/Applications. --no-desktop leaves it out (tests that only install the CLI).
 //
+// --test-app: Captain.app gets its own bundle identifier (package.sh). Use it for every build that is
+// started on a Mac where someone uses Captain; it is no release build, so it goes with no --version.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -43,12 +45,15 @@ const { values } = parseArgs({
     // GPUI builds only on macOS and takes minutes; the CLI install tests do not need the app.
     'no-desktop': { type: 'boolean', default: false },
     version: { type: 'string' },
+    'test-app': { type: 'boolean', default: false },
   },
 });
 // Semver with a `v`: what `capi self-update` compares (its tags pass install.sh's [A-Za-z0-9._-]).
 const VERSION_TAG = /^v\d+\.\d+\.\d+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/;
 if (values.version !== undefined && !VERSION_TAG.test(values.version))
   throw new Error(`--version ${values.version}: expected vX.Y.Z or vX.Y.Z-pre.N`);
+if (values.version !== undefined && values['test-app'])
+  throw new Error('--test-app is for test builds: a release has the real bundle identifier');
 const outDir = resolve(values.out);
 
 /** Rust target triple → the os/arch in asset names (captain-darwin-arm64.tar.gz). */
@@ -113,6 +118,7 @@ if (desktop) {
   const args = ['--bin', join(targetDir, target, 'release', 'captain-desktop')];
   args.push('--out', stage, '--hash', hash);
   if (values.version !== undefined) args.push('--version', values.version);
+  if (values['test-app']) args.push('--test-app');
   execFileSync('sh', [bundle, ...args], { stdio: ['ignore', 'inherit', 'inherit'] });
 }
 

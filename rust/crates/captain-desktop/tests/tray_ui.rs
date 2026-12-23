@@ -4,6 +4,9 @@
 
 mod support;
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use captain_desktop::app::routes::{Route, TaskTab};
 use captain_desktop::store::model::{Ask, Data, Run};
 use captain_desktop::store::picks;
@@ -11,6 +14,7 @@ use captain_desktop::views::asks::held;
 use captain_protocol::{CaptainError, ErrorCode};
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
+use serde_json::json;
 use support::{TestApp, open, wait};
 
 fn shows(app: &TestApp, cx: &mut TestAppContext, id: &str) -> bool {
@@ -350,4 +354,48 @@ fn an_eval_to_pick_from_waits_with_the_others(cx: &mut TestAppContext) {
         tab: TaskTab::Trial,
     };
     assert_eq!(app.route(cx), to);
+}
+
+/// Real Claude, 12/23: "nothing needs you" while finished PRs waited to be read and merged.
+#[gpui_kit::test]
+fn finished_prs_are_a_quiet_line_under_the_cards(cx: &mut TestAppContext) {
+    let mut d = quiet();
+    d.nodes[2].display_state = "done".into();
+    let app = open(cx, d.clone());
+    let pr = |n: u32, title: &str| {
+        json!({"taskId": "t_b", "url": format!("https://github.com/o/r/pull/{n}"), "title": title,
+            "doing": {"state": "watching"},
+            "status": {"state": "OPEN", "draft": true, "checks": "SUCCESS"}})
+    };
+    let two = Rc::new(Cell::new(false));
+    let more = Rc::clone(&two);
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(move |method, _| {
+                let mut prs = vec![pr(4, "标出部分付款")];
+                prs.extend(more.get().then(|| pr(5, "候补人数上限")));
+                Ok(match method {
+                    "artifact.list" => json!({"items": [{"taskId": "t_b"}]}),
+                    "task.prs" => json!({"items": prs, "failed": []}),
+                    _ => json!({}),
+                })
+            });
+        });
+    });
+    app.window(cx, |w, cx| w.click("needs-you", cx));
+    cx.run_until_parked();
+    // It is no card and is not counted.
+    assert_eq!(label(&app, cx, "needs-you"), "没有等你的事");
+    let line = label(&app, cx, "prs-to-review");
+    assert_eq!(line, "1 个 PR 等你看：标出部分付款");
+
+    two.set(true);
+    // One added to a finished task while the tray shows.
+    d.bumps.insert("artifact.added".into(), 1);
+    app.set_data(cx, d);
+    cx.run_until_parked();
+    assert_eq!(label(&app, cx, "prs-to-review"), "2 个 PR 等你看 ▾");
+    app.window(cx, |w, cx| w.click("prs-to-review", cx));
+    app.window(cx, |w, cx| w.click("pr-to-review-1", cx));
+    assert_eq!(app.route(cx), Route::task("t_b"));
 }

@@ -8,6 +8,7 @@ use serde_json::json;
 use super::*;
 use crate::domains::git::worktrees::{WorktreeDeps, Worktrees};
 use crate::run_control::StartRunRequest;
+use crate::runtime::Runtime;
 use crate::store::Store;
 use crate::testkit::{
     FakeRuns, RunCall, commit_file, create, init_repo, runtime_with, set_intent, sh_git, store,
@@ -15,6 +16,7 @@ use crate::testkit::{
 
 pub struct Setup {
     _dir: tempfile::TempDir,
+    rt: Arc<Runtime>,
     pub ws: PathBuf,
     pub home: PathBuf,
     pub st: Arc<Store>,
@@ -42,9 +44,10 @@ impl Setup {
             on_removed: None,
             integration: None,
         });
-        let ship = ShipTrees::new(rt, Arc::clone(&st), Arc::clone(&wt));
+        let ship = ShipTrees::new(Arc::clone(&rt), Arc::clone(&st), Arc::clone(&wt));
         Self {
             _dir: dir,
+            rt,
             ws,
             home,
             st,
@@ -52,6 +55,15 @@ impl Setup {
             runs,
             ship,
         }
+    }
+
+    /// Shipping as a daemon started now has it.
+    pub fn next_daemon(&self) -> Arc<ShipTrees> {
+        ShipTrees::new(
+            Arc::clone(&self.rt),
+            Arc::clone(&self.st),
+            Arc::clone(&self.wt),
+        )
     }
 
     pub fn verify_with(&self, command: &str) {

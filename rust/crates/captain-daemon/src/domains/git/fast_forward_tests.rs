@@ -170,7 +170,7 @@ impl World {
         let moving = tokio::spawn({
             let (wt, ws) = (Arc::clone(&wt), self.ws.clone());
             let (prev, sha) = (self.prev.clone(), self.sha.clone());
-            async move { wt.fast_forward(&ws, &prev, &sha).await }
+            async move { wt.fast_forward(&ws, "main", &prev, &sha).await }
         });
         self.halfway().await;
         self.filter_gone();
@@ -264,7 +264,10 @@ async fn what_the_person_changed_meanwhile_stays() {
     let args = ["merge", "--ff-only", &w.sha];
     let wt = w.wt("60");
     assert_ne!(git(&w.ws, &args, &wt.git_options(&w.ws)).await.code, 0);
-    let out = wt.fast_forward(&w.ws, &w.prev, &w.sha).await.unwrap();
+    let out = wt
+        .fast_forward(&w.ws, "main", &w.prev, &w.sha)
+        .await
+        .unwrap();
     assert_ne!(out.code, 0);
     assert_eq!(w.status(), "?? added.txt");
     std::fs::remove_file(w.ws.join("added.txt")).unwrap();
@@ -376,4 +379,25 @@ async fn swapped_files_are_taken_back_when_the_branch_cannot_move() {
     w.index_knows_the_files();
     w.filter_gone();
     w.is_as_before();
+}
+
+/// Exploratory round 4, 12/23 (random sequences): switched right after the check, the person's new
+/// branch got the work, and the history said that it was on main.
+#[tokio::test]
+async fn a_branch_switched_to_since_the_check_does_not_get_the_work() {
+    for w in [world(), plain()] {
+        sh_git(&w.ws, &["switch", "-q", "-c", "mine"]);
+        let wt = w.wt("60");
+        let out = wt
+            .fast_forward(&w.ws, "main", &w.prev, &w.sha)
+            .await
+            .unwrap();
+        assert_ne!(out.code, 0);
+        assert!(out.stderr.contains("switched"), "{}", out.stderr);
+        assert_eq!(
+            sh_git(&w.ws, &["rev-parse", "mine", "main"]),
+            format!("{0}\n{0}", w.prev)
+        );
+        w.is_as_before();
+    }
 }

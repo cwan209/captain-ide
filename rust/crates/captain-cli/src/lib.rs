@@ -9,6 +9,7 @@ pub mod file_args;
 pub mod help;
 pub mod invalid;
 pub mod local;
+pub mod meant;
 pub mod meta;
 pub mod output;
 pub mod report;

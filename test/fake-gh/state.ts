@@ -14,6 +14,8 @@ export const CommentSchema = z.object({
   association: z.string().default('NONE'),
   body: z.string(),
   review: z.string().optional(),
+  /** Whether its author can push; left out, their association decides. */
+  canPush: z.boolean().optional(),
   /** When it was written (ISO); left out, the answer has no date. */
   at: z.string().optional(),
   inline: z.array(InlineSchema).default([]),
@@ -24,10 +26,13 @@ export const FakePrSchema = z.object({
   author: z.string().optional(),
   state: z.enum(['OPEN', 'MERGED', 'CLOSED']).default('OPEN'),
   headSha: z.string().default('0000000aaaa'),
+  /** What merging it made on the base. */
+  mergeSha: z.string().nullable().default(null),
   headRef: z.string().default('feature'),
   baseRef: z.string().default('main'),
   draft: z.boolean().default(false),
   title: z.string().optional(),
+  text: z.string().default(''),
   checks: z.string().nullable().default(null),
   mergeable: z.string().default('MERGEABLE'),
   reviewDecision: z.string().nullable().default(null),

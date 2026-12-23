@@ -320,7 +320,8 @@ impl Worktrees {
             .query(captain_core::Core::worktrees_all)?
             .into_iter()
             .filter(|w| w.removed_at.is_none())
-            .map(|w| w.path)
+            // By its name as well: in a Captain folder that was moved, the row has the old place.
+            .flat_map(|w| [self.path_for(&w.task_id), w.path])
             .collect();
         // A trial's variants (§21.2) live beside the tasks' worktrees until pick or delete.
         known.extend(

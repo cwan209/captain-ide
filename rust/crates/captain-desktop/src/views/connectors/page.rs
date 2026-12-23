@@ -120,8 +120,9 @@ impl Page {
     }
 
     /// What the add form asks for, or what is wrong with it.
-    pub fn add(&mut self, name: String, url: String) -> Option<Act> {
-        self.add_error = self.wrong(name.trim(), url.trim());
+    pub fn add(&mut self, name: &str, url: &str) -> Option<Act> {
+        let (name, url) = (sent_name(name), sent_url(url));
+        self.add_error = self.wrong(&name, &url);
         self.add_error.is_none().then_some(Act::Add { name, url })
     }
 
@@ -312,4 +313,20 @@ fn fail(act: &Act, e: &CaptainError) -> String {
         Act::Remove(_) => t!("移除", "Remove"),
     };
     failed(label, e)
+}
+
+/// People write "Atlassian"; a connector's name is in small letters.
+#[must_use]
+pub fn sent_name(typed: &str) -> String {
+    typed.trim().to_lowercase()
+}
+
+/// People leave out the `https://`.
+#[must_use]
+pub fn sent_url(typed: &str) -> String {
+    let url = typed.trim();
+    if url.is_empty() || url.contains("://") {
+        return url.to_owned();
+    }
+    format!("https://{url}")
 }

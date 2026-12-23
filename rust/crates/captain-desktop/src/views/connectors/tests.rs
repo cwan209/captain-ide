@@ -198,11 +198,11 @@ fn a_wrong_add_form_says_what_is_wrong_and_sends_nothing() {
         ("jira", "https://x.dev", "已经有叫 jira 的连接器了"),
         ("x", "http://x.dev", "地址要以 https:// 开头"),
     ] {
-        assert_eq!(p.add(name.into(), url.into()), None);
+        assert_eq!(p.add(name, url), None);
         let said = p.add_error.clone().unwrap_or_default();
         assert!(said.starts_with(why), "{said}");
     }
-    assert!(p.add(" x ".into(), " https://x.dev ".into()).is_some());
+    assert!(p.add(" x ", " https://x.dev ").is_some());
     assert_eq!(p.add_error, None);
 }
 
@@ -239,5 +239,17 @@ fn a_tool_name_that_does_not_fit_is_named() {
     assert!(
         said.starts_with("没保存：") && said.contains("“bad!”"),
         "{said}"
+    );
+}
+
+#[test]
+fn a_name_in_capitals_and_an_address_without_https_are_taken() {
+    let act = Page::default().add(" Atlassian", "mcp.example.com/mcp ");
+    assert_eq!(
+        act,
+        Some(Act::Add {
+            name: "atlassian".into(),
+            url: "https://mcp.example.com/mcp".into()
+        })
     );
 }

@@ -142,6 +142,7 @@ impl Asks {
             None => p.body,
         };
         let cp = CreateAskParams {
+            reason: None,
             body,
             task_id,
             run_id: call.caller.run.as_ref().map(|r| r.id.clone()),
@@ -653,6 +654,7 @@ mod tests {
         let root = create(&st, json!({"title": "root"}));
         let leader = live_run(&st, Some(&root.id), RunRole::Leader);
         let p = CreateAskParams {
+            reason: None,
             options: Vec::new(),
             body: "verify failed".into(),
             task_id: Some(root.id.clone()),

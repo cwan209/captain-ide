@@ -31,11 +31,22 @@ pub fn known(e: &CaptainError) -> Option<String> {
             "the Captain daemon crashed repeatedly and is in safe mode, so it starts nothing new until it is restarted"
         )));
     }
-    if m.contains("daemon web port") {
+    if m.contains("need the daemon web port") {
         return Some(own(t!(
-            "登录要用 Captain 后台的网页端口，它没开，可能被别的程序占了；重启后台再试",
-            "signing in needs the Captain daemon's web port, which is not open, perhaps because another program has it; restart the daemon and try again"
+            "Captain 后台的网页端口没开（可能被别的程序占用），登录后回不来；空出端口后重启后台",
+            "the Captain daemon's web port is not open (another program may use it), so a sign-in cannot come back; free the port, then restart the daemon"
         )));
+    }
+    if let Some((program, _)) = m.split_once(" is not installed, or not on the daemon's PATH") {
+        let what = if program == "claude" {
+            "Claude Code"
+        } else {
+            program
+        };
+        return Some(tf!(
+            "没找到 {program}：先装 {what}；装过的话重启 Captain 后台，在终端跑 capi doctor 能查",
+            "{program} was not found: install {what}; if it is installed, restart the Captain daemon (`capi doctor` checks)"
+        ));
     }
     match e.code() {
         ErrorCode::DaemonUnavailable => {

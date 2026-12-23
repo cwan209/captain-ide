@@ -310,6 +310,8 @@ fn replay(file: &Path) -> Vec<String> {
                         }
                         if k == "asks" {
                             r.remove("options");
+                            // 1.50: neither do reasons.
+                            r.remove("reason");
                         }
                         if k == "comment_threads" {
                             r.remove("code");

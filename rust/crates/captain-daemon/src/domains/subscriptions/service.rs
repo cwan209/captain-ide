@@ -269,6 +269,7 @@ fn comment_text(c: &Value) -> String {
 
 fn event_ask(body: String, task_id: Option<String>) -> CreateAskParams {
     CreateAskParams {
+        reason: None,
         options: Vec::new(),
         body,
         task_id,
@@ -678,7 +679,7 @@ impl Subscriptions {
             }
             if d.get("trusted") != Some(&Value::Bool(true)) && task_id.is_some() {
                 lines.push(
-                    "The author is not trusted, so no agent was woken. Forward it if it matters."
+                    "GitHub does not say that the author can push to this repository, so no agent was woken. Forward it if it matters."
                         .into(),
                 );
             }

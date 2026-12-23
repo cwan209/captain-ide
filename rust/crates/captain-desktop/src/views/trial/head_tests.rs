@@ -80,3 +80,17 @@ fn a_pick_says_where_the_task_stands() {
             .contains("状态：验收中")
     );
 }
+
+/// 「都不用，正常开工」: the page went on suggesting a pick that the daemon refuses.
+#[test]
+fn nothing_is_suggested_while_the_task_is_at_work() {
+    let t = trial("done", ["pass", "pass"]);
+    for now in [Status::Running, Status::Idle, Status::Verifying] {
+        assert_eq!(of(&t, Some(now), None).title, "任务正在照平常那样做");
+    }
+    assert!(
+        of(&t, Some(Status::NeedsYou), None)
+            .title
+            .contains("建议选")
+    );
+}

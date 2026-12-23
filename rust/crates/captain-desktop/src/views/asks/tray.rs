@@ -9,6 +9,7 @@ use gpui_kit::{
 };
 
 use super::held;
+use super::review_line::ReviewLine;
 use super::view::Cards;
 use crate::app::nav;
 use crate::store::Store;
@@ -33,6 +34,7 @@ impl gpui_kit::EventEmitter<Closed> for Tray {}
 pub struct Tray {
     store: Entity<Store>,
     cards: Entity<Cards>,
+    review: Entity<ReviewLine>,
     /// Counts the times it opened: it comes in each time.
     opened: usize,
     _subs: Vec<Subscription>,
@@ -49,6 +51,7 @@ impl Tray {
         Self {
             store,
             cards,
+            review: cx.new(ReviewLine::new),
             opened: 0,
             _subs: subs,
         }
@@ -89,6 +92,7 @@ impl Focusable for Tray {
 
 impl Render for Tray {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.review.update(cx, ReviewLine::follow);
         let waiting = held::waiting(self.store.read(cx).data(), cx);
         let label = tf!("等你处理 · {waiting}", "Needs you · {waiting}");
         let over = window.viewport_size().width < px(NARROW);
@@ -133,7 +137,8 @@ impl Render for Tray {
             .pb(px(88.))
             .overflow_y_scroll()
             .track_scroll(self.cards.read(cx).scroll())
-            .child(self.cards.clone());
+            .child(self.cards.clone())
+            .child(self.review.clone());
         let inside = v_flex().relative().size_full().child(head).child(cards);
         div()
             .id("tray")

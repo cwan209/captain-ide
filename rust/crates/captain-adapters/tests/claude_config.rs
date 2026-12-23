@@ -31,3 +31,19 @@ fn agents_get_the_moved_config_and_its_sign_in() {
     // Other Claude variables of the daemon's own environment still stay out.
     assert!(!plan.env.contains_key("CLAUDE_CODE_ENTRYPOINT"));
 }
+
+#[test]
+fn agents_go_through_the_proxy_the_daemon_was_given() {
+    let mut spec = worker_spec();
+    for (k, v) in [
+        ("HTTPS_PROXY", "http://proxy.example:8080"),
+        ("NODE_EXTRA_CA_CERTS", "/corp.pem"),
+    ] {
+        spec.host_env.insert(k.into(), v.into());
+    }
+    let env = ClaudeCode::new().plan(&spec).unwrap().env;
+    assert_eq!(env["HTTPS_PROXY"], "http://proxy.example:8080");
+    assert_eq!(env["NODE_EXTRA_CA_CERTS"], "/corp.pem");
+    // Connectors answer on this machine.
+    assert_eq!(env["NO_PROXY"], "127.0.0.1,localhost");
+}

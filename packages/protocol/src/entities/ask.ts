@@ -33,6 +33,15 @@ export const AskSchema = z.object({
    * text. Absent when there are none. The person may still answer in their own words.
    */
   options: z.array(z.string()).optional(),
+  /**
+   * 1.50.0: why the daemon raised this card, as a fixed code (`merge_conflict`), so that programs
+   * tell cards apart without reading `body`, whose words may change. Absent on asks from agents and
+   * on cards nobody gave a code yet. New codes may come: treat an unknown one as absent.
+   */
+  reason: z
+    .string()
+    .regex(/^[a-z][a-z_]*$/)
+    .optional(),
 });
 export type Ask = z.infer<typeof AskSchema>;
 

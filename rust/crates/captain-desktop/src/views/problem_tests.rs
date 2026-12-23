@@ -150,3 +150,22 @@ fn only_the_not_connected_notice_goes_with_the_reconnect() {
     }
     set_for_this_thread(None);
 }
+
+#[test]
+fn a_closed_web_port_is_not_a_daemon_that_is_away() {
+    let e = CaptainError::new(
+        ErrorCode::DaemonUnavailable,
+        "connectors need the daemon web port for the sign-in redirect",
+    );
+    assert!(reason(&e).contains("网页端口"));
+    assert!(!was_offline(&crate::views::failed("x", &e)));
+}
+
+#[test]
+fn a_missing_claude_is_not_an_internal_error() {
+    let e = CaptainError::new(
+        ErrorCode::Internal,
+        "claude is not installed, or not on the daemon's PATH (`capi doctor` checks)",
+    );
+    assert!(reason(&e).starts_with("没找到 claude：先装 Claude Code"));
+}

@@ -23,6 +23,16 @@ fn who(t: &TrialView, n: u32) -> String {
     format!("#{n} {}", model.unwrap_or_default())
 }
 
+/// Whether the task itself has an agent at work. The daemon refuses every pick then, and the
+/// eval's own runs do not count as the task's.
+#[must_use]
+pub fn at_work(task: Option<Status>) -> bool {
+    matches!(
+        task,
+        Some(Status::Running | Status::Idle | Status::Verifying)
+    )
+}
+
 /// `task`: the task's state now. A pick does not always finish it: when its done-when changed
 /// after the eval began, the picked work is checked once more. `own_cost`: what #0 cost.
 #[must_use]
@@ -54,6 +64,18 @@ pub fn of(t: &TrialView, task: Option<Status>, own_cost: Option<f64>) -> Head {
             t!(
                 "做完会自动验收，然后告诉你选哪份。",
                 "Each is checked when it is done; then this page says which to pick."
+            ),
+        );
+    }
+    if at_work(task) {
+        return head(
+            t!(
+                "任务正在照平常那样做",
+                "The task is being done the normal way"
+            ),
+            t!(
+                "这几份留着可以比较；任务已经在做了，不能再选。",
+                "These stay here to compare. The task is already at work, so none can be picked."
             ),
         );
     }

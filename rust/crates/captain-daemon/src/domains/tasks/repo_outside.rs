@@ -39,6 +39,7 @@ impl Tasks {
             return Ok(a.id.clone());
         }
         let p = CreateAskParams {
+            reason: None,
             options: Vec::new(),
             body: repo_asks::body(
                 caller,
