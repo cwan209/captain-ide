@@ -1,5 +1,8 @@
 use std::time::{Duration, Instant};
 
+use captain_core::AskListParams;
+use captain_core::domains::asks::DismissParams;
+
 use super::super::landing::tests::Setup;
 use super::{PAUSES, is_offline};
 use crate::testkit::sh_git;
@@ -82,10 +85,14 @@ async fn the_card_comes_after_the_last_try_and_at_once_when_the_person_tried() {
     assert!(s.asks()[0].contains("Could not push"));
     assert!(s.ship.saved.get(&t.id).is_none());
 
-    // Another task: two open cards of one task never say the same.
-    let t = s.work("b", "b.txt", "b\n").await;
-    s.pass(&t).await;
-    assert_eq!(s.asks().len(), 1);
+    // Closed first: a second card that says the same as an open one is never made.
+    let card = s.st.query(|c| c.ask_list(&AskListParams::default()));
+    let p = DismissParams {
+        id: card.unwrap().items[0].id.clone(),
+        reason: None,
+    };
+    s.st.command_as("user", |c, ctx| c.ask_dismiss(ctx, &p))
+        .unwrap();
     s.ship.waits.begin_last(&t.id);
     s.ship.ship(&t.id).await.unwrap();
     assert_eq!(s.asks().len(), 2);
