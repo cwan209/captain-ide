@@ -4,6 +4,7 @@
 
 use serde_json::{Value, json};
 
+use super::choices::{self, Asked};
 use super::daemon_text::{self, Next, Said};
 use super::{quiet, verdict, wording};
 use crate::store::model::{Ask, Data, Node};
@@ -150,6 +151,8 @@ pub struct Card {
     /// Which version of an eval asks, `#1 haiku`: two of one task had the same card.
     pub version: Option<String>,
     pub body: Vec<String>,
+    /// An agent's question, taken apart; drawn instead of the body.
+    pub asked: Option<Asked>,
     /// A failed check, criterion by criterion.
     pub checks: Vec<verdict::Check>,
     /// What a permission runs, short; under the body.
@@ -174,9 +177,12 @@ pub fn card(d: &Data, a: &Ask) -> Card {
     let kind = Kind::of(d, a);
     let node = a.task_id.as_deref().and_then(|t| d.node(t));
     let said = daemon_text::said(a);
+    let asked = (kind == Kind::Question && said.is_none())
+        .then(|| choices::read(&body(a, kind).concat()))
+        .flatten();
     let buttons = match &said {
         Some(s) => said_buttons(d, a, s, node),
-        None => buttons(d, a, kind, node),
+        None => buttons(d, a, kind, node, asked.as_ref()),
     };
     let stopped = d.stopped_after(a).filter(|_| kind == Kind::VerifyFail);
     let report = (kind == Kind::VerifyFail && said.is_none()).then(|| verdict::read(&a.body));
@@ -219,6 +225,7 @@ pub fn card(d: &Data, a: &Ask) -> Card {
         path: node.map(|n| path(d, n)).unwrap_or_default(),
         version: quiet::version(d, a),
         body: shown,
+        asked,
         checks: report.checks,
         command: wish.command,
         outside: wish.outside,
@@ -237,6 +244,18 @@ fn asker(d: &Data, a: &Ask, kind: Kind) -> Option<&'static str> {
     }
     let run = d.runs.get(a.run_id.as_ref()?)?;
     (run.role == "leader").then(|| t!("负责人问你", "The leader asks you"))
+}
+
+impl Card {
+    /// The answers in the question's text that no button offers.
+    #[must_use]
+    pub fn listed(&self) -> Vec<String> {
+        let choices = self.asked.iter().flat_map(|q| &q.choices);
+        choices
+            .map(|(sign, text)| format!("{sign}. {text}"))
+            .filter(|c| !self.buttons.iter().any(|b| b.label == *c))
+            .collect()
+    }
 }
 
 fn allow_button(label: &'static str, params: serde_json::Value) -> Button {
@@ -462,7 +481,14 @@ fn permission_buttons(d: &Data, a: &Ask, node: Option<&Node>) -> Vec<Button> {
     out
 }
 
-fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
+fn buttons(
+    d: &Data,
+    a: &Ask,
+    kind: Kind,
+    node: Option<&Node>,
+    asked: Option<&Asked>,
+) -> Vec<Button> {
+    let options = option_buttons(a, asked);
     let dismiss = |label| {
         button(
             label,
@@ -472,7 +498,7 @@ fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
     // Beside offered answers, "Answer" read as one more of them (Mac mini 12/22).
     let own = if kind == Kind::VerifyFail {
         t!("说要怎么改…", "Say what to change…")
-    } else if a.options.is_empty() {
+    } else if options.is_empty() {
         t!("回答", "Answer")
     } else {
         t!("自己写…", "Write your own…")
@@ -529,7 +555,8 @@ fn buttons(d: &Data, a: &Ask, kind: Kind, node: Option<&Node>) -> Vec<Button> {
         Kind::Blocked | Kind::Handover => {
             handover_buttons(a, node, dismiss(t!("不处理", "Dismiss")))
         }
-        Kind::Question => option_buttons(a)
+        Kind::Question => options
+            .into_iter()
             .chain([answer, dismiss(t!("不处理", "Dismiss"))])
             .collect(),
     }
@@ -557,15 +584,16 @@ fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) -> Vec<Butt
         )
     };
     match said.next {
-        Next::Choose => option_buttons(a)
+        Next::Choose => option_buttons(a, None)
+            .into_iter()
             .chain([button(
                 t!("自己写…", "Write your own…"),
                 Act::Text(TextKind::Answer),
             )])
             .chain([dismiss])
             .collect(),
-        Next::Decide => buttons(d, a, Kind::Permission, node),
-        Next::Terminal => buttons(d, a, Kind::TerminalPermission, node),
+        Next::Decide => buttons(d, a, Kind::Permission, node, None),
+        Next::Terminal => buttons(d, a, Kind::TerminalPermission, node, None),
         Next::YesNo => vec![
             answer_with(a, t!("允许", "Allow"), "yes"),
             answer_with(a, t!("不允许", "Don't allow"), "no"),
@@ -683,12 +711,25 @@ fn answer_with(a: &Ask, label: impl Into<String>, text: &str) -> Button {
     )
 }
 
-/// The answers the asker offered, four at most: a press answers with that text, as if typed.
-fn option_buttons(a: &Ask) -> impl Iterator<Item = Button> + '_ {
+/// The answers the asker offered, or else those in its text: a press answers with that text, as if
+/// typed. Offered as bare letters, they say what the text has for them.
+fn option_buttons(a: &Ask, asked: Option<&Asked>) -> Vec<Button> {
+    let written = asked.map_or(&[][..], |q| &q.choices);
+    if a.options.is_empty() {
+        let answer = |(sign, text): &(char, String)| {
+            answer_with(a, format!("{sign}. {text}"), &format!("({sign}) {text}"))
+        };
+        return written.iter().map(answer).collect();
+    }
+    let bare = |o: &String, sign: char| o.trim_matches(['(', ')', '.']) == sign.to_string();
     a.options
         .iter()
         .take(4)
-        .map(|o| answer_with(a, o.clone(), o))
+        .map(|o| match written.iter().find(|(sign, _)| bare(o, *sign)) {
+            Some((sign, text)) => answer_with(a, format!("{sign}. {text}"), o),
+            None => answer_with(a, o.clone(), o),
+        })
+        .collect()
 }
 
 /// A worker that stopped without handing over: hand the task to the verifier, answer the worker,

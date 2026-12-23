@@ -175,13 +175,16 @@ impl Cards {
     /// task waiting for permission showed only Claude's own dialog, with no button of ours).
     pub fn section(this: &Entity<Self>, cx: &App) -> Option<AnyElement> {
         let me = this.read(cx);
+        let asks = |c: &Card| c.asked.is_some();
+        let tall = !me.unfolded.is_empty() || me.cards(cx).iter().any(asks);
         me.shows(cx).then(|| {
             div()
                 .id("task-asks")
                 .test_support()
                 .flex_none()
-                // The terminal under it stays readable when a card is long.
-                .max_h(relative(if me.unfolded.is_empty() { 0.45 } else { 0.6 }))
+                // The terminal under it stays readable when a card is long; a question's answers
+                // and its box are in sight.
+                .max_h(relative(if tall { 0.6 } else { 0.45 }))
                 .overflow_y_scroll()
                 .track_scroll(me.scroll())
                 .p_2()

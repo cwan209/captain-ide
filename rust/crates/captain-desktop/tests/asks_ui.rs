@@ -22,12 +22,18 @@ struct Open {
 }
 
 fn open(cx: &mut TestAppContext, data: Data) -> Open {
+    open_on(cx, data, None)
+}
+
+/// The cards of task `under`, as on its page.
+fn open_on(cx: &mut TestAppContext, data: Data, under: Option<&str>) -> Open {
+    let under = under.map(str::to_owned);
     cx.update(gpui_kit::init);
     let shell = cx.update(|cx| nav::install(|_| Store::fake(data), cx));
     let handle = cx.open_window(
         size(px(900.), px(700.)),
         |window, cx: &mut Context<Root>| {
-            let view = cx.new(|cx| Cards::new(None, cx));
+            let view = cx.new(|cx| Cards::new(under, cx));
             Root::new(view, window, cx)
         },
     );
@@ -470,4 +476,45 @@ fn a_long_option_wraps_inside_its_card(cx: &mut TestAppContext) {
         calls.last().map(|c| c.params["text"].clone()),
         Some(json!(long))
     );
+}
+
+/// Luke 12/23: a worker wrote its answers into the text; the card cut it inside the first one and
+/// had only a box.
+#[gpui_kit::test]
+fn answers_written_in_a_question_are_its_buttons(cx: &mut TestAppContext) {
+    let mut d = support::sample();
+    d.loose_asks[0].kind = "question".into();
+    d.loose_asks[0].body = format!(
+        "{}Which way? (A) Skip the rows, (B) Stop the import. Note: the old file is kept.",
+        "Forty rows have no date. ".repeat(20)
+    );
+    let app = open(cx, d);
+    app.window(cx, |w, _| {
+        let label = |id: &'static str| w.find(id).label().map(str::to_owned).unwrap_or_default();
+        let body = label("ask-a_1-body");
+        assert!(body.starts_with("Which way?\nForty rows"), "{body}");
+        assert!(body.ends_with('…'), "what it rests on is folded: {body}");
+        assert!(w.find("ask-a_1-0").visible() && w.find("ask-a_1-1").visible());
+        assert_eq!(label("ask-a_1-notes"), "Note: the old file is kept.");
+        assert!(w.try_find("ask-a_1-title").is_some());
+    });
+    app.window(cx, |w, cx| w.click("ask-a_1-1", cx));
+    let calls = app.sent(cx);
+    assert_eq!(
+        (calls[0].method.as_str(), &calls[0].params),
+        (
+            "ask.answer",
+            &json!({"id": "a_1", "text": "(B) Stop the import"})
+        )
+    );
+}
+
+/// On the page of its own task the name is above already.
+#[gpui_kit::test]
+fn a_card_on_its_tasks_page_does_not_name_it_again(cx: &mut TestAppContext) {
+    let app = open_on(cx, support::sample(), Some("t_a"));
+    app.window(cx, |w, _| {
+        assert!(w.try_find("ask-a_1-body").is_some());
+        assert!(w.try_find("ask-a_1-title").is_none());
+    });
 }

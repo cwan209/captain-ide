@@ -54,6 +54,7 @@ mod tests {
             title: String::new(),
             path: vec![],
             version: None,
+            asked: None,
             body: vec![],
             checks: vec![],
             command: String::new(),
