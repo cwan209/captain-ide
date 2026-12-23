@@ -5,7 +5,9 @@ use crate::run_control::short_id;
 use captain_adapters::Origin;
 use captain_core::domains::asks::AnswerParams;
 use captain_core::domains::verdicts::RecordVerdictParams;
-use captain_core::{Ask, AskKind, AskState, TaskIntent, VerdictResult, VerdictStage};
+use captain_core::{
+    Ask, AskKind, AskState, Run, RunRole, RunState, TaskIntent, VerdictResult, VerdictStage,
+};
 use captain_protocol::{CaptainError, ErrorCode};
 use std::sync::Arc;
 
@@ -111,11 +113,11 @@ impl Verify {
         let Some(leader) = self.asks.leader_for(&task.id)? else {
             return self.recheck_if_idle(&task.id, "the person's answer");
         };
-        self.lock()
-            .after_turn_of
-            .entry(leader.id.clone())
-            .or_default()
-            .push(task.id.clone());
+        self.after_turn_of.update(|m| {
+            m.entry(leader.id.clone())
+                .or_default()
+                .push(task.id.clone());
+        });
         let text = format!(
             "[captain] The person answered the failed check of \"{}\" ({}):\n{}\n\nAct on it now (add a subtask, or tell its worker what to change). When your turn ends with nobody working on the task, Captain checks it again.",
             task.title,
@@ -127,6 +129,23 @@ impl Verify {
             .send_to_run(&leader.id, &text, Origin::System)
             .await?;
         Ok(())
+    }
+
+    /// The tasks to check again now that this leader's turn ended. One that a restart cut short goes
+    /// on as another run, and it is that run's turn that counts.
+    pub(super) fn waiting_for(&self, run: &Run) -> Vec<String> {
+        if run.role != RunRole::Leader || run.state == RunState::Interrupted {
+            return Vec::new();
+        }
+        let ids = self.store.query(|c| c.run_and_before(&run.id));
+        let mut tasks = Vec::new();
+        for id in ids.unwrap_or_else(|_| vec![run.id.clone()]) {
+            if let Some(waiting) = self.after_turn_of.get(&id) {
+                self.after_turn_of.forget(&id);
+                tasks.extend(waiting);
+            }
+        }
+        tasks
     }
 
     /// Check a task again when nobody works on it: no live worker, no open subtask.
