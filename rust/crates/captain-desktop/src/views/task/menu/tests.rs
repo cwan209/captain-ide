@@ -75,6 +75,11 @@ fn a_tree_is_started_with_a_leader_and_a_paused_one_goes_on() {
     let got = calls(&d, "t_3", Item::Resume);
     let methods: Vec<_> = got.iter().map(|c| c.0).collect();
     assert_eq!(methods, ["task.update", "run.start"]);
+    // It set the task blocked itself and waits for a word.
+    d.runs.values_mut().for_each(|r| r.state = "idle".into());
+    let got = calls(&d, "t_3", Item::Resume);
+    let methods: Vec<_> = got.iter().map(|c| c.0).collect();
+    assert_eq!(methods, ["task.update", "run.send"]);
     d.nodes[3].current_run_id = None;
     assert_eq!(calls(&d, "t_3", Item::Resume).len(), 1);
     d.nodes[3].intent = "todo".into();

@@ -5,7 +5,7 @@ use serde_json::json;
 use super::card::{Act, Button, Kind, OUTSIDE_SANDBOX, Send, TextKind, accepts, leader_for, send};
 use super::choices::Asked;
 use super::daemon_text::{self, Next, Said};
-use super::verdict;
+use super::{verdict, wording};
 use crate::store::model::{Ask, Data, Node};
 use crate::views::Call;
 use crate::{t, tf};
@@ -402,10 +402,13 @@ fn handover_buttons(a: &Ask, node: Option<&Node>, dismiss: Button) -> Vec<Button
             }),
         )
     });
-    verify
+    let mut first: Vec<Button> = verify
         .into_iter()
         .chain([button(t!("回复它", "Reply"), Act::Text(TextKind::Answer))])
-        .chain(stop)
-        .chain([dismiss])
-        .collect()
+        .collect();
+    // It says itself that the work is not done: a check would only find the same.
+    if wording::is_blocked(a) {
+        first.reverse();
+    }
+    first.into_iter().chain(stop).chain([dismiss]).collect()
 }
