@@ -91,6 +91,22 @@ pub fn stopped_early(err: &CaptainError) -> bool {
     data.is_some_and(|d| d.get(STOPPED_EARLY).is_some())
 }
 
+/// What the daemon says to work that asks for something while it stops.
+pub const STOPPING: &str = "the daemon is stopping";
+
+#[must_use]
+pub fn stopping() -> CaptainError {
+    CaptainError::new(ErrorCode::DaemonUnavailable, STOPPING)
+}
+
+/// The work was cut off by the daemon's own stop. The next daemon takes it up again, so there is
+/// nothing to tell: "could not start" cards came from every restart, and held the task back after
+/// it (Mac mini 12/23).
+#[must_use]
+pub fn cut_off(err: &CaptainError) -> bool {
+    err.code() == ErrorCode::DaemonUnavailable && err.body.message == STOPPING
+}
+
 pub trait RunControl: Send + Sync {
     fn start_run<'a>(
         &'a self,

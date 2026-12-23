@@ -1,7 +1,7 @@
 //! "Try again" on the card about finished work that did not go out: what was in the way (a dirty
 //! checkout, a file, a login) is the person's to clear, and once it is, delivering the work must not
-//! take a command (seen in the real app, 12/22). Nothing retries on its own: a checkout can be clean
-//! for a moment while the person still works in it.
+//! take a command (seen in the real app, 12/22). Only a network that was away is tried again without
+//! it (`offline.rs`): a checkout can be clean for a moment while the person still works in it.
 
 use std::sync::Arc;
 
@@ -43,6 +43,7 @@ impl ShipTrees {
         let Some(task) = got.ask.task_id.clone().filter(|_| asks_again(&got.ask)) else {
             return;
         };
+        self.waits.begin_last(&task);
         // What is still in the way raises a new card.
         if let Err(e) = self.ship(&task).await {
             tracing::error!(task, error = %e, "shipping a finished tree again failed");
