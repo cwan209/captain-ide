@@ -72,6 +72,19 @@ fn one_press_one_sentence_enter_and_it_is_kept(cx: &mut TestAppContext) {
     });
 }
 
+/// Enter kept the report whichever button had the focus ring.
+#[gpui_kit::test]
+fn enter_on_cancel_keeps_nothing(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = open(tmp.path(), cx);
+    app.window(cx, |w, cx| w.press(REPORT, cx));
+    app.window(cx, |w, cx| w.input("不想留", cx));
+    app.window(cx, |w, cx| w.press("tab", cx));
+    app.window(cx, |w, cx| w.press("enter", cx));
+    app.window(cx, |w, _| assert!(w.try_find("problem-box").is_none()));
+    assert!(kept(cx).is_empty());
+}
+
 #[gpui_kit::test]
 fn a_drag_blacks_out_that_part_and_undo_takes_it_back(cx: &mut TestAppContext) {
     let tmp = tempfile::tempdir().unwrap();
