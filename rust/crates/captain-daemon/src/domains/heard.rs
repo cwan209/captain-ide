@@ -5,16 +5,21 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
-use captain_core::ReadEventsParams;
+use captain_core::{ReadEventsParams, RunState};
 use captain_protocol::CaptainError;
 
 use crate::domains::verify::in_flight::InFlightFile;
 use crate::events::{Committed, PublishedEvent};
+use crate::runtime::{Phase, Runtime};
 use crate::store::Store;
 
 const KEY: &str = "done";
 const PAGE: i64 = 1000;
+const RESUME_POLL: Duration = Duration::from_millis(250);
+/// A minute: an agent that is not up by then may never be.
+const RESUME_POLLS: u32 = 240;
 
 #[derive(Debug)]
 pub struct Heard {
@@ -60,6 +65,30 @@ impl Heard {
         // Under the lock: two writers must not swap their marks.
         self.file.set(KEY, mark);
     }
+}
+
+/// Waits until the agents of before the restart are up: they start one after another, and one that
+/// still waits is nobody's agent yet. False when none come back (safe mode, or the daemon stops):
+/// what was not heard is then the next daemon's.
+pub async fn agents_are_back(rt: &Runtime, store: &Store) -> bool {
+    let mut phase = rt.watch_phase();
+    let _ = phase.wait_for(|p| *p != Phase::Starting).await;
+    for _ in 0..RESUME_POLLS {
+        if rt.phase() != Phase::Ready {
+            return false;
+        }
+        let waiting = store.query(|c| {
+            let runs = c.runs_active()?;
+            Ok(runs
+                .iter()
+                .any(|r| r.run.state == RunState::Queued && r.run.resumed_from.is_some()))
+        });
+        if !waiting.unwrap_or(false) {
+            break;
+        }
+        tokio::time::sleep(RESUME_POLL).await;
+    }
+    true
 }
 
 /// The events of one kind of thing after `mark`.

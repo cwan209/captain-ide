@@ -16,8 +16,7 @@ use std::time::Duration;
 use captain_adapters::Origin;
 use captain_core::domains::comments::ThreadIdParams;
 use captain_core::{
-    CommentField, CommentListParams, CommentThread, CommentThreadState, Core, RunRole, RunState,
-    TaskPhase,
+    CommentField, CommentListParams, CommentThread, CommentThreadState, Core, RunRole, TaskPhase,
 };
 use captain_protocol::CaptainError;
 use tokio::sync::mpsc;
@@ -27,16 +26,13 @@ use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
 use crate::domains::asks::Asks;
 use crate::domains::code_comments;
-use crate::domains::heard::{Heard, since};
+use crate::domains::heard::{Heard, agents_are_back, since};
 use crate::events::Committed;
 use crate::run_control::short_id;
-use crate::runtime::{Phase, Runtime};
+use crate::runtime::Runtime;
 use crate::store::Store;
 
 const DEFAULT_BATCH_MS: u64 = 8000;
-const RESUME_POLL: Duration = Duration::from_millis(250);
-/// A minute: an agent that is not up by then may never be.
-const RESUME_POLLS: u32 = 240;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Target {
@@ -287,21 +283,8 @@ impl CommentRouting {
     }
 
     async fn catch_up(self: Arc<Self>, items: Vec<Item>) {
-        let mut phase = self.rt.watch_phase();
-        let _ = phase.wait_for(|p| *p != Phase::Starting).await;
-        // The agents these are for start one after another. One that still waits is nobody's agent
-        // yet, and its comment would go to Captain.
-        for _ in 0..RESUME_POLLS {
-            let waiting = self.store.query(|c| {
-                let runs = c.runs_active()?;
-                Ok(runs
-                    .iter()
-                    .any(|r| r.run.state == RunState::Queued && r.run.resumed_from.is_some()))
-            });
-            if !waiting.unwrap_or(false) || self.rt.shutdown.is_cancelled() {
-                break;
-            }
-            tokio::time::sleep(RESUME_POLL).await;
+        if !agents_are_back(&self.rt, &self.store).await {
+            return;
         }
         for it in items {
             // Closed, or an agent had it and answered before its last daemon could note that.
