@@ -133,7 +133,7 @@ impl Worktrees {
         if cut.is_err() {
             let mut open = Vec::new();
             for tip in &tips {
-                if !delivered(self, repo, &tip.0).await {
+                if !delivered(self, repo, &tip.0).await? {
                     open.push(tip.clone());
                 }
             }
