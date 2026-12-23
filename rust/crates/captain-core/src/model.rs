@@ -356,6 +356,18 @@ pub struct Ask {
     /// Answers the asker suggests (1.29.0); left off the wire when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<String>,
+    /// Why the daemon raised it, an [`AskReason`](captain_protocol::AskReason) code (1.50.0). Kept
+    /// as text: a newer daemon may have written one this build does not know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl Ask {
+    /// Whether the daemon raised it for `reason`.
+    #[must_use]
+    pub fn is_for(&self, reason: captain_protocol::AskReason) -> bool {
+        self.reason.as_deref() == Some(reason.as_str())
+    }
 }
 
 /// One tree's open asks (`ask.trees`).

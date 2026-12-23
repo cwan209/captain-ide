@@ -317,6 +317,7 @@ impl WorkerHandover {
             return Ok(());
         }
         let p = CreateAskParams {
+            reason: None,
             options: Vec::new(),
             body,
             task_id: Some(task.id.clone()),
@@ -450,6 +451,7 @@ mod tests {
         let t = task(&h, "free disk space", None).await;
         let w = h.agent(RunRole::Worker, Some(&t)).run.unwrap().id;
         let p = CreateAskParams {
+            reason: None,
             options: Vec::new(),
             body: "Bash: rm -r cache".into(),
             task_id: Some(t.clone()),

@@ -77,6 +77,7 @@ impl ShipTrees {
         let id = short_id(&upper.id);
         let asks = Asks::new(Arc::clone(&self.rt), Arc::clone(&self.store));
         let p = CreateAskParams {
+            reason: None,
             options: Vec::new(),
             kind: Some(AskKind::Stuck),
             route_to: Some(asks.route_for(&upper.id)?),

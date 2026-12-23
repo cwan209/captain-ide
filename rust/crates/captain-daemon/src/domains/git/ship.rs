@@ -371,6 +371,7 @@ impl ShipTrees {
 
     fn ask_offering(&self, task: &Task, text: &str, options: &[&str]) -> Result<(), CaptainError> {
         let p = CreateAskParams {
+            reason: None,
             options: options.iter().map(|&o| o.to_owned()).collect(),
             kind: Some(AskKind::Event),
             route_to: Some("user".into()),

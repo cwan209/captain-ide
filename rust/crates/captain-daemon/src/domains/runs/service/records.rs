@@ -191,6 +191,7 @@ impl Runs {
         options: Vec<String>,
     ) {
         let p = CreateAskParams {
+            reason: None,
             options,
             body,
             task_id,

@@ -269,6 +269,7 @@ fn comment_text(c: &Value) -> String {
 
 fn event_ask(body: String, task_id: Option<String>) -> CreateAskParams {
     CreateAskParams {
+        reason: None,
         options: Vec::new(),
         body,
         task_id,
