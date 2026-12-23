@@ -108,6 +108,11 @@ impl Runs {
 
     // ---- approvals ---------------------------------------------------------------------------
 
+    /// The person has the agent's terminal and its dialog is there to answer.
+    pub(super) fn answers_in_terminal(&self, run: &Run) -> bool {
+        run.taken_over && !lock(&self.st).asks_only_here.contains(&run.id)
+    }
+
     /// A permission ask whose hook is still open.
     #[must_use]
     pub fn is_awaiting_approval(&self, ask_id: &str) -> bool {
@@ -167,7 +172,7 @@ impl Runs {
             return None;
         }
         // Whoever took over answers in the terminal; holding the hook would only delay Claude.
-        if run.taken_over {
+        if self.answers_in_terminal(&run) {
             return None;
         }
         let ask = self
@@ -196,6 +201,10 @@ impl Runs {
                     break None;
                 }
                 () = &mut deadline => {
+                    if lock(&self.st).asks_only_here.contains(run_id) {
+                        self.dismiss(&ask.id, "Captain stopped waiting for a decision; the agent was refused");
+                        break None;
+                    }
                     self.to_terminal(run_id, &ask, request_id, "Captain stopped waiting for a decision.");
                     break None;
                 }

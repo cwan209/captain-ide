@@ -294,8 +294,11 @@ pub fn build_sandbox(s: &SandboxSpec) -> Map<String, Value> {
     }
 
     let mut out = Map::new();
-    out.insert(
-        "sandbox".into(),
+    let sandbox = if s.off == Some(true) {
+        // Written out: the person's own settings may turn a sandbox on, which the worker's
+        // instructions would not match.
+        json!({ "enabled": false })
+    } else {
         json!({
             "enabled": true,
             // Inside the sandbox Bash needs no prompt; a retry outside it is a permission request
@@ -304,9 +307,17 @@ pub fn build_sandbox(s: &SandboxSpec) -> Map<String, Value> {
             "allowUnsandboxedCommands": s.allow_escape != Some(false),
             "filesystem": { "denyRead": deny_read, "allowWrite": allow_write, "denyWrite": deny_write },
             "network": network,
-        }),
-    );
-    out.insert("permissions".into(), json!({ "deny": deny }));
+        })
+    };
+    out.insert("sandbox".into(), sandbox);
+    let mut permissions = json!({ "deny": deny });
+    if s.off == Some(true) {
+        // After three blocks in a row auto mode asks in the terminal and gives up after two minutes,
+        // but the hook, and the card behind it, never hear of that: an Allow given later did
+        // nothing (Mac mini 12/23). With this only the hook asks, for as long as it takes.
+        permissions["denyInsteadOfPrompting"] = Value::Bool(true);
+    }
+    out.insert("permissions".into(), permissions);
     out
 }
 
@@ -329,6 +340,7 @@ mod tests {
             read_only_dirs: None,
             allow_local_binding: None,
             ssh_agent_socket: None,
+            off: None,
         }
     }
 

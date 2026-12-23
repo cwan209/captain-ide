@@ -37,7 +37,9 @@ Since v0.3.0 the macOS release includes Captain.app. On v0.2.0 (CLI and daemon o
 
 Agents start like your own Claude Code: your settings, skills, plugins and MCP servers load, and
 they run in auto permission mode. Change this in settings (`⌘,`) or with `agents.userMcp`,
-`agents.loadUserSettings` and `agents.permissionMode` in `~/.captain/config.json`.
+`agents.loadUserSettings` and `agents.permissionMode` in `~/.captain/config.json`. Workers run your
+machine's commands without a sandbox, with only auto mode checking them;
+`"agents": { "workerLimits": "sandbox" }` puts Captain's sandbox back around them.
 
 ## How a task goes
 
