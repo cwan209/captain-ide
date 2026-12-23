@@ -70,7 +70,8 @@ async function devServer(captainPort: () => number): Promise<{ server: Server; p
     if (req.url === '/parts') {
       res.end(`<title>Parts</title><style>
         .menu ul { display: none } .menu:hover ul { display: block; height: 80px }
-        input[type=checkbox] { display: none } tr { cursor: pointer }</style><script>
+        input[type=checkbox] { display: none }
+        .sr { position: absolute; left: 0; clip: rect(0 0 0 0); height: 1px; width: 1px } tr { cursor: pointer }</style><script>
         const say = (t) => { document.getElementById('out').textContent = 'said ' + t; };
       </script><p id="out"></p>
       <table><tr onclick="say('row')"><td>Order 7</td></tr></table>
@@ -78,9 +79,16 @@ async function devServer(captainPort: () => number): Promise<{ server: Server; p
       <div id="plain">Archive</div>
       <label><input type="checkbox" onchange="say('wifi ' + this.checked)">Wifi</label>
       <div contenteditable oninput="say(this.innerText)" style="height: 20px"></div>
+      <ul><li id="item">Milk<span id="cross">x</span></li></ul>
+      <div style="position:relative"><input id="s1" type="radio" name="s" class="sr"><label for="s1">1 star</label>
+        <input id="s2" type="radio" name="s" class="sr" onchange="say('2 stars')"><label for="s2">2 stars</label></div>
       <div class="menu"><button>Menu</button><ul><li>Sub</ul></div>
       <button onclick="say('below')">Below</button>
-      <script>document.getElementById('plain').addEventListener('click', () => say('plain'));</script>`);
+      <script>document.getElementById('plain').addEventListener('click', () => say('plain'));
+        for (const id of ['item', 'cross']) document.getElementById(id).addEventListener('click', (e) => {
+          e.stopPropagation();
+          say(id);
+        });</script>`);
       return;
     }
     if (req.url === '/sneaky') {
@@ -514,7 +522,8 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
         const refOf = async (name: string) => {
           const all = await lines();
           const at = all.findIndex((l) => l.includes(name));
-          const line = [all[at], all[at - 1]].find((l) => l?.includes('ref=')) ?? '';
+          const line =
+            all.slice(Math.max(0, at - 2), at + 1).findLast((l) => l.includes('ref=')) ?? '';
           return /ref=(e\d+)/.exec(line)?.[1] ?? `no ref for ${name}`;
         };
         for (const [name, said] of [
@@ -522,7 +531,12 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
           ['More', 'open'],
           ['Archive', 'plain'],
           ['Wifi', 'wifi true'],
-          ['Menu', 'wifi true'],
+          // An item with a cross to remove it: both take a click.
+          ['"Milk"', 'item'],
+          ['"x"', 'cross'],
+          // The hidden radio lies under the first star's label.
+          ['radio "2 stars"', '2 stars'],
+          ['Menu', '2 stars'],
           // The open menu closes as the mouse leaves it, and this button moves up.
           ['Below', 'below'],
         ] as const) {
