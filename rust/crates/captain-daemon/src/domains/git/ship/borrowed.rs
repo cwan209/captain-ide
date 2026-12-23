@@ -14,6 +14,7 @@ use serde_json::{Map, Value};
 use super::ShipTrees;
 use crate::domains::git::cmd::git_ok;
 use crate::domains::git::land::{by_hand, kept, no_host};
+use crate::domains::git::worktrees::branch_of;
 use crate::domains::plans::top_of;
 
 /// Work named on the card.
@@ -32,7 +33,7 @@ impl ShipTrees {
             return Ok(None);
         }
         let base_ref = format!("refs/heads/{base}");
-        let theirs = self.of_open_trees(task, repo, branch, &base_ref).await?;
+        let theirs = self.of_trees(task, repo, branch, &base_ref, false).await?;
         let Some((_, tree)) = theirs.first() else {
             return Ok(None);
         };
@@ -54,28 +55,55 @@ impl ShipTrees {
         branch: &str,
         base: &str,
     ) -> Result<String, CaptainError> {
-        if task.parent_id.is_some() {
-            return Ok(String::new());
-        }
         let base_ref = self.worktrees.branch_ref(repo, base).await;
-        let theirs = self.of_open_trees(task, repo, branch, &base_ref).await?;
+        let first = self.first_to_merge(task, repo, branch, &base_ref).await?;
+        if task.parent_id.is_some() {
+            return Ok(first);
+        }
+        let theirs = self.of_trees(task, repo, branch, &base_ref, false).await?;
         if theirs.is_empty() {
-            return Ok(String::new());
+            return Ok(first);
         }
         Ok(format!(
-            "> This PR also holds work of a task that was not finished when it was opened: {}. A part of this task was moved from there and built on it.\n\n",
+            "{first}> This PR also holds work of a task that was not finished when it was opened: {}. A part of this task was moved from there and built on it.\n\n",
             named(&theirs)
         ))
     }
 
-    /// The work in `branch` and not in `base_ref` that belongs to unfinished trees other than that
-    /// of `task`, each with its tree.
-    async fn of_open_trees(
+    /// A task may build on a finished tree whose PR waits for its review. Its own PR then shows that
+    /// work too, and nothing said so (real Claude, 12/23).
+    async fn first_to_merge(
         &self,
         task: &Task,
         repo: &Path,
         branch: &str,
         base_ref: &str,
+    ) -> Result<String, CaptainError> {
+        let mut prs = Vec::new();
+        for (t, _) in self.of_trees(task, repo, branch, base_ref, true).await? {
+            // Without one it was merged as a squash, or is part of what another of these brings.
+            if let Some(url) = self.pr_of(repo, &branch_of(&t.id), "open").await? {
+                prs.push(format!("{url} (\"{}\")", t.title));
+            }
+        }
+        if prs.is_empty() {
+            return Ok(String::new());
+        }
+        Ok(format!(
+            "> This PR builds on work that is not merged yet, and shows it too. Merge first: {}.\n\n",
+            prs.join(", ")
+        ))
+    }
+
+    /// The work in `branch` and not in `base_ref` that belongs to trees other than that of `task`,
+    /// each with its tree: to the unfinished ones, or to the finished.
+    async fn of_trees(
+        &self,
+        task: &Task,
+        repo: &Path,
+        branch: &str,
+        base_ref: &str,
+        finished: bool,
     ) -> Result<Vec<(Task, Task)>, CaptainError> {
         let opts = self.worktrees.git_options(repo);
         let (tip, without) = (format!("refs/heads/{branch}"), format!("^{base_ref}"));
@@ -94,6 +122,7 @@ impl ShipTrees {
             .collect();
         self.store.query(|c| {
             let nodes = c.task_nodes()?;
+            let mine = nodes.get(&task.id).and_then(|n| top_of(&nodes, n));
             let mut theirs = Vec::new();
             for w in c.worktrees_all()? {
                 // Cut there with nothing of its own yet: a branch at its start is no work.
@@ -105,7 +134,8 @@ impl ShipTrees {
                     continue;
                 };
                 // A finished tree's work was checked as a whole, and is on its way out itself.
-                if top.task.id == task.id || top.task.intent == TaskIntent::Done {
+                let done = top.task.intent == TaskIntent::Done;
+                if Some(&top.task.id) == mine.as_ref() || done != finished {
                     continue;
                 }
                 // Merged here while it was part of this tree, and moved away later.
