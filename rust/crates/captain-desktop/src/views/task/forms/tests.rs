@@ -92,16 +92,22 @@ fn edit_writes_only_what_changed() {
     d.nodes[3].model = Some("opus".into());
     let n = get(&d, "t_3").clone();
     let mut e = Edit::of(&n);
-    assert!(save(&n, 3, &e).is_none());
+    assert!(save(&n, 3, &e, false).is_none());
     e.brief = "第一行\r\n第二行  ".into();
     e.model = String::new();
     e.effort = "high".into();
-    let c = save(&n, 3, &e).unwrap_or_else(|| unreachable!());
+    let c = save(&n, 3, &e, false).unwrap_or_else(|| unreachable!());
     assert_eq!(
         c.params,
         json!({"id": "t_3", "expectVersion": 3,
             "patch": {"brief": "第一行\n第二行", "model": null, "effort": "high"}})
     );
+    // The agent at work was thought to have switched: it said only "saved".
+    assert!(!c.ok.contains("重跑才换"));
+    let ok = |e: &Edit| save(&n, 3, e, true).unwrap_or_else(|| unreachable!()).ok;
+    assert!(ok(&e).contains("重跑才换"));
+    (e.model, e.effort) = ("opus".into(), Edit::of(&n).effort);
+    assert!(!ok(&e).contains("重跑才换"));
 }
 
 #[test]
@@ -111,7 +117,7 @@ fn edit_refuses_an_empty_title_or_unknown_effort() {
     let mut e = Edit::of(n);
     e.title = " ".into();
     assert_eq!(edit_problem(&e), Some("标题不能空"));
-    assert!(save(n, 3, &e).is_none());
+    assert!(save(n, 3, &e, false).is_none());
     e.title = "好".into();
     e.effort = "huge".into();
     assert!(edit_problem(&e).is_some());

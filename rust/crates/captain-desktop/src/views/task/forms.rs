@@ -168,9 +168,10 @@ pub fn edit_problem(e: &Edit) -> Option<&'static str> {
 
 /// One `task.update` with the fields that changed since the form opened on version `opened`
 /// (the daemon refuses it if someone else wrote the task since). None when nothing changed or the
-/// form has a problem.
+/// form has a problem. `running`: an agent is at the task; it keeps the model it started with, so
+/// a new one says when it counts.
 #[must_use]
-pub fn save(n: &Node, opened: u64, e: &Edit) -> Option<Call> {
+pub fn save(n: &Node, opened: u64, e: &Edit, running: bool) -> Option<Call> {
     if edit_problem(e).is_some() {
         return None;
     }
@@ -200,11 +201,21 @@ pub fn save(n: &Node, opened: u64, e: &Edit) -> Option<Call> {
     if e.effort.trim() != was.effort.trim() {
         patch.insert("effort".into(), optional(&e.effort));
     }
+    let later = running && (patch.contains_key("model") || patch.contains_key("effort"));
+    let title = e.title.trim();
+    let ok = if later {
+        tf!(
+            "已保存「{title}」。正在跑的 agent 还用原来的模型和思考力度，重跑才换",
+            "Saved “{title}”. The agent at work keeps its model and effort; a rerun uses the new ones"
+        )
+    } else {
+        tf!("已保存「{title}」", "Saved “{title}”")
+    };
     (!patch.is_empty()).then(|| {
         Call::new(
             "task.update",
             json!({"id": n.id, "expectVersion": opened, "patch": patch}),
-            tf!("已保存「{}」", "Saved “{}”", e.title.trim()),
+            ok,
         )
     })
 }

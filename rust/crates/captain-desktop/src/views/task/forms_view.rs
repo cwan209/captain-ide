@@ -22,6 +22,7 @@ use super::forms::{
     EFFORTS, Edit, MODELS, child, edit_problem, rerun, rerun_default, rerun_title, save,
 };
 use super::menu::calls::{Call, Pick};
+use super::menu::live_run;
 use super::pick::{choices, chosen};
 use crate::store::Store;
 use crate::store::model::{Data, Node};
@@ -275,12 +276,18 @@ pub fn open_edit(
     let heading = tf!("编辑「{}」", "Edit “{}”", node.title);
     let (typed, waits, store) = (Rc::clone(&f), state.clone(), store.clone());
     let (saved, seen) = (node.clone(), Rc::clone(&against));
+    let agents = store.clone();
     let submit: Submit = Rc::new(move |window, cx| {
         let e = typed.read(cx);
         if edit_problem(&e).is_some() {
             return;
         }
-        match save(&saved, seen.get(), &e) {
+        let running = {
+            let data = agents.read(cx).data();
+            data.node(&saved.id)
+                .is_some_and(|n| live_run(data, n).is_some())
+        };
+        match save(&saved, seen.get(), &e, running) {
             Some(call) => form_state::send(&waits, vec![call], &send, window, cx),
             None => close(&waits, window, cx),
         }
