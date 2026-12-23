@@ -14,6 +14,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::pr_links::prs_in;
+use crate::domains::git::ship::UNVERIFIED_MARK;
 use crate::domains::sources::pr_status::{PrStatus, pr_status_of};
 
 /// What a PR needs someone for.
@@ -131,7 +132,9 @@ fn failed(ask: &Ask) -> Option<FailedPr> {
     if ask.kind != AskKind::Event || ask.author != "system" {
         return None;
     }
-    let text = ask.body.split_once(" passed verification. ")?.1;
+    let text = [" passed verification. ", UNVERIFIED_MARK]
+        .iter()
+        .find_map(|m| Some(ask.body.split_once(m)?.1))?;
     let (step, branch, reason) = if let Some(rest) = text.strip_prefix("Could not push ") {
         let (branch, why) = rest.split_once(" to origin: ")?;
         (Step::Push, branch, why)

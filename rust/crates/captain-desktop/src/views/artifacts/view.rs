@@ -11,11 +11,10 @@ use gpui_kit::{
 };
 use serde_json::json;
 
-use super::model::{Artifact, Open, matches, open_of, outputs, parse_list, refresh_on};
+use super::model::{Artifact, Open, matches, open_of, outputs, parse_list};
 use super::preview::{self, Preview};
 use crate::app::nav;
 use crate::app::routes::Route;
-use crate::store::Store;
 use crate::store::model::Data;
 use crate::t;
 use crate::ui::open_path;
@@ -54,13 +53,6 @@ pub struct ArtifactsView {
     _subs: Vec<Subscription>,
 }
 
-/// How many artifact events the store has seen: a change means read the list again.
-fn events(store: &Store) -> u64 {
-    let d = store.data();
-    let seen = d.bumps.iter().filter(|(k, _)| refresh_on(k));
-    d.connects + seen.map(|(_, n)| *n).sum::<u64>()
-}
-
 fn task_title<'a>(a: &Artifact, data: &'a Data) -> &'a str {
     data.node(&a.task_id).map_or("", |n| n.title.as_str())
 }
@@ -73,7 +65,7 @@ impl ArtifactsView {
         let store = nav::store(cx);
         let subs = vec![
             cx.observe(&store, |this, store, cx| {
-                let n = events(store.read(cx));
+                let n = store.read(cx).data().artifact_news();
                 if n != this.seen {
                     this.seen = n;
                     Self::load(cx);
@@ -96,7 +88,7 @@ impl ArtifactsView {
             body: Body::Reading,
             error: None,
             not_opened: None,
-            seen: events(store.read(cx)),
+            seen: store.read(cx).data().artifact_news(),
             _subs: subs,
         }
     }

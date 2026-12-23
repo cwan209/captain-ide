@@ -101,8 +101,11 @@ pub struct PrParams {
 }
 
 fn invalid_config(kind: &str, why: &str) -> CaptainError {
-    CaptainError::new(ErrorCode::Validation, format!("invalid {kind} config"))
-        .with_data(serde_json::json!([{ "message": why }]))
+    CaptainError::new(
+        ErrorCode::Validation,
+        format!("invalid {kind} config: {why}"),
+    )
+    .with_data(serde_json::json!([{ "message": why }]))
 }
 
 /// What the polled items say that differs from their snapshots.
