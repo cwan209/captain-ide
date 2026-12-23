@@ -7,7 +7,7 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
-use super::home_files::not_its_own;
+use super::home_files::{all_but_own, not_its_own};
 use super::same_file;
 use crate::types::{Confine, SandboxSpec};
 
@@ -308,6 +308,11 @@ fn personal_sandbox(s: &SandboxSpec, own: &str, mut deny_read: Vec<String>) -> V
             &CAPTAIN_HOME_ENTRIES,
         ))
         .collect();
+    if let Some(tmp) = s.tmp_dir.as_deref().map(Path::new)
+        && let (Some(all), Some(name)) = (tmp.parent(), tmp.file_name())
+    {
+        deny_write.extend(all_but_own(all, &name.to_string_lossy()));
+    }
     deny_read.extend(HOME_READ_DENY.iter().map(|e| join(&s.user_home, &[e])));
     // As for the daemon's own verify commands ([`OTHER_TTYS`]): what the person types in another
     // terminal can be a password. A pty of the command's own fails in Claude's sandbox either way.
@@ -446,6 +451,7 @@ mod tests {
             allow_local_binding: None,
             ssh_agent_socket: None,
             confine: None,
+            tmp_dir: None,
         }
     }
 

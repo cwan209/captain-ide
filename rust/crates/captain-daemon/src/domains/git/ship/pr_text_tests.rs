@@ -131,6 +131,14 @@ fn a_tree_of_several_commits_goes_by_its_own_title() {
     // Of one task: the change first, then what corrects it.
     assert_eq!(title(&t, &two, false), "feat: queue");
     assert_eq!(title(&t, &[], false), "Waiting list");
+    let zh = captain_core::Task {
+        title: "候补名单".into(),
+        ..t.clone()
+    };
+    assert_eq!(title(&zh, &two, true), "feat: queue (and 1 more)");
+    let mut own = two.clone();
+    own[1].subject = "feat: 候补通知".into();
+    assert_eq!(title(&zh, &own, true), "候补名单");
 }
 
 /// Real Claude, 12/23: the PR that brought a reverted feature back told of its last fix only. The

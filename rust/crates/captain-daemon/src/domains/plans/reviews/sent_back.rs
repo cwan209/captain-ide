@@ -1,0 +1,132 @@
+//! A plan the person sent back: who gets the note, and with which comments.
+
+use std::sync::PoisonError;
+
+use captain_adapters::Origin;
+use captain_core::{AskKind, CommentListParams, CommentThreadState, Core};
+use captain_protocol::CaptainError;
+
+use super::{PLAN_REVIEW_SEND_BACK, PlanReviews, draft_roots, planner};
+use crate::domains::text::utf16_prefix;
+use crate::run_control::short_id;
+
+impl PlanReviews {
+    /// The tree's open comment threads, so a sent-back plan carries everything the user left on it.
+    fn open_comments(core: &Core, root_id: &str) -> Result<Vec<String>, CaptainError> {
+        let open = core.comment_list(&CommentListParams {
+            root_id: Some(root_id.to_owned()),
+            state: Some(CommentThreadState::Open),
+            ..CommentListParams::default()
+        })?;
+        if open.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut out = vec![
+            String::new(),
+            format!(
+                "Open comments on the plan ({}; capi comment list --root-id {} --state open):",
+                open.len(),
+                short_id(root_id)
+            ),
+        ];
+        for t in open.iter().take(10) {
+            let first = t
+                .comments
+                .first()
+                .map(|c| c.body.replace('\n', " "))
+                .unwrap_or_default();
+            let on = if t.field == captain_core::CommentField::Node {
+                String::new()
+            } else {
+                format!(
+                    " on {} \"{}\"",
+                    t.field.as_str(),
+                    utf16_prefix(&t.quote, 60)
+                )
+            };
+            out.push(format!(
+                "- {}{on}: {}",
+                short_id(&t.id),
+                utf16_prefix(&first, 200)
+            ));
+        }
+        if open.len() > 10 {
+            out.push(format!("- … {} more", open.len() - 10));
+        }
+        out.push("Answer and resolve each as you revise (capi comment reply / resolve).".into());
+        Ok(out)
+    }
+
+    /// An answered review whose tree is still a draft was sent back: Captain gets the note.
+    /// How many times the person has sent this tree's plan back since the daemon started.
+    pub fn sent_backs(&self, root_id: &str) -> u32 {
+        self.sent_back
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(root_id)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    pub(super) async fn forward_sent_back(&self, ask_id: &str) -> Result<(), CaptainError> {
+        let text = self.store.query(|c| {
+            let Ok(got) = c.ask_get(ask_id) else {
+                return Ok(None);
+            };
+            let ask = got.ask;
+            let (AskKind::PlanReview, Some(task_id), Some(answer)) =
+                (ask.kind, &ask.task_id, &ask.answer)
+            else {
+                return Ok(None);
+            };
+            let Some(root) = c.task_nodes()?.remove(task_id) else {
+                return Ok(None);
+            };
+            // The card decides, not who drafted what is there now: with its leader gone, a plan
+            // without subtasks looks like the person's own, and the note reached nobody
+            // (exploratory test 12/23).
+            if !ask.body.contains(PLAN_REVIEW_SEND_BACK)
+                || !draft_roots(c)?.contains_key(&root.task.id)
+            {
+                return Ok(None);
+            }
+            let mut text = vec![
+                format!(
+                    "[plan sent back] The user did not approve the plan \"{}\" ({}). Their note:",
+                    root.task.title,
+                    short_id(&root.task.id)
+                ),
+                answer.clone(),
+            ];
+            text.extend(Self::open_comments(c, &root.task.id)?);
+            text.push(String::new());
+            text.push(format!(
+                "Revise the draft tree (capi task set / task new / task move / task block); it stays a draft. \
+                 When it is ready, run `capi plan submit {} --note \"<what you changed>\"` \
+                 to put it back in their Needs you. Do not approve it yourself.",
+                short_id(&root.task.id)
+            ));
+            let to = planner(c, &root.task.id)?;
+            Ok(Some((root.task.id, to, text.join("\n"))))
+        })?;
+        let Some((root_id, to, text)) = text else {
+            return Ok(());
+        };
+        *self
+            .sent_back
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(root_id.clone())
+            .or_default() += 1;
+        self.comments.discard_for(&root_id, to.as_deref());
+        let rc = self.rt.run_control();
+        let sent = match &to {
+            Some(run) => rc.send_to_run(run, &text, Origin::System).await.map(|_| ()),
+            None => rc.relay_to_captain(&text).await,
+        };
+        if let Err(err) = sent {
+            tracing::warn!(ask = ask_id, error = %err, "could not hand a sent-back plan to its planner");
+        }
+        Ok(())
+    }
+}

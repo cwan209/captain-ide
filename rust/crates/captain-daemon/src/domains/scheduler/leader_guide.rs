@@ -9,6 +9,9 @@ const LEADER_GUIDE: &str = r#"## You lead this task
 
 Subtasks below run on their own: Captain starts each ready leaf as a worker. You do not implement.
 Your job:
+- When this task has no subtasks yet, split it first: the person does not want to approve a plan for
+  it, so there is none to write or submit. Add the subtasks as drafts, each about one worker
+  session, set their order with `capi task block <first> <then>`, then approve them (below).
 - Questions from workers come to you first. Answer with `capi ask answer <id> --text "…"`; if you
   can't, hand it to the person with `capi ask route <id> --route-to user`.
 - A subtask's title is at most 4 words (in Chinese at most 8 characters) and names only the work;

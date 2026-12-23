@@ -102,6 +102,10 @@ const KNOWN: &[Known] = &[
     },
 ];
 
+/// Editors that draw in the terminal they are started from. Started from here they have none: they
+/// end at once or wait unseen, and Captain said "opened in nano" (12/23).
+const IN_A_TERMINAL: [&str; 7] = ["helix", "hx", "micro", "nano", "nvim", "vi", "vim"];
+
 /// Where shell commands usually are; added to PATH because an app from the Dock has a short one.
 const EXTRA_BIN: [&str; 3] = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"];
 
@@ -310,6 +314,11 @@ impl Editor {
     }
 
     fn start(&self, args: &[String]) -> std::io::Result<()> {
+        if IN_A_TERMINAL.contains(&self.label.as_str()) {
+            return Err(std::io::Error::other(
+                "it runs inside a terminal; choose an editor with its own window",
+            ));
+        }
         let mut child = Command::new(&self.program)
             .args(args)
             .stdin(Stdio::null())

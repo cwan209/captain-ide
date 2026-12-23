@@ -85,11 +85,10 @@ export interface Run {
   conclusion: string | undefined;
 }
 
-/** The re-test of `head` started at `since` or later. */
-export function findRun(json: unknown, head: string, since: Date): Run | undefined {
+/** The re-test started with this label (the run's title carries it). */
+export function findRun(json: unknown, label: string): Run | undefined {
   const run = list(field(json, 'workflow_runs')).find(
-    (r) =>
-      field(r, 'display_title') === `Re-test ${head}` && new Date(text(r, 'created_at')) >= since,
+    (r) => field(r, 'display_title') === `Re-test ${label}`,
   );
   if (run === undefined) return undefined;
   const done = field(run, 'status') === 'completed';

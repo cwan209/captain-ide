@@ -16,15 +16,28 @@ const ASKS: &str = "One of the person's own files: they decide.";
 
 /// The refusal for `payload`, a question to the person when it changes one of `ask` (files or
 /// folders of theirs), or `None` to leave the call to Claude's own rules.
+/// `tmp` is the run's own temporary directory; what lies beside it is other runs'.
 #[must_use]
-pub fn output(payload: &Value, home: &str, own: &str, ask: &[String]) -> Option<String> {
+pub fn output(
+    payload: &Value,
+    home: &str,
+    own: &str,
+    tmp: Option<&str>,
+    ask: &[String],
+) -> Option<String> {
     let input = payload.get("tool_input")?;
     let path = input
         .get("file_path")
         .or_else(|| input.get("notebook_path"))
         .and_then(Value::as_str)?;
     let (home, own) = (Path::new(home), Path::new(own));
-    let target = resolved(&own.join(path)).filter(|p| allowed(p, home, own));
+    let target = resolved(&own.join(path)).filter(|p| {
+        allowed(p, home, own)
+            && tmp
+                .map(Path::new)
+                .and_then(|t| Some((t.parent()?, t)))
+                .is_none_or(|(all, mine)| allowed(p, all, mine))
+    });
     let (decision, reason) = match target {
         None => ("deny", REFUSED),
         Some(p) if ask.iter().any(|a| is_or_is_in(&p, Path::new(a))) => ("ask", ASKS),
@@ -130,12 +143,16 @@ mod tests {
         link(&home.join("tokens.json"), "t");
         link(&home.join("not-yet"), "n");
         link(&home.join("worktrees/b"), "b");
+        let tmp = dir.path().join("tmp");
+        std::fs::create_dir_all(tmp.join("mine")).unwrap();
+        link(&tmp.join("other"), "o");
         let refused = |key: &str, p: &str| {
             let payload = json!({"tool_input": {key: p}});
             output(
                 &payload,
                 &home.to_string_lossy(),
                 &own.to_string_lossy(),
+                Some(&tmp.join("mine").to_string_lossy()),
                 &[],
             )
             .is_some()
@@ -165,6 +182,14 @@ mod tests {
             assert!(!refused("file_path", p), "{p}");
         }
         assert!(!refused("file_path", &under("worktrees/a/src/a.rs")));
+        for (p, no) in [("mine/s/x", false), ("other/x", true), ("x", true)] {
+            assert_eq!(
+                refused("file_path", &tmp.join(p).to_string_lossy()),
+                no,
+                "{p}"
+            );
+        }
+        assert!(refused("file_path", "o/x"));
         let elsewhere = dir.path().join("notes.md");
         assert!(!refused("file_path", &elsewhere.to_string_lossy()));
     }
@@ -184,7 +209,7 @@ mod tests {
         let says = |p: &Path| {
             let payload = json!({"tool_input": {"file_path": p}});
             let home = at("captain").display().to_string();
-            output(&payload, &home, &own.display().to_string(), &ask).map(|o| {
+            output(&payload, &home, &own.display().to_string(), None, &ask).map(|o| {
                 let v: Value = serde_json::from_str(&o).unwrap();
                 v["hookSpecificOutput"]["permissionDecision"]
                     .as_str()

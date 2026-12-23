@@ -142,13 +142,16 @@ impl Runs {
                 .and_then(|t| self.store.query(|c| c.task_get(t)).ok())
                 .map(|g| g.task.task);
             // Nor does a finished task's agent start again: a session that was answering about it
-            // resumes with the person's next message.
+            // resumes with the person's next message, or now if it was cut off.
             if task.as_ref().is_some_and(|t| {
                 t.archived_at.is_some()
                     || matches!(t.intent, TaskIntent::Done | TaskIntent::Cancelled)
             }) {
                 self.hand_back(&run.id, self.left_unread(&run, false).await);
                 self.passed_on(&run.id);
+                if let Some(t) = &task {
+                    self.finish_answer(&item, t);
+                }
                 continue;
             }
             // A verifier's panel (who answered, what the worktree looked like) is the verify domain's: it
@@ -187,7 +190,7 @@ impl Runs {
             let on_card = task.as_ref().is_some_and(|t| {
                 stuck
                     .iter()
-                    .any(|a| carried_over(&a.body, t.intent, &run.id, &run.id).is_some())
+                    .any(|a| carried_over(a, t.intent, &run.id, &run.id).is_some())
             });
             // An idle worker with a message waiting needs no other word to go on.
             let idle = lossless
@@ -273,12 +276,12 @@ impl Runs {
                     // Its task still waits on the person for what the worker stopped at: one card,
                     // the newest, where older daemons left one more at every restart.
                     if let Some(t) = task.as_ref().filter(|_| next.state != RunState::Exited)
-                        && let Some(body) = stuck
+                        && let Some((reason, body)) = stuck
                             .iter()
                             .rev()
-                            .find_map(|a| carried_over(&a.body, t.intent, &run.id, &next.id))
+                            .find_map(|a| carried_over(a, t.intent, &run.id, &next.id))
                     {
-                        self.ask(&next.id, Some(t.id.clone()), AskKind::Stuck, body, None);
+                        self.card(&next, AskKind::Stuck, reason, body, Vec::new());
                     }
                     // The note from the restart before, about the run now resumed again (#677).
                     self.close_resume_notes(&run, "a later restart resumed it again");

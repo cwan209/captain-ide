@@ -74,3 +74,22 @@ async fn work_stays_here_while_the_git_settings_cannot_be_used() {
     std::fs::write(&config, "{}").unwrap();
     try_again(&s, || s.ws.join("a.txt").exists()).await;
 }
+
+/// Exploratory C14 (12/23): the card was closed, and the daemon stopped before it began.
+#[tokio::test]
+async fn an_answer_the_last_daemon_did_not_get_to_is_carried_out_by_the_next() {
+    let s = Setup::new();
+    let t = s.work("a", "a.txt", "a\n").await;
+    std::fs::write(s.ws.join("README.md"), "mine\n").unwrap();
+    s.pass(&t).await;
+    assert!(s.ship.unheard().unwrap().done.is_empty());
+    let p = AnswerParams {
+        id: open(&s).pop().unwrap().id,
+        text: RETRY.into(),
+    };
+    s.st.command_as("user", |c, ctx| c.ask_answer(ctx, &p))
+        .unwrap();
+
+    assert_eq!(s.next_daemon().unheard().unwrap().done, vec![t.id]);
+    assert!(s.next_daemon().unheard().unwrap().done.is_empty());
+}

@@ -682,6 +682,7 @@ mod tests {
         wh.on_turn_ended(&worker, "done, committed").await.unwrap();
         let asks = open_asks(&h, &a);
         assert_eq!(asks[0].kind, AskKind::Stuck);
+        assert!(asks[0].is_for(captain_protocol::AskReason::WorkerQuiet));
         assert!(asks[0].body.contains("ended its turn twice"));
         wh.on_turn_ended(&worker, "x").await.unwrap();
         assert_eq!(open_asks(&h, &a).len(), 1, "once per run");

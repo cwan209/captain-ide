@@ -39,6 +39,12 @@ pub enum AskReason {
     NotDelivered,
     /// Files on disk belong to no task or run.
     OrphanFiles,
+    /// A check Captain starts or finishes on its own failed, and nobody checks the task.
+    NotChecked,
+    /// A worker set its own task blocked.
+    WorkerBlocked,
+    /// A worker ended its turn twice without handing its task over.
+    WorkerQuiet,
     /// The PR of a finished task is in trouble and its agent did not get it out.
     PrNeedsYou,
 }
@@ -62,6 +68,9 @@ impl AskReason {
             Self::BlockedInTerminal => "blocked_in_terminal",
             Self::NotDelivered => "not_delivered",
             Self::OrphanFiles => "orphan_files",
+            Self::NotChecked => "not_checked",
+            Self::WorkerBlocked => "worker_blocked",
+            Self::WorkerQuiet => "worker_quiet",
             Self::PrNeedsYou => "pr_needs_you",
         }
     }
@@ -89,6 +98,9 @@ mod tests {
             AskReason::BlockedInTerminal,
             AskReason::NotDelivered,
             AskReason::OrphanFiles,
+            AskReason::NotChecked,
+            AskReason::WorkerBlocked,
+            AskReason::WorkerQuiet,
             AskReason::PrNeedsYou,
         ] {
             assert_eq!(serde_json::to_value(r).unwrap(), r.as_str());

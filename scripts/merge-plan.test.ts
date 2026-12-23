@@ -90,24 +90,20 @@ it('shows a commit by its first line', () => {
   ]);
 });
 
-it("finds this re-test, not an older one or another PR's", () => {
-  const run = (id: string, head: string, created_at: string) => ({
-    display_title: `Re-test ${head}`,
-    created_at,
-    status: 'queued',
-    conclusion: null,
-    html_url: id,
+it('finds this re-test by its label', () => {
+  const run = (label: string, status: string, conclusion: string | null) => ({
+    display_title: `Re-test ${label}`,
+    status,
+    conclusion,
+    html_url: label,
   });
   const runs = {
     workflow_runs: [
-      run('3', 'b'.repeat(40), '2026-12-23T10:02:00Z'),
-      run('2', HEAD, '2026-12-23T10:01:00Z'),
-      run('1', HEAD, '2026-12-23T08:00:00Z'),
+      run('#1 at 10:02', 'queued', null),
+      run('#1 #2 at 10:01', 'completed', 'failure'),
     ],
   };
-  expect(findRun(runs, HEAD, new Date('2026-12-23T10:00:00Z'))).toEqual({
-    url: '2',
-    conclusion: undefined,
-  });
-  expect(findRun(runs, HEAD, new Date('2026-12-23T10:01:30Z'))).toBeUndefined();
+  expect(findRun(runs, '#1 at 10:02')).toEqual({ url: '#1 at 10:02', conclusion: undefined });
+  expect(findRun(runs, '#1 #2 at 10:01')?.conclusion).toBe('failure');
+  expect(findRun(runs, '#1 at 09:00')).toBeUndefined();
 });
