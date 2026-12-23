@@ -209,7 +209,7 @@ fn the_edge_drags_and_a_smaller_window_keeps_both_usable(cx: &mut TestAppContext
     app.window(cx, |w, cx| w.pointer_down(edge, MouseButton::Left, cx));
     for by in [20., 80., 150.] {
         app.window(cx, |w, cx| {
-            w.pointer_move(edge - point(px(by), px(0.)), left, cx)
+            w.pointer_move(edge - point(px(by), px(0.)), left, cx);
         });
     }
     let end = edge - point(px(150.), px(0.));
