@@ -21,6 +21,7 @@ use super::git::{RepoOf, Worktrees};
 use super::limits::Limiter;
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
+use crate::domains::heard::Heard;
 use crate::events::Committed;
 use crate::run_control::short_id;
 use crate::runtime::Runtime;
@@ -35,6 +36,7 @@ pub struct Tasks {
     sub: Mutex<Option<Subscription>>,
     asked: new_tree::Asked,
     untold: reworded::Untold,
+    reworded: Heard,
 }
 
 #[derive(Debug, Deserialize)]
@@ -83,6 +85,7 @@ impl Tasks {
         worktrees: Arc<Worktrees>,
         limits: Arc<Limiter>,
     ) -> Arc<Self> {
+        let reworded = Heard::named(&rt.config.home, "reworded-heard.json");
         Arc::new(Self {
             rt,
             store,
@@ -91,6 +94,7 @@ impl Tasks {
             sub: Mutex::new(None),
             asked: new_tree::Asked::default(),
             untold: reworded::Untold::default(),
+            reworded,
         })
     }
 
@@ -425,6 +429,9 @@ impl Domain for Tasks {
         let me = Arc::clone(&self);
         let sub = self.rt.bus.on(move |b: &Committed| me.on_committed(b));
         *self.sub.lock().unwrap_or_else(PoisonError::into_inner) = Some(sub);
+        if let Err(e) = self.catch_up_reworded() {
+            tracing::warn!(error = %e, "could not look for changed tasks nobody was told of");
+        }
         Box::pin(async { Ok(()) })
     }
 
