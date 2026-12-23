@@ -3,14 +3,16 @@
 //! `captain_client::TermEvent`s on a channel, so the pane does not care which.
 
 use std::io::Read;
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use super::holder::{self, Cmd};
 use std::thread;
+use std::time::Duration;
 
 use captain_client::{ClientOptions, TermEvent, TerminalConnection};
-use captain_mux::pty::{Env, Pty, PtySpec};
+use captain_mux::pty::{Env, ExitWatch, Pty, PtySpec};
 
 /// How far the daemon may run ahead of what the pane has parsed (protocol 1.26.0 credit). A
 /// flooding pane parses ~10 MB/s, so this is ~25 ms of work; past it the daemon drops output and
@@ -91,10 +93,41 @@ impl Source {
         cols: u16,
         rows: u16,
     ) -> Result<(Self, Receiver<TermEvent>), String> {
+        Self::local_in(argv, None, Vec::new(), false, (cols, rows))
+    }
+
+    /// The person's own shell (`argv`) in `dir`, on a pty nothing but this app holds.
+    pub fn shell(
+        argv: &[String],
+        dir: Option<PathBuf>,
+        cols: u16,
+        rows: u16,
+    ) -> Result<(Self, Receiver<TermEvent>), String> {
+        let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
+        let mut env = vec![("COLORTERM".into(), "truecolor".into())];
+        // An app started from the Dock has no locale, and zsh then shows Chinese as `<e4><b8>`.
+        if !["LC_ALL", "LC_CTYPE", "LANG"].into_iter().any(set) {
+            env.push(("LANG".into(), "en_US.UTF-8".into()));
+        }
+        // A folder that is gone must not cost the person their terminal.
+        let dir = dir.filter(|d| d.is_dir());
+        Self::local_in(argv, dir, env, true, (cols, rows))
+    }
+
+    /// `ends_with_program`: over when `argv` exits, though a job it left behind still holds the
+    /// pty. Otherwise it is over when the last of them is gone.
+    fn local_in(
+        argv: &[String],
+        cwd: Option<PathBuf>,
+        mut env: Vec<(String, String)>,
+        ends_with_program: bool,
+        (cols, rows): (u16, u16),
+    ) -> Result<(Self, Receiver<TermEvent>), String> {
+        env.push(("TERM".into(), "xterm-256color".into()));
         let spec = PtySpec {
             argv: argv.to_vec(),
-            cwd: None,
-            env: Env::Inherit(vec![("TERM".into(), "xterm-256color".into())]),
+            cwd,
+            env: Env::Inherit(env),
             cols,
             rows,
         };
@@ -103,9 +136,14 @@ impl Source {
         let pty = Arc::new(Mutex::new(pty));
         let (tx, rx) = mpsc::channel();
         let waiter = Arc::clone(&pty);
+        let watch = ends_with_program.then(|| {
+            pty.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .exit_watch()
+        });
         thread::Builder::new()
             .name("local-pty".into())
-            .spawn(move || pump_local(reader, &tx, &waiter))
+            .spawn(move || pump_local(reader, &tx, &waiter, watch))
             .map_err(|e| e.to_string())?;
         Ok((Self::Local { pty }, rx))
     }
@@ -229,11 +267,45 @@ const fn libc_sighup() -> i32 {
     1
 }
 
-fn pump_local(mut reader: Box<dyn Read + Send>, tx: &Sender<TermEvent>, pty: &Mutex<Pty>) {
+/// How long the program's last words may take to arrive after it exited.
+const LAST_WORDS: Duration = Duration::from_millis(300);
+
+fn pump_local(
+    reader: Box<dyn Read + Send>,
+    tx: &Sender<TermEvent>,
+    pty: &Mutex<Pty>,
+    watch: Option<ExitWatch>,
+) {
+    if let Some(watch) = watch {
+        let (done, read_all) = mpsc::channel::<()>();
+        let out = tx.clone();
+        let reading = thread::Builder::new()
+            .name("local-pty-read".into())
+            .spawn(move || {
+                forward_output(reader, &out);
+                drop(done);
+            });
+        if reading.is_ok() {
+            let _ = watch.wait();
+            // Nothing is ever sent: this ends when the reader does, or in time.
+            let _ = read_all.recv_timeout(LAST_WORDS);
+        }
+    } else {
+        forward_output(reader, tx);
+    }
+    let exit = pty.lock().unwrap_or_else(PoisonError::into_inner).wait();
+    let _ = tx.send(TermEvent::Ended {
+        state: "exited".into(),
+        exit_code: exit.ok().and_then(|e| e.code).map(i64::from),
+    });
+}
+
+/// Until nothing holds the pty any more, or nobody listens.
+fn forward_output(mut reader: Box<dyn Read + Send>, tx: &Sender<TermEvent>) {
     let mut buf = vec![0u8; 64 * 1024];
     loop {
         match reader.read(&mut buf) {
-            Ok(0) | Err(_) => break,
+            Ok(0) | Err(_) => return,
             Ok(n) => {
                 if tx.send(TermEvent::Output(buf[..n].to_vec())).is_err() {
                     return;
@@ -241,9 +313,51 @@ fn pump_local(mut reader: Box<dyn Read + Send>, tx: &Sender<TermEvent>, pty: &Mu
             }
         }
     }
-    let exit = pty.lock().unwrap_or_else(PoisonError::into_inner).wait();
-    let _ = tx.send(TermEvent::Ended {
-        state: "exited".into(),
-        exit_code: exit.ok().and_then(|e| e.code).map(i64::from),
-    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(script: &str, dir: Option<PathBuf>) -> String {
+        let argv = ["/bin/sh", "-c", script].map(str::to_owned);
+        let (_source, rx) = Source::shell(&argv, dir, 200, 24).unwrap();
+        let mut out = Vec::new();
+        while let Ok(ev) = rx.recv_timeout(Duration::from_secs(20)) {
+            match ev {
+                TermEvent::Output(b) => out.extend(b),
+                TermEvent::Ended { exit_code, .. } => {
+                    assert_eq!(exit_code, Some(0));
+                    return String::from_utf8_lossy(&out).into_owned();
+                }
+                _ => {}
+            }
+        }
+        panic!("the shell did not end");
+    }
+
+    #[test]
+    fn a_shell_starts_in_its_folder_with_a_locale_and_colours() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().canonicalize().unwrap();
+        let script =
+            r#"pwd -P; echo "$TERM $COLORTERM"; [ -n "$LC_ALL$LC_CTYPE$LANG" ] && echo has-locale"#;
+        let out = run(script, Some(at.clone()));
+        assert!(out.contains(&*at.to_string_lossy()), "{out}");
+        assert!(out.contains("xterm-256color truecolor"), "{out}");
+        assert!(out.contains("has-locale"), "{out}");
+    }
+
+    /// `exit` with a server still running in the background left the pane open (Linux, 12/23).
+    #[test]
+    fn it_ends_with_the_shell_not_with_a_job_left_behind() {
+        let started = std::time::Instant::now();
+        assert!(run("sleep 12 & echo bye; exit 0", None).contains("bye"));
+        assert!(started.elapsed() < Duration::from_secs(8));
+    }
+
+    #[test]
+    fn a_folder_that_is_gone_does_not_stop_the_shell() {
+        assert!(run("echo up", Some("/no/such/folder".into())).contains("up"));
+    }
 }
