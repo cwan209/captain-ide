@@ -1,8 +1,11 @@
 //! #663: a plan approved with open comments gives them to its agents, not to Captain as well.
 
+use std::sync::Arc;
+
 use captain_core::RunRole;
 use serde_json::json;
 
+use super::CommentRouting;
 use crate::domain::CallOptions;
 use crate::testkit::{Harness, RunCall, settle};
 
@@ -132,4 +135,41 @@ async fn approving_settles_the_findings_the_person_said_nothing_about() {
         brief.contains("do fix this") && !brief.contains("too coarse"),
         "{brief}"
     );
+}
+
+/// Exploratory C15 (12/23): the comment was stored, and Captain restarted before it was told.
+#[tokio::test]
+async fn a_comment_the_last_daemon_did_not_send_is_the_next_ones() {
+    let h = Harness::new(true).await;
+    let captain = h.agent(RunRole::Captain, None);
+    let made = h
+        .call_as(
+            &captain,
+            "task.create",
+            json!({"title": "plan", "brief": "b", "acceptance": "a"}),
+            CallOptions::default(),
+        )
+        .await
+        .unwrap();
+    let id = made["task"]["id"].as_str().unwrap();
+    std::fs::create_dir_all(&h.rt.config.home).unwrap();
+    let say = async |body: &str| {
+        let params = json!({"taskId": id, "field": "brief", "quote": "b", "body": body});
+        h.ok("comment.add", params).await;
+        settle().await;
+    };
+    // What the next daemon would find.
+    let missed = || {
+        let (rt, st) = (Arc::clone(&h.rt), Arc::clone(&h.store));
+        let next = CommentRouting::new(rt, st, Arc::clone(&h.domains.asks));
+        next.unheard().unwrap().len()
+    };
+    say("told").await;
+    h.domains.comments.flush().await;
+    assert_eq!(missed(), 0);
+
+    say("not told").await;
+    assert_eq!(missed(), 1);
+    h.domains.comments.flush().await;
+    assert_eq!(missed(), 0);
 }

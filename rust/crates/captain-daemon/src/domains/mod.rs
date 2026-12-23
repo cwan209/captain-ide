@@ -11,6 +11,7 @@ pub mod connectors;
 pub mod disk;
 pub mod events;
 pub mod git;
+pub mod heard;
 pub mod limits;
 pub mod new_repo;
 pub mod nullable;
