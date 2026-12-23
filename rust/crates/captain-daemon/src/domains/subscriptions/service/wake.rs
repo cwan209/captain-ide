@@ -13,6 +13,13 @@ use crate::domains::git::ship::outgrown::hears_later;
 use crate::run_control::{Resume, StartRunRequest, short_id};
 use crate::runtime::Phase;
 
+/// Comes once per PR and may be what a tree waits for: not held back like comments and checks. A
+/// leader told of one merge heard of the next, which it waited for, 5 minutes later (real Claude,
+/// 12/23).
+fn settles(o: &Observed) -> bool {
+    matches!(o.change.kind.as_str(), "pr.merged" | "pr.closed")
+}
+
 impl Subscriptions {
     pub(super) fn runs_of(&self, task_id: &str, live: bool) -> Result<Vec<Run>, CaptainError> {
         let p = RunListParams {
@@ -78,7 +85,7 @@ impl Subscriptions {
                     o.detail_hint(),
                     todo(&o.change.kind)
                 ),
-                false,
+                settles(o),
             );
             if let Some(task_id) = &sub.task_id {
                 let key = format!("{task_id}|{}|{}", o.item_key, o.change.observation_key);
@@ -122,7 +129,7 @@ impl Subscriptions {
                     short_id(sub.task_id.as_deref().unwrap_or_default()),
                     o.detail_hint()
                 ),
-                false,
+                settles(o),
             );
             return Ok(vec![format!("wake_leader:{}", leader.id)]);
         }
@@ -161,7 +168,7 @@ impl Subscriptions {
                 short_id(&h.id)
             ),
         };
-        self.tell(&leader.id, &format!("{}{note}", o.line()), false);
+        self.tell(&leader.id, &format!("{}{note}", o.line()), settles(o));
         Ok(vec![format!("wake_leader:{}", leader.id)])
     }
 
