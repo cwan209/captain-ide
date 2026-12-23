@@ -267,7 +267,7 @@ impl Core {
                 "asks": result.asks,
                 "eventsPurged": result.events_purged,
             }));
-            // Money spent stays spent (#255): the rollups (SESSION_COSTS) read it from here.
+            // Money spent stays spent (#255): the rollups (session_costs) read it from here.
             if !retired_costs.is_empty() {
                 tombstone.insert("costTaskId".into(), json!(root.parent_id));
                 tombstone.insert("retiredCosts".into(), serde_json::Value::Array(retired_costs));

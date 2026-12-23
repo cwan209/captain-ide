@@ -316,6 +316,12 @@ pub(crate) fn resolve_id(conn: &Connection, kind: IdKind, r: &str) -> Result<Str
     if !is_id_ref(r) {
         return Err(bad_ref(kind, r));
     }
+    // Nearly every id comes whole, and by its key it is found at once. The search below reads every
+    // id there is: with a year of runs (20,000) that kept an idle daemon at 20 % of a core.
+    let whole = format!("SELECT id FROM {table} WHERE id = ?1");
+    if let Some(id) = pluck_strings(conn, &whole, &[&r])?.pop() {
+        return Ok(id);
+    }
     // Hex only (checked above), so LIKE needs no escaping.
     let ids = pluck_strings(
         conn,

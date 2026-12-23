@@ -8,9 +8,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::derive::{DeriveInput, RunBrief, derive_nodes};
-use super::rows::{all_deps, all_tasks, children_of, load_task};
+use super::rows::{children_of, deps_in, load_task, tasks_in};
+use super::scope::Scope;
 use crate::domains::comments;
-use crate::domains::runs::SESSION_COSTS;
+use crate::domains::runs::session_costs;
 use crate::error::{OrInternal, not_found, validation};
 use crate::events::{ReadEventsParams, read_events};
 use crate::json::{js_len, js_prefix};
@@ -22,15 +23,19 @@ use crate::sql::{query, resolve_id, sql_to_json};
 use crate::tx::Event;
 use crate::{Core, Result};
 
-fn derive_input(conn: &Connection) -> Result<DeriveInput> {
+fn derive_input(conn: &Connection, scope: &Scope) -> Result<DeriveInput> {
+    let part = scope.params();
     let mut current_run = HashMap::new();
     for (task, id, state, role) in query(
         conn,
-        "SELECT r.task_id, r.id, r.state, r.role FROM runs r
-         WHERE r.task_id IS NOT NULL AND r.role <> 'verifier' AND r.trial_id IS NULL
-           AND r.id = (SELECT max(id) FROM runs x
-                       WHERE x.task_id = r.task_id AND x.role <> 'verifier' AND x.trial_id IS NULL)",
-        &[],
+        &format!(
+            "SELECT r.task_id, r.id, r.state, r.role FROM runs r
+             WHERE r.task_id IS NOT NULL AND r.role <> 'verifier' AND r.trial_id IS NULL{}
+               AND r.id = (SELECT max(id) FROM runs x
+                           WHERE x.task_id = r.task_id AND x.role <> 'verifier' AND x.trial_id IS NULL)",
+            scope.and("r.task_id")
+        ),
+        &part,
         |r| {
             Ok((
                 r.get::<_, String>(0).or_internal()?,
@@ -46,21 +51,26 @@ fn derive_input(conn: &Connection) -> Result<DeriveInput> {
     }
     let user_asks: HashMap<String, i64> = query(
         conn,
-        "SELECT task_id, count(*) AS n FROM asks
-         WHERE state = 'open' AND route_to = 'user' AND task_id IS NOT NULL GROUP BY task_id",
-        &[],
+        &format!(
+            "SELECT task_id, count(*) AS n FROM asks
+             WHERE state = 'open' AND route_to = 'user' AND task_id IS NOT NULL{} GROUP BY task_id",
+            scope.and("task_id")
+        ),
+        &part,
         |r| Ok((r.get(0).or_internal()?, r.get(1).or_internal()?)),
     )?
     .into_iter()
     .collect();
+    let costs = session_costs(&scope.and_sessions());
     let mut run_cost = HashMap::new();
     for (task, usd, est) in query(
         conn,
         &format!(
-            "SELECT task_id, sum(usd) AS usd, max(est) AS est FROM ({SESSION_COSTS})
-             WHERE task_id IS NOT NULL GROUP BY task_id"
+            "SELECT task_id, sum(usd) AS usd, max(est) AS est FROM ({costs})
+             WHERE task_id IS NOT NULL{} GROUP BY task_id",
+            scope.and("task_id")
         ),
-        &[],
+        &part,
         |r| {
             Ok((
                 r.get::<_, String>(0).or_internal()?,
@@ -74,23 +84,27 @@ fn derive_input(conn: &Connection) -> Result<DeriveInput> {
         }
     }
     Ok(DeriveInput {
-        tasks: all_tasks(conn)?,
-        deps: all_deps(conn)?,
+        tasks: tasks_in(conn, scope)?,
+        deps: deps_in(conn, scope)?,
         current_run,
         user_asks,
         run_cost,
-        verdicts: newest_verdicts(conn)?,
+        verdicts: newest_verdicts(conn, scope)?,
     })
 }
 
 /// The newest verdict per task (a cross-verify panel's last word, when verifiers disagree).
-fn newest_verdicts(conn: &Connection) -> Result<HashMap<String, VerdictBrief>> {
+fn newest_verdicts(conn: &Connection, scope: &Scope) -> Result<HashMap<String, VerdictBrief>> {
     let mut out = HashMap::new();
     // Oldest first, so the newest write per task wins.
     for (task, v) in query(
         conn,
-        "SELECT task_id, stage, result, passed, total, created_at FROM verdicts ORDER BY created_at, id",
-        &[],
+        &format!(
+            "SELECT task_id, stage, result, passed, total, created_at FROM verdicts
+             WHERE 1{} ORDER BY created_at, id",
+            scope.and("task_id")
+        ),
+        &scope.params(),
         |r| {
             let stage: String = r.get(1).or_internal()?;
             let result: String = r.get(2).or_internal()?;
@@ -198,15 +212,35 @@ const PARENT_BRIEF_MAX: usize = 1500;
 impl Core {
     /// Every task with its derived fields, by id.
     pub fn task_nodes(&self) -> Result<TaskNodes> {
-        let now = written(&self.conn)?;
-        if let Some((at, nodes)) = &*self.nodes.0.borrow()
-            && *at == now
-        {
-            return Ok(Arc::clone(nodes));
+        if let Some(nodes) = self.derived()? {
+            return Ok(nodes);
         }
-        let nodes = Arc::new(derive_nodes(&derive_input(&self.conn)?));
+        let now = written(&self.conn)?;
+        let nodes = Arc::new(derive_nodes(&derive_input(&self.conn, &Scope::ALL)?));
         *self.nodes.0.borrow_mut() = Some((now, Arc::clone(&nodes)));
         Ok(nodes)
+    }
+
+    /// The forest, if nothing was written since it was derived.
+    fn derived(&self) -> Result<Option<TaskNodes>> {
+        let now = written(&self.conn)?;
+        let kept = self.nodes.0.borrow();
+        Ok(kept
+            .as_ref()
+            .filter(|(at, _)| *at == now)
+            .map(|(_, nodes)| Arc::clone(nodes)))
+    }
+
+    /// At least the tasks in `scope`: just those when the forest would have to be derived anew,
+    /// which is after every write.
+    fn nodes_in(&self, scope: &Scope) -> Result<TaskNodes> {
+        if scope.is_all() {
+            return self.task_nodes();
+        }
+        match self.derived()? {
+            Some(nodes) => Ok(nodes),
+            None => Ok(Arc::new(derive_nodes(&derive_input(&self.conn, scope)?))),
+        }
     }
 
     /// Whether an approved subtask of `task_id` is still to be done: the task can't be finished, or
@@ -224,20 +258,21 @@ impl Core {
         super::depth_of(&self.conn, &resolve_id(&self.conn, IdKind::Task, r)?)
     }
 
-    /// The task as it is stored. [`Core::task_get`] works out every task's state to give one its
-    /// own (once per write): read this where that state is not needed.
+    /// The task as it is stored. [`Core::task_get`] works out the state of everything around it to
+    /// give it its own: read this where that state is not needed.
     pub fn task_row(&self, r: &str) -> Result<Task> {
         load_task(&self.conn, &resolve_id(&self.conn, IdKind::Task, r)?)
     }
 
     pub fn task_get(&self, r: &str) -> Result<TaskGet> {
         let id = resolve_id(&self.conn, IdKind::Task, r)?;
+        let scope = Scope::of(&self.conn, &id)?;
         let task = self
-            .task_nodes()?
+            .nodes_in(&scope)?
             .get(&id)
             .cloned()
             .ok_or_else(|| not_found(format!("no task {id}")))?;
-        let deps = all_deps(&self.conn)?;
+        let deps = deps_in(&self.conn, &scope)?;
         Ok(TaskGet {
             blockers: deps
                 .iter()
@@ -258,8 +293,18 @@ impl Core {
     /// Deps are those among the nodes.
     #[allow(clippy::items_after_statements)]
     pub fn task_tree(&self, p: &TaskTreeParams) -> Result<TaskTree> {
-        let all = self.task_nodes()?;
         let include_archived = p.include_archived == Some(true);
+        let root = p
+            .root_id
+            .as_ref()
+            .map(|r| resolve_id(&self.conn, IdKind::Task, r))
+            .transpose()?;
+        let scope = match &root {
+            Some(id) => Scope::of(&self.conn, id)?,
+            None if include_archived => Scope::ALL,
+            None => Scope::live(&self.conn)?,
+        };
+        let all = self.nodes_in(&scope)?;
         let mut kids: HashMap<Option<&str>, Vec<&TaskNode>> = HashMap::new();
         for n in all.values() {
             kids.entry(n.task.parent_id.as_deref()).or_default().push(n);
@@ -287,7 +332,7 @@ impl Core {
                 walk(c, depth + 1, max, kids, include_archived, out);
             }
         }
-        match &p.root_id {
+        match &root {
             None => {
                 for top in kids.get(&None).into_iter().flatten() {
                     walk(
@@ -300,11 +345,10 @@ impl Core {
                     );
                 }
             }
-            Some(r) => {
-                let id = resolve_id(&self.conn, IdKind::Task, r)?;
+            Some(id) => {
                 let root = all
-                    .get(&id)
-                    .ok_or_else(|| not_found(format!("no task {r}")))?;
+                    .get(id)
+                    .ok_or_else(|| not_found(format!("no task {id}")))?;
                 // Asking for an archived root by id is an explicit request to see it.
                 out.push(root.clone());
                 let max = p.depth.unwrap_or(i64::MAX);
@@ -316,7 +360,7 @@ impl Core {
             }
         }
         let ids: std::collections::HashSet<&str> = out.iter().map(|n| n.task.id.as_str()).collect();
-        let deps = all_deps(&self.conn)?
+        let deps = deps_in(&self.conn, &scope)?
             .into_iter()
             .filter(|d| ids.contains(d.blocker_id.as_str()) && ids.contains(d.blocked_id.as_str()))
             .collect();
@@ -328,9 +372,11 @@ impl Core {
     #[allow(clippy::too_many_lines)]
     pub fn task_brief(&self, r: &str) -> Result<BriefResult> {
         let conn = &self.conn;
-        let all = self.task_nodes()?;
+        let id = resolve_id(conn, IdKind::Task, r)?;
+        let scope = Scope::of(conn, &id)?;
+        let all = self.nodes_in(&scope)?;
         let task = all
-            .get(&resolve_id(conn, IdKind::Task, r)?)
+            .get(&id)
             .ok_or_else(|| not_found(format!("no task {r}")))?;
         let bullet =
             |n: &TaskNode| format!("- {} ({}, {})", n.task.title, n.task.id, n.display_state);
@@ -382,7 +428,7 @@ impl Core {
             out.push("## Pull request\n\nThis subtask goes out as its own draft PR, which Captain opens when it passes its check. Its branch holds only this subtask’s work, on top of the subtask it waits for: do not merge other `captain/` branches into it unless you are told to. If you are asked to open the PR yourself, `capi task pr` works for this subtask.".to_owned());
         }
 
-        let deps = all_deps(conn)?;
+        let deps = deps_in(conn, &scope)?;
         let blockers: Vec<String> = deps
             .iter()
             .filter(|d| d.blocked_id == task.task.id)

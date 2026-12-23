@@ -4,6 +4,7 @@ mod commands;
 pub mod derive;
 mod queries;
 mod rows;
+mod scope;
 
 pub use commands::{
     AddDepParams, AddDepResult, ApproveParams, ApproveResult, ArchiveResult, DeleteParams,
