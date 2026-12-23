@@ -113,15 +113,14 @@ impl FinishedTasks {
         })?;
         for id in ids {
             let open = self.store.query(|c| {
-                c.ask_list(&AskListParams {
+                c.ask_all(&AskListParams {
                     task_id: Some(id.clone()),
                     state: Some(AskState::Open),
-                    limit: Some(200),
                     ..AskListParams::default()
                 })
             })?;
             let own = id == task_id;
-            for ask in open.items.into_iter().filter(|a| closes_with_task(a, own)) {
+            for ask in open.into_iter().filter(|a| closes_with_task(a, own)) {
                 let p = DismissParams {
                     id: ask.id.clone(),
                     reason: Some("its task is finished".into()),

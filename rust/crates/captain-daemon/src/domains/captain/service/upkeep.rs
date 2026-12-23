@@ -226,17 +226,13 @@ impl Captain {
     fn expire_asks(&self) -> Result<(), CaptainError> {
         let ttl = self.opts.ask_ttl_ms;
         let now = self.rt.clock.now_ms();
-        let open = self
-            .store
-            .query(|c| {
-                c.ask_list(&AskListParams {
-                    state: Some(AskState::Open),
-                    route_to: Some("user".to_owned()),
-                    limit: Some(500),
-                    ..AskListParams::default()
-                })
-            })?
-            .items;
+        let open = self.store.query(|c| {
+            c.ask_all(&AskListParams {
+                state: Some(AskState::Open),
+                route_to: Some("user".to_owned()),
+                ..AskListParams::default()
+            })
+        })?;
         for a in open {
             if a.author != "captain" || a.kind != AskKind::Question {
                 continue;

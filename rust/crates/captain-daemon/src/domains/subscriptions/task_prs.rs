@@ -426,14 +426,11 @@ pub fn task_prs(
     unread: &dyn Fn(&str) -> Option<String>,
 ) -> Result<TaskPrs, CaptainError> {
     let id = core.task_get(id)?.task.task.id;
-    let asks = core
-        .ask_list(&AskListParams {
-            state: Some(AskState::Open),
-            route_to: Some("user".into()),
-            limit: Some(500),
-            ..AskListParams::default()
-        })?
-        .items;
+    let asks = core.ask_all(&AskListParams {
+        state: Some(AskState::Open),
+        route_to: Some("user".into()),
+        ..AskListParams::default()
+    })?;
     let tree: HashSet<String> = core
         .task_tree(&captain_core::TaskTreeParams {
             root_id: Some(id.clone()),

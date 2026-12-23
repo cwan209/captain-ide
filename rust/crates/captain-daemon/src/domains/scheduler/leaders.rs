@@ -245,9 +245,11 @@ impl Leaders {
             .filter(|n| n.task.parent_id.is_none() && n.task.archived_at.is_none())
             .collect();
         roots.sort_by(|a, b| a.task.id.cmp(&b.task.id));
+        self.end_below_top(&nodes).await?;
         for root in roots {
             let below = subtree(&root.task.id);
-            if below.is_empty() {
+            // Finished, its leader ends below like that of any tree.
+            if below.is_empty() && !finished(root.task.intent) {
                 self.end_planning(root).await?;
                 continue;
             }
@@ -466,6 +468,24 @@ impl Leaders {
         };
         self.store
             .command_as("system", |c, ctx| c.task_set_leader(ctx, &p))?;
+        Ok(())
+    }
+
+    /// A tree moved under another task keeps its leader, but is a root no more: nobody ended that
+    /// leader once its task was finished (exploratory test 12/23).
+    async fn end_below_top(&self, nodes: &HashMap<String, TaskNode>) -> Result<(), CaptainError> {
+        for r in self.store.query(Core::runs_active)? {
+            let task = r.run.task_id.as_ref().and_then(|t| nodes.get(t));
+            if let Some(n) = task
+                && n.task.parent_id.is_some()
+                && finished(n.task.intent)
+                && r.run.role == RunRole::Leader
+                && alive(&r.run)
+                && !self.rt.run_control().is_follow_up(&r.run.id)
+            {
+                self.end(&r.run, &n.task.id).await;
+            }
+        }
         Ok(())
     }
 

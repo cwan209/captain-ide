@@ -23,7 +23,7 @@ use super::units::PARENT_NOTE;
 use super::unverified::sets_intent;
 use super::{ShipTrees, auto_pr, pr_url};
 use crate::domains::git::cmd::{git, git_ok};
-use crate::domains::git::land::{by_hand, git_in, has_no_origin, published};
+use crate::domains::git::land::{by_hand, checkout_on, git_in, has_no_origin, published};
 use crate::domains::git::worktrees::branch_of;
 use crate::domains::workspace_config::PullRequestMode;
 
@@ -85,6 +85,7 @@ impl ShipTrees {
         let Some((prev, now)) = moving.split_once(' ').filter(|(_, t)| *t == tip.trim()) else {
             return Ok(false);
         };
+        let repo = &checkout_on(&self.worktrees, repo, base).await;
         let note = published(&self.worktrees, repo, branch, base, prev, now).await;
         self.landed(task, note, now.to_owned(), base, None)?;
         Ok(true)
@@ -183,8 +184,9 @@ impl ShipTrees {
             return Ok(None);
         }
         Ok(Some(format!(
-            "{} push origin {branch}, then open a pull request from {branch}",
-            git_in(repo)
+            "{} push {} {branch}, then open a pull request from {branch}",
+            git_in(repo),
+            self.worktrees.remote_name(repo).await
         )))
     }
 
@@ -212,12 +214,12 @@ impl ShipTrees {
             return Ok(true);
         }
         let asks = self.store.query(|c| {
-            c.ask_list(&AskListParams {
+            c.ask_all(&AskListParams {
                 task_id: Some(task.id.clone()),
                 ..AskListParams::default()
             })
         })?;
-        let mut asks = asks.items.iter();
+        let mut asks = asks.iter();
         Ok(heard || asks.any(|a| a.created_at >= since && a.body.contains(CARD_MARK)))
     }
 

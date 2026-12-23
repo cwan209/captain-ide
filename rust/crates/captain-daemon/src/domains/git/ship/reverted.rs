@@ -67,7 +67,8 @@ impl ShipTrees {
             return Ok(None);
         };
         let opts = self.worktrees.git_options(repo);
-        let range = format!("{merge}..refs/remotes/origin/{base}");
+        let theirs = self.worktrees.remote_ref(repo, base).await;
+        let range = format!("{merge}..{theirs}");
         let args = ["log", "--reverse", "--format=%H%x00%B%x01", &range, "--"];
         let log = Box::pin(git_ok(repo, &args, &opts)).await?;
         let log: Vec<(String, String)> = log

@@ -115,17 +115,13 @@ impl Verify {
     }
 
     fn open_not_checked(&self, task_id: &str) -> Result<Vec<Ask>, CaptainError> {
-        let mut open = self
-            .store
-            .query(|c| {
-                c.ask_list(&AskListParams {
-                    task_id: Some(task_id.to_owned()),
-                    state: Some(AskState::Open),
-                    limit: Some(200),
-                    ..AskListParams::default()
-                })
-            })?
-            .items;
+        let mut open = self.store.query(|c| {
+            c.ask_all(&AskListParams {
+                task_id: Some(task_id.to_owned()),
+                state: Some(AskState::Open),
+                ..AskListParams::default()
+            })
+        })?;
         open.retain(is_ours);
         Ok(open)
     }

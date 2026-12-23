@@ -23,7 +23,9 @@ use super::ShipTrees;
 use super::other_captain;
 use super::retry::RETRY;
 use crate::domains::git::cmd::git_ok;
-use crate::domains::git::land::{LANDED_NOTE, Landing, by_hand, kept, land, no_host, ready};
+use crate::domains::git::land::{
+    LANDED_NOTE, Landing, by_hand, checkout_on, kept, land, no_host, ready,
+};
 use crate::domains::git::send_back::{SendBack, logged};
 use crate::domains::git::worktrees::{CatchUp, lock_for};
 use crate::domains::verify::service::worker_jail;
@@ -54,6 +56,7 @@ impl ShipTrees {
         branch: &str,
         base: &str,
     ) -> Result<(), CaptainError> {
+        let repo = &checkout_on(&self.worktrees, repo, base).await;
         let turn = lock_for(&self.landing, &repo.display().to_string());
         let held = turn.lock().await;
         let common = self.worktrees.common_dir(repo).await;
@@ -110,6 +113,10 @@ impl ShipTrees {
                 }
                 Some(CatchUp::Conflicts(_, files)) => return Ok(Some(Problem::Conflicts(files))),
             }
+            // `tip` is what lands: a commit made from here on is not in it.
+            if self.late(task, repo, tip.trim(), base).await? {
+                return Ok(None);
+            }
             // Reopened while it waited or while the commands ran: it lands when it is done again.
             if self.current(task)?.intent != TaskIntent::Done {
                 tracing::info!(task = task.id, "not landed: the task is open again");
@@ -145,7 +152,7 @@ impl ShipTrees {
         Ok(None)
     }
 
-    fn current(&self, task: &Task) -> Result<Task, CaptainError> {
+    pub(super) fn current(&self, task: &Task) -> Result<Task, CaptainError> {
         Ok(self.store.query(|c| c.task_get(&task.id))?.task.task)
     }
 

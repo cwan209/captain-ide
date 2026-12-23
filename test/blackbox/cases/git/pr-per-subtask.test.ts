@@ -201,4 +201,137 @@ describe.skipIf(!realDaemonAvailable())('one PR per subtask', { timeout: 180_000
     const { items } = await w.capJson<{ items: { body: string }[] }>`ask list --state open`;
     expect(items.filter((i) => i.body.includes('Pick which goes first'))).toEqual([]);
   });
+
+  // Real use 12/23: the upper PR stayed against the merged branch, was merged there, and its work
+  // never reached main.
+  test('a stacked PR whose agent had to resolve a conflict goes against main then', async () => {
+    const w = await world({
+      github: { viewer: 'luke' },
+      agents: { worker: 'commit-task', verifier: 'verify-pass' },
+      env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1' },
+    });
+    const { task: root } = await w.capJson<{
+      task: Task;
+    }>`task new Root --phase approved --brief go --acceptance ok --pr-per-subtask`;
+    const sub = async (title: string) =>
+      (
+        await w.capJson<{
+          task: Task;
+        }>`task new ${title} --parent ${root.id} --phase approved --brief go --acceptance ok`
+      ).task;
+    const [a, b] = [await sub('A'), await sub('B')];
+    await w.capJson`task block ${a.id} ${b.id}`;
+    for (const t of [a, b]) {
+      await w.cap`run start ${t.id}`;
+      await until(`the PR of ${t.title}`, async () =>
+        (await notes(w, t.id)).some((n) => n.includes('opened by Captain, draft')),
+      );
+    }
+    await w.capJson`source add gh-mine --kind github-pr`;
+    await w.capJson`source poll gh-mine`;
+    const hub = join(w.home, '..', 'hub');
+    const as = (dir: string, ...args: string[]) =>
+      execFileSync(
+        'git',
+        ['-C', dir, '-c', 'user.name=hub', '-c', 'user.email=hub@example.com', ...args],
+        { encoding: 'utf8' },
+      );
+    // Main has another file of the same name as B's.
+    execFileSync('git', ['clone', '-q', w.remote, hub]);
+    as(hub, 'checkout', '-q', 'main');
+    as(hub, 'merge', '-q', '--squash', `origin/captain/${a.id}`);
+    writeFileSync(join(hub, `${b.id}.txt`), 'from main\n');
+    as(hub, 'add', '-A');
+    as(hub, 'commit', '-q', '-m', 'A (#1)');
+    as(hub, 'push', '-q', 'origin', 'main');
+    const pr = (t: Task, number: number, baseRef: string, state: 'OPEN' | 'MERGED') => ({
+      repo: 'acme/app',
+      number,
+      headRef: `captain/${t.id}`,
+      baseRef,
+      state,
+    });
+    w.github?.set([pr(a, 1, 'main', 'MERGED'), pr(b, 2, `captain/${a.id}`, 'OPEN')]);
+    await w.capJson`source poll gh-mine`;
+    // The stand-in agent looks at its files and does nothing; the merge is made here.
+    await until('the agent to have the conflict', async () => {
+      const all = await notes(w, b.id);
+      const sent = all.findIndex((n) => n.includes('the PR below it was merged, and it conflicts'));
+      return sent !== -1 && all.slice(sent).some((n) => n.includes('found:'));
+    });
+    const patches = () =>
+      (w.github?.calls() ?? []).filter((x) => x[2] === 'PATCH' && x.includes('base=main'));
+    expect(patches()).toEqual([]);
+    const tree = join(w.home, 'worktrees', b.id);
+    as(tree, 'fetch', '-q', 'origin', 'main');
+    as(tree, 'merge', '-q', '-X', 'ours', '--no-edit', 'origin/main');
+    const { task: now } = await w.capJson<{ task: Task }>`task get ${b.id}`;
+    await w.capJson`task set ${b.id} --intent done --expect-version ${now.version}`;
+    await until('its PR to go against main', () => Promise.resolve(patches().length > 0));
+    expect(patches()[0]?.[3]).toBe('repos/acme/app/pulls/2');
+  });
+
+  // On GitHub nothing stops it: the upper PR says "merged", and main never gets its work.
+  test('two stacked PRs merged before anyone looked: the upper one gets another PR', async () => {
+    const w = await world({
+      github: { viewer: 'luke' },
+      agents: { worker: 'commit-task', verifier: 'verify-pass' },
+      env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1' },
+    });
+    const { task: root } = await w.capJson<{
+      task: Task;
+    }>`task new Root --phase approved --brief go --acceptance ok --pr-per-subtask`;
+    const sub = async (title: string) =>
+      (
+        await w.capJson<{
+          task: Task;
+        }>`task new ${title} --parent ${root.id} --phase approved --brief go --acceptance ok`
+      ).task;
+    const [a, b] = [await sub('A'), await sub('B')];
+    await w.capJson`task block ${a.id} ${b.id}`;
+    for (const t of [a, b]) {
+      await w.cap`run start ${t.id}`;
+      await until(`the PR of ${t.title}`, async () =>
+        (await notes(w, t.id)).some((n) => n.includes('opened by Captain, draft')),
+      );
+    }
+    await w.capJson`source add gh-mine --kind github-pr`;
+    await w.capJson`source poll gh-mine`;
+    const hub = join(w.home, '..', 'hub');
+    execFileSync('git', ['clone', '-q', w.remote, hub]);
+    const git = (...args: string[]) =>
+      execFileSync(
+        'git',
+        ['-C', hub, '-c', 'user.name=hub', '-c', 'user.email=hub@example.com', ...args],
+        { encoding: 'utf8' },
+      ).trim();
+    const squash = (t: Task, into: string) => {
+      const headSha = git('rev-parse', `origin/captain/${t.id}`);
+      git('checkout', '-q', into);
+      git('merge', '-q', '--squash', `origin/captain/${t.id}`);
+      git('commit', '-q', '-m', t.title);
+      git('push', '-q', 'origin', into);
+      return {
+        headRef: `captain/${t.id}`,
+        baseRef: into,
+        headSha,
+        mergeSha: git('rev-parse', 'HEAD'),
+      };
+    };
+    const merged = [squash(a, 'main'), squash(b, `captain/${a.id}`)];
+    w.github?.set(
+      merged.map((m, i) => ({ repo: 'acme/app', number: i + 1, state: 'MERGED' as const, ...m })),
+    );
+    await w.capJson`source poll gh-mine`;
+    const creates = () =>
+      (w.github?.calls() ?? []).filter((x) => x[0] === 'pr' && x[1] === 'create');
+    await until('another PR', () => Promise.resolve(creates().length === 3));
+    const again = creates()[2] ?? [];
+    expect(flag(again, '--head')).toBe(`captain/${b.id}`);
+    expect(flag(again, '--base')).toBe('main');
+    expect(flag(again, '--title')).toBe(`work on ${b.id}`);
+    git('fetch', '-q');
+    expect(git('diff', '--name-only', 'origin/main', `origin/captain/${b.id}`)).toBe(`${b.id}.txt`);
+    expect((await notes(w, b.id)).some((n) => n.includes('is not on main'))).toBe(true);
+  });
 });

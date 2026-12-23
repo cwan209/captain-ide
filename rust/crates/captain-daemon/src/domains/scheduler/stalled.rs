@@ -139,14 +139,13 @@ impl<'a> Look<'a> {
                 runs.entry(t).or_default().push(r.run);
             }
         }
-        let open = c.ask_list(&AskListParams {
+        let open = c.ask_all(&AskListParams {
             state: Some(AskState::Open),
             route_to: Some("user".into()),
-            limit: Some(1000),
             ..AskListParams::default()
         })?;
         let mut cards: HashMap<String, Vec<Ask>> = HashMap::new();
-        for a in open.items {
+        for a in open {
             if let Some(t) = a.task_id.clone().filter(|_| !is_ours(&a) && !is_note(&a)) {
                 cards.entry(t).or_default().push(a);
             }
@@ -433,15 +432,8 @@ impl<'a> Look<'a> {
     /// Whether the person said something to `run` in its terminal or by message.
     fn person_spoke(&self, task: &str, run: &str) -> Result<bool, CaptainError> {
         let mark = format!("{TYPED_MARK} worker {run} ");
-        let history = self
-            .c
-            .task_history(&captain_core::domains::tasks::HistoryParams {
-                id: task.to_owned(),
-                limit: Some(500),
-                cursor: None,
-            })?;
-        Ok(history
-            .items
+        let past = self.c.task_past(task)?;
+        Ok(past
             .iter()
             .any(|i| i.kind == "task.logged" && i.text.contains(&mark)))
     }

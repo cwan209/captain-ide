@@ -7,10 +7,11 @@ use captain_core::Task;
 use captain_protocol::{CaptainError, ErrorCode};
 use futures_util::StreamExt as _;
 
+use super::super::cmd::link_back;
 use super::super::land::has_no_origin;
 use super::super::repo_guard;
 use super::closed::check_open;
-use super::pin::check_registered;
+use super::pin::{check_registered, pin_repo};
 use super::scan::Scan;
 use super::{Repos, Worktrees, exists, same_path, validation};
 use crate::domains::proc;
@@ -142,6 +143,11 @@ impl Worktrees {
         match self.resolve_repo(repo.as_deref()).await {
             Ok(_) => Ok(()),
             Err(e) if e.code() == ErrorCode::Validation => {
+                if let Some(r) = &root
+                    && let Some(moved) = self.repo_moved(r)?
+                {
+                    return Err(moved);
+                }
                 let name = root.as_ref().map_or_else(
                     || format!("\"{title}\""),
                     |r| format!("\"{}\" ({})", r.title, r.id),
@@ -158,6 +164,24 @@ impl Worktrees {
             }
             Err(e) => Err(e),
         }
+    }
+
+    /// The tree has work in a repository that is not at its place: another `--repo` is refused then,
+    /// so that is no advice.
+    fn repo_moved(&self, root: &Task) -> Result<Option<CaptainError>, CaptainError> {
+        let all = self.store().query(|c| c.worktrees_in_subtree(&root.id))?;
+        let gone = all.iter().map(|w| Path::new(&w.repo));
+        Ok(gone.into_iter().find(|r| !r.exists()).map(|repo| {
+            let said = format!(
+                "\"{}\" has work in the repository {}, which is not there",
+                root.title,
+                repo.display()
+            );
+            CaptainError::new(ErrorCode::NotFound, said).with_hint(format!(
+                "if you moved it, a link at the old place is enough: {}",
+                link_back("<where it is now>", repo)
+            ))
+        }))
     }
 
     /// The workspace and the repositories in it, also in folders (system.repos).
@@ -238,6 +262,13 @@ impl Worktrees {
                 ),
             );
         }
+        // It is one, and git refuses it: made by a newer git, or owned by somebody else.
+        let why = top.stderr.trim();
+        if !why.is_empty() && pin_repo(&dir).is_ok() {
+            let said = format!("git refuses the repository {}: {why}", dir.display());
+            return Err(CaptainError::new(ErrorCode::Validation, said)
+                .with_hint("run `git status` there; once that works, try again"));
+        }
         if repo.is_none() {
             return Err(validation(format!(
                 "workspace {} is not a git repository",
@@ -283,7 +314,7 @@ impl Worktrees {
         let Some(name) = local.strip_prefix("refs/heads/") else {
             return local;
         };
-        let origin = format!("refs/remotes/origin/{name}");
+        let origin = self.remote_ref(repo, name).await;
         let count = ["rev-list", "--count", "--left-right"];
         let range = format!("{local}...{origin}");
         let apart = self.raw(repo, &[&count[..], &[&range]].concat()).await;
@@ -297,12 +328,9 @@ impl Worktrees {
     /// The default branch: origin/HEAD's name when set, else main/master, else the repository's
     /// `init.defaultBranch` or its only branch, else HEAD ([`NO_DEFAULT`]). Local first.
     pub async fn local_default_ref(&self, repo: &Path) -> String {
-        let head = self
-            .raw(
-                repo,
-                &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
-            )
-            .await;
+        let remote = format!("{}/", self.remote_name(repo).await);
+        let head = format!("refs/remotes/{remote}HEAD");
+        let head = self.raw(repo, &["symbolic-ref", "--quiet", &head]).await;
         let origin_head = head.stdout.trim();
         let origin_head = origin_head
             .strip_prefix("refs/remotes/")
@@ -311,7 +339,7 @@ impl Worktrees {
         if head.code == 0 {
             names.push(
                 origin_head
-                    .strip_prefix("origin/")
+                    .strip_prefix(remote.as_str())
                     .unwrap_or(origin_head)
                     .to_owned(),
             );
@@ -328,7 +356,7 @@ impl Worktrees {
         }
         for name in ["main", "master"] {
             if self.on_origin(repo, name).await {
-                return format!("refs/remotes/origin/{name}");
+                return self.remote_ref(repo, name).await;
             }
         }
         self.other_default(repo)
@@ -349,6 +377,7 @@ impl Worktrees {
                 return Some(r#ref);
             }
         }
+        let theirs = self.remote_ref(repo, "").await;
         let all = self
             .raw(
                 repo,
@@ -356,7 +385,7 @@ impl Worktrees {
                     "for-each-ref",
                     "--format=%(refname)",
                     "refs/heads",
-                    "refs/remotes/origin",
+                    theirs.trim_end_matches('/'),
                 ],
             )
             .await;
@@ -365,7 +394,7 @@ impl Worktrees {
             .lines()
             .filter_map(|l| {
                 l.strip_prefix("refs/heads/")
-                    .or_else(|| l.strip_prefix("refs/remotes/origin/"))
+                    .or_else(|| l.strip_prefix(theirs.as_str()))
             })
             .filter(|n| !n.starts_with("captain/") && *n != "HEAD")
             .collect();
@@ -382,7 +411,8 @@ impl Worktrees {
     pub(super) async fn fresh_default_sha(&self, repo: &Path) -> Result<String, CaptainError> {
         if !has_no_origin(self, repo).await {
             let name = self.default_branch(repo).await;
-            let spec = format!("+refs/heads/{name}:refs/remotes/origin/{name}");
+            let onto = self.remote_ref(repo, &name).await;
+            let spec = format!("+refs/heads/{name}:{onto}");
             let got = self.fetch(repo, &spec, Some(FETCH_TIMEOUT)).await;
             if got.code != 0 {
                 tracing::warn!(
@@ -434,13 +464,13 @@ impl Worktrees {
             return format!("refs/heads/{name}");
         }
         if self.on_origin(repo, name).await {
-            return format!("refs/remotes/origin/{name}");
+            return self.remote_ref(repo, name).await;
         }
         name.to_owned()
     }
 
     async fn on_origin(&self, repo: &Path, name: &str) -> bool {
-        let full = format!("refs/remotes/origin/{name}");
+        let full = self.remote_ref(repo, name).await;
         let r = self
             .raw(repo, &["rev-parse", "--verify", "--quiet", &full])
             .await;

@@ -42,7 +42,7 @@ impl Worktrees {
         if let Some(name) = into.strip_prefix("refs/heads/")
             && self.task(&rec.task_id)?.parent_id.is_none()
         {
-            others.push(format!("refs/remotes/origin/{name}"));
+            others.push(self.remote_ref(repo, name).await);
         }
         let tip = format!("refs/heads/{}", rec.branch);
         let mut base = rec.base_sha.clone();

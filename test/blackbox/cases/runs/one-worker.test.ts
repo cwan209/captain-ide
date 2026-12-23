@@ -46,6 +46,25 @@ describe.skipIf(!realDaemonAvailable())('one worker per task', { timeout: 90_000
     expect((await checkInvariants(w)).violations).toEqual([]);
   });
 
+  // Exploratory test 12/23: random starts left up to four live leaders on one task.
+  test('two leaders at once: one starts, and another may once it has stopped', async () => {
+    const w = await world({ agents });
+    const id = await newTask(w, 'Lead');
+    const lead = () => w.capArgv(['run', 'start', id, '--role', 'leader', '--json']);
+    const results = await Promise.all([lead(), lead()]);
+    expect(results.map((r) => r.code === 0).sort()).toEqual([false, true]);
+    const { items } = await w.capJson<{ items: Run[] }>`run list --task-id ${id}`;
+    const [run, ...more] = items.filter((r) => r.role === 'leader');
+    expect(more).toEqual([]);
+    const refused = results.find((r) => r.code !== 0);
+    expect(`${refused?.stdout ?? ''}${refused?.stderr ?? ''}`).toContain(
+      `already has a leader running (${run?.id ?? ''})`,
+    );
+    await w.capJson`wait --any ${run?.id ?? ''}:working,idle --timeout 30s`;
+    await w.capJson`run stop ${run?.id ?? ''} --yes`;
+    expect((await lead()).code).toBe(0);
+  });
+
   test('other tasks, and a leader on the same task, still start beside it', async () => {
     const w = await world({ agents });
     const ids = [await newTask(w, 'One'), await newTask(w, 'Two')];

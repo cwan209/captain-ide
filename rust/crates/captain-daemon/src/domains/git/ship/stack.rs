@@ -14,6 +14,7 @@ use super::ShipTrees;
 use super::landing::STOP_WAIT;
 use super::outgrown::{AT_BASE, BACK_NOTE, MAX_FIXES, MAX_ROUNDS};
 use super::pr_refresh::api_path;
+use super::units::Base;
 use crate::domains::asks::Asks;
 use crate::domains::git::cmd::{git_ok, run_gh};
 use crate::domains::git::integration::asks_for_order;
@@ -43,6 +44,7 @@ impl ShipTrees {
         };
         self.went_first(&lower.id)?;
         let repo_p = Path::new(&rec.repo);
+        self.catch_up(&lower, repo_p).await?;
         let siblings = self.store.query(|c| {
             c.task_tree(&TaskTreeParams {
                 root_id: lower.parent_id.clone(),
@@ -75,10 +77,9 @@ impl ShipTrees {
         let open = AskListParams {
             task_id: Some(id.to_owned()),
             state: Some(AskState::Open),
-            limit: Some(200),
             ..AskListParams::default()
         };
-        for a in self.store.query(|c| c.ask_list(&open))?.items {
+        for a in self.store.query(|c| c.ask_all(&open))? {
             if asks_for_order(&a) {
                 let p = DismissParams {
                     id: a.id,
@@ -111,6 +112,7 @@ impl ShipTrees {
         };
         let default = self.worktrees.default_branch(repo_p).await;
         let id = short_id(&upper.id);
+        let remote = self.worktrees.remote_name(repo_p).await;
         let asks = Asks::new(Arc::clone(&self.rt), Arc::clone(&self.store));
         let p = CreateAskParams {
             reason: None,
@@ -119,7 +121,7 @@ impl ShipTrees {
             route_to: Some(asks.route_for(&upper.id)?),
             task_id: Some(upper.id.clone()),
             body: format!(
-                "\"{}\" was merged, and the PR of \"{}\" stacked on it does not merge into {default}: {why}. Reopen it (`capi task set {id} --intent todo --expect-version <v>`) and tell its worker to run `git fetch origin && git merge origin/{default}` and resolve it; Captain updates the PR when it passes again.",
+                "\"{}\" was merged, and the PR of \"{}\" stacked on it does not merge into {default}: {why}. Reopen it (`capi task set {id} --intent todo --expect-version <v>`) and tell its worker to run `git fetch {remote} && git merge {remote}/{default}` and resolve it; Captain updates the PR when it passes again.",
                 lower.title, upper.title
             ),
             run_id: None,
@@ -157,8 +159,9 @@ impl ShipTrees {
             failed + 1
         );
         let id = &now.id;
+        let remote = self.worktrees.remote_name(repo_p).await;
         let note = format!(
-            "[captain] Task {} \"{}\" was done. The PR of \"{}\", which its own PR is stacked on, was merged, and now this branch conflicts with {default} in {files}. The task is open again; resolving this is your job. Run `git fetch origin {default}` and `git merge {onto}`, fix every conflicted file so that both sides' work survives (see what landed with `git log HEAD..{onto}` and `git diff HEAD...{onto}`), remove the markers, `git add` the files and `git commit --no-edit`. Never `git merge --abort` and leave it, and never force a push. Then run the task's checks again, log evidence, and hand it over: `capi task set {id} --intent verify --expect-version <version from capi task get>`. Captain updates the PR when it is done.\n\nAsk (`capi ask create`) only if you cannot tell what is right.",
+            "[captain] Task {} \"{}\" was done. The PR of \"{}\", which its own PR is stacked on, was merged, and now this branch conflicts with {default} in {files}. The task is open again; resolving this is your job. Run `git fetch {remote} {default}` and `git merge {onto}`, fix every conflicted file so that both sides' work survives (see what landed with `git log HEAD..{onto}` and `git diff HEAD...{onto}`), remove the markers, `git add` the files and `git commit --no-edit`. Never `git merge --abort` and leave it, and never force a push. Then run the task's checks again, log evidence, and hand it over: `capi task set {id} --intent verify --expect-version <version from capi task get>`. Captain updates the PR when it is done.\n\nAsk (`capi ask create`) only if you cannot tell what is right.",
             short_id(id),
             now.title,
             lower.title
@@ -183,11 +186,30 @@ impl ShipTrees {
             return Ok(());
         }
         let on = self.base_of(task, repo_p).await?;
+        self.point_at(task, repo_p, &on, url).await
+    }
+
+    /// The open PR of `task` goes against a branch whose own PR is merged: merged there, its work
+    /// reaches nobody. It was so when its agent had to resolve a conflict first (real use, 12/23).
+    /// A base that the person chose stays.
+    pub(super) async fn base_is_gone(&self, repo_p: &Path, goes_to: &str, on: &Base) -> bool {
+        goes_to != on.branch
+            && task_of_branch(goes_to).is_some()
+            && self.pr_of(repo_p, goes_to, "merged").await.is_some()
+    }
+
+    pub(super) async fn point_at(
+        &self,
+        task: &Task,
+        repo_p: &Path,
+        on: &Base,
+        url: &str,
+    ) -> Result<(), CaptainError> {
         let base = &on.branch;
         let path = api_path(url);
         let field = format!("base={base}");
         let edit = ["api", "-X", "PATCH", &path, "-f", &field, "--silent"];
-        let r = Box::pin(run_gh(&edit, &self.gh(repo_p))).await;
+        let r = Box::pin(run_gh(&edit, &self.gh(repo_p).await)).await;
         if r.code != 0 {
             // Shipping again would find the PR open and leave its base alone.
             return self.ask_offering(
@@ -200,7 +222,7 @@ impl ShipTrees {
             );
         }
         // It said that it is stacked on that one.
-        self.refresh_text(task, repo_p, &on, url).await;
+        self.refresh_text(task, repo_p, on, url).await;
         self.note(
             &task.id,
             format!("The PR below was merged: {url} now has {base} merged in and goes against it."),

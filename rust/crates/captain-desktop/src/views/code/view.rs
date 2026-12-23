@@ -636,6 +636,7 @@ impl CodeView {
                 |d| d.child(self.header(cx)),
             )
             .children(self.cut_line(cx))
+            .children(self.flipped_line(cx))
             .child(body)
     }
 }

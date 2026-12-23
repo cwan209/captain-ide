@@ -131,14 +131,12 @@ impl LeaderQuestions {
         let author = format!("run:{}", run.id);
         let handed = self.lock().routed.get(&run.id).cloned().unwrap_or_default();
         let open = self.store.query(|c| {
-            c.ask_list(&AskListParams {
+            c.ask_all(&AskListParams {
                 state: Some(AskState::Open),
-                limit: Some(500),
                 ..AskListParams::default()
             })
         })?;
         Ok(open
-            .items
             .into_iter()
             .filter(|a| a.route_to == "user" && (a.author == author || handed.contains(&a.id)))
             .collect())

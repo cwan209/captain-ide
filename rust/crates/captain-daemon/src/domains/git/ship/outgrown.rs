@@ -200,7 +200,7 @@ impl ShipTrees {
                 None => "its reviewer asked for changes".to_owned(),
             },
             Trouble::Conflict => {
-                let onto = format!("refs/remotes/origin/{base}");
+                let onto = self.worktrees.remote_ref(repo, &base).await;
                 let own = base == self.worktrees.default_branch(repo).await;
                 self.worktrees.fetch_branch(repo, &base).await?;
                 // Resolved and pushed since GitHub looked.
@@ -263,7 +263,9 @@ impl ShipTrees {
             failed + 1,
             trouble.max()
         );
-        let note = agent_note(&now, back.role(&now)?, trouble, &base, &what, o);
+        let remote = self.worktrees.remote_name(repo).await;
+        let at = (remote.as_str(), base.as_str());
+        let note = agent_note(&now, back.role(&now)?, trouble, at, &what, o);
         let run = back.send(&now, log, &note).await?;
         tracing::info!(
             task = task.id,
@@ -342,15 +344,15 @@ pub(super) fn agent_note(
     task: &Task,
     role: RunRole,
     trouble: Trouble,
-    base: &str,
+    (remote, base): (&str, &str),
     what: &str,
     o: &Observed,
 ) -> String {
     let id = &task.id;
-    let at = format!("refs/remotes/origin/{base}");
+    let at = format!("refs/remotes/{remote}/{base}");
     let fix = match trouble {
         Trouble::Conflict => format!(
-            "Run `git fetch origin {base}` and `git merge {at}`, fix every conflicted file so that both sides' work survives (see what landed with `git log HEAD..{at}` and `git diff HEAD...{at}`), remove the markers, `git add` the files and `git commit --no-edit`. Never `git merge --abort` and leave it, and never force a push."
+            "Run `git fetch {remote} {base}` and `git merge {at}`, fix every conflicted file so that both sides' work survives (see what landed with `git log HEAD..{at}` and `git diff HEAD...{at}`), remove the markers, `git add` the files and `git commit --no-edit`. Never `git merge --abort` and leave it, and never force a push."
         ),
         Trouble::Ci => format!(
             "Find out which check fails and why ({}), fix the cause here and commit. If the failure has nothing to do with this task's change, change nothing and say so in the evidence.",

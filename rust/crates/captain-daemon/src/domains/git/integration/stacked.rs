@@ -5,12 +5,14 @@
 
 use std::path::Path;
 
+use captain_core::domains::tasks::LogParams;
 use captain_core::{Task, TaskIntent, TaskTreeParams};
 use captain_protocol::CaptainError;
 
 use super::Integration;
+use crate::domains::git::cmd::{GitOptions, git, git_ok};
 use crate::domains::git::ship::again::delivered;
-use crate::domains::git::worktrees::{MergeProblem, branch_of};
+use crate::domains::git::worktrees::{MergeProblem, Restacked, branch_of};
 
 /// What a conflict of a subtask with its own PR is about.
 pub(super) enum Above {
@@ -23,6 +25,22 @@ pub(super) enum Above {
     Busy,
     /// A finished one, which has to take the change in.
     Conflicts(MergeProblem),
+}
+
+/// Those of `passed` that `on` builds on, directly or not, nearest to the bottom first.
+fn between<'a>(
+    passed: &'a [(Task, Vec<Task>)],
+    on: &[Task],
+) -> impl Iterator<Item = &'a (Task, Vec<Task>)> {
+    let mut wanted: Vec<&str> = on.iter().map(|t| t.id.as_str()).collect();
+    let mut found = Vec::new();
+    for one in passed.iter().rev() {
+        if wanted.contains(&one.0.id.as_str()) {
+            wanted.extend(one.1.iter().map(|t| t.id.as_str()));
+            found.push(one);
+        }
+    }
+    found.into_iter().rev()
 }
 
 impl Integration {
@@ -38,6 +56,7 @@ impl Integration {
         }
         let from = format!("refs/heads/{}", p.branch);
         let mut settled = false;
+        let mut passed: Vec<(Task, Vec<Task>)> = Vec::new();
         for (upper, on) in self.stack_above(repo, &lower).await? {
             let branch = branch_of(&upper.id);
             let into = format!("refs/heads/{branch}");
@@ -54,6 +73,11 @@ impl Integration {
                 }
                 if upper.intent != TaskIntent::Done {
                     return Ok(Above::Busy);
+                }
+                for (mid, under) in between(&passed, &on) {
+                    if let Some(stop) = self.bring_up(repo, p, mid, under).await? {
+                        return Ok(stop);
+                    }
                 }
                 // The one right below it, once that has the change.
                 let mut into = p.branch.clone();
@@ -72,6 +96,32 @@ impl Integration {
                     ..p.clone()
                 }));
             }
+            passed.push((upper, on));
+        }
+        // It may be the upper one itself that does not take in what is below it: just as settled.
+        for below in self.worktrees.stacked_on(repo, &lower).await? {
+            let into = branch_of(&below.id);
+            let theirs = format!("refs/heads/{into}");
+            if self.worktrees.is_ancestor(repo, &theirs, &from).await
+                || delivered(&self.worktrees, repo, &into).await
+            {
+                continue;
+            }
+            let tried = self
+                .worktrees
+                .merged_commit(repo, &from, &theirs, None, "try")
+                .await?;
+            if let Err(conflicts) = tried {
+                // GitHub's news of the same conflict may have opened it again already.
+                if lower.intent != TaskIntent::Done || below.intent != TaskIntent::Done {
+                    return Ok(Above::Busy);
+                }
+                return Ok(Above::Conflicts(MergeProblem {
+                    into,
+                    conflicts,
+                    ..p.clone()
+                }));
+            }
         }
         // One of them has the change, or got it while git was asked: it comes along with that one.
         if self.worktrees.taken_in(repo, p).await? {
@@ -82,6 +132,86 @@ impl Integration {
         } else {
             Above::Nothing
         })
+    }
+
+    /// `mid` takes the change without a conflict, but one above it does not. That one follows `mid`:
+    /// given the change alone it would show it in its own PR, and `mid` would never get it (real
+    /// use, 12/23). `Some`: what to do instead.
+    async fn bring_up(
+        &self,
+        repo: &Path,
+        p: &MergeProblem,
+        mid: &Task,
+        under: &[Task],
+    ) -> Result<Option<Above>, CaptainError> {
+        let branch = branch_of(&mid.id);
+        let full = format!("refs/heads/{branch}");
+        let from = format!("refs/heads/{}", p.branch);
+        if self.worktrees.is_ancestor(repo, &from, &full).await
+            || delivered(&self.worktrees, repo, &branch).await
+        {
+            return Ok(None);
+        }
+        if mid.intent != TaskIntent::Done {
+            return Ok(Some(Above::Busy));
+        }
+        let mut below = p.branch.clone();
+        for b in under.iter().map(|t| branch_of(&t.id)) {
+            let at = format!("refs/heads/{b}");
+            if self.worktrees.is_ancestor(repo, &from, &at).await {
+                below = b;
+                break;
+            }
+        }
+        let opts = GitOptions {
+            network: true,
+            ..self.worktrees.git_options(repo)
+        };
+        let old = Box::pin(git_ok(repo, &["rev-parse", &full], &opts)).await?;
+        let other = format!("refs/heads/{below}");
+        let message = format!("Merge {below}");
+        let new = match self
+            .worktrees
+            .merged_commit(repo, &old, &other, None, &message)
+            .await?
+        {
+            Ok(new) => new,
+            Err(conflicts) => {
+                return Ok(Some(Above::Conflicts(MergeProblem {
+                    task_id: mid.id.clone(),
+                    branch,
+                    into: below,
+                    conflicts,
+                    ..p.clone()
+                })));
+            }
+        };
+        let moved = self.worktrees.advance(repo, mid, &full, &old, &new).await?;
+        if let Restacked::Busy(why) = moved {
+            tracing::warn!(
+                task = mid.id,
+                why,
+                "a change below does not go up the stack"
+            );
+            return Ok(None);
+        }
+        let refspec = format!("{full}:{full}");
+        let pushed = Box::pin(git(repo, &["push", "origin", &refspec], &opts)).await;
+        let sent = if pushed.code == 0 {
+            "and pushed".to_owned()
+        } else {
+            format!("but not pushed: {}", pushed.stderr.trim())
+        };
+        let note = LogParams {
+            id: mid.id.clone(),
+            kind: "note".into(),
+            text: format!(
+                "{below}, which its PR is stacked on, has changed: merged in {sent}. The two together were not verified again."
+            ),
+        };
+        self.store
+            .command_as("system", |c, ctx| c.task_log(ctx, &note))?;
+        Ok(None)
     }
 
     /// The subtasks stacked on `lower`, directly or on one another, nearest first, each with what
@@ -117,5 +247,89 @@ impl Integration {
         }
         found.remove(0);
         Ok(found)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::domains::asks::Asks;
+    use crate::domains::git::worktrees::{WorktreeDeps, Worktrees};
+    use crate::testkit::{commit_file, create, init_repo, runtime_at, set_intent, sh_git, store};
+
+    /// Real use, 12/23: the third of three PRs was told to merge the first one, and the second,
+    /// which merged without a conflict, never got the change.
+    #[tokio::test]
+    async fn the_one_in_between_takes_the_change_in_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let (ws, hub) = (dir.path().join("ws"), dir.path().join("hub.git"));
+        init_repo(&ws);
+        let at = hub.to_str().unwrap();
+        sh_git(&ws, &["init", "-q", "--bare", at]);
+        sh_git(&ws, &["remote", "add", "origin", at]);
+        sh_git(&ws, &["push", "-q", "origin", "main"]);
+        let rt = runtime_at(&dir.path().join("home"));
+        let st = store(&rt);
+        let wt = Worktrees::new(WorktreeDeps {
+            store: Arc::clone(&st),
+            workspace: ws.clone(),
+            worktrees_dir: dir.path().join("home/worktrees"),
+            git_env: None,
+            on_removed: None,
+            integration: None,
+        });
+        // First, so that it stays: each conflict is looked at here, step by step.
+        wt.set_on_merge_problem(Arc::new(|_| {}));
+        let asks = Asks::new(Arc::clone(&rt), Arc::clone(&st));
+        let integ = Integration::new(Arc::clone(&rt), Arc::clone(&st), &wt, asks);
+        let root = create(&st, json!({"title": "root", "prPerSubtask": true}));
+        let mut stack: Vec<Task> = Vec::new();
+        for (title, file) in [("a", "f.txt"), ("b", "g.txt"), ("c", "f.txt")] {
+            let t = create(&st, json!({"title": title, "parentId": root.id}));
+            if let Some(below) = stack.last() {
+                let dep = captain_core::domains::tasks::AddDepParams {
+                    blocker_id: below.id.clone(),
+                    blocked_id: t.id.clone(),
+                };
+                st.command_as("user", |c, ctx| c.task_add_dep(ctx, &dep))
+                    .unwrap();
+            }
+            let w = wt.ensure(&t.id).await.unwrap();
+            commit_file(Path::new(&w.path), file, &format!("{title}\n"));
+            set_intent(&st, &t.id, TaskIntent::Done);
+            stack.push(t);
+        }
+        assert!(wt.integrate(&root.id).await.unwrap().is_empty());
+        let a = wt.ensure(&stack[0].id).await.unwrap();
+        commit_file(Path::new(&a.path), "f.txt", "a again\n");
+        let p = wt.integrate(&root.id).await.unwrap().remove(0);
+
+        let branches: Vec<String> = stack.iter().map(|t| branch_of(&t.id)).collect();
+        let Above::Conflicts(q) = integ.above(&p).await.unwrap() else {
+            panic!("c conflicts");
+        };
+        assert_eq!((&q.task_id, &q.into), (&stack[2].id, &branches[1]));
+        let b = wt.ensure(&stack[1].id).await.unwrap();
+        let text = std::fs::read_to_string(Path::new(&b.path).join("f.txt")).unwrap();
+        assert_eq!(text, "a again\n");
+        let sha = |dir: &Path| sh_git(dir, &["rev-parse", &branches[1]]);
+        assert_eq!(sha(&hub), sha(&ws), "pushed");
+
+        // The same seen from c, which has nothing above it.
+        let of_c = MergeProblem {
+            task_id: stack[2].id.clone(),
+            branch: branches[2].clone(),
+            ..p
+        };
+        let Above::Conflicts(q) = integ.above(&of_c).await.unwrap() else {
+            panic!("c conflicts");
+        };
+        assert_eq!((&q.task_id, &q.into), (&stack[2].id, &branches[1]));
+        set_intent(&st, &stack[2].id, TaskIntent::Todo);
+        assert!(matches!(integ.above(&of_c).await.unwrap(), Above::Busy));
     }
 }

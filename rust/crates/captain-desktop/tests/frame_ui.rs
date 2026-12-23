@@ -4,6 +4,7 @@
 
 mod support;
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use captain_desktop::app::nav::KEYS;
@@ -11,8 +12,10 @@ use captain_desktop::app::routes::{Route, TaskTab};
 use captain_desktop::ui::menu::{Menu, MenuExt as _};
 use gpui_kit::component::Theme;
 use gpui_kit::prelude::*;
-use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{Context, TestAppContext, TestSupportExt as _, Window, base::Root, div, px, size};
+use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::{
+    Context, MouseButton, TestAppContext, TestSupportExt as _, Window, base::Root, div, px, size,
+};
 
 #[gpui_kit::test]
 fn home_crumbs_and_needs_you_navigate(cx: &mut TestAppContext) {
@@ -177,6 +180,85 @@ fn menu_items_run_by_click_and_by_key(cx: &mut TestAppContext) {
     act(&|_, cx| assert_eq!(row.read(cx).picked.len(), 4));
 }
 
+/// A task row whose menu is made again on each use, as the sidebar's and the tree's are.
+struct Changing {
+    kids: Rc<Cell<u32>>,
+    deleted: Rc<Cell<u32>>,
+}
+
+impl Render for Changing {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let (kids, deleted) = (Rc::clone(&self.kids), Rc::clone(&self.deleted));
+        div().size_full().child(
+            div()
+                .id("row")
+                .test_support()
+                .w(px(200.))
+                .h(px(30.))
+                .child("任务行")
+                .captain_menu_with(
+                    Rc::new(move |_| {
+                        let menu = Menu::new().item("delete", "删除", Some('d'));
+                        Rc::new(menu.confirm_with(format!("删 {} 个？", kids.get()), "彻底删除"))
+                    }),
+                    Rc::new(move |_, _, _| deleted.set(deleted.get() + 1)),
+                ),
+        )
+    }
+}
+
+/// "Delete X?" also deleted the subtask an agent added while the question was open.
+#[gpui_kit::test]
+fn a_question_that_changed_is_asked_again(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (kids, deleted) = (Rc::new(Cell::new(1)), Rc::new(Cell::new(0)));
+    let view = Changing {
+        kids: Rc::clone(&kids),
+        deleted: Rc::clone(&deleted),
+    };
+    let handle = cx.open_window(
+        size(px(600.), px(400.)),
+        |window, cx: &mut Context<Root>| {
+            let view = cx.new(|_| view);
+            Root::new(view, window, cx)
+        },
+    );
+    cx.run_until_parked();
+    let mut act = |f: &dyn Fn(&mut Window, &mut gpui_kit::App)| {
+        cx.update_window(handle.into(), |_, w, cx| {
+            w.render_frame(cx);
+            f(w, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    for by_key in [true, false] {
+        let before = deleted.get();
+        act(&|w, cx| w.right_click("row", cx));
+        act(&|w, cx| w.press("d", cx));
+        let old = format!("删 {} 个？", kids.get());
+        act(&|w, _| assert!(w.try_find_by_label(&old).is_some()));
+        kids.set(kids.get() + 1);
+        if by_key {
+            act(&|w, cx| w.press("tab", cx));
+            act(&|w, cx| w.press("enter", cx));
+        } else {
+            act(&|w, cx| support::click_label(w, "彻底删除", cx));
+        }
+        assert_eq!(deleted.get(), before, "not what was agreed to");
+        let new = format!("刚刚有变化，请再看一次：删 {} 个？", kids.get());
+        act(&|w, _| assert!(w.try_find_by_label(&new).is_some(), "{new}"));
+        if by_key {
+            act(&|w, cx| w.press("tab", cx));
+            act(&|w, cx| w.press("enter", cx));
+        } else {
+            act(&|w, cx| support::click_label(w, "彻底删除", cx));
+        }
+        assert_eq!(deleted.get(), before + 1);
+        act(&|w, _| assert!(w.try_find_by_label(&new).is_none(), "closed"));
+    }
+}
+
 #[gpui_kit::test]
 fn search_box_opens_a_task_and_new_task_has_a_key(cx: &mut TestAppContext) {
     let app = support::open(cx, support::sample());
@@ -246,6 +328,17 @@ fn the_sidebar_edge_drags_to_resize_within_bounds(cx: &mut TestAppContext) {
         w.drag(edge, gpui_kit::point(px(1200.), edge.y), cx);
     });
     assert!((width(&app, cx) - 520.).abs() < 1., "{}", width(&app, cx));
+    // Let go on the title bar: the edge stayed with the pointer (exploratory test 12/23).
+    let edge = app.window(cx, |w, _| w.find("sidebar-edge").bounds().center());
+    let to = |x: f32, y: f32| gpui_kit::point(px(x), px(y));
+    app.window(cx, |w, cx| {
+        w.pointer_down(edge, MouseButton::Left, cx);
+        w.pointer_move(to(300., 400.), Some(MouseButton::Left), cx);
+        w.pointer_up(to(300., 5.), MouseButton::Left, cx);
+        w.pointer_move(to(450., 400.), None, cx);
+    });
+    app.window(cx, |w, cx| w.pointer_move(to(400., 400.), None, cx));
+    assert!((width(&app, cx) - 300.).abs() < 2., "{}", width(&app, cx));
 }
 
 /// Switching the language builds every page again, and half-written text went with the old ones

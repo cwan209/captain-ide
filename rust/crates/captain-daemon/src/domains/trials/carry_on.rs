@@ -50,13 +50,14 @@ pub async fn refuse_moved_on(
     }
     let repo = Path::new(&rec.repo);
     let opts = worktrees.git_options(repo);
+    let theirs = worktrees.remote_ref(repo, &rec.branch).await;
     let pushed = git_ok(
         repo,
         &[
             "rev-parse",
             "--verify",
             "--quiet",
-            &format!("refs/remotes/origin/{}^{{commit}}", rec.branch),
+            &format!("{theirs}^{{commit}}"),
         ],
         &opts,
     )
@@ -320,6 +321,7 @@ fn out_of_draft(store: &Store, task_id: &str) -> Result<(), CaptainError> {
     let p = ApproveParams {
         id: task.id.clone(),
         expect_version: task.version,
+        seen: None,
     };
     store.command_as("system", |c, ctx| c.plan_approve(ctx, &p))?;
     Ok(())

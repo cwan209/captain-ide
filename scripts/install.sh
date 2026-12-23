@@ -101,7 +101,10 @@ captain_install() {
     rm -f "$lock"
     ln -s "$$" "$lock" 2>/dev/null || die "another install into $home has just started; wait for it"
   fi
-  trap 'rm -rf "$home"/.install.*' EXIT INT TERM
+  trap 'rm -rf "$home"/.install.*' EXIT
+  # Without an exit the script would go on, its work directory gone.
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   # Also what an install that was killed left behind, about 30 MB each.
   rm -rf "$home"/.install.[0-9]*
   work="$home/.install.$$"
@@ -140,7 +143,7 @@ captain_install() {
           }
           END { if (!found && pre != "") print pre }'
       }
-      version=$(curl -fsSL --connect-timeout 30 "https://api.github.com/repos/$REPO/releases?per_page=20" 2>"$work/curl.err" | pick) || true
+      version=$(curl -fsSL --connect-timeout 30 --max-time 60 "https://api.github.com/repos/$REPO/releases?per_page=20" 2>"$work/curl.err" | pick) || true
       if [ -z "$version" ] && command -v gh >/dev/null 2>&1; then
         version=$(gh api "repos/$REPO/releases?per_page=20" 2>/dev/null | pick) || true
       fi
@@ -158,9 +161,11 @@ captain_install() {
     else
       base="https://github.com/$REPO/releases/download/$version"
       say "downloading $asset"
-      curl -fsSL "$base/$asset" -o "$work/$asset" \
-        || die "download of $asset ($version) failed; where github.com is blocked, copy the tarball and its .sshsig over and use --from"
-      curl -fsSL "$base/$asset.sshsig" -o "$work/$asset.sshsig" || die "signature download failed"
+      # A connection that dies half way sends no word of it: give up after 30 s of nearly nothing.
+      curl -fL --progress-bar --connect-timeout 30 --speed-limit 1000 --speed-time 30 \
+        "$base/$asset" -o "$work/$asset" \
+        || die "download of $asset ($version) failed, run this again; where github.com is blocked, copy the tarball and its .sshsig over and use --from"
+      curl -fsSL --connect-timeout 30 --max-time 60 "$base/$asset.sshsig" -o "$work/$asset.sshsig" || die "signature download failed"
     fi
     mv "$work/$asset" "$work/captain.tar.gz"
     mv "$work/$asset.sshsig" "$work/captain.tar.gz.sshsig"
@@ -255,12 +260,12 @@ captain_install() {
 
   # Asked now: refused at the end, the install would already have switched capi and Captain.app over.
   # A build from before this question (--from) does not know it.
-  if [ "$launchd" = 1 ] || [ "$os" = linux ]; then
-    no=$(CAPTAIN_HOME="$home" "$1/bin/capi" daemon check 2>&1) || case "$no" in
-      *'which daemon command?'*) ;;
-      *) die "not installed: $no" ;;
-    esac
-  fi
+  check=check
+  [ "$launchd" = 1 ] || check=check-home
+  no=$(CAPTAIN_HOME="$home" "$1/bin/capi" daemon "$check" 2>&1) || case "$no" in
+    *'which daemon command?'*) ;;
+    *) die "not installed: $no" ;;
+  esac
 
   dest="$home/daemon/$hash"
   mkdir -p "$home/daemon"

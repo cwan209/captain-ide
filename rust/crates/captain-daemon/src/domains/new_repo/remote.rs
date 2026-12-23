@@ -94,13 +94,12 @@ impl NewRepos {
     ) -> Result<Remote, CaptainError> {
         // One open ask per repository: an agent that asks again does not stack them.
         let open = self.store.query(|c| {
-            c.ask_list(&AskListParams {
+            c.ask_all(&AskListParams {
                 state: Some(AskState::Open),
                 ..AskListParams::default()
             })
         })?;
         if let Some(a) = open
-            .items
             .iter()
             .find(|a| parse(a).is_some_and(|g| g.name == name))
         {

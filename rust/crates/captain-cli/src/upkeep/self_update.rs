@@ -26,11 +26,12 @@ pub const SELF_UPDATE_USAGE: &str = "capi upgrade [--stable] [--from <tarball>] 
 
 /// What install.sh reads besides `CAPTAIN_HOME`: where to put the shim, the workspace and daemon
 /// settings to keep, and the test-mode switches the black-box install case uses.
-const PASSED_TO_INSTALL: [&str; 9] = [
+const PASSED_TO_INSTALL: [&str; 10] = [
     "HOME",
     "PATH",
     "CAPTAIN_WORKSPACE",
     "CAPTAIN_WEB_PORT",
+    "CAPTAIN_APPS_DIR",
     "CAPTAIN_DEFAULT_MODEL",
     "CAPTAIN_CAPTAIN_MODEL",
     "CAPTAIN_INSTALL_TEST",
@@ -93,47 +94,6 @@ pub fn check_tag(tag: &str) -> Result<(), CaptainError> {
             format!("unexpected release tag {tag:?}"),
         )
         .with_hint("a tag is letters, digits, '.', '_' and '-', like v0.2.0"))
-    }
-}
-
-/// How long a server may take to accept, and then to begin its answer.
-const ANSWER: std::time::Duration = std::time::Duration::from_secs(30);
-
-/// Network access self-update needs; tests stand in for it.
-pub trait Fetch {
-    fn get(&self, url: &str) -> Result<Vec<u8>, String>;
-}
-
-/// Trusts what the system trusts, as curl does: a company network that inspects HTTPS answers with
-/// certificates of its own root, which only the system's store knows. What gets installed is still
-/// decided by the package signature.
-#[derive(Debug)]
-pub struct Https;
-
-impl Fetch for Https {
-    fn get(&self, url: &str) -> Result<Vec<u8>, String> {
-        let tls = ureq::tls::TlsConfig::builder()
-            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-            .build();
-        // A proxy or firewall that swallows the request must not hold the upgrade for good. No limit
-        // on the body: a slow line may take minutes for it.
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .tls_config(tls)
-            .timeout_connect(Some(ANSWER))
-            .timeout_recv_response(Some(ANSWER))
-            .build()
-            .into();
-        let mut res = agent
-            .get(url)
-            .header("accept", "application/vnd.github+json")
-            .header("user-agent", "captain-self-update")
-            .call()
-            .map_err(|e| format!("{url}: {e}"))?;
-        res.body_mut()
-            .with_config()
-            .limit(512 * 1024 * 1024)
-            .read_to_vec()
-            .map_err(|e| format!("{url}: {e}"))
     }
 }
 
@@ -298,12 +258,24 @@ pub fn run(opts: &Opts, d: &mut Deps<'_>) -> Result<Outcome, CaptainError> {
             "in a checkout, update with git pull and a build; install a release with install.sh",
         ));
     };
+    remove_leftovers(&layout.home);
     let work = layout.home.join(format!(".update.{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work).map_err(|e| io_err(&work, &e))?;
     let out = update_in(&work, opts, &layout, &installed, d);
     let _ = std::fs::remove_dir_all(&work);
     out
+}
+
+/// The work directories of upgrades that were killed: a whole release each.
+fn remove_leftovers(home: &Path) {
+    for e in std::fs::read_dir(home).into_iter().flatten().flatten() {
+        let name = e.file_name();
+        let pid = name.to_str().and_then(|n| n.strip_prefix(".update."));
+        if pid.is_some_and(|p| !super::foreground::alive(p)) {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
 }
 
 #[allow(clippy::too_many_lines)] // one sequence of steps, in the order install.sh expects
@@ -563,9 +535,11 @@ fn update_in(
     })
 }
 
+mod fetch;
 mod releases;
 mod schema;
 mod source_build;
+pub use fetch::{Fetch, Https};
 pub use releases::{Release, latest_tag, parse_version, pick_newest, pick_release};
 #[cfg(test)]
 mod tests;

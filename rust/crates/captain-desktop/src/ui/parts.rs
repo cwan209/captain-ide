@@ -14,15 +14,31 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyView, App, ClickEvent, Div, ElementId, Keystroke, SharedString, Stateful, Window, div,
+    AnyView, App, ClickEvent, Div, ElementId, KeyBinding, Keystroke, NoAction, SharedString,
+    Stateful, Window, div,
 };
 
 use super::tone::Tone;
 use crate::t;
 
+/// The key context of every button here, for [`enter_presses`].
+const BUTTON: &str = "PartsButton";
+
+fn button(id: impl Into<ElementId>) -> Button {
+    Button::new(id).key_context(BUTTON)
+}
+
+/// Enter presses the button that has the focus ring, in a dialog too. A dialog takes Enter for
+/// itself wherever the focus is: with the ring on 取消 it kept the report, with it on 复制命令 it
+/// closed and copied nothing (exploratory test 12/23). Call after `gpui_kit::init`.
+pub fn enter_presses(cx: &mut App) {
+    let inside = format!("Dialog > {BUTTON}");
+    cx.bind_keys([KeyBinding::new("enter", NoAction {}, Some(&inside))]);
+}
+
 /// The one main action of an area (批准并开始, 发送): filled.
 pub fn primary(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
-    Button::new(id).primary().label(label)
+    button(id).primary().label(label)
 }
 
 /// Every other action: a tinted face with an outline, on the background and on a card alike.
@@ -41,7 +57,7 @@ pub fn lesser(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App
         .foreground(text.opacity(0.75))
         .hover(text.opacity(0.2))
         .active(text.opacity(0.32));
-    Button::new(id).custom(face).outline().label(label)
+    button(id).custom(face).outline().label(label)
 }
 
 fn tinted(id: impl Into<ElementId>, cx: &App) -> Button {
@@ -54,7 +70,7 @@ fn tinted(id: impl Into<ElementId>, cx: &App) -> Button {
         // Hover has to read on video and at a glance, not only to the pixel (Mac mini 12/21).
         .hover(text.opacity(0.32))
         .active(text.opacity(0.42));
-    Button::new(id).custom(face).outline()
+    button(id).custom(face).outline()
 }
 
 /// [`secondary`] for a label that may be a whole sentence: it wraps and grows, where a button's own
@@ -68,7 +84,7 @@ pub fn wrapping(
 ) -> Button {
     let label = label.into();
     let button = if main {
-        Button::new(id).primary()
+        button(id).primary()
     } else {
         tinted(id, cx)
     };
@@ -140,7 +156,7 @@ pub fn closable(
 /// Not an action but a place: a tab or a breadcrumb, where the row itself says "click me". Never
 /// for something that does a thing; that is [`secondary`].
 pub fn quiet(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
-    Button::new(id).ghost().label(label)
+    button(id).ghost().label(label)
 }
 
 /// A key cap for [`with_keys`]: a GPUI keystroke such as `"cmd-n"` shows as the platform writes it

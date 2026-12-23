@@ -370,8 +370,9 @@ impl Worktrees {
     /// The git directory of `origin` when it is a repository on this disk (a path or file:// URL),
     /// absolute; `None` for a network remote or none. A worker's `git push` writes into it.
     pub async fn local_origin_dir(&self, cwd: &Path) -> Option<String> {
+        let remote = self.remote_name(cwd).await;
         let r = self
-            .raw(cwd, &["remote", "get-url", "--push", "origin"])
+            .raw(cwd, &["remote", "get-url", "--push", &remote])
             .await;
         let url = r.stdout.trim();
         if r.code != 0 || url.is_empty() {
@@ -644,6 +645,7 @@ fn percent_decode(s: &str) -> String {
 
 mod artifacts;
 mod aside;
+mod checked;
 mod cleanup;
 mod closed;
 mod exclude;
@@ -662,8 +664,10 @@ pub use own_work::OwnWork;
 mod pin;
 mod pr_units;
 mod prepare;
+mod remote;
 mod repos;
 mod restack;
+pub use remote::Remote;
 pub use restack::{Restacked, Theirs};
 mod saved;
 mod scan;

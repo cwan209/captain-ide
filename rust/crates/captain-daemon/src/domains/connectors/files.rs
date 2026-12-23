@@ -1,43 +1,15 @@
 //! The two files a connector lives in: `connectors.json` and its secret.
 
-use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 use captain_protocol::{CaptainError, ErrorCode};
 
-use super::{ConnectorSecret, Connectors, File, Stored, lock, random_b64url};
+use super::{ConnectorSecret, Connectors, File, Stored, lock};
+use crate::files::write_private;
 
 pub(super) fn io_err(path: &Path, e: &std::io::Error) -> CaptainError {
     CaptainError::new(ErrorCode::Internal, format!("{}: {e}", path.display()))
-}
-
-/// Writes `path` whole or not at all. Login, sign-in and refresh write the same files from
-/// concurrent handlers: each gets its own temp file (`create_new`, never someone else's half-written
-/// one), and the rename that publishes it comes after the bytes are on disk.
-pub(super) fn atomic_write(path: &Path, content: &[u8]) -> Result<(), CaptainError> {
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let tmp = path.with_file_name(format!(".{name}.{}.tmp", random_b64url(12)));
-    let write = || -> std::io::Result<()> {
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&tmp)?;
-        f.write_all(content)?;
-        f.sync_all()
-    };
-    if let Err(e) = write() {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(io_err(&tmp, &e));
-    }
-    std::fs::rename(&tmp, path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        io_err(path, &e)
-    })
 }
 
 impl Connectors {
@@ -84,7 +56,7 @@ impl Connectors {
         let mut text = serde_json::to_string_pretty(&File { connectors: items })
             .map_err(|e| CaptainError::new(ErrorCode::Internal, e.to_string()))?;
         text.push('\n');
-        atomic_write(&self.file(), text.as_bytes())
+        write_private(&self.file(), text.as_bytes()).map_err(|e| io_err(&self.file(), &e))
     }
 
     pub(super) fn manual_client_secret(&self, name: &str) -> Option<String> {
@@ -133,6 +105,7 @@ impl Connectors {
         let mut text = serde_json::to_string(s)
             .map_err(|e| CaptainError::new(ErrorCode::Internal, e.to_string()))?;
         text.push('\n');
-        atomic_write(&self.secret_file(name), text.as_bytes())
+        write_private(&self.secret_file(name), text.as_bytes())
+            .map_err(|e| io_err(&self.secret_file(name), &e))
     }
 }

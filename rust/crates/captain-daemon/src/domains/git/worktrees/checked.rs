@@ -1,0 +1,70 @@
+//! The commit a task's work stood at when it was last looked at: by the check that passed it, or by
+//! the card that asked the person to deliver it. The branch may go on after that (a process its
+//! agent left behind, a person in its terminal), and the new commits landed on the default branch
+//! with the word "passed" on them (exploratory test, 12/23). Kept as `refs/captain/checked/<task>`:
+//! no branch, so it is never pushed or merged.
+
+use std::path::Path;
+
+use captain_protocol::CaptainError;
+
+use super::{Worktrees, branch_of};
+
+fn checked_ref(task_id: &str) -> String {
+    format!("refs/captain/checked/{task_id}")
+}
+
+impl Worktrees {
+    /// The work of `task_id` was looked at as its branch stands now.
+    pub async fn pin_checked(&self, repo: &Path, task_id: &str) -> Result<(), CaptainError> {
+        let tip = format!("refs/heads/{}", branch_of(task_id));
+        self.g(repo, &["update-ref", &checked_ref(task_id), &tip])
+            .await?;
+        Ok(())
+    }
+
+    /// The same for a verdict. Without a branch of its own nothing of the task lands.
+    pub async fn pin_judged(&self, task_id: &str) {
+        let Ok(Some(w)) = self.store().query(|c| c.worktree_for_task(task_id)) else {
+            return;
+        };
+        if let Err(err) = self.pin_checked(Path::new(&w.repo), task_id).await {
+            tracing::warn!(task = task_id, error = %err, "could not note which commit was checked");
+        }
+    }
+
+    pub async fn drop_checked(&self, repo: &Path, task_id: &str) {
+        let _ = self
+            .raw(repo, &["update-ref", "-d", &checked_ref(task_id)])
+            .await;
+    }
+
+    /// Commits of `tip` that came after that, oldest first, each as `` `sha` "subject" ``. Not
+    /// those of `base`, nor merges, nor the looked-at ones rebased. Empty where nothing was kept.
+    pub async fn came_after(
+        &self,
+        repo: &Path,
+        task_id: &str,
+        tip: &str,
+        base: &str,
+    ) -> Result<Vec<String>, CaptainError> {
+        let checked = checked_ref(task_id);
+        let known = ["rev-parse", "--verify", "--quiet", &checked];
+        if self.raw(repo, &known).await.code != 0 {
+            return Ok(Vec::new());
+        }
+        let (range, base) = (format!("{checked}...{tip}"), format!("^refs/heads/{base}"));
+        let log = [
+            "log",
+            "--reverse",
+            "--no-merges",
+            "--cherry-pick",
+            "--right-only",
+            "--format=`%h` \"%s\"",
+            &range,
+            &base,
+        ];
+        let out = self.g(repo, &log).await?;
+        Ok(out.lines().map(ToOwned::to_owned).collect())
+    }
+}

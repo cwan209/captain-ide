@@ -66,6 +66,7 @@ impl PlanPage {
                 settled(&root, cx);
                 // Not on the page: the person may be elsewhere by now.
                 if let Err(e) = &r {
+                    Self::approval_missed(&root, e, cx);
                     let turn = strip::failed_until(refusal(&a, e), cx);
                     cx.set_global(Refused(Some((root, turn))));
                 }
@@ -120,7 +121,7 @@ impl PlanPage {
         }
         if ev.is_keyboard() {
             self.approve_by_key(a, cx);
-        } else if let Some(why) = self.unsent(cx) {
+        } else if let Some(why) = self.unsent(cx).or_else(|| self.unread()) {
             self.say((why.to_owned(), true), cx);
         } else {
             self.approve(a, cx);
@@ -128,7 +129,8 @@ impl PlanPage {
     }
 
     fn approve_by_key(&mut self, a: Action, cx: &mut Context<Self>) {
-        match self.unsent(cx).or_else(|| self.unanswered()) {
+        let why = self.unsent(cx).or_else(|| self.unread());
+        match why.or_else(|| self.unanswered()) {
             Some(why) => self.say((why.to_owned(), true), cx),
             None => self.approve(a, cx),
         }

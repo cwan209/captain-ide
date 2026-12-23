@@ -4,6 +4,7 @@
 pub mod attach;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod avatar;
+mod card_quote;
 pub mod chat;
 mod commands;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
@@ -32,6 +33,7 @@ pub mod refs;
 pub mod rich;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod run_block;
+pub mod still;
 pub mod title;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod tray;

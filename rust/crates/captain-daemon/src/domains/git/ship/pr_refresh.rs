@@ -164,7 +164,7 @@ impl ShipTrees {
         body: Option<&str>,
         checked: &str,
     ) -> Result<bool, String> {
-        let gh = self.gh(repo_p);
+        let gh = self.gh(repo_p).await;
         let view = ["pr", "view", url, "--json", "title,body"];
         let now = Box::pin(run_gh(&view, &gh)).await;
         if now.code != 0 {

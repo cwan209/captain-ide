@@ -58,6 +58,7 @@ pub const SIZE_KEYS: [&str; 4] = ["ctrl-=", "ctrl-+", "ctrl--", "ctrl-alt-0"];
 
 /// Menus, app-level keys and their handlers. Call after `nav::install`.
 pub fn install(cx: &mut App) {
+    crate::ui::parts::enter_presses(cx);
     cx.bind_keys([
         KeyBinding::new(KEYS[0], NewTask, None),
         KeyBinding::new(KEYS[1], Search, None),

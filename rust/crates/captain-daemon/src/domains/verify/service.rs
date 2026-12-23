@@ -50,6 +50,7 @@ use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::asks::Asks;
 use crate::domains::git::Worktrees;
+use crate::domains::git::ship::late::CheckAgain;
 use crate::domains::git::worktrees::{TaskPlace, Undo};
 use crate::domains::tasks::input::check_models;
 use crate::domains::workspace_config;
@@ -452,18 +453,13 @@ impl Verify {
     /// Needs you next to the new result (`t` in the TUI re-verifies straight from that ask).
     fn supersede_fail_asks(&self, task_id: &str) -> Result<(), CaptainError> {
         let open = self.store.query(|c| {
-            c.ask_list(&AskListParams {
+            c.ask_all(&AskListParams {
                 task_id: Some(task_id.to_owned()),
                 state: Some(AskState::Open),
-                limit: Some(200),
                 ..AskListParams::default()
             })
         })?;
-        for ask in open
-            .items
-            .into_iter()
-            .filter(|a| a.kind == AskKind::VerifyFail)
-        {
+        for ask in open.into_iter().filter(|a| a.kind == AskKind::VerifyFail) {
             let p = DismissParams {
                 id: ask.id,
                 reason: Some("verified again".into()),
@@ -666,6 +662,8 @@ impl Verify {
                 .await?;
             return Ok(());
         }
+        // The worktree is as it was when the check began: this is what the verdict is about.
+        self.worktrees.pin_judged(task_id).await;
         self.judged(task_id, &flight).await
     }
 }
@@ -712,7 +710,13 @@ impl Domain for Verify {
             .rt
             .bus
             .on(move |RunChanged(run): &RunChanged| me.on_run_changed(run));
-        self.lock().subs.extend([on_commit, on_run]);
+        let me = Arc::clone(&self);
+        let on_late = self.rt.bus.on(move |CheckAgain(task): &CheckAgain| {
+            let (me, task) = (Arc::clone(&me), task.clone());
+            // A failure is a card.
+            tokio::spawn(async move { me.verify_or_tell(&task).await.map(|_| ()) });
+        });
+        self.lock().subs.extend([on_commit, on_run, on_late]);
         let pending = self.saved.load();
         let missed = self.missed_handovers(&pending);
         if !pending.is_empty() || !missed.is_empty() {

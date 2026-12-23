@@ -308,7 +308,9 @@ fn answer_line(body: &str) -> String {
     // Since 12/22 the daemon quotes the question on the first line: the card is gone by now, so
     // the quote is what says what this answers.
     match answer.split_once('\n') {
-        Some((asked, a)) if asked.starts_with("> ") => format!("{asked}\n\n{}", a.trim()),
+        Some((asked, a)) if asked.starts_with("> ") => {
+            format!("{}\n\n{}", super::card_quote::in_words(asked), a.trim())
+        }
         _ => tf!("回答你的问题：{}", "Answer to your question: {}", answer),
     }
 }

@@ -116,15 +116,13 @@ impl Trials {
         }
         self.store
             .query(|c| {
-                c.ask_list(&AskListParams {
+                c.ask_all(&AskListParams {
                     task_id: Some(task_id.clone()),
-                    limit: Some(200),
                     ..AskListParams::default()
                 })
             })
             .map(|p| {
-                p.items
-                    .into_iter()
+                p.into_iter()
                     .filter(|a| a.run_id.as_ref().is_some_and(|r| ids.contains(r)))
                     .collect()
             })

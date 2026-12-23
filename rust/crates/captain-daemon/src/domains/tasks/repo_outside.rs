@@ -25,14 +25,13 @@ impl Tasks {
     ) -> Result<String, CaptainError> {
         let repo = real.display().to_string();
         let open = self.store.query(|c| {
-            c.ask_list(&AskListParams {
+            c.ask_all(&AskListParams {
                 state: Some(AskState::Open),
                 task_id: Some(task.id.clone()),
                 ..AskListParams::default()
             })
         })?;
         if let Some(a) = open
-            .items
             .iter()
             .find(|a| repo_asks::parse(a).is_some_and(|r| r.repo == repo && r.task_id == task.id))
         {

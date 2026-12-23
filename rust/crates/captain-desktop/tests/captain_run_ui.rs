@@ -85,7 +85,7 @@ fn say(cx: &mut TestAppContext, app: &support::TestApp, answers: &[&str]) {
                 })
             });
             let mut d = s.data().clone();
-            d.bumps.insert("captain".into(), 1);
+            *d.bumps.entry("captain".into()).or_default() += 1;
             s.set_data(d, cx);
         });
     });
@@ -201,4 +201,56 @@ fn a_bash_block_runs_in_bash() {
     let said = String::from_utf8_lossy(&out.stdout);
     assert_eq!(said, format!("$ {code}\nit's / gone\n"));
     assert_eq!(out.status.code(), Some(3));
+}
+
+/// A message that comes just before a press puts its own ▶ under the pointer (LD24, 12/23).
+#[gpui_kit::test]
+fn a_command_that_just_came_does_not_run_from_a_press_meant_for_the_last(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    let block = |cmd: &str| format!("```sh\n{cmd}\n```");
+    let (old, new) = (block("echo old"), block("echo new"));
+    say(cx, &app, &[&old]);
+    app.window(cx, |_, _| ());
+    say(cx, &app, &[&old, &new]);
+    let press = |cx: &mut TestAppContext| {
+        app.window(cx, |w, cx| {
+            w.within("captain-msg-1").click("run-block-0-run", cx);
+        });
+        cx.run_until_parked();
+        app.window(cx, |w, _| {
+            w.try_find("captain-run")
+                .map(|r| r.label().unwrap_or_default().to_owned())
+        })
+    };
+    assert_eq!(press(cx), None);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    let ran = press(cx).expect("it runs once it stood still");
+    assert!(ran.starts_with("echo new"), "{ran}");
+}
+
+/// A press right after scrolling by hand is for the command it lands on.
+#[gpui_kit::test]
+fn a_command_runs_right_after_the_person_scrolled_to_it(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    let blocks: Vec<String> = (0..12).map(|i| format!("```sh\necho {i}\n```")).collect();
+    let all: Vec<&str> = blocks.iter().map(String::as_str).collect();
+    say(cx, &app, &all);
+    let at =
+        |cx: &mut TestAppContext| app.window(cx, |w, _| w.find("captain-msg-9").bounds().top());
+    let before = at(cx);
+    app.window(cx, |w, cx| {
+        w.scroll(
+            "captain-chat",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(40.))),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert_ne!(at(cx), before, "the chat scrolled");
+    app.window(cx, |w, cx| {
+        w.within("captain-msg-9").click("run-block-0-run", cx);
+    });
+    cx.run_until_parked();
+    app.window(cx, |w, _| assert!(w.try_find("captain-run").is_some()));
 }

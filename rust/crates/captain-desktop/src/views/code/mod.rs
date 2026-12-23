@@ -3,6 +3,7 @@
 //! or for reading around a change.
 
 pub mod editor_line;
+pub mod flipped;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod grammars;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]

@@ -437,3 +437,24 @@ fn approval_wording() {
     assert!(asks_for_approval("请批准"));
     assert!(!asks_for_approval("which db?"));
 }
+
+/// The card stayed on a draft someone set to done, asking to approve it (exploratory test 12/23).
+#[tokio::test]
+async fn a_draft_set_to_done_waits_for_no_review() {
+    let h = Harness::new(true).await;
+    let (captain, root) = captain_plan(&h).await;
+    let ask = submit(&h, &captain, json!({"id": root})).await;
+    let v = h.ok("task.get", json!({"id": root})).await["task"]["version"].clone();
+    h.ok(
+        "task.update",
+        json!({"id": root, "expectVersion": v, "patch": {"intent": "done"}}),
+    )
+    .await;
+    settle().await;
+    let got = h
+        .store
+        .query(|c| c.ask_get(ask["id"].as_str().unwrap()))
+        .unwrap()
+        .ask;
+    assert_eq!(got.state, AskState::Dismissed);
+}
