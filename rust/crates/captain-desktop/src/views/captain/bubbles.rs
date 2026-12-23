@@ -31,10 +31,11 @@ use super::recall::Recall;
 use super::rich;
 use super::run_block::{self, OnRun};
 use super::still::Still;
-use crate::ui::diagram::with_diagrams;
+use crate::ui::diagram::with_opening_diagrams;
 use crate::ui::motion;
 use crate::ui::pictures;
 use crate::ui::tone::Tone;
+use crate::views::home::beside as panel;
 use crate::{t, tf};
 
 /// A click on a link in a message, with its destination.
@@ -368,12 +369,15 @@ fn message(
                             .child(
                                 TextView::new(md)
                                     .style(text_style(cx))
-                                    .markdown_extensions(with_diagrams(run_block::extend(
-                                        rich::extensions(),
-                                        md.entity_id(),
-                                        Arc::clone(on_run),
-                                        still.clone(),
-                                    )))
+                                    .markdown_extensions(with_opening_diagrams(
+                                        run_block::extend(
+                                            rich::extensions(),
+                                            md.entity_id(),
+                                            Arc::clone(on_run),
+                                            still.clone(),
+                                        ),
+                                        Arc::new(panel::show_diagram),
+                                    ))
                                     .image_source(pictures::own(
                                         md.entity_id(),
                                         rich::image_source,

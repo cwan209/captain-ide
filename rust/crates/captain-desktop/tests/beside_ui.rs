@@ -11,7 +11,7 @@ use captain_desktop::app::routes::Route;
 use captain_desktop::views::home::beside;
 use gpui_kit::base::test_support::texts;
 use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
-use gpui_kit::{MouseButton, TestAppContext, point, px, size};
+use gpui_kit::{MouseButton, ScrollDelta, TestAppContext, point, px, size};
 use serde_json::json;
 
 /// Home with a message of Captain's that is nothing but a link to `file`.
@@ -269,4 +269,52 @@ fn code_opens_at_its_line_and_the_message_box_keeps_the_keys(cx: &mut TestAppCon
     let seen = lines_in_sight(cx);
     assert!(seen.contains(&8) && !seen.contains(&299), "{seen:?}");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), lines.join("\n"));
+}
+
+#[gpui_kit::test]
+fn a_diagram_opens_beside_the_chat_to_zoom_and_drag(cx: &mut TestAppContext) {
+    let app = support::open_wide(cx, support::sample(), 1440.);
+    say(&app, "```mermaid\ngraph TD\n  A[one] --> B[two]\n```", cx);
+    app.window(cx, |_, _| ());
+    app.window(cx, |w, cx| w.click("diagram-0", cx));
+    settle(&app, cx);
+    assert!(has(&app, "captain-input", cx));
+    let sheet = |cx: &mut TestAppContext| {
+        app.window(cx, |_, _| ());
+        app.window(cx, |w, _| w.find("diagram-sheet").bounds())
+    };
+    let window = app.window(cx, |w, _| w.find("diagram-window").bounds());
+    let fitted = sheet(cx);
+    let off = fitted.center() - window.center();
+    assert!(
+        off.x.abs() < px(2.) && off.y.abs() < px(2.),
+        "{fitted:?} {window:?}"
+    );
+
+    app.window(cx, |w, cx| w.click("diagram-larger", cx));
+    let larger = sheet(cx);
+    assert!((larger.size.width / fitted.size.width - 1.25).abs() < 0.02);
+
+    app.window(cx, |w, cx| {
+        let from = window.center();
+        w.pointer_down(from, MouseButton::Left, cx);
+        w.pointer_move(from + point(px(30.), px(20.)), Some(MouseButton::Left), cx);
+        w.pointer_up(from + point(px(30.), px(20.)), MouseButton::Left, cx);
+        // Let go: the pointer moves alone.
+        w.pointer_move(from, None, cx);
+    });
+    let dragged = sheet(cx);
+    let by = dragged.origin - larger.origin;
+    assert!((by.x - px(30.)).abs() < px(1.) && (by.y - px(20.)).abs() < px(1.));
+
+    app.window(cx, |w, cx| {
+        let by = ScrollDelta::Pixels(point(px(0.), px(-15.)));
+        w.scroll("diagram-window", by, cx);
+    });
+    assert!((sheet(cx).origin.y - dragged.origin.y + px(15.)).abs() < px(1.));
+
+    app.window(cx, |w, cx| w.click("diagram-fit", cx));
+    assert_eq!(sheet(cx), fitted);
+    app.window(cx, |w, cx| w.press("escape", cx));
+    assert!(!has(&app, "beside", cx));
 }
