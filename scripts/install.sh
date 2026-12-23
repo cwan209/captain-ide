@@ -36,7 +36,8 @@ captain_install() {
   # security-relevant change; the SSH form used below is derived from it.
   PUBKEY="MCowBQYDK2VwAyEAJppXOyCRttCcuD5FHUOU2jbYEpNFksr2cMW1wBEEgNU="
 
-  say() { printf '%s\n' "captain: $*"; }
+  # A terminal that was closed takes no text; that must not stop an install half way.
+  say() { printf '%s\n' "captain: $*" || true; }
   die() {
     printf '%s\n' "captain: error: $*" >&2
     exit 1
@@ -103,8 +104,17 @@ captain_install() {
   fi
   trap 'rm -rf "$home"/.install.*' EXIT
   # Without an exit the script would go on, its work directory gone.
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
+  stopped_at="nothing was changed"
+  stopped() {
+    printf 'captain: stopped, %s; run this again to finish\n' "$stopped_at" >&2
+    exit "$1"
+  }
+  heed_signals() {
+    trap 'stopped 129' HUP
+    trap 'stopped 130' INT
+    trap 'stopped 143' TERM
+  }
+  heed_signals
   # Also what an install that was killed left behind, about 30 MB each.
   rm -rf "$home"/.install.[0-9]*
   work="$home/.install.$$"
@@ -278,6 +288,9 @@ captain_install() {
     else mv -fT "$home/daemon/current.new" "$home/daemon/current"; fi
     [ "$(readlink "$home/daemon/current")" = "$1" ] || die "cannot switch $home/daemon/current to $1"
   }
+  # From here to the new daemon a few seconds that must not stop half way: an install stopped between
+  # unloading the old daemon and loading the new one left none running.
+  trap '' HUP INT TERM
   # Reinstalling the build that is live: swap the directory, never delete it under the daemon.
   # Meanwhile `current` names a copy, so an install that dies there (power, kill -9) still leaves a
   # capi that runs.
@@ -315,6 +328,7 @@ EOF
     say "removed the old $bindir/cap shim; the command is now capi"
   fi
   say "installed build $hash in $dest"
+  stopped_at="build $hash is installed"
 
   if [ "$os" = darwin ] && [ "$desktop" = 1 ] && [ -d "$dest/Captain.app" ]; then
     install_app "$dest/Captain.app"
@@ -324,6 +338,7 @@ EOF
     # Through `current`, so a later upgrade only moves the link and restarts.
     env CAPTAIN_HOME="$home" CAPTAIN_CAP_PATH="$cur/bin/capi" \
       ${workspace:+"CAPTAIN_WORKSPACE=$workspace"} "$cur/bin/capi" daemon install
+    heed_signals
     i=0
     until CAPTAIN_HOME="$home" "$cur/bin/capi" status >/dev/null 2>&1; do
       i=$((i + 1))
@@ -332,6 +347,8 @@ EOF
     done
     CAPTAIN_HOME="$home" "$cur/bin/capi" status
   fi
+
+  heed_signals
 
   case ":$PATH:" in
     *":$bindir:"*) ;;
