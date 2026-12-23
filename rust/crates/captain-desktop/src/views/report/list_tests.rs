@@ -234,3 +234,14 @@ fn a_wait_lies_over_the_tool_that_asked() {
     let i = run.hit(LINE, 0.7, 1000.0).unwrap();
     assert_eq!(run.bars[i].what, What::Stretch(Some(Kind::WaitPerson), 3));
 }
+
+#[test]
+fn a_short_command_shows_on_the_turn_it_ran_in() {
+    let mut r = report();
+    let segments = json!([seg("llm", 2, 8, "想"), seg("tool", 4, 5, "ls")]);
+    r.runs[0].segments = serde_json::from_value(segments).unwrap();
+    let l = build(&r, 0);
+    let run = &l.items[1];
+    let i = run.hit(LINE, 0.45, 1000.0).unwrap();
+    assert_eq!(run.bars[i].what, What::Stretch(Some(Kind::Tool), 1));
+}
