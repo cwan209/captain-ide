@@ -271,6 +271,9 @@ pub(crate) fn reroute_open(tx: &mut Tx<'_>, from: &str, to: &str, reason: &str) 
 }
 
 /// Close every open ask on these tasks (archiving a subtree, §5.9), inside the caller's command.
+/// Why the cards of an archived task are closed.
+pub const TASK_ARCHIVED: &str = "task archived";
+
 pub(crate) fn dismiss_open_asks(tx: &mut Tx<'_>, task_ids: &[String], reason: &str) -> Result<i64> {
     if task_ids.is_empty() {
         return Ok(0);

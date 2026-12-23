@@ -5,9 +5,10 @@
 use std::path::Path;
 
 use captain_core::domains::tasks::HistoryItem;
-use captain_core::{Ask, AskListParams, AskState, Task, VerdictResult};
+use captain_core::{Ask, AskListParams, Task, VerdictResult};
 use captain_protocol::{AskReason, CaptainError};
 
+use super::restored::still_told;
 use super::unfinished::CARD_MARK;
 use super::{ShipTrees, git};
 use crate::domains::git::land::has_no_origin;
@@ -59,7 +60,7 @@ impl ShipTrees {
         let last = asks
             .iter()
             .filter(|a| is_offer(a))
-            .max_by_key(|a| &a.created_at);
+            .max_by_key(|a| (&a.created_at, &a.id));
         let Some(last) = last.filter(|a| says_deliver(a)) else {
             return Ok(false);
         };
@@ -87,7 +88,7 @@ impl ShipTrees {
         let offered = self
             .asks_of(task)?
             .into_iter()
-            .any(|a| is_offer(&a) && (a.state == AskState::Open || a.created_at >= since));
+            .any(|a| is_offer(&a) && still_told(&a, &since));
         if offered {
             return Ok(());
         }

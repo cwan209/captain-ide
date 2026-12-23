@@ -62,6 +62,7 @@ mod pr_refresh;
 mod pr_text;
 #[cfg(test)]
 mod pr_text_tests;
+mod restored;
 mod retry;
 mod reverted;
 mod rewritten;
@@ -503,7 +504,9 @@ impl ShipTrees {
         let answers = retry::answered(batch);
         let news = news::news_in(&batch.0);
         let moved = moved_out::moved(batch);
-        if done.is_empty() && news.is_empty() && answers.is_empty() && moved.is_empty() {
+        let back = restored::restored(batch);
+        let more = !moved.is_empty() || !back.is_empty();
+        if done.is_empty() && news.is_empty() && answers.is_empty() && !more {
             return;
         }
         let seq = batch.0.last().map_or(0, |e| e.seq);
@@ -533,6 +536,11 @@ impl ShipTrees {
             for m in &moved {
                 if let Err(e) = me.moved_out(m).await {
                     tracing::warn!(task = m, error = %e, "could not tell whether a moved task was delivered");
+                }
+            }
+            for id in &back {
+                if let Err(e) = me.restored(id).await {
+                    tracing::error!(task = id, error = %e, "the card of a restored task is not back");
                 }
             }
             for id in done {

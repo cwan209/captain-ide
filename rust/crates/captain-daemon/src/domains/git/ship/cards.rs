@@ -97,7 +97,11 @@ impl ShipTrees {
                         }
                     }
                 }
-                Ok(None) => {}
+                Ok(None) => {
+                    if let Err(e) = self.name_again(&ask).await {
+                        tracing::debug!(ask = ask.id, error = %e, "could not look at unfinished subtasks");
+                    }
+                }
                 Err(e) => {
                     tracing::debug!(ask = ask.id, error = %e, "could not look at unlanded work");
                 }
