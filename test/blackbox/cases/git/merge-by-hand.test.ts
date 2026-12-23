@@ -1,4 +1,4 @@
-// Exploratory MR51 (12/23, real Claude): the person was resolving a merge by hand in the tree's
+// Exploratory MR53 (12/23, real Claude): the person was resolving a merge by hand in the tree's
 // worktree while its last subtask finished. Two cards told of it, and the second did not name the
 // unfinished merge: it proposed to reopen the subtask, which could not help.
 import { execFileSync } from 'node:child_process';
