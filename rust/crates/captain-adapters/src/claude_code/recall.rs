@@ -144,40 +144,84 @@ pub fn input_state(log: &str, text: &str) -> InputState {
 const PEER_HEAD: &str = "Another Claude session sent a message:\n";
 const PEER_TAIL: &str = "\n\nThis came from another Claude session";
 
-/// Where `text` is, a message of anyone's given to the agent at `since`. One read mid-turn has a
-/// `remove` and a `queued_command`, one read between turns a `user` line (measured with 2.1.356).
+/// What one transcript line says about messages, with its text as [`flat`] makes it.
+struct Seen {
+    at: Option<String>,
+    what: What,
+    text: String,
+}
+
+enum What {
+    Enqueued,
+    Removed,
+    PulledBack,
+    Prompt,
+    TurnOver,
+}
+
+fn seen(r: &Value) -> Option<Seen> {
+    let (what, text) = match str_at(r, "/type") {
+        Some("queue-operation") => {
+            let what = match str_at(r, "/operation")? {
+                "enqueue" => What::Enqueued,
+                "remove" => What::Removed,
+                "popAll" => What::PulledBack,
+                _ => return None,
+            };
+            (what, flat(str_at(r, "/content")?))
+        }
+        Some("user") => {
+            let p = prompt_of(r, |_| true)?;
+            let p = p.strip_prefix(PEER_HEAD).unwrap_or(&p);
+            (What::Prompt, flat(p.split(PEER_TAIL).next().unwrap_or(p)))
+        }
+        _ => {
+            str_at(r, "/message/stop_reason").filter(|s| *s != "tool_use")?;
+            (What::TurnOver, String::new())
+        }
+    };
+    let at = str_at(r, "/timestamp").map(str::to_owned);
+    Some(Seen { at, what, text })
+}
+
+/// Where each message (its text, and when it was given to the agent) is, whoever sent it. One read
+/// mid-turn has a `remove` and a `queued_command`, one read between turns a `user` line (measured
+/// with 2.1.356). All at once, because reading the log is the slow part: it is megabytes long.
 #[must_use]
-pub fn message_state(log: &str, text: &str, since: &str) -> InputState {
-    let want = flat(text);
+pub fn message_states(log: &str, messages: &[(&str, &str)]) -> Vec<InputState> {
+    if messages.is_empty() {
+        return Vec::new();
+    }
+    let lines: Vec<Seen> = records(log).filter_map(|r| seen(&r)).collect();
+    messages
+        .iter()
+        .map(|(text, since)| state_in(&lines, &flat(text), since))
+        .collect()
+}
+
+fn state_in(lines: &[Seen], want: &str, since: &str) -> InputState {
     let mut waiting = 0_usize;
     let mut state = InputState::Unknown;
-    for r in records(log) {
-        if want.is_empty() || str_at(&r, "/timestamp").is_some_and(|t| t < since) {
+    if want.is_empty() {
+        return state;
+    }
+    for l in lines {
+        if l.at.as_deref().is_some_and(|t| t < since) {
             continue;
         }
-        let ours = |t: &str| flat(t).contains(&want);
-        let mut read = false;
-        if str_at(&r, "/type") == Some("queue-operation") {
-            let same = str_at(&r, "/content").is_some_and(ours);
-            match str_at(&r, "/operation") {
-                Some("enqueue") if same => waiting += 1,
-                Some("remove") => read = same,
-                Some("popAll") if same => waiting = waiting.saturating_sub(1),
-                _ => {}
+        match l.what {
+            What::TurnOver => {
+                if matches!(state, InputState::Working { .. }) {
+                    state = InputState::Done;
+                }
             }
-        } else if str_at(&r, "/type") == Some("user")
-            && let Some(p) = prompt_of(&r, |_| true)
-        {
-            let p = p.strip_prefix(PEER_HEAD).unwrap_or(&p);
-            read = ours(p.split(PEER_TAIL).next().unwrap_or(p));
-        } else if str_at(&r, "/message/stop_reason").is_some_and(|s| s != "tool_use")
-            && matches!(state, InputState::Working { .. })
-        {
-            state = InputState::Done;
-        }
-        if read {
-            waiting = waiting.saturating_sub(1);
-            state = InputState::Working { first: false };
+            _ if !l.text.contains(want) => {}
+            What::Enqueued => waiting += 1,
+            What::PulledBack => waiting = waiting.saturating_sub(1),
+            What::Removed | What::Prompt => {
+                waiting = waiting.saturating_sub(1);
+                state = InputState::Working { first: false };
+            }
         }
     }
     if waiting > 0 {
@@ -301,7 +345,8 @@ mod tests {
             queue("enqueue", "relayed"),
             queue("enqueue", "act on it"),
         ];
-        let state = |l: &[Value], t: &str| message_state(&log(l), t, "2026-12-22T10:00:00.000Z");
+        let state =
+            |l: &[Value], t: &str| message_states(&log(l), &[(t, "2026-12-22T10:00:00.000Z")])[0];
         let working = InputState::Working { first: false };
         assert_eq!(state(&l, "one"), working);
         assert_eq!(state(&l, "relayed"), InputState::Queued);
@@ -325,6 +370,21 @@ mod tests {
         let mut old = typed("yes");
         old["timestamp"] = json!("2026-12-22T09:59:59.000Z");
         assert_eq!(state(&[old], "yes"), InputState::Unknown);
+    }
+
+    #[test]
+    fn many_messages_are_looked_up_in_one_reading() {
+        let l = log(&[typed("one"), reply("end_turn"), queue("enqueue", "two")]);
+        let at = "2026-12-22T10:00:00.000Z";
+        assert_eq!(
+            message_states(&l, &[("two", at), ("", at), ("one", at), ("three", at)]),
+            [
+                InputState::Queued,
+                InputState::Unknown,
+                InputState::Done,
+                InputState::Unknown
+            ]
+        );
     }
 
     #[test]

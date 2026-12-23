@@ -712,8 +712,8 @@ pub trait Adapter: Send + Sync {
         InputState::Unknown
     }
     /// As [`Self::input_state`], for a message from anyone, given to the agent at `since` (ISO).
-    fn message_state(&self, _log: &str, _text: &str, _since: &str) -> InputState {
-        InputState::Unknown
+    fn message_states(&self, _log: &str, messages: &[(&str, &str)]) -> Vec<InputState> {
+        vec![InputState::Unknown; messages.len()]
     }
     /// Messages pulled back out of the queue in this stretch of the session log.
     fn pulled_back(&self, _log: &str) -> Vec<String> {
