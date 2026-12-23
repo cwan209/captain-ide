@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use captain_client::settings::{Problem, problems};
+use captain_protocol::{Id, IdKind};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -304,11 +305,12 @@ pub fn workspace_check(ws: Option<&str>, macos: bool) -> Check {
     } else {
         "CAPTAIN_WORKSPACE=<dir> capi daemon run"
     };
-    match ws.filter(|w| !w.is_empty()) {
+    // launchd, and an app opened from the Dock, start the daemon in `/`.
+    match ws.filter(|w| !w.is_empty() && *w != "/") {
         None => Check::new(
             "workspace",
             CheckStatus::Warn,
-            "no workspace set: the daemon works in its own directory",
+            "no workspace set: Captain finds no repositories",
         )
         .fix(format!(
             "{set}, where <dir> is a repository or a directory of them"
@@ -368,6 +370,30 @@ pub fn workspace_trust_check(claude_json: &Path, ws: Option<&str>) -> Option<Che
         .fix(format!(
             "answer Captain's trust card in Needs you with 信任 (trust), or run claude in {ws} once and choose \"Yes, I trust this folder\""
         ))
+    })
+}
+
+/// The longest path a Unix socket may have on macOS (104 bytes with the closing zero).
+const MAX_SOCKET_PATH: usize = 103;
+
+/// Each agent has a socket inside its run's folder. In a home with a long path the daemon runs, and
+/// every agent fails to start.
+#[must_use]
+pub fn home_length_check(home: &Path) -> Option<Check> {
+    let run = Id::new(IdKind::Run);
+    let inside = Path::new("/runs").join(run.as_str()).join("inbox.sock");
+    let room = MAX_SOCKET_PATH - inside.as_os_str().len();
+    let len = home.as_os_str().len();
+    (len > room).then(|| {
+        Check::new(
+            "home-path",
+            CheckStatus::Fail,
+            format!(
+                "{} is {len} bytes long, over {room}: no agent can start (their sockets are inside it)",
+                home.display()
+            ),
+        )
+        .fix("set CAPTAIN_HOME to a shorter path and install again")
     })
 }
 
@@ -663,6 +689,22 @@ mod tests {
         assert!(mac.contains("daemon install"), "{mac}");
         let linux = workspace_check(Some("/nope"), false).fix.unwrap();
         assert!(linux.contains("daemon run"), "{linux}");
+    }
+
+    #[test]
+    fn the_root_directory_is_no_workspace() {
+        let c = workspace_check(Some("/"), true);
+        assert_eq!(c.status, CheckStatus::Warn);
+        assert!(c.fix.unwrap().contains("CAPTAIN_WORKSPACE="));
+    }
+
+    #[test]
+    fn a_home_too_long_for_the_agents_sockets_fails() {
+        let home = |len: usize| PathBuf::from(format!("/{}", "h".repeat(len - 1)));
+        assert!(home_length_check(&home(52)).is_none());
+        let c = home_length_check(&home(53)).unwrap();
+        assert_eq!(c.status, CheckStatus::Fail);
+        assert!(c.summary.contains("53 bytes long, over 52"), "{c:?}");
     }
 
     #[test]
