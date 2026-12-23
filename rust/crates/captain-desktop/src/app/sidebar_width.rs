@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::ui::saved;
+
 pub const DEFAULT: f32 = 264.0;
 pub const MIN: f32 = 180.0;
 /// Past this the page has too little room for a terminal beside the detail column.
@@ -34,22 +36,17 @@ pub fn clamp(width: f32) -> f32 {
 /// A missing or unreadable file means the default.
 #[must_use]
 pub fn load(file: &Path) -> f32 {
-    std::fs::read_to_string(file)
-        .ok()
-        .and_then(|t| serde_json::from_str::<Saved>(&t).ok())
-        .map_or(DEFAULT, |s| clamp(s.width))
+    saved::read::<Saved>(file).map_or(DEFAULT, |s| clamp(s.width))
 }
 
 /// Best effort: a read-only home only costs the next start the width.
 pub fn save(file: &Path, width: f32) {
-    if let Ok(text) = serde_json::to_string(&Saved {
-        width: clamp(width),
-    }) {
-        let tmp = file.with_extension("json.tmp");
-        if std::fs::write(&tmp, text).is_ok() {
-            let _ = std::fs::rename(&tmp, file);
-        }
-    }
+    saved::write(
+        file,
+        &Saved {
+            width: clamp(width),
+        },
+    );
 }
 
 /// Where the running app keeps the width. Tests install none, so they never write a file.

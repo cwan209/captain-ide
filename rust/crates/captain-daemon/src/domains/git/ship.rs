@@ -17,11 +17,12 @@ use regex::Regex;
 
 use super::cmd::{GhOptions, GitOptions, git, run_gh};
 use super::integration::finished;
-use super::land::has_no_origin;
-use super::worktrees::{Locks, Worktrees, branch_of};
+use super::land::{has_no_origin, which_remote};
+use super::worktrees::{Locks, Remote, Worktrees, branch_of};
 use crate::bus::Subscription;
 use crate::config::DaemonConfig;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
+use crate::domains::heard::Heard;
 use crate::domains::subscriptions::pr_links::record_pr;
 use crate::domains::subscriptions::service::Observed;
 use crate::domains::verify::in_flight::InFlightFile;
@@ -41,6 +42,7 @@ mod heard;
 mod landing;
 pub mod late;
 mod lfs;
+mod missed;
 mod news;
 #[cfg(test)]
 mod no_default_tests;
@@ -96,7 +98,7 @@ pub struct ShipTrees {
     /// Tasks being pushed, opened as a PR or landed, for the next daemon to finish
     /// (`unfinished.rs`).
     saved: InFlightFile,
-    heard: heard::Heard,
+    heard: Heard,
     /// News of PRs nobody has dealt with yet (`news.rs`).
     news: InFlightFile<serde_json::Value>,
     waits: offline::Waits,
@@ -126,7 +128,7 @@ impl ShipTrees {
     #[must_use]
     pub fn new(rt: Arc<Runtime>, store: Arc<Store>, worktrees: Arc<Worktrees>) -> Arc<Self> {
         let saved = InFlightFile::named(&rt.config.home, "landing-in-flight.json");
-        let heard = heard::Heard::new(&rt.config.home);
+        let heard = Heard::named(&rt.config.home, "done-heard.json");
         let news = InFlightFile::named(&rt.config.home, "pr-news.json");
         Arc::new(Self {
             rt,
@@ -235,6 +237,10 @@ impl ShipTrees {
             )?;
             return Ok(None);
         }
+        if let Remote::Unclear(names) = self.worktrees.remote(repo_p).await {
+            self.ask(task, &which_remote(repo_p, &branch, base, &names))?;
+            return Ok(None);
+        }
         if has_no_origin(&self.worktrees, repo_p).await {
             self.land_tree(task, repo_p, &branch, base).await?;
             return Ok(None);
@@ -277,8 +283,9 @@ impl ShipTrees {
             network: true,
             ..self.worktrees.git_options(repo_p)
         };
+        let remote = self.worktrees.remote_name(repo_p).await;
         let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
-        let pushed = Box::pin(git(repo_p, &["push", "origin", &refspec], &opts)).await;
+        let pushed = Box::pin(git(repo_p, &["push", &remote, &refspec], &opts)).await;
         if pushed.code == 0 {
             return Ok(());
         }
@@ -293,14 +300,15 @@ impl ShipTrees {
         let args = [
             "pr", "list", "--head", branch, "--state", state, "--json", "url", "--limit", "1",
         ];
-        let found = Box::pin(run_gh(&args, &self.gh(repo_p))).await;
+        let found = Box::pin(run_gh(&args, &self.gh(repo_p).await)).await;
         (found.code == 0).then(|| pr_url(&found.stdout)).flatten()
     }
 
-    fn gh<'a>(&self, repo_p: &'a Path) -> GhOptions<'a> {
+    async fn gh<'a>(&self, repo_p: &'a Path) -> GhOptions<'a> {
         GhOptions {
             cwd: Some(repo_p),
             git_pin: self.worktrees.git_options(repo_p).pin,
+            repo: self.worktrees.gh_repo(repo_p).await,
             ..GhOptions::default()
         }
     }
@@ -313,7 +321,7 @@ impl ShipTrees {
         if pr.draft {
             args.push("--draft");
         }
-        let created = Box::pin(run_gh(&args, &self.gh(repo_p))).await;
+        let created = Box::pin(run_gh(&args, &self.gh(repo_p).await)).await;
         (created.code == 0)
             .then(|| pr_url(&created.stdout))
             .flatten()
@@ -329,11 +337,15 @@ impl ShipTrees {
         mode: PullRequestMode,
     ) -> Result<Option<String>, CaptainError> {
         match self.past_pr(task, repo_p, branch, &base.branch).await? {
-            Past::Has { url, note, open } => {
+            Past::Has { url, note, goes_to } => {
                 self.note(&task.id, note)?;
                 record_pr(&self.store, &task.id, &url);
-                if open {
-                    self.refresh_text(task, repo_p, base, &url).await;
+                match goes_to {
+                    Some(b) if self.base_is_gone(repo_p, &b, base).await => {
+                        self.point_at(task, repo_p, base, &url).await?;
+                    }
+                    Some(_) => self.refresh_text(task, repo_p, base, &url).await,
+                    None => {}
                 }
                 return Ok(Some(url));
             }

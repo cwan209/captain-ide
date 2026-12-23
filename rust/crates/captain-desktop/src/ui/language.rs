@@ -14,6 +14,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 
+use super::saved;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Language {
@@ -78,20 +80,12 @@ pub fn path(captain_home: &Path) -> PathBuf {
 /// A missing or unreadable file means the default, Chinese.
 #[must_use]
 pub fn load(file: &Path) -> Language {
-    std::fs::read_to_string(file)
-        .ok()
-        .and_then(|t| serde_json::from_str::<Saved>(&t).ok())
-        .map_or_else(Language::default, |s| s.language)
+    saved::read::<Saved>(file).map_or_else(Language::default, |s| s.language)
 }
 
 /// Best effort: a read-only home only costs the next start the choice.
 pub fn save(file: &Path, language: Language) {
-    if let Ok(text) = serde_json::to_string(&Saved { language }) {
-        let tmp = file.with_extension("json.tmp");
-        if std::fs::write(&tmp, text).is_ok() {
-            let _ = std::fs::rename(&tmp, file);
-        }
-    }
+    saved::write(file, &Saved { language });
 }
 
 /// "3 个文件" / "3 files" / "1 file".

@@ -50,13 +50,14 @@ pub async fn refuse_moved_on(
     }
     let repo = Path::new(&rec.repo);
     let opts = worktrees.git_options(repo);
+    let theirs = worktrees.remote_ref(repo, &rec.branch).await;
     let pushed = git_ok(
         repo,
         &[
             "rev-parse",
             "--verify",
             "--quiet",
-            &format!("refs/remotes/origin/{}^{{commit}}", rec.branch),
+            &format!("{theirs}^{{commit}}"),
         ],
         &opts,
     )

@@ -55,7 +55,7 @@ pub fn stop(pid: u32, wait: Duration) -> std::io::Result<Stopped> {
     })
 }
 
-fn alive(pid: &str) -> bool {
+pub(super) fn alive(pid: &str) -> bool {
     // A zombie (our own child in a test) still answers kill -0; ps shows it as defunct.
     Command::new("ps")
         .args(["-o", "stat=", "-p", pid])

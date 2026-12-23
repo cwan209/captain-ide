@@ -3,6 +3,7 @@
 //! reopened task's new work stayed on its branch and nobody was told. Only an open PR, or one that
 //! already holds the branch's newest commit, is this work's PR; anything newer gets another.
 
+use std::fmt::Write as _;
 use std::path::Path;
 
 use captain_core::Task;
@@ -42,8 +43,8 @@ pub(super) enum Past {
     Has {
         url: String,
         note: String,
-        /// It can still be merged, so its text matters.
-        open: bool,
+        /// Where it goes while it is open: it can still be merged, so its base and text matter.
+        goes_to: Option<String>,
     },
     /// No PR does. The one before, if any, for the note.
     Needs(Option<String>),
@@ -66,6 +67,7 @@ pub(in crate::domains::git) async fn delivered(
     let gh = GhOptions {
         cwd: Some(repo),
         git_pin: worktrees.git_options(repo).pin,
+        repo: worktrees.gh_repo(repo).await,
         ..GhOptions::default()
     };
     let last = newest_pr(branch, &gh).await;
@@ -110,7 +112,7 @@ impl ShipTrees {
             Ok(Past::Has {
                 url: last.url.clone(),
                 note,
-                open: last.state == "OPEN",
+                goes_to: (last.state == "OPEN").then(|| last.base_ref_name.clone()),
             })
         };
         if last.state == "OPEN" {
@@ -124,13 +126,24 @@ impl ShipTrees {
         let full = format!("refs/heads/{branch}");
         self.fetch_head(repo_p, &last).await;
         let inside = ["merge-base", "--is-ancestor", &full, &last.head_ref_oid];
-        if Box::pin(git(repo_p, &inside, &opts)).await.code == 0 {
+        let missed = self.missed_main(repo_p, &last).await;
+        if !missed && Box::pin(git(repo_p, &inside, &opts)).await.code == 0 {
             return has(format!(
                 "No new PR: everything on {branch} was in {}, which is {was}.",
                 last.url
             ));
         }
         let mut ended = format!("{} is {was}", last.url);
+        if missed {
+            let _ = write!(ended, " into {}, not into {base}", last.base_ref_name);
+            let onto = self.worktrees.branch_ref(repo_p, base).await;
+            let same = ["diff", "--quiet", &onto, &full, "--"];
+            if Box::pin(git(repo_p, &same, &opts)).await.code == 0 {
+                return has(format!(
+                    "No new PR: {base} already has everything on {branch}."
+                ));
+            }
+        }
         if last.state == "MERGED"
             && last.base_ref_name == base
             && base == self.worktrees.default_branch(repo_p).await
@@ -145,7 +158,7 @@ impl ShipTrees {
             }
             match merged {
                 Restacked::Done => {
-                    let onto = format!("refs/remotes/origin/{base}");
+                    let onto = self.worktrees.remote_ref(repo_p, base).await;
                     let same = ["diff", "--quiet", &onto, &full, "--"];
                     if Box::pin(git(repo_p, &same, &opts)).await.code == 0 {
                         return has(format!(
@@ -190,17 +203,17 @@ impl ShipTrees {
     /// The newest merged PR of `branch`, also when it has a newer one that is open: that one is
     /// about the work since.
     pub(super) async fn merged_pr(&self, repo_p: &Path, branch: &str) -> Option<Pr> {
-        let mut prs = all_prs(branch, &self.gh(repo_p)).await;
+        let mut prs = all_prs(branch, &self.gh(repo_p).await).await;
         prs.retain(|p| p.state == "MERGED");
         newest(prs)
     }
 
     pub(super) async fn last_pr(&self, repo_p: &Path, branch: &str) -> Option<Pr> {
-        newest_pr(branch, &self.gh(repo_p)).await
+        newest_pr(branch, &self.gh(repo_p).await).await
     }
 
     /// The PR may have ended with commits this repository never had ("Update branch" on GitHub).
-    async fn fetch_head(&self, repo_p: &Path, pr: &Pr) {
+    pub(super) async fn fetch_head(&self, repo_p: &Path, pr: &Pr) {
         let opts = GitOptions {
             network: true,
             ..self.worktrees.git_options(repo_p)
@@ -212,7 +225,8 @@ impl ShipTrees {
             != 0
         {
             let head = format!("refs/pull/{}/head", pr.number);
-            let _ = Box::pin(git(repo_p, &["fetch", "--quiet", "origin", &head], &opts)).await;
+            let remote = self.worktrees.remote_name(repo_p).await;
+            let _ = Box::pin(git(repo_p, &["fetch", "--quiet", &remote, &head], &opts)).await;
         }
     }
 }

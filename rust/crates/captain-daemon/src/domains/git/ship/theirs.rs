@@ -63,7 +63,8 @@ impl ShipTrees {
                     return Ok(false);
                 }
                 Theirs::Rewritten(now) => {
-                    self.ask(task, &rewritten(repo, branch, &now))?;
+                    let remote = self.worktrees.remote_name(repo).await;
+                    self.ask(task, &rewritten(repo, &remote, branch, &now))?;
                     return Ok(false);
                 }
                 Theirs::Busy(git) => {
@@ -106,7 +107,8 @@ impl ShipTrees {
                 "{BACK_NOTE} somebody's commits on origin conflict with the task's in {files}; sent back to its agent ({} of {MAX_FIXES})",
                 tries + 1
             );
-            let note = agent_note(&now, back.role(&now)?, branch, &files);
+            let theirs = self.worktrees.remote_ref(repo, branch).await;
+            let note = agent_note(&now, back.role(&now)?, &theirs, &files);
             match back.send(&now, log, &note).await {
                 Ok(_) => return Ok(()),
                 Err(e) => {
@@ -118,24 +120,24 @@ impl ShipTrees {
         self.ask_offering(
             task,
             &format!(
-                "Could not push {branch} to origin: somebody pushed commits to it there that change the same lines, in {files}. Nothing is lost: the task's work is on {branch} here, theirs is on origin. Reopen the task and say which side to keep. To see theirs: {} log {branch}..origin/{branch}",
-                git_in(repo)
+                "Could not push {branch} to origin: somebody pushed commits to it there that change the same lines, in {files}. Nothing is lost: the task's work is on {branch} here, theirs is on origin. Reopen the task and say which side to keep. To see theirs: {} log {branch}..{}/{branch}",
+                git_in(repo),
+                self.worktrees.remote_name(repo).await
             ),
             &[],
         )
     }
 }
 
-fn rewritten(repo: &Path, branch: &str, now: &str) -> String {
+fn rewritten(repo: &Path, remote: &str, branch: &str, now: &str) -> String {
     let git = git_in(repo);
     format!(
-        "Could not push {branch} to origin: somebody rewrote that branch there (a force push), so commits Captain had pushed are gone from it, and Captain did not overwrite it. Nothing is lost: the task's version is on {branch} here, theirs is on origin. To keep theirs, dismiss this. To combine the two, reopen the task and say what to keep. To put the task's version in place of theirs: {git} push --force-with-lease={branch}:{now} origin {branch}"
+        "Could not push {branch} to origin: somebody rewrote that branch there (a force push), so commits Captain had pushed are gone from it, and Captain did not overwrite it. Nothing is lost: the task's version is on {branch} here, theirs is on origin. To keep theirs, dismiss this. To combine the two, reopen the task and say what to keep. To put the task's version in place of theirs: {git} push --force-with-lease={branch}:{now} {remote} {branch}"
     )
 }
 
-fn agent_note(task: &Task, role: RunRole, branch: &str, files: &str) -> String {
+fn agent_note(task: &Task, role: RunRole, theirs: &str, files: &str) -> String {
     let id = &task.id;
-    let theirs = format!("refs/remotes/origin/{branch}");
     let fix = format!(
         "Run `git merge {theirs}`, fix every conflicted file so that both sides' work survives (see theirs with `git log HEAD..{theirs}` and `git diff HEAD...{theirs}`), remove the markers, `git add` the files and `git commit --no-edit`. Theirs was made on purpose: do not undo it. Never `git merge --abort` and leave it, and never force a push."
     );

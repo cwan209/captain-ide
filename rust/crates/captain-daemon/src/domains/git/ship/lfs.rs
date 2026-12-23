@@ -24,7 +24,8 @@ impl ShipTrees {
         if !used {
             return Ok(());
         }
-        let sent = Box::pin(git(repo, &["lfs", "push", "origin", branch], &opts)).await;
+        let remote = self.worktrees.remote_name(repo).await;
+        let sent = Box::pin(git(repo, &["lfs", "push", &remote, branch], &opts)).await;
         if sent.code == 0 {
             return Ok(());
         }

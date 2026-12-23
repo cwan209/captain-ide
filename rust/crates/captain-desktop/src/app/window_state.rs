@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::ui::saved;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Placement {
     /// From the top left of its display.
@@ -54,18 +56,12 @@ pub fn path(captain_home: &Path) -> PathBuf {
 
 #[must_use]
 pub fn load(file: &Path) -> Option<Placement> {
-    let text = std::fs::read_to_string(file).ok()?;
-    serde_json::from_str::<Placement>(&text).ok()?.usable()
+    saved::read::<Placement>(file)?.usable()
 }
 
 /// Best effort: a read-only home only costs the next start its placement.
 pub fn save(file: &Path, p: &Placement) {
-    if let Ok(text) = serde_json::to_string(p) {
-        let tmp = file.with_extension("json.tmp");
-        if std::fs::write(&tmp, text).is_ok() {
-            let _ = std::fs::rename(&tmp, file);
-        }
-    }
+    saved::write(file, p);
 }
 
 #[cfg(test)]

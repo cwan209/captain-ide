@@ -124,7 +124,7 @@ impl Worktrees {
 
     /// The ref for origin's copy of `branch`, as origin has it now.
     pub async fn fetch_branch(&self, repo: &Path, branch: &str) -> Result<String, CaptainError> {
-        let onto = format!("refs/remotes/origin/{branch}");
+        let onto = self.remote_ref(repo, branch).await;
         let spec = format!("+refs/heads/{branch}:{onto}");
         let fetched = self.fetch(repo, &spec, None).await;
         if fetched.code != 0 {
@@ -143,7 +143,8 @@ impl Worktrees {
             ..self.git_options(repo)
         };
         let full = format!("refs/heads/{branch}");
-        let args = ["ls-remote", "--exit-code", "origin", &full];
+        let remote = self.remote_name(repo).await;
+        let args = ["ls-remote", "--exit-code", &remote, &full];
         // 2 = asked, and there is none.
         Box::pin(git(repo, &args, &opts)).await.code == 2
     }
@@ -156,7 +157,8 @@ impl Worktrees {
             timeout,
             ..self.git_options(repo)
         };
-        let args = ["fetch", "--quiet", "origin", spec];
+        let remote = self.remote_name(repo).await;
+        let args = ["fetch", "--quiet", &remote, spec];
         let mut out = Box::pin(git(repo, &args, &opts)).await;
         for _ in 0..FETCH_AGAIN {
             if out.code == 0 || !out.stderr.contains("cannot lock ref") {
@@ -172,7 +174,7 @@ impl Worktrees {
     pub async fn take_theirs(&self, repo: &Path, unit: &Task) -> Result<Theirs, CaptainError> {
         let branch = branch_of(&unit.id);
         let full = format!("refs/heads/{branch}");
-        let theirs = format!("refs/remotes/origin/{branch}");
+        let theirs = self.remote_ref(repo, &branch).await;
         // Before the fetch: every commit this repository has seen that branch at so far.
         let seen = ["log", "-g", "--format=%H %gs", &theirs, "--"];
         let seen = self.raw(repo, &seen).await;
@@ -212,7 +214,7 @@ impl Worktrees {
         }
         let range = format!("{old}..{theirs}");
         let count = self.g(repo, &["rev-list", "--count", &range]).await?;
-        let message = format!("Merge origin/{branch}");
+        let message = format!("Merge {}/{branch}", self.remote_name(repo).await);
         // With nothing new here a merge commit would only start the PR's CI again.
         let new = if self.is_ancestor(repo, &old, &theirs).await {
             self.g(repo, &["rev-parse", &theirs]).await?
@@ -232,7 +234,7 @@ impl Worktrees {
     }
 
     /// Moves a branch to `new`, a commit on top of it, with its files where it is checked out.
-    async fn advance(
+    pub(in crate::domains::git) async fn advance(
         &self,
         repo: &Path,
         unit: &Task,

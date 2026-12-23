@@ -3,11 +3,12 @@
 //! when the agent was just woken) was lost with a daemon restart.
 
 use std::collections::BTreeMap;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
+
+use crate::files::write_private_json;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct State {
@@ -50,7 +51,7 @@ impl Outbox {
         if *st == before {
             return;
         }
-        if let Err(e) = write_private(&self.path, &st) {
+        if let Err(e) = write_private_json(&self.path, &*st) {
             // The news still goes out; only a restart before that is not covered.
             tracing::warn!(file = %self.path.display(), error = %e, "could not save undelivered news");
         }
@@ -92,22 +93,6 @@ impl Outbox {
     pub fn set_routed(&self, seq: i64) {
         self.update(|s| s.routed = Some(seq));
     }
-}
-
-fn write_private(path: &Path, state: &State) -> std::io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    let tmp = path.with_extension("json.tmp");
-    let mut body = serde_json::to_vec(state).map_err(std::io::Error::other)?;
-    body.push(b'\n');
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&tmp)?;
-    f.write_all(&body)?;
-    f.sync_all()?;
-    std::fs::rename(&tmp, path)
 }
 
 #[cfg(test)]

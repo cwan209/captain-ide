@@ -195,12 +195,30 @@ fn the_daemon_still_writes_every_marker() {
         ),
         ("runs/service/signals.rs", &[TRUST_FAILED, TRUST_FAILED_END]),
         ("runs/service.rs", &[UNDELIVERED]),
+        ("runs/service/drafts.rs", &[BY_ITSELF]),
         (
             "runs/service/program_status.rs",
             &[IN_TERMINAL, "to sign in again", "to allow something"],
         ),
         ("sources/defaults.rs", &[SOURCE]),
     ]);
+}
+
+#[test]
+fn a_message_that_waits_says_that_it_goes_by_itself() {
+    let text = |why: &str| {
+        let body = format!("A message could not be delivered safely{why}: Use euros\nnot dollars");
+        said(&ask("stuck", Some("r_1"), &body)).unwrap().text
+    };
+    let waits = text(
+        " yet (the agent's terminal has a question, a menu or unsent text open; the message goes by itself once that is closed)",
+    );
+    assert_eq!(
+        waits,
+        "它的终端里正开着别的东西，关掉后这条消息会自动送到。\n> Use euros\n> not dollars"
+    );
+    let lost = text(" (the agent was not at an empty prompt)");
+    assert!(lost.contains("重新发"), "{lost}");
 }
 
 #[test]

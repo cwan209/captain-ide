@@ -249,11 +249,10 @@ impl Worktrees {
             return Ok(None);
         }
         let default = self.default_branch(cwd).await;
-        let name = default
-            .strip_prefix("refs/remotes/origin/")
-            .unwrap_or(&default);
+        let theirs = self.remote_ref(cwd, "").await;
+        let name = default.strip_prefix(&theirs).unwrap_or(&default);
         // Origin's first: a person's own copy is often behind it.
-        for of in ["refs/remotes/origin/", "refs/heads/"] {
+        for of in [theirs.as_str(), "refs/heads/"] {
             let base = ["merge-base", &format!("{of}{name}"), &from];
             let base = self.raw(cwd, &base).await;
             let sha = base.stdout.trim();

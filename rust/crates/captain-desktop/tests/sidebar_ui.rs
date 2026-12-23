@@ -367,14 +367,15 @@ fn a_delete_that_leaves_changes_behind_says_how_to_take_them_out(cx: &mut TestAp
     app.window(cx, |w, cx| w.right_click("task-t_b", cx));
     app.window(cx, |w, cx| support::click_label(w, "删除…", cx));
     app.window(cx, |w, cx| support::click_label(w, "彻底删除", cx));
-    app.window(cx, |w, cx| {
+    app.window(cx, |w, _| {
         assert_eq!(w.find("ships-undo").label(), Some(undo));
         assert_eq!(
             w.find("sidebar-notice").label(),
             Some("已彻底删除「写测试」")
         );
-        w.click("ships-copy", cx);
     });
+    // The ring starts on 复制命令, where Enter closed the dialog and copied nothing.
+    app.window(cx, |w, cx| w.press("enter", cx));
     app.window(cx, |w, _| assert!(w.try_find("ships-undo").is_none()));
     let copied = cx.read_from_clipboard().and_then(|c| c.text());
     assert_eq!(copied.as_deref(), Some(undo));

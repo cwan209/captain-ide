@@ -4,7 +4,7 @@ import type { Run, Task } from '@captain/protocol';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -36,7 +36,7 @@ async function serving(w: World): Promise<{ run: Run; pid: number }> {
   return { run, pid };
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'a server an agent left in the background ends',
   { timeout: 120_000 },
   () => {

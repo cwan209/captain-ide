@@ -35,17 +35,6 @@ pub(super) fn in_home(name: &str, cx: &App) -> Option<PathBuf> {
     cx.try_global::<Home>().map(|h| h.0.join(name))
 }
 
-/// Replaces `file` in one step, so a crash while writing leaves the old one. Best effort: a
-/// read-only home only costs the next start the text.
-pub(super) fn write(file: &Path, value: &impl Serialize) {
-    if let Ok(json) = serde_json::to_string(value) {
-        let tmp = file.with_extension("json.tmp");
-        if std::fs::write(&tmp, json).is_ok() {
-            let _ = std::fs::rename(&tmp, file);
-        }
-    }
-}
-
 /// Call before the first window opens. Without it (headless tests) nothing is read or written.
 pub fn install(captain_home: &Path, cx: &mut App) {
     cx.set_global(Home(captain_home.to_owned()));
@@ -74,8 +63,7 @@ impl From<String> for Saved {
 #[must_use]
 pub fn load(of: Writing, cx: &App) -> Saved {
     of.file(cx)
-        .and_then(|f| std::fs::read_to_string(f).ok())
-        .and_then(|t| serde_json::from_str(&t).ok())
+        .and_then(|f| super::saved::read(&f))
         .unwrap_or_default()
 }
 
@@ -111,6 +99,6 @@ fn save(file: &Path, saved: &Saved) {
     if saved.text.trim().is_empty() {
         let _ = std::fs::remove_file(file);
     } else {
-        write(file, saved);
+        super::saved::write(file, saved);
     }
 }

@@ -14,9 +14,7 @@ use super::super::policy::{
     with_follow_up_rules, with_looser_verifier, with_role_rules, with_trial_rules,
     without_worker_limits,
 };
-use crate::domains::git::land::{
-    NO_ORIGIN_REPO, ORIGIN_PUSH_LEADER, ORIGIN_PUSH_WORKER, has_no_origin,
-};
+use crate::domains::git::land::how_to_push;
 use crate::domains::git::{CHINESE_DOCS_REPO, NOT_CHINESE_REPO, RepoWrites};
 use crate::run_control::{STOPPED_EARLY, StartRunRequest};
 use crate::supervisor::{self, StartResult};
@@ -415,18 +413,12 @@ impl Runs {
             && let (Some(t), Some(w)) = (&req.task_id, &self.worktrees)
             && let Ok(repo) = w.repo_for(Some(t)).await
         {
-            let text = match (
-                has_no_origin(w, std::path::Path::new(&repo)).await,
-                req.role,
-            ) {
-                (true, _) => NO_ORIGIN_REPO,
-                (false, RunRole::Leader) => ORIGIN_PUSH_LEADER,
-                (false, _) => ORIGIN_PUSH_WORKER,
-            };
+            let repo = std::path::Path::new(&repo);
+            let text = how_to_push(w, repo, req.role == RunRole::Leader).await;
             let p = &mut spec.policy.append_prompt;
             *p = Some(
                 p.take()
-                    .map_or_else(|| text.to_owned(), |a| format!("{a}\n\n{text}")),
+                    .map_or_else(|| text.clone(), |a| format!("{a}\n\n{text}")),
             );
         }
         let plan = match adapter.plan(&spec) {
