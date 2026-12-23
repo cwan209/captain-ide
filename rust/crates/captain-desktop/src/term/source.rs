@@ -266,6 +266,19 @@ impl Source {
         }
     }
 
+    /// Whether the shell on our own pty is running something that ends with the app.
+    #[must_use]
+    pub fn runs_something(&self) -> bool {
+        match self {
+            Self::Local { pty, .. } => pty
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .runs_something(),
+            // A daemon run goes on without the app.
+            Self::Run { .. } | Self::Fed { .. } => false,
+        }
+    }
+
     /// The person left the pane: hand an agent's run back so Captain's messages reach it again.
     pub fn release(&self) {
         if let Self::Run {

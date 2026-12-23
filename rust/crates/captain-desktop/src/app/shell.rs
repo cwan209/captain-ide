@@ -8,7 +8,7 @@ use gpui_kit::{App, KeyBinding, Menu, MenuItem, OsAction, Window, actions};
 use crate::ui::appearance::{self, Appearance};
 use crate::ui::language::{self, Language};
 use crate::ui::text_size;
-use crate::views::home::shell as terminal;
+use crate::views::home::{quit, shell as terminal};
 use crate::{t, tf};
 
 use super::nav::{self, GoBack, GoForward, GoHome};
@@ -74,7 +74,7 @@ pub fn install(cx: &mut App) {
     cx.on_action(|_: &NewTask, cx| nav::go(Route::NewTask, cx));
     cx.on_action(|_: &Settings, cx| nav::go(Route::Settings, cx));
     cx.on_action(|_: &SwitchTerminal, cx| crate::views::captain::mode::ask(cx));
-    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Quit, cx| quit::ask_first(|cx| cx.quit(), cx));
     cx.on_action(|_: &DarkMode, cx| choose(Appearance::Dark, cx));
     cx.on_action(|_: &LightMode, cx| choose(Appearance::Light, cx));
     cx.on_action(|_: &SystemMode, cx| choose(Appearance::System, cx));

@@ -282,6 +282,13 @@ impl TermPane {
         sh.source.is_none() && sh.connect.is_none()
     }
 
+    /// Quitting the app now would end a program in it.
+    #[must_use]
+    pub fn runs_something(&self) -> bool {
+        let sh = self.shared.borrow();
+        !sh.ended && sh.source.as_ref().is_some_and(Source::runs_something)
+    }
+
     /// Its program is gone; the last screen stays.
     #[must_use]
     pub fn ended(&self) -> bool {

@@ -179,6 +179,17 @@ impl Pty {
         ExitWatch(self.pid)
     }
 
+    /// Whether a program the shell started has the terminal now (vim, a build), rather than the
+    /// shell waiting at its prompt. A job in the background does not count.
+    #[must_use]
+    #[allow(unsafe_code)]
+    pub fn runs_something(&self) -> bool {
+        // SAFETY: tcgetpgrp only reads the state of a valid fd.
+        let front = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
+        // 0 or -1: nothing has it, or the program is gone.
+        front > 0 && i32::try_from(self.pid).is_ok_and(|shell| shell != front)
+    }
+
     pub fn wait(&mut self) -> io::Result<Exit> {
         let st = self.child.wait()?;
         Ok(Exit {
@@ -309,6 +320,26 @@ mod tests {
         assert!(started.elapsed().as_secs() < 10);
         let job = String::from_utf8_lossy(&line[..n]).trim().to_owned();
         let _ = Command::new("kill").arg(job).status();
+    }
+
+    #[test]
+    fn a_shell_at_its_prompt_runs_nothing() {
+        let mut p =
+            Pty::spawn(&spec(&["/bin/sh", "-c", "set -m; read a; sleep 20; :"])).expect("spawn");
+        // On macOS a shell cannot exit before its output has been read.
+        let mut out = p.reader().expect("reader");
+        std::thread::spawn(move || io::copy(&mut out, &mut io::sink()));
+        let started = std::time::Instant::now();
+        assert!(!p.runs_something());
+        p.write(b"go\n").expect("write");
+        while !p.runs_something() {
+            assert!(started.elapsed().as_secs() < 10, "sleep never came up");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        p.write(b"\x03").expect("ctrl-c");
+        p.kill(libc::SIGKILL).expect("kill");
+        p.wait().expect("wait");
+        assert!(!p.runs_something());
     }
 
     #[test]
