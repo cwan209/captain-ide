@@ -102,6 +102,22 @@ pub(super) fn inline(c: &Card, b: &Button) -> bool {
     c.kind == Kind::Question && b.act == Act::Text(TextKind::Answer)
 }
 
+/// What the always-open box says and what its button is called: a button's own words, such as
+/// "Tell Captain…", are not drawn, and they are what says who reads the answer (Mac mini 12/23).
+pub(super) fn box_words(c: &Card) -> (String, String) {
+    let answer = t!("回答", "Answer");
+    let own = c.buttons.iter().find(|b| inline(c, b));
+    match own.map(|b| b.label.as_str()) {
+        Some(l) if l != answer && l != t!("自己写…", "Write your own…") => {
+            (l.to_owned(), l.trim_end_matches('…').to_owned())
+        }
+        _ => (
+            t!("自己写回答", "Write your own answer").to_owned(),
+            answer.to_owned(),
+        ),
+    }
+}
+
 impl Cards {
     pub fn new(under: Option<String>, cx: &mut Context<Self>) -> Self {
         let store = nav::store(cx);
@@ -461,11 +477,9 @@ impl Cards {
         self.boxes.retain(|t| t.ask_id != id);
         let offered = card.buttons.iter().any(|b| matches!(b.act, Act::Call(_)));
         let hint = match kind {
-            TextKind::Deny => t!("理由（可以不写）", "Reason (optional)"),
-            TextKind::Answer if card.kind == Kind::Question && offered => {
-                t!("自己写回答", "Write your own answer")
-            }
-            TextKind::Answer => t!("你的回答", "Your answer"),
+            TextKind::Deny => t!("理由（可以不写）", "Reason (optional)").to_owned(),
+            TextKind::Answer if card.kind == Kind::Question && offered => box_words(card).0,
+            TextKind::Answer => t!("你的回答", "Your answer").to_owned(),
         };
         let state = cx.new(|cx| {
             // A pasted list or code keeps its lines (12/22).
