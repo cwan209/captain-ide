@@ -22,6 +22,7 @@ mod shell_read;
 mod shell_words;
 pub mod tool_summary;
 pub mod translate;
+pub mod unchecked;
 
 use serde_json::json;
 
@@ -286,5 +287,9 @@ impl Adapter for ClaudeCode {
 
     fn session_closing(&self, log: &str) -> Option<ClosingReply> {
         closing_log::closing(log)
+    }
+
+    fn session_unchecked(&self, log: &str, since: &str) -> bool {
+        unchecked::unchecked(log, since)
     }
 }

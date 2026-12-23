@@ -85,6 +85,16 @@ impl Writes<'_> {
     }
 }
 
+/// `SessionStart` is told where `capi` is, for a person whose own settings give Claude another PATH.
+fn hook_args(event: &str, cap_path: &str) -> String {
+    match cap_path.rsplit_once('/') {
+        Some((dir, _)) if event == "SessionStart" && !dir.is_empty() => {
+            format!(" --path {}", shell_quote(dir))
+        }
+        _ => String::new(),
+    }
+}
+
 #[must_use]
 pub fn build_settings(
     cap_path: &str,
@@ -105,9 +115,10 @@ pub fn build_settings(
         if TOOL_EVENTS.contains(&event) {
             entry.insert("matcher".into(), json!("*"));
         }
+        let args = hook_args(event, cap_path);
         entry.insert(
             "hooks".into(),
-            json!([{ "type": "command", "command": format!("{cap} hook {event}"), "timeout": timeout }]),
+            json!([{ "type": "command", "command": format!("{cap} hook {event}{args}"), "timeout": timeout }]),
         );
         hooks.insert(event.into(), json!([entry]));
     }
@@ -182,6 +193,10 @@ pub fn build_settings(
     }
     let mut out = Map::new();
     out.insert("hooks".into(), Value::Object(hooks));
+    // A person who switched hooks off in their own settings switched these off too: no card for a
+    // permission, no cost, and nothing kept agents out of what is closed to them (exploratory I89,
+    // 12/23). Claude has no switch for only theirs, so in an agent their hooks run again.
+    out.insert("disableAllHooks".into(), json!(false));
     // Only one statusLine exists; `capi hook statusline` runs the person's own one too.
     out.insert(
         "statusLine".into(),
@@ -212,6 +227,17 @@ pub fn build_settings(
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
+
+    #[test]
+    fn the_persons_settings_neither_switch_hooks_off_nor_hide_capi() {
+        let none = McpHook::default();
+        let s = build_settings("/o'b/capi", None, false, none, Writes::Unchecked);
+        assert_eq!(s["disableAllHooks"], false);
+        assert_eq!(
+            s["hooks"]["SessionStart"][0]["hooks"][0]["command"],
+            r"'/o'\''b/capi' hook SessionStart --path '/o'\''b'"
+        );
+    }
 
     #[test]
     fn mcp_gate_hook_names_the_runs_own_servers() {

@@ -62,7 +62,8 @@ On v0.2.0, run `capi self-update` instead: that is what `capi upgrade` was calle
 
 Agents start like your own Claude Code: your settings, skills, plugins and MCP servers load, and
 they run in auto permission mode. Change this in settings (`⌘,`) or with `agents.userMcp`,
-`agents.loadUserSettings` and `agents.permissionMode` in `~/.captain/config.json`. A worker may
+`agents.loadUserSettings` and `agents.permissionMode` in `~/.captain/config.json`. Captain works
+through hooks, so your own hooks run in agents too, even with `disableAllHooks` set. A worker may
 use any file and any host its task calls for, with auto mode checking each command; only your own
 settings and keys (shell start files, `~/.ssh`, `~/.claude`, cloud sign-ins) stay closed until you
 allow it on a card. `"agents": { "workerLimits": "sandbox" }` brings the strict sandbox back, and

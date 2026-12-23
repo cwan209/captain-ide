@@ -9,6 +9,7 @@ const UNTIL: &str = " Captain starts no new agent until ";
 const DISK_WAS_FULL: &str = "The disk with Captain's data ran full";
 const ROOM: &str = " There is room again (";
 const LIMIT: &str = "The usage limit is reached";
+const UNCHECKED: &str = "Claude Code refuses what agents want to run";
 const SAYS: &str = "\nThe agent says: ";
 
 const NO_BACKUP: &str = "Captain can no longer back up its database: ";
@@ -120,6 +121,17 @@ pub(super) fn machine(b: &str) -> Option<Said> {
             Next::GoOn,
         );
     }
+    if b.starts_with(UNCHECKED) {
+        return some(
+            t!("Claude 拒绝执行命令", "Claude refuses to run commands"),
+            t!(
+                "Claude Code 的 auto 模式要先做安全检查，但检查没有运行，所以 agent 的命令几乎都被拒绝，做不了事。常见原因：Claude 的请求走了公司网关（ANTHROPIC_BASE_URL），网关没有转发这项检查。\n想现在就继续：在 config.json 里把 agents.permissionMode 设成 acceptEdits，停掉正在跑的 agent，再重新开始任务。改了以后没有这项安全检查，worker 遇到没有规则的步骤会来问你。\n想保留 auto 模式：请管网关的人转发这项检查，说明在 https://code.claude.com/docs/en/auto-mode-classifier-billing",
+                "Claude Code's auto mode checks for safety first, but that check does not run, so nearly every command is refused and agents cannot work. Usual cause: Claude's requests go through a company gateway (ANTHROPIC_BASE_URL) that does not pass the check on.\nTo go on now: set agents.permissionMode to acceptEdits in config.json, stop the running agents and start their tasks again. This safety check is then off, and a worker asks you about steps no rule covers.\nTo keep auto mode: ask whoever runs the gateway to pass the check on, see https://code.claude.com/docs/en/auto-mode-classifier-billing"
+            )
+            .to_owned(),
+            Next::Read,
+        );
+    }
     None
 }
 
@@ -155,6 +167,13 @@ mod tests {
             ),
             (
                 card(
+                    "Claude Code refuses what agents want to run: the safety check of its auto mode does not reach them, so agents cannot work.\nTo go on now: set \"agents\"",
+                ),
+                "acceptEdits",
+                Next::Read,
+            ),
+            (
+                card(
                     "Captain can no longer back up its database: the database is damaged. The newest good backup is from 2026-12-22T03:00:00.000Z. To restore the newest one (everything after 2026-12-22T03:00:00.000Z is lost): 1. quit the Captain app (it would start the daemon again), then capi daemon stop; 2. move \"/h/captain.db\", \"/h/captain.db-wal\" and \"/h/captain.db-shm\" (those that exist) together into a new folder, leaving and deleting none of them; 3. copy \"/h/backups/captain-1.db\" to \"/h/captain.db\"; 4. capi daemon start",
                 ),
                 "/h/backups/captain-1.db",
@@ -183,6 +202,7 @@ mod tests {
             ("disk.rs", &[DISK_LOW, FREE, UNTIL, DISK_WAS_FULL, ROOM]),
             ("backup.rs", &[NO_BACKUP, NEWEST, FILE_GONE]),
             ("runs/service/limit.rs", &[LIMIT, "\\nThe agent says: "]),
+            ("runs/service/unchecked.rs", &[UNCHECKED]),
         ]);
     }
 }

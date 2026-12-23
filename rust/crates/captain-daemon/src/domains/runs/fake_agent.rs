@@ -159,4 +159,7 @@ impl Adapter for FakeAgent {
     fn session_steps(&self, log: &str) -> Vec<SessionStep> {
         self.inner.session_steps(log)
     }
+    fn session_unchecked(&self, log: &str, since: &str) -> bool {
+        self.inner.session_unchecked(log, since)
+    }
 }

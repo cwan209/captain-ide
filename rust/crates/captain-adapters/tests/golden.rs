@@ -70,6 +70,13 @@ fn without_rust_only(mut plan: Value) -> Value {
         };
         if let Some(obj) = settings.as_object_mut() {
             obj.shift_remove("skillOverrides");
+            obj.shift_remove("disableAllHooks");
+        }
+        if let Some(Value::String(c)) =
+            settings.pointer_mut("/hooks/SessionStart/0/hooks/0/command")
+            && let Some(at) = c.find(" --path ")
+        {
+            c.truncate(at);
         }
         let locked = settings
             .pointer("/hooks/PreToolUse/0/hooks/0/command")

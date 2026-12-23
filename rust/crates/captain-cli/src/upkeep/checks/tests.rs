@@ -91,7 +91,7 @@ fn the_path_line_is_for_the_shell_in_use() {
 fn the_workspace_fix_is_a_command_for_this_system() {
     let mac = workspace_check(None, true).fix.unwrap();
     assert!(mac.contains("daemon install"), "{mac}");
-    let linux = workspace_check(Some("/nope"), false).fix.unwrap();
+    let linux = workspace_check(Some("/dev/null/nope"), false).fix.unwrap();
     assert!(linux.contains("daemon run"), "{linux}");
 }
 
