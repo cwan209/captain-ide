@@ -15,6 +15,8 @@ const CLOCK_MARGIN_MS: i64 = 120_000;
 pub struct Before {
     /// It was in the previous snapshot.
     pub seen: bool,
+    /// That snapshot said it was open.
+    pub open: bool,
     /// The comments and reviews that snapshot held.
     pub comments: HashSet<(String, String)>,
     /// When the source last polled, in ms.
@@ -34,6 +36,7 @@ impl Before {
             .collect();
         Self {
             seen: snapshot.is_some(),
+            open: snapshot.is_some_and(|s| str_or(s, "state", "") == "OPEN"),
             comments,
             polled_at,
             reported: Vec::new(),
@@ -56,6 +59,17 @@ impl Before {
         match self.reported.iter().filter(|k| fact(k) == key).count() {
             0 => key,
             n => format!("{key}#{}", n + 1),
+        }
+    }
+
+    /// The key of a PR closing. A task's closed PR stays known, so one that is reopened and closed
+    /// again needs a key of its own; the same closing seen again has its old one.
+    pub(super) fn closed_key(&self) -> String {
+        let mut closings = self.reported.iter().filter(|k| k.starts_with("closed"));
+        match (closings.clone().count(), self.open) {
+            (0, _) => "closed".into(),
+            (n, true) => format!("closed#{}", n + 1),
+            (_, false) => closings.next_back().cloned().unwrap_or_default(),
         }
     }
 
@@ -98,5 +112,18 @@ mod tests {
         // A force-push back.
         assert!(poll("ci_failed", "a"));
         assert!(!poll("ci_failed", "a"));
+    }
+
+    #[test]
+    fn closing_again_after_a_reopening_is_news() {
+        let mut b = Before::default();
+        assert_eq!(b.closed_key(), "closed");
+        b.reported.push("closed".into());
+        assert_eq!(b.closed_key(), "closed");
+        b.open = true;
+        assert_eq!(b.closed_key(), "closed#2");
+        b.reported.push("closed#2".into());
+        b.open = false;
+        assert_eq!(b.closed_key(), "closed#2");
     }
 }

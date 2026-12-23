@@ -374,3 +374,29 @@ async fn the_scheduler_polls_watched_sources_and_asks_once_when_one_breaks() {
     h.domain.clone().stop().await;
     let _ = &h.rt;
 }
+
+/// A task PR that ended drops out of "my open PRs", and the task page still says what became of it.
+#[tokio::test]
+async fn an_ended_pr_keeps_its_last_state_only_when_it_is_a_tasks() {
+    use crate::domains::subscriptions::pr_links::record_pr;
+    let mine = |n: u64, state: &str| {
+        let url = format!("https://github.com/acme/app/pull/{n}");
+        pr(json!({"number": n, "url": url, "state": state}))
+    };
+    let gh = FakeGh::new(answer(vec![mine(12, "OPEN"), mine(13, "OPEN")]));
+    let h = H::new(&gh);
+    let task = crate::testkit::create(&h.store, json!({"title": "Feature"}));
+    record_pr(&h.store, &task.id, "https://github.com/acme/app/pull/12");
+    h.ok("source.add", json!({"name": "mine", "kind": "github-pr"}))
+        .await;
+    h.ok("source.poll", json!({"source": "mine"})).await;
+    for prs in [vec![mine(12, "MERGED"), mine(13, "MERGED")], vec![], vec![]] {
+        gh.set(answer(prs));
+        h.ok("source.poll", json!({"source": "mine"})).await;
+    }
+    let own = h.ok("source.pr", json!({"pr": "acme/app#12"})).await;
+    assert_eq!(own["status"]["state"], "MERGED");
+    let other = h.ok("source.pr", json!({"pr": "acme/app#13"})).await;
+    assert_eq!(other["found"], false);
+    assert_eq!(h.events("source.observed").len(), 2);
+}
