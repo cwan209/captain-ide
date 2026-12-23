@@ -172,6 +172,19 @@ fn and_more(list: &str) -> String {
     }
 }
 
+/// The main task's check failed, and its leader let it lie.
+fn not_passed(why: &str) -> Option<Said> {
+    let said = between(why, CHECK_SAID, HAVE_IT)?;
+    some(
+        t!("验收没过", "Check not passed"),
+        tf!(
+            "子任务都完成了，但这个任务的验收没过，之后没人管。验收者说：\n{said}\n告诉负责人怎么改，或者打开任务看看。",
+            "Every subtask is done, but the check of this task did not pass, and nothing has happened since. The checker said:\n{said}\nTell its leader what to change, or open the task."
+        ),
+        Next::OpenTask,
+    )
+}
+
 fn still(rest: &str) -> Option<Said> {
     let (what, also) = rest.split_once(ALSO).unwrap_or((rest, ""));
     let why = what.split_once("): ")?.1;
@@ -187,15 +200,7 @@ fn still(rest: &str) -> Option<Said> {
         );
     }
     if why.starts_with(NOT_PASSED) {
-        let said = between(why, CHECK_SAID, HAVE_IT)?;
-        return some(
-            t!("验收没过", "Check not passed"),
-            tf!(
-                "子任务都完成了，但这个任务的验收没过，之后没人管。验收者说：\n{said}\n告诉负责人怎么改，或者打开任务看看。",
-                "Every subtask is done, but the check of this task did not pass, and nothing has happened since. The checker said:\n{said}\nTell its leader what to change, or open the task."
-            ),
-            Next::OpenTask,
-        );
+        return not_passed(why);
     }
     let start = Next::Start { leader: false };
     let (text, next) = if why.starts_with(NOT_CHECKED) {
