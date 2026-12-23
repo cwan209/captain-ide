@@ -17,12 +17,16 @@ const SCALES: [f64; 10] = [
 /// A bar redraws the window as it grows: it does so at most this often on its way.
 const STEPS: f64 = 40.0;
 
-/// A row of `run.list`: when a version's worker began.
-#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+/// A row of `run.list`: when a worker began, whose it was and what it cost.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RunTimes {
     pub id: String,
     pub started_at: Option<String>,
+    pub role: String,
+    /// The eval it ran in, as a version or its check.
+    pub trial_id: Option<String>,
+    pub cost_usd: Option<f64>,
 }
 
 #[must_use]
@@ -30,6 +34,18 @@ pub fn runs(v: &Value) -> Vec<RunTimes> {
     v.get("items")
         .and_then(|i| parse::<Vec<RunTimes>>(i).ok())
         .unwrap_or_default()
+}
+
+/// What the task's own work cost: its workers outside any eval, and the picked version when the
+/// work came from one. The task's own figure counts every eval as well (Mac mini 12/23: $0.44 on
+/// a change that cost $0.005). None when nobody counted it.
+#[must_use]
+pub fn own_cost(runs: &[RunTimes], picked: Option<&str>) -> Option<f64> {
+    let own = runs
+        .iter()
+        .filter(|r| Some(r.id.as_str()) == picked || (r.role == "worker" && r.trial_id.is_none()));
+    let costs: Vec<f64> = own.filter_map(|r| r.cost_usd).collect();
+    Some(costs.iter().sum::<f64>()).filter(|c| *c > 0.0)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,7 +83,7 @@ pub struct Lane {
     pub time: f32,
 }
 
-fn stage(v: &Variant, started: bool, open: bool) -> Stage {
+fn stage(v: &Variant, started: bool, asks: bool, open: bool) -> Stage {
     let passed = || {
         let verdict = v.verify.as_ref().and_then(|x| x.verdict.as_deref());
         v.outcome == "finished" && verdict == Some("pass")
@@ -77,6 +93,9 @@ fn stage(v: &Variant, started: bool, open: bool) -> Stage {
         // An eval that ended has nobody at work, whatever its rows still say.
         "asked" if open => Stage::Asking,
         // The commands ran, or the worker's time is in: only the verdict is missing.
+        // The daemon says `asked` once the worker's turn is over; one that waits inside its turn
+        // for the answer (`capi wait`) is still `running` there (Mac mini 12/23).
+        "running" if open && asks => Stage::Asking,
         "running" if verifying(v) || v.verify.is_some() => Stage::Checking,
         "running" if started => Stage::Working,
         "running" => Stage::Waiting,
@@ -94,9 +113,16 @@ fn part(x: f64, of: f64) -> f32 {
 }
 
 /// Every version's lane, in the trial's order. `now` is in Unix seconds; `own_cost` is what the
-/// task's own work cost, so the bars compare with #0 too.
+/// task's own work cost, so the bars compare with #0 too; `asking` are the runs with a question
+/// open to the person.
 #[must_use]
-pub fn lanes(t: &TrialView, runs: &[RunTimes], own_cost: Option<f64>, now: i64) -> Vec<Lane> {
+pub fn lanes(
+    t: &TrialView,
+    runs: &[RunTimes],
+    asking: &[String],
+    own_cost: Option<f64>,
+    now: i64,
+) -> Vec<Lane> {
     let open = t.state == "running";
     let began = |v: &Variant| {
         let run = runs.iter().find(|r| Some(&r.id) == v.run.as_ref())?;
@@ -109,6 +135,7 @@ pub fn lanes(t: &TrialView, runs: &[RunTimes], own_cost: Option<f64>, now: i64) 
         None if open => so_far(v),
         known => known,
     };
+    let asks = |v: &Variant| v.run.as_ref().is_some_and(|r| asking.contains(r));
     let longest = t.variants.iter().filter_map(seconds).fold(0.0, f64::max);
     let scale = if open {
         SCALES
@@ -122,7 +149,7 @@ pub fn lanes(t: &TrialView, runs: &[RunTimes], own_cost: Option<f64>, now: i64) 
     t.variants
         .iter()
         .map(|v| Lane {
-            stage: stage(v, began(v).is_some(), open),
+            stage: stage(v, began(v).is_some(), asks(v), open),
             seconds: seconds(v),
             cost: part(v.cost_usd.unwrap_or(0.0), dearest),
             time: part(seconds(v).unwrap_or(0.0), scale),

@@ -14,6 +14,7 @@ const SEEN_FILE: &str = "captain-digest.txt";
 impl Captain {
     /// `(hash, note)` when this Captain session has not seen the task list as it is now.
     pub(super) fn digest_update(&self, session: Option<&str>) -> Option<(String, String)> {
+        let now = self.rt.clock.now_ms();
         let note = self
             .store
             .query(|c| {
@@ -26,7 +27,7 @@ impl Captain {
                     })?
                     .items
                     .len();
-                Ok(task_digest(&c.task_nodes()?, asks))
+                Ok(task_digest(&c.task_nodes()?, asks, now))
             })
             .ok()?;
         let hash = hex_prefix(&Sha256::digest(note.as_bytes()), 8);

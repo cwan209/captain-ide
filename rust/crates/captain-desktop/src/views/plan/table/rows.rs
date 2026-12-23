@@ -166,6 +166,30 @@ fn cells(n: &PlanNode, from: &Inherited, default_model: Option<&str>) -> (Cell, 
     (model, effort)
 }
 
+/// The code a brief carries, fences and all: the few lines that show what the task changes.
+#[must_use]
+pub fn code_in(brief: &str) -> String {
+    let mut out = String::new();
+    let mut block: Option<String> = None;
+    for line in brief.lines() {
+        let fence = line.trim_start().starts_with("```");
+        match block.as_mut() {
+            Some(b) => {
+                b.push_str(line);
+                b.push('\n');
+                if fence {
+                    // Only here: a fence that is never closed is no block.
+                    out.push_str(&block.take().unwrap_or_default());
+                    out.push('\n');
+                }
+            }
+            None if fence => block = Some(format!("{line}\n")),
+            None => {}
+        }
+    }
+    out
+}
+
 /// Cut PLAN.md before `## Tasks` (the last `## ` heading before the first subtask): the table shows the subtasks, so the page keeps the root's
 /// title, brief, done-when and the plan prose. Sections past the cut go with it.
 pub fn prose_only(doc: &mut PlanDoc, root: &str) {

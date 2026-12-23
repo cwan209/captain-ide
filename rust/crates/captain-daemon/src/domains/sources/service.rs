@@ -20,6 +20,7 @@ use serde_json::Value;
 use super::github_pr::{self, Config, PrItem};
 use super::known::Before;
 use super::pr_status::{PrResult, Sighting, pr_key_of, pr_result};
+use super::reads::Reads;
 use super::{GhOutput, Polled};
 use crate::clock::ms_from_iso;
 use crate::domain::{BoxFuture, Call};
@@ -78,6 +79,7 @@ pub struct Sources {
     gh: GhFn,
     poll_timeout: Duration,
     in_flight: Mutex<HashMap<String, PollFuture>>,
+    pub reads: Reads,
 }
 
 impl std::fmt::Debug for Sources {
@@ -152,6 +154,7 @@ impl Sources {
             gh,
             poll_timeout,
             in_flight: Mutex::new(HashMap::new()),
+            reads: Reads::default(),
         })
     }
 
@@ -182,7 +185,11 @@ impl Sources {
     }
 
     pub fn remove(&self, call: &Call, p: &SourceRef) -> Result<Value, CaptainError> {
+        let id = self.store.query(|c| c.source_get(&p.source))?.id;
         let out = self.store.command(call, |c, ctx| c.source_remove(ctx, p))?;
+        if !call.opts.dry_run {
+            self.reads.forget(&id);
+        }
         serde_json::to_value(out).map_err(|e| CaptainError::new(ErrorCode::Internal, e.to_string()))
     }
 
@@ -241,6 +248,9 @@ impl Sources {
         let key = id.clone();
         let fut: BoxFuture<'static, Result<PollOutcome, CaptainError>> = Box::pin(async move {
             let out = Arc::clone(&me).poll_once(source, false).await;
+            if let Err(e) = &out {
+                me.reads.failed(&id, &e.body.message);
+            }
             me.in_flight
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -267,9 +277,7 @@ impl Sources {
             .collect();
         let task_prs = self.store.query(task_prs)?;
         if cfg.mine {
-            let unseen = task_prs
-                .iter()
-                .filter(|p| p.ask && !prev.contains_key(&p.key));
+            let unseen = task_prs.iter().filter(|p| !prev.contains_key(&p.key));
             cfg.prs
                 .extend(unseen.take(ASK_AT_ONCE).map(|p| p.key.clone()));
         }
@@ -288,7 +296,13 @@ impl Sources {
             );
         }
         let polled = answer.items;
-        let changes = changes_since(&polled, &prev, source.last_polled_at.as_deref())?;
+        let mut changes = changes_since(&polled, &prev, source.last_polled_at.as_deref())?;
+        for c in &mut changes {
+            let kind = c.change.get("kind").and_then(Value::as_str);
+            c.old |= matches!(kind, Some("pr.merged" | "pr.closed"))
+                && !prev.contains_key(&c.item_key)
+                && task_prs.iter().any(|p| p.key == c.item_key && p.reopened);
+        }
         if dry_run {
             let baseline = source.last_polled_at.is_none();
             let fresh = if baseline {
@@ -312,6 +326,7 @@ impl Sources {
                 changes: fresh,
             });
         }
+        self.reads.answered(&source.id, answer.missing);
         // Once it has ended it is no longer asked for, and what it ended as must stay readable.
         let mut keep = answer.refused;
         keep.extend(
@@ -381,17 +396,30 @@ impl Sources {
 /// One request holds this many unseen task PRs at most; the next poll takes the rest.
 const ASK_AT_ONCE: usize = 50;
 
+/// Whether a source that reads the person's PRs has yet to see a PR of a task.
+pub(super) fn waits_for_a_look(
+    c: &captain_core::Core,
+    source: &Source,
+) -> Result<bool, CaptainError> {
+    let mine = source.config.get("mine").and_then(Value::as_bool);
+    if mine == Some(false) {
+        return Ok(false);
+    }
+    let seen = c.source_items(&source.id)?;
+    Ok(task_prs(c)?.iter().any(|p| !seen.contains_key(&p.key)))
+}
+
 /// A PR that Captain attached to a task.
 struct TaskPr {
     key: String,
-    /// Whether to ask for it by name until a poll has seen it: one merged before that is never in
-    /// "my open PRs". Without it the PR stacked on a subtask's would stay behind (Mac mini 12/22),
-    /// and a finished task could not say what became of its PR. Not one of a task that is open
-    /// again: an ending from an earlier round would end this one too.
-    ask: bool,
+    /// Its task is open, so an ending nobody saw happen may be from an earlier round of it: shown,
+    /// but it must not end this round too.
+    reopened: bool,
 }
 
-/// Newest first.
+/// Newest first. Each is asked for by name until a poll has seen it: one that ended before that, or
+/// that another login opened, is never in "my open PRs". The PR stacked on a subtask's stayed
+/// behind for that (Mac mini 12/22), and the task page could never say how its PR stood (12/23).
 fn task_prs(c: &captain_core::Core) -> Result<Vec<TaskPr>, CaptainError> {
     let prs = c.artifact_list(&ArtifactListParams {
         kind: Some("pr".into()),
@@ -401,23 +429,23 @@ fn task_prs(c: &captain_core::Core) -> Result<Vec<TaskPr>, CaptainError> {
         return Ok(Vec::new());
     }
     let tasks = c.task_nodes()?;
-    let ask = |task: &str| {
+    let reopened = |task: &str| {
         let Some(t) = tasks.get(task).map(|n| &n.task) else {
             return false;
         };
         let parent = t.parent_id.as_deref().and_then(|p| tasks.get(p));
-        matches!(t.intent, TaskIntent::Done | TaskIntent::Cancelled)
-            || parent.is_some_and(|p| p.task.pr_per_subtask == Some(true))
+        !matches!(t.intent, TaskIntent::Done | TaskIntent::Cancelled)
+            && parent.is_none_or(|p| p.task.pr_per_subtask != Some(true))
     };
     Ok(prs
         .iter()
         // One an agent noted may be anybody's; following it would bring the person its news.
         .filter(|a| a.created_by == "system")
         .flat_map(|a| {
-            let ask = ask(&a.task_id);
+            let reopened = reopened(&a.task_id);
             prs_in(&a.ref_)
                 .into_iter()
-                .map(move |(key, _)| TaskPr { key, ask })
+                .map(move |(key, _)| TaskPr { key, reopened })
         })
         .collect())
 }

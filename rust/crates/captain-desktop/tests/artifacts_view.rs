@@ -46,7 +46,7 @@ fn the_outputs_shelf_leaves_wiki_pages_to_the_knowledge_shelf(cx: &mut TestAppCo
     // The other shelf is one click away, and back.
     app.window(cx, |w, cx| w.click("library-knowledge", cx));
     assert_eq!(app.route(cx), Route::Wiki { slug: None });
-    app.window(cx, |w, cx| w.click("library-outputs", cx));
+    app.window(cx, |w, cx| support::click_label(w, "成品", cx));
     assert_eq!(app.route(cx), Route::Artifacts);
 }
 
