@@ -164,7 +164,8 @@ pub(super) fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) 
             }),
         )
     };
-    let mut out: Vec<Button> = match said.next {
+    let next = offered(a, said.next);
+    let mut out: Vec<Button> = match next {
         Next::Choose => option_buttons(a, None)
             .into_iter()
             .chain([button(
@@ -190,6 +191,11 @@ pub(super) fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) 
             button(t!("去连接器页", "Open connectors"), Act::OpenConnectors),
             dismiss,
         ],
+        Next::Resume => [answer_with(a, t!("接着做", "Go on"), daemon_text::GO_ON)]
+            .into_iter()
+            .chain(open)
+            .chain([dismiss])
+            .collect(),
         Next::Start { leader } => {
             let leads = a.run_id.as_ref().and_then(|r| d.runs.get(r));
             let leader = leader || leads.is_some_and(|r| r.role == "leader");
@@ -238,8 +244,16 @@ pub(super) fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) 
             .collect(),
         Next::OpenTask => open_buttons(a, open, copy, dismiss),
     };
-    add_tell_captain(&mut out, a, said.next);
+    add_tell_captain(&mut out, a, next);
     out
+}
+
+/// A card from before it offered to let the agent go on starts a new one.
+fn offered(a: &Ask, next: Next) -> Next {
+    if next == Next::Resume && !a.options.iter().any(|o| o == daemon_text::GO_ON) {
+        return Next::Start { leader: false };
+    }
+    next
 }
 
 /// Work that needs a word more than a button: before the last button, which closes the card.
@@ -247,6 +261,7 @@ fn add_tell_captain(out: &mut Vec<Button>, a: &Ask, next: Next) {
     let work = [
         Next::Start { leader: false },
         Next::Start { leader: true },
+        Next::Resume,
         Next::Verify,
         Next::Deliver,
         Next::Offer,

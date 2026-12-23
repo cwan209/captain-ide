@@ -110,7 +110,16 @@ pub fn authorize(
             let Some(root) = caller.run.as_ref().and_then(|r| r.task_id.as_deref()) else {
                 return Err(forbidden(format!("{method}: the caller's run has no task")));
             };
-            let targets = targets_of(method, spec, p, lookup)?;
+            let mut targets = targets_of(method, spec, p, lookup)?;
+            if method == "task.addDep" && scope == Perm::Subtree {
+                // Only the task that waits changes: a tree that builds on another one's work may say
+                // so. It was refused, and the leader asked the person to type it (real use, 12/23).
+                let waits = p
+                    .get("blockedId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                targets = vec![task_named(method, Names::Task, waits, lookup)?];
+            }
             // A call that names no task acts on the caller's own (ask.create) or creates a
             // top-level task (task.create), which only the user and Captain may do.
             if targets.is_empty() && method == "task.create" {
@@ -400,6 +409,21 @@ mod tests {
         // unknown refs surface as not_found, not forbidden
         let err = check(&leader(), "task.update", &json!({"id": "t_nope"})).unwrap_err();
         assert_eq!(err.code(), ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn a_leaders_own_task_may_wait_for_another_tree() {
+        let dep = |first: &str, then: &str| json!({"blockerId": first, "blockedId": then});
+        let block = |p: &Value| check(&leader(), "task.addDep", p);
+        assert!(block(&dep("t_other", "t_child")).is_ok());
+        assert!(block(&dep("t_child", "t_grand")).is_ok());
+        // Another tree is not made to wait, nor freed from what the person had it wait for.
+        assert!(block(&dep("t_child", "t_other")).is_err());
+        assert!(block(&dep("t_nope", "t_child")).is_err());
+        let free = check(&leader(), "task.removeDep", &dep("t_other", "t_child"));
+        assert!(free.is_err());
+        let t = token(Some("t_child"), true);
+        assert!(check(&t, "task.addDep", &dep("t_other", "t_grand")).is_err());
     }
 
     #[test]

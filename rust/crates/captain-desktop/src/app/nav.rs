@@ -135,6 +135,7 @@ pub fn install(build: impl FnOnce(&mut Context<Store>) -> Store, cx: &mut App) -
 
 /// Does `f`, which changes the page, unless a dialog waits for an answer.
 pub fn unless_asking(cx: &mut App, f: impl FnOnce(&mut App) + 'static) {
+    super::main_window::show(cx);
     let front = cx.active_window().or_else(|| cx.windows().first().copied());
     // Deferred: a key that fired this is still being handled inside that window.
     cx.defer(move |cx| {

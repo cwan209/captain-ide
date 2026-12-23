@@ -164,7 +164,7 @@ capi task new "Add dark mode" --repo shop
 capi run start <id>                 # an agent starts on it
 capi task tree
 capi ask list                       # what needs you
-capi task report <id>               # time, tokens and cost
+capi task report <id> --lang en     # time, tokens and cost (in Chinese without --lang)
 ```
 
 ### Connectors

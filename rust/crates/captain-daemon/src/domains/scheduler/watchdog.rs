@@ -19,9 +19,12 @@ use captain_core::{Ask, AskKind, AskListParams, AskState, CreateAskParams};
 use captain_protocol::{AskReason, CaptainError};
 
 use super::Scheduler;
+use super::go_on::{self, GO_ON};
 use super::stalled::{Outside, Still, Why, still};
+use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
 use crate::domains::verify::Verify;
+use crate::events::Committed;
 use crate::run_control::short_id;
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -71,7 +74,7 @@ impl Why {
                 "its eval has ended, and no result passed its check."
             }
             Self::NotStarted => "it is ready to start, but no agent has started on it.",
-            Self::Ended => "its agent ended without handing it over.",
+            Self::Ended(_) => "its agent ended without handing it over.",
             Self::Quiet(_) => "its agent stopped without handing it over, and nobody took it up.",
             Self::Waiting(_) => "its agent waits for something in its terminal.",
             Self::OnlyDrafts(_) => "all that is left under it are drafts nobody approved.",
@@ -90,8 +93,10 @@ impl Why {
             Self::NotStarted => format!(
                 "Start it (`capi run start {task}`), or cancel it if it is no longer needed."
             ),
-            Self::Ended => format!(
-                "Start it again (`capi run start {task}`), or verify it if the work is there (`capi task verify {task}`)."
+            // A new agent knows nothing of the half-done work and pays for reading everything again.
+            Self::Ended(run) => format!(
+                "Let it go on where it stopped (`capi run send {} --text \"…\"`), or verify it if the work is there (`capi task verify {task}`).",
+                short_id(run)
             ),
             Self::Quiet(run) => format!(
                 "Tell the agent how to go on (`capi run send {} --text \"…\"`), or verify the task if the work is there (`capi task verify {task}`).",
@@ -117,6 +122,14 @@ impl Why {
             }
     }
 
+    /// What the daemon does itself when the card is answered with it (`go_on.rs`).
+    fn options(&self) -> Vec<String> {
+        match self {
+            Self::Ended(_) => vec![GO_ON.into()],
+            _ => Vec::new(),
+        }
+    }
+
     fn run(&self) -> Option<String> {
         match self {
             Self::Quiet(run) | Self::Waiting(run) => Some(run.clone()),
@@ -130,12 +143,13 @@ struct State {
     /// Per task: when it last moved, and through how many passes it has stood still since.
     seen: HashMap<String, (String, u32)>,
     timer: Option<tokio::task::JoinHandle<()>>,
+    sub: Option<Subscription>,
 }
 
 #[derive(Debug)]
 pub struct Watchdog {
-    rt: Arc<Runtime>,
-    store: Arc<Store>,
+    pub(super) rt: Arc<Runtime>,
+    pub(super) store: Arc<Store>,
     scheduler: Arc<Scheduler>,
     verify: Arc<Verify>,
     state: Mutex<State>,
@@ -288,6 +302,7 @@ impl Watchdog {
             task_id: Some(s.task.clone()),
             run_id: s.why.run(),
             kind: Some(AskKind::Stuck),
+            options: s.why.options(),
             reason: Some(AskReason::Stalled),
             route_to: Some("user".into()),
             ..CreateAskParams::default()
@@ -322,15 +337,32 @@ impl Domain for Watchdog {
                     }
                 }
             });
-            self.lock().timer = Some(timer);
+            let me = Arc::clone(&self);
+            let sub = self.rt.bus.on(move |batch: &Committed| {
+                for ask in go_on::answered(batch) {
+                    let me = Arc::clone(&me);
+                    tokio::spawn(async move {
+                        // The task still stands still then: the next passes raise a new card.
+                        if let Err(e) = me.go_on(&ask).await {
+                            tracing::warn!(ask, error = %e, "an agent that ended could not go on");
+                        }
+                    });
+                }
+            });
+            let mut st = self.lock();
+            st.timer = Some(timer);
+            st.sub = Some(sub);
         }
         Box::pin(async { Ok(()) })
     }
 
     fn stop(self: Arc<Self>) -> BoxFuture<'static, ()> {
-        if let Some(t) = self.lock().timer.take() {
+        let mut st = self.lock();
+        st.sub = None;
+        if let Some(t) = st.timer.take() {
             t.abort();
         }
+        drop(st);
         Box::pin(async {})
     }
 }

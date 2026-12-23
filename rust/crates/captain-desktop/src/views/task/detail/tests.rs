@@ -167,3 +167,22 @@ fn a_verdict_from_before_a_reopening_reads_as_the_last_rounds() {
     assert_eq!(from_last_round(checking.clone()), checking);
     assert_eq!(from_last_round(None), None);
 }
+
+#[test]
+fn a_finished_task_is_waited_for_no_more() {
+    let mut d = tree();
+    d.deps.push(Dep {
+        blocker_id: "t_3".into(),
+        blocked_id: "t_2".into(),
+    });
+    let ids = |r: &[TaskRef]| r.iter().map(|r| r.id.clone()).collect::<Vec<_>>();
+    for over in ["done", "cancelled"] {
+        for n in d.nodes.iter_mut().filter(|n| n.id == "t_3") {
+            n.intent = over.into();
+        }
+        let (first, then) = (detail(&d, get(&d, "t_3")), detail(&d, get(&d, "t_2")));
+        assert!(then.waits.is_empty() && first.holds.is_empty(), "{over}");
+        assert_eq!(ids(&then.before), ["t_3"], "{over}");
+        assert_eq!(ids(&first.after), ["t_2"], "{over}");
+    }
+}

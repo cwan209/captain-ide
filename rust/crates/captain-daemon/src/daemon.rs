@@ -272,6 +272,7 @@ pub fn run_foreground(config: DaemonConfig) -> Result<i32, CaptainError> {
         level,
         std::io::stderr,
     ));
+    crate::open_files::raise_limit();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("captaind")

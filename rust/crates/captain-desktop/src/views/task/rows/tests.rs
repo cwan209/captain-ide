@@ -15,6 +15,9 @@ fn meta_has_waits_progress_and_cost_only_when_set() {
     d.nodes[1].badges.cost_usd = 0.5;
     assert_eq!(meta(&d, get(&d, "t_2"), true), ["⇠1", "1/1", "$0.50"]);
     assert_eq!(meta(&d, get(&d, "t_2"), false), ["⇠1", "1/1"]);
+    // The task it waited for is over: it waits no more.
+    d.nodes[3].intent = "done".into();
+    assert_eq!(meta(&d, get(&d, "t_2"), false), ["1/1"]);
 }
 
 #[test]

@@ -121,7 +121,7 @@ pub(super) fn work(b: &str) -> Option<Said> {
         && let Some((_, rest)) = b.split_once(UNVERIFIED).or_else(|| b.split_once(PASSED))
     {
         return super::prs::needs_you(rest)
-            .or_else(|| offer(rest))
+            .or_else(|| offer(rest, b.contains(UNVERIFIED)))
             .or_else(|| delivery(rest));
     }
     if b.starts_with("PR ") && b.contains(PR_CLOSED) {
@@ -184,7 +184,7 @@ pub fn command(text: &str) -> Option<&str> {
 }
 
 /// Only verified work goes out by itself; for the rest the person decides here.
-fn offer(rest: &str) -> Option<Said> {
+fn offer(rest: &str, unverified: bool) -> Option<Said> {
     let (branch, base) = rest.strip_prefix(OFFER)?.split_once(", not in ")?;
     let (base, late) = base.split_once(SINCE_ASKED).unwrap_or((base, ""));
     let base = base.trim_end_matches('.');
@@ -196,6 +196,16 @@ fn offer(rest: &str) -> Option<Said> {
             "\nCommits were added since you were last asked, so nothing was merged and you are asked again: {late}"
         )
     };
+    if !unverified {
+        return some(
+            t!("还没交付", "Not delivered"),
+            tf!(
+                "任务做完了，也通过了验收，但还没有交付。代码只在分支 {branch} 上，不在 {base} 里。{late}",
+                "The task is done and passed its check, but it is not delivered. Its code is only on the branch {branch}, not in {base}.{late}"
+            ),
+            Next::Offer,
+        );
+    }
     some(
         t!("还没交付", "Not delivered"),
         tf!(

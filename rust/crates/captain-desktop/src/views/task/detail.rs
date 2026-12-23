@@ -3,6 +3,7 @@
 
 use super::menu::is_live;
 use super::repo::Place;
+use super::rows::still_waits;
 use crate::store::model::{Ask, Data, Node, Run, usd};
 use crate::views::score;
 use crate::views::sidebar::rollup::Rollup;
@@ -68,6 +69,9 @@ pub struct Detail {
     /// The tasks it waits on, and those waiting on it.
     pub waits: Vec<TaskRef>,
     pub holds: Vec<TaskRef>,
+    /// The same once nobody waits any more: what came before it, and what comes after.
+    pub before: Vec<TaskRef>,
+    pub after: Vec<TaskRef>,
     pub evidence: Option<(Evidence, String)>,
     /// Who gave the verdict: `验收者 opus` or `检查命令`. Clicking the line lists the verdicts.
     pub judged_by: Option<String>,
@@ -232,6 +236,20 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
         id: id.to_owned(),
         title: d.node(id).map_or("?".to_owned(), |x| x.title.clone()),
     };
+    let blockers = |waiting: bool| {
+        d.deps
+            .iter()
+            .filter(|x| x.blocked_id == n.id && still_waits(d, x) == waiting)
+            .map(|x| refer(&x.blocker_id))
+            .collect()
+    };
+    let blocked = |waiting: bool| {
+        d.deps
+            .iter()
+            .filter(|x| x.blocker_id == n.id && still_waits(d, x) == waiting)
+            .map(|x| refer(&x.blocked_id))
+            .collect()
+    };
     // While a check runs the old verdict is hidden, so it is never read as the new one.
     let evidence = if checking(d, n, false) {
         Some((Evidence::Checking, t!("验收中…", "Verifying…").to_owned()))
@@ -260,18 +278,10 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
         status: Rollup::new(d).status(d, n),
         meta: meta(d, n),
         repo: repo_line(n),
-        waits: d
-            .deps
-            .iter()
-            .filter(|x| x.blocked_id == n.id)
-            .map(|x| refer(&x.blocker_id))
-            .collect(),
-        holds: d
-            .deps
-            .iter()
-            .filter(|x| x.blocker_id == n.id)
-            .map(|x| refer(&x.blocked_id))
-            .collect(),
+        waits: blockers(true),
+        holds: blocked(true),
+        before: blockers(false),
+        after: blocked(false),
         evidence,
         judged_by: judged,
         tiles: tiles(d, n),

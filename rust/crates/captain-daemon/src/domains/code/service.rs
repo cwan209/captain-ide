@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use captain_core::Task;
 use captain_core::domains::worktrees::WorktreeRecord;
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,7 @@ use crate::store::Store;
 mod browse;
 mod changes;
 mod landed;
+mod not_in_result;
 mod working;
 
 mod dir;
@@ -288,6 +290,15 @@ impl Code {
 
     pub async fn diff(&self, p: &DiffParams) -> Result<CodeDiff, CaptainError> {
         let task = self.store.query(|c| c.task_row(&p.task_id))?;
+        let mut out = self.diff_of(&task, p).await?;
+        // A file's patch is asked for on its own: the note belongs to the list.
+        if p.path.is_none() && !self.worktrees.is_plain(&task.id)? {
+            out.note = self.with_uncommitted(&task, out.note).await?;
+        }
+        Ok(out)
+    }
+
+    async fn diff_of(&self, task: &Task, p: &DiffParams) -> Result<CodeDiff, CaptainError> {
         let path = p.path.as_deref().map(clean_rel).transpose()?;
         let max = p.max_bytes.unwrap_or(CODE_DEFAULT_MAX_BYTES);
         if self.worktrees.is_plain(&task.id)? {
@@ -297,7 +308,7 @@ impl Code {
                 task.id
             );
             return Ok(CodeDiff {
-                task_id: task.id,
+                task_id: task.id.clone(),
                 view: DiffView::None,
                 base: None,
                 head: None,
@@ -319,7 +330,7 @@ impl Code {
         }
         let c = self.compute(&repo, &task.id, true).await?;
         let mut out = CodeDiff {
-            task_id: task.id,
+            task_id: task.id.clone(),
             view: c.view,
             base: c.base.clone(),
             head: c

@@ -3,6 +3,7 @@
 //! finished. Like workers, a leader is started at most once per task (`tasks.leader_run_id` records
 //! it); a crashed leader is resumed by recovery, an ended one waits for a person.
 
+mod reopened;
 mod waking;
 
 use std::collections::{HashMap, HashSet};
@@ -171,18 +172,12 @@ impl Leaders {
                 {
                     continue;
                 }
-                // The person's 标为卡住 is a pause (#663): not a problem for the leader to solve.
-                let paused = if intent == "blocked" && actor == "user" {
-                    " The person paused it: leave it, and its subtasks, until they set it back to todo."
-                } else if intent == "todo" && actor == "system" && self.has_conflict(entity_id)? {
-                    " Captain sent it back to a worker to resolve a merge conflict: leave it, that worker hands it over again."
-                } else {
-                    ""
-                };
+                let before = intent_of(e, "before");
+                let more = self.about_move(entity_id, before.as_deref(), &intent, actor)?;
                 self.note(
                     &root.task.id,
                     format!(
-                        "Subtask {} \"{}\" is now {intent}.{paused}",
+                        "Subtask {} \"{}\" is now {intent}.{more}",
                         short_id(&task.task.id),
                         task.task.title
                     ),
