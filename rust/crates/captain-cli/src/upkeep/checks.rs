@@ -240,18 +240,39 @@ pub(super) fn git_check(git: Option<&PathBuf>, d: &Deps<'_>) -> Check {
         .fix(fix);
     };
     let git = git.display().to_string();
-    let v = (d.exec)(&git, &["--version"], Duration::from_secs(10));
-    if v.code == 0 {
+    let run = |args: &[&str]| (d.exec)(&git, args, Duration::from_secs(10));
+    let v = run(&["--version"]);
+    // What git asks itself before a commit. Without a name every commit of an agent fails.
+    let me = if v.code == 0 {
+        run(&["var", "GIT_COMMITTER_IDENT"])
+    } else {
+        v.clone()
+    };
+    if me.code == 0 {
         return Check::new("git", CheckStatus::Ok, format!("{git} {}", v.stdout.trim()));
     }
+    // `bad config line 3 in file …`, `bad boolean config value …`
+    let bad_config = me.stderr.contains("fatal: bad ") && me.stderr.contains("config");
+    if v.code == 0 && !bad_config {
+        return Check::new(
+            "git",
+            CheckStatus::Warn,
+            "git knows no name and email for you: agents cannot commit, unless a repository sets its own",
+        )
+        .fix("git config --global user.name \"…\" and git config --global user.email \"…\"");
+    }
     // A Mac without the command line tools has a `git` that only offers to install them.
-    let said = short(v.stderr.trim(), 70);
+    let said = short(me.stderr.trim(), 70);
     Check::new(
         "git",
         CheckStatus::Fail,
         format!("{git} does not run: {said}"),
     )
-    .fix(fix)
+    .fix(if bad_config {
+        "correct that in ~/.gitconfig, or where git says it is"
+    } else {
+        fix
+    })
 }
 
 /// `gh` opens and watches PRs. Captain works without it, so its absence only warns.
