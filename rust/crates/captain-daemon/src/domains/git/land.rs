@@ -7,10 +7,10 @@
 //! first is merged into the branch before this (`ship/landing.rs`).
 
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::checkout_state::{follow, half_way, only_submodules};
-use super::cmd::{GitOptions, git};
+use super::cmd::{GitOptions, GitPin, git};
 use super::fast_forward::Left;
 use super::worktrees::{Worktrees, untracked_added};
 
@@ -99,6 +99,49 @@ fn half_done(repo: &Path, branch: &str, base: &str, left: &Left) -> String {
     }
 }
 
+/// The checkout of `repo` that has `base`: `repo` itself, or another worktree of the person's (a
+/// second one next to a clone, a bare repository with a directory per branch). Landing asked the
+/// person to switch `repo` to `base` there, which git refuses while another worktree is on it.
+/// `repo` when there is none.
+pub(super) async fn checkout_on(worktrees: &Worktrees, repo: &Path, base: &str) -> PathBuf {
+    let opts = worktrees.git_options(repo);
+    let list = Box::pin(git(repo, &["worktree", "list", "--porcelain"], &opts)).await;
+    let on = format!("branch refs/heads/{base}");
+    let mut found = Vec::new();
+    for entry in list.stdout.split("\n\n") {
+        let path = entry
+            .lines()
+            .next()
+            .and_then(|l| l.strip_prefix("worktree "));
+        if let Some(path) = path.map(Path::new)
+            && entry.lines().any(|l| l == on)
+            && path.is_dir()
+        {
+            found.push(path.to_owned());
+        }
+    }
+    if found.iter().any(|p| real(p) == real(repo)) {
+        return repo.to_owned();
+    }
+    let tasks = real(Path::new(&worktrees.path_for("")));
+    let common = worktrees.common_dir(repo).await;
+    for path in found {
+        // Agents can write git's list: only a directory whose own `.git` says the same, and never
+        // a task's.
+        if !real(&path).starts_with(&tasks)
+            && common.is_some()
+            && worktrees.common_dir(&path).await == common
+        {
+            return path;
+        }
+    }
+    repo.to_owned()
+}
+
+fn real(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
+}
+
 /// Whether `repo`'s own checkout can take a landing: clean, and on `base`. Else what the person
 /// can do about it.
 pub(super) async fn ready(
@@ -120,6 +163,14 @@ pub(super) async fn ready(
     let merge = by_hand(repo, branch);
     if !mine.is_empty() {
         let _ = write!(kept, " {}", also_adds(repo, &mine));
+    }
+    let no_files = Box::pin(git(repo, &["config", "--bool", "core.bare"], &opts)).await;
+    if no_files.stdout.trim() == "true" && !linked(&opts) {
+        return Err(format!(
+            "{start} {} is a bare repository and none of its worktrees is on {base}. {kept} To move {base} to it: {} fetch . {branch}:{base}",
+            repo.display(),
+            git_in(repo)
+        ));
     }
     // Before the branch: a rebase leaves the checkout on none, and git refuses to switch then.
     if let Some(state) = half_way(repo, &opts).await {
@@ -167,6 +218,11 @@ pub(super) async fn ready(
         return Err(format!("{start} {kept} Then run: {merge}"));
     }
     Ok(())
+}
+
+/// A worktree beside its repository. One of a bare repository reads `core.bare` too.
+fn linked(at: &GitOptions) -> bool {
+    matches!(&at.pin, Some(GitPin::At { git_dir, common_dir, .. }) if git_dir != common_dir)
 }
 
 fn also_adds(repo: &Path, files: &[String]) -> String {
@@ -399,6 +455,54 @@ mod tests {
             "{out:?}"
         );
         assert_eq!(head_of(&ws, "main"), before);
+    }
+
+    /// Exploratory MR38 (12/23): the task ran in the person's second worktree. The card said to
+    /// switch that one to main, which git refuses: the clone beside it is on main.
+    #[tokio::test]
+    async fn the_worktree_that_is_on_the_default_branch_takes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (wt, ws) = setup(dir.path());
+        assert_eq!(checkout_on(&wt, &ws, "main").await, ws, "nobody is on it");
+        let agents = wt.path_for("t");
+        sh_git(&ws, &["worktree", "add", "-q", &agents, "main"]);
+        assert_eq!(checkout_on(&wt, &ws, "main").await, ws, "a task's own");
+        sh_git(&ws, &["worktree", "remove", &agents]);
+        let other = dir.path().join("other");
+        sh_git(
+            &ws,
+            &["worktree", "add", "-q", other.to_str().unwrap(), "main"],
+        );
+        let at = checkout_on(&wt, &ws, "main").await;
+        assert_eq!(real(&at), real(&other));
+        assert_eq!(checkout_on(&wt, &ws, "captain/t").await, ws);
+        let sha = head_of(&ws, "captain/t");
+        let out = land(&wt, &at, "captain/t", &sha, "main").await;
+        assert!(matches!(&out, Landing::Merged(..)), "{out:?}");
+        assert!(other.join("new.txt").exists());
+    }
+
+    /// Exploratory MR39 (12/23): "has uncommitted changes" about a bare repository.
+    #[tokio::test]
+    async fn a_bare_repository_gives_a_command_that_works() {
+        let dir = tempfile::tempdir().unwrap();
+        let (wt, ws) = setup(dir.path());
+        let bare = dir.path().join("proj");
+        std::fs::create_dir(&bare).unwrap();
+        let (from, to) = (ws.to_str().unwrap(), bare.join(".bare"));
+        let clone = ["clone", "-q", "--bare", from, to.to_str().unwrap()];
+        sh_git(dir.path(), &clone);
+        std::fs::write(bare.join(".git"), "gitdir: ./.bare\n").unwrap();
+        assert_eq!(checkout_on(&wt, &bare, "main").await, bare);
+        let out = land_tip(&wt, &bare).await;
+        let Landing::Blocked(why) = out else {
+            panic!("{out:?}")
+        };
+        assert!(!why.contains("uncommitted"), "{why}");
+        let (_, cmd) = why.split_once("To move main to it: git -C ").unwrap();
+        let args: Vec<&str> = cmd.split(' ').skip(1).collect();
+        sh_git(&bare, &args);
+        assert_eq!(head_of(&bare, "main"), head_of(&bare, "captain/t"));
     }
 
     #[tokio::test]

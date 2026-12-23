@@ -23,7 +23,9 @@ use super::ShipTrees;
 use super::other_captain;
 use super::retry::RETRY;
 use crate::domains::git::cmd::git_ok;
-use crate::domains::git::land::{LANDED_NOTE, Landing, by_hand, kept, land, no_host, ready};
+use crate::domains::git::land::{
+    LANDED_NOTE, Landing, by_hand, checkout_on, kept, land, no_host, ready,
+};
 use crate::domains::git::send_back::{SendBack, logged};
 use crate::domains::git::worktrees::{CatchUp, lock_for};
 use crate::domains::verify::service::worker_jail;
@@ -54,6 +56,7 @@ impl ShipTrees {
         branch: &str,
         base: &str,
     ) -> Result<(), CaptainError> {
+        let repo = &checkout_on(&self.worktrees, repo, base).await;
         let turn = lock_for(&self.landing, &repo.display().to_string());
         let held = turn.lock().await;
         let common = self.worktrees.common_dir(repo).await;
