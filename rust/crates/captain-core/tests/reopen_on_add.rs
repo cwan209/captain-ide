@@ -133,6 +133,7 @@ fn approving_drafts_reopens_what_is_above_them() {
             let p = ApproveParams {
                 expect_version: core.task_get(&id).unwrap().task.task.version,
                 id: id.clone(),
+                seen: None,
             };
             let out = core.plan_approve(&ctx(), &p).unwrap().result;
             assert_eq!(intent(&core, &root), TaskIntent::Todo);
