@@ -23,7 +23,7 @@ pub struct Config {
     /// More PRs to follow, as `owner/repo#12`.
     #[serde(default)]
     pub prs: Vec<String>,
-    /// Logins trusted besides the gh user and OWNER/MEMBER/COLLABORATOR (§22.4), e.g. bots.
+    /// Logins trusted besides the gh user and those who can push (§22.4), e.g. bots.
     #[serde(default)]
     pub trusted_logins: Vec<String>,
 }
@@ -45,6 +45,11 @@ impl Config {
 
 const TRUSTED_ASSOCIATIONS: [&str; 3] = ["OWNER", "MEMBER", "COLLABORATOR"];
 
+/// Belongs to the repository, which does not say that they can push to it.
+pub(super) fn may_only_read(association: &str) -> bool {
+    matches!(association, "MEMBER" | "COLLABORATOR")
+}
+
 /// A comment on a line of the code, as part of a review.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InlineComment {
@@ -64,11 +69,9 @@ pub struct PrComment {
     pub kind: String,
     pub author: String,
     pub association: String,
+    /// A review: its author can push, by GitHub's own word. A comment: its author belongs to the
+    /// repository; whether they can push is asked when it is new, see [`super::writers`].
     pub trusted: bool,
-    /// Reviews only: whether its author can push to the repository, by GitHub's own word. A member
-    /// of the organization or a collaborator may only be able to read it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub can_push: bool,
     pub url: String,
     pub body: String,
     /// When others could see it: a review may have been written long before.
@@ -228,9 +231,7 @@ fn to_item(node: &Value, viewer: &str, trusted_logins: &HashSet<&str>) -> Option
         .get("nameWithOwner")?
         .as_str()?
         .to_owned();
-    let trusted = |author: &str, assoc: &str| {
-        author == viewer || TRUSTED_ASSOCIATIONS.contains(&assoc) || trusted_logins.contains(author)
-    };
+    let named = |author: &str| author == viewer || trusted_logins.contains(author);
     let mut comments = Vec::new();
     for (key, kind) in [("comments", "comment"), ("reviews", "review")] {
         for c in nodes(node, key) {
@@ -248,8 +249,12 @@ fn to_item(node: &Value, viewer: &str, trusted_logins: &HashSet<&str>) -> Option
             comments.push(PrComment {
                 id: id.to_string(),
                 kind: kind.to_owned(),
-                trusted: trusted(&author, &association),
-                can_push: c.get("authorCanPushToRepository") == Some(&Value::Bool(true)),
+                trusted: named(&author)
+                    || if kind == "review" {
+                        c.get("authorCanPushToRepository") == Some(&Value::Bool(true))
+                    } else {
+                        TRUSTED_ASSOCIATIONS.contains(&association.as_str())
+                    },
                 author,
                 association,
                 url: str_or(c, "url", ""),
@@ -515,7 +520,6 @@ pub fn diff(before: &Before, next: &PrItem) -> Vec<Change> {
             let mut extra = Map::new();
             // Out of the comments read, nobody can say who wrote it: that is no trust.
             extra.insert("trusted".into(), last.is_some_and(|l| l.trusted).into());
-            extra.insert("canPush".into(), last.is_some_and(|l| l.can_push).into());
             extra.insert(
                 "reviewId".into(),
                 last.map_or(Value::Null, |l| l.id.clone().into()),
@@ -550,7 +554,9 @@ pub fn diff(before: &Before, next: &PrItem) -> Vec<Change> {
             continue;
         }
         let mut extra = Map::new();
-        extra.insert("trusted".into(), c.trusted.into());
+        // A member may only be able to read the repository: not trusted until GitHub says more.
+        let sure = c.kind == "review" || c.author == next.viewer || !may_only_read(&c.association);
+        extra.insert("trusted".into(), (c.trusted && sure).into());
         extra.insert("author".into(), c.author.clone().into());
         extra.insert("association".into(), c.association.clone().into());
         extra.insert("commentId".into(), c.id.clone().into());

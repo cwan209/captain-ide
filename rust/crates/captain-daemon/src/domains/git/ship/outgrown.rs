@@ -74,7 +74,7 @@ pub fn looks_after(config: &DaemonConfig, store: &Store, o: &Observed) -> Option
     // Anyone on GitHub can ask for changes in a public repository, and this starts an agent with
     // nobody looking: only for those who could push the change themselves. The person hears about
     // the others.
-    if trouble == Trouble::Review && o.change.data.get("canPush") != Some(&Value::Bool(true)) {
+    if trouble == Trouble::Review && o.change.data.get("trusted") != Some(&Value::Bool(true)) {
         return None;
     }
     let head = o.change.data.get("headRef").and_then(Value::as_str)?;

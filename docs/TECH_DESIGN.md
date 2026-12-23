@@ -3168,7 +3168,7 @@ capi trial stats --size M --since 30d --json   # 历史汇总：按 模型 × ef
 ### 22.4 外部文本
 
 - 外部文本（PR 评论、CI 日志、文档、接口返回）**只有来自可信来源时才会自动送进 agent**。可信 = 作者是 Luke，或在白名单里，
-  或 GitHub 的 `author_association ∈ {OWNER, MEMBER, COLLABORATOR}`，或白名单里的 bot。其他来源一律走 `ask_user`，
+  或能往这个仓库推送的人（组织成员和 collaborator 可能只有读权限，要问过 GitHub 才算；问不到就不算），或白名单里的 bot。其他来源一律走 `ask_user`，
   由 Luke 决定要不要转给 agent。项目开源后任何人都能评论，这一条尤其重要。
 - `spawn_run` 的 brief 只放模板和链接，不放外部正文（brief 是 agent 最信任的首条消息）。
 - 模板里的摘要也不带 PR 标题之类的外部字段，必须带时经过 `fence()`（有 lint 规则检查，§4.10）。

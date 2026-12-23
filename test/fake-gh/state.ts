@@ -14,7 +14,7 @@ export const CommentSchema = z.object({
   association: z.string().default('NONE'),
   body: z.string(),
   review: z.string().optional(),
-  /** Whether a review's author can push; left out, their association decides. */
+  /** Whether its author can push; left out, their association decides. */
   canPush: z.boolean().optional(),
   /** When it was written (ISO); left out, the answer has no date. */
   at: z.string().optional(),
