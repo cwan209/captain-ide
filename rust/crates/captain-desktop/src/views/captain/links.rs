@@ -148,7 +148,8 @@ pub fn open(url: &str, cx: &mut App) -> Task<Option<(String, Tone)>> {
             let text = tf!("找不到任务 {id}", "No such task: {id}");
             return Task::ready(Some((text, Tone::NeedsYou)));
         };
-        nav::go(Route::task(full), cx);
+        let to = Route::opening(store.read(cx).data(), &full);
+        nav::go(to, cx);
         return Task::ready(None);
     }
     match paths::from_uri(url) {

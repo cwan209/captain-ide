@@ -4,7 +4,7 @@
 //! is shown is what applies.
 
 use captain_client::Env;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyView, App, Context, FontWeight, ScrollHandle, SharedString, TestSupportExt as _,
@@ -14,10 +14,12 @@ use gpui_kit::{
 use super::file::{HIDDEN, Line};
 use super::{Row, Settings, config_path, ensure_file};
 use crate::app::routes::Route;
+use crate::app::shell::{LargerText, NormalText, SmallerText};
 use crate::ui::appearance::{self, Appearance};
 use crate::ui::launch::{Job, launcher};
 use crate::ui::mono;
 use crate::ui::parts;
+use crate::ui::text_size;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
@@ -107,6 +109,36 @@ impl SettingsPage {
                         parts::choice(id, label, a == now, cx)
                             .on_click(move |_, _, cx| appearance::set(a, cx))
                     }))),
+            )
+            .child(
+                h_flex()
+                    .px_3()
+                    .py_2()
+                    .gap_3()
+                    .child(div().flex_1().child(t!("文字大小", "Text size")))
+                    .child(Self::text_size(cx)),
+            )
+    }
+
+    /// Smaller, the size now (pressed: back to normal), larger. They send the menu's own actions,
+    /// so the menu keeps up.
+    fn text_size(cx: &App) -> impl IntoElement + use<> {
+        let now = text_size::current(cx);
+        h_flex()
+            .gap_1()
+            .child(
+                parts::secondary("text-smaller", "−", cx)
+                    .disabled(text_size::smaller(now) == now)
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(SmallerText), cx)),
+            )
+            .child(
+                parts::quiet("text-normal", format!("{now}%"))
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(NormalText), cx)),
+            )
+            .child(
+                parts::secondary("text-larger", "+", cx)
+                    .disabled(text_size::larger(now) == now)
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(LargerText), cx)),
             )
     }
 

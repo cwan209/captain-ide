@@ -22,7 +22,7 @@ use super::flow::{Layout, layout};
 use super::items::{Item, chain, items, nests, waits};
 use super::shape::{Flow, HEAD, Rect};
 use crate::app::nav;
-use crate::app::routes::Route;
+use crate::app::routes::{Route, TaskTab};
 use crate::store::model::Data;
 use crate::store::{Changed, Store};
 use crate::t;
@@ -37,11 +37,22 @@ mod node;
 mod overlay;
 mod scene;
 
-/// The task that was last asked for and whose tree has not shown it yet.
+/// The task [`show`] was last asked for and the tree of it has not shown yet.
 #[derive(Default)]
 struct Wanted(Option<String>);
 
 impl Global for Wanted {}
+
+/// Goes to the tree the task `id` is in and brings it into sight there.
+pub fn show(id: &str, cx: &mut App) {
+    let root = nav::store(cx).read(cx).data().root_of(id).to_owned();
+    cx.set_global(Wanted(Some(id.to_owned())));
+    let to = Route::Task {
+        id: root,
+        tab: TaskTab::Tree,
+    };
+    nav::go(to, cx);
+}
 
 /// How long the dot of a finished task runs.
 const RUN: Duration = Duration::from_millis(700);

@@ -214,7 +214,7 @@ impl Tasks {
         mut p: TaskCreateParams,
         call: &Call,
     ) -> Result<Value, CaptainError> {
-        input::new_task(&mut p)?;
+        input::new_task(&mut p, call.caller.kind)?;
         // A repository that is not there fails now, not when the first worker starts.
         if p.parent_id.is_none()
             && let Some(repo) = &p.repo
@@ -281,7 +281,7 @@ impl Tasks {
 
     pub async fn update(&self, mut p: UpdateParams, call: &Call) -> Result<Value, CaptainError> {
         let id = p.id.clone();
-        input::changed_task(&mut p, || {
+        input::changed_task(&mut p, call.caller.kind, || {
             Ok(self.store.query(|c| c.task_get(&id))?.task.task)
         })?;
         if let Some(Some(repo)) = &p.patch.repo {
@@ -778,6 +778,7 @@ pub mod inherit;
 pub mod input;
 mod moves;
 mod repo_outside;
+mod title_length;
 mod tree;
 
 #[cfg(test)]

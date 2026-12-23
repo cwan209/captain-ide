@@ -25,6 +25,12 @@ pub(super) fn apply(
             Some(t) => s.shown_in(t),
             None => Vec::new(),
         },
+        Req::Runs { .. } => {
+            if let Ok(v) = result {
+                s.runs = super::race::runs(&v);
+            }
+            Vec::new()
+        }
         Req::Presets => s.presets_in(result.ok().and_then(|v| parse::<Presets>(&v).ok())),
         Req::Stats => {
             if let Some(st) = result.ok().and_then(|v| parse::<Stats>(&v).ok()) {
