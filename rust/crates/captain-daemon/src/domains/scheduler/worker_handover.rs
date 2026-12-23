@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use captain_adapters::{AgentEvent, Origin};
+use captain_core::domains::asks::DismissParams;
 use captain_core::domains::runs::RunListParams;
 use captain_core::{
     Ask, AskKind, AskListParams, AskState, CreateAskParams, ReadEventsParams, Run, RunRole, Task,
@@ -209,6 +210,42 @@ impl WorkerHandover {
         self.tell(&run, &task, AskReason::WorkerQuiet, body).await
     }
 
+    /// Somebody told `run` how to go on, in its terminal or with a message: the card that asks for
+    /// that is over. It stayed while the worker worked on, and hid what the worker said when it
+    /// stopped again (exploratory TQ45, 12/23).
+    fn on_told(&self, run_id: &str) -> Result<(), CaptainError> {
+        let run = self.store.query(|c| c.run_get(run_id))?.run;
+        let Some(task_id) = run.task_id.filter(|_| run.role == RunRole::Worker) else {
+            return Ok(());
+        };
+        let mut cards = self.store.query(|c| {
+            c.ask_all(&AskListParams {
+                task_id: Some(task_id),
+                state: Some(AskState::Open),
+                route_to: Some("user".into()),
+                ..AskListParams::default()
+            })
+        })?;
+        cards.retain(|a| a.run_id.as_deref() == Some(run_id));
+        for a in cards {
+            let quiet = is_card(&a, AskReason::WorkerQuiet);
+            if !quiet && !is_card(&a, AskReason::WorkerBlocked) {
+                continue;
+            }
+            let p = DismissParams {
+                id: a.id,
+                reason: Some("its worker was told how to go on".into()),
+            };
+            self.store
+                .command_as("system", |c, ctx| c.ask_dismiss(ctx, &p))?;
+            if quiet {
+                // Else nobody hears it stop once more.
+                self.set_told(run_id, Told::Reminded);
+            }
+        }
+        Ok(())
+    }
+
     /// Whether `run` ended or is about to be stopped, or its task moved on.
     fn over(&self, run: &Run, task: &Task) -> Result<bool, CaptainError> {
         self.store.query(|c| {
@@ -373,6 +410,12 @@ impl Domain for WorkerHandover {
         if self.rt.config.flag("CAPTAIN_WORKER_HANDOVER") {
             let me = Arc::clone(&self);
             let sub = self.rt.bus.on(move |m: &AgentEventMsg| {
+                if let AgentEvent::UserInput { origin, .. } = &m.event
+                    && *origin != Some(Origin::System)
+                    && let Err(err) = me.on_told(&m.run_id)
+                {
+                    tracing::warn!(run = m.run_id, error = %err, "could not close the card of a worker that goes on");
+                }
                 let AgentEvent::TurnEnded {
                     last_message,
                     background_work: false,
@@ -474,6 +517,30 @@ mod tests {
         let again = stuck(&h, &t);
         assert_eq!(again.len(), 1);
         assert!(again[0].body.contains("still refused"));
+    }
+
+    /// Told in its terminal, not on the card, which stayed and hid what the worker said next.
+    #[tokio::test]
+    async fn the_card_goes_when_its_worker_is_told_how_to_go_on() {
+        for blocked in [true, false] {
+            let h = Harness::new(true).await;
+            let root = task(&h, "tree", None).await;
+            let t = task(&h, "part", Some(&root)).await;
+            let w = h.agent(RunRole::Worker, Some(&t)).run.unwrap().id;
+            if blocked {
+                block(&h, &t, &format!("run:{w}"));
+            }
+            let wh = &h.domains.worker_handover;
+            wh.on_turn_ended(&w, "No key.").await.unwrap();
+            wh.on_turn_ended(&w, "No key.").await.unwrap();
+            assert_eq!(stuck(&h, &t).len(), 1);
+            wh.on_told(&w).unwrap();
+            assert!(stuck(&h, &t).is_empty());
+            wh.on_turn_ended(&w, "That key is refused.").await.unwrap();
+            let again = stuck(&h, &t);
+            assert_eq!(again.len(), 1, "blocked: {blocked}");
+            assert!(again[0].body.contains("key is refused"));
+        }
     }
 
     /// Exploratory C20 (12/23): the card came a second after the cancel had stopped the worker, and
