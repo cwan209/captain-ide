@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use captain_core::domains::tasks::LogParams;
 use captain_core::{
     AskKind, AskListParams, AskState, Confidence, Run, RunRecord, RunRole, RunState, TaskIntent,
 };
@@ -275,14 +276,10 @@ impl Runs {
                     // or fails again and says why on a card of its own.
                     let cut = was != RunState::Errored || background;
                     if !lossless && cut && !limited {
-                        // Lost background work is the agent's to deal with, and its message says so
-                        // (`RESUME_NOTE_BACKGROUND`): the person could only pass it on (12/23).
-                        if was != RunState::Idle {
-                            ask(format!(
-                                "Run {} was {was} when the Captain daemon stopped. Its session was resumed as {}, but the step in progress may not have finished.",
-                                run.id, next.id
-                            ));
-                        }
+                        // The agent is told (`RESUME_NOTE_*`) and checks its step itself. A card had
+                        // nothing for the person to do, one per agent at each restart (12/23): it is
+                        // kept in the task's history only.
+                        self.note_cut_step(&run, &next.id, was);
                         report.lossy.push(next.id.clone());
                     }
                     tracing::info!(from = run.id, to = next.id, %was, quiet, "run resumed after daemon restart");
@@ -308,13 +305,33 @@ impl Runs {
         self.close_blocked_asks(run_id);
     }
 
-    /// Open notes saying a step may not have finished when `run` was resumed: moot once it has
+    /// What a later look at the task may need: a step was cut here.
+    fn note_cut_step(&self, run: &Run, next: &str, was: RunState) {
+        let Some(id) = run.task_id.clone() else {
+            return;
+        };
+        let p = LogParams {
+            id,
+            kind: "note".into(),
+            text: format!(
+                "Run {} was {was} when the Captain daemon stopped. Its session went on as {next}, told to check the step it was in.",
+                run.id
+            ),
+        };
+        if let Err(e) = self
+            .store
+            .command_as("system", |c, ctx| c.task_log(ctx, &p))
+        {
+            tracing::warn!(run_id = run.id, error = %e, "could not note a resumed run");
+        }
+    }
+
+    /// Cards of older daemons saying a step may not have finished when `run` was resumed: moot once it has
     /// carried on (a turn ended) or was resumed again (#677: one more piled up every restart).
     pub(super) fn close_resume_notes(&self, run: &Run, reason: &str) {
         let Some(task_id) = run.task_id.clone() else {
             return;
         };
-        // Also those of older daemons about background work.
         let mark = format!("was resumed as {}", run.id);
         let open = self
             .store
