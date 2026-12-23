@@ -179,8 +179,8 @@ impl Runs {
                     request_id, detail, ..
                 } => {
                     // Taken over: await_approval returns at once, so no hook carries a decision.
-                    let decides =
-                        adapter.capabilities().approvals == Approvals::Decide && !run.taken_over;
+                    let decides = adapter.capabilities().approvals == Approvals::Decide
+                        && !self.answers_in_terminal(&run);
                     let body = if decides {
                         detail.clone()
                     } else {

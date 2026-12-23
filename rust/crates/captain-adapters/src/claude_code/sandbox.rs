@@ -299,7 +299,14 @@ pub fn build_sandbox(s: &SandboxSpec) -> Map<String, Value> {
         })
     };
     out.insert("sandbox".into(), sandbox);
-    out.insert("permissions".into(), json!({ "deny": deny }));
+    let mut permissions = json!({ "deny": deny });
+    if s.off == Some(true) {
+        // After three blocks in a row auto mode asks in the terminal and gives up after two minutes,
+        // but the hook, and the card behind it, never hear of that: an Allow given later did
+        // nothing (Mac mini 12/23). With this only the hook asks, for as long as it takes.
+        permissions["denyInsteadOfPrompting"] = Value::Bool(true);
+    }
+    out.insert("permissions".into(), permissions);
     out
 }
 

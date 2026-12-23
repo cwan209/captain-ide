@@ -49,7 +49,14 @@ fn a_free_worker_has_no_sandbox_and_no_way_to_captains_secrets() {
     assert_eq!(free["sandbox"], json!({ "enabled": false }));
     // The hook that turns a request to leave the sandbox into a card has nothing left to do.
     assert_eq!(bash_hooks(&free), 0);
-    assert_eq!(free["permissions"], limited["permissions"]);
+    assert_eq!(free["permissions"]["deny"], limited["permissions"]["deny"]);
+    // The person may take longer than the two minutes Claude's own dialog waits.
+    assert_eq!(free["permissions"]["denyInsteadOfPrompting"], true);
+    assert!(
+        limited["permissions"]
+            .get("denyInsteadOfPrompting")
+            .is_none()
+    );
     let home = &spec.sandbox.as_ref().unwrap().captain_home;
     let home = home.trim_end_matches('/');
     let deny = free["permissions"]["deny"].as_array().unwrap();

@@ -256,6 +256,9 @@ struct State {
     /// Sessions that only answer about a finished task (`follow_up.rs`). Never resumed by recovery,
     /// so they need no column.
     follow_ups: HashSet<String>,
+    /// Runs whose agent never asks in its terminal (a worker without a sandbox): only Captain's
+    /// card can answer them, taken over or not.
+    asks_only_here: HashSet<String>,
     /// Runs resumed by a message to an ended run.
     written_to: HashSet<String>,
     /// Exits that arrived before the row left `queued` (a process that dies at once).

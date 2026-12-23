@@ -366,6 +366,9 @@ impl Runs {
         {
             spec.policy = without_worker_limits(spec.policy);
         }
+        if spec.policy.no_sandbox == Some(true) && spec.sandbox.is_some() {
+            lock(&self.st).asks_only_here.insert(id.clone());
+        }
         // Dogfood #305: a Chinese brief leaked into an English repository's commits and comments.
         if req.role == RunRole::Worker
             && !plain_place
