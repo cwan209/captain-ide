@@ -136,6 +136,18 @@ impl Worktrees {
         Ok(onto)
     }
 
+    /// Origin answered that it has no `branch`.
+    pub async fn gone_on_origin(&self, repo: &Path, branch: &str) -> bool {
+        let opts = GitOptions {
+            network: true,
+            ..self.git_options(repo)
+        };
+        let full = format!("refs/heads/{branch}");
+        let args = ["ls-remote", "--exit-code", "origin", &full];
+        // 2 = asked, and there is none.
+        Box::pin(git(repo, &args, &opts)).await.code == 2
+    }
+
     /// Fetches one branch. After a merge every open PR may be looked after at once, and agents fetch
     /// too: of two that move the same ref, git refuses the second, which only has to look again.
     pub(super) async fn fetch(&self, repo: &Path, spec: &str, timeout: Option<Duration>) -> Output {

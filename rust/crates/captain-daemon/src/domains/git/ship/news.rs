@@ -133,7 +133,9 @@ impl ShipTrees {
         let Some(rec) = self.store.query(|c| c.worktree_for_task(id))? else {
             return Ok(());
         };
-        let base = self.pr_base(&task, Path::new(&rec.repo)).await?;
+        let Some(base) = self.pr_base(&task, Path::new(&rec.repo)).await? else {
+            return Ok(());
+        };
         let back = SendBack {
             rt: &self.rt,
             store: &self.store,

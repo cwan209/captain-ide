@@ -48,6 +48,11 @@ enum Onto {
 
 const OWN_PR: &str = ") has its own PR, and it conflicts with another finished subtask";
 
+/// A card that asks which of two subtasks' PRs goes first: `ship/stack.rs` closes it once one did.
+pub(super) fn asks_for_order(a: &captain_core::Ask) -> bool {
+    a.kind == AskKind::Stuck && a.author == "system" && a.body.contains(OWN_PR)
+}
+
 pub struct Integration {
     rt: Arc<Runtime>,
     pub(super) store: Arc<Store>,
@@ -159,6 +164,7 @@ impl Integration {
                     self.worktrees.report_again(&p.task_id);
                     return;
                 }
+                Ok(Above::Settled) => return,
                 Ok(Above::Nothing) => (p, Onto::OwnPr),
                 Err(e) => {
                     tracing::warn!(task = p.task_id, error = %e, "could not look at the PRs stacked on a conflicting one");
@@ -221,6 +227,10 @@ impl Integration {
 
     fn ask(&self, p: &MergeProblem, onto: Onto) -> Result<(), CaptainError> {
         let task = self.store.query(|c| c.task_get(&p.task_id))?.task.task;
+        // Cancelled or taken up again while git was asked: there is nothing to decide now.
+        if task.intent != TaskIntent::Done || task.archived_at.is_some() {
+            return Ok(());
+        }
         let what = if p.conflicts.is_empty() {
             format!(
                 "git said: {}",

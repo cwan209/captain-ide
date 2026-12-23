@@ -127,8 +127,27 @@ describe.skipIf(!realDaemonAvailable())(
       expect(await openAsks(w)).toEqual([]);
     });
 
+    test('a conflict met while the task was open is looked at when it is done', async () => {
+      const { w, task, merge, trouble } = await delivered();
+      const set = async (intent: string) => {
+        const { task: now } = await w.capJson<{ task: Task }>`task get ${task.id}`;
+        await w.capJson`task set ${task.id} --intent ${intent} --expect-version ${now.version}`;
+      };
+      await set('todo');
+      merge(`${task.id}.txt`);
+      await trouble({ mergeable: 'CONFLICTING' });
+      expect((await notes(w, task.id)).some((t) => t.includes('sent back to its agent'))).toBe(
+        false,
+      );
+      await set('done');
+      await until('its agent to get it', async () =>
+        (await notes(w, task.id)).some((t) => t.includes('sent back to its agent')),
+      );
+    });
+
     test('a PR pointed at another branch does not get main merged into it', async () => {
       const { w, task, branch, git, merge, trouble } = await delivered();
+      merge(`${task.id}.txt`);
       git('push', '-q', 'origin', 'main:release');
       merge('only-on-main.txt');
       await trouble({ mergeable: 'CONFLICTING', baseRef: 'release' });
