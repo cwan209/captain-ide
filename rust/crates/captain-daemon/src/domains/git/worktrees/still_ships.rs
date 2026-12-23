@@ -3,19 +3,24 @@
 //! (exploratory V7, 12/22). Captain does not take them out by itself, as other subtasks may build
 //! on them; it says so, with the command that does.
 
+use std::collections::HashSet;
+use std::fmt::Write as _;
 use std::path::Path;
 
+use captain_core::{Task, TaskIntent};
 use captain_protocol::CaptainError;
 use serde::Serialize;
 
+use super::pin::refs;
 use super::{Worktrees, branch_of};
 use crate::domains::git::land::git_in;
+use crate::domains::git::ship::again::delivered;
 
 /// Where the changes of a subtask that is going away already are.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StillShips {
-    /// The task they ship with: the subtask's parent.
+    /// The task they ship with: the subtask's parent, or one whose PR is stacked on its PR.
     pub task_id: String,
     pub title: String,
     pub branch: String,
@@ -32,9 +37,13 @@ impl Worktrees {
         let Some(parent) = &task.parent_id else {
             return Ok(None);
         };
-        // Its own PR delivers it, not the parent's branch.
+        // Its own PR delivers it, not the parent's branch; one stacked on it has its commits too.
         if self.is_pr_unit(&task)? {
-            return Ok(None);
+            let found = self.ships_above(&task, parent).await;
+            return Ok(found.unwrap_or_else(|e| {
+                tracing::warn!(task = task_id, error = %e, "cannot tell whether its changes ship anyway");
+                None
+            }));
         }
         let into = self
             .record_of(parent)?
@@ -94,7 +103,105 @@ impl Worktrees {
         }))
     }
 
-    /// For the parent's history: its leader, and whoever wonders later, never saw the reply.
+    /// A subtask with its own PR goes away: the PRs stacked on it still have its commits, and
+    /// would bring them to the default branch.
+    async fn ships_above(
+        &self,
+        unit: &Task,
+        parent: &str,
+    ) -> Result<Option<StillShips>, CaptainError> {
+        let Some(rec) = self.record_of(&unit.id)? else {
+            return Ok(None);
+        };
+        let repo = Path::new(&rec.repo);
+        let gone = format!("refs/heads/{}", rec.branch);
+        let not_landed = format!("^{}", self.default_ref(repo).await);
+        let mut own = vec![
+            "rev-list".to_owned(),
+            "--no-merges".into(),
+            gone.clone(),
+            not_landed.clone(),
+        ];
+        for below in self.stacked_on(repo, unit).await? {
+            own.push(format!("^refs/heads/{}", branch_of(&below.id)));
+        }
+        let own = self.g(repo, &refs(&own)).await?;
+        let mut above = Vec::new();
+        for w in self.store().query(captain_core::Core::worktrees_all)? {
+            let t = self.task(&w.task_id)?;
+            if t.id != unit.id
+                && t.parent_id.as_deref() == Some(parent)
+                && t.archived_at.is_none()
+                && t.intent != TaskIntent::Cancelled
+                && w.removed_at.is_none()
+                && Path::new(&w.path).is_dir()
+            {
+                let tip = format!("refs/heads/{}", w.branch);
+                let has = self.g(repo, &["rev-list", &tip, &not_landed]).await?;
+                let has: HashSet<String> = has.lines().map(str::to_owned).collect();
+                if own.lines().any(|sha| has.contains(sha)) {
+                    above.push((has, t, w, tip));
+                }
+            }
+        }
+        // Lower ones first: what is taken out there goes up the stack when that PR is merged.
+        above.sort_by_key(|(has, ..)| has.len());
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut found: Option<StillShips> = None;
+        for (has, t, w, tip) in above {
+            // Its own PR is merged: nothing of it ships any more.
+            if delivered(self, repo, &w.branch).await {
+                continue;
+            }
+            let on = self.stacked_on(repo, &t).await?;
+            seen.insert(t.id.clone());
+            if on.iter().any(|b| seen.contains(&b.id)) {
+                continue;
+            }
+            let reverts = [
+                "log",
+                "--format=%b",
+                "--grep=^This reverts commit",
+                &tip,
+                &not_landed,
+            ];
+            let taken_out = self.g(repo, &reverts).await?;
+            let shas: Vec<&str> = own
+                .lines()
+                .filter(|sha| has.contains(*sha) && !taken_out.contains(sha))
+                .map(|sha| sha.get(..12).unwrap_or(sha))
+                .collect();
+            if shas.is_empty() {
+                continue;
+            }
+            let git = git_in(Path::new(&w.path));
+            let mut undo = format!("{git} revert --no-edit {}", shas.join(" "));
+            // Nobody pushes what a person commits on a finished subtask.
+            let pushed = format!("refs/remotes/origin/{}", w.branch);
+            if self.is_ancestor(repo, &pushed, &tip).await {
+                let _ = write!(undo, " && {git} push origin {}", w.branch);
+            }
+            // Several PRs side by side on this one: one command for all.
+            if let Some(f) = &mut found {
+                let _ = write!(f.title, ", {}", t.title);
+                let _ = write!(f.undo, " && {undo}");
+            } else {
+                found = Some(StillShips {
+                    task_id: t.id,
+                    title: t.title,
+                    branch: w.branch,
+                    undo,
+                });
+            }
+        }
+        // Merged by a squash: the default branch has the changes, though not these commits.
+        if found.is_some() && delivered(self, repo, &rec.branch).await {
+            return Ok(None);
+        }
+        Ok(found)
+    }
+
+    /// For the history of the task they ship with: its agent, and whoever wonders later, never saw the reply.
     pub fn note_still_ships(&self, title: &str, how: &str, s: &StillShips) {
         let text = format!(
             "\"{title}\" was {how}, but its changes are already in {} and ship with it. To take them out: {}",
@@ -108,7 +215,6 @@ impl Worktrees {
 
 #[cfg(test)]
 mod tests {
-    use captain_core::TaskIntent;
     use serde_json::json;
 
     use super::*;
@@ -162,5 +268,59 @@ mod tests {
         let branch = branch_of(&root);
         sh_git(f.wt.workspace(), &["merge", "-q", "--ff-only", &branch]);
         assert_eq!(f.wt.still_ships(&a).await.unwrap(), None);
+    }
+
+    /// Exploratory MR31 (12/23): the lower of two stacked PRs was cancelled, and its changes
+    /// went out with the upper one without a word.
+    #[tokio::test]
+    async fn the_pr_stacked_on_a_cancelled_one_is_named() {
+        let f = fx();
+        let repo = f.tmp.path().join("ws");
+        let url = "https://github.com/acme/app.git";
+        sh_git(&repo, &["remote", "add", "origin", url]);
+        let root = create(&f.store, json!({"title": "root", "prPerSubtask": true})).id;
+        let mut kids: Vec<(String, String)> = Vec::new();
+        for file in ["a.txt", "b.txt", "c.txt"] {
+            let t = create(&f.store, json!({"title": file, "parentId": root})).id;
+            if let Some((below, _)) = kids.last() {
+                let dep = captain_core::domains::tasks::AddDepParams {
+                    blocker_id: below.clone(),
+                    blocked_id: t.clone(),
+                };
+                f.store
+                    .command_as("user", |c, ctx| c.task_add_dep(ctx, &dep))
+                    .unwrap();
+            }
+            let w = f.wt.ensure(&t).await.unwrap();
+            commit_file(Path::new(&w.path), file, "x\n");
+            set_intent(&f.store, &t, TaskIntent::Done);
+            kids.push((t, w.path));
+        }
+        let [(low, _), (mid, mid_dir), (top, _)] = &kids[..] else {
+            unreachable!()
+        };
+        assert_eq!(f.wt.still_ships(top).await.unwrap(), None, "nothing above");
+        let s = f.wt.still_ships(mid).await.unwrap().unwrap();
+        assert_eq!(&s.task_id, top);
+        assert_eq!(
+            s.undo.matches(' ').count(),
+            5,
+            "only its own commit: {}",
+            s.undo
+        );
+
+        let s = f.wt.still_ships(low).await.unwrap().unwrap();
+        assert_eq!((&s.task_id, s.title.as_str()), (mid, "b.txt"));
+        assert!(!s.undo.contains("push"), "never pushed: {}", s.undo);
+        let pushed = format!("refs/remotes/origin/{}", s.branch);
+        sh_git(&repo, &["update-ref", &pushed, &s.branch]);
+        let s = f.wt.still_ships(low).await.unwrap().unwrap();
+        let (undo, push) = s.undo.split_once(" && ").unwrap();
+        assert!(push.ends_with(&format!("push origin {}", s.branch)));
+        let sha = undo.rsplit(' ').next().unwrap();
+        sh_git(Path::new(mid_dir), &["revert", "--no-edit", sha]);
+        assert_eq!(f.wt.still_ships(low).await.unwrap(), None, "taken out");
+        assert!(!Path::new(mid_dir).join("a.txt").exists());
+        assert!(Path::new(mid_dir).join("b.txt").exists());
     }
 }
