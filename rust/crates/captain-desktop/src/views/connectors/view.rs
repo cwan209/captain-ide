@@ -248,7 +248,7 @@ impl ConnectorsPage {
         }
     }
 
-    fn menu() -> Menu {
+    fn menu(name: &str) -> Menu {
         Menu::new()
             .item("login", t!("登录", "Sign in"), Some('l'))
             .item(
@@ -258,9 +258,9 @@ impl ConnectorsPage {
             )
             .separator()
             .item("remove", t!("移除", "Remove"), Some('d'))
-            .confirm(t!(
-                "确定移除这个连接器？它的登录也会删掉。",
-                "Remove this connector? Its sign-in is deleted too."
+            .confirm(tf!(
+                "确定移除连接器 {name}？它的登录也会删掉。",
+                "Remove the connector {name}? Its sign-in is deleted too."
             ))
     }
 
@@ -352,7 +352,7 @@ impl ConnectorsPage {
             .on_click(cx.listener(move |p, _, window, cx| p.select(&sel, window, cx)))
             .child(head)
             .child(self.tools_line(c, cx))
-            .captain_menu(Rc::new(Self::menu()), pick)
+            .captain_menu(Rc::new(Self::menu(&c.name)), pick)
             .into_any_element()
     }
 

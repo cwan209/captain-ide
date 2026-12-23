@@ -71,6 +71,9 @@ daemon:domains/tasks/input.rs | a model is one word | a model is one word, its n
 daemon:domains/tasks/input.rs | a task needs a title | a task needs a title
 daemon:domains/tasks/input.rs | too long to start an agent with | the brief and acceptance criteria are too long to start an agent with: 2000 KB, at most 100 KB
 daemon:dispatch.rs | safe mode | daemon is in safe mode after repeated crashes: it starts no runs
+daemon:domains/connectors/mod.rs | paste the whole address | paste the whole address, ending in /oauth/callback?…
+daemon:domains/connectors/mod.rs | No code in the reply | No code in the reply.
+daemon:domains/connectors/mod.rs | This sign-in link | This sign-in link for jira expired. Start again in Captain.
 daemon:domains/connectors/mod.rs | daemon web port | connectors need the daemon web port for the sign-in redirect
 "#;
 

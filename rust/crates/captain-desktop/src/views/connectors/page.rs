@@ -293,6 +293,17 @@ impl Page {
 }
 
 fn fail(act: &Act, e: &CaptainError) -> String {
+    let fits = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    if let Act::SetTools(_, text) = act
+        && let Some(bad) = tool_list(text)
+            .iter()
+            .find(|tool| tool.len() > 64 || !tool.chars().all(fits))
+    {
+        return tf!(
+            "没保存：工具名只能用字母、数字、_ 和 -，最多 64 个，“{bad}”不行",
+            "Not saved: a tool's name takes letters, digits, _ and -, at most 64; “{bad}” does not fit"
+        );
+    }
     let label = match act {
         Act::Login(_) => t!("登录", "Sign in"),
         Act::Complete(_) => t!("完成登录", "Finish sign-in"),

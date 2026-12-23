@@ -225,3 +225,19 @@ fn an_action_during_a_sign_in_does_not_take_its_answer() {
     let open = p.answer(login, Ok(page), now);
     assert_eq!(open.as_deref(), Some("https://auth.example.com/a"));
 }
+
+#[test]
+fn a_tool_name_that_does_not_fit_is_named() {
+    let mut p = Page::default();
+    let act = Act::SetTools("jira".into(), "search, bad!".into());
+    let e = CaptainError::new(
+        ErrorCode::Validation,
+        "invalid connector.set params: autoApprove.1: \"bad!\" must be letters",
+    );
+    assert_eq!(p.answer(act, Err(e), Instant::now()), None);
+    let said = p.notice.unwrap_or_default().0;
+    assert!(
+        said.starts_with("没保存：") && said.contains("“bad!”"),
+        "{said}"
+    );
+}
