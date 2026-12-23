@@ -111,6 +111,7 @@ impl ShipTrees {
         };
         let default = self.worktrees.default_branch(repo_p).await;
         let id = short_id(&upper.id);
+        let remote = self.worktrees.remote_name(repo_p).await;
         let asks = Asks::new(Arc::clone(&self.rt), Arc::clone(&self.store));
         let p = CreateAskParams {
             reason: None,
@@ -119,7 +120,7 @@ impl ShipTrees {
             route_to: Some(asks.route_for(&upper.id)?),
             task_id: Some(upper.id.clone()),
             body: format!(
-                "\"{}\" was merged, and the PR of \"{}\" stacked on it does not merge into {default}: {why}. Reopen it (`capi task set {id} --intent todo --expect-version <v>`) and tell its worker to run `git fetch origin && git merge origin/{default}` and resolve it; Captain updates the PR when it passes again.",
+                "\"{}\" was merged, and the PR of \"{}\" stacked on it does not merge into {default}: {why}. Reopen it (`capi task set {id} --intent todo --expect-version <v>`) and tell its worker to run `git fetch {remote} && git merge {remote}/{default}` and resolve it; Captain updates the PR when it passes again.",
                 lower.title, upper.title
             ),
             run_id: None,
@@ -157,8 +158,9 @@ impl ShipTrees {
             failed + 1
         );
         let id = &now.id;
+        let remote = self.worktrees.remote_name(repo_p).await;
         let note = format!(
-            "[captain] Task {} \"{}\" was done. The PR of \"{}\", which its own PR is stacked on, was merged, and now this branch conflicts with {default} in {files}. The task is open again; resolving this is your job. Run `git fetch origin {default}` and `git merge {onto}`, fix every conflicted file so that both sides' work survives (see what landed with `git log HEAD..{onto}` and `git diff HEAD...{onto}`), remove the markers, `git add` the files and `git commit --no-edit`. Never `git merge --abort` and leave it, and never force a push. Then run the task's checks again, log evidence, and hand it over: `capi task set {id} --intent verify --expect-version <version from capi task get>`. Captain updates the PR when it is done.\n\nAsk (`capi ask create`) only if you cannot tell what is right.",
+            "[captain] Task {} \"{}\" was done. The PR of \"{}\", which its own PR is stacked on, was merged, and now this branch conflicts with {default} in {files}. The task is open again; resolving this is your job. Run `git fetch {remote} {default}` and `git merge {onto}`, fix every conflicted file so that both sides' work survives (see what landed with `git log HEAD..{onto}` and `git diff HEAD...{onto}`), remove the markers, `git add` the files and `git commit --no-edit`. Never `git merge --abort` and leave it, and never force a push. Then run the task's checks again, log evidence, and hand it over: `capi task set {id} --intent verify --expect-version <version from capi task get>`. Captain updates the PR when it is done.\n\nAsk (`capi ask create`) only if you cannot tell what is right.",
             short_id(id),
             now.title,
             lower.title
@@ -206,7 +208,7 @@ impl ShipTrees {
         let path = api_path(url);
         let field = format!("base={base}");
         let edit = ["api", "-X", "PATCH", &path, "-f", &field, "--silent"];
-        let r = Box::pin(run_gh(&edit, &self.gh(repo_p))).await;
+        let r = Box::pin(run_gh(&edit, &self.gh(repo_p).await)).await;
         if r.code != 0 {
             // Shipping again would find the PR open and leave its base alone.
             return self.ask_offering(

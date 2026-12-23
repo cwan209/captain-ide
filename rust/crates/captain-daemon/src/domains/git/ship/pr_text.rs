@@ -122,7 +122,7 @@ impl ShipTrees {
                     .map(|t| format!("refs/heads/{}", branch_of(&t.id))),
             );
         }
-        let mut out = vec![format!("refs/remotes/origin/{base}")];
+        let mut out = vec![self.worktrees.remote_ref(repo_p, base).await];
         let mut found = Vec::new();
         if let Some(last) = self.merged_pr(repo_p, branch).await {
             // Reverted since, and in this branch again: the new PR brings all of it.

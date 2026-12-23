@@ -123,7 +123,7 @@ impl ShipTrees {
         }
         let (tip, theirs) = (
             format!("refs/heads/{branch}"),
-            format!("refs/remotes/origin/{base}"),
+            self.worktrees.remote_ref(repo, base).await,
         );
         let inside = ["merge-base", "--is-ancestor", &tip, &theirs];
         let opts = self.worktrees.git_options(repo);

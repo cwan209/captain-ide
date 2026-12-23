@@ -297,6 +297,8 @@ pub struct GhOptions<'a> {
     pub cwd: Option<&'a Path>,
     /// gh runs git itself in `cwd`: pinned and made safe like the daemon's own calls.
     pub git_pin: Option<GitPin>,
+    /// Which repository, when `cwd` leaves it open (`GH_REPO`).
+    pub repo: Option<String>,
 }
 
 /// The environment gh's own git calls see: the pin, and [`SAFE`] as `GIT_CONFIG_*` entries.
@@ -340,6 +342,9 @@ pub async fn run_gh(args: &[&str], opts: &GhOptions<'_>) -> Output {
     env.insert("GH_PAGER".into(), "cat".into());
     if let Some(pin) = &opts.git_pin {
         pin_gh_env(&mut env, pin);
+    }
+    if let Some(repo) = &opts.repo {
+        env.insert("GH_REPO".into(), repo.clone());
     }
     proc::run(Spec {
         program: "gh",

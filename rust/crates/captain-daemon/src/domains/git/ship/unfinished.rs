@@ -184,8 +184,9 @@ impl ShipTrees {
             return Ok(None);
         }
         Ok(Some(format!(
-            "{} push origin {branch}, then open a pull request from {branch}",
-            git_in(repo)
+            "{} push {} {branch}, then open a pull request from {branch}",
+            git_in(repo),
+            self.worktrees.remote_name(repo).await
         )))
     }
 
