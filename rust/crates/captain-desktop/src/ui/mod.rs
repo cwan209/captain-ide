@@ -4,7 +4,6 @@
 //! mark of a state (`status_ring`), progress bars (`progress`), right-click menus ([`menu`]) and buttons, cards, rows and empty states (`parts`), the app's own small files ([`saved`]).
 
 pub mod appearance;
-pub mod bold;
 pub mod diagram;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod diff_mode;
@@ -22,6 +21,7 @@ mod launch_scan;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod markdown;
 pub mod marks;
+pub mod meant;
 pub mod menu;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod motion;

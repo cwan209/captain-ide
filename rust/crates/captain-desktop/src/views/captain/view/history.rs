@@ -14,7 +14,7 @@ use super::super::links::Links;
 use super::super::refs::Known;
 use super::super::{attach, pages, rich};
 use super::CaptainPanel;
-use crate::ui::bold::as_meant;
+use crate::ui::meant::as_meant;
 
 impl CaptainPanel {
     /// Reads the conversation again when Captain's events moved since the last read.

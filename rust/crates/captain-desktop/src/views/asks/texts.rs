@@ -10,7 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Entity, base::text::TextView};
 
 use super::view::Cards;
-use crate::ui::bold::as_meant;
+use crate::ui::meant::as_meant;
 use crate::views::captain::refs::Known;
 use crate::views::captain::rich;
 

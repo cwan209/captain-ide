@@ -14,7 +14,7 @@ use super::model::{Item, Shown, list_call, list_items, search_items, shown};
 use crate::app::nav::{self, Moved};
 use crate::app::routes::Route;
 use crate::app::strip;
-use crate::ui::bold::as_meant;
+use crate::ui::meant::as_meant;
 use crate::ui::typing::sends;
 use crate::views::Call;
 use crate::views::library::view as library;

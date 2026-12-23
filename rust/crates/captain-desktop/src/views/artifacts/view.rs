@@ -17,7 +17,7 @@ use crate::app::nav;
 use crate::app::routes::Route;
 use crate::store::model::Data;
 use crate::t;
-use crate::ui::bold::as_meant;
+use crate::ui::meant::as_meant;
 use crate::ui::open_path;
 use crate::ui::parts;
 use crate::ui::tone::Tone;

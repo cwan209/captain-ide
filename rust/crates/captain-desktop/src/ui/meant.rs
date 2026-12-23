@@ -1,47 +1,104 @@
-//! Bold in Chinese text. Markdown lets `**` end bold after punctuation only when a space or more
-//! punctuation follows, and Chinese has no spaces: `**先看这里：**然后…` showed its asterisks (Mac
-//! mini 12/23). A zero-width space on the inner side makes it bold, and nothing else changes.
-//! And links to files with a space in their name, which Markdown ends at the space:
-//! `[周报](报告 v2/周报.md)` showed as written.
+//! Markdown as its writer meant it, before any text view parses it:
+//! - Bold in Chinese text. Markdown lets `**` end bold after punctuation only when a space or more
+//!   punctuation follows, and Chinese has no spaces: `**先看这里：**然后…` showed its asterisks (Mac
+//!   mini 12/23). A zero-width space on the inner side makes it bold, and nothing else changes.
+//! - Links to files with a space in their name, which Markdown ends at the space:
+//!   `[周报](报告 v2/周报.md)` showed as written.
+//! - Code that starts on a list item's own line and goes on without its indent. Markdown ends the
+//!   code there, and the parser panics when the next line starts with `-`.
+//! - A line of hundreds of `>`: a quote for each overflows the parser's stack.
 
 use super::marks::code_spans;
 use super::paths::{percent_decode, reads_as_file};
 
 const NOTHING: char = '\u{200B}';
 
-/// `text` with the bold and the links to files its writer meant. Code stays as it is.
+/// `text` with the bold, links and code its writer meant. Code stays as it is.
 #[must_use]
 pub fn as_meant(text: &str) -> String {
-    if !text.contains("**") && !text.contains("](") {
-        return text.to_owned();
-    }
     let mut out = String::with_capacity(text.len() + 16);
-    let mut fence: Option<&str> = None;
+    // What closes the code we are in, and the spaces its lines and its end lack.
+    let mut fence: Option<(&str, [usize; 2])> = None;
+    let mut rest = text;
     for line in text.split_inclusive('\n') {
+        rest = &rest[line.len()..];
         let start = line.trim_start();
-        let mark = ["```", "~~~"].into_iter().find(|m| start.starts_with(m));
-        match (fence, mark) {
-            (None, Some(m)) => fence = Some(m),
-            (Some(open), Some(m)) if open == m => fence = None,
-            (None, None) => {
-                out.push_str(&bold_line(&link_line(line)));
-                continue;
+        if let Some((open, [body, end])) = fence {
+            let ends = start.starts_with(open);
+            if !start.is_empty() {
+                out.extend(std::iter::repeat_n(' ', if ends { end } else { body }));
             }
-            _ => {}
+            out.push_str(line);
+            if ends {
+                fence = None;
+            }
+            continue;
         }
-        out.push_str(line);
+        let item = item_width(line);
+        if let Some(open) = fence_of(&line[item..]) {
+            fence = Some((open, lacking(rest, open, item)));
+            out.push_str(line);
+            continue;
+        }
+        if start.starts_with(TOO_DEEP) {
+            out.push('\\');
+        }
+        out.push_str(&bold_line(&link_line(line)));
     }
     out
+}
+
+/// More quotes in quotes than anyone writes.
+const TOO_DEEP: &str = ">>>>>>>>>>>>>>>>";
+
+fn fence_of(line: &str) -> Option<&'static str> {
+    let start = line.trim_start();
+    ["```", "~~~"].into_iter().find(|m| start.starts_with(m))
+}
+
+/// How far a list item's own text is from the start of its line; 0 for any other line.
+fn item_width(line: &str) -> usize {
+    let start = line.trim_start();
+    let digits = start.len() - start.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let marks: &[char] = if digits == 0 {
+        &['-', '*', '+']
+    } else {
+        &['.', ')']
+    };
+    match start[digits..].strip_prefix(marks) {
+        Some(text) if text.starts_with(' ') => line.len() - text.trim_start().len(),
+        _ => 0,
+    }
+}
+
+/// The spaces that the lines of the code before `rest`, and the line that closes it, lack to be in
+/// a list item this wide. The lines move together: some of their indent is their own.
+fn lacking(rest: &str, open: &str, item: usize) -> [usize; 2] {
+    let mut body = 0;
+    for line in rest.lines().filter(|_| item > 0) {
+        let start = line.trim_start();
+        let out = line.len() - start.len() < item;
+        if start.starts_with(open) {
+            return [body, if out { item } else { 0 }];
+        }
+        if out && !start.is_empty() {
+            body = item;
+        }
+    }
+    // Never closed: nobody knows where it was to end.
+    [0, 0]
 }
 
 /// `line` with the spaces in its links' file names written as Markdown takes them.
 fn link_line(line: &str) -> String {
     let code = code_spans(line);
+    let mut code = code.iter().peekable();
     let mut out = String::with_capacity(line.len() + 8);
     let mut done = 0;
     for (at, _) in line.match_indices("](") {
         let start = at + 2;
-        if start < done || code.iter().any(|c| c.contains(&at)) {
+        while code.next_if(|c| c.end <= at).is_some() {}
+        if start < done || code.peek().is_some_and(|c| c.contains(&at)) {
             continue;
         }
         let Some(dest) = destination(&line[start..]) else {
@@ -63,10 +120,13 @@ fn link_line(line: &str) -> String {
     out
 }
 
+/// No file's name is longer. Looked for to the end of the line, one with many openings took minutes.
+const LONGEST: usize = 1024;
+
 /// Up to the `)` that ends a link's destination, which may hold pairs of its own.
 fn destination(rest: &str) -> Option<&str> {
     let mut open = 0;
-    for (i, c) in rest.char_indices() {
+    for (i, c) in rest.char_indices().take(LONGEST) {
         match c {
             '(' => open += 1,
             ')' if open == 0 => return Some(&rest[..i]),
@@ -191,6 +251,34 @@ mod tests {
         ] {
             assert_eq!(as_meant(text), text);
         }
+        let start = std::time::Instant::now();
+        for part in ["[a](", "`x`[a](", "[a](b c.md)"] {
+            let _ = as_meant(&part.repeat(50_000));
+        }
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn code_on_a_list_items_line_stays_code() {
+        assert_eq!(
+            as_meant("1. ```diff\n- **旧：**a\n\n+ b\n```\n2. **新：**丙"),
+            "1. ```diff\n   - **旧：**a\n\n   + b\n   ```\n2. **新：\u{200B}**丙"
+        );
+        assert_eq!(as_meant("- ```\n  ls\n```"), "- ```\n  ls\n  ```");
+        for text in [
+            "1. ```sh\n   ls\n   ```\n2. x",
+            "- ```\n  ls\n  ```",
+            "1. ```\n- a",
+        ] {
+            assert_eq!(as_meant(text), text);
+        }
+    }
+
+    #[test]
+    fn a_line_of_quote_signs_is_text() {
+        let line = ">".repeat(300);
+        assert_eq!(as_meant(&line), format!("\\{line}"));
+        assert_eq!(as_meant(">>>>>>> main"), ">>>>>>> main");
     }
 
     #[test]

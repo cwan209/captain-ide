@@ -4,12 +4,13 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::panic::AssertUnwindSafe;
 
 use markdown::mdast::Node;
 use markdown::{Constructs, ParseOptions, to_mdast};
 
 use crate::t;
-use crate::ui::bold::as_meant;
+use crate::ui::meant::as_meant;
 
 /// HTML that means something in a document. Scripts, frames and forms have no meaning here either
 /// way: gpui-kit draws text, lists, tables and pictures and drops the rest.
@@ -103,7 +104,9 @@ pub fn prepare(source: &str) -> Prepared {
         },
         ..ParseOptions::gfm()
     };
-    let Ok(tree) = to_mdast(source, &options) else {
+    // The parser panics on some lists (`1. ```⏎-`): such a file shows as the text view makes it.
+    let parsed = std::panic::catch_unwind(AssertUnwindSafe(|| to_mdast(source, &options)));
+    let Ok(Ok(tree)) = parsed else {
         return Prepared {
             text: source.to_owned(),
             headings: HashMap::new(),
@@ -238,6 +241,11 @@ mod tests {
 
     fn text(source: &str) -> String {
         prepare(source).text
+    }
+
+    #[test]
+    fn a_text_the_parser_panics_on_stays_as_it_is() {
+        assert_eq!(text("1. ```\n- a"), "1. ```\n- a");
     }
 
     #[test]
