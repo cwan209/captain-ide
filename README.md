@@ -206,9 +206,11 @@ no fixes. `capi tui`, the terminal UI, was removed. Use Captain.app or `capi`.
 
 Architecture: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) (in Chinese). Design history: [`docs/TECH_DESIGN.md`](docs/TECH_DESIGN.md) and the v2 plan
 [`docs/proposals/V2-RUST.md`](docs/proposals/V2-RUST.md). Protocol: [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
-Build from source on a Mac with
-`cd rust && cargo build --release -p captain-cli -p captain-desktop`; don't point a source build
-at an older installed daemon, the app needs the same protocol version. How to work in the repo: [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CLAUDE.md`](CLAUDE.md). The
+Build from source on a Mac with `sh scripts/app.sh`: it puts Captain.app in `~/Applications` and
+leaves `capi` in `rust/target/release/`. Run it again after a `git pull`, restart the daemon, then
+quit and reopen the app. Don't start `rust/target/release/captain-desktop` itself: without its
+bundle it has no icon and no name in the Dock. Don't point a source build at an older installed
+daemon, the app needs the same protocol version. How to work in the repo: [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CLAUDE.md`](CLAUDE.md). The
 `packages/` holds the protocol snapshot and the browser UI, in TypeScript.
 
 ## License
