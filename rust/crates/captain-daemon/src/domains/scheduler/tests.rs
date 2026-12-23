@@ -349,38 +349,50 @@ async fn blocking_a_tree_pauses_it_and_todo_resumes_it() {
     assert_eq!(starts(&h).len(), 4, "resumed once");
 }
 
-/// #663: cancelling a tree's root stops every worker and leader in it, not only its own.
+/// #663: cancelling a tree's root stops every worker and leader in it, not only its own. So does
+/// marking it done with subtasks still open, and none of them starts any more.
 #[tokio::test]
-async fn cancelling_the_root_stops_every_run_in_its_tree() {
-    let h = Harness::new(true).await;
-    let (root, _, _) = plan(&h).await;
-    scheduler(&h, 2).pass().await;
-    let live: Vec<String> = h
-        .store
-        .query(captain_core::Core::runs_active)
-        .unwrap()
-        .into_iter()
-        .map(|r| r.run.id)
-        .collect();
-    assert!(live.len() >= 2, "{live:?}");
-    let v = h.ok("task.get", json!({"id": root})).await["task"]["version"].clone();
-    h.ok(
-        "task.update",
-        json!({"id": root, "expectVersion": v, "patch": {"intent": "cancelled"}}),
-    )
-    .await;
-    for _ in 0..50 {
-        settle().await;
-        if live
-            .iter()
-            .all(|id| h.runs.calls().contains(&RunCall::Stop(id.clone())))
-        {
-            break;
+async fn ending_the_root_stops_every_run_in_its_tree() {
+    for intent in ["cancelled", "done"] {
+        let h = Harness::new(true).await;
+        let (root, _, _) = plan(&h).await;
+        let s = scheduler(&h, 2);
+        s.pass().await;
+        let live: Vec<String> = h
+            .store
+            .query(captain_core::Core::runs_active)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.run.id)
+            .collect();
+        assert!(live.len() >= 2, "{live:?}");
+        let v = h.ok("task.get", json!({"id": root})).await["task"]["version"].clone();
+        h.ok(
+            "task.update",
+            json!({"id": root, "expectVersion": v, "patch": {"intent": intent}}),
+        )
+        .await;
+        let before = starts(&h).len();
+        for _ in 0..50 {
+            settle().await;
+            // The leader of a done root is the scheduler's to stop.
+            s.pass().await;
+            if live
+                .iter()
+                .all(|id| h.runs.calls().contains(&RunCall::Stop(id.clone())))
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    for id in &live {
-        assert!(h.runs.calls().contains(&RunCall::Stop(id.clone())), "{id}");
+        for id in &live {
+            assert!(h.runs.calls().contains(&RunCall::Stop(id.clone())), "{id}");
+        }
+        for id in &live {
+            stopped(&h, id);
+        }
+        s.pass().await;
+        assert_eq!(starts(&h).len(), before, "{intent}");
     }
 }
 

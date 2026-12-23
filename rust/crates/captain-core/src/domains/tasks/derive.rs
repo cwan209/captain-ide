@@ -87,7 +87,7 @@ struct Deriver<'a> {
 }
 
 impl<'a> Deriver<'a> {
-    /// Whether the task or an ancestor still waits on a blocker, or an ancestor was cancelled.
+    /// Whether the task or an ancestor still waits on a blocker, or an ancestor is over or paused.
     fn is_held_back(&mut self, t: &'a Task, seen: &mut HashSet<&'a str>) -> bool {
         if let Some(&known) = self.held_back.get(t.id.as_str()) {
             return known;
@@ -113,8 +113,12 @@ impl<'a> Deriver<'a> {
             || parent
                 // A blocked parent is a paused subtree (#663): its leaves wait with it.
                 .is_some_and(|p| {
-                    matches!(p.intent, TaskIntent::Cancelled | TaskIntent::Blocked)
-                        || self.is_held_back(p, seen)
+                    // Open work reopens a done task above it, so what is open under one was left
+                    // there: the person ended the tree early (exploratory TQ49, 12/23).
+                    matches!(
+                        p.intent,
+                        TaskIntent::Cancelled | TaskIntent::Blocked | TaskIntent::Done
+                    ) || self.is_held_back(p, seen)
                 });
         self.held_back.insert(t.id.as_str(), held);
         held
@@ -202,8 +206,8 @@ impl<'a> Deriver<'a> {
 /// bottom-up, so the whole tree costs O(tasks + deps).
 ///
 /// - ready: approved, not archived, intent todo, a leaf (no unarchived children), every blocker of
-///   it and of its ancestors done, cancelled or archived, no ancestor cancelled or blocked, and no
-///   active run.
+///   it and of its ancestors done, cancelled or archived, no ancestor done, cancelled or
+///   blocked, and no active run.
 /// - badges count descendants (not the task itself), skipping archived ones unless the task is
 ///   archived too; asksForUser also counts the task's own asks.
 #[must_use]

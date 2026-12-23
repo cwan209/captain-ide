@@ -163,3 +163,57 @@ fn move_and_dep_are_greyed_when_the_picker_would_have_nothing_to_pick() {
     assert_eq!(by_key(&d, get(&d, "t_3"), 'm'), Some(Item::Move));
     assert_eq!(by_key(&d, get(&d, "t_3"), 'l'), Some(Item::Dep));
 }
+
+#[test]
+fn marking_a_task_done_names_the_subtasks_that_end_unfinished() {
+    let mut d = tree();
+    let ask = |d: &Data| super::calls::confirm(d, get(d, "t_1"), Item::Done).map(|c| c.text);
+    let open = subtree(&d, "t_1").len() - 1;
+    for n in &mut d.nodes {
+        n.phase = "approved".into();
+        n.intent = "todo".into();
+    }
+    assert!(ask(&d).unwrap().contains(&format!("还有 {open} 个子任务")));
+    // A draft nobody started was never part of it.
+    let kid = subtree(&d, "t_1").last().unwrap().id.clone();
+    let at = d.nodes.iter().position(|n| n.id == kid).unwrap();
+    d.nodes[at].phase = "draft".into();
+    assert!(ask(&d).unwrap().contains(&format!("还有 {} 个", open - 1)));
+    for n in &mut d.nodes {
+        n.intent = "done".into();
+    }
+    assert_eq!(ask(&d), None);
+}
+
+#[test]
+fn verifying_before_the_subtasks_are_done_says_that_it_finishes_nothing() {
+    let mut d = tree();
+    for n in &mut d.nodes {
+        n.phase = "approved".into();
+        n.intent = "todo".into();
+    }
+    let ask = |d: &Data, id: &str| super::calls::confirm(d, get(d, id), Item::Verify);
+    assert!(ask(&d, "t_1").unwrap().text.contains("不会变成完成"));
+    assert_eq!(ask(&d, "t_3"), None, "it has no subtasks");
+}
+
+#[test]
+fn stopping_during_a_check_says_that_the_check_goes_on() {
+    let mut d = tree();
+    with_run(&mut d, "t_3", "r_1", "opus");
+    let said = |d: &Data| {
+        let n = get(d, "t_3");
+        let Action::Calls(c) = action(d, n, Item::Stop) else {
+            panic!("no call");
+        };
+        (
+            super::calls::confirm(d, n, Item::Stop).unwrap().text,
+            c[0].ok.clone(),
+        )
+    };
+    let (asks, ok) = said(&d);
+    assert!(!asks.contains("验收") && !ok.contains("验收"));
+    d.nodes[3].intent = "verify".into();
+    let (asks, ok) = said(&d);
+    assert!(asks.contains("验收会继续") && ok.contains("验收继续"));
+}

@@ -16,7 +16,7 @@ use captain_protocol::{AskReason, CaptainError, ErrorCode};
 use regex::Regex;
 
 use super::cmd::{GhOptions, GitOptions, git, run_gh};
-use super::integration::finished;
+use super::integration::{MergedLate, finished};
 use super::land::{has_no_origin, which_remote};
 use super::worktrees::{Locks, Remote, Worktrees, branch_of};
 use crate::bus::Subscription;
@@ -109,7 +109,7 @@ pub struct ShipTrees {
     /// News of PRs nobody has dealt with yet (`news.rs`).
     news: InFlightFile<serde_json::Value>,
     waits: offline::Waits,
-    sub: Mutex<Option<Subscription>>,
+    subs: Mutex<Vec<Subscription>>,
 }
 
 impl std::fmt::Debug for ShipTrees {
@@ -148,7 +148,7 @@ impl ShipTrees {
             heard,
             news,
             waits: offline::Waits::default(),
-            sub: Mutex::new(None),
+            subs: Mutex::default(),
         })
     }
 
@@ -565,7 +565,16 @@ impl Domain for ShipTrees {
     fn start(self: Arc<Self>) -> BoxFuture<'static, Result<(), CaptainError>> {
         let me = Arc::clone(&self);
         let sub = self.rt.bus.on(move |c: &Committed| me.on_committed(c));
-        *self.sub.lock().unwrap_or_else(PoisonError::into_inner) = Some(sub);
+        let me = Arc::clone(&self);
+        let late = self.rt.bus.on(move |c: &MergedLate| {
+            let (me, id) = (Arc::clone(&me), c.0.clone());
+            tokio::spawn(async move {
+                if let Err(e) = me.ship(&id).await {
+                    tracing::error!(task = id, error = %e, "could not look at work that came after its tree was done");
+                }
+            });
+        });
+        *self.subs.lock().unwrap_or_else(PoisonError::into_inner) = vec![sub, late];
         self.watch_cards();
         let mut pending: HashSet<String> = self.saved.load().into_keys().collect();
         let mut news = self.news.load();
@@ -584,10 +593,10 @@ impl Domain for ShipTrees {
     }
 
     fn stop(self: Arc<Self>) -> BoxFuture<'static, ()> {
-        self.sub
+        self.subs
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .take();
+            .clear();
         Box::pin(async {})
     }
 }

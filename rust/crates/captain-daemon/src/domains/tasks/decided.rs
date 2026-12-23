@@ -72,7 +72,7 @@ pub(crate) fn last_decision(
 }
 
 /// Whether a run started at `since` was to stop: after that the person paused its task or one above
-/// it, or someone cancelled one (`scheduler/finished.rs`). A daemon that died before it stopped the
+/// it or said that one above it is done, or someone cancelled one (`scheduler/finished.rs`). A daemon that died before it stopped the
 /// tree's agents had them all carried on by the next (exploratory C18, 12/23).
 pub(crate) fn halted_after(c: &Core, task_id: &str, since: &str) -> Result<bool, CaptainError> {
     let halts = [TaskIntent::Cancelled, TaskIntent::Blocked];
@@ -94,7 +94,11 @@ fn set_after(
     let mut at = Some(task_id.to_owned());
     while let Some(id) = at.filter(|id| seen.insert(id.clone())) {
         let task = c.task_row(&id)?;
-        if halts.contains(&task.intent)
+        // Done holds for what is below: a finished task's own work goes on to be merged.
+        let ended = halts.contains(&TaskIntent::Blocked)
+            && task.intent == TaskIntent::Done
+            && id != task_id;
+        if (ended || halts.contains(&task.intent))
             && let Some((when, person)) = last_decision(c, &id)?
             && (person || task.intent == TaskIntent::Cancelled)
             && when.as_str() >= since
@@ -234,6 +238,12 @@ mod tests {
                 set(&h, &Caller::user(), id, "todo").await.unwrap();
             }
         }
+        set(&h, &Caller::user(), &root, "done").await.unwrap();
+        assert!(halted(early) && !halted(late));
+        set(&h, &Caller::user(), &root, "todo").await.unwrap();
+        set(&h, &Caller::user(), &kid, "done").await.unwrap();
+        assert!(!halted(early), "its own work is still merged");
+        set(&h, &Caller::user(), &kid, "todo").await.unwrap();
         // A worker that waits for something says so itself, and is no pause.
         let w = h.agent(RunRole::Worker, Some(&kid));
         set(&h, &w, &kid, "blocked").await.unwrap();

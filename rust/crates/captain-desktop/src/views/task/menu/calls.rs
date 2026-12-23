@@ -119,6 +119,15 @@ pub fn confirm(d: &Data, n: &Node, item: Item) -> Option<Confirm> {
         ""
     };
     match item {
+        // The check is another agent's: stopping this one left it running, and the notice said that
+        // the run was stopped (exploratory TQ48, 12/23).
+        Item::Stop if n.intent == "verify" => ask(
+            tf!(
+                "「{t}」正在验收。这里只停干活的 agent，验收会继续。要全停，用「暂停」。",
+                "“{t}” is being verified. This stops only the agent that worked on it; the check goes on. To stop both, use Pause."
+            ),
+            t!("只停 agent", "Stop the agent"),
+        ),
         Item::Stop => ask(
             tf!(
                 "停掉「{t}」的运行？agent 会被打断。",
@@ -143,13 +152,8 @@ pub fn confirm(d: &Data, n: &Node, item: Item) -> Option<Confirm> {
             ),
             t!("取消任务", "Cancel task"),
         ),
-        Item::Done if live => ask(
-            tf!(
-                "把「{t}」标为完成？正在进行的运行会被停掉。",
-                "Mark “{t}” done? Its running run will be stopped."
-            ),
-            t!("标为完成", "Mark done"),
-        ),
+        Item::Done => done(d, n, live),
+        Item::Verify => early_check(d, n),
         Item::Archive => ask(
             tf!(
                 "归档{what}{stops}？以后能从归档页恢复，没提交的改动也会留着。{}",
@@ -177,6 +181,53 @@ pub fn confirm(d: &Data, n: &Node, item: Item) -> Option<Confirm> {
         }),
         _ => None,
     }
+}
+
+/// Asks before marking `n` done when that stops an agent or leaves subtasks unfinished.
+fn done(d: &Data, n: &Node, live: bool) -> Option<Confirm> {
+    let t = &n.title;
+    let open = open_below(d, n);
+    let text = if open > 0 {
+        tf!(
+            "「{t}」还有 {open} 个子任务没做完，仍然标为完成？正在跑的 agent 会停下，剩下的不再开始；没做完的改动留在各自的分支上，不会交付。",
+            "“{t}” has {open} unfinished subtasks. Mark it done anyway? Running agents stop and the rest never start; unfinished changes stay on their own branches and are not delivered."
+        )
+    } else if live {
+        tf!(
+            "把「{t}」标为完成？正在进行的运行会被停掉。",
+            "Mark “{t}” done? Its running run will be stopped."
+        )
+    } else {
+        return None;
+    };
+    Some(Confirm {
+        text,
+        button: t!("标为完成", "Mark done"),
+        preview: None,
+    })
+}
+
+/// A pass does not finish a task whose subtasks are open, and nothing said why it stayed to do.
+fn early_check(d: &Data, n: &Node) -> Option<Confirm> {
+    let (t, open) = (&n.title, open_below(d, n));
+    (open > 0).then(|| Confirm {
+        text: tf!(
+            "「{t}」还有 {open} 个子任务没做完，现在就验收？只检查已经合进来的改动；通过了任务也不会变成完成，子任务都做完后会再验收一次。",
+            "“{t}” has {open} unfinished subtasks. Verify now? Only changes merged so far are checked; even a pass does not finish the task, which is verified again once all subtasks are done."
+        ),
+        button: t!("开始验收", "Verify"),
+        preview: None,
+    })
+}
+
+/// Subtasks at any depth that end unfinished when `n` is marked done. A draft nobody started was
+/// never part of the work.
+fn open_below(d: &Data, n: &Node) -> usize {
+    subtree(d, &n.id)
+        .into_iter()
+        .filter(|x| x.id != n.id && !matches!(x.intent.as_str(), "done" | "cancelled"))
+        .filter(|x| x.phase != "draft" || live_run(d, x).is_some())
+        .count()
 }
 
 /// Archiving closes the questions the person has not answered, and restoring does not bring them
@@ -281,7 +332,14 @@ pub fn action(d: &Data, n: &Node, item: Item) -> Action {
                 Call::new(
                     "run.stop",
                     json!({"id": r.id}),
-                    tf!("已停止「{t}」的运行", "Stopped the run of “{t}”"),
+                    if n.intent == "verify" {
+                        tf!(
+                            "已停止「{t}」的 agent，验收继续",
+                            "Stopped the agent of “{t}”; the check goes on"
+                        )
+                    } else {
+                        tf!("已停止「{t}」的运行", "Stopped the run of “{t}”")
+                    },
                 )
                 .confirmed(),
             ])
