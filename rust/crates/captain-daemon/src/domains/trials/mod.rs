@@ -32,6 +32,7 @@ use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::git::Worktrees;
 use crate::domains::report::Report;
+use crate::domains::verify::in_flight::InFlightFile;
 use crate::domains::verify::verifier_model;
 use crate::events::Committed;
 use crate::run_control::{AgentEventMsg, RunChanged};
@@ -112,6 +113,8 @@ pub struct Trials {
     pub(crate) command_timeout: Duration,
     pub(crate) state: Mutex<State>,
     pub(crate) report: OnceLock<Arc<Report>>,
+    /// Work that ended and is not judged yet, for the next daemon (`runner/restart.rs`).
+    pub(crate) done_work: InFlightFile<runner::restart::DoneWork>,
     /// Held while one variant's `asked` is worked out and written.
     pub(crate) asking: Mutex<()>,
 }
@@ -123,7 +126,9 @@ impl Trials {
         let verifier_model = verifier_model(&rt.config);
         let command_timeout =
             Duration::from_secs_f64(rt.config.seconds("CAPTAIN_VERIFY_TIMEOUT_S", 600.0));
+        let done_work = InFlightFile::named(&rt.config.home, "trials-in-flight.json");
         Arc::new(Self {
+            done_work,
             rt,
             store,
             worktrees,
@@ -289,7 +294,7 @@ impl Domain for Trials {
         });
         self.lock().subs.extend([on_run, on_event, on_commit]);
         Box::pin(async move {
-            // After the runs domain's recovery: variants cut by the restart end now.
+            // After the runs domain's recovery.
             if let Err(err) = self.recover().await {
                 tracing::error!(error = %err, "could not recover running trials");
             }

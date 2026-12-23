@@ -30,11 +30,13 @@ use crate::run_control::{StartRunRequest, StopOptions, short_id};
 pub(super) mod asking;
 mod brief;
 mod numbers;
+pub(super) mod restart;
 mod stop;
 mod views;
 
 use numbers::cost_of;
 use numbers::variant_place;
+use restart::DoneWork;
 
 /// A verifier's answer for one variant.
 #[derive(Debug, Clone, PartialEq)]
@@ -194,7 +196,7 @@ impl Trials {
 
     /// The worker's turn is over: classify, verify, record.
     pub(crate) fn work_ended(self: &Arc<Self>, run_id: &str) {
-        let key = {
+        let (key, done) = {
             let mut st = self.lock();
             let Some(key) = st.by_run.get(run_id).cloned() else {
                 return;
@@ -208,10 +210,26 @@ impl Trials {
             live.phase = Phase::Collecting {
                 run: run_id.to_owned(),
             };
-            key
+            let done = (!live.budget_hit).then(|| DoneWork {
+                run: run_id.to_owned(),
+                tool_calls: live.tool_calls,
+                collected: false,
+                before: None,
+            });
+            (key, done)
         };
+        let idle = self
+            .store
+            .query(|c| c.run_get(run_id))
+            .is_ok_and(|g| g.run.state == RunState::Idle);
+        if let Some(work) = done.filter(|_| idle) {
+            self.save_done(&key.0, key.1, work);
+        }
+        self.collect_later(key, run_id.to_owned());
+    }
+
+    fn collect_later(self: &Arc<Self>, key: (String, i64), run_id: String) {
         let me = Arc::clone(self);
-        let run_id = run_id.to_owned();
         tokio::spawn(async move {
             if let Err(err) = me.collect(&key.0, key.1, &run_id).await {
                 tracing::error!(trial = key.0, variant = key.1, error = %err, "could not finish a trial variant");
@@ -226,7 +244,11 @@ impl Trials {
         k: i64,
         run_id: &str,
     ) -> Result<(), CaptainError> {
-        let state_at_end = self.store.query(|c| c.run_get(run_id))?.run.state;
+        let work = self.done_work_of(trial_id, k);
+        let state_at_end = match &work {
+            Some(_) => RunState::Idle,
+            None => self.store.query(|c| c.run_get(run_id))?.run.state,
+        };
         self.stop_quietly(run_id).await;
         let full = self.trial(trial_id)?;
         let row = Self::row(&full, k)?.clone();
@@ -268,8 +290,11 @@ impl Trials {
                 tracing::warn!(trial = trial_id, variant = k, error = %e, "a variant's commits may not be on its branch");
             }
         }
-        if let Err(e) = self.worktrees.commit_leftovers(path).await {
-            tracing::warn!(trial = trial_id, variant = k, error = %e, "could not commit a variant's leftover work");
+        if !work.is_some_and(|w| w.collected) {
+            if let Err(e) = self.worktrees.commit_leftovers(path).await {
+                tracing::warn!(trial = trial_id, variant = k, error = %e, "could not commit a variant's leftover work");
+            }
+            self.change_done(trial_id, k, |w| w.collected = true);
         }
         let (files, _, _) = self.worktrees.diff_size(path, &full.trial.base_sha).await;
         if files == 0 {
@@ -332,6 +357,7 @@ impl Trials {
         let k = row.variant;
         let trial_id = full.trial.id.clone();
         let before = self.worktrees.state(Path::new(&row.worktree_path)).await;
+        self.change_done(&trial_id, k, |w| w.before = Some(before.clone()));
         let version = RunTrial {
             trial_id: trial_id.clone(),
             variant: k,
@@ -364,6 +390,10 @@ impl Trials {
                 if let Ok(now) = self.store.query(|c| c.run_get(&v.id)).map(|g| g.run) {
                     self.on_run_changed(&now);
                 }
+                Ok(())
+            }
+            Err(e) if self.leaves_it() => {
+                tracing::info!(trial = trial_id, variant = k, error = %e, "left for the next daemon to judge");
                 Ok(())
             }
             Err(e) => {
@@ -605,6 +635,7 @@ impl Trials {
         p.verdict_summary = summary;
         self.store
             .command_as("system", |c, ctx| c.trial_variant_end(ctx, &p))?;
+        self.drop_done(trial_id, k);
         tracing::info!(
             trial = trial_id,
             variant = k,
@@ -616,6 +647,9 @@ impl Trials {
 
     /// A variant whose worker never started: failed, nothing spent.
     pub(crate) async fn end_unstarted(&self, trial_id: &str, k: i64, why: &str) {
+        if self.leaves_it() {
+            return;
+        }
         let res = self
             .end_variant_with(
                 trial_id,
