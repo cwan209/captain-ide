@@ -61,6 +61,7 @@ fn thread(id: &str, field: Field, anchor: Option<Anchor>, state: &str) -> Thread
             id: "c".into(),
             author: "user".into(),
             body: "五次吧".into(),
+            ..Comment::default()
         }],
     }
 }
@@ -124,8 +125,16 @@ fn the_bar_says_when_the_plan_changed_after_it_was_submitted() {
         n.updated_at = "2026-12-20T11:00:17.000Z".into();
     }
     assert_eq!(line(&d), None);
+    // A restart brought the leader back.
+    d.nodes[0].updated_at = "2026-12-20T11:00:50.000Z".into();
+    assert_eq!(line(&d), None);
     d.nodes[1].updated_at = "2026-12-20T11:00:52.100Z".into();
     d.nodes[2].updated_at = "2026-12-20T11:00:53.000Z".into();
+    // The leader acting on the automatic check, before the person wrote anything.
+    assert_eq!(line(&d), None);
+    let mut t = thread("ct_1", Field::Node, None, "open");
+    t.comments[0].created_at = "2026-12-20T11:00:52.000Z".into();
+    d.threads = vec![t];
     assert_eq!(
         line(&d).as_deref(),
         Some("计划交上来以后又改过（2 个任务），上面的说明可能对不上了")

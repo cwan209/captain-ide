@@ -115,3 +115,21 @@ fn a_briefs_code_is_told_from_its_words() {
     assert_eq!(code_in("no code"), "");
     assert_eq!(code_in("left open\n```\nand the rest"), "");
 }
+
+#[test]
+fn an_edit_keeps_the_numbers_of_each_list() {
+    // Under a heading the first point became "2." with any edit (exploratory test 12/23).
+    for text in [
+        "必须：\n1. 一\n2. 二",
+        "1. 一\n  - 细节\n2. 二",
+        "1. 一\n  1. 甲\n  2. 乙\n2. 二\n  1. 丙",
+        "接口：\n1. 一\n2. 二\n界面：\n1. 三",
+    ] {
+        assert_eq!(join(&lines(text)), text);
+    }
+    let mut all = lines("1. 一\n2. 二");
+    all.extend(lines("1. 三"));
+    assert_eq!(join(&all), "1. 一\n2. 二\n3. 三");
+    all.remove(0);
+    assert_eq!(join(&all), "1. 二\n2. 三");
+}
