@@ -129,6 +129,35 @@ impl Tasks {
         Ok(json!({ "archived": archived, "worktreesRemoved": removed }))
     }
 
+    /// Worktrees an archive did not get to before the daemon ended: nothing else removes them, and
+    /// with its dependencies one can take gigabytes. What is not committed is kept as an archive
+    /// keeps it.
+    pub(super) async fn finish_archives(&self) -> Result<(), CaptainError> {
+        let left = self.store.query(|c| {
+            let mut left = Vec::new();
+            for w in c.worktrees_all()? {
+                if w.removed_at.is_none() && c.task_row(&w.task_id)?.archived_at.is_some() {
+                    left.push(w.task_id);
+                }
+            }
+            Ok(left)
+        })?;
+        for id in left {
+            let _held = self.rt.archiving.hold(vec![id.clone()]);
+            if let Err(e) = self.finish_archive(&id).await {
+                tracing::warn!(task_id = id, error = %e, "worktree of an archived task not removed");
+            }
+        }
+        Ok(())
+    }
+
+    async fn finish_archive(&self, id: &str) -> Result<(), CaptainError> {
+        let state = self.worktrees.inspect(id).await?;
+        self.worktrees.save_dirty(&state, false).await?;
+        self.worktrees.remove_subtree(&state).await?;
+        Ok(())
+    }
+
     pub async fn unarchive(&self, id: String, call: &Call) -> Result<Value, CaptainError> {
         let core_p = IdParams::new(id);
         let out = self
