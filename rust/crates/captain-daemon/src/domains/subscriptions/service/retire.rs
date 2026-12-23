@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use captain_core::{Ask, AskKind, AskListParams, AskState, RunRole};
 use captain_protocol::{AskReason, CaptainError};
 
+use super::escalate::NO_SIGN;
 use super::{Observed, Subscriptions, ci_failed_line, pr_key_in_body};
 use crate::domains::git::ship::outgrown::{CONFLICTS, NEEDS_YOU};
 use crate::domains::subscriptions::pr_links::task_of_branch;
@@ -25,6 +26,13 @@ fn trouble<'a>(a: &'a Ask, source_id: &str, url: &str) -> Option<&'a str> {
     }
     let rest = a.body.split_once(NEEDS_YOU)?.1;
     rest.split([',', '.']).next()
+}
+
+/// What the card about an event that nobody acted on (`escalate.rs`) says of the PR.
+fn nobody_acted_on(body: &str) -> Option<&str> {
+    let first = body.lines().next()?.strip_suffix(NO_SIGN)?;
+    let at = first.rfind("\": PR ")?;
+    first.get(at + 3..)
 }
 
 /// Whether a change of this kind settles it.
@@ -119,9 +127,10 @@ impl Subscriptions {
             }
             // Shipping's own card, when an agent could not help, names no source.
             let shipping = a.is_for(AskReason::PrNeedsYou);
+            let silent = nobody_acted_on(&a.body);
             let about = match a.body.split_once(NEEDS_YOU) {
                 Some((_, rest)) if shipping => rest,
-                _ => a.body.as_str(),
+                _ => silent.unwrap_or(&a.body),
             };
             let Some(key) = pr_key_in_body(about) else {
                 continue;
@@ -152,6 +161,8 @@ impl Subscriptions {
             let of = |name: &str| item.as_ref().ok()?.snapshot.get(name)?.as_str();
             let trouble = if shipping {
                 about.split([',', '.', '\n']).next()
+            } else if silent.is_some() {
+                about.split(" http").next()
             } else {
                 about.lines().next()
             };
@@ -162,7 +173,7 @@ impl Subscriptions {
                 _ if !trouble.is_some_and(|l| l.ends_with(CONFLICTS)) => continue,
                 _ if of("mergeable") == Some("MERGEABLE") => "has no conflict any more".to_owned(),
                 // It was filed because its agent, which can still be there, did not help.
-                _ if shipping => continue,
+                _ if shipping || silent.is_some() => continue,
                 _ if self.has_agent(of("headRef"))? => "is with its agent again".to_owned(),
                 _ => continue,
             };
