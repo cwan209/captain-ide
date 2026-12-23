@@ -256,6 +256,17 @@ fn project(data: &Value, fields: &[String]) -> Value {
     match data {
         Value::Array(a) => pick_all(a),
         Value::Object(m) if has(data) && !m.values().any(is_container) => pick(data),
+        // Fields of the answer itself: `whoami --fields actor`. All of them, or an empty list would
+        // lose its `items` when the fields are the items'.
+        Value::Object(m)
+            if fields.iter().all(|f| m.contains_key(f))
+                && !m.values().any(|v| match v {
+                    Value::Array(a) => a.iter().any(has),
+                    v => has(v),
+                }) =>
+        {
+            pick(data)
+        }
         Value::Object(m) => Value::Object(
             m.iter()
                 .map(|(k, v)| {
@@ -403,6 +414,11 @@ mod tests {
             of(json!({"phase": "ready", "pid": 1})),
             json!({"phase": "ready"})
         );
+        let list = |v: Value, f: &str| project(&v, &[f.into()]);
+        let me = json!({"actor": "user", "allowedMethods": ["a"], "limits": {"n": 1}});
+        assert_eq!(list(me, "actor"), json!({"actor": "user"}));
+        let none = json!({"items": [], "nextCursor": null});
+        assert_eq!(list(none.clone(), "id"), none);
     }
 
     #[test]
