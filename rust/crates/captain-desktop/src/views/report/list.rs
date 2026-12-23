@@ -270,11 +270,9 @@ fn stretches(run: &Run, lane: &Lane, longest: u64, longest_idle: u64) -> Vec<Bar
         }
         out.push(b);
     }
-    // Drawn last = on top: what the time counts as, such as a wait over the tool that asks.
-    out.sort_by_key(|b| match b.what {
-        What::Stretch(kind, _) => u8::MAX - rank(kind),
-        _ => 0,
-    });
+    // Drawn last = on top: a wait over the tool that asks. The rest stays in order, so a short
+    // command shows on the model's turn it ran in.
+    out.sort_by_key(|b| matches!(b.what, What::Stretch(Some(Kind::WaitPerson), _)));
     if run.segments.is_empty() {
         out.extend(sums(&run.totals, longest, longest_idle));
     }
