@@ -9,6 +9,7 @@ use futures_util::StreamExt as _;
 
 use super::super::land::has_no_origin;
 use super::super::repo_guard;
+use super::closed::check_open;
 use super::pin::{check_registered, pin_repo};
 use super::scan::Scan;
 use super::{Repos, Worktrees, exists, same_path, validation};
@@ -160,8 +161,9 @@ impl Worktrees {
     }
 
     /// The workspace and the repositories in it, also in folders (system.repos).
-    pub async fn repos(&self) -> Repos {
+    pub async fn repos(&self) -> Result<Repos, CaptainError> {
         let ws = &self.d.workspace;
+        check_open(ws).await?;
         let (root, home) = (ws.clone(), self.captain_home().to_path_buf());
         let names = tokio::task::spawn_blocking(move || {
             let user_home = std::env::var_os("HOME").map(PathBuf::from);
@@ -180,11 +182,11 @@ impl Worktrees {
             .filter_map(std::future::ready)
             .collect()
             .await;
-        Repos {
+        Ok(Repos {
             workspace: ws.to_string_lossy().into_owned(),
             workspace_is_repo: self.is_repo(ws).await,
             repos,
-        }
+        })
     }
 
     /// The directory is a repository of its own, not one inside another's.
@@ -217,6 +219,7 @@ impl Worktrees {
         if bare.code == 0 && bare.stdout.trim() == "true" {
             return self.g(&dir, &["rev-parse", "--absolute-git-dir"]).await;
         }
+        check_open(&dir).await?;
         // Both look like "not a git repository" to the person, who then looks at the wrong thing.
         // Not `validation`: another --repo would not help, so the caller keeps these hints.
         if top.code == proc::NOT_STARTED && dir.is_dir() {

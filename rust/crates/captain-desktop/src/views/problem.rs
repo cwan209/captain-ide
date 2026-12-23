@@ -56,6 +56,19 @@ pub fn known(e: &CaptainError) -> Option<String> {
             )));
         }
         ErrorCode::Internal => {
+            // SQLite's own words, from `captain-core`.
+            if m.contains("database or disk is full") {
+                return Some(own(t!(
+                    "磁盘满了，存不下；清出一些空间再试",
+                    "the disk is full, so it could not be saved; free some space and try again"
+                )));
+            }
+            if m.contains("database is locked") {
+                return Some(own(t!(
+                    "别的程序正占着 Captain 的数据库；关掉它再试",
+                    "another program is holding Captain's database; close it and try again"
+                )));
+            }
             if let Some(why) = with_place(m) {
                 return Some(why);
             }
@@ -118,6 +131,12 @@ fn with_place(m: &str) -> Option<String> {
         return Some(tf!(
             "找不到文件夹 {p}，可能被移走或删掉了，放回原处就能继续",
             "the folder {p} is missing; it may have been moved or deleted, and it works again once it is back"
+        ));
+    }
+    if let Some((_, p)) = m.split_once("Captain may not read ") {
+        return Some(tf!(
+            "系统不让 Captain 读 {p}，请在系统设置 > 隐私与安全性 > 文件与文件夹里允许，然后重启后台",
+            "Captain may not read {p}: allow it in System Settings > Privacy & Security > Files and Folders, then restart the daemon"
         ));
     }
     if let Some(p) = before(" is not a git repository") {

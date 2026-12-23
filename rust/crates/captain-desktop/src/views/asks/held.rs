@@ -22,6 +22,9 @@ use crate::views::failed;
 const CLOSES_WITHIN: Duration = Duration::from_secs(5);
 /// A press this soon after an answer was the second half of it, not one for the next card.
 const SETTLE: Duration = Duration::from_millis(500);
+/// A press this soon after another card came under the pointer by itself was meant for the one that
+/// was there: nobody reads a new question faster.
+const READS: Duration = Duration::from_secs(1);
 #[derive(Debug, Default)]
 pub struct Answers {
     /// Asks whose card is off the screen though the daemon has them open.
@@ -34,7 +37,8 @@ pub struct Answers {
     /// The card a page asked for, and how many times one was.
     pub wanted: String,
     pub wants: usize,
-    last: Option<Instant>,
+    /// Until when a press is not one for the card it lands on.
+    until: Option<Instant>,
     /// Asks whose answer failed, and the failure in the strip.
     failures: HashMap<String, usize>,
 }
@@ -74,20 +78,26 @@ pub fn waiting(d: &Data, cx: &App) -> usize {
     d.asks().filter(|a| !is_away(&a.id, cx)).count()
 }
 
-/// An answer was given a moment ago: the next card just moved to where this press is.
+/// The cards moved a moment ago: another one is where this press is.
 pub fn settling(cx: &App) -> bool {
-    let last = cx.try_global::<Handle>().and_then(|h| h.0.read(cx).last);
-    last.is_some_and(|at| cx.background_executor().now().duration_since(at) < SETTLE)
+    let until = cx.try_global::<Handle>().and_then(|h| h.0.read(cx).until);
+    until.is_some_and(|at| cx.background_executor().now() < at)
+}
+
+/// The cards moved, and not because the person answered one here.
+pub fn moved(cx: &mut App) {
+    let until = cx.background_executor().now() + READS;
+    answers(cx).update(cx, |a, _| a.until = Some(until));
 }
 
 /// Answers `card` with `send`. `kind` is the box the person wrote in: its words stay kept until they
 /// went through.
 pub fn answer(card: &Card, send: Send, kind: Option<TextKind>, cx: &mut App) {
     let id = card.ask_id.clone();
-    let now = cx.background_executor().now();
+    let until = cx.background_executor().now() + SETTLE;
     answers(cx).update(cx, |a, cx| {
         a.away.insert(id);
-        a.last = Some(now);
+        a.until = Some(until);
         cx.notify();
     });
     let task = deliver(card.clone(), send, kind, cx);
@@ -100,7 +110,7 @@ fn bring_back(card: Card, kind: Option<TextKind>, cx: &mut App) {
         a.away.remove(&card.ask_id);
         a.back = Some((card, kind));
         a.backs += 1;
-        a.last = None;
+        a.until = None;
         cx.notify();
     });
 }

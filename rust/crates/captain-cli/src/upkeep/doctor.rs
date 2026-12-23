@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use super::checks::{
     Check, CheckStatus, claude_hooks_check, claude_trust_file, claude_version_check, config_check,
     connectors_check, daemon_workspace, db_backup_check, gh_check, git_check, global_claude_hooks,
-    home_check, home_length_check, on_path, path_line, proxy_check, short, workspace_check,
-    workspace_trust_check,
+    home_check, home_length_check, label_taken_check, on_path, path_line, proxy_check, short,
+    workspace_check, workspace_closed, workspace_trust_check,
 };
 use super::desktop_app::{app_check, app_path};
 use super::launchd::{label_for, plist_env_value, plist_path, plist_program};
@@ -69,11 +69,12 @@ pub fn run_checks(d: &Deps<'_>) -> Vec<Check> {
     let installed = installed_build(&l);
     let label = label_for(&l.home);
     let plist_file = plist_path(d.env, &label);
-    let plist = if d.macos {
-        std::fs::read_to_string(&plist_file).unwrap_or_default()
-    } else {
-        String::new()
-    };
+    let read = || std::fs::read_to_string(&plist_file).ok();
+    let mut plist = d.macos.then(read).flatten().unwrap_or_default();
+    let taken = label_taken_check(&l.home, &label, &plist);
+    if taken.is_some() {
+        plist.clear();
+    }
     let cli_hash = installed
         .as_ref()
         .map_or_else(|| d.env.build_hash(), |b| b.hash.clone());
@@ -199,7 +200,9 @@ pub fn run_checks(d: &Deps<'_>) -> Vec<Check> {
             .fix(hint),
         );
     } else {
-        let fix = if !d.macos {
+        let fix = if let Some(c) = &taken {
+            c.fix.clone().unwrap_or_default()
+        } else if !d.macos {
             format!("run it in the foreground: {CLI_NAME} daemon run")
         } else if plist.is_empty() {
             format!("{CLI_NAME} daemon install")
@@ -220,7 +223,9 @@ pub fn run_checks(d: &Deps<'_>) -> Vec<Check> {
     }
 
     // 4. LaunchAgent
-    if d.macos {
+    if let Some(c) = taken {
+        checks.push(c);
+    } else if d.macos {
         if plist.is_empty() {
             checks.push(
                 Check::new(
@@ -423,7 +428,7 @@ pub fn run_checks(d: &Deps<'_>) -> Vec<Check> {
     let ws = plist_env_value(&plist, "CAPTAIN_WORKSPACE");
     let ws = daemon_workspace(d).or(ws);
     let ws = ws.as_deref().or_else(|| d.env.get("CAPTAIN_WORKSPACE"));
-    checks.push(workspace_check(ws, d.macos));
+    checks.push(workspace_closed(d).unwrap_or_else(|| workspace_check(ws, d.macos)));
     checks.extend(workspace_trust_check(&claude_json, ws));
     checks.extend(home_check(&l.home));
     checks.extend(home_length_check(&l.home, d.macos));

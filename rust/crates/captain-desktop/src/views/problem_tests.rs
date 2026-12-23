@@ -53,16 +53,17 @@ core:domains/trials.rs | never ran | variant 2 never ran
 daemon:domains/trials/service.rs | cleaned up | variant 1's branch b_1 is gone (cleaned up 7 days after the pick)
 daemon:domains/git/worktrees/trials.rs | a pick would replace | task t_1's own worktree has uncommitted changes (a.rs); a pick would replace it
 daemon:domains/git/worktrees/trials.rs | before picking again | task t_1's worktree has uncommitted changes (a.rs); commit them before picking again
-daemon:domains/code/service.rs | has no files yet | task t_1 has no files yet
-daemon:domains/code/service.rs | has no worktree or branch yet | task t_1 has no worktree or branch yet
+daemon:domains/code/service/browse.rs | has no files yet | task t_1 has no files yet
+daemon:domains/code/service/browse.rs | has no worktree or branch yet | task t_1 has no worktree or branch yet
 daemon:domains/code/paths.rs | no such file: | no such file: a.rs
-daemon:domains/code/service.rs | is not in this diff | a.rs is not in this diff
+daemon:domains/code/service/changes.rs | is not in this diff | a.rs is not in this diff
 core:domains/wiki/commands.rs | is taken | slug "x" is taken
 daemon:server/connection.rs | is too large to send | the answer to task.report is too large to send: frame of 17000000 bytes exceeds 16777216
 core:domains/tasks/commands.rs | is at version | task t_1 is at version 5, not 4
 core:domains/comments.rs | is archived | task t_1 is archived
 daemon:domains/git/worktrees/repos.rs | has no repository to run in | "x" (t_1) has no repository to run in: /x is not a git repository
 daemon:domains/git/worktrees/repos.rs | is not a git repository | workspace /x is not a git repository
+daemon:domains/git/worktrees/closed.rs | Captain may not read | Captain may not read /x
 daemon:domains/git/worktrees/repos.rs | is in Captain's home, not a repository | /x is in Captain's home, not a repository to work in
 daemon:domains/git/worktrees/repos.rs | has no commit on its default branch | /x has no commit on its default branch to start a worktree from
 daemon:domains/git/worktrees.rs | exists but is not a worktree of this repository | /x exists but is not a worktree of this repository
@@ -126,6 +127,19 @@ fn an_unknown_reason_stays_as_the_daemon_wrote_it() {
     assert_eq!(reason(&e), "something new");
     let e = CaptainError::new(ErrorCode::Internal, "disk full");
     assert_eq!(reason(&e), "Captain 内部出错：disk full");
+}
+
+#[test]
+fn a_database_that_cannot_be_written_is_said_in_plain_words() {
+    let of = |m: &str| reason(&CaptainError::new(ErrorCode::Internal, m));
+    assert_eq!(
+        of("database or disk is full"),
+        "磁盘满了，存不下；清出一些空间再试"
+    );
+    assert_eq!(
+        of("database is locked"),
+        "别的程序正占着 Captain 的数据库；关掉它再试"
+    );
 }
 
 #[test]

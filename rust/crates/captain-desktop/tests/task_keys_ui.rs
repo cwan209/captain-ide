@@ -147,3 +147,21 @@ fn they_work_from_an_agents_terminal(cx: &mut TestAppContext) {
         assert_eq!(press(&app, cx, key), Route::task(to), "{key}");
     }
 }
+
+/// ⌘N over an open question went to the new task's page behind it: the words typed went there and
+/// Escape no longer closed the question (exploration, 12/23).
+#[gpui_kit::test]
+fn no_page_key_moves_the_page_under_a_question(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    app.window(cx, |w, cx| w.right_click("task-t_b", cx));
+    app.window(cx, |w, cx| support::click_label(w, "归档…", cx));
+    let asks = |cx: &mut TestAppContext| app.window(cx, |w, _| w.try_find("cancel").is_some());
+    assert!(asks(cx));
+    for key in ["secondary-n", "secondary-,", "secondary-0", DOWN, LAST] {
+        assert_eq!(press(&app, cx, key), Route::Home, "{key}");
+        assert!(asks(cx), "{key}");
+    }
+    app.window(cx, |w, cx| w.press("escape", cx));
+    assert!(!asks(cx));
+    assert_eq!(press(&app, cx, "secondary-n"), Route::NewTask);
+}

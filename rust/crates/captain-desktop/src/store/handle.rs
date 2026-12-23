@@ -51,7 +51,10 @@ pub struct Store {
     texts_read: HashMap<String, u64>,
     texts: HashMap<String, Node>,
     backend: Backend,
+    /// The daemon is there but answers nothing.
+    silent: bool,
     _pump: Task<()>,
+    _silence: Task<()>,
 }
 
 impl std::fmt::Debug for Store {
@@ -76,13 +79,23 @@ impl Store {
                 }
             }
         });
+        let silent = live.silent.clone();
+        let silence = cx.spawn(async move |this, cx| {
+            while let Ok(on) = silent.recv().await {
+                if this.update(cx, |s, cx| s.set_silent(on, cx)).is_err() {
+                    return;
+                }
+            }
+        });
         Self {
             data: Data::default(),
             runs_read: HashMap::new(),
             texts_read: HashMap::new(),
             texts: HashMap::new(),
             backend: Backend::Live(live),
+            silent: false,
             _pump: pump,
+            _silence: silence,
         }
     }
 
@@ -96,7 +109,9 @@ impl Store {
             texts_read: HashMap::new(),
             texts: HashMap::new(),
             backend: Backend::Fake(Rc::default()),
+            silent: false,
             _pump: Task::ready(()),
+            _silence: Task::ready(()),
         }
     }
 
@@ -109,6 +124,17 @@ impl Store {
     #[must_use]
     pub fn data(&self) -> &Data {
         &self.data
+    }
+
+    /// Whether the daemon is there but answers nothing.
+    #[must_use]
+    pub const fn silent(&self) -> bool {
+        self.silent
+    }
+
+    pub fn set_silent(&mut self, silent: bool, cx: &mut Context<Self>) {
+        self.silent = silent;
+        cx.notify();
     }
 
     /// Reads the runs of `task` itself, for its page, when the newest runs may leave some out.
@@ -223,17 +249,20 @@ impl Store {
             Backend::Live(live) => match live.call(method, params, opts) {
                 Err(e) => Task::ready(Err(e)),
                 // The reader thread answers on a std channel: wait for it off the UI thread.
-                Ok(rx) => cx.background_spawn(async move {
-                    rx.recv().unwrap_or_else(|_| {
-                        Err(CaptainError::new(
-                            ErrorCode::DaemonUnavailable,
-                            t!(
-                                "和 Captain 后台的连接断了",
-                                "Lost the connection to the Captain daemon"
-                            ),
-                        ))
+                Ok(rx) => {
+                    let live = Arc::clone(live);
+                    cx.background_spawn(async move {
+                        live.wait(&rx).unwrap_or_else(|| {
+                            Err(CaptainError::new(
+                                ErrorCode::DaemonUnavailable,
+                                t!(
+                                    "和 Captain 后台的连接断了",
+                                    "Lost the connection to the Captain daemon"
+                                ),
+                            ))
+                        })
                     })
-                }),
+                }
             },
         }
     }

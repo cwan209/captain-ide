@@ -17,6 +17,8 @@ use crate::domains::git::cmd::run_gh;
 use crate::domains::git::worktrees::branch_of;
 
 const MARK: &str = "<!-- captain-pr-text ";
+/// Between a worker's words and what the check found.
+const CHECKED: &str = "<!-- captain-checked -->";
 const KEPT: &str = "What somebody changed of the PR's title and text on GitHub stays as it is, and so does a PR from before Captain updated them.";
 
 /// Who worded a PR. A worker may replace Captain's words, Captain never a worker's.
@@ -122,6 +124,27 @@ fn rewritten(
     Some((Shown { title, body }, kept))
 }
 
+/// A worker that words its PR leaves out what the check found, which it can't know yet, and a
+/// reviewer missed it (real Claude, 12/23): it goes below the worker's words. `None`: the text is
+/// not a worker's, or a person changed it since.
+fn with_check(now: &Shown, checked: &str) -> Option<Shown> {
+    let (was, old) = worded(&now.body)?;
+    let theirs = was.by == By::Worker
+        && was.text == digest(old)
+        && now.body.trim_end().ends_with("-->")
+        && !checked.is_empty();
+    if !theirs {
+        return None;
+    }
+    let words = old.split(CHECKED).next().unwrap_or(old);
+    let words = words.replace("\r\n", "\n");
+    let text = format!("{}\n\n{CHECKED}\n{}", words.trim_end(), checked.trim_end());
+    Some(Shown {
+        title: now.title.clone(),
+        body: format!("{text}\n\n{}", mark(By::Worker, &was.title, &digest(&text))),
+    })
+}
+
 /// `gh api`'s path of a PR. Not `gh pr edit`: older versions also ask for Projects (classic), which
 /// GitHub removed, and fail after that whatever they were told to change.
 pub(super) fn api_path(url: &str) -> String {
@@ -139,6 +162,7 @@ impl ShipTrees {
         by: By,
         title: Option<&str>,
         body: Option<&str>,
+        checked: &str,
     ) -> Result<bool, String> {
         let gh = self.gh(repo_p);
         let view = ["pr", "view", url, "--json", "title,body"];
@@ -147,7 +171,8 @@ impl ShipTrees {
             return Err(now.stderr.trim().to_owned());
         }
         let now: Shown = serde_json::from_str(&now.stdout).map_err(|e| e.to_string())?;
-        let Some((new, kept)) = rewritten(&now, by, title, body) else {
+        let new = rewritten(&now, by, title, body);
+        let Some((new, kept)) = new.or_else(|| Some((with_check(&now, checked)?, true))) else {
             return Ok(false);
         };
         if new.title == now.title && new.body == now.body.replace("\r\n", "\n") {
@@ -182,7 +207,10 @@ impl ShipTrees {
             }
         };
         let (title, body) = (Some(text.title.as_str()), Some(text.body.as_str()));
-        if let Err(why) = self.reword(repo_p, url, By::Captain, title, body).await {
+        if let Err(why) = self
+            .reword(repo_p, url, By::Captain, title, body, &text.checked)
+            .await
+        {
             tracing::warn!(task = task.id, url, why, "PR text not updated");
         }
     }
@@ -196,7 +224,7 @@ impl ShipTrees {
         title: Option<&str>,
         body: Option<&str>,
     ) {
-        let said = match self.reword(repo_p, url, By::Worker, title, body).await {
+        let said = match self.reword(repo_p, url, By::Worker, title, body, "").await {
             Ok(true) => return,
             Ok(false) => KEPT.to_owned(),
             Err(why) => format!("Could not change the PR's title and text: {why}"),
@@ -241,6 +269,32 @@ mod tests {
         let (now, kept) = rewritten(&worker, By::Worker, None, Some("Two.")).unwrap();
         assert_eq!((now.title.as_str(), kept), ("fix: a", false));
         assert_eq!(now.body, signed(By::Worker, "fix: a", "Two."));
+    }
+
+    #[test]
+    fn what_the_check_found_goes_below_a_workers_words() {
+        let words = pr("fix: a", &signed(By::Worker, "fix: a", "Mine."));
+        let one = with_check(&words, "## Verification\n\nOne.").unwrap();
+        assert!(
+            one.body.starts_with("Mine.\n\n<!--") && one.body.contains("One."),
+            "{one:?}"
+        );
+        let on_github = pr("fix: a", &one.body.replace('\n', "\r\n"));
+        let two = with_check(&on_github, "Two.").unwrap();
+        assert!(
+            two.body.contains("Two.") && !two.body.contains("One."),
+            "{two:?}"
+        );
+        // The worker words it anew: the old check was of the old work.
+        let (new, _) = rewritten(&two, By::Worker, None, Some("New.")).unwrap();
+        assert_eq!(new.body, signed(By::Worker, "fix: a", "New."));
+        for not in [
+            pr("fix: a", &words.body.replace("Mine", "Theirs")),
+            pr("fix: a", &signed(By::Captain, "fix: a", "Mine.")),
+        ] {
+            assert_eq!(with_check(&not, "One."), None);
+        }
+        assert_eq!(with_check(&words, ""), None, "no check passed");
     }
 
     #[test]

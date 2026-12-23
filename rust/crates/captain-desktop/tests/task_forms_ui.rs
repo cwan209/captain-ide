@@ -323,6 +323,29 @@ fn says(cx: &mut TestAppContext, handle: WindowHandle<Root>, id: &'static str) -
     .unwrap()
 }
 
+#[gpui_kit::test]
+fn typing_at_once_goes_on_after_the_title(cx: &mut TestAppContext) {
+    let (handle, sent, _) = open(cx);
+    let (to_page, st) = (form_page(&sent), store(cx));
+    let d = data();
+    let title = d.nodes[1].title.clone();
+    cx.update_window(handle.into(), |_, window, cx| {
+        open_edit(&st, &d.nodes[1], to_page, window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.input("（二）", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    assert_eq!(
+        sent.borrow()[0].params["patch"]["title"],
+        format!("{title}（二）")
+    );
+}
+
 /// Closed before the daemon answered, a conflict or a stopped daemon lost everything typed (12/22).
 #[gpui_kit::test]
 fn an_edit_stays_open_until_it_is_saved(cx: &mut TestAppContext) {

@@ -210,6 +210,25 @@ fn a_second_press_right_away_does_not_answer_the_next_card(cx: &mut TestAppConte
     assert_eq!(app.sent(cx).len(), 2);
 }
 
+/// Answered in a terminal while the pointer was on its button: the click said 删掉 to the next
+/// question, which nobody had read.
+#[gpui_kit::test]
+fn a_press_meant_for_a_card_that_just_went_does_not_answer_the_next(cx: &mut TestAppContext) {
+    let app = open(cx, two());
+    cx.update(|cx| {
+        app.store.update(cx, |s, cx| {
+            let mut data = s.data().clone();
+            data.loose_asks.retain(|a| a.id != "a_1");
+            s.set_data(data, cx);
+        });
+    });
+    support::wait(cx, 600);
+    app.window(cx, |w, cx| w.click("ask-a_9-0", cx));
+    assert!(app.sent(cx).is_empty());
+    app.window(cx, |w, cx| w.click("ask-a_9-0", cx));
+    assert_eq!(app.sent(cx).len(), 1);
+}
+
 /// Half an answer under the card: a number beside the box is meant for it.
 #[gpui_kit::test]
 fn a_number_answers_nothing_while_words_are_half_written(cx: &mut TestAppContext) {

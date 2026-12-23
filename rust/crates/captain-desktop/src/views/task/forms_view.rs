@@ -120,9 +120,13 @@ fn now(store: &Entity<Store>, n: &Node, cx: &App) -> Node {
 fn input(window: &mut Window, cx: &mut App, value: &str, hint: &str) -> Entity<InputState> {
     let (value, hint) = (value.to_owned(), hint.to_owned());
     cx.new(|cx| {
-        InputState::new(window, cx)
+        let end = value.len();
+        let mut input = InputState::new(window, cx)
             .placeholder(hint)
-            .default_value(value)
+            .default_value(value);
+        // It starts in front of the words, and what is typed at once went there.
+        input.set_selections(vec![(end..end, false)], cx);
+        input
     })
 }
 
