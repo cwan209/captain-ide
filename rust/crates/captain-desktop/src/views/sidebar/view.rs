@@ -151,9 +151,10 @@ impl Sidebar {
 
     /// Shows how a menu pick went. It goes after a while (#604: it read as the task's state long
     /// after the fact); a failure stays until it is closed, the next pick, or its task is gone.
+    /// Empty words take a waiting line away.
     pub fn say(&mut self, task: &str, text: String, failed: bool, cx: &mut Context<Self>) {
         self.notice_about = failed.then(|| task.to_owned());
-        self.notice = Some((text.clone(), failed));
+        self.notice = (!text.is_empty()).then(|| (text.clone(), failed));
         cx.notify();
         if failed || browser::is_pending(&text) {
             return;
