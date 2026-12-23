@@ -74,6 +74,16 @@ impl LeaderQuestions {
             if kind == Some("ask.dismissed") && actor == "user" {
                 closed.push(e.entity_id.clone());
             }
+            if kind == Some("ask.created")
+                && let Some(ask) = j.pointer("/payload/ask")
+                && ask.get("routeTo").and_then(Value::as_str) == Some("user")
+                && let Some(run) = ask.get("author").and_then(Value::as_str)
+                && let Some(run) = run.strip_prefix("run:")
+            {
+                // It asked on a card, as told. Answered before the turn ended, that card was not
+                // open any more, and the same question was filed again (exploratory test 12/23).
+                self.lock().told.remove(run);
+            }
             if kind != Some("ask.routed") {
                 continue;
             }
