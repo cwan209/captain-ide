@@ -231,6 +231,7 @@ impl Session {
     ) -> Result<Option<Answered>, CaptainError> {
         let (session, node) = self.backend_of(id, r)?;
         self.expect(id, accept);
+        self.forget_outside(id);
         if agent {
             self.catch_choosers(id, &session, true);
         }
@@ -245,6 +246,7 @@ impl Session {
         let answered = self.answered(id);
         self.expect(id, None);
         clicked?;
+        self.went_outside(id, r)?;
         if wants_files {
             return Err(err(ErrorCode::Conflict, format!("{r} asks for files"))
                 .with_hint("capi browser upload <tab> <ref> --files <path> chooses them"));

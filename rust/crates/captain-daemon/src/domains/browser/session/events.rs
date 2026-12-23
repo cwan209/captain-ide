@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
-use super::{CONSOLE_KEEP, ConsoleEntry, Control, Frame, Session, Tab, guards, new_tab_id};
+use super::{
+    CONSOLE_KEEP, ConsoleEntry, Control, Frame, Session, Tab, guards, new_tab_id, outside,
+};
 use crate::domains::browser::cdp::{Cdp, CdpEvent};
 
 pub(super) fn console_line(method: &str, p: &Value) -> Option<(String, String)> {
@@ -84,6 +86,7 @@ fn prepare_page(cdp: &Cdp, kind: &str, headed: bool, s: Option<&str>) {
     for domain in ["Page.enable", "Runtime.enable", "Log.enable"] {
         cdp.send(domain, json!({}), s);
     }
+    outside::watch(cdp, headed, s);
     if kind == "page" && headed {
         // A tab behind another one, or a window without focus, still draws and takes input at full
         // speed: a click in a background tab took 5 s (Mac mini 12/22).
@@ -259,6 +262,7 @@ impl Session {
                         accept: None,
                         answered: None,
                         chooser: None,
+                        outside: None,
                         frame: None,
                         frame_seq: 0,
                         screencast: false,
@@ -339,6 +343,7 @@ impl Session {
             }
             "Page.javascriptDialogOpening" => self.on_dialog(ev),
             "Page.javascriptDialogClosed" => self.on_dialog_closed(ev),
+            "Runtime.bindingCalled" => self.on_outside(ev),
             "Page.fileChooserOpened" => self.on_file_chooser(ev),
             "Runtime.consoleAPICalled" | "Runtime.exceptionThrown" | "Log.entryAdded" => {
                 if let (Some(sid), Some((level, text))) =

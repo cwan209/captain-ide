@@ -61,6 +61,7 @@ async function devServer(captainPort: () => number): Promise<{ server: Server; p
       <input type="file" id="hid" style="display: none" onchange="say('got ' + this.files[0].name)">
       <button onclick="document.getElementById('hid').click()">Pick</button>
       <input type="file" aria-label="Photo" onchange="say('photo ' + this.files[0].name)">
+      <button onclick="location.href = 'vscode://file/x'">Editor app</button>
       <select aria-label="City" onchange="say('city ' + this.value)"><option>Oslo<option>Rome</select>
       <input aria-label="Day" type="date" onchange="say('day ' + this.value)">
       <button disabled>Later</button>
@@ -521,6 +522,10 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
         expect((await act('upload', '"Ask"', '--files notes.txt')).error?.message).toContain(
           'did not ask for files',
         );
+        // A link to another program: Chrome's own question about it stopped the whole tab for good.
+        expect((await act('click', '"Editor app"')).error?.message).toContain('another program');
+        expect((await act('click', '"Ask"')).data).toMatchObject({ dialog: { answer: 'cancel' } });
+
         // On a site that is not this machine's, both stay the person's.
         await w.capJson`browser allow ${task.id} blocked.test`;
         await sh(`browser goto ${b} http://blocked.test:${String(port)}/controls`);
@@ -530,7 +535,7 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
         ] as const)
           expect((await act(verb, name, rest)).error?.message, verb).toContain('only on localhost');
         expect((await act('click', '"Ask"')).data).toMatchObject({ dialog: { answer: 'cancel' } });
-        await sh(`browser goto ${b} ${site}/controls`);
+        await sh(`browser goto ${b} localhost:${String(port)}/controls`);
 
         expect((await act('type', 'combobox "City"', '--text Rome')).ok).toBe(true);
         expect(await page()).toContain('city Rome');

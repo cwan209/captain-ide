@@ -16,7 +16,8 @@ use super::{
 use crate::domain::Call;
 
 impl Browser {
-    pub(super) async fn open(&self, p: OpenParams, call: &Call) -> Result<Value, CaptainError> {
+    pub(super) async fn open(&self, mut p: OpenParams, call: &Call) -> Result<Value, CaptainError> {
+        p.url = guards::address(&p.url);
         let root = self.tree_of_call(call, p.task_id.as_deref())?;
         let ports = self.ports();
         // Check before Chrome starts: a refused URL should not cost a browser.
@@ -250,7 +251,8 @@ impl Browser {
         Ok(self.acted(call, &s, &p.tab, "resize", at))
     }
 
-    pub(super) async fn goto(&self, p: GotoParams, call: &Call) -> Result<Value, CaptainError> {
+    pub(super) async fn goto(&self, mut p: GotoParams, call: &Call) -> Result<Value, CaptainError> {
+        p.url = guards::address(&p.url);
         let s = self.tab_session(call, &p.tab).await?;
         self.check_url(call, &s, &p.url)?;
         self.agent_may_act_control(call, &s)?;
