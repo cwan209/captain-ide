@@ -156,6 +156,34 @@ impl Worktrees {
         }
     }
 
+    /// Whether the variant holds no work at all, neither in its worktree nor on its branch. False
+    /// when that cannot be told.
+    pub async fn variant_is_empty(
+        &self,
+        task_id: &str,
+        dir: &Path,
+        branch: &str,
+        base_sha: &str,
+    ) -> Result<bool, CaptainError> {
+        let repo = match self.record_of(task_id)? {
+            Some(r) => r.repo,
+            None => self.repo_for(Some(task_id)).await?,
+        };
+        let range = format!("{base_sha}...refs/heads/{branch}");
+        let on_branch = self
+            .raw(Path::new(&repo), &["diff", "--name-only", &range])
+            .await;
+        let none = |out: &str| !out.lines().any(|l| !super::is_build_junk(l));
+        if on_branch.code != 0 || !none(&on_branch.stdout) {
+            return Ok(false);
+        }
+        if !self.is_worktree(dir).await {
+            return Ok(true);
+        }
+        let known = self.raw(dir, &["diff", "--quiet", base_sha]).await.code;
+        Ok(known <= 1 && self.diff_size(dir, base_sha).await.0 == 0)
+    }
+
     /// Puts everything in a variant's worktree on its branch, uncommitted files too, so that the
     /// directory can go. False when some of it can't be: a repository inside it, commits of a
     /// submodule that are not pushed, or a HEAD that left the branch behind.

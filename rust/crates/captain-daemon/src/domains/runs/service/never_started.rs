@@ -5,6 +5,7 @@
 use captain_core::{AskKind, Run, RunRole, RunState, Task};
 
 use super::quiet_resume::Later;
+use super::resume_again::Again;
 use super::{InterruptedRun, RESUME_NOTE_LOSSY, RecoveryReport, Runs, task_brief};
 use crate::run_control::{Resume, StartRunRequest};
 
@@ -60,7 +61,7 @@ impl Runs {
                 report.resumed.push(next.id);
                 later.push(Later {
                     prepared,
-                    brief,
+                    again: Again::new(brief, RESUME_NOTE_LOSSY.to_owned()),
                     was: "waiting to start",
                 });
             }

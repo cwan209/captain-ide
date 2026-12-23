@@ -60,6 +60,8 @@ pub struct Scene {
     pub at: Option<Rect>,
     pub area: (f32, f32),
     pub flow: Flow,
+    /// The app's text size, 1 when normal: how large a card is that has all the room it needs.
+    pub text: f32,
 }
 
 impl Camera {
@@ -83,9 +85,10 @@ impl Camera {
 
     fn unheld(&self, s: &Scene) -> View {
         let eye = s.at.unwrap_or(s.all);
-        let most = if s.at.is_some() { CLOSE } else { 1. };
+        let most = s.text * if s.at.is_some() { CLOSE } else { 1. };
         let room = ((s.area.0 - SIDES) / eye.w.max(1.)).min((s.area.1 - BARS) / eye.h.max(1.));
-        let scale = (room.clamp(SMALLEST, most) * self.zoom).clamp(MIN_SCALE, MAX_SCALE);
+        let fits = room.clamp(SMALLEST * s.text, most);
+        let scale = (fits * self.zoom).clamp(MIN_SCALE, MAX_SCALE);
         let middle = eye.middle();
         let mut x = s.area.0 / 2. - middle.0 * scale;
         let mut y = s.area.1 / 2. - middle.1 * scale;
@@ -181,6 +184,7 @@ mod tests {
             at: None,
             area: (1000., 700.),
             flow: Flow::Across,
+            text: 1.,
         }
     }
 
@@ -210,6 +214,21 @@ mod tests {
         assert!(close(v.scale, CLOSE));
         let r = v.on_screen(s.at.unwrap());
         assert!(close(r.middle().0, 500.) && close(r.middle().1, 350.));
+    }
+
+    #[test]
+    fn larger_text_draws_a_small_tree_larger_and_keeps_a_big_one_readable() {
+        let scale = |w: f32, text: f32| {
+            let s = Scene {
+                text,
+                ..scene(w, 300.)
+            };
+            Camera::default().view(&s).scale
+        };
+        assert!(close(scale(400., 1.4), 1.4) && close(scale(400., 0.8), 0.8));
+        // As large as the room allows, but not below what can be read.
+        assert!(close(scale(960., 1.4), 1.));
+        assert!(close(scale(4000., 1.4), SMALLEST * 1.4));
     }
 
     #[test]

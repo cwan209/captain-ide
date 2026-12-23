@@ -1,7 +1,7 @@
 //! Opens what a click on text means (`ui::paths`): an address in the browser, a file in the
 //! person's editor (`captain_client::editor`), at its line and in its project's window.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use captain_client::editor::{self, Target as Code};
@@ -75,17 +75,16 @@ pub fn open(target: Target, roots: Vec<PathBuf>, cx: &App) -> Task<Option<(Strin
     })
 }
 
-/// Opens what a task made. The path came from an agent, so it never goes to the system's default
-/// app, which would run a script: a file opens in the editor, a folder in Finder.
+/// Opens what a task made. The path came from an agent, so only pages, PDFs and pictures go to the
+/// app the system shows them with ([`shown_by_system`]); the default app of anything else may run it,
+/// so it opens in the editor. A folder opens in Finder.
 pub fn open_made(made: &Made, cx: &mut App) -> Task<Option<(String, Tone)>> {
-    let (name, root) = (made.path.clone(), root_of(made, cx));
-    cx.spawn(async move |cx| match root.await {
-        Ok(root) => cx.update(|cx| open_in(&name, root, cx)).await,
-        Err(e) => Some((
-            tf!("打不开 {name}：{e}", "Can't open {name}: {e}"),
-            Tone::NeedsYou,
-        )),
-    })
+    at_place(made, open_in, cx)
+}
+
+/// Shows what a task made in Finder.
+pub fn reveal_made(made: &Made, cx: &mut App) -> Task<Option<(String, Tone)>> {
+    at_place(made, reveal_in, cx)
 }
 
 /// The file or folder a task made, for reading it here; none when it is gone.
@@ -102,6 +101,20 @@ pub fn find_made(made: &Made, cx: &mut App) -> Task<Result<Option<PathBuf>, Stri
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let roots: Vec<PathBuf> = root.into_iter().collect();
         Ok(resolve(&refs(&name), &roots, home.as_deref()).map(|f| f.file))
+    })
+}
+
+/// What to do with a name, once the folder it starts in is known.
+type InPlace = fn(&str, Option<PathBuf>, &App) -> Task<Option<(String, Tone)>>;
+
+fn at_place(made: &Made, act: InPlace, cx: &mut App) -> Task<Option<(String, Tone)>> {
+    let (name, root) = (made.path.clone(), root_of(made, cx));
+    cx.spawn(async move |cx| match root.await {
+        Ok(root) => cx.update(|cx| act(&name, root, cx)).await,
+        Err(e) => Some((
+            tf!("打不开 {name}：{e}", "Can't open {name}: {e}"),
+            Tone::NeedsYou,
+        )),
     })
 }
 
@@ -124,10 +137,36 @@ fn root_of(made: &Made, cx: &mut App) -> Task<Result<Option<PathBuf>, String>> {
     })
 }
 
+/// A page, a PDF or a picture: the browser or Preview shows it and runs nothing on this machine. The
+/// real file decides, not the name of a link to it.
+fn shown_by_system(file: &Path) -> Option<PathBuf> {
+    let real = file.canonicalize().ok()?;
+    let kind = real.extension()?.to_string_lossy().to_ascii_lowercase();
+    let shown = matches!(
+        kind.as_str(),
+        "html" | "htm" | "pdf" | "png" | "jpg" | "jpeg" | "gif" | "webp"
+    );
+    (shown && real.is_file()).then_some(real)
+}
+
+fn reveal_in(name: &str, root: Option<PathBuf>, cx: &App) -> Task<Option<(String, Tone)>> {
+    let full = root.map_or_else(|| name.into(), |r| r.join(name));
+    if !full.exists() {
+        let said = tf!("找不到文件 {name}", "No such file: {name}");
+        return Task::ready(Some((said, Tone::NeedsYou)));
+    }
+    cx.reveal_path(&full);
+    Task::ready(None)
+}
+
 fn open_in(name: &str, root: Option<PathBuf>, cx: &App) -> Task<Option<(String, Tone)>> {
     let full = root.as_ref().map_or_else(|| name.into(), |r| r.join(name));
     if full.is_dir() {
         cx.reveal_path(&full);
+        return Task::ready(None);
+    }
+    if let Some(page) = shown_by_system(&full) {
+        cx.open_with_system(&page);
         return Task::ready(None);
     }
     open(Target::File(refs(name)), root.into_iter().collect(), cx)

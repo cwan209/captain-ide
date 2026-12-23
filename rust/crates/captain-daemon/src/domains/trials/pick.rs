@@ -106,8 +106,8 @@ pub async fn apply(
 /// and they hold disk. What is uncommitted there goes onto the variant's branch first, which stays
 /// 7 days; a refused pick used to have deleted it already (exploratory P21, 12/22: 946 lines). A
 /// directory whose work a commit cannot hold stays.
-pub async fn clear_others(wt: &Worktrees, trial: &TrialPlace, variant: i64) {
-    for v in trial.variants.iter().filter(|v| v.variant != variant) {
+pub async fn clear_others(wt: &Worktrees, trial: &TrialPlace, picked: Option<i64>) {
+    for v in trial.variants.iter().filter(|v| Some(v.variant) != picked) {
         let p = Path::new(&v.worktree_path);
         if !wt.is_worktree(p).await {
             continue;

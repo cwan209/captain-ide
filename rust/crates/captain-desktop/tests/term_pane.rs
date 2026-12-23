@@ -14,6 +14,7 @@ use gpui_kit::{
     AppContext as _, Context, Entity, InputEvent as _, Modifiers, ModifiersChangedEvent,
     MouseButton, TestAppContext, WindowHandle,
     base::Root,
+    component::Theme,
     point, px, size,
     test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _},
 };
@@ -522,4 +523,27 @@ fn a_pane_that_could_not_connect_connects_again(cx: &mut TestAppContext) {
     assert_eq!(down, (true, Some("down".into())));
     let back = try_with(Box::new(|_, _| Ok(Source::fed())), cx);
     assert_eq!(back, (false, None));
+}
+
+/// Larger text (⌘+) fits fewer cells in the same pane, and the program is told.
+#[gpui_kit::test]
+fn a_larger_text_size_fits_fewer_cells(cx: &mut TestAppContext) {
+    let (win, pane) = open(cx, "hello\n");
+    let grid = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.update_window(win.into(), |_, w, cx| {
+            w.render_frame(cx);
+            pane.read(cx).shared.borrow().screen.size()
+        })
+        .unwrap()
+    };
+    let normal = grid(cx);
+    cx.update(|cx| Theme::update(cx, |t| t.font_size = px(20.)));
+    let larger = grid(cx);
+    assert!(
+        larger.0 < normal.0 && larger.1 < normal.1,
+        "{normal:?} → {larger:?}"
+    );
+    cx.update(|cx| Theme::update(cx, |t| t.font_size = px(16.)));
+    assert_eq!(grid(cx), normal);
 }

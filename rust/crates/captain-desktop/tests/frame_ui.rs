@@ -9,6 +9,7 @@ use std::rc::Rc;
 use captain_desktop::app::nav::KEYS;
 use captain_desktop::app::routes::{Route, TaskTab};
 use captain_desktop::ui::menu::{Menu, MenuExt as _};
+use gpui_kit::component::Theme;
 use gpui_kit::prelude::*;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{Context, TestAppContext, TestSupportExt as _, Window, base::Root, div, px, size};
@@ -296,4 +297,22 @@ fn a_double_click_on_a_button_of_the_bar_does_not_zoom_the_window(cx: &mut TestA
     app.window(cx, |w, cx| w.double_click("home", cx));
     assert_eq!(app.route(cx), Route::Home);
     app.window(cx, |w, cx| w.double_click("report-problem", cx));
+}
+
+/// At a larger text size the title bar holds its buttons: they hung out below it.
+#[gpui_kit::test]
+fn the_title_bar_grows_with_the_text(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    for rem in [13., 16., 22.] {
+        cx.update(|cx| Theme::update(cx, |t| t.font_size = px(rem)));
+        cx.run_until_parked();
+        app.window(cx, |w, _| {
+            let (button, below) = (w.find("needs-you").bounds(), w.find("sidebar").bounds());
+            assert!(button.top() >= px(0.), "{rem}: {button:?}");
+            assert!(
+                button.bottom() <= below.top(),
+                "{rem}: {button:?} {below:?}"
+            );
+        });
+    }
 }

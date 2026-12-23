@@ -53,31 +53,7 @@ fn groups_in_order_and_leaves_out_empty_ones() {
 }
 
 #[test]
-fn pr_status_reads_in_words_and_only_stuck_is_red() {
-    let look = |status: Value| json!({"found": true, "key": "o/r#7", "status": status});
-    let ok = look(json!({"state": "OPEN", "draft": false, "checks": "SUCCESS",
-        "review": "APPROVED", "mergeable": "MERGEABLE", "headSha": "abc"}));
-    assert_eq!(
-        pr_line(&ok),
-        Some(("等 review · CI 过了 · 已批准".into(), Tone::Muted))
-    );
-    let bad = look(json!({"state": "OPEN", "draft": true, "checks": "FAILURE",
-        "review": null, "mergeable": "CONFLICTING", "headSha": "abc"}));
-    assert_eq!(
-        pr_line(&bad),
-        Some(("草稿 · CI 没过 · 有合并冲突".into(), Tone::NeedsYou))
-    );
-    let merged = look(json!({"state": "MERGED", "draft": false, "checks": null,
-        "review": null, "mergeable": "UNKNOWN", "headSha": "abc"}));
-    assert_eq!(pr_line(&merged), Some(("已合并".into(), Tone::Success)));
-    let (untracked, tone) = pr_line(&json!({"found": false, "status": null})).expect("line");
-    assert!(untracked.contains("刷新状态"), "{untracked}");
-    assert_eq!(tone, Tone::Muted);
-    assert_eq!(pr_line(&json!("garbage")), None);
-    assert_eq!(
-        pr_fetch("https://x/pull/1").params,
-        json!({"pr": "https://x/pull/1"})
-    );
+fn asks_for_the_whole_trees_artifacts() {
     assert_eq!(fetches("t_1")[0].1, json!({"rootId": "t_1"}));
 }
 

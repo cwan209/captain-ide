@@ -93,8 +93,8 @@ pub(super) fn standing(b: &str) -> Option<Said> {
         return some(
             t!("代码没跟着移过来", "Work did not move along"),
             tf!(
-                "「{title}」移到了已经完成的「{to}」下面。它显示已完成，但「{to}」交付的代码里没有它的部分。\n如果它原来所在的任务已经合入了它的代码，会随那个任务一起交付；否则要你手动合并分支 {branch}。",
-                "“{title}” was moved under “{to}”, which was already finished. It shows as done, but what “{to}” delivered does not have its code.\nIf the task it came from has merged that code, it goes out with that task; otherwise merge the branch {branch} by hand."
+                "「{title}」移到了已经完成的「{to}」下面。它显示已完成，但「{to}」交付的代码里没有它的部分。\n如果它原来所在的任务已经合入了它的代码，会随那个任务一起交付；否则要你手动合并分支 `{branch}`。",
+                "“{title}” was moved under “{to}”, which was already finished. It shows as done, but what “{to}” delivered does not have its code.\nIf the task it came from has merged that code, it goes out with that task; otherwise merge the branch `{branch}` by hand."
             ),
             Next::OpenTask,
         );

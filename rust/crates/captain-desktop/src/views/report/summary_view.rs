@@ -4,12 +4,13 @@ use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Entity, FontWeight, IntoElement, SharedString, TestSupportExt as _, div, px,
+    rems,
 };
 
 use super::ledger::{figures, takeaway};
 use super::model::Report;
 use super::page::ReportTab;
-use super::summary::HintRow;
+use super::summary::{Go, HintRow};
 use crate::t;
 use crate::ui::parts::secondary;
 use crate::ui::tone::Tone;
@@ -27,8 +28,8 @@ pub fn head(r: &Report, cx: &App) -> Option<impl IntoElement> {
             .gap_1()
             .child(
                 div()
-                    .text_size(px(22.0))
-                    .line_height(px(30.0))
+                    .text_size(rems(1.375))
+                    .line_height(rems(1.875))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(line),
             )
@@ -50,7 +51,7 @@ pub fn tiles(r: &Report, cx: &App) -> impl IntoElement {
         .children(figures(r).into_iter().map(|(name, value)| {
             v_flex()
                 .flex_1()
-                .min_w(px(130.0))
+                .min_w(rems(8.125))
                 .px_4()
                 .py_3()
                 .bg(Tone::Background.hsla(cx))
@@ -58,13 +59,25 @@ pub fn tiles(r: &Report, cx: &App) -> impl IntoElement {
                 .child(
                     div()
                         .text_xl()
+                        .whitespace_nowrap()
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(value),
                 )
         }))
 }
 
-fn hint(i: usize, h: &HintRow, cx: &App) -> AnyElement {
+fn hint(i: usize, h: &HintRow, tab: &Entity<ReportTab>, cx: &App) -> AnyElement {
+    let button = h.go.clone().map(|go| {
+        let tab = tab.clone();
+        let label = match go {
+            Go::Run(_) => t!("看那一行", "Show it"),
+            Go::Costs => t!("看明细", "Show details"),
+        };
+        secondary(SharedString::from(format!("hint-go-{i}")), label, cx)
+            .small()
+            .flex_none()
+            .on_click(move |_, window, cx| tab.update(cx, |t, cx| t.go(&go, window, cx)))
+    });
     h_flex()
         .id(SharedString::from(format!("hint-{i}")))
         .test_support()
@@ -103,6 +116,7 @@ fn hint(i: usize, h: &HintRow, cx: &App) -> AnyElement {
                         ),
                 ),
         )
+        .children(button)
         .into_any_element()
 }
 
@@ -134,7 +148,7 @@ pub fn hints(
                 rows.iter()
                     .take(shown)
                     .enumerate()
-                    .map(|(i, h)| hint(i, h, cx)),
+                    .map(|(i, h)| hint(i, h, tab, cx)),
             )
             .children(more)
     })
