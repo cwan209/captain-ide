@@ -117,6 +117,42 @@ async fn a_leader_that_asks_on_cards_or_settles_leaves_nothing_to_file() {
     assert_eq!(sent(&h).len(), 2);
 }
 
+/// Its closing report was a red card until the check passed, 20 s later (real Claude, 12/23, twice).
+#[tokio::test]
+async fn a_leader_at_work_is_asked_whether_it_was_a_question() {
+    let h = Harness::new(true).await;
+    let root = h
+        .ok(
+            "task.create",
+            json!({"title": "Shop", "brief": "b", "acceptance": "a", "phase": "approved"}),
+        )
+        .await["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let run = run_of(&h.agent(RunRole::Leader, Some(&root)));
+    let net = &h.domains.leader_questions;
+    let report = "All three parts are in. Please confirm the look when you have a moment.";
+    net.on_turn_ended(&run, report).await.unwrap();
+    assert!(questions(&h, &root).await.is_empty());
+    let told = sent(&h);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("only a report") && !told[0].contains("plan"));
+    net.on_turn_ended(&run, "settled").await.unwrap();
+    assert!(questions(&h, &root).await.is_empty());
+    // One that says nothing to the point still reaches the person.
+    net.on_turn_ended(&run, "Which currency?").await.unwrap();
+    net.on_turn_ended(&run, "I am waiting.").await.unwrap();
+    let filed = questions(&h, &root).await;
+    assert_eq!(filed.len(), 1);
+    assert!(
+        filed[0]["body"]
+            .as_str()
+            .unwrap()
+            .contains("Which currency?")
+    );
+}
+
 #[tokio::test]
 async fn a_question_closed_unanswered_is_the_leaders_to_settle() {
     let h = Harness::new(true).await;

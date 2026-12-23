@@ -168,3 +168,45 @@ fn global_hooks_and_a_broken_claude_json_warn() {
 fn a_real_pty_opens_here() {
     assert_eq!(real_pty(), Ok(()));
 }
+
+#[test]
+fn git_without_a_name_or_with_a_broken_config_says_so() {
+    let env = Env::from_pairs([("HOME", "/h")]);
+    let said = |exec: &dyn Fn(&str, &[&str], Duration) -> ExecResult| {
+        let d = Deps {
+            env: &env,
+            macos: true,
+            exe: "/x/capi".into(),
+            exec,
+            probe: &|| false,
+            status: &|| unreachable!(),
+            backups: &|| unreachable!(),
+            connectors: &|| unreachable!(),
+            repos: &|| unreachable!(),
+            pty: &|| Ok(()),
+            now_ms: 0,
+        };
+        git_check(Some(&PathBuf::from("/bin/git")), &d)
+    };
+    let fails = |stderr: &str| ExecResult {
+        code: 128,
+        stdout: String::new(),
+        stderr: stderr.into(),
+    };
+    let c = said(&|p, a, t| match a[0] {
+        "var" => fails("fatal: no email was given"),
+        _ => exec_ok(p, a, t),
+    });
+    assert_eq!(c.status, CheckStatus::Warn);
+    assert!(c.fix.unwrap().contains("user.email"));
+    let c = said(&|_, _, _| fails("fatal: bad config line 1 in file /h/.gitconfig"));
+    assert_eq!(c.status, CheckStatus::Fail);
+    assert!(c.fix.unwrap().starts_with("correct that"));
+    let c = said(&|p, a, t| match a[0] {
+        "var" => fails("fatal: bad boolean config value 'maybe' for 'core.autocrlf'"),
+        _ => exec_ok(p, a, t),
+    });
+    assert!(c.summary.contains("maybe"), "{}", c.summary);
+    let c = said(&|_, _, _| fails("xcrun: error: invalid active developer path"));
+    assert_eq!(c.fix.as_deref(), Some("xcode-select --install"));
+}

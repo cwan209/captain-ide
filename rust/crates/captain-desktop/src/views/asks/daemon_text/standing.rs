@@ -1,6 +1,8 @@
 //! Tasks that stand still, and what Captain could not do on its own: check a task, collect the
 //! subtasks' work, start an agent, use a connector.
 
+use super::checkout::half_merged;
+use super::start::cause;
 use super::work::bullets;
 use super::{Next, Said, between, reason, some};
 use crate::{t, tf};
@@ -53,9 +55,14 @@ pub(super) fn standing(b: &str) -> Option<Said> {
         return still(rest);
     }
     if b.starts_with(COLLECT) {
-        let why = reason(between(b, "\" into its branch: ", AGAIN)?);
+        let why = between(b, "\" into its branch: ", AGAIN)?;
+        let label = t!("子任务没合进来", "Subtasks not merged");
+        if let Some(text) = half_merged(why) {
+            return some(label, text, Next::Verify);
+        }
+        let why = reason(why);
         return some(
-            t!("子任务没合进来", "Subtasks not merged"),
+            label,
             tf!(
                 "子任务做完了，但代码没能合到这个任务里：{why}。之后开始的子任务会缺这些代码。\n解决后点「重新验收」，Captain 会先合并再验收。",
                 "Subtasks are done, but their code could not be merged into this task: {why}. Subtasks that start now lack it.\nOnce that is settled, click “Verify again”: Captain merges first, then checks."
@@ -255,10 +262,11 @@ fn still(rest: &str) -> Option<Said> {
 
 /// The person let the agent go on, and it could not.
 fn not_resumed(why: &str) -> Option<String> {
-    let why = reason(between(why, NOT_RESUMED, LET_IT)?);
+    let (why, how) = cause(between(why, NOT_RESUMED, LET_IT)?);
+    let how = how.map_or_else(String::new, |h| format!("{h}\n"));
     Some(tf!(
-        "刚才没能让 agent 接着做：{why}。\n解决后再点「接着做」。",
-        "The agent could not go on: {why}.\nOnce that is settled, click “Go on” again."
+        "刚才没能让 agent 接着做：{why}。\n{how}解决后再点「接着做」。",
+        "The agent could not go on: {why}.\n{how}Once that is settled, click “Go on” again."
     ))
 }
 

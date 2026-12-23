@@ -16,6 +16,29 @@ const AT_ANOTHER: &str = " asks for: ";
 const ON_PURPOSE: &str = ". If that is not on purpose";
 const BRING_BACK: &str = "bring them back with `";
 
+/// A merge or rebase somebody left unfinished: the files with conflicts, as a list, and the command
+/// that gives it up.
+fn unfinished(why: &str) -> Option<(Option<String>, &str)> {
+    let state = why.split_once(MIDDLE)?.1;
+    let abort = between(state, GIVE_UP, "`")?;
+    let files = between(state, WITH, SOLVE).filter(|_| state.contains(WITH));
+    Some((files.map(bullets), abort))
+}
+
+/// The same in a task's own folder, which Captain merges the subtasks into. The daemon's English,
+/// with its commands, stood in the middle of a Chinese card (exploratory test 12/23).
+pub(super) fn half_merged(why: &str) -> Option<String> {
+    let (files, abort) = unfinished(why)?;
+    let place = why.split_once(MIDDLE)?.0;
+    let files = files.map_or_else(String::new, |f| {
+        tf!("有冲突的文件：\n{f}\n", "Files with conflicts:\n{f}\n")
+    });
+    Some(tf!(
+        "子任务做完了，但没能合到这个任务里：它的文件夹里有一次 merge 或 rebase 还没结束。\n文件夹：{place}\n{files}先把它做完，不要把冲突标记提交进去。不想要了就运行 `{abort}`，但已经解决的部分也会丢掉。\n然后点「重新验收」，Captain 会先合并再验收。",
+        "Subtasks are done, but not merged into this task: a merge or rebase in its folder is not finished.\nFolder: {place}\n{files}Finish it, without committing conflict markers. Or give it up with `{abort}`, which also drops what is solved so far.\nThen click “Verify again”: Captain merges first, then checks."
+    ))
+}
+
 /// `warn`: files the merge would replace, for every such card.
 pub(super) fn checkout(why: &str, warn: &str) -> Option<String> {
     let by_hand = why
@@ -29,25 +52,22 @@ pub(super) fn checkout(why: &str, warn: &str) -> Option<String> {
             "The work is done, but the repository still has conflicts to solve, so it is not merged:\n{files}\nSolve them, without committing markers like <<<<<<<, then commit or stash the result.{warn} Then click “Try again”, or run:{by_hand}"
         ));
     }
-    if let Some((_, state)) = why.split_once(MIDDLE) {
-        let abort = between(state, GIVE_UP, "`")?;
-        let files = between(state, WITH, SOLVE)
-            .filter(|_| state.contains(WITH))
-            .map_or_else(String::new, |f| {
-                let files = bullets(f);
-                tf!(
-                    "，有冲突的文件：\n{files}\n",
-                    " with conflicts in:\n{files}\n"
-                )
-            });
+    if why.contains(MIDDLE) {
+        let (files, abort) = unfinished(why)?;
+        let files = files.map_or_else(String::new, |files| {
+            tf!(
+                "，有冲突的文件：\n{files}\n",
+                " with conflicts in:\n{files}\n"
+            )
+        });
         let end = if files.is_empty() {
             t!("。", ". ")
         } else {
             ""
         };
         return Some(tf!(
-            "任务做完了，但仓库里有一次 merge 或 rebase 还没结束，所以没有合并{files}{end}先把它做完，不要把冲突标记提交进去；不想要了就运行 `{abort}`。{warn}然后点「再试一次」，或者自己运行：{by_hand}",
-            "The work is done, but it is not merged: a merge or rebase in the repository is not finished{files}{end}Finish it, without committing conflict markers, or give it up with `{abort}`.{warn} Then click “Try again”, or run:{by_hand}"
+            "任务做完了，但仓库里有一次 merge 或 rebase 还没结束，所以没有合并{files}{end}先把它做完，不要把冲突标记提交进去；不想要了就运行 `{abort}`，但已经解决的部分也会丢掉。{warn}然后点「再试一次」，或者自己运行：{by_hand}",
+            "The work is done, but it is not merged: a merge or rebase in the repository is not finished{files}{end}Finish it, without committing conflict markers, or give it up with `{abort}`, which also drops what is solved so far.{warn} Then click “Try again”, or run:{by_hand}"
         ));
     }
     if why.contains(LINKS) {

@@ -501,6 +501,8 @@ async fn a_leader_ending_on_a_question_files_it_for_the_person() {
     lq.on_turn_ended(&leader, "Plan ready.\n\nShould I split the API?")
         .await
         .unwrap();
+    assert!(open_asks(&h, &root).is_empty(), "the leader is told first");
+    lq.on_turn_ended(&leader, "I am waiting.").await.unwrap();
     let asks = open_asks(&h, &root);
     assert_eq!(asks.len(), 1);
     assert_eq!(asks[0].author, format!("run:{leader}"));

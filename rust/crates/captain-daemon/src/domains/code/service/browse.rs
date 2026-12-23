@@ -243,8 +243,11 @@ impl Code {
             items.push(SearchItem {
                 path: path.to_owned(),
                 line: n,
-                text: crate::domains::text::utf16_prefix(&rest.join("\0"), SEARCH_TEXT_MAX)
-                    .to_owned(),
+                text: crate::domains::text::utf16_prefix(
+                    rest.join("\0").trim_end_matches('\r'),
+                    SEARCH_TEXT_MAX,
+                )
+                .to_owned(),
             });
         }
         Ok(SearchOut {
@@ -305,7 +308,11 @@ impl Code {
                     items.push(SearchItem {
                         path: f.clone(),
                         line: i as u64 + 1,
-                        text: crate::domains::text::utf16_prefix(line, SEARCH_TEXT_MAX).to_owned(),
+                        text: crate::domains::text::utf16_prefix(
+                            line.trim_end_matches('\r'),
+                            SEARCH_TEXT_MAX,
+                        )
+                        .to_owned(),
                     });
                 }
             }

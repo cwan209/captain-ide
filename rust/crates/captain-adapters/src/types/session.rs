@@ -101,3 +101,7 @@ pub struct ClosingReply {
     /// ISO-8601 UTC.
     pub at: String,
 }
+
+/// Begins what the daemon says to a leader whose turn ended on a question nobody will read. The
+/// reply to it ("settled", or that a card is made) is not the result: the words before it are.
+pub const QUESTIONS_NOT_ASKED: &str = "[questions not asked]";

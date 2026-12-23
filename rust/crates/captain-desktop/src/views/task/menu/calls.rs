@@ -345,8 +345,18 @@ fn resume(d: &Data, n: &Node) -> Vec<Call> {
         json!({"id": n.id, "expectVersion": n.version, "patch": {"intent": "todo"}}),
         "",
     );
+    let leaf = d.children(&n.id).next().is_none();
+    // Its agent set it blocked and waits: the pause that stops agents was not this one. The task
+    // was "todo" again, the notice said that it goes on, and the agent sat there (exploratory
+    // TQ46, 12/23).
+    let waits = live_run(d, n).filter(|r| leaf && r.role == "worker" && r.state == "idle");
+    if let Some(run) = waits {
+        let text = t!("继续做这个任务。", "Go on with this task.");
+        let tell = Call::new("run.send", json!({"id": run.id, "text": text}), ok);
+        return vec![open, tell];
+    }
     let worked = n.current_run_id.is_some() && live_run(d, n).is_none();
-    if !worked || d.children(&n.id).next().is_some() {
+    if !worked || !leaf {
         return vec![Call { ok, ..open }];
     }
     let start = Call::new("run.start", start_params(d, n), ok);

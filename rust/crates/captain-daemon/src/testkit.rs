@@ -207,6 +207,12 @@ impl crate::run_control::RunControl for FakeRuns {
         let role = req.role;
         let task = req.task_id.clone();
         self.push(RunCall::Start(req));
+        if let Some(Err(taken)) = task
+            .as_deref()
+            .map(|t| self.store.query(|c| c.check_role_free(t, role, false)))
+        {
+            return Box::pin(async { Err(taken) });
+        }
         let mut run = live_run(&self.store, task.as_deref(), role);
         if self.die_at_once.load(std::sync::atomic::Ordering::Relaxed) {
             let p = captain_core::domains::runs::TransitionParams {
