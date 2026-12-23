@@ -268,6 +268,18 @@ impl ReportTab {
     }
 }
 
+/// A run that has not ended is not always at work (Mac mini 12/23: agents that waited for an answer
+/// or were done and waited for the verdict had the same moving mark as the busy one).
+fn live_status(state: &str, asked: bool) -> Status {
+    match state {
+        _ if asked => Status::NeedsYou,
+        "waiting_permission" => Status::NeedsYou,
+        "idle" | "queued" => Status::Idle,
+        "errored" | "stuck" => Status::Failed,
+        _ => Status::Running,
+    }
+}
+
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -275,18 +287,19 @@ fn now_ms() -> i64 {
 }
 
 impl ReportTab {
-    /// The state of the row's task; nothing for a run that is over while its task goes on.
+    /// What a live run is doing; else the state of the row's task, and nothing for a run that is
+    /// over while its task goes on.
     fn mark(&self, r: &Report, item: &Item, cx: &App) -> Option<StatusMark> {
         let run = r.runs.get(item.run?)?;
+        let data = self.store.read(cx).data();
+        let task = run.task_id.as_deref().and_then(|id| data.node(id));
+        let task = task.map(|n| Status::of(data, n));
         let status = if item.live {
-            Status::Running
+            // The verifier never asks: its task's open card is another run's.
+            let asked = task == Some(Status::NeedsYou) && run.role != "verifier";
+            live_status(&run.state, asked)
         } else {
-            let data = self.store.read(cx).data();
-            let s = Status::of(data, data.node(run.task_id.as_deref()?)?);
-            if matches!(s, Status::Running | Status::Idle | Status::Verifying) {
-                return None;
-            }
-            s
+            task.filter(|s| !matches!(s, Status::Running | Status::Idle | Status::Verifying))?
         };
         let id = gpui_kit::SharedString::from(format!("report-mark-{}", run.run_id));
         Some(StatusMark::new(id, status))
@@ -489,5 +502,20 @@ impl Render for ReportTab {
                     .child(list),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Status, live_status};
+
+    #[test]
+    fn only_a_run_at_work_moves() {
+        assert_eq!(live_status("working", false), Status::Running);
+        assert_eq!(live_status("working", true), Status::NeedsYou);
+        assert_eq!(live_status("waiting_permission", false), Status::NeedsYou);
+        // Done, waiting for the verdict or for its subtasks.
+        assert_eq!(live_status("idle", false), Status::Idle);
+        assert_eq!(live_status("stuck", false), Status::Failed);
     }
 }

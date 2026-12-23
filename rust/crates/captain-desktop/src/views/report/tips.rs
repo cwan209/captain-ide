@@ -16,14 +16,15 @@ fn stretch(s: &Segment, b: &Bar) -> String {
     {
         label = format!("{tool} {label}");
     }
-    let mut out = format!("{}  {}", began(&s.start), kind_phrase(kind));
+    // The label goes last but one: a long one is cut off with all that follows it.
+    let mut out = format!("{}  {} {}", began(&s.start), kind_phrase(kind), dur(s.ms));
+    if b.failed {
+        out.push_str(t!("，失败了", ", failed"));
+    }
     if !label.trim().is_empty() {
         out.push_str(&tf!("：{}", ": {}", label.trim()));
     }
-    let mut facts = vec![dur(s.ms)];
-    if b.failed {
-        facts.push(t!("失败了", "failed").into());
-    }
+    let mut facts = Vec::new();
     if let Some(n) = s.merged {
         facts.push(tf!("并了 {n} 段", "{n} stretches merged"));
     }
@@ -34,9 +35,8 @@ fn stretch(s: &Segment, b: &Bar) -> String {
         // A stretch's cost is the run's cost shared by tokens: always an estimate.
         facts.push(money(c, true));
     }
-    out.push_str(" · ");
-    out.push_str(&facts.join(" · "));
-    out
+    facts.insert(0, out);
+    facts.join(" · ")
 }
 
 /// What the bar under the pointer is, on one line.
