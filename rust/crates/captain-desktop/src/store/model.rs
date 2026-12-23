@@ -434,7 +434,8 @@ impl Data {
 
     /// A review of a plan that is still being checked or changed. Home asked for an approval that
     /// the Plan page said was not needed yet (Mac mini 12/22); the card comes once it is.
-    fn plan_not_ready(&self, a: &Ask) -> bool {
+    #[must_use]
+    pub fn plan_not_ready(&self, a: &Ask) -> bool {
         a.kind == "plan_review"
             && a.task_id.as_deref().is_some_and(|t| {
                 let root = self.root_of(t);

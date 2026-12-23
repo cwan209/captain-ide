@@ -1,0 +1,42 @@
+//! System notifications: what they say, where a click goes, and when they are taken back.
+#![cfg(any(target_os = "macos", captain_desktop_linux))]
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+mod support;
+
+use captain_desktop::app::notify;
+use captain_desktop::app::routes::Route;
+use captain_desktop::store::model::Ask;
+use gpui_kit::{SystemNotificationResponse, TestAppContext};
+
+/// A click only brought the app to the front, on whatever page was open.
+#[gpui_kit::test]
+fn a_click_on_a_notification_opens_its_task(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_app_identity("test", "Captain"));
+    let app = support::open(cx, support::sample());
+    cx.update(notify::start);
+    let mut quiet = support::sample();
+    quiet.loose_asks.clear();
+    app.set_data(cx, quiet.clone());
+    let mut asked = quiet.clone();
+    asked.loose_asks.push(Ask {
+        id: "a_new".into(),
+        task_id: Some("t_a".into()),
+        kind: "question".into(),
+        body: "用哪个库？".into(),
+        ..Ask::default()
+    });
+    app.set_data(cx, asked);
+    let shown = cx.shown_system_notifications();
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(shown[0].body.contains("用哪个库？"), "{shown:?}");
+    cx.simulate_system_notification_response(SystemNotificationResponse {
+        tag: shown[0].tag.clone(),
+        action_id: None,
+    });
+    cx.run_until_parked();
+    assert_eq!(app.route(cx), Route::task("t_a"));
+    // Answered: nothing left to say.
+    app.set_data(cx, quiet);
+    assert_eq!(cx.dismissed_system_notifications(), ["ask-a_new"]);
+}
