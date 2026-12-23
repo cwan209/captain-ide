@@ -1,8 +1,8 @@
 // Checks our own pull requests on the Mac mini without anyone starting it (Luke 12/22): a LaunchAgent
-// (watch.plist) starts this every 5 minutes. It looks, again after each check, for open PRs whose `mac-mini` status still
-// waits and whose Linux checks are green, and hands them to check.ts, several at once, one check at a
-// time. It writes nothing but what check.ts does: the commit status. It never merges, pushes or
-// publishes.
+// (watch.plist) starts this every 5 minutes. It looks, and again after each check, for open PRs whose
+// `mac-mini` status still waits and whose Linux checks are green, and hands them to check.ts, several
+// at once, one check at a time. It writes nothing but what check.ts does: the commit status. It never
+// merges, pushes or publishes.
 //
 //   node scripts/mac/watch.ts [--dry-run]     # --dry-run only says which PRs it would check
 //
