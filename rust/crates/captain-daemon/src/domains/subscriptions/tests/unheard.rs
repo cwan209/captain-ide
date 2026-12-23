@@ -13,12 +13,14 @@ async fn failed(h: &H, task: &Task, sha: &str) {
     let head = format!("captain/{}", task.id);
     let summary = format!("CI failed on {sha}");
     let key = format!("ci_failed@{sha}");
+    // The worker is told a moment later, all news at once. On a busy machine that moment was over
+    // before it had ended here: it heard, and rightly no card came.
+    tokio::time::pause();
     let said = change("pr.ci_failed", &key, &summary, json!({"headRef": head}));
     h.observe(
         &[("acme/app#12", json!({"state": "OPEN", "comments": []}))],
         &[("acme/app#12", said)],
     );
-    // Its worker is told a moment later, all news at once.
     settle().await;
     set_intent(&h.store, &task.id, TaskIntent::Done);
     let p = captain_core::domains::runs::TransitionParams {
@@ -31,6 +33,7 @@ async fn failed(h: &H, task: &Task, sha: &str) {
     h.store
         .command_as("system", |c, ctx| c.run_transition(ctx, &p))
         .unwrap();
+    tokio::time::resume();
     for _ in 0..20 {
         tokio::time::sleep(Duration::from_millis(50)).await;
         wait().await;
