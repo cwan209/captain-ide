@@ -89,8 +89,12 @@ pub fn in_text(m: &str) -> Option<String> {
     with_place(m).or_else(|| git_says(m).map(own))
 }
 
+const NO_REPO: &str = " has no repository to run in: ";
+
 /// Refusals about a folder keep its path: which folder is the whole point.
 fn with_place(m: &str) -> Option<String> {
+    // The task it is about, with its id, comes before the folder.
+    let m = m.split_once(NO_REPO).map_or(m, |(_, why)| why);
     let before = |end: &str| m.split_once(end).map(|(p, _)| p);
     if let Some((_, p)) = before(" is not there").and_then(|m| m.split_once("the folder ")) {
         return Some(tf!(
