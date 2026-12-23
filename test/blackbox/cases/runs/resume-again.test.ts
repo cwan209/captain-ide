@@ -1,0 +1,115 @@
+// 12/23: after a restart Claude ended soon after its session was resumed, and at that first early end
+// each agent was started over without its conversation, whatever the reason. Only a session that
+// Claude says it does not have is given up at once; else the same one is opened again.
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { Ask, Run, Task } from '@captain/protocol';
+import { afterEach, describe, expect, test } from 'vitest';
+import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+
+const FAKE_AGENT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../fake-agent/main.ts');
+const made: string[] = [];
+afterEach(async () => {
+  await closeAllWorlds();
+  for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+/** The fake agent, whose next `fail(n)` resumes end at once with an error. */
+function flaky(): { entry: string; fail: (n: number) => void } {
+  const dir = mkdtempSync(join(tmpdir(), 'cpt-bb-flaky-'));
+  made.push(dir);
+  const left = join(dir, 'left');
+  const fail = (n: number) => {
+    writeFileSync(left, String(n));
+  };
+  fail(0);
+  const entry = join(dir, 'main.ts');
+  writeFileSync(
+    entry,
+    `import { readFileSync, writeFileSync } from 'node:fs';
+const left = Number(readFileSync(${JSON.stringify(left)}, 'utf8'));
+if (process.argv.includes('--resume') && left > 0) {
+  writeFileSync(${JSON.stringify(left)}, String(left - 1));
+  console.error('Error: something was not ready');
+  process.exit(1);
+}
+await import(${JSON.stringify(FAKE_AGENT)});
+`,
+  );
+  return { entry, fail };
+}
+
+const runs = async (w: World): Promise<Run[]> =>
+  (await w.capJson<{ items: Run[] }>`run list --limit 100`).items;
+const freshCards = async (w: World): Promise<Ask[]> =>
+  (await w.capJson<{ items: Ask[] }>`ask list`).items.filter((a) =>
+    a.body.includes('could not resume its session'),
+  );
+
+async function live(w: World, task: Task): Promise<Run> {
+  for (let i = 0; i < 100; i++) {
+    const up = (await runs(w)).find((r) => r.taskId === task.id && r.state === 'idle');
+    if (up) return up;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error(`no idle run: ${JSON.stringify(await runs(w))}`);
+}
+
+async function restarted(failures: number, pauseMs: string) {
+  const agent = flaky();
+  const w = await world({
+    agents: { worker: 'answer' },
+    env: {
+      CAPTAIN_TEST_FAKE_AGENT: agent.entry,
+      CAPTAIN_TEST_RESUME_AGAIN_MS: pauseMs,
+      FAKE_AGENT_CLAUDE_LOG: '1',
+    },
+  });
+  const { task } = await w.capJson<{ task: Task }>`task new ${'Keep going'}`;
+  const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+  await w.capJson`wait --any ${run.id}:idle --timeout 30s`;
+  agent.fail(failures);
+  await w.daemon.stop();
+  await w.daemon.start();
+  return { w, task, run };
+}
+
+describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+  'a resumed run that ends at once',
+  { timeout: 90_000 },
+  () => {
+    test('its session is opened again: nothing lost, nothing to ask', async () => {
+      const { w, task, run } = await restarted(2, '300');
+      expect(await live(w, task)).toMatchObject({ sessionRef: run.sessionRef });
+      expect(await freshCards(w)).toEqual([]);
+    });
+
+    test('another restart during the pause goes on with the same session', async () => {
+      const { w, task, run } = await restarted(1, '60000');
+      for (let i = 0; i < 50; i++) {
+        if ((await runs(w)).some((r) => r.state === 'queued')) break;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      await w.daemon.stop();
+      await w.daemon.start();
+      expect(await live(w, task)).toMatchObject({ sessionRef: run.sessionRef });
+      expect(await freshCards(w)).toEqual([]);
+    });
+
+    test('it never opens: a new session, told where the conversation is', async () => {
+      const { w, task, run } = await restarted(100, '100');
+      const up = await live(w, task);
+      expect(up.sessionRef).not.toBe(run.sessionRef);
+      expect(await freshCards(w)).toHaveLength(1);
+      const brief = w
+        .agentLog()
+        .filter((e) => e.t === 'input')
+        .map((e) => String(e['text']))
+        .at(-1);
+      const path = /conversation is in (\S+\.jsonl)/.exec(brief ?? '')?.[1] ?? '';
+      expect(readFileSync(path, 'utf8')).toContain(run.sessionRef);
+    });
+  },
+);

@@ -7,6 +7,7 @@
 use captain_core::{AskKind, Run, RunRole, RunState, Task, TaskIntent};
 use captain_protocol::CaptainError;
 
+use super::resume_again::Again;
 use super::start::Prepared;
 use super::{Runs, lock};
 use crate::clock::{iso_from_ms, ms_from_iso};
@@ -16,8 +17,7 @@ use crate::runtime::{Phase, private_dir};
 /// A run whose row is there and whose process waits for the daemon to be ready.
 pub(super) struct Later {
     pub prepared: Prepared,
-    /// For a fresh session, should the one it resumes be gone.
-    pub brief: String,
+    pub again: Again,
     /// What it was doing when the last daemon stopped, for the person.
     pub was: &'static str,
 }
@@ -82,19 +82,18 @@ impl Runs {
         self.note_turn_end(run_id, false, checked);
     }
 
-    /// Launches a run that carries on an earlier one's session. Should that be gone, a fresh one
-    /// starts from `brief`.
+    /// Launches a run that carries on an earlier one's session. `again`: should it end at once.
     pub(super) async fn launch_resumed(
         &self,
         p: Prepared,
-        brief: String,
+        again: Again,
     ) -> Result<Run, CaptainError> {
         let id = p.run.id.clone();
         if p.run.resumed_from.is_some() {
             let deadline = self.rt.clock.now_ms() + self.opts.resume_grace_ms;
             lock(&self.st)
                 .resuming
-                .insert(id.clone(), (deadline, brief));
+                .insert(id.clone(), (deadline, again));
         }
         let launched = self.launch(p).await;
         if launched.is_err() {
@@ -114,7 +113,7 @@ impl Runs {
             let _ = phase.wait_for(|p| *p != Phase::Starting).await;
             for Later {
                 prepared,
-                brief,
+                again,
                 was,
             } in runs
             {
@@ -133,7 +132,7 @@ impl Runs {
                     me.started(&run.id, false);
                     continue;
                 }
-                if let Err(e) = me.launch_resumed(prepared, brief).await {
+                if let Err(e) = me.launch_resumed(prepared, again).await {
                     // Nothing failed: the next daemon starts it, or it was stopped as it came up
                     // (its task was finished).
                     if me.rt.shutdown.is_cancelled() {

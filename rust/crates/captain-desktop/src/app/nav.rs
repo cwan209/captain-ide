@@ -98,6 +98,7 @@ pub fn install(build: impl FnOnce(&mut Context<Store>) -> Store, cx: &mut App) -
         KeyBinding::new(KEYS[1], GoBack, None),
         KeyBinding::new(KEYS[2], GoForward, None),
     ]);
+    super::tab_keys::install(cx);
     shell
 }
 

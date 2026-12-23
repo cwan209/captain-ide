@@ -115,7 +115,7 @@ fn work_on_another_branch_says_so_first() {
     );
     assert!(
         r.lead
-            .starts_with("没有验收：任务的文件夹停在分支 feature/person 上")
+            .starts_with("没有验收：任务的文件夹停在分支 `feature/person` 上")
             && r.lead.contains("那里的 2 个提交不是这个任务做的。\n"),
         "{}",
         r.lead
