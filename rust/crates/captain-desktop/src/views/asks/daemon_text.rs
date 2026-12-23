@@ -41,6 +41,8 @@ pub enum Next {
     /// One of the answers the ask offers, or one typed.
     Choose,
     OpenTask,
+    /// Drafts are approved there, read first.
+    OpenPlan,
     /// The daemon waits for "yes"; anything else declines.
     YesNo,
     /// An allow or a deny, which the card has anyway.
