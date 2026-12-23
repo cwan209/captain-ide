@@ -11,11 +11,11 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Context, Entity, FocusHandle, MouseButton, Pixels, Point, ScrollHandle, Subscription,
-    TestSupportExt as _, Window,
+    TestSupportExt as _, Window, px,
 };
 
 use super::actions::{Action, refusal};
-use super::comments::Draft;
+use super::comments::{COLUMN_W, Draft};
 use super::data::PlanData;
 use super::document::Document;
 use super::fetch::{apply, reads};
@@ -23,7 +23,7 @@ use super::model::{Card, cards};
 use super::popover::Pop;
 use super::table::{TableEvent, TaskTable};
 use super::unread::Unread;
-use crate::app::nav;
+use crate::app::{nav, sidebar_width};
 use crate::store::Store;
 use crate::store::live::Reply;
 use crate::t;
@@ -121,6 +121,10 @@ impl std::fmt::Debug for PlanPage {
             .finish_non_exhaustive()
     }
 }
+
+/// The least width for the comments beside the text: their column, and the table's columns with some
+/// room for the titles.
+const BESIDE: Pixels = px(1000.);
 
 impl PlanPage {
     pub fn new(task: impl Into<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -379,6 +383,17 @@ impl PlanPage {
         cx.notify();
     }
 
+    /// What the sidebar and other panels leave for this page. Counted from the window alone, the
+    /// column cut the table's last ones off at 1100 px (12/23).
+    fn room(&self, window: &Window) -> Pixels {
+        let text = self.doc.width();
+        if text == px(0.) {
+            return window.viewport_size().width - px(sidebar_width::DEFAULT);
+        }
+        let column = if self.comments_inline() { 0. } else { COLUMN_W };
+        text + px(column)
+    }
+
     /// Reads the tree again though the store did not move: a slow store may not have yet.
     pub(super) fn reread(&mut self, cx: &mut Context<Self>) {
         self.seen = None;
@@ -390,7 +405,13 @@ impl PlanPage {
 impl Render for PlanPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.paint_highlights(cx);
-        let narrow = window.viewport_size().width < gpui_kit::px(1080.);
+        let room = self.room(window);
+        cx.on_next_frame(window, move |p, window, cx| {
+            if (p.room(window) < BESIDE) != (room < BESIDE) {
+                cx.notify();
+            }
+        });
+        let narrow = room < BESIDE;
         if std::mem::replace(&mut self.narrow, narrow) != narrow {
             self.lay_out(cx);
         }

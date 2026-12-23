@@ -633,4 +633,16 @@ fn a_narrow_window_with_open_comments_keeps_every_column(cx: &mut TestAppContext
         assert!(talk.right() <= px(900.), "{talk:?}");
     })
     .unwrap();
+    // Room for both again: the column is back, and still nothing of the table is behind it.
+    cx.simulate_window_resize(handle.into(), size(px(1010.), px(700.)));
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        for _ in 0..3 {
+            window.render_frame(cx);
+        }
+        let column = window.find("plan-column").bounds();
+        let talk = window.find("table-talk-t_0002").bounds();
+        assert!(talk.right() <= column.left(), "{talk:?} {column:?}");
+    })
+    .unwrap();
 }

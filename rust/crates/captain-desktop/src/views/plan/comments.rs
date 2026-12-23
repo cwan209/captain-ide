@@ -49,6 +49,9 @@ fn in_one(body: &str) -> String {
     plain.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The comment column's width.
+pub(super) const COLUMN_W: f32 = 340.;
+
 impl PlanPage {
     /// A box's text went in: a comment on the selection, a reply, a node comment or a
     /// send-back note.
@@ -426,7 +429,7 @@ impl PlanPage {
         v_flex()
             .id("plan-column")
             .test_support()
-            .w(px(340.))
+            .w(px(COLUMN_W))
             .flex_none()
             .h_full()
             .border_l_1()
