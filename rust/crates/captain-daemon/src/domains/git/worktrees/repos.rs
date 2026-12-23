@@ -290,7 +290,7 @@ impl Worktrees {
         let Some(name) = local.strip_prefix("refs/heads/") else {
             return local;
         };
-        let origin = format!("refs/remotes/origin/{name}");
+        let origin = self.remote_ref(repo, name).await;
         let count = ["rev-list", "--count", "--left-right"];
         let range = format!("{local}...{origin}");
         let apart = self.raw(repo, &[&count[..], &[&range]].concat()).await;
@@ -304,12 +304,9 @@ impl Worktrees {
     /// The default branch: origin/HEAD's name when set, else main/master, else the repository's
     /// `init.defaultBranch` or its only branch, else HEAD ([`NO_DEFAULT`]). Local first.
     pub async fn local_default_ref(&self, repo: &Path) -> String {
-        let head = self
-            .raw(
-                repo,
-                &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
-            )
-            .await;
+        let remote = format!("{}/", self.remote_name(repo).await);
+        let head = format!("refs/remotes/{remote}HEAD");
+        let head = self.raw(repo, &["symbolic-ref", "--quiet", &head]).await;
         let origin_head = head.stdout.trim();
         let origin_head = origin_head
             .strip_prefix("refs/remotes/")
@@ -318,7 +315,7 @@ impl Worktrees {
         if head.code == 0 {
             names.push(
                 origin_head
-                    .strip_prefix("origin/")
+                    .strip_prefix(remote.as_str())
                     .unwrap_or(origin_head)
                     .to_owned(),
             );
@@ -335,7 +332,7 @@ impl Worktrees {
         }
         for name in ["main", "master"] {
             if self.on_origin(repo, name).await {
-                return format!("refs/remotes/origin/{name}");
+                return self.remote_ref(repo, name).await;
             }
         }
         self.other_default(repo)
@@ -356,6 +353,7 @@ impl Worktrees {
                 return Some(r#ref);
             }
         }
+        let theirs = self.remote_ref(repo, "").await;
         let all = self
             .raw(
                 repo,
@@ -363,7 +361,7 @@ impl Worktrees {
                     "for-each-ref",
                     "--format=%(refname)",
                     "refs/heads",
-                    "refs/remotes/origin",
+                    theirs.trim_end_matches('/'),
                 ],
             )
             .await;
@@ -372,7 +370,7 @@ impl Worktrees {
             .lines()
             .filter_map(|l| {
                 l.strip_prefix("refs/heads/")
-                    .or_else(|| l.strip_prefix("refs/remotes/origin/"))
+                    .or_else(|| l.strip_prefix(theirs.as_str()))
             })
             .filter(|n| !n.starts_with("captain/") && *n != "HEAD")
             .collect();
@@ -389,7 +387,8 @@ impl Worktrees {
     pub(super) async fn fresh_default_sha(&self, repo: &Path) -> Result<String, CaptainError> {
         if !has_no_origin(self, repo).await {
             let name = self.default_branch(repo).await;
-            let spec = format!("+refs/heads/{name}:refs/remotes/origin/{name}");
+            let onto = self.remote_ref(repo, &name).await;
+            let spec = format!("+refs/heads/{name}:{onto}");
             let got = self.fetch(repo, &spec, Some(FETCH_TIMEOUT)).await;
             if got.code != 0 {
                 tracing::warn!(
@@ -441,13 +440,13 @@ impl Worktrees {
             return format!("refs/heads/{name}");
         }
         if self.on_origin(repo, name).await {
-            return format!("refs/remotes/origin/{name}");
+            return self.remote_ref(repo, name).await;
         }
         name.to_owned()
     }
 
     async fn on_origin(&self, repo: &Path, name: &str) -> bool {
-        let full = format!("refs/remotes/origin/{name}");
+        let full = self.remote_ref(repo, name).await;
         let r = self
             .raw(repo, &["rev-parse", "--verify", "--quiet", &full])
             .await;

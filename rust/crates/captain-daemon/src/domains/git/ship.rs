@@ -17,8 +17,8 @@ use regex::Regex;
 
 use super::cmd::{GhOptions, GitOptions, git, run_gh};
 use super::integration::finished;
-use super::land::has_no_origin;
-use super::worktrees::{Locks, Worktrees, branch_of};
+use super::land::{has_no_origin, which_remote};
+use super::worktrees::{Locks, Remote, Worktrees, branch_of};
 use crate::bus::Subscription;
 use crate::config::DaemonConfig;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
@@ -234,6 +234,10 @@ impl ShipTrees {
             )?;
             return Ok(None);
         }
+        if let Remote::Unclear(names) = self.worktrees.remote(repo_p).await {
+            self.ask(task, &which_remote(repo_p, &branch, base, &names))?;
+            return Ok(None);
+        }
         if has_no_origin(&self.worktrees, repo_p).await {
             self.land_tree(task, repo_p, &branch, base).await?;
             return Ok(None);
@@ -267,8 +271,9 @@ impl ShipTrees {
             network: true,
             ..self.worktrees.git_options(repo_p)
         };
+        let remote = self.worktrees.remote_name(repo_p).await;
         let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
-        let pushed = Box::pin(git(repo_p, &["push", "origin", &refspec], &opts)).await;
+        let pushed = Box::pin(git(repo_p, &["push", &remote, &refspec], &opts)).await;
         if pushed.code == 0 {
             return Ok(());
         }
@@ -283,14 +288,15 @@ impl ShipTrees {
         let args = [
             "pr", "list", "--head", branch, "--state", state, "--json", "url", "--limit", "1",
         ];
-        let found = Box::pin(run_gh(&args, &self.gh(repo_p))).await;
+        let found = Box::pin(run_gh(&args, &self.gh(repo_p).await)).await;
         (found.code == 0).then(|| pr_url(&found.stdout)).flatten()
     }
 
-    fn gh<'a>(&self, repo_p: &'a Path) -> GhOptions<'a> {
+    async fn gh<'a>(&self, repo_p: &'a Path) -> GhOptions<'a> {
         GhOptions {
             cwd: Some(repo_p),
             git_pin: self.worktrees.git_options(repo_p).pin,
+            repo: self.worktrees.gh_repo(repo_p).await,
             ..GhOptions::default()
         }
     }
@@ -303,7 +309,7 @@ impl ShipTrees {
         if pr.draft {
             args.push("--draft");
         }
-        let created = Box::pin(run_gh(&args, &self.gh(repo_p))).await;
+        let created = Box::pin(run_gh(&args, &self.gh(repo_p).await)).await;
         (created.code == 0)
             .then(|| pr_url(&created.stdout))
             .flatten()

@@ -66,6 +66,7 @@ pub(in crate::domains::git) async fn delivered(
     let gh = GhOptions {
         cwd: Some(repo),
         git_pin: worktrees.git_options(repo).pin,
+        repo: worktrees.gh_repo(repo).await,
         ..GhOptions::default()
     };
     let last = newest_pr(branch, &gh).await;
@@ -145,7 +146,7 @@ impl ShipTrees {
             }
             match merged {
                 Restacked::Done => {
-                    let onto = format!("refs/remotes/origin/{base}");
+                    let onto = self.worktrees.remote_ref(repo_p, base).await;
                     let same = ["diff", "--quiet", &onto, &full, "--"];
                     if Box::pin(git(repo_p, &same, &opts)).await.code == 0 {
                         return has(format!(
@@ -190,13 +191,13 @@ impl ShipTrees {
     /// The newest merged PR of `branch`, also when it has a newer one that is open: that one is
     /// about the work since.
     pub(super) async fn merged_pr(&self, repo_p: &Path, branch: &str) -> Option<Pr> {
-        let mut prs = all_prs(branch, &self.gh(repo_p)).await;
+        let mut prs = all_prs(branch, &self.gh(repo_p).await).await;
         prs.retain(|p| p.state == "MERGED");
         newest(prs)
     }
 
     pub(super) async fn last_pr(&self, repo_p: &Path, branch: &str) -> Option<Pr> {
-        newest_pr(branch, &self.gh(repo_p)).await
+        newest_pr(branch, &self.gh(repo_p).await).await
     }
 
     /// The PR may have ended with commits this repository never had ("Update branch" on GitHub).
@@ -212,7 +213,8 @@ impl ShipTrees {
             != 0
         {
             let head = format!("refs/pull/{}/head", pr.number);
-            let _ = Box::pin(git(repo_p, &["fetch", "--quiet", "origin", &head], &opts)).await;
+            let remote = self.worktrees.remote_name(repo_p).await;
+            let _ = Box::pin(git(repo_p, &["fetch", "--quiet", &remote, &head], &opts)).await;
         }
     }
 }

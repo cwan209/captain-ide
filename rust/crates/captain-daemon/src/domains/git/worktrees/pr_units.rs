@@ -207,9 +207,10 @@ impl Worktrees {
     /// The default branch's plain name, as a PR's base.
     pub async fn default_branch(&self, repo: &Path) -> String {
         let full = self.local_default_ref(repo).await;
+        let theirs = self.remote_ref(repo, "").await;
         // GitHub does not know "origin/main".
         full.strip_prefix("refs/heads/")
-            .or_else(|| full.strip_prefix("refs/remotes/origin/"))
+            .or_else(|| full.strip_prefix(theirs.as_str()))
             .unwrap_or(&full)
             .to_owned()
     }

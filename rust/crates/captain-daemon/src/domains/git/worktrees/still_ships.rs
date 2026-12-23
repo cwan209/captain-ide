@@ -177,9 +177,14 @@ impl Worktrees {
             let git = git_in(Path::new(&w.path));
             let mut undo = format!("{git} revert --no-edit {}", shas.join(" "));
             // Nobody pushes what a person commits on a finished subtask.
-            let pushed = format!("refs/remotes/origin/{}", w.branch);
+            let pushed = self.remote_ref(repo, &w.branch).await;
             if self.is_ancestor(repo, &pushed, &tip).await {
-                let _ = write!(undo, " && {git} push origin {}", w.branch);
+                let _ = write!(
+                    undo,
+                    " && {git} push {} {}",
+                    self.remote_name(repo).await,
+                    w.branch
+                );
             }
             // Several PRs side by side on this one: one command for all.
             if let Some(f) = &mut found {

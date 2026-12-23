@@ -141,7 +141,9 @@ impl ShipTrees {
             store: &self.store,
             stop_wait: super::landing::STOP_WAIT,
         };
-        let note = agent_note(&task, back.role(&task)?, trouble, &base, what, o);
+        let remote = self.worktrees.remote_name(Path::new(&rec.repo)).await;
+        let at = (remote.as_str(), base.as_str());
+        let note = agent_note(&task, back.role(&task)?, trouble, at, what, o);
         back.again(&task, &note).await.map(|_| ())
     }
 

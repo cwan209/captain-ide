@@ -73,7 +73,8 @@ impl ShipTrees {
         if pr.state != "OPEN" {
             return Ok(());
         }
-        let base = format!("^refs/remotes/origin/{}", pr.base_ref_name);
+        let base = self.worktrees.remote_ref(repo, &pr.base_ref_name).await;
+        let base = format!("^{base}");
         // Not what a merge of the base brought in.
         let args = [
             "rev-list",

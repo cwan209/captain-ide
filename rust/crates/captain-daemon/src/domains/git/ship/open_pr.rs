@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use super::pr_refresh::{By, signed};
 use super::{NewPr, ShipTrees};
 use crate::domains::git::land::has_no_origin;
-use crate::domains::git::worktrees::branch_of;
+use crate::domains::git::worktrees::{Remote, branch_of};
 use crate::domains::subscriptions::pr_links::{PrLinks, prs_in};
 use crate::domains::workspace_config::{self, PullRequestMode};
 use crate::run_control::short_id;
@@ -92,6 +92,15 @@ impl ShipTrees {
         p: &Params,
     ) -> Result<Opened, CaptainError> {
         let branch = branch_of(&task.id);
+        if let Remote::Unclear(names) = self.worktrees.remote(repo_p).await {
+            return Err(refuse(
+                format!(
+                    "this repository has several remotes ({}) and none is called origin, so nothing says where the PR goes",
+                    names.join(", ")
+                ),
+                "commit and hand the task over: Captain asks the person once it passes",
+            ));
+        }
         if has_no_origin(&self.worktrees, repo_p).await {
             return Err(refuse(
                 "this repository has no origin, so there is nowhere to open a PR",
