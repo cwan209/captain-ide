@@ -1,37 +1,51 @@
-//! Where the cards, frames and lines of the tree go, in content pixels around the middle of the
-//! picture; [`super::camera`] puts that on screen.
+//! Where the cards and lines of the tree go, in content pixels around the middle of the picture;
+//! [`super::camera`] puts that on screen.
 //!
-//! The parts of a task stand in columns: what waits for nothing first, each other one as late as
-//! what waits for it allows, the main task last. An opened task is a frame with its own parts laid
-//! out the same way inside. In a narrow window ([`Flow::Down`]) columns become rows and the main
-//! task is at the bottom.
+//! The shape is who belongs to whom: the main task at the left, its subtasks in a column beside
+//! it, the subtasks of an opened one in the next column. In a narrow window ([`Flow::Down`]) they
+//! stand below each other instead, each level further in. Who waits for whom is the order in the
+//! column and a second line between two subtasks.
 
 use super::items::Item;
-use super::shape::{Flow, HEAD, Rect};
+use super::shape::{Flow, Rect};
 
-pub const CARD_W: f32 = 188.;
-pub const CARD_H: f32 = 98.;
-/// Inside a frame, on the sides without its title.
-const PAD: f32 = 16.;
-/// Top to bottom, lines come in under the title and need room to bend there.
-const INTO_DOWN: f32 = 24.;
-/// Between two parts of the same column, and of the same row in a narrow window.
-const APART: f32 = 26.;
-const APART_DOWN: f32 = 18.;
-/// How wide the way is that a line gets through a column it crosses.
-const LANE: f32 = 14.;
-/// Between columns inside a frame, and between rows.
-const GAP_INSIDE: f32 = 44.;
-const GAP_DOWN: f32 = 34.;
-/// Between columns of the main task: as the window allows, within these.
-const GAP: (f32, f32) = (38., 84.);
+pub const CARD_W: f32 = 300.;
+/// With room for two lines of title, and for one.
+pub const CARD_H: f32 = 90.;
+pub const CARD_LOW: f32 = 60.;
+/// More rows than this get low cards, so that all of them still fit at a readable size.
+const ROWS: usize = 8;
+/// Between two rows, with room for an arrow.
+const APART: f32 = 28.;
+const APART_LOW: f32 = 18.;
+/// Between two columns: the lines fan out here, and waits run around cards.
+const GAP: f32 = 96.;
+/// How much further in the next level stands in a narrow window.
+const INDENT: f32 = 44.;
+/// How far a wait that passes other cards runs beside them; each further one a bit more.
+const OUT: f32 = 20.;
+const OUT_MORE: f32 = 10.;
+const OUT_MOST: f32 = 60.;
+/// Clear of the parts of a card it passes in a narrow window, and of their own waits.
+const PAST: f32 = INDENT + 24.;
 
-/// A line from one item to another, both by index, through the lanes left for it.
-#[derive(Clone, Debug, PartialEq)]
+/// What a line says.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Tie {
+    /// `from` is a part of `to`.
+    Part,
+    /// `to` waits for `from`, right below it with nothing between.
+    Next,
+    /// `to` waits for `from`, past other cards: this far beside them.
+    Around(f32),
+}
+
+/// A line from one item to another, both by index, the way work goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Line {
     pub from: usize,
     pub to: usize,
-    pub lanes: Vec<Rect>,
+    pub tie: Tie,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -43,10 +57,9 @@ pub struct Layout {
     pub all: Rect,
 }
 
-/// Lays out `items` with who `waits` for whom among them ([`super::items::waits`]) for a window
-/// `width` wide.
+/// Lays out `items` with who `waits` for whom among them ([`super::items::waits`]).
 #[must_use]
-pub fn layout(items: &[Item], waits: &[(usize, usize)], flow: Flow, width: f32) -> Layout {
+pub fn layout(items: &[Item], waits: &[(usize, usize)], flow: Flow) -> Layout {
     if items.is_empty() {
         return Layout::default();
     }
@@ -56,308 +69,186 @@ pub fn layout(items: &[Item], waits: &[(usize, usize)], flow: Flow, width: f32) 
             kids[p].push(i);
         }
     }
-    let plan = Plan {
-        items,
+    let waits = needed(waits);
+    for k in &mut kids {
+        *k = in_order(k, &waits);
+    }
+    let rows = match flow {
+        Flow::Across => kids.iter().filter(|k| k.is_empty()).count(),
+        Flow::Down => items.len(),
+    };
+    let (high, apart) = if rows > ROWS {
+        (CARD_LOW, APART_LOW)
+    } else {
+        (CARD_H, APART)
+    };
+    let mut plan = Plan {
         kids,
-        waits,
         flow,
+        high,
+        apart,
+        boxes: vec![Rect::default(); items.len()],
     };
-    let gap = match flow {
-        Flow::Down => GAP_DOWN,
-        // Wide gaps where there is room, so that the lines can be followed.
-        Flow::Across => {
-            let tight = plan.level(0, 0.);
-            #[allow(clippy::cast_precision_loss)] // a tree has few columns.
-            let gaps = tight.columns.max(1) as f32;
-            ((width - 72. - tight.size.0) / gaps).clamp(GAP.0, GAP.1)
+    plan.place(0, 0., 0.);
+    let lines = plan.lines(&waits);
+    let Plan { mut boxes, .. } = plan;
+    let mut all = around(&boxes);
+    for l in &lines {
+        if let Tie::Around(out) = l.tie {
+            let right = boxes[l.from].x + boxes[l.from].w + out;
+            all.w = all.w.max(right - all.x);
         }
-    };
-    let level = plan.level(0, gap);
-    let (w, h) = level.size;
-    let at = |r: Rect| Rect {
-        x: r.x - w / 2.,
-        y: r.y - h / 2.,
-        ..r
-    };
-    let mut boxes = vec![Rect::default(); items.len()];
-    for (i, r) in level.boxes {
-        boxes[i] = at(r);
     }
-    let lines = level.lines.into_iter().map(|l| Line {
-        lanes: l.lanes.into_iter().map(at).collect(),
-        ..l
-    });
-    Layout {
-        boxes,
-        lines: lines.collect(),
-        all: at(Rect { x: 0., y: 0., w, h }),
+    let middle = all.middle();
+    for r in boxes.iter_mut().chain([&mut all]) {
+        r.x -= middle.0;
+        r.y -= middle.1;
     }
+    Layout { boxes, lines, all }
 }
 
-struct Plan<'a> {
-    items: &'a [Item],
+/// What holds all of `boxes`.
+#[must_use]
+pub fn around(boxes: &[Rect]) -> Rect {
+    let mut all = boxes.first().copied().unwrap_or_default();
+    for b in boxes {
+        let (right, end) = (
+            (all.x + all.w).max(b.x + b.w),
+            (all.y + all.h).max(b.y + b.h),
+        );
+        (all.x, all.y) = (all.x.min(b.x), all.y.min(b.y));
+        (all.w, all.h) = (right - all.x, end - all.y);
+    }
+    all
+}
+
+struct Plan {
+    /// The parts of each item, in the order they are drawn.
     kids: Vec<Vec<usize>>,
-    waits: &'a [(usize, usize)],
     flow: Flow,
+    high: f32,
+    apart: f32,
+    boxes: Vec<Rect>,
 }
 
-/// One task's parts laid out, from (0, 0).
-#[derive(Default)]
-struct Level {
-    boxes: Vec<(usize, Rect)>,
-    lines: Vec<Line>,
-    size: (f32, f32),
-    columns: usize,
-}
-
-/// What stands in a column: a part, or the way of line `.0` through it.
-#[derive(Clone, Copy, PartialEq)]
-enum Slot {
-    Part(usize),
-    Lane(usize),
-}
-
-impl Plan<'_> {
-    fn level(&self, id: usize, gap: f32) -> Level {
-        let kids = &self.kids[id];
-        let main = self.items[id].parent.is_none();
-        let waits: Vec<(usize, usize)> = self
-            .waits
-            .iter()
-            .copied()
-            .filter(|(a, b)| kids.contains(a) && kids.contains(b))
-            .collect();
-        let (column, last) = columns(kids, &waits);
-        let col = |i: usize| {
-            kids.iter()
-                .position(|k| *k == i)
-                .map_or(last, |at| column[at])
+impl Plan {
+    /// Places `i` and all under it from `top` down; returns where that ends.
+    fn place(&mut self, i: usize, x: f32, top: f32) -> f32 {
+        let mut card = Rect {
+            x,
+            y: top,
+            w: CARD_W,
+            h: self.high,
         };
-
-        let mut cols: Vec<Vec<Slot>> = vec![Vec::new(); last];
-        for (k, c) in kids.iter().zip(&column) {
-            cols[*c].push(Slot::Part(*k));
+        let kids = self.kids[i].clone();
+        let (beside, mut at) = match self.flow {
+            Flow::Across => (x + CARD_W + GAP, top),
+            Flow::Down => (x + INDENT, top + self.high + self.apart),
+        };
+        for k in &kids {
+            at = self.place(*k, beside, at) + self.apart;
         }
-        if main {
-            cols.push(vec![Slot::Part(id)]);
-        }
-        // Each wait, and the last parts into the task they are parts of.
-        let mut ends = waits.clone();
-        let waited = |k: &usize| waits.iter().any(|(a, _)| a == k);
-        ends.extend(kids.iter().filter(|k| !waited(k)).map(|k| (*k, id)));
-        // A line past a column gets a way of its own there, or it would run behind other cards.
-        for (n, (a, b)) in ends.iter().enumerate() {
-            for slots in cols.iter_mut().take(col(*b)).skip(col(*a) + 1) {
-                slots.push(Slot::Lane(n));
+        let mut end = top + self.high;
+        if let (Some(a), Some(b)) = (kids.first(), kids.last()) {
+            end = at - self.apart;
+            if self.flow == Flow::Across {
+                // Beside the middle of its parts.
+                let (a, b) = (self.boxes[*a], self.boxes[*b]);
+                card.y = f32::midpoint(a.y, b.y);
             }
         }
-        untangle(&mut cols, &ends);
-
-        let inner: Vec<(usize, Level)> = kids
-            .iter()
-            .filter(|k| self.items[**k].open)
-            .map(|k| (*k, self.level(*k, GAP_INSIDE.min(self.inside()))))
-            .collect();
-        let mut out = self.place(&cols, inner, gap, ends.len());
-        for (n, (from, to)) in ends.into_iter().enumerate() {
-            let mut lanes = std::mem::take(&mut out.lanes[n]);
-            lanes.splice(0..0, out.aside(from, true));
-            lanes.extend(out.aside(to, false));
-            out.level.lines.push(Line { from, to, lanes });
-        }
-        if !main {
-            // Into the frame: from its edge to the parts that start.
-            let first = |k: &&usize| !waits.iter().any(|(_, b)| b == *k);
-            out.level
-                .lines
-                .extend(kids.iter().filter(first).map(|k| Line {
-                    from: id,
-                    to: *k,
-                    lanes: Vec::new(),
-                }));
-        }
-        out.level.columns = last;
-        out.level
+        self.boxes[i] = card;
+        end
     }
 
-    fn inside(&self) -> f32 {
-        match self.flow {
-            Flow::Across => GAP_INSIDE,
-            Flow::Down => GAP_DOWN,
-        }
+    /// How many levels of parts are drawn under `i`.
+    fn levels(&self, i: usize) -> usize {
+        let kids = self.kids[i].iter();
+        kids.map(|k| self.levels(*k) + 1).max().unwrap_or(0)
     }
 
-    fn place(
-        &self,
-        cols: &[Vec<Slot>],
-        mut inner: Vec<(usize, Level)>,
-        gap: f32,
-        lines: usize,
-    ) -> Placed {
-        let across = self.flow == Flow::Across;
-        let head = if across { HEAD } else { HEAD + INTO_DOWN };
-        // (along the flow, across it)
-        let turn = |(w, h): (f32, f32)| if across { (w, h) } else { (h, w) };
-        let (apart, card) = if across {
-            (APART, (CARD_W, CARD_H))
-        } else {
-            (APART_DOWN, (CARD_H, CARD_W))
-        };
-        let size = |s: Slot| match s {
-            Slot::Lane(_) => (0., LANE),
-            Slot::Part(i) => inner.iter().find(|(k, _)| *k == i).map_or(card, |(_, l)| {
-                turn((l.size.0 + 2. * PAD, l.size.1 + PAD + head))
-            }),
-        };
-        let long: Vec<f32> = cols
-            .iter()
-            .map(|c| c.iter().map(|s| size(*s).0).fold(card.0, f32::max))
-            .collect();
-        let tall = |c: &Vec<Slot>| c.iter().map(|s| size(*s).1 + apart).sum::<f32>() - apart;
-        let widest = cols.iter().map(tall).fold(0., f32::max);
-        let mut out = Placed {
-            level: Level::default(),
-            lanes: vec![Vec::new(); lines],
-            asides: Vec::new(),
-        };
-        let rect = |along: f32, beside: f32, long: f32, wide: f32| {
-            let ((x, y), (w, h)) = (turn((along, beside)), turn((long, wide)));
-            Rect { x, y, w, h }
-        };
-        let mut along = 0.;
-        let mut parts = Vec::new();
-        for (c, len) in cols.iter().zip(&long) {
-            let mut beside = (widest - tall(c)) / 2.;
-            for s in c {
-                let (long, wide) = size(*s);
-                match s {
-                    Slot::Lane(n) => out.lanes[*n].push(rect(along, beside, *len, wide)),
-                    Slot::Part(i) => {
-                        let free = (len - long) / 2.;
-                        let start = along + free;
-                        parts.push((*i, rect(start, beside, long, wide)));
-                        if free > 0. {
-                            let before = rect(along, beside, free, wide);
-                            let after = rect(start + long, beside, free, wide);
-                            out.asides.push((*i, [before, after]));
-                        }
-                    }
-                }
-                beside += wide + apart;
+    fn lines(&self, waits: &[(usize, usize)]) -> Vec<Line> {
+        let mut out = Vec::new();
+        for (to, kids) in self.kids.iter().enumerate() {
+            out.extend(kids.iter().map(|&from| Line {
+                from,
+                to,
+                tie: Tie::Part,
+            }));
+            // The rows each way beside the cards is taken for, and to whom.
+            let mut ways: Vec<Vec<((usize, usize), usize)>> = Vec::new();
+            for &(from, to) in waits {
+                let at = |i: usize| kids.iter().position(|k| *k == i);
+                let (Some(a), Some(b)) = (at(from), at(to)) else {
+                    continue;
+                };
+                let free = self.flow == Flow::Across || self.kids[from].is_empty();
+                let tie = if b == a + 1 && free {
+                    Tie::Next
+                } else {
+                    let span = (a.min(b), a.max(b));
+                    // Waits for the same task run together.
+                    let clear = |w: &[((usize, usize), usize)]| {
+                        let apart = |t: (usize, usize)| t.1 <= span.0 || span.1 <= t.0;
+                        w.iter().all(|(t, of)| *of == to || apart(*t))
+                    };
+                    let same = |w: &Vec<_>| clear(w) && w.iter().any(|(_, of)| *of == to);
+                    let way = (ways.iter().position(same))
+                        .or_else(|| ways.iter().position(|w| clear(w)))
+                        .unwrap_or_else(|| {
+                            ways.push(Vec::new());
+                            ways.len() - 1
+                        });
+                    ways[way].push((span, to));
+                    #[allow(clippy::cast_precision_loss)] // a handful.
+                    let out = (OUT + OUT_MORE * way as f32).min(OUT_MOST);
+                    // In a narrow window the parts of those it passes stick out.
+                    let past = kids[span.0..span.1].iter().map(|k| self.levels(*k));
+                    Tie::Around(match self.flow {
+                        Flow::Across => out,
+                        #[allow(clippy::cast_precision_loss)]
+                        Flow::Down => out + PAST * past.max().unwrap_or(0) as f32,
+                    })
+                };
+                out.push(Line { from, to, tie });
             }
-            along += len + gap;
         }
-        for (i, r) in parts {
-            out.level.boxes.push((i, r));
-            let Some(at) = inner.iter().position(|(k, _)| *k == i) else {
-                continue;
-            };
-            let level = inner.swap_remove(at).1;
-            let into = |b: Rect| Rect {
-                x: b.x + r.x + PAD,
-                y: b.y + r.y + head,
-                ..b
-            };
-            out.level
-                .boxes
-                .extend(level.boxes.into_iter().map(|(k, b)| (k, into(b))));
-            out.level
-                .lines
-                .extend(level.lines.into_iter().map(|l| Line {
-                    lanes: l.lanes.into_iter().map(into).collect(),
-                    ..l
-                }));
-        }
-        out.level.size = turn(((along - gap).max(0.), widest.max(0.)));
         out
     }
 }
 
-struct Placed {
-    level: Level,
-    /// The lanes of each line, in the order it runs through them.
-    lanes: Vec<Vec<Rect>>,
-    /// The room before and after a part that is shorter than its column. Its lines go straight
-    /// there, or they would bend behind the frame that makes the column long.
-    asides: Vec<(usize, [Rect; 2])>,
-}
-
-impl Placed {
-    fn aside(&self, part: usize, after: bool) -> Option<Rect> {
-        let (_, sides) = self.asides.iter().find(|(i, _)| *i == part)?;
-        Some(sides[usize::from(after)])
-    }
-}
-
-/// The column of each of `kids`, and how many columns there are.
-fn columns(kids: &[usize], waits: &[(usize, usize)]) -> (Vec<usize>, usize) {
-    let at = |i: usize| kids.iter().position(|k| *k == i);
-    let waits: Vec<(usize, usize)> = waits
-        .iter()
-        .filter_map(|(a, b)| Some((at(*a)?, at(*b)?)))
-        .collect();
-    // In the order they can be done; what waits in a circle (bad data) comes in no order at all.
-    let mut open: Vec<usize> = (0..kids.len())
-        .map(|i| waits.iter().filter(|(_, b)| *b == i).count())
-        .collect();
-    let mut order: Vec<usize> = (0..kids.len()).filter(|i| open[*i] == 0).collect();
-    let mut next = 0;
-    while let Some(&i) = order.get(next) {
-        next += 1;
-        for (_, b) in waits.iter().filter(|(a, _)| *a == i) {
-            open[*b] -= 1;
-            if open[*b] == 0 {
-                order.push(*b);
-            }
-        }
-    }
-    let known = |i: usize| open[i] == 0;
-    let mut early = vec![0_usize; kids.len()];
-    for &i in &order {
-        for (_, b) in waits.iter().filter(|(a, b)| *a == i && known(*b)) {
-            early[*b] = early[*b].max(early[i] + 1);
-        }
-    }
-    let last = early.iter().max().map_or(0, |m| m + 1);
-    // As late as possible, so a task stands beside what it is for. What waits for nothing starts
-    // now, so it stands in the first column.
-    let mut late = vec![last.saturating_sub(1); kids.len()];
-    for &i in order.iter().rev() {
-        for (_, b) in waits.iter().filter(|(a, b)| *a == i && known(*b)) {
-            late[i] = late[i].min(late[*b].saturating_sub(1));
-        }
-    }
-    let column = (0..kids.len()).map(|i| {
-        let first = !waits.iter().any(|(_, b)| *b == i);
-        if first || !known(i) { 0 } else { late[i] }
-    });
-    (column.collect(), last)
-}
-
-/// Orders each column by where its lines go in the next one, from the last back, so that few cross.
-fn untangle(cols: &mut [Vec<Slot>], ends: &[(usize, usize)]) {
-    for c in (0..cols.len().saturating_sub(1)).rev() {
-        let (left, right) = cols.split_at_mut(c + 1);
-        let next = &right[0];
-        let find = |s: Slot| next.iter().position(|x| *x == s);
-        let rank = |s: Slot| {
-            let mut to = Vec::new();
-            for (n, (a, b)) in ends.iter().enumerate() {
-                if s == Slot::Part(*a) || s == Slot::Lane(n) {
-                    to.extend(find(Slot::Lane(n)).or_else(|| find(Slot::Part(*b))));
+/// `waits` without those that follow from others: a before b before c already says a before c.
+fn needed(waits: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    let follows = |(from, to): (usize, usize)| {
+        let mut seen = vec![from];
+        let mut next = 0;
+        while let Some(&i) = seen.get(next) {
+            next += 1;
+            for &(_, b) in waits.iter().filter(|w| w.0 == i && **w != (from, to)) {
+                if b == to {
+                    return true;
+                }
+                if !seen.contains(&b) {
+                    seen.push(b);
                 }
             }
-            #[allow(clippy::cast_precision_loss)] // columns are short.
-            if to.is_empty() {
-                f32::MAX
-            } else {
-                to.iter().sum::<usize>() as f32 / to.len() as f32
-            }
-        };
-        let mut ranked: Vec<(f32, Slot)> = left[c].iter().map(|s| (rank(*s), *s)).collect();
-        ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
-        left[c] = ranked.into_iter().map(|(_, s)| s).collect();
+        }
+        false
+    };
+    waits.iter().copied().filter(|w| !follows(*w)).collect()
+}
+
+/// `kids` in the plan's order, but none before one it waits for.
+fn in_order(kids: &[usize], waits: &[(usize, usize)]) -> Vec<usize> {
+    let mut left = kids.to_vec();
+    let mut out = Vec::with_capacity(kids.len());
+    while !left.is_empty() {
+        let held = |i: usize| waits.iter().any(|(a, b)| *b == i && left.contains(a));
+        // Those that wait in a circle (bad data) stay as they are.
+        let at = left.iter().position(|i| !held(*i)).unwrap_or(0);
+        out.push(left.remove(at));
     }
+    out
 }
 
 #[cfg(test)]

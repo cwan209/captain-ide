@@ -1,5 +1,5 @@
 //! Which part of the tree is on screen and how large. The picture's own aim (all of it, or the
-//! task looked at) is worked out new each time, so it follows when frames open; what the person
+//! task looked at) is worked out new each time, so it follows when tasks open; what the person
 //! panned and zoomed comes on top.
 
 use super::shape::{Flow, Rect};
@@ -7,12 +7,12 @@ use super::shape::{Flow, Rect};
 pub const MIN_SCALE: f32 = 0.25;
 pub const MAX_SCALE: f32 = 2.;
 /// Aiming never shrinks past readable titles; a larger tree is moved around in instead.
-const SMALLEST: f32 = 0.5;
-/// A task looked at may grow a little past its size, the whole tree not.
-const CLOSE: f32 = 1.12;
+const SMALLEST: f32 = 0.65;
+/// A small tree, or a task looked at, grows past its size to use the room.
+const LARGEST: f32 = 1.5;
 /// Kept free around the picture: at the sides, and for the buttons over it.
 const SIDES: f32 = 40.;
-const BARS: f32 = 112.;
+const BARS: f32 = 84.;
 /// This much of the tree stays on screen however far it is moved.
 const KEEP: f32 = 80.;
 
@@ -85,21 +85,20 @@ impl Camera {
 
     fn unheld(&self, s: &Scene) -> View {
         let eye = s.at.unwrap_or(s.all);
-        let most = s.text * if s.at.is_some() { CLOSE } else { 1. };
         let room = ((s.area.0 - SIDES) / eye.w.max(1.)).min((s.area.1 - BARS) / eye.h.max(1.));
-        let fits = room.clamp(SMALLEST * s.text, most);
+        let fits = room.clamp(SMALLEST * s.text, LARGEST * s.text);
         let scale = (fits * self.zoom).clamp(MIN_SCALE, MAX_SCALE);
         let middle = eye.middle();
         let mut x = s.area.0 / 2. - middle.0 * scale;
         let mut y = s.area.1 / 2. - middle.1 * scale;
-        // Too large even so: show the end the work runs to, where the main task is.
+        // Too large even so: show where it starts, with the main task.
         let (wide, high) = (eye.w * scale, eye.h * scale);
         match s.flow {
             Flow::Across if wide > s.area.0 => {
-                x = s.area.0 - SIDES / 2. - (eye.x + eye.w) * scale;
+                x = SIDES / 2. - eye.x * scale;
             }
             Flow::Down if high > s.area.1 => {
-                y = s.area.1 - BARS / 2. - (eye.y + eye.h) * scale;
+                y = BARS / 2. - eye.y * scale;
             }
             _ => {}
         }
@@ -193,7 +192,7 @@ mod tests {
     }
 
     #[test]
-    fn a_small_tree_is_centred_at_its_size_and_a_task_looked_at_fills_the_view() {
+    fn a_small_tree_and_a_task_looked_at_are_centred_and_drawn_large() {
         let mut s = scene(400., 300.);
         let c = Camera::default();
         assert_eq!(
@@ -201,7 +200,7 @@ mod tests {
             View {
                 x: 500.,
                 y: 350.,
-                scale: 1.
+                scale: LARGEST
             }
         );
         s.at = Some(Rect {
@@ -211,7 +210,7 @@ mod tests {
             h: 100.,
         });
         let v = c.view(&s);
-        assert!(close(v.scale, CLOSE));
+        assert!(close(v.scale, LARGEST));
         let r = v.on_screen(s.at.unwrap());
         assert!(close(r.middle().0, 500.) && close(r.middle().1, 350.));
     }
@@ -221,11 +220,11 @@ mod tests {
         let scale = |w: f32, text: f32| {
             let s = Scene {
                 text,
-                ..scene(w, 300.)
+                ..scene(w, 200.)
             };
             Camera::default().view(&s).scale
         };
-        assert!(close(scale(400., 1.4), 1.4) && close(scale(400., 0.8), 0.8));
+        assert!(close(scale(400., 1.4), 1.4 * LARGEST) && close(scale(400., 0.8), 0.8 * LARGEST));
         // As large as the room allows, but not below what can be read.
         assert!(close(scale(960., 1.4), 1.));
         assert!(close(scale(4000., 1.4), SMALLEST * 1.4));
@@ -237,7 +236,7 @@ mod tests {
         let v = Camera::default().view(&s);
         assert!(close(v.scale, SMALLEST));
         let r = v.on_screen(s.all);
-        assert!(r.x < 0. && r.x + r.w < 1000. && r.x + r.w > 900., "{r:?}");
+        assert!(r.x > 0. && r.x < 100. && r.x + r.w > 1000., "{r:?}");
     }
 
     #[test]

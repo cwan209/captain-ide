@@ -61,14 +61,15 @@ fn shows(app: &TestApp, cx: &mut TestAppContext, id: &'static str) -> bool {
 }
 
 #[gpui_kit::test]
-fn work_runs_from_left_to_right_into_the_main_task(cx: &mut TestAppContext) {
+fn every_subtask_stands_beside_the_main_task_the_one_that_waits_below(cx: &mut TestAppContext) {
     let app = open(cx, 1280., "t_root");
     let (why, fix, root) = (
         place(&app, cx, "node-t_why"),
         place(&app, cx, "node-t_fix"),
         place(&app, cx, "node-t_root"),
     );
-    assert!(why.right() < fix.left() && fix.right() < root.left());
+    assert!(root.right() < why.left() && why.left() == fix.left());
+    assert!(why.bottom() < fix.top());
     // Shut: what is inside does not show, but that it waits for the person does.
     assert!(!shows(&app, cx, "node-t_a"));
     let mut data = nested();
@@ -80,14 +81,15 @@ fn work_runs_from_left_to_right_into_the_main_task(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_narrow_window_runs_from_top_to_bottom(cx: &mut TestAppContext) {
+fn a_narrow_window_has_the_main_task_at_the_top(cx: &mut TestAppContext) {
     let app = open(cx, 820., "t_root");
     let (why, fix, root) = (
         place(&app, cx, "node-t_why"),
         place(&app, cx, "node-t_fix"),
         place(&app, cx, "node-t_root"),
     );
-    assert!(why.bottom() < fix.top() && fix.bottom() < root.top());
+    assert!(root.bottom() < why.top() && why.bottom() < fix.top());
+    assert!(root.left() < why.left());
 }
 
 #[gpui_kit::test]
@@ -95,14 +97,13 @@ fn subtasks_open_in_place_and_shut_again(cx: &mut TestAppContext) {
     let app = open(cx, 1280., "t_root");
     let card = place(&app, cx, "node-t_fix");
     app.window(cx, |w, cx| w.click("open-t_fix", cx));
-    // On its way: it comes out of the card and does not jump.
+    // On its way: they come out of the card and do not jump.
     app.window(cx, |_, _| {});
-    let early = place(&app, cx, "frame-t_fix");
-    assert!((early.size.width - card.size.width).abs() < px(80.));
+    let early = place(&app, cx, "node-t_a");
+    assert!((early.center().x - card.center().x).abs() < px(80.));
     settle(&app, cx);
-    let frame = place(&app, cx, "frame-t_fix");
-    let inside = place(&app, cx, "node-t_a");
-    assert!(frame.contains(&inside.origin) && frame.contains(&inside.bottom_right()));
+    let large = place(&app, cx, "node-t_fix");
+    assert!(large.right() < place(&app, cx, "node-t_a").left());
     // The way back is on screen, and leads back.
     app.window(cx, |w, cx| {
         assert!(w.find("tree-look-t_fix").visible());
@@ -110,7 +111,7 @@ fn subtasks_open_in_place_and_shut_again(cx: &mut TestAppContext) {
     });
     settle(&app, cx);
     assert!(!shows(&app, cx, "tree-path"));
-    assert!(place(&app, cx, "frame-t_fix").size.width < frame.size.width);
+    assert!(place(&app, cx, "node-t_fix").size.width < large.size.width);
     app.window(cx, |w, cx| w.click("shut-t_fix", cx));
     settle(&app, cx);
     assert!(!shows(&app, cx, "node-t_a"));
@@ -157,19 +158,20 @@ fn a_task_deep_inside_is_shown_with_everything_above_it_opened(cx: &mut TestAppC
 #[gpui_kit::test]
 fn a_dot_runs_once_from_a_task_that_just_got_done(cx: &mut TestAppContext) {
     let app = open(cx, 1280., "t_root");
-    assert!(!shows(&app, cx, "tree-dot"));
+    assert!(!shows(&app, cx, "tree-dot-0"));
     let mut data = nested();
     data.nodes[1].display_state = "done".into();
     app.set_data(cx, data.clone());
-    let start = place(&app, cx, "tree-dot").center();
-    assert!(start.x < place(&app, cx, "node-t_why").right() + px(12.));
+    let start = place(&app, cx, "tree-dot-0").center();
+    let why = place(&app, cx, "node-t_why");
+    assert!(start.x < why.right() + px(12.) && start.y < why.bottom() + px(20.));
     settle(&app, cx);
-    assert!(!shows(&app, cx, "tree-dot"));
+    assert!(!shows(&app, cx, "tree-dot-0"));
     // Never again for the same task: neither a later change nor coming back replays it.
     app.set_data(cx, data);
     app.go(cx, Route::Home);
     app.go(cx, at("t_root"));
-    assert!(!shows(&app, cx, "tree-dot"));
+    assert!(!shows(&app, cx, "tree-dot-0"));
 }
 
 #[gpui_kit::test]
@@ -203,16 +205,17 @@ fn the_picture_moves_with_the_wheel_and_a_drag_is_no_click(cx: &mut TestAppConte
 #[gpui_kit::test]
 fn keys_work_as_soon_as_it_opens(cx: &mut TestAppContext) {
     let app = open(cx, 1280., "t_root");
-    // The main task first, then the card to its left (#663: nothing until a click).
-    app.window(cx, |w, cx| w.press("left", cx));
-    app.window(cx, |w, cx| w.press("left", cx));
+    // The main task first, then into its parts (#663: nothing until a click).
+    for key in ["right", "right", "down"] {
+        app.window(cx, |w, cx| w.press(key, cx));
+    }
     app.window(cx, |w, cx| w.press("space", cx));
     settle(&app, cx);
-    assert!(shows(&app, cx, "frame-t_fix"));
-    let wide = place(&app, cx, "frame-t_fix").size.width;
+    assert!(shows(&app, cx, "node-t_a"));
+    let wide = place(&app, cx, "node-t_fix").size.width;
     app.window(cx, |w, cx| w.press("-", cx));
     settle(&app, cx);
-    assert!(place(&app, cx, "frame-t_fix").size.width < wide);
+    assert!(place(&app, cx, "node-t_fix").size.width < wide);
     // Away and back: it takes them again.
     app.go(cx, Route::Home);
     app.go(cx, at("t_root"));

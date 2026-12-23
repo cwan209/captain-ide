@@ -21,17 +21,17 @@ impl Rect {
     }
 }
 
-/// Which way work runs.
+/// Which way the tree grows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Flow {
-    /// Left to right, the main task at the right.
+    /// Left to right, a task's parts in the column beside it.
     Across,
-    /// Top to bottom, the main task at the bottom.
+    /// Top to bottom, a task's parts below it and further in.
     Down,
 }
 
 impl Flow {
-    /// Side by side, two cards and their line need this much.
+    /// Side by side, two cards and their line need about this much.
     const NARROW: f32 = 700.;
 
     #[must_use]
@@ -43,6 +43,3 @@ impl Flow {
         }
     }
 }
-
-/// The line with its title at the top of a frame.
-pub const HEAD: f32 = 42.;
