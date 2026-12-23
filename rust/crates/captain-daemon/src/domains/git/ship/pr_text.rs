@@ -82,17 +82,31 @@ pub(super) fn changes(commits: &[Commit]) -> Option<String> {
 
 /// One task's commits open with the change itself, and what follows corrects it. The first commit
 /// of a tree is only its first subtask's, so a tree goes by its own title, unless that is Chinese
-/// and the repository is not: two such titles ended up on an English main (real use, 12/23).
+/// and the repository is not: two such titles ended up on an English main (real use, 12/23). Then
+/// it is the commit that says most.
 pub(super) fn title(task: &Task, commits: &[Commit], shared: bool) -> String {
     match commits {
         [first, rest @ ..] if rest.is_empty() || !shared => first.subject.clone(),
         [first, rest @ ..]
             if has_han(&task.title) && !commits.iter().any(|c| has_han(&c.subject)) =>
         {
-            format!("{} (and {} more)", first.subject, rest.len())
+            format!("{} (and {} more)", telling(first, rest).subject, rest.len())
         }
         _ => task.title.clone(),
     }
+}
+
+/// The first feature, else the first fix, else the first commit. The PR with the ordering of a
+/// restaurant was called "docs: two looks for the kitchen screen …" (real Claude, 12/23).
+fn telling<'a>(first: &'a Commit, rest: &'a [Commit]) -> &'a Commit {
+    let of = |kind: &str| {
+        std::iter::once(first).chain(rest).find(|c| {
+            c.subject
+                .strip_prefix(kind)
+                .is_some_and(|r| r.starts_with([':', '(', '!']))
+        })
+    };
+    of("feat").or_else(|| of("fix")).unwrap_or(first)
 }
 
 fn joined(parts: &[String]) -> String {
