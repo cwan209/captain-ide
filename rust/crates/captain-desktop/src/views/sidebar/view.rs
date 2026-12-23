@@ -105,7 +105,7 @@ impl Sidebar {
             }),
             cx.subscribe(&nav, |this, _, nav::Gone(title), cx| {
                 let text = tf!(
-                    "「{title}」已被归档或删除，回到主页",
+                    "「{title}」已被归档或删除，它的页面关了",
                     "“{title}” was archived or deleted, so its page closed"
                 );
                 this.say("", text, false, cx);

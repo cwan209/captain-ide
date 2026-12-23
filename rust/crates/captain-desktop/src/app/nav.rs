@@ -51,9 +51,9 @@ impl Nav {
         self.moved(cx);
     }
 
-    /// Home, because the open page's task is gone.
-    pub fn gone(&mut self, title: String, cx: &mut Context<Self>) {
-        if self.history.go(Route::Home) {
+    /// To `to`, because the open page's task, called `title`, is gone.
+    pub fn gone(&mut self, title: String, to: Route, cx: &mut Context<Self>) {
+        if self.history.replace(to) {
             self.moved(cx);
             self.by_itself = true;
         }

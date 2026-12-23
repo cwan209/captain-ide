@@ -118,6 +118,26 @@ fn tree_leaving_the_store_goes_home(cx: &mut TestAppContext) {
     });
 }
 
+/// It stayed as an empty page called "task" that said to start it.
+#[gpui_kit::test]
+fn a_subtask_that_goes_leaves_its_tree(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    data.nodes
+        .push(support::node("t_gone", Some("t_a"), "第三步", "running"));
+    let app = support::open(cx, data);
+    app.go(cx, Route::task("t_gone"));
+    app.set_data(cx, support::sample());
+    let tree = Route::Task {
+        id: "t_root".into(),
+        tab: TaskTab::Tree,
+    };
+    assert_eq!(app.route(cx), tree);
+    app.window(cx, |w, _| {
+        let said = w.find("sidebar-notice").label().map(str::to_owned);
+        assert!(said.unwrap().contains("第三步"));
+    });
+}
+
 /// The rest of a sentence for a worker went to Captain as an order.
 #[gpui_kit::test]
 fn what_is_typed_when_the_task_goes_is_not_for_captain(cx: &mut TestAppContext) {
