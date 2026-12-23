@@ -275,6 +275,8 @@ async fn a_stopped_pty_run_marks_where_its_exit_begins() {
 async fn a_stopped_full_screen_run_keeps_its_whole_conversation() {
     let dir = tempfile::tempdir().unwrap();
     let (sup, _) = supervisor(dir.path());
+    // The terminal ends each `read` after 0.1 s, for the trap to run: macOS's bash 3.2 refuses
+    // `read -t 0.05`, and the loop then filled the terminal with errors and never ended.
     let script = r"
 draw() {
   set -- $(stty size); rows=$1; n=$((rows - 4)); [ $n -gt 60 ] && n=60
@@ -285,7 +287,8 @@ draw() {
 }
 trap draw WINCH
 printf '\033[?1049h'; draw
-while :; do read -r -t 0.05 l && break; done
+stty -icanon min 0 time 1
+while :; do read -r l && break; done
 printf '\033[?1049lResume this session with'
 ";
     let mut p = plan(script, "s1");

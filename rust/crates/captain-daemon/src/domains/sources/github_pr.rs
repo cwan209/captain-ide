@@ -329,6 +329,8 @@ pub struct Answer {
     /// PRs asked for by name that GitHub refused this time without saying they are gone (an
     /// expired SSO login, a timeout): nothing is known about them, so their state must stay.
     pub refused: Vec<String>,
+    /// PRs asked for by name that did not come back, and why.
+    pub missing: Vec<(String, String)>,
     /// GitHub's messages about the parts it left out.
     pub errors: Vec<String>,
 }
@@ -413,9 +415,23 @@ pub fn parse_response(out: &GhOutput, cfg: &Config, refs: &[String]) -> Result<A
             });
         }
     }
+    let missing = refs
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| !items.iter().any(|p| p.key == **r))
+        .map(|(i, r)| {
+            let alias = format!("p{i}");
+            let why = errors_at(errors, &alias)
+                .find_map(|e| e.get("message").and_then(Value::as_str))
+                .unwrap_or("GitHub answered nothing about it");
+            // Often another account than the one that can see the repository.
+            (r.clone(), format!("{why} (gh is signed in as {viewer})"))
+        })
+        .collect();
     Ok(Answer {
         items,
         refused,
+        missing,
         errors: messages,
     })
 }

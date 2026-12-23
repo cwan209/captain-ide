@@ -63,6 +63,7 @@ fn a_task_that_waits_has_its_card_and_buttons_on_its_page(cx: &mut TestAppContex
     app.go(cx, Route::task("t_root"));
     app.window(cx, |w, _| assert!(w.try_find("task-asks").is_some()));
     app.window(cx, |w, cx| w.click("ask-a_1-0", cx));
+    support::wait(cx, 3100);
     assert_eq!(
         app.calls(cx).last().map(|c| c.params["id"].clone()),
         Some("a_1".into())
