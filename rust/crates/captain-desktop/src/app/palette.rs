@@ -1,4 +1,5 @@
-//! The ⌘K box: type part of a task's name, ⏎ or click opens it. Arrow keys move the choice.
+//! The ⌘K box: type part of the name of a task or a page, ⏎ or click opens it. Arrow keys move the
+//! choice.
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{WindowExt as _, h_flex, v_flex};
@@ -10,12 +11,39 @@ use gpui_kit::{
 
 use super::nav;
 use super::routes::Route;
-use super::search::{Found, search};
+use super::search::{Found, Hit, search};
 use crate::store::Changed;
 use crate::ui::tone::Tone;
+use crate::views::library::{self, Shelf};
 use crate::{t, tf};
 
 const LIMIT: usize = 12;
+
+/// The pages of the sidebar's last line, which no key opens: English name, name on screen, route.
+fn pages() -> [(&'static str, &'static str, Route); 4] {
+    [
+        ("library", library::name(), Shelf::Knowledge.route()),
+        ("connectors", t!("连接器", "Connectors"), Route::Connectors),
+        ("archive", t!("归档", "Archive"), Route::Archive),
+        ("settings", t!("设置", "Settings"), Route::Settings),
+    ]
+}
+
+/// The pages whose name starts with `query`, as hits whose id is the English name. That one counts
+/// in any language: it takes no switch of the input method.
+fn page_hits(query: &str) -> impl Iterator<Item = Hit> {
+    let q = query.trim().to_lowercase();
+    pages()
+        .into_iter()
+        .filter(move |(id, title, _)| {
+            !q.is_empty() && (id.starts_with(&q) || title.starts_with(&q))
+        })
+        .map(|(id, title, _)| Hit {
+            id: id.to_owned(),
+            title: title.to_owned(),
+            path: t!("页面", "Page").to_owned(),
+        })
+}
 
 #[allow(missing_debug_implementations)] // holds an input entity
 pub struct Palette {
@@ -30,7 +58,7 @@ pub struct Palette {
 impl Palette {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t!("搜索任务名", "Search task names"))
+            InputState::new(window, cx).placeholder(t!("搜索任务或页面", "Search tasks and pages"))
         });
         let sub = cx.subscribe_in(
             &input,
@@ -62,6 +90,7 @@ impl Palette {
     fn search(&mut self, cx: &App) {
         let query = self.input.read(cx).value().to_string();
         self.found = search(nav::store(cx).read(cx).data(), &query, LIMIT);
+        self.found.hits.extend(page_hits(&query));
     }
 
     /// The tasks changed: the choice stays on its task, wherever that is in the list now.
@@ -84,7 +113,11 @@ impl Palette {
 
     fn open(&self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(hit) = self.found.hits.get(i) {
-            let to = Route::opening(nav::store(cx).read(cx).data(), &hit.id);
+            let page = pages().into_iter().find(|(id, ..)| *id == hit.id);
+            let to = page.map_or_else(
+                || Route::opening(nav::store(cx).read(cx).data(), &hit.id),
+                |(_, _, to)| to,
+            );
             nav::go(to, cx);
             window.close_dialog(cx);
         }

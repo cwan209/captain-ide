@@ -291,6 +291,28 @@ fn search_box_opens_a_task_and_new_task_has_a_key(cx: &mut TestAppContext) {
     assert_eq!(app.route(cx), Route::Settings);
 }
 
+/// No key opened the archive, the library or the connectors, and Tab does not reach their buttons.
+#[gpui_kit::test]
+fn the_search_box_finds_the_pages_too(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    for (typed, label, to) in [
+        ("归", "归档", Route::Archive),
+        ("conn", "连接器", Route::Connectors),
+        ("设置", "设置", Route::Settings),
+    ] {
+        app.window(cx, |w, cx| {
+            w.press(captain_desktop::app::shell::KEYS[1], cx);
+        });
+        app.window(cx, |w, cx| w.input(typed, cx));
+        app.window(cx, |w, _| {
+            assert_eq!(w.find("palette-hit-0").label(), Some(label));
+        });
+        app.window(cx, |w, cx| w.press("enter", cx));
+        assert_eq!(app.route(cx), to);
+        support::wait(cx, 500);
+    }
+}
+
 fn many(n: usize) -> captain_desktop::store::model::Data {
     let mut data = support::sample();
     data.nodes.extend(
