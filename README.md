@@ -94,6 +94,7 @@ Right-click almost anything (tasks, tree boxes, cards) for its menu.
 | `⌘0`        | home                              |
 | `⌘[` / `⌘]` | back / forward                    |
 | \`⌥⌘↑\` \`⌥⌘↓\` | task above / below in the sidebar |
+| `⌃Tab`      | the task viewed before this one   |
 | `⌘N`        | new top-level task                |
 | `⌘K`        | find a task by name               |
 | `⌘J`        | Captain: chat ↔ terminal          |

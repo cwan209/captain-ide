@@ -1,4 +1,4 @@
-//! Headless tests of the keys that switch tasks: ⌥⌘↑ / ⌥⌘↓, whatever has the keyboard.
+//! Headless tests of the keys that switch tasks: ⌥⌘↑ / ⌥⌘↓ and ⌃Tab, whatever has the keyboard.
 #![cfg(any(target_os = "macos", captain_desktop_linux))]
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
@@ -9,11 +9,13 @@ use std::time::Duration;
 use captain_desktop::app::routes::{Route, TaskTab};
 use captain_desktop::app::task_keys::KEYS;
 use captain_desktop::store::model::Run;
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, TestAppContext};
+use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
+use gpui_kit::{AppContext as _, Modifiers, TestAppContext};
 
 const UP: &str = KEYS[0];
 const DOWN: &str = KEYS[1];
+const LAST: &str = KEYS[2];
+const LAST_BACK: &str = KEYS[3];
 
 fn tab(id: &str, tab: TaskTab) -> Route {
     Route::Task { id: id.into(), tab }
@@ -22,6 +24,17 @@ fn tab(id: &str, tab: TaskTab) -> Route {
 fn press(app: &support::TestApp, cx: &mut TestAppContext, key: &str) -> Route {
     app.window(cx, |w, cx| w.press(key, cx));
     app.route(cx)
+}
+
+/// ⌃ down or up, and time for the app to see it.
+fn hold(app: &support::TestApp, cx: &mut TestAppContext, control: bool) {
+    let held = Modifiers {
+        control,
+        ..Modifiers::default()
+    };
+    app.window(cx, |w, cx| w.change_modifiers(held, cx));
+    cx.executor().advance_clock(Duration::from_millis(60));
+    cx.run_until_parked();
 }
 
 #[gpui_kit::test]
@@ -83,6 +96,31 @@ fn the_row_gone_to_is_scrolled_into_view(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn control_tab_goes_back_and_forth_and_further_while_held(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    let plan = tab("t_a", TaskTab::Plan);
+    app.go(cx, Route::task("t_root"));
+    app.go(cx, plan.clone());
+    app.go(cx, Route::task("t_b"));
+    hold(&app, cx, true);
+    assert_eq!(press(&app, cx, LAST), plan);
+    hold(&app, cx, false);
+    hold(&app, cx, true);
+    assert_eq!(press(&app, cx, LAST), Route::task("t_b"));
+    hold(&app, cx, false);
+    // Held for two presses, then one the other way.
+    hold(&app, cx, true);
+    assert_eq!(press(&app, cx, LAST), plan);
+    hold(&app, cx, true);
+    assert_eq!(press(&app, cx, LAST), Route::task("t_root"));
+    assert_eq!(press(&app, cx, LAST_BACK), plan);
+    hold(&app, cx, false);
+    // From Home, to the task looked at last.
+    app.go(cx, Route::Home);
+    assert_eq!(press(&app, cx, LAST), plan);
+}
+
+#[gpui_kit::test]
 fn they_work_from_an_agents_terminal(cx: &mut TestAppContext) {
     let mut data = support::sample();
     let node = data.nodes.iter_mut().find(|n| n.id == "t_a").unwrap();
@@ -97,15 +135,12 @@ fn they_work_from_an_agents_terminal(cx: &mut TestAppContext) {
     data.runs.insert("r_1".into(), run);
     let app = support::open(cx, data);
     app.go(cx, Route::task("t_b"));
-    for (key, to) in [(UP, "t_root"), (DOWN, "t_b")] {
+    for (key, to) in [(LAST, "t_b"), (DOWN, "t_b")] {
         app.go(cx, Route::task("t_a"));
         app.window(cx, |w, cx| w.click("term-pane", cx));
         app.window(cx, |w, _| {
             assert_eq!(w.find("term-pane").focused(), Some(true));
         });
-        let Route::Task { id, .. } = press(&app, cx, key) else {
-            panic!("not a task");
-        };
-        assert_eq!(id, to, "{key}");
+        assert_eq!(press(&app, cx, key), Route::task(to), "{key}");
     }
 }

@@ -12,7 +12,7 @@ use crate::{t, tf};
 
 use super::nav::{self, GoBack, GoForward, GoHome};
 use super::routes::Route;
-use super::task_keys::{TaskAbove, TaskBelow};
+use super::task_keys::{LastTask, TaskAbove, TaskBelow};
 
 actions!(
     captain,
@@ -142,6 +142,7 @@ fn set_menus(cx: &mut App) {
             MenuItem::separator(),
             MenuItem::action(t!("上一个任务", "Task Above"), TaskAbove),
             MenuItem::action(t!("下一个任务", "Task Below"), TaskBelow),
+            MenuItem::action(t!("刚才看的任务", "Last Viewed Task"), LastTask),
             MenuItem::action(t!("搜索任务…", "Search Tasks…"), Search),
             MenuItem::action(t!("新任务…", "New Task…"), NewTask),
         ]),
