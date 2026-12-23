@@ -186,12 +186,12 @@ impl ShipTrees {
         repo_p: &Path,
         base: &Base,
     ) -> Result<PrText, CaptainError> {
-        let text = self
-            .pr_text(task, repo_p, &branch_of(&task.id), base)
-            .await?;
+        let branch = branch_of(&task.id);
+        let text = self.pr_text(task, repo_p, &branch, base).await?;
+        let theirs = Box::pin(self.borrowed_in_pr(task, repo_p, &branch, &base.branch)).await?;
         let hook = self.skipped_hook(repo_p).await;
         Ok(PrText {
-            body: format!("{}{}{}", base.note(), text.body, hook.in_pr()),
+            body: format!("{}{theirs}{}{}", base.note(), text.body, hook.in_pr()),
             title: text.title,
             checked: text.checked,
         })

@@ -56,6 +56,13 @@ async fn work_of_an_unfinished_tree_is_not_landed_by_another() {
         "{}",
         asks[0]
     );
+    let branch = format!("captain/{}", new.id);
+    let pr = s.ship.borrowed_in_pr(&new, &s.ws, &branch, "main");
+    let pr = pr.await.unwrap();
+    assert!(
+        pr.contains("when it was opened: \"old\" › \"first\"."),
+        "{pr}"
+    );
     // Once that tree is finished, there is nothing to hold back.
     s.pass(&old).await;
     s.ship.retry(&new.id).await;

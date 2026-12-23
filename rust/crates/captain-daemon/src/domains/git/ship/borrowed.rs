@@ -31,11 +31,54 @@ impl ShipTrees {
         if !self.worktrees.branch_exists(repo, base).await {
             return Ok(None);
         }
+        let base_ref = format!("refs/heads/{base}");
+        let theirs = self.of_open_trees(task, repo, branch, &base_ref).await?;
+        let Some((_, tree)) = theirs.first() else {
+            return Ok(None);
+        };
+        Ok(Some(format!(
+            "{} its branch also holds work of a tree that is not finished; what was moved from there was built on it, and merging would bring it into {base} too: {}. {} To wait, choose Try again once \"{}\" is finished. To merge it all now: {}",
+            no_host(base),
+            named(&theirs),
+            kept(branch, base),
+            tree.title,
+            by_hand(repo, branch)
+        )))
+    }
+
+    /// What the text of the tree's PR says about it: the reviewer sees the files and no reason.
+    pub(super) async fn borrowed_in_pr(
+        &self,
+        task: &Task,
+        repo: &Path,
+        branch: &str,
+        base: &str,
+    ) -> Result<String, CaptainError> {
+        if task.parent_id.is_some() {
+            return Ok(String::new());
+        }
+        let base_ref = self.worktrees.branch_ref(repo, base).await;
+        let theirs = self.of_open_trees(task, repo, branch, &base_ref).await?;
+        if theirs.is_empty() {
+            return Ok(String::new());
+        }
+        Ok(format!(
+            "> This PR also holds work of a task that was not finished when it was opened: {}. A part of this task was moved from there and built on it.\n\n",
+            named(&theirs)
+        ))
+    }
+
+    /// The work in `branch` and not in `base_ref` that belongs to unfinished trees other than that
+    /// of `task`, each with its tree.
+    async fn of_open_trees(
+        &self,
+        task: &Task,
+        repo: &Path,
+        branch: &str,
+        base_ref: &str,
+    ) -> Result<Vec<(Task, Task)>, CaptainError> {
         let opts = self.worktrees.git_options(repo);
-        let (tip, without) = (
-            format!("refs/heads/{branch}"),
-            format!("^refs/heads/{base}"),
-        );
+        let (tip, without) = (format!("refs/heads/{branch}"), format!("^{base_ref}"));
         let new = Box::pin(git_ok(repo, &["rev-list", &tip, &without], &opts)).await?;
         let new: HashSet<&str> = new.lines().collect();
         let heads = [
@@ -49,7 +92,7 @@ impl ShipTrees {
             .filter_map(|l| l.split_once(' '))
             .filter(|(sha, _)| new.contains(sha))
             .collect();
-        let theirs = self.store.query(|c| {
+        self.store.query(|c| {
             let nodes = c.task_nodes()?;
             let mut theirs = Vec::new();
             for w in c.worktrees_all()? {
@@ -75,30 +118,23 @@ impl ShipTrees {
                 }
             }
             Ok(theirs)
-        })?;
-        let Some((_, tree)) = theirs.first() else {
-            return Ok(None);
-        };
-        let tree = &tree.title;
-        // The tree's own branch only collects its subtasks' work: they say more.
-        let (kids, trees): (Vec<_>, Vec<_>) = theirs.iter().partition(|(t, top)| t.id != top.id);
-        let theirs = if kids.is_empty() { trees } else { kids };
-        let mut names: Vec<String> = theirs
-            .iter()
-            .take(SHOWN)
-            .map(|(t, top)| format!("\"{}\" › \"{}\"", top.title, t.title))
-            .collect();
-        if theirs.len() > SHOWN {
-            names.push(format!("{} more", theirs.len() - SHOWN));
-        }
-        Ok(Some(format!(
-            "{} its branch also holds work of a tree that is not finished; what was moved from there was built on it, and merging would bring it into {base} too: {}. {} To wait, choose Try again once \"{tree}\" is finished. To merge it all now: {}",
-            no_host(base),
-            names.join(", "),
-            kept(branch, base),
-            by_hand(repo, branch)
-        )))
+        })
     }
+}
+
+/// The work by name; a tree's own branch only collects its subtasks' work, so they say more.
+fn named(theirs: &[(Task, Task)]) -> String {
+    let (kids, trees): (Vec<_>, Vec<_>) = theirs.iter().partition(|(t, top)| t.id != top.id);
+    let theirs = if kids.is_empty() { trees } else { kids };
+    let mut names: Vec<String> = theirs
+        .iter()
+        .take(SHOWN)
+        .map(|(t, top)| format!("\"{}\" › \"{}\"", top.title, t.title))
+        .collect();
+    if theirs.len() > SHOWN {
+        names.push(format!("{} more", theirs.len() - SHOWN));
+    }
+    names.join(", ")
 }
 
 /// The tasks that `id` was a subtask of before it was moved.
