@@ -456,6 +456,75 @@ async fn an_agent_asking_about_an_open_pr_gets_a_fresh_answer() {
     assert_eq!(gh.calls(), 2, "it cannot change any more");
 }
 
+/// A tree waited nearly 5 minutes for a merge that had happened (real Claude, 12/23).
+#[tokio::test(start_paused = true)]
+async fn a_pr_something_waits_for_is_looked_at_every_minute() {
+    use crate::domains::subscriptions::pr_links::record_pr;
+    let checks = |state: &str| {
+        let rollup = json!({"commit": {"statusCheckRollup": {"state": state}}});
+        answer(vec![pr(json!({"commits": {"nodes": [rollup]}}))])
+    };
+    let gh = FakeGh::new(checks("PENDING"));
+    let h = H::new(&gh);
+    let root = crate::testkit::create(&h.store, json!({"title": "Shop"}));
+    let part = crate::testkit::create(&h.store, json!({"title": "Cart", "parentId": root.id}));
+    record_pr(&h.store, &part.id, "https://github.com/acme/app/pull/12");
+    Arc::clone(&h.domain).start().await.unwrap();
+    h.ok("source.add", json!({"name": "mine", "kind": "github-pr"}))
+        .await;
+    let w: captain_core::AddWatchParams = serde_json::from_value(
+        json!({"match": {"kind": {"eq": "pr.ci_failed"}}, "actions": [{"do": "ask_user"}]}),
+    )
+    .unwrap();
+    h.store
+        .command_as("user", |c, ctx| c.watch_add(ctx, &w))
+        .unwrap();
+    let polls = async || {
+        let before = gh.calls();
+        for _ in 0..60 {
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            settle().await;
+        }
+        gh.calls() - before
+    };
+    let quick = 16..=24;
+    assert!(quick.contains(&polls().await), "its checks run");
+    gh.set(checks("SUCCESS"));
+    polls().await;
+    assert!(polls().await <= 5, "nothing waits for it");
+    let done = |id: &str| {
+        let v = h.store.query(|c| c.task_get(id)).unwrap().task.task.version;
+        json!({"id": id, "expectVersion": v, "patch": {"intent": "done"}})
+    };
+    let finish = |id: &str| {
+        let p = serde_json::from_value(done(id)).unwrap();
+        h.store
+            .command_as("user", |c, ctx| c.task_update(ctx, &p))
+            .unwrap();
+    };
+    finish(&part.id);
+    polls().await;
+    assert!(
+        quick.contains(&polls().await),
+        "its tree waits for the merge"
+    );
+    // A refusal still makes the pauses longer.
+    gh.set(GhOutput {
+        code: 1,
+        stdout: String::new(),
+        stderr: "API rate limit exceeded".into(),
+    });
+    polls().await;
+    assert!(polls().await <= 2, "it backs off");
+    gh.set(checks("SUCCESS"));
+    h.ok("source.poll", json!({"source": "mine"})).await;
+    finish(&root.id);
+    polls().await;
+    polls().await;
+    assert!(polls().await <= 5, "the tree is done");
+    h.domain.clone().stop().await;
+}
+
 /// Luke's work Mac 12/23: the task was open and its PR was not among "my open PRs", so nothing
 /// ever read it and the task page said "not read yet" for good.
 #[tokio::test(start_paused = true)]
