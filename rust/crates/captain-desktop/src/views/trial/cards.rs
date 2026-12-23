@@ -12,8 +12,8 @@ use gpui_kit::{
 };
 
 use super::labels::{
-    Look, best, cost_label, diff_label, duration, model_effort, outcome_label, report_lines,
-    variant_verdict_label,
+    Look, best, cost_label, diff_label, duration, model_effort, outcome_label, own_is_best,
+    report_lines, variant_verdict_label,
 };
 use super::model::{TrialView, Variant};
 use super::page::TrialPage;
@@ -128,8 +128,22 @@ fn stages(s: Stage) -> [Segment; 3] {
     [0, 1, 2].map(|i| Segment::new(tone, if i < reached { 1.0 } else { 0.0 }))
 }
 
+/// Four cards in a row leave no room for both: the model's name matters more, and the headline
+/// says which one the star is about.
+fn narrow(t: &TrialView) -> bool {
+    t.variants.len() + usize::from(t.baseline.is_some()) > 3
+}
+
+fn best_tag(t: &TrialView) -> &'static str {
+    if narrow(t) {
+        "☆"
+    } else {
+        t!("☆ 最划算", "☆ Best value")
+    }
+}
+
 impl Card {
-    fn of(t: &TrialView, v: &Variant, lane: Lane, acceptance: &str) -> Self {
+    fn of(t: &TrialView, v: &Variant, lane: Lane, own: Option<f64>, acceptance: &str) -> Self {
         let (word, look) = word(v, lane.stage);
         let (cost, cost_look) = match v.cost_usd {
             // Claude says what a turn cost when it ends, not on the way.
@@ -157,21 +171,26 @@ impl Card {
             Some(s) if lane.stage.live() => clock(s),
             s => duration(s),
         };
-        // Four cards in a row leave no room for both: the model's name matters more, and the
-        // headline says which one the star is about.
-        let narrow = t.variants.len() + usize::from(t.baseline.is_some()) > 3;
+        #[allow(clippy::cast_precision_loss)]
+        let time = match lane.waited {
+            w if w > 0 => {
+                let wait = duration(Some(w as f64));
+                tf!("{time}，另等你 {wait}", "{time} + {wait} waiting for you")
+            }
+            _ => time,
+        };
         let tag = if t.picked_variant == Some(v.variant) {
-            if narrow {
+            if narrow(t) {
                 "★"
             } else {
                 t!("★ 已选", "★ Picked")
             }
-        } else if t.state != "running" && t.picked_variant.is_none() && best(t) == Some(v.variant) {
-            if narrow {
-                "☆"
-            } else {
-                t!("☆ 最划算", "☆ Best value")
-            }
+        } else if t.state != "running"
+            && t.picked_variant.is_none()
+            && best(t) == Some(v.variant)
+            && !own_is_best(t, own)
+        {
+            best_tag(t)
         } else {
             ""
         };
@@ -387,7 +406,7 @@ impl TrialPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let n = v.variant;
-        let card = Card::of(t, v, lane, acceptance);
+        let card = Card::of(t, v, lane, self.own_cost(t, cx), acceptance);
         let extra = if lane.stage == Stage::Asking {
             let b = parts::primary(
                 SharedString::from(format!("answer-{n}")),
@@ -414,6 +433,13 @@ impl TrialPage {
             .into_any_element()
     }
 
+    /// What #0 cost.
+    pub(super) fn own_cost(&self, t: &TrialView, cx: &App) -> Option<f64> {
+        t.baseline.as_ref()?;
+        let picked = self.node(cx).and_then(|n| n.picked_run_id.as_deref());
+        own_cost(&self.state.runs, picked)
+    }
+
     /// The cards and what the comparison ticks do.
     pub(super) fn cards(&self, t: &TrialView, cx: &mut Context<Self>) -> impl IntoElement {
         let compare_hint = match self.state.compare.ticks() {
@@ -430,11 +456,7 @@ impl TrialPage {
                 "A third tick replaces the first one."
             ),
         };
-        let picked = self.node(cx).and_then(|n| n.picked_run_id.as_deref());
-        let own_cost = t
-            .baseline
-            .as_ref()
-            .and_then(|_| own_cost(&self.state.runs, picked));
+        let own_cost = self.own_cost(t, cx);
         let asking: Vec<String> = self
             .data(cx)
             .asks()
@@ -447,10 +469,20 @@ impl TrialPage {
             .ok()
             .and_then(|d| i64::try_from(d.as_secs()).ok())
             .unwrap_or(0);
-        let lanes = lanes(t, &self.state.runs, &asking, own_cost, now);
+        let lanes = lanes(
+            t,
+            &self.state.runs,
+            &asking,
+            &self.state.waits,
+            own_cost,
+            now,
+        );
         let mut cards = Vec::new();
         if let Some(b) = &t.baseline {
-            let own = super::baseline::card(t, b, own_cost, &acceptance);
+            let mut own = super::baseline::card(t, b, own_cost, &acceptance);
+            if own_is_best(t, own_cost) {
+                own.tag = best_tag(t);
+            }
             cards.push(self.card(&own, None, cx).into_any_element());
         }
         for (v, lane) in t.variants.iter().zip(lanes) {

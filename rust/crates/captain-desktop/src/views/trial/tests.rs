@@ -34,6 +34,7 @@ fn reads_show_and_suggests_the_cheapest_pass() {
     assert_eq!(diff_label(t.variants[0].diff.as_ref()), "3 个文件 +40 −2");
     assert_eq!(duration(t.variants[0].duration_sec), "14m");
     assert_eq!(duration(Some(3900.0)), "1h05");
+    assert_eq!(duration(Some(62.0)), "1m02s");
 }
 
 #[test]

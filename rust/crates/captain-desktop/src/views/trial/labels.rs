@@ -127,6 +127,9 @@ pub fn duration(sec: Option<f64>) -> String {
     let s = s.max(0.0).round();
     if s < 60.0 {
         format!("{s:.0}s")
+    } else if s < 600.0 {
+        // 62 and 88 seconds are not the same `1m`.
+        format!("{:.0}m{:02.0}s", (s / 60.0).floor(), s % 60.0)
     } else if s < 3600.0 {
         format!("{:.0}m", (s / 60.0).floor())
     } else {
@@ -167,6 +170,25 @@ pub fn best(t: &TrialView) -> Option<u32> {
                 .total_cmp(&b.cost_usd.unwrap_or(f64::MAX))
         })
         .map(|v| v.variant)
+}
+
+/// The task's own work passed too and cost no more than the best version.
+#[must_use]
+pub fn own_is_best(t: &TrialView, own_cost: Option<f64>) -> bool {
+    let passed = t
+        .baseline
+        .as_ref()
+        .and_then(|b| b.verdict.as_ref())
+        .is_some_and(|v| v.verdict == "pass");
+    let cheapest = best(t)
+        .and_then(|n| t.variants.iter().find(|v| v.variant == n))
+        .and_then(|v| v.cost_usd);
+    passed
+        && match (own_cost, cheapest) {
+            (Some(own), Some(c)) => own <= c,
+            (_, None) => best(t).is_none(),
+            (None, Some(_)) => false,
+        }
 }
 
 /// The longest verifier summary a card shows; the rest is cut with an ellipsis.

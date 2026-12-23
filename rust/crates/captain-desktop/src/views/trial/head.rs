@@ -1,6 +1,6 @@
 //! What the page says first: the outcome in one line and what follows from it. Platform-free.
 
-use super::labels::{best, model_effort};
+use super::labels::{best, model_effort, own_is_best};
 use super::model::TrialView;
 use crate::views::status::Status;
 use crate::{t, tf};
@@ -24,9 +24,9 @@ fn who(t: &TrialView, n: u32) -> String {
 }
 
 /// `task`: the task's state now. A pick does not always finish it: when its done-when changed
-/// after the eval began, the picked work is checked once more.
+/// after the eval began, the picked work is checked once more. `own_cost`: what #0 cost.
 #[must_use]
-pub fn of(t: &TrialView, task: Option<Status>) -> Head {
+pub fn of(t: &TrialView, task: Option<Status>, own_cost: Option<f64>) -> Head {
     if let Some(p) = t.picked_variant {
         let now = match task {
             None | Some(Status::Done) => {
@@ -59,6 +59,13 @@ pub fn of(t: &TrialView, task: Option<Status>) -> Head {
     }
     let best = best(t).map(|n| who(t, n));
     match (best, t.baseline.is_some()) {
+        (_, true) if own_is_best(t, own_cost) => head(
+            t!(
+                "全过的里面，#0 原来的最便宜",
+                "#0 original is the cheapest that passed"
+            ),
+            only_compares(),
+        ),
         (Some(who), true) => head(
             tf!(
                 "全过的里面，{who} 最便宜",

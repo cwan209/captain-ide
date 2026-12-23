@@ -11,6 +11,7 @@ use super::launch::{Spec, daemon_refusal, refusal, split_variants};
 use super::model::{Estimate, Presets, Stats, TrialItem, TrialView, list_items, parse};
 use super::race::RunTimes;
 use super::req::Req;
+use super::waits::Wait;
 use crate::{t, tf};
 
 /// A launch waiting on its estimate, then on the person's go.
@@ -62,6 +63,7 @@ pub struct TrialState {
     pub shown: Option<TrialView>,
     /// When the shown trial's workers began, read while it runs.
     pub runs: Vec<RunTimes>,
+    pub waits: Vec<Wait>,
     /// A pick or a stop that waits for its 撤销 to run out, then for the daemon. It names its
     /// trial: variant numbers repeat in every trial of a task, so a number alone would be another
     /// trial's work once the tab moves (exploratory P22, 12/22: the wrong variant landed on main).
@@ -505,6 +507,11 @@ impl TrialState {
         let mut out = Vec::new();
         if moved {
             out.push(Req::Presets);
+        }
+        if first || moved {
+            out.push(Req::Asks {
+                task: t.task.clone(),
+            });
         }
         // #0's cost is in the task's runs.
         let own = t.baseline.is_some() && (first || moved);

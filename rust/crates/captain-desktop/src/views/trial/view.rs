@@ -57,7 +57,7 @@ impl TrialPage {
     }
 
     fn head(&self, t: &TrialView, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut h = head::of(t, self.task_status(cx));
+        let mut h = head::of(t, self.task_status(cx), self.own_cost(t, cx));
         let picked = |t: &TrialView| t.picked_variant.is_some();
         if picked(t) && !self.state.shown.as_ref().is_some_and(picked) {
             h.why = t!(

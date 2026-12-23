@@ -31,6 +31,12 @@ pub(super) fn apply(
             }
             Vec::new()
         }
+        Req::Asks { .. } => {
+            if let Ok(v) = result {
+                s.waits = super::waits::waits(&v);
+            }
+            Vec::new()
+        }
         Req::Presets => s.presets_in(result.ok().and_then(|v| parse::<Presets>(&v).ok())),
         Req::Stats => {
             if let Some(st) = result.ok().and_then(|v| parse::<Stats>(&v).ok()) {

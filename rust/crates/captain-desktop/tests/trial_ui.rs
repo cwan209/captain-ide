@@ -108,7 +108,7 @@ fn shows_variants_with_the_suggestion(cx: &mut TestAppContext) {
     let (handle, _, log) = open(cx, "done");
     assert_eq!(
         methods(cx, &log),
-        ["trial.presets", "trial.list", "trial.show"]
+        ["trial.presets", "trial.list", "trial.show", "ask.list"]
     );
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);

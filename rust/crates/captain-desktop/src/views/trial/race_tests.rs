@@ -37,7 +37,7 @@ fn started() -> Vec<super::race::RunTimes> {
 
 #[test]
 fn each_version_is_at_its_own_stage() {
-    let got = lanes(&trial("running"), &started(), &[], None, NOW);
+    let got = lanes(&trial("running"), &started(), &[], &[], None, NOW);
     let stages: Vec<_> = got.iter().map(|l| l.stage).collect();
     assert_eq!(
         stages,
@@ -56,7 +56,7 @@ fn each_version_is_at_its_own_stage() {
 /// Each step of a bar redraws the window, so a second must not be one.
 #[test]
 fn bars_move_in_steps() {
-    let time = |now| lanes(&trial("running"), &started(), &[], None, now)[0].time;
+    let time = |now| lanes(&trial("running"), &started(), &[], &[], None, now)[0].time;
     // On the five-minute scale: 200 of 300 seconds.
     assert!((time(NOW) - 0.675).abs() < 1e-6, "{}", time(NOW));
     let moves = (NOW..NOW + 60)
@@ -68,9 +68,9 @@ fn bars_move_in_steps() {
 #[test]
 fn cost_bars_share_a_scale_with_the_tasks_own_work() {
     let t = trial("done");
-    let alone = lanes(&t, &[], &[], None, NOW);
+    let alone = lanes(&t, &[], &[], &[], None, NOW);
     assert!((alone[0].cost - 1.0).abs() < 1e-6);
-    let beside = lanes(&t, &[], &[], Some(0.8), NOW);
+    let beside = lanes(&t, &[], &[], &[], Some(0.8), NOW);
     assert!((beside[0].cost - 0.5).abs() < 1e-6);
     // No clock runs in an eval that ended.
     assert_eq!(beside[0].seconds, None);
@@ -82,7 +82,7 @@ fn broken_and_asking_versions() {
     t.variants[0].outcome = "asked".into();
     t.variants[1].outcome = "over_budget".into();
     t.variants[3].outcome = "stopped".into();
-    let stage = |t: &TrialView, i: usize| lanes(t, &started(), &[], None, NOW)[i].stage;
+    let stage = |t: &TrialView, i: usize| lanes(t, &started(), &[], &[], None, NOW)[i].stage;
     assert_eq!(stage(&t, 0), Stage::Asking);
     assert!(stage(&t, 0).live());
     assert_eq!(stage(&t, 1), Stage::Short);
@@ -97,12 +97,12 @@ fn a_question_open_to_the_person_shows_at_once() {
     let asking = ["r_1".to_owned()];
     let mut t = trial("running");
     assert_eq!(
-        lanes(&t, &started(), &asking, None, NOW)[0].stage,
+        lanes(&t, &started(), &asking, &[], None, NOW)[0].stage,
         Stage::Asking
     );
     t.state = "stopped".into();
     assert_ne!(
-        lanes(&t, &started(), &asking, None, NOW)[0].stage,
+        lanes(&t, &started(), &asking, &[], None, NOW)[0].stage,
         Stage::Asking
     );
 }
@@ -128,6 +128,23 @@ fn a_version_that_changed_nothing_cannot_be_picked() {
     .unwrap_or_default();
     let can: Vec<_> = t.variants.iter().map(|v| t.can_pick(v)).collect();
     assert_eq!(can, [false, true]);
+}
+
+/// The version answered last is not the slower one.
+#[test]
+fn waiting_for_the_person_is_not_the_versions_time() {
+    let ask = |run: &str, from, to: Option<i64>| {
+        let state = if to.is_some() { "answered" } else { "open" };
+        json!({"runId": run, "state": state, "createdAt": at(from), "answeredAt": to.map(at)})
+    };
+    let all = super::waits::waits(&json!({"items": [
+        ask("r_1", 150, Some(100)), ask("r_1", 120, Some(90)), ask("r_1", 30, None),
+        ask("r_2", 100, Some(70)), ask("r_9", 100, Some(0))]}));
+    let got = lanes(&trial("running"), &started(), &[], &all, None, NOW);
+    // Two questions at once count once; an open one stops the clock.
+    assert_eq!((got[0].seconds, got[0].waited), (Some(110.0), 90));
+    assert_eq!((got[1].seconds, got[1].waited), (Some(120.0), 30));
+    assert_eq!((got[2].seconds, got[2].waited), (Some(60.0), 0));
 }
 
 #[test]
