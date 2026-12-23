@@ -46,6 +46,8 @@ pub enum Draft {
         subtasks: usize,
     },
     NoPlan,
+    /// A task added under a plan approved before: it is approved on its own, from its row.
+    Added,
 }
 
 /// `asked` is when this page asked for the plan, if it did.
@@ -56,11 +58,25 @@ pub fn kind(data: &Data, node: Option<&Node>, queued: bool, asked: Option<Instan
     };
     if queued {
         Empty::Queued
+    } else if root.phase != "draft" && node.is_some_and(|n| added(data, n)) {
+        Empty::Draft(Draft::Added)
     } else if root.phase == "draft" || node.is_some_and(|n| n.phase == "draft") {
         Empty::Draft(draft(data, root, asked))
     } else {
         Empty::Idle
     }
+}
+
+/// Whether `n` is a draft whose parent is approved: nothing will ask the person about it.
+fn added(data: &Data, n: &Node) -> bool {
+    n.phase == "draft"
+        && !data
+            .asks()
+            .any(|a| a.kind == "plan_review" && a.task_id.as_deref() == Some(&n.id))
+        && n.parent_id
+            .as_deref()
+            .and_then(|p| data.node(p))
+            .is_some_and(|p| p.phase != "draft")
 }
 
 fn draft(data: &Data, root: &Node, asked: Option<Instant>) -> Draft {
@@ -131,6 +147,11 @@ fn moving_line(state: &Draft) -> Option<String> {
             "负责人还在改计划，现在有 {subtasks} 个子任务；停下来后再请你批准。",
             "The leader is still changing the plan ({subtasks} subtasks so far); you approve it once it stops."
         ),
+        Draft::Added => t!(
+            "这是后加的任务，还是草稿，不会自己开始。在「计划」页右键它：先「编辑说明、完成条件」，再「批准并开始」。",
+            "This task was added later and is still a draft: it won't start by itself. On the Plan page right-click it: “Edit brief, done-when”, then “Approve and start”."
+        )
+        .to_owned(),
         _ => return None,
     })
 }
@@ -248,6 +269,13 @@ pub fn view(
                     ),
                 ),
                 Draft::Planning { secs, status } => (planning_line(secs, status.as_deref()), None),
+                Draft::Added => (
+                    moving_line(&state).unwrap_or_default(),
+                    Some(
+                        parts::primary("task-plan-review", t!("去计划页", "Open the plan"))
+                            .on_click(move |_, _, cx| on_review(cx)),
+                    ),
+                ),
                 Draft::Checking | Draft::Changing { .. } => {
                     (moving_line(&state).unwrap_or_default(), None)
                 }
@@ -384,6 +412,14 @@ mod tests {
                 subtasks: 1,
                 review: false
             })
+        );
+        // The plan was approved and this one added after: no plan waits, only this task.
+        if let Some(n) = d.nodes.iter_mut().find(|n| n.id == "t_1") {
+            n.phase = "approved".into();
+        }
+        assert_eq!(
+            kind(&d, child.as_ref(), false, None),
+            Empty::Draft(Draft::Added)
         );
     }
 }

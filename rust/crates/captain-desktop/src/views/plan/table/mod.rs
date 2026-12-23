@@ -4,6 +4,7 @@
 //! `rows`, `ops` and `shape` decide everything without GPUI, so they are tested on Linux; `view`,
 //! `cells` and `menu` draw it.
 
+pub mod links;
 pub mod merge;
 pub mod ops;
 pub mod rows;

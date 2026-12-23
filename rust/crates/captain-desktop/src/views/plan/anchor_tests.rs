@@ -102,14 +102,15 @@ fn a_selection_quotes_exactly_its_words_with_context() {
 #[test]
 fn a_selection_never_spans_two_fields_and_headings_alone_quote_nothing() {
     let (d, doc) = data();
-    // From the task title down into its brief: stays on the title.
+    // From the task title down into its brief: most of it is the brief.
     let from = range_of(&doc, "后端接口").start;
     let to = range_of(&doc, "第二行").end;
     let q = quote_at(&d, &doc, from..to).unwrap_or_else(|| unreachable!());
-    assert_eq!((q.field, q.quote.as_str()), (Field::Title, "后端接口"));
+    assert_eq!(q.field, Field::Brief);
+    assert!(q.quote.starts_with("重试") && q.quote.ends_with("第二行"));
     // "## Tasks" is PLAN.md's own words.
     assert!(quote_at(&d, &doc, range_of(&doc, "## Tasks")).is_none());
-    // Starting in a heading quotes the first field the drag reaches.
+    // Starting in a heading quotes the field the drag reaches most of.
     let from = range_of(&doc, "### 1").start;
     let q = quote_at(&d, &doc, from..range_of(&doc, "重试").end).unwrap_or_else(|| unreachable!());
     assert_eq!((q.field, q.quote.as_str()), (Field::Title, "后端接口"));

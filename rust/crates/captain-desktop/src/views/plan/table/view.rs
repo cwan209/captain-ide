@@ -85,6 +85,8 @@ pub enum TableEvent {
     Notice(String, bool),
     /// The person wants to comment on this task.
     Comment(String),
+    /// The person wants the form with this task's brief, done-when lines, model and effort.
+    Form(String),
 }
 
 pub struct TaskTable {

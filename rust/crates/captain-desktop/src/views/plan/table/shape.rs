@@ -6,6 +6,7 @@ use serde_json::json;
 use super::super::actions::{Action, action};
 use super::super::data::{PlanData, PlanNode};
 use super::super::edits::delete;
+use super::links::stuck;
 use super::merge::Merge;
 use super::ops::{Edit, Wires, acceptance, create, dep, next_sibling, update};
 use super::rows::{children, join, lines};
@@ -78,6 +79,26 @@ pub fn merge(d: &PlanData, keep: &PlanNode, gone: &PlanNode) -> Result<Edit, Str
         )
         .into());
     }
+    // Nobody goes back to a finished task: the plan ended as done with this work never started
+    // (exploratory test 12/23).
+    if matches!(keep.intent.as_str(), "done" | "verify") && gone.intent != "done" {
+        return Err(tf!(
+            "「{}」已经做完或正在验收，把「{}」并进去就没人做了",
+            "“{}” is done or being verified, so nobody would do “{}” once merged into it",
+            keep.title,
+            gone.title
+        ));
+    }
+    // Before the first step: refused at the waits, it had already copied the done-when lines, and
+    // merging again stopped at the same place (exploratory test 12/23).
+    if merged_circle(d, keep, gone) {
+        return Err(tf!(
+            "「{}」和「{}」之间还有要按顺序做的任务，并了会互相等，谁也开始不了",
+            "Other tasks have to run between “{}” and “{}”; merged, they would wait for each other and none could start",
+            keep.title,
+            gone.title
+        ));
+    }
     let mut all = lines(&keep.acceptance);
     // A line both have is one check; it also lets a merge that stopped halfway run again.
     for l in lines(&gone.acceptance) {
@@ -134,14 +155,35 @@ pub fn merge(d: &PlanData, keep: &PlanNode, gone: &PlanNode) -> Result<Edit, Str
     })
 }
 
+/// Whether folding `gone` into `keep` leaves tasks waiting for each other.
+fn merged_circle(d: &PlanData, keep: &PlanNode, gone: &PlanNode) -> bool {
+    let into = |id: &mut String| {
+        if *id == gone.id {
+            id.clone_from(&keep.id);
+        }
+    };
+    let (mut nodes, mut deps) = (d.nodes.clone(), d.deps.clone());
+    nodes.retain(|n| n.id != gone.id);
+    for n in &mut nodes {
+        n.parent_id.as_mut().map(into);
+    }
+    for x in &mut deps {
+        into(&mut x.blocker_id);
+        into(&mut x.blocked_id);
+    }
+    deps.retain(|x| x.blocker_id != x.blocked_id);
+    let before = stuck(&d.nodes, &d.deps);
+    stuck(&nodes, &deps).iter().any(|id| !before.contains(id))
+}
+
 /// Says what becomes of `gone`: `delete` archives what was approved, and a deleted task takes its
 /// eval results with it (P68, 12/22).
 fn merge_question(d: &PlanData, keep: &PlanNode, gone: &PlanNode) -> String {
     let (gone_title, keep) = (&gone.title, &keep.title);
     if gone.phase != "draft" {
         tf!(
-            "把「{gone_title}」并进「{keep}」？「{gone_title}」会被归档，以后能从归档页恢复。",
-            "Merge “{gone_title}” into “{keep}”? “{gone_title}” will be archived; you can restore it from the Archive page."
+            "把「{gone_title}」并进「{keep}」？「{gone_title}」会被归档，正在进行的运行会被停掉，以后能从归档页恢复。",
+            "Merge “{gone_title}” into “{keep}”? “{gone_title}” will be archived and its running runs stopped; you can restore it from the Archive page."
         )
     } else if d.has_eval(&gone.id) {
         tf!(

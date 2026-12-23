@@ -44,6 +44,7 @@ fn long(n: usize, on: &[usize]) -> PlanData {
                     id: format!("c_{i}"),
                     author: "user".into(),
                     body: "再想想".into(),
+                    ..Comment::default()
                 }],
             }
         })

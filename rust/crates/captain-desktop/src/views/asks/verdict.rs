@@ -14,7 +14,9 @@ const ONLY: &str = ". Only ";
 
 /// Columns the lead and a criterion may take before they are cut (a CJK character is two).
 const LEAD: usize = 180;
-const CHECK: usize = 150;
+/// Verifiers say what they saw first and what is missing last, so a short cut hid just that
+/// (real Claude, 12/23): only an endless one is cut.
+const CHECK: usize = 400;
 /// One that holds needs no more than its name; verifiers explain it at length all the same.
 const HOLDS: usize = 70;
 

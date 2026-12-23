@@ -200,7 +200,10 @@ impl World {
 #[tokio::test]
 async fn a_merge_that_takes_too_long_leaves_the_checkout_as_it_was() {
     let w = plain();
-    let wt = w.wt("1");
+    // The rest never comes, and there is time for the first files on a loaded machine: with 1 s
+    // git was at times stopped before it had written any, and the test waited for them in vain.
+    w.stuck();
+    let wt = w.wt("5");
     let (landing, ()) = tokio::join!(w.land(&wt), async {
         w.halfway().await;
         w.filter_gone();

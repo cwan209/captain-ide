@@ -54,8 +54,8 @@ pub(super) fn as_draft(mut a: Action, parent: &PlanNode) -> Action {
     {
         p.insert("phase".into(), json!("draft"));
         a.ok.push_str(t!(
-            "，还是草稿：写好说明和验收条，再右键「批准并开始」",
-            " as a draft: write its brief and done-when, then right-click “Approve and start”"
+            "，还是草稿：右键「编辑说明、完成条件」写好，再右键「批准并开始」",
+            " as a draft: right-click “Edit brief, done-when” to fill it in, then “Approve and start”"
         ));
     }
     a

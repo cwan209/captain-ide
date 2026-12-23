@@ -126,3 +126,18 @@ fn work_on_another_branch_says_so_first() {
         &[NOT_LOOKED_AT, "{why}. Only "],
     )]);
 }
+
+/// Real Claude, 12/23: the cut left what was found and hid what was missing.
+#[test]
+fn a_line_that_could_not_be_checked_keeps_its_end() {
+    let long = format!(
+        "versions have links: {}one link is dead",
+        "found, ".repeat(40)
+    );
+    let r = read(&format!(
+        "Verification of \"t\" partial (1/2):\nOne link.\n- [pass] {long}\n- [unchecked] {long}"
+    ));
+    assert_eq!(r.checks[0].text, long);
+    // One that holds needs no more than its name.
+    assert!(r.checks[1].text.ends_with('…'));
+}

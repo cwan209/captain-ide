@@ -18,6 +18,9 @@ use crate::{t, tf};
 
 /// Events come in bursts (a run's hooks, a tree materializing): one refetch per burst.
 const DEBOUNCE: Duration = Duration::from_millis(60);
+/// How long new tokens and cost may wait. Every working agent sends them several times a second, and
+/// each refetch reads the whole tree: with ten agents and 1,200 tasks the daemon used a full core.
+const USAGE_WAIT: Duration = Duration::from_secs(2);
 /// Runs per read, the most `run.list` gives at once.
 pub const RUNS_PAGE: usize = 500;
 /// Characters of each brief and acceptance the list of all tasks carries: enough for the folded
@@ -93,6 +96,15 @@ impl Dirty {
     }
 }
 
+/// When what an event touched is read again.
+fn wait_for(ev: &Value) -> Duration {
+    if ev.get("type").and_then(Value::as_str) == Some("run.usage") {
+        USAGE_WAIT
+    } else {
+        DEBOUNCE
+    }
+}
+
 /// Wait before reconnect attempt `n` (0-based): 0.5 s doubling to 8 s.
 #[must_use]
 pub fn backoff(n: u32) -> Duration {
@@ -136,7 +148,7 @@ impl Live {
 fn run(env: &Env, tx: &async_channel::Sender<Data>, shared: &Shared) {
     let mut data = Data::default();
     let mut failures = 0;
-    let mut tried_start = false;
+    let mut started: Option<Instant> = None;
     // Kept on screen while still offline: the next retry's ENOENT would otherwise hide it.
     let mut start_failed: Option<String> = None;
     loop {
@@ -153,8 +165,8 @@ fn run(env: &Env, tx: &async_channel::Sender<Data>, shared: &Shared) {
                     || e.body.message.clone(),
                     |why| tf!("{why}（{}）", "{why} ({})", e.body.message),
                 );
-                if !tried_start && super::start::should_start(env, &e) {
-                    tried_start = true;
+                if super::start::should_start(env, &e) && super::start::is_due(env, started) {
+                    started = Some(Instant::now());
                     message = match super::start::start_daemon(env) {
                         Ok(()) => t!("正在启动 Captain 后台…", "Starting captaind…").to_owned(),
                         Err(why) => {
@@ -200,15 +212,16 @@ fn session(
         return Ok(());
     }
     let mut dirty = Dirty::default();
-    let mut since: Option<Instant> = None;
+    let mut due: Option<Instant> = None;
     loop {
-        let wait = since.map_or(Duration::from_secs(3600), |s| {
-            DEBOUNCE.saturating_sub(s.elapsed())
+        let wait = due.map_or(Duration::from_secs(3600), |d| {
+            d.saturating_duration_since(Instant::now())
         });
         match sub.events.recv_timeout(wait) {
             Ok(ev) => {
                 dirty.note(&ev, data);
-                since.get_or_insert_with(Instant::now);
+                let at = Instant::now() + wait_for(&ev);
+                due = Some(due.map_or(at, |d| d.min(at)));
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                 if dirty != Dirty::default() {
@@ -218,7 +231,7 @@ fn session(
                     }
                 }
                 dirty = Dirty::default();
-                since = None;
+                due = None;
             }
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                 return Err(conn.closed().unwrap_or_else(|| {
@@ -370,6 +383,8 @@ mod tests {
                 ..Dirty::default()
             }
         );
+        assert_eq!(wait_for(&json!({"type": "run.usage"})), USAGE_WAIT);
+        assert_eq!(wait_for(&json!({"type": "run.ended"})), DEBOUNCE);
         assert_eq!(backoff(0), Duration::from_millis(500));
         assert_eq!(backoff(9), Duration::from_secs(8));
     }

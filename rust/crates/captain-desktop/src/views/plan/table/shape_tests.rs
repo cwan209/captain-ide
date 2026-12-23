@@ -136,6 +136,6 @@ fn the_merge_question_says_what_becomes_of_the_other_task() {
     d.nodes[2].phase = "approved".into();
     assert_eq!(
         ask(&d),
-        "把「二」并进「一」？「二」会被归档，以后能从归档页恢复。"
+        "把「二」并进「一」？「二」会被归档，正在进行的运行会被停掉，以后能从归档页恢复。"
     );
 }

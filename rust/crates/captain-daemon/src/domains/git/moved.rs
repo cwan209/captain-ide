@@ -9,11 +9,11 @@ use super::integration::Integration;
 
 impl Integration {
     pub(super) async fn moved(&self, id: &str) -> Result<(), CaptainError> {
-        let task = self.store.query(|c| c.task_get(id))?.task.task;
+        let task = self.store.query(|c| c.task_row(id))?;
         let (TaskIntent::Done, Some(parent)) = (task.intent, &task.parent_id) else {
             return Ok(());
         };
-        let parent = self.store.query(|c| c.task_get(parent))?.task.task;
+        let parent = self.store.query(|c| c.task_row(parent))?;
         let mut left = self.worktrees.left_out(&parent.id).await?;
         left.retain(|l| l.task_id == task.id);
         let Some(lost) = left.first() else {

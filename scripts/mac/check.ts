@@ -33,7 +33,9 @@ import {
   driverProblems,
   failedTests,
   gateAction,
+  allPassed,
   hangingTests,
+  retryOf,
   keepBuild,
   processTree,
   pullHead,
@@ -208,6 +210,8 @@ const slot = await acquireRun({ kind: 'mac-check', exclusive: ['mac-check'], log
 const report = slot.reportDir;
 let failed: string[] = [];
 const broken: string[] = [];
+/** Failed among all the others and passed by themselves: named in the status, for someone to mend. */
+const flaky: string[] = [];
 let tested = wanted;
 const started = Date.now();
 try {
@@ -244,6 +248,19 @@ try {
         readFileSync(log, 'utf8'),
         readFileSync(join(dir, step.stdin), 'utf8'),
       ).join('; ');
+    const again = why === '' ? undefined : retryOf(step, readFileSync(log, 'utf8'));
+    if (again !== undefined) {
+      const names = [...new Set(failedTests(readFileSync(log, 'utf8')))];
+      say(`${step.name}: ${names.join(', ')} failed, once more by itself`);
+      const second = join(report, `${again.name}.log`);
+      if (
+        (await run(again, second, cwd)) === '' &&
+        allPassed(names, readFileSync(second, 'utf8'))
+      ) {
+        flaky.push(...names);
+        why = '';
+      }
+    }
     say(
       `${step.name}: ${why === '' ? 'ok' : why} (${String(Math.round((Date.now() - t) / 1000))} s)`,
     );
@@ -268,8 +285,10 @@ try {
   const onto = batch
     ? `, merged onto main ${git('rev-parse', '--short', 'origin/main')}: ${names}`
     : '';
+  const second = flaky.length === 0 ? '' : `, on the second try ${flaky.join(', ')},`;
   const red = failed.join(', ') + (broken.length === 0 ? '' : `: ${broken.join(', ')}`);
-  if (failed.length === 0) status(tested, 'success', `passed on the Mac mini in ${took}${onto}`);
+  if (failed.length === 0)
+    status(tested, 'success', `passed on the Mac mini${second} in ${took}${onto}`);
   else if (batch) status(tested, 'pending', `check it alone: failed (${red})${onto}`);
   else status(tested, 'failure', `failed: ${red} (${took})`);
 } catch (e) {
@@ -288,7 +307,9 @@ try {
 }
 const all = tested.map((t) => t.name).join(' ');
 say(
-  failed.length === 0 ? `PASS ${all} (${report})` : `FAIL ${all}: ${failed.join(', ')} (${report})`,
+  failed.length === 0
+    ? `PASS ${all}${flaky.length === 0 ? '' : `, flaky: ${flaky.join(', ')}`} (${report})`
+    : `FAIL ${all}: ${failed.join(', ')} (${report})`,
 );
 process.exitCode = failed.length === 0 ? 0 : 1;
 

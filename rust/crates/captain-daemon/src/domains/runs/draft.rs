@@ -20,7 +20,7 @@ fn draft_at_or_above(store: &Store, task: &Task) -> Result<Option<String>, Capta
         let Some(parent) = at.parent_id else {
             return Ok(None);
         };
-        at = store.query(|c| c.task_get(&parent))?.task.task;
+        at = store.query(|c| c.task_row(&parent))?;
     }
     Ok(None)
 }
