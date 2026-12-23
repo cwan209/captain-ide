@@ -1,9 +1,12 @@
+use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::json;
 
+use super::AbsentNotices;
 use crate::testkit::Harness;
 
 const FAST: [(&str, &str); 3] = [
@@ -114,4 +117,26 @@ async fn a_card_the_app_does_not_show_yet_is_tried_again() {
     let told = calls(&file).len();
     pass(1.0).await;
     assert_eq!(calls(&file).len(), told, "told once is enough");
+}
+
+#[tokio::test]
+async fn a_card_nobody_was_told_of_outlives_the_daemon() {
+    let (h, file) = home(&[
+        ("CAPTAIN_NOTIFY_GATHER_S", "30"),
+        ("CAPTAIN_NOTIFY_AGAIN_S", "0.3"),
+    ])
+    .await;
+    let card = ask(&h, "Which port?").await;
+    let kept = h.rt.config.home.join("untold-cards.json");
+    until(&kept, 1).await;
+    let next = AbsentNotices::new(Arc::clone(&h.rt), Arc::clone(&h.store));
+    // The one that ran is gone; what the next one starts with is what it kept.
+    assert_eq!(next.left_over(), BTreeSet::from([card.clone()]));
+    assert!(calls(&file).is_empty());
+    std::fs::write(&kept, "not a list").unwrap();
+    assert_eq!(
+        next.left_over(),
+        BTreeSet::from([card]),
+        "it came since this daemon started"
+    );
 }

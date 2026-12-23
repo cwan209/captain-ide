@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use captain_core::AskState;
+use captain_core::domains::asks::AskListParams;
 use captain_protocol::CaptainError;
 use serde::Deserialize;
 use serde_json::Value;
@@ -25,6 +26,7 @@ use super::workspace_config;
 use crate::bus::Subscription;
 use crate::domain::{BoxFuture, Domain, Registry};
 use crate::events::Committed;
+use crate::files::write_private_json;
 use crate::runtime::Runtime;
 use crate::store::Store;
 
@@ -87,10 +89,15 @@ impl AbsentNotices {
         let gather = self.wait("CAPTAIN_NOTIFY_GATHER_S", GATHER_S);
         let pause = self.wait("CAPTAIN_NOTIFY_PAUSE_S", PAUSE_S);
         let again = self.wait("CAPTAIN_NOTIFY_AGAIN_S", AGAIN_S);
-        let mut waiting = BTreeSet::new();
+        let mut waiting = self.left_over();
         let mut quiet_until = Instant::now();
-        let mut due: Option<Instant> = None;
+        let mut due = (!waiting.is_empty()).then(|| Instant::now() + gather);
+        let mut kept = BTreeSet::new();
         loop {
+            if waiting != kept {
+                self.keep(&waiting);
+                kept.clone_from(&waiting);
+            }
             let at = due.unwrap_or_else(Instant::now);
             tokio::select! {
                 () = self.rt.shutdown.cancelled() => return,
@@ -110,6 +117,39 @@ impl AbsentNotices {
                 }
             }
         }
+    }
+
+    fn file(&self) -> PathBuf {
+        self.rt.config.home.join("untold-cards.json")
+    }
+
+    fn keep(&self, waiting: &BTreeSet<String>) {
+        if let Err(e) = write_private_json(&self.file(), waiting) {
+            tracing::warn!(error = %e, "could not keep which cards the person has not heard of");
+        }
+    }
+
+    /// Cards the last daemon ended with before it told of them, and those that came while this one
+    /// started: nobody was told of either (exploratory test 12/23).
+    fn left_over(&self) -> BTreeSet<String> {
+        let raw = std::fs::read(self.file()).unwrap_or_default();
+        let mut cards: BTreeSet<String> = serde_json::from_slice(&raw).unwrap_or_default();
+        let open = AskListParams {
+            state: Some(AskState::Open),
+            route_to: Some("user".to_owned()),
+            ..AskListParams::default()
+        };
+        match self.store.query(|c| c.ask_list(&open)) {
+            Ok(page) => {
+                let new = page
+                    .items
+                    .into_iter()
+                    .filter(|a| a.created_at >= self.rt.started_at);
+                cards.extend(new.map(|a| a.id));
+            }
+            Err(e) => tracing::warn!(error = %e, "could not look for cards that wait"),
+        }
+        cards
     }
 
     /// Tells the person of what still waits. Whether a notification went out; what is left in
