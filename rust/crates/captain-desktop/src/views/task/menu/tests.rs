@@ -163,3 +163,24 @@ fn move_and_dep_are_greyed_when_the_picker_would_have_nothing_to_pick() {
     assert_eq!(by_key(&d, get(&d, "t_3"), 'm'), Some(Item::Move));
     assert_eq!(by_key(&d, get(&d, "t_3"), 'l'), Some(Item::Dep));
 }
+
+#[test]
+fn stopping_during_a_check_says_that_the_check_goes_on() {
+    let mut d = tree();
+    with_run(&mut d, "t_3", "r_1", "opus");
+    let said = |d: &Data| {
+        let n = get(d, "t_3");
+        let Action::Calls(c) = action(d, n, Item::Stop) else {
+            panic!("no call");
+        };
+        (
+            super::calls::confirm(d, n, Item::Stop).unwrap().text,
+            c[0].ok.clone(),
+        )
+    };
+    let (asks, ok) = said(&d);
+    assert!(!asks.contains("验收") && !ok.contains("验收"));
+    d.nodes[3].intent = "verify".into();
+    let (asks, ok) = said(&d);
+    assert!(asks.contains("验收会继续") && ok.contains("验收继续"));
+}
