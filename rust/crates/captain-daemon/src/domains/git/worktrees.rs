@@ -269,9 +269,12 @@ impl Worktrees {
     /// repository the daemon recorded when `cwd` is a task's directory or a repository's top level.
     #[must_use]
     pub fn git_options(&self, cwd: &Path) -> GitOptions {
+        let pin = self.pin_for(cwd);
         GitOptions {
             env: self.d.git_env.clone(),
-            pin: self.pin_for(cwd),
+            network: matches!(&pin, Some(GitPin::At { common_dir, .. })
+                if lazy::downloads_as_needed(common_dir)),
+            pin,
             ..GitOptions::default()
         }
     }
@@ -644,6 +647,7 @@ mod cleanup;
 mod exclude;
 mod gone;
 mod language;
+mod lazy;
 mod left_out;
 mod made_here;
 mod making;

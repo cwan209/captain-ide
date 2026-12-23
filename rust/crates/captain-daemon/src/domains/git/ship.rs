@@ -36,6 +36,7 @@ use units::Base;
 mod again;
 mod cards;
 mod landing;
+mod lfs;
 #[cfg(test)]
 mod no_default_tests;
 mod offline;
@@ -228,6 +229,7 @@ impl ShipTrees {
 
     /// Never forced: commits on origin that the branch lacks make it fail, with git's reason.
     async fn push_branch(&self, repo_p: &Path, branch: &str) -> Result<(), String> {
+        self.upload_lfs(repo_p, branch).await?;
         let opts = GitOptions {
             network: true,
             ..self.worktrees.git_options(repo_p)
