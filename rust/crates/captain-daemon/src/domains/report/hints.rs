@@ -103,6 +103,25 @@ fn short(s: &str) -> String {
     }
 }
 
+/// A tool call's own time. One that asks the person covers the wait for the answer, which is no
+/// time to save (Mac mini 12/23: "the same command ran 3 times" was three questions).
+fn own_ms(v: &RunView<'_>, s: &Seg) -> u64 {
+    let mut waits: Vec<_> = v
+        .segs
+        .iter()
+        .filter(|w| w.kind == SegmentKind::WaitPerson)
+        .map(|w| (w.start.max(s.start), w.end.min(s.end)))
+        .filter(|(a, b)| b > a)
+        .collect();
+    waits.sort_unstable();
+    let (mut waited, mut until) = (0, s.start);
+    for (a, b) in waits {
+        waited += (b - a.max(until)).max(0);
+        until = until.max(b);
+    }
+    s.ms().saturating_sub(u64::try_from(waited).unwrap_or(0))
+}
+
 /// The same command or file, again and again: a test suite rerun after each small edit, a file
 /// read five times because it fell out of context.
 fn repeated_tool(v: &RunView<'_>, out: &mut Vec<Hint>) {
@@ -111,10 +130,15 @@ fn repeated_tool(v: &RunView<'_>, out: &mut Vec<Hint>) {
         let (Some(tool), Some(key)) = (s.tool.as_deref(), s.key.as_deref()) else {
             continue;
         };
+        let ms = own_ms(v, s);
+        // Asking is not work done twice.
+        if ms * 2 < s.ms() {
+            continue;
+        }
         let e = by_key.entry((tool, key)).or_default();
         e.0 += 1;
-        e.1 += s.ms();
-        e.2 = e.2.max(s.ms());
+        e.1 += ms;
+        e.2 = e.2.max(ms);
     }
     let mut found: Vec<_> = by_key.into_iter().collect();
     found.sort_by_key(|f| std::cmp::Reverse(f.1.1));
@@ -175,15 +199,17 @@ fn repeated_tool(v: &RunView<'_>, out: &mut Vec<Hint>) {
 
 /// One script that takes minutes: worth caching, narrowing or moving out of the agent's loop.
 fn slow_tool(v: &RunView<'_>, out: &mut Vec<Hint>) {
-    let slow: Vec<&Seg> = v
+    let slow: Vec<(u64, &Seg)> = v
         .segs
         .iter()
         .filter(|s| s.kind == SegmentKind::Tool && s.ms() >= 2 * MIN)
+        .map(|s| (own_ms(v, s), s))
+        .filter(|(ms, _)| *ms >= 2 * MIN)
         .collect();
-    let Some(worst) = slow.iter().max_by_key(|s| s.ms()) else {
+    let Some((longest, worst)) = slow.iter().max_by_key(|(ms, _)| *ms) else {
         return;
     };
-    let total: u64 = slow.iter().map(|s| s.ms()).sum();
+    let total: u64 = slow.iter().map(|(ms, _)| ms).sum();
     let mut h = hint(
         v,
         "slow_tool",
@@ -193,7 +219,7 @@ fn slow_tool(v: &RunView<'_>, out: &mut Vec<Hint>) {
                 "{} 次工具调用各超过 2 分钟，共 {}；最慢 {}：`{}`。看能否缓存构建产物、缩小范围或并行。",
                 slow.len(),
                 secs(total, v.lang),
-                secs(worst.ms(), v.lang),
+                secs(*longest, v.lang),
                 short(&worst.label)
             ),
             format!(
@@ -204,7 +230,7 @@ fn slow_tool(v: &RunView<'_>, out: &mut Vec<Hint>) {
                     format!("{} tool calls each", slow.len())
                 },
                 secs(total, v.lang),
-                secs(worst.ms(), v.lang),
+                secs(*longest, v.lang),
                 short(&worst.label)
             ),
         ),
@@ -278,7 +304,7 @@ fn failing_tool(v: &RunView<'_>, out: &mut Vec<Hint>) {
         .filter(|s| s.kind == SegmentKind::Tool && s.ok == Some(false))
         .collect();
     if failed.len() >= 3 {
-        let ms: u64 = failed.iter().map(|s| s.ms()).sum();
+        let ms: u64 = failed.iter().map(|s| own_ms(v, s)).sum();
         out.push(hint(
             v,
             "failing_tools",
@@ -356,7 +382,11 @@ fn big_model_small_task(v: &RunView<'_>, out: &mut Vec<Hint>) {
 }
 
 fn no_session_log(v: &RunView<'_>, out: &mut Vec<Hint>) {
-    if v.run.source == super::model::Source::Events && v.run.started_at.is_some() {
+    // An agent that has just started has no log yet either.
+    if v.run.source == super::model::Source::Events
+        && v.run.started_at.is_some()
+        && v.run.ended_at.is_some()
+    {
         out.push(hint(
             v,
             "no_session_log",
