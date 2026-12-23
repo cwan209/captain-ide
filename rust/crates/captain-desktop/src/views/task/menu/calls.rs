@@ -271,10 +271,6 @@ pub fn action(d: &Data, n: &Node, item: Item) -> Action {
         )
     };
     match item {
-        // A paused tree goes on as a whole: the scheduler brings back its leader and its workers.
-        Item::Start if n.intent == "blocked" && led(d, n) => {
-            intent("todo", t!("接着做", "goes on"))
-        }
         Item::Start => Action::Calls(vec![Call::new(
             "run.start",
             start_params(d, n),
@@ -308,7 +304,14 @@ pub fn action(d: &Data, n: &Node, item: Item) -> Action {
         Item::Move => Action::Pick(Pick::Move),
         Item::Dep => Action::Pick(Pick::Dep),
         Item::Done => intent("done", t!("标为完成", "marked done")),
-        Item::Blocked => intent("blocked", t!("标为卡住", "marked blocked")),
+        Item::Blocked => intent(
+            "blocked",
+            t!(
+                "已暂停，agent 会停下。点「继续」接着做",
+                "paused; its agents stop. Click Resume to go on"
+            ),
+        ),
+        Item::Resume => Action::Calls(resume(d, n)),
         Item::Cancel => intent("cancelled", t!("已取消", "cancelled")),
         Item::Reopen => intent("todo", t!("重新打开", "reopened")),
         Item::Archive => Action::Calls(vec![archive(n)]),
@@ -330,6 +333,30 @@ pub fn action(d: &Data, n: &Node, item: Item) -> Action {
             Action::Calls(calls)
         }
     }
+}
+
+/// A paused tree goes on as a whole: the scheduler brings back its leader and its workers. A task the
+/// person had started by hand is not the scheduler's to start, so its agent is asked for here too;
+/// that one runs already is fine.
+fn resume(d: &Data, n: &Node) -> Vec<Call> {
+    let ok = tf!("「{}」接着做", "“{}” goes on", n.title);
+    let open = Call::new(
+        "task.update",
+        json!({"id": n.id, "expectVersion": n.version, "patch": {"intent": "todo"}}),
+        "",
+    );
+    let worked = n.current_run_id.is_some() && live_run(d, n).is_none();
+    if !worked || d.children(&n.id).next().is_some() {
+        return vec![Call { ok, ..open }];
+    }
+    let start = Call::new("run.start", start_params(d, n), ok);
+    vec![
+        open,
+        Call {
+            tolerate: Some("already has a worker running"),
+            ..start
+        },
+    ]
 }
 
 /// `run.start` for the agent that belongs on `n`.
