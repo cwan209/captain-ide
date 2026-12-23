@@ -177,6 +177,7 @@ impl PlanPage {
                 TableEvent::Comment(id) => p.start(Draft::Node(id.clone()), window, cx),
                 TableEvent::Talk(id, at) => p.open_talk(id, *at, window, cx),
                 TableEvent::Form(id) => p.open_form(id, window, cx),
+                TableEvent::Left => window.focus(&p.focus, cx),
             },
         );
         let mut page = Self {
