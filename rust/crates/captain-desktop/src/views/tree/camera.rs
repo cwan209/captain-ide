@@ -85,7 +85,9 @@ impl Camera {
 
     fn unheld(&self, s: &Scene) -> View {
         let eye = s.at.unwrap_or(s.all);
-        let room = ((s.area.0 - SIDES) / eye.w.max(1.)).min((s.area.1 - BARS) / eye.h.max(1.));
+        // The buttons grow with the text.
+        let bars = BARS * s.text.max(1.);
+        let room = ((s.area.0 - SIDES) / eye.w.max(1.)).min((s.area.1 - bars) / eye.h.max(1.));
         let fits = room.clamp(SMALLEST * s.text, LARGEST * s.text);
         let scale = (fits * self.zoom).clamp(MIN_SCALE, MAX_SCALE);
         let middle = eye.middle();
@@ -98,7 +100,7 @@ impl Camera {
                 x = SIDES / 2. - eye.x * scale;
             }
             Flow::Down if high > s.area.1 => {
-                y = BARS / 2. - eye.y * scale;
+                y = bars / 2. - eye.y * scale;
             }
             _ => {}
         }
