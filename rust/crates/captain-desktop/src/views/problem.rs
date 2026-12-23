@@ -214,6 +214,11 @@ fn runs(m: &str) -> Option<&'static str> {
             "这个任务已经有 agent 在做",
             "an agent is already working on this task"
         )
+    } else if has(" already has a leader running") && !has(" has ended and ") {
+        t!(
+            "这个任务已经有负责人",
+            "this task already has a leader at work"
+        )
     } else if has(" has ended and ") && has(" already has a ") {
         t!(
             "这个 agent 已经结束，任务由另一个 agent 接着做",

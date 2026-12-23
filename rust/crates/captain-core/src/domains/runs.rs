@@ -3,7 +3,7 @@
 mod one_worker;
 mod queries;
 
-pub use one_worker::worker_in_the_way;
+pub use one_worker::run_in_the_way;
 
 use captain_protocol::IdKind;
 use rusqlite::{Connection, ToSql};

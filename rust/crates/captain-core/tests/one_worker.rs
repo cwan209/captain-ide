@@ -1,8 +1,8 @@
 //! What counts as a task's running worker (N5).
 #![allow(clippy::unwrap_used)]
 
-use captain_core::domains::runs::{CreateRunParams, TransitionParams, worker_in_the_way};
-use captain_core::{Core, Ctx};
+use captain_core::domains::runs::{CreateRunParams, TransitionParams, run_in_the_way};
+use captain_core::{Core, Ctx, RunRole};
 use serde_json::json;
 
 fn ctx() -> Ctx {
@@ -18,7 +18,7 @@ fn params(task: &str, role: &str, n: usize) -> CreateRunParams {
 }
 
 #[test]
-fn only_an_unfinished_worker_is_in_the_way() {
+fn only_an_unfinished_run_of_the_role_is_in_the_way() {
     let mut core = Core::open_in_memory().unwrap();
     let p = serde_json::from_value(json!({"title": "t"})).unwrap();
     let task = core.task_create(&ctx(), &p).unwrap().result.task.id;
@@ -28,16 +28,24 @@ fn only_an_unfinished_worker_is_in_the_way() {
         core.run_create(&ctx(), &params(&task, role, n))
     };
 
-    add(&mut core, "leader").unwrap();
+    let leader = add(&mut core, "leader").unwrap().result.run.run.id;
+    let err = core
+        .check_role_free(&task, RunRole::Leader, true)
+        .unwrap_err();
+    assert_eq!(run_in_the_way(&err), Some(leader.as_str()));
     add(&mut core, "verifier").unwrap();
-    core.check_no_worker(&task, true).unwrap();
+    core.check_role_free(&task, RunRole::Worker, true).unwrap();
+    core.check_role_free(&task, RunRole::Verifier, true)
+        .unwrap();
     let first = add(&mut core, "worker").unwrap().result.run.run.id;
-    let err = core.check_no_worker(&task, false).unwrap_err();
-    assert_eq!(worker_in_the_way(&err), Some(first.as_str()));
+    let err = core
+        .check_role_free(&task, RunRole::Worker, false)
+        .unwrap_err();
+    assert_eq!(run_in_the_way(&err), Some(first.as_str()));
 
     let end: TransitionParams =
         serde_json::from_value(json!({"id": first, "to": "killed", "confidence": "certain"}))
             .unwrap();
     core.run_transition(&ctx(), &end).unwrap();
-    core.check_no_worker(&task, true).unwrap();
+    core.check_role_free(&task, RunRole::Worker, true).unwrap();
 }
