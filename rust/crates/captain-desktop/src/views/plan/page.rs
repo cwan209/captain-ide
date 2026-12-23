@@ -10,8 +10,8 @@ use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Context, Entity, FocusHandle, MouseButton, Pixels, Point, ScrollHandle, Subscription,
-    TestSupportExt as _, Window, px,
+    App, Context, Entity, FocusHandle, MouseButton, Pixels, Point, ScrollHandle, Subscription,
+    TestSupportExt as _, Window, div, px,
 };
 
 use super::actions::{Action, refusal};
@@ -26,11 +26,12 @@ use super::unread::Unread;
 use crate::app::{nav, sidebar_width};
 use crate::store::Store;
 use crate::store::live::Reply;
-use crate::t;
 use crate::ui::kept;
+use crate::ui::tone::Tone;
 use crate::ui::typing::sends;
 use crate::views::asks::view::Cards;
 use crate::views::problem::was_offline;
+use crate::{t, tf};
 
 /// How long a notice that something worked stays up.
 const NOTICE_FADES: std::time::Duration = std::time::Duration::from_secs(6);
@@ -241,6 +242,16 @@ impl PlanPage {
         &self.doc
     }
 
+    /// What the person wrote here and did not send yet: a cell, a new task's title or a comment.
+    #[must_use]
+    pub fn unsent_words(&self, cx: &App) -> Option<String> {
+        let draft = self.draft.read(cx).value();
+        let words = self.table.read(cx).unsent_text(cx);
+        words
+            .or_else(|| Some(draft.to_string()))
+            .filter(|w| !w.trim().is_empty())
+    }
+
     /// Reads the tree again when the store's state moved, as the TUI's `Feed` does.
     pub(super) fn sync(&mut self, cx: &mut Context<Self>) {
         if self.store.read(cx).data().connected {
@@ -403,6 +414,29 @@ impl PlanPage {
     }
 }
 
+impl PlanPage {
+    fn not_read(&self, cx: &App) -> impl IntoElement + use<> {
+        let words = if !self.store.read(cx).data().connected {
+            t!(
+                "还没读到计划：没连上 Captain 后台，连上后会显示。",
+                "The plan has not been read: not connected to the Captain daemon. It shows once connected."
+            )
+            .to_owned()
+        } else if let Some(why) = self.data.error.as_ref().filter(|_| self.reading == 0) {
+            tf!("没读到计划：{why}", "The plan could not be read: {why}")
+        } else {
+            t!("正在读计划…", "Reading the plan…").to_owned()
+        };
+        div()
+            .id("plan-not-read")
+            .test_support()
+            .flex_1()
+            .p_4()
+            .text_color(Tone::Muted.hsla(cx))
+            .child(words)
+    }
+}
+
 impl Render for PlanPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.paint_highlights(cx);
@@ -420,6 +454,9 @@ impl Render for PlanPage {
         if self.table.update(cx, |t, cx| t.pushed_add(window, cx)) {
             cx.on_next_frame(window, |p, _, cx| p.reveal_add(cx));
         }
+        // A tree always has its root, so no node means not read yet, never "a plan with no tasks"
+        // (exploratory test 12/23).
+        let unread = self.data.nodes.is_empty();
         v_flex()
             .id("plan-page")
             .test_support()
@@ -448,7 +485,13 @@ impl Render for PlanPage {
                     .flex_1()
                     .min_h_0()
                     .items_start()
-                    .child(self.document(cx))
+                    .map(|row| {
+                        if unread {
+                            row.child(self.not_read(cx))
+                        } else {
+                            row.child(self.document(cx))
+                        }
+                    })
                     .children((!inline).then(|| self.column(cx)))
                     .children(inline.then(|| self.toast(cx)).flatten()),
             )

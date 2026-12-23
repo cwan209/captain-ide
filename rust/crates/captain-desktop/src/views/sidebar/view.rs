@@ -103,7 +103,20 @@ impl Sidebar {
                 }
                 cx.notify();
             }),
-            cx.subscribe(&nav, |this, _, nav::Gone(title), cx| {
+            cx.subscribe(&nav, |this, _, nav::Gone { title, words }, cx| {
+                if let Some(w) = words {
+                    // Stays until it is closed: the only place that still has the words.
+                    this.notice_about = None;
+                    this.notice = Some((
+                        tf!(
+                            "「{title}」已被归档或删除，刚才写的没有存：{w}",
+                            "“{title}” was archived or deleted; what you wrote was not saved: {w}"
+                        ),
+                        true,
+                    ));
+                    cx.notify();
+                    return;
+                }
                 let text = tf!(
                     "「{title}」已被归档或删除，它的页面关了",
                     "“{title}” was archived or deleted, so its page closed"

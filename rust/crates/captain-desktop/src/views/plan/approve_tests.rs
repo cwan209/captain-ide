@@ -471,3 +471,17 @@ fn a_cell_closed_by_a_key_leaves_the_keyboard_to_the_page(cx: &mut TestAppContex
         assert_eq!(p.approved(cx), 1, "after {key}");
     }
 }
+
+/// The page closes when its tree is archived elsewhere, and says what was not saved.
+#[gpui_kit::test]
+fn words_in_an_open_cell_are_known_to_whoever_closes_the_page(cx: &mut TestAppContext) {
+    let p = Page::new(cx);
+    let words = |p: &Page, cx: &mut TestAppContext| {
+        let view = p.view.clone();
+        cx.update(|cx| view.read(cx).unsent_words(cx))
+    };
+    p.window(cx, |w, cx| w.click("table-title-t_0002", cx));
+    assert_eq!(words(&p, cx), None, "opened, nothing written");
+    p.window(cx, |w, cx| w.input("新名字", cx));
+    assert!(words(&p, cx).is_some_and(|w| w.contains("新名字")));
+}
