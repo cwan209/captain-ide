@@ -77,11 +77,15 @@ const landedSince = (when: Date): string[] => [
   ),
 ];
 
-/** Whether main moved since the PR's own check; says so. */
-function isStale(pr: string, sha: string): boolean {
+function changesBuild(pr: string): boolean {
   const files = gh(`${REPO}/pulls/${pr}/files?per_page=100`, '--jq', '.[].filename');
   const names = files.trim().split('\n');
-  if (names.length < 100 && !names.some(inBuild)) {
+  return names.length === 100 || names.some(inBuild);
+}
+
+/** Whether main moved since the PR's own check; says so. */
+function isStale(pr: string, sha: string): boolean {
+  if (!changesBuild(pr)) {
     say(`#${pr} changes nothing the Rust check depends on`);
     return false;
   }
@@ -224,6 +228,13 @@ for (const pr of new Set(positionals)) {
 
 const stale = [...prs].filter(([pr, sha]) => isStale(pr, sha));
 let needed = stale.length > 0 || prs.size > 1;
+// Landing beside a running re-test makes that one start again, and one PR was tested again and
+// again for it (12/23): what the Rust check depends on joins the queue then.
+if (!needed && prs.size > 0) {
+  const waiting = [...(await aheadOf([...prs.keys()])).keys()];
+  needed = waiting.length > 0 && [...prs.keys()].some(changesBuild);
+  if (needed) say(`${waiting.map((n) => `#${n}`).join(' ')} being re-tested: lands after them`);
+}
 if (needed && values['dry-run']) {
   say('would re-test, then merge');
   needed = false;
