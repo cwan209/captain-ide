@@ -9,6 +9,9 @@ use serde_json::{Value, json};
 use super::element::stale;
 use super::{Accept, Answered, ConsoleEntry, Frame, LOAD_WAIT, Session, blocked_or, err, snapshot};
 
+/// A front tab draws well within this, also a long page.
+const DRAWS_WITHIN: Duration = Duration::from_secs(5);
+
 /// How long a click that expects a question waits for it.
 const ASKS_WITHIN: Duration = Duration::from_secs(3);
 
@@ -421,16 +424,31 @@ impl Session {
         Ok(())
     }
 
+    /// Without a window, Chrome draws the front tab only: a picture of another one never came. The
+    /// front is one for all tabs, so pictures wait for each other, and one whose tab went behind
+    /// meanwhile (a link opened a tab) is taken again.
+    async fn capture(&self, session: &str, full_page: bool) -> Result<Value, CaptainError> {
+        let take = || {
+            let p = json!({ "format": "png", "captureBeyondViewport": full_page });
+            self.cdp.call("Page.captureScreenshot", p, Some(session))
+        };
+        if self.headed {
+            return take().await;
+        }
+        let _one = self.front.lock().await;
+        for _ in 0..2 {
+            self.cdp.send("Page.bringToFront", json!({}), Some(session));
+            if let Ok(r) = tokio::time::timeout(DRAWS_WITHIN, take()).await {
+                return r;
+            }
+        }
+        self.cdp.send("Page.bringToFront", json!({}), Some(session));
+        take().await
+    }
+
     pub async fn screenshot(&self, id: &str, full_page: bool) -> Result<Vec<u8>, CaptainError> {
         let (session, _) = self.ready(id)?;
-        let r = self
-            .cdp
-            .call(
-                "Page.captureScreenshot",
-                json!({ "format": "png", "captureBeyondViewport": full_page }),
-                Some(&session),
-            )
-            .await?;
+        let r = self.capture(&session, full_page).await?;
         let data = r.get("data").and_then(Value::as_str).unwrap_or("");
         base64::engine::general_purpose::STANDARD
             .decode(data)

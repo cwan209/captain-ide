@@ -111,6 +111,11 @@ impl Cdp {
         }
         match tokio::time::timeout(CALL_TIMEOUT, rx).await {
             Ok(Ok(Ok(v))) => Ok(v),
+            // Its page or another agent closed the tab in the middle of this command.
+            Ok(Ok(Err(msg))) if msg.contains("with given id") && msg.contains("found") => Err(
+                CaptainError::new(ErrorCode::NotFound, "the tab was closed meanwhile")
+                    .with_hint("capi browser list shows the open tabs"),
+            ),
             Ok(Ok(Err(msg))) => Err(cdp_error(format!("{method}: {msg}"))),
             Ok(Err(_)) => Err(cdp_error("the browser has exited")),
             Err(_) => {

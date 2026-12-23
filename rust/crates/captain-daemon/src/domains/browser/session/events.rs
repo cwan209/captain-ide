@@ -112,7 +112,7 @@ fn prepare_page(cdp: &Cdp, kind: &str, headed: bool, s: Option<&str>) {
         cdp.send(domain, json!({}), s);
     }
     outside::watch(cdp, headed, s);
-    if kind == "page" && headed {
+    if kind == "page" {
         // A tab behind another one, or a window without focus, still draws and takes input at full
         // speed: a click in a background tab took 5 s (Mac mini 12/22).
         let on = json!({ "enabled": true });
