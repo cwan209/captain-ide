@@ -116,7 +116,10 @@ pub fn laid_out(text: &str) -> String {
         }
         list = point;
         code ^= line.starts_with("```");
-        if !code && line.starts_with("git ") && !line.contains('`') {
+        let command = ["git ", "ln -s ", "rm "]
+            .iter()
+            .any(|c| line.starts_with(c));
+        if !code && command && !line.contains('`') {
             out.extend(["`", line, "`\n"]);
         } else {
             out.push_str(line);
@@ -142,6 +145,7 @@ mod tests {
             laid_out("Conflicts:\n- a.rs\n- b.rs\nMerge it:\ngit -C /w merge x"),
             "Conflicts:\n- a.rs\n- b.rs\n\nMerge it:\n`git -C /w merge x`"
         );
+        assert_eq!(laid_out("Run:\nrm /w/a"), "Run:\n`rm /w/a`");
         let output = "Failed:\n```\n- a\ngit status\n```";
         assert_eq!(laid_out(output), output);
     }

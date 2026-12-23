@@ -207,7 +207,7 @@ pub(super) fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) 
                 };
                 paid(t!("重试", "Try again"), "run.start", params)
             });
-            start.into_iter().chain(open).chain([dismiss]).collect()
+            in_order(start, copy, open, dismiss)
         }
         Next::Verify => node
             .map(|n| {
@@ -218,16 +218,10 @@ pub(super) fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) 
             .chain(open)
             .chain([dismiss])
             .collect(),
-        Next::Deliver => [answer_with(
-            a,
-            t!("再试一次", "Try again"),
-            daemon_text::RETRY,
-        )]
-        .into_iter()
-        .chain(copy)
-        .chain(open)
-        .chain([dismiss])
-        .collect(),
+        Next::Deliver => {
+            let again = answer_with(a, t!("再试一次", "Try again"), daemon_text::RETRY);
+            in_order(Some(again), copy, open, dismiss)
+        }
         Next::Offer => {
             let (label, words) = daemon_text::deliver(&a.options);
             let deliver = answer_with(a, label, words);
@@ -246,6 +240,16 @@ pub(super) fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) 
     };
     add_tell_captain(&mut out, a, next);
     out
+}
+
+fn in_order(
+    first: Option<Button>,
+    copy: Option<Button>,
+    open: Option<Button>,
+    dismiss: Button,
+) -> Vec<Button> {
+    let shown = [first, copy, open, Some(dismiss)];
+    shown.into_iter().flatten().collect()
 }
 
 /// A card from before it offered to let the agent go on starts a new one.
