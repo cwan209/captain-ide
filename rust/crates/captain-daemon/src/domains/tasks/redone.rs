@@ -69,16 +69,16 @@ impl Tasks {
     }
 
     async fn tell_who_builds_on(&self, t: &Turn) -> Result<(), CaptainError> {
-        let (title, runs) = self.store.query(|c| builders(c, t))?;
+        let Builders { title, tree, runs } = self.store.query(|c| builders(c, t))?;
         if runs.is_empty() {
             return Ok(());
         }
         let id = short_id(&t.task);
-        for (run, place) in runs {
+        for (run, theirs) in runs {
             let text = if t.done {
                 format!(
                     "[captain] Task {id} \"{title}\", which your task builds on, was finished after you started. {}, then change what no longer fits before you hand over.",
-                    place.where_it_is(&t.task)
+                    self.place_of(&tree, &theirs).await.where_it_is(&t.task)
                 )
             } else {
                 format!(
@@ -91,6 +91,26 @@ impl Tasks {
                 .await?;
         }
         Ok(())
+    }
+
+    /// Where an agent of the tree `builder` finds the work of the tree `done`, both given by their
+    /// main task, which holds the repository.
+    async fn place_of(&self, done: &Task, builder: &Task) -> Place {
+        match (done.no_repo, builder.no_repo) {
+            (true, true) if done.id == builder.id => return Place::Folder,
+            (false, false) if done.id == builder.id => return Place::Branch,
+            (false, false) => {}
+            _ => return Place::Elsewhere,
+        }
+        // One repository goes by its name, its path, or by nothing for the workspace's own.
+        let repo = |t: &Task| {
+            let id = t.id.clone();
+            async move { self.worktrees.repo_for(Some(&id)).await.ok() }
+        };
+        match (repo(done).await, repo(builder).await) {
+            (Some(theirs), Some(ours)) if theirs == ours => Place::Branch,
+            _ => Place::Elsewhere,
+        }
     }
 }
 
@@ -107,15 +127,6 @@ enum Place {
 }
 
 impl Place {
-    /// `done` and `builder` are the main tasks: they hold the repository.
-    fn of(done: &Task, builder: &Task) -> Self {
-        match (done.no_repo, builder.no_repo) {
-            (true, true) if done.id == builder.id => Self::Folder,
-            (false, false) if done.repo == builder.repo => Self::Branch,
-            _ => Self::Elsewhere,
-        }
-    }
-
     fn where_it_is(self, task: &str) -> String {
         match self {
             Self::Branch => {
@@ -133,6 +144,14 @@ impl Place {
     }
 }
 
+/// Who is to hear of a task, `title`. Trees are given by their main task: it holds the repository.
+#[derive(Debug)]
+struct Builders {
+    title: String,
+    tree: Task,
+    runs: Vec<(Run, Task)>,
+}
+
 fn root_of(core: &Core, id: &str) -> Result<Task, CaptainError> {
     let mut t = core.task_row(id)?;
     while let Some(parent) = &t.parent_id {
@@ -143,12 +162,16 @@ fn root_of(core: &Core, id: &str) -> Result<Task, CaptainError> {
 
 /// The agents at work on the tasks that wait for `t` and on the subtasks of those (a group in a
 /// tree has no agent of its own), that began before it and did not do it.
-fn builders(core: &Core, t: &Turn) -> Result<(String, Vec<(Run, Place)>), CaptainError> {
+fn builders(core: &Core, t: &Turn) -> Result<Builders, CaptainError> {
     let got = core.task_get(&t.task)?;
+    let mut found = Builders {
+        title: got.task.task.title,
+        tree: root_of(core, &t.task)?,
+        runs: Vec::new(),
+    };
     if got.blocks.is_empty() {
-        return Ok((String::new(), Vec::new()));
+        return Ok(found);
     }
-    let root = root_of(core, &t.task)?;
     let nodes = core.task_nodes()?;
     let mut below: HashMap<&str, Vec<&str>> = HashMap::new();
     for n in nodes.values() {
@@ -157,7 +180,7 @@ fn builders(core: &Core, t: &Turn) -> Result<(String, Vec<(Run, Place)>), Captai
         }
     }
     let mut todo: Vec<&str> = got.blocks.iter().map(String::as_str).collect();
-    let (mut seen, mut out) = (HashSet::new(), Vec::new());
+    let mut seen = HashSet::new();
     while let Some(id) = todo.pop() {
         let at_work = nodes
             .get(id)
@@ -166,7 +189,7 @@ fn builders(core: &Core, t: &Turn) -> Result<(String, Vec<(Run, Place)>), Captai
             continue;
         }
         todo.extend(below.get(id).into_iter().flatten());
-        let place = Place::of(&root, &root_of(core, id)?);
+        let tree = root_of(core, id)?;
         let runs = core.run_list(&RunListParams {
             task_id: Some(id.to_owned()),
             limit: Some(50),
@@ -179,9 +202,9 @@ fn builders(core: &Core, t: &Turn) -> Result<(String, Vec<(Run, Place)>), Captai
                 && r.created_at < t.at
                 && t.actor != format!("run:{}", r.id)
         });
-        out.extend(at_work.map(|r| (r, place)));
+        found.runs.extend(at_work.map(|r| (r, tree.clone())));
     }
-    Ok((got.task.task.title, out))
+    Ok(found)
 }
 
 #[cfg(test)]

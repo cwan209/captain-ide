@@ -3,7 +3,7 @@ use std::time::Duration;
 use captain_core::RunRole;
 use serde_json::{Value, json};
 
-use crate::testkit::{Harness, RunCall};
+use crate::testkit::{Harness, RunCall, init_repo};
 
 async fn task(h: &Harness, title: &str) -> String {
     h.ok(
@@ -137,4 +137,30 @@ async fn in_a_plain_folder_nobody_is_told_to_merge() {
         "{heard:?}"
     );
     assert!(!heard.concat().contains("git merge"), "{heard:?}");
+}
+
+/// Named by its path in one tree and by nothing in the other, it was taken for two repositories.
+#[tokio::test]
+async fn one_repository_by_two_names_is_one_place() {
+    let h = Harness::new(true).await;
+    let (a, b) = pair(&h).await;
+    let other = h.ws.join("other");
+    init_repo(&other);
+    let set_repo = async |id: &str, repo: &std::path::Path| {
+        let v = h.ok("task.get", json!({"id": id})).await["task"]["version"].clone();
+        let patch = json!({"id": id, "expectVersion": v, "patch": {"repo": repo}});
+        h.ok("task.update", patch).await;
+    };
+    let docs = task(&h, "Docs").await;
+    h.ok("task.addDep", json!({"blockerId": a, "blockedId": docs}))
+        .await;
+    set_repo(&a, &h.ws).await;
+    set_repo(&docs, &other).await;
+    set(&h, &a, "done").await;
+    let runs = [&b, &docs].map(|t| h.agent(RunRole::Worker, Some(t)).run.unwrap().id);
+    set(&h, &a, "todo").await;
+    set(&h, &a, "done").await;
+    let [same, elsewhere] = runs.map(|r| told(&h, &r).pop().unwrap());
+    assert!(same.contains("git merge --no-edit captain/"), "{same}");
+    assert!(!elsewhere.contains("git merge"), "{elsewhere}");
 }
