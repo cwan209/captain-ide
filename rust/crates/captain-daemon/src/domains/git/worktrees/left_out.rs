@@ -5,11 +5,12 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use captain_core::{Task, TaskIntent};
+use captain_core::{Task, TaskIntent, WorktreeRecord};
 use captain_protocol::CaptainError;
 
 use super::{IntegrationMode, Worktrees};
-use crate::domains::git::land::has_no_origin;
+use crate::domains::git::land::{git_in, has_no_origin};
+use crate::domains::git::ship::again::delivered;
 use crate::run_control::short_id;
 
 /// A finished task under another whose branch lacks its commits.
@@ -18,11 +19,53 @@ pub struct LeftOut {
     pub task_id: String,
     pub title: String,
     pub branch: String,
+    /// The branch is not there any more, and its work was never merged.
+    pub gone: Option<Gone>,
+}
+
+/// The last commit Captain saw on a branch that is not there any more.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gone {
+    pub sha: String,
+    /// The command that makes the branch again; `None` once git has thrown the commit away.
+    pub bring_back: Option<String>,
+    /// `git -C <the repository>`.
+    pub git: String,
 }
 
 /// What is missing from `task`'s branch, and how to go on.
 #[must_use]
 pub fn describe(task: &Task, left: &[LeftOut]) -> String {
+    let (gone, left): (Vec<&LeftOut>, Vec<&LeftOut>) = left.iter().partition(|l| l.gone.is_some());
+    let mut said: Vec<String> = gone.iter().filter_map(|l| deleted(task, l)).collect();
+    if !left.is_empty() {
+        said.push(not_merged(task, &left));
+    }
+    said.join("\n\n")
+}
+
+fn deleted(task: &Task, l: &LeftOut) -> Option<String> {
+    let gone = l.gone.as_ref()?;
+    let (id, sub) = (short_id(&task.id), short_id(&l.task_id));
+    let start = format!(
+        "\"{}\" would go out without finished work: \"{}\" shows done, but its branch {} is gone and its work was never merged.",
+        task.title, l.title, l.branch
+    );
+    let drop = "If the work is not wanted, set it to cancelled.";
+    Some(match &gone.bring_back {
+        Some(cmd) => format!(
+            "{start} Its last commit is still in the repository. To bring it back, run `{cmd}`, then `capi task verify {id}`. {drop}"
+        ),
+        None => format!(
+            "{start} The repository does not have its last commit {} either. If an older copy of the repository does, fetch it from there: `{} fetch <the other copy> {branch}:{branch}`, then `capi task verify {id}`. Otherwise reopen it to have it done again: `capi task set {sub} --intent todo --expect-version <v>`. {drop}",
+            gone.sha,
+            gone.git,
+            branch = l.branch,
+        ),
+    })
+}
+
+fn not_merged(task: &Task, left: &[&LeftOut]) -> String {
     let names: Vec<String> = left
         .iter()
         .map(|l| format!("\"{}\" (branch {})", l.title, l.branch))
@@ -64,21 +107,60 @@ impl Worktrees {
                 continue;
             }
             let from = format!("refs/heads/{}", w.branch);
-            if self.branch_exists(repo, &w.branch).await
-                && !self.is_ancestor(repo, &from, &into).await
-            {
+            let there = self.branch_exists(repo, &w.branch).await;
+            let gone = if there {
+                None
+            } else {
+                self.gone(repo, &w, &into).await?
+            };
+            if gone.is_some() || (there && !self.is_ancestor(repo, &from, &into).await) {
                 let t = self.task(&w.task_id)?;
                 let left = LeftOut {
                     task_id: w.task_id,
                     title: t.title,
                     branch: w.branch,
+                    gone,
                 };
                 out.push((t.parent_id, left));
             }
         }
         let all: HashSet<String> = out.iter().map(|(_, l)| l.task_id.clone()).collect();
         out.retain(|(parent, _)| parent.as_ref().is_none_or(|p| !all.contains(p)));
+        // After its PR was merged people delete the branches: a squash has the work, but none of
+        // these commits.
+        if out.iter().any(|(_, l)| l.gone.is_some()) && delivered(self, repo, &own.branch).await {
+            out.retain(|(_, l)| l.gone.is_none());
+        }
         Ok(out.into_iter().map(|(_, l)| l).collect())
+    }
+
+    /// `w`'s branch is not there: what it had last, unless that is in `into`.
+    async fn gone(
+        &self,
+        repo: &Path,
+        w: &WorktreeRecord,
+        into: &str,
+    ) -> Result<Option<Gone>, CaptainError> {
+        let mut seen: Vec<String> = Vec::new();
+        for c in self.store().query(|c| c.task_commits(&w.task_id))? {
+            seen.push(c.sha);
+        }
+        let Some(last) = seen.last().cloned() else {
+            return Ok(None);
+        };
+        seen.extend(w.merged_sha.clone());
+        for sha in &seen {
+            if self.is_ancestor(repo, sha, into).await {
+                return Ok(None);
+            }
+        }
+        let there = format!("{last}^{{commit}}");
+        let there = self.raw(repo, &["cat-file", "-e", &there]).await.code == 0;
+        Ok(Some(Gone {
+            bring_back: there.then(|| format!("{} branch {} {last}", git_in(repo), w.branch)),
+            git: git_in(repo),
+            sha: last,
+        }))
     }
 
     /// `id` and every task between it and `top` are done: what is under a cancelled task went with
@@ -103,7 +185,8 @@ mod tests {
     use serde_json::json;
 
     use super::super::tests::fx;
-    use crate::testkit::{commit_file, create, set_intent};
+    use super::describe;
+    use crate::testkit::{commit_file, create, set_intent, sh_git};
 
     #[tokio::test]
     async fn finished_work_missing_from_the_branch_is_found_at_any_depth() {
@@ -133,5 +216,41 @@ mod tests {
         assert_eq!(left().await, std::slice::from_ref(&part.id));
         set_intent(&f.store, &group.id, TaskIntent::Cancelled);
         assert!(left().await.is_empty(), "dropped with its group");
+    }
+
+    /// Exploratory MR42 (12/23): the branches were cleaned up between two subtasks; the first
+    /// one's work was delivered nowhere, and everything showed done.
+    #[tokio::test]
+    async fn work_whose_branch_was_deleted_is_found_and_can_come_back() {
+        let f = fx();
+        let root = create(&f.store, json!({"title": "root"}));
+        let part = create(&f.store, json!({"title": "part", "parentId": root.id}));
+        let repo = f.tmp.path().join("ws");
+        f.wt.ensure(&root.id).await.unwrap();
+        let w = f.wt.ensure(&part.id).await.unwrap();
+        let dir = std::path::Path::new(&w.path);
+        commit_file(dir, "p.txt", "p");
+        let sha = sh_git(dir, &["rev-parse", "HEAD"]);
+        f.wt.scan_commits(&part.id, None).await.unwrap();
+        set_intent(&f.store, &part.id, TaskIntent::Done);
+        let clean = || {
+            sh_git(&repo, &["worktree", "remove", "--force", &w.path]);
+            sh_git(&repo, &["branch", "-D", &w.branch]);
+        };
+        clean();
+        let left = f.wt.left_out(&root.id).await.unwrap();
+        let said = describe(&root, &left);
+        let back = format!("branch {} {sha}`", w.branch);
+        assert!(said.contains(&back), "{said}");
+        sh_git(&repo, &["branch", &w.branch, &sha]);
+        f.wt.integrate(&root.id).await.unwrap();
+        assert!(f.wt.left_out(&root.id).await.unwrap().is_empty());
+        // Merged by now: the branch is nobody's loss.
+        sh_git(&repo, &["worktree", "prune"]);
+        if std::path::Path::new(&w.path).exists() {
+            sh_git(&repo, &["worktree", "remove", "--force", &w.path]);
+        }
+        sh_git(&repo, &["branch", "-D", &w.branch]);
+        assert!(f.wt.left_out(&root.id).await.unwrap().is_empty());
     }
 }
