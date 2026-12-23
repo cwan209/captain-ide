@@ -22,6 +22,7 @@ const ENDED: &str = "its agent ended without handing it over.";
 /// What the daemon says when that failed, and what follows it.
 const NOT_RESUMED: &str = " It could not go on: ";
 const LET_IT: &str = " Let it go on where it stopped";
+const NOT_PLANNED: &str = "its leader ended before its plan was ready.";
 const QUIET: &str = "its agent stopped without handing it over, and nobody took it up.";
 const BLOCKED: &str = "its agent could not finish it and set it blocked, and nobody took it up.";
 const WAITING: &str = "its agent waits for something in its terminal.";
@@ -185,6 +186,22 @@ fn not_passed(why: &str) -> Option<Said> {
     )
 }
 
+/// Its agent ended, and can go on in its own conversation.
+fn gone(why: &str) -> Option<&'static str> {
+    if why.starts_with(ENDED) {
+        return Some(t!(
+            "agent 退出了，没说做没做完。看看做到哪一步了，没做完就点「接着做」。",
+            "The agent ended without saying whether it is done. See how far it got; if it is not done, click “Go on”."
+        ));
+    }
+    why.starts_with(NOT_PLANNED).then(|| {
+        t!(
+            "负责人还没写完计划就退出了。点「接着做」，让它把计划写完。",
+            "The leader ended before its plan was ready. Click “Go on” to have it finish the plan."
+        )
+    })
+}
+
 fn still(rest: &str) -> Option<Said> {
     let (what, also) = rest.split_once(ALSO).unwrap_or((rest, ""));
     let why = what.split_once("): ")?.1;
@@ -239,11 +256,7 @@ fn still(rest: &str) -> Option<Said> {
             "The task is ready, but no agent has started on it."
         );
         (text, start)
-    } else if why.starts_with(ENDED) {
-        let text = t!(
-            "agent 退出了，没说做没做完。看看做到哪一步了，没做完就点「接着做」。",
-            "The agent ended without saying whether it is done. See how far it got; if it is not done, click “Go on”."
-        );
+    } else if let Some(text) = gone(why) {
         (text, Next::Resume)
     } else if why.starts_with(QUIET) {
         let text = t!(

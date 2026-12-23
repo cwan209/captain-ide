@@ -120,6 +120,31 @@ describe.skipIf(!realDaemonAvailable())('a task that stands still', { timeout: 1
     expect(await openAsks(w)).toEqual([]);
   });
 
+  // Exploratory test 12/23: the draft stood there for good, with no plan to approve and no card.
+  test('the leader died before its plan was ready: a card, and it goes on from there', async () => {
+    const w = await start();
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Plan a thing'} --phase draft`;
+    const leaders = async () =>
+      (await w.capJson<{ items: Run[] }>`run list`).items.filter((r) => r.taskId === task.id);
+    const up = (r: Run) => r.state === 'idle' || r.state === 'working';
+    await w.capJson`run start ${task.id} --role leader`;
+    await until('the leader', async () => (await leaders()).some(up));
+    const [run] = await leaders();
+    const pid = w.agentLog().find((e) => e.t === 'start' && e['runId'] === run?.id)?.pid;
+    if (pid === undefined) throw new Error('no leader process');
+    process.kill(pid, 'SIGKILL');
+    const card = async () =>
+      (await openAsks(w)).find((a) =>
+        a.body.includes('its leader ended before its plan was ready.'),
+      );
+    await until('a card', async () => (await card()) !== undefined);
+    await w.capJson`ask answer ${(await card())?.id ?? ''} --text ${'Go on'}`;
+    await until('the leader again', async () =>
+      (await leaders()).some((r) => r.id !== run?.id && up(r)),
+    );
+    expect(await card()).toBeUndefined();
+  });
+
   test('paused, or stopped by the person: no card', async () => {
     const w = await start();
     const paused = await startedTask(w);

@@ -362,3 +362,32 @@ async fn drafts_left_alone_under_an_approved_task_hold_it_open() {
     c.room = false;
     assert_eq!(c.found(), vec![], "a subtask still has its turn to come");
 }
+
+/// Its leader was to write the plan and ended: no review, no card (exploratory test 12/23).
+#[tokio::test]
+async fn a_draft_whose_leader_ended_before_the_plan_stands_still() {
+    let c = Case::new().await;
+    let t = c.task(None, "draft").await;
+    assert_eq!(c.found(), vec![], "a draft nobody plans is the person's");
+    let run = c.run(&t, RunRole::Leader, &["working"]);
+    assert_eq!(c.found(), vec![]);
+    c.moved(&run, "exited", None);
+    assert_eq!(c.found(), vec![(t.clone(), Why::NotPlanned(run))]);
+    c.h.rt.clock.advance(1000);
+    c.h.ok("plan.submit", json!({"id": t})).await;
+    assert_eq!(c.found(), vec![], "the person is asked");
+    let asks =
+        c.h.ok("ask.list", json!({"taskId": t, "state": "open"}))
+            .await;
+    c.h.ok("ask.dismiss", json!({"id": asks["items"][0]["id"]}))
+        .await;
+    assert_eq!(c.found(), vec![], "the person closed it");
+}
+
+#[tokio::test]
+async fn a_draft_whose_leader_was_stopped_is_left_alone() {
+    let c = Case::new().await;
+    let t = c.task(None, "draft").await;
+    c.run(&t, RunRole::Leader, &["working", "killed"]);
+    assert_eq!(c.found(), vec![]);
+}

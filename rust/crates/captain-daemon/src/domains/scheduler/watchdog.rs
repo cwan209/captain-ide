@@ -79,6 +79,7 @@ impl Why {
             }
             Self::NotStarted => "it is ready to start, but no agent has started on it.",
             Self::Ended(_) => "its agent ended without handing it over.",
+            Self::NotPlanned(_) => "its leader ended before its plan was ready.",
             Self::Quiet(_) => "its agent stopped without handing it over, and nobody took it up.",
             Self::Blocked(_) => {
                 "its agent could not finish it and set it blocked, and nobody took it up."
@@ -109,6 +110,10 @@ impl Why {
                 "Let it go on where it stopped (`capi run send {} --text \"…\"`), or verify it if the work is there (`capi task verify {task}`).",
                 short_id(run)
             ),
+            Self::NotPlanned(run) => format!(
+                "Let it go on where it stopped (`capi run send {} --text \"…\"`), or submit the plan as it is (`capi plan submit {task}`).",
+                short_id(run)
+            ),
             Self::Quiet(run) | Self::Blocked(run) => format!(
                 "Tell the agent how to go on (`capi run send {} --text \"…\"`), or verify the task if the work is there (`capi task verify {task}`).",
                 short_id(run)
@@ -136,7 +141,7 @@ impl Why {
     /// What the daemon does itself when the card is answered with it (`go_on.rs`).
     fn options(&self) -> Vec<String> {
         match self {
-            Self::Ended(_) => vec![GO_ON.into()],
+            Self::Ended(_) | Self::NotPlanned(_) => vec![GO_ON.into()],
             _ => Vec::new(),
         }
     }
@@ -268,8 +273,7 @@ impl Watchdog {
     fn answered(&self, due: &[Still]) -> Result<Vec<Ask>, CaptainError> {
         let mut cards = self.cards(AskState::Answered)?;
         let mut st = self.lock();
-        let failed =
-            |s: &Still| matches!(&s.why, Why::Ended(run) if st.not_resumed.contains_key(run));
+        let failed = |s: &Still| matches!(&s.why, Why::Ended(run) | Why::NotPlanned(run) if st.not_resumed.contains_key(run));
         cards.retain(|a| {
             due.iter().any(|s| {
                 a.task_id.as_ref() == Some(&s.task)

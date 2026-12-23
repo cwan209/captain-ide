@@ -48,6 +48,8 @@ pub(super) enum Why {
     NotStarted,
     /// Its agent, this run, ended and left it unfinished.
     Ended(String),
+    /// A draft whose leader, this run, ended before the person was asked about its plan.
+    NotPlanned(String),
     /// Its agent sits at its prompt, and so does everyone else in the tree.
     Quiet(String),
     /// Its agent, this run, could not finish it and set it blocked, and everyone in the tree is quiet.
@@ -60,6 +62,19 @@ pub(super) enum Why {
 
 /// The newest agent that did the task's work itself, in no eval.
 pub(super) fn last_worker(c: &Core, task: &str) -> Result<Option<Run>, CaptainError> {
+    last_run(c, task, RunRole::Worker)
+}
+
+/// The newest leader of a task that is still a draft: it was to write the plan.
+pub(super) fn last_planner(c: &Core, task: &str) -> Result<Option<Run>, CaptainError> {
+    let draft = c.task_get(task)?.task.task.phase == TaskPhase::Draft;
+    if !draft {
+        return Ok(None);
+    }
+    last_run(c, task, RunRole::Leader)
+}
+
+fn last_run(c: &Core, task: &str, role: RunRole) -> Result<Option<Run>, CaptainError> {
     let runs = c
         .run_list(&RunListParams {
             task_id: Some(task.to_owned()),
@@ -69,7 +84,7 @@ pub(super) fn last_worker(c: &Core, task: &str) -> Result<Option<Run>, CaptainEr
         .items;
     Ok(runs
         .into_iter()
-        .filter(|r| r.role == RunRole::Worker && r.trial_id.is_none())
+        .filter(|r| r.role == role && r.trial_id.is_none())
         .max_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id))))
 }
 
@@ -242,6 +257,9 @@ impl<'a> Look<'a> {
 
     fn why(&self, n: &TaskNode) -> Result<Option<(Why, bool)>, CaptainError> {
         let t = &n.task;
+        if t.phase == TaskPhase::Draft {
+            return self.not_planned(n);
+        }
         if t.archived_at.is_some() || t.phase != TaskPhase::Approved || t.is_option || finished(n) {
             return Ok(None);
         }
@@ -317,6 +335,47 @@ impl<'a> Look<'a> {
             return Ok(Some((why.unwrap_or(Why::NotHandedOver), false)));
         }
         self.leaf(n)
+    }
+
+    /// A main task whose leader ended by itself while it wrote the plan. A review the person closed
+    /// since is an answer; one they sent back went to Captain, which may be working on it.
+    fn not_planned(&self, n: &TaskNode) -> Result<Option<(Why, bool)>, CaptainError> {
+        let t = &n.task;
+        let theirs = t.archived_at.is_some()
+            || t.parent_id.is_some()
+            || t.is_option
+            || t.intent == TaskIntent::Blocked
+            || finished(n);
+        if theirs || (self.out.preparing)(&t.id) || !self.tree_is_quiet(n) {
+            return Ok(None);
+        }
+        let Some(run) = last_planner(self.c, &t.id)?
+            .filter(|r| !r.state.is_live() && r.state != RunState::Killed)
+        else {
+            return Ok(None);
+        };
+        let ended = run.ended_at.as_ref().unwrap_or(&run.created_at);
+        let since = self
+            .last_review(&t.id)?
+            .filter(|a| a.answered_at.as_ref().unwrap_or(&a.created_at) > ended);
+        if since
+            .as_ref()
+            .is_some_and(|a| a.state == AskState::Dismissed)
+        {
+            return Ok(None);
+        }
+        Ok(Some((Why::NotPlanned(run.id), since.is_some())))
+    }
+
+    fn last_review(&self, task: &str) -> Result<Option<Ask>, CaptainError> {
+        let asks = self.c.ask_all(&AskListParams {
+            task_id: Some(task.to_owned()),
+            ..AskListParams::default()
+        })?;
+        Ok(asks
+            .into_iter()
+            .filter(|a| a.kind == AskKind::PlanReview)
+            .max_by(|a, b| a.created_at.cmp(&b.created_at)))
     }
 
     /// The check of a task that failed after its last subtask was finished.
@@ -506,7 +565,15 @@ impl<'a> Look<'a> {
             }
         };
         let last = last_worker(self.c, &n.task.id)?;
-        for r in self.runs_of(&n.task.id).iter().chain(last.iter()) {
+        let planner = last_planner(self.c, &n.task.id)?;
+        if planner.is_some() {
+            see(self
+                .last_review(&n.task.id)?
+                .and_then(|a| a.answered_at)
+                .as_ref());
+        }
+        let runs = self.runs_of(&n.task.id).iter();
+        for r in runs.chain(&last).chain(&planner) {
             see(Some(&r.created_at));
             see(r.ended_at.as_ref());
             see(r.last_signal_at.as_ref());
