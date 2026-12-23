@@ -27,6 +27,7 @@ static RATE_LIMIT: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?i)rate.?limit|429|overloaded").ok());
 static AUTH: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"(?i)auth|401|403|login").ok());
 static API: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"(?i)api|5\d\d").ok());
+static SERVER_STATUS: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\b5\d\d\b").ok());
 static NETWORK_ACCESS: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?i)network access").ok());
 
@@ -452,10 +453,16 @@ fn stop_failure(o: &Obj<'_>) -> Option<AgentEvent> {
             ErrorKind::Other
         }
     });
+    // `server_error`: overloaded, 5xx, no connection or a dropped one (2.1.357); older versions put
+    // the text there. Another name is an error that comes back, though it may say "API Error" too.
+    let passes = kind == ErrorKind::Api
+        && error
+            .as_deref()
+            .is_none_or(|e| e == "server_error" || matches(&SERVER_STATUS, e));
     Some(AgentEvent::Error {
         kind,
         message,
-        retryable: matches!(kind, ErrorKind::RateLimit | ErrorKind::Api),
+        retryable: kind == ErrorKind::RateLimit || passes,
     })
 }
 

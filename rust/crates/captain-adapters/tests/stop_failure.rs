@@ -84,3 +84,35 @@ fn the_status_line_says_when_a_used_up_limit_resets() {
     assert_eq!(resets(json!({"five_hour": {"used_percentage": 100}})), None);
     assert_eq!(resets(json!("soon")), None);
 }
+
+/// As the hook says it in Claude Code 2.1.357, recorded against a server that failed each way.
+#[test]
+fn only_what_passes_by_itself_is_worth_another_try() {
+    for (error, said, passes) in [
+        ("server_error", "API Error: 529 Overloaded.", true),
+        (
+            "server_error",
+            "API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)",
+            true,
+        ),
+        (
+            "unknown",
+            "API Error: 400 messages.3: tool_use ids were found without tool_result blocks",
+            false,
+        ),
+        (
+            "max_output_tokens",
+            "API Error: Claude's response exceeded the 128000 output token maximum.",
+            false,
+        ),
+        ("billing_error", "Credit balance is too low", false),
+        (
+            "authentication_failed",
+            "API Error: 403 Your organization has disabled this",
+            false,
+        ),
+    ] {
+        let (_, _, got) = error_of(json!({"error": error, "last_assistant_message": said}));
+        assert_eq!(got, passes, "{error}: {said}");
+    }
+}

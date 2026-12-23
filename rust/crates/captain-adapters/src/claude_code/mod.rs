@@ -57,6 +57,15 @@ pub fn bracketed_paste(text: &str) -> String {
 /// one can receive (Mac mini 12/17, #182).
 pub const INBOX_REPLY_NOTE: &str = "(Delivered by the Captain daemon. Nobody can receive a SendMessage reply to this, and none is needed to acknowledge it. To ask a question, use `capi ask create`; to record something on your task, use `capi task log`.)";
 
+/// The message's number makes each one different: Claude drops a message that is identical to the
+/// one before it from the same sender, with a line in its log only (2.1.357). Told to go on a second
+/// time in the same words, an agent stayed where it was (exploratory I94, 12/23).
+fn relayed(text: &str, msg_id: &str) -> String {
+    let from = msg_id.char_indices().rev().nth(7).map_or(0, |(i, _)| i);
+    let number = msg_id.get(from..).unwrap_or(msg_id);
+    format!("{text}\n\n{INBOX_REPLY_NOTE} #{number}")
+}
+
 #[derive(Debug, Default)]
 pub struct ClaudeCode {
     translator: translate::Translator,
@@ -124,7 +133,7 @@ impl Adapter for ClaudeCode {
             },
         };
         if from == MessageSource::Relay {
-            return Ok(vec![inbox(format!("{text}\n\n{INBOX_REPLY_NOTE}"))]);
+            return Ok(vec![inbox(relayed(text, msg_id))]);
         }
         // The person's words are typed into the terminal, which Claude records as the human's
         // turn. Never the inbox instead: there Captain took "yes, start" for another session's

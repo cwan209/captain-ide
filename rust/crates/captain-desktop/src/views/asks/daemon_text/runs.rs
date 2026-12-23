@@ -19,6 +19,7 @@ const SAYS: &str = " It says: \"";
 
 const BAD_MODEL: &str = "Claude cannot use the model \"";
 const FAILED_TURN: &str = "Claude stopped with an error on \"";
+const TRIES_AGAIN: &str = "Captain has it go on by itself once Claude answers again";
 const NO_START_ON: &str = "The task could not start again on the model \"";
 const CLAUDE_SAYS: &str = "\nClaude says: ";
 
@@ -48,6 +49,16 @@ fn failed_turn(b: &str) -> Option<Said> {
     }
     if b.starts_with(FAILED_TURN) {
         let said = b.split_once(CLAUDE_SAYS)?.1.trim();
+        if b.contains(TRIES_AGAIN) {
+            return some(
+                failed,
+                tf!(
+                    "Claude 的服务器连不上或太忙，它停下了。Captain 会隔一会儿让它再试，恢复后自己接着做。想现在就试，给它留句话。\n{said}",
+                    "Claude's servers cannot be reached or are too busy, so it stopped. Captain has it try again every now and then, and it goes on by itself once they answer. To try right now, leave it a note.\n{said}"
+                ),
+                Next::OpenTask,
+            );
+        }
         return some(
             failed,
             tf!(
