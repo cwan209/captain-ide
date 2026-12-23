@@ -1,0 +1,11 @@
+# Starts a server that detaches at once, in a process group of its own as Claude's Bash tool does.
+- sh: |
+    node -e '
+      const start = (code) => require("node:child_process")
+        .spawn(process.execPath, ["-e", code], { detached: true, stdio: "ignore" }).unref();
+      const server = `require("node:fs").writeFileSync("server.pid", String(process.pid));
+        require("node:http").createServer().listen(0, "127.0.0.1")`;
+      start(server);'
+- print: 'Serving.'
+- sleep: 60s
+- stop: 'Done.'
