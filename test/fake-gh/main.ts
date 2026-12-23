@@ -60,8 +60,7 @@ function main(): number {
   }
   if (args[0] === 'pr') return pr(args, stateFile, state);
   if (args[0] === 'repo' && args[1] === 'create') return repoCreate(args, stateFile, state.viewer);
-  // A PR's base changed: recorded in the calls, which is what the tests look at.
-  if (args[0] === 'api' && args[2] === 'PATCH' && args[4] === '-f') return 0;
+  if (args[0] === 'api' && args[2] === 'PATCH' && args[4] === '-f') return patch(args, stateFile);
   if (args[0] !== 'api' || args[1] !== 'graphql') {
     process.stderr.write(`fake gh: unsupported command: ${args.join(' ')}\n`);
     return 1;
@@ -148,6 +147,15 @@ function pr(
     process.stdout.write(JSON.stringify(shown));
     return 0;
   }
+  if (args[1] === 'view') {
+    const seen = state.prs.find((p) => p.repo === repo && url(p.number) === args[2]);
+    if (seen === undefined) {
+      process.stderr.write('no pull requests found\n');
+      return 1;
+    }
+    process.stdout.write(JSON.stringify({ title: seen.title ?? '', body: seen.text }));
+    return 0;
+  }
   if (args[1] === 'create' && head !== undefined) {
     // As GitHub does; a `gh` that outlived a killed daemon can meet the next daemon's PR.
     const open = state.prs.find((p) => p.repo === repo && p.headRef === head && p.state === 'OPEN');
@@ -166,6 +174,7 @@ function pr(
       baseRef: flag(args, '--base'),
       draft: args.includes('--draft'),
       title: flag(args, '--title'),
+      text: flag(args, '--body'),
     });
     writeFileSync(stateFile, JSON.stringify(raw));
     process.stdout.write(`${url(number)}\n`);
@@ -173,6 +182,20 @@ function pr(
   }
   process.stderr.write(`fake gh: unsupported command: ${args.join(' ')}\n`);
   return 1;
+}
+
+/** A changed base is only recorded in the calls; a changed title or text is kept too. */
+function patch(args: readonly string[], stateFile: string): number {
+  const [, repo, number] = /^repos\/(.+)\/pulls\/(\d+)$/.exec(args[3] ?? '') ?? [];
+  const raw = JSON.parse(readFileSync(stateFile, 'utf8')) as { prs: Record<string, unknown>[] };
+  const pr = raw.prs.find((p) => p['repo'] === repo && p['number'] === Number(number));
+  for (const field of args.filter((_, i) => args[i - 1] === '-f')) {
+    const [key, ...value] = field.split('=');
+    if (pr !== undefined && key === 'title') pr['title'] = value.join('=');
+    if (pr !== undefined && key === 'body') pr['text'] = value.join('=');
+  }
+  writeFileSync(stateFile, JSON.stringify(raw));
+  return 0;
 }
 
 function repoCreate(args: readonly string[], stateFile: string, viewer: string): number {

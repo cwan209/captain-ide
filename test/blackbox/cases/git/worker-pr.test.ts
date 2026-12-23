@@ -54,6 +54,11 @@ describe.skipIf(IMPL === 'ts' || !realDaemonAvailable())(
       expect(creates[0]).toEqual(
         expect.arrayContaining(['--draft', '--head', branch, '--base', 'main', 'Say hi']),
       );
+      // The second call reworded it; Captain, shipping the task, left the worker's words alone.
+      const edits = (w.github?.calls() ?? []).filter((a) => a[2] === 'PATCH');
+      expect(edits).toHaveLength(1);
+      expect(edits[0]).toContain('title=Say hi twice');
+      expect(edits[0]?.find((a) => a.startsWith('body='))).toMatch(/^body=Adds two lines\n/);
       const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
       expect(git('-C', w.remote, 'log', '--format=%s', `main..${branch}`)).toBe('two\none');
 
