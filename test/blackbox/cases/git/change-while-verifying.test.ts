@@ -115,6 +115,25 @@ describe.skipIf(!realDaemonAvailable())(
       expect((await checkInvariants(w)).violations).toEqual([]);
     });
 
+    // Real Claude (12/23): the check was void and the person was asked to press "verify again".
+    test('a worker that commits once more after its handover: checked again, no card', async () => {
+      const w = await start('commit-after');
+      const id = await running(w, 'One more');
+      await checked(w, id);
+      await until('the worker to be done', async () =>
+        (await runs(w, id, 'worker')).every((r) => r.state === 'idle'),
+      );
+      open(w, `verify-${id}`);
+      await until(
+        'it to land',
+        () => Promise.resolve(onMain(w).includes(`${id}-after.txt`)),
+        60_000,
+      );
+      expect(await runs(w, id, 'verifier')).toHaveLength(2);
+      expect((await w.capJson<{ items: Ask[] }>`ask list --state open`).items).toEqual([]);
+      expect((await checkInvariants(w)).violations).toEqual([]);
+    });
+
     // Exploratory V2 (12/22): the check passed against the old text and the task landed.
     test.each([
       ['criteria', '--acceptance'],
