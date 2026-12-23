@@ -161,7 +161,7 @@ no fixes. `capi tui`, the terminal UI, was removed. Use Captain.app or `capi`.
 
 ## Development
 
-Design: [`docs/TECH_DESIGN.md`](docs/TECH_DESIGN.md) and the v2 plan
+Architecture: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Design history: [`docs/TECH_DESIGN.md`](docs/TECH_DESIGN.md) and the v2 plan
 [`docs/proposals/V2-RUST.md`](docs/proposals/V2-RUST.md). Protocol: [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
 Build from source on a Mac with
 `cd rust && cargo build --release -p captain-cli -p captain-desktop`; don't point a source build
