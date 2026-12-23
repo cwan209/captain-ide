@@ -107,7 +107,10 @@ impl Runs {
                 c.run_create(ctx, p)
             })?
             .run;
-        if p.role == RunRole::Worker && p.trial.is_none() && p.resumed_from.is_none() {
+        // Not one the daemon starts itself, in place of a worker whose session is gone: the check of
+        // what that worker handed over goes on.
+        let asked = actor != "system" && p.resumed_from.is_none();
+        if p.role == RunRole::Worker && p.trial.is_none() && asked {
             self.back_to_work(p.task_id.as_deref());
         }
         self.changed(&rec);

@@ -7,7 +7,7 @@ use serde_json::json;
 
 use super::CommentRouting;
 use crate::domain::CallOptions;
-use crate::testkit::{Harness, RunCall, settle};
+use crate::testkit::{Harness, RunCall, live_run, settle};
 
 fn sent(h: &Harness) -> Vec<String> {
     h.runs
@@ -172,4 +172,37 @@ async fn a_comment_the_last_daemon_did_not_send_is_the_next_ones() {
     assert_eq!(missed(), 1);
     h.domains.comments.flush().await;
     assert_eq!(missed(), 0);
+}
+
+/// Exploratory round 21 (12/23): its agent was started over before the batch went out, and Captain
+/// got the comment.
+#[tokio::test]
+async fn a_comment_goes_to_the_run_that_took_over() {
+    let h = Harness::new(true).await;
+    let task = json!({"title": "t", "brief": "b", "acceptance": "a", "phase": "approved"});
+    let made = h.ok("task.create", task).await;
+    let id = made["task"]["id"].as_str().unwrap();
+    let old = live_run(&h.store, Some(id), RunRole::Worker).id;
+    let params = json!({"taskId": id, "field": "brief", "quote": "b", "body": "use ZEBRA"});
+    h.ok("comment.add", params).await;
+    settle().await;
+    let gone = serde_json::from_value(
+        json!({"id": old, "to": "exited", "confidence": "certain", "signal": "process:exit"}),
+    )
+    .unwrap();
+    h.store
+        .command_as("system", |c, ctx| c.run_transition(ctx, &gone))
+        .unwrap();
+    let new = live_run(&h.store, Some(id), RunRole::Worker).id;
+    h.domains.comments.flush().await;
+    let calls = h.runs.calls();
+    let to: Vec<&str> = calls
+        .iter()
+        .filter_map(|c| match c {
+            RunCall::Send(to, t) if t.contains("use ZEBRA") => Some(to.as_str()),
+            RunCall::Relay(t) if t.contains("use ZEBRA") => Some("captain"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(to, [new.as_str()]);
 }

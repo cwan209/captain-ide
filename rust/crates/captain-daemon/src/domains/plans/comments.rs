@@ -368,9 +368,25 @@ impl CommentRouting {
             }
         };
         let words: Vec<&str> = batch.items.iter().map(|it| it.body.as_str()).collect();
-        self.deliver(&batch.target, key, &text, &words.join("\n"))
-            .await;
+        let target = self.target_now(&batch);
+        self.deliver(&target, key, &text, &words.join("\n")).await;
         self.dealt_with(&batch.items);
+    }
+
+    /// Who a batch is for as it goes out. The agent it was for may have been started over since: after
+    /// a restart whose resume failed, the person's comment went to Captain (12/23).
+    fn target_now(&self, batch: &Batch) -> Target {
+        let gone = match &batch.target {
+            Target::Code(_) => false,
+            Target::Captain => true,
+            Target::Run(id) => !self
+                .store
+                .query(|c| c.run_get(id))
+                .is_ok_and(|r| r.run.state.is_live()),
+        };
+        let now = batch.items.first().filter(|_| gone);
+        now.and_then(|it| self.target_for(&it.task_id).ok())
+            .unwrap_or_else(|| batch.target.clone())
     }
 
     async fn deliver(&self, target: &Target, key: &str, text: &str, words: &str) {
