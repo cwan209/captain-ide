@@ -74,7 +74,7 @@ pub const LOCAL_COMMANDS: &[LocalCommand] = &[
     LocalCommand {
         path: &["self-update"],
         summary: "Old name of `capi upgrade`.",
-        usage: crate::upkeep::self_update::SELF_UPDATE_USAGE,
+        usage: "capi self-update   (same options as capi upgrade)",
         run: crate::upkeep::run_self_update,
     },
     LocalCommand {
