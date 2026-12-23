@@ -7,6 +7,7 @@ const LEADER_WAITS: &str = " is waiting on you:\n";
 const SILENT_RUN: &str = " has shown no activity (no hook signal, no terminal output) for ";
 const NOT_STARTED: &str = " has not started its session after ";
 const FRESH: &str = " could not resume its session, so ";
+const MANY_FRESH: &str = " agents could not resume their sessions, so each started a fresh one from its task brief. Earlier conversations are not in their context:\n";
 const FRESH_FAILED: &str = " could not resume its session, and a fresh start failed too.";
 const TRUST_FAILED: &str = " stopped at Claude's trust dialog, and starting it again failed: ";
 const TRUST_FAILED_END: &str = " Start it again.";
@@ -73,6 +74,16 @@ pub(super) fn runs(b: &str) -> Option<Said> {
     }
     if b.starts_with("Run ") {
         return run(b);
+    }
+    if let Some((n, tasks)) = b.split_once(MANY_FRESH) {
+        return some(
+            t!("换了新会话", "New session"),
+            tf!(
+                "Captain 重启后，{n} 个 agent 的会话接不上，已经按任务说明重新开始。之前的对话它们不记得了，说过的要求可能要再说一遍。\n{tasks}",
+                "After Captain restarted, {n} agents could not pick up their sessions and started again from their briefs. They do not remember the earlier conversations; repeat anything you told them there.\n{tasks}"
+            ),
+            Next::Read,
+        );
     }
     if b.starts_with("The leader of \"") && b.contains(LEADER_WAITS) {
         return some(
