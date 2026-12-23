@@ -84,16 +84,6 @@ const HOME_WRITE_DENY: [&str; 13] = [
     ".ssh",
 ];
 
-/// Of [`HOME_WRITE_DENY`] and [`PERSONAL_WRITE_DENY`], the directories.
-const HOME_WRITE_DENY_DIRS: [&str; 6] = [
-    "Library/LaunchAgents",
-    ".claude",
-    ".config/git",
-    ".ssh",
-    ".config/gh",
-    ".config/fish",
-];
-
 /// Sign-in and start files a command had no way to write while it was held to its own directory.
 /// Readable: `npm`, `gh`, `docker`, `cargo` and `git` need theirs for ordinary work.
 const PERSONAL_WRITE_DENY: [&str; 6] = [
@@ -271,18 +261,32 @@ pub fn seatbelt_profile(s: &SandboxSpec, cwd: &str, tmp_dirs: &[String]) -> Stri
     out
 }
 
+/// The person's own files a worker may change only with their yes ([`Confine::Personal`]). The
+/// sandbox holds this for Bash and `capi hook PreToolUse --keep-out` for the file tools. Not a deny
+/// rule: Claude applies those to `echo … >> file` too, and then no yes could let it through (Mac
+/// mini 12/23).
+#[must_use]
+pub fn personal_files(s: &SandboxSpec) -> Vec<String> {
+    HOME_WRITE_DENY
+        .iter()
+        .chain(&PERSONAL_WRITE_DENY)
+        .map(|e| join(&s.user_home, &[e]))
+        .chain(s.claude_config_dir.iter().map(|d| join(d, &[])))
+        .collect()
+}
+
 /// [`Confine::Personal`]: the same sandbox turned round, everything open but a short list.
 fn personal_sandbox(s: &SandboxSpec, mut deny_read: Vec<String>) -> Value {
     let deny_write: Vec<String> = CAPTAIN_HOME_ENTRIES
         .iter()
         .map(|e| join(&s.captain_home, &[e]))
+        // Closing a file in a folder that does not exist closes the whole folder: without a
+        // `~/.cargo`, cargo could not make its cache (Mac mini 12/23).
         .chain(
-            HOME_WRITE_DENY
-                .iter()
-                .chain(&PERSONAL_WRITE_DENY)
-                .map(|e| join(&s.user_home, &[e])),
+            personal_files(s)
+                .into_iter()
+                .filter(|p| Path::new(p).parent().is_some_and(Path::is_dir)),
         )
-        .chain(s.claude_config_dir.iter().map(|d| join(d, &[])))
         .collect();
     deny_read.extend(HOME_READ_DENY.iter().map(|e| join(&s.user_home, &[e])));
     let allow_read = SSH_READ_ALLOW.map(|f| join(&s.user_home, &[".ssh", f]));
@@ -293,6 +297,9 @@ fn personal_sandbox(s: &SandboxSpec, mut deny_read: Vec<String>) -> Value {
         "allowUnsandboxedCommands": true,
         // Without it nothing written in Go (`go`, `gh`) can check a certificate on macOS.
         "enableWeakerNetworkIsolation": true,
+        // The sandbox hides other processes, so a worker could not stop a server it had started.
+        // Auto mode judges these; `pkill` and `killall`, which match by name, stay inside.
+        "excludedCommands": ["kill *", "ps *", "pgrep *", "lsof *"],
         "filesystem": {
             "denyRead": deny_read,
             "allowRead": allow_read,
@@ -355,18 +362,6 @@ pub fn build_sandbox(s: &SandboxSpec) -> Map<String, Value> {
     }
 
     if s.confine == Some(Confine::Personal) {
-        // The sandbox holds only Bash; Edit and Write need the same list as rules.
-        for f in HOME_WRITE_DENY.into_iter().chain(PERSONAL_WRITE_DENY) {
-            let all = if HOME_WRITE_DENY_DIRS.contains(&f) {
-                "/**"
-            } else {
-                ""
-            };
-            deny.push(format!("Edit(/{}{all})", join(&s.user_home, &[f])));
-        }
-        if let Some(d) = &s.claude_config_dir {
-            deny.push(format!("Edit(/{}/**)", join(d, &[])));
-        }
         for f in HOME_READ_DENY {
             // Of `.ssh` only the keys: a rule also closes what it names to the sandbox, and `git`
             // reads its other files.
