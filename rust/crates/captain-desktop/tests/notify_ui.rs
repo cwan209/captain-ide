@@ -7,6 +7,7 @@ mod support;
 use captain_desktop::app::notify;
 use captain_desktop::app::routes::Route;
 use captain_desktop::store::model::Ask;
+use gpui_kit::component::WindowExt;
 use gpui_kit::{SystemNotificationResponse, TestAppContext};
 
 /// A click only brought the app to the front, on whatever page was open.
@@ -30,11 +31,19 @@ fn a_click_on_a_notification_opens_its_task(cx: &mut TestAppContext) {
     let shown = cx.shown_system_notifications();
     assert_eq!(shown.len(), 1, "{shown:?}");
     assert!(shown[0].body.contains("用哪个库？"), "{shown:?}");
-    cx.simulate_system_notification_response(SystemNotificationResponse {
-        tag: shown[0].tag.clone(),
-        action_id: None,
-    });
-    cx.run_until_parked();
+    let click = |cx: &mut TestAppContext| {
+        cx.simulate_system_notification_response(SystemNotificationResponse {
+            tag: shown[0].tag.clone(),
+            action_id: None,
+        });
+        cx.run_until_parked();
+    };
+    // Not behind a dialog that waits for an answer.
+    app.window(cx, |w, cx| w.open_dialog(cx, |d, _, _| d.title("?")));
+    click(cx);
+    assert_eq!(app.route(cx), Route::Home);
+    app.window(cx, WindowExt::close_dialog);
+    click(cx);
     assert_eq!(app.route(cx), Route::task("t_a"));
     // Answered: nothing left to say.
     app.set_data(cx, quiet);

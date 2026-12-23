@@ -56,9 +56,16 @@ impl Global for Running {}
 pub fn start(cx: &mut App) -> Entity<Notifier> {
     let store = nav::store(cx);
     cx.on_system_notification_response(|r, cx| {
-        let to = notes::target(&r.tag, nav::store(cx).read(cx).data());
-        cx.activate(true);
-        nav::go(to, cx);
+        // Spawned: gpui calls this outside an update, so what it changes would show only with the
+        // next event.
+        cx.spawn(async move |cx| {
+            cx.update(|cx| {
+                cx.activate(true);
+                let to = notes::target(&r.tag, nav::store(cx).read(cx).data());
+                nav::unless_asking(cx, move |cx| nav::go(to, cx));
+            });
+        })
+        .detach();
     });
     let notifier = cx.new(|cx| Notifier {
         seen: Data::default(),
