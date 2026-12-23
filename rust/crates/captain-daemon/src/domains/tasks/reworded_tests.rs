@@ -1,0 +1,85 @@
+use std::time::Duration;
+
+use captain_core::RunRole;
+use serde_json::{Value, json};
+
+use crate::testkit::{Harness, RunCall};
+
+async fn harness() -> Harness {
+    Harness::with_vars(&[("CAPTAIN_TEST_COMMENT_BATCH_MS", "100")]).await
+}
+
+fn told(h: &Harness, run: &str) -> Vec<String> {
+    h.runs
+        .calls()
+        .into_iter()
+        .filter_map(|c| match c {
+            RunCall::Send(to, t) if to == run => Some(t),
+            _ => None,
+        })
+        .collect()
+}
+
+async fn task(h: &Harness) -> String {
+    h.ok(
+        "task.create",
+        json!({"title": "Export", "brief": "b", "acceptance": "- a"}),
+    )
+    .await["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+async fn change(h: &Harness, id: &str, patch: Value) {
+    h.rt.clock.advance(1000);
+    let v = h.ok("task.get", json!({"id": id})).await["task"]["version"].clone();
+    h.ok(
+        "task.update",
+        json!({"id": id, "expectVersion": v, "patch": patch}),
+    )
+    .await;
+}
+
+async fn wait() {
+    tokio::time::sleep(Duration::from_millis(400)).await;
+}
+
+#[tokio::test]
+async fn a_worker_hears_once_that_its_done_when_changed() {
+    let h = harness().await;
+    let id = task(&h).await;
+    let run = h.agent(RunRole::Worker, Some(&id)).run.unwrap().id;
+    change(&h, &id, json!({"acceptance": "- a\n- b"})).await;
+    change(&h, &id, json!({"acceptance": "- a\n- b\n- c"})).await;
+    wait().await;
+    let heard = told(&h, &run);
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert!(heard[0].contains("The done-when lines of your task"));
+    change(&h, &id, json!({"model": "haiku", "title": "Export 2"})).await;
+    wait().await;
+    assert_eq!(told(&h, &run).len(), 1);
+}
+
+#[tokio::test]
+async fn a_worker_is_not_told_of_its_own_change_or_of_one_before_it_started() {
+    let h = harness().await;
+    let id = task(&h).await;
+    change(&h, &id, json!({"brief": "new"})).await;
+    h.rt.clock.advance(1000);
+    let w = h.agent(RunRole::Worker, Some(&id));
+    let run = w.run.as_ref().unwrap().id.clone();
+    h.rt.clock.advance(1000);
+    h.store
+        .command_as(&w.actor, |c, ctx| {
+            let version = c.task_get(&id)?.task.task.version;
+            let p = serde_json::from_value(
+                json!({"id": id, "expectVersion": version, "patch": {"brief": "mine"}}),
+            )
+            .unwrap();
+            c.task_update(ctx, &p)
+        })
+        .unwrap();
+    wait().await;
+    assert_eq!(told(&h, &run), Vec::<String>::new());
+}
