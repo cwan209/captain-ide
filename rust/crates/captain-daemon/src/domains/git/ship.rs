@@ -31,6 +31,7 @@ use crate::run_control::short_id;
 use crate::runtime::Runtime;
 use crate::store::Store;
 use again::Past;
+use pr_refresh::{By, signed};
 use units::Base;
 pub(crate) use unverified::UNVERIFIED_MARK;
 
@@ -46,6 +47,7 @@ mod open_pr;
 pub mod outgrown;
 #[cfg(test)]
 mod own_work_tests;
+mod pr_refresh;
 mod pr_text;
 #[cfg(test)]
 mod pr_text_tests;
@@ -301,9 +303,12 @@ impl ShipTrees {
         mode: PullRequestMode,
     ) -> Result<Option<String>, CaptainError> {
         match self.past_pr(task, repo_p, branch, &base.branch).await? {
-            Past::Has { url, note } => {
+            Past::Has { url, note, open } => {
                 self.note(&task.id, note)?;
                 record_pr(&self.store, &task.id, &url);
+                if open {
+                    self.refresh_text(task, repo_p, base, &url).await;
+                }
                 return Ok(Some(url));
             }
             Past::Needs(Some(ended)) => self.note(
@@ -312,9 +317,9 @@ impl ShipTrees {
             )?,
             Past::Needs(None) => {}
         }
-        let text = self.pr_text(task, repo_p, branch, base).await?;
+        let text = self.whole_text(task, repo_p, base).await?;
         let hook = self.skipped_hook(repo_p).await;
-        let body = format!("{}{}{}", base.note(), text.body, hook.in_pr());
+        let body = signed(By::Captain, &text.title, &text.body);
         let new = NewPr {
             branch,
             base: &base.branch,

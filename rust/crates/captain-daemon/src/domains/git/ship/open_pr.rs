@@ -13,6 +13,7 @@ use captain_core::{Task, TaskIntent};
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
 
+use super::pr_refresh::{By, signed};
 use super::{NewPr, ShipTrees};
 use crate::domains::git::land::has_no_origin;
 use crate::domains::git::worktrees::branch_of;
@@ -120,17 +121,30 @@ impl ShipTrees {
             .unwrap_or_default()
             != PullRequestMode::Ready;
         let url = if let Some(url) = known {
+            if p.title.is_some() || p.body.is_some() {
+                let hook = self.skipped_hook(repo_p).await;
+                let body = p.body.as_ref();
+                let body = body.map(|b| format!("{stack}{b}{}", hook.in_pr()));
+                self.worker_rewords(task, repo_p, &url, p.title.as_deref(), body.as_deref())
+                    .await;
+            }
             url
         } else {
             let text = self.pr_text(task, repo_p, &branch, &on).await?;
             let hook = self.skipped_hook(repo_p).await;
             let body = p.body.as_ref().unwrap_or(&text.body);
             let body = format!("{stack}{body}{}", hook.in_pr());
+            let title = p.title.as_deref().unwrap_or(&text.title);
+            let by = if p.body.is_some() || p.title.is_some() {
+                By::Worker
+            } else {
+                By::Captain
+            };
             let new = NewPr {
                 branch: &branch,
                 base,
-                title: p.title.as_deref().unwrap_or(&text.title),
-                body: &body,
+                title,
+                body: &signed(by, title, &body),
                 draft,
             };
             self.create_pr(repo_p, &new).await.map_err(|why| {
