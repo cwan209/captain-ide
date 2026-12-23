@@ -94,8 +94,13 @@ const GIVEN_BACK: [&str; 2] = [
     "Captain's process ended unexpectedly",
 ];
 
-/// Captain died too often in a row: nobody works on what was given back until the person writes.
-const GAVE_UP: &str = "Captain kept stopping; not started again";
+/// A note of the daemon after which nobody works on what is unanswered until the person writes:
+/// Captain was stopped, died too often in a row or lost its session.
+fn gave_up(note: &str) -> bool {
+    note.starts_with("Captain stopped (")
+        || note == "Captain kept stopping; not started again"
+        || note.ends_with("; the next message starts a fresh one")
+}
 
 /// The person's messages given back to Captain, by the turn that deals with them now. They get no
 /// answer in their own turn, so without this they lost their 👀 for good.
@@ -156,10 +161,13 @@ fn seen(history: &Value, rest: &Rest) -> HashMap<String, bool> {
             }
             // A task Captain created for it: the answer is still to come.
             "event" if made::created(&i.kind, &i.body).is_some() => {}
-            "event" if i.body == GAVE_UP => {
+            "event" if gave_up(&i.body) => {
                 open.clear();
                 seen.clear();
             }
+            // Any other note the daemon writes into a turn ends nothing: "Resumed after the daemon
+            // restarted" took the 👀 away 15 s before the answer (Mac mini 12/23).
+            "event" if i.origin == "system" && i.body != "interrupted" => {}
             // Answered, stopped or taken back. What came before it went into the same prompt or
             // was lost with an earlier session: nothing will answer it either.
             "assistant_text" | "event" => {
@@ -444,9 +452,23 @@ mod tests {
             ];
             let theirs = [("t_1".to_owned(), true), ("t_2".to_owned(), true)];
             assert_eq!(on(&rows), theirs, "at work on them, not on the later one");
-            // Given up on: nobody is on them.
-            let gave_up = [&rows[..4], &[row("t_r", "system", "event", GAVE_UP)]].concat();
-            assert!(on(&gave_up).is_empty());
+            let note =
+                |body: &str| on(&[&rows[..4], &[row("t_r", "system", "event", body)]].concat());
+            for still in [
+                "Resumed after the daemon restarted",
+                "Captain stopped unexpectedly; starting it again",
+                "Checkpoint 1a2b written",
+            ] {
+                assert_eq!(note(still), theirs, "{still}");
+            }
+            for over in [
+                "interrupted",
+                "Captain stopped (killed)",
+                "Captain kept stopping; not started again",
+                "Could not resume Captain's session (failed, exit 1); the next message starts a fresh one",
+            ] {
+                assert!(note(over).is_empty(), "{over}");
+            }
 
             rows.push(row("t_r", "system", "assistant_text", "Once upon a time"));
             assert_eq!(on(&rows), [("t_3".to_owned(), false)], "answered there");
