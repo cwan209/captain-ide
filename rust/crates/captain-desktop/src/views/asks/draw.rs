@@ -253,6 +253,7 @@ impl Cards {
                     .text_sm()
                     .whitespace_normal()
                     .line_clamp(2)
+                    .text_ellipsis()
                     .child(g)
             }))
     }

@@ -62,6 +62,8 @@ daemon:server/connection.rs | is too large to send | the answer to task.report i
 core:domains/tasks/commands.rs | is at version | task t_1 is at version 5, not 4
 core:domains/comments.rs | is archived | task t_1 is archived
 daemon:domains/git/worktrees/repos.rs | has no repository to run in | "x" (t_1) has no repository to run in: /x is not a git repository
+daemon:domains/git/worktrees/repos.rs | does not exist | "x" (t_1) has no repository to run in: /x does not exist
+daemon:domains/git/worktrees/repos.rs | the workspace | the workspace /x does not exist
 daemon:domains/git/worktrees/repos.rs | is not a git repository | workspace /x is not a git repository
 daemon:domains/git/worktrees/repos.rs | is in Captain's home, not a repository | /x is in Captain's home, not a repository to work in
 daemon:domains/git/worktrees/repos.rs | has no commit on its default branch | /x has no commit on its default branch to start a worktree from

@@ -35,12 +35,12 @@ fn change(s: &str) -> Option<(&'static str, String)> {
     Some(if line.starts_with(CI_FAILED) {
         (
             t!("CI 没过", "CI failed"),
-            t!("的 CI 没过", ": its CI failed").to_owned(),
+            t!("的 CI 没过", " failed its CI").to_owned(),
         )
     } else if line.starts_with(CI_PASSED) {
         (
             t!("CI 过了", "CI passed"),
-            t!("的 CI 过了", ": its CI passed").to_owned(),
+            t!("的 CI 过了", " passed its CI").to_owned(),
         )
     } else if line.starts_with(CONFLICT) {
         (
@@ -55,7 +55,7 @@ fn change(s: &str) -> Option<(&'static str, String)> {
         let by = by();
         (
             t!("PR 要修改", "Changes requested"),
-            tf!("的审查者要求修改{by}", ": changes requested{by}"),
+            tf!("的审查者要求修改{by}", " has changes requested{by}"),
         )
     } else if line.starts_with(APPROVED) {
         let by = by();

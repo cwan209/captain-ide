@@ -109,16 +109,26 @@ pub fn in_text(m: &str) -> Option<String> {
 
 const NO_REPO: &str = " has no repository to run in: ";
 
+fn folder_gone(p: &str) -> String {
+    tf!(
+        "找不到文件夹 {p}，可能被移走或删掉了，放回原处就能继续",
+        "the folder {p} is missing; it may have been moved or deleted, and it works again once it is back"
+    )
+}
+
 /// Refusals about a folder keep its path: which folder is the whole point.
 fn with_place(m: &str) -> Option<String> {
     // The task it is about, with its id, comes before the folder.
     let m = m.split_once(NO_REPO).map_or(m, |(_, why)| why);
     let before = |end: &str| m.split_once(end).map(|(p, _)| p);
     if let Some((_, p)) = before(" is not there").and_then(|m| m.split_once("the folder ")) {
-        return Some(tf!(
-            "找不到文件夹 {p}，可能被移走或删掉了，放回原处就能继续",
-            "the folder {p} is missing; it may have been moved or deleted, and it works again once it is back"
-        ));
+        return Some(folder_gone(p));
+    }
+    if let Some(p) = before(" does not exist") {
+        let p = p.strip_prefix("the workspace ").unwrap_or(p);
+        if p.starts_with('/') {
+            return Some(folder_gone(p));
+        }
     }
     if let Some(p) = before(" is not a git repository") {
         let p = p.strip_prefix("workspace ").unwrap_or(p);
