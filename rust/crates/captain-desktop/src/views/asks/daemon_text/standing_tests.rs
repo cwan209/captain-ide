@@ -47,6 +47,14 @@ fn a_task_that_stands_still_says_why_and_what_to_press() {
             Next::OpenTask,
         ),
         (
+            card(
+                ONLY_DRAFTS,
+                " Approve them on the plan page (or `capi plan approve <draft>`), or delete those no longer needed. Drafts: \"Docs\", \"Demo\".",
+            ),
+            "\"Docs\", \"Demo\"",
+            Next::OpenPlan,
+        ),
+        (
             card(NOT_STARTED, " Start it (`capi run start t_1`)."),
             "",
             START,
@@ -251,6 +259,8 @@ fn the_daemon_still_writes_every_marker() {
                 ENDED,
                 QUIET,
                 WAITING,
+                ONLY_DRAFTS,
+                DRAFTS,
                 " and {more} more",
             ],
         ),

@@ -149,14 +149,17 @@ impl Drafts {
     }
 
     /// A missing or unreadable file means none.
-    #[must_use]
-    pub fn load(file: PathBuf) -> Self {
-        let by_task = std::fs::read_to_string(&file)
+    fn read(file: &Path) -> BTreeMap<String, Vec<Draft>> {
+        std::fs::read_to_string(file)
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default();
+            .unwrap_or_default()
+    }
+
+    #[must_use]
+    pub fn load(file: PathBuf) -> Self {
         Self {
-            by_task,
+            by_task: Self::read(&file),
             file: Some(file),
         }
     }
@@ -175,7 +178,7 @@ impl Drafts {
             d.id = all.iter().map(|x| x.id).max().unwrap_or(0) + 1;
             all.push(d);
         }
-        self.save();
+        self.save(task);
     }
 
     pub fn remove(&mut self, task: &str, ids: &[u64]) {
@@ -184,14 +187,20 @@ impl Drafts {
             if all.is_empty() {
                 self.by_task.remove(task);
             }
-            self.save();
+            self.save(task);
         }
     }
 
-    /// Best effort: a read-only home only costs the next start the drafts.
-    fn save(&self) {
+    /// Best effort: a read-only home only costs the next start the drafts. Only `task`'s are
+    /// written: a second app open on this home may have saved others since.
+    fn save(&self, task: &str) {
         let Some(file) = &self.file else { return };
-        if let Ok(text) = serde_json::to_string(&self.by_task) {
+        let mut all = Self::read(file);
+        match self.by_task.get(task) {
+            Some(mine) => all.insert(task.to_owned(), mine.clone()),
+            None => all.remove(task),
+        };
+        if let Ok(text) = serde_json::to_string(&all) {
             let tmp = file.with_extension("json.tmp");
             if std::fs::write(&tmp, text).is_ok() {
                 let _ = std::fs::rename(&tmp, file);

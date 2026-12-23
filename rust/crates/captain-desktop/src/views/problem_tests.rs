@@ -37,6 +37,7 @@ core:domains/tasks/commands/checks.rs | tree already has worktrees in its reposi
 daemon:domains/git/worktrees.rs | tree works in no repository | task t_1's tree works in no repository
 daemon:domains/plans/check.rs | a plan check of | a plan check of t_1 is already running (r_01a2)
 daemon:domains/tasks.rs | a plan check of | plan.approve: a plan check of this tree is still running; its findings would land on a plan already running
+daemon:domains/code_comments.rs | is paused: no agent would read the comments | task t_1 is paused: no agent would read the comments
 daemon:domains/plans/check.rs | has no subtasks to check | task t_1 has no subtasks to check
 daemon:domains/plans/reviews.rs | no draft plan to review under | no draft plan to review under t_1: its tree has no live draft task, or a leader runs it
 core:domains/comments.rs | a comment needs a body | a comment needs a body
