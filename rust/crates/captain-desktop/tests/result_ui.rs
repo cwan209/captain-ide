@@ -37,7 +37,8 @@ fn open(cx: &mut TestAppContext, result: Value) -> support::TestApp {
                 Ok(match method {
                     "task.result" => result.clone(),
                     "task.history" => json!({"items": [
-                        {"type": "task.logged", "actor": "worker", "text": "evidence: 跑过测试"}]}),
+                        {"type": "task.logged", "actor": "worker", "text": "evidence: 跑过测试"},
+                        {"type": "task.logged", "actor": "system", "text": "note: No PR host: merged captain/t_root into main by fast-forward, 1111111 → 2222222. Previous main: x"}]}),
                     "verdict.list" => json!({"items": [{"stage": "verifier", "result": "pass",
                         "passed": 2, "total": 2,
                         "summary": "- [pass] 有报告\n- [pass] 数字有出处: 查了 3 处"}]}),
@@ -65,6 +66,8 @@ fn it_shows_the_answer_the_checks_and_what_each_subtask_said(cx: &mut TestAppCon
         assert!(w.try_find("result-answer").is_some());
         let from = w.find("result-from").label().unwrap().to_owned();
         assert!(from.starts_with("执行者 opus 写的"), "{from}");
+        let way = w.find("result-shipped").label().unwrap().to_owned();
+        assert!(way.contains("已直接合入 main"), "{way}");
         let check = w.find("result-check-1");
         assert_eq!(check.label(), Some("通过 数字有出处: 查了 3 处"));
     });

@@ -44,6 +44,8 @@ struct Read {
     verdicts: Value,
     /// The worker's evidence note, when no last words are left.
     note: Option<String>,
+    /// Where the work went when no PR has it, e.g. straight onto main.
+    shipped: Option<(String, Tone)>,
     failed: Option<String>,
 }
 
@@ -128,25 +130,30 @@ impl ResultTab {
                 }
             }
             read.verdicts = judged.await.unwrap_or_default();
-            if read.replies.reply.is_none() {
-                let (mut items, mut cursor) = (Vec::new(), None::<String>);
-                for _ in 0..shipped::MAX_PAGES {
-                    let call = shipped::history_call(&task, cursor.as_deref());
-                    let Ok(page) = this.update(cx, |this, cx| this.call(&call, cx)) else {
-                        return;
-                    };
-                    let (more, next) = page
-                        .await
-                        .map(|v| shipped::read_page(&v))
-                        .unwrap_or_default();
-                    items.extend(more);
-                    cursor = next;
-                    if cursor.is_none() {
-                        break;
-                    }
+            let (mut items, mut cursor) = (Vec::new(), None::<String>);
+            for _ in 0..shipped::MAX_PAGES {
+                let call = shipped::history_call(&task, cursor.as_deref());
+                let Ok(page) = this.update(cx, |this, cx| this.call(&call, cx)) else {
+                    return;
+                };
+                let (more, next) = page
+                    .await
+                    .map(|v| shipped::read_page(&v))
+                    .unwrap_or_default();
+                items.extend(more);
+                cursor = next;
+                if cursor.is_none() {
+                    break;
                 }
+            }
+            if read.replies.reply.is_none() {
                 read.note = model::evidence_note(&items);
             }
+            let way = shipped::read(&items);
+            read.shipped = way
+                .outcome
+                .filter(|_| !way.outcome_old)
+                .map(|(text, tone, _)| (text, tone));
             let _ = this.update(cx, |this, cx| this.show(read, cx));
             cx.background_executor().timer(PAUSE).await;
             let _ = this.update(cx, |this, cx| {
@@ -249,13 +256,17 @@ impl ResultTab {
 }
 
 fn muted(id: &'static str, text: String, cx: &App) -> AnyElement {
+    line(id, text, Tone::Muted, cx)
+}
+
+fn line(id: &'static str, text: String, tone: Tone, cx: &App) -> AnyElement {
     let text = SharedString::from(text);
     div()
         .id(id)
         .test_support()
         .aria_label(text.clone())
         .text_xs()
-        .text_color(Tone::Muted.hsla(cx))
+        .text_color(tone.hsla(cx))
         .child(text)
         .into_any_element()
 }
@@ -310,10 +321,11 @@ fn subtask(s: &Sub, cx: &App) -> AnyElement {
         let tab = TaskTab::Result;
         nav::go(Route::Task { id, tab }, cx);
     })
-    .child(StatusMark::new(
+    // The mark beside the title's line, not above it.
+    .child(div().pt(px(4.)).child(StatusMark::new(
         SharedString::from(format!("result-ring-{}", s.id)),
         s.status,
-    ))
+    )))
     .child(
         v_flex()
             .flex_1()
@@ -343,6 +355,7 @@ impl Render for ResultTab {
         let subs = model::subtasks(data, &self.task, replies.unwrap_or_default());
         let none = Value::Null;
         let checks = model::criteria(n, self.read.as_ref().map_or(&none, |r| &r.verdicts));
+        let way = self.read.as_ref().and_then(|r| r.shipped.clone());
         let title = SharedString::from(head.text);
         let answer = self.answer(done, cx);
         let checks = checks.iter().enumerate();
@@ -369,7 +382,8 @@ impl Render for ResultTab {
                                 .text_color(head.tone.hsla(cx))
                                 .child(title),
                         )
-                        .children(head.by.map(|by| muted("result-by", by, cx))),
+                        .children(head.by.map(|by| muted("result-by", by, cx)))
+                        .children(way.map(|(text, tone)| line("result-shipped", text, tone, cx))),
                 )
                 .children(answer)
                 .when(!self.files.read(cx).is_empty(), |c| {
