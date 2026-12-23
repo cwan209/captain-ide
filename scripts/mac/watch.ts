@@ -1,5 +1,5 @@
 // Checks our own pull requests on the Mac mini without anyone starting it (Luke 12/22): a LaunchAgent
-// (watch.plist) runs this every 5 minutes. Each run looks for open PRs whose `mac-mini` status still
+// (watch.plist) starts this every 5 minutes. It looks, again after each check, for open PRs whose `mac-mini` status still
 // waits and whose Linux checks are green, and hands them to check.ts, several at once, one check at a
 // time. It writes nothing but what check.ts does: the commit status. It never merges, pushes or
 // publishes.
@@ -48,18 +48,39 @@ function candidates(): Candidate[] {
   return found;
 }
 
-if (busy()) {
-  if (values['dry-run']) say('a Mac check runs or waits already');
-} else {
+/** Whether main has another version of these scripts: launchd starts the next run from it. */
+function outdated(): boolean {
+  const git = (...args: string[]) =>
+    spawnSync('git', ['-C', import.meta.dirname, ...args], { stdio: 'ignore' }).status;
+  if (git('fetch', '-q', 'origin', 'main') !== 0) return true;
+  return (
+    git('diff', '--quiet', 'HEAD', 'origin/main', '--', '../../scripts', '../../test/runs') !== 0
+  );
+}
+
+// One check after the other while PRs wait: with only one look every 5 minutes the Mac stood idle
+// for up to half as long as a check takes.
+let last = '';
+for (;;) {
+  if (busy()) {
+    if (values['dry-run']) say('a Mac check runs or waits already');
+    break;
+  }
   // Whatever else filled the disk since the last check: other jobs come before a warm build.
   if (!values['dry-run'] && makeRoom(KEPT_FREE)) say('deleted the kept build: the disk runs short');
   const next = nextCheck(candidates()).map(String);
-  if (values['dry-run']) say(next.length === 0 ? 'nothing waits' : `would check ${next.join(' ')}`);
-  else if (next.length > 0) {
-    say(`checking ${next.join(' ')}`);
-    // Its own exit code says a PR is red, which is no failure of the watcher.
-    spawnSync(process.execPath, [join(import.meta.dirname, 'check.ts'), ...next], {
-      stdio: 'inherit',
-    });
+  const names = next.join(' ');
+  if (values['dry-run']) {
+    say(next.length === 0 ? 'nothing waits' : `would check ${names}`);
+    break;
   }
+  // The same ones again: the check did not even get to write their status.
+  if (next.length === 0 || names === last) break;
+  last = names;
+  say(`checking ${names}`);
+  // Its own exit code says a PR is red, which is no failure of the watcher.
+  spawnSync(process.execPath, [join(import.meta.dirname, 'check.ts'), ...next], {
+    stdio: 'inherit',
+  });
+  if (outdated()) break;
 }
