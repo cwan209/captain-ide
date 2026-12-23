@@ -9,7 +9,7 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::links::{Group, Link, Open};
+use super::links::{Artifact, Group, Link, Open};
 use super::menu::calls::Call;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
@@ -293,6 +293,18 @@ pub fn merge(mut groups: Vec<Group>, shipped: &Shipped) -> Vec<Group> {
             },
         );
     }
+    groups
+}
+
+/// `groups` without the PRs the task's artifacts name: the PR strip shows those, with their state.
+/// What stays are PRs of before the daemon recorded them, which only the history knows.
+#[must_use]
+pub fn without_known_prs(mut groups: Vec<Group>, made: &[Artifact]) -> Vec<Group> {
+    for g in &mut groups {
+        g.links
+            .retain(|l| !made.iter().any(|a| Some(&a.target) == l.pr.as_ref()));
+    }
+    groups.retain(|g| !g.links.is_empty());
     groups
 }
 
