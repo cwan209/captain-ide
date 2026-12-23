@@ -7,6 +7,7 @@ mod support;
 use captain_desktop::app::routes::{Route, TaskTab};
 use captain_desktop::store::model::{Ask, Data, Run};
 use captain_desktop::views::asks::held;
+use captain_protocol::{CaptainError, ErrorCode};
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 use support::{TestApp, open, wait};
@@ -24,6 +25,15 @@ fn label(app: &TestApp, cx: &mut TestAppContext, id: &str) -> String {
             .and_then(|e| e.label().map(str::to_owned))
             .unwrap_or_default()
     })
+}
+
+/// The daemon refuses every call.
+fn refuse(app: &TestApp, cx: &mut TestAppContext, code: ErrorCode, why: &'static str) {
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(move |_, _| Err(CaptainError::new(code, why)));
+        });
+    });
 }
 
 fn answers(app: &TestApp, cx: &mut TestAppContext) -> usize {
@@ -54,8 +64,6 @@ fn a_card_is_answered_without_leaving_the_page(cx: &mut TestAppContext) {
     assert_eq!(app.route(cx), Route::Settings);
     app.window(cx, |w, cx| w.press("1", cx));
     assert_eq!(label(&app, cx, "needs-you"), "没有等你的事");
-    assert_eq!(answers(&app, cx), 0, "the count is ahead of the daemon");
-    wait(cx, 3100);
     assert_eq!(answers(&app, cx), 1);
     assert_eq!(app.route(cx), Route::Settings);
 }
@@ -95,38 +103,41 @@ fn a_task_keeps_it_open_from_tab_to_tab(cx: &mut TestAppContext) {
     assert!(!shows(&app, cx, "tray"));
 }
 
+/// Nothing was sent, so nothing that was written is lost.
 #[gpui_kit::test]
-fn undo_brings_the_card_back_with_its_words(cx: &mut TestAppContext) {
+fn a_failure_brings_the_card_back_with_its_words(cx: &mut TestAppContext) {
     let app = open(cx, support::sample());
+    refuse(&app, cx, ErrorCode::DaemonUnavailable, "gone");
     app.window(cx, |w, cx| w.click("ask-a_1-1", cx));
     app.window(cx, |w, cx| w.input("别动生产库", cx));
     app.window(cx, |w, cx| w.press("enter", cx));
     wait(cx, 1000);
-    assert!(!shows(&app, cx, "ask-a_1"));
-    assert_eq!(label(&app, cx, "strip"), "已选「拒绝」，3 秒后送出");
-    app.window(cx, |w, cx| w.click("strip-undo", cx));
-    wait(cx, 400);
+    assert_ne!(label(&app, cx, "strip-words"), "");
     assert!(shows(&app, cx, "ask-a_1-input"));
-    wait(cx, 5000);
-    assert_eq!(answers(&app, cx), 0);
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(|_, _| Ok(serde_json::json!({})));
+        });
+    });
     app.window(cx, |w, cx| w.click("ask-a_1-1", cx));
     app.window(cx, |w, cx| w.press("enter", cx));
-    wait(cx, 3100);
     let calls = app.calls(cx);
-    let sent = calls.iter().find(|c| c.method == "ask.decide");
+    let sent = calls.iter().rfind(|c| c.method == "ask.decide");
     assert_eq!(sent.expect("sent").params["message"], "别动生产库");
+    wait(cx, 1000);
+    assert!(!shows(&app, cx, "ask-a_1"));
 }
 
-/// Two windows on one daemon, or `capi ask answer`: the ask closes while its answer is held.
+/// Two windows on one daemon, or `capi ask answer`: the ask closes just before the answer arrives.
 #[gpui_kit::test]
-fn an_answer_to_a_card_closed_elsewhere_is_not_sent_and_says_so(cx: &mut TestAppContext) {
+fn an_answer_to_a_card_closed_elsewhere_keeps_its_words(cx: &mut TestAppContext) {
     let app = open(cx, support::sample());
+    refuse(&app, cx, ErrorCode::Conflict, "ask a_1 is already answered");
     app.window(cx, |w, cx| w.click("ask-a_1-1", cx));
     app.window(cx, |w, cx| w.input("别动生产库", cx));
     app.window(cx, |w, cx| w.press("enter", cx));
     app.set_data(cx, quiet());
-    wait(cx, 3100);
-    assert_eq!(answers(&app, cx), 0);
+    wait(cx, 1000);
     let said = label(&app, cx, "strip-words");
     assert!(said.contains("你写的没有送出"), "{said}");
     // The words are in the card's place, whole.

@@ -3,9 +3,12 @@
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, SharedString, TestSupportExt as _, Window, div, px};
+use gpui_kit::{
+    AnyElement, App, ClickEvent, SharedString, TestSupportExt as _, Window, div, px, relative,
+};
 
 use super::card::{Card, Kind};
+use super::choices::Asked;
 use super::texts::Texts;
 use super::verdict::{self, Check};
 use super::view::Cards;
@@ -24,6 +27,9 @@ pub fn body(
     texts: &mut Texts,
     cx: &mut Context<Cards>,
 ) -> AnyElement {
+    if let Some(q) = &c.asked {
+        return asked(c, q, open, toggle, texts, cx);
+    }
     let id = &c.ask_id;
     let whole = c.body.join("\n");
     let foldable = matches!(
@@ -109,22 +115,108 @@ pub fn body(
                 (false, _) if raw => t!("看完整内容 ▾", "Show all of it ▾"),
                 (false, _) => t!("展开 ▾", "Show more ▾"),
             };
-            d.child(
-                h_flex().child(
-                    div()
-                        .id(SharedString::from(format!("ask-{id}-more")))
-                        .test_support()
-                        .aria_label(text)
-                        .text_xs()
-                        .text_color(Tone::Muted.hsla(cx))
-                        .cursor_pointer()
-                        .hover(gpui_kit::Styled::underline)
-                        .on_click(toggle)
-                        .child(text),
-                ),
-            )
+            d.child(more(id, text, toggle, cx))
         })
         .into_any_element()
+}
+
+/// The small words that fold and unfold a card's text.
+fn more(
+    id: &str,
+    text: &'static str,
+    toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    h_flex()
+        .child(
+            div()
+                .id(SharedString::from(format!("ask-{id}-more")))
+                .test_support()
+                .aria_label(text)
+                .text_xs()
+                .text_color(Tone::Muted.hsla(cx))
+                .cursor_pointer()
+                .hover(gpui_kit::Styled::underline)
+                .on_click(toggle)
+                .child(text),
+        )
+        .into_any_element()
+}
+
+/// A question: what it asks first, then, quieter, what it rests on. Its answers are the card's
+/// buttons; [`notes`] go under them.
+fn asked(
+    c: &Card,
+    q: &Asked,
+    open: bool,
+    toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    texts: &mut Texts,
+    cx: &mut Context<Cards>,
+) -> AnyElement {
+    let (short, _, folds) = q.folded();
+    let context = if open { q.context.clone() } else { short };
+    let listed = c.listed();
+    let mut said = vec![q.question.clone()];
+    said.extend(listed.iter().cloned());
+    said.extend(Some(context.clone()).filter(|s| !s.is_empty()));
+    v_flex()
+        .id(SharedString::from(format!("ask-{}-body", c.ask_id)))
+        .test_support()
+        .aria_label(SharedString::from(said.join("\n")))
+        .w_full()
+        .gap_2()
+        .line_height(relative(1.5))
+        .child(
+            div()
+                .whitespace_normal()
+                .child(texts.markdown(&q.question, cx)),
+        )
+        .children(
+            listed
+                .into_iter()
+                .map(|l| div().text_sm().whitespace_normal().child(l)),
+        )
+        .when(!context.is_empty(), |d| {
+            d.child(quiet(texts.markdown(&context, cx), cx))
+        })
+        .when(folds, |d| {
+            let text = if open {
+                t!("收起 ▴", "Show less ▴")
+            } else {
+                t!("展开 ▾", "Show more ▾")
+            };
+            d.child(more(&c.ask_id, text, toggle, cx))
+        })
+        .into_any_element()
+}
+
+/// What an agent said after its question, under the answers.
+pub fn notes(
+    c: &Card,
+    open: bool,
+    texts: &mut Texts,
+    cx: &mut Context<Cards>,
+) -> Option<AnyElement> {
+    let q = c.asked.as_ref()?;
+    let notes = if open { q.notes.clone() } else { q.folded().1 };
+    (!notes.is_empty()).then(|| {
+        div()
+            .id(SharedString::from(format!("ask-{}-notes", c.ask_id)))
+            .test_support()
+            .aria_label(SharedString::from(notes.clone()))
+            .w_full()
+            .line_height(relative(1.5))
+            .child(quiet(texts.markdown(&notes, cx), cx))
+            .into_any_element()
+    })
+}
+
+fn quiet(text: impl IntoElement, cx: &App) -> impl IntoElement {
+    div()
+        .text_sm()
+        .whitespace_normal()
+        .text_color(Tone::Muted.hsla(cx))
+        .child(text)
 }
 
 fn is_raw(c: &Card) -> bool {

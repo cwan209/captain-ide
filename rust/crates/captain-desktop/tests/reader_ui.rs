@@ -1,0 +1,144 @@
+//! Headless tests of the Markdown reader: a file as a document, its source, its links, and what
+//! happens when it changes, grows too long or goes away.
+#![cfg(any(target_os = "macos", captain_desktop_linux))]
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+mod support;
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use captain_desktop::app::routes::Route;
+use captain_desktop::ui::open_path::OpenWith;
+use captain_desktop::ui::tone::Tone;
+use gpui_kit::base::test_support::texts;
+use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
+use gpui_kit::{MouseButton, TestAppContext, point, px};
+
+fn open(cx: &mut TestAppContext, file: &Path) -> support::TestApp {
+    let app = support::open(cx, support::sample());
+    app.go(cx, reader(file));
+    app
+}
+
+fn reader(file: &Path) -> Route {
+    Route::Reader {
+        path: file.to_str().unwrap().into(),
+    }
+}
+
+/// Every text on screen that holds `words`.
+fn shows(app: &support::TestApp, words: &str, cx: &mut TestAppContext) -> bool {
+    app.window(cx, |_, _| ());
+    app.window(cx, |w, _| {
+        texts(w)
+            .iter()
+            .any(|t| t.visible() && t.text().contains(words))
+    })
+}
+
+fn look_again(cx: &mut TestAppContext) {
+    cx.executor().advance_clock(Duration::from_secs(3));
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_file_reads_as_a_document_and_as_its_source(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("REPORT.md");
+    std::fs::write(
+        &file,
+        "# 结论\n\n用 **SQLite**，见 <task_id>\n\n| 项 | 值 |\n|---|---|\n| 快 | 是 |\n",
+    )
+    .unwrap();
+    let app = open(cx, &file);
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("reader-name").label(), Some("REPORT.md"));
+    });
+    assert!(shows(&app, "用 SQLite，见 <task_id>", cx));
+    assert!(!shows(&app, "**", cx) && !shows(&app, "|---|", cx));
+
+    app.window(cx, |w, cx| support::click_label(w, "源码", cx));
+    app.window(cx, |w, _| assert!(w.try_find("reader-source").is_some()));
+    app.window(cx, |w, cx| support::click_label(w, "排版", cx));
+    assert!(shows(&app, "用 SQLite", cx));
+}
+
+#[gpui_kit::test]
+fn a_file_written_again_is_shown_again_until_it_goes(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.md");
+    std::fs::write(&file, "one").unwrap();
+    let app = open(cx, &file);
+    assert!(shows(&app, "one", cx));
+    std::fs::write(&file, "one and two").unwrap();
+    look_again(cx);
+    assert!(shows(&app, "one and two", cx));
+
+    // Out of sight it is left alone; back on it, it is read.
+    app.go(cx, Route::Home);
+    std::fs::remove_file(&file).unwrap();
+    look_again(cx);
+    app.go(cx, reader(&file));
+    look_again(cx);
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("reader-note").label(), Some("文件已经不在了。"));
+    });
+}
+
+#[gpui_kit::test]
+fn the_editor_button_opens_this_file(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.md");
+    std::fs::write(&file, "one").unwrap();
+    let app = open(cx, &file);
+    let opened = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&opened);
+    cx.update(|cx| {
+        cx.set_global(OpenWith(Arc::new(move |f| {
+            seen.lock().unwrap().push(f.file.clone());
+            ("ok".into(), Tone::Muted)
+        })));
+    });
+    app.window(cx, |w, cx| w.click("reader-edit", cx));
+    assert_eq!(*opened.lock().unwrap(), [file]);
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("reader-opened").label(), Some("ok"));
+    });
+}
+
+/// Clicks the link that is all of its paragraph.
+fn click_link(app: &support::TestApp, words: &str, cx: &mut TestAppContext) {
+    app.window(cx, |w, cx| {
+        let all = texts(w);
+        let line = all.iter().find(|t| t.text() == words).expect("the link");
+        let at = line.bounds().origin + point(px(6.), px(8.));
+        w.pointer_down(at, MouseButton::Left, cx);
+        w.pointer_up(at, MouseButton::Left, cx);
+    });
+}
+
+#[gpui_kit::test]
+fn links_lead_down_the_page_and_say_what_does_not_open(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.md");
+    let many = "words\n\n".repeat(400);
+    let text = format!("[down](#the-end)\n\n[gone](b.md)\n\n[run](run:me)\n\n{many}## The end\n");
+    std::fs::write(&file, text).unwrap();
+    let app = open(cx, &file);
+    assert!(!shows(&app, "The end", cx));
+    let notice = |app: &support::TestApp, cx: &mut TestAppContext| {
+        app.window(cx, |w, _| {
+            let n = w.try_find("reader-notice");
+            n.and_then(|n| n.label().map(str::to_owned))
+        })
+    };
+    click_link(&app, "run", cx);
+    assert!(notice(&app, cx).unwrap().contains("run:me"));
+    click_link(&app, "gone", cx);
+    assert_eq!(notice(&app, cx).as_deref(), Some("找不到文件 b.md"));
+    click_link(&app, "down", cx);
+    assert_eq!(notice(&app, cx), None);
+    assert!(shows(&app, "The end", cx));
+}

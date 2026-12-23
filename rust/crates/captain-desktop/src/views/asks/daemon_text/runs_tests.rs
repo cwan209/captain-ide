@@ -143,6 +143,15 @@ fn a_turn_that_failed_reads_well() {
 }
 
 #[test]
+fn several_agents_that_started_over_share_a_card() {
+    let tasks = "- \"One\" (t_01a2)\n- \"Two\" (t_01a3)";
+    let s = said(&ask("interrupted", None, &format!("2{MANY_FRESH}{tasks}"))).unwrap();
+    assert_eq!(s.next, Next::Read);
+    assert!(s.text.contains(tasks), "{}", s.text);
+    assert!(!s.text.contains("task brief."), "{}", s.text);
+}
+
+#[test]
 fn a_refused_model_offers_the_models_as_buttons() {
     use crate::views::asks::card::{Act, card};
     let mut a = ask(
@@ -152,8 +161,8 @@ fn a_refused_model_offers_the_models_as_buttons() {
     );
     a.options = vec!["sonnet".into(), "opus".into()];
     let c = card(&crate::store::model::Data::default(), &a);
-    let keys: String = c.buttons.iter().map(|b| b.key).collect();
-    assert_eq!(keys, "12ax");
+    let labels: Vec<&str> = c.buttons.iter().map(|b| b.label.as_str()).collect();
+    assert_eq!(labels, ["sonnet", "opus", "自己写…", "不处理"]);
     let Act::Call(s) = &c.buttons[0].act else {
         panic!("{:?}", c.buttons[0])
     };
@@ -167,7 +176,11 @@ fn the_daemon_still_writes_every_marker() {
         ("scheduler/leader_questions.rs", &[" is waiting on you:"]),
         (
             "runs/service/recovery.rs",
-            &[SILENT_RUN, NOT_STARTED, FRESH, FRESH_FAILED],
+            &[SILENT_RUN, NOT_STARTED, FRESH_FAILED],
+        ),
+        (
+            "runs/service/started_over.rs",
+            &[FRESH, MANY_FRESH.trim_end()],
         ),
         (
             "runs/service/failed_turn.rs",

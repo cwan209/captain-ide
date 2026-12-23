@@ -212,7 +212,7 @@ pub async fn git(cwd: &Path, args: &[&str], opts: &GitOptions) -> Output {
     let env = git_env(opts);
     let timeout = timeout_for(args, opts, &env);
     let started = std::time::Instant::now();
-    let out = proc::run(Spec {
+    let mut out = proc::run(Spec {
         program: "git",
         args: full_args(args, opts),
         cwd: Some(cwd),
@@ -224,6 +224,10 @@ pub async fn git(cwd: &Path, args: &[&str], opts: &GitOptions) -> Output {
         pid_file: opts.pid_file.as_deref(),
     })
     .await;
+    // "No such file or directory" would read as if git were missing.
+    if out.code == proc::NOT_STARTED && !cwd.is_dir() {
+        out.stderr = format!("the folder {} is not there", cwd.display());
+    }
     let took = started.elapsed();
     if took > DEFAULT_TIMEOUT {
         tracing::warn!(

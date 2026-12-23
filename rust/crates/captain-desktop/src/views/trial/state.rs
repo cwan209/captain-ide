@@ -64,7 +64,7 @@ pub struct TrialState {
     /// When the shown trial's workers began, read while it runs.
     pub runs: Vec<RunTimes>,
     pub waits: Vec<Wait>,
-    /// A pick or a stop that waits for its 撤销 to run out, then for the daemon. It names its
+    /// A pick or a stop on its way to the daemon. It names its
     /// trial: variant numbers repeat in every trial of a task, so a number alone would be another
     /// trial's work once the tab moves (exploratory P22, 12/22: the wrong variant landed on main).
     held: Option<Req>,
@@ -318,7 +318,7 @@ impl TrialState {
             .collect()
     }
 
-    /// Picks a variant of the trial on screen, held until [`Self::let_go`] or its answer. Not while
+    /// Picks a variant of the trial on screen, held until its answer. Not while
     /// another trial is being read: the cards still there are not the trial the header names.
     pub fn pick(&mut self, variant: u32) -> Option<Req> {
         let t = self
@@ -355,17 +355,9 @@ impl TrialState {
         self.held.clone()
     }
 
-    /// `req` was taken back, or the daemon has answered it.
+    /// The daemon has answered `req`.
     pub fn let_go(&mut self, req: &Req) {
         self.held.take_if(|h| h == req);
-    }
-
-    /// `req` is held, and the trial it is about is on screen.
-    #[must_use]
-    pub fn holds(&self, req: &Req) -> bool {
-        let on = self.shown.as_ref().map(|t| &t.trial);
-        self.held.as_ref() == Some(req)
-            && matches!(req, Req::Pick { trial, .. } | Req::Stop { trial } if on == Some(trial))
     }
 
     /// The trial on screen is being stopped.
