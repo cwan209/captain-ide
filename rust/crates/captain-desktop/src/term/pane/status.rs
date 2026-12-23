@@ -3,13 +3,14 @@
 
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, SharedString, div, px};
+use gpui_kit::{AnyElement, Context, Rems, SharedString, div, px, rems};
 
 use super::TermPane;
 use crate::ui::tone::Tone;
 
 /// The strip's height, which an ended screen leaves free.
-pub(super) const STRIP_H: f32 = 25.;
+/// In rems: it holds one line of text at the person's size.
+pub(super) const STRIP_H: Rems = rems(25. / 16.);
 
 impl TermPane {
     /// A line along the bottom of the pane while there is something to say; neutral colours,
@@ -32,7 +33,7 @@ impl TermPane {
                 .bottom(px(0.))
                 .left(px(0.))
                 .right(px(0.))
-                .h(px(STRIP_H))
+                .h(STRIP_H)
                 .px(px(8.))
                 .py(px(2.))
                 .text_xs()

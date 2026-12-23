@@ -5,7 +5,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent, Subscription,
-    TestSupportExt as _, Window, div, px,
+    TestSupportExt as _, Window, div, px, rems,
 };
 
 use super::held;
@@ -17,7 +17,7 @@ use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
-/// Wide enough for a card's buttons on one line.
+/// Wide enough for a card's buttons on one line. It grows with the text size.
 const WIDTH: f32 = 384.;
 /// In a narrower window it lies over the page: beside it, the page was a strip a few words wide
 /// (Mac mini 12/22, 900 px).
@@ -89,7 +89,7 @@ impl Render for Tray {
         let keys = waiting > 0 && self.focus_handle(cx).is_focused(window);
         let head = h_flex()
             .flex_none()
-            .h(px(52.))
+            .h(rems(52. / 16.))
             .pl_4()
             .pr_3()
             .gap_3()
@@ -131,7 +131,7 @@ impl Render for Tray {
             .test_support()
             .aria_label(label)
             .flex_none()
-            .w(px(WIDTH))
+            .w(rems(WIDTH / 16.))
             .max_w_full()
             .h_full()
             .bg(Tone::Background.hsla(cx))

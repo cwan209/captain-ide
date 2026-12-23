@@ -197,11 +197,12 @@ pub fn card(d: &Data, a: &Ask) -> Card {
     let report = (kind == Kind::VerifyFail && said.is_none()).then(|| verdict::read(&a.body));
     let label = match (&said, &report) {
         (Some(s), _) => s.label,
+        (_, Some(r)) if r.unread => t!("没法验收", "Couldn't check"),
         (_, Some(r)) if r.unsure => t!("没法全部验收", "Couldn't check everything"),
         _ => kind.label(),
     };
     let shown = said
-        .map(|s| vec![s.text])
+        .map(|s| vec![daemon_text::laid_out(&s.text)])
         .or_else(|| report.as_ref().map(|r| lead(r, a, stopped.is_some())))
         .unwrap_or_else(|| body(a, kind));
     let mut report = report.unwrap_or_default();
@@ -335,6 +336,8 @@ fn path(d: &Data, n: &Node) -> Vec<String> {
 /// What does not hold, and what the person can do about it.
 fn lead(r: &verdict::Report, a: &Ask, stopped: bool) -> Vec<String> {
     let todo = match (r.unsure, accepts(a)) {
+        // It says what to do itself.
+        _ if r.unread => "",
         (true, true) => t!(
             "没有哪条没过，只是查不了。要不要就这样接受，由你定。",
             "Nothing failed; it just couldn't be checked. Accept it as is, or say what to change."
@@ -366,7 +369,8 @@ fn lead(r: &verdict::Report, a: &Ask, stopped: bool) -> Vec<String> {
 
 /// Whether the daemon takes [`verdict::ACCEPT`] for this ask (older ones did not offer it).
 fn accepts(a: &Ask) -> bool {
-    a.options.iter().any(|o| o == verdict::ACCEPT)
+    // Accepting unread work would finish the task without it: only its own branch is delivered.
+    a.options.iter().any(|o| o == verdict::ACCEPT) && !verdict::unread(&a.body)
 }
 
 fn body(a: &Ask, kind: Kind) -> Vec<String> {

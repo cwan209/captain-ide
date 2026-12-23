@@ -9,6 +9,7 @@ use gpui_kit::{Context, SharedString, div};
 use super::TaskPage;
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
+use crate::app::tab_keys;
 use crate::t;
 use crate::ui::menu::{Pick, choose};
 use crate::ui::parts;
@@ -30,7 +31,7 @@ impl TaskPage {
             .py_1()
             .border_b_1()
             .border_color(Tone::Border.hsla(cx))
-            .children(TaskTab::ALL.into_iter().filter(|t| t.on(self.is_main()) == *t).map(|t| {
+            .children(TaskTab::shown(self.is_main()).map(|t| {
                 let id = sel.clone();
                 let id_ = SharedString::from(format!("tab-{t:?}").to_lowercase());
                 let b = if t == self.tab {
@@ -38,7 +39,10 @@ impl TaskPage {
                 } else {
                     parts::quiet(id_, t.label())
                 };
-                b.on_click(move |_, _, cx| {
+                b.when_some(tab_keys::show(t, self.is_main()), |b, key| {
+                    b.tooltip_with_action(t.label(), &key, None)
+                })
+                .on_click(move |_, _, cx| {
                     nav::go(
                         Route::Task {
                             id: id.clone(),

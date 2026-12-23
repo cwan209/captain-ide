@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::chat::Item;
-use super::marks::{THUMB, given, is_thumb};
+use super::marks::{THUMB, bare, given};
 
 /// How the daemon's own upkeep messages to Captain begin (`Captain::nudge_check`,
 /// `Captain::rotate`, and up to v0.3.0, so in older histories, the reply style check). Nothing in
@@ -45,7 +45,9 @@ impl Quiet {
                 }
                 ("user", "user_text") => {
                     person_at = Some(at);
-                    if is_thumb(&i.body) || given(&i.body).is_some_and(|(_, m)| m == THUMB) {
+                    if bare(&i.body) == Some(THUMB)
+                        || given(&i.body).is_some_and(|(_, m)| m == THUMB)
+                    {
                         q.thumbed.insert(i.turn_id.clone());
                     }
                 }
@@ -73,11 +75,12 @@ impl Quiet {
     pub fn shown<'a>(&self, i: &'a Item) -> Option<&'a str> {
         let body = i.body.trim();
         if !matches!(i.origin.as_str(), "agent" | "system") {
-            let nothing = self.thumbed.contains(&i.turn_id) && (is_bare_ok(body) || is_thumb(body));
+            let nothing =
+                self.thumbed.contains(&i.turn_id) && (is_bare_ok(body) || bare(body).is_some());
             return (!nothing).then_some(body);
         }
         // Given while the person's own message waited, it is for that one.
-        if is_thumb(body) {
+        if bare(body).is_some() {
             return self.person_wrote.contains(&i.turn_id).then_some(body);
         }
         // Its prompt has Captain end a turn it need not act on with "ok" (Mac mini 12/21).
@@ -224,13 +227,14 @@ mod tests {
     fn a_thumb_back_shows_only_on_the_persons_own_words() {
         let news = "Task t_1 \"x\" is now done (by run r_1).";
         assert!(reply_to("agent", news, "👍").is_empty());
+        assert!(reply_to("agent", news, "👀").is_empty());
         assert_eq!(reply_to("user", "以后都用中文", "👍").len(), 2);
         // A 👎 or ❓ asks for words: whatever comes back shows.
         for asks in ["> Captain: 开始吗？\n\n👎", "> Captain: 开始吗？\n\n❓"] {
             assert_eq!(reply_to("user", asks, "好的。").len(), 2);
         }
         let theirs = "> Captain: 开始吗？\n\n👍";
-        for nothing in ["👍", "ok", "好的。"] {
+        for nothing in ["👍", "👀", "ok", "好的。"] {
             assert_eq!(reply_to("user", theirs, nothing), [theirs], "{nothing}");
         }
         assert_eq!(reply_to("user", theirs, "开始了。"), [theirs, "开始了。"]);

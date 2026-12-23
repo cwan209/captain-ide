@@ -545,3 +545,21 @@ fn two_cards_go_somewhere_other_than_the_task() {
     };
     assert_eq!(send.call.method, "ask.dismiss");
 }
+
+/// Real app, 12/23: headed "Verification failed", with a button to take the result.
+#[test]
+fn unread_work_is_not_called_failed_and_cannot_be_accepted() {
+    let mut a = ask(
+        "a_9",
+        Some("t_1"),
+        "verify_fail",
+        "Verification of \"X\" fail:\nNothing was checked: /w/t_1 is on branch fix, not on captain/t_1. Only captain/t_1 is delivered. Leave it checked out.",
+    );
+    a.options = vec![verdict::ACCEPT.into()];
+    let d = data(vec![a]);
+    let c = &cards(&d)[0];
+    assert_eq!(c.label, "没法验收");
+    assert!(!c.buttons.iter().any(|b| b.label == "就这样接受"));
+    assert!(c.buttons.iter().any(|b| b.label == "重新验收"));
+    assert!(!c.body.join("\n").contains("接受"), "{:?}", c.body);
+}

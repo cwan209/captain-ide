@@ -104,6 +104,26 @@ impl TermSplits {
         }
     }
 
+    /// Closes `pane` wherever the keyboard is; its neighbour gets the keys only if it had them.
+    /// False when it is the last one, which stays.
+    pub fn close(
+        &mut self,
+        pane: &Entity<TermPane>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(id) = self.panes.iter().find(|(_, p)| *p == pane).map(|(i, _)| *i) else {
+            return true;
+        };
+        if self.focused(window, cx) == Some(id) {
+            self.close_focused(window, cx);
+        } else if self.layout.close(id) {
+            self.panes.remove(&id);
+            cx.notify();
+        }
+        !self.panes.contains_key(&id)
+    }
+
     fn focused(&self, window: &Window, cx: &App) -> Option<PaneId> {
         self.panes
             .iter()

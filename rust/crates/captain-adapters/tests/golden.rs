@@ -34,9 +34,9 @@ fn plan_named(g: &Value, name: &str) -> LaunchPlan {
 /// Rust-only since the TS adapter froze: the shared browser's profiles (`<home>/browser`, §20.4)
 /// are closed to agents, `/auto-mode-setup` is off (auto mode, 12/20), and a run that may not leave
 /// its sandbox has a `PreToolUse` hook that refuses extra network hosts. The file tools have one that
-/// keeps them out of Captain's folder, and two more files there are closed. The prompts' paragraph
-/// on the browser is tested in `role_prompt.rs`. Taken out of the Rust plan so the rest still matches
-/// TS byte for byte.
+/// keeps them out of Captain's folder, and two more files there are closed. The prompts' paragraphs
+/// on the browser and on a worker's closing words are tested in `role_prompt.rs`. Taken out of the
+/// Rust plan so the rest still matches TS byte for byte.
 fn without_rust_only(mut plan: Value) -> Value {
     let is_new = |v: &Value| {
         v.as_str().is_some_and(|s| {
@@ -53,7 +53,9 @@ fn without_rust_only(mut plan: Value) -> Value {
         let kept: Vec<&str> = text
             .split("\n\n")
             .filter(|p| {
-                !p.starts_with("You have a browser: ") && !p.starts_with("Workers have a browser ")
+                !p.starts_with("You have a browser: ")
+                    && !p.starts_with("Workers have a browser ")
+                    && !p.starts_with("The message that ends your turn ")
             })
             .collect();
         *a = json!(kept.join("\n\n"));
