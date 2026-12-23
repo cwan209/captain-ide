@@ -251,6 +251,22 @@ describe.skipIf(!realDaemonAvailable())(
       expect((await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent).toBe('done');
     });
 
+    // Exploratory HS74 (12/23): the check ran again as the agent handed over, which counted as
+    // mended, and a failing re-run is no news: the PR stayed red without a word.
+    test('CI its agent only ran again, and that fails again, is told to the person', async () => {
+      const { w, task, trouble } = await delivered('commit-once');
+      const asked = async () =>
+        (await openAsks(w)).filter((a) => a.body.includes('its agent changed nothing'));
+      await trouble({ checks: 'FAILURE' });
+      await trouble({ checks: 'PENDING' });
+      await until('the card', async () => (await asked()).length > 0);
+      await trouble({ checks: 'FAILURE' });
+      expect(await asked()).toHaveLength(1);
+      expect((await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent).toBe('done');
+      await trouble({ checks: 'SUCCESS' });
+      await until('the card to go', async () => (await asked()).length === 0);
+    });
+
     test.each([
       ['a stranger', 'NONE', undefined],
       ['a member who cannot push', 'MEMBER', false],
