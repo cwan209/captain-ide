@@ -24,6 +24,7 @@ mod answers;
 mod changes;
 mod crashed;
 mod digest_note;
+mod done_news;
 mod launch;
 mod made;
 mod part_pr;
@@ -81,6 +82,8 @@ pub struct CaptainOptions {
     pub checkpoint_at_ctx_pct: f64,
     /// Captain's questions to the person close unanswered after this.
     pub ask_ttl_ms: i64,
+    /// The news that a task is done waits this long for the checks of its PR.
+    pub done_wait_ms: i64,
     /// The scheduler starts approved trees' leaders and workers.
     pub scheduler_on: bool,
     pub tick: Duration,
@@ -112,6 +115,7 @@ impl CaptainOptions {
                 .seconds("CAPTAIN_CHECKPOINT_AT_CTX_PCT", 70.0)
                 .min(100.0),
             ask_ttl_ms: (cfg.seconds("CAPTAIN_ASK_TTL_H", 72.0) * 3_600_000.0) as i64,
+            done_wait_ms: (cfg.seconds("CAPTAIN_DONE_WAIT_S", 600.0) * 1000.0) as i64,
             scheduler_on: cfg.flag("CAPTAIN_SCHEDULER"),
             tick: Duration::from_millis(tick),
             terminal_default: cfg.flag("CAPTAIN_CAPTAIN_TERMINAL"),
@@ -180,6 +184,7 @@ pub struct Captain {
     me: Weak<Self>,
     subs: Mutex<Vec<Subscription>>,
     tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    done_news: done_news::Waiting,
 }
 
 impl std::fmt::Debug for Captain {
@@ -242,6 +247,7 @@ impl Captain {
             me: me.clone(),
             subs: Mutex::new(Vec::new()),
             tasks: Mutex::new(Vec::new()),
+            done_news: done_news::Waiting::default(),
         })
     }
 
