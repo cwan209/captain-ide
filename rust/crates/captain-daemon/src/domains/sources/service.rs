@@ -180,6 +180,10 @@ impl Sources {
     }
 
     #[must_use]
+    pub(super) fn now_ms(&self) -> i64 {
+        self.rt.clock.now_ms()
+    }
+
     pub fn store(&self) -> &Arc<Store> {
         &self.store
     }

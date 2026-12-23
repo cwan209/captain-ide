@@ -1,0 +1,57 @@
+//! When a source is looked at sooner than its interval says: a merge that a tree waited for went
+//! unseen for up to 5 minutes, and "its checks still run" stood long after they had passed (real
+//! Claude, 12/23).
+
+use std::collections::{BTreeMap, HashMap};
+
+use captain_core::domains::wiki::ArtifactListParams;
+use captain_core::{Core, ItemState, Source, TaskIntent, TaskNode};
+use captain_protocol::CaptainError;
+
+use super::pr_status::pr_status_of;
+use crate::clock::ms_from_iso;
+use crate::domains::subscriptions::pr_links::prs_in;
+
+/// GitHub allows 5000 such requests an hour; one poll is one request, however many PRs it reads.
+pub(super) const QUICK_MS: f64 = 60_000.0;
+/// GitHub says nothing of a new PR's checks until the first one has begun.
+const NEW_PR_MS: i64 = 5 * 60_000;
+
+/// Whether something waits for what this source would say next about a PR Captain opened: its checks
+/// run, or it is done and open while its tree goes on.
+pub(super) fn is_awaited(c: &Core, source: &Source, now_ms: i64) -> Result<bool, CaptainError> {
+    let prs = c.artifact_list(&ArtifactListParams {
+        kind: Some("pr".into()),
+        ..ArtifactListParams::default()
+    })?;
+    if prs.is_empty() {
+        return Ok(false);
+    }
+    let seen: BTreeMap<String, ItemState> = c.source_items(&source.id)?;
+    let tasks = c.task_nodes()?;
+    Ok(prs.iter().filter(|a| a.created_by == "system").any(|a| {
+        let new = ms_from_iso(&a.created_at).is_some_and(|at| now_ms - at < NEW_PR_MS);
+        prs_in(&a.ref_)
+            .iter()
+            .filter_map(|(key, _)| pr_status_of(&seen.get(key)?.snapshot))
+            .filter(|s| s.state == "OPEN")
+            .any(|s| match s.checks.as_deref() {
+                Some("PENDING" | "EXPECTED") => true,
+                None if new => true,
+                _ => tree_waits(&tasks, &a.task_id),
+            })
+    }))
+}
+
+/// A part that is done, in a tree that is not: what comes after it may wait for the merge.
+fn tree_waits(tasks: &HashMap<String, TaskNode>, id: &str) -> bool {
+    let over = |i: TaskIntent| matches!(i, TaskIntent::Done | TaskIntent::Cancelled);
+    let Some(part) = tasks.get(id).map(|n| &n.task) else {
+        return false;
+    };
+    let mut top = part;
+    while let Some(up) = top.parent_id.as_ref().and_then(|p| tasks.get(p)) {
+        top = &up.task;
+    }
+    over(part.intent) && !over(top.intent) && top.archived_at.is_none()
+}

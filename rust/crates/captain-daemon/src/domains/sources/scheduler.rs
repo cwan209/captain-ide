@@ -1,5 +1,5 @@
 //! Polls each enabled source every interval ±10 % (§14.3), backs off exponentially on failure, and
-//! skips sources nobody subscribes to. Timers are re-planned whenever sources or subscriptions
+//! skips sources nobody subscribes to. Sooner while something waits for a PR (`pace.rs`). Timers are re-planned whenever sources or subscriptions
 //! change.
 
 use std::collections::{HashMap, HashSet};
@@ -12,6 +12,7 @@ use tokio::sync::mpsc;
 use tokio::task::{AbortHandle, JoinHandle};
 
 use super::broken::Failures;
+use super::pace::{QUICK_MS, is_awaited};
 use super::service::{Sources, waits_for_a_look};
 use crate::bus::Subscription;
 use crate::events::Committed;
@@ -211,10 +212,25 @@ impl SourceScheduler {
         }
     }
 
+    fn is_awaited(&self, s: &Source) -> bool {
+        let now = self.service.now_ms();
+        let awaited = self.service.store().query(|c| is_awaited(c, s, now));
+        awaited.unwrap_or_else(|err| {
+            tracing::warn!(source = s.name, error = %err, "could not tell whether a PR is awaited");
+            false
+        })
+    }
+
     fn delay(&self, s: &Source) -> u64 {
         #[allow(clippy::cast_precision_loss)]
-        let base = s.interval_sec as f64 * 1000.0;
-        let fails = self.lock().failures.get(&s.id).map_or(0, |f| f.slower);
+        let mut base = s.interval_sec as f64 * 1000.0;
+        let failures = self.lock().failures.get(&s.id).copied();
+        let fails = failures.map_or(0, |f| f.slower);
+        // Not while it cannot be read: a refusal asks for longer pauses, and the tries without
+        // network are counted before the person hears of it.
+        if failures.is_none() && base > QUICK_MS && self.is_awaited(s) {
+            base = QUICK_MS;
+        }
         let backoff = if fails == 0 {
             base
         } else {
