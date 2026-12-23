@@ -209,3 +209,18 @@ fn reasons_are_explained() {
         "GitHub 没读到：the association is odd"
     );
 }
+
+#[test]
+fn a_review_that_was_answered_waits_for_the_reviewer_not_for_the_person() {
+    let pr = item(
+        1,
+        &open(&json!({"review": "CHANGES_REQUESTED"})),
+        &doing("watching", &json!("review")),
+    );
+    let rows = rows_of(&[pr], &json!([]));
+    assert_eq!(
+        rows[0].doing,
+        Some(("改好了，等审阅者再看".into(), Tone::Muted))
+    );
+    assert!(!summary(&rows).iter().any(|(t, _)| t.contains("等你")));
+}

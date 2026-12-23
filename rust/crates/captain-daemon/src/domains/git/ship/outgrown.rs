@@ -100,6 +100,19 @@ pub fn looks_after(config: &DaemonConfig, store: &Store, o: &Observed) -> Option
     ours.then_some(task)
 }
 
+/// Whether the PR went back to its agent for this trouble (its [`Trouble::word`]), and if so whether
+/// the agent's work was pushed since. None once the person was asked: it is theirs then.
+#[must_use]
+pub fn sent_back(log: &[String], word: &str) -> Option<bool> {
+    let mark = format!("note: {BACK_NOTE} {word}:");
+    let at = log.iter().rposition(|t| t.starts_with(&mark))?;
+    let since = log.get(at + 1..)?;
+    if since.iter().any(|t| t.contains(NEEDS_YOU)) {
+        return None;
+    }
+    Some(since.iter().any(|t| t.starts_with("note: Pushed ")))
+}
+
 impl ShipTrees {
     pub(super) async fn on_trouble(&self, o: &Observed) -> Result<(), CaptainError> {
         let (Some(trouble), Some(task)) = (

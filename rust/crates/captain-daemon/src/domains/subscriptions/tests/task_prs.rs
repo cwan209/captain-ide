@@ -178,3 +178,73 @@ async fn a_push_that_failed_is_listed_while_its_card_is_open() {
         ]
     );
 }
+
+/// A finished task's PR goes back to its agent without a subscription: the strip said "no agent is
+/// on it" in red while one was, and after its work was pushed (exploratory test, 12/23).
+#[tokio::test(start_paused = true)]
+async fn a_finished_tasks_pr_that_went_back_to_its_agent() {
+    let (h, task, run) = with_pr().await;
+    let log = |text: &str| {
+        let p = captain_core::domains::tasks::LogParams {
+            id: task.id.clone(),
+            kind: "note".into(),
+            text: text.into(),
+        };
+        h.store
+            .command_as("system", |c, ctx| c.task_log(ctx, &p))
+            .unwrap();
+    };
+    let review = snap(json!({"reviewDecision": "CHANGES_REQUESTED"}));
+    h.observe(&[(KEY, review)], &[]);
+    let doing = async || prs(&h, &task.id).await["items"][0]["doing"].clone();
+    assert_eq!(doing().await["state"], "nobody");
+    log("its PR needs work: review: @kim asked for changes; sent back to its agent (1 of 5)");
+    assert_eq!(doing().await["state"], "told");
+    to(&h, &run, captain_core::RunState::Working);
+    let d = doing().await;
+    assert_eq!(
+        (&d["state"], &d["about"]),
+        (&json!("working"), &json!("review"))
+    );
+    assert_eq!(d["runId"], run.id);
+    log("Pushed captain/t_1; it already has a PR: u");
+    let d = doing().await;
+    assert_eq!(
+        (&d["state"], &d["about"]),
+        (&json!("watching"), &json!("review"))
+    );
+    // Another trouble on top, answered too: the review still waits for its reviewer.
+    log("its PR needs work: CI: its CI fails; sent back to its agent (1 of 2)");
+    assert_eq!(doing().await["state"], "watching");
+    let both = snap(json!({"reviewDecision": "CHANGES_REQUESTED", "checks": "FAILURE"}));
+    h.observe(&[(KEY, both.clone())], &[]);
+    assert_eq!(doing().await["about"], "ci");
+    log("Pushed captain/t_1; it already has a PR: u");
+    assert_eq!(doing().await["about"], "review");
+    // It changed nothing: the card is the person's.
+    let card = captain_core::CreateAskParams {
+        reason: Some(captain_protocol::AskReason::PrNeedsYou),
+        options: Vec::new(),
+        body: format!(
+            "Task t_1 \"Login\" passed verification. Its PR needs you: @kim asked for changes, and its agent changed nothing. It said: its CI fails\nReopen\n{URL}"
+        ),
+        task_id: Some(task.id.clone()),
+        run_id: None,
+        kind: Some(captain_core::AskKind::Event),
+        route_to: Some("user".into()),
+        request_id: None,
+    };
+    h.store
+        .command_as("system", |c, ctx| c.ask_create(ctx, &card))
+        .unwrap();
+    log("Its PR needs you: x");
+    let d = doing().await;
+    assert_eq!(d["state"], "you");
+    // Passing checks do not settle a review, an approval does.
+    for (kind, left) in [("pr.ci_passed", 1), ("pr.approved", 0)] {
+        let news = change(kind, kind, "news", json!({}));
+        h.observe(&[(KEY, both.clone())], &[(KEY, news)]);
+        wait().await;
+        assert_eq!(h.open_asks().len(), left, "{kind}");
+    }
+}
