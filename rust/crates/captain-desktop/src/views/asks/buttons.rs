@@ -238,6 +238,12 @@ pub(super) fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) 
             .collect(),
         Next::OpenTask => open_buttons(a, open, copy, dismiss),
     };
+    add_tell_captain(&mut out, a, said.next);
+    out
+}
+
+/// Work that needs a word more than a button: before the last button, which closes the card.
+fn add_tell_captain(out: &mut Vec<Button>, a: &Ask, next: Next) {
     let work = [
         Next::Start { leader: false },
         Next::Start { leader: true },
@@ -246,14 +252,13 @@ pub(super) fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) 
         Next::Offer,
         Next::OpenTask,
     ];
-    if work.contains(&said.next) && captain_hears(a) {
+    if work.contains(&next) && captain_hears(a) {
         let tell = button(
             t!("告诉 Captain…", "Tell Captain…"),
             Act::Text(TextKind::Answer),
         );
         out.insert(out.len().saturating_sub(1), tell);
     }
-    out
 }
 
 /// Words typed on such a card go to Captain: no agent is behind it (the daemon's
