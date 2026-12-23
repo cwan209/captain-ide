@@ -19,6 +19,7 @@ use captain_core::AddWatchParams;
 use captain_core::domains::tasks::IdParams;
 use captain_protocol::CaptainError;
 use serde::Deserialize;
+use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
@@ -35,10 +36,18 @@ enum Msg {
     /// The seq of the last change of one commit, and its changes.
     Observed(i64, Vec<Observed>),
     Polled,
+    /// Tasks changed.
+    Tasks,
     PrOpened {
         run_id: String,
         url: String,
     },
+}
+
+fn changes_intent(e: &Value) -> bool {
+    let intent = |side: &str| e.pointer(&format!("/payload/{side}/intent"));
+    e.get("type").and_then(Value::as_str) == Some("task.updated")
+        && intent("before") != intent("after")
 }
 
 #[derive(Default)]
@@ -121,6 +130,11 @@ impl SubscriptionsDomain {
                     tracing::warn!(error = %err, "retiring stale PR asks failed");
                 }
             }
+            Msg::Tasks => {
+                if let Err(err) = self.links.retire_closed() {
+                    tracing::warn!(error = %err, "retiring cards about closed PRs failed");
+                }
+            }
             Msg::PrOpened { run_id, url } => {
                 if let Err(err) = self.links.on_opened(&run_id, &url) {
                     tracing::warn!(error = %err, "PR auto-attach failed");
@@ -174,6 +188,9 @@ impl Domain for SubscriptionsDomain {
             if let Some(seq) = seqs.last().and_then(|s| i64::try_from(*s).ok()) {
                 let _ = t.send(Msg::Observed(seq, obs));
             }
+            if b.0.iter().any(|e| changes_intent(&e.json)) {
+                let _ = t.send(Msg::Tasks);
+            }
         });
         let t = tx.clone();
         let on_polled = bus.on(move |_: &SourcePolled| {
@@ -194,6 +211,7 @@ impl Domain for SubscriptionsDomain {
         let me = Arc::clone(&self);
         let worker = tokio::spawn(async move {
             me.catch_up();
+            me.work(Msg::Tasks);
             while let Some(msg) = rx.recv().await {
                 me.work(msg);
             }

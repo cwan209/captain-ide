@@ -2,9 +2,12 @@
 
 use std::sync::Arc;
 
+use captain_core::domains::asks::DismissParams;
 use captain_core::domains::tasks::{LogParams, TaskPatch, UpdateParams};
 use captain_core::domains::wiki::{ArtifactAddParams, ArtifactListParams};
-use captain_core::{AddWatchParams, AskKind, CreateAskParams, Task, TaskIntent, Watch};
+use captain_core::{
+    AddWatchParams, AskKind, AskListParams, AskState, CreateAskParams, Task, TaskIntent, Watch,
+};
 use captain_protocol::CaptainError;
 use serde_json::{Value, json};
 
@@ -12,6 +15,9 @@ use super::service::Observed;
 use crate::domain::BoxFuture;
 use crate::run_control::short_id;
 use crate::store::Store;
+
+/// Ends the first line of the card about a PR that was closed.
+const CLOSED: &str = " was closed without merging; the task is blocked.";
 
 /// `https://github.com/o/r/pull/12` and friends in free text → (`o/r#12`, url), first URL per PR
 /// kept in order of first appearance, last URL wins (as TS's Map did).
@@ -248,6 +254,37 @@ impl PrLinks {
         Ok(true)
     }
 
+    /// The cards about a PR that was closed, once their task is not on hold any more: the person
+    /// decided.
+    pub fn retire_closed(&self) -> Result<(), CaptainError> {
+        let over = self.store.query(|c| {
+            let mut open = c.ask_all(&AskListParams {
+                state: Some(AskState::Open),
+                route_to: Some("user".into()),
+                ..AskListParams::default()
+            })?;
+            open.retain(|a| {
+                let ours = a.author == "system" && a.kind == AskKind::Event;
+                let on_hold = |id: &String| {
+                    c.task_row(id)
+                        .is_ok_and(|t| t.intent == TaskIntent::Blocked)
+                };
+                ours && a.body.lines().next().is_some_and(|l| l.ends_with(CLOSED))
+                    && !a.task_id.as_ref().is_some_and(on_hold)
+            });
+            Ok(open)
+        })?;
+        for a in over {
+            let p = DismissParams {
+                id: a.id,
+                reason: Some("its task is not on hold any more".into()),
+            };
+            self.store
+                .command_as("system", |c, ctx| c.ask_dismiss(ctx, &p))?;
+        }
+        Ok(())
+    }
+
     fn finished(
         &self,
         task_id: &str,
@@ -293,10 +330,7 @@ impl PrLinks {
             let p = CreateAskParams {
                 reason: None,
                 options: Vec::new(),
-                body: format!(
-                    "PR {key} of task {} was closed without merging; the task is blocked.\n{url}",
-                    short_id(&task.id)
-                ),
+                body: format!("PR {key} of task {}{CLOSED}\n{url}", short_id(&task.id)),
                 task_id: Some(task.id.clone()),
                 run_id: None,
                 kind: Some(AskKind::Event),
