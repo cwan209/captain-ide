@@ -238,8 +238,6 @@ jobs:
     runs-on: ubuntu-latest
     env:
       CAPTAIN_BLACKBOX_REAL: '1'
-      CAPTAIN_BLACKBOX_IMPL: rust
-      CAPTAIN_BLACKBOX_CLI: rust
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

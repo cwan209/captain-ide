@@ -1,7 +1,7 @@
 # V2 切换手册：Luke 的安装从 TS 换到 Rust
 
 状态：草稿（12/19，线 M）。切换本身要 Luke 点头，这份只写怎么做、演练查到了什么。
-依据：[V2-RUST.md](V2-RUST.md) §7。演练工具：`test/migration/rehearse.ts`。
+依据：[V2-RUST.md](V2-RUST.md) §7。演练工具 `test/migration/rehearse.ts` 和 TS 版代码已在 12/23 删除，切换早已完成；这份只作记录。
 
 ## 0. 结论先说
 

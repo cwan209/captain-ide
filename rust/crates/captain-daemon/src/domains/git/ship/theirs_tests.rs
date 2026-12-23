@@ -106,10 +106,14 @@ async fn rewritten_branch(fetched: bool) {
     assert!(asks[0].contains("somebody rewrote that branch"), "{asks:?}");
     // The command on the card does what it says.
     let command = asks[0].split_once("in place of theirs: ").unwrap().1;
-    let ran = std::process::Command::new("sh")
+    let mut sh = std::process::Command::new("sh");
+    for (k, _) in std::env::vars_os() {
+        if k.to_string_lossy().starts_with("GIT_") {
+            sh.env_remove(k);
+        }
+    }
+    let ran = sh
         .args(["-c", command])
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env_remove("GIT_DIR")
         .current_dir(Path::new("/"))
         .status();
     assert!(ran.unwrap().success());

@@ -166,7 +166,7 @@ Design: [`docs/TECH_DESIGN.md`](docs/TECH_DESIGN.md) and the v2 plan
 Build from source on a Mac with
 `cd rust && cargo build --release -p captain-cli -p captain-desktop`; don't point a source build
 at an older installed daemon, the app needs the same protocol version. How to work in the repo: [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CLAUDE.md`](CLAUDE.md). The
-TypeScript packages under `packages/` are the frozen v1 and hold the protocol snapshot.
+`packages/` holds the protocol snapshot and the browser UI, in TypeScript.
 
 ## License
 

@@ -82,6 +82,24 @@ fn the_cards_read_well() {
             ask(
                 "event",
                 None,
+                "Task t_1 \"Add login\" was marked done without passing verification. Its commits are only on the branch captain/t_1, not in main.",
+            ),
+            "captain/t_1",
+            Next::Offer,
+        ),
+        (
+            ask(
+                "event",
+                None,
+                "Task t_1 \"Add login\" was marked done without passing verification. Pushed captain/t_1, but gh could not open a PR: not signed in",
+            ),
+            "not signed in",
+            Next::Deliver,
+        ),
+        (
+            ask(
+                "event",
+                None,
                 "Task t_1 \"Add login\" passed verification. Could not push captain/t_1 to origin: remote: denied\n\nfatal: no access",
             ),
             "remote: denied fatal: no access",
@@ -216,7 +234,7 @@ fn the_daemon_still_writes_every_marker() {
         ),
         ("verify/service/recovery.rs", &[CUT_SHORT, CUT_SHORT_WHY]),
         ("trials/carry_on.rs", &[PICK, PICK_END]),
-        ("git/ship.rs", &[PASSED, PUSH, " to origin: ", NO_PR]),
+        ("git/ship.rs", &[PUSH, " to origin: ", NO_PR]),
         (
             "git/land.rs",
             &[
@@ -231,8 +249,15 @@ fn the_daemon_still_writes_every_marker() {
             "git/ship/landing.rs",
             &[SAME_LINES, TOGETHER, "` fails.", AGENT_TRIED, OUTPUT.trim()],
         ),
-        ("git/ship/unfinished.rs", &[UNDELIVERED, KEPT.trim()]),
+        (
+            "git/ship/unfinished.rs",
+            &[PASSED, UNDELIVERED, KEPT.trim()],
+        ),
         ("git/ship/retry.rs", &[RETRY]),
+        (
+            "git/ship/unverified.rs",
+            &[UNVERIFIED, OFFER, OPEN_PR, MERGE_IT],
+        ),
         ("git/ship/rewritten.rs", &[REWRITTEN, BACK]),
         ("subscriptions/pr_links.rs", &[PR_CLOSED]),
     ]);
