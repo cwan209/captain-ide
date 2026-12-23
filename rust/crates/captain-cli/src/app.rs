@@ -294,6 +294,41 @@ fn unknown_command(
     Err(usage(what).with_hint(hint))
 }
 
+/// A dry run or a key that the command would not keep is refused, never passed over.
+fn check_promises(cmd: &Command, globals: &GlobalOpts) -> Result<(), CaptainError> {
+    if globals.dry_run && !cmd.spec.mutates {
+        return Err(usage(format!(
+            "--dry-run applies only to commands that change state; {} does not",
+            cmd.method
+        )));
+    }
+    if globals.idempotency_key.is_some() && !cmd.spec.mutates {
+        return Err(usage(
+            "--idempotency-key applies only to commands that change state",
+        ));
+    }
+    if globals.idempotency_key.is_some()
+        && !captain_protocol::api::takes_idempotency_key(&cmd.method)
+    {
+        return Err(CaptainError::new(
+            ErrorCode::Validation,
+            format!(
+                "{} takes no --idempotency-key: a repeat does it again",
+                cmd.method
+            ),
+        )
+        .with_hint("run it without the key; before a repeat, look whether the first one worked"));
+    }
+    if globals.dry_run && !captain_protocol::api::has_dry_run(&cmd.method) {
+        // Same code the daemon would answer with; refused here so the message can say what to do.
+        return Err(CaptainError::new(
+            ErrorCode::Validation,
+            format!("{} has no dry run; run it without --dry-run", cmd.method),
+        ));
+    }
+    Ok(())
+}
+
 pub fn connect(env: &Env) -> Result<Connection, CaptainError> {
     Connection::connect(&ClientOptions::from_env(env)?)
 }
@@ -320,25 +355,8 @@ fn call_method(
         let _ = writeln!(ctx.err, "{note}");
     }
 
-    if globals.dry_run && !cmd.spec.mutates {
-        return Err(usage(format!(
-            "--dry-run applies only to commands that change state; {} does not",
-            cmd.method
-        )));
-    }
-    if globals.idempotency_key.is_some() && !cmd.spec.mutates {
-        return Err(usage(
-            "--idempotency-key applies only to commands that change state",
-        ));
-    }
+    check_promises(cmd, globals)?;
     let previewable = captain_protocol::api::has_dry_run(&cmd.method);
-    if globals.dry_run && !previewable {
-        // Same code the daemon would answer with; refused here so the message can say what to do.
-        return Err(CaptainError::new(
-            ErrorCode::Validation,
-            format!("{} has no dry run; run it without --dry-run", cmd.method),
-        ));
-    }
     if cmd.spec.destructive && !globals.yes && !globals.dry_run {
         return Err(CaptainError::new(
             ErrorCode::ConfirmRequired,

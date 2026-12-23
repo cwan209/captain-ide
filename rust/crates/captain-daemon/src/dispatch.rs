@@ -146,6 +146,15 @@ impl Dispatcher {
                     format!("{method} has no dry run"),
                 ));
             }
+            if opts.idempotency_key.is_some()
+                && spec.mutates
+                && !captain_protocol::api::takes_idempotency_key(method)
+            {
+                return Err(CaptainError::new(
+                    ErrorCode::Validation,
+                    format!("{method} takes no idempotency key: a repeat does it again"),
+                ));
+            }
             if spec.destructive && !opts.confirmed && !opts.dry_run && caller.kind == Role::User {
                 return Err(CaptainError::new(
                     ErrorCode::ConfirmRequired,

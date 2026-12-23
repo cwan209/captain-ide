@@ -66,6 +66,22 @@ describe.each(daemons)('capi against the %s daemon', (daemon) => {
     expect((await w.capJson<{ nodes: unknown[] }>`task tree`).nodes).toHaveLength(0);
   });
 
+  // They were taken and passed over: the first stopped Captain, the others acted twice.
+  test('a dry run or a key that would not be kept is refused', async () => {
+    const w = await world({ daemon });
+    const stop = await w.cap`daemon stop --dry-run`;
+    expect(stop.code).toBe(2);
+    expect(stop.stderr).toContain('no dry run');
+    expect((await w.cap`whoami`).code).toBe(0);
+
+    const twice = await w.cap`repo create twice --idempotency-key k-2`;
+    expect(twice.code).toBe(7);
+    expect(twice.stderr).toContain('takes no --idempotency-key');
+    expect((await w.cap`repo create --help`).stdout).toContain('no --idempotency-key');
+    const raw = await w.cap`call db.backup --idempotency-key k-3`;
+    expect(raw.code).toBe(7);
+  });
+
   // §10.3: a retried write with the same key is replayed, not repeated; the stub has no store.
   test.skipIf(daemon === 'stub')(
     '--idempotency-key replays the first result; the same key for another call is exit 4',

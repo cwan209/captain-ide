@@ -518,6 +518,17 @@ async fn one_daemon_per_home() {
     assert_eq!(task.await.unwrap().unwrap(), Outcome::Stopped);
 }
 
+#[tokio::test]
+async fn a_key_that_would_not_be_kept_is_refused() {
+    let d = start(|_, _| {}).await;
+    let mut c = Client::user(&d.socket, &d.home).await;
+    let r = c
+        .call_opts("db.backup", json!({}), json!({ "idempotencyKey": "k" }))
+        .await;
+    assert_eq!(r["error"]["code"], "validation", "{r}");
+    d.stop().await;
+}
+
 /// Tidied away by a cleaner, say: the daemon stopped, and every agent with it.
 #[tokio::test]
 async fn a_socket_file_that_is_removed_is_made_again() {
