@@ -1,6 +1,7 @@
-//! The Rust Claude Code adapter must reproduce the frozen TS adapter exactly: plans (arguments,
+//! The Claude Code adapter against recorded data: plans (arguments,
 //! environment, settings and MCP files byte for byte), message delivery, approval replies,
-//! translation of every signal in sequence, and prompt detection. `golden/gen.ts` writes the data.
+//! translation of every signal in sequence, and prompt detection. The data was
+//! generated from the TS adapter this one replaced (removed 12/23); change it by hand with the code.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use captain_adapters::{
