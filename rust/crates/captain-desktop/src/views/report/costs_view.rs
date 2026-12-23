@@ -1,12 +1,9 @@
-//! The report's 钱花在哪 section (Luke 12/21): the money bar, cost by role, the context sessions
-//! carried and never used, and each session's opening prompt in parts. Data from `costs`.
+//! The report's 花费明细 (Luke 12/21): what each part of the money was, cost by role, the context
+//! sessions carried and never used, and each session's opening prompt in parts. Data from `costs`.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Entity, FontWeight, IntoElement, SharedString, TestSupportExt as _, div, px,
-    relative,
-};
+use gpui_kit::{AnyElement, App, Entity, IntoElement, SharedString, TestSupportExt as _, div, px};
 
 use super::costs::{
     RoleRow, Slice, Unused, breakdown, part_kind, part_name, pct, roles, run_contexts, unused,
@@ -14,6 +11,7 @@ use super::costs::{
 };
 use super::fmt::{count, money, small_money};
 use super::ledger::Open;
+use super::list_view::heading;
 use super::model::Report;
 use super::page::ReportTab;
 use crate::ui::tone::Tone;
@@ -46,34 +44,9 @@ fn sideways(id: &'static str, width: f32, table: AnyElement) -> AnyElement {
         .into_any_element()
 }
 
-fn series(i: usize) -> Tone {
-    Tone::Series(u8::try_from(i % 6).unwrap_or(0))
-}
-
-#[must_use]
-pub fn heading(text: &'static str) -> gpui_kit::Div {
-    div()
-        .text_sm()
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(text)
-}
-
-fn money_bar(slices: &[Slice], cx: &App) -> AnyElement {
-    let bar = h_flex()
-        .id("report-money")
-        .w_full()
-        .h(px(12.0))
-        .gap(px(2.0))
-        .rounded_sm()
-        .overflow_hidden()
-        .children(slices.iter().enumerate().map(|(i, s)| {
-            #[allow(clippy::cast_possible_truncation)]
-            div()
-                .h_full()
-                .w(relative(s.frac as f32))
-                .bg(series(i).hsla(cx))
-        }));
-    let legend = v_flex()
+/// What each part of the money was; the bar and its legend stand on top of the page.
+fn notes(slices: &[Slice], cx: &App) -> AnyElement {
+    v_flex()
         .gap_1()
         .children(slices.iter().enumerate().map(|(i, s)| {
             let line = format!("{} {} · {}", s.label, small_money(s.usd), pct(s.frac));
@@ -85,11 +58,10 @@ fn money_bar(slices: &[Slice], cx: &App) -> AnyElement {
                 // The note goes under its line when the window has no room beside it.
                 .flex_wrap()
                 .items_center()
-                .child(div().size(px(10.0)).rounded_sm().bg(series(i).hsla(cx)))
                 .child(div().text_sm().child(line))
                 .child(muted(s.note.clone(), cx).max_w_full())
-        }));
-    v_flex().gap_2().child(bar).child(legend).into_any_element()
+        }))
+        .into_any_element()
 }
 
 fn role_table(rows: &[RoleRow], cx: &App) -> AnyElement {
@@ -255,22 +227,23 @@ fn sessions(r: &Report, open: &Open, tab: &Entity<ReportTab>, cx: &App) -> AnyEl
         .into_any_element()
 }
 
-/// The section, or nothing when the daemon gave no cost detail (older than 1.34.0).
+/// The cost detail that folds away under the list: every part of the money with what it was, cost
+/// by role, what was loaded and never used, each session's opening prompt.
 #[must_use]
-pub fn costs(r: &Report, open: &Open, tab: &Entity<ReportTab>, cx: &App) -> Option<AnyElement> {
-    let slices = breakdown(r);
-    if slices.is_empty() {
-        return None;
-    }
+pub fn detail(r: &Report, open: &Open, tab: &Entity<ReportTab>, cx: &App) -> AnyElement {
     let roles = roles(r);
-    let waste = unused(r);
     let mut col = v_flex()
         .id("report-costs")
+        .w_full()
         .gap_3()
-        .child(heading(t!("钱花在哪", "Where the money went")))
-        .child(money_bar(&slices, cx));
+        .pt_2()
+        .child(notes(&breakdown(r), cx));
     if !roles.is_empty() {
-        col = col.child(sideways("report-roles", ROLES_W, role_table(&roles, cx)));
+        col = col.child(heading(t!("按角色", "By role"))).child(sideways(
+            "report-roles",
+            ROLES_W,
+            role_table(&roles, cx),
+        ));
     }
     if let Some((usd, share)) = unused_total(r) {
         col = col
@@ -287,7 +260,7 @@ pub fn costs(r: &Report, open: &Open, tab: &Entity<ReportTab>, cx: &App) -> Opti
             .child(sideways(
                 "report-unused",
                 UNUSED_W,
-                unused_table(&waste, open, tab, cx),
+                unused_table(&unused(r), open, tab, cx),
             ));
     }
     if !run_contexts(r).is_empty() {
@@ -298,5 +271,5 @@ pub fn costs(r: &Report, open: &Open, tab: &Entity<ReportTab>, cx: &App) -> Opti
             )))
             .child(sessions(r, open, tab, cx));
     }
-    Some(col.into_any_element())
+    col.into_any_element()
 }

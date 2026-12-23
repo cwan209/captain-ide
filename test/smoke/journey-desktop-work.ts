@@ -115,13 +115,12 @@ export async function runDesktopWork(
     {
       id: 'desktop-answer',
       journey: JOURNEY,
-      title: `Answer that card in the app: its answer button, type "blue", Enter`,
+      title: `Answer that card in the app: its answer box, type "blue", Enter`,
       expect: `Home without a card for "${question}". The evidence says the answer was typed into the card, the card went away, and Captain has the ask as answered.`,
     },
     ['desktop-needs-you'],
     async (ctx) => {
       const id = ask;
-      await dr.must(`click id:ask-${id}-0`);
       await until('no answer box', 5_000, () => dr.present(`id:ask-${id}-input`));
       await dr.must(`click id:ask-${id}-input`);
       await dr.must('type blue');
@@ -134,10 +133,14 @@ export async function runDesktopWork(
         async () => !(await dr.present(`id:ask-${id}`)),
       );
       ctx.note('the card is no longer on Home');
-      const asks = AskListSchema.parse(JSON.parse(await d.capi(['ask', 'list', '--json'])));
-      const state = asks.data.items.find((a) => a.id === id)?.state ?? '(not listed)';
+      // The card goes at once; the answer goes out when the 3 seconds for 撤销 are over.
+      let state = '(not listed)';
+      await until('the ask is not answered', 15_000, async () => {
+        const asks = AskListSchema.parse(JSON.parse(await d.capi(['ask', 'list', '--json'])));
+        state = asks.data.items.find((a) => a.id === id)?.state ?? '(not listed)';
+        return state === 'answered';
+      });
       ctx.note(`capi ask list: the ask "${question}" is ${state}`);
-      if (state !== 'answered') throw new Error(`the ask is ${state}, not answered`);
     },
   );
 

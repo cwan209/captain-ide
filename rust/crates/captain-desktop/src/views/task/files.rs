@@ -1,7 +1,8 @@
-//! The files a task without a repository made, whether or not its agent registered them as
-//! artifacts (Luke 12/23: a finished HTML report was hard to find). Their names come from
-//! `code.tree`, the folder from `code.dir`; when each was written is read from the disk, since the
-//! app runs on the machine the agents work on. Platform-free.
+//! The files a task made, whether or not its agent registered them as artifacts (Luke 12/23: a
+//! finished HTML report was hard to find). A task without a repository: everything in its folder
+//! (`code.tree`). One in a repository: the documents it added (`code.diff`); its code is on the code
+//! tab. The folder comes from `code.dir`; when each was written is read from the disk, since the app
+//! runs on the machine the agents work on. Platform-free.
 
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -34,6 +35,25 @@ struct Tree {
     files: Vec<String>,
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Diff {
+    files: Vec<Changed>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Changed {
+    path: String,
+    status: String,
+}
+
+/// Which files changed; the patch itself is not needed, so next to nothing of it is asked for.
+#[must_use]
+pub fn diff_call(task: &str) -> Call {
+    Call::new("code.diff", json!({ "taskId": task, "maxBytes": 1 }), "")
+}
+
 #[must_use]
 pub fn tree_call(task: &str) -> Call {
     Call::new("code.tree", json!({ "taskId": task }), "")
@@ -47,9 +67,20 @@ pub fn dir_call(task: &str) -> Call {
 /// `code.tree`'s files without hidden ones and what tools leave behind.
 #[must_use]
 pub fn names(tree: &Value) -> Vec<String> {
-    let mut files = serde_json::from_value::<Tree>(tree.clone())
-        .unwrap_or_default()
-        .files;
+    let tree: Tree = serde_json::from_value(tree.clone()).unwrap_or_default();
+    kept(tree.files)
+}
+
+/// The documents `code.diff` says a task added, committed or not.
+#[must_use]
+pub fn documents(diff: &Value) -> Vec<String> {
+    let diff: Diff = serde_json::from_value(diff.clone()).unwrap_or_default();
+    let added = |f: &Changed| matches!(f.status.as_str(), "added" | "untracked");
+    let files = diff.files.into_iter().filter(added);
+    kept(files.map(|f| f.path).filter(|p| rank(p) <= NOTES).collect())
+}
+
+fn kept(mut files: Vec<String>) -> Vec<String> {
     files.retain(|f| {
         !f.split('/')
             .any(|part| part.starts_with('.') || TOOL_DIRS.contains(&part))
@@ -84,11 +115,14 @@ fn seconds(t: SystemTime) -> i64 {
         .unwrap_or_default()
 }
 
+/// [`rank`] of Markdown.
+const NOTES: u8 = 1;
+
 /// What a person opens to read comes before notes, then pictures and data, then scripts and logs.
 fn rank(path: &str) -> u8 {
     match extension(path).as_str() {
         "html" | "htm" | "pdf" | "docx" | "pptx" | "xlsx" => 0,
-        "md" => 1,
+        "md" => NOTES,
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "csv" | "txt" => 2,
         _ => 3,
     }
@@ -136,6 +170,14 @@ mod tests {
             "node_modules/x/index.js", "src/__pycache__/m.pyc"]});
         assert_eq!(names(&tree), ["REPORT.html", "a/b.csv"]);
         assert!(names(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn in_a_repository_only_the_documents_a_task_added_count() {
+        let f = |path: &str, status: &str| json!({"path": path, "status": status, "tasks": []});
+        let diff = json!({"files": [f("REPORT.md", "added"), f("README.md", "modified"),
+            f("src/lib.rs", "added"), f("out/page.html", "untracked"), f("old.md", "deleted")]});
+        assert_eq!(documents(&diff), ["REPORT.md", "out/page.html"]);
     }
 
     #[test]

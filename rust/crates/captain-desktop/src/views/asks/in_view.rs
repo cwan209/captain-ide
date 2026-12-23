@@ -1,27 +1,34 @@
 //! The card the keys act on stays where the person sees it. With many cards `]` selected one below
 //! the window and the next key answered it unseen (exploratory test 12/22, U5).
 
+use std::time::{Duration, Instant};
+
 use gpui_kit::{Bounds, Context, Pixels, ScrollHandle, point, px};
 
-use super::card::Card;
 use super::view::Cards;
 
 /// Room left between a card scrolled to and the edge.
 const MARGIN: Pixels = px(8.);
+/// How long a card takes to open or fold (`motion::fold`, and a few frames).
+pub(super) const FOLDS: Duration = Duration::from_millis(320);
 
 /// Where the cards are on the screen, as last drawn.
 #[derive(Debug, Clone, Default)]
 pub(super) struct InView {
     /// The box that scrolls; the page around the cards owns it.
     pub scroll: ScrollHandle,
-    /// The column of cards itself, whose first children are the cards: only their places are read.
+    /// The column of cards itself: only its children's places are read.
     pub column: ScrollHandle,
+    /// Which child of the column each card is.
+    pub rows: Vec<usize>,
+    /// Until then the open card grows to its height: it is kept in view as it does.
+    pub growing: Option<Instant>,
 }
 
 impl InView {
     fn places(&self, card: usize) -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
         let view = self.scroll.bounds();
-        let card = self.column.bounds_for_item(card)?;
+        let card = self.column.bounds_for_item(*self.rows.get(card)?)?;
         // Not drawn yet, or in a page that does not scroll.
         (view.size.height > px(0.)).then_some((view, card))
     }
@@ -63,11 +70,30 @@ impl Cards {
         &self.in_view.scroll
     }
 
-    pub(super) fn bring_id(&self, cards: &[Card], id: &str, cx: &mut Context<Self>) -> bool {
-        cards
-            .iter()
-            .position(|c| c.ask_id == id)
-            .is_some_and(|at| self.bring(at, cx))
+    /// A key opened a card: it is as low as its heading now, and must be whole in the end.
+    pub(super) fn grows(&mut self, cx: &mut Context<Self>) {
+        self.in_view.growing = Some(cx.background_executor().now() + FOLDS);
+        // One more look at its full height, if no frame of the opening was the last.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(FOLDS).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+    }
+
+    /// Before drawing: scrolls after the card that opens, by where the last frame had it.
+    pub(super) fn follow(&mut self, open: Option<usize>, cx: &Context<Self>) {
+        let Some(until) = self.in_view.growing else {
+            return;
+        };
+        if let Some(open) = open
+            && !self.in_view.sees(open)
+        {
+            self.in_view.show(open);
+        }
+        if cx.background_executor().now() >= until {
+            self.in_view.growing = None;
+        }
     }
 
     /// Brings card `card` into view when it is not, and says whether it had to.

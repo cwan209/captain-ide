@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use captain_desktop::app::routes::{Route, TaskTab};
 use captain_desktop::store::model::{Data, Dep};
+use captain_desktop::ui::text_size;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{Bounds, MouseButton, Pixels, ScrollDelta, TestAppContext, point, px};
 use support::{TestApp, node};
@@ -272,4 +273,20 @@ fn a_tree_that_goes_away_leaves_the_page(cx: &mut TestAppContext) {
     app.set_data(cx, captain_desktop::store::model::Data::default());
     app.window(cx, |_, _| {});
     assert_eq!(app.route(cx), Route::Home);
+}
+
+#[gpui_kit::test]
+fn the_tree_follows_the_text_size(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let app = open(cx, 1600., "t_root");
+    cx.update(|cx| text_size::install(text_size::path(home.path()), cx));
+    let normal = place(&app, cx, "node-t_why");
+    cx.update(|cx| text_size::set(text_size::larger(text_size::NORMAL), cx));
+    settle(&app, cx);
+    let grown = place(&app, cx, "node-t_why").size.width / normal.size.width;
+    assert!((grown - 1.1).abs() < 0.02, "{grown}");
+    cx.update(|cx| text_size::set(text_size::NORMAL, cx));
+    settle(&app, cx);
+    let back = place(&app, cx, "node-t_why").size.width / normal.size.width;
+    assert!((back - 1.).abs() < 0.02, "{back}");
 }

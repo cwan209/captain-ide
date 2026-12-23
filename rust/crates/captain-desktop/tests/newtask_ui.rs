@@ -77,6 +77,25 @@ fn without_a_plan_and_from_the_keyboard(cx: &mut TestAppContext) {
     );
 }
 
+/// Quitting the app lost a half-written task (12/22).
+#[gpui_kit::test]
+fn a_half_written_task_waits_for_the_next_start(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let file = home.path().join("desktop-new-task-draft.json");
+    std::fs::write(&file, json!({"text": "清理旧分支\n"}).to_string()).unwrap();
+    cx.update(|cx| captain_desktop::ui::draft::install(home.path(), cx));
+    let app = support::open(cx, support::sample());
+    app.go(cx, Route::NewTask);
+    app.window(cx, |w, cx| w.input("只删合并过的", cx));
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(kept["text"], "清理旧分支\n只删合并过的");
+    app.window(cx, |w, cx| w.click("new-task-submit", cx));
+    app.window(cx, |_, _| {});
+    let text = sent(&app, cx)[0].1["text"].as_str().unwrap().to_owned();
+    assert!(text.ends_with("清理旧分支\n只删合并过的"), "{text}");
+    assert!(!file.exists(), "sent: nothing is kept");
+}
+
 #[gpui_kit::test]
 fn a_pasted_picture_goes_with_the_words(cx: &mut TestAppContext) {
     cx.executor().allow_parking();

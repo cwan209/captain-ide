@@ -1,6 +1,7 @@
-//! The Needs-you cards: which are shown, which one the keys act on, what its buttons, keys and the
-//! input under it do, and how the last call went ([`super::draw`] draws them). Home shows every
-//! card; a task page the ones of its task and those under it (`under`).
+//! The Needs-you cards: which are shown, which one is open, and what the person's keys, clicks and
+//! words do with it ([`super::draw`] draws them). The tray shows every card; a task page the ones
+//! of its task and those under it (`under`). One card is open at a time; the others are a line or
+//! two each, so that the open one and its buttons are always whole.
 
 use std::collections::HashSet;
 
@@ -12,31 +13,37 @@ use gpui_kit::{
     TestSupportExt as _, Window, div, relative,
 };
 
-use super::card::{self, Act, Card, Kind, Send, TextKind};
-use super::in_view::InView;
+use super::card::{self, Act, Button, Card, Kind, TextKind};
+use super::held::{self, answers};
+use super::in_view::{FOLDS, InView};
 use super::keys::{self, Press};
 use super::texts::Texts;
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
+use crate::app::strip;
 use crate::store::Store;
+use crate::t;
 use crate::ui::kept;
 use crate::ui::tone::Tone;
-use crate::ui::typing::sends;
+use crate::ui::typing::{in_box, sends};
 use crate::views::captain::links;
 use crate::views::failed;
-use crate::{t, tf};
 
-/// How long "…：已发出" stays (the card it answered is gone by then).
-const NOTICE_FOR: std::time::Duration = std::time::Duration::from_secs(6);
-
-/// The input open under one card.
+/// The box for words under one card.
 pub(super) struct Typing {
     pub ask_id: String,
-    kind: TextKind,
+    /// The card's title and its place among the cards, for when it goes before the words.
+    pub title: String,
+    pub at: usize,
+    pub kind: TextKind,
     pub state: Entity<TextareaState>,
-    /// Sent and not answered yet: the box stays until it went through.
-    sending: bool,
     _subs: [Subscription; 2],
+}
+
+impl Typing {
+    fn written(&self, cx: &App) -> bool {
+        !self.state.read(cx).value().trim().is_empty()
+    }
 }
 
 #[allow(missing_debug_implementations)] // holds entities
@@ -44,22 +51,26 @@ pub struct Cards {
     store: Entity<Store>,
     /// Show only the asks of this task and the tasks under it, on that task's page.
     pub(super) under: Option<String>,
-    /// The daemon answered when the store last changed.
-    connected: bool,
     /// Only the questions about the whole tree `under` is in, beside its plan.
     questions: bool,
-    pub(super) typing: Option<Typing>,
-    /// How the last call went: the text, and whether it failed.
-    pub(super) notice: Option<(String, bool)>,
+    /// One per card at most. A box with words in it stays when another card opens, or when its own
+    /// card is answered elsewhere.
+    pub(super) boxes: Vec<Typing>,
     pub(super) focus: FocusHandle,
-    /// The card the keys act on; the first one when `None` or gone.
-    pub(super) current: Option<String>,
-    /// A key that needs two presses, pressed once on this card.
-    armed: Option<(String, char)>,
-    /// Counts the first presses, so an old one's timer leaves a newer one alone.
-    armings: usize,
-    /// Cards whose folded text is shown.
+    /// The open card; the first one when `None` or gone.
+    current: Option<String>,
+    /// The person closed the open card: none is open.
+    shut: bool,
+    /// Cards whose long text is shown whole.
     pub(super) unfolded: HashSet<String>,
+    /// A card just answered here, folding away from its place.
+    pub(super) leaving: Option<(usize, Card)>,
+    /// Counts the ones that left, so an old timer leaves a newer one alone.
+    leavings: usize,
+    /// The last card that came back which this list has turned to, and the box it is to open.
+    backs: usize,
+    wants: usize,
+    reopen: Option<(Card, TextKind)>,
     pub(super) texts: Texts,
     pub(super) in_view: InView,
     _subs: Vec<Subscription>,
@@ -70,32 +81,53 @@ pub(super) fn kept_as(ask_id: &str, kind: TextKind) -> String {
     format!("ask {ask_id} {kind:?}")
 }
 
+/// A question's own answer is written in a box that is always there, not behind a button.
+pub(super) fn inline(c: &Card, b: &Button) -> bool {
+    c.kind == Kind::Question && b.act == Act::Text(TextKind::Answer)
+}
+
 impl Cards {
     pub fn new(under: Option<String>, cx: &mut Context<Self>) -> Self {
         let store = nav::store(cx);
-        let subs = vec![cx.observe(&store, |this, store, cx| {
-            // "Not connected" says nothing once the daemon is back (Mac mini 12/22: it still hung
-            // under the next card two minutes later).
-            let connected = store.read(cx).data().connected;
-            if connected && !std::mem::replace(&mut this.connected, connected) {
-                this.notice = None;
-            }
-            this.connected = connected;
-            cx.notify();
-        })];
-        let connected = store.read(cx).data().connected;
+        let answers = answers(cx);
+        let (backs, wants) = (answers.read(cx).backs, answers.read(cx).wants);
+        let subs = vec![
+            cx.observe(&store, |_, _, cx| cx.notify()),
+            cx.observe(&answers, |this, answers, cx| {
+                let a = answers.read(cx);
+                if this.backs != a.backs {
+                    this.backs = a.backs;
+                    let back = a.back.clone();
+                    if let Some((card, kind)) = back.filter(|(c, _)| this.mine(c, cx)) {
+                        this.current = Some(card.ask_id.clone());
+                        this.reopen = kind.map(|kind| (card, kind));
+                        this.shut = false;
+                        this.leaving = None;
+                    }
+                }
+                if this.wants != a.wants {
+                    this.wants = a.wants;
+                    this.current = Some(a.wanted.clone());
+                    this.shut = false;
+                    this.grows(cx);
+                }
+                cx.notify();
+            }),
+        ];
         Self {
             store,
             under,
-            connected,
             questions: false,
-            typing: None,
-            notice: None,
+            boxes: Vec::new(),
             focus: cx.focus_handle(),
             current: None,
-            armed: None,
-            armings: 0,
+            shut: false,
             unfolded: HashSet::new(),
+            leaving: None,
+            leavings: 0,
+            backs,
+            wants,
+            reopen: None,
             texts: Texts::default(),
             in_view: InView::default(),
             _subs: subs,
@@ -110,34 +142,40 @@ impl Cards {
         }
     }
 
-    /// The cards shown, in the daemon's order.
+    /// The cards shown, in the daemon's order, without those just answered.
     pub fn cards(&self, cx: &App) -> Vec<Card> {
-        let d = self.store.read(cx).data();
-        if self.questions {
-            let root = self.under.as_deref().map(|t| d.root_of(t));
-            return card::cards(d)
-                .into_iter()
-                .filter(|c| c.kind == Kind::Question)
-                .filter(|c| c.task_id.as_deref().map(|t| d.root_of(t)) == root)
-                .collect();
-        }
-        card::cards(d)
+        card::cards(self.store.read(cx).data())
             .into_iter()
-            .filter(|c| match (&self.under, &c.task_id) {
-                (None, _) => true,
-                // A plan waiting has its own bar on the task page.
-                (Some(top), Some(t)) => c.kind != Kind::PlanReview && d.is_under(t, top),
-                (Some(_), None) => false,
-            })
+            .filter(|c| !held::is_away(&c.ask_id, cx) && self.mine(c, cx))
             .collect()
+    }
+
+    /// Card `c` is one of those this list is about.
+    fn mine(&self, c: &Card, cx: &App) -> bool {
+        let d = self.store.read(cx).data();
+        match (&self.under, &c.task_id) {
+            (Some(top), Some(t)) if self.questions => {
+                c.kind == Kind::Question && d.root_of(t) == d.root_of(top)
+            }
+            (None, _) => true,
+            // A plan waiting has its own bar on the task page.
+            (Some(top), Some(t)) => c.kind != Kind::PlanReview && d.is_under(t, top),
+            (Some(_), None) => false,
+        }
+    }
+
+    /// Which of `cards` is open.
+    pub(super) fn open_at(&self, cards: &[Card]) -> Option<usize> {
+        let at = |c: &String| cards.iter().position(|x| x.ask_id == *c);
+        (!self.shut && !cards.is_empty())
+            .then(|| self.current.as_ref().and_then(at).unwrap_or_default())
     }
 
     /// The cards over a task's terminal, or nothing when it waits for nothing (Mac mini 12/22: a
     /// task waiting for permission showed only Claude's own dialog, with no button of ours).
     pub fn section(this: &Entity<Self>, cx: &App) -> Option<AnyElement> {
         let me = this.read(cx);
-        let shows = me.notice.is_some() || !me.cards(cx).is_empty();
-        shows.then(|| {
+        me.shows(cx).then(|| {
             div()
                 .id("task-asks")
                 .test_support()
@@ -152,23 +190,31 @@ impl Cards {
         })
     }
 
-    /// Runs what a button does.
-    pub fn act(&mut self, c: &Card, act: &Act, window: &mut Window, cx: &mut Context<Self>) {
-        match act {
-            Act::Call(send) => self.send(send.clone(), None, None, cx),
-            Act::Text(kind) => self.open_input(&c.ask_id, *kind, window, cx),
-            Act::TakeOver { run, task } => {
-                let send = Send {
-                    after: None,
-                    label: t!("接管终端", "Take over terminal").into(),
-                    call: crate::views::Call::new(
-                        "run.takeover",
-                        serde_json::json!({"id": run, "on": true}),
-                    ),
-                };
-                // The dialog waits in the agent's terminal, on its task page.
-                self.send(send, Some(Route::task(task.clone())), None, cx);
+    /// Runs what button `b` of card `c` does. What answers the card waits for 撤销 first; what only
+    /// opens something happens at once.
+    pub(super) fn act(
+        &mut self,
+        c: &Card,
+        b: &Button,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The next card moved to where the last one was pressed.
+        if held::settling(cx) {
+            return;
+        }
+        match &b.act {
+            Act::Call(send) => {
+                self.leave(c, cx);
+                held::answer(c, &b.label, send.clone(), None, cx);
             }
+            Act::Text(kind) => {
+                self.open_box(c, *kind, window, cx);
+                if let Some(t) = self.box_of(&c.ask_id) {
+                    window.focus(&t.state.read(cx).focus_handle(cx), cx);
+                }
+            }
+            Act::TakeOver { run, task } => self.take_over(run, task, cx),
             Act::OpenPlan(task) => nav::go(
                 Route::Task {
                     id: task.clone(),
@@ -178,17 +224,67 @@ impl Cards {
             ),
             Act::OpenTask(task) => nav::go(Route::task(task.clone()), cx),
             Act::OpenConnectors => nav::go(Route::Connectors, cx),
-            Act::Copy(text) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                self.notice = Some((t!("已复制", "Copied").to_owned(), false));
-                cx.notify();
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(NOTICE_FOR).await;
-                    let _ = this.update(cx, Self::clear_notice);
-                })
-                .detach();
-            }
+            Act::Copy(text) => Self::copy(text.clone(), cx),
         }
+    }
+
+    pub(super) fn copy(text: String, cx: &mut App) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        strip::say(t!("已复制", "Copied"), cx);
+    }
+
+    /// The dialog waits in the agent's terminal, on its task page.
+    fn take_over(&self, run: &str, task: &str, cx: &mut App) {
+        let params = serde_json::json!({"id": run, "on": true});
+        let opts = CallOptions::default();
+        let reply = self.store.read(cx).call("run.takeover", &params, &opts, cx);
+        let to = Route::task(task.to_owned());
+        cx.spawn(async move |cx| {
+            let reply = reply.await;
+            cx.update(|cx| match reply {
+                Ok(_) => nav::go(to, cx),
+                Err(e) => {
+                    strip::failed(failed(t!("接管终端", "Take over terminal"), &e), cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Keeps card `c` in its place while it folds away.
+    fn leave(&mut self, c: &Card, cx: &mut Context<Self>) {
+        let cards = self.cards(cx);
+        let Some(at) = cards.iter().position(|x| x.ask_id == c.ask_id) else {
+            return;
+        };
+        // The next one opens, the one before at the end of the list.
+        let next = cards.get(at + 1).or_else(|| cards.get(at.checked_sub(1)?));
+        self.current = next.map(|c| c.ask_id.clone());
+        self.shut = false;
+        self.grows(cx);
+        self.leaving = Some((at, c.clone()));
+        self.leavings += 1;
+        let this_one = self.leavings;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(FOLDS).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.leavings == this_one && this.leaving.take().is_some() {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Opens card `id`, or closes it when it is the open one.
+    pub(super) fn toggle(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let cards = self.cards(cx);
+        let was = self.open_at(&cards).map(|at| cards[at].ask_id == id);
+        self.shut = was == Some(true);
+        self.current = Some(id.to_owned());
+        self.grows(cx);
+        window.focus(&self.focus, cx);
+        cx.notify();
     }
 
     pub(super) fn key_down(
@@ -197,185 +293,87 @@ impl Cards {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The box says Esc cancels; nothing listened (12/22).
-        if ev.keystroke.key == "escape" && self.typing_shown(cx).is_some() {
+        let cards = self.cards(cx);
+        let open = self.open_at(&cards);
+        let written = open.and_then(|at| self.box_of(&cards[at].ask_id));
+        // Esc drops what was written in the open card's box (nothing listened, 12/22).
+        if ev.keystroke.key == "escape" && in_box(window) && written.is_some() {
+            let id = written.map(|t| t.ask_id.clone()).unwrap_or_default();
             cx.stop_propagation();
-            return self.cancel(cx);
+            self.cancel(&id, cx);
+            return window.focus(&self.focus, cx);
         }
         let m = &ev.keystroke.modifiers;
-        if m.control || m.alt || m.platform || m.function || self.typing_shown(cx).is_some() {
+        // Words come first: a number typed in any box is one, and with an answer half written under
+        // the card a number beside the box is more likely meant for it.
+        if m.control || m.alt || m.platform || m.function || in_box(window) {
             return;
         }
-        // Holding a letter down is one press: its repeat must not confirm the first.
-        if ev.is_held {
+        // Holding a key down is one press: its repeat must not answer the next card.
+        if ev.is_held || written.is_some_and(|t| t.written(cx)) {
             return;
         }
-        let cards = self.cards(cx);
-        match keys::press(
-            &cards,
-            self.current.as_deref(),
-            self.armed.as_ref(),
-            &ev.keystroke.key,
-        ) {
-            Press::Ignore => {
-                if self.armed.take().is_some() {
-                    cx.notify();
-                }
-                return;
-            }
+        match keys::press(&cards, open, &ev.keystroke.key) {
+            Press::Ignore => return,
             Press::Next(id) => {
                 if let Some(at) = cards.iter().position(|c| c.ask_id == id) {
                     self.bring(at, cx);
                 }
                 self.current = Some(id);
-                self.armed = None;
+                self.shut = false;
+                self.grows(cx);
             }
-            // A card scrolled away, or the first one after the selected one was answered: this
-            // press only shows it.
-            Press::Arm { ask_id, .. } if self.bring_id(&cards, &ask_id, cx) => self.armed = None,
-            Press::Run { card, .. } if self.bring(card, cx) => self.armed = None,
-            Press::Arm { ask_id, key } => self.arm(ask_id, key, cx),
+            // A card scrolled away: this press only shows it.
+            Press::Run { card, .. } if self.bring(card, cx) => {}
             Press::Run { card, button } => {
-                self.armed = None;
-                if let Some(c) = cards.get(card)
-                    && let Some(b) = c.buttons.get(button)
-                {
-                    self.act(c, &b.act.clone(), window, cx);
-                }
+                let c = &cards[card];
+                self.act(c, &c.buttons[button], window, cx);
             }
         }
         cx.stop_propagation();
         cx.notify();
     }
 
-    /// The first of two presses. It lapses when the hint to press again goes: a key pressed much
-    /// later is a new first press, not the answer (Mac mini 12/22).
-    fn arm(&mut self, ask_id: String, key: char, cx: &mut Context<Self>) {
-        self.armed = Some((ask_id, key));
-        self.armings += 1;
-        let this_one = self.armings;
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(NOTICE_FOR).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.armings == this_one && this.armed.take().is_some() {
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
-    /// "Press Y again" when that is what card `id` waits for.
-    pub(super) fn again(&self, id: &str) -> Option<String> {
-        let (_, key) = self.armed.as_ref().filter(|(a, _)| a == id)?;
-        Some(tf!(
-            "再按一次 {} 确认",
-            "Press {} again to confirm",
-            key.to_ascii_uppercase()
-        ))
-    }
-
-    /// `typed`: the card whose box holds the words sent; the box closes once they went through.
-    fn send(
-        &mut self,
-        send: Send,
-        then: Option<Route>,
-        typed: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
-        let opts = CallOptions {
-            confirmed: send.call.confirmed,
-            ..CallOptions::default()
-        };
-        let task = self
-            .store
-            .read(cx)
-            .call(send.call.method, &send.call.params, &opts, cx);
-        self.notice = Some((format!("{}…", send.label), false));
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let reply = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.notice = Some(match &reply {
-                    Ok(_) => (tf!("{}：已发出", "{}: sent", send.label), false),
-                    Err(e) => (failed(&send.label, e), true),
-                });
-                if let Some(ask) = typed
-                    && let Some(t) = this
-                        .typing
-                        .as_mut()
-                        .filter(|t| t.sending && t.ask_id == ask)
-                {
-                    // Refused or not connected: the words stay to be sent again (12/22).
-                    t.sending = false;
-                    if reply.is_ok() {
-                        this.close_box(cx);
-                    }
-                }
-                if reply.is_ok()
-                    && let Some(to) = then
-                {
-                    nav::go(to, cx);
-                }
-                if reply.is_ok()
-                    && let Some(after) = send.after.clone()
-                {
-                    // The ask the call answered: nothing more to say about it.
-                    this.store
-                        .read(cx)
-                        .call(after.method, &after.params, &CallOptions::default(), cx)
-                        .detach();
-                }
-                cx.notify();
-            });
-            // A sent note goes after a while; a failure stays until the next call.
-            if reply.is_ok() {
-                cx.background_executor().timer(NOTICE_FOR).await;
-                let _ = this.update(cx, Self::clear_notice);
-            }
-        })
-        .detach();
-    }
-
-    /// A failure stays.
-    fn clear_notice(&mut self, cx: &mut Context<Self>) {
-        if self.notice.as_ref().is_some_and(|(_, err)| !err) {
-            self.notice = None;
-            cx.notify();
-        }
-    }
-
-    /// A link in a card's text; the notice line says how it went when nothing shows it.
+    /// A link in a card's text; the strip says how it went when nothing shows it.
     pub(super) fn open_link(url: &str, cx: &mut Context<Self>) {
         let opened = links::open(url, cx);
-        cx.spawn(async move |this, cx| {
+        cx.spawn(async move |_, cx| {
             if let Some((text, tone)) = opened.await {
-                let _ = this.update(cx, |this, cx| {
-                    this.notice = Some((text, tone == Tone::NeedsYou));
-                    cx.notify();
+                cx.update(|cx| {
+                    if tone == Tone::NeedsYou {
+                        strip::failed(text, cx);
+                    } else {
+                        strip::say(text, cx);
+                    }
                 });
             }
         })
         .detach();
     }
 
-    fn open_input(
+    pub(super) fn box_of(&self, id: &str) -> Option<&Typing> {
+        self.boxes.iter().find(|t| t.ask_id == id)
+    }
+
+    /// Makes card `card`'s box, with the words it had before.
+    fn open_box(
         &mut self,
-        ask_id: &str,
+        card: &Card,
         kind: TextKind,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The same button again: back to the box, with what is in it.
-        if let Some(t) = self.typing.as_ref()
-            && t.ask_id == ask_id
-            && t.kind == kind
-        {
-            window.focus(&t.state.read(cx).focus_handle(cx), cx);
+        let id = card.ask_id.as_str();
+        if self.box_of(id).is_some_and(|t| t.kind == kind) {
             return;
         }
+        self.boxes.retain(|t| t.ask_id != id);
+        let offered = card.buttons.iter().any(|b| matches!(b.act, Act::Call(_)));
         let hint = match kind {
             TextKind::Deny => t!("理由（可以不写）", "Reason (optional)"),
+            TextKind::Answer if card.kind == Kind::Question && offered => {
+                t!("自己写回答", "Write your own answer")
+            }
             TextKind::Answer => t!("你的回答", "Your answer"),
         };
         let state = cx.new(|cx| {
@@ -385,71 +383,102 @@ impl Cards {
                 .submit_on_enter(true)
                 .placeholder(hint)
         });
+        let ask = id.to_owned();
         let sub = cx.subscribe_in(
             &state,
             window,
-            |this, state, ev: &InputEvent, window, cx| {
+            move |this, state, ev: &InputEvent, window, cx| {
                 if sends(ev, state, window, cx) {
-                    let text = state.read(cx).value().to_string();
-                    this.submit(&text, cx);
+                    this.submit(&ask, window, cx);
                 }
             },
         );
-        let kept = kept::keep(kept_as(ask_id, kind), &state, window, cx);
-        window.focus(&state.read(cx).focus_handle(cx), cx);
-        self.typing = Some(Typing {
-            ask_id: ask_id.to_owned(),
+        let kept = kept::keep(kept_as(id, kind), &state, window, cx);
+        self.boxes.push(Typing {
+            ask_id: id.to_owned(),
+            title: card.title.clone(),
+            at: 0,
             kind,
             state,
-            sending: false,
             _subs: [sub, kept],
         });
         cx.notify();
     }
 
-    /// Sends what was typed under the open card (an empty answer only closes the box).
-    pub fn submit(&mut self, text: &str, cx: &mut Context<Self>) {
-        let Some(t) = self.typing.as_mut().filter(|t| !t.sending) else {
+    /// Answers card `id` with what is in its box. An empty answer sends nothing; an empty reason is
+    /// one.
+    pub(super) fn submit(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // Its card is gone: there is nothing to answer, and the words stay.
+        let Some(card) = self.cards(cx).into_iter().find(|c| c.ask_id == id) else {
             return;
         };
-        match card::submit(self.store.read(cx).data(), &t.ask_id, t.kind, text) {
-            Some(send) => {
-                t.sending = true;
-                let ask = t.ask_id.clone();
-                self.send(send, None, Some(ask), cx);
-            }
-            None => self.close_box(cx),
-        }
+        let Some(t) = self.box_of(id) else { return };
+        let (kind, text) = (t.kind, t.state.read(cx).value().trim().to_owned());
+        let Some(send) = card::submit(self.store.read(cx).data(), id, kind, &text) else {
+            return;
+        };
+        let said = match kind {
+            TextKind::Deny => t!("拒绝", "Deny").to_owned(),
+            TextKind::Answer => text.clone(),
+        };
+        self.leave(&card, cx);
+        // The words stay kept until they went through: 撤销 opens the box with them.
+        self.boxes.retain(|t| t.ask_id != id);
+        held::answer(&card, &said, send, Some(kind), cx);
+        window.focus(&self.focus, cx);
         cx.notify();
     }
 
     /// An answer or a reason is written under a card and not sent.
     #[must_use]
     pub fn unsent(&self, cx: &App) -> bool {
-        self.typing_shown(cx)
-            .is_some_and(|t| !t.state.read(cx).value().trim().is_empty())
-    }
-
-    /// The open box, unless its card is gone: answered elsewhere, it takes the box off the screen,
-    /// which must not hold back the keys.
-    fn typing_shown(&self, cx: &App) -> Option<&Typing> {
-        let t = self.typing.as_ref()?;
-        self.cards(cx)
+        let cards = self.cards(cx);
+        self.boxes
             .iter()
-            .any(|c| c.ask_id == t.ask_id)
-            .then_some(t)
+            .any(|t| t.written(cx) && cards.iter().any(|c| c.ask_id == t.ask_id))
     }
 
-    pub(super) fn cancel(&mut self, cx: &mut Context<Self>) {
-        self.close_box(cx);
+    /// Closes card `id`'s box and drops its words.
+    pub(super) fn cancel(&mut self, id: &str, cx: &mut Context<Self>) {
+        for t in self.boxes.extract_if(.., |t| t.ask_id == id) {
+            kept::forget(&kept_as(&t.ask_id, t.kind), cx);
+        }
         cx.notify();
     }
 
-    /// Closes the box with its words sent or dropped.
-    fn close_box(&mut self, cx: &mut Context<Self>) {
-        if let Some(t) = self.typing.take() {
-            kept::forget(&kept_as(&t.ask_id, t.kind), cx);
+    /// Before drawing: boxes nobody wrote in go with their cards. Returns the box that is missing:
+    /// the open card's own, or the one whose words came back.
+    pub(super) fn settle_boxes(
+        &mut self,
+        cards: &[Card],
+        cx: &mut Context<Self>,
+    ) -> Option<(Card, TextKind)> {
+        let open = self.open_at(cards).map(|at| &cards[at]);
+        for t in &mut self.boxes {
+            if let Some(at) = cards.iter().position(|c| c.ask_id == t.ask_id) {
+                t.at = at;
+            }
         }
+        self.boxes
+            .retain(|t| t.written(cx) || open.is_some_and(|c| c.ask_id == t.ask_id));
+        let wanted = self.reopen.take().or_else(|| {
+            let c = open?;
+            let own = c.buttons.iter().any(|b| inline(c, b));
+            own.then(|| (c.clone(), TextKind::Answer))
+        });
+        wanted.filter(|(c, _)| self.box_of(&c.ask_id).is_none())
+    }
+
+    /// Opens the box [`Self::settle_boxes`] asked for, once the frame is drawn.
+    pub(super) fn box_later(
+        card: Card,
+        kind: TextKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.defer_in(window, move |this, window, cx| {
+            this.open_box(&card, kind, window, cx);
+        });
     }
 }
 

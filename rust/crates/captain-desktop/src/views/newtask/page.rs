@@ -13,7 +13,7 @@ use super::{empty_text, message};
 use crate::app::nav;
 use crate::app::routes::Route;
 use crate::t;
-use crate::ui::kept;
+use crate::ui::draft::{self, Draft, Writing};
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::ui::typing::sends;
@@ -43,6 +43,7 @@ fn images(cx: &mut App) -> Entity<Tray> {
 #[allow(missing_debug_implementations)] // holds GPUI entities
 pub struct NewTaskPage {
     description: Entity<TextareaState>,
+    draft: Draft,
     images: Entity<Tray>,
     /// 先做计划: nothing runs until the person approves.
     plan: bool,
@@ -83,9 +84,21 @@ impl NewTaskPage {
                 _ => {}
             },
         );
-        let kept = kept::keep("new-task".to_owned(), &description, window, cx);
+        let written = draft::load(Writing::NewTask, cx);
+        if !written.is_empty() {
+            description.update(cx, |s, cx| {
+                let end = written.len();
+                s.set_value(written, window, cx);
+                s.set_selections(vec![(end..end, false)], cx);
+            });
+        }
+        let kept = cx.observe(&description, |this, input, cx| {
+            let now = input.read(cx).value().to_string();
+            this.draft.keep(now, cx);
+        });
         Self {
             description,
+            draft: Draft::new(Writing::NewTask),
             images: images(cx),
             plan: true,
             empty: false,

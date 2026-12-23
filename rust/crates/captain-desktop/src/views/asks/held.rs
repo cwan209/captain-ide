@@ -34,6 +34,9 @@ pub struct Answers {
     pub back: Option<(Card, Option<TextKind>)>,
     /// Counts what came back, so that each list of cards turns to it once.
     pub backs: usize,
+    /// The card a page asked for, and how many times one was.
+    pub wanted: String,
+    pub wants: usize,
     last: Option<Instant>,
 }
 
@@ -48,6 +51,15 @@ pub fn answers(cx: &mut App) -> Entity<Answers> {
     let new = cx.new(|_| Answers::default());
     cx.set_global(Handle(new.clone()));
     new
+}
+
+/// Opens the card of ask `id`, in the tray beside the page the person is on.
+pub fn show(id: &str, cx: &mut App) {
+    answers(cx).update(cx, |a, cx| {
+        id.clone_into(&mut a.wanted);
+        a.wants += 1;
+        cx.notify();
+    });
 }
 
 /// Ask `id` was answered here and its card is gone.
