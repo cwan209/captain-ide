@@ -2,7 +2,7 @@
 //! on the right (superseded banner, markdown body, links both ways). Clicking a page or a link
 //! navigates, so back/forward and the breadcrumb work as everywhere else.
 
-use gpui_kit::component::input::{InputState, TextareaState};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, SharedString, Subscription, Task, WeakEntity, Window};
@@ -14,6 +14,7 @@ use super::model::{Item, Shown, list_call, list_items, search_items, shown};
 use crate::app::nav::{self, Moved};
 use crate::app::routes::Route;
 use crate::app::strip;
+use crate::ui::typing::sends;
 use crate::views::Call;
 use crate::views::library::view as library;
 use crate::views::problem::{self, was_offline};
@@ -50,7 +51,7 @@ pub struct WikiView {
     /// After a crossed save: the newer version someone else saved, shown under the editor.
     pub(super) theirs: Option<Entity<TextViewState>>,
     /// Keeps the draft as it is typed, while editing.
-    typing: Option<Subscription>,
+    typing: Option<[Subscription; 2]>,
     _subs: Vec<Subscription>,
     /// Looks for changes made elsewhere; dropped with the page.
     _watch: Task<()>,
@@ -270,7 +271,22 @@ impl WikiView {
     ) -> Entity<TextareaState> {
         let body = draft.text.clone();
         let text = cx.new(|cx| TextareaState::new(window, cx).default_value(body));
-        self.typing = Some(cx.observe(&text, |this, _, cx| this.keep(cx)));
+        self.typing = Some([
+            cx.observe(&text, |this, _, cx| this.keep(cx)),
+            // ⌘↵, as in the forms: Enter alone is a new line.
+            cx.subscribe_in(&text, window, |this, text, ev: &InputEvent, window, cx| {
+                let cmd = matches!(
+                    ev,
+                    InputEvent::PressEnter {
+                        secondary: true,
+                        ..
+                    }
+                );
+                if cmd && sends(ev, text, window, cx) {
+                    this.save(cx);
+                }
+            }),
+        ]);
         self.editing = Some((draft, text.clone()));
         text
     }

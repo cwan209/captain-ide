@@ -291,7 +291,8 @@ impl TaskPage {
             // The frame keeps pages it left. One of those must not take the person away from the
             // page they are on.
             if !self.away {
-                cx.defer(|cx| nav::go(Route::Home, cx));
+                let title = self.detail.read(cx).title().to_owned();
+                cx.defer(|cx| nav::navigator(cx).update(cx, |n, cx| n.gone(title, cx)));
             }
             return;
         }

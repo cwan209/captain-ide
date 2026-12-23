@@ -221,6 +221,24 @@ fn saving_an_edit_sends_the_version_it_started_from(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn cmd_enter_saves_and_enter_does_not(cx: &mut TestAppContext) {
+    let app = open(cx, Some(W2));
+    let saves = |cx: &mut TestAppContext| {
+        let calls = app.calls(cx);
+        calls.iter().filter(|c| c.method == "wiki.edit").count()
+    };
+    app.window(cx, |w, cx| w.click("wiki-edit", cx));
+    app.window(cx, |w, cx| w.input("再加一句。", cx));
+    app.window(cx, |w, cx| w.press("enter", cx));
+    assert_eq!(saves(cx), 0);
+    let mac = cfg!(target_os = "macos");
+    app.window(cx, |w, cx| {
+        w.press(if mac { "cmd-enter" } else { "ctrl-enter" }, cx);
+    });
+    assert_eq!(saves(cx), 1);
+}
+
+#[gpui_kit::test]
 fn undoing_a_save_over_a_newer_edit_changes_nothing_and_says_so(cx: &mut TestAppContext) {
     let app = open_editing(cx, false);
     // Someone saves the page before 撤销 is pressed.

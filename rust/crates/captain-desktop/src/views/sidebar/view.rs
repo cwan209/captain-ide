@@ -20,12 +20,12 @@ use super::unseen::Unseen;
 use crate::app::nav::{self, Nav};
 use crate::app::routes::Route;
 use crate::store::Store;
-use crate::t;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::views::library::{self, Shelf};
 use crate::views::problem::was_offline;
 use crate::views::settings::browser;
+use crate::{t, tf};
 
 mod tasks;
 
@@ -102,6 +102,13 @@ impl Sidebar {
                     this.follow(&id, cx);
                 }
                 cx.notify();
+            }),
+            cx.subscribe(&nav, |this, _, nav::Gone(title), cx| {
+                let text = tf!(
+                    "「{title}」已被归档或删除，回到主页",
+                    "“{title}” was archived or deleted, so its page closed"
+                );
+                this.say("", text, false, cx);
             }),
         ];
         crate::app::task_keys::follow(cx.entity().downgrade(), cx);
