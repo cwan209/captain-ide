@@ -1,5 +1,6 @@
 //! Tasks that could not start, be checked, merge or be delivered.
 
+use super::checkout::checkout;
 use super::undelivered::undelivered;
 use super::unfinished::unfinished;
 use super::{Next, Said, between, reason, some};
@@ -214,7 +215,7 @@ fn delivery(rest: &str) -> Option<Said> {
                 "任务做完了，单独检查也通过，但和先合入主分支的改动放在一起后，`{command}` 不通过，所以没有合入。重新打开任务，写清楚怎么处理。\n```\n{output}\n```",
                 "The work is done and passed on its own, but together with what landed first `{command}` fails, so it is not merged. Reopen the task and say what to do.\n```\n{output}\n```"
             )
-        } else if let Some(text) = unfinished(why) {
+        } else if let Some(text) = checkout(why, &warn).or_else(|| unfinished(why)) {
             text
         } else if let Some((_, back)) = what
             .contains(REWRITTEN)
