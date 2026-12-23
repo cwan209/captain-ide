@@ -1,5 +1,4 @@
-//! The protocol's declarative permission rule for one call (TECH_DESIGN §10.4), ported from
-//! packages/daemon/src/server/permissions.ts.
+//! The protocol's declarative permission rule for one call (TECH_DESIGN §10.4).
 //! - `own_task`: every task the call names is the caller's own task.
 //! - `subtree`: every task the call names is the caller's task or below it.
 //! - `routed_to_me`: the ask the call names is routed to the caller.

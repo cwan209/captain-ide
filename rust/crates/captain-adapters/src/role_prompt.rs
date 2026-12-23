@@ -1,7 +1,7 @@
-//! Role prompts (`--append-system-prompt`), first generated from packages/adapters/src/claude-code/
-//! role-prompt.ts. Each sentence there carries the incident that put it there; read that file
-//! before changing one here. TS is frozen, so v2 changes land here and in the golden data by hand
-//! (12/19, dogfood #302/#305/#306: repository language and checks, read commands, take-over notes).
+//! Role prompts (`--append-system-prompt`), first generated from the
+//! TypeScript adapter. The comments there say which incident put each older sentence in; read them
+//! before changing one here: `git show 05cd98d3:packages/adapters/src/claude-code/role-prompt.ts`.
+//! Changes land here and in the golden data by hand.
 
 #![allow(clippy::needless_raw_string_hashes)] // generated text; the hashes keep it verbatim
 

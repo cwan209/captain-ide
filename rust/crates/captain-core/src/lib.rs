@@ -1,5 +1,4 @@
-//! Captain core (TECH_DESIGN §4.3, §5): the `SQLite` database, its migrations, and the command layer,
-//! ported from `packages/core`.
+//! Captain core (TECH_DESIGN §4.3, §5): the `SQLite` database, its migrations, and the command layer.
 //!
 //! - [`Core`] owns one connection. Commands (`&mut self`) are the only write path: each runs in one
 //!   synchronous transaction with its events and idempotency record, and returns the events it wrote

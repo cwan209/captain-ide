@@ -1,5 +1,5 @@
 //! One client connection: hello/welcome, then either control frames (req/res, sub/unsub) or a
-//! terminal stream. Ported from packages/daemon/src/server/connection.ts. The transport is any
+//! terminal stream. The transport is any
 //! byte stream: the Unix socket, or a WebSocket from the browser shell carrying the same frames.
 
 use std::collections::HashMap;

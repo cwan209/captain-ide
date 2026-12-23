@@ -1,6 +1,6 @@
 //! How a command-line token becomes a param value, derived from the snapshot's JSON Schema of the
-//! method's params (never written per method). The TS `capi` derives the same from zod
-//! (`packages/cli/src/fields.ts`); the snapshot is that zod schema in JSON Schema form.
+//! method's params (never written per method). The snapshot is the zod schema of
+//! `packages/protocol` in JSON Schema form.
 
 use serde_json::{Map, Value};
 
