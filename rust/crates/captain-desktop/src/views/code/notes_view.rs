@@ -405,10 +405,11 @@ impl Render for Notes {
                     .child(text)
             }))
             .when(n == 0 && self.notice.is_none(), |d| {
-                d.text_color(Tone::Muted.hsla(cx)).child(t!(
-                    "点行旁边的 + 写评论，拖行号能选几行",
-                    "Click + beside a line to comment; drag over line numbers for several"
-                ))
+                d.text_color(Tone::Muted.hsla(cx))
+                    .child(div().min_w_0().child(t!(
+                        "点行旁边的 + 写评论，拖行号能选几行",
+                        "Click + beside a line to comment; drag over line numbers for several"
+                    )))
             })
     }
 }

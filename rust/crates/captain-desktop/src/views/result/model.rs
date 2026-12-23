@@ -247,11 +247,32 @@ fn first_line(text: &str) -> Option<String> {
 }
 
 fn plain(l: &str) -> String {
-    l.trim_start_matches(['#', '>', '-', '*', ' '])
+    link_words(l)
+        .trim_start_matches(['#', '>', '-', '*', ' '])
         .replace("**", "")
         .replace('`', "")
         .trim()
         .to_owned()
+}
+
+/// `[README](README.md)` → `README`.
+fn link_words(l: &str) -> String {
+    let mut out = String::new();
+    let mut rest = l;
+    while let Some((before, link)) = rest.split_once('[') {
+        out.push_str(before);
+        let parts = link
+            .split_once("](")
+            .and_then(|(words, to)| Some((words, to.split_once(')')?.1)));
+        if let Some((words, after)) = parts {
+            out.push_str(words);
+            rest = after;
+        } else {
+            out.push('[');
+            rest = link;
+        }
+    }
+    out + rest
 }
 
 /// The agent's Markdown with pictures as links: a page must not fetch an address an agent chose.
