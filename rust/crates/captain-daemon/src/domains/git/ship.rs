@@ -36,6 +36,7 @@ use units::Base;
 mod again;
 mod cards;
 mod landing;
+mod offline;
 mod open_pr;
 #[cfg(test)]
 mod own_work_tests;
@@ -74,6 +75,7 @@ pub struct ShipTrees {
     /// Tasks being pushed, opened as a PR or landed, for the next daemon to finish
     /// (`unfinished.rs`).
     saved: InFlightFile,
+    waits: offline::Waits,
     sub: Mutex<Option<Subscription>>,
 }
 
@@ -107,6 +109,7 @@ impl ShipTrees {
             in_flight: Mutex::default(),
             landing: Mutex::default(),
             saved,
+            waits: offline::Waits::default(),
             sub: Mutex::new(None),
         })
     }
@@ -152,6 +155,7 @@ impl ShipTrees {
         }
         // Before the first push: from here on the next daemon finishes what this one can't.
         self.begun(&task.id);
+        self.waits.begin(&task.id);
         let out = self.send(&task, &repo, mode).await;
         // A failure nobody hears of would leave the task done and its work on its branch. When not
         // even the card can be written (the daemon is stopping), the next daemon tries again.
@@ -159,7 +163,7 @@ impl ShipTrees {
             Ok(_) => true,
             Err(e) => self.failed(&task, &e.body.message).is_ok(),
         };
-        if told {
+        if !self.waits.is_waiting(&task.id) && told {
             self.saved.forget(&task.id);
         }
         self.in_flight
@@ -193,7 +197,7 @@ impl ShipTrees {
             return Ok(None);
         }
         if let Err(why) = self.push_branch(repo_p, &branch).await {
-            self.ask(task, &why)?;
+            self.not_sent(task, &why)?;
             return Ok(None);
         }
         let base = Base {
@@ -317,7 +321,7 @@ impl ShipTrees {
                     }
                     return Ok(None);
                 }
-                self.ask(
+                self.not_sent(
                     task,
                     &format!("Pushed {branch}, but gh could not open a PR: {why}"),
                 )?;
