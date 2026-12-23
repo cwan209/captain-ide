@@ -321,7 +321,14 @@ impl TaskPage {
                 } else {
                     Route::Home
                 };
-                cx.defer(|cx| nav::navigator(cx).update(cx, |n, cx| n.gone(title, to, cx)));
+                let plan = self
+                    .tabs
+                    .plan
+                    .as_ref()
+                    .filter(|_| self.tab == TaskTab::Plan);
+                let words = plan.and_then(|p| p.read(cx).unsent_words(cx));
+                let gone = nav::Gone { title, words };
+                cx.defer(|cx| nav::navigator(cx).update(cx, |n, cx| n.gone(gone, to, cx)));
             }
             return;
         }

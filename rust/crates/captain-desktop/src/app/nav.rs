@@ -24,9 +24,13 @@ pub const KEYS: [&str; 3] = ["ctrl-0", "ctrl-[", "ctrl-]"];
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Moved(pub Route);
 
-/// Emitted when a task's page closed by itself, because the task, named here, is gone.
+/// Emitted when a task's page closed by itself, because the task is gone.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Gone(pub String);
+pub struct Gone {
+    pub title: String,
+    /// What the person was writing there, which was not saved.
+    pub words: Option<String>,
+}
 
 #[derive(Debug, Default)]
 pub struct Nav {
@@ -56,13 +60,13 @@ impl Nav {
         self.moved(cx);
     }
 
-    /// To `to`, because the open page's task, called `title`, is gone.
-    pub fn gone(&mut self, title: String, to: Route, cx: &mut Context<Self>) {
+    /// To `to`, because the open page's task is gone.
+    pub fn gone(&mut self, task: Gone, to: Route, cx: &mut Context<Self>) {
         if self.history.replace(to) {
             self.moved(cx);
             self.by_itself = true;
         }
-        cx.emit(Gone(title));
+        cx.emit(task);
     }
 
     /// The person did not ask for this page, and may still be typing for the one before: the

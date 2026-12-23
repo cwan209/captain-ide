@@ -281,9 +281,17 @@ impl TaskTable {
 
     /// A cell changed and not kept yet, or a new task's title not added yet.
     pub(in crate::views::plan) fn unsent(&self, cx: &App) -> bool {
-        let changed =
-            self.editing.is_some() && self.editor.read(cx).value().as_ref() != self.before;
-        changed || !self.add.read(cx).value().trim().is_empty()
+        self.unsent_text(cx).is_some()
+    }
+
+    /// The words of such a cell, or of the new task's title.
+    pub(in crate::views::plan) fn unsent_text(&self, cx: &App) -> Option<String> {
+        let cell = self.editor.read(cx).value();
+        if self.editing.is_some() && cell.as_ref() != self.before {
+            return Some(cell.to_string());
+        }
+        let title = self.add.read(cx).value();
+        (!title.trim().is_empty()).then(|| title.to_string())
     }
 
     fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {

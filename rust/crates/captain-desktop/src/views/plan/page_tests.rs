@@ -99,6 +99,23 @@ pub(super) fn calls(cx: &mut TestAppContext, store: &Entity<Store>, method: &str
         .collect()
 }
 
+/// It read as a plan with no tasks.
+#[gpui_kit::test]
+fn a_plan_not_read_yet_says_so(cx: &mut TestAppContext) {
+    let (handle, page, _) = open(cx);
+    let shown = |cx: &mut TestAppContext| {
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find("plan-not-read").is_some()
+        })
+        .unwrap()
+    };
+    assert!(!shown(cx));
+    cx.update(|cx| page.update(cx, |p, cx| p.show(PlanData::default(), cx)));
+    cx.run_until_parked();
+    assert!(shown(cx));
+}
+
 #[gpui_kit::test]
 fn the_page_reads_its_tree_and_the_bar_approves_it(cx: &mut TestAppContext) {
     let (handle, _, store) = open(cx);
