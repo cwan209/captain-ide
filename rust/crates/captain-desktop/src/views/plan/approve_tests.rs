@@ -457,3 +457,17 @@ fn what_was_wrong_with_one_box_does_not_show_in_the_next(cx: &mut TestAppContext
     p.window(cx, |w, cx| w.click("table-talk-t_0002", cx));
     assert_eq!(p.notice(cx), "");
 }
+
+/// The cell took the keyboard with it when Enter or Esc closed it, and no key approved then.
+#[gpui_kit::test]
+fn a_cell_closed_by_a_key_leaves_the_keyboard_to_the_page(cx: &mut TestAppContext) {
+    for key in ["enter", "escape"] {
+        let p = Page::new(cx);
+        p.window(cx, |w, cx| w.click("table-title-t_0002", cx));
+        p.window(cx, |w, cx| w.input("新名字", cx));
+        p.press(cx, key);
+        assert_eq!(p.approved(cx), 0);
+        p.press(cx, SEND);
+        assert_eq!(p.approved(cx), 1, "after {key}");
+    }
+}
