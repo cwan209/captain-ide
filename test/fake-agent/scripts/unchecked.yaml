@@ -1,0 +1,4 @@
+# Claude Code 2.1.357 in auto mode behind a gateway that drops the safety check: a command comes
+# back refused (recorded words), and no hook says so.
+- sh: "echo 'Auto mode is unavailable: its safety check does not run for this session, so Bash was not run.'; exit 1"
+- stop: 'I could not run anything.'

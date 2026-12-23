@@ -109,7 +109,10 @@ impl Runs {
                 self.queue_used(&id);
                 if let Some(me) = self.me() {
                     let id = id.clone();
-                    tokio::spawn(async move { me.on_turn_end_network(&id).await });
+                    tokio::spawn(async move {
+                        me.tell_if_unchecked(&id).await;
+                        me.on_turn_end_network(&id).await;
+                    });
                 }
             }
             let signal = match event {

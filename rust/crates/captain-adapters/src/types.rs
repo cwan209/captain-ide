@@ -662,6 +662,10 @@ pub trait Adapter: Send + Sync {
     ) -> Vec<std::path::PathBuf> {
         Vec::new()
     }
+    /// Whether the agent refused its own calls after `since` because nothing could check them.
+    fn session_unchecked(&self, _log: &str, _since: &str) -> bool {
+        false
+    }
     /// The steps of one session log. Never fails: a line it can't read is skipped.
     fn session_steps(&self, _log: &str) -> Vec<SessionStep> {
         Vec::new()

@@ -56,6 +56,7 @@ mod start;
 mod start_again;
 mod started_over;
 mod unanswered;
+mod unchecked;
 mod unread;
 mod variants;
 use start_again::StartAgain;
@@ -323,6 +324,8 @@ pub struct Runs {
     started_over: Mutex<started_over::StartedOver>,
     /// The same holds for this one.
     limit: Mutex<limit::LimitState>,
+    /// How far each run's session log was read for refused calls (`unchecked.rs`).
+    checked_logs: Mutex<HashMap<String, u64>>,
     /// Messages that are safe but whose sender has no answer yet (`unanswered.rs`).
     unanswered: InFlightFile<unanswered::Unanswered>,
     /// Held while a message resumes an ended run.
@@ -483,6 +486,7 @@ impl Runs {
                 st: Mutex::new(State::default()),
                 gate: Arc::new(Semaphore::new(1)),
                 limit: Mutex::default(),
+                checked_logs: Mutex::default(),
                 start_again: Mutex::new(StartAgain::new(start_again)),
                 started_over: Mutex::default(),
                 unanswered,
