@@ -19,12 +19,19 @@ pub const KEYS: [&str; 3] = ["ctrl-0", "ctrl-[", "ctrl-]"];
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Moved(pub Route);
 
+/// Emitted when a task's page closed by itself, because the task, named here, is gone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gone(pub String);
+
 #[derive(Debug, Default)]
 pub struct Nav {
     history: History,
+    /// The last move was the app's own.
+    by_itself: bool,
 }
 
 impl EventEmitter<Moved> for Nav {}
+impl EventEmitter<Gone> for Nav {}
 
 impl Nav {
     #[must_use]
@@ -42,6 +49,22 @@ impl Nav {
     pub fn look(&mut self, to: Route, cx: &mut Context<Self>) {
         self.history.go(to);
         self.moved(cx);
+    }
+
+    /// To `to`, because the open page's task, called `title`, is gone.
+    pub fn gone(&mut self, title: String, to: Route, cx: &mut Context<Self>) {
+        if self.history.replace(to) {
+            self.moved(cx);
+            self.by_itself = true;
+        }
+        cx.emit(Gone(title));
+    }
+
+    /// The person did not ask for this page, and may still be typing for the one before: the
+    /// keyboard must not go to a box here, or the rest of a worker's message is sent to Captain.
+    #[must_use]
+    pub fn by_itself(&self) -> bool {
+        self.by_itself
     }
 
     /// See [`History::replace`].
@@ -63,7 +86,8 @@ impl Nav {
         }
     }
 
-    fn moved(&self, cx: &mut Context<Self>) {
+    fn moved(&mut self, cx: &mut Context<Self>) {
+        self.by_itself = false;
         cx.emit(Moved(self.current().clone()));
         cx.notify();
     }

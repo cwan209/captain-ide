@@ -38,7 +38,6 @@ impl Palette {
                 _ => {}
             },
         );
-        window.focus(&input.read(cx).focus_handle(cx), cx);
         let mut this = Self {
             input,
             hits: Vec::new(),
@@ -68,6 +67,7 @@ impl Palette {
 /// Opens the box over the current page.
 pub fn open(window: &mut Window, cx: &mut App) {
     let palette = cx.new(|cx| Palette::new(window, cx));
+    let input = palette.read(cx).input.focus_handle(cx);
     window.open_dialog(cx, move |dialog, _, _| {
         // Esc closes it; a close button sat on the search box's corner.
         dialog
@@ -75,6 +75,8 @@ pub fn open(window: &mut Window, cx: &mut App) {
             .close_button(false)
             .child(palette.clone())
     });
+    // Only now: closing gives the keyboard back to what had it when the box opened.
+    window.focus(&input, cx);
 }
 
 impl Render for Palette {
