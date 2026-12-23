@@ -7,13 +7,13 @@ use std::rc::Rc;
 
 use captain_client::CallOptions;
 use gpui_kit::component::input::TextareaState;
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Entity, SharedString, TestSupportExt as _, Window, div, px};
 
 use super::actions::{Action, comment, comment_node, reply, send_back, toggle_resolved};
 use super::anchor::quote_at;
-use super::model::{Card, cards};
+use super::model::Card;
 use super::page::PlanPage;
 use super::popover::Pop;
 use crate::ui::menu::{Menu, MenuExt as _};
@@ -38,6 +38,13 @@ pub enum Draft {
     SendBack(String),
     /// A comment on a whole task (the table's 💬).
     Node(String),
+}
+
+/// An answer as one stretch of plain words. A line limit counts for each paragraph alone: one of
+/// eight lines showed whole, cut mid-sentence twice (Mac mini 12/23).
+fn in_one(body: &str) -> String {
+    let plain = body.replace("**", "").replace('`', "");
+    plain.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 impl PlanPage {
@@ -87,7 +94,8 @@ impl PlanPage {
                 .reviews
                 .iter()
                 .find(|a| a.id == ask)
-                .and_then(|a| send_back(a, &text))
+                .filter(|_| !text.trim().is_empty())
+                .and_then(|a| send_back(a, &self.with_swaps(&text)))
                 .ok_or(t!(
                     "要求修改要写一句为什么",
                     "Requesting changes needs a sentence on why"
@@ -114,6 +122,7 @@ impl PlanPage {
         cx: &mut Context<Self>,
     ) {
         self.sending = Some(self.drafting.clone());
+        let commented = self.data.own_comments() + 1;
         let opts = CallOptions {
             confirmed: a.call.confirmed,
             ..CallOptions::default()
@@ -127,6 +136,9 @@ impl PlanPage {
             let r = reply.await;
             let _ = this.update_in(cx, |p, window, cx| {
                 if let (Some(draft), true) = (p.sending.take(), r.is_ok()) {
+                    if !matches!(draft, Draft::SendBack(_)) {
+                        p.commented = commented;
+                    }
                     p.sent(&draft, &input, &text, window, cx);
                 }
                 p.ran(&a, &r, cx);
@@ -173,6 +185,7 @@ impl PlanPage {
                     return;
                 }
                 self.close_pop(window, cx);
+                self.notice.take_if(|(_, bad)| *bad);
                 // One box serves both: its placeholder still said to select text and comment
                 // while the person was sending the plan back (Mac mini 12/21).
                 let placeholder = match &d {
@@ -211,13 +224,7 @@ impl PlanPage {
 
     /// The document menu's 评论选中文字: the popover on the last selection, or what to do first.
     pub(super) fn comment_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let sel = self
-            .doc
-            .read(cx)
-            .selected_source_range()
-            .filter(|r| !r.is_empty())
-            .map(|r| self.labels.range_to_source(&r))
-            .or_else(|| self.pending.clone());
+        let sel = self.doc.selected(cx).or_else(|| self.pending.clone());
         if let Some(r) = sel {
             self.open_new(r, None, window, cx);
         } else {
@@ -309,15 +316,14 @@ impl PlanPage {
 
     /// Something to act on in the comment column. An empty or a settled one took half of a narrow
     /// window from the plan (Mac mini 12/22, 900 px).
-    pub(super) fn has_talk(&self) -> bool {
-        cards(&self.data).iter().any(|c| !c.resolved)
+    fn has_talk(&self) -> bool {
+        self.talk.iter().any(|c| !c.resolved)
             || self.notice.is_some()
             || !matches!(self.drafting, Draft::Comment)
     }
 
-    pub(super) fn column(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let all = cards(&self.data);
-        let open = all.iter().filter(|c| !c.resolved).count();
+    /// The box and the notice as they show outside the popover and the bar: (box, notice).
+    fn loose_parts(&self) -> (bool, bool) {
         let boxed = match self.drafting {
             Draft::Comment | Draft::Reply(_) => false,
             Draft::SendBack(_) => super::model::bar(&self.data).is_none(),
@@ -325,6 +331,71 @@ impl PlanPage {
         };
         // The notice shows here only while no box carries it.
         let loose = !boxed && self.pop.is_none() && !matches!(self.drafting, Draft::SendBack(_));
+        (boxed, loose)
+    }
+
+    /// How many comments are open, and the way from one to the next.
+    fn count(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let open = self.talk.iter().filter(|c| !c.resolved).count();
+        h_flex()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .text_sm()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .child(tf!("评论 · {open} 条没解决", "Comments · {open} open")),
+            )
+            .children((open > 0).then(|| Self::steps(cx)))
+    }
+
+    /// Over the text while the comments sit under their words: a plan in parts, or a window with
+    /// no room for the column (P9, 12/22: at 900 px it cut the table's columns off).
+    pub(super) fn strip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.has_talk().then(|| {
+            let (boxed, loose) = self.loose_parts();
+            v_flex()
+                .id("plan-strip")
+                .test_support()
+                .flex_none()
+                .w_full()
+                .px_5()
+                .py_2()
+                .gap_2()
+                .border_b_1()
+                .border_color(Tone::Border.hsla(cx))
+                .child(self.count(cx))
+                .children(boxed.then(|| self.composer(cx)))
+                .children(loose.then(|| self.notice_line(cx)).flatten())
+                .into_any_element()
+        })
+    }
+
+    /// The comments that belong under a row, as cards.
+    pub(super) fn under(
+        &self,
+        fits: impl Fn(&Card) -> bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let mine: Vec<AnyElement> = self
+            .talk
+            .iter()
+            .filter(|c| fits(c))
+            .map(|c| self.card(c, cx))
+            .collect();
+        (!mine.is_empty()).then(|| {
+            v_flex()
+                .pt_2()
+                .gap_2()
+                .max_w(px(560.))
+                .children(mine)
+                .into_any_element()
+        })
+    }
+
+    pub(super) fn column(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let all = &self.talk;
+        let (boxed, loose) = self.loose_parts();
         // #658: the box sat under every card, below the fold once a plan had a few comments, and
         // the page did not scroll to it. It now stays at the top of the column; only the cards
         // under it scroll.
@@ -342,12 +413,7 @@ impl PlanPage {
                     .flex_none()
                     .p_4()
                     .gap_3()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .child(tf!("评论 · {open} 条没解决", "Comments · {open} open")),
-                    )
+                    .child(self.count(cx))
                     .children((all.is_empty() && !boxed).then(|| {
                         div().text_xs().text_color(Tone::Muted.hsla(cx)).child(t!(
                             "在计划里选中文字就能评论；写计划的 agent 的回复会接在你的评论下面",
@@ -370,6 +436,53 @@ impl PlanPage {
             )
     }
 
+    /// To the comment before or after this one, wherever in the plan its words are.
+    fn steps(cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let step = |id, mark, tip, back| {
+            parts::secondary(id, mark, cx)
+                .xsmall()
+                .tooltip(tip)
+                .on_click(cx.listener(move |p, _, window, cx| p.step_thread(back, window, cx)))
+        };
+        h_flex()
+            .gap_1()
+            .child(step(
+                "plan-prev-comment",
+                "↑",
+                t!("上一条评论", "Previous comment"),
+                true,
+            ))
+            .child(step(
+                "plan-next-comment",
+                "↓",
+                t!("下一条评论", "Next comment"),
+                false,
+            ))
+    }
+
+    /// A settled thread is short: what was asked, and how it ended. A click opens all of it.
+    fn settled(c: &Card, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let asked = c.comments.first().map(|(who, body)| {
+            let line = body.lines().next().unwrap_or_default();
+            div()
+                .text_xs()
+                .text_color(Tone::Muted.hsla(cx))
+                .truncate()
+                .child(tf!("{who}：{line}", "{who}: {line}"))
+        });
+        let ended = c.comments.iter().skip(1).last().map(|(who, body)| {
+            let body = in_one(body);
+            div()
+                .id(SharedString::from(format!("plan-answer-{}", c.id)))
+                .test_support()
+                .text_sm()
+                .line_clamp(3)
+                .text_ellipsis()
+                .child(tf!("{who}：{body}", "{who}: {body}"))
+        });
+        v_flex().gap_1().children(asked).children(ended)
+    }
+
     fn card(&self, c: &Card, cx: &mut Context<Self>) -> AnyElement {
         let muted = Tone::Muted.hsla(cx);
         let thread = self.data.threads.iter().find(|t| t.id == c.id).cloned();
@@ -381,7 +494,7 @@ impl PlanPage {
         let menu = Menu::new()
             .item("reply", t!("回复", "Reply"), Some('r'))
             .item("resolve", label, Some('x'));
-        let (this, id, range) = (cx.entity().downgrade(), c.id.clone(), c.range.clone());
+        let (this, id) = (cx.entity().downgrade(), c.id.clone());
         let pick: crate::ui::menu::Pick = Rc::new(move |which, window, cx| {
             let (id, thread) = (id.clone(), thread.clone());
             let _ = this.update(cx, |p, cx| match which {
@@ -393,8 +506,7 @@ impl PlanPage {
                 }
             });
         });
-        let reveal = range.map(|r| self.labels.range_to_shown(&r));
-        let (doc, open, id) = (self.doc.clone(), cx.entity().downgrade(), c.id.clone());
+        let (open, id) = (cx.entity().downgrade(), c.id.clone());
         v_flex()
             .id(SharedString::from(format!("plan-card-{}", c.id)))
             .test_support()
@@ -412,9 +524,6 @@ impl PlanPage {
             .bg(Tone::Background.hsla(cx))
             .when(c.resolved || c.orphaned, |d| d.opacity(0.7))
             .on_click(move |_, window, cx| {
-                if let Some(r) = reveal.clone() {
-                    let _ = doc.update(cx, |s, cx| s.reveal_range(r, cx));
-                }
                 let _ = open.update(cx, |p, cx| p.open_thread(id.clone(), None, window, cx));
             })
             .child(
@@ -435,18 +544,7 @@ impl PlanPage {
                         c.quote
                     )),
             )
-            // A settled thread is one line; a click opens all of it at its words.
-            .when(c.resolved, |d| {
-                let first = c.comments.first();
-                d.children(first.map(|(who, body)| {
-                    let line = body.lines().next().unwrap_or_default();
-                    div()
-                        .text_xs()
-                        .text_color(muted)
-                        .truncate()
-                        .child(tf!("{who}：{line}", "{who}: {line}"))
-                }))
-            })
+            .children(c.resolved.then(|| Self::settled(c, cx)))
             .children(c.comments.iter().filter(|_| !c.resolved).enumerate().map(
                 |(i, (who, body))| {
                     // Replies sit under the first comment, as in the popover's thread.

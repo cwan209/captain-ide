@@ -180,6 +180,8 @@ struct Reader<'a> {
     polled: Vec<(Source, BTreeMap<String, ItemState>)>,
     /// Open cards for the person.
     asks: Vec<Ask>,
+    /// Why the last look at a PR brought nothing.
+    unread: &'a dyn Fn(&str) -> Option<String>,
 }
 
 impl Reader<'_> {
@@ -334,6 +336,14 @@ impl Reader<'_> {
             )?,
             None => Doing::new(State::None, None),
         };
+        let (source_state, source_error) = match (seen, &key) {
+            (Some((s, _)), _) => (Some(s.state), s.last_error.clone()),
+            // The daemon may have restarted since: the source still says why it fails.
+            (None, Some(k)) => (self.unread)(k)
+                .or_else(|| self.polled.iter().find_map(|(s, _)| s.last_error.clone()))
+                .map_or((None, None), |why| (Some(SourceState::Error), Some(why))),
+            (None, None) => (None, None),
+        };
         Ok(TaskPr {
             task_id: task_id.to_owned(),
             url,
@@ -341,15 +351,19 @@ impl Reader<'_> {
             title,
             status,
             polled_at: seen.map(|(_, it)| it.polled_at.clone()),
-            source_state: seen.map(|(s, _)| s.state),
-            source_error: seen.and_then(|(s, _)| s.last_error.clone()),
+            source_state,
+            source_error,
             doing,
         })
     }
 }
 
-/// `task.prs` for `id`, newest PR first.
-pub fn task_prs(core: &Core, id: &str) -> Result<TaskPrs, CaptainError> {
+/// `task.prs` for `id`, newest PR first. `unread`: why the last look at a PR brought nothing.
+pub fn task_prs(
+    core: &Core,
+    id: &str,
+    unread: &dyn Fn(&str) -> Option<String>,
+) -> Result<TaskPrs, CaptainError> {
     let id = core.task_get(id)?.task.task.id;
     let asks = core
         .ask_list(&AskListParams {
@@ -389,7 +403,12 @@ pub fn task_prs(core: &Core, id: &str) -> Result<TaskPrs, CaptainError> {
             polled.push((s, its));
         }
     }
-    let reader = Reader { core, polled, asks };
+    let reader = Reader {
+        core,
+        polled,
+        asks,
+        unread,
+    };
     for a in prs {
         if !a.ref_.starts_with("https://") {
             continue;

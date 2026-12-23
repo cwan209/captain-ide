@@ -104,17 +104,19 @@ mod pages {
         run.shot(cx, "n-04-connector-sign-in");
     }
 
-    /// Line H: Home with a permission and a plan card, Y pressed once then twice, and the
+    /// Line H: Home with a permission and a plan card in the tray, one answered and held, and the
     /// sidebar's task menu.
     fn home(cx: &mut HeadlessAppContext, run: &mut Run) {
         cx.update(|cx| nav::store(cx).update(cx, |s, cx| s.set_data(home_data(), cx)));
         run.go(cx, Route::Home);
+        // The tray fades in on the clock.
+        step(cx, 600);
         run.shot(cx, "h-01-home");
-        run.line(cx, "key y");
-        run.label(cx, "id:ask-a_1-again", "再按一次 Y 确认");
-        run.shot(cx, "h-02-allow-armed");
-        run.line(cx, "key y");
-        run.label(cx, "id:asks-notice", "允许：已发出");
+        run.line(cx, "click id:ask-a_1-0");
+        run.label(cx, "id:strip", "已选「允许」，3 秒后送出");
+        step(cx, 600);
+        run.shot(cx, "h-02-allow-held");
+        step(cx, 3000);
         run.line(cx, "click id:task-t_root right");
         run.shot(cx, "h-03-sidebar-menu");
         run.line(cx, "key escape");
@@ -126,9 +128,19 @@ mod pages {
         run.shot(cx, "h-05-new-task-tooltip");
     }
 
+    /// Lets `ms` go by in the short steps the strip's timer takes.
+    fn step(cx: &mut HeadlessAppContext, ms: u64) {
+        for _ in 0..ms / 50 {
+            cx.advance_clock(std::time::Duration::from_millis(50));
+            cx.run_until_parked();
+        }
+    }
+
     /// 报告问题 with the real renderer taking the picture: the box, then the list.
     fn problems(cx: &mut HeadlessAppContext, run: &mut Run) {
         run.go(cx, Route::Home);
+        // The tray fades in on the clock.
+        step(cx, 600);
         run.line(cx, "click id:report-problem");
         run.line(cx, "type 右边的卡片看不出要我做什么");
         // The box fades in on the clock.

@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use super::model::{TrialView, parse};
-use super::race::{Stage, clock, criteria, lanes, runs};
+use super::race::{Stage, clock, criteria, lanes, own_cost, runs};
 
 const NOW: i64 = 1_798_000_000;
 
@@ -37,7 +37,7 @@ fn started() -> Vec<super::race::RunTimes> {
 
 #[test]
 fn each_version_is_at_its_own_stage() {
-    let got = lanes(&trial("running"), &started(), None, NOW);
+    let got = lanes(&trial("running"), &started(), &[], None, NOW);
     let stages: Vec<_> = got.iter().map(|l| l.stage).collect();
     assert_eq!(
         stages,
@@ -56,7 +56,7 @@ fn each_version_is_at_its_own_stage() {
 /// Each step of a bar redraws the window, so a second must not be one.
 #[test]
 fn bars_move_in_steps() {
-    let time = |now| lanes(&trial("running"), &started(), None, now)[0].time;
+    let time = |now| lanes(&trial("running"), &started(), &[], None, now)[0].time;
     // On the five-minute scale: 200 of 300 seconds.
     assert!((time(NOW) - 0.675).abs() < 1e-6, "{}", time(NOW));
     let moves = (NOW..NOW + 60)
@@ -68,9 +68,9 @@ fn bars_move_in_steps() {
 #[test]
 fn cost_bars_share_a_scale_with_the_tasks_own_work() {
     let t = trial("done");
-    let alone = lanes(&t, &[], None, NOW);
+    let alone = lanes(&t, &[], &[], None, NOW);
     assert!((alone[0].cost - 1.0).abs() < 1e-6);
-    let beside = lanes(&t, &[], Some(0.8), NOW);
+    let beside = lanes(&t, &[], &[], Some(0.8), NOW);
     assert!((beside[0].cost - 0.5).abs() < 1e-6);
     // No clock runs in an eval that ended.
     assert_eq!(beside[0].seconds, None);
@@ -82,13 +82,52 @@ fn broken_and_asking_versions() {
     t.variants[0].outcome = "asked".into();
     t.variants[1].outcome = "over_budget".into();
     t.variants[3].outcome = "stopped".into();
-    let stage = |t: &TrialView, i: usize| lanes(t, &started(), None, NOW)[i].stage;
+    let stage = |t: &TrialView, i: usize| lanes(t, &started(), &[], None, NOW)[i].stage;
     assert_eq!(stage(&t, 0), Stage::Asking);
     assert!(stage(&t, 0).live());
     assert_eq!(stage(&t, 1), Stage::Short);
     assert_eq!(stage(&t, 3), Stage::Stopped);
     t.state = "stopped".into();
     assert!(!stage(&t, 0).live());
+}
+
+/// Workers often wait for their answer inside the turn, and the daemon still says `running`.
+#[test]
+fn a_question_open_to_the_person_shows_at_once() {
+    let asking = ["r_1".to_owned()];
+    let mut t = trial("running");
+    assert_eq!(
+        lanes(&t, &started(), &asking, None, NOW)[0].stage,
+        Stage::Asking
+    );
+    t.state = "stopped".into();
+    assert_ne!(
+        lanes(&t, &started(), &asking, None, NOW)[0].stage,
+        Stage::Asking
+    );
+}
+
+#[test]
+fn the_tasks_own_work_costs_what_it_took_without_the_evals() {
+    let all = runs(&json!({"items": [
+        {"id": "r_1", "role": "worker", "trialId": "tr_1", "costUsd": 0.005},
+        {"id": "r_2", "role": "worker", "trialId": "tr_1", "costUsd": 0.3},
+        {"id": "r_3", "role": "verifier", "trialId": "tr_1", "costUsd": 0.1},
+        {"id": "r_4", "role": "worker", "trialId": null, "costUsd": 0.02},
+        {"id": "r_5", "role": "verifier", "trialId": null, "costUsd": 0.1}]}));
+    let near = |got: Option<f64>, want: f64| got.is_some_and(|g| (g - want).abs() < 1e-9);
+    assert!(near(own_cost(&all, Some("r_1")), 0.025));
+    assert!(near(own_cost(&all, None), 0.02));
+    assert_eq!(own_cost(&all[1..3], None), None);
+}
+
+#[test]
+fn a_version_that_changed_nothing_cannot_be_picked() {
+    let t: TrialView = parse(&json!({"trial": "tr_1", "state": "stopped", "variants": [
+        {"variant": 1, "diff": {"files": 0}}, {"variant": 2, "diff": {"files": 1}}]}))
+    .unwrap_or_default();
+    let can: Vec<_> = t.variants.iter().map(|v| t.can_pick(v)).collect();
+    assert_eq!(can, [false, true]);
 }
 
 #[test]
