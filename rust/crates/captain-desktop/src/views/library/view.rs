@@ -4,12 +4,14 @@
 use std::cell::Cell;
 use std::time::Duration;
 
+use gpui_kit::base::text::{TextView, editor_host::RenderContext};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::text::TextViewState;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, FontWeight, Global, ScrollHandle, SharedString,
-    Stateful, Subscription, Task, TestSupportExt as _, Window, div, px,
+    Stateful, StyleRefinement, Subscription, Task, TestSupportExt as _, Window, div, px, rems,
 };
 
 use super::Shelf;
@@ -138,6 +140,19 @@ pub fn row(id: (&'static str, usize), l: &Line, cx: &App) -> Stateful<Div> {
                 .truncate()
                 .child(s)
         }))
+}
+
+/// The article's Markdown. Its headings stay below the page's own title in size.
+pub fn text(state: &Entity<TextViewState>, cx: &App) -> TextView {
+    let style = RenderContext::from_app(cx).style().clone();
+    TextView::new(state).style(style.with_heading(|level| {
+        let size = match level {
+            1 => 1.25,
+            2 => 1.125,
+            _ => 1.,
+        };
+        StyleRefinement::default().text_size(rems(size))
+    }))
 }
 
 /// Said in place of the rows or of the article.

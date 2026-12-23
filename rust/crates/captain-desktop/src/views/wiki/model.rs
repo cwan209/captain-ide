@@ -118,7 +118,7 @@ pub struct Shown {
     pub links: Vec<Link>,
 }
 
-/// One list row. `snippet` is the search hit's text, markdown already stripped by the daemon.
+/// One list row. `snippet` is the search hit's text, on one line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
     pub page: Summary,
@@ -171,6 +171,26 @@ pub fn list_items(v: Value) -> Result<Vec<Item>, CaptainError> {
         .collect())
 }
 
+/// The words of a hit on one line: its marks, code fences and line starts (`#`, `-`, `>`) say
+/// nothing in a list row.
+fn one_line(snippet: &str) -> String {
+    let words = snippet.replace(['[', ']'], "");
+    let lines = words
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with("```"))
+        .map(|l| {
+            let text = l.trim_start_matches(['#', '>', '-', '*']);
+            if text.is_empty() || text.starts_with(' ') {
+                text.trim()
+            } else {
+                l
+            }
+        })
+        .filter(|l| !l.is_empty());
+    lines.collect::<Vec<_>>().join(" ")
+}
+
 /// Search hits keep the daemon's rank. The daemon wraps each hit in `[` `]` (FTS5 `snippet`);
 /// the list shows the words without them.
 pub fn search_items(v: Value) -> Result<Vec<Item>, CaptainError> {
@@ -179,7 +199,7 @@ pub fn search_items(v: Value) -> Result<Vec<Item>, CaptainError> {
         .into_iter()
         .map(|h| Item {
             page: h.page,
-            snippet: Some(h.snippet.replace(['[', ']'], "")),
+            snippet: Some(one_line(&h.snippet)),
         })
         .collect())
 }

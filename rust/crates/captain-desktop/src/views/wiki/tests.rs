@@ -44,6 +44,19 @@ fn search_keeps_rank_and_snippets() {
 }
 
 #[test]
+fn a_snippet_is_one_line_of_words() {
+    let items = search_items(json!({"items": [
+        {"page": page(W2, "比较", "current", "2026-12-19T09:00:00Z"),
+         "snippet": "## 三家的[价格]\n\n```text\nA  0.008\n```\n- 含 macOS\n-1 到 5"},
+    ]}))
+    .unwrap_or_default();
+    assert_eq!(
+        items[0].snippet.as_deref(),
+        Some("三家的价格 A  0.008 含 macOS -1 到 5")
+    );
+}
+
+#[test]
 fn a_query_searches_otherwise_lists_by_kind() {
     assert_eq!(
         list_call(" 数据库 ", None),

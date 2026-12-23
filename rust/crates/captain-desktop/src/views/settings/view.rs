@@ -13,6 +13,7 @@ use gpui_kit::{
 
 use super::file::{HIDDEN, Line};
 use super::{Row, Settings, config_path, ensure_file};
+use crate::app::nav::{self, Moved};
 use crate::app::routes::Route;
 use crate::app::shell::{LargerText, NormalText, SmallerText};
 use crate::ui::appearance::{self, Appearance};
@@ -26,11 +27,15 @@ use crate::{t, tf};
 /// Below this the file stands under the rows: beside them and the panels there is no room.
 const NARROW: f32 = 1180.;
 
-pub fn page(_route: &Route, _window: &mut Window, cx: &mut App) -> AnyView {
+pub fn page(_route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
     let env = Env::from_process();
     let path = config_path(&env.captain_home());
-    cx.new(|_| SettingsPage::new(Settings::load(&path).with_editor_env(&env)))
-        .into()
+    cx.new(|cx| {
+        let page = SettingsPage::new(Settings::load(&path).with_editor_env(&env));
+        page.follow(window, cx);
+        page
+    })
+    .into()
 }
 
 #[derive(Debug)]
@@ -57,6 +62,26 @@ impl SettingsPage {
             over: None,
             kept: None,
         }
+    }
+
+    /// The page outlives a visit, so it reads the file again on the next one, and when the person
+    /// comes back from the editor.
+    pub fn follow(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let navigator = nav::navigator(cx);
+        cx.subscribe(&navigator, |this, _, Moved(route), cx| {
+            if *route == Route::Settings {
+                this.reload(cx);
+            }
+        })
+        .detach();
+        cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active()
+                && *nav::navigator(cx).read(cx).current() == Route::Settings
+            {
+                this.reload(cx);
+            }
+        })
+        .detach();
     }
 
     fn lit(&self) -> Option<&'static str> {
