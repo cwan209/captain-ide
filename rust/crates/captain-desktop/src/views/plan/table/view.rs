@@ -15,6 +15,7 @@ use gpui_kit::{
     App, Context, Entity, EventEmitter, Focusable as _, KeyDownEvent, MouseButton, Pixels, Point,
     Subscription, TestSupportExt as _, Window, canvas, div, px,
 };
+use serde::{Deserialize, Serialize};
 
 use super::super::data::PlanData;
 use super::super::edits::split;
@@ -36,7 +37,7 @@ pub(super) const WAITS_W: f32 = 120.;
 pub(super) const TALK_W: f32 = 40.;
 
 /// What the one in-place editor is typing.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Target {
     Title(String),
     /// A done-when line: where it is, and what it says, so it is found again when the list around
@@ -61,8 +62,8 @@ impl Target {
     }
 }
 
-/// A cell being typed over, kept while the page is built again.
-#[derive(Debug, Clone)]
+/// A cell being typed over, kept while the page is built again or the app is closed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Cell {
     target: Target,
     text: String,
@@ -158,7 +159,8 @@ impl TaskTable {
         ];
         let kept = kept::keep(format!("plan {plan} new task"), &add, window, cx);
         let kept_as = format!("plan {plan} cell");
-        let resume = kept::get::<Cell>(&kept_as, cx);
+        let resume = kept::get::<String>(&kept_as, cx);
+        let resume: Option<Cell> = resume.and_then(|t| serde_json::from_str(&t).ok());
         if let Some(cell) = &resume {
             editor.update(cx, |s, cx| s.set_value(cell.text.clone(), window, cx));
         }
@@ -214,7 +216,9 @@ impl TaskTable {
                     text,
                     before: self.before.clone(),
                 };
-                kept::put(&self.kept_as, cell, cx);
+                if let Ok(cell) = serde_json::to_string(&cell) {
+                    kept::put(&self.kept_as, cell, cx);
+                }
             }
             _ => kept::forget(&self.kept_as, cx),
         }

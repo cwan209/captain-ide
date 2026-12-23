@@ -284,6 +284,26 @@ fn unsent_words_survive_the_pages_being_built_again(cx: &mut TestAppContext) {
     });
 }
 
+/// Each app wrote its whole list, so the last one to write dropped the other's words.
+#[gpui_kit::test]
+fn two_apps_on_one_home_keep_each_other_s_words(cx: &mut TestAppContext) {
+    use captain_desktop::ui::{draft, kept};
+    let home = tempfile::tempdir().unwrap();
+    let file = home.path().join("desktop-unsent.json");
+    cx.update(|cx| {
+        draft::install(home.path(), cx);
+        kept::put("mine", "一".to_owned(), cx);
+        std::fs::write(&file, r#"[["mine","一"],["theirs","二"]]"#).unwrap();
+        kept::put("mine", "一二".to_owned(), cx);
+        kept::put("also mine", "三".to_owned(), cx);
+        kept::forget("also mine", cx);
+        draft::install(home.path(), cx);
+        assert_eq!(kept::get("mine", cx), Some("一二".to_owned()));
+        assert_eq!(kept::get("theirs", cx), Some("二".to_owned()));
+        assert!(!kept::has("also mine", cx));
+    });
+}
+
 #[gpui_kit::test]
 fn a_long_title_leaves_the_bars_buttons_in_a_narrow_window(cx: &mut TestAppContext) {
     let mut d = support::sample();
