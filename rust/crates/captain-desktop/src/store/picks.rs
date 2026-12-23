@@ -52,7 +52,8 @@ pub fn ask(row: Row) -> Ask {
     }
 }
 
-/// The task of `a`, one of these asks, is over or gone: nothing waits any more.
+/// Nothing waits on `a`, one of these asks, any more: its task is over or gone, or the person
+/// started it without a pick.
 pub(super) fn is_past(d: &Data, a: &Ask) -> bool {
     a.kind == KIND
         && a.task_id
@@ -61,7 +62,18 @@ pub(super) fn is_past(d: &Data, a: &Ask) -> bool {
             .is_none_or(|n| {
                 n.archived_at.is_some()
                     || matches!(n.display_state.as_str(), "done" | "cancelled" | "archived")
+                    || n.current_run_id
+                        .as_deref()
+                        .is_some_and(|run| later(run, &a.id))
             })
+}
+
+/// Whether the run `run` began after the eval `ask` is about. Both ids end in a uuidv7, so the
+/// later one is greater. A task's current run is never a version's, but it can be an attempt that
+/// failed before the eval.
+fn later(run: &str, ask: &str) -> bool {
+    let uuid = |id: &str| id.rsplit('_').next().unwrap_or_default().to_owned();
+    uuid(run) > uuid(ask)
 }
 
 #[cfg(test)]
@@ -106,6 +118,24 @@ mod tests {
         d.nodes[0].display_state = "cancelled".into();
         assert_eq!(d.asks().count(), 0);
         d.nodes.clear();
+        assert_eq!(d.asks().count(), 0);
+    }
+
+    #[test]
+    fn a_run_of_its_own_after_the_eval_ends_the_wait() {
+        let mut d = Data {
+            nodes: vec![Node {
+                id: "t_a".into(),
+                display_state: "failed".into(),
+                current_run_id: Some("r_01a1".into()),
+                ..Node::default()
+            }],
+            picks: vec![ask(row("tr_01a2", "t_a", "done"))],
+            ..Data::default()
+        };
+        // It failed before the eval, which was run because of it.
+        assert_eq!(d.asks().count(), 1);
+        d.nodes[0].current_run_id = Some("r_01a3".into());
         assert_eq!(d.asks().count(), 0);
     }
 }
