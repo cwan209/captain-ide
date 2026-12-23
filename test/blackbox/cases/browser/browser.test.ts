@@ -614,6 +614,10 @@ describe.skipIf(!realDaemonAvailable() || !RUST || CHROME === null)(
         expect((await lines()).join('\n')).toContain('said 407');
         await w.capJson`browser type ${tab.id} ${await refOf('"Editor"')} --text ${'new text'}`;
         expect((await lines()).join('\n')).toContain('said new text.');
+        // The dev server is gone: a reload that shows Chrome's own page is no success.
+        server.close();
+        server.closeAllConnections();
+        expect((await w.cap`browser reload ${tab.id}`).code).toBe(4);
       } finally {
         server.close();
       }

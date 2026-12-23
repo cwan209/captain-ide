@@ -12,6 +12,35 @@ use super::{
 };
 use crate::domains::browser::cdp::{Cdp, CdpEvent};
 
+/// What the console shows: the first text may have places for the others (`%s`), and React and Vite
+/// write their errors so. `%c` styles the text and is left out with its style.
+fn formatted(args: Vec<String>) -> String {
+    let mut rest = args.into_iter();
+    let format = rest.next().unwrap_or_default();
+    let mut out = String::new();
+    let mut chars = format.chars().peekable();
+    while let Some(c) = chars.next() {
+        match (c, chars.peek().copied()) {
+            ('%', Some('%')) => out.push('%'),
+            ('%', Some(k @ ('s' | 'd' | 'i' | 'f' | 'o' | 'O' | 'c'))) => match rest.next() {
+                Some(_) if k == 'c' => {}
+                Some(a) => out.push_str(&a),
+                None => out.extend(['%', k]),
+            },
+            _ => {
+                out.push(c);
+                continue;
+            }
+        }
+        chars.next();
+    }
+    for a in rest {
+        out.push(' ');
+        out.push_str(&a);
+    }
+    out
+}
+
 pub(super) fn console_line(method: &str, p: &Value) -> Option<(String, String)> {
     match method {
         "Runtime.consoleAPICalled" => {
@@ -20,24 +49,20 @@ pub(super) fn console_line(method: &str, p: &Value) -> Option<(String, String)> 
                 .and_then(Value::as_str)
                 .unwrap_or("log")
                 .to_owned();
-            let text = p
-                .get("args")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .map(|a| {
-                    a.get("value")
-                        .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned))
-                        .or_else(|| {
-                            a.get("description")
-                                .and_then(Value::as_str)
-                                .map(str::to_owned)
-                        })
-                        .unwrap_or_default()
-                })
-                .collect::<Vec<_>>()
-                .join(" ");
-            Some((level, text))
+            let args = p.get("args").and_then(Value::as_array);
+            let said = |a: &Value| {
+                a.get("value")
+                    .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned))
+                    .or_else(|| {
+                        let d = a.get("description").and_then(Value::as_str);
+                        d.map(str::to_owned)
+                    })
+                    .unwrap_or_default()
+            };
+            Some((
+                level,
+                formatted(args.into_iter().flatten().map(said).collect()),
+            ))
         }
         "Runtime.exceptionThrown" => {
             let d = p.get("exceptionDetails")?;
