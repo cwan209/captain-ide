@@ -4,7 +4,7 @@
 use serde_json::{Map, Value, json};
 
 use super::sandbox::build_sandbox;
-use crate::types::SandboxSpec;
+use crate::types::{Confine, SandboxSpec};
 
 /// Hooks Captain listens to (§8.2). Each runs `capi hook <event>` with the payload on stdin.
 pub const HOOK_EVENTS: [&str; 10] = [
@@ -55,8 +55,34 @@ pub enum Writes<'a> {
     Unchecked,
     /// Only below this directory (Captain: its drafts).
     OnlyIn(&'a str),
-    /// Not below Captain's folder, but for the run's own directory.
-    KeepOut { captain_home: &'a str, own: &'a str },
+    /// Not below Captain's folder, but for the run's own directory; `ask` only with the person's yes.
+    KeepOut {
+        captain_home: &'a str,
+        own: &'a str,
+        ask: &'a [String],
+    },
+}
+
+impl Writes<'_> {
+    /// The flags of the hook that decides, if any does.
+    fn flags(self) -> Option<String> {
+        match self {
+            Writes::Unchecked => None,
+            Writes::OnlyIn(dir) => Some(format!("--writes-only {}", shell_quote(dir))),
+            Writes::KeepOut {
+                captain_home,
+                own,
+                ask,
+            } => {
+                let paths: Vec<String> = [captain_home, own]
+                    .into_iter()
+                    .chain(ask.iter().map(String::as_str))
+                    .map(shell_quote)
+                    .collect();
+                Some(format!("--keep-out {}", paths.join(" ")))
+            }
+        }
+    }
 }
 
 #[must_use]
@@ -89,7 +115,7 @@ pub fn build_settings(
     // approve a retry outside it, or one that opens extra hosts, too. Luke 12/16: such a retry asks
     // him, through this hook. A run that may not leave its sandbox gets extra hosts refused.
     let mut pre = Vec::new();
-    if let Some(s) = sandbox {
+    if let Some(s) = sandbox.filter(|s| s.confine != Some(Confine::Nothing)) {
         let locked = if s.allow_escape == Some(false) {
             " --sandbox-locked"
         } else {
@@ -126,16 +152,7 @@ pub fn build_settings(
             }],
         }));
     }
-    let flags = match writes {
-        Writes::Unchecked => None,
-        Writes::OnlyIn(dir) => Some(format!("--writes-only {}", shell_quote(dir))),
-        Writes::KeepOut { captain_home, own } => Some(format!(
-            "--keep-out {} {}",
-            shell_quote(captain_home),
-            shell_quote(own)
-        )),
-    };
-    if let Some(flags) = flags {
+    if let Some(flags) = writes.flags() {
         pre.push(json!({
             "matcher": "Write|Edit|MultiEdit|NotebookEdit",
             "hooks": [{
@@ -229,7 +246,11 @@ mod tests {
             "'/bin/capi' hook PreToolUse --plain-bash"
         );
         let (captain_home, own) = ("/h", "/h/worktrees/t");
-        let keep = Writes::KeepOut { captain_home, own };
+        let keep = Writes::KeepOut {
+            captain_home,
+            own,
+            ask: &[],
+        };
         let s = build_settings("/bin/capi", None, false, McpHook::default(), keep);
         let pre = s["hooks"]["PreToolUse"].as_array().unwrap();
         assert_eq!(pre.len(), 1);

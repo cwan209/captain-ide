@@ -27,7 +27,9 @@ async fn one_that_died_is_tried_again_after_pauses_before_the_person_hears_of_it
     h.ok("task.verify", json!({"id": id})).await;
     for n in 1..=3 {
         ends(&h, n, RunState::Exited).await;
-        assert!(h.domains.verify.is_checking(&id) || n == 1, "try {n}");
+        // Not at once: between the pause and the next try there is a moment with neither, and on a
+        // busy machine the 50 ms are over by now.
+        until(|| h.domains.verify.is_checking(&id)).await;
         assert!(asks(&h, &id).is_empty(), "try {n}");
     }
     ends(&h, 4, RunState::Exited).await;

@@ -37,7 +37,11 @@ Since v0.3.0 the macOS release includes Captain.app. On v0.2.0 (CLI and daemon o
 
 Agents start like your own Claude Code: your settings, skills, plugins and MCP servers load, and
 they run in auto permission mode. Change this in settings (`⌘,`) or with `agents.userMcp`,
-`agents.loadUserSettings` and `agents.permissionMode` in `~/.captain/config.json`.
+`agents.loadUserSettings` and `agents.permissionMode` in `~/.captain/config.json`. A worker may
+use any file and any host its task calls for, with auto mode checking each command; only your own
+settings and keys (shell start files, `~/.ssh`, `~/.claude`, cloud sign-ins) stay closed until you
+allow it on a card. `"agents": { "workerLimits": "sandbox" }` brings the strict sandbox back, and
+`"auto"` removes the rest.
 
 ## How a task goes
 
@@ -93,6 +97,8 @@ Right-click almost anything (tasks, tree boxes, cards) for its menu.
 | ----------- | --------------------------------- |
 | `⌘0`        | home                              |
 | `⌘[` / `⌘]` | back / forward                    |
+| `⌥⌘↑` `⌥⌘↓` | task above / below in the sidebar |
+| `⌃Tab`      | the task viewed before this one   |
 | `⌘N`        | new top-level task                |
 | `⌘K`        | find a task by name               |
 | `⌘J`        | Captain: chat ↔ terminal          |

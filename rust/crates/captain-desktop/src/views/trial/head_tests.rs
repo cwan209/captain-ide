@@ -19,34 +19,50 @@ fn trial(state: &str, verdicts: [&str; 2]) -> TrialView {
 #[test]
 fn the_outcome_comes_first() {
     let t = trial("done", ["pass", "pass"]);
-    assert_eq!(of(&t, None).title, "☆ 建议选 #2 haiku");
+    assert_eq!(of(&t, None, None).title, "☆ 建议选 #2 haiku");
     assert_eq!(
-        of(&trial("done", ["pass", "partial"]), None).title,
+        of(&trial("done", ["pass", "partial"]), None, None).title,
         "☆ 建议选 #1 opus:high"
     );
     assert_eq!(
-        of(&trial("done", ["fail", "partial"]), None).title,
+        of(&trial("done", ["fail", "partial"]), None, None).title,
         "没有一份全过"
     );
     assert_eq!(
-        of(&trial("running", ["", ""]), None).title,
+        of(&trial("running", ["", ""]), None, None).title,
         "同一个任务，2 份同时在做"
     );
     // Stopped, but one had passed by then: it can still be picked.
     assert_eq!(
-        of(&trial("stopped", ["pass", ""]), None).title,
+        of(&trial("stopped", ["pass", ""]), None, None).title,
         "☆ 建议选 #1 opus:high"
     );
-    assert_eq!(of(&trial("stopped", ["", ""]), None).title, "评测停了");
+    assert_eq!(
+        of(&trial("stopped", ["", ""]), None, None).title,
+        "评测停了"
+    );
 }
 
 #[test]
 fn a_task_with_its_own_work_is_never_told_to_pick() {
     let mut t = trial("done", ["pass", "pass"]);
     t.baseline = Some(super::model::Baseline::default());
-    let h = of(&t, None);
+    let h = of(&t, None, None);
     assert_eq!(h.title, "全过的里面，#2 haiku 最便宜");
     assert!(h.why.contains("不能选"));
+    // Its own work passed as well and was cheaper than any version.
+    t.baseline = Some(super::model::Baseline {
+        verdict: Some(super::model::BaseVerdict {
+            verdict: "pass".into(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    assert_eq!(
+        of(&t, None, Some(0.0001)).title,
+        "全过的里面，#0 原来的最便宜"
+    );
+    assert_eq!(of(&t, None, Some(99.0)).title, h.title);
 }
 
 /// P27: a pick is checked again when the done-when changed after the eval began.
@@ -55,8 +71,12 @@ fn a_pick_says_where_the_task_stands() {
     let mut t = trial("picked", ["pass", "pass"]);
     t.picked_variant = Some(2);
     t.pick_reason = Some("便宜".into());
-    let done = of(&t, Some(Status::Done));
+    let done = of(&t, Some(Status::Done), None);
     assert_eq!(done.title, "★ 已选 #2 haiku");
     assert_eq!(done.why, "任务现在用这一份改动。理由：便宜");
-    assert!(of(&t, Some(Status::Verifying)).why.contains("状态：验收中"));
+    assert!(
+        of(&t, Some(Status::Verifying), None)
+            .why
+            .contains("状态：验收中")
+    );
 }

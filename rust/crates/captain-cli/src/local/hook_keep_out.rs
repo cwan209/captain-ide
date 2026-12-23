@@ -12,26 +12,45 @@ use serde_json::{Value, json};
 const REFUSED: &str = "Captain: this file belongs to Captain or to another task. Change files in \
 your own working directory; if another task's files must change, ask with `capi ask create`.";
 
-/// The refusal for `payload`, or `None` to leave the call to Claude's own rules.
+const ASKS: &str = "One of the person's own files: they decide.";
+
+/// The refusal for `payload`, a question to the person when it changes one of `ask` (files or
+/// folders of theirs), or `None` to leave the call to Claude's own rules.
 #[must_use]
-pub fn output(payload: &Value, home: &str, own: &str) -> Option<String> {
+pub fn output(payload: &Value, home: &str, own: &str, ask: &[String]) -> Option<String> {
     let input = payload.get("tool_input")?;
     let path = input
         .get("file_path")
         .or_else(|| input.get("notebook_path"))
         .and_then(Value::as_str)?;
     let (home, own) = (Path::new(home), Path::new(own));
-    if resolved(&own.join(path)).is_some_and(|p| allowed(&p, home, own)) {
-        return None;
-    }
+    let target = resolved(&own.join(path)).filter(|p| allowed(p, home, own));
+    let (decision, reason) = match target {
+        None => ("deny", REFUSED),
+        Some(p) if ask.iter().any(|a| is_or_is_in(&p, Path::new(a))) => ("ask", ASKS),
+        Some(_) => return None,
+    };
     Some(
         json!({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
-            "permissionDecision": "deny",
-            "permissionDecisionReason": REFUSED,
+            "permissionDecision": decision,
+            "permissionDecisionReason": reason,
         }})
         .to_string(),
     )
+}
+
+/// Whether resolved path `p` is `listed` or below it, by identity and by name. The name alone says
+/// it for what does not exist yet, in any case: macOS takes `.ZSHRC` for `.zshrc`.
+fn is_or_is_in(p: &Path, listed: &Path) -> bool {
+    let id = |d: &Path| d.metadata().ok().map(|m| (m.dev(), m.ino()));
+    if let Some(l) = id(listed)
+        && (id(p) == Some(l) || folders_above(p).is_some_and(|above| above.contains(&l)))
+    {
+        return true;
+    }
+    let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+    resolved(listed).is_some_and(|l| lower(p).starts_with(lower(&l)))
 }
 
 /// Whether a write to resolved path `p` stays out of Captain's folder, or is in the run's own part
@@ -113,7 +132,13 @@ mod tests {
         link(&home.join("worktrees/b"), "b");
         let refused = |key: &str, p: &str| {
             let payload = json!({"tool_input": {key: p}});
-            output(&payload, &home.to_string_lossy(), &own.to_string_lossy()).is_some()
+            output(
+                &payload,
+                &home.to_string_lossy(),
+                &own.to_string_lossy(),
+                &[],
+            )
+            .is_some()
         };
         let under = |p: &str| home.join(p).to_string_lossy().into_owned();
         for p in [
@@ -142,6 +167,46 @@ mod tests {
         assert!(!refused("file_path", &under("worktrees/a/src/a.rs")));
         let elsewhere = dir.path().join("notes.md");
         assert!(!refused("file_path", &elsewhere.to_string_lossy()));
+    }
+
+    #[test]
+    fn the_persons_own_files_are_asked_about() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |p: &str| dir.path().join(p);
+        let own = at("captain/worktrees/a");
+        for d in ["captain/worktrees/a", "captain/runs", "me/.ssh", "me/work"] {
+            std::fs::create_dir_all(at(d)).unwrap();
+        }
+        std::fs::write(at("me/.zshrc"), "").unwrap();
+        std::os::unix::fs::symlink(at("me/.zshrc"), own.join("rc")).unwrap();
+        std::fs::hard_link(at("me/.zshrc"), own.join("hard")).unwrap();
+        let ask = [".zshrc", ".bashrc", ".ssh"].map(|f| at("me").join(f).display().to_string());
+        let says = |p: &Path| {
+            let payload = json!({"tool_input": {"file_path": p}});
+            let home = at("captain").display().to_string();
+            output(&payload, &home, &own.display().to_string(), &ask).map(|o| {
+                let v: Value = serde_json::from_str(&o).unwrap();
+                v["hookSpecificOutput"]["permissionDecision"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
+        };
+        for p in [
+            at("me/.zshrc"),
+            at("me/.bashrc"),
+            at("me/.BASHRC"),
+            at("me/.ssh/config"),
+            at("me/.ssh/new/key"),
+            own.join("rc"),
+            own.join("hard"),
+        ] {
+            assert_eq!(says(&p).as_deref(), Some("ask"), "{}", p.display());
+        }
+        for p in [at("me/work/x"), at("me/.zshrc.bak"), own.join("x")] {
+            assert_eq!(says(&p), None, "{}", p.display());
+        }
+        assert_eq!(says(&at("captain/runs/x")).as_deref(), Some("deny"));
     }
 
     #[test]

@@ -54,6 +54,7 @@ fn the_outputs_shelf_leaves_wiki_pages_to_the_knowledge_shelf(cx: &mut TestAppCo
 fn a_relative_path_opens_in_the_folder_its_task_works_in(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("docs")).unwrap();
+    std::fs::write(dir.path().join("docs/run.log"), "x").unwrap();
     std::fs::write(dir.path().join("docs/report.md"), "x").unwrap();
     let opened = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let app = support::open(cx, support::sample());
@@ -67,8 +68,9 @@ fn a_relative_path_opens_in_the_folder_its_task_works_in(cx: &mut TestAppContext
             s.answer_with(move |method, p| {
                 Ok(match method {
                     "artifact.list" => json!({"items": [
-                        art(1, "t_b", "report", "docs/report.md", "报告"),
+                        art(1, "t_b", "report", "docs/run.log", "日志"),
                         art(2, "t_b", "report", "docs/gone.md", "没了"),
+                        art(3, "t_b", "report", "docs/report.md", "报告"),
                     ]}),
                     "wiki.list" => json!({"items": []}),
                     "code.dir" => {
@@ -85,7 +87,7 @@ fn a_relative_path_opens_in_the_folder_its_task_works_in(cx: &mut TestAppContext
         w.click("artifact-计划、报告和文件-0", cx);
     });
     cx.run_until_parked();
-    assert_eq!(*opened.lock().unwrap(), [dir.path().join("docs/report.md")]);
+    assert_eq!(*opened.lock().unwrap(), [dir.path().join("docs/run.log")]);
     app.window(cx, |w, _| {
         assert!(w.try_find("artifact-not-opened").is_none());
     });
@@ -98,7 +100,16 @@ fn a_relative_path_opens_in_the_folder_its_task_works_in(cx: &mut TestAppContext
         let said = w.find("artifact-not-opened").label().map(str::to_owned);
         assert_eq!(said.as_deref(), Some("找不到文件 docs/gone.md"));
     });
-    // It was about that click: gone when the person comes back.
+    // A Markdown file is read here, not in the editor.
+    app.window(cx, |w, cx| {
+        w.click("artifact-计划、报告和文件-2", cx);
+    });
+    cx.run_until_parked();
+    let path = dir.path().join("docs/report.md");
+    let path = path.to_str().unwrap().to_owned();
+    assert_eq!(app.route(cx), Route::Reader { path, line: None });
+    assert_eq!(opened.lock().unwrap().len(), 1);
+    // The notice was about that click: gone when the person comes back.
     app.go(cx, Route::Home);
     app.go(cx, Route::Artifacts);
     app.window(cx, |w, _| {

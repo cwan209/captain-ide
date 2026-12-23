@@ -8,6 +8,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use captain_desktop::app::routes::{Route, TaskTab};
+use captain_protocol::{CaptainError, ErrorCode};
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 use serde_json::{Value, json};
@@ -112,21 +113,68 @@ fn a_failed_push_goes_to_its_task_and_a_pr_to_the_browser(cx: &mut TestAppContex
     );
 }
 
+fn methods(app: &support::TestApp, cx: &mut TestAppContext) -> Vec<String> {
+    let calls = app.calls(cx).into_iter();
+    calls
+        .filter(|c| c.method.starts_with("source."))
+        .map(|c| c.method)
+        .collect()
+}
+
 #[gpui_kit::test]
-fn refreshing_an_unread_pr_starts_following_it(cx: &mut TestAppContext) {
-    let app = open(
-        cx,
-        json!({"items": [pr(7, "t_root", &Value::Null)], "failed": []}),
-        1280.,
-    );
-    // Loading the page only reads; the click follows the PR and polls it.
-    assert!(!app.calls(cx).iter().any(|c| c.method == "source.add"));
+fn an_unread_pr_is_looked_for_when_the_page_opens(cx: &mut TestAppContext) {
+    let unread = json!({"items": [pr(7, "t_root", &Value::Null)], "failed": []});
+    let app = open(cx, unread, 1280.);
+    // No source reads the person's PRs here, so the desktop's own follows it. Once, not in a loop.
+    let looked = ["source.list", "source.list", "source.add", "source.poll"];
+    assert_eq!(methods(&app, cx), looked);
     app.window(cx, |w, cx| w.click("pr-refresh-0", cx));
-    let calls: Vec<_> = app.calls(cx).into_iter().map(|c| c.method).collect();
-    let at = |m: &str| calls.iter().position(|c| c == m);
-    assert!(at("source.add").is_some(), "calls: {calls:?}");
-    assert!(at("source.add") < at("source.poll"), "calls: {calls:?}");
-    assert!(calls.iter().rposition(|c| c == "task.prs") > at("source.poll"));
+    assert_eq!(methods(&app, cx), [looked, looked].concat());
+}
+
+#[gpui_kit::test]
+fn a_look_reads_with_the_persons_own_source_and_says_what_stopped_it(cx: &mut TestAppContext) {
+    let app = support::open_wide(cx, support::sample(), 1280.);
+    let set = |signed_in: bool, cx: &mut TestAppContext| {
+        let polled = Cell::new(false);
+        cx.update(|cx| {
+            app.store.update(cx, |s, _| {
+                s.answer_with(move |method, _| match method {
+                    "source.list" => Ok(json!({"items": [
+                        {"name": "gh-mine", "kind": "github-pr", "enabled": true, "config": {}}]})),
+                    "source.poll" if !signed_in => Err(CaptainError::new(
+                        ErrorCode::Internal,
+                        "gh api graphql failed (4): please run: gh auth login",
+                    )),
+                    "source.poll" => {
+                        polled.set(true);
+                        Ok(json!({}))
+                    }
+                    "task.prs" => {
+                        let s = if polled.get() {
+                            state("OPEN")
+                        } else {
+                            Value::Null
+                        };
+                        Ok(json!({"items": [pr(7, "t_root", &s)], "failed": []}))
+                    }
+                    _ => Ok(json!({"items": []})),
+                });
+            });
+        });
+    };
+    set(false, cx);
+    app.go(cx, Route::task("t_root"));
+    let said = label(&app, cx, "pr-row-0").unwrap();
+    assert!(
+        said.starts_with("读不到") && said.contains("gh auth login"),
+        "{said}"
+    );
+    set(true, cx);
+    app.window(cx, |w, cx| w.click("pr-refresh-0", cx));
+    let said = label(&app, cx, "pr-row-0").unwrap();
+    assert!(said.starts_with("开着 · #7 PR 7"), "{said}");
+    assert!(!methods(&app, cx).contains(&"source.add".to_owned()));
 }
 
 #[gpui_kit::test]

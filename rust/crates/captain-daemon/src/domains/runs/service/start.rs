@@ -10,7 +10,10 @@ use captain_core::{Confidence, CreateRunParams, Run, RunRole, RunState, StartedP
 use captain_protocol::{CaptainError, ErrorCode, Id, IdKind};
 use tokio::sync::oneshot;
 
-use super::super::policy::{with_follow_up_rules, with_role_rules, with_trial_rules};
+use super::super::policy::{
+    with_follow_up_rules, with_looser_verifier, with_role_rules, with_trial_rules,
+    without_worker_limits,
+};
 use crate::domains::git::NOT_CHINESE_REPO;
 use crate::domains::git::land::{
     NO_ORIGIN_REPO, ORIGIN_PUSH_LEADER, ORIGIN_PUSH_WORKER, has_no_origin,
@@ -101,6 +104,7 @@ impl Runs {
             read_only_dirs: None,
             allow_local_binding: None,
             ssh_agent_socket: ssh,
+            confine: None,
         })
     }
 
@@ -357,6 +361,19 @@ impl Runs {
         };
         if req.follow_up {
             spec.policy = with_follow_up_rules(spec.policy);
+        } else if req.role == RunRole::Worker
+            && req.trial.is_none()
+            && let Some(confine) = agent_config.worker_confine(&spec.policy)
+        {
+            spec.policy = without_worker_limits(spec.policy, confine);
+        } else if req.role == RunRole::Verifier
+            && req.trial.is_none()
+            && agent_config.loosens_verifier(&spec.policy)
+        {
+            spec.policy = with_looser_verifier(spec.policy);
+        }
+        if spec.policy.confine.is_some() && spec.sandbox.is_some() {
+            lock(&self.st).asks_only_here.insert(id.clone());
         }
         // Dogfood #305: a Chinese brief leaked into an English repository's commits and comments.
         if req.role == RunRole::Worker

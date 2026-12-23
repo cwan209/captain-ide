@@ -23,7 +23,7 @@ use crate::clock::ms_from_iso;
 use crate::domain::Call;
 use crate::domains::git::worktrees::{Kept, TaskPlace};
 use crate::domains::verify::service::worker_jail;
-use crate::domains::verify::service::{RecordParams, verifier_policy};
+use crate::domains::verify::service::{RecordParams, told, verifier_policy};
 use crate::domains::verify::shell::shell_command;
 use crate::domains::workspace_config;
 use crate::run_control::{StartRunRequest, StopOptions, short_id};
@@ -330,7 +330,14 @@ impl Trials {
         let k = row.variant;
         let trial_id = full.trial.id.clone();
         let before = self.worktrees.state(Path::new(&row.worktree_path)).await;
-        let brief = verifier_brief(&full.brief_snapshot, &full.trial.base_sha, commands);
+        let version = RunTrial {
+            trial_id: trial_id.clone(),
+            variant: k,
+        };
+        let told = self
+            .store
+            .query(|c| told::to_version(c, &full.trial.task_id, &version))?;
+        let brief = verifier_brief(&full.brief_snapshot, &told, &full.trial.base_sha, commands);
         let mut req = StartRunRequest::new(
             &full.trial.task_id,
             RunRole::Verifier,
@@ -339,10 +346,7 @@ impl Trials {
         );
         req.cwd = Some(row.worktree_path.clone());
         req.policy = Some(verifier_policy());
-        req.trial = Some(RunTrial {
-            trial_id: trial_id.clone(),
-            variant: k,
-        });
+        req.trial = Some(version);
         match self.rt.run_control().start_run(req, "system").await {
             Ok(v) => {
                 {
@@ -688,9 +692,9 @@ impl Trials {
 }
 
 /// The verifier's brief: the frozen task, how to look at the change, how to report. It never says
-/// which model did the work (§21.2).
+/// which model did the work (§21.2). `told`: what the person told this version, or empty.
 #[must_use]
-pub fn verifier_brief(snapshot: &str, base_sha: &str, commands: &[String]) -> String {
+pub fn verifier_brief(snapshot: &str, told: &str, base_sha: &str, commands: &[String]) -> String {
     let ran = if commands.is_empty() {
         "- No verify commands are configured for this repository.".to_owned()
     } else {
@@ -707,9 +711,13 @@ pub fn verifier_brief(snapshot: &str, base_sha: &str, commands: &[String]) -> St
         "# Verify a trial result".to_owned(),
         "An agent did this task in this directory (a git worktree). Judge whether the work meets every acceptance criterion. Do not change any file.".to_owned(),
         format!("## The task as the agent got it\n\n{snapshot}"),
+        told.to_owned(),
         format!("## How to check\n- What changed: `git status`, `git log --oneline {base_sha}..HEAD`, `git diff {base_sha}` (includes uncommitted work).\n{ran}"),
-        "## Report\n\nCount the acceptance criteria: only the items the task lists as its acceptance criteria. The rest of the brief is context. For each, decide from what you read whether it holds. Then run exactly once:\n\n`capi verdict record --result <pass|partial|fail> --passed <criteria met> --total <criteria> --summary \"<one line per criterion that does not hold, with why; or: all N criteria hold>\"`\n\npass = every criterion holds; partial = some do; fail = none do, or the work is missing. Judge only what the criteria say. You may run the code to check it; do not change, create or commit any file in this directory: a verifier that changed it has its verdict thrown away. Always record a verdict before you stop.".to_owned(),
+        "## Report\n\nCount the acceptance criteria: only the items the task lists as its acceptance criteria, plus what the person asked for in their own words where this brief quotes them. The rest of the brief is context. For each, decide from what you read whether it holds. Then run exactly once:\n\n`capi verdict record --result <pass|partial|fail> --passed <criteria met> --total <criteria> --summary \"<one line per criterion that does not hold, with why; or: all N criteria hold>\"`\n\npass = every criterion holds; partial = some do; fail = none do, or the work is missing. Judge only what the criteria and the person's quoted requests say. You may run the code to check it; do not change, create or commit any file in this directory: a verifier that changed it has its verdict thrown away. Always record a verdict before you stop.".to_owned(),
     ]
+    .into_iter()
+    .filter(|s| !s.is_empty())
+    .collect::<Vec<_>>()
     .join("\n\n")
 }
 
@@ -738,6 +746,7 @@ mod tests {
     fn verifier_brief_names_no_model() {
         let b = verifier_brief(
             "# Add login\n\n## Done when\n\n- a form",
+            "",
             "abc123",
             &["pnpm test".into()],
         );

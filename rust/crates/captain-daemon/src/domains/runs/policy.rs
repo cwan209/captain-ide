@@ -1,6 +1,6 @@
 //! Per-role tool rules every agent run gets (TS `domains/runs/policy.ts`).
 
-use captain_adapters::{PermissionMode, RunPolicy};
+use captain_adapters::{Confine, PermissionMode, RunPolicy};
 use captain_core::RunRole;
 
 use crate::run_control::git_writes;
@@ -56,6 +56,22 @@ pub const DANGEROUS_BASH: &[&str] = &[
     "Bash(launchctl *)",
     "Bash(crontab *)",
     "Bash(osascript *)",
+    "Bash(capi daemon *)",
+    "Bash(capi uninstall*)",
+    "Bash(capi self-update*)",
+    "Bash(capi upgrade*)",
+];
+
+/// The part of [`DANGEROUS_BASH`] that is about how work lands, not about what is safe to run: only
+/// Captain merges, and a task's work leaves on its own branch. It holds without a sandbox too.
+const LANDING_BASH: &[&str] = &[
+    "Bash(git push *--mirror*)",
+    "Bash(git push *--all*)",
+    "Bash(git push *:**)",
+    "Bash(git push *-try-*)",
+    "Bash(git push * main)",
+    "Bash(git push * master)",
+    "Bash(gh pr merge*)",
     "Bash(capi daemon *)",
     "Bash(capi uninstall*)",
     "Bash(capi self-update*)",
@@ -173,6 +189,38 @@ pub fn with_trial_rules(policy: RunPolicy) -> RunPolicy {
     p
 }
 
+/// A worker without Captain's limits (Luke 12/23: "Remove the restrictions on workers , rely on
+/// auto mode for checking"): `confine` is what is left of the sandbox, and of the refused commands only those about how
+/// work lands. Bash loses its blanket allow: auto mode ignores it, and where Claude cannot run in
+/// auto mode it would leave every command unchecked.
+#[must_use]
+pub fn without_worker_limits(policy: RunPolicy, confine: Confine) -> RunPolicy {
+    let mut p = policy;
+    if let Some(allow) = p.allow_rules.as_mut() {
+        allow.retain(|r| r != "Bash");
+    }
+    if let Some(deny) = p.deny_rules.as_mut() {
+        deny.retain(|r| {
+            !DANGEROUS_BASH.contains(&r.as_str()) || LANDING_BASH.contains(&r.as_str())
+        });
+    }
+    p.confine = Some(confine);
+    p
+}
+
+/// A verifier in the workers' looser sandbox: it can fill build caches and fetch dependencies. It
+/// keeps every refused command and stays without the edit tools and a way out, so what it cannot
+/// do fails instead of asking the person.
+#[must_use]
+pub fn with_looser_verifier(policy: RunPolicy) -> RunPolicy {
+    let mut p = policy;
+    if let Some(allow) = p.allow_rules.as_mut() {
+        allow.retain(|r| r != "Bash");
+    }
+    p.confine = Some(Confine::Personal);
+    p
+}
+
 /// A session that answers about a finished task (`service/follow_up.rs`): the leader's lock for
 /// either role. Applied after `agent_setup`, so `agents.permissionMode: auto` does not reopen
 /// it: what no rule allows is refused, not judged. The person's MCP tools are lookups only.
@@ -285,5 +333,34 @@ mod tests {
             with_role_rules(RunRole::Captain, None),
             RunPolicy::default()
         );
+    }
+
+    #[test]
+    fn a_looser_verifier_still_changes_nothing_and_never_asks() {
+        let before = with_role_rules(RunRole::Verifier, None);
+        let p = with_looser_verifier(before.clone());
+        assert_eq!(p.confine, Some(Confine::Personal));
+        assert_eq!(p.sandbox_escape, Some(false));
+        assert_eq!(p.deny_rules, before.deny_rules);
+        assert_eq!(p.allow_rules, Some(owned(&["Read", "Grep", "Glob"])));
+    }
+
+    #[test]
+    fn a_worker_without_limits_keeps_only_the_rules_about_landing() {
+        assert!(LANDING_BASH.iter().all(|r| DANGEROUS_BASH.contains(r)));
+        let mut p = with_role_rules(RunRole::Worker, None);
+        p.deny_rules
+            .get_or_insert_default()
+            .push("Bash(mine *)".into());
+        let p = without_worker_limits(p, Confine::Personal);
+        assert_eq!(p.confine, Some(Confine::Personal));
+        assert_eq!(p.allow_rules, Some(owned(&["Read", "Grep", "Glob"])));
+        let mut want = owned(LANDING_BASH);
+        want.extend(owned(STAY_ON_TASK_BRANCH));
+        want.push("Bash(mine *)".into());
+        let (mut got, mut want) = (p.deny_rules.unwrap_or_default(), want);
+        got.sort();
+        want.sort();
+        assert_eq!(got, want);
     }
 }

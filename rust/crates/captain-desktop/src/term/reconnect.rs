@@ -104,7 +104,7 @@ pub fn forward(
             if lost && plan.is_some() {
                 break;
             }
-            if events.send_blocking(ev).is_err() {
+            if events.send_blocking(without_reason(ev)).is_err() {
                 return;
             }
         }
@@ -123,6 +123,19 @@ pub fn forward(
             }
             None => return,
         }
+    }
+}
+
+/// The terminal's stream says "killed" of every run Captain stops, also of one whose result was just
+/// accepted: "Ended · stopped" stood there for two seconds before the run's own state came (Mac
+/// mini 12/23). Until then it only ended.
+fn without_reason(ev: TermEvent) -> TermEvent {
+    match ev {
+        TermEvent::Ended { state, .. } if state == "killed" => TermEvent::Ended {
+            state: "exited".into(),
+            exit_code: None,
+        },
+        ev => ev,
     }
 }
 
@@ -213,6 +226,22 @@ mod tests {
             successor(&runs, &set(&[]), "r1"),
             None,
             "ended, nothing resumed"
+        );
+    }
+
+    #[test]
+    fn a_stopped_run_only_ended_as_far_as_its_terminal_knows() {
+        let ended = |state: &str, exit_code| TermEvent::Ended {
+            state: state.into(),
+            exit_code,
+        };
+        assert_eq!(
+            without_reason(ended("killed", Some(0))),
+            ended("exited", None)
+        );
+        assert_eq!(
+            without_reason(ended("exited", Some(1))),
+            ended("exited", Some(1))
         );
     }
 

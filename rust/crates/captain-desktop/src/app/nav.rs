@@ -99,6 +99,7 @@ pub fn install(build: impl FnOnce(&mut Context<Store>) -> Store, cx: &mut App) -
         KeyBinding::new(KEYS[2], GoForward, None),
     ]);
     super::tab_keys::install(cx);
+    super::task_keys::install(cx);
     shell
 }
 

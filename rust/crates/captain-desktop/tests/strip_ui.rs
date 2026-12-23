@@ -75,3 +75,18 @@ fn a_failure_stands_beside_undo_until_closed(cx: &mut TestAppContext) {
     wait(cx, 4100);
     assert!(label(&app, cx, "strip-words").is_none());
 }
+
+/// A failure lay on the open card's buttons until it was closed (Mac mini 12/23).
+#[gpui_kit::test]
+fn a_failure_is_beside_the_tray_not_on_it(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    cx.update(|cx| strip::failed("没送出：没连上", cx));
+    app.window(cx, |w, _| {
+        let (said, tray) = (
+            w.find("strip-words").bounds(),
+            w.find("tray-cards").bounds(),
+        );
+        assert!(said.right() <= tray.left(), "{said:?} {tray:?}");
+        assert!(said.left() >= gpui_kit::px(0.));
+    });
+}

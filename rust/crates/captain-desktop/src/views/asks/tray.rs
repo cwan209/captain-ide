@@ -18,7 +18,7 @@ use crate::ui::tone::Tone;
 use crate::{t, tf};
 
 /// Wide enough for a card's buttons on one line. It grows with the text size.
-const WIDTH: f32 = 384.;
+pub const WIDTH: f32 = 384.;
 /// In a narrower window it lies over the page: beside it, the page was a strip a few words wide
 /// (Mac mini 12/22, 900 px).
 pub const NARROW: f32 = 1100.;
@@ -86,7 +86,9 @@ impl Render for Tray {
         let label = tf!("等你处理 · {waiting}", "Needs you · {waiting}");
         let over = window.viewport_size().width < px(NARROW);
         // Said only while it is true: a number typed in a box or a terminal is not an answer.
-        let keys = waiting > 0 && self.focus_handle(cx).is_focused(window);
+        let keys = waiting > 0
+            && self.focus_handle(cx).is_focused(window)
+            && !self.cards.read(cx).writing(cx);
         let head = h_flex()
             .flex_none()
             .h(rems(52. / 16.))

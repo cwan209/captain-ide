@@ -3,7 +3,9 @@
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, IntoElement, SharedString, TestSupportExt as _, div, px};
+use gpui_kit::{
+    AnyElement, App, Entity, IntoElement, SharedString, TestSupportExt as _, div, rems,
+};
 
 use super::costs::{
     RoleRow, Slice, Unused, breakdown, part_kind, part_name, pct, roles, run_contexts, unused,
@@ -17,11 +19,14 @@ use super::page::ReportTab;
 use crate::ui::tone::Tone;
 use crate::{t, tf};
 
+/// Widths at the normal text size; they grow with the text.
 const NAME_W: f32 = 220.0;
 const NUM_W: f32 = 110.0;
 /// The tables' columns and the gaps between them.
 const ROLES_W: f32 = NAME_W + 4.0 * NUM_W + 48.0;
 const UNUSED_W: f32 = 2.0 * NAME_W + 3.0 * NUM_W + 48.0;
+/// As wide, plus its indent.
+const PARTS_W: f32 = UNUSED_W + 24.0;
 
 fn muted(text: impl Into<SharedString>, cx: &App) -> gpui_kit::Div {
     div()
@@ -31,16 +36,20 @@ fn muted(text: impl Into<SharedString>, cx: &App) -> gpui_kit::Div {
 }
 
 fn cell(w: f32, text: impl Into<SharedString>) -> gpui_kit::Div {
-    div().w(px(w)).flex_none().text_sm().child(text.into())
+    div()
+        .w(rems(w / 16.0))
+        .flex_none()
+        .text_sm()
+        .child(text.into())
 }
 
 /// A table of fixed columns: a narrow window scrolls it instead of cutting the last ones off.
-fn sideways(id: &'static str, width: f32, table: AnyElement) -> AnyElement {
+fn sideways(id: impl Into<gpui_kit::ElementId>, width: f32, table: AnyElement) -> AnyElement {
     div()
-        .id(id)
+        .id(id.into())
         .w_full()
         .overflow_x_scroll()
-        .child(div().min_w(px(width)).child(table))
+        .child(div().min_w(rems(width / 16.0)).child(table))
         .into_any_element()
 }
 
@@ -122,7 +131,7 @@ fn unused_table(rows: &[Unused], open: &Open, tab: &Entity<ReportTab>, cx: &App)
                 return unused_row(u, u.name.clone(), cx).into_any_element();
             }
             let key = format!("unused:{}", u.name);
-            let is_open = open.is_open(&key, false);
+            let is_open = open.is_open(&key);
             let (tab, k) = (tab.clone(), key.clone());
             let mark = if is_open { "▾" } else { "▸" };
             let row = unused_row(u, format!("{mark} {}", u.name), cx)
@@ -133,7 +142,7 @@ fn unused_table(rows: &[Unused], open: &Open, tab: &Entity<ReportTab>, cx: &App)
                 )))
                 .cursor_pointer()
                 .hover(|s| s.bg(Tone::Selected.hsla(cx)))
-                .on_click(move |_, _, cx| tab.update(cx, |t, cx| t.toggle(&k, false, cx)));
+                .on_click(move |_, _, cx| tab.update(cx, |t, cx| t.toggle(&k, cx)));
             v_flex()
                 .child(row)
                 .when(is_open, |d| {
@@ -158,7 +167,7 @@ fn run_parts(r: &Report, run_id: &str, cx: &App) -> AnyElement {
     else {
         return div().into_any_element();
     };
-    v_flex()
+    let table = v_flex()
         .pl_6()
         .gap_1()
         .children(c.parts.iter().map(|p| {
@@ -185,7 +194,9 @@ fn run_parts(r: &Report, run_id: &str, cx: &App) -> AnyElement {
                     d.text_color(Tone::Caution.hsla(cx))
                 }))
         }))
-        .into_any_element()
+        .into_any_element();
+    let id = SharedString::from(format!("report-parts-{run_id}"));
+    sideways(id, PARTS_W, table)
 }
 
 fn sessions(r: &Report, open: &Open, tab: &Entity<ReportTab>, cx: &App) -> AnyElement {
@@ -193,7 +204,7 @@ fn sessions(r: &Report, open: &Open, tab: &Entity<ReportTab>, cx: &App) -> AnyEl
         .gap_1()
         .children(run_contexts(r).into_iter().map(|c| {
             let key = format!("ctx:{}", c.run_id);
-            let is_open = open.is_open(&key, false);
+            let is_open = open.is_open(&key);
             let tab = tab.clone();
             let k = key.clone();
             let line = tf!(
@@ -219,7 +230,7 @@ fn sessions(r: &Report, open: &Open, tab: &Entity<ReportTab>, cx: &App) -> AnyEl
                         .text_sm()
                         .cursor_pointer()
                         .hover(|s| s.bg(Tone::Selected.hsla(cx)))
-                        .on_click(move |_, _, cx| tab.update(cx, |t, cx| t.toggle(&k, false, cx)))
+                        .on_click(move |_, _, cx| tab.update(cx, |t, cx| t.toggle(&k, cx)))
                         .child(line),
                 )
                 .when(is_open, |d| d.child(run_parts(r, &c.run_id, cx)))

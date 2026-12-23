@@ -27,6 +27,7 @@ mod start;
 pub mod state;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod view;
+pub mod waits;
 
 #[cfg(test)]
 mod diff_tests;

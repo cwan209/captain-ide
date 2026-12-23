@@ -518,3 +518,30 @@ fn a_card_on_its_tasks_page_does_not_name_it_again(cx: &mut TestAppContext) {
         assert!(w.try_find("ask-a_1-title").is_none());
     });
 }
+
+/// A long command unfolds to its end: its last line was cut off and nothing said so (Mac mini
+/// 12/23).
+#[gpui_kit::test]
+fn a_long_command_unfolds_whole(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    let lines: Vec<String> = (0..24).map(|i| format!("echo {i} \\")).collect();
+    let mut one = data.loose_asks.remove(0);
+    one.body = format!("Bash\n\n{}\n--remove-old-index", lines.join("\n"));
+    data.loose_asks = vec![one];
+    let app = open(cx, data);
+    app.window(cx, |w, cx| w.click("ask-a_1-more", cx));
+    app.window(cx, |w, _| {
+        let details = w.find("ask-a_1-details");
+        assert!(
+            details
+                .label()
+                .unwrap_or_default()
+                .ends_with("--remove-old-index")
+        );
+        assert!(
+            details.bounds().size.height > px(300.),
+            "{:?}",
+            details.bounds()
+        );
+    });
+}

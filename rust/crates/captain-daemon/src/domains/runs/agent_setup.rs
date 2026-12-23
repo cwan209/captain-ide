@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use captain_adapters::{AutoApprove, PermissionMode, RunPolicy};
+use captain_adapters::{AutoApprove, Confine, PermissionMode, RunPolicy};
 use captain_core::RunRole;
 use regex::Regex;
 use serde::Deserialize;
@@ -34,6 +34,24 @@ struct AgentsSection {
     load_user_settings: Option<bool>,
     user_mcp: Option<bool>,
     permission_mode: Option<AgentMode>,
+    worker_limits: Option<WorkerLimits>,
+}
+
+/// `agents.workerLimits`: what holds a worker's commands, and a verifier's
+/// ([`AgentConfig::loosens_verifier`]). Other roles, trial variants and sessions about a finished
+/// task keep their sandbox whatever it says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkerLimits {
+    /// Claude's auto mode, and a sandbox that closes only the person's own settings, their keys and
+    /// Captain's files: auto mode let a worker change `~/.zshrc` without asking (Mac mini 12/23).
+    /// Like `auto`, only with `permissionMode: auto`.
+    #[default]
+    Personal,
+    /// Claude's auto mode alone.
+    Auto,
+    /// Also Captain's sandbox and its list of refused commands, as before 12/23.
+    Sandbox,
 }
 
 /// `agents.permissionMode`: how a run handles a call no rule covers. `auto`: every role, the ones
@@ -66,6 +84,7 @@ pub struct AgentConfig {
     load_user_settings: bool,
     user_mcp: bool,
     mode: AgentMode,
+    worker_limits: WorkerLimits,
     pub errors: Vec<String>,
 }
 
@@ -78,6 +97,7 @@ impl Default for AgentConfig {
             load_user_settings: true,
             user_mcp: true,
             mode: AgentMode::default(),
+            worker_limits: WorkerLimits::default(),
             errors: Vec::new(),
         }
     }
@@ -114,6 +134,7 @@ impl AgentConfig {
                     out.load_user_settings = a.load_user_settings != Some(false);
                     out.user_mcp = a.user_mcp != Some(false);
                     out.mode = a.permission_mode.unwrap_or_default();
+                    out.worker_limits = a.worker_limits.unwrap_or_default();
                 }
                 Err(e) => {
                     out = out.unreadable(format!("config.json: ignoring \"agents\": {e}"));
@@ -133,8 +154,30 @@ impl AgentConfig {
 
     fn unreadable(mut self, error: String) -> Self {
         self.mode = AgentMode::AcceptEdits;
+        self.worker_limits = WorkerLimits::Sandbox;
         self.errors.push(error);
         self
+    }
+
+    /// What is left of the sandbox for a worker with `policy`; `None`: all of it. Without auto mode
+    /// nothing would judge its commands, so it keeps all of it.
+    #[must_use]
+    pub fn worker_confine(&self, policy: &RunPolicy) -> Option<Confine> {
+        if policy.permission_mode != Some(PermissionMode::Auto) {
+            return None;
+        }
+        match self.worker_limits {
+            WorkerLimits::Personal => Some(Confine::Personal),
+            WorkerLimits::Auto => Some(Confine::Nothing),
+            WorkerLimits::Sandbox => None,
+        }
+    }
+
+    /// Whether a verifier with `policy` gets the `personal` sandbox. For `auto` too: it never needs
+    /// the person's own files or terminals, so it is never left without any.
+    #[must_use]
+    pub fn loosens_verifier(&self, policy: &RunPolicy) -> bool {
+        self.worker_confine(policy).is_some()
     }
 
     fn checked(&mut self, m: McpSection) -> Option<McpSection> {
@@ -556,5 +599,39 @@ mod tests {
         assert_eq!(p.claude_ai_connectors, Some(false));
         assert_eq!(p.allowed_tools.unwrap(), ["Bash"]);
         assert_eq!(p.gate_user_mcp, None);
+    }
+
+    #[test]
+    fn workers_keep_the_whole_sandbox_only_when_asked_or_without_auto_mode() {
+        let home = tempfile::tempdir().unwrap();
+        let confine = |config: Option<&str>| {
+            if let Some(c) = config {
+                std::fs::write(home.path().join("config.json"), c).unwrap();
+            }
+            let cfg = AgentConfig::load(home.path());
+            let p = RunPolicy::default();
+            cfg.worker_confine(&apply(
+                p,
+                &cfg,
+                home.path(),
+                RunRole::Worker,
+                "T",
+                None,
+                false,
+            ))
+        };
+        assert_eq!(confine(None), Some(Confine::Personal));
+        assert_eq!(
+            confine(Some(r#"{"agents":{"workerLimits":"auto"}}"#)),
+            Some(Confine::Nothing)
+        );
+        for kept in [
+            r#"{"agents":{"workerLimits":"sandbox"}}"#,
+            r#"{"agents":{"permissionMode":"acceptEdits"}}"#,
+            r#"{"agents":{"workerLimits":"none"}}"#,
+            r#"{"agents":{"workerLimits":"auto"},}"#,
+        ] {
+            assert_eq!(confine(Some(kept)), None, "{kept}");
+        }
     }
 }

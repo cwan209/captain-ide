@@ -1,0 +1,142 @@
+//! `agents.workerLimits: auto` (Rust only, so no golden covers it): a worker runs without a sandbox
+//! and Captain's own secrets still stay closed to its file tools.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use captain_adapters::{Adapter, ClaudeCode, Confine, LaunchPlan, SpawnSpec};
+use serde_json::{Value, json};
+
+fn worker_spec() -> SpawnSpec {
+    let g: Value = serde_json::from_str(include_str!("golden/claude-code.json")).unwrap();
+    let all = g["specs"].as_object().unwrap();
+    let sandboxed = all
+        .values()
+        .find(|s| s["role"] == "worker" && s["sandbox"].is_object())
+        .expect("a sandboxed worker");
+    serde_json::from_value(sandboxed.clone()).unwrap()
+}
+
+fn settings(plan: &LaunchPlan) -> Value {
+    let file = plan
+        .setup_files
+        .iter()
+        .find(|f| f.path.ends_with("claude-settings.json"))
+        .unwrap();
+    serde_json::from_str(&file.content).unwrap()
+}
+
+fn bash_hooks(settings: &Value) -> usize {
+    settings["hooks"]["PreToolUse"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|h| h["matcher"] == "Bash")
+        .count()
+}
+
+#[test]
+fn a_free_worker_has_no_sandbox_and_no_way_to_captains_secrets() {
+    let mut spec = worker_spec();
+    if let Some(s) = spec.sandbox.as_mut() {
+        s.ssh_agent_socket = Some("/tmp/agent.sock".into());
+    }
+    let limited = settings(&ClaudeCode::new().plan(&spec).unwrap());
+    assert_eq!(limited["sandbox"]["enabled"], true);
+    assert_eq!(bash_hooks(&limited), 1);
+
+    spec.policy.confine = Some(Confine::Nothing);
+    let plan = ClaudeCode::new().plan(&spec).unwrap();
+    let free = settings(&plan);
+    assert_eq!(free["sandbox"], json!({ "enabled": false }));
+    // The hook that turns a request to leave the sandbox into a card has nothing left to do.
+    assert_eq!(bash_hooks(&free), 0);
+    assert_eq!(free["permissions"]["deny"], limited["permissions"]["deny"]);
+    // The person may take longer than the two minutes Claude's own dialog waits.
+    assert_eq!(free["permissions"]["denyInsteadOfPrompting"], true);
+    assert!(
+        limited["permissions"]
+            .get("denyInsteadOfPrompting")
+            .is_none()
+    );
+    let home = &spec.sandbox.as_ref().unwrap().captain_home;
+    let home = home.trim_end_matches('/');
+    let deny = free["permissions"]["deny"].as_array().unwrap();
+    assert!(deny.contains(&json!(format!("Read(/{home}/user.key)"))));
+    let keep_out = free["hooks"]["PreToolUse"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|h| {
+            h["hooks"][0]["command"]
+                .as_str()
+                .unwrap()
+                .contains("--keep-out")
+        });
+    assert!(keep_out);
+    // A question Claude asks itself still reaches the person.
+    assert!(free["hooks"]["PermissionRequest"].is_array());
+    assert_eq!(
+        plan.env.get("SSH_AUTH_SOCK").map(String::as_str),
+        Some("/tmp/agent.sock")
+    );
+}
+
+#[test]
+fn only_personal_files_are_closed_to_a_worker_with_a_loose_sandbox() {
+    let dir = std::env::temp_dir().join(format!("captain-no-sandbox-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join(".docker")).unwrap();
+    let user = dir.display().to_string();
+    let mut spec = worker_spec();
+    spec.policy.confine = Some(Confine::Personal);
+    spec.sandbox.as_mut().unwrap().user_home.clone_from(&user);
+    let s = settings(&ClaudeCode::new().plan(&spec).unwrap());
+    std::fs::remove_dir_all(&dir).unwrap();
+    let sb = &s["sandbox"];
+    assert_eq!(sb["enabled"], true);
+    assert_eq!(sb["enableWeakerNetworkIsolation"], true);
+    assert_eq!(sb["filesystem"]["allowWrite"], json!(["/"]));
+    assert_eq!(sb["network"]["allowedDomains"], json!(["*"]));
+    let has = |list: &Value, f: &str| {
+        let path = json!(format!("{user}/{f}"));
+        list.as_array().unwrap().contains(&path)
+    };
+    let closed = &sb["filesystem"]["denyWrite"];
+    for f in [".zshrc", ".ssh", ".claude", ".npmrc", ".docker/config.json"] {
+        assert!(has(closed, f), "{f}");
+    }
+    // Its folder does not exist, and would be closed whole.
+    assert!(!has(closed, ".cargo/credentials.toml"));
+    for f in [".ssh", ".aws"] {
+        assert!(has(&sb["filesystem"]["denyRead"], f), "{f}");
+    }
+    let deny = s["permissions"]["deny"].as_array().unwrap();
+    assert!(deny.contains(&json!(format!("Read(/{user}/.ssh/id_*)"))));
+    // The sandbox does not hold the file tools. Not a rule: no yes could lift it for Bash.
+    assert!(!deny.contains(&json!(format!("Edit(/{user}/.zshrc)"))));
+    let hooks = s["hooks"]["PreToolUse"].as_array().unwrap();
+    assert!(hooks.iter().any(|h| {
+        let c = h["hooks"][0]["command"].as_str().unwrap();
+        c.contains("--keep-out") && c.contains(&format!("'{user}/.zshrc'"))
+    }));
+    assert_eq!(s["permissions"]["denyInsteadOfPrompting"], true);
+    // A step that must touch them asks the person.
+    assert_eq!(bash_hooks(&s), 1);
+}
+
+#[test]
+fn a_verifier_in_the_loose_sandbox_reaches_no_terminal_and_cannot_leave_it() {
+    let mut spec = worker_spec();
+    spec.policy.confine = Some(Confine::Personal);
+    let worker = settings(&ClaudeCode::new().plan(&spec).unwrap());
+    spec.policy.sandbox_escape = Some(false);
+    let verifier = settings(&ClaudeCode::new().plan(&spec).unwrap());
+    let ttys = json!("/dev/ttys*");
+    for list in ["denyRead", "denyWrite"] {
+        let closed = |s: &Value| {
+            let list = s["sandbox"]["filesystem"][list].as_array().unwrap();
+            list.contains(&ttys)
+        };
+        assert!(closed(&verifier) && !closed(&worker), "{list}");
+    }
+    assert_eq!(verifier["sandbox"]["allowUnsandboxedCommands"], false);
+    assert_eq!(worker["sandbox"]["allowUnsandboxedCommands"], true);
+}

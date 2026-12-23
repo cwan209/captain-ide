@@ -326,6 +326,7 @@ impl Render for Cards {
             .track_scroll(&self.in_view.column)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
+            .on_scroll(cx.listener(|this, _, _, _| this.let_go()))
             .gap_2()
             .children(elements)
             .when(empty, |l| {
