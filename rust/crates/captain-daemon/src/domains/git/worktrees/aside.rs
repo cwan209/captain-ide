@@ -141,7 +141,7 @@ fn lies_at<'a>(cwd: &Path, file: &'a str) -> Option<&'a str> {
     std::fs::symlink_metadata(cwd.join(file)).ok().map(|_| file)
 }
 
-fn copy(from: &Path, to: &Path) -> io::Result<()> {
+pub(super) fn copy(from: &Path, to: &Path) -> io::Result<()> {
     if let Some(up) = to.parent() {
         std::fs::create_dir_all(up)?;
     }
