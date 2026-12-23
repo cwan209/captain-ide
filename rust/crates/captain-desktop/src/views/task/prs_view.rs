@@ -142,7 +142,7 @@ impl PrStrip {
         .detach();
     }
 
-    /// Looks at GitHub for the PRs nobody has read: with the sources that read the person's own PRs,
+    /// Looks at GitHub for the PRs nobody has read: with the sources that may read them,
     /// then, for one they say nothing about, by following it ([`pr_track`]). Once per PR for each
     /// time the page opens; 刷新状态 does it again.
     fn look(&mut self, cx: &mut Context<Self>) {
@@ -173,7 +173,7 @@ impl PrStrip {
     async fn read_github(this: &WeakEntity<Self>, cx: &mut AsyncApp) -> Result<(), String> {
         let list = Self::ask(this, Call::new("source.list", json!({}), ""), cx).await?;
         let mut failed = Ok(());
-        for source in pr_track::mine(&list) {
+        for source in pr_track::readers(&list) {
             if let Err(e) = Self::ask(this, pr_track::poll_call(&source), cx).await {
                 failed = Err(e);
             }
