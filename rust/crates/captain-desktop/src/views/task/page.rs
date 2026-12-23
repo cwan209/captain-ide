@@ -10,7 +10,7 @@
 use std::rc::Rc;
 use std::time::Instant;
 
-use captain_client::{CallOptions, Env};
+use captain_client::Env;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
@@ -22,8 +22,7 @@ use gpui_kit::{
 use super::detail::detail;
 use super::detail_view::DetailPanel;
 use super::empty;
-use super::links::{Artifact, WikiPage, fetches, groups, parse};
-use super::links_view::{LinkEvent, LinksPanel};
+use super::links_view::LinksPanel;
 use super::menu::calls::Call;
 use super::prs_view::PrStrip;
 use super::replay;
@@ -41,7 +40,6 @@ use crate::term::input_box::{OnSend, TermInput};
 use crate::term::pane::{Connect, TermPane};
 use crate::term::source::Source;
 use crate::term::splits::TermSplits;
-use crate::ui::open_path;
 use crate::ui::tone::Tone;
 use crate::views::asks::view::Cards;
 use crate::views::code::view::CodeView;

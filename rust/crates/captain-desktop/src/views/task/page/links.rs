@@ -1,9 +1,9 @@
 //! The links panel of the task page: fetched, opened and changed.
 
 use captain_client::CallOptions;
-use gpui_kit::{Context, Entity, Focusable as _, TestSupportExt as _};
+use gpui_kit::{Context, Entity};
 
-use super::{TaskPage, notice, page, shipped};
+use super::{TaskPage, shipped};
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::ui::open_path;
@@ -84,14 +84,14 @@ impl TaskPage {
         }
     }
 
-    /// The task's code in the person's editor (`super::editor`), at the file the code tab shows:
+    /// The task's code in the person's editor (`task::editor`), at the file the code tab shows:
     /// the editor gets the folder too, so one button does both. The notice says which editor.
     pub(super) fn open_in_editor(&mut self, cx: &mut Context<Self>) {
         let shown = (self.tab == TaskTab::Code)
             .then(|| self.tabs.code.as_ref()?.read(cx).editor_target(cx))
             .flatten();
         let (file, line) = shown.map_or((None, None), |(f, l)| (Some(f), l));
-        let task = super::editor::open(&self.store, &self.selected(cx), file, line, cx);
+        let task = super::super::editor::open(&self.store, &self.selected(cx), file, line, cx);
         cx.spawn(async move |this, cx| {
             let (text, tone) = task.await;
             let _ = this.update(cx, |this, cx| {
