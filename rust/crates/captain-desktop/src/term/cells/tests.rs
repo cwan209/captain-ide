@@ -20,6 +20,12 @@ fn same_style_cells_join_into_one_run() {
 }
 
 #[test]
+fn a_tab_is_drawn_as_the_cells_it_skipped() {
+    let f = frame(&screen(10, 1, "a\tb"), &Palette::default(), false);
+    assert_eq!(texts(&f, 0), vec![(0, 10, "a       b ".to_owned())]);
+}
+
+#[test]
 fn wide_glyphs_stand_alone_and_cover_two_cells() {
     let f = frame(&screen(8, 1, "a中b😀"), &Palette::default(), false);
     assert_eq!(

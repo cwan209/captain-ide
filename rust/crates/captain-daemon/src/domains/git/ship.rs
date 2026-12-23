@@ -449,7 +449,7 @@ impl ShipTrees {
     }
 
     fn ask_offering(&self, task: &Task, text: &str, options: &[&str]) -> Result<(), CaptainError> {
-        self.card(task, text, options, None)
+        self.card(task, text, options, AskReason::WorkNotDelivered)
     }
 
     fn card(
@@ -457,10 +457,10 @@ impl ShipTrees {
         task: &Task,
         text: &str,
         options: &[&str],
-        reason: Option<AskReason>,
+        reason: AskReason,
     ) -> Result<(), CaptainError> {
         let p = CreateAskParams {
-            reason,
+            reason: Some(reason),
             options: options.iter().map(|&o| o.to_owned()).collect(),
             kind: Some(AskKind::Event),
             route_to: Some("user".into()),

@@ -1,4 +1,4 @@
-//! Selecting text in the terminal pane with the mouse: words, lines, and out of the pane.
+//! Selecting text in the terminal pane with the mouse (words, lines, and out of the pane), and frames.
 #![cfg(any(target_os = "macos", captain_desktop_linux))]
 // Helpers outside #[test] fns are not test code to clippy; this whole file is.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -128,4 +128,17 @@ fn a_selection_goes_on_above_the_pane_and_scrolls_it(cx: &mut TestAppContext) {
         .advance_clock(std::time::Duration::from_millis(500));
     cx.run_until_parked();
     assert_eq!(offset(cx), ended);
+}
+
+#[gpui_kit::test]
+fn a_frame_its_program_never_ends_shows_after_a_moment(cx: &mut TestAppContext) {
+    let (_win, pane) = open(cx, "before\n\x1b[?2026hkilled");
+    let row = |cx: &mut TestAppContext| {
+        cx.update(|cx| pane.read(cx).shared.borrow().screen.probe().lines[1].clone())
+    };
+    assert_eq!(row(cx), "", "a frame is not shown half drawn");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+    assert_eq!(row(cx), "killed");
 }

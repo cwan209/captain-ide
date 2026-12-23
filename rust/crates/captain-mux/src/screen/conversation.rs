@@ -98,7 +98,10 @@ impl Screen {
                 sgr(out, s);
                 style = Some(s);
             }
-            let ch = if c.c == '\0' || c.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER) {
+            // A tab stays in its cell for copying; the cells it skipped follow as blanks.
+            let ch = if matches!(c.c, '\0' | '\t')
+                || c.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER)
+            {
                 ' '
             } else {
                 c.c

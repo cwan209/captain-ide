@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 use super::session::{Control, Session, TabInfo};
 use super::{
     Acted, AllowParams, Browser, ConsoleParams, FrameParams, GotoParams, InputParams, OpenParams,
-    RefParams, ShotParams, TabParams, TaskOpt, TaskReq, TypeParams, err, guards, host_ask,
-    is_agent, tab_out, taken_over,
+    PressParams, RefParams, ResizeParams, ShotParams, TabParams, TaskOpt, TaskReq, TypeParams, err,
+    guards, host_ask, is_agent, tab_out, taken_over,
 };
 use crate::domain::Call;
 
@@ -168,6 +168,22 @@ impl Browser {
             .await?;
         let at = s.where_is(&p.tab).await?;
         Ok(self.acted(call, &s, &p.tab, "type", at))
+    }
+
+    pub(super) async fn press(&self, p: PressParams, call: &Call) -> Result<Value, CaptainError> {
+        let s = self.tab_session(call, &p.tab).await?;
+        self.agent_may_act(call, &s, &p.tab).await?;
+        s.press(&p.tab, &p.key, p.shift.unwrap_or(false)).await?;
+        let at = s.where_is(&p.tab).await?;
+        Ok(self.acted(call, &s, &p.tab, "press", at))
+    }
+
+    pub(super) async fn resize(&self, p: ResizeParams, call: &Call) -> Result<Value, CaptainError> {
+        let s = self.tab_session(call, &p.tab).await?;
+        self.agent_may_act(call, &s, &p.tab).await?;
+        s.resize(&p.tab, p.width, p.height).await?;
+        let at = s.where_is(&p.tab).await?;
+        Ok(self.acted(call, &s, &p.tab, "resize", at))
     }
 
     pub(super) async fn goto(&self, p: GotoParams, call: &Call) -> Result<Value, CaptainError> {

@@ -83,6 +83,9 @@ impl Worktrees {
             bases.push(format!("refs/heads/{}", pw.branch));
         }
         for w in recs {
+            if self.has_ignored(&w.task_id) {
+                out.ignored.push(w.task_id.clone());
+            }
             if w.removed_at.is_none() && exists(Path::new(&w.path)) {
                 let mut files = self.dirty_files(Path::new(&w.path)).await?;
                 let subs = self

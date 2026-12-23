@@ -69,6 +69,8 @@ fn clip(s: &str) -> String {
 
 fn props(node: &Value) -> Vec<String> {
     let mut out = Vec::new();
+    // The page itself has the focus when nothing on it does.
+    let page = node.pointer("/role/value").and_then(Value::as_str) == Some("RootWebArea");
     for p in node
         .get("properties")
         .and_then(Value::as_array)
@@ -84,10 +86,13 @@ fn props(node: &Value) -> Vec<String> {
                 out.push(format!("{name}={s}"));
             }
             (
-                "checked" | "pressed" | "selected" | "expanded" | "disabled" | "required",
+                "checked" | "pressed" | "selected" | "expanded" | "disabled" | "required"
+                | "focused",
                 Some(Value::Bool(true)),
             ) => {
-                out.push(name.to_owned());
+                if !(page && name == "focused") {
+                    out.push(name.to_owned());
+                }
             }
             ("level", Some(Value::Number(n))) => out.push(format!("level={n}")),
             _ => {}

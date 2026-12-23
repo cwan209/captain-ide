@@ -96,6 +96,13 @@ impl Worktrees {
         }
     }
 
+    /// When HEAD was committed, in ms since the epoch.
+    pub async fn committed_at(&self, path: &Path) -> Option<i64> {
+        let r = self.raw(path, &["log", "-1", "--format=%ct"]).await;
+        let secs: i64 = r.stdout.trim().parse().ok()?;
+        Some(secs * 1000)
+    }
+
     /// HEAD and `git status --porcelain` (ignored files left out). Each dirty file also carries its
     /// content hash: a file already modified stays ` M` whatever is appended to it, so status alone
     /// missed a verifier's edit to it (#177). An error when git could not look: compared, that
