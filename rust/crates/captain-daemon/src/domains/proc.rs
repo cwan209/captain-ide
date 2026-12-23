@@ -83,10 +83,13 @@ pub fn cannot_start(program: &str, cwd: &Path, e: &std::io::Error) -> CaptainErr
     CaptainError::new(ErrorCode::Internal, missing).with_hint(hint)
 }
 
-/// The daemon's own environment, as the base a caller filters.
+/// The daemon's own environment, as the base a caller filters. A variable that is not UTF-8 (an old
+/// shell prompt) is left out: it kept the daemon from starting at all (exploratory I61, 12/23).
 #[must_use]
 pub fn host_env() -> BTreeMap<String, String> {
-    std::env::vars().collect()
+    std::env::vars_os()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .collect()
 }
 
 pub async fn run(spec: Spec<'_>) -> Output {

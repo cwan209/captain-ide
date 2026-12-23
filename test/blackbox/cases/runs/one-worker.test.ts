@@ -5,6 +5,7 @@ import type { Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 import { checkInvariants } from '../../invariants.ts';
+import { node, setIntent, until } from '../m3/live-tree.ts';
 
 afterEach(closeAllWorlds);
 
@@ -75,5 +76,19 @@ describe.skipIf(!realDaemonAvailable())('one worker per task', { timeout: 90_000
       w.capArgv(['run', 'start', one, '--role', 'leader', '--json']),
     ]);
     expect(results.map((r) => r.code)).toEqual([0, 0, 0]);
+  });
+
+  // Exploratory test 12/23: the task stayed at verify, so handing it over changed nothing and nobody
+  // checked it.
+  test('a worker started on a task waiting for its check is checked when done', async () => {
+    const w = await world({
+      agents: { worker: 'complete-task', verifier: 'verify-pass' },
+      env: { CAPTAIN_AUTO_VERIFY: '1' },
+    });
+    const id = await newTask(w, 'Again');
+    await setIntent(w, id, 'verify');
+    expect((await start(w, id)).code).toBe(0);
+    await until('the task to be done', async () => (await node(w, id)).intent === 'done', 60_000);
+    expect((await checkInvariants(w)).violations).toEqual([]);
   });
 });

@@ -91,6 +91,21 @@ pub fn twice(flag: &Flag, prev: &Value, value: Value) -> Result<Value, CaptainEr
         .with_hint(format!("give --{} once", flag.name)))
 }
 
+/// `--brief -` made a task whose whole brief was a dash, and dropped what was piped in (I62, 12/23).
+pub fn dash_is_no_text(flag: &Flag, spec: &CommandSpec, v: &Value) -> Result<(), CaptainError> {
+    if flag.file || v.as_str() != Some("-") {
+        return Ok(());
+    }
+    let twin = spec
+        .flags
+        .iter()
+        .find(|f| f.file && f.target == flag.target);
+    twin.map_or(Ok(()), |f| {
+        Err(usage(format!("--{} is the text itself, not -", flag.name))
+            .with_hint(format!("to read it from stdin: --{} -", f.name)))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::{Error, Result};

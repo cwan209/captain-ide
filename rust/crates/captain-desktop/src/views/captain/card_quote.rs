@@ -53,7 +53,7 @@ mod tests {
         // gone.
         let start = "> Needs-you card of task t_ad09c300: Captain could not start \"换价格牌\": \"换价格牌\" (t_01a2) has no repository to run in: /w/bakery does not exist. Fix: capi task set t_01a2 --repo <directory under the workspace> --expect-version 1, or --no-repo when the work is not code in a repository (`ca…";
         let ci = "> Needs-you card of task t_9c4af06d: Task t_9c4af06d \"页脚\" passed verification. Its PR needs you: PR acme/app#27: CI failed on 1a2b3c4. An agent already tried to fix it 2 times. Reopen the task and say what to do, or fix the PR yourself.…";
-        let comment = "> Needs-you card: PR acme/app#23: new comment by @leo…";
+        let comment = "> Needs-you card: PR acme/app#23: new comment by @leo https://github.com/acme/app/pull/23";
         assert_eq!(
             in_words(start),
             "> 启动不了「换价格牌」· 原因：找不到文件夹 /w/bakery，可能被移走或删掉了，放回原处就能继续。"

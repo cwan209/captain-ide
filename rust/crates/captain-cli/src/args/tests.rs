@@ -41,6 +41,14 @@ fn a_stray_word_names_the_option_it_belongs_to() {
 }
 
 #[test]
+fn a_dash_is_read_only_where_a_file_is_meant() {
+    let e = parse("task new T --brief -").unwrap_err();
+    assert!(e.body.hint.unwrap().contains("--brief-file -"));
+    assert!(parse("task new T --brief-file -").is_ok());
+    assert!(parse("task new -").is_ok());
+}
+
+#[test]
 fn a_param_given_twice_differently_is_refused() {
     let e = parse("comment add t_root --task-id t_child --field node --body hi").unwrap_err();
     assert!(e.to_string().contains("given twice"), "{e}");
