@@ -161,8 +161,8 @@ fn a_refused_model_offers_the_models_as_buttons() {
     );
     a.options = vec!["sonnet".into(), "opus".into()];
     let c = card(&crate::store::model::Data::default(), &a);
-    let keys: String = c.buttons.iter().map(|b| b.key).collect();
-    assert_eq!(keys, "12ax");
+    let labels: Vec<&str> = c.buttons.iter().map(|b| b.label.as_str()).collect();
+    assert_eq!(labels, ["sonnet", "opus", "自己写…", "不处理"]);
     let Act::Call(s) = &c.buttons[0].act else {
         panic!("{:?}", c.buttons[0])
     };

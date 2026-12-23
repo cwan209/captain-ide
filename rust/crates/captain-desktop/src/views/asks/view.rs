@@ -175,13 +175,16 @@ impl Cards {
     /// task waiting for permission showed only Claude's own dialog, with no button of ours).
     pub fn section(this: &Entity<Self>, cx: &App) -> Option<AnyElement> {
         let me = this.read(cx);
+        let asks = |c: &Card| c.asked.is_some();
+        let tall = !me.unfolded.is_empty() || me.cards(cx).iter().any(asks);
         me.shows(cx).then(|| {
             div()
                 .id("task-asks")
                 .test_support()
                 .flex_none()
-                // The terminal under it stays readable when a card is long.
-                .max_h(relative(if me.unfolded.is_empty() { 0.45 } else { 0.6 }))
+                // The terminal under it stays readable when a card is long; a question's answers
+                // and its box are in sight.
+                .max_h(relative(if tall { 0.6 } else { 0.45 }))
                 .overflow_y_scroll()
                 .track_scroll(me.scroll())
                 .p_2()
@@ -190,8 +193,7 @@ impl Cards {
         })
     }
 
-    /// Runs what button `b` of card `c` does. What answers the card waits for 撤销 first; what only
-    /// opens something happens at once.
+    /// Runs what button `b` of card `c` does. What answers the card goes out at once.
     pub(super) fn act(
         &mut self,
         c: &Card,
@@ -206,7 +208,7 @@ impl Cards {
         match &b.act {
             Act::Call(send) => {
                 self.leave(c, cx);
-                held::answer(c, &b.label, send.clone(), None, cx);
+                held::answer(c, send.clone(), None, cx);
             }
             Act::Text(kind) => {
                 self.open_box(c, *kind, window, cx);
@@ -417,14 +419,10 @@ impl Cards {
         let Some(send) = card::submit(self.store.read(cx).data(), id, kind, &text) else {
             return;
         };
-        let said = match kind {
-            TextKind::Deny => t!("拒绝", "Deny").to_owned(),
-            TextKind::Answer => text.clone(),
-        };
         self.leave(&card, cx);
-        // The words stay kept until they went through: 撤销 opens the box with them.
+        // The words stay kept until they went through: a failure opens the box with them.
         self.boxes.retain(|t| t.ask_id != id);
-        held::answer(&card, &said, send, Some(kind), cx);
+        held::answer(&card, send, Some(kind), cx);
         window.focus(&self.focus, cx);
         cx.notify();
     }

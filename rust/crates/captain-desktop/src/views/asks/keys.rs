@@ -42,8 +42,7 @@ mod tests {
     use crate::views::asks::card::{Act, Button, Kind, TextKind};
 
     fn card(id: &str) -> Card {
-        let b = |key, act| Button {
-            key,
+        let b = |act| Button {
             label: "x".into(),
             act,
         };
@@ -55,15 +54,13 @@ mod tests {
             title: String::new(),
             path: vec![],
             version: None,
+            asked: None,
             body: vec![],
             checks: vec![],
             command: String::new(),
             outside: false,
             details: String::new(),
-            buttons: vec![
-                b('y', Act::Text(TextKind::Answer)),
-                b('n', Act::OpenTask("t".into())),
-            ],
+            buttons: vec![b(Act::Text(TextKind::Answer)), b(Act::OpenTask("t".into()))],
         }
     }
 
