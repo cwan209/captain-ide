@@ -94,7 +94,8 @@ impl PrStrip {
             return;
         }
         let data = self.store.read(cx).data();
-        let news = ["artifact", "source", "subscription", "ask", "run"]
+        // A new PR comes with a subscription; "task" is a note about one, or a subtask's title.
+        let news = ["source", "subscription", "ask", "run", "task"]
             .into_iter()
             .map(|kind| data.news(kind))
             .sum();
