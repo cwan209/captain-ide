@@ -10,6 +10,7 @@ pub mod ask_reason;
 pub mod error;
 pub mod frame;
 pub mod id;
+pub mod network_env;
 pub mod reads;
 pub mod terminal;
 pub mod version;

@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use captain_protocol::network_env::NETWORK_ENV;
+
 use super::Env;
 
 pub const LAUNCHD_LABEL: &str = "dev.captain.daemon";
@@ -198,14 +200,19 @@ const KEPT_PLIST_KEYS: [&str; 6] = [
 #[must_use]
 pub fn plist_extra_env(env: &Env, before: &str) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
-    for key in PLIST_ENV_KEYS {
+    for key in PLIST_ENV_KEYS.into_iter().chain(NETWORK_ENV) {
         if let Some(v) = env.get(key).filter(|v| !v.is_empty())
             && !(key == "CAPTAIN_BUILD_HASH" && v == "dev")
         {
             out.insert(key.to_owned(), v.to_owned());
         }
     }
-    for key in KEPT_PLIST_KEYS {
+    // All of them or none: half of an old proxy setting beside a new one helps nobody.
+    let network = NETWORK_ENV
+        .into_iter()
+        .filter(|_| !NETWORK_ENV.iter().any(|k| out.contains_key(*k)))
+        .collect::<Vec<_>>();
+    for key in KEPT_PLIST_KEYS.into_iter().chain(network) {
         if !out.contains_key(key)
             && let Some(old) = plist_env_value(before, key)
         {
@@ -213,6 +220,20 @@ pub fn plist_extra_env(env: &Env, before: &str) -> BTreeMap<String, String> {
         }
     }
     out
+}
+
+/// Only for this user: a proxy's address may hold a password.
+pub fn write_plist(path: &Path, content: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    f.write_all(content.as_bytes())
 }
 
 /// One `EnvironmentVariables` value from a plist we wrote.
@@ -451,6 +472,31 @@ mod tests {
                 ("CAPTAIN_WORKSPACE".into(), "/ws".into()),
                 ("CLAUDE_CONFIG_DIR".into(), "/u/.claude-work".into()),
             ])
+        );
+    }
+
+    #[test]
+    fn a_proxy_of_the_installing_shell_is_kept_until_another_replaces_it() {
+        let plist = |extra_env| {
+            build_plist(&PlistInput {
+                label: "l".into(),
+                program: vec!["/capi".into()],
+                home: "/h".into(),
+                logs_dir: "/h/logs".into(),
+                path: "/bin".into(),
+                extra_env,
+            })
+        };
+        let first = Env::from_pairs([("HTTPS_PROXY", "http://p:1"), ("NO_PROXY", ".corp")]);
+        let set = plist_extra_env(&first, "");
+        assert_eq!(set["HTTPS_PROXY"], "http://p:1");
+        let upgraded = plist_extra_env(&Env::from_pairs([("HOME", "/u")]), &plist(set.clone()));
+        assert_eq!(upgraded, set);
+        let moved = Env::from_pairs([("https_proxy", "http://q:2")]);
+        let now = plist_extra_env(&moved, &plist(set));
+        assert_eq!(
+            now,
+            BTreeMap::from([("https_proxy".into(), "http://q:2".into())])
         );
     }
 }
