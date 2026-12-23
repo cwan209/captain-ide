@@ -1,0 +1,14 @@
+# commit-task that commits once more in the same turn, after it has handed over.
+- sh: |
+    set -e
+    J="node $FAKE_AGENT_DIR/jget.ts"
+    TASK=$(capi whoami --json | $J data.taskId)
+    commit() { git add -A; git -c user.name=fake -c user.email=fake@example.com commit -q -m "$1"; }
+    echo "$TASK" > "$TASK.txt"
+    commit "work on $TASK"
+    VERSION=$(capi task get "$TASK" --json | $J data.task.version)
+    capi task set "$TASK" --intent verify --expect-version "$VERSION" --json
+    sleep 4
+    echo "one more" > "$TASK-after.txt"
+    commit "one more thing"
+- stop: 'Committed, handed over and committed again.'
