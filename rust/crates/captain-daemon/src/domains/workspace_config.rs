@@ -1,5 +1,5 @@
 //! The sections of `~/.captain/config.json` (§15) the task domains read: `verify`, `git` and
-//! `replyStyle`, and `terminal` for the runs domain. Read at each use, so a changed file applies without a restart. Each section is
+//! `replyStyle`, `terminal` for the runs domain, and `notifications`. Read at each use, so a changed file applies without a restart. Each section is
 //! parsed on its own and a bad one is dropped alone (TS `loadAgentConfig`): a typo in one must not
 //! switch off the others.
 
@@ -59,6 +59,13 @@ pub struct TerminalConfig {
     pub keyframe_every_min: Option<f64>,
 }
 
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NotificationsConfig {
+    /// A system notification for a card that comes while the app is closed.
+    pub when_closed: Option<bool>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct TaskConfig {
     pub verify: VerifyConfig,
@@ -66,6 +73,7 @@ pub struct TaskConfig {
     pub reply_style: Option<ReplyStyleConfig>,
     pub terminal: TerminalConfig,
     pub setup: SetupConfig,
+    pub notifications: NotificationsConfig,
     /// One line per problem, for the daemon log.
     pub errors: Vec<String>,
     /// The file as a whole says nothing: it is not JSON, or cannot be read.
@@ -138,6 +146,7 @@ pub fn load(home: &Path) -> TaskConfig {
     out.verify = section(&obj, "verify", &mut errors).unwrap_or_default();
     out.git = section(&obj, "git", &mut errors).unwrap_or_default();
     out.setup = section(&obj, "setup", &mut errors).unwrap_or_default();
+    out.notifications = section(&obj, "notifications", &mut errors).unwrap_or_default();
     out.reply_style = section(&obj, "replyStyle", &mut errors);
     out.terminal = section(&obj, "terminal", &mut errors).unwrap_or_default();
     // TS bounds it to 0..=1440 minutes and drops the section otherwise.

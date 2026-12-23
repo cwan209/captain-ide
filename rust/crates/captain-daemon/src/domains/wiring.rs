@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use super::absent::AbsentNotices;
 use super::asks::Asks;
 use super::code::Code;
 use super::code_comments::CodeComments;
@@ -56,6 +57,7 @@ pub struct TaskDomains {
     pub report: Arc<Report>,
     pub wiki: Arc<Wiki>,
     pub new_repos: Arc<NewRepos>,
+    pub absent: Arc<AbsentNotices>,
 }
 
 impl TaskDomains {
@@ -132,7 +134,6 @@ impl TaskDomains {
             TypedInputNotes::new(Arc::clone(rt), Arc::clone(store), Arc::clone(&verify));
         let report = Report::new(Arc::clone(rt), Arc::clone(store));
         connect(&verify, &trials, &trial_picks, &report);
-        let wiki = Wiki::new(Arc::clone(store));
         let new_repos = NewRepos::new(Arc::clone(rt), Arc::clone(store), Arc::clone(&worktrees));
         Self {
             worktrees,
@@ -158,8 +159,9 @@ impl TaskDomains {
             trials,
             typed_input,
             report,
-            wiki,
+            wiki: Wiki::new(Arc::clone(store)),
             new_repos,
+            absent: AbsentNotices::new(Arc::clone(rt), Arc::clone(store)),
         }
     }
 
@@ -191,6 +193,7 @@ impl TaskDomains {
             Arc::clone(&self.report) as Arc<dyn Domain>,
             Arc::clone(&self.wiki) as Arc<dyn Domain>,
             Arc::clone(&self.new_repos) as Arc<dyn Domain>,
+            Arc::clone(&self.absent) as Arc<dyn Domain>,
         ]
     }
 }

@@ -276,6 +276,37 @@ async fn status_whoami_and_errors() {
     d.stop().await;
 }
 
+/// The daemon notifies the person itself only while no app of theirs is connected.
+#[tokio::test]
+async fn an_app_counts_as_open_as_long_as_it_is_connected() {
+    let d = start(|_, _| {}).await;
+    let _cli = Client::user(&d.socket, &d.home).await;
+    let key = std::fs::read_to_string(d.home.join("user.key")).unwrap();
+    let mut hello = json!({
+        "t": "hello", "protocol": PROTOCOL_VERSION, "buildHash": "test",
+        "client": { "kind": "desktop", "version": "0" }, "mode": "control",
+    });
+    let mut stranger = Client::connect(&d.socket).await;
+    stranger.send(&hello).await;
+    assert_eq!(stranger.recv().await.unwrap()["t"], "welcome");
+    assert!(!d.rt.apps.any(), "a program that only says it is the app");
+    hello["credential"] = json!({ "kind": "user", "key": key.trim() });
+    let mut app = Client::connect(&d.socket).await;
+    app.send(&hello).await;
+    assert_eq!(app.recv().await.unwrap()["t"], "welcome");
+    app.call("system.status", json!({})).await;
+    assert!(d.rt.apps.any());
+    drop(app);
+    for _ in 0..100 {
+        if !d.rt.apps.any() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(!d.rt.apps.any());
+    d.stop().await;
+}
+
 #[tokio::test]
 async fn hello_is_checked() {
     let d = start(|_, _| {}).await;

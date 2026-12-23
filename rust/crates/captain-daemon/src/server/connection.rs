@@ -24,6 +24,7 @@ use crate::bus::Subscription;
 use crate::caller::{Caller, Credential, identify, still_valid};
 use crate::dispatch::Dispatcher;
 use crate::domain::CallOptions;
+use crate::domains::absent::AppHere;
 use crate::events::{Committed, PAGE, PublishedEvent};
 use crate::runtime::Runtime;
 use crate::terminal::{TerminalClient, TerminalSink, encode_snapshot};
@@ -56,11 +57,17 @@ impl std::fmt::Debug for ConnectionOptions {
 }
 
 #[derive(Debug, Deserialize)]
+struct Client {
+    kind: String,
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 enum ClientFrame {
     Hello {
         protocol: String,
         credential: Option<Credential>,
+        client: Client,
         mode: Mode,
     },
     Req {
@@ -329,6 +336,7 @@ pub async fn serve_transport<R: ChunkReader, W: FrameWriter>(
         json: FrameDecoder::default(),
         state: State::Hello,
         subs: HashMap::new(),
+        app: None,
         req_tx,
     };
     let hello_deadline = tokio::time::Instant::now() + HELLO_TIMEOUT;
@@ -375,6 +383,8 @@ struct Conn {
     json: FrameDecoder,
     state: State,
     subs: HashMap<u64, Sub>,
+    /// Set when the client is the desktop app.
+    app: Option<AppHere>,
     req_tx: mpsc::UnboundedSender<(Caller, u64, String, Value, CallOptions)>,
 }
 
@@ -419,6 +429,7 @@ impl Conn {
                 let Ok(ClientFrame::Hello {
                     protocol,
                     credential,
+                    client,
                     mode,
                 }) = Self::parse(msg)
                 else {
@@ -462,6 +473,9 @@ impl Conn {
                     "actor": caller.actor,
                     "daemonEpoch": self.rt.epoch(),
                 }));
+                if client.kind == "desktop" && caller.kind == Role::User {
+                    self.app = Some(self.rt.apps.enter());
+                }
                 self.state = match mode {
                     Mode::Control => State::Control(caller),
                     Mode::Terminal => State::Attach(caller),
