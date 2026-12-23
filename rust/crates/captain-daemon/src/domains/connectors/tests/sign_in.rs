@@ -63,6 +63,9 @@ async fn an_ended_sign_in_is_one_card_until_the_person_signs_in() {
     assert!(shown.last_error.unwrap().contains("sign in again"));
 
     quirk(&t, "");
+    // Only opening the sign-in page is not signing in: it said "connected" at once (12/23).
+    t.svc.login("atl").await.unwrap();
+    assert_eq!(first(&t).state, "error");
     assert_eq!(sign_in_again(&t).await.status, 200);
     assert!(cards(&h, AskState::Open).is_empty());
     assert_eq!(first(&t).state, "connected");
