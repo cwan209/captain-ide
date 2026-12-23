@@ -224,7 +224,7 @@ mod tests {
             };
             Camera::default().view(&s).scale
         };
-        assert!(close(scale(400., 1.4), 1.4 * LARGEST) && close(scale(400., 0.8), 0.8 * LARGEST));
+        assert!(close(scale(400., 1.25), 1.25 * LARGEST) && close(scale(400., 0.8), 0.8 * LARGEST));
         // As large as the room allows, but not below what can be read.
         assert!(close(scale(960., 1.4), 1.));
         assert!(close(scale(4000., 1.4), SMALLEST * 1.4));
