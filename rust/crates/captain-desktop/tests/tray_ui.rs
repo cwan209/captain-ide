@@ -261,3 +261,26 @@ fn an_eval_to_pick_from_waits_with_the_others(cx: &mut TestAppContext) {
     };
     assert_eq!(app.route(cx), to);
 }
+
+/// Real Claude, 12/23: the card asked to accept a report nobody could open from there.
+#[gpui_kit::test]
+fn a_result_is_looked_at_before_it_is_accepted(cx: &mut TestAppContext) {
+    let mut d = support::sample();
+    d.ask_trees.clear();
+    d.loose_asks = vec![Ask {
+        id: "a_v".into(),
+        task_id: Some("t_a".into()),
+        kind: "verify_fail".into(),
+        body: "Verification of \"加重试\" partial (1/2):\n- [pass] 能编译\n- [unchecked] 页面能打开：没有网络".into(),
+        options: vec!["Accept as is".into()],
+        state: "open".into(),
+        ..Ask::default()
+    }];
+    let app = support::open(cx, d);
+    app.window(cx, |w, cx| w.click("ask-a_v-0", cx));
+    let there = Route::Task {
+        id: "t_a".into(),
+        tab: TaskTab::Result,
+    };
+    assert_eq!(app.route(cx), there);
+}
