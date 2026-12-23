@@ -168,8 +168,13 @@ impl Tasks {
             (true, false) => "done-when lines",
             _ => "brief",
         };
+        let whose = if run.task_id.as_deref() == Some(c.task.as_str()) {
+            "your task"
+        } else {
+            "the task in your tree"
+        };
         let read = format!(
-            "[captain] The {what} of your task {id} changed while you were working. Read it again (`capi task brief {id}`)"
+            "[captain] The {what} of {whose} {id} changed while you were working. Read it again (`capi task brief {id}`)"
         );
         let text = if run.role == RunRole::Worker {
             format!(
@@ -181,7 +186,7 @@ impl Tasks {
             )
         } else {
             format!(
-                "{read} and compare its subtasks with the new text: that is what the whole tree is checked against. Change, add or cancel the subtasks that no longer fit, and keep the rest."
+                "{read} and compare its subtasks with the new text: that is what the finished work is checked against. Change, add or cancel the subtasks that no longer fit, and keep the rest."
             )
         };
         self.rt
@@ -191,29 +196,19 @@ impl Tasks {
             .map(|_| ())
     }
 
-    /// The task's live worker or else its leader, when it started before the change and did not make
-    /// it itself, and whether the task's plan waits for the person. Once the task is handed over
-    /// the check reads the new text (verify/service/reworded.rs).
+    /// Whoever works by the text that changed ([`agent_of`]), when it started before the change and
+    /// did not make it itself, and whether its plan waits for the person. Once the task is handed
+    /// over the check reads the new text (verify/service/reworded.rs).
     fn agent_on_old_text(&self, c: &Change) -> Result<Option<(Run, bool)>, CaptainError> {
         self.store.query(|core| {
             if core.task_get(&c.task)?.task.task.intent != TaskIntent::Todo {
                 return Ok(None);
             }
-            let runs = core.run_list(&RunListParams {
-                task_id: Some(c.task.clone()),
-                limit: Some(50),
-                ..RunListParams::default()
-            })?;
-            let live_as = |role| {
-                runs.items.iter().find(|r| {
-                    r.role == role
-                        && r.trial_id.is_none()
-                        && (r.state.is_live() || r.state == RunState::Queued)
-                })
+            let Some((live, runs)) = agent_of(core, &c.task)? else {
+                return Ok(None);
             };
-            let live = live_as(RunRole::Worker).or_else(|| live_as(RunRole::Leader));
             // A run that a restart carried on knows what the runs before it read and did.
-            let mut part = live;
+            let mut part = Some(&live);
             let mut on_old_text = false;
             while let Some(r) = part {
                 if c.actor == format!("run:{}", r.id) {
@@ -221,20 +216,53 @@ impl Tasks {
                 }
                 on_old_text |= r.created_at < c.at;
                 let before = r.resumed_from.as_deref();
-                part = runs.items.iter().find(|o| Some(o.id.as_str()) == before);
+                part = runs.iter().find(|o| Some(o.id.as_str()) == before);
             }
-            let Some(run) = live.filter(|_| on_old_text) else {
+            if !on_old_text {
                 return Ok(None);
-            };
+            }
             let asks = core.ask_all(&AskListParams {
                 state: Some(AskState::Open),
-                task_id: Some(c.task.clone()),
+                task_id: live.task_id.clone(),
                 ..AskListParams::default()
             })?;
             let in_review = asks.iter().any(|a| a.kind == AskKind::PlanReview);
-            Ok(Some((run.clone(), in_review)))
+            Ok(Some((live, in_review)))
         })
     }
+}
+
+/// The live worker of `task`, else its leader, else, for a task with subtasks, the leader of the
+/// tree it is in; with every run of that agent's task.
+fn agent_of(core: &Core, task: &str) -> Result<Option<(Run, Vec<Run>)>, CaptainError> {
+    let nodes = core.task_nodes()?;
+    let split = nodes
+        .values()
+        .any(|n| n.task.parent_id.as_deref() == Some(task) && n.task.archived_at.is_none());
+    let mut at = Some(task);
+    while let Some(id) = at {
+        let runs = core.run_list(&RunListParams {
+            task_id: Some(id.to_owned()),
+            limit: Some(50),
+            ..RunListParams::default()
+        })?;
+        let live_as = |role| {
+            runs.items.iter().find(|r| {
+                r.role == role
+                    && r.trial_id.is_none()
+                    && (r.state.is_live() || r.state == RunState::Queued)
+            })
+        };
+        let worker = (id == task).then(|| live_as(RunRole::Worker)).flatten();
+        if let Some(run) = worker.or_else(|| live_as(RunRole::Leader)) {
+            return Ok(Some((run.clone(), runs.items.clone())));
+        }
+        at = nodes
+            .get(id)
+            .filter(|_| split)
+            .and_then(|n| n.task.parent_id.as_deref());
+    }
+    Ok(None)
 }
 
 #[cfg(test)]
