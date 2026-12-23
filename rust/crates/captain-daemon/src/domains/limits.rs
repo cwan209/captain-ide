@@ -4,9 +4,11 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use captain_core::{Core, TaskPhase};
 use captain_protocol::{CaptainError, ErrorCode, Role};
 use serde_json::json;
 
+use super::plans::top_of;
 use super::system::AgentLimits;
 use crate::caller::Caller;
 use crate::clock::{Clock, iso_from_ms};
@@ -23,6 +25,13 @@ fn limit(msg: String, hint: &str, which: &str) -> CaptainError {
     CaptainError::new(ErrorCode::Forbidden, msg)
         .with_hint(hint)
         .with_data(json!({ "limit": which }))
+}
+
+/// Whether the top-level task above `task_id` (itself for one) is still a draft.
+fn draft_tree(c: &Core, task_id: &str) -> Result<bool, CaptainError> {
+    let nodes = c.task_nodes()?;
+    let top = nodes.get(task_id).and_then(|n| top_of(&nodes, n));
+    Ok(top.is_some_and(|t| nodes[&t].task.phase == TaskPhase::Draft))
 }
 
 impl Limiter {
@@ -98,9 +107,19 @@ impl Limiter {
         if caller.kind == Role::Captain && draft {
             return Ok(());
         }
+        //
+        // A plan is the same for whoever writes it: nothing under a draft top-level task runs, and
+        // only the person approves that one. A leader could not write a plan of nine subtasks, and
+        // the subtasks of an approved plan are not what its leader made on its own.
+        let approved = match parent {
+            Some(p) if store.query(|c| draft_tree(c, p))? => return Ok(()),
+            Some(p) => store.query(|c| c.tree_approved_at(p))?.unwrap_or_default(),
+            None => String::new(),
+        };
         let told = store
             .query(|c| c.person_last_told(&caller.actor))?
-            .unwrap_or_default();
+            .unwrap_or_default()
+            .max(approved);
         let (made, hint) = if caller.kind == Role::Captain {
             let since = iso_from_ms(self.clock.now_ms() - 3_600_000).max(told);
             (
