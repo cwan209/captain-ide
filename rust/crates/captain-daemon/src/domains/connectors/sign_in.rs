@@ -1,6 +1,7 @@
 //! Signing in to a connector: the consent page, the pasted or returned code, the first handshake.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::Serialize;
@@ -12,6 +13,9 @@ use super::{
     authorize_url, lock, not_found, pkce, random_b64url, shown,
 };
 use crate::clock::iso_from_ms;
+
+/// How long a server may take to answer the first MCP message after a sign-in.
+const HANDSHAKE: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -255,7 +259,8 @@ impl Connectors {
         self.close_sign_in_card(&p.name, "signed in");
         tracing::info!(connector = p.name, "connector signed in");
         // Signed in is not the same as usable: Slack refuses apps without MCP access turned on.
-        if let Some(refused) = self.handshake(&p.resource, &access).await {
+        let refused = self.handshake(&p.resource, &access, HANDSHAKE).await;
+        if let Some(refused) = refused {
             tracing::warn!(
                 connector = p.name,
                 refused,
@@ -267,8 +272,24 @@ impl Connectors {
     }
 
     /// An MCP initialize with the new token: the server's refusal as text, or `None` when it
-    /// answered.
-    pub(super) async fn handshake(&self, url: &str, token: &str) -> Option<String> {
+    /// answered. The browser and `connector.complete` wait for it, so not longer than `patience`.
+    pub(super) async fn handshake(
+        &self,
+        url: &str,
+        token: &str,
+        patience: Duration,
+    ) -> Option<String> {
+        tokio::time::timeout(patience, self.initialize(url, token))
+            .await
+            .unwrap_or_else(|_| {
+                Some(format!(
+                    "signed in, but the server could not be reached: no answer in {} s",
+                    patience.as_secs()
+                ))
+            })
+    }
+
+    async fn initialize(&self, url: &str, token: &str) -> Option<String> {
         let body = json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -290,10 +311,16 @@ impl Connectors {
             .await;
         match res {
             Ok(r) if r.status().is_success() => None,
-            Ok(r) => {
+            Ok(mut r) => {
                 let status = r.status().as_u16();
-                let text = r.text().await.unwrap_or_default();
-                let text: String = text.chars().take(400).collect();
+                // Only its start is shown, and it may never end.
+                let mut text = Vec::new();
+                while text.len() < 1600
+                    && let Ok(Some(chunk)) = r.chunk().await
+                {
+                    text.extend_from_slice(&chunk);
+                }
+                let text: String = String::from_utf8_lossy(&text).chars().take(400).collect();
                 let text = text.trim();
                 Some(if text.is_empty() {
                     format!("signed in, but the server refused MCP (HTTP {status})")

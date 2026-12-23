@@ -136,3 +136,25 @@ async fn a_refresh_does_not_bring_back_a_removed_connectors_tokens() {
     used.unwrap_err();
     assert!(!t.home.join("secrets/connectors/atl.json").exists());
 }
+
+#[tokio::test]
+async fn a_server_that_never_answers_or_never_ends_does_not_hold_the_sign_in() {
+    let t = setup().await;
+    let silent = Router::new().fallback(std::future::pending::<Response>);
+    let endless = Router::new().fallback(|| async {
+        let body = futures_util::stream::repeat_with(|| {
+            Ok::<_, std::io::Error>(Bytes::from_static(b"not enabled "))
+        });
+        (StatusCode::FORBIDDEN, Body::from_stream(body)).into_response()
+    });
+    let mut said = Vec::new();
+    for router in [silent, endless] {
+        let url = format!("http://127.0.0.1:{}/mcp", serve(router).await);
+        let first = t.svc.handshake(&url, "at", Duration::from_secs(1));
+        let answer = tokio::time::timeout(Duration::from_secs(20), first).await;
+        said.push(answer.unwrap().unwrap());
+    }
+    assert!(said[0].ends_with("no answer in 1 s"), "{said:?}");
+    assert!(said[1].contains("(HTTP 403): not enabled"), "{said:?}");
+    assert!(said[1].len() < 500);
+}
