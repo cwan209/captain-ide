@@ -40,6 +40,7 @@ impl Runs {
             st.last_output.remove(run_id);
             st.probing.remove(run_id);
             st.typing.remove(run_id);
+            st.claude_pids.remove(run_id);
             st.plans.remove(run_id);
             st.requests.remove(run_id);
             st.stopping.remove(run_id);
