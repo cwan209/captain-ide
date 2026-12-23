@@ -61,7 +61,7 @@ const ANSWERED: [&str; 5] = [
     "returned error: 40",
 ];
 
-pub(super) fn is_offline(why: &str) -> bool {
+pub(crate) fn is_offline(why: &str) -> bool {
     let why = why.to_lowercase();
     OFFLINE.iter().any(|w| why.contains(w)) && !ANSWERED.iter().any(|w| why.contains(w))
 }

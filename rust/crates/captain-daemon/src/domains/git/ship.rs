@@ -70,6 +70,8 @@ mod unfinished;
 mod units;
 mod unverified;
 
+pub(crate) use offline::is_offline;
+
 static PR_URL: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+").ok());
 

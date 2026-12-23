@@ -2,6 +2,7 @@
 //! changes. A kind fetches a full list and says how items are keyed and compared; schedule, dedupe
 //! and baseline are the generic layer's. Reacting to changes is the subscriptions domain's.
 
+mod broken;
 pub mod defaults;
 pub mod failing;
 pub mod github_pr;
@@ -101,7 +102,7 @@ impl SourcesDomain {
                     route_to: Some("user".into()),
                     request_id: None,
                 };
-                let actor = format!("source:{}", source.id);
+                let actor = broken::actor(source);
                 if let Err(err) = asks_store.command_as(&actor, |c, ctx| c.ask_create(ctx, &p)) {
                     tracing::warn!(error = %err, "could not ask about a broken source");
                 }
