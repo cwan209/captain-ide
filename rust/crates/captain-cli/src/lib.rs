@@ -4,6 +4,7 @@
 pub mod app;
 pub mod args;
 pub mod commands;
+pub mod ends_tree;
 pub mod fields;
 pub mod file_args;
 pub mod help;

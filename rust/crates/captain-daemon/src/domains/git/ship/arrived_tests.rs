@@ -31,10 +31,13 @@ async fn work_that_ends_after_its_tree_was_ticked_off_is_offered() {
     let (a, b) = (s.kid(&mid, "a.txt").await, s.kid(&top, "b.txt").await);
     set_intent(&s.st, &mid.id, TaskIntent::Done);
     s.done_by_hand(&top).await;
-    assert!(s.open_cards().is_empty());
+    // Only what the unfinished ones have committed is named so far.
+    assert_eq!(s.open_cards().len(), 1);
+    assert!(s.open_cards()[0].options.is_empty());
 
     s.ends(&a).await;
     assert_eq!(s.open_cards().len(), 1);
+    assert_eq!(s.open_cards()[0].options, [MERGE]);
     assert_eq!(s.open_cards()[0].task_id.as_ref(), Some(&top.id));
     // One card for the tree, not one for each subtask.
     s.ends(&b).await;

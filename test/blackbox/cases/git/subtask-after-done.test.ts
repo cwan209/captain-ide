@@ -25,7 +25,11 @@ describe.skipIf(!realDaemonAvailable())(
         task: Task;
       }>`task new Part --parent ${top.id} --phase approved --brief hi --acceptance ok`;
       const { version } = await node(w, top.id);
-      await w.capJson`task set ${top.id} --intent done --expect-version ${version}`;
+      // It asks first: a subtask is not finished.
+      const asked = await w.cap`task set ${top.id} --intent done --expect-version ${version}`;
+      expect(asked.code).toBe(9);
+      expect(asked.stderr).toContain('1 subtask(s) of this task are not finished');
+      await w.capJson`task set ${top.id} --intent done --expect-version ${version} --yes`;
       await w.capJson`run start ${part.id}`;
 
       const cards = async () =>
