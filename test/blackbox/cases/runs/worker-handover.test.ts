@@ -199,6 +199,15 @@ describe.skipIf(!realDaemonAvailable())('worker handover', { timeout: 90_000 }, 
     expect((await stuck())[0]).toMatchObject({ routeTo: 'user', runId: (await resumed())?.id });
     expect((await stuck())[0]?.body).toContain('nothing was freed');
     expect((await stuck())[0]?.body).not.toBe(body);
+
+    // Exploratory HS83 (12/23): told how to go on after the restart, it stopped once more, still
+    // blocked. The block was set by the run from before, so nobody was told.
+    const before = (await stuck())[0]?.id;
+    await w.capJson`run send ${(await resumed())?.id ?? ''} --text ${'try once more'}`;
+    await until('a new card', async () => {
+      const [card] = await stuck();
+      return card !== undefined && card.id !== before;
+    });
   });
 
   test('a worker that hands over hears nothing', async () => {

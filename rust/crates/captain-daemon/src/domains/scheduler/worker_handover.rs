@@ -110,15 +110,16 @@ impl WorkerHandover {
 
     /// Whether the person denied one of `run`'s permissions on `task`.
     fn was_denied(&self, task: &str, run: &str) -> Result<bool, CaptainError> {
-        let asks = self.store.query(|c| {
-            c.ask_all(&AskListParams {
+        let (asks, own) = self.store.query(|c| {
+            let asks = c.ask_all(&AskListParams {
                 task_id: Some(task.to_owned()),
                 ..AskListParams::default()
-            })
+            })?;
+            Ok((asks, c.run_and_before(run)?))
         })?;
         Ok(asks.iter().any(|a| {
             a.kind == AskKind::Permission
-                && a.run_id.as_deref() == Some(run)
+                && a.run_id.as_ref().is_some_and(|id| own.contains(id))
                 && a.answer.as_deref().is_some_and(|x| x.starts_with("deny"))
         }))
     }
@@ -133,11 +134,14 @@ impl WorkerHandover {
 
     /// Whether the person said something to `run` (typed in its terminal or sent it a message).
     fn person_spoke(&self, task: &str, run: &str) -> Result<bool, CaptainError> {
-        let mark = format!("{TYPED_MARK} worker {run} ");
-        let past = self.store.query(|c| c.task_past(task))?;
+        let (past, own) = self
+            .store
+            .query(|c| Ok((c.task_past(task)?, c.run_and_before(run)?)))?;
+        let marks = own.iter().map(|id| format!("{TYPED_MARK} worker {id} "));
+        let marks: Vec<String> = marks.collect();
         Ok(past
             .iter()
-            .any(|i| i.kind == "task.logged" && i.text.contains(&mark)))
+            .any(|i| i.kind == "task.logged" && marks.iter().any(|m| i.text.contains(m.as_str()))))
     }
 
     pub async fn on_turn_ended(&self, run_id: &str, last: &str) -> Result<(), CaptainError> {
@@ -271,15 +275,17 @@ impl WorkerHandover {
     }
 
     /// The worker itself set its task blocked (the person's own blocked is a pause, #663, and a
-    /// leader's is its decision).
+    /// leader's is its decision). Also before a daemon restart: when it stopped again after one,
+    /// still blocked, nobody was told (exploratory test 12/23).
     fn blocked_by(&self, run: &Run, task: &Task) -> Result<bool, CaptainError> {
-        let events = self.store.query(|c| {
-            c.read_events(&ReadEventsParams {
+        let (events, own) = self.store.query(|c| {
+            let events = c.read_events(&ReadEventsParams {
                 limit: Some(10_000),
                 entity: Some("task".into()),
                 entity_id: Some(task.id.clone()),
                 ..ReadEventsParams::default()
-            })
+            })?;
+            Ok((events, c.run_and_before(&run.id)?))
         })?;
         let intent = |e: &captain_core::Event, side: &str| {
             e.payload
@@ -295,7 +301,8 @@ impl WorkerHandover {
                 intent(e, "after").as_deref() == Some("blocked")
                     && intent(e, "before").as_deref() != Some("blocked")
             })
-            .is_some_and(|e| e.actor == format!("run:{}", run.id)))
+            .and_then(|e| e.actor.strip_prefix("run:"))
+            .is_some_and(|by| own.iter().any(|id| id == by)))
     }
 
     async fn on_blocked(&self, run: &Run, task: &Task, last: &str) -> Result<(), CaptainError> {

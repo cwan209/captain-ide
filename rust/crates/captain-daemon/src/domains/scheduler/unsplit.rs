@@ -98,16 +98,18 @@ impl Leaders {
     /// Its open questions about the plan are settled by the approval, and nobody is left to hear
     /// an answer.
     fn close_questions(&self, root: &TaskNode, leader: &Run) -> Result<(), CaptainError> {
-        let open = self.store.query(|c| {
-            c.ask_all(&AskListParams {
+        let (open, own) = self.store.query(|c| {
+            let open = c.ask_all(&AskListParams {
                 task_id: Some(root.task.id.clone()),
                 state: Some(AskState::Open),
                 ..AskListParams::default()
-            })
+            })?;
+            Ok((open, c.run_and_before(&leader.id)?))
         })?;
-        let author = format!("run:{}", leader.id);
         for ask in open {
-            if ask.kind != AskKind::Question || ask.author != author {
+            let by = ask.author.strip_prefix("run:");
+            let its_own = by.is_some_and(|by| own.iter().any(|id| id == by));
+            if ask.kind != AskKind::Question || !its_own {
                 continue;
             }
             let p = DismissParams {

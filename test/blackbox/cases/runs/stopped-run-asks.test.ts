@@ -29,4 +29,26 @@ describe.skipIf(!realDaemonAvailable())('a stopped run’s questions', { timeout
     await w.capJson`wait --any ${run.id}:killed,exited --timeout 30s`;
     await until('the question closed', async () => (await open(w, task.id)).length === 0);
   });
+
+  // Exploratory HS84 (12/23): asked before a daemon restart, it has the old run's id, and stayed.
+  test('close too when they were asked before a restart', async () => {
+    const w = await world({ agents: { worker: 'asks-and-stops' } });
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Name it'}`;
+    const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+    await until('the question', async () => (await open(w, task.id)).length === 1);
+    await w.capJson`wait --any ${run.id}:idle --timeout 30s`;
+    await w.daemon.stop();
+    await w.daemon.start();
+    let next = '';
+    await until('the worker resumed', async () => {
+      const { items } = await w.capJson<{ items: Run[] }>`run list --limit 100`;
+      next = items.find((r) => r.resumedFrom === run.id)?.id ?? '';
+      return next !== '';
+    });
+    await w.capJson`wait --any ${next}:idle --timeout 30s`;
+    expect(await open(w, task.id)).toHaveLength(1);
+
+    await w.capJson`run stop ${next} --yes`;
+    await until('the question closed', async () => (await open(w, task.id)).length === 0);
+  });
 });
