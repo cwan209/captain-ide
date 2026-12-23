@@ -354,14 +354,16 @@ fn sentences(text: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Not the one of an address: "`GET /bookings?status=cancelled` 会列出…, 目前没有需要你处理的事" became a
-/// red card (real Claude, 12/23).
+/// red card (real Claude, 12/23). "选哪个?A 还是 B" is a question: no address has Chinese there.
 fn question_mark(text: &str) -> bool {
     let mut chars = text.chars().peekable();
+    let mut before = ' ';
     while let Some(ch) = chars.next() {
-        let inside = chars.peek().is_some_and(char::is_ascii_alphanumeric);
+        let inside = before.is_ascii() && chars.peek().is_some_and(char::is_ascii_alphanumeric);
         if ch == '？' || (ch == '?' && !inside) {
             return true;
         }
+        before = ch;
     }
     false
 }

@@ -339,6 +339,9 @@ mod tests {
             b.contains("holds when it is committed on this branch"),
             "{b}"
         );
+        // Main merged in to solve a conflict made "only --person differs from 8dcb35d" impossible to
+        // meet, and the person got two cards about it (real Claude, 12/23).
+        assert!(b.contains("fails nothing"), "{b}");
     }
 
     /// Mac mini 12/22: three criteria came back as four or five.
