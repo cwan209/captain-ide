@@ -12,6 +12,8 @@ pub mod half;
 mod live;
 pub mod model;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod note;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod notes;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod notes_view;

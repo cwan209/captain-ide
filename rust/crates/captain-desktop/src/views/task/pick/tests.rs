@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use super::*;
-use crate::views::task::fixtures::{dep, get, tree};
+use crate::views::task::fixtures::{dep, get, tree, with_run};
 
 fn refused(d: &Data, id: &str, pick: Pick) -> Vec<(String, Option<&'static str>)> {
     choices(d, get(d, id), pick)
@@ -67,4 +67,17 @@ fn refusals_read_as_words() {
     assert!(refusal("would deadlock with the task tree", Pick::Dep).contains("会卡死"));
     assert!(refusal("dependency cycle", Pick::Dep).contains("绕成一圈"));
     assert_eq!(refusal("boom", Pick::Move), "移不了：boom");
+}
+
+#[test]
+fn a_new_dependency_says_wait_only_when_it_does() {
+    let mut d = tree();
+    let says = |d: &Data| now_waits(d, get(d, "t_2"), get(d, "t_3"));
+    assert!(says(&d).contains("现在等"));
+    with_run(&mut d, "t_2", "r_1", "opus");
+    assert!(says(&d).contains("已经在干活，不会停下来等"));
+    for n in d.nodes.iter_mut().filter(|n| n.id == "t_3") {
+        n.intent = "done".into();
+    }
+    assert!(says(&d).contains("已经结束，不用等"));
 }
