@@ -72,10 +72,11 @@ impl Spec {
 /// The reason to show when the list is empty, too long or has a malformed item.
 pub fn split_variants(s: &str) -> Result<Vec<String>, String> {
     let out: Vec<String> = s
-        .split([',', ' ', '，'])
+        .split([',', ' ', '，', '、'])
         .map(str::trim)
         .filter(|x| !x.is_empty())
-        .map(str::to_owned)
+        // As a Chinese keyboard types it.
+        .map(|x| x.replace('：', ":"))
         .collect();
     if out.is_empty() {
         return Err(t!(
@@ -140,7 +141,19 @@ pub fn refusal(spec: &Spec, presets: Option<&Presets>, e: &Estimate) -> Option<S
 #[must_use]
 pub fn daemon_refusal(e: &CaptainError) -> String {
     let data = e.body.data.as_ref();
-    if data.and_then(|d| d.get("reason")).and_then(Value::as_str) == Some("daily_budget") {
+    let reason = data.and_then(|d| d.get("reason")).and_then(Value::as_str);
+    if reason == Some("cap_below_first_turn")
+        && let Some(d) = data
+        && let Some(model) = d.get("model").and_then(Value::as_str)
+        && let Some(floor) = d.get("floorUsd").and_then(Value::as_f64)
+    {
+        let floor = usd(floor);
+        return tf!(
+            "预算太少：预算由几份平分，{model} 那份至少要 {floor}",
+            "The budget is too small: it is split evenly, and {model} needs at least {floor}"
+        );
+    }
+    if reason == Some("daily_budget") {
         let left = data
             .and_then(|d| d.get("remainingUsd"))
             .and_then(Value::as_f64)

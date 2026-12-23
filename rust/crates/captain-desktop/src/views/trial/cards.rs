@@ -11,6 +11,7 @@ use gpui_kit::{
     AnyElement, App, Context, FontWeight, IntoElement, SharedString, TestSupportExt as _, div, px,
 };
 
+use super::head;
 use super::labels::{
     Look, best, cost_label, diff_label, duration, model_effort, outcome_label, own_is_best,
     report_lines, variant_verdict_label,
@@ -165,7 +166,7 @@ impl Card {
             .as_ref()
             .filter(|_| !passed)
             .and_then(|x| x.summary.as_deref())
-            .map(|s| report_lines(s, REPORT_LINES))
+            .map(|s| report_lines(&super::said::in_our_words(s), REPORT_LINES))
             .unwrap_or_default();
         let time = match lane.seconds {
             Some(s) if lane.stage.live() => clock(s),
@@ -406,7 +407,11 @@ impl TrialPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let n = v.variant;
-        let card = Card::of(t, v, lane, self.own_cost(t, cx), acceptance);
+        let mut card = Card::of(t, v, lane, self.own_cost(t, cx), acceptance);
+        let at_work = head::at_work(self.task_status(cx));
+        if at_work && t.picked_variant.is_none() {
+            card.tag = "";
+        }
         let extra = if lane.stage == Stage::Asking {
             let b = parts::primary(
                 SharedString::from(format!("answer-{n}")),
@@ -426,7 +431,7 @@ impl TrialPage {
                     .into_any_element(),
             )
         } else {
-            t.can_pick(v).then(|| {
+            (t.can_pick(v) && !at_work).then(|| {
                 self.pick_button(n, best(t) == Some(n), cx)
                     .into_any_element()
             })

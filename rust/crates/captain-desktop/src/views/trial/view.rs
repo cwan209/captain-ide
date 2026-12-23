@@ -26,7 +26,7 @@ const PAGE_W: f32 = 1240.0;
 
 impl TrialPage {
     /// The task's state now, from the store: a pick does not always finish the task.
-    fn task_status(&self, cx: &App) -> Option<Status> {
+    pub(super) fn task_status(&self, cx: &App) -> Option<Status> {
         let d = self.data(cx);
         let n = d.node(self.state.task.as_deref()?)?;
         Some(Status::of(d, n))
