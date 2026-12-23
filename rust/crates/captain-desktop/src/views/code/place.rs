@@ -181,8 +181,13 @@ pub fn place(patch: &str, at: &Spot, quote: &str, near: &Near) -> Option<u32> {
     found(&all, &want)
         .into_iter()
         .filter(|&i| fits(i))
-        .map(|i| all[i].0)
-        .min_by_key(|n| n.abs_diff(at.line))
+        // Where the lines around are all as they were, before a place with only some of them.
+        .map(|i| {
+            let next = suffix.is_empty() || below(&all, i + want.len()) == Some(suffix);
+            (!follows(&all, i, prefix), !next, all[i].0)
+        })
+        .min_by_key(|&(above, below, n)| (above, below, n.abs_diff(at.line)))
+        .map(|(.., n)| n)
         .map(|first| first + u32::try_from(want.len() - 1).unwrap_or(0))
 }
 
