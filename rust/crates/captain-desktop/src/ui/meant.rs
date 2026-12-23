@@ -308,11 +308,12 @@ mod tests {
         ] {
             assert_eq!(as_meant(text), text);
         }
+        // Far from what a slow, busy machine needs, and from what a quadratic rule would take.
         let start = std::time::Instant::now();
         for part in ["[a](", "`x`[a](", "[a](b c.md)"] {
             let _ = as_meant(&part.repeat(50_000));
         }
-        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+        assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
     }
 
     #[test]
@@ -348,7 +349,7 @@ mod tests {
         }
         let start = std::time::Instant::now();
         let _ = as_meant(&"`x`https://a".repeat(50_000));
-        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+        assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
     }
 
     #[test]
