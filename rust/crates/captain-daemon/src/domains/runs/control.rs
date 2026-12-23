@@ -35,7 +35,7 @@ impl RunControl for RunsDomain {
         text: &'a str,
         origin: Origin,
     ) -> BoxFuture<'a, Result<SendOutcome, CaptainError>> {
-        Box::pin(self.runs.send_to_run(run_id, text, origin))
+        Box::pin(self.runs.send_with_tools(run_id, text, origin))
     }
 
     fn write_to_agent<'a>(

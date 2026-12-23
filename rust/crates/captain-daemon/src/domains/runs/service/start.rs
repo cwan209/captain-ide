@@ -20,8 +20,8 @@ use crate::run_control::{STOPPED_EARLY, StartRunRequest};
 use crate::supervisor::{self, StartResult};
 
 use super::{
-    BLOCKED_AT_TRUST, NeedsUser, Request, Restart, Runs, agent_role, conflict, lock, run_token,
-    uuid_v4, validation,
+    BLOCKED_AT_TRUST, NeedsUser, Request, Restart, Runs, Tools, agent_role, conflict, lock,
+    run_token, uuid_v4, validation,
 };
 
 /// A run whose row and launch plan are made and whose process is not started yet: `queued`, so
@@ -185,7 +185,7 @@ impl Runs {
     /// The connectors a run of `role` started now would get, each with the tools it may use
     /// beyond reading.
     #[must_use]
-    pub fn connector_tools(&self, role: RunRole) -> BTreeMap<String, Vec<String>> {
+    pub fn connector_tools(&self, role: RunRole) -> Tools {
         let Some(source) = self.mcp_proxy.get() else {
             return BTreeMap::new();
         };
@@ -328,6 +328,9 @@ impl Runs {
             self.queue(&id, r.carry.clone());
         }
 
+        // Before its config is written: one signed in meanwhile is then new to the next message.
+        let tools = self.connector_tools(req.role);
+        lock(&self.st).tools.insert(id.clone(), tools);
         let plain_place = match (&req.task_id, &self.worktrees) {
             (Some(t), Some(w)) => w.is_plain(t).unwrap_or(false),
             _ => false,
