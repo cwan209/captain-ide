@@ -1,0 +1,446 @@
+//! What a session does in one tab: go somewhere, read it, click, type, show it.
+
+use std::time::{Duration, Instant};
+
+use base64::Engine;
+use captain_protocol::{CaptainError, ErrorCode};
+use serde_json::{Value, json};
+
+use super::{ConsoleEntry, Frame, LOAD_WAIT, Session, blocked_or, err, snapshot};
+
+fn stale(r: &str) -> CaptainError {
+    err(ErrorCode::NotFound, format!("{r} is no longer on the page"))
+        .with_hint("run capi browser snapshot again for fresh refs")
+}
+
+/// `(code, windowsVirtualKeyCode, text)` for keys that are not plain text.
+fn special_key(key: &str) -> Option<(&'static str, i32, &'static str)> {
+    Some(match key {
+        "Enter" => ("Enter", 13, "\r"),
+        "Backspace" => ("Backspace", 8, ""),
+        "Tab" => ("Tab", 9, ""),
+        "Escape" => ("Escape", 27, ""),
+        "Delete" => ("Delete", 46, ""),
+        "ArrowLeft" => ("ArrowLeft", 37, ""),
+        "ArrowUp" => ("ArrowUp", 38, ""),
+        "ArrowRight" => ("ArrowRight", 39, ""),
+        "ArrowDown" => ("ArrowDown", 40, ""),
+        "Home" => ("Home", 36, ""),
+        "End" => ("End", 35, ""),
+        "PageUp" => ("PageUp", 33, ""),
+        "PageDown" => ("PageDown", 34, ""),
+        _ => return None,
+    })
+}
+
+impl Session {
+    async fn eval(&self, session: &str, expr: &str) -> Result<Value, CaptainError> {
+        let r = self
+            .cdp
+            .call(
+                "Runtime.evaluate",
+                json!({ "expression": expr, "returnByValue": true }),
+                Some(session),
+            )
+            .await?;
+        Ok(r.get("result")
+            .and_then(|r| r.get("value"))
+            .cloned()
+            .unwrap_or(Value::Null))
+    }
+
+    /// Wait until the document is loaded (or the wait runs out: a slow page still answers).
+    async fn settle(&self, session: &str, first: Duration) {
+        tokio::time::sleep(first).await;
+        let deadline = Instant::now() + LOAD_WAIT;
+        while Instant::now() < deadline {
+            match self.eval(session, "document.readyState").await {
+                Ok(Value::String(s)) if s == "complete" => return,
+                Err(_) => return,
+                _ => tokio::time::sleep(Duration::from_millis(100)).await,
+            }
+        }
+    }
+
+    /// Current URL and title, straight from Chrome.
+    pub async fn where_is(&self, id: &str) -> Result<(String, String), CaptainError> {
+        let (_, target) = self.tab_session(id)?;
+        let r = self
+            .cdp
+            .call("Target.getTargetInfo", json!({ "targetId": target }), None)
+            .await?;
+        let ti = r.get("targetInfo").cloned().unwrap_or(Value::Null);
+        let url = ti
+            .get("url")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let title = ti
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        if let Some(t) = self.lock().tabs.get_mut(id) {
+            t.url.clone_from(&url);
+            t.title.clone_from(&title);
+        }
+        Ok((url, title))
+    }
+
+    pub async fn navigate(&self, id: &str, url: &str) -> Result<(String, String), CaptainError> {
+        let (session, _) = self.tab_session(id)?;
+        let r = self
+            .cdp
+            .call("Page.navigate", json!({ "url": url }), Some(&session))
+            .await?;
+        if let Some(e) = r.get("errorText").and_then(Value::as_str) {
+            return Err(blocked_or(e, url));
+        }
+        self.settle(&session, Duration::from_millis(50)).await;
+        self.where_is(id).await
+    }
+
+    pub async fn back(
+        &self,
+        id: &str,
+        check: impl Fn(&str) -> Result<(), CaptainError>,
+    ) -> Result<(String, String), CaptainError> {
+        let (session, _) = self.tab_session(id)?;
+        let h = self
+            .cdp
+            .call("Page.getNavigationHistory", json!({}), Some(&session))
+            .await?;
+        let idx = h.get("currentIndex").and_then(Value::as_i64).unwrap_or(0);
+        let entries = h
+            .get("entries")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let Some(prev) = usize::try_from(idx - 1).ok().and_then(|i| entries.get(i)) else {
+            return Err(err(ErrorCode::Conflict, "nothing to go back to"));
+        };
+        check(prev.get("url").and_then(Value::as_str).unwrap_or(""))?;
+        let entry = prev.get("id").cloned().unwrap_or(Value::Null);
+        self.cdp
+            .call(
+                "Page.navigateToHistoryEntry",
+                json!({ "entryId": entry }),
+                Some(&session),
+            )
+            .await?;
+        self.settle(&session, Duration::from_millis(100)).await;
+        self.where_is(id).await
+    }
+
+    pub async fn reload(&self, id: &str) -> Result<(String, String), CaptainError> {
+        let (session, _) = self.tab_session(id)?;
+        self.cdp
+            .call("Page.reload", json!({}), Some(&session))
+            .await?;
+        self.settle(&session, Duration::from_millis(100)).await;
+        self.where_is(id).await
+    }
+
+    pub async fn snapshot(&self, id: &str) -> Result<(String, usize), CaptainError> {
+        let (session, _) = self.tab_session(id)?;
+        let r = self
+            .cdp
+            .call("Accessibility.getFullAXTree", json!({}), Some(&session))
+            .await?;
+        let nodes = r
+            .get("nodes")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let snap = snapshot::render(&nodes);
+        let n = snap.refs.len();
+        if let Some(t) = self.lock().tabs.get_mut(id) {
+            t.refs = snap.refs;
+        }
+        Ok((snap.text, n))
+    }
+
+    fn backend_of(&self, id: &str, r: &str) -> Result<(String, i64), CaptainError> {
+        let s = self.lock();
+        let t = s
+            .tabs
+            .get(id)
+            .ok_or_else(|| err(ErrorCode::NotFound, format!("no browser tab {id}")))?;
+        let n: u32 = r.trim_start_matches('e').parse().unwrap_or(0);
+        let node = t.refs.get(&n).copied().ok_or_else(|| {
+            err(
+                ErrorCode::NotFound,
+                format!("no ref {r} in {id}'s latest snapshot"),
+            )
+            .with_hint("refs change when the page does: run capi browser snapshot again")
+        })?;
+        Ok((t.session.clone(), node))
+    }
+
+    pub async fn click(&self, id: &str, r: &str) -> Result<(), CaptainError> {
+        let (session, node) = self.backend_of(id, r)?;
+        let _ = self
+            .cdp
+            .call(
+                "DOM.scrollIntoViewIfNeeded",
+                json!({ "backendNodeId": node }),
+                Some(&session),
+            )
+            .await;
+        let q = self
+            .cdp
+            .call(
+                "DOM.getContentQuads",
+                json!({ "backendNodeId": node }),
+                Some(&session),
+            )
+            .await
+            .map_err(|_| stale(r))?;
+        let quad: Vec<f64> = q
+            .get("quads")
+            .and_then(Value::as_array)
+            .and_then(|a| a.first())
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_f64).collect())
+            .unwrap_or_default();
+        if quad.len() < 8 {
+            return Err(err(
+                ErrorCode::Conflict,
+                format!("{r} is not visible on the page"),
+            ));
+        }
+        let x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4.0;
+        let y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4.0;
+        for (t, btn) in [
+            ("mouseMoved", "none"),
+            ("mousePressed", "left"),
+            ("mouseReleased", "left"),
+        ] {
+            self.cdp
+                .call(
+                    "Input.dispatchMouseEvent",
+                    json!({ "type": t, "x": x, "y": y, "button": btn, "clickCount": i32::from(t != "mouseMoved") }),
+                    Some(&session),
+                )
+                .await?;
+        }
+        self.settle(&session, Duration::from_millis(300)).await;
+        Ok(())
+    }
+
+    pub async fn type_text(
+        &self,
+        id: &str,
+        r: &str,
+        text: &str,
+        submit: bool,
+    ) -> Result<(), CaptainError> {
+        let (session, node) = self.backend_of(id, r)?;
+        let obj = self
+            .cdp
+            .call(
+                "DOM.resolveNode",
+                json!({ "backendNodeId": node }),
+                Some(&session),
+            )
+            .await
+            .map_err(|_| stale(r))?;
+        let object_id = obj
+            .get("object")
+            .and_then(|o| o.get("objectId"))
+            .cloned()
+            .ok_or_else(|| stale(r))?;
+        // Focus and select what is there, so typing replaces it.
+        self.cdp
+            .call(
+                "Runtime.callFunctionOn",
+                json!({
+                    "objectId": object_id,
+                    "functionDeclaration": "function(){this.scrollIntoView({block:'center'});this.focus();if(typeof this.select==='function'){this.select();}else{const r=document.createRange();r.selectNodeContents(this);const s=getSelection();s.removeAllRanges();s.addRange(r);}}",
+                }),
+                Some(&session),
+            )
+            .await?;
+        if text.is_empty() {
+            self.key(&session, "Backspace").await?;
+        } else {
+            self.cdp
+                .call("Input.insertText", json!({ "text": text }), Some(&session))
+                .await?;
+        }
+        if submit {
+            self.key(&session, "Enter").await?;
+            self.settle(&session, Duration::from_millis(300)).await;
+        }
+        Ok(())
+    }
+
+    async fn key(&self, session: &str, key: &str) -> Result<(), CaptainError> {
+        let (code, vk, text) = special_key(key).unwrap_or((key, 0, ""));
+        let mut down = json!({ "type": if text.is_empty() { "rawKeyDown" } else { "keyDown" }, "key": key, "code": code, "windowsVirtualKeyCode": vk });
+        if !text.is_empty() {
+            down["text"] = json!(text);
+        }
+        self.cdp
+            .call("Input.dispatchKeyEvent", down, Some(session))
+            .await?;
+        self.cdp
+            .call(
+                "Input.dispatchKeyEvent",
+                json!({ "type": "keyUp", "key": key, "code": code, "windowsVirtualKeyCode": vk }),
+                Some(session),
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn screenshot(&self, id: &str, full_page: bool) -> Result<Vec<u8>, CaptainError> {
+        let (session, _) = self.tab_session(id)?;
+        let r = self
+            .cdp
+            .call(
+                "Page.captureScreenshot",
+                json!({ "format": "png", "captureBeyondViewport": full_page }),
+                Some(&session),
+            )
+            .await?;
+        let data = r.get("data").and_then(Value::as_str).unwrap_or("");
+        base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .map_err(|e| err(ErrorCode::Internal, format!("screenshot: {e}")))
+    }
+
+    #[must_use]
+    pub fn console(&self, id: &str, since: u64) -> Option<(Vec<ConsoleEntry>, u64)> {
+        let s = self.lock();
+        let t = s.tabs.get(id)?;
+        let items: Vec<ConsoleEntry> = t
+            .console
+            .iter()
+            .filter(|e| e.seq > since)
+            .cloned()
+            .collect();
+        Some((items, t.console_seq))
+    }
+
+    /// The newest frame after `after`, waiting up to `wait` for one; starts the screencast.
+    pub async fn frame(
+        &self,
+        id: &str,
+        after: u64,
+        wait: Duration,
+    ) -> Result<Option<Frame>, CaptainError> {
+        let (session, start) = {
+            let mut s = self.lock();
+            let t = s
+                .tabs
+                .get_mut(id)
+                .ok_or_else(|| err(ErrorCode::NotFound, format!("no browser tab {id}")))?;
+            t.viewed_at = Instant::now();
+            let start = !t.screencast;
+            t.screencast = true;
+            (t.session.clone(), start)
+        };
+        if start {
+            self.cdp
+                .call(
+                    "Page.startScreencast",
+                    json!({ "format": "jpeg", "quality": 70, "maxWidth": 1600, "maxHeight": 1200, "everyNthFrame": 1 }),
+                    Some(&session),
+                )
+                .await?;
+        }
+        let deadline = Instant::now() + wait;
+        loop {
+            let notified = self.changed.notified();
+            {
+                let s = self.lock();
+                let Some(t) = s.tabs.get(id) else {
+                    return Err(err(ErrorCode::NotFound, format!("no browser tab {id}")));
+                };
+                if let Some(f) = &t.frame
+                    && f.seq > after
+                {
+                    return Ok(Some(f.clone()));
+                }
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() || tokio::time::timeout(left, notified).await.is_err() {
+                return Ok(None);
+            }
+        }
+    }
+
+    /// Stop screencasts nobody has looked at for `after`.
+    pub fn stop_unwatched(&self, after: Duration) {
+        let mut s = self.lock();
+        for t in s.tabs.values_mut() {
+            if t.screencast && t.viewed_at.elapsed() > after {
+                t.screencast = false;
+                // The next viewer waits for a fresh frame rather than one from before.
+                if let Some(f) = t.frame.take() {
+                    t.frame_seq = f.seq;
+                }
+                self.cdp
+                    .send("Page.stopScreencast", json!({}), Some(&t.session));
+            }
+        }
+    }
+
+    /// One input event from the person's panel.
+    pub async fn input(&self, id: &str, ev: &Value) -> Result<(), CaptainError> {
+        let (session, _) = self.tab_session(id)?;
+        let kind = ev.get("kind").and_then(Value::as_str).unwrap_or("");
+        let f = |k: &str| ev.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+        match kind {
+            "mouse" => {
+                let mut p = json!({
+                    "type": ev.get("type").and_then(Value::as_str).unwrap_or("mouseMoved"),
+                    "x": f("x"), "y": f("y"),
+                    "button": ev.get("button").and_then(Value::as_str).unwrap_or("none"),
+                });
+                if let Some(c) = ev.get("clickCount") {
+                    p["clickCount"] = c.clone();
+                }
+                self.cdp
+                    .call("Input.dispatchMouseEvent", p, Some(&session))
+                    .await?;
+            }
+            "wheel" => {
+                self.cdp
+                    .call(
+                        "Input.dispatchMouseEvent",
+                        json!({ "type": "mouseWheel", "x": f("x"), "y": f("y"), "deltaX": f("deltaX"), "deltaY": f("deltaY") }),
+                        Some(&session),
+                    )
+                    .await?;
+            }
+            "key" => {
+                let key = ev.get("key").and_then(Value::as_str).unwrap_or("");
+                let ty = ev.get("type").and_then(Value::as_str).unwrap_or("keyDown");
+                let (code, vk, text) = special_key(key).unwrap_or((key, 0, ""));
+                let code = ev.get("code").and_then(Value::as_str).unwrap_or(code);
+                let mut p = json!({ "key": key, "code": code, "windowsVirtualKeyCode": vk,
+                    "modifiers": ev.get("modifiers").cloned().unwrap_or(json!(0)) });
+                p["type"] = json!(match (ty, text.is_empty()) {
+                    ("keyDown", true) => "rawKeyDown",
+                    (t, _) => t,
+                });
+                if ty == "keyDown" && !text.is_empty() {
+                    p["text"] = json!(text);
+                }
+                self.cdp
+                    .call("Input.dispatchKeyEvent", p, Some(&session))
+                    .await?;
+            }
+            "text" => {
+                let text = ev.get("text").and_then(Value::as_str).unwrap_or("");
+                self.cdp
+                    .call("Input.insertText", json!({ "text": text }), Some(&session))
+                    .await?;
+            }
+            _ => return Err(err(ErrorCode::Validation, "unknown input event")),
+        }
+        Ok(())
+    }
+}

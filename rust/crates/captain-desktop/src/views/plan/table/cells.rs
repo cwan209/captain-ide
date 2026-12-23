@@ -4,7 +4,9 @@
 use gpui_kit::base::text::TextView;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, MouseButton, SharedString, TestSupportExt as _, div, px};
+use gpui_kit::{
+    AnyElement, ClickEvent, Context, MouseButton, SharedString, TestSupportExt as _, div, px,
+};
 
 use super::super::edits::{Setting, set};
 use super::ops::{next_size, size, stop_waiting};
@@ -355,20 +357,30 @@ impl TaskTable {
     }
 
     fn talk(r: &TaskRow, cx: &mut Context<Self>) -> impl IntoElement {
-        let tid = r.id.clone();
+        let (tid, talked) = (r.id.clone(), r.open_comments > 0);
         div()
             .id(id("talk", &r.id))
             .test_support()
-            .aria_label(t!("评论这个任务", "Comment on this task"))
+            .aria_label(if talked {
+                t!("看这个任务的评论", "Show this task's comments")
+            } else {
+                t!("评论这个任务", "Comment on this task")
+            })
             .w(px(TALK_W))
             .flex_none()
             .cursor_pointer()
             .text_color(Tone::Muted.hsla(cx))
-            .child(if r.open_comments > 0 {
+            .child(if talked {
                 format!("💬{}", r.open_comments)
             } else {
                 "＋".into() // lang: as-is
             })
-            .on_click(cx.listener(move |_, _, _, cx| cx.emit(TableEvent::Comment(tid.clone()))))
+            .on_click(cx.listener(move |_, ev: &ClickEvent, _, cx| {
+                cx.emit(if talked {
+                    TableEvent::Talk(tid.clone(), ev.position())
+                } else {
+                    TableEvent::Comment(tid.clone())
+                });
+            }))
     }
 }

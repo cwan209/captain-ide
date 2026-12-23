@@ -7,6 +7,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use captain_core::{AskKind, AskListParams, AskState, Run, RunListParams, RunState};
+use captain_protocol::AskReason;
 use serde::{Deserialize, Serialize};
 
 use super::{InterruptedRun, RecoveryReport, Runs};
@@ -73,12 +74,12 @@ impl Runs {
         for InterruptedRun { run, was } in items {
             let run = run.run;
             self.close_dead_dialogs(&run.id);
-            self.ask(
-                &run.id,
-                run.task_id.clone(),
+            self.card(
+                &run,
                 AskKind::Interrupted,
+                AskReason::SafeMode,
                 format!("Run {} was {was} when the Captain daemon stopped. Captain is in safe mode after repeated crashes and resumed nothing. Once the cause is fixed, restart it with `capi daemon restart`: the run then carries on.", run.id),
-                None,
+                Vec::new(),
             );
             report.asked.push(run.id);
         }
@@ -150,7 +151,9 @@ impl Runs {
         for a in open {
             if a.kind == AskKind::Interrupted
                 && a.run_id.as_deref() == Some(run.id.as_str())
-                && a.body.contains("Captain is in safe mode")
+                && (a.is_for(AskReason::SafeMode)
+                    // From before cards had a reason.
+                    || (a.reason.is_none() && a.body.contains("Captain is in safe mode")))
             {
                 self.dismiss(&a.id, "Captain restarted and left safe mode");
             }

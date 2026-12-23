@@ -16,27 +16,37 @@ pub struct Kept {
     pub crossed: bool,
 }
 
+/// By page id.
 #[derive(Default)]
 struct Drafts(HashMap<String, Kept>);
 
 impl Global for Drafts {}
 
 impl Kept {
-    #[must_use]
-    pub fn of(slug: &str, cx: &mut App) -> Option<Self> {
-        cx.default_global::<Drafts>().0.get(slug).cloned()
+    /// A route names a page by its slug, or by its id when a task or another page links to it:
+    /// a draft kept under one name was not found under the other (exploratory test 12/23).
+    fn is_of(&self, name: &str) -> bool {
+        self.draft.id == name || self.draft.slug == name
     }
 
-    /// Keeps the draft of the page opened as `slug`; one without changes is dropped.
-    pub fn keep(self, slug: &str, cx: &mut App) {
+    #[must_use]
+    pub fn of(name: &str, cx: &mut App) -> Option<Self> {
+        let drafts = &cx.default_global::<Drafts>().0;
+        drafts.values().find(|k| k.is_of(name)).cloned()
+    }
+
+    /// Keeps the draft; one without changes is dropped.
+    pub fn keep(self, cx: &mut App) {
+        let drafts = &mut cx.default_global::<Drafts>().0;
         if self.draft.dirty() {
-            cx.default_global::<Drafts>().0.insert(slug.into(), self);
+            drafts.insert(self.draft.id.clone(), self);
         } else {
-            Self::forget(slug, cx);
+            drafts.remove(&self.draft.id);
         }
     }
 
-    pub fn forget(slug: &str, cx: &mut App) {
-        cx.default_global::<Drafts>().0.remove(slug);
+    pub fn forget(name: &str, cx: &mut App) {
+        let drafts = &mut cx.default_global::<Drafts>().0;
+        drafts.retain(|_, k| !k.is_of(name));
     }
 }

@@ -93,6 +93,7 @@ impl WikiView {
                         && *slug == this.slug
                     {
                         library::same_words(&this.search, window, cx);
+                        this.same_draft(window, cx);
                         this.read_again(cx);
                     }
                 },
@@ -215,7 +216,7 @@ impl WikiView {
     }
 
     pub(super) fn show(&mut self, slug: &str, s: Shown, cx: &mut Context<Self>) {
-        let body = super::model::readable_body(&s.page.body);
+        let body = super::model::body_under_title(&s.page);
         self.body = Some(cx.new(|cx| TextViewState::markdown(&body, cx)));
         remember_title(slug, &s.page.summary.title, cx);
         self.shown = Some(s);
@@ -238,7 +239,7 @@ impl WikiView {
             let reply = task.await;
             this.update_in(cx, |this, window, cx| {
                 if let Ok(s) = reply.and_then(shown) {
-                    let body = super::model::readable_body(&s.page.body);
+                    let body = super::model::body_under_title(&s.page);
                     this.body = Some(cx.new(|cx| TextViewState::markdown(&body, cx)));
                     this.shown = Some(s);
                 }
@@ -289,14 +290,34 @@ impl WikiView {
         }
     }
 
+    /// The page is shown again. Under its other name it may have been edited on, saved or cancelled.
+    fn same_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(slug) = self.slug.clone() else {
+            return;
+        };
+        let mine = self.editing.as_ref().and_then(|(draft, text)| {
+            let mut draft = draft.clone();
+            draft.text = text.read(cx).value().to_string();
+            draft.dirty().then_some(draft.text)
+        });
+        let kept = Kept::of(&slug, cx).map(|k| k.draft.text);
+        if mine != kept {
+            self.typing = None;
+            self.editing = None;
+            self.theirs = None;
+            self.notice = None;
+            self.resume(window, cx);
+        }
+    }
+
     fn keep(&self, cx: &mut Context<Self>) {
-        let (Some(slug), Some((draft, text))) = (&self.slug, &self.editing) else {
+        let Some((draft, text)) = &self.editing else {
             return;
         };
         let mut draft = draft.clone();
         draft.text = text.read(cx).value().to_string();
         let crossed = self.theirs.is_some();
-        Kept { draft, crossed }.keep(slug, cx);
+        Kept { draft, crossed }.keep(cx);
     }
 
     /// The editor closes: saved, cancelled or nothing changed.
