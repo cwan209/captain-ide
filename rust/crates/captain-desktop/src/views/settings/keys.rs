@@ -12,6 +12,7 @@ pub fn rows() -> Vec<Row> {
     out.extend(code());
     out.extend(browser());
     out.extend(evals());
+    out.extend(notifications());
     out
 }
 
@@ -235,6 +236,22 @@ fn browser() -> Vec<Row> {
             r#""browser": { "idleMinutes": 10 }"#,
         ),
     ]
+}
+
+fn notifications() -> Vec<Row> {
+    vec![row(
+        t!("通知", "Notifications"),
+        "notifications.whenClosed",
+        [
+            t!("app 关着时也通知", "Notify while the app is closed"),
+            t!(
+                "有卡片等你就发一条系统通知，接连几张合成一条",
+                "One system notification when cards wait for you; several close together share it"
+            ),
+        ],
+        t!("是", "Yes"),
+        r#""notifications": { "whenClosed": true }"#,
+    )]
 }
 
 fn evals() -> Vec<Row> {

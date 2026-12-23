@@ -5,12 +5,13 @@
 use serde_json::{Map, Value};
 
 /// Sections the daemon and the app read.
-const SECTIONS: [&str; 10] = [
+const SECTIONS: [&str; 11] = [
     "agents",
     "browser",
     "editor",
     "git",
     "mcp",
+    "notifications",
     "replyStyle",
     "setup",
     "terminal",
@@ -26,11 +27,15 @@ const CHOICES: [(&str, &str, &[&str]); 4] = [
     ("git", "pullRequest", &["draft", "ready", "off"]),
 ];
 
-const SWITCHES: [(&str, &str); 2] = [("agents", "loadUserSettings"), ("agents", "userMcp")];
+const SWITCHES: [(&str, &str); 3] = [
+    ("agents", "loadUserSettings"),
+    ("agents", "userMcp"),
+    ("notifications", "whenClosed"),
+];
 
 /// The names a section knows. The daemon leaves out a whole section for one it does not know,
 /// except in `agents`.
-const KEYS: [(&str, &[&str]); 8] = [
+const KEYS: [(&str, &[&str]); 9] = [
     (
         "agents",
         &[
@@ -45,6 +50,7 @@ const KEYS: [(&str, &[&str]); 8] = [
         &["headed", "chrome", "maxRunning", "idleMinutes"],
     ),
     ("git", &["integration", "pullRequest"]),
+    ("notifications", &["whenClosed"]),
     (
         "replyStyle",
         &[
@@ -189,7 +195,8 @@ mod tests {
     fn good_settings_have_no_problem() {
         let all = r#"{"agents":{"permissionMode":"acceptEdits","workerLimits":"sandbox","userMcp":false},
             "git":{"integration":"direct","pullRequest":"off"},"editor":"zed","browser":{},"trials":{},
-            "verify":{},"setup":{},"mcp":{"servers":{}},"replyStyle":{},"terminal":{}}"#;
+            "verify":{},"setup":{},"mcp":{"servers":{}},"replyStyle":{},"terminal":{},
+            "notifications":{"whenClosed":false}}"#;
         assert_eq!(problems(all), []);
         assert_eq!(problems("{}"), []);
     }

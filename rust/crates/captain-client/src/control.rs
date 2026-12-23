@@ -23,7 +23,7 @@ pub struct ClientOptions {
     pub socket_path: PathBuf,
     pub build_hash: String,
     pub client_version: String,
-    /// `cli` or `hook` (the snapshot's `hello.client.kind`).
+    /// `cli`, `hook` or `desktop` (the snapshot's `hello.client.kind`).
     pub client_kind: &'static str,
     pub credential: Option<Credential>,
     /// The daemon answers hello in microseconds; this only bounds a hung one.

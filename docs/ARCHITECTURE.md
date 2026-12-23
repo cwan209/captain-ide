@@ -70,6 +70,8 @@ flowchart LR
 每次从 intent、当前 run 和依赖**算出来，从不存**。想改"显示成什么状态"，只改那里。
 
 **Needs you 卡片**（ask）是 daemon 找人的唯一方式。daemon 自己处理不了的失败都应该变成一张卡，只写日志等于没人知道。
+桌面 app 开着时自己发系统通知；关着时由 daemon（`domains/absent.rs`）运行 app 的程序发一条（`--notify`，不开窗口），接连几张卡合成一条。
+程序在哪里由 app 写在 `desktop-app.json`；`config.json` 里 `notifications.whenClosed: false` 关掉。
 
 ## 5. 一个任务从头到尾
 
