@@ -288,14 +288,10 @@ impl Browser {
             if let Some(d) = file.parent() {
                 std::fs::create_dir_all(d)?;
             }
-            let tmp = file.with_extension("json.tmp");
-            std::fs::write(
-                &tmp,
-                serde_json::to_vec_pretty(&TreeFile {
-                    allow_hosts: hosts.to_vec(),
-                })?,
-            )?;
-            std::fs::rename(tmp, &file)
+            let allowed = TreeFile {
+                allow_hosts: hosts.to_vec(),
+            };
+            crate::files::write_private_json(&file, &allowed)
         };
         write().map_err(|e| err(ErrorCode::Internal, format!("saving allowed hosts: {e}")))
     }
