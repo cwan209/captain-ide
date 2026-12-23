@@ -11,6 +11,7 @@ use gpui_kit::{Entity, base::text::TextView};
 
 use super::view::Cards;
 use crate::ui::meant::as_meant;
+use crate::views::captain::links;
 use crate::views::captain::refs::Known;
 use crate::views::captain::rich;
 
@@ -35,12 +36,9 @@ impl Texts {
             .markdown_extensions(rich::extensions())
             .image_source(rich::image_source)
             // As in Captain's chat: a task, the web or a file, nothing else.
-            .on_link_click({
-                let cards = cx.entity().downgrade();
-                move |url, ev, _, cx| {
-                    if !ev.is_right_click() {
-                        let _ = cards.update(cx, |_, cx| Cards::open_link(url, cx));
-                    }
+            .on_link_click(|url, ev, _, cx| {
+                if !ev.is_right_click() {
+                    links::follow(url, None, cx);
                 }
             })
     }

@@ -2,15 +2,18 @@
 //! The path came from an agent: only a plain text file of a readable size is opened.
 
 use std::io::Read as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use crate::views::reader::text::prepare;
 
 /// Longer files are for the editor.
 const MOST: u64 = 256 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Preview {
-    /// As Markdown: the file itself, or its text in a code block.
-    Text(String),
+    /// As Markdown, ready to be shown: the file itself, or its text in a code block. And the folder
+    /// the file is in.
+    Text(String, Option<PathBuf>),
     /// There, but not to be shown here: a folder, a picture, something long.
     Elsewhere,
     Missing,
@@ -32,15 +35,17 @@ pub fn read(path: &Path) -> Preview {
         return Preview::Elsewhere;
     }
     match String::from_utf8(bytes) {
-        Ok(text) if !text.contains('\0') => Preview::Text(as_markdown(path, text)),
+        Ok(text) if !text.contains('\0') => {
+            Preview::Text(as_markdown(path, &text), path.parent().map(Path::to_owned))
+        }
         _ => Preview::Elsewhere,
     }
 }
 
-fn as_markdown(path: &Path, text: String) -> String {
+fn as_markdown(path: &Path, text: &str) -> String {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     if matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown") {
-        return text;
+        return prepare(text).text;
     }
     // A fence longer than any in the text, or the block would end there.
     let ticks = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
@@ -60,10 +65,11 @@ mod tests {
             std::fs::write(&p, bytes).unwrap();
             read(&p)
         };
-        assert_eq!(file("a.md", b"# Hi"), Preview::Text("# Hi".into()));
+        let text = |md: &str| Preview::Text(md.into(), Some(dir.path().to_owned()));
+        assert_eq!(file("a.md", b"# Hi"), text("# Hi"));
         assert_eq!(
             file("run.log", b"a\n```\nb\n"),
-            Preview::Text("````log\na\n```\nb\n````".into())
+            text("````log\na\n```\nb\n````")
         );
         assert_eq!(file("p.png", &[0x89, b'P', 0, 0xff]), Preview::Elsewhere);
         let long = vec![b'x'; usize::try_from(MOST).unwrap() + 1];

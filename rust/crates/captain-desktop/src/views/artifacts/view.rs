@@ -3,7 +3,6 @@
 //! hosted report in the browser, a file in the person's editor.
 
 use gpui_kit::component::input::InputState;
-use gpui_kit::component::text::TextViewState;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, AnyView, App, Entity, ScrollHandle, SharedString, Subscription,
@@ -17,12 +16,13 @@ use crate::app::nav;
 use crate::app::routes::Route;
 use crate::store::model::Data;
 use crate::t;
-use crate::ui::meant::as_meant;
 use crate::ui::open_path;
 use crate::ui::parts;
 use crate::ui::tone::Tone;
+use crate::views::library::article::Text;
 use crate::views::library::view::{self as library, Line};
 use crate::views::library::{self as shelves, Shelf};
+use crate::views::reader::text::prepare;
 use captain_client::CallOptions;
 
 /// Builds the page for the `Artifacts` route.
@@ -33,7 +33,7 @@ pub fn page(_route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
 /// What the article shows under the title.
 enum Body {
     Reading,
-    Text(Entity<TextViewState>),
+    Text(Text),
     Note(&'static str),
 }
 
@@ -152,9 +152,7 @@ impl ArtifactsView {
                 "It is on the web; open it at the top right."
             )),
             Open::Wiki(_) => Body::Note(""),
-            Open::Text(text) => {
-                Body::Text(cx.new(|cx| TextViewState::markdown(&as_meant(&text), cx)))
-            }
+            Open::Text(text) => Body::Text(Text::new(&prepare(&text).text, None, cx)),
             Open::File(made) => {
                 let file = open_path::find_made(&made, cx);
                 let read = cx.background_spawn(async move {
@@ -171,9 +169,7 @@ impl ArtifactsView {
                         // Another one was opened meanwhile.
                         if this.open.as_ref() == Some(&id) {
                             this.body = match got {
-                                Preview::Text(md) => Body::Text(
-                                    cx.new(|cx| TextViewState::markdown(&as_meant(&md), cx)),
-                                ),
+                                Preview::Text(md, dir) => Body::Text(Text::new(&md, dir, cx)),
                                 Preview::Elsewhere => Body::Note(t!(
                                     "这里显示不了它，点右上角打开。",
                                     "It cannot be shown here; open it at the top right."
@@ -280,7 +276,7 @@ impl ArtifactsView {
         }
         let body = match &self.body {
             Body::Reading => library::note(t!("读取中…", "Loading…"), cx),
-            Body::Text(text) => library::text(text, cx).into_any_element(),
+            Body::Text(text) => text.draw(cx).into_any_element(),
             Body::Note(n) => gpui_kit::div()
                 .id("output-note")
                 .test_support()

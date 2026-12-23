@@ -43,6 +43,8 @@ pub use page::PlanPage;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod diagram_tests;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
+mod links_tests;
+#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod page_tests;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod parts_view;
