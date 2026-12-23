@@ -343,7 +343,7 @@ impl Worktrees {
     }
 
     fn task(&self, id: &str) -> Result<Task, CaptainError> {
-        Ok(self.store().query(|c| c.task_get(id))?.task.task)
+        self.store().query(|c| c.task_row(id))
     }
 
     fn record_of(&self, task_id: &str) -> Result<Option<WorktreeRecord>, CaptainError> {

@@ -173,3 +173,31 @@ fn a_file_in_the_list_is_not_said_again_among_the_links(cx: &mut TestAppContext)
         assert!(w.try_find("link-af_short").is_none());
     });
 }
+
+/// Up to eight pages are kept after someone leaves them. Each went on reading at every change, and
+/// the daemon was never done (12/23, ten agents at work).
+#[gpui_kit::test]
+fn a_page_left_reads_nothing_until_it_is_back(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let app = open(cx, dir.path(), false);
+    let mut news = 0;
+    let mut change = |cx: &mut TestAppContext| {
+        news += 1;
+        let mut data = app.store.read_with(cx, |s, _| s.data().clone());
+        data.bumps.insert("run".into(), news);
+        data.bumps.insert("task".into(), news);
+        app.set_data(cx, data);
+        support::wait(cx, 3000);
+        app.calls(cx).len()
+    };
+    let there = change(cx);
+    assert!(change(cx) > there);
+    app.go(cx, Route::Settings);
+    support::wait(cx, 3000);
+    let left = change(cx);
+    assert_eq!(change(cx), left);
+    app.go(cx, Route::task("t_b"));
+    support::wait(cx, 3000);
+    let back = app.calls(cx).split_off(left);
+    assert!(back.iter().any(|c| c.method == "code.diff"));
+}

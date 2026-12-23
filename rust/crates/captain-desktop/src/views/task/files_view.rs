@@ -37,6 +37,8 @@ pub struct FilesPanel {
     read_at: Option<u64>,
     /// The read under way; news meanwhile starts one more after it.
     reading: Option<Task<()>>,
+    /// The page with this list is not on screen: nothing is read until it is back.
+    resting: bool,
     say: Option<Say>,
 }
 
@@ -60,13 +62,20 @@ impl FilesPanel {
             all: false,
             read_at: None,
             reading: None,
+            resting: false,
             say,
         }
+    }
+
+    /// The page went away: the next [`Self::follow`] reads what it missed.
+    pub fn rest(&mut self) {
+        self.resting = true;
     }
 
     /// Shows `task`'s files, read again whenever a task or run changed: nothing says that a file
     /// was written, but the agent that wrote it goes on to do something.
     pub fn follow(&mut self, task: &str, cx: &mut Context<Self>) {
+        self.resting = false;
         if self.task != task {
             task.clone_into(&mut self.task);
             self.files.clear();
@@ -124,8 +133,10 @@ impl FilesPanel {
             cx.background_executor().timer(PAUSE).await;
             let _ = this.update(cx, |this, cx| {
                 this.reading = None;
-                let task = this.task.clone();
-                this.follow(&task, cx);
+                if !this.resting {
+                    let task = this.task.clone();
+                    this.follow(&task, cx);
+                }
             });
         }));
     }

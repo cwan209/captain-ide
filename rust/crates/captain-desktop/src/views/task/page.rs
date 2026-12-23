@@ -259,6 +259,12 @@ impl TaskPage {
             _ => {
                 self.away = true;
                 self.prs.update(cx, |p, cx| p.follow(false, cx));
+                if let Some(files) = self.detail.read(cx).files().cloned() {
+                    files.update(cx, |f, _| f.rest());
+                }
+                if let Some(result) = &self.tabs.result {
+                    result.update(cx, ResultTab::rest);
+                }
                 self.tabs.focused = None;
                 // Said about one click; the next visit is about something else.
                 let missed = self.not_opened.take();
@@ -290,13 +296,16 @@ impl TaskPage {
             return;
         }
         self.seen |= here;
-        if !self.away {
-            let id = self.opened.clone();
-            self.store.update(cx, |s, cx| {
-                s.load_runs(&id, cx);
-                s.load_text(&id, cx);
-            });
+        // Up to eight pages are kept: each reading along with every change kept the daemon busy.
+        // [`Self::moved`] comes here again when this one is back.
+        if self.away {
+            return;
         }
+        let id = self.opened.clone();
+        self.store.update(cx, |s, cx| {
+            s.load_runs(&id, cx);
+            s.load_text(&id, cx);
+        });
         let next = data.node(&self.opened).map(|n| detail(&data, n));
         self.detail.update(cx, |p, cx| p.set(next, cx));
         if let Some(files) = self.detail.read(cx).files().cloned() {
@@ -305,8 +314,7 @@ impl TaskPage {
         if data.connected {
             self.notice.take_if(|(text, _)| was_offline(text));
         }
-        let here = !self.away;
-        self.prs.update(cx, |p, cx| p.follow(here, cx));
+        self.prs.update(cx, |p, cx| p.follow(true, cx));
         self.terminal_again(cx);
         self.follow_run(cx);
         let bump = data.news("task");
