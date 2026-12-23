@@ -157,3 +157,26 @@ fn the_triangle_of_another_main_task_opens_it_at_the_first_click() {
     r.toggle(&d, "b");
     assert_eq!(shown(&r, &d), ["a", "b", " b1"]);
 }
+
+#[test]
+fn a_finished_tree_with_more_work_unfolds_unless_the_person_is_on_another_task() {
+    let mut d = data();
+    d.nodes[3].display_state = "done".into();
+    let mut u = Unseen::default();
+    assert!(u.update(&d).is_empty());
+    d.nodes[3].display_state = "running".into();
+    d.nodes.push(node("b2", Some("b"), "todo"));
+    assert_eq!(u.update(&d), ["b"]);
+    assert!(u.update(&d).is_empty(), "said once");
+    let mut r = Rows::default();
+    r.go(&d, "a");
+    r.grew(&d, "b", true);
+    assert_eq!(shown(&r, &d), ["a", " a1", "b"]);
+    r.grew(&d, "b", false);
+    assert_eq!(shown(&r, &d), ["a", "b", " b1", " b2"]);
+    // On it, and folded by hand.
+    r.toggle(&d, "b");
+    assert_eq!(shown(&r, &d), ["a", "b"]);
+    r.grew(&d, "b", true);
+    assert_eq!(shown(&r, &d), ["a", "b", " b1", " b2"]);
+}

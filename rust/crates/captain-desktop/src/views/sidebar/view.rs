@@ -84,7 +84,10 @@ impl Sidebar {
         let subs = vec![
             cx.observe(&store, |this, store, cx| {
                 let data = store.read(cx).data();
-                this.unseen.update(data);
+                let on_a_task = matches!(this.nav.read(cx).current(), Route::Task { .. });
+                for root in this.unseen.update(data) {
+                    this.rows.grew(data, &root, on_a_task);
+                }
                 if (this.notice_about.as_ref()).is_some_and(|id| data.node(id).is_none()) {
                     this.notice_about = None;
                     this.notice = None;
