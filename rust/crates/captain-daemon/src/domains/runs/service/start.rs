@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use captain_adapters::claude_code::role_prompt::{TaskLanguage, task_language};
+use captain_adapters::role_prompt::{TaskLanguage, task_language};
 use captain_adapters::{LaunchKind, LaunchPlan, Place, SandboxSpec, SpawnSpec};
 use captain_core::{Confidence, CreateRunParams, Run, RunRole, RunState, StartedParams};
 use captain_protocol::{CaptainError, ErrorCode, Id, IdKind};
