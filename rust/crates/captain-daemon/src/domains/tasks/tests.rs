@@ -236,6 +236,43 @@ async fn a_restart_finishes_an_archive_that_was_cut_off() {
     assert_eq!(std::fs::read_to_string(&wip).unwrap(), "x");
 }
 
+/// It ended while git was deleting that worktree, which takes a while with dependencies in it:
+/// what git had deleted by then was kept as the task's own work, and came back with the task.
+#[tokio::test]
+async fn files_a_cut_off_archive_deleted_come_back_with_the_task() {
+    for gone in ["README.md", ".git"] {
+        let h = Harness::new(true).await;
+        let t = h.ok("task.create", json!({"title": "archived"})).await;
+        let id = t["task"]["id"].as_str().unwrap().to_owned();
+        let w = h.domains.worktrees.ensure(&id).await.unwrap();
+        let (wip, readme) = (
+            Path::new(&w.path).join("wip.txt"),
+            Path::new(&w.path).join("README.md"),
+        );
+        assert!(readme.exists());
+        std::fs::write(&wip, "x").unwrap();
+        let state = h.domains.worktrees.inspect(&id).await.unwrap();
+        h.domains.worktrees.save_dirty(&state, false).await.unwrap();
+        let p = captain_core::domains::tasks::IdParams::new(id.clone());
+        h.domains
+            .tasks
+            .store
+            .command_as("user", |c, ctx| c.task_archive(ctx, &p))
+            .unwrap();
+        std::fs::remove_file(Path::new(&w.path).join(gone)).unwrap();
+        h.domains.tasks.run_pending_cleanups().await.unwrap();
+        assert!(!Path::new(&w.path).exists(), "{gone}");
+        h.ok("task.unarchive", json!({"id": id})).await;
+        for _ in 0..200 {
+            if wip.exists() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(wip.exists() && readme.exists(), "{gone}");
+    }
+}
+
 #[tokio::test]
 async fn delete_with_force_takes_kept_work_with_it() {
     let h = Harness::new(true).await;
