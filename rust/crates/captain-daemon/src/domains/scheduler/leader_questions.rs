@@ -4,10 +4,12 @@
 //! open ask of its own for the person, files its last message as a question to the person. The
 //! answer goes back to the leader like any answered ask.
 //!
-//! A leader writing a plan is told first to ask properly: one card per question, with answers to
-//! click, and only what it cannot settle itself (Luke 12/22: two questions stood only in the
-//! terminal, repeated turn after turn, beside a plan he could approve without seeing them). Its
-//! words are filed as they are only when its next turn leaves them unasked.
+//! The leader is told first to ask properly: one card per question, with answers to click, and only
+//! what it cannot settle itself (Luke 12/22: two questions stood only in the terminal, repeated turn
+//! after turn, beside a plan he could approve without seeing them). Its words are filed as they are
+//! only when its next turn leaves them unasked. That holds for a leader whose tree is at work too:
+//! no pattern tells a question from a closing report for sure, and reports became red cards that
+//! went away by themselves (real Claude, 12/23). The leader knows which it was.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
@@ -36,7 +38,7 @@ struct State {
     /// same thing twice, and the copy stayed open after the person answered the first (Mac mini
     /// 12/17).
     routed: HashMap<String, HashSet<String>>,
-    /// What a planning leader asked in its terminal, by run, while it is told to ask on cards.
+    /// What a leader asked in its terminal, by run, while it is told to ask on cards.
     told: HashMap<String, String>,
     subs: Vec<Subscription>,
 }
@@ -175,14 +177,16 @@ impl LeaderQuestions {
         }
         let planning =
             self.store.query(|c| planner(c, task_id))?.as_deref() == Some(run.id.as_str());
-        if !planning {
-            return self.file(&run, task_id, text);
-        }
+        let say = if planning {
+            ask_on_cards(task_id)
+        } else {
+            ask_or_settle(task_id)
+        };
         self.lock().told.insert(run.id.clone(), text.to_owned());
         let sent = self
             .rt
             .run_control()
-            .send_to_run(&run.id, &ask_on_cards(task_id), Origin::System)
+            .send_to_run(&run.id, &say, Origin::System)
             .await;
         if let Err(err) = sent {
             tracing::warn!(run = run.id, error = %err, "could not tell a leader to ask on cards");
@@ -227,7 +231,7 @@ impl LeaderQuestions {
     }
 }
 
-/// What a planning leader answers when it needs nothing from the person after all.
+/// What a leader answers when it needs nothing from the person after all.
 const SETTLED: &str = "settled";
 
 fn settled(text: &str) -> bool {
@@ -241,6 +245,14 @@ fn ask_on_cards(task_id: &str) -> String {
     let id = short_id(task_id);
     format!(
         "[questions not asked] Your turn ended on a question to the person, but only in this terminal: they do not read it, and could approve the plan without seeing the question. Go through your questions. Settle yourself every one you can: choose, and write the choice and why in the plan's prose. For each one that changes the plan and only the person can answer, run `capi ask create \"<question>\" --task-id {id} --route-to user --options \"<answer 1>\" --options \"<answer 2>\"`: one question per command, in words that make sense without this terminal, with two to four short answers. Then end your turn without repeating them. If none is left, reply \"{SETTLED}\" on a line of its own."
+    )
+}
+
+/// The same for a leader whose tree is at work: often it only reported.
+fn ask_or_settle(task_id: &str) -> String {
+    let id = short_id(task_id);
+    format!(
+        "[questions not asked] Your turn ended on what reads like a question or a request to the person, but only in this terminal, which they do not read. If it was only a report, or an offer they need not answer, nothing is missing. Settle yourself what you can: choose, and log the choice and why on the task (`capi task log {id} --text \"…\"`). For each thing that only the person can answer, run `capi ask create \"<question>\" --task-id {id} --route-to user --options \"<answer 1>\" --options \"<answer 2>\"`: one question per command, in words that make sense without this terminal, with two to four short answers, and end your turn without repeating them. If none is left for the person, reply \"{SETTLED}\" on a line of its own and nothing else."
     )
 }
 
