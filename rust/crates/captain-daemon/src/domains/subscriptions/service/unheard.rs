@@ -12,6 +12,8 @@ use crate::domains::workspace_config::PullRequestMode;
 
 /// Ends the news in a line to an agent; what follows are its orders.
 pub(super) const HANDLING: &str = ". You are handling this;";
+/// The same to a leader, before the task's id.
+pub(super) const LEADING: &str = ". No run on task ";
 /// How GitHub's source words it (`github_pr`), before the short commit.
 const CI_FAILED: &str = ": CI failed on ";
 
@@ -66,11 +68,35 @@ fn left_behind(line: &str, head: &str) -> bool {
 pub(super) fn card(task: Option<&Task>, lines: &[String]) -> String {
     let news: Vec<&str> = lines
         .iter()
-        .map(|l| l.split_once(HANDLING).map_or(l.as_str(), |(news, _)| news))
+        .map(|l| {
+            [HANDLING, LEADING]
+                .iter()
+                .find_map(|orders| l.split_once(orders))
+                .map_or(l.as_str(), |(news, _)| news)
+        })
         .collect();
     let whose = task.map_or_else(String::new, |t| format!(" of \"{}\"", t.title));
     format!(
         "{}\nThe agent{whose} ended before it heard this, and nobody is on it.",
         news.join("\n")
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_person_reads_no_orders_to_an_agent_or_a_leader() {
+        let lines = [
+            format!("PR a/b#1: CI failed on abc1234 https://x{HANDLING} fix it now"),
+            format!(
+                "PR a/b#1: conflicts https://x{LEADING}t_1 is live, so you are handling this; look"
+            ),
+        ];
+        assert_eq!(
+            card(None, &lines),
+            "PR a/b#1: CI failed on abc1234 https://x\nPR a/b#1: conflicts https://x\nThe agent ended before it heard this, and nobody is on it."
+        );
+    }
 }

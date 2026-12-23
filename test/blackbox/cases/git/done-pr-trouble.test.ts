@@ -251,6 +251,18 @@ describe.skipIf(!realDaemonAvailable())(
       expect((await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent).toBe('done');
     });
 
+    test('when its agent leaves a conflict as it is, the person hears', async () => {
+      const { w, task, merge, trouble } = await delivered('commit-once');
+      merge(`${task.id}.txt`);
+      await trouble({ mergeable: 'CONFLICTING' });
+      await until('the card', async () =>
+        (await openAsks(w)).some((a) => a.body.includes('its agent changed nothing')),
+      );
+      const [ask, ...more] = await openAsks(w);
+      expect(ask?.body).toContain(`it conflicts with main in ${task.id}.txt`);
+      expect(more).toEqual([]);
+    });
+
     test.each([
       ['a stranger', 'NONE', undefined],
       ['a member who cannot push', 'MEMBER', false],

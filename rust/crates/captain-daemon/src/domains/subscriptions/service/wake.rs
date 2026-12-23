@@ -7,7 +7,7 @@ use captain_core::{Run, RunListParams, RunRole, RunState, Watch};
 use captain_protocol::CaptainError;
 use serde_json::Value;
 
-use super::unheard::{self, HANDLING};
+use super::unheard::{self, HANDLING, LEADING};
 use super::{Handling, Observed, Subscriptions, closed, event_ask, todo};
 use crate::domains::git::ship::outgrown::hears_later;
 use crate::run_control::{Resume, StartRunRequest, short_id};
@@ -117,7 +117,7 @@ impl Subscriptions {
             self.tell(
                 &leader.id,
                 &format!(
-                    "{}. No run on task {} is live, so you are handling this; {}",
+                    "{}{LEADING}{} is live, so you are handling this; {}",
                     o.line(),
                     short_id(sub.task_id.as_deref().unwrap_or_default()),
                     o.detail_hint()

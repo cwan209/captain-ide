@@ -24,6 +24,7 @@ const NOTHING: &str = ", and its agent changed nothing.";
 const SAID: &str = " It said: ";
 const REOPEN: &str = "\nReopen the task and say what to do";
 const ITS_CI: &str = "its CI fails";
+const IT_CONFLICTS: &str = "it conflicts with ";
 const NO_SIGN: &str = " shows no sign of handling it, and no leader can take it over.";
 const STORM: &str = " changes in one poll. Agents were not woken for them (storm guard)";
 const REPORTED: &str = " reported ";
@@ -219,6 +220,21 @@ fn changed_nothing(what: &str, said: &str) -> Option<Said> {
             t!("CI 没过", "CI failed"),
             t!("它的 PR 的 CI 没过", "the CI of its PR fails").to_owned(),
         )
+    } else if let Some(with) = what.strip_prefix(IT_CONFLICTS) {
+        // "main in a.rs, b.rs"
+        let (base, files) = with.split_once(" in ").unwrap_or((with, ""));
+        let files = if files.is_empty() {
+            String::new()
+        } else {
+            tf!("（{files}）", " in {files}")
+        };
+        (
+            t!("PR 有冲突", "PR conflicts"),
+            tf!(
+                "它的 PR 和 {base} 有冲突{files}",
+                "its PR conflicts with {base}{files}"
+            ),
+        )
     } else {
         let who = what
             .split_whitespace()
@@ -330,7 +346,7 @@ mod tests {
             ("sources/failing.rs", &[CHECKS, " and {n} more"]),
             (
                 "git/ship/outgrown.rs",
-                &[NEEDS_YOU, TRIED, ANSWERED, ITS_CI],
+                &[NEEDS_YOU, TRIED, ANSWERED, ITS_CI, IT_CONFLICTS],
             ),
             ("git/ship/unanswered.rs", &[NOTHING, SAID]),
         ]);
@@ -353,6 +369,13 @@ mod tests {
         assert!(
             ci.contains("CI 没过。它的 agent 看过了，什么都没改。\n"),
             "{ci}"
+        );
+        let conflict = text(&format!("{IT_CONFLICTS}main in a.rs, b.rs{NOTHING}"));
+        assert!(
+            conflict.contains(
+                "它的 PR 和 main 有冲突（a.rs, b.rs）。它的 agent 看过了，什么都没改。\n"
+            ),
+            "{conflict}"
         );
     }
 }

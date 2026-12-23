@@ -28,6 +28,8 @@ struct Back {
     what: String,
     /// Where the branch was.
     from: String,
+    /// It went back to have the base merged in: that merge is the answer.
+    conflict: bool,
     /// The agent's last evidence since.
     said: Option<String>,
 }
@@ -40,10 +42,6 @@ fn last_back(log: &[String]) -> Option<Back> {
         return None;
     }
     let (kind, rest) = note.strip_prefix(&mark)?.split_once(": ")?;
-    // A conflict is solved by a merge, and a next one is reported again.
-    if kind == "conflict" {
-        return None;
-    }
     let (what, tail) = rest.split_once("; sent back to its agent")?;
     let from = tail.split_once(FROM)?.1.split_once(AT_BASE)?.0;
     let said = since
@@ -54,6 +52,7 @@ fn last_back(log: &[String]) -> Option<Back> {
         kind: kind.to_owned(),
         what: what.to_owned(),
         from: from.to_owned(),
+        conflict: kind == "conflict",
         said: said.map(|s| {
             let line = s.split_whitespace().collect::<Vec<_>>().join(" ");
             match line.char_indices().nth(SAID) {
@@ -113,8 +112,11 @@ impl ShipTrees {
         }
         let base = self.worktrees.remote_ref(repo, &pr.base_ref_name).await;
         let base = format!("^{base}");
+        // Any commit makes GitHub look at a conflict again, and one that is left is news again. With
+        // none it stays the news Captain dealt with already, so nobody heard (exploratory LD51, 12/23).
+        let any = ["rev-list", "--count", &branch, &from, "--"];
         // Not what a merge of the base brought in.
-        let args = [
+        let own = [
             "rev-list",
             "--count",
             "--no-merges",
@@ -123,8 +125,9 @@ impl ShipTrees {
             &base,
             "--",
         ];
+        let args: &[&str] = if back.conflict { &any } else { &own };
         let opts = self.worktrees.git_options(repo);
-        if Box::pin(git_ok(repo, &args, &opts)).await?.trim() != "0" {
+        if Box::pin(git_ok(repo, args, &opts)).await?.trim() != "0" {
             return Ok(());
         }
         let said = back
@@ -164,13 +167,14 @@ mod tests {
             kind: "review".into(),
             what: "@kim asked for changes".into(),
             from: "abc".into(),
+            conflict: false,
             said: Some("I disagree: names are never empty".into()),
         };
         assert_eq!(last_back(&log), Some(want));
         log.push(format!("note: {NEEDS_YOU}it"));
         assert_eq!(last_back(&log), None);
         log.push(back("conflict", "abc"));
-        assert_eq!(last_back(&log), None);
+        assert!(last_back(&log).is_some_and(|b| b.conflict));
         // Written before the note said where the branch was.
         log.push(format!(
             "note: {BACK_NOTE} CI: its CI fails; sent back to its agent (1 of 2){AT_BASE}bbb"
