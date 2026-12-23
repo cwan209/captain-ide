@@ -11,7 +11,8 @@ use captain_protocol::{CaptainError, ErrorCode, Id, IdKind};
 use tokio::sync::oneshot;
 
 use super::super::policy::{
-    with_follow_up_rules, with_role_rules, with_trial_rules, without_worker_limits,
+    with_follow_up_rules, with_looser_verifier, with_role_rules, with_trial_rules,
+    without_worker_limits,
 };
 use crate::domains::git::NOT_CHINESE_REPO;
 use crate::domains::git::land::{
@@ -365,6 +366,11 @@ impl Runs {
             && let Some(confine) = agent_config.worker_confine(&spec.policy)
         {
             spec.policy = without_worker_limits(spec.policy, confine);
+        } else if req.role == RunRole::Verifier
+            && req.trial.is_none()
+            && agent_config.loosens_verifier(&spec.policy)
+        {
+            spec.policy = with_looser_verifier(spec.policy);
         }
         if spec.policy.confine.is_some() && spec.sandbox.is_some() {
             lock(&self.st).asks_only_here.insert(id.clone());
