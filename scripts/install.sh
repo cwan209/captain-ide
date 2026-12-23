@@ -101,7 +101,10 @@ captain_install() {
     rm -f "$lock"
     ln -s "$$" "$lock" 2>/dev/null || die "another install into $home has just started; wait for it"
   fi
-  trap 'rm -rf "$home"/.install.*' EXIT INT TERM
+  trap 'rm -rf "$home"/.install.*' EXIT
+  # Without an exit the script would go on, its work directory gone.
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   # Also what an install that was killed left behind, about 30 MB each.
   rm -rf "$home"/.install.[0-9]*
   work="$home/.install.$$"
@@ -255,12 +258,12 @@ captain_install() {
 
   # Asked now: refused at the end, the install would already have switched capi and Captain.app over.
   # A build from before this question (--from) does not know it.
-  if [ "$launchd" = 1 ] || [ "$os" = linux ]; then
-    no=$(CAPTAIN_HOME="$home" "$1/bin/capi" daemon check 2>&1) || case "$no" in
-      *'which daemon command?'*) ;;
-      *) die "not installed: $no" ;;
-    esac
-  fi
+  check=check
+  [ "$launchd" = 1 ] || check=check-home
+  no=$(CAPTAIN_HOME="$home" "$1/bin/capi" daemon "$check" 2>&1) || case "$no" in
+    *'which daemon command?'*) ;;
+    *) die "not installed: $no" ;;
+  esac
 
   dest="$home/daemon/$hash"
   mkdir -p "$home/daemon"
