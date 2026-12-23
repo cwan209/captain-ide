@@ -31,7 +31,6 @@ impl Texts {
         });
         entry.1 = true;
         TextView::new(&entry.0)
-            .style(crate::ui::markdown::style(cx))
             .markdown_extensions(rich::extensions())
             .image_source(rich::image_source)
             // As in Captain's chat: a task, the web or a file, nothing else.
