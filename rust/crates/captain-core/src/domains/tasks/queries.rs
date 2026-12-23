@@ -253,6 +253,25 @@ impl Core {
         }))
     }
 
+    /// Whether a subtask of the task was finished or cancelled after `run_id` last came to rest:
+    /// that agent ended its turn while there was still work under the task.
+    pub fn subtask_ended_since_idle(&self, task_id: &str, run_id: &str) -> Result<bool> {
+        let v = crate::sql::scalar(
+            &self.conn,
+            "SELECT 1 FROM events
+             WHERE entity = 'task' AND type = 'task.updated'
+               AND entity_id IN (SELECT id FROM tasks WHERE parent_id = ?1)
+               AND json_extract(payload, '$.after.intent') IN ('done', 'cancelled')
+               AND json_extract(payload, '$.before.intent') NOT IN ('done', 'cancelled')
+               AND seq > (SELECT max(seq) FROM events
+                          WHERE entity = 'run' AND entity_id = ?2 AND type = 'run.state_changed'
+                            AND json_extract(payload, '$.after.state') = 'idle')
+             LIMIT 1",
+            &[&task_id, &run_id],
+        )?;
+        Ok(!v.is_null())
+    }
+
     /// Levels above a task: 0 for a top-level one.
     pub fn task_depth(&self, r: &str) -> Result<i64> {
         super::depth_of(&self.conn, &resolve_id(&self.conn, IdKind::Task, r)?)
