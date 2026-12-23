@@ -32,6 +32,17 @@ async function openAsk(w: World, args: string, timeoutMs = 30_000): Promise<Ask>
 // Each case waits on several real processes; the per-step budgets below say which step was slow,
 // and the case budget has to be larger than their sum or a slow run fails with no clue.
 describe.skipIf(!realDaemonAvailable())('asks: Needs you', { timeout: 90_000 }, () => {
+  // Archiving closes a task's cards; one made after it waited where nobody looks (12/23).
+  test('an archived task takes no new question', async () => {
+    const w = await world({});
+    const { task } = await w.capJson<{ task: Task }>`task new ${'Put away'}`;
+    await w.capJson`task archive ${task.id} --yes`;
+    const r = await w.capArgv(['ask', 'create', 'Which one?', '--task-id', task.id, '--json']);
+    expect(r.stdout + r.stderr).toContain('is archived');
+    const open = await w.capJson<{ items: Ask[] }>`ask list --state open`;
+    expect(open.items).toEqual([]);
+  });
+
   test('permission: allow and deny in Captain reach the waiting agent', async () => {
     const w = await world({ agents: { worker: 'ask-permission' } });
     const { task } = await w.capJson<{ task: Task }>`task new ${'Clean the build'}`;

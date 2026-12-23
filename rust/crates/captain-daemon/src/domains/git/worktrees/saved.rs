@@ -213,24 +213,43 @@ impl Worktrees {
 
     /// Puts kept work back into a worktree just made again. It never fails the worktree: work
     /// that no longer fits the branch goes to a branch of its own, and the task's log says so.
-    pub(super) async fn bring_back(&self, task_id: &str, dir: &Path, repo: &Path) {
-        self.bring_back_ignored(task_id, dir);
-        let Some(sha) = self.saved_sha(repo, task_id).await else {
-            return;
+    ///
+    /// The worktree counts as made only with the work in it, and what was kept goes only after
+    /// that: a daemon killed in between left a worktree without the work, and the next agent went
+    /// on in it (exploratory test 12/23). Now that worktree is made again, or already whole.
+    pub(super) async fn bring_back(
+        &self,
+        task_id: &str,
+        dir: &Path,
+        repo: &Path,
+    ) -> Result<(), CaptainError> {
+        let ignored = self.copy_ignored_back(task_id, dir);
+        let saved = self.saved_sha(repo, task_id).await;
+        let applied = match &saved {
+            Some(sha) => Some(self.apply(dir, sha).await),
+            None => None,
         };
-        match self.apply(dir, &sha).await {
-            Ok(true) => {
+        self.made(dir)?;
+        if ignored {
+            self.drop_ignored(task_id);
+        }
+        match applied {
+            None => return Ok(()),
+            Some(Ok(true)) => {
                 self.drop_saved(repo, task_id).await;
                 self.tell_changed(task_id);
                 tracing::info!(task_id, "uncommitted work brought back");
-                return;
+                return Ok(());
             }
-            Ok(false) => {}
-            Err(e) => tracing::warn!(task_id, error = %e, "uncommitted work not brought back"),
+            Some(Ok(false)) => {}
+            Some(Err(e)) => {
+                tracing::warn!(task_id, error = %e, "uncommitted work not brought back");
+            }
         }
         if let Err(e) = self.set_aside(task_id, repo).await {
             tracing::error!(task_id, error = %e, "uncommitted work is still under its ref");
         }
+        Ok(())
     }
 
     /// The unarchive's own event came before the files did: without this one, an open code tab

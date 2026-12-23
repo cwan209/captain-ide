@@ -559,8 +559,7 @@ impl Worktrees {
         };
         self.store()
             .command_as("system", |c, ctx| c.worktree_record(ctx, &p))?;
-        self.made(path_p)?;
-        self.bring_back(task_id, Path::new(&path), repo_p).await;
+        self.bring_back(task_id, path_p, repo_p).await?;
         self.prepare(task_id, Path::new(&path), repo_p, &base_sha)
             .await;
         tracing::info!(task_id, path, branch, base_sha, "worktree ready");

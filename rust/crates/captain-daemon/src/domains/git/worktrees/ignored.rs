@@ -27,6 +27,10 @@ impl Worktrees {
     pub(super) async fn keep_ignored(&self, state: &SubtreeWorktrees) -> Result<(), CaptainError> {
         for w in &state.live {
             let from = Path::new(&w.path);
+            // Never finished, so the copies may not be in it yet.
+            if self.unfinished(from) {
+                continue;
+            }
             let args = [
                 "status",
                 "--porcelain",
@@ -69,25 +73,28 @@ impl Worktrees {
         self.ignored_dir(task_id).is_dir()
     }
 
-    /// Into a worktree just made again. What is there already stays, and so do the copies then.
-    pub(super) fn bring_back_ignored(&self, task_id: &str, dir: &Path) {
+    /// Into a worktree just made again. What is there already stays, and so must the copies then:
+    /// `true` when they may go.
+    pub(super) fn copy_ignored_back(&self, task_id: &str, dir: &Path) -> bool {
         let from = self.ignored_dir(task_id);
         if !from.is_dir() {
-            return;
+            return false;
         }
-        match copy_missing(&from, dir).and_then(|all| {
-            if all {
-                std::fs::remove_dir_all(&from)?;
-            }
-            Ok(all)
-        }) {
-            Ok(true) => {}
+        match copy_missing(&from, dir) {
+            Ok(true) => return true,
             Ok(false) => {
                 tracing::warn!(task_id, kept = %from.display(), "some ignored files were there already");
             }
             Err(e) => {
                 tracing::warn!(task_id, kept = %from.display(), error = %e, "ignored files not brought back");
             }
+        }
+        false
+    }
+
+    pub(super) fn drop_ignored(&self, task_id: &str) {
+        if let Err(e) = drop_dir(&self.ignored_dir(task_id)) {
+            tracing::warn!(task_id, error = %e, "kept files not removed");
         }
     }
 
@@ -97,9 +104,7 @@ impl Worktrees {
             self.drop_saved(Path::new(repo), task).await;
         }
         for task_id in &state.ignored {
-            if let Err(e) = drop_dir(&self.ignored_dir(task_id)) {
-                tracing::warn!(task_id, error = %e, "kept files not removed");
-            }
+            self.drop_ignored(task_id);
         }
     }
 }

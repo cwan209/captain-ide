@@ -44,3 +44,36 @@ fn an_archived_blocker_lets_its_dependent_start_until_it_is_restored() {
     core.task_unarchive(&ctx(), &a).unwrap();
     assert!(!ready(&core, &b), "it is wanted again");
 }
+
+/// A dependency made while both were archived was not checked, and the restored child waited for its
+/// own parent for good (eight clients at once, 12/23).
+#[test]
+fn restoring_does_not_bring_back_a_deadlock() {
+    let mut core = Core::open_in_memory().unwrap();
+    let parent = create(&mut core, "parent");
+    let p = TaskCreateParams {
+        title: "child".into(),
+        parent_id: Some(parent.clone()),
+        phase: Some(TaskPhase::Approved),
+        ..TaskCreateParams::default()
+    };
+    let child = core.task_create(&ctx(), &p).unwrap().result.task.id;
+    let id: IdParams = serde_json::from_value(serde_json::json!({"id": parent})).unwrap();
+    core.task_archive(&ctx(), &id).unwrap();
+    let dep = AddDepParams {
+        blocker_id: parent,
+        blocked_id: child,
+    };
+    core.task_add_dep(&ctx(), &dep).unwrap();
+    let refused = core.task_unarchive(&ctx(), &id).unwrap_err();
+    assert!(refused.to_string().contains("deadlock"), "{refused}");
+    core.task_remove_dep(&ctx(), &dep).unwrap();
+    assert_eq!(
+        core.task_unarchive(&ctx(), &id)
+            .unwrap()
+            .result
+            .restored
+            .len(),
+        2
+    );
+}
