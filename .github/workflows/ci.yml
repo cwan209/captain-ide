@@ -238,8 +238,6 @@ jobs:
     runs-on: ubuntu-latest
     env:
       CAPTAIN_BLACKBOX_REAL: '1'
-      CAPTAIN_BLACKBOX_IMPL: rust
-      CAPTAIN_BLACKBOX_CLI: rust
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -316,6 +314,8 @@ jobs:
       - run: cargo fmt --all --check
       # Small files keep parallel lines out of each other's way (scripts/file-size.sh).
       - run: scripts/file-size.sh
+      # Nothing outside captain-adapters may lean on one agent program (scripts/agent-neutral.sh).
+      - run: scripts/agent-neutral.sh
       # On a PR, only the crates it changed and every crate depending on them; anything the script
       # cannot place in one crate means the whole workspace (.github/scripts/rust-scope.py).
       - id: scope

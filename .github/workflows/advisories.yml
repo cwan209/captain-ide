@@ -1,0 +1,57 @@
+name: Advisories
+
+# Known vulnerabilities in our Rust and npm dependencies. Daily, because an advisory appears without
+# any commit of ours, and on a PR that changes a lockfile. It is its own workflow so that a new
+# advisory never blocks a PR that has nothing to do with it. A red daily run opens one issue.
+
+on:
+  pull_request:
+    paths:
+      - 'rust/Cargo.lock'
+      - 'rust/deny.toml'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/advisories.yml'
+  schedule:
+    - cron: '30 19 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: advisories-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: rust/Cargo.toml
+          command: check advisories
+
+  npm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - run: pnpm audit --audit-level moderate
+
+  tell:
+    needs: [rust, npm]
+    if: failure() && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/labels" -f name=advisories -f color=d73a4a >/dev/null 2>&1 || true
+          open=$(gh api "repos/$GITHUB_REPOSITORY/issues?labels=advisories&state=open&per_page=1" --jq 'length')
+          [ "$open" = 0 ] || exit 0
+          gh api "repos/$GITHUB_REPOSITORY/issues" -f title='A dependency has a known vulnerability' \
+            -f body="The daily advisory check is red: $RUN_URL" -f 'labels[]=advisories' >/dev/null

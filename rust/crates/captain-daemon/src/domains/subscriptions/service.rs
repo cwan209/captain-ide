@@ -568,13 +568,20 @@ impl Subscriptions {
         for o in observed {
             *per_source.entry(o.source_id.as_str()).or_insert(0) += 1;
         }
+        // The words of a review that its task's agent answers are not news for the person as well.
+        let reviews: HashSet<&str> = observed
+            .iter()
+            .filter(|o| looks_after(&self.rt.config, &self.store, o).is_some())
+            .filter_map(|o| o.change.observation_key.strip_prefix("changes_requested@"))
+            .collect();
         let mut asked: HashSet<String> = HashSet::new();
         let mut stormed: Vec<&str> = Vec::new();
         for o in observed {
             let storm = per_source.get(o.source_id.as_str()).copied().unwrap_or(0)
                 > self.cfg.storm_threshold;
             let subs = self.matching(o, false)?;
-            let owned = self.owned(&subs, o)?;
+            let review = o.change.observation_key.strip_prefix("review@");
+            let owned = review.is_some_and(|id| reviews.contains(id)) || self.owned(&subs, o)?;
             for sub in &subs {
                 if (owned && sub.task_id.is_none()) || done.contains(&Fired::new(sub, o)) {
                     continue;

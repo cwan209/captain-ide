@@ -588,6 +588,7 @@ impl Runs {
             self.close_early_exits();
         }
         self.load_limit();
+        self.load_unanswered();
         let spooled = super::spool::take_spool(&self.opts.spool_dir);
         let replayed = spooled.len();
         for l in spooled {

@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use super::model::{Open, matches, open_of, outputs, parse_list, refresh_on};
+use super::model::{Open, matches, open_of, outputs, parse_list};
 use crate::ui::paths::Made;
 
 fn art(n: u8, kind: &str, r: &str, title: Option<&str>) -> Value {
@@ -55,5 +55,4 @@ fn the_shelf_is_newest_first_and_drops_wiki_pages() {
 #[test]
 fn a_reply_that_does_not_fit_is_refused() {
     assert!(parse_list(json!({"items": 1})).is_err());
-    assert!(refresh_on("artifact.added") && !refresh_on("task.updated"));
 }

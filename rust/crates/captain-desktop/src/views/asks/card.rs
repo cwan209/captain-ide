@@ -662,6 +662,11 @@ fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) -> Vec<Butt
         .chain(open)
         .chain([dismiss])
         .collect(),
+        Next::Offer => {
+            let (label, words) = daemon_text::deliver(&a.options);
+            let deliver = answer_with(a, label, words);
+            [deliver].into_iter().chain(open).chain([dismiss]).collect()
+        }
         Next::OpenTask => open_buttons(a, open, copy, dismiss),
     }
 }

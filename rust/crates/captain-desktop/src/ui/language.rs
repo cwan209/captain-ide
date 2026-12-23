@@ -135,7 +135,7 @@ mod choice {
 
     use gpui_kit::{App, Global};
 
-    use super::{Language, apply, load, save};
+    use super::{Language, load, save};
 
     /// Set again on every switch, so a view can `observe_global::<Switched>` and rebuild what it
     /// built once in the old language (input placeholders, rendered plans, ended-run lines).
@@ -151,6 +151,12 @@ mod choice {
     }
 
     impl Global for Choice {}
+
+    /// The UI kit has words of its own: "Added file" on a diff, "Copy" in a text box's menu.
+    fn apply(choice: Language) {
+        super::apply(choice);
+        gpui_kit::component::set_locale(if super::english() { "en" } else { "zh-CN" });
+    }
 
     /// Reads the saved choice and applies it. Call before the first window opens.
     pub fn install(file: PathBuf, cx: &mut App) {

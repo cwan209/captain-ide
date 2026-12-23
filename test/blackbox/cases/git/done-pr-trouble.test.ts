@@ -6,6 +6,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ask, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
+import type { FakePr } from '../../../fake-gh/state.ts';
 import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
@@ -38,7 +39,7 @@ async function delivered() {
   const gh = w.github;
   if (gh === null) throw new Error('no fake GitHub');
   await w.capJson`source add gh-mine --kind github-pr`;
-  await w.cap`watch add --source gh-mine --match ${{ kind: { in: ['pr.conflict', 'pr.ci_failed'] } }} --actions ${[{ do: 'ask_user' }]}`;
+  await w.cap`watch add --source gh-mine --match ${{ kind: { in: ['pr.conflict', 'pr.ci_failed', 'pr.changes_requested', 'pr.commented'] } }} --actions ${[{ do: 'ask_user' }]}`;
   gh.set([]);
   await w.capJson`source poll gh-mine`;
   const { task } = await w.capJson<{
@@ -49,7 +50,7 @@ async function delivered() {
     (await notes(w, task.id)).some((t) => t.includes('opened by Captain, draft')),
   );
   const branch = `captain/${task.id}`;
-  const pr = { repo: 'acme/app', number: 1, headRef: branch, checks: 'SUCCESS' as const };
+  const pr: FakePr = { repo: 'acme/app', number: 1, headRef: branch, checks: 'SUCCESS' };
   gh.set([pr]);
   await w.capJson`source poll gh-mine`;
   const hub = join(w.home, '..', 'hub');
@@ -66,7 +67,7 @@ async function delivered() {
     git('commit', '-q', '-m', 'Theirs (#2)');
     git('push', '-q', 'origin', 'HEAD:main');
   };
-  const trouble = async (what: Record<string, string>) => {
+  const trouble = async (what: Partial<FakePr>) => {
     gh.set([{ ...pr, ...what }]);
     await w.capJson`source poll gh-mine`;
   };
@@ -158,6 +159,42 @@ describe.skipIf(IMPL === 'ts' || !realDaemonAvailable())(
         (await openAsks(w)).some((a) => a.body.includes('already tried to fix it 2 times')),
       );
       expect(await openAsks(w)).toHaveLength(1);
+    });
+
+    const review = (id: number, author: string, association: string): Partial<FakePr> => ({
+      reviewDecision: 'CHANGES_REQUESTED',
+      comments: [
+        {
+          id,
+          author,
+          association,
+          body: 'Please handle empty names',
+          review: 'CHANGES_REQUESTED',
+          at: new Date().toISOString(),
+        },
+      ],
+    });
+
+    test('a reviewer who asks for changes gets them from its agent', async () => {
+      const { w, task, trouble } = await delivered();
+      await trouble(review(5, 'kim', 'MEMBER'));
+      await until('the agent to be told', async () =>
+        Promise.resolve(told(w).some((t) => t.includes('@kim asked for changes'))),
+      );
+      expect((await notes(w, task.id)).some((t) => t.includes('agent (1 of 5)'))).toBe(true);
+      expect(await openAsks(w)).toEqual([]);
+      expect(creates(w)).toHaveLength(1);
+    });
+
+    test("a stranger's review is the person's to judge", async () => {
+      const { w, task, trouble } = await delivered();
+      const before = told(w).length;
+      await trouble(review(6, 'stranger', 'NONE'));
+      await until('the card', async () =>
+        (await openAsks(w)).some((a) => a.body.includes('changes requested by @stranger')),
+      );
+      expect(told(w)).toHaveLength(before);
+      expect((await w.capJson<{ task: Task }>`task get ${task.id}`).task.intent).toBe('done');
     });
   },
 );

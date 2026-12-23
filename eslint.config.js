@@ -29,7 +29,7 @@ export default tseslint.config(
       'coverage/**',
       'design/**',
       'docs/**',
-      // The Rust workspace has its own checks (cargo fmt, clippy); its TS golden generators run with node.
+      // The Rust workspace has its own checks (cargo fmt, clippy).
       'rust/**',
     ],
   },
@@ -43,7 +43,7 @@ export default tseslint.config(
     },
     linterOptions: { reportUnusedDisableDirectives: 'error' },
     rules: {
-      // Async: a dropped promise in the daemon is a swallowed error.
+      // Async: a dropped promise is a swallowed error.
       '@typescript-eslint/no-floating-promises': 'error',
       '@typescript-eslint/no-misused-promises': 'error',
       '@typescript-eslint/await-thenable': 'error',
@@ -133,73 +133,6 @@ export default tseslint.config(
       'no-restricted-globals': [
         'error',
         { name: 'fetch', message: 'ui talks to the daemon through Transport only.' },
-      ],
-    },
-  },
-
-  // adapters only translate; spawning processes is the Supervisor's job.
-  {
-    files: ['packages/adapters/**/*.ts'],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        {
-          patterns: [
-            restrict(
-              ['child_process', 'node:child_process', 'node-pty', '@lydell/node-pty'],
-              'adapters only translate; the daemon Supervisor spawns processes.',
-            ),
-          ],
-        },
-      ],
-    },
-  },
-
-  // core commands are synchronous transactions: no await inside (§5).
-  {
-    files: ['packages/core/src/**/commands.ts'],
-    rules: {
-      'no-restricted-syntax': [
-        'error',
-        {
-          selector: 'AwaitExpression',
-          message:
-            'core commands run inside a synchronous db.transaction(): do IO before the command.',
-        },
-        {
-          selector:
-            'FunctionDeclaration[async=true], ArrowFunctionExpression[async=true], FunctionExpression[async=true]',
-          message: 'core commands are synchronous.',
-        },
-      ],
-    },
-  },
-
-  // Only daemon/src/domains/git/{git,gh}.ts may spawn git or gh. Other files may not import child_process at all;
-  // the Supervisor and git module are the allowed spawners.
-  {
-    files: ['packages/daemon/src/**/*.ts'],
-    ignores: [
-      'packages/daemon/src/domains/git/git.ts',
-      'packages/daemon/src/domains/git/gh.ts',
-      'packages/daemon/src/domains/runs/supervisor.ts',
-      'packages/daemon/src/domains/runs/ptyProcess.ts',
-      'packages/daemon/src/domains/runs/pipeProcess.ts',
-      'packages/daemon/src/domains/sources/kinds/command.ts',
-      // verify.commands from the person's config.json, in a task's worktree (§4.10, #102).
-      'packages/daemon/src/domains/verify/shell.ts',
-    ],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        {
-          patterns: [
-            restrict(
-              ['child_process', 'node:child_process', 'node-pty', '@lydell/node-pty'],
-              'Spawn through git/git.ts, git/gh.ts or the runs Supervisor.',
-            ),
-          ],
-        },
       ],
     },
   },

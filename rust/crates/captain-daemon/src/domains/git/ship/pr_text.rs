@@ -135,7 +135,8 @@ impl ShipTrees {
         base: &Base,
     ) -> Result<PrText, CaptainError> {
         let commits = self.commits(repo_p, branch, &base.branch).await;
-        let passed = task.intent == TaskIntent::Done;
+        let done = task.intent == TaskIntent::Done;
+        let passed = done && self.passed(&task.id)?;
         let verdict = self
             .store
             .query(|c| c.verdict_list(&task.id))?
@@ -177,6 +178,8 @@ impl ShipTrees {
                 short_id(&task.id),
                 if passed {
                     "after its tree passed verification"
+                } else if done {
+                    "after it was marked done; it did not pass a verification"
                 } else {
                     "before its verification"
                 }

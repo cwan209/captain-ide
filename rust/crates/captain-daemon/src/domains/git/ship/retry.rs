@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use super::ShipTrees;
 use super::unfinished::CARD_MARK;
+use super::unverified::{UNVERIFIED_MARK, says_deliver};
 use crate::events::Committed;
 
 /// The answer such a card offers. The desktop card shows it in the person's language and sends
@@ -20,8 +21,8 @@ pub(super) const RETRY: &str = "Try again";
 fn asks_again(ask: &Ask) -> bool {
     ask.kind == AskKind::Event
         && ask.author == "system"
-        && ask.body.contains(CARD_MARK)
-        && ask.answer.as_deref().map(str::trim) == Some(RETRY)
+        && (ask.body.contains(CARD_MARK) || ask.body.contains(UNVERIFIED_MARK))
+        && (ask.answer.as_deref().map(str::trim) == Some(RETRY) || says_deliver(ask))
 }
 
 impl ShipTrees {

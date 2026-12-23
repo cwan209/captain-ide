@@ -36,25 +36,38 @@ pub fn install(captain_home: &Path, cx: &mut App) {
     cx.set_global(Home(captain_home.to_owned()));
 }
 
-#[derive(Serialize, Deserialize)]
-struct Saved {
-    text: String,
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Saved {
+    pub text: String,
+    /// The new task starts without a plan to approve.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_plan: bool,
+}
+
+impl From<String> for Saved {
+    fn from(text: String) -> Self {
+        Self {
+            text,
+            no_plan: false,
+        }
+    }
 }
 
 /// What was left unsent; empty when there is none or the file cannot be read.
 #[must_use]
-pub fn load(of: Writing, cx: &App) -> String {
+pub fn load(of: Writing, cx: &App) -> Saved {
     of.file(cx)
         .and_then(|f| std::fs::read_to_string(f).ok())
-        .and_then(|t| serde_json::from_str::<Saved>(&t).ok())
-        .map_or_else(String::new, |s| s.text)
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
 }
 
 /// Keeps the file up with the box; sending or emptying it removes the file.
 #[derive(Debug)]
 pub struct Draft {
     of: Writing,
-    kept: String,
+    kept: Saved,
 }
 
 impl Draft {
@@ -62,11 +75,11 @@ impl Draft {
     pub fn new(of: Writing) -> Self {
         Self {
             of,
-            kept: String::new(),
+            kept: Saved::default(),
         }
     }
 
-    pub fn keep(&mut self, now: String, cx: &App) {
+    pub fn keep(&mut self, now: Saved, cx: &App) {
         // Moving the cursor asks too.
         if now == self.kept {
             return;
@@ -79,15 +92,12 @@ impl Draft {
 }
 
 /// Best effort: a read-only home only costs the next start the draft.
-fn save(file: &Path, text: &str) {
-    if text.trim().is_empty() {
+fn save(file: &Path, saved: &Saved) {
+    if saved.text.trim().is_empty() {
         let _ = std::fs::remove_file(file);
         return;
     }
-    let saved = Saved {
-        text: text.to_owned(),
-    };
-    if let Ok(json) = serde_json::to_string(&saved) {
+    if let Ok(json) = serde_json::to_string(saved) {
         let tmp = file.with_extension("json.tmp");
         if std::fs::write(&tmp, json).is_ok() {
             let _ = std::fs::rename(&tmp, file);

@@ -125,6 +125,13 @@ fn unavailable(message: impl Into<String>) -> CaptainError {
     CaptainError::new(ErrorCode::DaemonUnavailable, message).with_hint(UNAVAILABLE_HINT)
 }
 
+/// The request was sent and the daemon went away: it may have been carried out.
+fn no_answer() -> CaptainError {
+    unavailable("captaind closed the connection").with_hint(format!(
+        "captaind stopped before it answered, so this may have gone through: check before you repeat it (the same message to an agent can be sent again, it arrives once). If it stays down, {UNAVAILABLE_HINT}"
+    ))
+}
+
 /// Written by a daemon that could not start (captain-daemon `StartFailure`), beside its socket, and
 /// removed by one that did: the reason on the first line, what to do about it below. launchd keeps
 /// restarting such a daemon, so "start it" alone would send the person in circles.
@@ -277,8 +284,7 @@ impl Connection {
     /// Call a method and block for its result.
     pub fn call(&self, method: &str, params: &Value, opts: &CallOptions) -> Reply {
         let rx = self.start_call(method, params, opts)?;
-        rx.recv()
-            .unwrap_or_else(|_| Err(unavailable("captaind closed the connection")))
+        rx.recv().unwrap_or_else(|_| Err(no_answer()))
     }
 
     /// Send a request and return where its answer will arrive, so a UI can keep drawing meanwhile.
@@ -372,7 +378,7 @@ fn read_loop(mut stream: UnixStream, mut decoder: FrameDecoder, shared: &Arc<Sha
         }
         match stream.read(&mut buf) {
             Ok(0) | Err(_) => {
-                shared.fail(&unavailable("captaind closed the connection"));
+                shared.fail(&no_answer());
                 return;
             }
             Ok(n) => decoder.feed(&buf[..n]),

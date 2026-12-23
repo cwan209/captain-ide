@@ -16,14 +16,12 @@
     "coverage:ratchet": "COVERAGE_RATCHET=1 vitest run",
     "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm depcruise && pnpm test:unit",
     "prepare": "lefthook install || true",
-    "postinstall": "chmod +x node_modules/.pnpm/node-pty@*/node_modules/node-pty/prebuilds/darwin-*/spawn-helper 2>/dev/null || true",
     "test:blackbox": "vitest run -c vitest.blackbox.config.js",
-    "release:build": "node scripts/release/build.ts",
     "release:sign": "node scripts/release/sign.ts",
     "protocol:api": "node scripts/protocol-api.ts",
     "e2e": "playwright test -c e2e",
     "e2e:real": "playwright test -c e2e/real",
-    "verify:rust": "cd rust && scripts/clean-git-env.sh sh -c 'cargo fmt --all --check && scripts/file-size.sh && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked'"
+    "verify:rust": "cd rust && scripts/clean-git-env.sh sh -c 'cargo fmt --all --check && scripts/file-size.sh && scripts/agent-neutral.sh && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked'"
   },
   "devDependencies": {
     "@commitlint/cli": "^21.3.0",
@@ -33,7 +31,6 @@
     "@types/node": "^22.20.8",
     "@vitest/coverage-v8": "5.1.2",
     "dependency-cruiser": "^18.9.1",
-    "esbuild": "^0.27.7",
     "eslint": "^10.17.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.15.0",

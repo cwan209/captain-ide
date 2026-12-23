@@ -426,7 +426,11 @@ impl RunsDomain {
     ) -> Result<SendOutcome, CaptainError> {
         let person = origin == Origin::User;
         let request = !person && self.runs.reopens(id);
-        let (outcome, run_id) = self.runs.send_or_resume(id, text, origin).await?;
+        let (outcome, run_id) = if self.runs.sent_before(id, text, origin) {
+            (SendOutcome::Delivered, id.to_owned())
+        } else {
+            self.runs.send_or_resume(id, text, origin).await?
+        };
         if request {
             self.runs.note_request(&run_id, words);
         }
@@ -471,6 +475,8 @@ impl Domain for RunsDomain {
             // The person and Captain can write to a run that ended: its session is resumed.
             let outcome = if matches!(call.caller.kind, Role::User | Role::Captain) {
                 me.write(&p.id, &p.text, &p.text, origin).await?
+            } else if me.runs.sent_before(&p.id, &p.text, origin) {
+                SendOutcome::Delivered
             } else {
                 me.runs.send_to_run(&p.id, &p.text, origin).await?
             };

@@ -22,8 +22,7 @@ pub const LEGACY_CLI_NAMES: [&str; 1] = ["cap"];
 pub const REPO: &str = "cwan209/captain-ide";
 
 /// Release signing key (offline Ed25519, §7.8), SPKI DER in base64. Must equal PUBKEY in
-/// `scripts/install.sh` and `RELEASE_PUBKEY` in `packages/cli`; a test checks both. Changing it is a
-/// security-relevant change.
+/// `scripts/install.sh`; a test checks it. Changing it is a security-relevant change.
 pub const RELEASE_PUBKEY: &str = "MCowBQYDK2VwAyEAJppXOyCRttCcuD5FHUOU2jbYEpNFksr2cMW1wBEEgNU=";
 
 /// SPKI DER of an Ed25519 key is this 12-byte header and the 32-byte key.
@@ -218,7 +217,7 @@ mod tests {
     }
 
     #[test]
-    fn pubkey_matches_install_sh_and_the_ts_cli() {
+    fn pubkey_matches_install_sh() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let sh = std::fs::read_to_string(root.join("scripts/install.sh")).unwrap();
         assert!(
@@ -226,8 +225,6 @@ mod tests {
                 || sh.contains(&format!("PUBKEY=\"{RELEASE_PUBKEY}\""))
                 || sh.contains(RELEASE_PUBKEY)
         );
-        let ts = std::fs::read_to_string(root.join("packages/cli/src/local/layout.ts")).unwrap();
-        assert!(ts.contains(&format!("RELEASE_PUBKEY = '{RELEASE_PUBKEY}'")));
     }
 
     #[test]
