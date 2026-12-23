@@ -33,6 +33,8 @@ use captain_client::CallOptions;
 
 #[path = "view_list.rs"]
 mod list;
+#[path = "view_mode.rs"]
+mod mode;
 #[path = "view_page.rs"]
 mod page;
 #[path = "view_patch.rs"]
@@ -94,6 +96,7 @@ pub struct CodeView {
     later: bool,
     /// Lists asked for and not answered yet.
     asking: usize,
+    repo: mode::Repo,
     notes: Entity<Notes>,
     /// Where the comments go in the shown diff, and what that was worked out from.
     marks: (u64, Option<Arc<str>>, Vec<DiffAnnotation>),
@@ -149,6 +152,7 @@ impl CodeView {
             prefetching: false,
             later: false,
             asking: 0,
+            repo: mode::Repo::default(),
             notes,
             marks: (0, None, Vec::new()),
             _subs: subs,
@@ -178,6 +182,7 @@ impl CodeView {
             self.shown = Shown::Nothing;
             self.selected = None;
             self.page = None;
+            self.repo = mode::Repo::default();
             self.notes.update(cx, |n, cx| n.set_task(task_id, cx));
             self.refresh(false, cx);
         }
@@ -244,6 +249,9 @@ impl CodeView {
             if follow && here {
                 this.follow(cx);
             }
+            if here {
+                this.tell_repo(follow, cx);
+            }
             this.open_first(cx);
             this.prefetch(cx);
         });
@@ -301,6 +309,9 @@ impl CodeView {
     /// `None` when no file is open. The task page's editor button asks.
     #[must_use]
     pub fn editor_target(&self, cx: &App) -> Option<(String, Option<u32>)> {
+        if let Some(repo) = self.repo_on_screen() {
+            return repo.read(cx).editor_target(cx);
+        }
         match &self.shown {
             Shown::Patch {
                 path,
@@ -558,18 +569,27 @@ impl Render for CodeView {
         self.ensure_editor(window, cx);
         self.place_notes(cx);
         self.notes.read(cx).header_cards.borrow_mut().clear(); // the cards say so again as they are laid out
-        div()
+        let body = if let Some(repo) = self.repo_on_screen() {
+            repo.clone().into_any_element()
+        } else {
+            div()
+                .size_full()
+                .flex()
+                .map(|d| {
+                    if self.stacked {
+                        d.flex_col()
+                    } else {
+                        d.items_start()
+                    }
+                })
+                .child(self.list(cx))
+                .child(self.detail(cx))
+                .into_any_element()
+        };
+        v_flex()
             .id("code")
             .size_full()
-            .flex()
-            .map(|d| {
-                if self.stacked {
-                    d.flex_col()
-                } else {
-                    d.items_start()
-                }
-            })
-            .child(self.list(cx))
-            .child(self.detail(cx))
+            .children(self.mode_bar(cx))
+            .child(div().flex_1().min_h_0().w_full().child(body))
     }
 }
