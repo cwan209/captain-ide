@@ -42,7 +42,7 @@ const READERS: [&str; 18] = [
 
 /// How the system says that it could not, in lower case. An answer about the repository has none
 /// of these.
-const MACHINE: [&str; 14] = [
+const MACHINE: [&str; 15] = [
     "input/output error",
     "cannot allocate memory",
     "out of memory",
@@ -58,6 +58,8 @@ const MACHINE: [&str; 14] = [
     "couldn't write '",
     "unable to write",
     "write error",
+    // A lock, mostly of a git that was killed. Git says which file to remove; Captain does not.
+    "another git process seems to be running",
 ];
 
 pub(super) fn only_reads(args: &[&str]) -> bool {

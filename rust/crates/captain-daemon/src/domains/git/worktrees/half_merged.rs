@@ -4,21 +4,41 @@
 
 use std::path::Path;
 
-use super::Worktrees;
+use captain_protocol::CaptainError;
+
+use super::{Worktrees, internal};
+use crate::domains::git::checkout_state::half_way;
+use crate::domains::git::cmd::{GitOptions, GitPin};
 use crate::domains::git::fast_forward::put_back;
-use crate::domains::git::hiccup::is_hiccup;
+use crate::domains::git::hiccup::{is_hiccup, looked};
 use crate::domains::proc::Output;
 
 impl Worktrees {
     /// `args`, a merge of `from` into the worktree `cwd`, all of it or nothing. What an earlier one
     /// left is taken away first, and only that: a file goes when it holds what this merge would
     /// write there, or the beginning of it.
-    pub(super) async fn merge_whole(&self, cwd: &Path, from: &str, args: &[&str]) -> Output {
+    ///
+    /// An error while someone else is in the middle of something there: `merge --abort` took away
+    /// what a person had resolved by hand, as a card had told them to (exploratory MR49).
+    pub(super) async fn merge_whole(
+        &self,
+        cwd: &Path,
+        from: &str,
+        args: &[&str],
+    ) -> Result<Output, CaptainError> {
+        let opts = self.git_options(cwd);
+        if began_here(&opts) {
+            let undone = self.raw(cwd, &["merge", "--abort"]).await;
+            looked(cwd, &undone)?;
+        }
+        if let Some(state) = half_way(cwd, &opts).await {
+            return Err(internal(state));
+        }
         let first = self.raw(cwd, args).await;
         if first.code == 0 || !self.take_back(cwd, from).await || is_hiccup(cwd, &first) {
-            return first;
+            return Ok(first);
         }
-        self.raw(cwd, args).await
+        Ok(self.raw(cwd, args).await)
     }
 
     /// `false`: nothing to take back, or it could not be done now.
@@ -39,6 +59,23 @@ impl Worktrees {
             }
         }
     }
+}
+
+/// How `merge_one` names its merges: `Merge captain/t_1`. Git's own say `Merge branch 'x'`.
+fn is_ours(message: &str) -> bool {
+    let first = message.lines().next().unwrap_or_default();
+    first
+        .strip_prefix("Merge ")
+        .is_some_and(|of| !of.trim().is_empty() && !of.trim().contains(' '))
+}
+
+/// Whether a merge of Captain's own is unfinished there: it was cut off.
+fn began_here(opts: &GitOptions) -> bool {
+    let Some(GitPin::At { git_dir, .. }) = &opts.pin else {
+        return false;
+    };
+    git_dir.join("MERGE_HEAD").exists()
+        && std::fs::read_to_string(git_dir.join("MERGE_MSG")).is_ok_and(|m| is_ours(&m))
 }
 
 #[cfg(test)]
@@ -96,5 +133,58 @@ mod tests {
         let left = h.domains.worktrees.integrate(&root.id).await.unwrap();
         assert!(left[0].detail.contains("a.txt"), "{left:?}");
         assert_eq!(std::fs::read_to_string(&mine).unwrap(), "mine\n");
+    }
+
+    /// A merge under way in the parent's worktree, both sides changed `same.txt`, and a finished
+    /// subtask that waits.
+    async fn under_way(message: &[&str]) -> (Harness, std::path::PathBuf, String) {
+        let h = Harness::new(true).await;
+        let root = create(&h.store, json!({"title": "root"}));
+        let wr = h.domains.worktrees.ensure(&root.id).await.unwrap();
+        let dir = std::path::PathBuf::from(&wr.path);
+        let own = sh_git(&dir, &["branch", "--show-current"]);
+        sh_git(&dir, &["checkout", "-q", "-b", "other"]);
+        commit_file(&dir, "same.txt", "one\n");
+        sh_git(&dir, &["checkout", "-q", &own]);
+        commit_file(&dir, "same.txt", "two\n");
+        let kid = create(&h.store, json!({"title": "kid", "parentId": root.id}));
+        let wk = h.domains.worktrees.ensure(&kid.id).await.unwrap();
+        commit_file(std::path::Path::new(&wk.path), "a.txt", "a\n");
+        let me = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+        let merge = [&me[..], &["merge", "-q"], message, &["other"]].concat();
+        let mut git = std::process::Command::new("git");
+        for (k, _) in std::env::vars_os() {
+            if k.to_string_lossy().starts_with("GIT_") {
+                git.env_remove(k);
+            }
+        }
+        let out = git.args(&merge).current_dir(&dir).output().unwrap();
+        assert!(!out.status.success());
+        set_intent(&h.store, &kid.id, TaskIntent::Done);
+        (h, dir, root.id)
+    }
+
+    #[tokio::test]
+    async fn a_merge_someone_resolves_by_hand_is_left_alone() {
+        let (h, dir, root) = under_way(&[]).await;
+        std::fs::write(dir.join("same.txt"), "one and two\n").unwrap();
+        sh_git(&dir, &["add", "same.txt"]);
+        let e = h.domains.worktrees.integrate(&root).await.unwrap_err();
+        let said = &e.body.message;
+        assert!(said.contains("in the middle of a merge"), "{said}");
+        let kept = std::fs::read_to_string(dir.join("same.txt")).unwrap();
+        assert_eq!(kept, "one and two\n");
+
+        sh_git(&dir, &["commit", "-q", "--no-edit"]);
+        let left = h.domains.worktrees.integrate(&root).await.unwrap();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[tokio::test]
+    async fn a_merge_of_captains_own_that_was_cut_off_is_begun_anew() {
+        let (h, dir, root) = under_way(&["-m", "Merge captain/t_1"]).await;
+        let left = h.domains.worktrees.integrate(&root).await.unwrap();
+        assert!(left.is_empty(), "{left:?}");
+        assert_eq!(sh_git(&dir, &["status", "--porcelain"]), "");
     }
 }
