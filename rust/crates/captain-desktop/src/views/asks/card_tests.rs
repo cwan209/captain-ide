@@ -475,6 +475,26 @@ fn a_task_that_could_not_start_is_tried_again_or_told_to_captain() {
     assert_eq!(labels(&c), "重试 · 打开任务 · 不处理");
 }
 
+#[test]
+fn an_agent_that_ended_goes_on_in_its_own_conversation() {
+    let body = "Nothing is moving \"主任务\" (t_1): its agent ended without handing it over. Let it go on where it stopped (`capi run send r_1 --text \"…\"`), or verify it if the work is there (`capi task verify t_1`).";
+    let mut a = ask("a_1", Some("t_1"), "stuck", body);
+    a.run_id = None;
+    let d = data(vec![a.clone()]);
+    let c = card(&d, &d.loose_asks[0]);
+    assert_eq!(labels(&c), "重试 · 打开任务 · 告诉 Captain… · 不处理");
+
+    a.options = vec!["Go on".into()];
+    let d = data(vec![a]);
+    let c = card(&d, &d.loose_asks[0]);
+    assert_eq!(labels(&c), "接着做 · 打开任务 · 告诉 Captain… · 不处理");
+    let Act::Call(go_on) = &c.buttons[0].act else {
+        panic!("{:?}", c.buttons[0])
+    };
+    let answer = Call::new("ask.answer", json!({"id": "a_1", "text": "Go on"}));
+    assert_eq!(go_on.call, answer);
+}
+
 const DIRTY: &str = "Task t_1 \"x\" passed verification. There is no PR host, so Captain merges finished work into main itself, but /w has uncommitted changes, which Captain never touches. Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. Commit or stash your changes, then run: git -C /w merge --no-edit captain/t_1";
 
 /// In the real app (12/22) the person had cleared the way and the card had nothing to press.

@@ -14,9 +14,10 @@ use super::refs::{self, Known};
 use super::view::CaptainPanel;
 use crate::app::nav;
 use crate::app::routes::Route;
+use crate::app::strip;
 use crate::store::Store;
 use crate::tf;
-use crate::ui::paths::{PathRef, resolve};
+use crate::ui::paths::{Made, PathRef, Target, resolve};
 use crate::ui::tone::Tone;
 use crate::ui::{open_path, paths};
 use crate::views::status::Status;
@@ -145,6 +146,50 @@ impl Links {
 /// A clicked link: a task's page here, the web in the browser, a file in the editor. Resolves to
 /// the notice to show, if any.
 pub fn open(url: &str, cx: &mut App) -> Task<Option<(String, Tone)>> {
+    open_with(url, cx, |target, cx| {
+        open_path::open(target, open_path::captain_roots(cx), cx)
+    })
+}
+
+/// [`open`] for a text that no view has a place for notices in: the strip says how it went. A
+/// relative file starts in `base`, the folder of the text, before where the chat's may.
+pub fn follow(url: &str, base: Option<PathBuf>, cx: &mut App) {
+    let opened = open_with(url, cx, |target, cx| {
+        let roots = base.into_iter().chain(open_path::captain_roots(cx));
+        open_path::open(target, roots.collect(), cx)
+    });
+    cx.spawn(async move |cx| {
+        if let Some((text, tone)) = opened.await {
+            cx.update(|cx| match tone {
+                Tone::NeedsYou => strip::failed(text, cx),
+                _ => strip::say(text, cx),
+            });
+        }
+    })
+    .detach();
+}
+
+/// [`open`] for a text about task `task`: a relative file starts where the task works.
+pub fn open_in_task(url: &str, task: &str, cx: &mut App) -> Task<Option<(String, Tone)>> {
+    let task_id = task.to_owned();
+    open_with(url, cx, |target, cx| match target {
+        Target::File(files) => {
+            let Some(PathRef { path, line }) = files.into_iter().next() else {
+                return Task::ready(None);
+            };
+            let path = line.map_or_else(|| path.clone(), |n| format!("{path}:{n}"));
+            open_path::open_made(&Made { path, task_id }, cx)
+        }
+        url @ Target::Url(_) => open_path::open(url, Vec::new(), cx),
+    })
+}
+
+/// What an agent's link may lead to; `go` opens what is no task.
+fn open_with(
+    url: &str,
+    cx: &mut App,
+    go: impl FnOnce(Target, &mut App) -> Task<Option<(String, Tone)>>,
+) -> Task<Option<(String, Tone)>> {
     if let Some(id) = refs::task_id(url) {
         let store = nav::store(cx);
         let nodes = &store.read(cx).data().nodes;
@@ -157,8 +202,8 @@ pub fn open(url: &str, cx: &mut App) -> Task<Option<(String, Tone)>> {
         nav::go(to, cx);
         return Task::ready(None);
     }
-    match paths::from_uri(url) {
-        Some(target) => open_path::open(target, open_path::captain_roots(cx), cx),
+    match paths::from_uri(paths::without_part(url)) {
+        Some(target) => go(target, cx),
         None => Task::ready(Some((
             tf!(
                 "只能打开任务、网页和文件，这个不行：{url}",

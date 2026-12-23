@@ -42,6 +42,7 @@ mod popups;
 pub use failed_turn::{asks_for_model, not_started_on};
 pub use network::host_of as network_host;
 pub use records::overtaken;
+mod program;
 mod program_status;
 mod quiet_resume;
 mod recall;
@@ -281,6 +282,8 @@ struct State {
     written_to: HashSet<String>,
     /// Exits that arrived before the row left `queued` (a process that dies at once).
     early_exits: HashMap<String, ExitInfo>,
+    /// Agent programs that were started since the daemon runs.
+    programs: HashSet<String>,
     trust_retries: HashMap<String, Request>,
     requests: HashMap<String, Request>,
     /// The start gate's release for each run still starting; `true` = after the settle pause.

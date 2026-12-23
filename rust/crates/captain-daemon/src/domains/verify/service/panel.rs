@@ -111,6 +111,12 @@ impl Verify {
                             me.stop_quietly(&run.id).await;
                             return Ok(started);
                         }
+                        // One that ended before it had its seat was not heard: its check never
+                        // came to an end, and nobody was told (12/23).
+                        let now = me.store.query(|c| c.run_get(&run.id))?.run;
+                        if now.state.is_terminal() {
+                            me.on_run_changed(&now);
+                        }
                     }
                     Err(err) if started.is_empty() => {
                         // Dropped while this one waited to start (the task was archived), and

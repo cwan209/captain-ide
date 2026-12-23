@@ -1,7 +1,9 @@
+use captain_core::domains::runs::RunListParams;
 use serde_json::json;
 
+use super::super::stalled::last_worker;
 use super::*;
-use crate::testkit::{Harness, live_run};
+use crate::testkit::{Harness, RunCall, live_run};
 
 async fn ended(h: &Harness, title: &str) -> String {
     let v = h
@@ -50,10 +52,12 @@ async fn one_card_after_several_passes_and_never_a_second() {
     let cards = open(&h);
     assert_eq!(cards.len(), 1);
     let id = short_id(&task);
+    let runs = h.store.query(|c| c.run_list(&RunListParams::default()));
+    let run = short_id(&runs.unwrap().items[0].id);
     assert_eq!(
         cards[0].body,
         format!(
-            "Nothing is moving \"Fix it\" ({id}): its agent ended without handing it over. Start it again (`capi run start {id}`), or verify it if the work is there (`capi task verify {id}`)."
+            "Nothing is moving \"Fix it\" ({id}): its agent ended without handing it over. Let it go on where it stopped (`capi run send {run} --text \"…\"`), or verify it if the work is there (`capi task verify {id}`)."
         )
     );
     passes(&h, 3 * PASSES);
@@ -188,4 +192,29 @@ async fn forgotten_drafts_get_a_card_that_keeps_up_with_them() {
         .await;
     passes(&h, 1);
     assert_eq!(open(&h).len(), 0);
+}
+
+#[tokio::test]
+async fn an_agent_that_ended_goes_on_when_its_card_is_answered_so() {
+    let h = Harness::new(true).await;
+    let task = ended(&h, "Fix it").await;
+    let sent = |h: &Harness| {
+        let mut calls = h.runs.calls();
+        calls.retain(|c| matches!(c, RunCall::Send(..)));
+        calls
+    };
+    for (answer, goes_on) in [("I will do it myself", 0), (GO_ON, 1)] {
+        passes(&h, PASSES);
+        let card = open(&h).pop().unwrap();
+        assert_eq!(card.options, [GO_ON]);
+        h.ok("ask.answer", json!({"id": card.id, "text": answer}))
+            .await;
+        h.domains.watchdog.go_on(&card.id).await.unwrap();
+        assert_eq!(sent(&h).len(), goes_on, "{answer}");
+    }
+    let RunCall::Send(run, _) = &sent(&h)[0] else {
+        unreachable!()
+    };
+    let last = h.store.query(|c| last_worker(c, &task)).unwrap().unwrap();
+    assert_eq!(run, &last.id);
 }

@@ -113,6 +113,17 @@ impl Leaders {
         }
     }
 
+    /// A draft that a worker finished reopened what was done above it (core: `finished_draft`) with
+    /// no open subtask in between, so no pass saw that it is to be checked again.
+    fn checked_no_more(&self, nodes: &HashMap<String, TaskNode>, draft: &TaskNode) {
+        let mut up = draft.task.parent_id.as_ref();
+        let mut told = self.lock();
+        while let Some(n) = up.and_then(|id| nodes.get(id)) {
+            told.told_done.remove(&n.task.id);
+            up = n.task.parent_id.as_ref();
+        }
+    }
+
     /// Collect what a leader should hear about; sent on the next pass, one message per leader.
     pub fn observe(&self, events: &[Arc<Value>]) -> Result<(), CaptainError> {
         let nodes = self.store.query(Core::task_nodes)?;
@@ -163,6 +174,9 @@ impl Leaders {
                 }
                 if is_root {
                     continue;
+                }
+                if intent == "done" && task.task.phase == TaskPhase::Draft {
+                    self.checked_no_more(&nodes, task);
                 }
                 if root
                     .task

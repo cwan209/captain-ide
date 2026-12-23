@@ -25,9 +25,7 @@ use crate::app::strip;
 use crate::store::Store;
 use crate::t;
 use crate::ui::kept;
-use crate::ui::tone::Tone;
 use crate::ui::typing::{in_box, sends};
-use crate::views::captain::links;
 use crate::views::failed;
 
 /// The box for words under one card.
@@ -449,23 +447,6 @@ impl Cards {
         }
         cx.stop_propagation();
         cx.notify();
-    }
-
-    /// A link in a card's text; the strip says how it went when nothing shows it.
-    pub(super) fn open_link(url: &str, cx: &mut Context<Self>) {
-        let opened = links::open(url, cx);
-        cx.spawn(async move |_, cx| {
-            if let Some((text, tone)) = opened.await {
-                cx.update(|cx| {
-                    if tone == Tone::NeedsYou {
-                        strip::failed(text, cx);
-                    } else {
-                        strip::say(text, cx);
-                    }
-                });
-            }
-        })
-        .detach();
     }
 
     pub(super) fn box_of(&self, id: &str) -> Option<&Typing> {

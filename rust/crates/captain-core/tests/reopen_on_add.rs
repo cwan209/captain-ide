@@ -152,3 +152,27 @@ fn open_work_back_from_the_archive_reopens_what_is_above_it() {
     core.task_unarchive(&ctx(), &IdParams::new(&a)).unwrap();
     assert_eq!(intent(&core, &root), TaskIntent::Todo);
 }
+
+/// Exploratory C24, 12/23: a draft that the person started by hand was merged into the done task's
+/// branch, and its PR never got that work. One ticked off without a worker brings nothing.
+#[test]
+fn a_draft_worked_on_and_finished_under_done_work_reopens_it() {
+    for (worked, want) in [(true, TaskIntent::Todo), (false, TaskIntent::Done)] {
+        let mut core = Core::open_in_memory().unwrap();
+        let root = create(&mut core, "root", None);
+        let idea = draft(&mut core, "idea", &root);
+        set_intent(&mut core, &root, TaskIntent::Done);
+        if worked {
+            let run = serde_json::from_value(serde_json::json!({
+                "taskId": idea, "role": "worker", "adapter": "fake", "model": "haiku",
+                "cwd": "/tmp", "runToken": "t".repeat(36), "logPath": "/tmp/x.log",
+            }));
+            core.run_create(&ctx(), &run.unwrap()).unwrap();
+        }
+        set_intent(&mut core, &idea, TaskIntent::Verify);
+        assert_eq!(intent(&core, &root), TaskIntent::Done);
+        set_intent(&mut core, &idea, TaskIntent::Done);
+        assert_eq!(intent(&core, &root), want);
+        assert!(core.news_since_last_status(&root).unwrap());
+    }
+}

@@ -99,7 +99,7 @@ impl Runs {
                 .resuming
                 .insert(id.clone(), (deadline, again));
         }
-        let launched = self.launch(p).await;
+        let launched = self.launch(p, true).await;
         if launched.is_err() {
             lock(&self.st).resuming.remove(&id);
         }

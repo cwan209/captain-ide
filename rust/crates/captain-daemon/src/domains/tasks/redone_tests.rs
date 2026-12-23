@@ -78,3 +78,25 @@ async fn work_already_handed_over_is_left_alone() {
     set(&h, &a, "todo").await;
     assert_eq!(told(&h, &run), Vec::<String>::new());
 }
+
+#[tokio::test]
+async fn an_agent_in_a_group_hears_of_what_the_group_waited_for() {
+    let h = Harness::new(true).await;
+    let (a, group) = pair(&h).await;
+    let sub = h
+        .ok(
+            "task.create",
+            json!({"title": "Sub", "brief": "b", "acceptance": "- a", "parentId": group}),
+        )
+        .await["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    set(&h, &a, "done").await;
+    let run = h.agent(RunRole::Worker, Some(&sub)).run.unwrap().id;
+    set(&h, &a, "todo").await;
+    let heard = told(&h, &run);
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    set(&h, &a, "done").await;
+    assert_eq!(told(&h, &run).len(), 2);
+}

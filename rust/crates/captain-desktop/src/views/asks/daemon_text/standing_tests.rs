@@ -60,9 +60,12 @@ fn a_task_that_stands_still_says_why_and_what_to_press() {
             START,
         ),
         (
-            card(ENDED, " Start it again (`capi run start t_1`)."),
+            card(
+                ENDED,
+                " Let it go on where it stopped (`capi run send r_01a`).",
+            ),
             "",
-            START,
+            Next::Resume,
         ),
         (
             card(
