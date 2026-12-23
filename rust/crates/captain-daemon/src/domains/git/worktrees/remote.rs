@@ -4,6 +4,8 @@
 
 use std::path::Path;
 
+use captain_protocol::{CaptainError, ErrorCode};
+
 use super::Worktrees;
 
 const ORIGIN: &str = "origin";
@@ -55,21 +57,27 @@ fn pick(config: &str) -> Remote {
 }
 
 impl Worktrees {
-    pub async fn remote(&self, repo: &Path) -> Remote {
+    /// An error when git could not say: taken for "none", finished work would land on main where
+    /// the person expects a PR.
+    pub async fn remote(&self, repo: &Path) -> Result<Remote, CaptainError> {
         let keys = r"^remote\.(pushdefault|.*\.(url|pushurl))$";
-        pick(
-            &self
-                .raw(repo, &["config", "--get-regexp", keys])
-                .await
-                .stdout,
-        )
+        let r = self.raw(repo, &["config", "--get-regexp", keys]).await;
+        // 1: no such key.
+        if !matches!(r.code, 0 | 1) {
+            let why = r.stderr.trim();
+            return Err(CaptainError::new(
+                ErrorCode::Internal,
+                format!("could not read the remotes of {}: {why}", repo.display()),
+            ));
+        }
+        Ok(pick(&r.stdout))
     }
 
     /// The remote's name for git; `origin` when there is none, which git then says.
     pub async fn remote_name(&self, repo: &Path) -> String {
         match self.remote(repo).await {
-            Remote::Is { name, .. } => name,
-            Remote::Unclear(_) | Remote::Missing => ORIGIN.to_owned(),
+            Ok(Remote::Is { name, .. }) => name,
+            _ => ORIGIN.to_owned(),
         }
     }
 
@@ -81,7 +89,7 @@ impl Worktrees {
     /// `gh`'s name of the repository (`GH_REPO`), where its own guess between several remotes could
     /// be another one than Captain pushes to.
     pub async fn gh_repo(&self, repo: &Path) -> Option<String> {
-        let Remote::Is { name, only: false } = self.remote(repo).await else {
+        let Ok(Remote::Is { name, only: false }) = self.remote(repo).await else {
             return None;
         };
         if name == ORIGIN {

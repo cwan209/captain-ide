@@ -12,7 +12,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use captain_core::domains::tasks::LogParams;
 use captain_core::{AskKind, AskListParams, AskState, CreateAskParams, Task, TaskIntent};
-use captain_protocol::{AskReason, CaptainError};
+use captain_protocol::{AskReason, CaptainError, ErrorCode};
 use regex::Regex;
 
 use super::cmd::{GhOptions, GitOptions, git, run_gh};
@@ -227,7 +227,7 @@ impl ShipTrees {
         let repo_p = Path::new(repo);
         let branch = branch_of(&task.id);
         let base = &self.worktrees.default_branch(repo_p).await;
-        if !self.has_commits(repo_p, &branch, base).await {
+        if !self.has_commits(repo_p, &branch, base).await? {
             if self.finish_landed(task, repo_p, &branch, base).await? {
                 return Ok(None);
             }
@@ -237,11 +237,11 @@ impl ShipTrees {
             )?;
             return Ok(None);
         }
-        if let Remote::Unclear(names) = self.worktrees.remote(repo_p).await {
+        if let Remote::Unclear(names) = self.worktrees.remote(repo_p).await? {
             self.ask(task, &which_remote(repo_p, &branch, base, &names))?;
             return Ok(None);
         }
-        if has_no_origin(&self.worktrees, repo_p).await {
+        if has_no_origin(&self.worktrees, repo_p).await? {
             self.land_tree(task, repo_p, &branch, base).await?;
             return Ok(None);
         }
@@ -264,7 +264,12 @@ impl ShipTrees {
         self.open_pr(task, repo_p, &branch, &base, mode).await
     }
 
-    async fn has_commits(&self, repo_p: &Path, branch: &str, base: &str) -> bool {
+    async fn has_commits(
+        &self,
+        repo_p: &Path,
+        branch: &str,
+        base: &str,
+    ) -> Result<bool, CaptainError> {
         let base = self.worktrees.branch_ref(repo_p, base).await;
         let range = format!("{base}..refs/heads/{branch}");
         let ahead = Box::pin(git(
@@ -273,7 +278,14 @@ impl ShipTrees {
             &self.worktrees.git_options(repo_p),
         ))
         .await;
-        ahead.code == 0 && ahead.stdout.trim() != "0"
+        if ahead.code != 0 {
+            let why = ahead.stderr.trim();
+            return Err(CaptainError::new(
+                ErrorCode::Internal,
+                format!("could not compare {branch} with {base}: {why}"),
+            ));
+        }
+        Ok(ahead.stdout.trim() != "0")
     }
 
     /// Never forced: commits on origin that the branch lacks make it fail, with git's reason.

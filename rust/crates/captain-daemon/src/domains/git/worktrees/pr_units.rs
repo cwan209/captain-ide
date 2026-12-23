@@ -115,7 +115,7 @@ impl Worktrees {
         repo: &Path,
         task: &Task,
     ) -> Result<Option<String>, CaptainError> {
-        if !self.is_pr_unit(task)? || has_no_origin(self, repo).await {
+        if !self.is_pr_unit(task)? || has_no_origin(self, repo).await? {
             return Ok(None);
         }
         let mut on = self.stacked_on(repo, task).await?.into_iter();

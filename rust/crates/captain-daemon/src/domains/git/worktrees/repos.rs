@@ -8,6 +8,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 use futures_util::StreamExt as _;
 
 use super::super::cmd::link_back;
+use super::super::hiccup;
 use super::super::land::has_no_origin;
 use super::super::repo_guard;
 use super::closed::check_open;
@@ -409,7 +410,7 @@ impl Worktrees {
     /// [`Self::default_sha`] after a look at origin, for work about to start. Offline, or with
     /// nothing there, it starts from what this repository knows.
     pub(super) async fn fresh_default_sha(&self, repo: &Path) -> Result<String, CaptainError> {
-        if !has_no_origin(self, repo).await {
+        if !has_no_origin(self, repo).await? {
             let name = self.default_branch(repo).await;
             let onto = self.remote_ref(repo, &name).await;
             let spec = format!("+refs/heads/{name}:{onto}");
@@ -494,20 +495,27 @@ impl Worktrees {
 
     /// The directory exists and is the top level of a git worktree (not a leftover folder).
     pub async fn is_worktree(&self, path: &Path) -> bool {
+        self.stands(path).await.unwrap_or(false)
+    }
+
+    /// [`Worktrees::is_worktree`] for a caller that acts on a no: an error when git could not look.
+    pub(super) async fn stands(&self, path: &Path) -> Result<bool, CaptainError> {
         if !exists(path) {
-            return false;
+            return Ok(false);
         }
         if self.is_owned(path) {
             // Pinned, git reports the work tree it was given: ask whether the pin holds instead.
-            return self.pin_worktree(path).is_ok()
-                && self
-                    .raw(path, &["rev-parse", "--verify", "HEAD"])
-                    .await
-                    .code
-                    == 0;
+            if self.pin_worktree(path).is_err() {
+                return Ok(false);
+            }
+            let r = self.raw(path, &["rev-parse", "--verify", "HEAD"]).await;
+            hiccup::looked(path, &r)?;
+            return Ok(r.code == 0);
         }
         let r = self.raw(path, &["rev-parse", "--show-toplevel"]).await;
-        r.code == 0 && !r.stdout.trim().is_empty() && same_path(Path::new(r.stdout.trim()), path)
+        hiccup::looked(path, &r)?;
+        let top = r.stdout.trim();
+        Ok(r.code == 0 && !top.is_empty() && same_path(Path::new(top), path))
     }
 }
 

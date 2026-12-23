@@ -67,7 +67,7 @@ impl ShipTrees {
             return Ok(());
         }
         let repo = Path::new(repo);
-        let host = !has_no_origin(&self.worktrees, repo).await
+        let host = !has_no_origin(&self.worktrees, repo).await?
             && self.worktrees.local_origin_dir(repo).await.is_none();
         // Without a PR host a subtask lands with its whole tree.
         if (task.parent_id.is_some() && !host) || self.units_have_prs(task, repo).await? {
@@ -89,7 +89,7 @@ impl ShipTrees {
         }
         let branch = branch_of(&task.id);
         let base = self.worktrees.default_branch(repo).await;
-        if !self.has_commits(repo, &branch, &base).await
+        if !self.has_commits(repo, &branch, &base).await?
             || self.is_in(repo, &branch, &base).await
             || (host && self.in_a_pr(task, repo, &branch).await?)
         {

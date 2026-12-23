@@ -94,7 +94,7 @@ impl Verify {
         if answered {
             let place = self.worktrees.place(task_id).await?;
             let unchanged = match &saved.before {
-                Some(b) => self.worktrees.state_of(&place).await == *b,
+                Some(b) => self.worktrees.state_of(&place).await? == *b,
                 None => true,
             };
             if unchanged {

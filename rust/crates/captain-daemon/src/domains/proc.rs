@@ -2,6 +2,7 @@
 //! a timeout that kills the whole process group, never a prompt on the daemon's terminal.
 
 use std::collections::BTreeMap;
+use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
@@ -16,6 +17,9 @@ use tokio::process::Command;
 pub const TIMED_OUT: i32 = 124;
 /// Exit code reported when the program could not be started (as a shell does).
 pub const NOT_STARTED: i32 = 127;
+/// Added to the signal that killed the command (as a shell does): it ended without an answer, and
+/// 1 is an answer ("no") of many git commands.
+pub const KILLED_BY: i32 = 128;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Output {
@@ -152,7 +156,7 @@ pub async fn run(spec: Spec<'_>) -> Output {
     if let Ok((stdout, stderr, status)) = waited {
         end.0 = None;
         return Output {
-            code: status.ok().and_then(|s| s.code()).unwrap_or(1),
+            code: status.ok().map_or(1, exit_code),
             stdout,
             stderr,
             timed_out: false,
@@ -177,6 +181,11 @@ pub async fn run(spec: Spec<'_>) -> Output {
         stderr: format!("timed out after {} s", spec.timeout.as_secs()),
         timed_out: true,
     }
+}
+
+fn exit_code(s: std::process::ExitStatus) -> i32 {
+    s.code()
+        .unwrap_or_else(|| s.signal().map_or(1, |n| KILLED_BY + n))
 }
 
 async fn read_all<R: tokio::io::AsyncRead + Unpin>(pipe: Option<&mut R>, tail: usize) -> String {
@@ -222,6 +231,11 @@ mod tests {
         assert_eq!(o.code, 3);
         assert_eq!(o.stdout, "out\n");
         assert_eq!(o.stderr, "err\n");
+    }
+
+    #[tokio::test]
+    async fn a_killed_command_gave_no_answer() {
+        assert_eq!(run(sh("kill -9 $$", 5000)).await.code, KILLED_BY + 9);
     }
 
     #[tokio::test]
