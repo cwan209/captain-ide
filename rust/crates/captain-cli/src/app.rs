@@ -330,7 +330,7 @@ fn check_promises(cmd: &Command, globals: &GlobalOpts) -> Result<(), CaptainErro
 }
 
 pub fn connect(env: &Env) -> Result<Connection, CaptainError> {
-    Connection::connect(&ClientOptions::from_env(env)?)
+    Connection::connect(&ClientOptions::from_env(env)?.patient())
 }
 
 fn call_method(
