@@ -200,10 +200,12 @@ fn session(
     let sub = conn.subscribe(&topics, None)?;
     *shared.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&conn));
     refresh(&conn, data, Dirty::ALL)?;
-    data.daemon_build = conn
+    let status = conn
         .call("system.status", &json!({}), &CallOptions::default())
-        .ok()
-        .and_then(|s| s.get("buildHash")?.as_str().map(str::to_owned));
+        .ok();
+    let said = |key: &str| status.as_ref()?.get(key)?.as_str().map(str::to_owned);
+    data.daemon_build = said("buildHash");
+    data.safe_mode = said("phase").as_deref() == Some("safe_mode");
     data.connects += 1;
     data.connected = true;
     data.loaded = true;

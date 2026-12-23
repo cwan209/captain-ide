@@ -181,3 +181,34 @@ fn captains_files_and_other_tasks_are_closed_to_the_commands_of_a_loose_sandbox(
         assert!(!has(f), "{f}");
     }
 }
+
+#[test]
+fn a_run_writes_its_own_temporary_directory_and_no_other_runs() {
+    let mut spec = worker_spec();
+    spec.policy.confine = Some(Confine::Personal);
+    let without = ClaudeCode::new().plan(&spec).unwrap();
+    assert!(!without.env.contains_key("CLAUDE_CODE_TMPDIR"));
+
+    let all = std::env::temp_dir().join(format!("captain-own-tmp-{}", std::process::id()));
+    // As macOS's `/tmp`: the sandbox knows only the resolved path.
+    let link = all.join("link");
+    std::fs::create_dir_all(all.join("real/8dd680cf")).unwrap();
+    std::os::unix::fs::symlink(all.join("real"), &link).unwrap();
+    let mine = link.join("8dd680cf").display().to_string();
+    spec.tmp_dir = Some(mine.clone());
+    let plan = ClaudeCode::new().plan(&spec).unwrap();
+    assert_eq!(plan.env.get("CLAUDE_CODE_TMPDIR"), Some(&mine));
+    let real = std::fs::canonicalize(all.join("real")).unwrap();
+    let real = format!("{}/", real.display());
+    std::fs::remove_dir_all(&all).unwrap();
+    let closed = settings(&plan)["sandbox"]["filesystem"]["denyWrite"].clone();
+    let patterns: Vec<&str> = closed
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|p| p.as_str()?.strip_prefix(&real))
+        .collect();
+    // One for each letter of the name and one for what goes on after it.
+    assert_eq!(patterns.len(), 9, "{patterns:?}");
+    assert!(patterns.contains(&"8dd680cf?*") && patterns.contains(&"[-0-79a-z_]*"));
+}

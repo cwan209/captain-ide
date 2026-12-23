@@ -9,10 +9,14 @@ use captain_core::{Task, TaskIntent, TaskTreeParams};
 use captain_protocol::CaptainError;
 
 use super::Integration;
+use crate::domains::git::ship::again::delivered;
 use crate::domains::git::worktrees::{MergeProblem, branch_of};
 
 /// What a conflict of a subtask with its own PR is about.
 pub(super) enum Above {
+    /// Its PR is merged, so nothing is left to order: those that conflict with it on GitHub are
+    /// looked after there.
+    Settled,
     /// Nothing stacked on it.
     Nothing,
     /// A subtask stacked on it that is being worked on: it is looked at again when that finishes.
@@ -29,7 +33,11 @@ impl Integration {
             return Ok(Above::Nothing);
         };
         let repo = Path::new(&rec.repo);
+        if delivered(&self.worktrees, repo, &p.branch).await {
+            return Ok(Above::Settled);
+        }
         let from = format!("refs/heads/{}", p.branch);
+        let mut settled = false;
         for (upper, on) in self.stack_above(repo, &lower).await? {
             let branch = branch_of(&upper.id);
             let into = format!("refs/heads/{branch}");
@@ -38,6 +46,12 @@ impl Integration {
                 .merged_commit(repo, &into, &from, None, "try")
                 .await?;
             if let Err(conflicts) = tried {
+                // Finished: taking the change in would open another PR for it, with this one's work
+                // inside.
+                if delivered(&self.worktrees, repo, &branch).await {
+                    settled = true;
+                    continue;
+                }
                 if upper.intent != TaskIntent::Done {
                     return Ok(Above::Busy);
                 }
@@ -59,7 +73,15 @@ impl Integration {
                 }));
             }
         }
-        Ok(Above::Nothing)
+        // One of them has the change, or got it while git was asked: it comes along with that one.
+        if self.worktrees.taken_in(repo, p).await? {
+            return Ok(Above::Busy);
+        }
+        Ok(if settled {
+            Above::Settled
+        } else {
+            Above::Nothing
+        })
     }
 
     /// The subtasks stacked on `lower`, directly or on one another, nearest first, each with what

@@ -41,7 +41,7 @@ stdio, for clients that only start programs (Claude Desktop):
   a token with `--writes`, and only touch tasks under its `--scope` (or anywhere with `--all-tasks`).
   A task whose plan is not approved yet cannot be started: that waits for your approval.
 - Never through MCP, whatever the token: approving plans, answering your asks, verdicts, deleting
-  tasks, take-over, connectors, the browser. Those stay yours.
+  tasks, take-over, connectors, the browser, messages to Captain itself. Those stay yours.
 - Events record the client as `token:<id>`.
 
 With Claude Code, also keep it from going around the token: on the Mac mini check (12/20) Claude's

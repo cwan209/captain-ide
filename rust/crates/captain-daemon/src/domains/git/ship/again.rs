@@ -10,8 +10,8 @@ use captain_protocol::CaptainError;
 use serde::Deserialize;
 
 use super::ShipTrees;
-use crate::domains::git::cmd::{GitOptions, git, git_ok, run_gh};
-use crate::domains::git::worktrees::Restacked;
+use crate::domains::git::cmd::{GhOptions, GitOptions, git, git_ok, run_gh};
+use crate::domains::git::worktrees::{Restacked, Worktrees};
 
 /// One PR as `gh pr list --json` describes it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -55,6 +55,39 @@ fn newest(prs: Vec<Pr>) -> Option<Pr> {
     prs.into_iter()
         .filter(|p| !p.is_cross_repository)
         .max_by_key(|p| (p.state == "OPEN", p.number))
+}
+
+/// Whether the newest PR of `branch` is merged. `false` also when nobody can tell.
+pub(in crate::domains::git) async fn delivered(
+    worktrees: &Worktrees,
+    repo: &Path,
+    branch: &str,
+) -> bool {
+    let gh = GhOptions {
+        cwd: Some(repo),
+        git_pin: worktrees.git_options(repo).pin,
+        ..GhOptions::default()
+    };
+    let last = newest_pr(branch, &gh).await;
+    last.is_some_and(|p| p.state == "MERGED")
+}
+
+async fn newest_pr(branch: &str, gh: &GhOptions<'_>) -> Option<Pr> {
+    let fields = "number,url,state,headRefOid,baseRefName,mergeCommit,isCrossRepository";
+    let args = [
+        "pr", "list", "--head", branch, "--state", "all", "--json", fields, "--limit", "50",
+    ];
+    let found = Box::pin(run_gh(&args, gh)).await;
+    if found.code != 0 {
+        return None;
+    }
+    match serde_json::from_str(&found.stdout) {
+        Ok(prs) => newest(prs),
+        Err(e) => {
+            tracing::warn!(branch, error = %e, "gh pr list answered something else");
+            None
+        }
+    }
 }
 
 impl ShipTrees {
@@ -159,21 +192,7 @@ impl ShipTrees {
     }
 
     pub(super) async fn last_pr(&self, repo_p: &Path, branch: &str) -> Option<Pr> {
-        let fields = "number,url,state,headRefOid,baseRefName,mergeCommit,isCrossRepository";
-        let args = [
-            "pr", "list", "--head", branch, "--state", "all", "--json", fields, "--limit", "50",
-        ];
-        let found = Box::pin(run_gh(&args, &self.gh(repo_p))).await;
-        if found.code != 0 {
-            return None;
-        }
-        match serde_json::from_str(&found.stdout) {
-            Ok(prs) => newest(prs),
-            Err(e) => {
-                tracing::warn!(branch, error = %e, "gh pr list answered something else");
-                None
-            }
-        }
+        newest_pr(branch, &self.gh(repo_p)).await
     }
 
     /// The PR may have ended with commits this repository never had ("Update branch" on GitHub).

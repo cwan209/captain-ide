@@ -20,6 +20,8 @@ pub mod palette;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod panes;
 pub mod recent;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod safe_mode;
 pub mod search;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod shell;
@@ -75,6 +77,7 @@ fn open_main_window() {
             ));
             crate::views::problems::shelf::install(&env.captain_home(), cx);
             crate::ui::draft::install(&env.captain_home(), cx);
+            crate::views::code::half::take_in(cx);
             nav::install(|cx| crate::store::Store::live(env, cx), cx);
             shell::install(cx);
             notify::start(cx);

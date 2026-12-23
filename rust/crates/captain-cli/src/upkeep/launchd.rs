@@ -10,6 +10,7 @@ use std::time::Duration;
 use captain_protocol::network_env::NETWORK_ENV;
 
 use super::Env;
+use super::checks::on_path;
 
 pub const LAUNCHD_LABEL: &str = "dev.captain.daemon";
 
@@ -167,6 +168,25 @@ pub fn daemon_path(env: &Env) -> String {
         .filter(|dir| !of_a_session(dir))
         .collect::<Vec<_>>()
         .join(":")
+}
+
+/// [`daemon_path`], with the folders of the programs only the plist `before` could find added at the
+/// end. An upgrade started over ssh, by a schedule or by an agent has a shorter PATH than the shell
+/// Captain was installed from; written as it is, no agent could start any more.
+#[must_use]
+pub fn path_keeping(env: &Env, before: &str) -> String {
+    let mut path = daemon_path(env);
+    let old = plist_env_value(before, "PATH").unwrap_or_default();
+    for program in ["claude", "git", "gh"] {
+        if !on_path(program, Some(&path)).is_empty() {
+            continue;
+        }
+        let kept = on_path(program, Some(&old));
+        if let Some(dir) = kept.first().and_then(|p| p.parent()) {
+            path = format!("{path}:{}", dir.display());
+        }
+    }
+    path
 }
 
 /// Where Claude keeps its sign-in and its sessions. Without it the daemon that launchd starts runs
@@ -409,6 +429,27 @@ mod tests {
         );
         assert_eq!(plist_env_value(&p, "NOPE"), None);
         assert!(p.contains("<key>SuccessfulExit</key>\n      <false/>"));
+    }
+
+    #[test]
+    fn a_reinstall_with_a_short_path_still_finds_claude() {
+        let d = tempfile::tempdir().unwrap();
+        let bin = d.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let program = |name: &str| {
+            let p = bin.join(name);
+            std::fs::write(&p, "#!/bin/sh\n").unwrap();
+            let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+            std::fs::set_permissions(&p, mode).unwrap();
+        };
+        let had = bin.display().to_string();
+        let before = format!("<key>PATH</key>\n<string>/gone:{had}</string>");
+        let path = |now: &str| path_keeping(&Env::from_pairs([("PATH", now)]), &before);
+        assert_eq!(path("/nothing"), "/nothing");
+        program("claude");
+        program("gh");
+        assert_eq!(path("/nothing"), format!("/nothing:{had}"));
+        assert_eq!(path(&had), had);
     }
 
     #[test]

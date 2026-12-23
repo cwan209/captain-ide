@@ -60,6 +60,22 @@ fn home_crumbs_and_needs_you_navigate(cx: &mut TestAppContext) {
     });
 }
 
+/// Safe mode starts no agents, and nothing on screen said so (12/23).
+#[gpui_kit::test]
+fn safe_mode_has_a_restart_button_in_the_bar(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    app.window(cx, |w, _| assert!(w.try_find("safe-mode").is_none()));
+    let mut d = support::sample();
+    d.safe_mode = true;
+    app.set_data(cx, d);
+    app.window(cx, |w, _| {
+        assert_eq!(
+            w.find("safe-mode").label(),
+            Some("后台崩溃，任务已停：重启")
+        );
+    });
+}
+
 struct Row {
     picked: Vec<&'static str>,
 }
@@ -281,6 +297,26 @@ fn unsent_words_survive_the_pages_being_built_again(cx: &mut TestAppContext) {
     app.go(cx, Route::NewTask);
     app.window(cx, |w, _| {
         assert_eq!(w.find("new-task-description").value().unwrap_or(""), "");
+    });
+}
+
+/// Each app wrote its whole list, so the last one to write dropped the other's words.
+#[gpui_kit::test]
+fn two_apps_on_one_home_keep_each_other_s_words(cx: &mut TestAppContext) {
+    use captain_desktop::ui::{draft, kept};
+    let home = tempfile::tempdir().unwrap();
+    let file = home.path().join("desktop-unsent.json");
+    cx.update(|cx| {
+        draft::install(home.path(), cx);
+        kept::put("mine", "一".to_owned(), cx);
+        std::fs::write(&file, r#"[["mine","一"],["theirs","二"]]"#).unwrap();
+        kept::put("mine", "一二".to_owned(), cx);
+        kept::put("also mine", "三".to_owned(), cx);
+        kept::forget("also mine", cx);
+        draft::install(home.path(), cx);
+        assert_eq!(kept::get("mine", cx), Some("一二".to_owned()));
+        assert_eq!(kept::get("theirs", cx), Some("二".to_owned()));
+        assert!(!kept::has("also mine", cx));
     });
 }
 

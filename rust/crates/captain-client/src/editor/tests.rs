@@ -148,3 +148,10 @@ fn launch_runs_the_program_with_its_args() {
     };
     assert!(e.launch(&target(None, None)).is_err());
 }
+
+#[test]
+fn an_editor_that_needs_a_terminal_is_not_said_to_be_open() {
+    let ed = resolve(&lookup(Some("nano"), true), &files(&["/u/bin/nano"])).unwrap();
+    let why = ed.launch(&target(None, None)).unwrap_err().to_string();
+    assert!(why.contains("inside a terminal"), "{why}");
+}

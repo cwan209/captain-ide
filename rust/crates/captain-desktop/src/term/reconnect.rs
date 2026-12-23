@@ -18,7 +18,7 @@ use crate::{t, tf};
 const GIVE_UP_AFTER: Duration = Duration::from_secs(300);
 
 /// What the client says when the daemon closed an attach without an `ended` frame.
-const LOST: &str = "captaind 断开了"; // lang: as-is
+pub(super) const LOST: &str = "captaind 断开了"; // lang: as-is
 
 /// Where to attach again: the run, the connection options, and whether keys take it over.
 #[derive(Debug, Clone)]
@@ -197,6 +197,26 @@ fn reattach(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The daemon answers later: the pane says so and keeps trying.
+    #[test]
+    fn a_pane_opened_while_the_daemon_does_not_answer_waits_for_it() {
+        let home = tempfile::tempdir().unwrap();
+        let mut opts = ClientOptions::from_env(&captain_client::Env::from_process()).unwrap();
+        opts.socket_path = home.path().join("none.sock");
+        let (source, rx) = Source::attach(&opts, "r_1", 80, 24).unwrap();
+        assert_eq!(source.run_id(), Some("r_1"));
+        let (tx, said) = async_channel::unbounded();
+        let (swap, _swaps) = std::sync::mpsc::channel();
+        let waiting = thread::spawn(move || forward(rx, &tx, &swap, source.plan(), (80, 24)));
+        let first = said.recv_blocking().unwrap();
+        assert!(matches!(first, TermEvent::Error(m) if m.contains("正在重连")));
+        thread::sleep(Duration::from_millis(100));
+        assert!(!waiting.is_finished());
+        // The pane is closed: it stops trying.
+        said.close();
+        waiting.join().unwrap();
+    }
 
     fn run(id: &str, from: Option<&str>) -> Value {
         json!({"id": id, "resumedFrom": from})

@@ -8,6 +8,7 @@ use captain_protocol::CaptainError;
 use serde_json::Value;
 
 use super::{Handling, Observed, Subscriptions, closed, event_ask, todo};
+use crate::domains::git::ship::outgrown::hears_later;
 use crate::run_control::{Resume, StartRunRequest, short_id};
 use crate::runtime::Phase;
 
@@ -271,6 +272,11 @@ impl Subscriptions {
                     tracing::warn!(run = %run.id, error = %err, "resume for source news failed");
                 }
             }
+        }
+        if let Some(t) = &task
+            && hears_later(&self.rt.config, t, lines)
+        {
+            return Ok(());
         }
         let p = event_ask(
             format!(

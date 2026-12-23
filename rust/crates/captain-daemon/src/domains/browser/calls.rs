@@ -74,7 +74,11 @@ impl Browser {
     pub(super) async fn list(&self, p: TaskOpt, call: &Call) -> Result<Value, CaptainError> {
         let root = self.tree_of_call(call, p.task_id.as_deref())?;
         let cfg = self.opts.config();
-        let (state, headed, control, allow, tabs) = match self.running(&root).await {
+        let running = self.running(&root).await;
+        if let Some(s) = &running {
+            s.refresh_tabs().await;
+        }
+        let (state, headed, control, allow, tabs) = match running {
             Some(s) => (
                 "running",
                 s.headed,

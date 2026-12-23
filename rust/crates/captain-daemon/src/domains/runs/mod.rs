@@ -30,6 +30,7 @@ use crate::caller::{CallerRun, RunTokens};
 use crate::config::DaemonConfig;
 use crate::domain::{BoxFuture, Call, Domain, Registry};
 use crate::domains::limits::Limiter;
+use crate::domains::run_tmp;
 use crate::domains::scheduler::SchedulerConfig;
 use crate::domains::scheduler::leader_guide::leader_brief;
 use crate::domains::tasks::input::{check_effort, check_model};
@@ -106,6 +107,7 @@ impl RunsOptions {
             home: cfg.home.clone(),
             socket_path: cfg.socket_path.clone(),
             runs_dir: cfg.runs_dir.clone(),
+            tmp_root: run_tmp::root(&cfg.home, cfg.test),
             spool_dir: cfg.spool_dir.clone(),
             worktrees_dir: cfg.worktrees_dir.clone(),
             backups_dir: cfg.backups_dir.clone(),
@@ -228,6 +230,7 @@ impl RunsDomain {
                     r = advanced.changed() => if r.is_err() { break },
                 }
                 runs.reap();
+                runs.sweep_tmp();
             }
         });
         *self.reaper.lock().unwrap_or_else(PoisonError::into_inner) = Some(handle);

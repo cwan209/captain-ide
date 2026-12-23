@@ -96,6 +96,33 @@ fn props(node: &Value) -> Vec<String> {
     out
 }
 
+fn no_children(ids: &Value) -> bool {
+    ids.as_array().is_none_or(Vec::is_empty)
+}
+
+/// Put a frame's own tree under the `<iframe>` that shows it. Ids count per frame, so the frame's
+/// get a prefix.
+pub fn graft(nodes: &mut Vec<Value>, owner: i64, frame: &str, mut inner: Vec<Value>) {
+    let tag = |v: &Value| Value::from(format!("{frame}:{}", v.as_str().unwrap_or("")));
+    let Some(root) = inner.first().and_then(|n| n.get("nodeId")).map(tag) else {
+        return;
+    };
+    let of = |n: &&mut Value| n.get("backendDOMNodeId").and_then(Value::as_i64) == Some(owner);
+    let Some(host) = nodes.iter_mut().find(of) else {
+        return;
+    };
+    host["childIds"] = Value::from(vec![root]);
+    for n in &mut inner {
+        if let Some(id) = n.get("nodeId").map(tag) {
+            n["nodeId"] = id;
+        }
+        if let Some(ids) = n.get("childIds").and_then(Value::as_array) {
+            n["childIds"] = ids.iter().map(tag).collect();
+        }
+    }
+    nodes.append(&mut inner);
+}
+
 /// Build the text from the CDP answer's `nodes`.
 #[must_use]
 pub fn render(nodes: &[Value]) -> Snapshot {
@@ -142,6 +169,9 @@ pub fn render(nodes: &[Value]) -> Snapshot {
                 let value = clip(value_str(node, "value"));
                 if !value.is_empty() {
                     let _ = write!(line, " value=\"{value}\"");
+                }
+                if role == "Iframe" && node.get("childIds").is_none_or(no_children) {
+                    line.push_str(" (another site's page, not shown)");
                 }
                 for p in props(node) {
                     let _ = write!(line, " [{p}]");
@@ -223,6 +253,26 @@ mod tests {
         ];
         let s = render(&nodes);
         assert_eq!(s.text, "- list\n  - listitem\n    - link \"Docs\" [ref=e1]");
+    }
+
+    #[test]
+    fn a_frame_shows_under_its_iframe() {
+        let mut nodes = vec![
+            node("1", "RootWebArea", "", &["2", "3"], 1),
+            node("2", "Iframe", "Pay", &[], 20),
+            node("3", "Iframe", "Ad", &[], 30),
+        ];
+        let inner = vec![
+            node("1", "RootWebArea", "", &["2"], 40),
+            node("2", "button", "Buy", &[], 41),
+        ];
+        graft(&mut nodes, 20, "F", inner);
+        let s = render(&nodes);
+        assert_eq!(
+            s.text,
+            "- Iframe \"Pay\"\n  - button \"Buy\" [ref=e1]\n- Iframe \"Ad\" (another site's page, not shown)"
+        );
+        assert_eq!(s.refs.get(&1), Some(&41));
     }
 
     #[test]
