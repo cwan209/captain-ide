@@ -2,9 +2,10 @@
 
 use unicode_width::UnicodeWidthStr as _;
 
+use super::kind::{icon, tone};
 use super::{
     COST_W, Kind, RLine, Report, Run, TIME_W, TOK_W, Tone, WIDE, cut, dur, epoch_ms, left,
-    mini_bar, money, p, rel, right, tok,
+    mini_bar, money, p, rel, right, tokens,
 };
 
 pub(super) fn runs(out: &mut Vec<RLine>, r: &Report, cols: usize) {
@@ -46,7 +47,7 @@ fn run(out: &mut Vec<RLine>, x: &Run, cols: usize) {
         state_name(&x.state).to_owned(),
         dur(t.agent_ms()),
     ];
-    let tk = tok(&t.tokens);
+    let tk = tokens(&t.tokens);
     if !tk.is_empty() {
         facts.push(tk);
     }
@@ -70,7 +71,7 @@ fn run(out: &mut Vec<RLine>, x: &Run, cols: usize) {
     let label_w = cols.saturating_sub(fixed).max(8);
     for s in &x.segments {
         let kind = Kind::parse(&s.kind);
-        let (icon, tone) = kind.map_or(("❔", Tone::Plain), |k| (k.icon(), k.tone()));
+        let (icon, tone) = kind.map_or(("❔", Tone::Plain), |k| (icon(k), tone(k)));
         let mut label = local_label(&s.label);
         if let Some(tool) = &s.tool
             && !label.starts_with(tool.as_str())
@@ -98,7 +99,7 @@ fn run(out: &mut Vec<RLine>, x: &Run, cols: usize) {
                 if wide {
                     format!(
                         " {} {}",
-                        right(&s.tokens.as_ref().map(tok).unwrap_or_default(), TOK_W),
+                        right(&s.tokens.as_ref().map(tokens).unwrap_or_default(), TOK_W),
                         right(
                             &s.cost_usd.map(|c| money(c, false)).unwrap_or_default(),
                             COST_W
