@@ -6,7 +6,9 @@ mod support;
 
 use captain_desktop::app::routes::{Route, TaskTab};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, TestAppContext};
+use gpui_kit::{
+    AppContext as _, PlatformInput, ScrollDelta, ScrollEvent, TestAppContext, point, px,
+};
 
 /// One frame of a 60 Hz screen.
 fn frame(app: &support::TestApp, cx: &mut TestAppContext) {
@@ -375,4 +377,66 @@ fn a_failure_can_be_closed_and_goes_with_its_task(cx: &mut TestAppContext) {
     data.nodes.retain(|n| n.id != "t_b");
     app.set_data(cx, data);
     app.window(cx, |w, _| assert!(w.try_find("sidebar-notice").is_none()));
+}
+
+/// The rows are placed by hand, so they stayed at the normal size when everything else grew.
+#[gpui_kit::test]
+fn the_rows_follow_the_text_size(cx: &mut TestAppContext) {
+    use captain_desktop::ui::text_size;
+    let app = support::open(cx, support::sample());
+    app.go(cx, Route::task("t_b"));
+    settle(&app, cx);
+    let ids = ["sidebar-home", "task-t_root", "task-t_a", "task-t_b"];
+    let before = ids.map(|id| place(&app, cx, id));
+    let top = before[0].0;
+    cx.update(|cx| text_size::set(140, cx));
+    settle(&app, cx);
+    // The title bar and the edge around the list grow too.
+    let moved = place(&app, cx, ids[0]).0;
+    for (id, (y, height)) in ids.into_iter().zip(before) {
+        let (now, tall) = place(&app, cx, id);
+        assert!((tall - height * 1.4).abs() < 1., "{id}: {height} {tall}");
+        let off = now - moved - (y - top) * 1.4;
+        assert!(off.abs() < 1., "{id}: {off}");
+    }
+    let row = place(&app, cx, "task-t_b");
+    assert_eq!(place(&app, cx, "sidebar-pill"), row);
+}
+
+/// Scrolled down a long list, Home and + 新任务 were out of reach.
+#[gpui_kit::test]
+fn home_and_new_task_stay_while_the_tasks_scroll(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    for i in 0..60 {
+        let id = format!("t_{i}");
+        data.nodes
+            .push(support::node(&id, None, "一个任务", "todo"));
+    }
+    let app = support::open(cx, data);
+    app.go(cx, Route::task("t_1"));
+    settle(&app, cx);
+    let fixed = ["sidebar-home", "sidebar-new"].map(|id| place(&app, cx, id));
+    let row = place(&app, cx, "task-t_1");
+    let new = fixed[1].0 + fixed[1].1;
+    // First until the row is half behind the heading, then far past it.
+    for (by, shown) in [(row.0 - new, true), (900., false)] {
+        app.window(cx, |w, cx| {
+            let at = w.find("sidebar").bounds().center();
+            w.dispatch_event(
+                PlatformInput::Scroll(ScrollEvent {
+                    position: at,
+                    delta: ScrollDelta::Pixels(point(px(0.), px(-by - 8.))),
+                    ..Default::default()
+                }),
+                cx,
+            );
+        });
+        settle(&app, cx);
+        for (id, was) in ["sidebar-home", "sidebar-new"].into_iter().zip(fixed) {
+            assert_eq!(place(&app, cx, id), was);
+        }
+        let (y, height) = place(&app, cx, "sidebar-pill");
+        assert!(y >= new, "the pill is over the heading: {y} {new}");
+        assert_eq!(height > 0., shown, "{height}");
+    }
 }
