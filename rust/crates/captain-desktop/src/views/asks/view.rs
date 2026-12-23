@@ -427,6 +427,14 @@ impl Cards {
         cx.notify();
     }
 
+    /// Words are half written under the open card: no number answers it now.
+    pub(super) fn writing(&self, cx: &App) -> bool {
+        let cards = self.cards(cx);
+        self.open_at(&cards)
+            .and_then(|at| self.box_of(&cards[at].ask_id))
+            .is_some_and(|t| t.written(cx))
+    }
+
     /// An answer or a reason is written under a card and not sent.
     #[must_use]
     pub fn unsent(&self, cx: &App) -> bool {
