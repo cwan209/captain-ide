@@ -1,5 +1,5 @@
 {
-  "protocol": "1.52.0",
+  "protocol": "1.53.0",
   "methods": {
     "artifact.add": {
       "summary": "Record something a task produced: a PR, plan, report, wiki page or evidence.",
@@ -91,9 +91,10 @@
       "hidden": false
     },
     "browser.click": {
-      "summary": "Click an element by its ref from the latest snapshot.",
+      "summary": "Click an element by its ref from the latest snapshot. A confirm or prompt that the page opens is cancelled; --dialog accept answers OK to the one this click opens (agents: on localhost pages only).",
       "examples": [
-        "capi browser click b_3f2a e12"
+        "capi browser click b_3f2a e12",
+        "capi browser click b_3f2a e12 --dialog accept"
       ],
       "hidden": false
     },
@@ -216,6 +217,14 @@
       "summary": "Replace the text of a field (by ref) and optionally press Enter. Secrets are never filled in for you.",
       "examples": [
         "capi browser type b_3f2a e15 --text \"hello\" --submit"
+      ],
+      "hidden": false
+    },
+    "browser.upload": {
+      "summary": "Choose files for a file field, or for the button that opens the file picker (by ref). Agents: files of the task's own folder, on localhost pages only.",
+      "examples": [
+        "capi browser upload b_3f2a e15 --files test/photo.png",
+        "capi browser upload b_3f2a e15 --files a.csv --files b.csv"
       ],
       "hidden": false
     },

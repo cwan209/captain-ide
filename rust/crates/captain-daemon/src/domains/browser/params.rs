@@ -37,11 +37,27 @@ pub(super) struct ShotParams {
     pub(super) full_page: Option<bool>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum DialogAnswer {
+    Accept,
+    Cancel,
+}
+
 #[derive(Debug, Deserialize)]
-pub(super) struct RefParams {
+pub(super) struct ClickParams {
     pub(super) tab: String,
     #[serde(rename = "ref")]
     pub(super) r: String,
+    pub(super) dialog: Option<DialogAnswer>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct UploadParams {
+    pub(super) tab: String,
+    #[serde(rename = "ref")]
+    pub(super) r: String,
+    pub(super) files: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]

@@ -256,6 +256,9 @@ impl Session {
                         console: VecDeque::new(),
                         console_seq: 0,
                         dialog: None,
+                        accept: None,
+                        answered: None,
+                        chooser: None,
                         frame: None,
                         frame_seq: 0,
                         screencast: false,
@@ -336,6 +339,7 @@ impl Session {
             }
             "Page.javascriptDialogOpening" => self.on_dialog(ev),
             "Page.javascriptDialogClosed" => self.on_dialog_closed(ev),
+            "Page.fileChooserOpened" => self.on_file_chooser(ev),
             "Runtime.consoleAPICalled" | "Runtime.exceptionThrown" | "Log.entryAdded" => {
                 if let (Some(sid), Some((level, text))) =
                     (ev.session.as_deref(), console_line(&ev.method, &ev.params))

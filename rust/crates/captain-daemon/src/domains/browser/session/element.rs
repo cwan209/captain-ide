@@ -21,7 +21,7 @@ const CLICK: &str = r"function(){
     for(const t of ['input','change']) s.dispatchEvent(new Event(t,{bubbles:true}));
     return 'done';
   }
-  if(tag==='INPUT'&&el.type==='file') return 'opens a file picker on the screen: Captain cannot choose files';
+  if(tag==='INPUT'&&el.type==='file') return 'opens a file picker: capi browser upload chooses the file';
   const root=el.getRootNode(), b=el.getClientRects()[0];
   if(!b||!root.elementFromPoint||(root.host&&root.host.tagName==='INPUT')) return null;
   const hit=root.elementFromPoint(b.x+b.width/2,b.y+b.height/2);
@@ -52,7 +52,7 @@ const FILL: &str = r"function(text){
     el.focus();o.selected=true;
     return said();
   }
-  if(type==='file') return 'takes files: Captain cannot choose files';
+  if(type==='file') return 'takes files: capi browser upload chooses them';
   if(['checkbox','radio','button','submit','reset','image'].includes(type)) return 'does not take text: click it';
   if(type==='number'&&text.trim()&&isNaN(text.trim())) return 'takes only a number';
   const form={date:'2026-12-31',time:'23:59','datetime-local':'2026-12-31T23:59',month:'2026-12',week:'2026-W52',color:'#1e90ff',range:'50'}[type];
@@ -96,7 +96,7 @@ impl Session {
         self.on_element(session, node, r, FILL, args).await
     }
 
-    async fn on_element(
+    pub(super) async fn on_element(
         &self,
         session: &str,
         node: i64,
@@ -104,6 +104,23 @@ impl Session {
         function: &str,
         args: Value,
     ) -> Result<bool, CaptainError> {
+        match self.ask_element(session, node, r, function, args).await? {
+            Some(done) if done == "done" => Ok(true),
+            Some(why) => Err(err(ErrorCode::Conflict, format!("{r} {why}"))
+                .with_hint("capi browser snapshot or screenshot shows the page as it is now")),
+            None => Ok(false),
+        }
+    }
+
+    /// The text that `function` gives, called on the element in its own frame.
+    pub(super) async fn ask_element(
+        &self,
+        session: &str,
+        node: i64,
+        r: &str,
+        function: &str,
+        args: Value,
+    ) -> Result<Option<String>, CaptainError> {
         let obj = self
             .cdp
             .call(
@@ -127,12 +144,10 @@ impl Session {
                 Some(session),
             )
             .await?;
-        match said.pointer("/result/value").and_then(Value::as_str) {
-            Some("done") => Ok(true),
-            Some(why) => Err(err(ErrorCode::Conflict, format!("{r} {why}"))
-                .with_hint("capi browser snapshot or screenshot shows the page as it is now")),
-            None => Ok(false),
-        }
+        Ok(said
+            .pointer("/result/value")
+            .and_then(Value::as_str)
+            .map(str::to_owned))
     }
 }
 
