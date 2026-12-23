@@ -347,8 +347,8 @@ fn tasks(m: &str) -> Option<&'static str> {
         )
     } else if has(" is paused: no agent would read the comments") {
         t!(
-            "任务停着，没有 agent 会看到。先右键任务点「重新打开」，再发",
-            "the task is paused, so no agent would see it: right-click the task, choose Reopen, then send"
+            "任务暂停着，没有 agent 会看到。先点「继续」，再发",
+            "the task is paused, so no agent would see it: click Resume, then send"
         )
     } else if has("a comment needs a body") {
         t!("评论不能是空的", "a comment can't be empty")

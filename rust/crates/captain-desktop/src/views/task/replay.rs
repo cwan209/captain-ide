@@ -99,7 +99,8 @@ pub enum After {
     /// A message box under the terminal says it.
     Box,
     Start,
-    /// A finished or paused task starts nothing before it is open again.
+    Resume,
+    /// A finished task starts nothing before it is open again.
     Reopen,
 }
 
@@ -108,7 +109,8 @@ impl After {
     pub fn of(n: &Node, boxed: bool) -> Self {
         match n.intent.as_str() {
             _ if boxed => Self::Box,
-            "done" | "cancelled" | "blocked" => Self::Reopen,
+            "blocked" => Self::Resume,
+            "done" | "cancelled" => Self::Reopen,
             _ => Self::Start,
         }
     }
@@ -128,6 +130,10 @@ pub fn end_line(state: &str, next: After) -> String {
         After::Start => t!(
             " · 右键任务 → 启动运行，或 换模型重跑…",
             " · right-click the task → Start run, or Rerun with another model…"
+        ),
+        After::Resume => t!(
+            " · 任务暂停着，要接着做就点「继续」",
+            " · the task is paused: click Resume to go on"
         ),
         After::Reopen => t!(
             " · 要接着做：右键任务 → 重新打开，再启动运行",
@@ -402,7 +408,7 @@ mod tests {
             After::of(&n, boxed)
         };
         assert_eq!(after("todo", false), After::Start);
-        assert_eq!(after("blocked", false), After::Reopen);
+        assert_eq!(after("blocked", false), After::Resume);
         assert_eq!(after("blocked", true), After::Box);
         assert!(end_line("exited", After::Reopen).contains("重新打开"));
     }
