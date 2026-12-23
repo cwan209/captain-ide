@@ -3,6 +3,7 @@
 //! and baseline are the generic layer's. Reacting to changes is the subscriptions domain's.
 
 pub mod defaults;
+pub mod failing;
 pub mod github_pr;
 mod known;
 pub mod pr_status;

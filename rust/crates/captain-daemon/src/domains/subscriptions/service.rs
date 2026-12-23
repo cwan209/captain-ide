@@ -25,6 +25,7 @@ use crate::clock::ms_from_iso;
 use crate::config::DaemonConfig;
 use crate::domain::BoxFuture;
 use crate::domains::git::ship::outgrown::looks_after;
+use crate::domains::sources::failing;
 use crate::run_control::{Resume, StartRunRequest, short_id};
 use crate::runtime::{Phase, Runtime};
 use crate::store::Store;
@@ -668,6 +669,7 @@ impl Subscriptions {
         if let Some(url) = url.filter(|u| !u.is_empty()) {
             lines.push(url.to_owned());
         }
+        lines.extend(failing::line(d));
         if o.change.kind == "pr.commented" {
             if let Some(item) = self.item_comment(o) {
                 let who = format!(
