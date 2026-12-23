@@ -58,7 +58,26 @@ pub fn fetch(task: &str) -> Call {
 /// An unreadable answer is no PRs.
 #[must_use]
 pub fn read(result: &Value) -> Prs {
-    serde_json::from_value(result.clone()).unwrap_or_default()
+    let mut prs: Prs = serde_json::from_value(result.clone()).unwrap_or_default();
+    // The daemon says "you" while a card is open. Only the merge being left stays the person's
+    // after the card was answered, and also when no rule makes one.
+    for p in &mut prs.items {
+        if p.doing.state == "watching" && p.status.as_ref().is_some_and(only_merge_left) {
+            p.doing = Doing {
+                state: "you".into(),
+                about: Some("approved".into()),
+            };
+        }
+    }
+    prs
+}
+
+fn only_merge_left(s: &PrStatus) -> bool {
+    s.state == "OPEN"
+        && !s.draft
+        && s.review.as_deref() == Some("APPROVED")
+        && matches!(s.checks.as_deref(), None | Some("SUCCESS"))
+        && s.mergeable == "MERGEABLE"
 }
 
 /// What a row's button does.

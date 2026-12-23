@@ -116,3 +116,24 @@ fn says_when_github_cannot_be_read_and_when_only_the_merge_is_left() {
         Some(("读不到 GitHub，这是3 分钟前的状态".into(), Tone::Caution))
     );
 }
+
+#[test]
+fn an_approved_pr_waits_for_the_merge_even_without_a_card() {
+    let ready = json!({"review": "APPROVED", "checks": "SUCCESS", "mergeable": "MERGEABLE"});
+    let says = |extra: Value| {
+        let mut s = open(&ready);
+        for (k, v) in extra.as_object().into_iter().flatten() {
+            s[k] = v.clone();
+        }
+        let rows = rows_of(&[item(1, &s, &doing("watching", &Value::Null))], &json!([]));
+        rows[0].doing.clone().map(|(text, _)| text)
+    };
+    assert_eq!(says(json!({})).as_deref(), Some("等你合并"));
+    for not_yet in [
+        json!({"draft": true}),
+        json!({"checks": "PENDING"}),
+        json!({"mergeable": "UNKNOWN"}),
+    ] {
+        assert_eq!(says(not_yet).as_deref(), Some("在盯着，3 分钟前看过"));
+    }
+}
