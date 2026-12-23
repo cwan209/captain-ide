@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 
-use super::{Item, live_run, subtree, subtree_live_runs};
+use super::{Item, led, live_run, subtree, subtree_live_runs};
 use crate::store::model::{Data, Node};
 use crate::ui::menu::Menu as UiMenu;
 use crate::{t, tf};
@@ -271,9 +271,13 @@ pub fn action(d: &Data, n: &Node, item: Item) -> Action {
         )
     };
     match item {
+        // A paused tree goes on as a whole: the scheduler brings back its leader and its workers.
+        Item::Start if n.intent == "blocked" && led(d, n) => {
+            intent("todo", t!("接着做", "goes on"))
+        }
         Item::Start => Action::Calls(vec![Call::new(
             "run.start",
-            json!({"taskId": n.id}),
+            start_params(d, n),
             tf!("已启动「{t}」", "Started “{t}”"),
         )]),
         Item::Stop => live_run(d, n).map_or(Action::Nothing, |r| {
@@ -325,6 +329,15 @@ pub fn action(d: &Data, n: &Node, item: Item) -> Action {
             );
             Action::Calls(calls)
         }
+    }
+}
+
+/// `run.start` for the agent that belongs on `n`.
+pub(crate) fn start_params(d: &Data, n: &Node) -> Value {
+    if led(d, n) {
+        json!({"taskId": n.id, "role": "leader"})
+    } else {
+        json!({"taskId": n.id})
     }
 }
 

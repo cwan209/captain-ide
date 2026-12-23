@@ -1,6 +1,7 @@
 mod checks;
 mod delete;
 mod plan;
+mod seen;
 mod types;
 
 use checks::{
@@ -10,9 +11,9 @@ use checks::{
 
 pub use types::{
     AddDepParams, AddDepResult, ApproveParams, ApproveResult, ArchiveResult, DeleteParams,
-    DeleteResult, DeleteRoot, IdParams, LogParams, LogResult, MoveParams, PickResult,
-    RemoveDepResult, SetLeaderParams, TaskCreateParams, TaskPatch, TaskResult, UnarchiveResult,
-    UpdateParams, UpdateResult,
+    DeleteResult, DeleteRoot, IdParams, LogParams, LogResult, MoveParams, PickResult, PlanSeen,
+    RemoveDepResult, SeenTask, SetLeaderParams, TaskCreateParams, TaskPatch, TaskResult,
+    UnarchiveResult, UpdateParams, UpdateResult,
 };
 
 use captain_protocol::IdKind;

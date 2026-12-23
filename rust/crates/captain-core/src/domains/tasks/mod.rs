@@ -7,8 +7,9 @@ mod rows;
 
 pub use commands::{
     AddDepParams, AddDepResult, ApproveParams, ApproveResult, ArchiveResult, DeleteParams,
-    DeleteResult, IdParams, LogParams, MoveParams, PickResult, RemoveDepResult, SetLeaderParams,
-    TaskCreateParams, TaskPatch, TaskResult, UnarchiveResult, UpdateParams, UpdateResult,
+    DeleteResult, IdParams, LogParams, MoveParams, PickResult, PlanSeen, RemoveDepResult, SeenTask,
+    SetLeaderParams, TaskCreateParams, TaskPatch, TaskResult, UnarchiveResult, UpdateParams,
+    UpdateResult,
 };
 pub use queries::{
     BriefResult, HistoryItem, HistoryPage, HistoryParams, TaskGet, TaskTree, TaskTreeParams,

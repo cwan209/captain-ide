@@ -78,6 +78,8 @@ pub fn gist(c: &Card) -> Option<String> {
             Some(q) => q.question.clone(),
             None => first().find(|l| !l.trim().is_empty())?.to_owned(),
         },
+        // "CI passed" three times over left open which pull request (Mac mini 12/23).
+        Kind::Note => return said(first().next().filter(|l| l.starts_with("PR #"))?),
         _ => return None,
     };
     let line = line.replace("**", "").replace('`', "");
@@ -297,6 +299,8 @@ mod tests {
         let runs = "Deletes `*` in **build**";
         assert_eq!(gist("permission", runs).as_deref(), Some(runs));
         assert_eq!(gist("plan_review", "Plan is ready"), None);
+        let news = "PR acme/app#12: CI passed on 1a2b3c4\nhttps://github.com/acme/app/pull/12";
+        assert_eq!(gist("event", news).as_deref(), Some("PR #12 的 CI 过了。"));
     }
 
     #[test]

@@ -4,8 +4,8 @@
 
 use serde_json::{Map, Value, json};
 
-use super::menu::calls::Call;
-use super::menu::live_run;
+use super::menu::calls::{Call, start_params};
+use super::menu::{led, live_run, open_below};
 use crate::store::model::{Data, Node};
 use crate::{t, tf};
 
@@ -52,25 +52,36 @@ pub fn rerun(d: &Data, n: &Node, model: &str) -> Vec<Call> {
     if model.is_empty() {
         return Vec::new();
     }
+    let tree = led(d, n);
+    let mut params = start_params(d, n);
+    params["model"] = json!(model);
     let start = Call::new(
         "run.start",
-        json!({"taskId": n.id, "model": model}),
+        params,
         tf!("用 {model} 重跑：好了", "Rerunning with {model}"),
     );
-    if matches!(n.intent.as_str(), "done" | "cancelled") {
+    let ended = matches!(n.intent.as_str(), "done" | "cancelled");
+    if ended || (tree && n.intent == "blocked") {
+        let ok = tf!(
+            "已重新打开，用 {model} 重跑：好了",
+            "Reopened; rerunning with {model}"
+        );
+        let reopen = Call::new(
+            "task.update",
+            json!({"id": n.id, "expectVersion": n.version,
+                "patch": {"intent": "todo", "model": model}}),
+            "",
+        );
+        // The scheduler gives a reopened tree with work left its leader; asked for here too, it
+        // could get two.
+        if tree && open_below(d, n) {
+            return vec![Call { ok, ..reopen }];
+        }
         return vec![
-            Call::new(
-                "task.update",
-                json!({"id": n.id, "expectVersion": n.version,
-                    "patch": {"intent": "todo", "model": model}}),
-                "",
-            ),
+            reopen,
             Call {
                 tolerate: Some("already has a worker running"),
-                ok: tf!(
-                    "已重新打开，用 {model} 重跑：好了",
-                    "Reopened; rerunning with {model}"
-                ),
+                ok,
                 ..start
             },
         ];
@@ -92,7 +103,14 @@ pub fn child(parent: &Node, title: &str) -> Option<Call> {
         Call::new(
             "task.create",
             json!({"title": title, "parentId": parent.id}),
-            tf!("已加子任务「{title}」", "Added subtask “{title}”"),
+            match parent.intent.as_str() {
+                "blocked" | "cancelled" => tf!(
+                    "已加子任务「{title}」，重新打开「{}」后才会开始",
+                    "Added subtask “{title}”; it starts once “{}” is reopened",
+                    parent.title
+                ),
+                _ => tf!("已加子任务「{title}」", "Added subtask “{title}”"),
+            },
         )
     })
 }

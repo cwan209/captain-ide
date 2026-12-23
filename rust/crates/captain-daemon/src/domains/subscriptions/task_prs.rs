@@ -9,12 +9,13 @@ use captain_core::{
     Ask, AskKind, AskListParams, AskState, Core, ItemState, ReadEventsParams, Run, RunListParams,
     RunState, Source, SourceState,
 };
-use captain_protocol::CaptainError;
+use captain_protocol::{AskReason, CaptainError};
 use serde::Serialize;
 use serde_json::Value;
 
 use super::pr_links::prs_in;
 use crate::domains::git::ship::UNVERIFIED_MARK;
+use crate::domains::git::ship::outgrown::sent_back;
 use crate::domains::sources::pr_status::{PrStatus, pr_status_of};
 
 /// What a PR needs someone for.
@@ -39,6 +40,16 @@ impl Need {
             "approved" => Self::Approved,
             _ => return None,
         })
+    }
+
+    /// The word shipping notes for it.
+    const fn trouble(self) -> Option<&'static str> {
+        match self {
+            Self::Ci => Some("CI"),
+            Self::Conflict => Some("conflict"),
+            Self::Review => Some("review"),
+            Self::Comment | Self::Approved => None,
+        }
     }
 
     /// From the first line of a card about a PR, which holds the change's summary.
@@ -196,12 +207,12 @@ impl Reader<'_> {
             .max_by(|a, b| a.1.polled_at.cmp(&b.1.polled_at))
     }
 
-    /// Subscriptions put the PR's URL on the second line of their cards.
+    /// Subscriptions put the PR's URL on the second line of their cards, shipping on the last.
     fn card(&self, url: &str) -> Option<&Ask> {
         self.asks.iter().find(|a| {
             a.kind == AskKind::Event
-                && a.author.starts_with("source:")
-                && a.body.lines().nth(1) == Some(url)
+                && (a.author.starts_with("source:") && a.body.lines().nth(1) == Some(url)
+                    || a.is_for(AskReason::PrNeedsYou) && a.body.lines().any(|l| l == url))
         })
     }
 
@@ -277,6 +288,49 @@ impl Reader<'_> {
             .find(|r| r.role == told.run.role && r.trial_id.is_none()))
     }
 
+    /// A finished task's PR that shipping gave back to its agent. No subscription fired for it.
+    fn mended(&self, task_id: &str, problems: &[Need]) -> Result<Option<Doing>, CaptainError> {
+        let events = self.core.read_events(&ReadEventsParams {
+            limit: Some(i64::MAX),
+            entity: Some("task".into()),
+            entity_id: Some(task_id.to_owned()),
+            ..ReadEventsParams::default()
+        })?;
+        let log: Vec<String> = events
+            .iter()
+            .filter(|e| e.kind == "task.logged")
+            .filter_map(|e| {
+                let text = |k: &str| e.payload.get(k).and_then(Value::as_str);
+                Some(format!("{}: {}", text("kind")?, text("text")?))
+            })
+            .collect();
+        let sent: Vec<(Need, Option<bool>)> = problems
+            .iter()
+            .map(|&n| (n, n.trouble().and_then(|word| sent_back(&log, word))))
+            .collect();
+        let Some(&(about, _)) = sent.iter().find(|(_, pushed)| *pushed == Some(false)) else {
+            // Its work is on the PR: now the reviewer looks again, or the checks run.
+            let answered = sent
+                .last()
+                .filter(|_| sent.iter().all(|(_, p)| p.is_some()));
+            return Ok(answered.map(|&(about, _)| Doing::new(State::Watching, Some(about))));
+        };
+        // Whoever has it now: its agent, or the verifier after it.
+        let live = self.core.run_list(&RunListParams {
+            task_id: Some(task_id.to_owned()),
+            live: Some(true),
+            ..RunListParams::default()
+        })?;
+        let busy = |r: &Run| matches!(r.state, RunState::Working | RunState::WaitingPermission);
+        let mut runs = live.items.into_iter().filter(|r| r.trial_id.is_none());
+        let on_it = runs.find(busy);
+        let state = on_it.as_ref().map_or(State::Told, |_| State::Working);
+        Ok(Some(Doing {
+            run_id: on_it.map(|r| r.id),
+            ..Doing::new(state, Some(about))
+        }))
+    }
+
     fn doing(
         &self,
         task_id: &str,
@@ -289,6 +343,7 @@ impl Reader<'_> {
         };
         if let Some(ask) = self.card(url) {
             let about = ask.body.lines().next().and_then(Need::of_card);
+            let about = about.or_else(|| problems(status).first().copied());
             return Ok(Doing {
                 ask_id: Some(ask.id.clone()),
                 ..Doing::new(State::You, about)
@@ -307,6 +362,9 @@ impl Reader<'_> {
                     ..Doing::new(state, Some(told.about))
                 });
             }
+        }
+        if let Some(doing) = self.mended(task_id, &problems)? {
+            return Ok(doing);
         }
         Ok(match problems.first() {
             Some(need) => Doing::new(State::Nobody, Some(*need)),
