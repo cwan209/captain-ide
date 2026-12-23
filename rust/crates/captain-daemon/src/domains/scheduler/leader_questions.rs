@@ -14,6 +14,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
+use captain_adapters::claude_code::closing_log::QUESTIONS_NOT_ASKED;
 use captain_adapters::{AgentEvent, Origin};
 use captain_core::{
     Ask, AskKind, AskListParams, AskState, CreateAskParams, Run, RunRole, TaskIntent,
@@ -244,7 +245,7 @@ fn settled(text: &str) -> bool {
 fn ask_on_cards(task_id: &str) -> String {
     let id = short_id(task_id);
     format!(
-        "[questions not asked] Your turn ended on a question to the person, but only in this terminal: they do not read it, and could approve the plan without seeing the question. Go through your questions. Settle yourself every one you can: choose, and write the choice and why in the plan's prose. For each one that changes the plan and only the person can answer, run `capi ask create \"<question>\" --task-id {id} --route-to user --options \"<answer 1>\" --options \"<answer 2>\"`: one question per command, in words that make sense without this terminal, with two to four short answers. Then end your turn without repeating them. If none is left, reply \"{SETTLED}\" on a line of its own."
+        "{QUESTIONS_NOT_ASKED} Your turn ended on a question to the person, but only in this terminal: they do not read it, and could approve the plan without seeing the question. Go through your questions. Settle yourself every one you can: choose, and write the choice and why in the plan's prose. For each one that changes the plan and only the person can answer, run `capi ask create \"<question>\" --task-id {id} --route-to user --options \"<answer 1>\" --options \"<answer 2>\"`: one question per command, in words that make sense without this terminal, with two to four short answers. Then end your turn without repeating them. If none is left, reply \"{SETTLED}\" on a line of its own."
     )
 }
 
@@ -252,7 +253,7 @@ fn ask_on_cards(task_id: &str) -> String {
 fn ask_or_settle(task_id: &str) -> String {
     let id = short_id(task_id);
     format!(
-        "[questions not asked] Your turn ended on what reads like a question or a request to the person, but only in this terminal, which they do not read. If it was only a report, or an offer they need not answer, nothing is missing. Settle yourself what you can: choose, and log the choice and why on the task (`capi task log {id} --text \"…\"`). For each thing that only the person can answer, run `capi ask create \"<question>\" --task-id {id} --route-to user --options \"<answer 1>\" --options \"<answer 2>\"`: one question per command, in words that make sense without this terminal, with two to four short answers, and end your turn without repeating them. If none is left for the person, reply \"{SETTLED}\" on a line of its own and nothing else."
+        "{QUESTIONS_NOT_ASKED} Your turn ended on what reads like a question or a request to the person, but only in this terminal, which they do not read. If it was only a report, or an offer they need not answer, nothing is missing: your report is kept as the result of the task. A card closes when the task finishes, so what the person may look at later belongs in the report, not on a card. Settle yourself what you can: choose, and log the choice and why on the task (`capi task log {id} --kind note --text \"…\"`). For each thing that this task still needs and only the person can answer, run `capi ask create \"<question>\" --task-id {id} --route-to user --options \"<answer 1>\" --options \"<answer 2>\"`: one question per command, in words that make sense without this terminal, with two to four short answers, and end your turn without repeating them. If none is left for the person, reply \"{SETTLED}\" on a line of its own and nothing else."
     )
 }
 
