@@ -46,6 +46,11 @@ fn note(task: &Task, role: RunRole, origin: Origin, text: &str) -> String {
             "[captain] This task is {state}. {who} has a message about it, below. Answer it here, in the language it is written in. This session is read-only: you cannot change files (the sandbox stops scripts too), commit, push or change the task, and the task stays {state}. If the message asks for changes, do not try to make them: say briefly what you would do, and that sending it with the button \"重新打开并发送\" (Reopen and send) under this terminal lets you do it.\n\n{who} writes:\n{text}"
         );
     }
+    if task.phase == TaskPhase::Draft {
+        return format!(
+            "[captain] You plan this task again: it is still a draft, and the person has not approved a plan. Finish the plan, then submit it with `capi plan submit {id}`; `capi plan show {id}` shows what it already holds.\n\n{who} writes:\n{text}"
+        );
+    }
     let job = if role == RunRole::Leader {
         format!(
             "You lead this task again. Add a subtask for each piece of work the message asks for (`capi task new <title> --parent {id} --phase draft …`, then `capi plan approve` each new one: this task is approved already); Captain starts them and has the task verified once they are done. If the message needs no work, answer it, then hand the task over as it is: `capi task set {id} --intent verify --expect-version <n>`."
@@ -193,10 +198,15 @@ impl Runs {
         let task = self.store.query(|c| c.task_get(id))?.task.task;
         // A blocked task is paused by the person, one in verify is being judged: neither starts
         // an agent behind their back.
-        // A draft's leader plans: that is its own start (`run.start`), not this one.
+        // A draft has only its leader, which writes the plan: one that ended in the middle goes on
+        // in its own conversation (exploratory test 12/23).
+        let planning = task.phase == TaskPhase::Draft
+            && run.role == RunRole::Leader
+            && task.intent == TaskIntent::Todo;
         let open = task.archived_at.is_none()
             && task.phase == TaskPhase::Approved
             && (finished(task.intent) || task.intent == TaskIntent::Todo);
+        let open = open || (planning && task.archived_at.is_none());
         Ok(open.then_some(task))
     }
 

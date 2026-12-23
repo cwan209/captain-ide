@@ -36,6 +36,8 @@ pub(super) enum Why {
     NotStarted,
     /// Its agent, this run, ended and left it unfinished.
     Ended(String),
+    /// A draft whose leader, this run, ended before the person was asked about its plan.
+    NotPlanned(String),
     /// Its agent sits at its prompt, and so does everyone else in the tree.
     Quiet(String),
     /// Its agent, this run, could not finish it and set it blocked, and everyone in the tree is quiet.
