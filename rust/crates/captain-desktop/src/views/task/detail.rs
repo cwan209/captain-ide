@@ -5,7 +5,7 @@ use super::menu::is_live;
 use super::repo::Place;
 use crate::store::model::{Ask, Data, Node, Run, usd};
 use crate::views::score;
-use crate::views::status::Status;
+use crate::views::status::{Status, done_of};
 use crate::{t, tf};
 
 /// The void ask's marker (verify/service.rs; both wordings end like this).
@@ -215,10 +215,10 @@ fn cost_tile(n: &Node) -> Option<Tile> {
     })
 }
 
-fn tiles(n: &Node) -> Vec<Tile> {
-    let progress = (n.badges.total > 0).then(|| Tile {
+fn tiles(d: &Data, n: &Node) -> Vec<Tile> {
+    let progress = done_of(d, n).map(|(done, total)| Tile {
         id: "detail-tile-progress",
-        value: format!("{}/{}", n.badges.done, n.badges.total),
+        value: format!("{done}/{total}"),
         label: t!("子任务完成", "subtasks done").to_owned(),
     });
     // No run tile: the terminal's head already says `opus · 已结束` (Mac check 12/21).
@@ -273,7 +273,7 @@ pub fn detail(d: &Data, n: &Node) -> Detail {
             .collect(),
         evidence,
         judged_by: judged,
-        tiles: tiles(n),
+        tiles: tiles(d, n),
         options: if n.phase == "draft" {
             d.children(&n.id).filter(|x| x.is_option).count()
         } else {

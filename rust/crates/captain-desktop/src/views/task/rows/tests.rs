@@ -10,10 +10,11 @@ fn meta_has_waits_progress_and_cost_only_when_set() {
         blocked_id: "t_2".into(),
     });
     d.nodes[1].badges.done = 1;
-    d.nodes[1].badges.total = 3;
+    d.nodes[1].badges.total = 1;
+    d.nodes[2].display_state = "done".into();
     d.nodes[1].badges.cost_usd = 0.5;
-    assert_eq!(meta(&d, get(&d, "t_2"), true), ["⇠1", "1/3", "$0.50"]);
-    assert_eq!(meta(&d, get(&d, "t_2"), false), ["⇠1", "1/3"]);
+    assert_eq!(meta(&d, get(&d, "t_2"), true), ["⇠1", "1/1", "$0.50"]);
+    assert_eq!(meta(&d, get(&d, "t_2"), false), ["⇠1", "1/1"]);
 }
 
 #[test]

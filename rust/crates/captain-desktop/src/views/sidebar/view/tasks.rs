@@ -239,8 +239,7 @@ impl Sidebar {
         if r.depth > 0 {
             return SUBTASK;
         }
-        let bar = if r.has_children { BAR_PAD + BAR } else { 0. };
-        MAIN_PAD + self.title_lines(d, r, width, window) * LINE + bar + MAIN_PAD
+        MAIN_PAD + self.title_lines(d, r, width, window) * LINE + bar(r.has_children) + MAIN_PAD
     }
 
     /// One or two. The cost under the pointer is left out: a row must not grow when pointed at.
@@ -277,7 +276,7 @@ impl Sidebar {
         let open_id = id.clone();
         let hovered = self.hovered.as_deref() == Some(id.as_str());
         let just_finished = self.unseen.is_new(&id);
-        let two = main && row.place.height > 2. * MAIN_PAD + 2. * LINE;
+        let two = main && row.place.height - bar(row.has_children) > 2. * MAIN_PAD + 1.5 * LINE;
         let head = h_flex()
             .items_start()
             .gap(sized(GAP))
@@ -364,6 +363,7 @@ impl Sidebar {
     fn title(&self, n: &Node, two_lines: bool) -> impl IntoElement + use<> {
         div()
             .id(SharedString::from(format!("title-{}", n.id)))
+            .test_support()
             .flex_1()
             .min_w_0()
             .map(|t| {
@@ -474,6 +474,11 @@ impl Sidebar {
             }),
         )
     }
+}
+
+/// What the bar of a main task with subtasks adds to its row.
+fn bar(has_children: bool) -> f32 {
+    if has_children { BAR_PAD + BAR } else { 0. }
 }
 
 fn just_done() -> &'static str {

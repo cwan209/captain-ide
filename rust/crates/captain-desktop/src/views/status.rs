@@ -163,6 +163,32 @@ fn live(r: &Run) -> bool {
     r.ended_at.is_none() && !matches!(r.state.as_str(), "exited" | "killed" | "interrupted")
 }
 
+/// How many of `n`'s own subtasks are done, and of how many: the parts of its bar (`status_mark::steps`). The
+/// daemon's count takes in every level below, so it said 2/3 over a bar of two parts.
+#[must_use]
+pub fn done_of(d: &Data, n: &Node) -> Option<(u32, u32)> {
+    if n.badges.total == 0 {
+        return None;
+    }
+    let (mut done, mut total) = (0, 0);
+    for status in d.children(&n.id).filter_map(|c| counting(d, c)) {
+        total += 1;
+        done += u32::from(status == Status::Done);
+    }
+    (total > 0).then_some((done, total))
+}
+
+/// The status of a task that is part of the work, else none.
+#[must_use]
+pub fn counting(d: &Data, n: &Node) -> Option<Status> {
+    let status = Status::of(d, n);
+    let gone = matches!(
+        status,
+        Status::Cancelled | Status::Option | Status::Archived
+    );
+    (!gone).then_some(status)
+}
+
 #[cfg(test)]
 #[path = "status_tests.rs"]
 mod tests;

@@ -3,11 +3,11 @@
 
 use super::menu::is_live;
 use crate::store::model::{Data, Node, usd};
-use crate::views::status::Status;
+use crate::views::status::{Status, done_of};
 use crate::{t, tf};
 
 /// The muted bits after a task's title in the sidebar: `⇠1` (waits on one task), `2/5` (of its
-/// subtree done) and, `with_cost`, its cost; each only when there is something to say. The cost
+/// own subtasks done) and, `with_cost`, its cost; each only when there is something to say. The cost
 /// shows only under the pointer: in a 240 px sidebar it left a subtask a few characters of title.
 #[must_use]
 pub fn meta(d: &Data, n: &Node, with_cost: bool) -> Vec<String> {
@@ -16,8 +16,8 @@ pub fn meta(d: &Data, n: &Node, with_cost: bool) -> Vec<String> {
     if waits > 0 {
         out.push(format!("⇠{waits}"));
     }
-    if n.badges.total > 0 {
-        out.push(format!("{}/{}", n.badges.done, n.badges.total));
+    if let Some((done, total)) = done_of(d, n) {
+        out.push(format!("{done}/{total}"));
     }
     if with_cost && n.badges.cost_usd > 0.0 {
         out.push(usd(n.badges.cost_usd, n.badges.cost_is_estimate));

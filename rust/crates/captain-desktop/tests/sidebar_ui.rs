@@ -196,7 +196,6 @@ fn rows_carry_waits_progress_and_cost(cx: &mut TestAppContext) {
     let mut data = support::sample();
     for n in &mut data.nodes {
         if n.id == "t_root" {
-            n.badges.done = 1;
             n.badges.total = 2;
             n.badges.cost_usd = 1.5;
         }
@@ -208,12 +207,12 @@ fn rows_carry_waits_progress_and_cost(cx: &mut TestAppContext) {
     let app = support::open(cx, data);
     app.window(cx, |w, _| {
         // The cost waits for the pointer: it took the title's room (240 px sidebar).
-        assert_eq!(w.find("task-meta-t_root").label(), Some("1/2"));
+        assert_eq!(w.find("task-meta-t_root").label(), Some("0/2"));
         assert_eq!(w.find("task-meta-t_b").label(), Some("⇠1"));
     });
     app.window(cx, |w, cx| w.hover("task-t_root", cx));
     app.window(cx, |w, _| {
-        assert_eq!(w.find("task-meta-t_root").label(), Some("1/2 · $1.50"));
+        assert_eq!(w.find("task-meta-t_root").label(), Some("0/2 · $1.50"));
     });
 }
 
@@ -475,4 +474,16 @@ fn a_tree_that_just_finished_keeps_its_title_and_unfolds_when_it_grows(cx: &mut 
         assert!(w.try_find("just-done-t_big").is_none());
         assert!(w.try_find("task-t_a").is_none(), "one tree is open");
     });
+}
+
+/// It got the room of two lines and was still cut to one, with a gap under it.
+#[gpui_kit::test]
+fn a_long_title_without_subtasks_uses_both_its_lines(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    let title = "把优惠券规则搬过去".repeat(5);
+    data.nodes
+        .push(support::node("t_long", None, &title, "todo"));
+    let app = support::open(cx, data);
+    let (_, height) = place(&app, cx, "title-t_long");
+    assert!((height - 44.).abs() < 0.5, "{height}");
 }
