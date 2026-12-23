@@ -161,6 +161,28 @@ describe.skipIf(IMPL === 'ts' || !realDaemonAvailable())(
       expect(await openAsks(w)).toHaveLength(1);
     });
 
+    test.each([
+      ['a conflict git can merge', { mergeable: 'CONFLICTING' }, 'merged main in and pushed'],
+      ['failing CI', { checks: 'FAILURE' }, 'agent (1 of 2)'],
+    ] as const)(
+      '%s is mended when the daemon is killed as it hears of it',
+      async (_, what, note) => {
+        const { w, task, merge, trouble } = await delivered();
+        merge('theirs.txt');
+        const said = async () => (await notes(w, task.id)).filter((t) => t.includes(note)).length;
+        await trouble(what);
+        await w.daemon.kill9();
+        await w.daemon.start();
+        await until('it to be mended', async () => (await said()) > 0);
+        if (note.startsWith('agent'))
+          await until('the agent to be told', async () =>
+            Promise.resolve(told(w).some((t) => t.includes('its CI fails'))),
+          );
+        expect(await said()).toBe(1);
+        expect(await openAsks(w)).toEqual([]);
+      },
+    );
+
     const review = (
       id: number,
       author: string,
