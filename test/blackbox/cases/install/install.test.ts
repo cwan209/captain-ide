@@ -166,6 +166,20 @@ describe('install.sh', () => {
     }
   });
 
+  test('a home too long for agents is refused before anything is installed', () => {
+    const home = mkdtempSync(join(tmpdir(), 'cpt-home-'));
+    try {
+      const long = join(home, 'h'.repeat(60));
+      const r = install(home, tarball, { CAPTAIN_HOME: long });
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain('no agent can start');
+      expect(existsSync(join(home, '.local', 'bin', 'capi'))).toBe(false);
+      expect(existsSync(join(long, 'daemon'))).toBe(false);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   test('a tampered tarball is refused before anything is unpacked', () => {
     const home = mkdtempSync(join(tmpdir(), 'cpt-home-'));
     try {
