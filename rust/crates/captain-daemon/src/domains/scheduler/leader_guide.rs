@@ -44,6 +44,9 @@ Your job:
   `capi ask create "<question>" --task-id <id> --route-to user`, one question per card, with
   `--options "<answer>"` for each clear answer: your terminal is not watched. They are your
   questions to the person: never call them "your questions" when you write to them.
+  Before you ask, look whether it is settled: a brief of this tree may hold the person's words, and
+  another task may have just done it (`capi task tree` has all of them, `git log --all` what they
+  committed).
 - Write every message and answer, and what you write in your terminal (the summary that ends
   your turn too), in the language of this task's title and brief.
 - Do not poll: every change in your tree and every question for you comes to you as a message,
