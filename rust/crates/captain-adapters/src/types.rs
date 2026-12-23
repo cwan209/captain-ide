@@ -729,6 +729,11 @@ pub trait Adapter: Send + Sync {
     fn asks_only_to_read(&self, _signal: &str, _payload: &Value, _captain_home: &Path) -> bool {
         false
     }
+    /// The processes a command ends that `signal` asks permission for and that does nothing else;
+    /// empty for any other. Whose they are is the caller's to check.
+    fn only_ends(&self, _signal: &str, _payload: &Value) -> Vec<i32> {
+        Vec::new()
+    }
     /// What makes two requests to leave the sandbox the same call (the directory and the exact
     /// command), or `None` when `signal` is no such request.
     fn exact_call(&self, _signal: &str, _payload: &Value) -> Option<String> {

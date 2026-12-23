@@ -55,6 +55,23 @@ pub async fn end(run_id: &str, home: &Path, known: &[ProcRef], grace: Duration) 
     ended
 }
 
+/// Whether `pids` were all started by run `run_id` of `home`, by the same proof; none are not.
+pub async fn all_of_run(run_id: &str, home: &Path, pids: Vec<i32>) -> bool {
+    if pids.is_empty() {
+        return false;
+    }
+    let mark = (run_id.to_owned(), home.to_owned());
+    tokio::task::spawn_blocking(move || {
+        let me = i32::try_from(std::process::id()).unwrap_or(0);
+        list_processes().is_ok_and(|rows| {
+            let own = marked(&rows, me, &mark, marks_of);
+            pids.iter().all(|p| own.iter().any(|o| o.pid == *p))
+        })
+    })
+    .await
+    .unwrap_or(false)
+}
+
 /// The processes that carry `mark`, without this daemon, what it was started from and what it
 /// started: an agent can start the daemon, which then has that run's mark and hands it on.
 fn marked(
@@ -238,6 +255,12 @@ mod tests {
         // The shell has to become the program first.
         tokio::time::sleep(Duration::from_millis(500)).await;
 
+        let person = i32::try_from(persons.id()).unwrap();
+        assert!(all_of_run(&run, Path::new(home), vec![mine]).await);
+        assert!(!all_of_run(&run, Path::new(home), Vec::new()).await);
+        for pid in [other_run, other_home, named_only, person] {
+            assert!(!all_of_run(&run, Path::new(home), vec![mine, pid]).await);
+        }
         let ended = end(&run, Path::new(home), &[], GRACE).await;
 
         assert_eq!(ended, vec![mine]);

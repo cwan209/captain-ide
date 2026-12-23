@@ -11,6 +11,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::events::Committed;
+use crate::supervisor::left_behind;
 
 use super::{
     ANSWER_IN_TERMINAL, NeedsUser, RunNeedsUser, Runs, decidable_in_captain, lock, validation,
@@ -125,19 +126,26 @@ impl Runs {
 
     /// The hook's reply when a permission request needs no person: the run never waits and no card
     /// appears.
-    #[must_use]
-    pub fn allow_unasked(&self, run_id: &str, event: &str, payload: &Value) -> Option<String> {
+    pub async fn allow_unasked(
+        &self,
+        run_id: &str,
+        event: &str,
+        payload: &Value,
+    ) -> Option<String> {
         let run = self.get(run_id).ok()?;
         let adapter = self.adapter(&run.adapter).ok()?;
         if adapter.capabilities().approvals != Approvals::Decide {
             return None;
         }
+        let ends = adapter.only_ends(event, payload);
         let why = if adapter.asks_only_to_read(event, payload, &self.opts.home) {
             "a read-only lookup"
         } else if let (Some(task), Some(call)) = (run.task_id, adapter.exact_call(event, payload))
             && lock(&self.st).allowed_calls.contains(&(task, call))
         {
             "a command the person allowed for this task"
+        } else if left_behind::all_of_run(&run.id, &self.opts.home, ends).await {
+            "it ends only what this run started"
         } else {
             return None;
         };

@@ -309,7 +309,8 @@ impl RunsDomain {
         let Some(run) = &call.caller.run else {
             return Err(forbidden("run.signal is for agent runs only"));
         };
-        if let Some(reply) = self.runs.allow_unasked(&run.id, &p.event, &p.payload) {
+        let unasked = self.runs.allow_unasked(&run.id, &p.event, &p.payload);
+        if let Some(reply) = unasked.await {
             return Ok(json!({ "reply": reply }));
         }
         let exact = self.runs.exact_call(&run.id, &p.event, &p.payload);
