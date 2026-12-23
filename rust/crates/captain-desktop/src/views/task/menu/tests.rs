@@ -42,6 +42,8 @@ fn start_or_stop_by_live_run_and_reopen_when_closed() {
     let done = items(&d, "t_3");
     assert!(!done.contains(&Item::Start) && !done.contains(&Item::Done));
     assert!(done.contains(&Item::Reopen));
+    d.nodes[3].intent = "cancelled".into();
+    assert_eq!(by_key(&d, get(&d, "t_3"), 'v'), None);
     d.nodes[3].intent = "blocked".into();
     let paused = items(&d, "t_3");
     assert!(!paused.contains(&Item::Blocked));

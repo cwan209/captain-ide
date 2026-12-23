@@ -77,6 +77,12 @@ fn child_needs_a_title() {
     assert!(child(get(&d, "t_1"), "  ").is_none());
     let c = child(get(&d, "t_1"), " 写测试 ").unwrap_or_else(|| unreachable!());
     assert_eq!(c.params, json!({"title": "写测试", "parentId": "t_1"}));
+    assert!(!c.ok.contains("重新打开"));
+    // It was "added" and then never ran, without a word.
+    let mut paused = get(&d, "t_1").clone();
+    paused.intent = "blocked".into();
+    let c = child(&paused, "写测试").unwrap_or_else(|| unreachable!());
+    assert!(c.ok.contains("重新打开"), "{}", c.ok);
 }
 
 #[test]
