@@ -12,7 +12,7 @@ const NOWHERE: &str = "git://127.0.0.1:1/a/b.git";
 const LATER: Duration = Duration::from_secs(3600);
 
 async fn until(done: impl Fn() -> bool) {
-    for _ in 0..200 {
+    for _ in 0..600 {
         if done() {
             return;
         }

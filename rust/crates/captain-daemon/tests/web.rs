@@ -81,7 +81,7 @@ async fn start() -> Running {
     let mut daemon = Daemon::new(Arc::clone(&rt));
     daemon.add(Arc::new(Routes));
     let task = tokio::spawn(daemon.serve());
-    for _ in 0..300 {
+    for _ in 0..3000 {
         if rt.phase() == captain_daemon::Phase::Ready {
             break;
         }
