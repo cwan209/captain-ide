@@ -11,10 +11,6 @@ use crate::style::{Style, cell_style, sgr};
 
 /// So many blank rows in a row are the room a program left above what it keeps at the bottom.
 const GAP: i32 = 10;
-/// No more than this below the gap is its input box and status line, of no use once it ended;
-/// more is something it shows, as a question.
-const FOOTER: i32 = 8;
-
 impl Screen {
     /// The rows a program drew on the alternate screen, without the empty room and its footer, as
     /// bytes for the ordinary buffer of a terminal of any height. No modes: mouse reports would
@@ -32,12 +28,15 @@ impl Screen {
         };
         let end = (0..rows).rev().find(|y| !blank(*y)).map_or(0, |y| y + 1);
         let (from, to) = longest(0..end, blank);
+        // Below the gap is what the program keeps at the bottom: its input box with a spinner and a
+        // status line, of no use once it ended, or a question, which stays.
+        let gone = self.input_box(to, end);
         let keep = |y: i32| {
             if to - from < GAP {
                 return y < end;
             }
             // One blank row stays where the gap was.
-            y <= from && (y < from || end - to > FOOTER) || (y >= to && end - to > FOOTER)
+            y < from || (!gone && (y == from || y >= to))
         };
         let mut out = String::from("\x1b[0m\x1b[H\x1b[2J\x1b[3J");
         let mut first = true;
@@ -51,6 +50,25 @@ impl Screen {
             out.push_str("\x1b[0m");
         }
         Some(out)
+    }
+
+    /// Whether an input box stands in these rows: a prompt between two rules. A question has a rule
+    /// above it only, and a prompt sign before the choice it is at.
+    fn input_box(&self, from: i32, to: i32) -> bool {
+        let grid = self.term.grid();
+        let cols = grid.columns();
+        let rule = |y: i32| {
+            let row = &grid[Line(y)];
+            row[Column(0)].c == '─'
+                && (0..cols).filter(|x| row[Column(*x)].c == '─').count() > cols / 2
+        };
+        let rules: Vec<i32> = (from..to).filter(|y| rule(*y)).collect();
+        rules.windows(2).any(|w| match w {
+            [above, below] => {
+                below - above > 1 && matches!(grid[Line(above + 1)][Column(0)].c, '❯' | '>')
+            }
+            _ => false,
+        })
     }
 
     /// One row with its colours and attributes; whether it goes on in the next one.
@@ -134,7 +152,12 @@ mod tests {
 
     #[test]
     fn all_of_it_scrolls_and_the_input_box_is_left_out() {
-        let seen = replay(&tall("\x1b[97;1H----\r\n> \r\n----\r\n  auto mode on"));
+        // With a spinner and its tip above it, as when stopped while a command runs.
+        let rule = "─".repeat(20);
+        let footer = format!(
+            "\x1b[91;1H* Working\r\n  Tip: a tip that\r\n  goes on\r\n\r\n{rule}\r\n❯ \r\n{rule}\r\n\r\n  auto mode on"
+        );
+        let seen = replay(&tall(&footer));
         let text = seen.text(200);
         assert!(text.starts_with("line 1\nline 2\n"), "{text}");
         assert!(text.ends_with("line 40"), "{text}");
@@ -147,13 +170,14 @@ mod tests {
 
     #[test]
     fn a_question_at_the_bottom_stays() {
-        let mut ask = String::from("\x1b[90;1HAllow this?");
-        for n in 1..=9 {
-            ask.extend(["\r\n", &n.to_string(), ". choice"]);
-        }
+        let rule = "─".repeat(20);
+        let ask = format!("\x1b[95;1H{rule}\r\nAllow this?\r\n❯ 1. Yes\r\n  2. No");
         let text = replay(&tall(&ask)).text(200);
-        assert!(text.contains("line 40\n\nAllow this?\n1. choice"), "{text}");
-        assert!(text.ends_with("9. choice"), "{text}");
+        assert!(
+            text.contains(&format!("line 40\n\n{rule}\nAllow this?")),
+            "{text}"
+        );
+        assert!(text.ends_with("❯ 1. Yes\n  2. No"), "{text}");
     }
 
     #[test]

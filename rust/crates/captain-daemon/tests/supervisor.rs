@@ -280,7 +280,8 @@ draw() {
   set -- $(stty size); rows=$1; n=$((rows - 4)); [ $n -gt 60 ] && n=60
   printf '\033[2J\033[H'
   for ((i = 61 - n; i <= 60; i++)); do printf 'line %d\r\n' $i; done
-  printf '\033[%d;1H> ' $((rows - 1))
+  rule='────────────────────────────────────────'
+  printf '\033[%d;1H%s\r\n> \r\n%s' $((rows - 2)) $rule $rule
 }
 trap draw WINCH
 printf '\033[?1049h'; draw
