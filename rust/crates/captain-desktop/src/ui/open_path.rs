@@ -124,7 +124,7 @@ impl Editor {
 
 /// Opens what a task made. The path came from an agent, so only pages, PDFs and pictures go to the
 /// app the system shows them with ([`shown_by_system`]); the default app of anything else may run it,
-/// so it opens in the editor. A folder opens in Finder.
+/// so [`open`] shows it in the app or in the editor. A folder opens in Finder.
 pub fn open_made(made: &Made, cx: &mut App) -> Task<Option<(String, Tone)>> {
     at_place(made, open_in, cx)
 }
