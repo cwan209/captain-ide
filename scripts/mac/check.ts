@@ -226,7 +226,10 @@ try {
     const cmd = step.cmd.map((c) => c.replace('{repo}', dir));
     let why = await run({ ...step, cmd }, log, cwd).finally(() => freeDesktop?.());
     if (step.stdin !== undefined && why === '')
-      why = driverProblems(readFileSync(log, 'utf8')).join('; ');
+      why = driverProblems(
+        readFileSync(log, 'utf8'),
+        readFileSync(join(dir, step.stdin), 'utf8'),
+      ).join('; ');
     say(
       `${step.name}: ${why === '' ? 'ok' : why} (${String(Math.round((Date.now() - t) / 1000))} s)`,
     );
