@@ -200,7 +200,9 @@ impl World {
 #[tokio::test]
 async fn a_merge_that_takes_too_long_leaves_the_checkout_as_it_was() {
     let w = plain();
-    let wt = w.wt("1");
+    // With every file slow, the first was not there yet when the time was up (Mac mini, 12/23).
+    w.stuck();
+    let wt = w.wt("3");
     let (landing, ()) = tokio::join!(w.land(&wt), async {
         w.halfway().await;
         w.filter_gone();
