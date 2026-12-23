@@ -60,3 +60,7 @@ mod table_edit;
 mod table_place_tests;
 #[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
 mod table_tests;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
+mod unread;
+#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
+mod unread_tests;
