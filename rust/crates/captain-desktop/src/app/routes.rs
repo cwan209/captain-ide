@@ -69,9 +69,10 @@ pub enum Route {
     NewTask,
     /// The problems noted with 报告问题.
     Problems,
-    /// A Markdown file on this Mac, by its full path.
+    /// A Markdown file on this Mac, by its full path, maybe at a line.
     Reader {
         path: String,
+        line: Option<u32>,
     },
     Settings,
     /// A task's page at one tab.
@@ -118,7 +119,7 @@ impl Route {
             Self::NeedsYou => "needs-you".into(),
             Self::NewTask => "new-task".into(),
             Self::Problems => "problems".into(),
-            Self::Reader { path } => format!("reader-{path}"),
+            Self::Reader { path, .. } => format!("reader-{path}"),
             Self::Settings => "settings".into(),
             Self::Task { id, tab } => format!("task-{id}-{tab:?}").to_lowercase(),
             Self::Wiki { slug: None } => "wiki".into(),
@@ -176,7 +177,7 @@ impl Route {
             Self::NeedsYou => fixed(t!("等你处理", "Needs you"), &mut out),
             Self::NewTask => fixed(t!("新任务", "New task"), &mut out),
             Self::Problems => fixed(t!("问题报告", "Problem reports"), &mut out),
-            Self::Reader { path } => {
+            Self::Reader { path, .. } => {
                 fixed(path.rsplit('/').next().unwrap_or(path), &mut out);
             }
             Self::Settings => fixed(t!("设置", "Settings"), &mut out),
@@ -335,6 +336,7 @@ mod tests {
         assert_eq!(wiki.kind(), "资料 › 页面");
         let file = Route::Reader {
             path: "/work/秘密.md".into(),
+            line: Some(3),
         };
         assert_eq!(file.kind(), "文件");
         assert_eq!(file.crumbs(&Data::default())[1].0, "秘密.md");

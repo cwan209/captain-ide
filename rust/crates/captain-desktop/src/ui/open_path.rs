@@ -1,5 +1,6 @@
 //! Opens what a click on text means (`ui::paths`): an address in the browser, a file in the
-//! person's editor (`captain_client::editor`), at its line and in its project's window.
+//! person's editor (`captain_client::editor`), at its line and in its project's window. A Markdown
+//! file is a document: the app shows it itself (`views::reader`, Luke 12/22).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -13,7 +14,9 @@ use super::launch::{Job, Launcher, launcher};
 use super::paths::{Found, Made, PathRef, Target, path, resolve};
 use super::tone::Tone;
 use crate::app::nav;
+use crate::app::routes::Route;
 use crate::views::problem;
+use crate::views::reader::file::is_markdown;
 use crate::views::task::editor::{Dir, no_editor, shown_name};
 use crate::{t, tf};
 
@@ -55,7 +58,8 @@ pub fn captain_roots(cx: &App) -> Vec<PathBuf> {
     roots
 }
 
-/// Opens it; resolves to the notice to show, none for an address (the browser comes up).
+/// Opens it; resolves to the notice to show, none for an address (the browser comes up) and for a
+/// Markdown file, which the app shows itself.
 pub fn open(target: Target, roots: Vec<PathBuf>, cx: &App) -> Task<Option<(String, Tone)>> {
     let refs = match target {
         Target::Url(url) => {
@@ -64,24 +68,58 @@ pub fn open(target: Target, roots: Vec<PathBuf>, cx: &App) -> Task<Option<(Strin
         }
         Target::File(refs) => refs,
     };
-    let with = cx.try_global::<OpenWith>().map(|o| Arc::clone(&o.0));
-    let launcher = launcher(cx);
-    cx.background_spawn(async move {
+    let editor = Editor::of(cx);
+    let found = cx.background_spawn(async move {
         let home = std::env::var_os("HOME").map(PathBuf::from);
-        Some(match resolve(&refs, &roots, home.as_deref()) {
-            Some(found) => with.map_or_else(|| in_editor(&found, &launcher), |with| with(&found)),
-            None => (missing(&refs), Tone::NeedsYou),
-        })
+        resolve(&refs, &roots, home.as_deref()).ok_or_else(|| missing(&refs))
+    });
+    cx.spawn(async move |cx| match found.await {
+        // A route is text: a name that is none opens in the editor.
+        Ok(Found { file, line, .. }) if is_markdown(&file) && file.to_str().is_some() => {
+            let path = file.to_string_lossy().into_owned();
+            // `look`: a second click reads the file again and goes to the line again.
+            cx.update(|cx| nav::look(Route::Reader { path, line }, cx));
+            None
+        }
+        Ok(found) => Some(
+            cx.background_spawn(async move { editor.open(&found) })
+                .await,
+        ),
+        Err(why) => Some((why, Tone::NeedsYou)),
     })
 }
 
 /// Opens a file in the person's editor, whatever else could show it.
-pub fn edit(file: &Path, cx: &App) -> Task<Option<(String, Tone)>> {
-    let whole = PathRef {
-        path: file.to_string_lossy().into_owned(),
+pub fn edit(file: PathBuf, cx: &App) -> Task<Option<(String, Tone)>> {
+    let editor = Editor::of(cx);
+    let root = file.parent().map(Path::to_owned);
+    let found = Found {
+        root,
+        file,
         line: None,
     };
-    open(Target::File(vec![whole]), Vec::new(), cx)
+    cx.background_spawn(async move { Some(editor.open(&found)) })
+}
+
+/// The person's editor, or what a test put in its place.
+struct Editor {
+    with: Option<Arc<OpenFn>>,
+    launcher: Launcher,
+}
+
+impl Editor {
+    fn of(cx: &App) -> Self {
+        Self {
+            with: cx.try_global::<OpenWith>().map(|o| Arc::clone(&o.0)),
+            launcher: launcher(cx),
+        }
+    }
+
+    fn open(&self, found: &Found) -> (String, Tone) {
+        self.with
+            .as_ref()
+            .map_or_else(|| in_editor(found, &self.launcher), |with| with(found))
+    }
 }
 
 /// Opens what a task made. The path came from an agent, so it never goes to the system's default

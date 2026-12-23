@@ -11,7 +11,7 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     App, Entity, ImageCacheError, ImageSource, Pixels, Resource, ScrollEvent, SharedString,
-    SharedUri, StyleRefinement, Task, TestSupportExt as _, Window, div, px,
+    SharedUri, StyleRefinement, Subscription, Task, TestSupportExt as _, Window, div, px,
 };
 
 use super::file::picture;
@@ -32,9 +32,13 @@ pub struct Doc {
     /// The folder of the text: its links and pictures start there.
     base: Option<PathBuf>,
     pictures: Pictures,
+    /// A line of the source to go to once the text is laid out.
+    line: Option<u32>,
     /// Why the link clicked last did not open, or where it opened.
     notice: Option<(SharedString, Tone)>,
     /// Replaced, and so dropped, by a newer text.
+    /// Waits for a long text to be parsed.
+    parsed: Option<Subscription>,
     #[allow(dead_code)] // held, not read
     preparing: Task<()>,
 }
@@ -49,7 +53,9 @@ impl Doc {
             headings: HashMap::new(),
             base,
             pictures: Pictures::default(),
+            line: None,
             notice: None,
+            parsed: None,
             preparing: Task::ready(()),
         };
         this.set(source, cx);
@@ -65,6 +71,7 @@ impl Doc {
                 this.headings = headings;
                 this.pictures = Pictures::default();
                 this.text.update(cx, |s, cx| s.set_text(&text, cx));
+                this.go_to_line(cx);
                 cx.notify();
             });
         });
@@ -107,15 +114,7 @@ impl Doc {
     fn go_to(&mut self, name: &str, cx: &mut Context<Self>) {
         let name = paths::percent_decode(name).unwrap_or_else(|| name.to_owned());
         let at = self.headings.get(&name.to_lowercase()).copied();
-        let done = at.is_some_and(|at| {
-            self.text.update(cx, |s, cx| {
-                let text = s.rendered_text();
-                let line = text.source().get(at..).and_then(|t| t.lines().next());
-                let line = line.map_or(0, str::len);
-                text.range_for_source(at..at + line)
-                    .is_some_and(|r| s.reveal_range(r, cx).is_ok())
-            })
-        });
+        let done = at.is_some_and(|at| self.reveal(at, cx));
         if !done {
             let why = tf!(
                 "这个文件里没有「{name}」",
@@ -123,6 +122,48 @@ impl Doc {
             );
             self.notice = Some((why.into(), Tone::NeedsYou));
         }
+    }
+
+    /// Goes to a line of the file, now or once the text is there: `prepare` adds no line.
+    pub fn show_line(&mut self, line: u32, cx: &mut Context<Self>) {
+        self.line = Some(line);
+        self.go_to_line(cx);
+    }
+
+    fn go_to_line(&mut self, cx: &mut Context<Self>) {
+        let Some(line) = self.line else {
+            return;
+        };
+        let text = self.text.read(cx);
+        // A long text is parsed in the background: until then the old one is laid out.
+        if text.is_parsing() {
+            let parsed = self.text.clone();
+            self.parsed = Some(cx.observe(&parsed, |this, _, cx| this.go_to_line(cx)));
+            return;
+        }
+        let source = text.rendered_text().source().to_owned();
+        if source.is_empty() {
+            return;
+        }
+        self.line = None;
+        self.parsed = None;
+        let above = usize::try_from(line.saturating_sub(1)).unwrap_or(usize::MAX);
+        let at = source.split_inclusive('\n').take(above).map(str::len).sum();
+        self.reveal(at, cx);
+    }
+
+    /// Scrolls to the line of the text that starts at `at`; past an empty one, to the next words.
+    fn reveal(&self, at: usize, cx: &mut Context<Self>) -> bool {
+        self.text.update(cx, |s, cx| {
+            let text = s.rendered_text();
+            let Some(rest) = text.source().get(at..) else {
+                return false;
+            };
+            let at = at + rest.len() - rest.trim_start().len();
+            let line = rest.trim_start().lines().next().map_or(0, str::len);
+            text.range_for_source(at..at + line)
+                .is_some_and(|r| s.reveal_range(r, cx).is_ok())
+        })
     }
 
     /// Pictures come from files on this Mac only. The view asks nobody else once it has this.

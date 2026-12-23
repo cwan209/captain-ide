@@ -10,13 +10,13 @@ use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, AnyView, App, Entity, FontWeight, SharedString, Task, TestSupportExt as _, Window,
-    div, relative,
+    AnyElement, AnyView, App, Entity, FontWeight, SharedString, Subscription, Task,
+    TestSupportExt as _, Window, div, relative,
 };
 
 use super::doc::Doc;
 use super::file::{Read, Stamp, read, stamp};
-use crate::app::nav;
+use crate::app::nav::{self, Moved};
 use crate::app::routes::Route;
 use crate::t;
 use crate::ui::tone::Tone;
@@ -27,11 +27,11 @@ const EVERY: Duration = Duration::from_secs(2);
 
 /// Builds the page for a `Reader` route.
 pub fn page(route: &Route, _: &mut Window, cx: &mut App) -> AnyView {
-    let path = match route {
-        Route::Reader { path } => PathBuf::from(path),
-        _ => PathBuf::new(),
+    let (path, line) = match route {
+        Route::Reader { path, line } => (PathBuf::from(path), *line),
+        _ => Default::default(),
     };
-    cx.new(|cx| ReaderPage::new(path, cx)).into()
+    cx.new(|cx| ReaderPage::new(path, line, cx)).into()
 }
 
 enum Shown {
@@ -52,13 +52,16 @@ pub struct ReaderPage {
     stamp: Option<Stamp>,
     shown: Shown,
     source: bool,
+    /// The line to go to once the file has been read.
+    line: Option<u32>,
     notice: Option<(SharedString, Tone)>,
+    _moved: Subscription,
     /// Reads the file, then looks for changes; dropped with the page.
     _watch: Task<()>,
 }
 
 impl ReaderPage {
-    pub fn new(path: PathBuf, cx: &mut Context<Self>) -> Self {
+    pub fn new(path: PathBuf, line: Option<u32>, cx: &mut Context<Self>) -> Self {
         let watch = cx.spawn(async move |this, cx| {
             loop {
                 let Ok(look) = this.update(cx, |this: &mut Self, cx| this.look(cx)) else {
@@ -68,12 +71,28 @@ impl ReaderPage {
                 cx.background_executor().timer(EVERY).await;
             }
         });
+        // A link to another line of the same file: this page is kept.
+        let moved = cx.subscribe(&nav::navigator(cx), |this, _, Moved(to), cx| {
+            if let Route::Reader {
+                path,
+                line: Some(line),
+            } = to
+                && Path::new(path) == this.path
+            {
+                this.source = false;
+                this.line = Some(*line);
+                this.go_to_line(cx);
+                cx.notify();
+            }
+        });
         Self {
             path,
             stamp: None,
             shown: Shown::Reading,
             source: false,
+            line,
             notice: None,
+            _moved: moved,
             _watch: watch,
         }
     }
@@ -81,7 +100,7 @@ impl ReaderPage {
     /// Reads the file if it changed since it was read last. Kept pages live on out of sight: only
     /// the one on screen looks.
     fn look(&mut self, cx: &mut Context<Self>) -> Task<()> {
-        let here = matches!(nav::navigator(cx).read(cx).current(), Route::Reader { path } if Path::new(path) == self.path);
+        let here = matches!(nav::navigator(cx).read(cx).current(), Route::Reader { path, .. } if Path::new(path) == self.path);
         let first = matches!(self.shown, Shown::Reading);
         if !here && !first {
             return Task::ready(());
@@ -96,6 +115,7 @@ impl ReaderPage {
                 let _ = this.update(cx, |this, cx| {
                     this.stamp = now;
                     this.show(got, cx);
+                    this.go_to_line(cx);
                     cx.notify();
                 });
             }
@@ -130,8 +150,16 @@ impl ReaderPage {
         };
     }
 
+    fn go_to_line(&mut self, cx: &mut Context<Self>) {
+        if let Shown::Text { doc, .. } = &self.shown
+            && let Some(line) = self.line.take()
+        {
+            doc.update(cx, |d, cx| d.show_line(line, cx));
+        }
+    }
+
     fn edit(&mut self, cx: &mut Context<Self>) {
-        let opened = open_path::edit(&self.path, cx);
+        let opened = open_path::edit(self.path.clone(), cx);
         cx.spawn(async move |this, cx| {
             let notice = opened.await;
             let _ = this.update(cx, |this, cx| {
