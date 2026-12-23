@@ -149,8 +149,8 @@ fn repeated_tool(v: &RunView<'_>, out: &mut Vec<Hint>) {
         if n < if reads { 4 } else { 3 } {
             continue;
         }
-        // Three quick `git status` calls are not worth a line.
-        if !reads && n < 5 && total < 20_000 {
+        // Quick `git status` calls, however many, are not worth a line: "saves about 0.0 s".
+        if !reads && total < 20_000 {
             continue;
         }
         let l = v.lang;
