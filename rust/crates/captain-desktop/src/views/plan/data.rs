@@ -77,6 +77,8 @@ pub struct Section {
 pub struct Plan {
     pub prose: String,
     pub version: u64,
+    /// The same plan part by part (1.44.0); `None` for one written as prose.
+    pub parts: Option<super::parts::Parts>,
 }
 
 /// `plan.get`'s answer.
@@ -285,6 +287,24 @@ impl PlanData {
     #[must_use]
     pub fn open_threads(&self) -> usize {
         self.threads.iter().filter(|t| !t.resolved()).count()
+    }
+
+    /// Open threads that end with the person's own words: nobody took them up yet. One on a
+    /// task since archived gets no answer, so it does not count.
+    #[must_use]
+    pub fn unanswered(&self) -> usize {
+        self.threads
+            .iter()
+            .filter(|t| !t.resolved() && self.node(&t.task_id).is_some())
+            .filter(|t| t.comments.last().is_some_and(|c| c.author == "user"))
+            .count()
+    }
+
+    /// Every comment the person wrote, answered or not.
+    #[must_use]
+    pub fn own_comments(&self) -> usize {
+        let all = self.threads.iter().flat_map(|t| &t.comments);
+        all.filter(|c| c.author == "user").count()
     }
 
     #[must_use]

@@ -43,7 +43,7 @@ describe('Mac mini watcher', () => {
   it('comes back to a check that was killed or could not run, later', () => {
     const how = (...a: Parameters<typeof status>) => wanted(status(...a), now)?.how;
     expect(how('pending', 'running on the Mac mini')).toBeUndefined();
-    expect(how('pending', 'running on the Mac mini', '2026-12-22T16:00:00Z')).toBe('alone');
+    expect(how('pending', 'running on the Mac mini', '2026-12-22T19:00:00Z')).toBe('batch');
     expect(how('error', 'only 20 GB free')).toBeUndefined();
     expect(how('error', 'only 20 GB free', '2026-12-22T19:00:00Z')).toBe('alone');
   });

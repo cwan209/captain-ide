@@ -9,10 +9,41 @@ use captain_core::{Run, RunRole};
 use captain_protocol::CaptainError;
 
 use super::super::in_flight::Saved;
+use super::died::{Died, Kept};
 use super::{Flight, Panel, State, Verify, verifier_policy};
 use crate::domain::BoxFuture;
 use crate::domains::git::worktrees::TaskPlace;
 use crate::run_control::StartRunRequest;
+
+impl Panel {
+    fn new(
+        id: u64,
+        models: Vec<String>,
+        brief: String,
+        before: String,
+        seq: i64,
+        kept: Kept,
+    ) -> Self {
+        Self {
+            id,
+            runs: Vec::new(),
+            verdicts: HashMap::new(),
+            silent: HashSet::new(),
+            models,
+            brief,
+            before,
+            retried: kept.retried,
+            pauses: kept.pauses,
+            died: Died::No,
+            started: Instant::now(),
+            seq,
+            since: kept.since,
+            worded: kept.worded,
+            starting: true,
+            busy: HashSet::new(),
+        }
+    }
+}
 
 impl Verify {
     /// Starts the panel; the ids of the verifiers that started.
@@ -21,7 +52,7 @@ impl Verify {
         task_id: &str,
         models: Vec<String>,
         brief: String,
-        (retried, since, worded): (bool, i64, i64),
+        kept: Kept,
         judge: Option<Run>,
     ) -> BoxFuture<'static, Result<Vec<String>, CaptainError>> {
         let me = Arc::clone(self);
@@ -43,30 +74,22 @@ impl Verify {
                     models: models.clone(),
                     runs: Vec::new(),
                     before: Some(before.clone()),
-                    since: Some(since),
+                    since: Some(kept.since),
                     seq: Some(seq),
                     by: None,
-                    worded: Some(worded),
+                    worded: Some(kept.worded),
                 },
             );
             me.lock().in_flight.insert(
                 task_id.clone(),
-                Flight::Panel(Box::new(Panel {
+                Flight::Panel(Box::new(Panel::new(
                     id,
-                    runs: Vec::new(),
-                    verdicts: HashMap::new(),
-                    silent: HashSet::new(),
-                    models: models.clone(),
-                    brief: brief.clone(),
+                    models.clone(),
+                    brief.clone(),
                     before,
-                    retried,
-                    started: Instant::now(),
                     seq,
-                    since,
-                    worded,
-                    starting: true,
-                    busy: HashSet::new(),
-                })),
+                    kept,
+                ))),
             );
             let mut started = Vec::new();
             started.extend(me.seat_leader(&task_id, id, judge, &brief).await?);

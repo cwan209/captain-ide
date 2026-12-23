@@ -51,7 +51,10 @@ impl Cards {
         let name = SharedString::from(format!("ask-{id}-{i}"));
         let long = whole || columns(&b.label) > ONE_LINE;
         // The first one is what the asker suggests, or the plain yes.
-        let button = match (i == 0 && c.kind != Kind::Note, long) {
+        // Those an agent wrote into its text stand in no such order.
+        let main =
+            i == 0 && c.kind != Kind::Note && c.asked.as_ref().is_none_or(|q| q.choices.is_empty());
+        let button = match (main, long) {
             (true, false) => parts::primary(name, b.label.clone()),
             (false, false) => parts::lesser(name, b.label.clone(), cx),
             (main, true) => parts::wrapping(name, b.label.clone(), main, cx),
@@ -155,11 +158,15 @@ impl Cards {
     }
 
     /// The heading every card shows; a click opens or closes the card.
-    fn head(c: &Card, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn head(&self, c: &Card, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        // On the task's own page its name stands above (Luke 12/23).
+        let here = c.task_id.is_some() && c.task_id == self.under;
         let id = c.ask_id.clone();
         // The whole title, on its own line (Luke 12/22: a cut title said nothing about which task
         // it was). The parents may be cut.
-        let (beside, title) = if c.task_id.is_none() {
+        let (beside, title) = if here {
+            (String::new(), None)
+        } else if c.task_id.is_none() {
             (c.title.clone(), None)
         } else {
             (c.path.join(" › "), Some(c.title.clone()))
@@ -243,6 +250,7 @@ impl Cards {
             .gap_2()
             .child(body::body(c, whole, toggle, texts, cx))
             .children(self.buttons(c, false, cx))
+            .children(body::notes(c, whole, texts, cx))
             .children(self.words(c, cx))
             .children(self.buttons(c, true, cx))
             .children(body::evidence(c, whole, texts, cx))
@@ -275,7 +283,7 @@ impl Cards {
             .border_1()
             .border_color(edge)
             .bg(Tone::Surface.hsla(cx))
-            .child(Self::head(c, cx))
+            .child(self.head(c, cx))
             .child(motion::fold(fold, open, window, cx, |_, _| inside))
             .into_any_element()
     }

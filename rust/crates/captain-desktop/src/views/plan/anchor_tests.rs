@@ -24,6 +24,7 @@ fn data() -> (PlanData, PlanDoc) {
         plan: Some(Plan {
             prose: "目标：两周内上线".into(),
             version: 1,
+            parts: None,
         }),
         markdown: "# 登录改版\n\n## Plan\n\n目标：两周内上线\n\n## Tasks\n\n### 1 后端接口\n\n重试三次再报错，🙂 第二句\n第二行\n"
             .into(),
@@ -121,6 +122,7 @@ fn context_is_cut_at_32_utf16_units() {
     doc.plan = Some(Plan {
         prose: format!("{long}乙{long}"),
         version: 1,
+        parts: None,
     });
     doc.markdown = format!("# 登录改版\n\n## Plan\n\n{long}乙{long}\n");
     doc.sections.truncate(2);

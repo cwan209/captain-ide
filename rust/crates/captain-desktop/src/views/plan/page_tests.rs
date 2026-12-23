@@ -2,7 +2,7 @@
 //! on a fake store that records the calls.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
 use gpui_kit::{
     AppContext as _, Context, Entity, TestAppContext, WindowHandle, base::Root, px, size,
 };
@@ -26,6 +26,7 @@ pub(super) fn plan() -> PlanData {
             plan: Some(Plan {
                 prose: "先做后端，重试三次再报错".into(),
                 version: 1,
+                parts: None,
             }),
             markdown: MD.into(),
             sections: vec![
@@ -89,15 +90,6 @@ pub(super) fn open_at(
     cx.update(|cx| page.update(cx, |p, cx| p.show(plan(), cx)));
     cx.run_until_parked();
     (handle, page, shell.store)
-}
-
-/// Lets the time in which an answer can be taken back go by.
-pub(super) fn hold_ends(cx: &mut TestAppContext) {
-    for _ in 0..62 {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(50));
-        cx.run_until_parked();
-    }
 }
 
 pub(super) fn calls(cx: &mut TestAppContext, store: &Entity<Store>, method: &str) -> Vec<FakeCall> {
@@ -206,7 +198,10 @@ fn cmd_enter_approves(cx: &mut TestAppContext) {
     let (handle, _, store) = open(cx);
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("plan-doc", cx);
+        // The empty part under the plan; its middle is a cell of the table, which opens a box.
+        let at = window.find("plan-doc").bounds().bottom_right() - gpui_kit::point(px(9.), px(9.));
+        window.pointer_down(at, gpui_kit::MouseButton::Left, cx);
+        window.pointer_up(at, gpui_kit::MouseButton::Left, cx);
         window.press(
             if cfg!(target_os = "macos") {
                 "cmd-enter"
@@ -279,7 +274,7 @@ fn approve_waits_while_a_plan_check_runs(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn cmd_enter_approves_right_after_sending_a_comment(cx: &mut TestAppContext) {
+fn only_the_mouse_approves_right_after_sending_a_comment(cx: &mut TestAppContext) {
     let (handle, _, store) = open(cx);
     cx.update_window(handle.into(), |_, window, cx| {
         window.render_frame(cx);
@@ -309,6 +304,14 @@ fn cmd_enter_approves_right_after_sending_a_comment(cx: &mut TestAppContext) {
             },
             cx,
         );
+    })
+    .unwrap();
+    cx.run_until_parked();
+    // On purpose since 12/22 (#591 let it): a second ⌘↵ started the plan just commented on.
+    assert_eq!(calls(cx, &store, "plan.approve").len(), 0);
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("plan-approve", cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -351,14 +354,7 @@ fn angle_brackets_in_task_text_show_as_written(cx: &mut TestAppContext) {
     }
     cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
     cx.run_until_parked();
-    let shown = cx.update(|cx| {
-        page.read(cx)
-            .text()
-            .read(cx)
-            .rendered_text()
-            .as_str()
-            .to_owned()
-    });
+    let shown = cx.update(|cx| page.read(cx).text().rendered(cx));
     assert_eq!(shown.trim_end(), "用 <name> 或 <name> 命名");
 }
 
@@ -387,14 +383,7 @@ fn a_long_review_note_wraps_and_keeps_the_buttons_on_screen(cx: &mut TestAppCont
 fn the_headings_plan_get_writes_read_in_chinese(cx: &mut TestAppContext) {
     let (_, page, _) = open(cx);
     cx.run_until_parked();
-    let shown = cx.update(|cx| {
-        page.read(cx)
-            .text()
-            .read(cx)
-            .rendered_text()
-            .as_str()
-            .to_owned()
-    });
+    let shown = cx.update(|cx| page.read(cx).text().rendered(cx));
     assert!(shown.contains("计划") && shown.contains("任务"), "{shown}");
     assert!(
         !shown.contains("Plan") && !shown.contains("Tasks"),
@@ -437,14 +426,7 @@ fn task_text_keeps_its_stars_while_the_prose_is_markdown(cx: &mut TestAppContext
     }
     cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
     cx.run_until_parked();
-    let shown = cx.update(|cx| {
-        page.read(cx)
-            .text()
-            .read(cx)
-            .rendered_text()
-            .as_str()
-            .to_owned()
-    });
+    let shown = cx.update(|cx| page.read(cx).text().rendered(cx));
     assert!(shown.contains("**后端** 先做"), "{shown}");
     assert!(shown.contains("先做后端，重试三次"), "{shown}");
 }
@@ -575,7 +557,6 @@ fn the_plan_shows_its_open_questions_and_a_click_answers(cx: &mut TestAppContext
     .unwrap();
     cx.run_until_parked();
     assert!(calls(cx, &shell.store, "plan.approve").is_empty());
-    hold_ends(cx);
     let answers = calls(cx, &shell.store, "ask.answer");
     assert_eq!(answers.len(), 1);
     assert_eq!(answers[0].params["text"], "Four");
@@ -610,11 +591,7 @@ fn the_tasks_own_brief_is_folded_and_opens_on_a_click(cx: &mut TestAppContext) {
     }
     cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
     cx.run_until_parked();
-    let text = |cx: &mut TestAppContext| {
-        page.read_with(cx, |p, cx| {
-            p.doc.read(cx).rendered_text().as_str().to_string()
-        })
-    };
+    let text = |cx: &mut TestAppContext| page.read_with(cx, |p, cx| p.doc.rendered(cx));
     let folded = text(cx);
     assert!(!folded.contains("旧文件照样能用"), "{folded}");
     assert!(folded.contains("先做后端"), "{folded}");
@@ -625,4 +602,34 @@ fn the_tasks_own_brief_is_folded_and_opens_on_a_click(cx: &mut TestAppContext) {
     .unwrap();
     cx.run_until_parked();
     assert!(text(cx).contains("旧文件照样能用"));
+}
+
+/// P9 (12/22): the comment column cut size, model and what a task waits for off the table.
+#[gpui_kit::test]
+fn a_narrow_window_with_open_comments_keeps_every_column(cx: &mut TestAppContext) {
+    let (handle, page, _) = open(cx);
+    let mut d = plan();
+    d.threads = vec![super::data::Thread {
+        id: "th_1".into(),
+        task_id: "t_0001".into(),
+        field: Field::PlanProse,
+        quote: "重试三次".into(),
+        anchor: Some(super::data::Anchor { start: 5, end: 9 }),
+        label: None,
+        state: "open".into(),
+        comments: Vec::new(),
+    }];
+    cx.update(|cx| page.update(cx, |p, cx| p.show(d, cx)));
+    cx.run_until_parked();
+    cx.simulate_window_resize(handle.into(), size(px(900.), px(700.)));
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.render_frame(cx);
+        assert!(window.try_find("plan-column").is_none());
+        assert!(window.try_find("plan-card-th_1").is_some());
+        let talk = window.find("table-talk-t_0002").bounds();
+        assert!(talk.right() <= px(900.), "{talk:?}");
+    })
+    .unwrap();
 }

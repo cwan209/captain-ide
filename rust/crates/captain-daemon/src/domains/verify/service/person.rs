@@ -42,12 +42,15 @@ pub(super) fn notes(c: &Core, task_id: &str) -> Result<Notes, CaptainError> {
     for node in &tree.nodes {
         let t = &node.task;
         let own = t.id == task_id;
+        // Versions of an eval may be told opposite things; only the picked one's words and
+        // evidence are about this work (real eval, 12/23).
+        let others = c.runs_of_versions_not_picked(&t.id)?;
         let on = if own {
             String::new()
         } else {
             format!("On “{}”: ", t.title)
         };
-        for text in logged(c, &t.id)? {
+        for text in logged(c, &t.id, &others)? {
             if let Some(e) = text.strip_prefix("evidence:").filter(|_| own) {
                 evidence.push(format!("- {}", e.trim()));
             } else if let Some(pr) = text.strip_prefix(OPENED_PR).filter(|_| own) {
@@ -58,7 +61,7 @@ pub(super) fn notes(c: &Core, task_id: &str) -> Result<Notes, CaptainError> {
                 person.push(format!("- {on}{n}"));
             }
         }
-        let asks = answered(c, &t.id)?;
+        let asks = answered(c, &t.id, &others)?;
         person.extend(answers(&asks).into_iter().map(|a| format!("- {on}{a}")));
         refused.extend(refusals(&asks).into_iter().map(|r| format!("  - {on}{r}")));
         allowed.extend(
@@ -77,8 +80,8 @@ pub(super) fn notes(c: &Core, task_id: &str) -> Result<Notes, CaptainError> {
 }
 
 /// Every log line of the task. All pages: they come oldest first, so one page of a busy task
-/// ended before the message that reopened it.
-fn logged(c: &Core, task_id: &str) -> Result<Vec<String>, CaptainError> {
+/// ended before the message that reopened it. Without what the runs in `others` logged or were told.
+fn logged(c: &Core, task_id: &str, others: &[String]) -> Result<Vec<String>, CaptainError> {
     let mut out = Vec::new();
     let mut cursor = None;
     loop {
@@ -90,7 +93,7 @@ fn logged(c: &Core, task_id: &str) -> Result<Vec<String>, CaptainError> {
         out.extend(
             page.items
                 .into_iter()
-                .filter(|i| i.kind == "task.logged")
+                .filter(|i| i.kind == "task.logged" && !of_one(others, &i.actor, &i.text))
                 .map(|i| i.text),
         );
         cursor = page.next_cursor;
@@ -100,9 +103,22 @@ fn logged(c: &Core, task_id: &str) -> Result<Vec<String>, CaptainError> {
     }
 }
 
+/// Whether one of `runs` logged this line, or it notes what that run was told.
+fn of_one(runs: &[String], actor: &str, text: &str) -> bool {
+    let told = [TYPED_MARK, RELAY_MARK]
+        .iter()
+        .find_map(|m| text.strip_prefix("note: ")?.strip_prefix(m))
+        // "<mark> <role> <run> (…): …" or "<mark> <role> <run>: …"
+        .and_then(|rest| rest.split_whitespace().nth(1))
+        .map(|run| run.trim_end_matches(':'));
+    let by = actor.strip_prefix("run:");
+    runs.iter()
+        .any(|r| Some(r.as_str()) == by || Some(r.as_str()) == told)
+}
+
 /// The task's asks the person answered, oldest first. A leader's answer is the agents deciding
 /// among themselves, not the person, so it does not count.
-fn answered(c: &Core, task_id: &str) -> Result<Vec<Ask>, CaptainError> {
+fn answered(c: &Core, task_id: &str, others: &[String]) -> Result<Vec<Ask>, CaptainError> {
     let page = c.ask_list(&AskListParams {
         state: Some(AskState::Answered),
         task_id: Some(task_id.to_owned()),
@@ -114,6 +130,7 @@ fn answered(c: &Core, task_id: &str) -> Result<Vec<Ask>, CaptainError> {
         .into_iter()
         .rev()
         .filter(|a| a.closed_by.as_deref() == Some("user"))
+        .filter(|a| a.run_id.as_ref().is_none_or(|r| !others.contains(r)))
         .collect())
 }
 
@@ -282,6 +299,154 @@ mod tests {
             ),
             "{b}"
         );
+    }
+
+    /// A version of the eval `trial` that asks, is told `said`, and logs what it did.
+    fn version(h: &Harness, t: &str, trial: &str, variant: i64, said: &str) {
+        use captain_core::domains::asks::AnswerParams;
+        use captain_core::domains::runs::{CreateRunParams, RunTrial};
+        use captain_core::domains::tasks::LogParams;
+        use captain_core::domains::trials::VariantRunParams;
+        let p = CreateRunParams {
+            task_id: Some(t.to_owned()),
+            role: captain_core::RunRole::Worker,
+            purpose: None,
+            adapter: "claude-code".into(),
+            model: "opus".into(),
+            effort: None,
+            cwd: "/wt".into(),
+            session_ref: None,
+            resumed_from: None,
+            run_token: format!("0123456789abcdef-{variant}"),
+            log_path: "/l".into(),
+            id: None,
+            trial: Some(RunTrial {
+                trial_id: trial.to_owned(),
+                variant,
+            }),
+        };
+        let run = h
+            .store
+            .command_as("user", |c, ctx| c.run_create(ctx, &p))
+            .unwrap()
+            .run
+            .run
+            .id;
+        let p = VariantRunParams {
+            trial_id: trial.to_owned(),
+            variant,
+            run_id: run.clone(),
+        };
+        h.store
+            .command_as("system", |c, ctx| c.trial_variant_set_run(ctx, &p))
+            .unwrap();
+        let by = format!("run:{run}");
+        let p = captain_core::CreateAskParams {
+            body: "Which language?".into(),
+            task_id: Some(t.to_owned()),
+            run_id: Some(run.clone()),
+            route_to: Some("user".into()),
+            ..Default::default()
+        };
+        let ask = h
+            .store
+            .command_as(&by, |c, ctx| c.ask_create(ctx, &p))
+            .unwrap()
+            .ask;
+        let p = AnswerParams {
+            id: ask.id,
+            text: said.into(),
+        };
+        h.store
+            .command_as("user", |c, ctx| c.ask_answer_recording(ctx, &p))
+            .unwrap();
+        for (actor, kind, text) in [
+            (by.as_str(), "evidence", format!("wrote it in {said}")),
+            (
+                "user",
+                "note",
+                format!("{TYPED_MARK} worker {run} (message): only {said}"),
+            ),
+            (
+                "system",
+                "note",
+                format!("{RELAY_MARK} worker {run}: really {said}"),
+            ),
+        ] {
+            let p = LogParams {
+                id: t.to_owned(),
+                kind: kind.into(),
+                text,
+            };
+            h.store
+                .command_as(actor, |c, ctx| c.task_log(ctx, &p))
+                .unwrap();
+        }
+    }
+
+    /// Real eval 12/23: two versions were told opposite things, and the verifier of the picked work
+    /// read both.
+    #[tokio::test]
+    async fn the_brief_leaves_out_what_versions_not_picked_were_told_and_logged() {
+        use captain_core::domains::trials::{
+            CreateTrialParams, NewTrialVariant, PickParams, StopTrialParams,
+        };
+        let h = Harness::new(true).await;
+        let t = task(&h, None).await;
+        let p = CreateTrialParams {
+            task_id: t.clone(),
+            brief_snapshot: "do it".into(),
+            brief_hash: "h".into(),
+            base_sha: "abc".into(),
+            budget_usd: 4.0,
+            verifier_model: "sonnet".into(),
+            variants: (1..=2)
+                .map(|k| NewTrialVariant {
+                    model: "opus".into(),
+                    effort: None,
+                    branch: format!("b{k}"),
+                    worktree_path: format!("/wt/{k}"),
+                })
+                .collect(),
+            id: None,
+        };
+        let trial = h
+            .store
+            .command_as("user", |c, ctx| c.trial_create(ctx, &p))
+            .unwrap()
+            .trial
+            .trial
+            .id;
+        version(&h, &t, &trial, 1, "Greek");
+        version(&h, &t, &trial, 2, "Latin");
+        let b = brief(&h, &t);
+        assert!(!b.contains("Greek") && !b.contains("Latin"), "{b}");
+
+        let stop = StopTrialParams {
+            trial_id: trial.clone(),
+            ..StopTrialParams::default()
+        };
+        h.store
+            .command_as("user", |c, ctx| c.trial_stop(ctx, &stop))
+            .unwrap();
+        let pick = PickParams {
+            trial_id: trial,
+            variant: 2,
+            reason: "better".into(),
+        };
+        h.store
+            .command_as("user", |c, ctx| c.trial_pick(ctx, &pick))
+            .unwrap();
+        let b = brief(&h, &t);
+        assert!(!b.contains("Greek"), "{b}");
+        for said in [
+            "wrote it in Latin",
+            "only Latin",
+            "really Latin",
+            "The person answered: Latin",
+        ] {
+            assert!(b.contains(said), "{said}: {b}");
+        }
     }
 
     /// Bench 12/21: a root verifier looked for the work on main before Captain had merged it there

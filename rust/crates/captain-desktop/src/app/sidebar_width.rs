@@ -1,12 +1,12 @@
 //! How wide the person dragged the sidebar: kept in `<captain home>/desktop-sidebar.json` and
 //! reused at the next start. 240 px cut subtask titles short once waits and progress follow them
-//! (Mac mini check of #721), so the person picks. Platform-free.
+//! (Mac mini check of #721): 264 px to begin with, and the person picks. Platform-free.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-pub const DEFAULT: f32 = 240.0;
+pub const DEFAULT: f32 = 264.0;
 pub const MIN: f32 = 180.0;
 /// Past this the page has too little room for a terminal beside the detail column.
 pub const MAX: f32 = 520.0;

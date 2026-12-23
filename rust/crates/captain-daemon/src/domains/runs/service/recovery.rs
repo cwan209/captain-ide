@@ -275,17 +275,14 @@ impl Runs {
                     // or fails again and says why on a card of its own.
                     let cut = was != RunState::Errored || background;
                     if !lossless && cut && !limited {
-                        ask(if was == RunState::Idle {
-                            format!(
-                                "Run {} was idle with background work running when the Captain daemon stopped. Its session was resumed as {}; the background processes are gone.",
-                                run.id, next.id
-                            )
-                        } else {
-                            format!(
+                        // Lost background work is the agent's to deal with, and its message says so
+                        // (`RESUME_NOTE_BACKGROUND`): the person could only pass it on (12/23).
+                        if was != RunState::Idle {
+                            ask(format!(
                                 "Run {} was {was} when the Captain daemon stopped. Its session was resumed as {}, but the step in progress may not have finished.",
                                 run.id, next.id
-                            )
-                        });
+                            ));
+                        }
                         report.lossy.push(next.id.clone());
                     }
                     tracing::info!(from = run.id, to = next.id, %was, quiet, "run resumed after daemon restart");
@@ -317,7 +314,8 @@ impl Runs {
         let Some(task_id) = run.task_id.clone() else {
             return;
         };
-        let mark = format!("was resumed as {}, but the step", run.id);
+        // Also those of older daemons about background work.
+        let mark = format!("was resumed as {}", run.id);
         let open = self
             .store
             .query(|c| {
@@ -344,7 +342,8 @@ impl Runs {
             run_id = run.id,
             "resumed run exited at once; starting a fresh session"
         );
-        let brief = self.with_earlier_talk(&run, &brief);
+        self.close_resume_notes(&run, "its session did not open");
+        let (brief, knows) = self.with_earlier_talk(&run, &brief);
         let req = StartRunRequest {
             task_id: run.task_id.clone(),
             role: run.role,
@@ -378,13 +377,9 @@ impl Runs {
         }
         match started {
             Ok(fresh) if written_to => self.lead(&fresh),
-            Ok(fresh) => self.ask(
-                &fresh.id,
-                run.task_id.clone(),
-                AskKind::Interrupted,
-                format!("Run {} could not resume its session, so {} started a fresh one from the task brief. Earlier conversation is not in its context.", run.id, fresh.id),
-                None,
-            ),
+            // It reads the earlier conversation itself.
+            Ok(_) if knows => {}
+            Ok(fresh) => self.tell_started_over(&run, &fresh),
             Err(e) => {
                 self.ask(
                     &run.id,

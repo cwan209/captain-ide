@@ -18,6 +18,9 @@ use crate::tx::{Ctx, Tx};
 use crate::{CommandOutput, Core, Result};
 
 mod again;
+mod versions;
+
+pub(crate) use versions::follow_pick;
 
 pub(crate) const COLUMNS: &[&str] = &[
     "id",
@@ -214,7 +217,11 @@ fn answer(tx: &mut Tx<'_>, p: &AnswerParams, record: bool) -> Result<AskResult> 
         state: AskState::Answered,
         ..before.clone()
     };
-    if record && before.kind == AskKind::Question && tx.actor() == "user" {
+    if record
+        && before.kind == AskKind::Question
+        && tx.actor() == "user"
+        && versions::is_about_task(tx.conn, &before)?
+    {
         let page = crate::domains::wiki::record_decision(tx, &before, &p.text)?;
         after.decision_wiki_id = Some(page.id);
     }
@@ -339,7 +346,7 @@ impl Core {
     }
 
     /// [`Core::ask_answer`], and when the person answers a question, its decision page in the same
-    /// transaction (§5.4, §5.6). The TS core never wrote one; the parity goldens keep the plain form.
+    /// transaction (§5.4, §5.6); what a version of an eval was told waits for its pick. The TS core never wrote one; the parity goldens keep the plain form.
     pub fn ask_answer_recording(
         &mut self,
         ctx: &Ctx,
