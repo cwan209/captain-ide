@@ -94,7 +94,7 @@ pub fn bar(d: &PlanData) -> Option<Bar> {
     Some(Bar {
         ask_id: ask.id.clone(),
         lines,
-        approve: approve(root),
+        approve: approve(d, root),
         can_send_back: can_send_back(ask),
     })
 }

@@ -6,7 +6,8 @@ use captain_protocol::CaptainError;
 use serde_json::{Value, json};
 
 use super::anchor::Quote;
-use super::data::{PlanNode, ReviewAsk, Thread};
+use super::changed::{changed_in, seen};
+use super::data::{PlanData, PlanNode, ReviewAsk, Thread};
 use crate::views::{Call, failed};
 use crate::{t, tf};
 
@@ -38,14 +39,15 @@ pub(super) fn action(
     }
 }
 
-/// ⌘↵ on the bar: `plan.approve` on the tree as shown (CAS on the root's version).
+/// ⌘↵ on the bar: `plan.approve` on the tree as shown. The daemon refuses it when any of that
+/// changed meanwhile: `root`'s own version says nothing about its subtasks and the plan's text.
 #[must_use]
-pub fn approve(root: &PlanNode) -> Action {
+pub fn approve(d: &PlanData, root: &PlanNode) -> Action {
     action(
         t!("批准并开始", "Approve and start"),
         t!("已批准，开始按计划跑", "Approved; running the plan"),
         "plan.approve",
-        json!({"id": root.id, "expectVersion": root.version}),
+        json!({"id": root.id, "expectVersion": root.version, "seen": seen(d, &root.id)}),
     )
 }
 
@@ -163,6 +165,13 @@ pub fn toggle_resolved(thread: &Thread) -> Action {
 /// gives the daemon's message after the control's label.
 #[must_use]
 pub fn refusal(a: &Action, e: &CaptainError) -> String {
+    if a.call.method == "plan.approve" && changed_in(e).is_some() {
+        return t!(
+            "没有批准：计划刚刚又改过。看过改动再批准",
+            "Not approved: the plan has just changed. Look at what changed, then approve"
+        )
+        .into();
+    }
     let problems = e
         .body
         .data

@@ -323,6 +323,13 @@ pub fn unix_seconds(t: &str) -> Option<i64> {
     Some(days * 86_400 + hh * 3600 + mm * 60 + ss)
 }
 
+/// Changes to one task, by whose hand.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Hands {
+    pub own: u64,
+    pub others: u64,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Data {
     /// Depth-first, as `task.tree` returns them.
@@ -340,6 +347,8 @@ pub struct Data {
     /// (plan docs, comments, a node's detail) refetch when the count of their kind moves.
     /// Read it through [`Data::news`], which also moves on a reconnect.
     pub bumps: HashMap<String, u64>,
+    /// How often the person, and anyone else, touched each task since the app started.
+    pub hands: HashMap<String, Hands>,
     /// Times captaind was connected to. Whatever was read or missed before the last one may be
     /// wrong: a read made while the daemon was down failed, and events of that time never arrive.
     pub connects: u64,
