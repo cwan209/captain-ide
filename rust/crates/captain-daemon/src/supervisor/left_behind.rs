@@ -189,6 +189,20 @@ mod tests {
         String::from_utf8_lossy(&out.stdout).trim().parse().unwrap()
     }
 
+    /// The same outside any run, as the person's own terminal starts one.
+    fn unmarked() -> std::process::Child {
+        let exe = std::env::current_exe().unwrap();
+        Command::new(exe)
+            .arg("left_behind::tests::waits")
+            .env("LEFT_BEHIND_WAITS", "1")
+            .env_remove("CAPTAIN_RUN_ID")
+            .env_remove("CAPTAIN_HOME")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+
     fn alive(pid: i32) -> bool {
         list_processes().unwrap().iter().any(|r| r.pid == pid)
     }
@@ -220,6 +234,7 @@ mod tests {
             "r_other",
             home,
         );
+        let mut persons = unmarked();
         // The shell has to become the program first.
         tokio::time::sleep(Duration::from_millis(500)).await;
 
@@ -227,6 +242,9 @@ mod tests {
 
         assert_eq!(ended, vec![mine]);
         assert!(!alive(mine));
+        assert!(persons.try_wait().unwrap().is_none());
+        persons.kill().unwrap();
+        persons.wait().unwrap();
         let others = [("r_other", home), (run.as_str(), "/nowhere/copy")];
         for pid in [other_run, other_home, named_only] {
             assert!(alive(pid));
@@ -237,6 +255,38 @@ mod tests {
         for pid in [other_run, other_home, named_only] {
             assert!(!alive(pid));
         }
+    }
+
+    /// macOS does not show the environment of Apple's own programs, not even to the same user: this
+    /// one has the mark and nobody can tell, so it stays.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn what_macos_does_not_let_us_read_is_left_alone() {
+        let (run, home) = (format!("r_{}", uuid_like()), "/nowhere/home");
+        let hidden = detached("/bin/sleep 60", &run, home);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let read = marks_of(&[hidden]);
+
+        let ended = end(&run, Path::new(home), &[], GRACE).await;
+
+        let stayed = alive(hidden);
+        if stayed {
+            kill_recorded(&[start_of(hidden)], GRACE, list_processes).await;
+        }
+        assert_eq!((read, ended, stayed), (HashMap::new(), vec![], true));
+    }
+
+    #[cfg(target_os = "macos")]
+    fn start_of(pid: i32) -> ProcRef {
+        let rows = list_processes().unwrap();
+        rows.iter().find(|r| r.pid == pid).unwrap().as_ref()
+    }
+
+    #[test]
+    fn nothing_readable_is_nothing_ended() {
+        let rows = [row(20, 1), row(21, 1)];
+        let none = |_: &[i32]| HashMap::new();
+        assert!(marked(&rows, 10, &("r_1".into(), "/h".into()), none).is_empty());
     }
 
     fn uuid_like() -> String {
