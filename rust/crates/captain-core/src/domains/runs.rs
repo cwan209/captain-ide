@@ -356,11 +356,19 @@ fn base_for(conn: &Connection, run: &RunRecord, first_total: f64) -> Result<f64>
 /// nothing. Deleted runs are gone, but what they spent is not refunded (#255): each delete's
 /// tombstone carries it per role, counted on the task the deleted subtree hung under (`NULL` once
 /// none survives).
-pub(crate) const SESSION_COSTS: &str =
-    "SELECT task_id, role, sum(cost_usd) AS usd, max(cost_is_estimate) AS est, 1 AS n
-  FROM runs WHERE cost_usd IS NOT NULL GROUP BY coalesce(session_ref, id)
-  UNION ALL
-  SELECT json_extract(e.payload, '$.costTaskId') AS task_id, json_extract(c.value, '$.role') AS role,
+///
+/// `only` narrows the runs read (` AND …`). It must keep every run of a session it keeps one of.
+pub(crate) fn session_costs(only: &str) -> String {
+    format!(
+        "SELECT task_id, role, sum(cost_usd) AS usd, max(cost_is_estimate) AS est, 1 AS n
+           FROM runs WHERE cost_usd IS NOT NULL{only} GROUP BY coalesce(session_ref, id)
+         UNION ALL {RETIRED_COSTS}"
+    )
+}
+
+/// The tombstones' part of [`session_costs`].
+const RETIRED_COSTS: &str =
+    "SELECT json_extract(e.payload, '$.costTaskId') AS task_id, json_extract(c.value, '$.role') AS role,
     json_extract(c.value, '$.usd') AS usd, json_extract(c.value, '$.isEstimate') AS est,
     json_extract(c.value, '$.sessions') AS n
   FROM events e, json_each(e.payload, '$.retiredCosts') c WHERE e.type = 'task.deleted'";

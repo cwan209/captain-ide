@@ -1,5 +1,6 @@
 use rusqlite::Connection;
 
+use super::scope::Scope;
 use crate::Result;
 use crate::error::{OrInternal, not_found};
 use crate::model::{Task, TaskDep};
@@ -44,7 +45,13 @@ pub(crate) fn load_task(conn: &Connection, id: &str) -> Result<Task> {
 }
 
 pub(crate) fn all_tasks(conn: &Connection) -> Result<Vec<Task>> {
-    select(conn, &format!("{SELECT} ORDER BY parent_id, ord, id"), &[])
+    tasks_in(conn, &Scope::ALL)
+}
+
+pub(super) fn tasks_in(conn: &Connection, scope: &Scope) -> Result<Vec<Task>> {
+    let part = scope.and("id");
+    let sql = format!("{SELECT} WHERE 1{part} ORDER BY parent_id, ord, id");
+    select(conn, &sql, &scope.params())
 }
 
 pub(crate) fn children_of(conn: &Connection, parent_id: Option<&str>) -> Result<Vec<Task>> {
@@ -76,10 +83,18 @@ pub(crate) fn subtree_ids(conn: &Connection, root_id: &str) -> Result<Vec<String
 }
 
 pub(crate) fn all_deps(conn: &Connection) -> Result<Vec<TaskDep>> {
+    deps_in(conn, &Scope::ALL)
+}
+
+/// Both ends are in the scope when one is.
+pub(super) fn deps_in(conn: &Connection, scope: &Scope) -> Result<Vec<TaskDep>> {
     query(
         conn,
-        "SELECT blocker_id, blocked_id FROM task_deps ORDER BY blocker_id, blocked_id",
-        &[],
+        &format!(
+            "SELECT blocker_id, blocked_id FROM task_deps WHERE 1{} ORDER BY blocker_id, blocked_id",
+            scope.and("blocked_id")
+        ),
+        &scope.params(),
         |r| {
             Ok(TaskDep {
                 blocker_id: r.get(0).or_internal()?,
