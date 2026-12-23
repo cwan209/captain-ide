@@ -142,19 +142,62 @@ pub fn remove_of(run_dir: &Path) {
     }
 }
 
-/// Removes the directories of which no run is `needed` any more. The records stay, so that a later
-/// resume has the same path again.
-pub fn sweep(runs_dir: &Path, needed: impl Fn(&str) -> bool) {
-    let _busy = BUSY.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut dirs: BTreeMap<PathBuf, bool> = BTreeMap::new();
-    for e in fs::read_dir(runs_dir).into_iter().flatten().flatten() {
-        if let Some(dir) = recorded(&e.path()) {
-            let keep = needed(&e.file_name().to_string_lossy());
-            *dirs.entry(dir).or_default() |= keep;
+/// What the runs that had a directory still need of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Need {
+    Nothing,
+    /// All but its huge files.
+    Small,
+    All,
+}
+
+/// A command that read its own output wrote 1.7 GB, which stayed for a week after its task was done
+/// (real Claude, 12/23). What a later message to the agent may be about is never this big.
+const HUGE: u64 = 100 * 1024 * 1024;
+
+/// Removes the files under `dir` over `limit` bytes. Links are not followed.
+fn remove_over(dir: &Path, limit: u64) {
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = e.path();
+        // Of the entry itself, also when it is a link.
+        let Ok(m) = e.metadata() else { continue };
+        if m.is_dir() {
+            remove_over(&path, limit);
+        } else if m.is_file() && m.len() > limit {
+            match fs::remove_file(&path) {
+                Ok(()) => {
+                    tracing::info!(file = %path.display(), bytes = m.len(), "huge temporary file removed");
+                }
+                Err(error) => {
+                    tracing::warn!(file = %path.display(), %error, "huge temporary file not removed");
+                }
+            }
         }
     }
-    for (dir, _) in dirs.iter().filter(|(d, keep)| !**keep && d.exists()) {
-        remove(dir);
+}
+
+/// Removes the directories of which no run needs anything any more, and the huge files of those that
+/// are only kept. The records stay, so that a later resume has the same path again.
+pub fn sweep(runs_dir: &Path, need: impl Fn(&str) -> Need) {
+    sweep_over(runs_dir, need, HUGE);
+}
+
+fn sweep_over(runs_dir: &Path, need: impl Fn(&str) -> Need, huge: u64) {
+    let _busy = BUSY.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut dirs: BTreeMap<PathBuf, Need> = BTreeMap::new();
+    for e in fs::read_dir(runs_dir).into_iter().flatten().flatten() {
+        if let Some(dir) = recorded(&e.path()) {
+            let need = need(&e.file_name().to_string_lossy());
+            let most = dirs.entry(dir).or_insert(need);
+            *most = need.max(*most);
+        }
+    }
+    for (dir, need) in dirs.iter().filter(|(d, _)| d.exists()) {
+        match need {
+            Need::Nothing => remove(dir),
+            Need::Small => remove_over(dir, huge),
+            Need::All => {}
+        }
     }
 }
 
@@ -202,9 +245,9 @@ mod tests {
         give(&root, &runs, B, Some(A)).unwrap();
         let foreign = root.join("99999999");
         fs::create_dir(&foreign).unwrap();
-        sweep(&runs, |id| id == B);
+        sweep(&runs, |id| if id == B { Need::All } else { Need::Nothing });
         assert!(a.exists());
-        sweep(&runs, |_| false);
+        sweep(&runs, |_| Need::Nothing);
         assert!(!a.exists() && foreign.exists());
 
         let outside = home.path().join("12345678");
@@ -212,9 +255,34 @@ mod tests {
         for other in [&outside, &root, &root.join("../12345678")] {
             fs::write(runs.join(A).join(RECORD), other.display().to_string()).unwrap();
             remove_of(&runs.join(A));
-            sweep(&runs, |_| false);
+            sweep(&runs, |_| Need::Nothing);
             assert!(outside.exists() && foreign.exists());
         }
+    }
+
+    #[test]
+    fn a_kept_directory_loses_its_huge_files_only() {
+        let home = tempfile::tempdir().unwrap();
+        let (root, runs) = (root(home.path(), true), home.path().join("runs"));
+        let a = give(&root, &runs, A, None).unwrap();
+        give(&root, &runs, B, Some(A)).unwrap();
+        let tasks = a.join("tasks");
+        fs::create_dir(&tasks).unwrap();
+        fs::write(tasks.join("big.output"), "x".repeat(11)).unwrap();
+        fs::write(tasks.join("small.output"), "x".repeat(10)).unwrap();
+        let elsewhere = home.path().join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        fs::write(elsewhere.join("big"), "x".repeat(11)).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, a.join("dir")).unwrap();
+        std::os::unix::fs::symlink(elsewhere.join("big"), a.join("file")).unwrap();
+        // One of the two that share it still runs.
+        let one = |id: &str| if id == B { Need::All } else { Need::Nothing };
+        sweep_over(&runs, one, 10);
+        assert!(tasks.join("big.output").exists());
+        sweep_over(&runs, |_| Need::Small, 10);
+        assert!(!tasks.join("big.output").exists());
+        assert!(tasks.join("small.output").exists());
+        assert!(elsewhere.join("big").exists());
     }
 
     #[test]
