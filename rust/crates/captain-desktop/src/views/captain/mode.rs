@@ -58,7 +58,8 @@ pub fn label(terminal: bool) -> &'static str {
     if terminal {
         t!("对话", "Chat")
     } else {
-        t!("终端", "Terminal")
+        // Not just 终端: the person's own terminal is on the same page.
+        t!("Captain 终端", "Captain's terminal")
     }
 }
 

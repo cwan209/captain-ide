@@ -1,0 +1,180 @@
+//! Headless tests of the person's own terminal on Home. Real frame, fake store: no program runs,
+//! the test feeds the panes.
+#![cfg(any(target_os = "macos", captain_desktop_linux))]
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+mod support;
+
+use captain_client::TermEvent;
+use captain_desktop::app::routes::Route;
+use captain_desktop::term::pane::TermPane;
+use captain_desktop::views::home::shell;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{Entity, TestAppContext};
+use support::TestApp;
+
+fn press(app: &TestApp, cx: &mut TestAppContext, key: &str) {
+    app.window(cx, |w, cx| w.press(key, cx));
+}
+
+fn open(cx: &mut TestAppContext) -> bool {
+    cx.update(|cx| shell::dock(cx).read(cx).is_open())
+}
+
+fn panes(cx: &mut TestAppContext) -> Vec<Entity<TermPane>> {
+    cx.update(|cx| shell::dock(cx).read(cx).panes(cx))
+}
+
+fn has_keys(app: &TestApp, cx: &mut TestAppContext, pane: &Entity<TermPane>) -> bool {
+    app.window(cx, |w, cx| pane.read(cx).focus_handle().is_focused(w))
+}
+
+/// Types `exit` and lets the shell end.
+fn exit(cx: &mut TestAppContext, pane: &Entity<TermPane>) {
+    cx.update(|cx| {
+        pane.update(cx, |p, cx| {
+            p.shared.borrow_mut().typed = true;
+            p.feed(
+                TermEvent::Ended {
+                    state: "exited".into(),
+                    exit_code: Some(0),
+                },
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn the_key_opens_and_closes_it_and_the_shell_stays(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("home-shell-bar").label(), Some("终端"));
+    });
+    assert!(
+        panes(cx).is_empty(),
+        "nothing starts before it is asked for"
+    );
+    press(&app, cx, shell::KEY);
+    let first = panes(cx).remove(0);
+    assert!(open(cx) && has_keys(&app, cx, &first));
+    // The key works from inside the terminal too.
+    press(&app, cx, shell::KEY);
+    assert!(!open(cx));
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("home-shell-bar").label(), Some("终端 · 1 个还开着"));
+        assert!(w.try_find("term-pane").is_none());
+    });
+    app.window(cx, |w, cx| w.click("home-shell-toggle", cx));
+    assert!(open(cx));
+    assert_eq!(panes(cx), vec![first.clone()]);
+    app.window(cx, |w, cx| w.click("home-shell-bar", cx));
+    assert!(!open(cx), "one click on the bar is one toggle");
+}
+
+#[gpui_kit::test]
+fn after_closing_letters_go_to_captains_box_not_to_a_card(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    press(&app, cx, shell::KEY);
+    press(&app, cx, shell::KEY);
+    press(&app, cx, "y");
+    press(&app, cx, "y");
+    assert!(app.calls(cx).iter().all(|c| c.method != "ask.decide"));
+}
+
+#[gpui_kit::test]
+fn from_another_page_it_goes_home_and_opens(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    app.go(cx, Route::Settings);
+    press(&app, cx, shell::KEY);
+    assert_eq!(app.route(cx), Route::Home);
+    let first = panes(cx).remove(0);
+    assert!(has_keys(&app, cx, &first), "the cards do not take the keys");
+    // Going away and coming back keeps the shell.
+    app.go(cx, Route::Settings);
+    app.go(cx, Route::Home);
+    assert!(open(cx));
+    assert_eq!(panes(cx), vec![first]);
+}
+
+#[gpui_kit::test]
+fn exit_takes_its_pane_away_and_the_last_closes_the_dock(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    press(&app, cx, shell::KEY);
+    app.window(cx, |w, cx| w.click("home-shell-split", cx));
+    let two = panes(cx);
+    assert_eq!(two.len(), 2);
+    exit(cx, &two[1]);
+    assert_eq!(panes(cx), vec![two[0].clone()]);
+    assert!(open(cx) && has_keys(&app, cx, &two[0]));
+    exit(cx, &two[0]);
+    assert!(!open(cx) && panes(cx).is_empty());
+    press(&app, cx, shell::KEY);
+    assert_eq!(panes(cx).len(), 1, "a new shell");
+}
+
+#[gpui_kit::test]
+fn a_shell_that_failed_to_start_leaves_its_words_and_is_replaced(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    press(&app, cx, shell::KEY);
+    let first = panes(cx).remove(0);
+    cx.update(|cx| {
+        first.update(cx, |p, cx| {
+            p.feed(
+                TermEvent::Ended {
+                    state: "exited".into(),
+                    exit_code: Some(1),
+                },
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    assert!(open(cx));
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("term-status").label(), Some("已结束 · 退出码 1"));
+    });
+    press(&app, cx, shell::KEY);
+    press(&app, cx, shell::KEY);
+    assert_ne!(panes(cx), vec![first]);
+}
+
+#[gpui_kit::test]
+fn cmd_w_on_the_last_shell_hides_it(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    press(&app, cx, shell::KEY);
+    let first = panes(cx).remove(0);
+    press(&app, cx, "cmd-d");
+    assert_eq!(panes(cx).len(), 2);
+    press(&app, cx, "cmd-w");
+    assert_eq!(panes(cx), vec![first.clone()]);
+    press(&app, cx, "cmd-w");
+    assert!(!open(cx));
+    assert_eq!(panes(cx), vec![first], "what runs there goes on");
+}
+
+#[gpui_kit::test]
+fn dragging_the_edge_resizes_it_within_the_window(cx: &mut TestAppContext) {
+    use gpui_kit::{point, px};
+    let app = support::open(cx, support::sample());
+    press(&app, cx, shell::KEY);
+    let height = |cx: &mut TestAppContext| {
+        app.window(cx, |w, _| {
+            f32::from(w.find("home-shell").bounds().size.height)
+        })
+    };
+    let before = height(cx);
+    let drag = |cx: &mut TestAppContext, by: f32| {
+        let at = app.window(cx, |w, _| w.find("home-shell-edge").bounds().center());
+        app.window(cx, |w, cx| w.drag(at, point(at.x, at.y + px(by)), cx));
+    };
+    drag(cx, -100.);
+    assert!((height(cx) - before - 100.).abs() < 2.);
+    drag(cx, -700.);
+    let most = height(cx);
+    assert!((most - 820. * 0.75).abs() < 2., "{most}");
+    app.window(cx, |w, _| {
+        assert!(w.find("captain-input").bounds().size.height > px(0.));
+    });
+}

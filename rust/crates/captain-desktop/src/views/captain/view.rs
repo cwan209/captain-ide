@@ -275,7 +275,7 @@ impl CaptainPanel {
     }
 
     /// The keys go to the terminal when it is on screen, else to the input box.
-    fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         let to = self
             .shown_pane(cx)
             .unwrap_or_else(|| self.input.read(cx).focus_handle(cx));
@@ -329,7 +329,7 @@ impl CaptainPanel {
         self.list.sync(&rows, thinking.is_some(), cx);
         if rows.is_empty() {
             let text = if self.pane.is_some() {
-                t!("还没有对话。在下面说一句话；Captain 的全部输出在「终端」里。", "No conversation yet. Say something below; all of Captain's output is under “Terminal”.").to_owned()
+                t!("还没有对话。在下面说一句话；Captain 的全部输出在「Captain 终端」里。", "No conversation yet. Say something below; all of Captain's output is under “Captain's terminal”.").to_owned()
             } else {
                 empty
             };

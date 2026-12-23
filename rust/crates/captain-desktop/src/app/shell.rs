@@ -8,6 +8,7 @@ use gpui_kit::{App, KeyBinding, Menu, MenuItem, OsAction, Window, actions};
 use crate::ui::appearance::{self, Appearance};
 use crate::ui::language::{self, Language};
 use crate::ui::text_size;
+use crate::views::home::shell as terminal;
 use crate::{t, tf};
 
 use super::nav::{self, GoBack, GoForward, GoHome};
@@ -20,6 +21,7 @@ actions!(
         Search,
         Settings,
         SwitchTerminal,
+        ToggleTerminal,
         Quit,
         ReportProblem,
         DarkMode,
@@ -66,6 +68,7 @@ pub fn install(cx: &mut App) {
         KeyBinding::new(SIZE_KEYS[1], LargerText, None),
         KeyBinding::new(SIZE_KEYS[2], SmallerText, None),
         KeyBinding::new(SIZE_KEYS[3], NormalText, None),
+        KeyBinding::new(terminal::KEY, ToggleTerminal, None),
     ]);
     cx.on_action(|_: &NewTask, cx| nav::go(Route::NewTask, cx));
     cx.on_action(|_: &Settings, cx| nav::go(Route::Settings, cx));
@@ -80,6 +83,7 @@ pub fn install(cx: &mut App) {
     cx.on_action(|_: &Chinese, cx| speak(Language::Chinese, cx));
     cx.on_action(|_: &English, cx| speak(Language::English, cx));
     cx.on_action(|_: &SystemLanguage, cx| speak(Language::System, cx));
+    cx.on_action(|_: &ToggleTerminal, cx| in_window(cx, terminal::toggle));
     cx.on_action(|_: &Search, cx| in_window(cx, super::palette::open));
     cx.on_action(|_: &ReportProblem, cx| in_window(cx, crate::views::problems::compose::open));
     set_menus(cx);
@@ -146,6 +150,10 @@ fn set_menus(cx: &mut App) {
             MenuItem::action(
                 t!("切换 Captain 对话 / 终端", "Switch Captain Chat / Terminal"),
                 SwitchTerminal,
+            ),
+            MenuItem::action(
+                t!("打开 / 收起终端", "Show or Hide Terminal"),
+                ToggleTerminal,
             ),
             MenuItem::separator(),
             MenuItem::action(t!("放大文字", "Larger Text"), LargerText)
