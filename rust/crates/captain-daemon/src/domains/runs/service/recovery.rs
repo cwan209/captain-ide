@@ -13,6 +13,7 @@ use tokio::time::Instant;
 use super::super::reaper::stuck_runs;
 use crate::domains::scheduler::handover_told;
 use crate::domains::scheduler::worker_handover::carried_over;
+use crate::domains::tasks::decided::halted_after;
 use crate::run_control::StartRunRequest;
 use crate::supervisor;
 
@@ -158,6 +159,17 @@ impl Runs {
             // finishes or restarts the verification itself (#245); resumed here, the verifier's
             // verdict would reach no panel.
             if run.role == RunRole::Verifier {
+                continue;
+            }
+            // Nor one whose tree was paused or cancelled just before the stop.
+            let halted = run.task_id.as_ref().is_some_and(|t| {
+                self.store
+                    .query(|c| halted_after(c, t, &run.created_at))
+                    .unwrap_or(false)
+            });
+            if halted {
+                self.hand_back(&run.id, self.left_unread(&run, false).await);
+                self.passed_on(&run.id);
                 continue;
             }
             if self
