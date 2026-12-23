@@ -92,8 +92,6 @@ impl Runs {
     ) -> Result<Run, CaptainError> {
         let id = p.run.id.clone();
         if p.run.resumed_from.is_some() {
-            // It ran under an earlier daemon: missing now, it is being replaced (12/23).
-            self.program_ran(&p.plan.file);
             let deadline = self.rt.clock.now_ms() + self.opts.resume_grace_ms;
             lock(&self.st)
                 .resuming

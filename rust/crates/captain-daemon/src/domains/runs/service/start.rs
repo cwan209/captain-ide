@@ -493,7 +493,7 @@ impl Runs {
             return Err(self.stopped_early(&id));
         }
         let mut result = self.sup.start(&id, &plan).await;
-        if result.is_err() && patient && self.await_program(&id, &plan).await {
+        if result.is_err() && patient && self.await_program(&run, &plan).await {
             if self.get(&id)?.state != RunState::Queued {
                 self.started(&id, false);
                 return Err(self.stopped_early(&id));
