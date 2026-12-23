@@ -228,3 +228,20 @@ async fn the_brief_nests_nodes_and_lists_dependencies() {
     assert!(brief.contains("- unclear, too: several numbered acceptance criteria on one line"));
     assert!(brief.contains("ask for each on its own line"));
 }
+
+/// Its end was told before the check knew the run: the check stayed "already running".
+#[tokio::test]
+async fn a_checker_that_dies_while_it_is_started_ends_its_check() {
+    let h = Harness::new(true).await;
+    let (root, _) = split(&h).await;
+    h.runs
+        .die_at_once
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    h.ok("plan.check", json!({"id": root})).await;
+    settle().await;
+    let n = notes(&h, &root);
+    let closed = |n: &String| n.contains("plan check stopped without a summary");
+    assert!(n.iter().any(closed), "{n:?}");
+    assert_eq!(starts(&h).len(), 2);
+    h.ok("plan.check", json!({"id": root})).await;
+}

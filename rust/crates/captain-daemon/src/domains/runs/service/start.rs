@@ -186,6 +186,8 @@ impl Runs {
         if req.role != RunRole::Captain {
             lock(&self.start_again).started(std::time::Instant::now());
         }
+        // Captain itself is started for a message the person just wrote.
+        let patient = actor == "system" && req.role != RunRole::Captain;
         let p = {
             let _on = req.task_id.clone().map(|t| Preparing::new(self, t));
             self.prepare(req, actor, restart).await?
@@ -196,7 +198,7 @@ impl Runs {
             self.enter_gate(&p.run.id).await;
         }
         let id = p.run.id.clone();
-        let launched = self.launch(p).await;
+        let launched = self.launch(p, patient).await;
         if launched.is_err() {
             self.hand_back_unstarted(&id);
         }
@@ -470,8 +472,8 @@ impl Runs {
         })
     }
 
-    /// The process of a prepared run, once it holds the start gate.
-    pub(super) async fn launch(&self, p: Prepared) -> Result<Run, CaptainError> {
+    /// The process of a prepared run, once it holds the start gate. `patient`: nobody waits for it.
+    pub(super) async fn launch(&self, p: Prepared, patient: bool) -> Result<Run, CaptainError> {
         let Prepared {
             run,
             task_id,
@@ -490,7 +492,15 @@ impl Runs {
         if self.get(&id).map_or(true, |r| r.state != RunState::Queued) {
             return Err(self.stopped_early(&id));
         }
-        let result = match self.sup.start(&id, &plan).await {
+        let mut result = self.sup.start(&id, &plan).await;
+        if result.is_err() && patient && self.await_program(&id, &plan).await {
+            if self.get(&id)?.state != RunState::Queued {
+                self.started(&id, false);
+                return Err(self.stopped_early(&id));
+            }
+            result = self.sup.start(&id, &plan).await;
+        }
+        let result = match result {
             Ok(r) => {
                 // Captain's terminal takes the person's keys as they come (no take-over):
                 // agent messages then wait only while a line is half typed.
@@ -520,7 +530,10 @@ impl Runs {
             }
         };
         let (pid, pid_start) = match result {
-            StartResult::Started { pid, pid_start } => (pid, pid_start),
+            StartResult::Started { pid, pid_start } => {
+                self.program_ran(&plan.file);
+                (pid, pid_start)
+            }
             StartResult::WorkspaceTrust { path } => {
                 self.started(&id, false);
                 // Never answered by keystroke. Trust is written only for Captain's own worktrees

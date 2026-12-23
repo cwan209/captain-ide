@@ -174,7 +174,7 @@ impl PlanCheck {
     }
 
     pub async fn check(
-        &self,
+        self: &Arc<Self>,
         id: &str,
         model: Option<String>,
         actor: &str,
@@ -184,7 +184,7 @@ impl PlanCheck {
 
     /// A plan check, or with `reshape` a reshape check of a running tree.
     pub async fn check_as(
-        &self,
+        self: &Arc<Self>,
         id: &str,
         model: Option<String>,
         actor: &str,
@@ -274,8 +274,7 @@ impl PlanCheck {
         self.lock().starting.remove(&task.task.id);
         let (run, check) = started?;
         let used = check.model.clone();
-        self.save(&check);
-        self.lock().by_run.insert(run.id.clone(), check);
+        self.follow(check);
         self.note(
             &task.task.id,
             &format!(
@@ -284,6 +283,7 @@ impl PlanCheck {
                 short_id(&run.id)
             ),
         );
+        self.heard_late(&run.id);
         Ok(Started {
             task_id: task.task.id,
             run_id: run.id,
@@ -340,7 +340,7 @@ impl PlanCheck {
     /// (Mac mini 12/17: Haiku Captain wrote "first the backend, then the page" and added no
     /// dependency). A check already running on that tree is enough, and so is one earlier submit
     /// check of it; a failure to start is logged, never the submit's problem.
-    pub async fn after_submit(&self, root_id: &str, actor: &str) {
+    pub async fn after_submit(self: &Arc<Self>, root_id: &str, actor: &str) {
         if !self.on_submit || actor == "user" {
             return;
         }
@@ -451,6 +451,19 @@ impl PlanCheck {
         })
     }
 
+    fn follow(&self, check: Check) {
+        self.save(&check);
+        self.lock().by_run.insert(check.run_id.clone(), check);
+    }
+
+    /// A checker that ended before it was known as one: nobody acted on its end, and the check
+    /// stayed "already running" (12/23).
+    fn heard_late(self: &Arc<Self>, run_id: &str) {
+        if let Ok(now) = self.store.query(|c| c.run_get(run_id)) {
+            self.on_run_changed(&now.run);
+        }
+    }
+
     fn on_run_changed(self: &Arc<Self>, run: &Run) {
         // A headless checker goes idle after its one turn; without `checked` by then it never
         // will.
@@ -503,8 +516,8 @@ impl PlanCheck {
                 retried: true,
                 ..check
             };
-            self.save(&check);
-            self.lock().by_run.insert(again.id, check);
+            self.follow(check);
+            self.heard_late(&again.id);
             return Ok(());
         }
         self.finish(

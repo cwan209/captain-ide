@@ -49,3 +49,17 @@ async fn one_the_person_stopped_is_not_started_after_a_pause() {
     until(|| !asks(&h, &id).is_empty()).await;
     assert_eq!(started(&h).len(), 2);
 }
+
+/// Its end was told before it had its seat in the panel: nobody waited for it any more.
+#[tokio::test]
+async fn one_that_died_while_it_was_started_is_noticed() {
+    let h = Harness::with_vars(&[("CAPTAIN_TEST_VERIFY_PAUSE_MS", "50")]).await;
+    let id = task(&h).await;
+    h.runs
+        .die_at_once
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    h.ok("task.verify", json!({"id": id})).await;
+    until(|| !asks(&h, &id).is_empty()).await;
+    assert_eq!(started(&h).len(), 4);
+    assert!(!h.domains.verify.is_checking(&id));
+}
