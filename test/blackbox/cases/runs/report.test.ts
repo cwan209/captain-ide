@@ -36,7 +36,7 @@ interface Report {
   rootId: string;
   tasks: { id: string; depth: number; own: Totals; subtree: Totals }[];
   runs: { runId: string; source: string; segments: Segment[]; totals: Totals }[];
-  hints: { rule: string; runId: string | null }[];
+  hints: { rule: string; runId: string | null; message: string }[];
 }
 
 describe.skipIf(!realDaemonAvailable())('task report', { timeout: 90_000 }, () => {
@@ -126,6 +126,7 @@ describe.skipIf(!realDaemonAvailable())('task report', { timeout: 90_000 }, () =
     expect(tools.map((s) => [s.tool, s.label, s.ok])).toEqual([
       ...Array.from({ length: 5 }, () => ['Bash', 'sleep 0.3; echo built', true]),
       ['Bash', 'exit 3', false],
+      ...Array.from({ length: 4 }, () => ['Read', 'src/main.rs', true]),
     ]);
     for (const t of tools.slice(0, 5)) expect(t.ms).toBeGreaterThanOrEqual(250);
     const llm = (r?.segments ?? []).filter((s) => s.kind === 'llm' && s.tokens !== null);
@@ -142,7 +143,9 @@ describe.skipIf(!realDaemonAvailable())('task report', { timeout: 90_000 }, () =
     expect(top?.subtree.toolCalls).toBe(child?.own.toolCalls);
     expect(top?.subtree.tokens.cacheRead).toBeGreaterThan(0);
 
-    expect(rep.hints.find((h) => h.rule === 'repeated_command')?.runId).toBe(run.id);
+    // The reads. Five builds of 0.3 s are not worth a word.
+    const repeated = rep.hints.filter((h) => h.rule === 'repeated_command');
+    expect(repeated.map((h) => [h.runId, h.message.includes('main.rs')])).toEqual([[run.id, true]]);
 
     // The person's form: the same numbers as text, not the generic YAML dump.
     const { stdout: text } = await w.cap`task report ${root.id}`;

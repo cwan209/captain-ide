@@ -404,3 +404,30 @@ fn chinese_search_finds_words_written_apart_and_ranks_the_exact_phrase_first() {
     // Without a CJK run, nothing loosens.
     assert!(c.wiki_search("Greeting Only", None).unwrap().is_empty());
 }
+
+/// FTS5's own snippet compared every match with every other: 40 such pages took 50 s, and nobody
+/// else got an answer from the daemon meanwhile.
+#[test]
+fn a_page_full_of_matches_is_searched_at_once() {
+    let mut c = Core::open_in_memory().unwrap();
+    let table = format!("Costs\n{}\n总计 12", "-".repeat(20_000));
+    c.wiki_create(&user(), &page("research", "Costs", &table))
+        .unwrap();
+    let log = "10:00 ERROR could not read 🧑‍🚀 İstanbul\n".repeat(5_000);
+    c.wiki_create(&user(), &page("research", "Log", &log))
+        .unwrap();
+    let start = std::time::Instant::now();
+    let hits = c.wiki_search("-----", None).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert!(
+        hits[0].snippet.starts_with("Costs\n[-----]----"),
+        "{hits:?}"
+    );
+    assert_eq!(hits[0].snippet.chars().count(), 92);
+    let hits = c.wiki_search("error read", None).unwrap();
+    assert!(
+        hits[0].snippet.starts_with("10:00 [ERROR] could"),
+        "{hits:?}"
+    );
+    assert!(start.elapsed().as_secs() < 3, "{:?}", start.elapsed());
+}
