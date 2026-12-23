@@ -82,6 +82,10 @@ async fn the_card_comes_after_the_last_try_and_at_once_when_the_person_tried() {
     assert!(s.asks()[0].contains("Could not push"));
     assert!(s.ship.saved.get(&t.id).is_none());
 
+    // Another task: two open cards of one task never say the same.
+    let t = s.work("b", "b.txt", "b\n").await;
+    s.pass(&t).await;
+    assert_eq!(s.asks().len(), 1);
     s.ship.waits.begin_last(&t.id);
     s.ship.ship(&t.id).await.unwrap();
     assert_eq!(s.asks().len(), 2);
