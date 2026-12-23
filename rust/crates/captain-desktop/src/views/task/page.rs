@@ -230,14 +230,19 @@ impl TaskPage {
     fn moved(&mut self, route: &Route, window: &mut Window, cx: &mut Context<Self>) {
         match route {
             Route::Task { id, tab } if *id == self.opened => {
-                self.tab = tab.on(self.is_main());
+                let tab = tab.on(self.is_main());
+                let back = tab == TaskTab::Work && self.tab != TaskTab::Work;
+                self.tab = tab;
                 // Files change without any event; someone who opens the tab wants today's list.
-                if let (TaskTab::Code, Some(code)) = (*tab, &self.tabs.code) {
+                if let (TaskTab::Code, Some(code)) = (tab, &self.tabs.code) {
                     code.update(cx, |c, cx| c.refresh(true, cx));
                 }
                 if std::mem::take(&mut self.away) {
                     // Its tree may have been archived while another page was up.
                     self.data_changed(cx);
+                    self.focus_terminal(window, cx);
+                } else if back && !self.input.read(cx).has_keys(window, cx) {
+                    // The plan or code page left behind had the keys (⌘1…).
                     self.focus_terminal(window, cx);
                 }
                 cx.notify();
