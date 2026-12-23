@@ -21,6 +21,8 @@ const MAX_LISTED: usize = 30;
 pub(super) struct PrText {
     pub title: String,
     pub body: String,
+    /// What the check found, on its own, for a PR whose text is its worker's; empty without one.
+    pub checked: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +89,12 @@ pub(super) fn title(task: &Task, commits: &[Commit], shared: bool) -> String {
     }
 }
 
+fn joined(parts: &[String]) -> String {
+    let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+    let said = parts.into_iter().filter(|s| !s.trim().is_empty());
+    said.collect::<Vec<_>>().join("\n\n")
+}
+
 impl ShipTrees {
     /// The commits the PR would show, oldest first; none when git cannot say. Not those of an
     /// earlier PR of the branch that was merged: a squash leaves them out of the base, and the
@@ -100,46 +108,53 @@ impl ShipTrees {
         branch: &str,
         base: &str,
     ) -> Result<Vec<Commit>, CaptainError> {
-        let opts = self.worktrees.git_options(repo_p);
-        let mut out = vec![format!("refs/remotes/origin/{base}")];
-        out.extend(self.merged_head(repo_p, branch).await);
+        let mut below = Vec::new();
         if self.worktrees.is_pr_unit(task)? {
-            let below = self.worktrees.stacked_on(repo_p, task).await?;
-            out.extend(
-                below
-                    .iter()
+            let on = self.worktrees.stacked_on(repo_p, task).await?;
+            below.extend(
+                on.iter()
                     .map(|t| format!("refs/heads/{}", branch_of(&t.id))),
             );
         }
-        let mut known = vec![format!(
-            "^{}",
-            self.worktrees.branch_ref(repo_p, base).await
-        )];
-        for r in out {
+        let mut out = vec![format!("refs/remotes/origin/{base}")];
+        let mut found = Vec::new();
+        if let Some(last) = self.merged_pr(repo_p, branch).await {
+            // Reverted since, and in this branch again: the new PR brings all of it.
+            if let Some(range) = self.back_again(repo_p, branch, base, &last).await {
+                found = self.log(repo_p, &range, &below).await;
+            }
+            out.push(last.head_ref_oid);
+        }
+        out.extend(below);
+        let range = [
+            format!("refs/heads/{branch}"),
+            format!("^{}", self.worktrees.branch_ref(repo_p, base).await),
+        ];
+        found.extend(self.log(repo_p, &range, &out).await);
+        Ok(found)
+    }
+
+    /// The commits of `range` that none of `known` has; one of those may not exist.
+    async fn log(&self, repo_p: &Path, range: &[String], known: &[String]) -> Vec<Commit> {
+        let opts = self.worktrees.git_options(repo_p);
+        let mut args: Vec<String> = ["log", "--reverse", "--no-merges", "--format=%s%x1f%b%x1e"]
+            .map(str::to_owned)
+            .into();
+        args.extend_from_slice(range);
+        for r in known {
             let there = format!("{r}^{{commit}}");
-            if Box::pin(git(repo_p, &["cat-file", "-e", &there], &opts))
-                .await
-                .code
-                == 0
-            {
-                known.push(format!("^{r}"));
+            let there = ["cat-file", "-e", &there];
+            if Box::pin(git(repo_p, &there, &opts)).await.code == 0 {
+                args.push(format!("^{r}"));
             }
         }
-        let tip = format!("refs/heads/{branch}");
-        let mut args = vec![
-            "log",
-            "--reverse",
-            "--no-merges",
-            "--format=%s%x1f%b%x1e",
-            &tip,
-        ];
-        args.extend(known.iter().map(String::as_str));
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let log = Box::pin(git(repo_p, &args, &opts)).await;
-        Ok(if log.code == 0 {
+        if log.code == 0 {
             parse(&log.stdout)
         } else {
             Vec::new()
-        })
+        }
     }
 
     /// [`Self::pr_text`] of the task's branch with what a reviewer must know before it.
@@ -156,6 +171,7 @@ impl ShipTrees {
         Ok(PrText {
             body: format!("{}{}{}", base.note(), text.body, hook.in_pr()),
             title: text.title,
+            checked: text.checked,
         })
     }
 
@@ -190,6 +206,21 @@ impl ShipTrees {
             .map(|n| format!("- {}", n.task.title))
             .collect();
         let shared = !kids.is_empty();
+        let verification =
+            verdict.map_or_else(String::new, |v| format!("## Verification\n\n{}", v.summary));
+        let acceptance = if task.acceptance.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "<details><summary>Acceptance criteria</summary>\n\n{}\n\n</details>",
+                task.acceptance
+            )
+        };
+        let checked = if passed {
+            joined(&[verification.clone(), acceptance.clone()])
+        } else {
+            String::new()
+        };
         let parts = [
             changes(&commits)
                 .map_or_else(|| task.brief.clone(), |c| format!("## What changed\n\n{c}")),
@@ -198,15 +229,8 @@ impl ShipTrees {
             } else {
                 format!("## Tasks\n\n{}", kids.join("\n"))
             },
-            verdict.map_or_else(String::new, |v| format!("## Verification\n\n{}", v.summary)),
-            if task.acceptance.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    "<details><summary>Acceptance criteria</summary>\n\n{}\n\n</details>",
-                    task.acceptance
-                )
-            },
+            verification,
+            acceptance,
             format!(
                 "_Opened by Captain for task {} {}._",
                 short_id(&task.id),
@@ -221,11 +245,8 @@ impl ShipTrees {
         ];
         Ok(PrText {
             title: title(task, &commits, shared),
-            body: parts
-                .into_iter()
-                .filter(|s| !s.trim().is_empty())
-                .collect::<Vec<_>>()
-                .join("\n\n"),
+            body: joined(&parts),
+            checked,
         })
     }
 }

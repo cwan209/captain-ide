@@ -3,11 +3,12 @@ use std::path::Path;
 use captain_core::domains::tasks::AddDepParams;
 use serde_json::json;
 
+use super::again::Pr;
 use super::landing::tests::Setup;
 use super::pr_text::{Commit, changes, parse, title};
 use super::units::Base;
 use crate::domains::git::worktrees::branch_of;
-use crate::testkit::{create, sh_git};
+use crate::testkit::{commit_file, create, sh_git};
 
 fn commit(subject: &str, body: &str) -> Commit {
     Commit {
@@ -130,4 +131,40 @@ fn a_tree_of_several_commits_goes_by_its_own_title() {
     // Of one task: the change first, then what corrects it.
     assert_eq!(title(&t, &two, false), "feat: queue");
     assert_eq!(title(&t, &[], false), "Waiting list");
+}
+
+/// Real Claude, 12/23: the PR that brought a reverted feature back told of its last fix only. The
+/// agent may also have merged the revert and left the feature out.
+#[tokio::test]
+async fn reverted_work_is_told_again_only_where_it_is_back() {
+    let s = Setup::new();
+    let t = s.work("ship", "ship.txt", "cost\nfree\n").await;
+    let branch = branch_of(&t.id);
+    let head = sh_git(&s.ws, &["rev-parse", &branch]);
+    sh_git(&s.ws, &["merge", "-q", "--squash", &branch]);
+    sh_git(&s.ws, &["commit", "-qm", "ship (#1)"]);
+    let merge = sh_git(&s.ws, &["rev-parse", "HEAD"]);
+    let pr: Pr = serde_json::from_value(json!({
+        "number": 1, "url": "u", "state": "MERGED", "headRefOid": head,
+        "baseRefName": "main", "mergeCommit": {"oid": merge},
+    }))
+    .unwrap();
+    let origin = "refs/remotes/origin/main";
+    let back = async || s.ship.back_again(&s.ws, &branch, "main", &pr).await;
+    sh_git(&s.ws, &["update-ref", origin, "main"]);
+    assert_eq!(back().await, None, "nobody reverted it");
+
+    sh_git(&s.ws, &["revert", "--no-edit", "HEAD"]);
+    sh_git(&s.ws, &["update-ref", origin, "main"]);
+    let dir = s.wt.ensure(&t.id).await.unwrap().path;
+    let dir = Path::new(&dir);
+    let all = Some([head.clone(), format!("^{merge}^1")]);
+    assert_eq!(back().await, all, "still in the branch");
+    sh_git(dir, &["merge", "-q", "--no-edit", "-s", "ours", "main"]);
+    commit_file(dir, "ship.txt", "cost\nfree from 50\n");
+    assert_eq!(back().await, all, "worked on since");
+
+    sh_git(dir, &["rm", "-q", "ship.txt"]);
+    sh_git(dir, &["commit", "-qm", "leave it out"]);
+    assert_eq!(back().await, None, "left out");
 }

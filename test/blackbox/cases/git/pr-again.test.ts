@@ -97,6 +97,13 @@ describe.skipIf(!realDaemonAvailable())(
         `1\t0\t${task.id}.txt`,
       );
       git('merge', '-q', '--no-edit', `origin/${branch}`);
+
+      // So does its text after more work: #1's commits came back into it then.
+      await oneMore(w, task);
+      const edits = () => (w.github?.calls() ?? []).filter((c) => c[2] === 'PATCH');
+      await until('its text to follow', () => Promise.resolve(edits().length === 1));
+      const now = edits()[0]?.find((c) => c.startsWith('body=')) ?? '';
+      expect(now.match(/^- work on /gm)).toHaveLength(2);
     });
 
     test('reverted after the merge: the new PR has all of the work again', async () => {
@@ -117,6 +124,9 @@ describe.skipIf(!realDaemonAvailable())(
       await until('it to be noted', async () =>
         (await notes(w, task.id)).some((t) => t.includes('merged and then reverted on main')),
       );
+      const second = creates(w)[1] ?? [];
+      const text = second[second.indexOf('--body') + 1] ?? '';
+      expect(text.match(/^- work on /gm)).toHaveLength(2);
       git('fetch', '-q');
       const shown = git('diff', '--name-only', `origin/main...origin/${branch}`).split('\n');
       expect(shown).toEqual(expect.arrayContaining(files));
