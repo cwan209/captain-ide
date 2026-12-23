@@ -113,8 +113,10 @@ impl Connectors {
                 },
             );
         }
-        // An old failure would read as `error` and stop the app from waiting for this sign-in.
-        if c.last_error.is_some() {
+        // An old failure would read as `error` and stop the app from waiting for this sign-in. With
+        // tokens it would read as connected instead, before anyone signed in: that one stays.
+        let signed_in = secret.access_token.is_some() || secret.refresh_token.is_some();
+        if c.last_error.is_some() && !signed_in {
             self.update(name, |x| x.last_error = None)?;
         }
         let url = authorize_url(&AuthorizeRequest {

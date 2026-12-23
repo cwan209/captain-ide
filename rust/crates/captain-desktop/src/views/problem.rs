@@ -75,6 +75,7 @@ pub fn known(e: &CaptainError) -> Option<String> {
             .or_else(|| tasks(m))
             .or_else(|| trials(m))
             .or_else(|| pages(m))
+            .or_else(|| sign_ins(m))
             .or_else(|| anywhere(e.code(), m))
             .map(own)
     })
@@ -390,6 +391,25 @@ fn pages(m: &str) -> Option<&'static str> {
             t!(
                 "已经有同名的页面，换个名字",
                 "a page with this name already exists; pick another name"
+            )
+        } else {
+            return None;
+        },
+    )
+}
+
+/// The address a browser on another device landed on after signing in to a connector.
+fn sign_ins(m: &str) -> Option<&'static str> {
+    Some(
+        if m.contains("paste the whole address") || m.contains("No code in the reply") {
+            t!(
+                "要粘贴登录后浏览器地址栏里的整个地址，里面有 /oauth/callback?",
+                "paste the whole address the browser landed on; it has /oauth/callback? in it"
+            )
+        } else if m.contains("This sign-in link") {
+            t!(
+                "这次登录已经作废，重新点“登录”再来一次",
+                "that sign-in is no longer valid; click “Sign in” and start again"
             )
         } else {
             return None;

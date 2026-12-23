@@ -12,8 +12,15 @@ use crate::{t, tf};
 /// How often the list is read while a sign-in started here is pending: it finishes in the
 /// browser, and no event says so.
 pub const PENDING_RELOAD: Duration = Duration::from_secs(2);
+/// How often it is read while the page is in view: a sign-in ends, or the CLI changes a role,
+/// with no event. A click on an old list undoes such a change (12/23).
+pub const SHOWN_RELOAD: Duration = Duration::from_secs(5);
 /// Stop waiting for a sign-in after this long; the person can start it again.
 const PENDING_FOR: Duration = Duration::from_secs(10 * 60);
+
+fn connected(name: &str) -> String {
+    tf!("{name} 已连接", "{name} connected")
+}
 
 /// What the person asked for, from a button, a menu item or its key.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +47,9 @@ pub struct Pending {
     /// Shown with a copy button, for a browser on another device.
     pub url: String,
     since: Instant,
+    /// The connector, if it was connected at the start: the same expiry still means the person
+    /// has not signed in again yet.
+    had: Option<Conn>,
 }
 
 #[derive(Debug, Default)]
@@ -54,8 +64,8 @@ pub struct Page {
     pub tools_open: Option<String>,
     /// The name and address just added, until the form has let go of them.
     pub added: Option<(String, String)>,
-    /// The call in flight, to read its answer.
-    sent: Option<Act>,
+    /// What is wrong with the add form. Shown under it: above, it pushed the form down.
+    pub add_error: Option<String>,
 }
 
 impl Page {
@@ -77,13 +87,22 @@ impl Page {
     /// A fresh list. A pending sign-in that is now connected is said once and dropped.
     pub fn set(&mut self, items: Vec<Conn>) {
         if let Some(p) = &self.pending
-            && items
-                .iter()
-                .any(|c| c.name == p.name && c.state == "connected")
+            && items.iter().any(|c| {
+                c.name == p.name
+                    && c.state == "connected"
+                    && p.had
+                        .as_ref()
+                        .is_none_or(|had| had.expires_at != c.expires_at)
+            })
         {
-            self.notice = Some((tf!("{} 已连接", "{} connected", p.name), false));
+            self.notice = Some((connected(&p.name), false));
             self.pending = None;
         }
+        // Said a while ago, and over since: the row next to it says so.
+        self.notice.take_if(|(said, _)| {
+            let over = |c: &Conn| c.state != "connected" && *said == connected(&c.name);
+            items.iter().any(over)
+        });
         self.items = items;
         if self.current().is_none() {
             self.selected = self.items.first().map(|c| c.name.clone());
@@ -92,33 +111,65 @@ impl Page {
 
     /// Whether the list should be read again now.
     #[must_use]
-    pub fn wants_reload(&self, last: Instant, now: Instant) -> bool {
-        self.pending.as_ref().is_some_and(|p| {
-            now.duration_since(p.since) < PENDING_FOR && now.duration_since(last) >= PENDING_RELOAD
-        })
+    pub fn wants_reload(&self, shown: bool, last: Instant, now: Instant) -> bool {
+        let since = now.duration_since(last);
+        shown && since >= SHOWN_RELOAD
+            || self.pending.as_ref().is_some_and(|p| {
+                now.duration_since(p.since) < PENDING_FOR && since >= PENDING_RELOAD
+            })
     }
 
-    /// What the add form asks for, or a notice saying what is missing.
+    /// What the add form asks for, or what is wrong with it.
     pub fn add(&mut self, name: &str, url: &str) -> Option<Act> {
-        let missing = match (name.trim().is_empty(), url.trim().is_empty()) {
-            (false, false) => {
-                return Some(Act::Add {
-                    name: sent_name(name),
-                    url: sent_url(url),
-                });
+        let (name, url) = (sent_name(name), sent_url(url));
+        self.add_error = self.wrong(&name, &url);
+        self.add_error.is_none().then_some(Act::Add { name, url })
+    }
+
+    /// The daemon's own rules, said before it has to refuse.
+    fn wrong(&self, name: &str, url: &str) -> Option<String> {
+        let fits = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+        let why = match (name.is_empty(), url.is_empty()) {
+            (true, true) => t!("名字和地址还没填", "Enter a name and an address first").into(),
+            (true, false) => t!("名字还没填", "Enter a name first").into(),
+            (false, true) => t!("地址还没填", "Enter an address first").into(),
+            _ if name.len() > 32
+                || !name.starts_with(|c: char| c.is_ascii_lowercase())
+                || !name.chars().all(fits) =>
+            {
+                t!(
+                    "名字只能用小写字母、数字和 -，字母开头，最多 32 个，比如 jira-cloud",
+                    "A name takes lowercase letters, digits and -, starts with a letter and has at most 32, e.g. jira-cloud"
+                )
+                .into()
             }
-            (true, true) => t!("名字和地址还没填", "Enter a name and an address first"),
-            (true, false) => t!("名字还没填", "Enter a name first"),
-            (false, true) => t!("地址还没填", "Enter an address first"),
+            _ if self.items.iter().any(|c| c.name == name) => tf!(
+                "已经有叫 {name} 的连接器了，换个名字",
+                "There is a connector named {name} already; choose another name"
+            ),
+            _ if !url.starts_with("https://") => t!(
+                "地址要以 https:// 开头",
+                "The address has to start with https://"
+            )
+            .into(),
+            _ => return None,
         };
-        self.notice = Some((missing.to_owned(), true));
-        None
+        Some(why)
     }
 
     /// The call an action needs.
-    pub fn act(&mut self, act: Act) -> Call {
-        let call = match &act {
-            Act::Login(name) => Call::new("connector.login", json!({"name": name})),
+    pub fn act(&mut self, act: &Act) -> Call {
+        self.add_error = None;
+        match act {
+            Act::Login(name) => {
+                // Finding out where to sign in takes seconds the first time.
+                let said = tf!(
+                    "正在打开 {name} 的登录页…",
+                    "Opening the sign-in page of {name}…"
+                );
+                self.notice = Some((said, false));
+                Call::new("connector.login", json!({"name": name}))
+            }
             Act::Complete(url) => Call::new("connector.complete", json!({"url": url.trim()})),
             Act::SetTools(name, text) => Call::new(
                 "connector.set",
@@ -143,17 +194,23 @@ impl Page {
                 json!({"name": name.trim(), "url": url.trim()}),
             ),
             Act::Remove(name) => Call::new("connector.remove", json!({"name": name})).confirmed(),
-        };
-        self.sent = Some(act);
-        call
+        }
     }
 
-    /// The answer to the last call. Returns the address to open in the browser on this Mac,
+    /// The answer to `act`'s call; others may be under way. Returns the address to open in the browser on this Mac,
     /// after a sign-in starts. The page reads the list again afterwards either way.
-    pub fn answer(&mut self, result: Result<Value, CaptainError>, now: Instant) -> Option<String> {
-        let act = self.sent.take()?;
+    pub fn answer(
+        &mut self,
+        act: Act,
+        result: Result<Value, CaptainError>,
+        now: Instant,
+    ) -> Option<String> {
         let r = match result {
             Ok(r) => r,
+            Err(e) if matches!(act, Act::Add { .. }) => {
+                self.add_error = Some(fail(&act, &e));
+                return None;
+            }
             Err(e) => {
                 self.notice = Some((fail(&act, &e), true));
                 return None;
@@ -166,7 +223,9 @@ impl Page {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_owned();
+                let had = |c: &&Conn| c.name == name && c.state == "connected";
                 self.pending = Some(Pending {
+                    had: self.items.iter().find(had).cloned(),
                     name,
                     url: url.clone(),
                     since: now,
@@ -235,6 +294,17 @@ impl Page {
 }
 
 fn fail(act: &Act, e: &CaptainError) -> String {
+    let fits = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    if let Act::SetTools(_, text) = act
+        && let Some(bad) = tool_list(text)
+            .iter()
+            .find(|tool| tool.len() > 64 || !tool.chars().all(fits))
+    {
+        return tf!(
+            "没保存：工具名只能用字母、数字、_ 和 -，最多 64 个，“{bad}”不行",
+            "Not saved: a tool's name takes letters, digits, _ and -, at most 64; “{bad}” does not fit"
+        );
+    }
     let label = match act {
         Act::Login(_) => t!("登录", "Sign in"),
         Act::Complete(_) => t!("完成登录", "Finish sign-in"),

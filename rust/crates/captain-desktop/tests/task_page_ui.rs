@@ -112,6 +112,52 @@ fn tree_leaving_the_store_goes_home(cx: &mut TestAppContext) {
     data.nodes.clear();
     app.set_data(cx, data);
     assert_eq!(app.route(cx), Route::Home);
+    app.window(cx, |w, _| {
+        let said = w.find("sidebar-notice").label().map(str::to_owned);
+        assert!(said.unwrap().contains("已被归档或删除"));
+    });
+}
+
+/// It stayed as an empty page called "task" that said to start it.
+#[gpui_kit::test]
+fn a_subtask_that_goes_leaves_its_tree(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    data.nodes
+        .push(support::node("t_gone", Some("t_a"), "第三步", "running"));
+    let app = support::open(cx, data);
+    app.go(cx, Route::task("t_gone"));
+    app.set_data(cx, support::sample());
+    let tree = Route::Task {
+        id: "t_root".into(),
+        tab: TaskTab::Tree,
+    };
+    assert_eq!(app.route(cx), tree);
+    app.window(cx, |w, _| {
+        let said = w.find("sidebar-notice").label().map(str::to_owned);
+        assert!(said.unwrap().contains("第三步"));
+    });
+}
+
+/// The rest of a sentence for a worker went to Captain as an order.
+#[gpui_kit::test]
+fn what_is_typed_when_the_task_goes_is_not_for_captain(cx: &mut TestAppContext) {
+    let app = open_task(cx, "t_a");
+    let mut data = support::sample();
+    data.nodes.clear();
+    app.set_data(cx, data);
+    assert_eq!(app.route(cx), Route::Home);
+    app.window(cx, |w, cx| w.input("后半句", cx));
+    app.window(cx, |w, cx| w.press("enter", cx));
+    let sent = app.calls(cx).iter().any(|c| c.method == "captain.send");
+    assert!(!sent);
+    // The person goes Home: now it is for Captain.
+    app.go(cx, Route::Archive);
+    app.go(cx, Route::Home);
+    app.window(cx, |w, cx| w.input("你好", cx));
+    app.window(cx, |w, cx| w.press("enter", cx));
+    let calls = app.calls(cx);
+    let sent = calls.iter().find(|c| c.method == "captain.send");
+    assert_eq!(sent.expect("sent").params["text"], "你好");
 }
 
 #[gpui_kit::test]
