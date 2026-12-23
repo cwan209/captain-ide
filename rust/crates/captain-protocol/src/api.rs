@@ -344,6 +344,10 @@ pub fn pattern_rule(pattern: &str) -> Option<&'static str> {
 /// daemon refuses (#257).
 #[must_use]
 pub fn has_dry_run(method: &str) -> bool {
+    // These two act outside the core: one pushes and opens a PR, the other runs checks.
+    if matches!(method, "task.openPr" | "task.verify") {
+        return false;
+    }
     // trial.start's dry run is its cost estimate (§21.3). plan.approve and plan.pick are core
     // writes whose daemon side only checks the repository; reviews, the scheduler and runs react
     // to published events, which a dry run never publishes (§10.3).

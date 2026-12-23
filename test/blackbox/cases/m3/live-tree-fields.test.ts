@@ -116,7 +116,12 @@ describe.skipIf(!realDaemonAvailable())(
       expect(refused.code).not.toBe(0);
       expect(await working(w, a1.id)).toBe(true);
 
-      await w.capJson`task archive ${a} --stop-runs --yes`;
+      // The preview counts what goes and stops nothing.
+      const plan = await w.capJson<{ archived: number }>`task archive ${a} --stop-runs --dry-run`;
+      const real = await w.capJson<{
+        archived: number;
+      }>`task archive ${a} --stop-runs --yes`;
+      expect(plan).toEqual(real);
       await until('a1 to stop', () => stopped(w, a1.id));
       expect(await working(w, b)).toBe(true);
       await finish(w, b);

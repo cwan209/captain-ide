@@ -71,6 +71,23 @@ describe.skipIf(!realDaemonAvailable())('a worker opens its PR', { timeout: 120_
     expect(prs.items.filter((a) => a.kind === 'pr')).toHaveLength(1);
   });
 
+  // Exploratory 12/23: `--dry-run` was accepted, and pushed and opened the PR all the same.
+  test('there is no dry run: it says so and does nothing', async () => {
+    const w = await world({ github: { viewer: 'luke' }, agents: { worker: 'commit-task' } });
+    const task = await newTask(w, 'Add greeting');
+    await w.capJson`run start ${task.id}`;
+    const commits = async () =>
+      (await w.capJson<{ items: unknown[] }>`task commits ${task.id}`).items.length;
+    await until('a commit', async () => (await commits()) > 0);
+    const r = await w.cap`task pr ${task.id} --dry-run`;
+    expect(r.code).not.toBe(0);
+    expect(r.stderr + r.stdout).toContain('task.openPr has no dry run');
+    const created = () => (w.github?.calls() ?? []).filter((a) => a[1] === 'create');
+    expect(created()).toEqual([]);
+    const heads = execFileSync('git', ['ls-remote', '--heads', w.remote], { encoding: 'utf8' });
+    expect(heads).not.toContain(task.id);
+  });
+
   test('a subtask has none of its own', async () => {
     const w = await world({ github: { viewer: 'luke' }, agents: {} });
     const root = await newTask(w, 'Root');
