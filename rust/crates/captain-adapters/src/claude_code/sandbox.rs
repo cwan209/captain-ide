@@ -8,7 +8,7 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 
 use super::same_file;
-use crate::types::SandboxSpec;
+use crate::types::{Confine, SandboxSpec};
 
 /// Top-level entries of the Captain home an agent may never write (worktrees/ is the exception).
 const CAPTAIN_HOME_ENTRIES: [&str; 21] = [
@@ -83,6 +83,24 @@ const HOME_WRITE_DENY: [&str; 13] = [
     ".config/git",
     ".ssh",
 ];
+
+/// Of [`HOME_WRITE_DENY`], the directories.
+const HOME_WRITE_DENY_DIRS: [&str; 4] = ["Library/LaunchAgents", ".claude", ".config/git", ".ssh"];
+
+/// Sign-ins Claude's sandbox hides from commands by itself (2.1.341), but no longer once the
+/// command may write everywhere ([`Confine::Personal`]).
+const HOME_READ_DENY: [&str; 7] = [
+    ".ssh",
+    ".aws",
+    ".config/gcloud",
+    ".azure",
+    ".okta",
+    ".vault-token",
+    ".gnupg",
+];
+
+/// What `git` over ssh reads there besides the keys, which the agent socket stands in for.
+const SSH_READ_ALLOW: [&str; 3] = ["known_hosts", "config", "allowed_signers"];
 
 /// Bash network for an ordinary coding agent: GitHub and the common package registries.
 pub const DEFAULT_ALLOWED_DOMAINS: [&str; 8] = [
@@ -235,6 +253,37 @@ pub fn seatbelt_profile(s: &SandboxSpec, cwd: &str, tmp_dirs: &[String]) -> Stri
     out
 }
 
+/// [`Confine::Personal`]: the same sandbox turned round, everything open but a short list.
+fn personal_sandbox(s: &SandboxSpec, mut deny_read: Vec<String>) -> Value {
+    let deny_write: Vec<String> = CAPTAIN_HOME_ENTRIES
+        .iter()
+        .map(|e| join(&s.captain_home, &[e]))
+        .chain(HOME_WRITE_DENY.iter().map(|e| join(&s.user_home, &[e])))
+        .chain(s.claude_config_dir.iter().map(|d| join(d, &[])))
+        .collect();
+    deny_read.extend(HOME_READ_DENY.iter().map(|e| join(&s.user_home, &[e])));
+    let allow_read = SSH_READ_ALLOW.map(|f| join(&s.user_home, &[".ssh", f]));
+    json!({
+        "enabled": true,
+        "autoAllowBashIfSandboxed": true,
+        // A step that must touch one of these asks the person, as before.
+        "allowUnsandboxedCommands": true,
+        // Without it nothing written in Go (`go`, `gh`) can check a certificate on macOS.
+        "enableWeakerNetworkIsolation": true,
+        "filesystem": {
+            "denyRead": deny_read,
+            "allowRead": allow_read,
+            "allowWrite": ["/"],
+            "denyWrite": deny_write,
+        },
+        "network": {
+            "allowAllUnixSockets": true,
+            "allowLocalBinding": true,
+            "allowedDomains": ["*"],
+        },
+    })
+}
+
 /// The `sandbox` and `permissions` members of the settings file.
 #[must_use]
 pub fn build_sandbox(s: &SandboxSpec) -> Map<String, Value> {
@@ -282,13 +331,38 @@ pub fn build_sandbox(s: &SandboxSpec) -> Map<String, Value> {
         deny.push(format!("Edit(/{git}/**)"));
     }
 
+    if s.confine == Some(Confine::Personal) {
+        // The sandbox holds only Bash; Edit and Write need the same list as rules.
+        for f in HOME_WRITE_DENY {
+            let all = if HOME_WRITE_DENY_DIRS.contains(&f) {
+                "/**"
+            } else {
+                ""
+            };
+            deny.push(format!("Edit(/{}{all})", join(&s.user_home, &[f])));
+        }
+        if let Some(d) = &s.claude_config_dir {
+            deny.push(format!("Edit(/{}/**)", join(d, &[])));
+        }
+        for f in HOME_READ_DENY {
+            // Of `.ssh` only the keys: a rule also closes what it names to the sandbox, and `git`
+            // reads its other files.
+            let what = match f {
+                ".ssh" => "/id_*",
+                ".vault-token" => "",
+                _ => "/**",
+            };
+            deny.push(format!("Read(/{}{what})", join(&s.user_home, &[f])));
+        }
+    }
+
     let mut out = Map::new();
-    let sandbox = if s.off == Some(true) {
+    let sandbox = match s.confine {
         // Written out: the person's own settings may turn a sandbox on, which the worker's
         // instructions would not match.
-        json!({ "enabled": false })
-    } else {
-        json!({
+        Some(Confine::Nothing) => json!({ "enabled": false }),
+        Some(Confine::Personal) => personal_sandbox(s, deny_read),
+        None => json!({
             "enabled": true,
             // Inside the sandbox Bash needs no prompt; a retry outside it is a permission request
             // that lands in Needs you (Luke 12/16: out-of-scope work must ask).
@@ -296,11 +370,11 @@ pub fn build_sandbox(s: &SandboxSpec) -> Map<String, Value> {
             "allowUnsandboxedCommands": s.allow_escape != Some(false),
             "filesystem": { "denyRead": deny_read, "allowWrite": allow_write, "denyWrite": deny_write },
             "network": network,
-        })
+        }),
     };
     out.insert("sandbox".into(), sandbox);
     let mut permissions = json!({ "deny": deny });
-    if s.off == Some(true) {
+    if s.confine.is_some() {
         // After three blocks in a row auto mode asks in the terminal and gives up after two minutes,
         // but the hook, and the card behind it, never hear of that: an Allow given later did
         // nothing (Mac mini 12/23). With this only the hook asks, for as long as it takes.
@@ -329,7 +403,7 @@ mod tests {
             read_only_dirs: None,
             allow_local_binding: None,
             ssh_agent_socket: None,
-            off: None,
+            confine: None,
         }
     }
 

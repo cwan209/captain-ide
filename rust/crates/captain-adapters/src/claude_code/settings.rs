@@ -4,7 +4,7 @@
 use serde_json::{Map, Value, json};
 
 use super::sandbox::build_sandbox;
-use crate::types::SandboxSpec;
+use crate::types::{Confine, SandboxSpec};
 
 /// Hooks Captain listens to (§8.2). Each runs `capi hook <event>` with the payload on stdin.
 pub const HOOK_EVENTS: [&str; 10] = [
@@ -89,7 +89,7 @@ pub fn build_settings(
     // approve a retry outside it, or one that opens extra hosts, too. Luke 12/16: such a retry asks
     // him, through this hook. A run that may not leave its sandbox gets extra hosts refused.
     let mut pre = Vec::new();
-    if let Some(s) = sandbox.filter(|s| s.off != Some(true)) {
+    if let Some(s) = sandbox.filter(|s| s.confine != Some(Confine::Nothing)) {
         let locked = if s.allow_escape == Some(false) {
             " --sandbox-locked"
         } else {

@@ -2,7 +2,7 @@
 //! and Captain's own secrets still stay closed to its file tools.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use captain_adapters::{Adapter, ClaudeCode, LaunchPlan, SpawnSpec};
+use captain_adapters::{Adapter, ClaudeCode, Confine, LaunchPlan, SpawnSpec};
 use serde_json::{Value, json};
 
 fn worker_spec() -> SpawnSpec {
@@ -43,7 +43,7 @@ fn a_free_worker_has_no_sandbox_and_no_way_to_captains_secrets() {
     assert_eq!(limited["sandbox"]["enabled"], true);
     assert_eq!(bash_hooks(&limited), 1);
 
-    spec.policy.no_sandbox = Some(true);
+    spec.policy.confine = Some(Confine::Nothing);
     let plan = ClaudeCode::new().plan(&spec).unwrap();
     let free = settings(&plan);
     assert_eq!(free["sandbox"], json!({ "enabled": false }));
@@ -78,4 +78,40 @@ fn a_free_worker_has_no_sandbox_and_no_way_to_captains_secrets() {
         plan.env.get("SSH_AUTH_SOCK").map(String::as_str),
         Some("/tmp/agent.sock")
     );
+}
+
+#[test]
+fn only_personal_files_are_closed_to_a_worker_with_a_loose_sandbox() {
+    let mut spec = worker_spec();
+    spec.policy.confine = Some(Confine::Personal);
+    let s = settings(&ClaudeCode::new().plan(&spec).unwrap());
+    let sb = &s["sandbox"];
+    assert_eq!(sb["enabled"], true);
+    assert_eq!(sb["enableWeakerNetworkIsolation"], true);
+    assert_eq!(sb["filesystem"]["allowWrite"], json!(["/"]));
+    assert_eq!(sb["network"]["allowedDomains"], json!(["*"]));
+    let user = &spec.sandbox.as_ref().unwrap().user_home;
+    let user = user.trim_end_matches('/');
+    let has = |list: &Value, x: String| list.as_array().unwrap().contains(&json!(x));
+    for f in [".zshrc", ".ssh", ".claude"] {
+        assert!(
+            has(&sb["filesystem"]["denyWrite"], format!("{user}/{f}")),
+            "{f}"
+        );
+    }
+    for f in [".ssh", ".aws"] {
+        assert!(
+            has(&sb["filesystem"]["denyRead"], format!("{user}/{f}")),
+            "{f}"
+        );
+    }
+    // The sandbox does not hold the file tools: they need the same list.
+    let deny = &s["permissions"]["deny"];
+    assert!(has(deny, format!("Edit(/{user}/.zshrc)")));
+    assert!(has(deny, format!("Edit(/{user}/.ssh/**)")));
+    assert!(has(deny, format!("Read(/{user}/.ssh/id_*)")));
+    assert!(has(deny, format!("Read(/{user}/.aws/**)")));
+    assert_eq!(s["permissions"]["denyInsteadOfPrompting"], true);
+    // A step that must touch them asks the person.
+    assert_eq!(bash_hooks(&s), 1);
 }

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-use super::role_prompt::{role_prompt, task_language, without_sandbox};
+use super::role_prompt::{role_prompt, task_language, with_less_sandbox};
 use super::settings::{McpHook, Writes, build_settings};
 use crate::types::{
     AgentRole, AutoApprove, LaunchKind, LaunchPlan, PermissionMode, PlanError, Precondition,
@@ -148,10 +148,9 @@ pub fn plan(spec: &SpawnSpec) -> Result<LaunchPlan, PlanError> {
             task_language(&spec.brief),
             p.reply_language,
         );
-        let prompt = if p.no_sandbox == Some(true) {
-            without_sandbox(&prompt)
-        } else {
-            prompt
+        let prompt = match p.confine {
+            Some(c) => with_less_sandbox(&prompt, c),
+            None => prompt,
         };
         let full = match &p.append_prompt {
             Some(extra) => format!("{prompt}\n\n{extra}"),
@@ -263,7 +262,7 @@ pub fn plan(spec: &SpawnSpec) -> Result<LaunchPlan, PlanError> {
         if p.local_binding == Some(true) {
             s.allow_local_binding = Some(true);
         }
-        s.off = p.no_sandbox;
+        s.confine = p.confine;
         s
     });
 

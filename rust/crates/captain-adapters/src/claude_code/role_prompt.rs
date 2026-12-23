@@ -8,7 +8,7 @@
 use regex::Regex;
 use std::sync::LazyLock;
 
-use crate::types::{AgentRole, Place, ReplyLanguage};
+use crate::types::{AgentRole, Confine, Place, ReplyLanguage};
 
 /// Without this Claude treats inbox messages as an untrusted peer's and refuses them; it also
 /// says a relayed message never grants a permission.
@@ -127,33 +127,31 @@ pub fn role_prompt(
         .join("\n\n")
 }
 
-/// What a worker is told instead when nothing confines its Bash (`agents.workerLimits: auto`): each
-/// part of its instructions about the sandbox, and the words in its place.
-const NO_SANDBOX: [(&str, &str); 4] = [
-    (
-        "(`gh` cannot check certificates in your sandbox)",
-        "(Captain follows the PR that `capi` opens)",
-    ),
-    (
-        "Commands run without asking inside your sandbox, except a few dangerous ones (force pushes, merging PRs with `gh pr merge`, sudo…), which are refused;",
-        "Your commands run on the person’s own machine with no sandbox around them; Claude Code’s auto mode checks each one. A few are always refused: merging PRs with `gh pr merge`, pushing to the default branch, and making or switching branches;",
-    ),
-    (
-        "Commands run without asking inside your sandbox, except a few dangerous ones (sudo…), which are refused.",
-        "Your commands run on the person’s own machine with no sandbox around them; Claude Code’s auto mode checks each one.",
-    ),
-    (
-        r#"A command the sandbox stops (writing outside this directory, an unlisted host, a socket such as Docker’s) may be retried outside it only with the person’s approval. You ask by running it again with `dangerouslyDisableSandbox: true`: Captain then shows the person a card with the command, and it runs only if they allow it. Do that for every blocked command the task needs, even when the brief says to skip what is blocked or not to work around it: asking is not a workaround, and it is their decision. Do it only when the task truly needs it, one command per request and exactly the command the task calls for, never a chain or a script, with a description that says what it changes or deletes and where (“deletes the Go module cache, ~/go/pkg/mod, about 64 GB; Go downloads it again when needed”). An approval covers that one command: ask again for the next."#,
-        r#"Change or delete things outside this directory only when the task calls for it, and only what it names. When auto mode blocks a command, read its reason. If the task can be done well another way, do that; never dress the same command up so that it gets through. If the task needs exactly that command, the person decides: ask with `capi ask create "<the exact command, what it changes or deletes and where>" --route-to user --options "Yes, run it" --options "No"`, and run it again only after they said yes."#,
-    ),
-];
+/// Parts of a worker's instructions about the sandbox, for the words that take their place.
+const GH_TLS: &str = "(`gh` cannot check certificates in your sandbox)";
+const IN_SANDBOX: &str = "Commands run without asking inside your sandbox, except a few dangerous ones (force pushes, merging PRs with `gh pr merge`, sudo…), which are refused;";
+const IN_SANDBOX_PLAIN: &str = "Commands run without asking inside your sandbox, except a few dangerous ones (sudo…), which are refused.";
+const SANDBOX_STOPS: &str = r#"A command the sandbox stops (writing outside this directory, an unlisted host, a socket such as Docker’s) may be retried outside it only with the person’s approval. You ask by running it again with `dangerouslyDisableSandbox: true`: Captain then shows the person a card with the command, and it runs only if they allow it. Do that for every blocked command the task needs, even when the brief says to skip what is blocked or not to work around it: asking is not a workaround, and it is their decision. Do it only when the task truly needs it, one command per request and exactly the command the task calls for, never a chain or a script, with a description that says what it changes or deletes and where (“deletes the Go module cache, ~/go/pkg/mod, about 64 GB; Go downloads it again when needed”). An approval covers that one command: ask again for the next."#;
 
-/// A worker's instructions for a run without a sandbox.
+/// The first words about commands when little or nothing confines them.
+const AUTO_CHECKS: &str =
+    "Your commands run on the person’s own machine; Claude Code’s auto mode checks each one.";
+const ALWAYS_REFUSED: &str = "A few are always refused: merging PRs with `gh pr merge`, pushing to the default branch, and making or switching branches;";
+const AUTO_BLOCKS: &str = r#"Change or delete things outside this directory only when the task calls for it, and only what it names. When auto mode blocks a command, read its reason. If the task can be done well another way, do that; never dress the same command up so that it gets through. If the task needs exactly that command, the person decides: ask with `capi ask create "<the exact command, what it changes or deletes and where>" --route-to user --options "Yes, run it" --options "No"`, and run it again only after they said yes."#;
+const PERSONAL_STOPS: &str = r#"A command the sandbox stops (changing the person’s own settings, such as shell start files, ~/.ssh, ~/.gitconfig, ~/.claude or login items, or Captain’s files, or reading keys and cloud sign-ins) may be retried outside it only with the person’s approval. You ask by running it again with `dangerouslyDisableSandbox: true`: Captain then shows the person a card with the command, and it runs only if they allow it. Do that for every blocked command the task needs, even when the brief says to skip what is blocked or not to work around it: asking is not a workaround, and it is their decision. Do it only when the task truly needs it, one command per request and exactly the command the task calls for, never a chain or a script, with a description that says what it changes or deletes and where (“deletes the Go module cache, ~/go/pkg/mod, about 64 GB; Go downloads it again when needed”). An approval covers that one command: ask again for the next."#;
+
+/// A worker's instructions for a run with less than the full sandbox (`agents.workerLimits`).
 #[must_use]
-pub fn without_sandbox(prompt: &str) -> String {
-    NO_SANDBOX
-        .iter()
-        .fold(prompt.to_owned(), |p, (from, to)| p.replace(from, to))
+pub fn with_less_sandbox(prompt: &str, confine: Confine) -> String {
+    let stops = match confine {
+        Confine::Nothing => AUTO_BLOCKS.to_owned(),
+        Confine::Personal => format!("{AUTO_BLOCKS} {PERSONAL_STOPS}"),
+    };
+    prompt
+        .replace(GH_TLS, "(Captain follows the PR that `capi` opens)")
+        .replace(IN_SANDBOX, &format!("{AUTO_CHECKS} {ALWAYS_REFUSED}"))
+        .replace(IN_SANDBOX_PLAIN, AUTO_CHECKS)
+        .replace(SANDBOX_STOPS, &stops)
 }
 
 #[cfg(test)]
@@ -162,15 +160,22 @@ mod tests {
 
     #[test]
     fn a_worker_without_a_sandbox_is_not_told_of_one() {
-        for (from, _) in NO_SANDBOX {
-            assert!(
-                WORKER.contains(from) || PLAIN_WORKER.contains(from),
-                "{from}"
-            );
+        for from in [GH_TLS, IN_SANDBOX, SANDBOX_STOPS] {
+            assert!(WORKER.contains(from), "{from}");
+        }
+        for from in [IN_SANDBOX_PLAIN, SANDBOX_STOPS] {
+            assert!(PLAIN_WORKER.contains(from), "{from}");
         }
         for place in [None, Some(Place::Plain)] {
             let with = role_prompt(AgentRole::Worker, place, TaskLanguage::Other, None);
-            let p = without_sandbox(&with);
+            let p = with_less_sandbox(&with, Confine::Personal);
+            assert!(p.contains("dangerouslyDisableSandbox"), "{place:?}");
+            assert!(
+                p.contains("(changing the person’s own settings"),
+                "{place:?}"
+            );
+            assert!(!p.contains("an unlisted host"), "{place:?}");
+            let p = with_less_sandbox(&with, Confine::Nothing);
             assert!(with.contains("dangerouslyDisableSandbox"), "{place:?}");
             assert!(!p.contains("dangerouslyDisableSandbox"), "{place:?}");
             assert!(!p.contains("your sandbox"), "{place:?}");

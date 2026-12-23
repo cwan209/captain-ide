@@ -1,6 +1,6 @@
 //! Per-role tool rules every agent run gets (TS `domains/runs/policy.ts`).
 
-use captain_adapters::{PermissionMode, RunPolicy};
+use captain_adapters::{Confine, PermissionMode, RunPolicy};
 use captain_core::RunRole;
 
 use crate::run_control::git_writes;
@@ -189,12 +189,12 @@ pub fn with_trial_rules(policy: RunPolicy) -> RunPolicy {
     p
 }
 
-/// A worker under `agents.workerLimits: auto` (Luke 12/23: "Remove the restrictions on workers ,
-/// rely on auto mode for checking"): no sandbox, and of the refused commands only those about how
+/// A worker without Captain's limits (Luke 12/23: "Remove the restrictions on workers , rely on
+/// auto mode for checking"): `confine` is what is left of the sandbox, and of the refused commands only those about how
 /// work lands. Bash loses its blanket allow: auto mode ignores it, and where Claude cannot run in
 /// auto mode it would leave every command unchecked.
 #[must_use]
-pub fn without_worker_limits(policy: RunPolicy) -> RunPolicy {
+pub fn without_worker_limits(policy: RunPolicy, confine: Confine) -> RunPolicy {
     let mut p = policy;
     if let Some(allow) = p.allow_rules.as_mut() {
         allow.retain(|r| r != "Bash");
@@ -204,7 +204,7 @@ pub fn without_worker_limits(policy: RunPolicy) -> RunPolicy {
             !DANGEROUS_BASH.contains(&r.as_str()) || LANDING_BASH.contains(&r.as_str())
         });
     }
-    p.no_sandbox = Some(true);
+    p.confine = Some(confine);
     p
 }
 
@@ -329,8 +329,8 @@ mod tests {
         p.deny_rules
             .get_or_insert_default()
             .push("Bash(mine *)".into());
-        let p = without_worker_limits(p);
-        assert_eq!(p.no_sandbox, Some(true));
+        let p = without_worker_limits(p, Confine::Personal);
+        assert_eq!(p.confine, Some(Confine::Personal));
         assert_eq!(p.allow_rules, Some(owned(&["Read", "Grep", "Glob"])));
         let mut want = owned(LANDING_BASH);
         want.extend(owned(STAY_ON_TASK_BRANCH));
