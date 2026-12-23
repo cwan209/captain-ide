@@ -28,6 +28,7 @@ use crate::domains::verify::shell::shell_command;
 use crate::domains::workspace_config;
 use crate::run_control::{StartRunRequest, StopOptions, short_id};
 
+pub(super) mod asking;
 mod stop;
 mod views;
 
@@ -122,10 +123,7 @@ impl Trials {
         let ended =
             matches!(run.state, RunState::Idle | RunState::Errored) || run.state.is_terminal();
         if !ended {
-            // The person answered a variant's question: it works again.
-            if run.state == RunState::Working && self.set_asked(&run.id, false) {
-                self.mark(&run.id, TrialOutcome::Running);
-            }
+            self.follow_asks(run);
             return;
         }
         let phase = {
@@ -140,9 +138,7 @@ impl Trials {
                 // A headless worker that asked waits idle for the answer; the answer starts its
                 // next turn. Only its process ending (or a stop) ends the variant then.
                 if run.state == RunState::Idle && self.open_asks_of(run) > 0 {
-                    if self.set_asked(&run.id, true) {
-                        self.mark(&run.id, TrialOutcome::Asked);
-                    }
+                    self.follow_asks(run);
                     return;
                 }
                 self.work_ended(&run.id);

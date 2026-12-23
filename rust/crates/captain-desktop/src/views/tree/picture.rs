@@ -85,6 +85,8 @@ pub struct TreeView {
     /// The opened task the camera aims at; the whole tree when none.
     looking: Option<String>,
     camera: Camera,
+    /// The app's text size at the last paint, 1 when normal. The boxes hold text, so they follow it.
+    text: f32,
     /// The next frame shows a move of the pointer itself, so the camera may not lag behind it.
     direct: bool,
     hover: Option<String>,
@@ -145,6 +147,7 @@ impl TreeView {
             selected: None,
             looking: None,
             camera: Camera::default(),
+            text: 1.,
             direct: false,
             hover: None,
             picture: None,
@@ -208,9 +211,9 @@ impl TreeView {
         .detach();
     }
 
-    /// Items and places for the data, what is open and the area's width.
+    /// Items and places for the data, what is open and the width there is for boxes of this size.
     fn picture(&mut self) -> Rc<Picture> {
-        let width = self.area.get().w;
+        let width = self.area.get().w / self.text;
         if let Some(p) = &self.picture
             && (p.width - width).abs() < 0.5
         {
@@ -237,6 +240,7 @@ impl TreeView {
             at: self.looking.as_deref().and_then(|id| p.place(id)),
             area: (area.w, area.h),
             flow: p.flow,
+            text: self.text,
         }
     }
 
@@ -361,6 +365,7 @@ impl Picture {
 
 impl Render for TreeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.text = crate::ui::text_size::scale(window);
         let p = self.picture();
         let empty = p.items.is_empty();
         let picture = if empty {

@@ -22,7 +22,7 @@ pub const RUNS_PAGE: usize = 500;
 /// Characters of each brief and acceptance the list of all tasks carries: enough for the folded
 /// text on a task's page, which reads the rest ([`super::Store::load_text`]).
 const LIST_TEXT: usize = 1000;
-const TOPICS: [&str; 4] = ["task", "run", "ask", "captain"];
+const TOPICS: [&str; 6] = ["task", "run", "ask", "captain", "source", "subscription"];
 
 /// The live connection, shared so calls go out on it.
 pub type Shared = Arc<Mutex<Option<Arc<Connection>>>>;
@@ -305,6 +305,13 @@ fn refresh(conn: &Connection, data: &mut Data, dirty: Dirty) -> Result<(), Capta
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The daemon drops a client whose topics it does not know, and the app then never connects.
+    #[test]
+    fn the_daemon_knows_every_topic() {
+        let sub = json!({"t": "sub", "id": 1, "topics": TOPICS});
+        Api::get().unwrap().check_client_frame(&sub).unwrap();
+    }
 
     #[test]
     fn events_mark_what_to_refetch_and_count_bumps() {

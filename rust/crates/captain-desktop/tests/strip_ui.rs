@@ -7,12 +7,12 @@ mod support;
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
 
 use captain_desktop::app::routes::Route;
 use captain_desktop::app::strip;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{App, Task, TestAppContext};
+use support::wait;
 
 type Log = Rc<RefCell<Vec<String>>>;
 
@@ -28,14 +28,6 @@ fn hold(name: &'static str, log: &Log, cx: &mut App) {
         move |_| undone.borrow_mut().push(format!("undo {name}")),
         cx,
     );
-}
-
-fn wait(cx: &mut TestAppContext, ms: u64) {
-    // In steps: the strip's timer starts again after each of its own.
-    for _ in 0..ms / 50 {
-        cx.executor().advance_clock(Duration::from_millis(50));
-        cx.run_until_parked();
-    }
 }
 
 fn label(app: &support::TestApp, cx: &mut TestAppContext, id: &'static str) -> Option<String> {

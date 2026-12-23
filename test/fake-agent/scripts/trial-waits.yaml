@@ -1,0 +1,12 @@
+# A trial variant that asks and waits for the answer inside its turn, then does its work.
+- sh: |
+    set -e
+    ASK=$(capi ask create "Which port should the server use?" --json | grep -o 'a_[0-9a-f]\{32\}' | head -1)
+    for _ in $(seq 60); do
+      if capi wait --any "$ASK:answered" --timeout 30s --json > /dev/null 2>&1; then break; fi
+    done
+    echo "for $CAPTAIN_TASK_ID" > work.txt
+    git add -A
+    git -c user.name=fake -c user.email=fake@example.com commit -q -m "trial work"
+- sleep: 3s
+- stop: 'Committed.'

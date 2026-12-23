@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { ActorSchema, PageParamsSchema, TimestampSchema, pageOf } from '../common.ts';
 import { EventTypeSchema } from '../events.ts';
 import { TaskReportSchema } from '../entities/report.ts';
+import { TaskResultSchema } from '../entities/result.ts';
+import { FailedPrSchema, TaskPrSchema } from '../entities/source.ts';
 import { TaskDepSchema, TaskNodeSchema, TaskPatchSchema, TaskSchema } from '../entities/task.ts';
 import { SizeSchema, TaskPhaseSchema } from '../enums.ts';
 import { IdRefSchema, RunIdSchema, TaskIdSchema } from '../ids.ts';
@@ -136,6 +138,16 @@ export const taskMethods = defineMethods('task', {
         'capi task pr t_9c1d',
       ],
     },
+  }),
+
+  prs: method({
+    summary:
+      'The PRs of a task and those under it, newest first: state as of the last poll, and what Captain is doing about each. Titles are untrusted text from GitHub.',
+    params: z.object({ id: IdRefSchema }),
+    result: z.object({ items: z.array(TaskPrSchema), failed: z.array(FailedPrSchema) }),
+    mutates: false,
+    perm: READ_ANY,
+    cli: { positional: ['id'], examples: ['capi task prs t_9c1d --json'] },
   }),
 
   update: method({
@@ -310,6 +322,16 @@ export const taskMethods = defineMethods('task', {
       positional: ['id'],
       examples: ['capi task report t_9c1d', 'capi task report t_9c1d --json'],
     },
+  }),
+
+  result: method({
+    summary:
+      "What a task's agents said when they finished: the closing reply of its own agent, and a shortened one for each direct subtask.",
+    params: z.object({ id: IdRefSchema }),
+    result: TaskResultSchema,
+    mutates: false,
+    perm: READ_ANY,
+    cli: { positional: ['id'], examples: ['capi task result t_9c1d'] },
   }),
 
   archive: method({

@@ -125,6 +125,37 @@ fn restore_and_two_step_delete(cx: &mut TestAppContext) {
     assert_eq!(last.unwrap().params["id"], "t_old");
 }
 
+/// Exploratory V7: the changes of a deleted subtask ship with its parent, so the page says so.
+#[gpui_kit::test]
+fn a_delete_that_leaves_changes_behind_says_so(cx: &mut TestAppContext) {
+    let undo = "git -C /h/.captain/worktrees/t_a revert --no-edit -m 1 0a1b2c3d4e5f";
+    let app = support::open(cx, support::sample());
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(move |m, p| {
+                let mut v = daemon(m, p);
+                if m == "task.delete" {
+                    v["stillShips"] = json!({"taskId": "t_a", "title": "登录",
+                        "branch": "captain/t_a", "undo": undo});
+                }
+                Ok(v)
+            });
+        });
+    });
+    app.go(cx, Route::Archive);
+    app.window(cx, |w, cx| w.click("delete-t_old", cx));
+    app.window(cx, |_, _| ());
+    settle(cx);
+    app.window(cx, |w, cx| {
+        assert!(w.try_find("ships-undo").is_none(), "only asked so far");
+        w.click("delete-confirm", cx);
+    });
+    app.window(cx, |w, _| {
+        assert_eq!(w.find("ships-undo").label(), Some(undo));
+        assert_eq!(w.find("strip-words").label(), Some("已彻底删除「旧任务」"));
+    });
+}
+
 /// Y27: the confirm button once took the delete button's place, so a double click deleted for good.
 #[gpui_kit::test]
 fn a_double_click_on_delete_only_asks(cx: &mut TestAppContext) {
