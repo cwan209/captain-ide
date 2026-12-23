@@ -7,7 +7,7 @@ use captain_core::{Run, RunListParams, RunRole, RunState, Watch};
 use captain_protocol::CaptainError;
 use serde_json::Value;
 
-use super::unheard::{self, HANDLING, LEADING};
+use super::unheard::{self, COPY, HANDLING, LEADER_TOO, LEADING};
 use super::{Handling, Observed, Subscriptions, closed, event_ask, todo};
 use crate::domains::git::ship::outgrown::hears_later;
 use crate::run_control::{Resume, StartRunRequest, short_id};
@@ -155,13 +155,13 @@ impl Subscriptions {
             return Ok(vec![]); // wake_run already made the leader the handler
         }
         let note = match &handler {
-            None => format!("you are handling this; {}", o.detail_hint()),
+            None => format!("{LEADER_TOO} {}", o.detail_hint()),
             Some(h) => format!(
-                "FYI: run {} is handling it; act only if you need to step in",
+                "{COPY}{} is handling it; act only if you need to step in",
                 short_id(&h.id)
             ),
         };
-        self.tell(&leader.id, &format!("{}. {note}", o.line()), false);
+        self.tell(&leader.id, &format!("{}{note}", o.line()), false);
         Ok(vec![format!("wake_leader:{}", leader.id)])
     }
 

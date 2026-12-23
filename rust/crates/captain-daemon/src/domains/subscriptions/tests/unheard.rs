@@ -7,6 +7,19 @@ use captain_core::TaskIntent;
 use super::*;
 use crate::testkit::{commit_file, init_repo, set_intent, sh_git};
 
+fn ended(h: &H, id: String) {
+    let p = captain_core::domains::runs::TransitionParams {
+        id,
+        to: captain_core::RunState::Exited,
+        confidence: captain_core::Confidence::Certain,
+        signal: None,
+        exit_code: Some(Some(0)),
+    };
+    h.store
+        .command_as("system", |c, ctx| c.run_transition(ctx, &p))
+        .unwrap();
+}
+
 /// Its worker handed the task over and ended before it heard that CI failed on `sha`.
 async fn failed(h: &H, task: &Task, sha: &str) {
     let worker = live_run(&h.store, Some(&task.id), RunRole::Worker);
@@ -23,16 +36,7 @@ async fn failed(h: &H, task: &Task, sha: &str) {
     );
     settle().await;
     set_intent(&h.store, &task.id, TaskIntent::Done);
-    let p = captain_core::domains::runs::TransitionParams {
-        id: worker.id,
-        to: captain_core::RunState::Exited,
-        confidence: captain_core::Confidence::Certain,
-        signal: None,
-        exit_code: Some(Some(0)),
-    };
-    h.store
-        .command_as("system", |c, ctx| c.run_transition(ctx, &p))
-        .unwrap();
+    ended(h, worker.id);
     tokio::time::resume();
     for _ in 0..20 {
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -94,20 +98,44 @@ async fn news_of_a_pr_that_was_merged_meanwhile_is_no_card() {
     settle().await;
     set_intent(&h.store, &task.id, TaskIntent::Done);
     h.observe(&[("acme/app#12", json!({"state": "MERGED"}))], &[]);
-    let p = captain_core::domains::runs::TransitionParams {
-        id: worker.id,
-        to: captain_core::RunState::Exited,
-        confidence: captain_core::Confidence::Certain,
-        signal: None,
-        exit_code: Some(Some(0)),
-    };
-    h.store
-        .command_as("system", |c, ctx| c.run_transition(ctx, &p))
-        .unwrap();
+    ended(&h, worker.id);
     for _ in 0..20 {
         tokio::time::sleep(Duration::from_millis(50)).await;
         wait().await;
     }
     let bodies: Vec<String> = h.open_asks().into_iter().map(|a| a.body).collect();
     assert!(!bodies.iter().any(|b| b.contains("@kim")), "{bodies:?}");
+}
+
+#[tokio::test]
+async fn a_leaders_copy_of_the_news_is_no_second_card() {
+    let h = H::new().await;
+    let root = create(&h.store, json!({"title": "root", "noRepo": true}));
+    let of_root = json!({"title": "leaf", "noRepo": true, "parentId": root.id});
+    let leaf = create(&h.store, of_root);
+    let leader = live_run(&h.store, Some(&root.id), RunRole::Leader);
+    let worker = live_run(&h.store, Some(&leaf.id), RunRole::Worker);
+    h.watch(json!({"taskId": leaf.id, "match": {"kind": {"eq": "pr.commented"}}, "actions": [{"do": "wake_run"}, {"do": "wake_leader"}]}));
+    let words = "new review by @kim";
+    h.observe(
+        &[("acme/app#12", json!({"state": "OPEN"}))],
+        &[(
+            "acme/app#12",
+            change("pr.commented", "review@5", words, json!({})),
+        )],
+    );
+    settle().await;
+    for t in [&leaf, &root] {
+        set_intent(&h.store, &t.id, TaskIntent::Done);
+    }
+    ended(&h, worker.id);
+    ended(&h, leader.id);
+    for _ in 0..20 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        wait().await;
+    }
+    let bodies = h.open_asks().into_iter().map(|a| a.body);
+    let about: Vec<String> = bodies.filter(|b| b.contains(words)).collect();
+    assert_eq!(about.len(), 1, "{about:?}");
+    assert!(!about[0].contains("FYI"), "{about:?}");
 }

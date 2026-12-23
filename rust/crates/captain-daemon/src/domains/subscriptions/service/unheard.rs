@@ -14,14 +14,22 @@ use crate::domains::workspace_config::PullRequestMode;
 pub(super) const HANDLING: &str = ". You are handling this;";
 /// The same to a leader, before the task's id.
 pub(super) const LEADING: &str = ". No run on task ";
+pub(super) const LEADER_TOO: &str = ". you are handling this;";
+/// A leader's copy of what another agent handles.
+pub(super) const COPY: &str = ". FYI: run ";
 /// How GitHub's source words it (`github_pr`), before the short commit.
 const CI_FAILED: &str = ": CI failed on ";
 
 impl Subscriptions {
-    /// `lines` without news of a PR that was merged or closed since, and without failed CI of a
-    /// commit that handed-over work has left behind: CI of the newer one is news of its own.
+    /// `lines` without copies (who handles it has news of its own), without news of a PR that was
+    /// merged or closed since, and without failed CI of a commit that handed-over work has left
+    /// behind: CI of the newer one is news of its own.
     pub(super) async fn still_true(&self, task: Option<&Task>, lines: &[String]) -> Vec<String> {
-        let lines: Vec<String> = lines.iter().filter(|l| !self.ended(l)).cloned().collect();
+        let lines: Vec<String> = lines
+            .iter()
+            .filter(|l| !l.contains(COPY) && !self.ended(l))
+            .cloned()
+            .collect();
         let handed_over = task.filter(|t| {
             matches!(t.intent, TaskIntent::Verify | TaskIntent::Done)
                 // Else nobody pushes the newer commit.
@@ -69,7 +77,7 @@ pub(super) fn card(task: Option<&Task>, lines: &[String]) -> String {
     let news: Vec<&str> = lines
         .iter()
         .map(|l| {
-            [HANDLING, LEADING]
+            [HANDLING, LEADING, LEADER_TOO]
                 .iter()
                 .find_map(|orders| l.split_once(orders))
                 .map_or(l.as_str(), |(news, _)| news)
@@ -93,10 +101,11 @@ mod tests {
             format!(
                 "PR a/b#1: conflicts https://x{LEADING}t_1 is live, so you are handling this; look"
             ),
+            format!("PR a/b#1: new review by @kim https://x{LEADER_TOO} look"),
         ];
         assert_eq!(
             card(None, &lines),
-            "PR a/b#1: CI failed on abc1234 https://x\nPR a/b#1: conflicts https://x\nThe agent ended before it heard this, and nobody is on it."
+            "PR a/b#1: CI failed on abc1234 https://x\nPR a/b#1: conflicts https://x\nPR a/b#1: new review by @kim https://x\nThe agent ended before it heard this, and nobody is on it."
         );
     }
 }
