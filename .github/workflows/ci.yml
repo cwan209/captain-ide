@@ -14,7 +14,7 @@ on:
   workflow_call:
     inputs:
       retest:
-        description: A PR's head commit; only `rust` runs, on that commit merged into main (retest.yml)
+        description: PRs' head commits; only `rust` runs, on all of them merged into main (retest.yml)
         required: false
         type: string
 
@@ -322,12 +322,17 @@ jobs:
           RETEST: ${{ inputs.retest }}
         working-directory: .
         run: |
-          git fetch -q origin "$RETEST" main
-          git checkout -q --detach origin/main
-          git -c user.name=retest -c user.email=retest@localhost merge --no-ff --no-edit "$RETEST"
-          git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed-files"
-          echo "list=$RUNNER_TEMP/changed-files" >> "$GITHUB_OUTPUT"
+          git config user.name retest && git config user.email retest@localhost
+          git fetch -q origin main && git checkout -q --detach origin/main
+          for head in $RETEST; do
+            git fetch -q origin "$head"
+            # merge.ts leaves it out too: GitHub reports the conflict once the ones before it landed.
+            git merge -q --no-ff --no-edit "$head" || { git merge --abort; echo "::warning::$head conflicts, left out"; }
+          done
+          [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ] || exit 1
+          git diff --name-only origin/main HEAD > "$RUNNER_TEMP/changed-files"
           echo "main $(git rev-parse origin/main) + $RETEST" >> "$GITHUB_STEP_SUMMARY"
+          echo "list=$RUNNER_TEMP/changed-files" >> "$GITHUB_OUTPUT"
       # rustup reads rust/rust-toolchain.toml and installs the pinned toolchain on first use.
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
