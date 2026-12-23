@@ -118,6 +118,37 @@ fn tree_leaving_the_store_goes_home(cx: &mut TestAppContext) {
     });
 }
 
+/// The plan stayed the old tree's, where an edit went wrong, and the page left for home with it.
+#[gpui_kit::test]
+fn a_subtask_moved_to_another_tree_takes_its_page_along(cx: &mut TestAppContext) {
+    let mut data = support::sample();
+    data.nodes
+        .push(support::node("t_other", None, "另一棵树", "running"));
+    let app = support::open(cx, data.clone());
+    let plan = Route::Task {
+        id: "t_b".into(),
+        tab: TaskTab::Plan,
+    };
+    app.go(cx, plan.clone());
+    let reads = |app: &support::TestApp, cx: &mut TestAppContext| {
+        let calls = app.calls(cx);
+        let last = calls.iter().rev().find(|c| c.method == "plan.get");
+        last.map(|c| c.params["id"].clone())
+    };
+    assert_eq!(reads(&app, cx), Some("t_root".into()));
+
+    let moved = data.nodes.iter_mut().find(|n| n.id == "t_b").unwrap();
+    moved.parent_id = Some("t_other".into());
+    app.set_data(cx, data.clone());
+    assert_eq!(reads(&app, cx), Some("t_other".into()));
+
+    // The old tree goes: nothing of the page's is in it.
+    data.nodes
+        .retain(|n| matches!(n.id.as_str(), "t_other" | "t_b"));
+    app.set_data(cx, data);
+    assert_eq!(app.route(cx), plan);
+}
+
 /// It stayed as an empty page called "task" that said to start it.
 #[gpui_kit::test]
 fn a_subtask_that_goes_leaves_its_tree(cx: &mut TestAppContext) {

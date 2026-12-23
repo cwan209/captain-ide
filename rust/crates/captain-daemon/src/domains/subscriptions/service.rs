@@ -26,6 +26,7 @@ use crate::store::Store;
 mod escalate;
 mod restart;
 mod retire;
+mod unheard;
 mod wake;
 pub use restart::{Fired, Unrouted};
 

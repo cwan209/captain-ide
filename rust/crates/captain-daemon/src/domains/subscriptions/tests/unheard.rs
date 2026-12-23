@@ -1,0 +1,73 @@
+//! News that reached no agent.
+
+use std::path::Path;
+
+use captain_core::TaskIntent;
+
+use super::*;
+use crate::testkit::{commit_file, init_repo, set_intent, sh_git};
+
+/// Its worker handed the task over and ended before it heard that CI failed on `sha`.
+async fn failed(h: &H, task: &Task, sha: &str) {
+    let worker = live_run(&h.store, Some(&task.id), RunRole::Worker);
+    let head = format!("captain/{}", task.id);
+    let summary = format!("CI failed on {sha}");
+    let key = format!("ci_failed@{sha}");
+    let said = change("pr.ci_failed", &key, &summary, json!({"headRef": head}));
+    h.observe(
+        &[("acme/app#12", json!({"state": "OPEN", "comments": []}))],
+        &[("acme/app#12", said)],
+    );
+    // Its worker is told a moment later, all news at once.
+    settle().await;
+    set_intent(&h.store, &task.id, TaskIntent::Done);
+    let p = captain_core::domains::runs::TransitionParams {
+        id: worker.id,
+        to: captain_core::RunState::Exited,
+        confidence: captain_core::Confidence::Certain,
+        signal: None,
+        exit_code: Some(Some(0)),
+    };
+    h.store
+        .command_as("system", |c, ctx| c.run_transition(ctx, &p))
+        .unwrap();
+    for _ in 0..20 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        wait().await;
+    }
+}
+
+/// What the person sees of it, without what shipping asks about the finished task.
+fn cards(h: &H) -> Vec<String> {
+    let all = h.open_asks().into_iter().map(|a| a.body);
+    all.filter(|b| b.contains("CI failed")).collect()
+}
+
+#[tokio::test]
+async fn the_person_reads_news_and_no_orders_and_nothing_about_an_older_commit() {
+    let h = H::new().await;
+    let ws = h.dir.path().join("ws");
+    init_repo(&ws);
+    let task = create(
+        &h.store,
+        json!({"title": "Login", "repo": ws.to_str().unwrap()}),
+    );
+    let w = h.worktrees.ensure(&task.id).await.unwrap();
+    let dir = Path::new(&w.path);
+    commit_file(dir, "a.txt", "one\n");
+    let old = sh_git(dir, &["rev-parse", "--short=7", "HEAD"]);
+    commit_file(dir, "a.txt", "two\n");
+    let new = sh_git(dir, &["rev-parse", "--short=7", "HEAD"]);
+
+    failed(&h, &task, &old).await;
+    assert_eq!(cards(&h), Vec::<String>::new());
+
+    set_intent(&h.store, &task.id, TaskIntent::Todo);
+    failed(&h, &task, &new).await;
+    assert_eq!(
+        cards(&h),
+        [format!(
+            "PR acme/app#12: CI failed on {new} {URL}\nThe agent of \"Login\" ended before it heard this, and nobody is on it."
+        )]
+    );
+}

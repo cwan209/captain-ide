@@ -105,6 +105,25 @@ fn reopen_above(tx: &mut Tx<'_>, ids: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// Whether a draft is done that a worker worked on. A draft holds nothing above it open, so one that
+/// the person started by hand can end under a task that is done already. Its work was merged into
+/// that task's branch and stayed there: no check, no push, and a PR without it (exploratory C24,
+/// 12/23). One ticked off without a worker has no work to bring.
+fn finished_draft(conn: &Connection, before: &Task, after: &Task) -> Result<bool> {
+    if after.phase != TaskPhase::Draft
+        || after.intent != TaskIntent::Done
+        || before.intent == TaskIntent::Done
+    {
+        return Ok(false);
+    }
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM runs WHERE task_id = ?1 AND role = 'worker')",
+        [&after.id],
+        |r| r.get(0),
+    )
+    .or_internal()
+}
+
 /// Sibling order is a REAL so an insert touches one row. Halving can run out of precision after
 /// ~50 inserts at the same spot; renumbering would rewrite siblings, so it waits until that
 /// happens.
@@ -341,6 +360,10 @@ impl Core {
                 updated_at: tx.now().to_owned(),
                 ..merged
             };
+            // Above it first: a subtask done after that is what the scheduler checks the tree for.
+            if finished_draft(tx.conn, &before, &after)? {
+                reopen_ancestors(tx, &after)?;
+            }
             write_change(tx, "task.updated", &before, &after)?;
             if is_open(after.intent) && !is_open(before.intent) {
                 reopen_ancestors(tx, &after)?;
