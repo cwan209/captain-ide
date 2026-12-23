@@ -75,26 +75,43 @@ impl Default for TrialsConfig {
     }
 }
 
-/// `trials` in `home/config.json`, read at each use; missing or invalid means the §21.3 defaults
-/// (an invalid section is logged, not fatal: a typo must not stop the daemon).
+/// `trials` in `home/config.json`, read at each use; missing means the §21.3 defaults.
+fn read(home: &Path) -> Result<TrialsConfig, String> {
+    let raw = match std::fs::read_to_string(home.join("config.json")) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(TrialsConfig::default()),
+        Err(e) => return Err(format!("config.json cannot be read: {e}")),
+    };
+    let obj = match serde_json::from_str::<Value>(&raw) {
+        Ok(Value::Object(o)) => o,
+        Ok(_) => return Err("config.json: not a JSON object".to_owned()),
+        Err(e) => return Err(format!("config.json is not JSON: {e}")),
+    };
+    obj.get("trials").map_or_else(
+        || Ok(TrialsConfig::default()),
+        |section| {
+            serde_json::from_value(section.clone())
+                .map_err(|e| format!("config.json: \"trials\" is wrong, {e}"))
+        },
+    )
+}
+
+/// To show; a section that cannot be read shows as the defaults (a typo must not stop the daemon).
 #[must_use]
 pub fn load(home: &Path) -> TrialsConfig {
-    let Ok(raw) = std::fs::read_to_string(home.join("config.json")) else {
-        return TrialsConfig::default();
-    };
-    let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(&raw) else {
-        return TrialsConfig::default();
-    };
-    let Some(section) = obj.get("trials") else {
-        return TrialsConfig::default();
-    };
-    match serde_json::from_value::<TrialsConfig>(section.clone()) {
-        Ok(c) => c,
-        Err(e) => {
-            tracing::warn!(error = %e, "config.json: ignoring \"trials\"");
-            TrialsConfig::default()
-        }
-    }
+    read(home).unwrap_or_else(|e| {
+        tracing::warn!(error = e, "showing the default trial settings");
+        TrialsConfig::default()
+    })
+}
+
+/// To spend money by. The default daily cap is higher than one a person sets to save money, so a
+/// file that cannot be read starts no trial instead of falling back to it.
+pub fn load_to_spend(home: &Path) -> Result<TrialsConfig, CaptainError> {
+    read(home).map_err(|e| {
+        validation(format!("your settings can't be used: {e}"))
+            .with_hint("correct the file in Captain's folder, then start it again")
+    })
 }
 
 /// One variant: a model and an optional effort.
@@ -531,5 +548,6 @@ mod tests {
         assert_eq!(c.presets.keys().collect::<Vec<_>>(), ["solo"]);
         std::fs::write(d.path().join("config.json"), r#"{"trials": {"daily": 1}}"#).unwrap();
         assert_eq!(load(d.path()), TrialsConfig::default());
+        assert!(load_to_spend(d.path()).is_err());
     }
 }
