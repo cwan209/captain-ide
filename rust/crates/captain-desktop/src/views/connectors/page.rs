@@ -54,8 +54,8 @@ pub struct Page {
     pub tools_open: Option<String>,
     /// The name and address just added, until the form has let go of them.
     pub added: Option<(String, String)>,
-    /// The call in flight, to read its answer.
-    sent: Option<Act>,
+    /// What is wrong with the add form. Shown under it: above, it pushed the form down.
+    pub add_error: Option<String>,
 }
 
 impl Page {
@@ -98,22 +98,55 @@ impl Page {
         })
     }
 
-    /// What the add form asks for, or a notice saying what is missing.
+    /// What the add form asks for, or what is wrong with it.
     pub fn add(&mut self, name: String, url: String) -> Option<Act> {
-        let missing = match (name.trim().is_empty(), url.trim().is_empty()) {
-            (false, false) => return Some(Act::Add { name, url }),
-            (true, true) => t!("名字和地址还没填", "Enter a name and an address first"),
-            (true, false) => t!("名字还没填", "Enter a name first"),
-            (false, true) => t!("地址还没填", "Enter an address first"),
+        self.add_error = self.wrong(name.trim(), url.trim());
+        self.add_error.is_none().then_some(Act::Add { name, url })
+    }
+
+    /// The daemon's own rules, said before it has to refuse.
+    fn wrong(&self, name: &str, url: &str) -> Option<String> {
+        let fits = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+        let why = match (name.is_empty(), url.is_empty()) {
+            (true, true) => t!("名字和地址还没填", "Enter a name and an address first").into(),
+            (true, false) => t!("名字还没填", "Enter a name first").into(),
+            (false, true) => t!("地址还没填", "Enter an address first").into(),
+            _ if name.len() > 32
+                || !name.starts_with(|c: char| c.is_ascii_lowercase())
+                || !name.chars().all(fits) =>
+            {
+                t!(
+                    "名字只能用小写字母、数字和 -，字母开头，最多 32 个，比如 jira-cloud",
+                    "A name takes lowercase letters, digits and -, starts with a letter and has at most 32, e.g. jira-cloud"
+                )
+                .into()
+            }
+            _ if self.items.iter().any(|c| c.name == name) => tf!(
+                "已经有叫 {name} 的连接器了，换个名字",
+                "There is a connector named {name} already; choose another name"
+            ),
+            _ if !url.starts_with("https://") => t!(
+                "地址要以 https:// 开头",
+                "The address has to start with https://"
+            )
+            .into(),
+            _ => return None,
         };
-        self.notice = Some((missing.to_owned(), true));
-        None
+        Some(why)
     }
 
     /// The call an action needs.
-    pub fn act(&mut self, act: Act) -> Call {
-        let call = match &act {
-            Act::Login(name) => Call::new("connector.login", json!({"name": name})),
+    pub fn act(&mut self, act: &Act) -> Call {
+        match act {
+            Act::Login(name) => {
+                // Finding out where to sign in takes seconds the first time.
+                let said = tf!(
+                    "正在打开 {name} 的登录页…",
+                    "Opening the sign-in page of {name}…"
+                );
+                self.notice = Some((said, false));
+                Call::new("connector.login", json!({"name": name}))
+            }
             Act::Complete(url) => Call::new("connector.complete", json!({"url": url.trim()})),
             Act::SetTools(name, text) => Call::new(
                 "connector.set",
@@ -138,17 +171,23 @@ impl Page {
                 json!({"name": name.trim(), "url": url.trim()}),
             ),
             Act::Remove(name) => Call::new("connector.remove", json!({"name": name})).confirmed(),
-        };
-        self.sent = Some(act);
-        call
+        }
     }
 
-    /// The answer to the last call. Returns the address to open in the browser on this Mac,
+    /// The answer to `act`'s call; others may be under way. Returns the address to open in the browser on this Mac,
     /// after a sign-in starts. The page reads the list again afterwards either way.
-    pub fn answer(&mut self, result: Result<Value, CaptainError>, now: Instant) -> Option<String> {
-        let act = self.sent.take()?;
+    pub fn answer(
+        &mut self,
+        act: Act,
+        result: Result<Value, CaptainError>,
+        now: Instant,
+    ) -> Option<String> {
         let r = match result {
             Ok(r) => r,
+            Err(e) if matches!(act, Act::Add { .. }) => {
+                self.add_error = Some(fail(&act, &e));
+                return None;
+            }
             Err(e) => {
                 self.notice = Some((fail(&act, &e), true));
                 return None;

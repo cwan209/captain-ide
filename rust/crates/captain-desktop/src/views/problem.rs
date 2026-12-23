@@ -31,6 +31,12 @@ pub fn known(e: &CaptainError) -> Option<String> {
             "the Captain daemon crashed repeatedly and is in safe mode, so it starts nothing new until it is restarted"
         )));
     }
+    if m.contains("daemon web port") {
+        return Some(own(t!(
+            "登录要用 Captain 后台的网页端口，它没开，可能被别的程序占了；重启后台再试",
+            "signing in needs the Captain daemon's web port, which is not open, perhaps because another program has it; restart the daemon and try again"
+        )));
+    }
     match e.code() {
         ErrorCode::DaemonUnavailable => {
             return Some(own(t!(

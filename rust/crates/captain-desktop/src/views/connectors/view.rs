@@ -16,7 +16,7 @@ use gpui_kit::{
 use serde_json::json;
 
 use super::{Act, Conn, Page, ROLES, Status, parse_list};
-use crate::app::nav;
+use crate::app::nav::{self, Moved};
 use crate::app::routes::Route;
 use crate::ui::kept;
 use crate::ui::menu::{Menu, MenuExt as _};
@@ -52,8 +52,9 @@ pub struct ConnectorsPage {
     loaded: Instant,
     /// Reads the list again while a sign-in is pending; dropped with the page.
     _ticker: Task<()>,
-    /// Reads the list again after a reconnect.
-    _back: Subscription,
+    /// Read the list again after a reconnect, and when the page is shown again: it lives on out of
+    /// sight, and a role clicked on an old list did the opposite of what it said (12/23).
+    _fresh: [Subscription; 2],
     /// Keep what is typed while the page is built again.
     _kept: [Subscription; 3],
 }
@@ -83,6 +84,11 @@ impl ConnectorsPage {
             let now = store.read(cx).data().connects;
             if std::mem::replace(&mut connects, now) != now {
                 p.page.notice.take_if(|(text, _)| was_offline(text));
+                Self::reload(cx);
+            }
+        });
+        let shown = cx.subscribe(&nav::navigator(cx), |_, _, Moved(route), cx| {
+            if matches!(route, Route::Connectors) {
                 Self::reload(cx);
             }
         });
@@ -121,7 +127,7 @@ impl ConnectorsPage {
             tools_for: None,
             loaded: Instant::now(),
             _ticker: ticker,
-            _back: back,
+            _fresh: [back, shown],
             _kept: kept,
         };
         Self::reload(cx);
@@ -152,8 +158,7 @@ impl ConnectorsPage {
 
     /// Runs an action: its call, then the answer, then a fresh list.
     pub fn act(&mut self, act: Act, cx: &mut Context<Self>) {
-        let done = act.clone();
-        let call: Call = self.page.act(act);
+        let call: Call = self.page.act(&act);
         let opts = CallOptions {
             confirmed: call.confirmed,
             ..CallOptions::default()
@@ -163,10 +168,10 @@ impl ConnectorsPage {
         cx.spawn(async move |this, cx| {
             let r = task.await;
             let _ = this.update(cx, |p, cx| {
-                if let (Act::SetTools(name, _), Ok(_)) = (&done, &r) {
+                if let (Act::SetTools(name, _), Ok(_)) = (&act, &r) {
                     kept::forget(&tools_kept(name), cx);
                 }
-                if let Some(url) = p.page.answer(r, Instant::now()) {
+                if let Some(url) = p.page.answer(act, r, Instant::now()) {
                     cx.open_url(&url);
                 }
                 Self::reload(cx);
@@ -536,5 +541,14 @@ impl Render for ConnectorsPage {
             .child(self.detail(cx))
             .child(div().text_sm().text_color(Tone::Muted.hsla(cx)).child(t!("添加连接器", "Add connector")))
             .child(self.add_form(cx))
+            .children(self.page.add_error.clone().map(|why| {
+                div()
+                    .id("add-error")
+                    .test_support()
+                    .aria_label(SharedString::from(why.clone()))
+                    .text_sm()
+                    .text_color(Tone::NeedsYou.hsla(cx))
+                    .child(why)
+            }))
     }
 }
