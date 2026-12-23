@@ -51,7 +51,7 @@ impl Integration {
             return Ok(Above::Nothing);
         };
         let repo = Path::new(&rec.repo);
-        if delivered(&self.worktrees, repo, &p.branch).await {
+        if delivered(&self.worktrees, repo, &p.branch).await? {
             return Ok(Above::Settled);
         }
         let from = format!("refs/heads/{}", p.branch);
@@ -67,7 +67,7 @@ impl Integration {
             if let Err(conflicts) = tried {
                 // Finished: taking the change in would open another PR for it, with this one's work
                 // inside.
-                if delivered(&self.worktrees, repo, &branch).await {
+                if delivered(&self.worktrees, repo, &branch).await? {
                     settled = true;
                     continue;
                 }
@@ -103,7 +103,7 @@ impl Integration {
             let into = branch_of(&below.id);
             let theirs = format!("refs/heads/{into}");
             if self.worktrees.is_ancestor(repo, &theirs, &from).await
-                || delivered(&self.worktrees, repo, &into).await
+                || delivered(&self.worktrees, repo, &into).await?
             {
                 continue;
             }
@@ -148,7 +148,7 @@ impl Integration {
         let full = format!("refs/heads/{branch}");
         let from = format!("refs/heads/{}", p.branch);
         if self.worktrees.is_ancestor(repo, &from, &full).await
-            || delivered(&self.worktrees, repo, &branch).await
+            || delivered(&self.worktrees, repo, &branch).await?
         {
             return Ok(None);
         }

@@ -11,7 +11,52 @@ const ROOM: &str = " There is room again (";
 const LIMIT: &str = "The usage limit is reached";
 const SAYS: &str = "\nThe agent says: ";
 
+const NO_BACKUP: &str = "Captain can no longer back up its database: ";
+const NEWEST: &str = "The newest good backup is from ";
+const COPY: &str = "3. copy \"";
+const COPY_TO: &str = "\" to \"";
+const COPY_END: &str = "\"; 4. ";
+
+/// `2026-12-22T03:00:00.000Z` for a person.
+fn at(iso: &str) -> String {
+    format!("{} UTC", iso.get(..16).unwrap_or(iso).replace('T', " "))
+}
+
+fn no_backup(rest: &str) -> Option<Said> {
+    let title = t!("备份不了数据库", "No database backup");
+    let newest = between(rest, NEWEST, "Z").map(at);
+    let steps = rest.split_once(COPY).and_then(|(_, c)| {
+        let (from, c) = c.split_once(COPY_TO)?;
+        Some((from, c.split_once(COPY_END)?.0))
+    });
+    let text = if let (Some(newest), Some((from, db))) = (&newest, steps) {
+        tf!(
+            "Captain 的数据库文件坏了一部分，没法再备份了。最后一份好的备份是 {newest} 的，之后的进展不在里面。\n想回到那份备份：\n1. 退出 Captain，并停掉它的后台\n2. 把 {db} 和同名的 -wal、-shm 文件一起移到一个新文件夹，不要删\n3. 把 {from} 复制成 {db}，再打开 Captain",
+            "Captain's database file is damaged in part, so it can no longer be backed up. The last good backup is from {newest}; what came after is not in it.\nTo go back to that backup:\n1. Quit Captain and stop its background service\n2. Move {db} and the -wal and -shm files of the same name together into a new folder; delete none\n3. Copy {from} to {db}, then open Captain"
+        )
+    } else {
+        let why = rest.split_once(". The").map_or(rest, |(w, _)| w);
+        let last = newest.map_or_else(
+            || t!("还没有任何备份。", "There is no backup yet.").to_owned(),
+            |n| {
+                tf!(
+                    "最后一份好的备份是 {n} 的。",
+                    "The last good backup is from {n}."
+                )
+            },
+        );
+        tf!(
+            "Captain 每天备份一次数据库，现在一直失败：{why}。{last}",
+            "Captain backs up its database every day, and that keeps failing: {why}. {last}"
+        )
+    };
+    some(title, text, Next::Read)
+}
+
 pub(super) fn machine(b: &str) -> Option<Said> {
+    if let Some(rest) = b.strip_prefix(NO_BACKUP) {
+        return no_backup(rest);
+    }
     if let Some(rest) = b.strip_prefix(DISK_LOW) {
         let free = between(rest, "(", FREE)?;
         let needed = between(rest, UNTIL, " MB")?;
@@ -80,6 +125,20 @@ mod tests {
                 "resets 3pm",
                 Next::GoOn,
             ),
+            (
+                card(
+                    "Captain can no longer back up its database: the database is damaged. The newest good backup is from 2026-12-22T03:00:00.000Z. To restore the newest one (everything after 2026-12-22T03:00:00.000Z is lost): 1. quit the Captain app (it would start the daemon again), then capi daemon stop; 2. move \"/h/captain.db\", \"/h/captain.db-wal\" and \"/h/captain.db-shm\" (those that exist) together into a new folder, leaving and deleting none of them; 3. copy \"/h/backups/captain-1.db\" to \"/h/captain.db\"; 4. capi daemon start",
+                ),
+                "/h/backups/captain-1.db",
+                Next::Read,
+            ),
+            (
+                card(
+                    "Captain can no longer back up its database: permission denied. The newest good backup is from 2026-12-22T03:00:00.000Z.",
+                ),
+                "2026-12-22 03:00 UTC",
+                Next::Read,
+            ),
         ]);
     }
 
@@ -87,6 +146,7 @@ mod tests {
     fn the_daemon_still_writes_the_markers() {
         daemon_writes(&[
             ("disk.rs", &[DISK_LOW, FREE, UNTIL, DISK_WAS_FULL, ROOM]),
+            ("backup.rs", &[NO_BACKUP, NEWEST]),
             ("runs/service/limit.rs", &[LIMIT, "\\nThe agent says: "]),
         ]);
     }

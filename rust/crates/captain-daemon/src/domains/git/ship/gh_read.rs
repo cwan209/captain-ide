@@ -1,0 +1,37 @@
+//! Asking GitHub about PRs. "gh did not get an answer" is not "there is no such PR": taken for it,
+//! one 502 opened a second PR for work that was merged, and a stacked PR against the merged branch
+//! below it, where its work reaches nobody (exploratory MR47, 12/23).
+
+use std::time::Duration;
+
+use captain_protocol::{CaptainError, ErrorCode};
+
+use super::offline::is_offline;
+use crate::domains::git::cmd::{GhOptions, run_gh};
+
+/// How long to wait before each new try.
+const PAUSES: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(4)];
+
+/// What `gh` answered, `None` when it cannot answer for this repository at all (an origin on this
+/// disk, no login): there Captain goes on without PRs, as opening one says why.
+pub(super) async fn ask(args: &[&str], gh: &GhOptions<'_>) -> Result<Option<String>, CaptainError> {
+    let mut pauses = PAUSES.iter();
+    loop {
+        let out = Box::pin(run_gh(args, gh)).await;
+        if out.code == 0 {
+            return Ok(Some(out.stdout));
+        }
+        let why = out.stderr.trim();
+        if !out.timed_out && !is_offline(why) {
+            return Ok(None);
+        }
+        let Some(pause) = pauses.next() else {
+            return Err(CaptainError::new(
+                ErrorCode::Internal,
+                format!("GitHub did not say which PRs there are: {why}"),
+            ));
+        };
+        tracing::warn!(why, "gh got no answer; asking again");
+        tokio::time::sleep(*pause).await;
+    }
+}

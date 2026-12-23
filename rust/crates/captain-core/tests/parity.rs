@@ -147,7 +147,7 @@ fn query(c: &Core, op: &str, a: &Value) -> Value {
         "tasks.tree" => q(c.task_tree(&p(a0))),
         "tasks.history" => q(c.task_history(&p(a0))),
         "tasks.brief" => q(c.task_brief(s(&a0["id"]))),
-        "tasks.nodes" => q(c.task_nodes()),
+        "tasks.nodes" => q(c.task_nodes().map(|n| (*n).clone())),
         "tasks.depth" => q(c.task_depth(s(a0))),
         "runs.get" => q(c.run_get(s(&a0["id"]))),
         "runs.list" => q(c.run_list(&p(a0))),

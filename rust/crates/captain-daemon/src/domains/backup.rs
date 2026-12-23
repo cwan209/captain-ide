@@ -5,10 +5,15 @@
 //! (§5.1), whether or not backups are on.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use captain_core::{BackupInfo, BackupKind, list_backups};
+use captain_core::domains::asks::DismissParams;
+use captain_core::{
+    Ask, AskKind, AskListParams, AskState, BackupInfo, BackupKind, CreateAskParams, list_backups,
+    restore_newest,
+};
 use captain_protocol::{CaptainError, ErrorCode};
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +28,11 @@ const CHECK_EVERY: Duration = Duration::from_secs(3600);
 
 /// How long a retried request still gets its first answer (§5.1).
 const IDEMPOTENCY_KEEP_MS: i64 = 7 * 24 * 3600 * 1000;
+
+/// How the card starts; the desktop app reads it.
+const NO_BACKUP: &str = "Captain can no longer back up its database: ";
+/// In the error of a copy that `SQLite` finds faults in.
+const FAILED_CHECK: &str = "integrity_check";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BackupOptions {
@@ -90,6 +100,7 @@ pub struct Backups {
     /// backup gets that one instead of taking a second copy in the same second.
     last: Mutex<(u64, Option<Taken>)>,
     timers: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    told: AtomicBool,
 }
 
 impl std::fmt::Debug for Backups {
@@ -113,6 +124,7 @@ impl Backups {
             running: tokio::sync::Mutex::new(()),
             last: Mutex::new((0, None)),
             timers: Mutex::new(Vec::new()),
+            told: AtomicBool::new(false),
         })
     }
 
@@ -192,9 +204,79 @@ impl Backups {
         if !self.opts.enabled || self.running.try_lock().is_err() || !self.due() {
             return;
         }
-        if let Err(e) = self.run().await {
-            tracing::error!(error = %e, "db backup failed");
+        let told = match self.run().await {
+            Ok(_) => self.close_cards(),
+            Err(e) => {
+                tracing::error!(error = %e, "db backup failed");
+                self.tell(&e)
+            }
+        };
+        if let Err(e) = told {
+            tracing::error!(error = %e, "the card about the database backup failed");
         }
+    }
+
+    fn cards(&self) -> Result<Vec<Ask>, CaptainError> {
+        let mut open = self.store.query(|c| {
+            c.ask_all(&AskListParams {
+                state: Some(AskState::Open),
+                route_to: Some("user".into()),
+                ..AskListParams::default()
+            })
+        })?;
+        open.retain(|a| a.author == "system" && a.body.starts_with(NO_BACKUP));
+        Ok(open)
+    }
+
+    fn close_cards(&self) -> Result<(), CaptainError> {
+        for a in self.cards()? {
+            let p = DismissParams {
+                id: a.id,
+                reason: Some("the database is backed up again".into()),
+            };
+            self.store
+                .command_as("system", |c, ctx| c.ask_dismiss(ctx, &p))?;
+        }
+        Ok(())
+    }
+
+    /// One card a daemon's life: a database damaged in part still opens, and then no backup is made
+    /// any more. That stood only in the log (exploratory I66, 12/23). Another failure, a full disk
+    /// say, may be over by the next try, so it is told once a backup is a day late.
+    fn tell(&self, e: &CaptainError) -> Result<(), CaptainError> {
+        let newest = list_backups(&self.dir).into_iter().next();
+        let damaged = e.body.message.contains(FAILED_CHECK);
+        let late = newest
+            .as_ref()
+            .and_then(|b| ms_from_iso(&b.at))
+            .is_some_and(|at| self.rt.clock.now_ms() - at >= 2 * self.opts.interval_ms);
+        if !(damaged || late) || self.told.load(Ordering::Relaxed) || !self.cards()?.is_empty() {
+            return Ok(());
+        }
+        let why = if damaged {
+            "the database is damaged"
+        } else {
+            e.body.message.lines().next().unwrap_or_default()
+        };
+        let then = match &newest {
+            None => "There is no backup.".to_owned(),
+            Some(b) if damaged => format!(
+                "The newest good backup is from {}. To {}",
+                b.at,
+                restore_newest(&self.rt.config.db_path, b)
+            ),
+            Some(b) => format!("The newest good backup is from {}.", b.at),
+        };
+        let p = CreateAskParams {
+            body: format!("{NO_BACKUP}{why}. {then}"),
+            kind: Some(AskKind::Stuck),
+            route_to: Some("user".into()),
+            ..CreateAskParams::default()
+        };
+        self.store
+            .command_as("system", |c, ctx| c.ask_create(ctx, &p))?;
+        self.told.store(true, Ordering::Relaxed);
+        Ok(())
     }
 
     fn start_schedule(self: &Arc<Self>) {
@@ -299,5 +381,37 @@ mod tests {
         assert_eq!(b.prune_idempotency().unwrap(), 0);
         rt.clock.advance(120_000);
         assert_eq!(b.prune_idempotency().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_backup_that_fails_is_told_once_and_closed_when_it_works_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = runtime_with(dir.path(), &[("CAPTAIN_DB_BACKUP", "1")]);
+        let store = store(&rt);
+        let opts = BackupOptions::from_config(&rt.config);
+        let b = Backups::new(Arc::clone(&rt), store, opts);
+        b.check().await;
+        assert_eq!(list_backups(&b.dir).len(), 1);
+        let damage = CaptainError::new(ErrorCode::Internal, "backup failed integrity_check: x");
+        let busy = CaptainError::new(ErrorCode::Internal, "disk full");
+
+        b.tell(&busy).unwrap();
+        assert!(b.cards().unwrap().is_empty());
+        b.tell(&damage).unwrap();
+        b.tell(&damage).unwrap();
+        let cards = b.cards().unwrap();
+        assert_eq!(cards.len(), 1);
+        for said in [
+            "the database is damaged. The newest good",
+            "To restore",
+            "captain.db-wal",
+        ] {
+            assert!(cards[0].body.contains(said), "{}", cards[0].body);
+        }
+
+        rt.clock.advance(opts.interval_ms + 60_000);
+        b.check().await;
+        assert_eq!(list_backups(&b.dir).len(), 2);
+        assert!(b.cards().unwrap().is_empty());
     }
 }

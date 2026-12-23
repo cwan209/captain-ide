@@ -106,6 +106,8 @@ mod task_page_ui;
 mod task_prs_ui;
 #[path = "task_runs_ui.rs"]
 mod task_runs_ui;
+#[path = "task_shells_ui.rs"]
+mod task_shells_ui;
 #[path = "task_text_ui.rs"]
 mod task_text_ui;
 #[path = "term_ime_keys.rs"]

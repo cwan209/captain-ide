@@ -14,6 +14,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 use super::pin::refs;
 use super::{MergeProblem, Worktrees, branch_of, internal};
 use crate::domains::git::land::has_no_origin;
+use crate::domains::git::ship::again::delivered;
 
 impl Worktrees {
     /// `task` has its own PR because its tree opens one per subtask.
@@ -118,34 +119,84 @@ impl Worktrees {
         if !self.is_pr_unit(task)? || has_no_origin(self, repo).await? {
             return Ok(None);
         }
-        let mut on = self.stacked_on(repo, task).await?.into_iter();
-        let Some(first) = on.next() else {
+        let on = self.stacked_on(repo, task).await?;
+        if on.is_empty() {
             return self.fresh_default_sha(repo).await.map(Some);
-        };
-        let start = format!("refs/heads/{}", branch_of(&first.id));
-        let mut sha = self.g(repo, &["rev-parse", &start]).await?;
-        for other in on {
-            // Its own worktree does not exist before its branch does.
-            let branch = branch_of(&other.id);
-            let from = format!("refs/heads/{branch}");
-            let message = format!("Merge {branch}");
-            sha = self
-                .merged_commit(repo, &sha, &from, None, &message)
-                .await?
-                .map_err(|files| {
-                    CaptainError::new(
-                        ErrorCode::Conflict,
-                        format!(
-                            "this task waits for several subtasks whose branches conflict: {branch} does not merge ({})",
-                            files.join(", ")
-                        ),
-                    )
-                    .with_hint(
-                        "put those subtasks in order (`capi task block <first> <second>`), then reopen the second and tell its worker to merge the first one's branch",
-                    )
-                })?;
         }
-        Ok(Some(sha))
+        let mut tips = Vec::new();
+        for t in &on {
+            let branch = branch_of(&t.id);
+            let tip = format!("refs/heads/{branch}");
+            tips.push((branch, self.g(repo, &["rev-parse", &tip]).await?));
+        }
+        let mut cut = self.joined(repo, &tips).await?;
+        if cut.is_err() {
+            let mut open = Vec::new();
+            for tip in &tips {
+                if !delivered(self, repo, &tip.0).await? {
+                    open.push(tip.clone());
+                }
+            }
+            if open.len() < tips.len() {
+                cut = self
+                    .joined(repo, &self.on_default(repo, open).await?)
+                    .await?;
+            }
+        }
+        cut.map(Some).map_err(|(branch, files)| {
+            CaptainError::new(
+                ErrorCode::Conflict,
+                format!(
+                    "this task waits for several subtasks whose branches conflict: {branch} does not merge ({})",
+                    files.join(", ")
+                ),
+            )
+            .with_hint(
+                "put those subtasks in order (`capi task block <first> <second>`), then reopen the second and tell its worker to merge the first one's branch",
+            )
+        })
+    }
+
+    /// What is `open` with the default branch in place of the units merged there. A squash merge
+    /// has their work as one new commit, so an open branch that took it in conflicts with their old
+    /// commits: the next subtask could not start, and the person got a card (real Claude, 12/23).
+    async fn on_default(
+        &self,
+        repo: &Path,
+        mut open: Vec<(String, String)>,
+    ) -> Result<Vec<(String, String)>, CaptainError> {
+        let sha = self.fresh_default_sha(repo).await?;
+        let mut has = false;
+        for (_, tip) in &open {
+            has |= self.is_ancestor(repo, &sha, tip).await;
+        }
+        if !has {
+            open.push((self.default_branch(repo).await, sha));
+        }
+        Ok(open)
+    }
+
+    /// One commit with all of `tips` (a branch's name and commit), or the first that does not merge
+    /// and its files.
+    async fn joined(
+        &self,
+        repo: &Path,
+        tips: &[(String, String)],
+    ) -> Result<Result<String, (String, Vec<String>)>, CaptainError> {
+        let mut sha = String::new();
+        for (branch, tip) in tips {
+            if sha.is_empty() {
+                sha.clone_from(tip);
+                continue;
+            }
+            // Its own worktree does not exist before its branch does.
+            let message = format!("Merge {branch}");
+            match self.merged_commit(repo, &sha, tip, None, &message).await? {
+                Ok(new) => sha = new,
+                Err(files) => return Ok(Err((branch.clone(), files))),
+            }
+        }
+        Ok(Ok(sha))
     }
 
     /// A merge of `other` into `sha` that no branch points at yet, made without a working tree, or
@@ -411,6 +462,38 @@ mod tests {
         let all = tree.worktrees.integrate(&tree.root.id).await.unwrap();
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].conflicts, ["same.txt"]);
+    }
+
+    #[tokio::test]
+    async fn a_merged_blocker_is_taken_from_the_default_branch() {
+        let tree = Tree::new(true);
+        let a = tree.task("a", &tree.root, &[]);
+        let b = tree.task("b", &tree.root, &[]);
+        tree.work(&a, "same.txt", "one\n").await;
+        sh_git(&tree.repo, &["merge", "--squash", &branch_of(&a.id)]);
+        sh_git(&tree.repo, &["commit", "-q", "-m", "a (#1)"]);
+        assert_eq!(tree.work(&b, "same.txt", "two\n").await, ["same.txt"]);
+        let w = &tree.worktrees;
+        let tip = |t: &Task| {
+            let sha = sh_git(&tree.repo, &["rev-parse", &branch_of(&t.id)]);
+            (branch_of(&t.id), sha)
+        };
+        let both = w.joined(&tree.repo, &[tip(&a), tip(&b)]).await.unwrap();
+        assert_eq!(both, Err((branch_of(&b.id), vec!["same.txt".to_owned()])));
+        // b has all of the default branch: nothing to add to it.
+        let open = w.on_default(&tree.repo, vec![tip(&b)]).await.unwrap();
+        assert_eq!(open, [tip(&b)]);
+        commit_file(&tree.repo, "later.txt", "x\n");
+        let open = w.on_default(&tree.repo, vec![tip(&b)]).await.unwrap();
+        let cut = w.joined(&tree.repo, &open).await.unwrap().unwrap();
+        let has = sh_git(&tree.repo, &["ls-tree", "--name-only", &cut]);
+        assert!(has.contains("later.txt") && has.contains("same.txt"));
+        let same = sh_git(&tree.repo, &["show", &format!("{cut}:same.txt")]);
+        assert_eq!(same, "two");
+        // All of them merged: the default branch itself.
+        let open = w.on_default(&tree.repo, Vec::new()).await.unwrap();
+        let cut = w.joined(&tree.repo, &open).await.unwrap().unwrap();
+        assert_eq!(cut, sh_git(&tree.repo, &["rev-parse", "HEAD"]));
     }
 
     /// Exploratory 12/23: the card about the lower one stayed after the upper one had resolved it.

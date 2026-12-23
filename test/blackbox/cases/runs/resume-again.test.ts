@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { node, setIntent } from '../m3/live-tree.ts';
 
 const FAKE_AGENT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../fake-agent/main.ts');
 const made: string[] = [];
@@ -110,6 +111,19 @@ describe.skipIf(!realDaemonAvailable())(
         .at(-1);
       const path = /conversation is in (\S+\.jsonl)/.exec(brief ?? '')?.[1] ?? '';
       expect(readFileSync(path, 'utf8')).toContain(run.sessionRef);
+    });
+
+    test('handed over, and its conversation is gone: the task still waits for its check', async () => {
+      const w = await world({ agents: { worker: 'answer' }, env: { FAKE_AGENT_CLAUDE_LOG: '1' } });
+      const { task } = await w.capJson<{ task: Task }>`task new ${'Checked'} --phase approved`;
+      const { run } = await w.capJson<{ run: Run }>`run start ${task.id}`;
+      await w.capJson`wait --any ${run.id}:idle --timeout 30s`;
+      await setIntent(w, task.id, 'verify');
+      await w.daemon.stop();
+      rmSync(join(w.env['HOME'] ?? '', '.claude', 'projects'), { recursive: true });
+      await w.daemon.start();
+      expect((await live(w, task)).sessionRef).not.toBe(run.sessionRef);
+      expect((await node(w, task.id)).intent).toBe('verify');
     });
 
     test('several whose conversation is gone: one card names them all', async () => {

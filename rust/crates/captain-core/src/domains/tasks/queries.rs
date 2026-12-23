@@ -1,4 +1,6 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use captain_protocol::IdKind;
 use rusqlite::Connection;
@@ -111,9 +113,21 @@ fn newest_verdicts(conn: &Connection) -> Result<HashMap<String, VerdictBrief>> {
     Ok(out)
 }
 
-/// Personal scale (hundreds of tasks): derive the whole forest per read.
-pub(crate) fn nodes(conn: &Connection) -> Result<HashMap<String, TaskNode>> {
-    Ok(derive_nodes(&derive_input(conn)?))
+/// Every task with its derived fields, by id.
+pub type TaskNodes = Arc<HashMap<String, TaskNode>>;
+
+/// The forest as last derived, and the state of the database it was derived from. Archived tasks
+/// stay in it, so it only grows: with 1,500 tasks deriving it took 13 ms, and the daemon asks for it
+/// many times for each event (exploratory test, 12/23).
+#[derive(Default)]
+pub(crate) struct NodesCache(RefCell<Option<((u64, i64), TaskNodes)>>);
+
+/// Changes with every write: rows this connection changed, and commits of any other one. A write
+/// that is rolled back counts too, which only costs a derivation.
+fn written(conn: &Connection) -> Result<(u64, i64)> {
+    let mut others = conn.prepare_cached("PRAGMA data_version").or_internal()?;
+    let others = others.query_row([], |r| r.get(0)).or_internal()?;
+    Ok((conn.total_changes(), others))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -183,8 +197,16 @@ const PARENT_BRIEF_MAX: usize = 1500;
 
 impl Core {
     /// Every task with its derived fields, by id.
-    pub fn task_nodes(&self) -> Result<HashMap<String, TaskNode>> {
-        nodes(&self.conn)
+    pub fn task_nodes(&self) -> Result<TaskNodes> {
+        let now = written(&self.conn)?;
+        if let Some((at, nodes)) = &*self.nodes.0.borrow()
+            && *at == now
+        {
+            return Ok(Arc::clone(nodes));
+        }
+        let nodes = Arc::new(derive_nodes(&derive_input(&self.conn)?));
+        *self.nodes.0.borrow_mut() = Some((now, Arc::clone(&nodes)));
+        Ok(nodes)
     }
 
     /// Whether an approved subtask of `task_id` is still to be done: the task can't be finished, or
@@ -222,16 +244,17 @@ impl Core {
     }
 
     /// The task as it is stored. [`Core::task_get`] works out every task's state to give one its
-    /// own, about 30 ms with 1,200 tasks: read this where that state is not needed.
+    /// own (once per write): read this where that state is not needed.
     pub fn task_row(&self, r: &str) -> Result<Task> {
         load_task(&self.conn, &resolve_id(&self.conn, IdKind::Task, r)?)
     }
 
     pub fn task_get(&self, r: &str) -> Result<TaskGet> {
         let id = resolve_id(&self.conn, IdKind::Task, r)?;
-        let mut all = nodes(&self.conn)?;
-        let task = all
-            .remove(&id)
+        let task = self
+            .task_nodes()?
+            .get(&id)
+            .cloned()
             .ok_or_else(|| not_found(format!("no task {id}")))?;
         let deps = all_deps(&self.conn)?;
         Ok(TaskGet {
@@ -254,7 +277,7 @@ impl Core {
     /// Deps are those among the nodes.
     #[allow(clippy::items_after_statements)]
     pub fn task_tree(&self, p: &TaskTreeParams) -> Result<TaskTree> {
-        let all = nodes(&self.conn)?;
+        let all = self.task_nodes()?;
         let include_archived = p.include_archived == Some(true);
         let mut kids: HashMap<Option<&str>, Vec<&TaskNode>> = HashMap::new();
         for n in all.values() {
@@ -324,7 +347,7 @@ impl Core {
     #[allow(clippy::too_many_lines)]
     pub fn task_brief(&self, r: &str) -> Result<BriefResult> {
         let conn = &self.conn;
-        let all = nodes(conn)?;
+        let all = self.task_nodes()?;
         let task = all
             .get(&resolve_id(conn, IdKind::Task, r)?)
             .ok_or_else(|| not_found(format!("no task {r}")))?;

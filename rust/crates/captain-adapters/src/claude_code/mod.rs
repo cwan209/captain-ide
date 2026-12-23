@@ -17,6 +17,7 @@ pub mod sandbox;
 pub mod screen;
 pub mod session_log;
 pub mod settings;
+mod shell_kill;
 mod shell_read;
 mod shell_words;
 pub mod tool_summary;
@@ -216,6 +217,23 @@ impl Adapter for ClaudeCode {
                     read_only::only_reads(tool, input)
                         && !read_only::opens_captain_files(tool, input, cwd, captain_home)
                 })
+    }
+
+    fn only_ends(&self, signal: &str, payload: &serde_json::Value) -> Vec<i32> {
+        let input = payload.get("tool_input");
+        let command = input
+            .and_then(|i| i.get("command"))
+            .and_then(|c| c.as_str());
+        let tool = payload.get("tool_name").and_then(|t| t.as_str());
+        match (tool, command) {
+            (Some("Bash"), Some(c))
+                if signal == "PermissionRequest"
+                    && approval::extra_hosts("Bash", input).is_empty() =>
+            {
+                shell_kill::only_ends(c)
+            }
+            _ => Vec::new(),
+        }
     }
 
     fn exact_call(&self, signal: &str, payload: &serde_json::Value) -> Option<String> {

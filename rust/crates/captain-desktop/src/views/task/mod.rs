@@ -50,6 +50,8 @@ pub mod repo_view;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod run;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
+pub mod shells;
+#[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod still_ships_view;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 pub mod talk_view;
