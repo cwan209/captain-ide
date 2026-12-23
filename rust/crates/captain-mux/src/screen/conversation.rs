@@ -125,6 +125,12 @@ impl Screen {
             }
             x += 1;
         }
+        // Going on from the row above, a terminal may fill this whole row with the background the
+        // text wrapped in.
+        let first = -i32::try_from(grid.history_size()).unwrap_or(0);
+        if end < cols && y > first && self.goes_on(y - 1) {
+            out.push_str("\x1b[0m\x1b[K");
+        }
         wrapped
     }
 }
