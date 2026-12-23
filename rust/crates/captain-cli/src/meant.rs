@@ -1,13 +1,12 @@
 //! What people and agents type for something that has another name here. Spelling cannot find
 //! these: `task done` is close to `task move`, and is neither.
 
+const FINISHED: &str = "task set <id> --intent <verify|done> --expect-version <version>";
+const QUESTION: &str = "ask create \"<question>\"";
+
 /// `*` stands for no noun: `capi restart`.
 const MEANT: &[(&str, &[&str], &str)] = &[
-    (
-        "task",
-        &["done", "finish", "complete", "close"],
-        "task set <id> --intent verify --expect-version <version>` (or `--intent done",
-    ),
+    ("task", &["done", "finish", "complete", "close"], FINISHED),
     (
         "task",
         &["cancel", "abort"],
@@ -50,7 +49,7 @@ const MEANT: &[(&str, &[&str], &str)] = &[
         &["message", "tell", "write"],
         "run send <id> --text \"…\"",
     ),
-    ("ask", &["new", "question"], "ask create \"<question>\""),
+    ("ask", &["new", "question", "user"], QUESTION),
     ("ask", &["reply", "respond"], "ask answer <id> --text \"…\""),
     ("ask", &["get", "show"], "ask list"),
     ("ask", &["close", "cancel", "delete"], "ask dismiss <id>"),
@@ -80,6 +79,7 @@ const MEANT: &[(&str, &[&str], &str)] = &[
         &["add"],
         "task log <id> --kind evidence --text \"…\"",
     ),
+    ("*", &["done", "finish", "complete"], FINISHED),
     ("*", &["start"], "daemon start"),
     ("*", &["stop"], "daemon stop"),
     ("*", &["restart"], "daemon restart"),
@@ -95,6 +95,10 @@ pub fn meant(words: &[String]) -> Option<&'static str> {
         Some(v) if MEANT.iter().any(|(n, _, _)| *n == first) => (first, v.as_str()),
         _ => ("*", first),
     };
+    // `capi ask "which colour?"`
+    if noun == "ask" && verb.contains(' ') {
+        return Some(QUESTION);
+    }
     MEANT
         .iter()
         .find(|(n, verbs, _)| *n == noun && verbs.contains(&verb))
@@ -135,6 +139,11 @@ mod tests {
     fn other_words_for_a_command() {
         assert_eq!(meant(&w("repo list")), Some("repos"));
         assert_eq!(meant(&w("restart")), Some("daemon restart"));
+        assert_eq!(meant(&w("done")), Some(FINISHED));
+        assert_eq!(
+            meant(&["ask".into(), "which colour?".into()]),
+            Some(QUESTION)
+        );
         assert_eq!(meant(&w("task frob")), None);
         assert_eq!(meant(&w("run")), None);
     }

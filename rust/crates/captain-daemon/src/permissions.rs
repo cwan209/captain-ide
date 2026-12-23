@@ -123,9 +123,10 @@ pub fn authorize(
             // A call that names no task acts on the caller's own (ask.create) or creates a
             // top-level task (task.create), which only the user and Captain may do.
             if targets.is_empty() && method == "task.create" {
-                return Err(forbidden(format!(
-                    "{method}: agents create tasks under their own"
-                )));
+                return Err(
+                    forbidden(format!("{method}: agents create tasks under their own"))
+                        .with_hint(format!("add `--parent {root}`")),
+                );
             }
             // Global subscriptions wake nobody but notify the user, so they are the user's and
             // Captain's.
