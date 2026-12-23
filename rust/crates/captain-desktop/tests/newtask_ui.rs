@@ -134,3 +134,89 @@ fn a_pasted_picture_goes_with_the_words(cx: &mut TestAppContext) {
     app.go(cx, Route::NewTask);
     app.window(cx, |w, _| assert!(w.try_find("captain-image-0").is_none()));
 }
+
+fn connected(app: &support::TestApp, cx: &mut TestAppContext, on: bool) {
+    cx.update(|cx| {
+        app.store.update(cx, |s, cx| {
+            let mut d = s.data().clone();
+            d.connected = on;
+            s.set_data(d, cx);
+        });
+    });
+    cx.run_until_parked();
+}
+
+/// The words went to Captain's box and joined the message half written there (12/23).
+#[gpui_kit::test]
+fn with_no_daemon_the_words_stay_on_the_page(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    connected(&app, cx, false);
+    app.go(cx, Route::NewTask);
+    app.window(cx, |w, cx| w.input("清理旧分支", cx));
+    app.window(cx, |w, cx| w.press("secondary-enter", cx));
+    assert_eq!(app.route(cx), Route::NewTask);
+    assert!(sent(&app, cx).is_empty());
+    app.window(cx, |w, _| assert!(w.try_find("new-task-offline").is_some()));
+    connected(&app, cx, true);
+    app.window(cx, |w, _| assert!(w.try_find("new-task-offline").is_none()));
+    app.window(cx, |w, cx| w.press("secondary-enter", cx));
+    app.window(cx, |_, _| {});
+    let text = sent(&app, cx)[0].1["text"].as_str().unwrap().to_owned();
+    assert!(text.ends_with("清理旧分支"), "{text}");
+}
+
+/// The first ⌘↵ goes Home, where Captain's box has the keys: the second sent its draft (12/23).
+#[gpui_kit::test]
+fn handing_over_twice_leaves_the_draft_in_captains_box(cx: &mut TestAppContext) {
+    let app = support::open(cx, support::sample());
+    app.window(cx, |w, cx| {
+        w.click("captain-input", cx);
+        w.input("想到一半", cx);
+    });
+    app.go(cx, Route::NewTask);
+    app.window(cx, |w, cx| w.input("清理旧分支", cx));
+    app.window(cx, |w, cx| w.press("secondary-enter", cx));
+    app.window(cx, |_, _| {});
+    app.window(cx, |w, cx| w.press("secondary-enter", cx));
+    cx.run_until_parked();
+    let sent = sent(&app, cx);
+    let texts = sent.iter().filter_map(|(_, p)| p["text"].as_str());
+    assert_eq!(
+        texts.collect::<Vec<_>>(),
+        ["新任务，先做计划：\n\n清理旧分支"]
+    );
+    // A plain Enter still sends it.
+    app.window(cx, |w, cx| w.press("enter", cx));
+    cx.run_until_parked();
+    let last = self::sent(&app, cx).pop().unwrap();
+    assert_eq!(last.1["text"], "想到一半");
+}
+
+/// Started again, the page kept the words but wanted a plan again.
+#[gpui_kit::test]
+fn no_plan_first_waits_with_the_words(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let file = home.path().join("desktop-new-task-draft.json");
+    std::fs::write(
+        &file,
+        json!({"text": "清理旧分支", "noPlan": true}).to_string(),
+    )
+    .unwrap();
+    cx.update(|cx| captain_desktop::ui::draft::install(home.path(), cx));
+    let app = support::open(cx, support::sample());
+    app.go(cx, Route::NewTask);
+    let kept =
+        || -> Value { serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap() };
+    let tick = |cx: &mut TestAppContext| {
+        app.window(cx, |w, cx| w.click("new-task-plan", cx));
+        app.window(cx, |_, _| {});
+    };
+    tick(cx);
+    assert_eq!(kept(), json!({"text": "清理旧分支"}));
+    tick(cx);
+    assert_eq!(kept(), json!({"text": "清理旧分支", "noPlan": true}));
+    app.window(cx, |w, cx| w.click("new-task-submit", cx));
+    app.window(cx, |_, _| {});
+    let text = sent(&app, cx)[0].1["text"].as_str().unwrap().to_owned();
+    assert!(!text.contains("先做计划"), "{text}");
+}

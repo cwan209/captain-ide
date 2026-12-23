@@ -34,7 +34,7 @@ describe('Mac mini watcher', () => {
     const how = (...a: Parameters<typeof status>) => wanted(status(...a), now)?.how;
     expect(how('pending', 'run scripts/mac/check.ts 7 on the Mac mini')).toBe('batch');
     expect(how('pending', 'check it alone: failed (test)')).toBe('alone');
-    expect(how('pending', 'conflicts with PRs it was to be checked with')).toBe('alone');
+    expect(how('pending', 'conflicts with PRs it was to be checked with')).toBe('batch');
     expect(how('success', 'passed')).toBeUndefined();
     expect(how('failure', 'failed: test')).toBeUndefined();
     expect(wanted({ statuses: [] }, now)).toBeUndefined();

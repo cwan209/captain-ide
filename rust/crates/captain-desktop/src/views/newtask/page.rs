@@ -13,7 +13,7 @@ use super::{empty_text, message};
 use crate::app::nav;
 use crate::app::routes::Route;
 use crate::t;
-use crate::ui::draft::{self, Draft, Writing};
+use crate::ui::draft::{self, Draft, Saved, Writing};
 use crate::ui::parts;
 use crate::ui::tone::Tone;
 use crate::ui::typing::sends;
@@ -40,6 +40,29 @@ fn images(cx: &mut App) -> Entity<Tray> {
     tray
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refused {
+    /// Nothing written.
+    Empty,
+    /// No daemon. The words stay here: Captain's box may hold another message (12/23).
+    Offline,
+}
+
+impl Refused {
+    fn text(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Empty => ("new-task-empty", empty_text()),
+            Self::Offline => (
+                "new-task-offline",
+                t!(
+                    "没连上 Captain 后台，还没交出去；连上后再交",
+                    "Not connected to the Captain daemon, so nothing was handed over; try again once connected"
+                ),
+            ),
+        }
+    }
+}
+
 #[allow(missing_debug_implementations)] // holds GPUI entities
 pub struct NewTaskPage {
     description: Entity<TextareaState>,
@@ -47,9 +70,9 @@ pub struct NewTaskPage {
     images: Entity<Tray>,
     /// 先做计划: nothing runs until the person approves.
     plan: bool,
-    /// Submitted with nothing written.
-    empty: bool,
-    _subs: [Subscription; 3],
+    /// Why the last submit handed nothing over.
+    refused: Option<Refused>,
+    _subs: [Subscription; 5],
 }
 
 impl NewTaskPage {
@@ -77,14 +100,16 @@ impl NewTaskPage {
                 InputEvent::PressEnter {
                     secondary: true, ..
                 } if sends(ev, input, window, cx) => this.submit(window, cx),
-                InputEvent::Change if this.empty => {
-                    this.empty = false;
+                InputEvent::Change if this.refused.is_some() => {
+                    this.refused = None;
                     cx.notify();
                 }
                 _ => {}
             },
         );
-        let written = draft::load(Writing::NewTask, cx);
+        let images = images(cx);
+        let left = draft::load(Writing::NewTask, cx);
+        let written = images.update(cx, |t, cx| t.reopen(&left.text, cx));
         if !written.is_empty() {
             description.update(cx, |s, cx| {
                 let end = written.len();
@@ -92,25 +117,46 @@ impl NewTaskPage {
                 s.set_selections(vec![(end..end, false)], cx);
             });
         }
-        let kept = cx.observe(&description, |this, input, cx| {
-            let now = input.read(cx).value().to_string();
-            this.draft.keep(now, cx);
+        let kept = cx.observe(&description, |this, _, cx| this.keep_draft(cx));
+        let pictures = cx.observe(&images, |this, _, cx| this.keep_draft(cx));
+        let back_online = cx.observe(&nav::store(cx), |this, store, cx| {
+            if this.refused == Some(Refused::Offline) && store.read(cx).data().connected {
+                this.refused = None;
+                cx.notify();
+            }
         });
         Self {
             description,
             draft: Draft::new(Writing::NewTask),
-            images: images(cx),
-            plan: true,
-            empty: false,
-            _subs: [sub, back, kept],
+            images,
+            plan: !left.no_plan,
+            refused: None,
+            _subs: [sub, back, kept, pictures, back_online],
         }
+    }
+
+    /// What is written, down in the file with its images, as Captain's box does.
+    fn keep_draft(&mut self, cx: &mut Context<Self>) {
+        let words = self.description.read(cx).value();
+        let whole = self.images.read(cx).message(&words);
+        let now = Saved {
+            text: whole,
+            no_plan: !self.plan,
+        };
+        self.draft.keep(now, cx);
     }
 
     /// Hands the words to Captain and shows its chat, where the answer comes.
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let words = self.description.read(cx).value().trim().to_owned();
-        if words.is_empty() {
-            self.empty = true;
+        self.refused = if words.is_empty() {
+            Some(Refused::Empty)
+        } else if nav::store(cx).read(cx).data().connected {
+            None
+        } else {
+            Some(Refused::Offline)
+        };
+        if self.refused.is_some() {
             cx.notify();
             return;
         }
@@ -159,17 +205,16 @@ impl Render for NewTaskPage {
                         }),
                     ),
             )
-            .when(self.empty, |c| {
-                c.child(
-                    div()
-                        .id("new-task-empty")
-                        .test_support()
-                        .aria_label(empty_text())
-                        .text_sm()
-                        .text_color(Tone::NeedsYou.hsla(cx))
-                        .child(empty_text()),
-                )
-            })
+            .children(self.refused.map(|why| {
+                let (id, text) = why.text();
+                div()
+                    .id(id)
+                    .test_support()
+                    .aria_label(text)
+                    .text_sm()
+                    .text_color(Tone::NeedsYou.hsla(cx))
+                    .child(text)
+            }))
             .child(
                 h_flex()
                     .justify_between()
@@ -182,6 +227,7 @@ impl Render for NewTaskPage {
                             .checked(self.plan)
                             .on_click(cx.listener(|this, on: &bool, _, cx| {
                                 this.plan = *on;
+                                this.keep_draft(cx);
                                 cx.notify();
                             })),
                     )

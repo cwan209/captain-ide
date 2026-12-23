@@ -194,4 +194,14 @@ fn a_relayed_status_or_an_offer_to_go_on_asks_nothing() {
         "Should I merge it, or wait for review? Shall I continue?"
     ));
     assert!(asks_the_person("参数解析写完了。要不要也支持 --json？"));
+    assert!(!asks_the_person(
+        "导出页改好了，正在验收。通过后我会发卡片请你在打印预览里看一眼。"
+    ));
+    assert!(!asks_the_person("改完再请你确认。"));
+    assert!(asks_the_person("会议室的容量需要你决定。"));
+    assert!(asks_the_person("将配置改成按月结算需要你确认。"));
+    assert!(asks_the_person(
+        "通过后我会发卡片请你看一眼。现在需要你决定用哪个库。"
+    ));
+    assert!(asks_the_person("我会接着做导出，请你先定一下文件名。"));
 }

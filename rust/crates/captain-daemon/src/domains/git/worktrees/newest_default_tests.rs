@@ -1,0 +1,102 @@
+//! New work starts from what was merged on the host, not from a checkout nobody pulled (12/23).
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use serde_json::json;
+
+use crate::domains::git::worktrees::{WorktreeDeps, Worktrees};
+use crate::store::Store;
+use crate::testkit::{commit_file, create, init_repo, runtime_at, sh_git, store};
+
+struct Host {
+    dir: tempfile::TempDir,
+    repo: PathBuf,
+    st: Arc<Store>,
+    wt: Arc<Worktrees>,
+}
+
+fn host() -> Host {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("ws");
+    init_repo(&repo);
+    let bare = dir.path().join("origin.git");
+    sh_git(
+        dir.path(),
+        &["init", "-q", "--bare", "-b", "main", bare.to_str().unwrap()],
+    );
+    sh_git(&repo, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    sh_git(&repo, &["push", "-q", "origin", "main"]);
+    let home = dir.path().join("home");
+    let st = store(&runtime_at(&home));
+    let wt = Worktrees::new(WorktreeDeps {
+        store: Arc::clone(&st),
+        workspace: repo.clone(),
+        worktrees_dir: home.join("worktrees"),
+        git_env: None,
+        on_removed: None,
+        integration: None,
+    });
+    Host { dir, repo, st, wt }
+}
+
+impl Host {
+    /// Somebody merges a PR there; this repository hears nothing of it.
+    fn merge_there(&self, file: &str) -> String {
+        let other = self.dir.path().join("other");
+        if !other.exists() {
+            let bare = self.dir.path().join("origin.git");
+            sh_git(
+                self.dir.path(),
+                &[
+                    "clone",
+                    "-q",
+                    bare.to_str().unwrap(),
+                    other.to_str().unwrap(),
+                ],
+            );
+        }
+        commit_file(&other, file, "x\n");
+        sh_git(&other, &["push", "-q", "origin", "main"]);
+        sh_git(&other, &["rev-parse", "HEAD"])
+    }
+
+    async fn base_of_new(&self, title: &str) -> String {
+        let t = create(&self.st, json!({ "title": title }));
+        self.wt.ensure(&t.id).await.unwrap().base_sha
+    }
+}
+
+#[tokio::test]
+async fn a_new_task_starts_from_what_was_merged_on_origin() {
+    let h = host();
+    let before = sh_git(&h.repo, &["rev-parse", "main"]);
+    let merged = h.merge_there("theirs.txt");
+    assert_eq!(h.base_of_new("next").await, merged);
+    assert_eq!(
+        sh_git(&h.repo, &["rev-parse", "main"]),
+        before,
+        "the person's own branch stays where it is"
+    );
+    assert_eq!(h.wt.default_branch(&h.repo).await, "main");
+}
+
+#[tokio::test]
+async fn commits_only_the_person_has_are_built_on() {
+    let h = host();
+    h.merge_there("theirs.txt");
+    commit_file(&h.repo, "mine.txt", "x\n");
+    let mine = sh_git(&h.repo, &["rev-parse", "main"]);
+    assert_eq!(h.base_of_new("next").await, mine);
+}
+
+#[tokio::test]
+async fn an_origin_out_of_reach_does_not_stop_a_task() {
+    let h = host();
+    let here = sh_git(&h.repo, &["rev-parse", "main"]);
+    sh_git(
+        &h.repo,
+        &["remote", "set-url", "origin", "/nonexistent/origin.git"],
+    );
+    assert_eq!(h.base_of_new("next").await, here);
+}

@@ -160,6 +160,16 @@ impl Worktrees {
         Ok(repos)
     }
 
+    /// Keeps caches out of the submodules' `git status` as well: a verifier's test run left a
+    /// `__pycache__` in one, and its pass was void (real Claude, 12/23).
+    pub(super) async fn exclude_in_submodules(&self, dir: &Path) {
+        for (name, repo) in self.submodules_in(dir).await.unwrap_or_default() {
+            if let Err(e) = super::exclude::add_cache_excludes(&repo) {
+                tracing::warn!(submodule = name, error = %e, "could not exclude caches in a submodule");
+            }
+        }
+    }
+
     /// The submodules of a live worktree holding commits that are on no remote of theirs, sorted.
     pub(super) async fn unpushed_submodules(
         &self,

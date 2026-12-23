@@ -1,7 +1,11 @@
 // Captain must not burn sessions while nobody talks to it: no checkpoint rotation when idle, its
 // questions to the person go to Needs you and expire, and an answer reaches whichever Captain runs
 // now. Runs with CAPTAIN_BLACKBOX_REAL=1.
-import type { Ask, CaptainMessage, Run } from '@captain/protocol';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Ask, CaptainMessage, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
 
@@ -133,6 +137,39 @@ describe.skipIf(!realDaemonAvailable())('captain idle', { timeout: 90_000 }, () 
       .map((e) => String(e['text']))
       .find((t) => t.includes('Answer to your question'));
     expect(answer).toContain('Tailscale');
+  });
+
+  test.skipIf(IMPL !== 'rust')('words on a card no agent waits on reach Captain', async () => {
+    // Mac mini 12/23: what the person typed on a card of the daemon went nowhere, and the card
+    // was gone.
+    const ws = mkdtempSync(join(tmpdir(), 'captain-ws-'));
+    const repo = join(ws, 'alpha');
+    execFileSync('git', ['init', '-q', '-b', 'main', repo]);
+    const commit = ['commit', '-q', '--allow-empty', '-m', 'init'];
+    execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...commit]);
+    const w = await world({
+      agents: { captain: 'captain-asks', worker: 'idle' },
+      env: { CAPTAIN_WORKSPACE: ws, CAPTAIN_SCHEDULER: '1', CAPTAIN_SCHEDULER_SETTLE_MS: '2000' },
+    });
+    const { task } = await w.capJson<{
+      task: Task;
+    }>`task new ${'Rates'} --repo alpha --phase draft --brief ${'b'} --acceptance ${'a'}`;
+    await w.capJson`plan approve ${task.id} --expect-version ${task.version}`;
+    // Before the scheduler gets to it.
+    rmSync(repo, { recursive: true, force: true });
+    const card = await until(async () => {
+      const open = (await w.capJson<{ items: Ask[] }>`ask list --state open`).items;
+      return open.find((a) => a.body.startsWith('Captain could not start')) ?? false;
+    }, 'the card of a task that cannot start');
+
+    await w.capJson`ask answer ${card.id} --text ${'Drop it, I deleted that repo'}`;
+    await until(() => Promise.resolve(inputs(w, 'Drop it, I deleted that repo') === 1), 'words');
+    const said = w
+      .agentLog()
+      .filter((e) => e.t === 'input')
+      .map((e) => String(e['text']))
+      .find((t) => t.includes('Drop it'));
+    expect(said).toMatch(/> Needs-you card of task t_\w+: Captain could not start .*Rates/);
   });
 
   test.skipIf(IMPL !== 'rust')(

@@ -102,19 +102,19 @@ impl Quote {
     }
 }
 
-/// The quote for source bytes `sel`: the field the selection starts in, cut to that field (a quote
-/// never spans two fields), surrounding whitespace dropped so a sloppy drag still anchors on words.
+/// The quote for source bytes `sel`: cut to one field (a quote never spans two), the one most of the
+/// selection is in. The first one was taken before, so a comment on the whole plan went out as one on
+/// its title (exploratory test 12/23). Surrounding whitespace dropped so a sloppy drag still anchors on words.
 /// `None` when it starts outside every field (headings PLAN.md adds, task facts) or is blank.
 #[must_use]
 pub fn quote_at(d: &PlanData, doc: &PlanDoc, sel: Range<usize>) -> Option<Quote> {
     let all = spans(d, doc);
-    let span = all
-        .iter()
-        .find(|s| s.range.contains(&sel.start))
-        .or_else(|| {
-            all.iter()
-                .find(|s| sel.start < s.range.start && sel.end > s.range.start)
-        })?;
+    let shared = |s: &Span| {
+        let (from, to) = (sel.start.max(s.range.start), sel.end.min(s.range.end));
+        to.saturating_sub(from)
+    };
+    let most = all.iter().map(shared).max().filter(|n| *n > 0)?;
+    let span = all.iter().find(|s| shared(s) == most)?;
     let from = sel.start.max(span.range.start);
     let to = sel.end.min(span.range.end);
     let raw = doc.markdown.get(from..to)?;

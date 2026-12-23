@@ -18,7 +18,7 @@ use super::model::{self, Criterion, Replies, Sub};
 use crate::app::nav;
 use crate::app::routes::{Route, TaskTab};
 use crate::store::Store;
-use crate::store::model::Node;
+use crate::store::model::{Data, Node};
 use crate::ui::bold::chinese_bold;
 use crate::ui::diagram::with_diagrams;
 use crate::ui::open_path;
@@ -94,6 +94,11 @@ impl ResultTab {
         }
     }
 
+    /// The page went away.
+    pub fn rest(&mut self, cx: &mut Context<Self>) {
+        self.files.update(cx, |f, _| f.rest());
+    }
+
     /// The page shows `task`. Called on every draw, so a tab nobody looks at reads nothing.
     pub fn open(&mut self, task: &str, cx: &mut Context<Self>) {
         if self.task != task {
@@ -105,12 +110,16 @@ impl ResultTab {
         }
         self.files.update(cx, |f, cx| f.follow(task, cx));
         let data = self.store.read(cx).data();
-        let news = data.news("task") + data.news("run");
+        let news = Self::news(data);
         if self.reading.is_some() || self.read_at == Some(news) {
             return;
         }
         self.read_at = Some(news);
         self.fetch(cx);
+    }
+
+    fn news(data: &Data) -> u64 {
+        data.news("task") + data.news("run")
     }
 
     fn call(&self, c: &Call, cx: &App) -> Task<crate::store::live::Reply> {
@@ -363,7 +372,10 @@ impl Render for ResultTab {
         let Some(n) = data.node(&self.task) else {
             return page;
         };
-        let old = self.read.as_ref().is_some_and(|r| r.old_verdict);
+        // Finished again since that read: the verdict is the new one, and the next read says so.
+        let stale = self.reading.is_some() || self.read_at != Some(Self::news(data));
+        let old = self.read.as_ref().is_some_and(|r| r.old_verdict)
+            && !(stale && n.display_state == "done");
         let judged = Node {
             verdict: n.verdict.clone().filter(|_| !old),
             ..n.clone()

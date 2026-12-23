@@ -52,10 +52,27 @@ pub fn given(text: &str) -> Option<(&str, &'static str)> {
     captain.then_some((quote, mark))
 }
 
+const FROM_END: &str = " from the end)";
+
+/// The quote in a mark on a message with `newer` ones after it that have the same quote. Captain
+/// reads it too, and could not tell either which "Done." a 👎 is about.
+#[must_use]
+pub fn about(quote: &str, newer: usize) -> String {
+    match newer {
+        0 => quote.to_owned(),
+        n => format!("{quote} (number {}{FROM_END}", n + 1),
+    }
+}
+
+/// The reverse of [`about`], for one with newer ones.
+fn numbered(quote: &str) -> Option<(&str, usize)> {
+    let (quote, n) = quote.strip_suffix(FROM_END)?.rsplit_once(" (number ")?;
+    Some((quote, n.parse::<usize>().ok()?.checked_sub(1)?))
+}
+
 /// Which line each mark in `lines` belongs on: its own place → the message's and the mark. One whose
 /// message is not there (an older page) is left out and shows as a message. `quote` is a
-/// message's quote: of two that start the same the newer one gets the mark, the quote does not
-/// tell them apart.
+/// message's quote, which [`about`] numbers when a newer one starts the same.
 #[must_use]
 pub fn placed(
     lines: &[&Line],
@@ -67,8 +84,12 @@ pub fn placed(
         let target = match line.who {
             // One that was stopped shows as a message: Captain had read it.
             Who::You if line.sent == Sent::Plain => given(&line.text).and_then(|(q, mark)| {
-                let on = |l: &&Line| l.who == Who::Captain && quote(l).as_deref() == Some(q);
-                Some((before.iter().rposition(on)?, mark))
+                let nth = |q: &str, newer: usize| {
+                    let same = |l: &Line| l.who == Who::Captain && quote(l).as_deref() == Some(q);
+                    (0..i).rev().filter(|at| same(before[*at])).nth(newer)
+                };
+                let to = nth(q, 0).or_else(|| numbered(q).and_then(|(q, newer)| nth(q, newer)));
+                Some((to?, mark))
             }),
             Who::Captain => bare(&line.text).and_then(|mark| {
                 let theirs = |l: &&Line| l.who == Who::You && given(&l.text).is_none();
@@ -164,6 +185,18 @@ fn seen(history: &Value, rest: &Rest) -> HashMap<String, bool> {
             "event" if gave_up(&i.body) => {
                 open.clear();
                 seen.clear();
+            }
+            // That message alone is off the desk; Captain goes on with the one before it.
+            "event" if i.body.starts_with("recalled ") => {
+                if let Some(at) = open.iter().position(|(t, _)| *t == turn) {
+                    open.remove(at);
+                    seen.remove(turn);
+                    if at == 0
+                        && let Some((next, true)) = open.first()
+                    {
+                        seen.insert((*next).to_owned(), false);
+                    }
+                }
             }
             // Any other note the daemon writes into a turn ends nothing: "Resumed after the daemon
             // restarted" took the 👀 away 15 s before the answer (Mac mini 12/23).
@@ -400,6 +433,25 @@ mod tests {
         assert_eq!(seen_in(&[ask, next, ("t_2", "user", "tool_call")]), ["t_2"]);
         // Two in one prompt: the newer one's answer covers both.
         assert!(seen_in(&[ask, next, ("t_2", "user", "assistant_text")]).is_empty());
+    }
+
+    #[test]
+    fn taking_back_a_waiting_message_leaves_the_mark_on_the_one_before() {
+        let row = |turn: &str, kind: &str, body: &str| json!({"turnId": turn, "origin": "user", "kind": kind, "body": body});
+        let mut rows = vec![
+            row("t_1", "user_text", "a story"),
+            row("t_2", "user_text", "a poem"),
+            row("t_2", "event", "recalled m_2 withdrawn"),
+        ];
+        let on = |rows: &[Value]| -> Vec<String> {
+            seen(&json!({"items": rows}), &Rest::default())
+                .into_keys()
+                .collect()
+        };
+        assert_eq!(on(&rows), ["t_1"]);
+        rows.push(row("t_1", "event", "interrupted"));
+        rows.push(row("t_1", "event", "recalled m_1 stopped"));
+        assert!(on(&rows).is_empty());
     }
 
     #[test]

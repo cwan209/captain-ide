@@ -76,12 +76,15 @@ pub fn bar(d: &PlanData) -> Option<Bar> {
         lines.push(tf!("{}：{note}", "{}: {note}", note_author(d, &ask.author)));
     }
     // Captain often answers the comments by editing the tree without submitting again: the note
-    // above then describes a plan that has since moved (dogfood #604).
-    let changed = d
-        .nodes
-        .iter()
-        .filter(|n| !ask.created_at.is_empty() && n.updated_at > ask.created_at)
-        .count();
+    // above then describes a plan that has since moved (dogfood #604). What changed before the
+    // person wrote anything is the leader acting on the automatic check, which is part of the plan
+    // they were shown; and a restart that brings the leader back touches the root (both 12/23).
+    let changed = d.first_words_after(&ask.created_at).map_or(0, |at| {
+        d.nodes
+            .iter()
+            .filter(|n| n.id != d.root_id && n.updated_at.as_str() > at)
+            .count()
+    });
     if changed > 0 {
         lines.push(tf!(
             "计划交上来以后又改过（{changed} 个任务），上面的说明可能对不上了",
@@ -210,7 +213,7 @@ pub fn waits_for_reply(d: &PlanData) -> bool {
 }
 
 /// A quote as the page reads it: it is PLAN.md source, so `load` showed its backticks (#658).
-fn as_read(quote: &str) -> String {
+pub(super) fn as_read(quote: &str) -> String {
     quote.replace("**", "").replace('`', "")
 }
 

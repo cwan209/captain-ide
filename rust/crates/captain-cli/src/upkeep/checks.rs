@@ -3,9 +3,13 @@
 use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use captain_client::settings::{Problem, problems};
 use serde::Serialize;
 use serde_json::Value;
+
+use super::doctor::Deps;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -215,22 +219,105 @@ pub fn claude_trust_file(file: &Path) -> Check {
     Check::new("claude-trust", CheckStatus::Ok, format!("{f} readable"))
 }
 
+/// Agents work in git worktrees: without git every code task is refused, as "not a git repository".
+pub(super) fn git_check(git: Option<&PathBuf>, d: &Deps<'_>) -> Check {
+    let fix = if d.macos {
+        "xcode-select --install"
+    } else {
+        "install git with your package manager, then restart the daemon"
+    };
+    let Some(git) = git else {
+        return Check::new(
+            "git",
+            CheckStatus::Fail,
+            "git is not on the daemon's PATH: tasks on code cannot start",
+        )
+        .fix(fix);
+    };
+    let git = git.display().to_string();
+    let v = (d.exec)(&git, &["--version"], Duration::from_secs(10));
+    if v.code == 0 {
+        return Check::new("git", CheckStatus::Ok, format!("{git} {}", v.stdout.trim()));
+    }
+    // A Mac without the command line tools has a `git` that only offers to install them.
+    let said = short(v.stderr.trim(), 70);
+    Check::new(
+        "git",
+        CheckStatus::Fail,
+        format!("{git} does not run: {said}"),
+    )
+    .fix(fix)
+}
+
+/// `gh` opens and watches PRs. Captain works without it, so its absence only warns.
+pub(super) fn gh_check(gh: Option<&PathBuf>, d: &Deps<'_>) -> Check {
+    let without = "Captain opens and follows no GitHub PRs";
+    let Some(gh) = gh else {
+        return Check::new(
+            "gh",
+            CheckStatus::Warn,
+            format!("gh is not on the daemon's PATH: {without}"),
+        )
+        .fix("if you use GitHub: install https://cli.github.com, then gh auth login");
+    };
+    let gh = gh.display().to_string();
+    // Reads what is stored; `gh auth status` would ask GitHub.
+    if (d.exec)(&gh, &["auth", "token"], Duration::from_secs(10)).code == 0 {
+        return Check::new("gh", CheckStatus::Ok, format!("{gh}, signed in"));
+    }
+    Check::new(
+        "gh",
+        CheckStatus::Warn,
+        format!("{gh} is not signed in: {without}"),
+    )
+    .fix("gh auth login")
+}
+
+/// The workspace a running daemon has. One started by hand got it from that shell, which neither
+/// this one's environment nor a `LaunchAgent` shows.
+pub(super) fn daemon_workspace(d: &Deps<'_>) -> Option<String> {
+    let repos = (d.probe)().then(|| (d.repos)().ok())??;
+    Some(repos.get("workspace")?.as_str()?.to_owned())
+}
+
+/// The line that puts `~/.local/bin` on PATH, for the person's own shell.
+#[must_use]
+pub fn path_line(shell: Option<&str>) -> String {
+    let line = |rc: &str| format!("echo 'export PATH=\"$HOME/.local/bin:$PATH\"' >> {rc}");
+    match shell.and_then(|s| s.rsplit('/').next()) {
+        Some("fish") => "fish_add_path ~/.local/bin".to_owned(),
+        Some("bash") => line("~/.bashrc"),
+        Some("zsh") | None => line("~/.zshrc"),
+        Some(_) => line("~/.profile"),
+    }
+}
+
 /// The workspace the daemon works in: one repository, or a directory of them (§15.1).
 #[must_use]
-pub fn workspace_check(ws: Option<&str>) -> Check {
+pub fn workspace_check(ws: Option<&str>, macos: bool) -> Check {
+    // Without launchd nothing remembers the workspace: the person gives it with each start.
+    let set = if macos {
+        "CAPTAIN_WORKSPACE=<dir> capi daemon install"
+    } else {
+        "CAPTAIN_WORKSPACE=<dir> capi daemon run"
+    };
     match ws.filter(|w| !w.is_empty()) {
         None => Check::new(
             "workspace",
             CheckStatus::Warn,
             "no workspace set: the daemon works in its own directory",
         )
-        .fix("install.sh --workspace <repo>, or set CAPTAIN_WORKSPACE and capi daemon install"),
+        .fix(format!(
+            "{set}, where <dir> is a repository or a directory of them"
+        )),
         Some(w) if !Path::new(w).exists() => Check::new(
             "workspace",
             CheckStatus::Fail,
             format!("{w} does not exist"),
         )
-        .fix("point --workspace at the repository, or the directory of repositories, Captain works in"),
+        .fix(format!(
+            "create it, or: {set}, where <dir> is a repository or a directory of them"
+        )),
         Some(w) if !Path::new(w).join(".git").exists() => Check::new(
             "workspace",
             CheckStatus::Ok,
@@ -311,15 +398,14 @@ fn age(ms: i64) -> String {
     }
 }
 
-/// A `config.json` that is not a JSON object: every setting in it is ignored, which nothing else on
-/// screen says.
+/// A `config.json` the daemon ignores, in part or as a whole: only its log says so.
 pub(super) fn config_check(home: &Path) -> Option<Check> {
     let path = home.join("config.json");
     let why = match std::fs::read_to_string(&path) {
-        Ok(raw) => match serde_json::from_str::<Value>(&raw) {
-            Ok(Value::Object(_)) => return None,
-            Ok(_) => "not a JSON object".to_owned(),
-            Err(e) => e.to_string(),
+        Ok(raw) => match problems(&raw).as_slice() {
+            [] => return None,
+            [Problem::Unreadable(why)] => why.clone(),
+            some => return Some(ignored_settings(&path, some)),
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
         Err(e) => e.to_string(),
@@ -335,6 +421,39 @@ pub(super) fn config_check(home: &Path) -> Option<Check> {
         )
         .fix("correct the file; agents ask before more calls until then"),
     )
+}
+
+fn ignored_settings(path: &Path, problems: &[Problem]) -> Check {
+    let said: Vec<String> = problems
+        .iter()
+        .map(|p| match p {
+            Problem::Unreadable(why) => why.clone(),
+            Problem::Unknown(key) => format!("nothing reads \"{key}\""),
+            Problem::Value {
+                key,
+                value,
+                allowed,
+            } => format!("{key} is {value}, not one of: {}", allowed.join(", ")),
+        })
+        .collect();
+    let strict = problems.iter().any(Problem::makes_agents_strict);
+    let (status, fix) = if strict {
+        (
+            CheckStatus::Fail,
+            "correct it; until then all of \"agents\" is ignored and agents run in the strict mode (acceptEdits, sandbox)",
+        )
+    } else {
+        (
+            CheckStatus::Warn,
+            "correct the name or value, or take it out",
+        )
+    };
+    Check::new(
+        "config",
+        status,
+        format!("{}: {}", path.display(), said.join("; ")),
+    )
+    .fix(fix)
 }
 
 /// How old the newest daily DB backup is (§5.7), from `db.backups`: a schedule that stopped
@@ -449,6 +568,12 @@ mod tests {
             write(broken);
             assert_eq!(config_check(d.path()).unwrap().status, CheckStatus::Fail);
         }
+        write(r#"{"agents":{"permissionMode":"yolo"}}"#);
+        let c = config_check(d.path()).unwrap();
+        assert_eq!(c.status, CheckStatus::Fail);
+        assert!(c.summary.contains("not one of: auto, acceptEdits"));
+        write(r#"{"agnets":{}}"#);
+        assert_eq!(config_check(d.path()).unwrap().status, CheckStatus::Warn);
     }
 
     #[test]
@@ -490,5 +615,21 @@ mod tests {
         let (_d, file, _) = trust(&serde_json::json!({}));
         assert!(workspace_trust_check(&file, None).is_none());
         assert!(workspace_trust_check(&file, Some("/no/such/dir")).is_none());
+    }
+
+    #[test]
+    fn the_path_line_is_for_the_shell_in_use() {
+        assert!(path_line(Some("/bin/bash")).ends_with("~/.bashrc"));
+        assert!(path_line(Some("/bin/zsh")).ends_with("~/.zshrc"));
+        assert!(path_line(None).ends_with("~/.zshrc"));
+        assert!(path_line(Some("/usr/bin/fish")).starts_with("fish_add_path"));
+    }
+
+    #[test]
+    fn the_workspace_fix_is_a_command_for_this_system() {
+        let mac = workspace_check(None, true).fix.unwrap();
+        assert!(mac.contains("daemon install"), "{mac}");
+        let linux = workspace_check(Some("/nope"), false).fix.unwrap();
+        assert!(linux.contains("daemon run"), "{linux}");
     }
 }

@@ -104,7 +104,7 @@ impl Worktrees {
         self.log_note(
             &rec.task_id,
             format!(
-                "{} was deleted while its agent worked, so the new commits had no history. Captain tied them to the commit the task started from; nothing was lost.",
+                "{} was deleted while its agent worked, so the new commits had no history. Captain tied them to the commit the task started from. Every file is there, but commits made before the branch was deleted may be missing from its history.",
                 rec.branch
             ),
         )

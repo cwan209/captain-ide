@@ -110,6 +110,31 @@ fn says_when_github_cannot_be_read_and_when_only_the_merge_is_left() {
     assert!(!rows[0].refresh);
 }
 
+/// Back online but signed out: the button kept saying "check the network" (found 12/23).
+#[test]
+fn refreshing_says_why_it_failed_this_time() {
+    let mut stale = item(1, &open(&json!({})), &doing("watching", &Value::Null));
+    stale["sourceState"] = json!("backoff");
+    stale["sourceError"] = json!("error connecting to api.github.com");
+    let prs = read(&json!({ "items": [stale], "failed": [] }));
+    let note = |look: &Look| {
+        let r = rows(&prs, "t_1", &|_| None, look, 0).remove(0);
+        (r.note.map(|n| n.0).unwrap_or_default(), r.busy)
+    };
+    assert!(note(&Look::default()).0.contains("检查网络"));
+    let failed = Some("To get started with GitHub CLI, please run:  gh auth login".into());
+    let look = Look {
+        busy: false,
+        failed,
+    };
+    assert!(note(&look).0.contains("gh auth login"));
+    let look = Look {
+        busy: true,
+        failed: None,
+    };
+    assert!(note(&look).1, "it shows that it is reading");
+}
+
 #[test]
 fn an_approved_pr_waits_for_the_merge_even_without_a_card() {
     let ready = json!({"review": "APPROVED", "checks": "SUCCESS", "mergeable": "MERGEABLE"});

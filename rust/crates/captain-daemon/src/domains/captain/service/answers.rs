@@ -2,8 +2,11 @@
 //! when that run was live: an answer given while Captain was off (stopped, exited, the daemon
 //! restarting) was dropped without a trace (desktop acceptance 12/20, reproduced on the Mac mini).
 //! Here an answer is Captain input like a dock message: it starts Captain when it is off.
+//!
+//! The person's words on a card of the daemon that belongs to no agent ("does not merge", "its PR
+//! was closed") come here too: they reached nobody, and the card was gone (Mac mini 12/23).
 
-use captain_core::{AskKind, AskState, Origin};
+use captain_core::{Ask, AskKind, AskState, Origin};
 
 use super::Captain;
 use crate::domains::captain::chat::Pending;
@@ -27,6 +30,9 @@ impl Captain {
         if ask.author != "captain" {
             if by == "user" {
                 self.on_trust_answered(&ask).await;
+                if heard_by_nobody(&ask) && !self.is_trust_card(&ask) {
+                    self.hear(about_card(&ask)).await;
+                }
             }
             return;
         }
@@ -34,7 +40,7 @@ impl Captain {
         let id = short_id(&ask.id);
         // The question, quoted: the card is gone once answered, and the chat showed a bare
         // "Answer to your question: yes" that nobody could place (Luke 12/22).
-        let asked = quote(&ask.body);
+        let asked = quote(&ask.body, QUOTE_CHARS);
         // The person's answer reaches Captain as the person's own words (#132); anyone else's
         // stays tagged, so it can't grant what only the person can.
         let p = if by == "user" {
@@ -69,11 +75,43 @@ impl Captain {
     }
 }
 
+/// Words the person typed on a card that has no agent to hear them. An answer the card offers is
+/// its own domain's to act on, and so are permissions, questions and failed checks.
+fn heard_by_nobody(ask: &Ask) -> bool {
+    let answer = ask.answer.as_deref().map(str::trim).unwrap_or_default();
+    matches!(ask.kind, AskKind::Event | AskKind::Stuck)
+        && ask.run_id.is_none()
+        && !answer.is_empty()
+        && !ask.options.iter().any(|o| o == answer)
+}
+
+/// The same first line as an answer to Captain's own question, which the chat shows as the
+/// person's answer; the quote says that it was a card, and of which task.
+fn about_card(ask: &Ask) -> Pending {
+    let of = ask
+        .task_id
+        .as_deref()
+        .map_or_else(String::new, |t| format!(" of task {}", short_id(t)));
+    let card = format!("Needs-you card{of}: {}", ask.body.trim_start());
+    Pending {
+        origin: Origin::User,
+        text: format!(
+            "Answer to your question {}:\n{}{}",
+            short_id(&ask.id),
+            quote(&card, CARD_CHARS),
+            ask.answer.as_deref().unwrap_or_default()
+        ),
+    }
+}
+
 /// Longest question kept in the quote, in characters.
 const QUOTE_CHARS: usize = 80;
 
-/// `> <first line of the question>\n`, cut to [`QUOTE_CHARS`]; empty when there is none.
-fn quote(question: &str) -> String {
+/// Longer for a card: Captain did not write it, so the quote is all it knows of it.
+const CARD_CHARS: usize = 400;
+
+/// `> <first line of the question>\n`, cut to `max` characters; empty when there is none.
+fn quote(question: &str, max: usize) -> String {
     let Some(first) = question
         .lines()
         .map(|l| l.trim().trim_start_matches(['#', '>', ' ']).trim())
@@ -81,8 +119,8 @@ fn quote(question: &str) -> String {
     else {
         return String::new();
     };
-    let mut short: String = first.chars().take(QUOTE_CHARS).collect();
-    if first.chars().count() > QUOTE_CHARS || question.trim().lines().count() > 1 {
+    let mut short: String = first.chars().take(max).collect();
+    if first.chars().count() > max || question.trim().lines().count() > 1 {
         short.push('…');
     }
     format!("> {short}\n")
@@ -90,16 +128,52 @@ fn quote(question: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::quote;
+    use captain_core::{Ask, AskKind, AskState};
+
+    use super::{QUOTE_CHARS, heard_by_nobody, quote};
+
+    #[test]
+    fn only_typed_words_on_a_card_without_an_agent_go_to_captain() {
+        let card = |kind, run: Option<&str>, answer: &str| Ask {
+            kind,
+            run_id: run.map(str::to_owned),
+            answer: Some(answer.to_owned()),
+            options: vec!["Try again".to_owned()],
+            id: "a_1".into(),
+            task_id: None,
+            route_to: "user".into(),
+            author: "system".into(),
+            body: "The PR was closed".into(),
+            decision_wiki_id: None,
+            state: AskState::Answered,
+            created_at: "2026-12-23T00:00:00.000Z".into(),
+            answered_at: None,
+            closed_by: None,
+            close_reason: None,
+        };
+        assert!(heard_by_nobody(&card(AskKind::Event, None, "I merged it")));
+        assert!(heard_by_nobody(&card(AskKind::Stuck, None, "drop it")));
+        assert!(!heard_by_nobody(&card(AskKind::Event, None, "Try again")));
+        assert!(!heard_by_nobody(&card(AskKind::Event, None, " ")));
+        assert!(!heard_by_nobody(&card(
+            AskKind::Stuck,
+            Some("r_1"),
+            "go on"
+        )));
+        assert!(!heard_by_nobody(&card(AskKind::VerifyFail, None, "go on")));
+    }
 
     #[test]
     fn the_quote_is_the_questions_first_line_cut_short() {
-        assert_eq!(quote("Which database?"), "> Which database?\n");
+        assert_eq!(quote("Which database?", QUOTE_CHARS), "> Which database?\n");
         assert_eq!(
-            quote("## Which database?\nSQLite is local."),
+            quote("## Which database?\nSQLite is local.", QUOTE_CHARS),
             "> Which database?…\n"
         );
-        assert_eq!(quote(&"x".repeat(100)), format!("> {}…\n", "x".repeat(80)));
-        assert_eq!(quote("  \n"), "");
+        assert_eq!(
+            quote(&"x".repeat(100), QUOTE_CHARS),
+            format!("> {}…\n", "x".repeat(80))
+        );
+        assert_eq!(quote("  \n", QUOTE_CHARS), "");
     }
 }

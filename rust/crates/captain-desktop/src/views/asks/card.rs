@@ -132,6 +132,7 @@ pub enum Act {
     },
     OpenPlan(String),
     OpenEval(String),
+    OpenResult(String),
     OpenTask(String),
     OpenConnectors,
     Copy(String),
@@ -661,6 +662,11 @@ fn said_buttons(d: &Data, a: &Ask, said: &Said, node: Option<&Node>) -> Vec<Butt
         .chain(open)
         .chain([dismiss])
         .collect(),
+        Next::Offer => {
+            let (label, words) = daemon_text::deliver(&a.options);
+            let deliver = answer_with(a, label, words);
+            [deliver].into_iter().chain(open).chain([dismiss]).collect()
+        }
         Next::OpenTask => open_buttons(a, open, copy, dismiss),
     }
 }
@@ -708,10 +714,14 @@ fn failed_buttons(
     reverify: Option<Button>,
     dismiss: Button,
 ) -> Vec<Button> {
+    // First, and filled: the card says what the checks found, not what came out of the work, and
+    // asked to accept it unseen (real Claude, 12/23).
+    let look = a.task_id.clone().filter(|_| accepts(a));
     let accept =
         accepts(a).then(|| answer_with(a, t!("就这样接受", "Accept as is"), verdict::ACCEPT));
-    accept
+    look.map(|t| button(t!("看成果", "See the result"), Act::OpenResult(t)))
         .into_iter()
+        .chain(accept)
         .chain([answer])
         .chain(reverify)
         .chain([dismiss])

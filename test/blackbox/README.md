@@ -13,14 +13,14 @@ expect((await checkInvariants(w)).violations).toEqual([]);
 ```
 
 A world is a temp dir with `h/` (CAPTAIN_HOME, with a `user.key`, so capi calls run as the user),
-`bin/capi` (shim to the built bundle), `repo/` (git clone) and `remote.git` (its bare origin), and
+`bin/capi` (shim to the built binary), `repo/` (git clone) and `remote.git` (its bare origin), and
 `agent-logs/` (one JSONL per fake-agent session).
 
 ## What the harness expects from the daemon
 
 |                     |                                                                                                                                                                                                                                                                   |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| entry               | `node packages/daemon/src/main.ts`; real-daemon cases run only with `CAPTAIN_BLACKBOX_REAL=1` (CI sets it)                                                                                                                                                        |
+| entry               | `rust/target/debug/capi daemon run` (`cargo build -p captain-cli` first); real-daemon cases run only with `CAPTAIN_BLACKBOX_REAL=1` (CI sets it)                                                                                                                  |
 | data dir            | `CAPTAIN_HOME`; socket `$CAPTAIN_HOME/captaind.sock`; build hash `CAPTAIN_BUILD_HASH=dev`                                                                                                                                                                         |
 | workspace           | `CAPTAIN_WORKSPACE` = the world's `repo/` (runs work there); the daemon also starts with that cwd                                                                                                                                                                 |
 | ready               | `capi whoami` succeeds                                                                                                                                                                                                                                            |
@@ -32,8 +32,8 @@ A world is a temp dir with `h/` (CAPTAIN_HOME, with a `user.key`, so capi calls 
 ## Daemons
 
 - `real`: captaind as a child process. The default.
-- `stub` (`stub-daemon.ts`): the real wire protocol over a real socket, in-memory tasks only. It
-  exists so the CLI contract cases run before the daemon lands; they run against both after.
+- `stub` (`stub-daemon.ts`): the real wire protocol over a real socket, in-memory tasks only,
+  for the CLI contract cases; they run against both.
 
 ## Invariants (§17.5)
 

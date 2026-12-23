@@ -5,7 +5,8 @@ use captain_client::{CallOptions, ClientOptions, Env, TermEvent};
 use captain_protocol::{CaptainError, ErrorCode};
 use gpui_kit::Context;
 
-use super::super::{replay, talk};
+use super::super::replay::{self, After};
+use super::super::talk;
 use super::TaskPage;
 use crate::store::Store;
 use crate::term::pane::Connect;
@@ -57,9 +58,9 @@ impl TaskPage {
             return;
         };
         let (state, exit_code) = (r.state.clone(), r.exit_code);
-        let boxed = data
-            .node(&self.opened)
-            .is_some_and(|n| talk::talk(n, r, true).is_some());
+        let after = data.node(&self.opened).map_or(After::Start, |n| {
+            After::of(n, talk::talk(n, r, true).is_some())
+        });
         self.replays += 1;
         let turn = self.replays;
         cx.spawn(async move |this, cx| {
@@ -73,7 +74,7 @@ impl TaskPage {
                     Err(_) => Err(CaptainError::new(ErrorCode::Internal, "the page is gone")),
                 }
             };
-            let got = replay::load(call, &run, &state, exit_code, boxed).await;
+            let got = replay::load(call, &run, &state, exit_code).await;
             let _ = this.update(cx, |this, cx| {
                 if this.replays != turn {
                     return;
@@ -85,13 +86,16 @@ impl TaskPage {
                     return;
                 };
                 p.unread = got.is_err();
+                let note = if p.unread {
+                    String::new()
+                } else {
+                    replay::end_line(&state, after)
+                };
                 let events = got.unwrap_or_else(|e| replay::unread(&e, &state, exit_code));
                 p.first.update(cx, |t, cx| {
                     // A clean screen: an earlier try may have left its reason there.
                     t.feed(TermEvent::Output(b"\x1bc".to_vec()), cx);
-                    for ev in events {
-                        t.feed(ev, cx);
-                    }
+                    t.feed_ended(events, &note, cx);
                 });
                 cx.notify();
             });

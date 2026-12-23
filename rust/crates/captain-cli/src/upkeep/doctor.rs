@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 
 use super::checks::{
     Check, CheckStatus, claude_hooks_check, claude_trust_file, claude_version_check, config_check,
-    connectors_check, db_backup_check, global_claude_hooks, home_check, on_path, short,
-    workspace_check, workspace_trust_check,
+    connectors_check, daemon_workspace, db_backup_check, gh_check, git_check, global_claude_hooks,
+    home_check, on_path, path_line, short, workspace_check, workspace_trust_check,
 };
 use super::desktop_app::{app_check, app_path};
 use super::launchd::{label_for, plist_env_value, plist_path, plist_program};
@@ -44,6 +44,8 @@ pub struct Deps<'a> {
     pub status: &'a dyn Fn() -> Result<Value, CaptainError>,
     pub backups: &'a dyn Fn() -> Result<Value, CaptainError>,
     pub connectors: &'a dyn Fn() -> Result<Value, CaptainError>,
+    /// `system.repos`: the workspace the running daemon really has.
+    pub repos: &'a dyn Fn() -> Result<Value, CaptainError>,
     /// Opens a pty running `/bin/sh -c 'echo PTY_OK'`; the error says why it could not.
     pub pty: &'a dyn Fn() -> Result<(), String>,
     pub now_ms: i64,
@@ -297,8 +299,9 @@ pub fn run_checks(d: &Deps<'_>) -> Vec<Check> {
                 "run install.sh again".into()
             } else {
                 format!(
-                    "add {} to PATH: echo 'export PATH=\"$HOME/.local/bin:$PATH\"' >> ~/.zshrc",
-                    l.bin_dir.display()
+                    "add {} to PATH: {}",
+                    l.bin_dir.display(),
+                    path_line(d.env.get("SHELL"))
                 )
             };
             Check::new(
@@ -379,7 +382,7 @@ pub fn run_checks(d: &Deps<'_>) -> Vec<Check> {
             ),
         )
         .fix(if plist.is_empty() {
-            "install Claude Code".to_owned()
+            "install Claude Code and sign in: https://docs.claude.com/en/docs/claude-code".to_owned()
         } else {
             format!(
                 "{CLI_NAME} daemon install from a shell where `which claude` works (it records PATH)"
@@ -400,6 +403,9 @@ pub fn run_checks(d: &Deps<'_>) -> Vec<Check> {
         }
     });
 
+    checks.push(git_check(on_path("git", agent_path).first(), d));
+    checks.push(gh_check(on_path("gh", agent_path).first(), d));
+
     // 7. Global Claude hooks that also run inside agents, and ~/.claude.json for worktree trust.
     // Claude Code moves both into $CLAUDE_CONFIG_DIR when it is set.
     let claude_dir = d.env.get("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty());
@@ -413,8 +419,9 @@ pub fn run_checks(d: &Deps<'_>) -> Vec<Check> {
 
     // 8. Workspace and the data directory.
     let ws = plist_env_value(&plist, "CAPTAIN_WORKSPACE");
+    let ws = daemon_workspace(d).or(ws);
     let ws = ws.as_deref().or_else(|| d.env.get("CAPTAIN_WORKSPACE"));
-    checks.push(workspace_check(ws));
+    checks.push(workspace_check(ws, d.macos));
     checks.extend(workspace_trust_check(&claude_json, ws));
     if let Some(c) = home_check(&l.home) {
         checks.push(c);
@@ -593,6 +600,7 @@ pub fn run(args: &[String], ctx: &mut Ctx<'_>, g: &GlobalOpts) -> Result<i32, Ca
         status: &|| call_daemon(&env, "system.status", &json!({})),
         backups: &|| call_daemon(&env, "db.backups", &json!({})),
         connectors: &|| call_daemon(&env, "connector.list", &json!({})),
+        repos: &|| call_daemon(&env, "system.repos", &json!({})),
         pty: &real_pty,
         now_ms,
     });
@@ -664,6 +672,7 @@ mod tests {
             status: &|| unreachable!(),
             backups: &|| unreachable!(),
             connectors: &|| unreachable!(),
+            repos: &|| unreachable!(),
             pty: &|| Ok(()),
             now_ms: 0,
         });
@@ -675,6 +684,8 @@ mod tests {
                 ("daemon", CheckStatus::Fail),
                 ("path", CheckStatus::Warn),
                 ("claude", CheckStatus::Ok),
+                ("git", CheckStatus::Fail),
+                ("gh", CheckStatus::Warn),
                 ("claude-hooks", CheckStatus::Ok),
                 ("claude-trust", CheckStatus::Ok),
                 ("workspace", CheckStatus::Warn),
@@ -686,7 +697,7 @@ mod tests {
         );
         assert!(checks[4].summary.ends_with("2.1.353 (Claude Code)"));
         let lines = render(&checks);
-        assert_eq!(lines.last().unwrap(), "1 problem(s), 3 warning(s)");
+        assert_eq!(lines.last().unwrap(), "2 problem(s), 4 warning(s)");
     }
 
     #[test]
@@ -720,6 +731,7 @@ mod tests {
                     {"name": "slack", "state": "connected", "lastError": null}]}),
                 )
             },
+            repos: &|| Ok(json!({"workspace": "/nope", "workspaceIsRepo": false, "repos": []})),
             pty: &|| Err("posix_spawnp failed".into()),
             now_ms: captain_daemon::clock::ms_from_iso("2026-12-18T05:00:00.000Z").unwrap(),
         });
@@ -736,6 +748,8 @@ mod tests {
         assert_eq!(by("connectors").summary, "jira: sign in again");
         assert_eq!(by("home").status, CheckStatus::Warn);
         assert_eq!(by("claude").status, CheckStatus::Fail);
+        assert_eq!(by("git").status, CheckStatus::Fail);
+        assert_eq!(by("workspace").summary, "/nope does not exist");
     }
 
     #[test]
@@ -759,6 +773,7 @@ mod tests {
             status: &|| unreachable!(),
             backups: &|| unreachable!(),
             connectors: &|| unreachable!(),
+            repos: &|| unreachable!(),
             pty: &|| Ok(()),
             now_ms: 0,
         });

@@ -11,7 +11,7 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use captain_core::domains::tasks::LogParams;
-use captain_core::{AskKind, CreateAskParams, Task, TaskIntent, TaskTreeParams, VerdictResult};
+use captain_core::{AskKind, CreateAskParams, Task, TaskIntent};
 use captain_protocol::CaptainError;
 use regex::Regex;
 
@@ -32,15 +32,21 @@ use crate::runtime::Runtime;
 use crate::store::Store;
 use again::Past;
 use units::Base;
+pub(crate) use unverified::UNVERIFIED_MARK;
 
 mod again;
 mod cards;
 mod landing;
+#[cfg(test)]
+mod no_default_tests;
 mod offline;
 mod open_pr;
 pub mod outgrown;
 #[cfg(test)]
 mod own_work_tests;
+mod pr_text;
+#[cfg(test)]
+mod pr_text_tests;
 mod retry;
 mod rewritten;
 mod skipped_hook;
@@ -49,6 +55,7 @@ mod submodules;
 mod theirs;
 mod unfinished;
 mod units;
+mod unverified;
 
 static PR_URL: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+").ok());
@@ -119,6 +126,18 @@ impl ShipTrees {
 
     /// What of a finished task has to go out, and how; `None` when nothing does.
     fn due(&self, root_id: &str) -> Result<Option<(Task, String, PullRequestMode)>, CaptainError> {
+        let Some(found) = self.finished_tree(root_id)? else {
+            return Ok(None);
+        };
+        let goes = self.passed(root_id)? || self.told_to_deliver(&found.0)?;
+        Ok(goes.then_some(found))
+    }
+
+    /// A done task that goes out by itself, not inside its parent; verified or not.
+    fn finished_tree(
+        &self,
+        root_id: &str,
+    ) -> Result<Option<(Task, String, PullRequestMode)>, CaptainError> {
         let mut mode = auto_pr(&self.rt.config);
         let task = self.store.query(|c| c.task_get(root_id))?.task.task;
         let unit = self.worktrees.is_pr_unit(&task)?;
@@ -132,20 +151,12 @@ impl ShipTrees {
         if (task.parent_id.is_some() && !unit) || task.intent != TaskIntent::Done {
             return Ok(None);
         }
-        let passed = self
-            .store
-            .query(|c| c.verdict_list(root_id))?
-            .first()
-            .is_some_and(|v| v.result == VerdictResult::Pass);
-        if !passed {
-            return Ok(None);
-        }
         let rec = self.store.query(|c| c.worktree_for_task(root_id))?;
         Ok(rec.map(|r| (task, r.repo, mode)))
     }
 
     pub async fn ship(&self, root_id: &str) -> Result<Option<String>, CaptainError> {
-        let Some((task, repo, mode)) = self.due(root_id)? else {
+        let Some((task, repo, mode)) = self.finished_tree(root_id)? else {
             return Ok(None);
         };
         if !self
@@ -159,7 +170,11 @@ impl ShipTrees {
         // Before the first push: from here on the next daemon finishes what this one can't.
         self.begun(&task.id);
         self.waits.begin(&task.id);
-        let out = self.send(&task, &repo, mode).await;
+        let out = match self.due(root_id) {
+            Ok(Some(_)) => self.send(&task, &repo, mode).await,
+            Ok(None) => self.offer(&task, &repo).await.map(|()| None),
+            Err(e) => Err(e),
+        };
         // A failure nobody hears of would leave the task done and its work on its branch. When not
         // even the card can be written (the daemon is stopping), the next daemon tries again.
         let told = match &out {
@@ -290,12 +305,13 @@ impl ShipTrees {
             )?,
             Past::Needs(None) => {}
         }
+        let text = self.pr_text(task, repo_p, branch, base).await?;
         let hook = self.skipped_hook(repo_p).await;
-        let body = format!("{}{}{}", base.note(), self.body(task)?, hook.in_pr());
+        let body = format!("{}{}{}", base.note(), text.body, hook.in_pr());
         let new = NewPr {
             branch,
             base: &base.branch,
-            title: &task.title,
+            title: &text.title,
             body: &body,
             draft: mode == PullRequestMode::Draft,
         };
@@ -345,58 +361,6 @@ impl ShipTrees {
         Ok(Some(url))
     }
 
-    /// The default PR text. A task still being worked on may carry an old failed verdict, which
-    /// says nothing about what the PR holds now.
-    fn body(&self, task: &Task) -> Result<String, CaptainError> {
-        let passed = task.intent == TaskIntent::Done;
-        let verdict = self
-            .store
-            .query(|c| c.verdict_list(&task.id))?
-            .into_iter()
-            .next()
-            .filter(|_| passed);
-        let tree = self.store.query(|c| {
-            c.task_tree(&TaskTreeParams {
-                root_id: Some(task.id.clone()),
-                ..TaskTreeParams::default()
-            })
-        })?;
-        let kids: Vec<String> = tree
-            .nodes
-            .iter()
-            .filter(|n| n.task.id != task.id)
-            .map(|n| format!("- {}", n.task.title))
-            .collect();
-        let parts = [
-            task.brief.clone(),
-            if task.acceptance.is_empty() {
-                String::new()
-            } else {
-                format!("## Acceptance\n\n{}", task.acceptance)
-            },
-            if kids.is_empty() {
-                String::new()
-            } else {
-                format!("## Tasks\n\n{}", kids.join("\n"))
-            },
-            verdict.map_or_else(String::new, |v| format!("## Verification\n\n{}", v.summary)),
-            format!(
-                "_Opened by Captain for task {} {}._",
-                short_id(&task.id),
-                if passed {
-                    "after its tree passed verification"
-                } else {
-                    "before its verification"
-                }
-            ),
-        ];
-        Ok(parts
-            .into_iter()
-            .filter(|s| !s.trim().is_empty())
-            .collect::<Vec<_>>()
-            .join("\n\n"))
-    }
-
     fn note(&self, id: &str, text: String) -> Result<(), CaptainError> {
         // daemon.log too: the note alone left no trace of what shipping did (#266).
         tracing::info!(task = id, outcome = %text, "ship");
@@ -422,9 +386,10 @@ impl ShipTrees {
             route_to: Some("user".into()),
             task_id: Some(task.id.clone()),
             body: format!(
-                "Task {} \"{}\" passed verification. {text}",
+                "Task {} \"{}\"{}{text}",
                 short_id(&task.id),
-                task.title
+                task.title,
+                self.mark(&task.id)?
             ),
             run_id: None,
             request_id: None,
@@ -461,7 +426,7 @@ impl ShipTrees {
         tokio::spawn(async move {
             // All of them first: shipping one can take minutes, and the others wait for it.
             for id in &done {
-                if matches!(me.due(id), Ok(Some(_))) {
+                if matches!(me.finished_tree(id), Ok(Some(_))) {
                     me.begun(id);
                 }
             }

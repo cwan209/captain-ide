@@ -336,15 +336,9 @@ fn an_ended_run_shows_its_last_screen_and_exit_code(cx: &mut TestAppContext) {
     use captain_desktop::views::task::replay;
     let (win, pane) = open(cx, "");
     let keyframe = (b"\x1b[2J\x1b[Hall tests passed".to_vec(), 80, 24);
-    for ev in replay::events(
-        Some(keyframe),
-        b"\r\nbye".to_vec(),
-        "exited",
-        Some(3),
-        false,
-    ) {
-        pane.update(cx, |p, cx| p.feed(ev, cx));
-    }
+    let evs = replay::events(Some(keyframe), b"\r\nbye".to_vec(), "exited", Some(3));
+    let note = replay::end_line("exited", replay::After::Start);
+    pane.update(cx, |p, cx| p.feed_ended(evs, &note, cx));
     cx.run_until_parked();
     cx.update_window(win.into(), |_, w, cx| {
         w.render_frame(cx);
@@ -355,7 +349,9 @@ fn an_ended_run_shows_its_last_screen_and_exit_code(cx: &mut TestAppContext) {
         let sh = pane.read(cx).shared.borrow();
         let text = sh.screen.text(24);
         assert!(text.contains("all tests passed"), "{text}");
-        assert!(text.contains("运行已结束"), "{text}");
+        // Right under the last words: at the bottom of the pane it scrolled them out of sight.
+        assert!(text.contains("bye\n── 运行已结束"), "{text}");
+        assert_eq!(sh.screen.probe().lines[0], "all tests passed");
     });
 }
 
@@ -374,9 +370,8 @@ fn an_ended_full_screen_shrinks_its_text_instead_of_losing_columns(cx: &mut Test
     let usual = cell(cx);
     // In one update, as the task page does: no layout falls between the screen and its end.
     pane.update(cx, |p, cx| {
-        for ev in replay::events(Some((screen, 140, 20)), Vec::new(), "exited", Some(0), true) {
-            p.feed(ev, cx);
-        }
+        let evs = replay::events(Some((screen, 140, 20)), Vec::new(), "exited", Some(0));
+        p.feed_ended(evs, &replay::end_line("exited", replay::After::Box), cx);
     });
     cx.run_until_parked();
     assert!(cell(cx) < usual, "the text did not shrink");

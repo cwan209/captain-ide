@@ -420,10 +420,23 @@ impl Screen {
         self.term.selection = Some(Selection::new(ty, p, Side::Left));
     }
 
+    /// Starts selecting by whole words (a double click) or, with `lines`, by whole lines.
+    pub fn select_whole(&mut self, col: u16, row: u16, lines: bool) {
+        let ty = if lines {
+            SelectionType::Lines
+        } else {
+            SelectionType::Semantic
+        };
+        let p = self.view_point(col, row);
+        self.term.selection = Some(Selection::new(ty, p, Side::Left));
+    }
+
+    /// Both ends' cells are in it, whichever way the mouse went.
     pub fn select_update(&mut self, col: u16, row: u16) {
         let p = self.view_point(col, row);
         if let Some(sel) = self.term.selection.as_mut() {
             sel.update(p, Side::Right);
+            sel.include_all();
         }
     }
 
@@ -705,6 +718,12 @@ mod tests {
         assert!(s.selection_range().is_some());
         assert!(s.clear_selection());
         assert_eq!(s.selection_text(), None);
+        // From right to left: the same cells.
+        s.select_start(5, 1, false);
+        s.select_update(6, 0);
+        assert_eq!(s.selection_text().as_deref(), Some("world\nsecond"));
+        s.select_whole(8, 0, false);
+        assert_eq!(s.selection_text().as_deref(), Some("world"));
     }
 
     #[test]

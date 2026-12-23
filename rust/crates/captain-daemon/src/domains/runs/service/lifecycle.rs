@@ -183,6 +183,13 @@ impl Runs {
     /// them into the terminal. Everything else goes where the agent sees it as relayed, and never
     /// falls back to typing, which would let Captain or another agent speak as the person.
     async fn deliver(&self, run: &Run, m: Queued) -> SendOutcome {
+        let msg_id = m.msg_id.clone();
+        let outcome = self.deliver_now(run, m).await;
+        self.answered(&msg_id);
+        outcome
+    }
+
+    async fn deliver_now(&self, run: &Run, m: Queued) -> SendOutcome {
         let (Ok(adapter), Some(plan)) = (self.adapter(&run.adapter), self.plan_of(&run.id)) else {
             self.sent(&run.id, &m.msg_id, false);
             return SendOutcome::AskedUser;
@@ -194,6 +201,7 @@ impl Runs {
             self.sending(&mut st, &run.id, &m, busy);
             self.save_unread(&st, &run.id);
         }
+        self.not_answered_yet(run, &m);
         let from = if origin == Origin::User {
             MessageSource::User
         } else {

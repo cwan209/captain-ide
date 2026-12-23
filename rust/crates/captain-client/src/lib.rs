@@ -7,6 +7,7 @@
 pub mod control;
 pub mod editor;
 pub mod env;
+pub mod settings;
 pub mod terminal;
 
 pub use control::{CallOptions, ClientOptions, Connection, Subscription, start_failure};
@@ -14,5 +15,9 @@ pub use env::{Credential, Env};
 pub use terminal::{TermEvent, TerminalConnection};
 
 /// Shown with every `daemon_unavailable`: what a person or an agent should do about it.
-pub const UNAVAILABLE_HINT: &str =
-    "start it with `capi daemon start` (or check CAPTAIN_HOME); agents should report this and stop";
+/// `capi daemon start` is launchd's, so elsewhere it only answered that it needs a Mac.
+pub const UNAVAILABLE_HINT: &str = if cfg!(target_os = "macos") {
+    "start it with `capi daemon start` (or check CAPTAIN_HOME); agents should report this and stop"
+} else {
+    "start it with `capi daemon run`, which stays in that terminal (or check CAPTAIN_HOME); agents should report this and stop"
+};

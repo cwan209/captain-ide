@@ -174,8 +174,7 @@ fn one_card_is_open_and_a_number_answers_it(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_sentence_typed_at_the_cards_answers_nothing(cx: &mut TestAppContext) {
     let app = open(cx, support::sample());
-    // The cards have the keys: twice on the heading leaves the card open.
-    app.window(cx, |w, cx| w.click("ask-a_1-head", cx));
+    // The cards have the keys.
     app.window(cx, |w, cx| w.click("ask-a_1-head", cx));
     for key in [
         "y", "e", "s", "space", "n", "o", "t", "space", "y", "e", "t",
@@ -201,7 +200,6 @@ fn a_sentence_typed_at_the_cards_answers_nothing(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_second_press_right_away_does_not_answer_the_next_card(cx: &mut TestAppContext) {
     let app = open(cx, two());
-    app.window(cx, |w, cx| w.click("ask-a_1-title", cx));
     app.window(cx, |w, cx| w.click("ask-a_1-title", cx));
     app.window(cx, |w, cx| w.press("1", cx));
     support::wait(cx, 400);
@@ -349,7 +347,7 @@ fn a_failed_check_reads_line_by_line_and_unfolds(cx: &mut TestAppContext) {
         );
         assert!(button.bottom() <= evidence.top(), "{button:?} {evidence:?}");
     });
-    app.window(cx, |w, cx| w.click("ask-a_v-0", cx));
+    app.window(cx, |w, cx| w.click("ask-a_v-1", cx));
     let calls = app.sent(cx);
     assert_eq!(
         (calls[0].method.as_str(), &calls[0].params),

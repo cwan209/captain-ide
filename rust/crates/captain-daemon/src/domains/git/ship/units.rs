@@ -5,13 +5,13 @@ use std::path::Path;
 use std::sync::PoisonError;
 use std::time::Duration;
 
-use captain_core::domains::wiki::ArtifactListParams;
+use captain_core::domains::wiki::{Artifact, ArtifactListParams};
 use captain_core::{Task, TaskIntent, TaskTreeParams};
-use captain_protocol::CaptainError;
+use captain_protocol::{CaptainError, ErrorCode};
 
 use super::ShipTrees;
-use crate::domains::git::land::has_no_origin;
-use crate::domains::git::worktrees::{OnBranch, branch_of, describe_left_out};
+use crate::domains::git::land::{git_in, has_no_origin};
+use crate::domains::git::worktrees::{NO_DEFAULT, OnBranch, branch_of, describe_left_out};
 use crate::domains::workspace_config::PullRequestMode;
 
 pub(super) const PARENT_NOTE: &str =
@@ -74,6 +74,7 @@ impl ShipTrees {
         if self.waits_for_submodule(task).await? {
             return Ok(None);
         }
+        self.has_default(repo_p).await?;
         if task.parent_id.is_some() {
             return self.push_unit(task, repo_p, mode).await;
         }
@@ -87,16 +88,33 @@ impl ShipTrees {
         self.push(task, repo, mode).await
     }
 
+    /// Without it git's own words reach the person: "bad revision '^refs/heads/HEAD'" (exploratory
+    /// MR7 and G5, 12/23).
+    pub(super) async fn has_default(&self, repo: &Path) -> Result<(), CaptainError> {
+        if self.worktrees.default_ref(repo).await != NO_DEFAULT {
+            return Ok(());
+        }
+        Err(CaptainError::new(
+            ErrorCode::Conflict,
+            format!(
+                "{} has no main or master, and more than one other branch, so Captain can't tell which one finished work goes into. Name it with `{} config init.defaultBranch <branch>`, then try again",
+                repo.display(),
+                git_in(repo)
+            ),
+        ))
+    }
+
     /// Only the task's branch is delivered: work that is somewhere else gets a card instead. Its
     /// check looks too, but a person can set a task done without one.
-    async fn on_branch(&self, task: &Task) -> Result<bool, CaptainError> {
+    pub(super) async fn on_branch(&self, task: &Task) -> Result<bool, CaptainError> {
         let OnBranch::Stray(why) = self.worktrees.settle_branch(&task.id).await? else {
             return Ok(true);
         };
         self.ask(
             task,
             &format!(
-                "It is not delivered: {why}. Put that work on the task's branch, then set the task to verify again."
+                "It is not delivered: {why}. Put that work on the task's branch, then verify the task again: `capi task verify {}`.",
+                task.id
             ),
         )?;
         Ok(false)
@@ -197,9 +215,23 @@ impl ShipTrees {
         }
     }
 
+    /// The PRs on record for a task and everything below it.
+    pub(super) fn prs_under(&self, id: &str) -> Result<Vec<Artifact>, CaptainError> {
+        let p = ArtifactListParams {
+            root_id: Some(id.to_owned()),
+            kind: Some("pr".into()),
+            ..ArtifactListParams::default()
+        };
+        self.store.query(|c| c.artifact_list(&p))
+    }
+
     /// The top-level task's subtasks went out as PRs, so it opens none. Not so where there is no
     /// PR host: nothing went anywhere, and the tree lands as a whole.
-    async fn units_have_prs(&self, root: &Task, repo_p: &Path) -> Result<bool, CaptainError> {
+    pub(super) async fn units_have_prs(
+        &self,
+        root: &Task,
+        repo_p: &Path,
+    ) -> Result<bool, CaptainError> {
         if root.pr_per_subtask != Some(true) || has_no_origin(&self.worktrees, repo_p).await {
             return Ok(false);
         }
@@ -217,14 +249,7 @@ impl ShipTrees {
         if !split || self.worktrees.local_origin_dir(repo_p).await.is_none() {
             return Ok(split);
         }
-        let prs = self.store.query(|c| {
-            c.artifact_list(&ArtifactListParams {
-                root_id: Some(root.id.clone()),
-                kind: Some("pr".into()),
-                ..ArtifactListParams::default()
-            })
-        })?;
-        Ok(!prs.is_empty())
+        Ok(!self.prs_under(&root.id)?.is_empty())
     }
 }
 

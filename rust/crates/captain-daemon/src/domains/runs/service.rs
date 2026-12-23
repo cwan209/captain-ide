@@ -17,6 +17,7 @@ use tokio::sync::{Semaphore, oneshot};
 
 use super::reaper::{Awake, ReaperLimits};
 use crate::domains::git::worktrees::Worktrees;
+use crate::domains::verify::in_flight::InFlightFile;
 use crate::run_control::StartRunRequest;
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -50,7 +51,9 @@ mod signals;
 mod start;
 mod start_again;
 mod started_over;
+mod unanswered;
 mod unread;
+mod variants;
 use start_again::StartAgain;
 
 /// Starts of one request at a trust dialog before the person is asked instead (#173).
@@ -241,6 +244,9 @@ struct State {
     preparing: Vec<String>,
     /// Runs the daemon stops because their work is finished: they end `exited`, not `killed`.
     finishing: HashSet<String>,
+    left_unanswered: unanswered::Left,
+    /// Trial variants a restart cut off, and what they were doing (`variants.rs`).
+    cut_variants: HashMap<String, RunState>,
     /// Runs told to stop, until they end: what they still do in that time changes no status.
     stopping: HashSet<String>,
     /// Runs the person stopped: their end is no news for Captain (desktop acceptance 12/20).
@@ -306,6 +312,8 @@ pub struct Runs {
     started_over: Mutex<started_over::StartedOver>,
     /// The same holds for this one.
     limit: Mutex<limit::LimitState>,
+    /// Messages that are safe but whose sender has no answer yet (`unanswered.rs`).
+    unanswered: InFlightFile<unanswered::Unanswered>,
     /// Held while a message resumes an ended run.
     reviving: tokio::sync::Mutex<()>,
     /// The connectors' proxy servers, once the connectors domain plugs them in.
@@ -430,6 +438,7 @@ impl Runs {
             }
         }
         let start_again = opts.start_again;
+        let unanswered = InFlightFile::named(&opts.home, unanswered::FILE);
         Arc::new_cyclic(|me: &Weak<Runs>| {
             let mut so = supervisor::SupervisorOptions::new(
                 opts.runs_dir.clone(),
@@ -465,6 +474,7 @@ impl Runs {
                 limit: Mutex::default(),
                 start_again: Mutex::new(StartAgain::new(start_again)),
                 started_over: Mutex::default(),
+                unanswered,
                 reviving: tokio::sync::Mutex::new(()),
                 mcp_proxy: std::sync::OnceLock::new(),
                 me: me.clone(),

@@ -311,7 +311,7 @@ impl Cards {
             .bg(Tone::Surface.hsla(cx))
             .on_mouse_down(MouseButton::Left, {
                 let id = id.clone();
-                cx.listener(move |this, _, _, _| this.turn_to(&id))
+                cx.listener(move |this, _, window, cx| this.turn_to(&id, window, cx))
             })
             .child(self.head(c, open, cx))
             .child(motion::fold(fold, open, window, cx, |_, _| inside))

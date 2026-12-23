@@ -30,6 +30,9 @@ impl ShipTrees {
         let Some(rec) = self.store.query(|c| c.worktree_for_task(&task.id))? else {
             return Ok(None);
         };
+        if !self.worktrees.branch_exists(repo, base).await {
+            return Ok(None);
+        }
         let opts = self.worktrees.git_options(repo);
         let (tip, without) = (
             format!("refs/heads/{branch}"),

@@ -106,7 +106,9 @@ describe.each(daemons)('capi against the %s daemon', (daemon) => {
     const r = await w.cap`task tree --json`;
     expect(r.code).toBe(6);
     expect(r.envelope).toMatchObject({ ok: false, error: { code: 'daemon_unavailable' } });
-    expect(r.envelope?.ok === false ? r.envelope.error.hint : '').toContain('capi daemon start');
+    expect(r.envelope?.ok === false ? r.envelope.error.hint : '').toMatch(
+      /capi daemon (start|run)/,
+    );
   });
 });
 

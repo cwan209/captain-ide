@@ -47,7 +47,7 @@ fn files(dir: &Path) -> Option<Vec<PathBuf>> {
 
 /// Records what finished main task `id` made, once per file; nothing for any other task.
 pub fn record(store: &Store, worktrees: &Worktrees, id: &str) -> Result<(), CaptainError> {
-    let task: Task = store.query(|c| c.task_get(id))?.task.task;
+    let task: Task = store.query(|c| c.task_row(id))?;
     if task.parent_id.is_some() || !task.no_repo || task.intent != TaskIntent::Done {
         return Ok(());
     }

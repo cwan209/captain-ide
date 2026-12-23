@@ -14,8 +14,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Div, Entity, ObjectFit, SharedString, StyleRefinement, TestSupportExt as _,
-    Window,
+    AnyElement, App, ClickEvent, Div, Entity, ObjectFit, SharedString, StyleRefinement,
+    TestSupportExt as _, Window,
     base::text::{TextView, TextViewStyle, editor_host::RenderContext},
     div, img, px, relative,
 };
@@ -124,7 +124,13 @@ impl Marks {
             .aria_label(tip.clone())
             .cursor_pointer()
             .when(given, |d| d.bg(Tone::Series(0).hsla(cx).opacity(0.3)))
-            .on_click(move |_, window, cx| on(&line, mark, window, cx))
+            .on_click(move |ev: &ClickEvent, window, cx| {
+                // The second half of a double click would take the mark back, or give another one:
+                // the marks move as one is given.
+                if ev.click_count() == 1 {
+                    on(&line, mark, window, cx);
+                }
+            })
             .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx));
         div()
             .when(!given, |d| {

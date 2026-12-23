@@ -2,13 +2,9 @@ packages:
   - packages/*
   - test
 
-# Packages allowed to run install scripts. Native modules (better-sqlite3, node-pty) join this list
-# when their packages are added.
+# Packages allowed to run install scripts.
 onlyBuiltDependencies:
-  - better-sqlite3
-  - esbuild
   - lefthook
-  - node-pty
 
 # Resolve only versions published at least 3 days ago: corporate npm mirrors lag the public registry,
 # and a lockfile pinning a day-old release fails to install behind them.

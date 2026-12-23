@@ -343,7 +343,7 @@ impl Worktrees {
     }
 
     fn task(&self, id: &str) -> Result<Task, CaptainError> {
-        Ok(self.store().query(|c| c.task_get(id))?.task.task)
+        self.store().query(|c| c.task_row(id))
     }
 
     fn record_of(&self, task_id: &str) -> Result<Option<WorktreeRecord>, CaptainError> {
@@ -584,7 +584,7 @@ impl Worktrees {
             .parent_id
             .filter(|_| self.mode() == IntegrationMode::Tree)
         else {
-            return self.default_sha(Path::new(repo)).await;
+            return self.fresh_default_sha(Path::new(repo)).await;
         };
         let parent = self.ensure(&parent_id).await?;
         self.integrate(&parent_id).await?;
@@ -670,7 +670,7 @@ pub use language::{NOT_CHINESE_REPO, has_han};
 pub use left_out::describe as describe_left_out;
 pub use pin::filter_overrides;
 pub use prepare::{SetupOf, SetupPlan};
-pub use repos::RepoOf;
+pub use repos::{NO_DEFAULT, RepoOf};
 pub use state::is_build_junk;
 pub use still_ships::StillShips;
 pub use stray::OnBranch;

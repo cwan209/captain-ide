@@ -133,6 +133,7 @@ pub struct Run {
     pub model: String,
     /// `plan_check` for a verifier that reads a split rather than finished work.
     pub purpose: Option<String>,
+    pub created_at: Option<String>,
     pub ended_at: Option<String>,
     /// The process's exit code once it ended; none while it runs or when it was killed by a signal.
     pub exit_code: Option<i64>,
@@ -336,7 +337,19 @@ impl Data {
     /// to read it again: something of that kind happened, or the app reconnected.
     #[must_use]
     pub fn news(&self, kind: &str) -> u64 {
+        // A page that waits for a name no event has never reads again, and nothing says so.
+        debug_assert!(
+            kind.contains('.') || super::live::TOPICS.contains(&kind),
+            "no event has the entity {kind}"
+        );
         self.connects + self.bumps.get(kind).copied().unwrap_or(0)
+    }
+
+    /// [`Self::news`] of what tasks made: pull requests, files, pages. They have no topic of their
+    /// own and arrive as `task` events.
+    #[must_use]
+    pub fn artifact_news(&self) -> u64 {
+        self.news("artifact.added") + self.news("artifact.updated")
     }
 
     /// Keeps the ended runs of `tasks` that `before` had and this newer copy lacks: the store reads

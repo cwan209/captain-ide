@@ -1,11 +1,15 @@
 name: desktop
 
 # The native desktop app (rust/crates/captain-desktop, DESKTOP-PLAN.md): its lints and UI tests, on
-# Linux and on PRs only, since pushes to main do not test a merge again (ci.yml); release-build.yml calls
+# Linux and on PRs, since pushes to main do not test a merge again (ci.yml); release-build.yml calls
 # this before a release. The app ships for macOS only, but GPUI also builds on Linux with
 # `--cfg captain_desktop_linux`, and there the headless UI tests catch most of what breaks. What only a
 # Mac shows (Metal screenshots against tests/screens/macos/, the app in a real window, macOS code) runs
 # on the Mac mini: scripts/mac/check.ts, reported on the PR as the commit status `mac-mini`.
+#
+# On main it runs only to keep the built dependencies in the cache. A PR reads the caches of its own
+# branch and of main, never another PR's: while main had none, three of four runs on 12/23 compiled GPUI
+# from nothing, 8 minutes instead of 4.
 on:
   pull_request:
     paths:
@@ -14,11 +18,23 @@ on:
       - 'rust/rust-toolchain.toml'
       - 'rust/deny.toml'
       - '.github/workflows/desktop.yml'
+  push:
+    branches: [main]
+    # What the cache's key is made of, and this file.
+    paths:
+      - 'rust/Cargo.lock'
+      - 'rust/**/Cargo.toml'
+      - 'rust/rust-toolchain.toml'
+      - '.github/workflows/desktop.yml'
+  # GitHub drops caches when the repository has over 10 GB of them, the longest unused first.
+  schedule:
+    - cron: '41 */6 * * *'
   workflow_dispatch:
   workflow_call:
 
 concurrency:
-  group: desktop-${{ github.ref }}
+  # A new push to a PR cancels its older run. On main a push must never cancel a release's call.
+  group: desktop-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -41,7 +57,10 @@ jobs:
         working-directory: rust
     steps:
       - uses: actions/checkout@v4
-      - run: >-
+      # It takes under a minute; on 12/23 it hung, and the PR waited 28 minutes for nothing.
+      - timeout-minutes: 5
+        run: >-
+          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "20";\n' | sudo tee /etc/apt/apt.conf.d/80-retry &&
           sudo apt-get update -qq && sudo apt-get install -y -qq
           libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libvulkan-dev
           mesa-vulkan-drivers fonts-noto-cjk

@@ -10,7 +10,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::{Value, json};
 
 use crate::store::live::Reply;
-use crate::store::model::Run;
+use crate::store::model::{Node, Run};
 use crate::{t, tf};
 
 /// How much log is replayed at most: `run.log`'s cap, as in the TUI.
@@ -44,8 +44,8 @@ pub fn ended(r: &Run) -> bool {
     r.ended_at.is_some() || matches!(r.state.as_str(), "exited" | "killed" | "interrupted")
 }
 
-/// What the pane is fed: the last keyframe as a snapshot, the log after it, the end line, then the
-/// end itself, which the pane's status line shows with the exit code.
+/// What the pane is fed: the last keyframe as a snapshot, the log after it, then the end itself,
+/// which the pane's status line shows with the exit code. [`end_line`] goes before that.
 /// With no keyframe the log's tail is replayed as it is; a headless run's stream-json log is not a
 /// screen, so it gets a pointer to the report instead.
 #[must_use]
@@ -54,7 +54,6 @@ pub fn events(
     log: Vec<u8>,
     state: &str,
     exit_code: Option<i64>,
-    boxed: bool,
 ) -> Vec<TermEvent> {
     let mut out = Vec::new();
     let headless = keyframe.is_none() && looks_like_stream(&log);
@@ -70,7 +69,6 @@ pub fn events(
     } else if !log.is_empty() {
         out.push(TermEvent::Output(log));
     }
-    out.push(TermEvent::Output(end_line(state, boxed)));
     out.push(end_event(state, exit_code));
     out
 }
@@ -95,25 +93,49 @@ pub fn conversation_end(log: &[u8]) -> usize {
         .unwrap_or(log.len())
 }
 
-/// Plain attributes, a fresh line at the bottom, the end mark in reverse video: a program stopped
-/// at a question still shows it above, and a dim line lost to that (Mac mini 12/22). A message box under the terminal says itself how to go on; without one the line does.
+/// How the person goes on after a run that ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum After {
+    /// A message box under the terminal says it.
+    Box,
+    Start,
+    /// A finished or paused task starts nothing before it is open again.
+    Reopen,
+}
+
+impl After {
+    #[must_use]
+    pub fn of(n: &Node, boxed: bool) -> Self {
+        match n.intent.as_str() {
+            _ if boxed => Self::Box,
+            "done" | "cancelled" | "blocked" => Self::Reopen,
+            _ => Self::Start,
+        }
+    }
+}
+
+/// Says that the run ended. A message box under the terminal says itself how to go on; without one
+/// the line does.
 #[must_use]
-pub fn end_line(state: &str, boxed: bool) -> Vec<u8> {
+pub fn end_line(state: &str, next: After) -> String {
     let how = match state {
         "killed" => t!("运行已被停止", "The run was stopped"),
         "interrupted" => t!("运行被中断", "The run was interrupted"),
         _ => t!("运行已结束", "The run ended"),
     };
-    let next = if boxed {
-        ""
-    } else {
-        t!(
+    let next = match next {
+        After::Box => "",
+        After::Start => t!(
             " · 右键任务 → 启动运行，或 换模型重跑…",
             " · right-click the task → Start run, or Rerun with another model…"
-        )
+        ),
+        After::Reopen => t!(
+            " · 要接着做：右键任务 → 重新打开，再启动运行",
+            " · to go on: right-click the task → Reopen, then Start run"
+        ),
     };
     let replay = t!("只读回放", "read-only replay");
-    format!("\x1b[0m\x1b[999;1H\r\n\x1b[7m── {how} · {replay}{next} ──\x1b[0m\r\n").into_bytes()
+    format!("── {how} · {replay}{next} ──")
 }
 
 /// Where a full-screen program last drew all of its screen: from there on the log needs nothing
@@ -148,7 +170,6 @@ pub async fn load(
     run: &str,
     state: &str,
     exit_code: Option<i64>,
-    boxed: bool,
 ) -> Result<Vec<TermEvent>, CaptainError> {
     let frames = call("run.keyframes", json!({"id": run})).await?["keyframes"].take();
     let size = call("run.log", json!({"id": run, "offset": 0, "limit": 1})).await?["size"]
@@ -187,7 +208,7 @@ pub async fn load(
         log.drain(..at);
         screen = Some((ENTER_ALT.to_vec(), cols, rows));
     }
-    Ok(events(screen, log, state, exit_code, boxed))
+    Ok(events(screen, log, state, exit_code))
 }
 
 fn dim(k: &Value, f: &str) -> Option<u16> {
@@ -206,8 +227,8 @@ fn keyframe(r: &Value) -> Option<(u64, Screen)> {
     ))
 }
 
-/// What the pane says when the run's output could not be read. No end line: it goes to the bottom
-/// of the screen, and that scrolled the only words there out of sight.
+/// What the pane says when the run's output could not be read. No end line: these
+/// words are not the run's.
 #[must_use]
 pub fn unread(e: &CaptainError, state: &str, exit_code: Option<i64>) -> Vec<TermEvent> {
     let text = if e.code() == ErrorCode::DaemonUnavailable {
@@ -251,7 +272,6 @@ mod tests {
             b"more".to_vec(),
             "exited",
             Some(0),
-            true,
         );
         assert!(matches!(
             evs[0],
@@ -262,8 +282,11 @@ mod tests {
             }
         ));
         let all = bytes(&evs);
-        assert!(all.starts_with("screenmore"));
-        assert!(all.contains("运行已结束 · 只读回放 ──"));
+        assert_eq!(all, "screenmore");
+        assert_eq!(
+            end_line("exited", After::Box),
+            "── 运行已结束 · 只读回放 ──"
+        );
         assert!(matches!(
             evs.last(),
             Some(TermEvent::Ended {
@@ -307,8 +330,7 @@ mod tests {
         ];
         let draw = |cols: usize| {
             let mut out = String::from("\x1b[m\x1b[2J\x1b[H");
-            // The end line pushes the top two rows out.
-            let (mut x, mut y) = (1, 3);
+            let (mut x, mut y) = (1, 1);
             for w in words {
                 if x + w.len() > cols {
                     (x, y) = (1, y + 1);
@@ -331,7 +353,7 @@ mod tests {
                 _ => json!({"size": all, "data": STANDARD.encode(&log)}),
             })
         };
-        let mut read = std::pin::pin!(load(call, "r_1", "exited", Some(0), true));
+        let mut read = std::pin::pin!(load(call, "r_1", "exited", Some(0)));
         let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
         let std::task::Poll::Ready(evs) = read.as_mut().poll(&mut cx) else {
             panic!("every answer is there at once");
@@ -356,7 +378,7 @@ mod tests {
             text.contains("plain words that need the whole width here"),
             "{text}"
         );
-        assert!(text.contains("只读回放") && !text.contains("bye"), "{text}");
+        assert!(!text.contains("bye"), "{text}");
     }
 
     #[test]
@@ -369,14 +391,26 @@ mod tests {
 
     #[test]
     fn nothing_recorded_still_says_it_ended() {
-        let all = bytes(&events(None, Vec::new(), "killed", None, false));
-        assert!(all.contains("运行已被停止") && all.contains("启动运行"));
+        assert_eq!(events(None, Vec::new(), "killed", None).len(), 1);
+        let line = end_line("killed", After::Start);
+        assert!(line.contains("运行已被停止") && line.contains("启动运行"));
+        let after = |intent: &str, boxed| {
+            let n = Node {
+                intent: intent.into(),
+                ..Node::default()
+            };
+            After::of(&n, boxed)
+        };
+        assert_eq!(after("todo", false), After::Start);
+        assert_eq!(after("blocked", false), After::Reopen);
+        assert_eq!(after("blocked", true), After::Box);
+        assert!(end_line("exited", After::Reopen).contains("重新打开"));
     }
 
     #[test]
     fn headless_log_points_to_the_report() {
         let log = b"{\"type\":\"system\"}\n{\"type\":\"result\"}\n".to_vec();
-        let all = bytes(&events(None, log, "exited", Some(0), false));
+        let all = bytes(&events(None, log, "exited", Some(0)));
         assert!(all.contains("报告") && !all.contains("\"type\""));
     }
 

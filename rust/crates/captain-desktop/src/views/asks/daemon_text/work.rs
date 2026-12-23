@@ -1,5 +1,7 @@
 //! Tasks that could not start, be checked, merge or be delivered.
 
+use super::checkout::checkout;
+use super::theirs;
 use super::undelivered::undelivered;
 use super::unfinished::unfinished;
 use super::{Next, Said, between, reason, some};
@@ -21,6 +23,12 @@ const PICK_CUT: &str = "Captain stopped while variant ";
 const PICK_CUT_WHY: &str = "could not finish it now: ";
 const PICK_CUT_END: &str = " Nothing was deleted.";
 const PASSED: &str = " passed verification. ";
+/// The person marked it done; no check passed.
+const UNVERIFIED: &str = " was marked done without passing verification. ";
+const OFFER: &str = "Its commits are only on the branch ";
+/// The answers that have the daemon deliver such work after all.
+const OPEN_PR: &str = "Open the PR";
+const MERGE_IT: &str = "Merge it";
 const PUSH: &str = "Could not push ";
 const NO_PR: &str = ", but gh could not open a PR: ";
 const NO_HOST: &str = "There is no PR host, so Captain ";
@@ -104,8 +112,10 @@ pub(super) fn work(b: &str) -> Option<Said> {
             Next::OpenTask,
         );
     }
-    if b.starts_with("Task ") && b.contains(PASSED) {
-        return delivery(b.split_once(PASSED)?.1);
+    if b.starts_with("Task ")
+        && let Some((_, rest)) = b.split_once(UNVERIFIED).or_else(|| b.split_once(PASSED))
+    {
+        return offer(rest).or_else(|| delivery(rest));
     }
     if b.starts_with("PR ") && b.contains(PR_CLOSED) {
         let url = b.lines().nth(1).unwrap_or_default();
@@ -166,6 +176,30 @@ pub fn command(text: &str) -> Option<&str> {
     })
 }
 
+/// Only verified work goes out by itself; for the rest the person decides here.
+fn offer(rest: &str) -> Option<Said> {
+    let (branch, base) = rest.strip_prefix(OFFER)?.split_once(", not in ")?;
+    let base = base.trim_end_matches('.');
+    some(
+        t!("还没交付", "Not delivered"),
+        tf!(
+            "任务标成了完成，但没有通过验收，所以 Captain 没有交付它。代码只在分支 {branch} 上，不在 {base} 里。",
+            "The task is marked done but did not pass a check, so Captain did not deliver it. Its code is only on the branch {branch}, not in {base}."
+        ),
+        Next::Offer,
+    )
+}
+
+/// The button that delivers it, with the answer it gives.
+#[must_use]
+pub fn deliver(offered: &[String]) -> (&'static str, &'static str) {
+    if offered.iter().any(|o| o == MERGE_IT) {
+        (t!("合入主分支", "Merge it"), MERGE_IT)
+    } else {
+        (t!("开 PR", "Open the PR"), OPEN_PR)
+    }
+}
+
 /// The tree is done, by a pass or by the person accepting it, but its work did not leave Captain.
 fn delivery(rest: &str) -> Option<Said> {
     if let Some(said) = undelivered(rest) {
@@ -178,6 +212,11 @@ fn delivery(rest: &str) -> Option<Said> {
             "任务做完了，但代码没能交付：{why}。代码还在任务的分支上。",
             "The work is done, but it could not be delivered: {why}. It is still on the task's branch."
         )
+    } else if let Some(text) = theirs::rewritten(rest) {
+        text
+    } else if let Some(text) = theirs::conflicting(rest) {
+        next = Next::OpenTask;
+        text
     } else if rest.starts_with(PUSH) {
         let why = reason(rest.split_once(" to origin: ")?.1);
         tf!(
@@ -214,7 +253,7 @@ fn delivery(rest: &str) -> Option<Said> {
                 "任务做完了，单独检查也通过，但和先合入主分支的改动放在一起后，`{command}` 不通过，所以没有合入。重新打开任务，写清楚怎么处理。\n```\n{output}\n```",
                 "The work is done and passed on its own, but together with what landed first `{command}` fails, so it is not merged. Reopen the task and say what to do.\n```\n{output}\n```"
             )
-        } else if let Some(text) = unfinished(why) {
+        } else if let Some(text) = checkout(why, &warn).or_else(|| unfinished(why)) {
             text
         } else if let Some((_, back)) = what
             .contains(REWRITTEN)

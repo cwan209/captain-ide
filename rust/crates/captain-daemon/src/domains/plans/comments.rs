@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use captain_adapters::Origin;
+use captain_core::domains::comments::ThreadIdParams;
 use captain_core::{
     CommentField, CommentListParams, CommentThread, CommentThreadState, Core, RunRole, TaskPhase,
 };
@@ -146,7 +147,7 @@ impl CommentRouting {
     /// same comments (#663). Empty when nothing is open.
     pub fn hand_over(&self, root_id: &str) -> String {
         self.discard_for(root_id, None);
-        let open = self
+        let threads = self
             .store
             .query(|c| {
                 c.comment_list(&CommentListParams {
@@ -155,7 +156,21 @@ impl CommentRouting {
                     ..CommentListParams::default()
                 })
             })
-            .map_or(0, |t| t.len());
+            .unwrap_or_default();
+        let (settled, open): (Vec<_>, Vec<_>) =
+            threads.into_iter().partition(CommentThread::passed_over);
+        // The person approved with these in view: left open, they looked like comments of the
+        // person's that nobody answered (real-Claude day, 12/23).
+        for t in settled {
+            let p = ThreadIdParams { thread_id: t.id };
+            if let Err(err) = self
+                .store
+                .command_as("system", |c, ctx| c.comment_resolve(ctx, &p))
+            {
+                tracing::warn!(thread = p.thread_id, error = %err, "could not settle a plan check finding");
+            }
+        }
+        let open = open.len();
         if open == 0 {
             return String::new();
         }

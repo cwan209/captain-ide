@@ -443,6 +443,22 @@ pub struct CommentThread {
     pub updated_at: String,
 }
 
+impl CommentThread {
+    /// A plan check's finding the person never wrote on. Approving the plan with it open decides
+    /// it: the plan runs as it is. (A `reshape:` label is a suggestion on a running tree.)
+    #[must_use]
+    pub fn passed_over(&self) -> bool {
+        self.label
+            .as_deref()
+            .is_some_and(|l| !l.starts_with("reshape:"))
+            && self
+                .comments
+                .first()
+                .is_some_and(|c| c.author.starts_with("run:"))
+            && self.comments.iter().all(|c| c.author != "user")
+    }
+}
+
 /// The prose half of a task's plan (§5.2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

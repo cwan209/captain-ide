@@ -7,6 +7,7 @@ pub mod commands;
 pub mod fields;
 pub mod file_args;
 pub mod help;
+pub mod invalid;
 pub mod local;
 pub mod meta;
 pub mod output;

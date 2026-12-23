@@ -15,13 +15,13 @@ use captain_core::{
 };
 use captain_core::{TrialCommands, TrialOutcome, TrialState};
 use captain_protocol::{CaptainError, ErrorCode, Id, IdKind};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::budget;
 use super::{ListParams, Live, Phase, Trials, not_found};
-use crate::clock::ms_from_iso;
 use crate::domain::Call;
-use crate::domains::git::worktrees::{Kept, TaskPlace};
+use crate::domains::git::worktrees::Kept;
 use crate::domains::verify::service::worker_jail;
 use crate::domains::verify::service::{RecordParams, verifier_policy};
 use crate::domains::verify::shell::shell_command;
@@ -30,11 +30,16 @@ use crate::run_control::{StartRunRequest, StopOptions, short_id};
 
 pub(super) mod asking;
 mod brief;
+mod numbers;
+pub(super) mod restart;
 mod stop;
 mod views;
 
+pub(super) use numbers::cost_of;
+use numbers::variant_place;
+
 /// A verifier's answer for one variant.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Judged {
     pub result: VerdictResult,
     pub passed: Option<i64>,
@@ -68,13 +73,6 @@ pub fn classify(state: RunState, budget_hit: bool, cost: Option<f64>, cap: f64) 
     }
 }
 
-fn seconds_between(start: Option<&str>, end: Option<&str>) -> Option<f64> {
-    let s = ms_from_iso(start?)?;
-    let e = ms_from_iso(end?)?;
-    #[allow(clippy::cast_precision_loss)]
-    Some(((e - s).max(0) as f64 / 1000.0).round())
-}
-
 impl Trials {
     fn trial(&self, r: &str) -> Result<TrialFull, CaptainError> {
         self.store.query(|c| c.trial_get(r))
@@ -99,6 +97,12 @@ impl Trials {
         let Some(task_id) = &run.task_id else {
             return Vec::new();
         };
+        // Also what it asked before a restart cut it.
+        let full = run.trial_id.as_deref().and_then(|t| self.trial(t).ok());
+        let mut ids = vec![run.id.clone()];
+        if let (Some(full), Some(k)) = (full, run.variant) {
+            ids.extend(self.runs_of(&full, k, run.role).into_iter().map(|r| r.id));
+        }
         self.store
             .query(|c| {
                 c.ask_list(&AskListParams {
@@ -110,7 +114,7 @@ impl Trials {
             .map(|p| {
                 p.items
                     .into_iter()
-                    .filter(|a| a.run_id.as_deref() == Some(run.id.as_str()))
+                    .filter(|a| a.run_id.as_ref().is_some_and(|r| ids.contains(r)))
                     .collect()
             })
             .unwrap_or_default()
@@ -211,7 +215,15 @@ impl Trials {
         let me = Arc::clone(self);
         let run_id = run_id.to_owned();
         tokio::spawn(async move {
-            if let Err(err) = me.collect(&key.0, key.1, &run_id).await {
+            let res = async {
+                let ended = me.store.query(|c| c.run_get(&run_id))?.run;
+                if restart::session_gone(&ended) {
+                    return me.start_over(&key.0, key.1).await;
+                }
+                me.save_ended(&key.0, key.1, &run_id, ended.state);
+                me.collect(&key.0, key.1, &run_id, ended.state).await
+            };
+            if let Err(err) = res.await {
                 tracing::error!(trial = key.0, variant = key.1, error = %err, "could not finish a trial variant");
                 me.lock().variants.remove(&key);
             }
@@ -223,20 +235,19 @@ impl Trials {
         trial_id: &str,
         k: i64,
         run_id: &str,
+        state_at_end: RunState,
     ) -> Result<(), CaptainError> {
-        let seen = self.store.query(|c| c.run_get(run_id))?.run;
-        let state_at_end = seen.state;
         self.stop_quietly(run_id).await;
         let full = self.trial(trial_id)?;
         let row = Self::row(&full, k)?.clone();
-        let run = self.store.query(|c| c.run_get(run_id))?.run;
+        let cost = cost_of(&self.runs_of(&full, k, RunRole::Worker));
         let (budget_hit, error) = self
             .lock()
             .variants
             .get(&(trial_id.to_owned(), k))
             .map_or((false, None), |l| (l.budget_hit, l.error.clone()));
         let cap = budget::per_variant_cap(full.trial.budget_usd, full.variants.len());
-        let outcome = classify(state_at_end, budget_hit, run.cost_usd, cap);
+        let outcome = classify(state_at_end, budget_hit, cost, cap);
         if outcome != TrialOutcome::Finished {
             let why = error.filter(|_| outcome == TrialOutcome::Failed);
             return self
@@ -347,6 +358,7 @@ impl Trials {
         req.trial = Some(version);
         match self.rt.run_control().start_run(req, "system").await {
             Ok(v) => {
+                self.save_judging(&trial_id, k, commands_result, &before);
                 {
                     let mut st = self.lock();
                     st.by_run.insert(v.id.clone(), (trial_id.clone(), k));
@@ -405,6 +417,7 @@ impl Trials {
             summary: p.summary.clone(),
         };
         let accepted = key.is_some_and(|key| {
+            self.save_verdict(&key.0, key.1, &judged);
             let mut st = self.lock();
             match st.variants.get_mut(&key).map(|l| &mut l.phase) {
                 Some(Phase::Judging {
@@ -484,68 +497,58 @@ impl Trials {
             me.settle(&verifier_run).await;
             me.wind_down(&verifier_run).await;
             me.stop_quietly(&verifier_run).await;
-            let res = async {
-                let full = me.trial(&trial_id)?;
-                let row = Self::row(&full, k)?.clone();
-                let path = Path::new(&row.worktree_path);
-                if me.worktrees.state(path).await != before {
-                    let place = TaskPlace::Git {
-                        path: row.worktree_path.clone(),
-                        branch: row.branch.clone(),
-                        base_sha: full.trial.base_sha.clone(),
-                        repo: String::new(),
-                    };
-                    // The variant's diff is what the person compares, so the change must go; it may
-                    // be their own, so it is kept.
-                    let undo = me
-                        .worktrees
-                        .undo(&place, &full.trial.task_id, &before)
-                        .await
-                        .unwrap_or_default();
-                    tracing::warn!(
-                        trial = trial_id,
-                        variant = k,
-                        restored = undo.done,
-                        "a variant's worktree changed while it was judged; its verdict is void"
-                    );
-                    return me
-                        .end_variant_with(
-                            &trial_id,
-                            k,
-                            TrialOutcome::Finished,
-                            commands,
-                            None,
-                            Some(changed_while_judged(undo.kept.as_ref())),
-                        )
-                        .await;
-                }
-                match verdict {
-                    Some(v) => {
-                        me.end_variant(&trial_id, k, TrialOutcome::Finished, commands, Some(v))
-                            .await
-                    }
-                    None => {
-                        me.end_variant_with(
-                            &trial_id,
-                            k,
-                            TrialOutcome::Finished,
-                            commands,
-                            None,
-                            Some(error.map_or_else(
-                                || "the verifier ended without a verdict".to_owned(),
-                                |e| format!("the verifier ended without a verdict: {e}"),
-                            )),
-                        )
-                        .await
-                    }
-                }
-            }
-            .await;
+            let res = me
+                .record_judged(&trial_id, k, commands, &before, verdict, error)
+                .await;
             if let Err(err) = res {
                 tracing::error!(trial = trial_id, variant = k, error = %err, "could not record a trial variant");
                 me.lock().variants.remove(&(trial_id, k));
             }
         });
+    }
+
+    async fn record_judged(
+        &self,
+        trial_id: &str,
+        k: i64,
+        commands: TrialCommands,
+        before: &str,
+        verdict: Option<Judged>,
+        error: Option<String>,
+    ) -> Result<(), CaptainError> {
+        let full = self.trial(trial_id)?;
+        let row = Self::row(&full, k)?;
+        let finished = TrialOutcome::Finished;
+        if self.worktrees.state(Path::new(&row.worktree_path)).await != before {
+            // The variant's diff is what the person compares, so the change must go; it may be
+            // their own, so it is kept.
+            let undo = self
+                .worktrees
+                .undo(&variant_place(&full, row), &full.trial.task_id, before)
+                .await
+                .unwrap_or_default();
+            tracing::warn!(
+                trial = trial_id,
+                variant = k,
+                restored = undo.done,
+                "a variant's worktree changed while it was judged; its verdict is void"
+            );
+            let why = Some(changed_while_judged(undo.kept.as_ref()));
+            return self
+                .end_variant_with(trial_id, k, finished, commands, None, why)
+                .await;
+        }
+        if verdict.is_some() {
+            return self
+                .end_variant(trial_id, k, finished, commands, verdict)
+                .await;
+        }
+        let why = error.map_or_else(
+            || "the verifier ended without a verdict".to_owned(),
+            |e| format!("the verifier ended without a verdict: {e}"),
+        );
+        self.end_variant_with(trial_id, k, finished, commands, None, Some(why))
+            .await
     }
 
     async fn end_variant(
@@ -602,6 +605,10 @@ impl Trials {
         total: Option<i64>,
         summary: Option<String>,
     ) -> Result<(), CaptainError> {
+        // What looks like an end may be the daemon's own stop; the next one takes it up again.
+        if self.rt.shutdown.is_cancelled() {
+            return Ok(());
+        }
         let live = self.forget(trial_id, k);
         let full = self.trial(trial_id)?;
         let row = Self::row(&full, k)?.clone();
@@ -614,6 +621,7 @@ impl Trials {
         p.verdict_summary = summary;
         self.store
             .command_as("system", |c, ctx| c.trial_variant_end(ctx, &p))?;
+        self.forget_saved(trial_id, k);
         tracing::info!(
             trial = trial_id,
             variant = k,
@@ -656,11 +664,8 @@ impl Trials {
         live: Option<&Live>,
     ) -> VariantEndParams {
         self.estimate_unbilled(full, row.variant);
-        let run = row
-            .run_id
-            .as_ref()
-            .and_then(|r| self.store.query(|c| c.run_get(r)).ok())
-            .map(|g| g.run);
+        let runs = self.runs_of(full, row.variant, RunRole::Worker);
+        let run = runs.last();
         let (files, insertions, deletions) = if Path::new(&row.worktree_path).exists() {
             self.worktrees
                 .diff_size(Path::new(&row.worktree_path), &full.trial.base_sha)
@@ -672,18 +677,11 @@ impl Trials {
         VariantEndParams {
             trial_id: full.trial.id.clone(),
             variant: row.variant,
-            cost_usd: run.as_ref().and_then(|r| r.cost_usd),
-            duration_sec: run.as_ref().and_then(|r| {
-                seconds_between(
-                    r.started_at.as_deref(),
-                    r.ended_at.as_deref().or(Some(&self.rt.clock.now_iso())),
-                )
-            }),
+            cost_usd: cost_of(&runs),
+            duration_sec: self.seconds_worked(&runs),
             // Claude's own count is one model call per tool call, plus the final answer.
-            turns: run.as_ref().map(|_| tool_calls + 1),
-            asks: run
-                .as_ref()
-                .map(|r| i64::try_from(self.asks_of(r).len()).unwrap_or(0)),
+            turns: run.map(|_| tool_calls + 1),
+            asks: run.map(|r| i64::try_from(self.asks_of(r).len()).unwrap_or(0)),
             diff_files: Some(files),
             diff_insertions: Some(insertions),
             diff_deletions: Some(deletions),
