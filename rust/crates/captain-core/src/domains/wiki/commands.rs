@@ -318,9 +318,10 @@ pub(crate) fn record_decision(tx: &mut Tx<'_>, ask: &Ask, answer: &str) -> Resul
     });
     // People read this page: no run or ask ids, in the product's language.
     let body = format!(
-        "**问题**\n\n{}\n\n**回答**（{}）\n\n{answer}\n",
-        question.trim(),
-        ask.answered_at.as_deref().unwrap_or(tx.now())
+        "**问题**\n\n{}\n\n**回答**（{}）\n\n{}\n",
+        with_line_breaks(question.trim()),
+        ask.answered_at.as_deref().unwrap_or(tx.now()),
+        with_line_breaks(answer)
     );
     let p = WikiCreateParams {
         title,
@@ -332,6 +333,21 @@ pub(crate) fn record_decision(tx: &mut Tx<'_>, ask: &Ask, answer: &str) -> Resul
     };
     // The person's words, also when an agent's pick of a version makes them the task's.
     create_as(tx, &p, USER).map(|r| r.page)
+}
+
+/// The card showed the text line by line; as Markdown, a single line break would join two lines.
+fn with_line_breaks(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut lines = text.lines().peekable();
+    while let Some(line) = lines.next() {
+        out.push_str(line.trim_end());
+        let Some(next) = lines.peek() else { break };
+        if !line.trim().is_empty() && !next.trim().is_empty() {
+            out.push_str("  ");
+        }
+        out.push('\n');
+    }
+    out
 }
 
 /// The question without the `[trial tr_…]` the daemon puts before what a version of an eval asks.
