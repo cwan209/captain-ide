@@ -204,3 +204,37 @@ fn a_snapshot_keeps_the_rows_below_an_emptied_one() {
     b.write(a.snapshot_ansi(true).as_bytes());
     assert_eq!(a.probe(), b.probe());
 }
+
+#[test]
+fn a_snapshot_goes_on_in_the_colours_it_was_taken_in() {
+    let mut a = Screen::new(10, 4, 100);
+    a.write(b"\x1b[?1007l\x1b[1;31;44mone\r\ntw");
+    let mut b = Screen::new(10, 4, 100);
+    b.write(a.snapshot_ansi(true).as_bytes());
+    assert_eq!(a.mode(), b.mode());
+    a.write(b"o\r\nx");
+    b.write(b"o\r\nx");
+    assert_eq!(a.snapshot_ansi(true), b.snapshot_ansi(true));
+    assert_eq!(b.probe().lines, vec!["one", "two", "x", ""]);
+    let cell = &b.term().grid()[Line(2)][Column(0)];
+    assert_eq!(cell.c, 'x');
+    assert!(cell.flags.contains(Flags::BOLD));
+}
+
+/// A long line with a background left a stripe behind its last row after a reconnect.
+#[test]
+fn a_snapshot_colours_no_more_of_a_wrapped_line_than_the_line_has() {
+    let mut a = Screen::new(10, 3, 100);
+    // The clear leaves four rows above, so the snapshot's line wraps on its last row and scrolls.
+    a.write(b"1\r\n2\r\n3\r\n4\r\n5\x1b[2J\x1b[H\x1b[44mABCDEFGHIJKL\x1b[0m");
+    let mut b = Screen::new(10, 3, 100);
+    b.write(a.snapshot_ansi(true).as_bytes());
+    let bg = |s: &Screen| -> Vec<_> {
+        let grid = s.term().grid();
+        (0..3)
+            .flat_map(|y| (0..10).map(move |x| grid[Line(y)][Column(x)].bg))
+            .collect()
+    };
+    assert_eq!(bg(&a), bg(&b));
+    assert_eq!(a.text(100), b.text(100));
+}

@@ -15,6 +15,7 @@ use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{CursorShape, Processor, Rgb};
 
 use crate::status::{self, Osc7501, ProgramStatus};
+use crate::style::{cell_style, sgr};
 
 mod conversation;
 
@@ -599,6 +600,7 @@ impl Screen {
             (TermMode::LINE_WRAP, "", "\x1b[?7l"),
             (TermMode::ORIGIN, "\x1b[?6h", ""),
             (TermMode::INSERT, "\x1b[4h", ""),
+            (TermMode::ALTERNATE_SCROLL, "", "\x1b[?1007l"),
         ] {
             out.push_str(if mode.contains(flag) { on } else { off });
         }
@@ -628,6 +630,12 @@ impl Screen {
                 "\x1b[?25l"
             }
         );
+        // The program goes on in the colours it was writing in.
+        let pen = &grid.cursor.template;
+        let pen = cell_style(pen, &self.term);
+        if pen != cell_style(&Cell::default(), &self.term) {
+            sgr(&mut out, pen);
+        }
         out
     }
 }
