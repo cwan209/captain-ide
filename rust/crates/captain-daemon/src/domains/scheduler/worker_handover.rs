@@ -17,7 +17,7 @@ use captain_core::{
     Ask, AskKind, AskListParams, AskState, CreateAskParams, ReadEventsParams, Run, RunRole, Task,
     TaskIntent,
 };
-use captain_protocol::CaptainError;
+use captain_protocol::{AskReason, CaptainError};
 
 use super::handover_told::{self, Told, has_open_question};
 use crate::bus::Subscription;
@@ -28,7 +28,8 @@ use crate::run_control::{AgentEventMsg, short_id};
 use crate::runtime::Runtime;
 use crate::store::Store;
 
-/// In the ask about a task its worker set blocked; the desktop app knows the ask by it.
+/// In the ask about a task its worker set blocked; the desktop app knows the ask by it, and so does
+/// [`is_card`] when it has no reason.
 const BLOCKED: &str = " set the task blocked: it could not finish it.";
 /// In the ask about a worker that stopped twice without handing over.
 const QUIET: &str = " ended its turn twice without handing the task over or asking anything.";
@@ -41,10 +42,29 @@ const DENIED: &str = " The person had denied it a permission.";
 /// restart changes, and the resumed worker, idle again, would not raise it a second time. `None`
 /// for any other ask, and for a task that is no longer where the worker left it.
 #[must_use]
-pub fn carried_over(body: &str, intent: TaskIntent, from: &str, to: &str) -> Option<String> {
-    let still = (body.contains(BLOCKED) && intent == TaskIntent::Blocked)
-        || (body.contains(QUIET) && intent == TaskIntent::Todo);
-    still.then(|| body.replace(&short_id(from), &short_id(to)))
+pub fn carried_over(
+    ask: &Ask,
+    intent: TaskIntent,
+    from: &str,
+    to: &str,
+) -> Option<(AskReason, String)> {
+    let reason = match intent {
+        TaskIntent::Blocked => AskReason::WorkerBlocked,
+        TaskIntent::Todo => AskReason::WorkerQuiet,
+        _ => return None,
+    };
+    is_card(ask, reason).then(|| (reason, ask.body.replace(&short_id(from), &short_id(to))))
+}
+
+/// Whether `ask` is this module's card for `reason`, also one from before cards had a reason.
+fn is_card(ask: &Ask, reason: AskReason) -> bool {
+    let said = if reason == AskReason::WorkerBlocked {
+        BLOCKED
+    } else {
+        QUIET
+    };
+    ask.is_for(reason)
+        || (ask.reason.is_none() && ask.author == "system" && ask.body.contains(said))
 }
 
 #[derive(Debug, Default)]
@@ -189,7 +209,7 @@ impl WorkerHandover {
             self.verify_command(&task)?,
             short_id(&run.id)
         );
-        self.tell(&run, &task, body).await
+        self.tell(&run, &task, AskReason::WorkerQuiet, body).await
     }
 
     /// Whether an ask of `run`'s own is still open on its task.
@@ -244,7 +264,7 @@ impl WorkerHandover {
             return Ok(());
         }
         let open = self.open_asks(task)?;
-        if open.iter().any(|a| a.body.contains(BLOCKED)) {
+        if open.iter().any(|a| is_card(a, AskReason::WorkerBlocked)) {
             return Ok(());
         }
         // A leader is told once each time the task is blocked: two agents could otherwise answer
@@ -264,7 +284,7 @@ impl WorkerHandover {
             short_id(&run.id),
             self.verify_command(task)?,
         );
-        self.tell(run, task, body).await
+        self.tell(run, task, AskReason::WorkerBlocked, body).await
     }
 
     /// What starts a check for whoever [`Self::tell`] tells. A person who sets `verify` starts
@@ -309,7 +329,13 @@ impl WorkerHandover {
     }
 
     /// Whoever leads the tree hears it: its leader, else the person in Needs you.
-    async fn tell(&self, run: &Run, task: &Task, body: String) -> Result<(), CaptainError> {
+    async fn tell(
+        &self,
+        run: &Run,
+        task: &Task,
+        reason: AskReason,
+        body: String,
+    ) -> Result<(), CaptainError> {
         let rc = self.rt.run_control();
         if let Some(l) = self.leader_of(task)? {
             rc.send_to_run(&l.id, &format!("[captain] {body}"), Origin::System)
@@ -317,7 +343,7 @@ impl WorkerHandover {
             return Ok(());
         }
         let p = CreateAskParams {
-            reason: None,
+            reason: Some(reason),
             options: Vec::new(),
             body,
             task_id: Some(task.id.clone()),
@@ -375,10 +401,11 @@ impl Domain for WorkerHandover {
 #[cfg(test)]
 mod tests {
     use captain_core::domains::asks::AnswerParams;
-    use captain_core::{AskKind, AskListParams, AskState, CreateAskParams, RunRole};
+    use captain_core::{AskKind, AskListParams, AskState, CreateAskParams, RunRole, TaskIntent};
+    use captain_protocol::AskReason;
     use serde_json::json;
 
-    use super::DENIED;
+    use super::{BLOCKED, DENIED, carried_over};
     use crate::testkit::{Harness, RunCall};
 
     async fn task(h: &Harness, title: &str, parent: Option<&str>) -> String {
@@ -429,6 +456,7 @@ mod tests {
         assert_eq!(asks.len(), 1);
         assert_eq!(asks[0].route_to, "user");
         assert_eq!(asks[0].run_id.as_deref(), Some(w.as_str()));
+        assert!(asks[0].is_for(AskReason::WorkerBlocked));
         assert!(asks[0].body.contains("set the task blocked"));
         assert!(asks[0].body.contains("nothing was freed"));
         assert!(!asks[0].body.contains(DENIED), "no card was denied here");
@@ -443,6 +471,38 @@ mod tests {
         let again = stuck(&h, &t);
         assert_eq!(again.len(), 1);
         assert!(again[0].body.contains("still refused"));
+    }
+
+    /// The reason decides, not the wording; a card from before cards had one is known by its text.
+    #[tokio::test]
+    async fn a_resumed_worker_takes_its_card_with_it() {
+        let h = Harness::new(true).await;
+        let t = task(&h, "free disk space", None).await;
+        let w = h.agent(RunRole::Worker, Some(&t)).run.unwrap().id;
+        block(&h, &t, &format!("run:{w}"));
+        let wh = &h.domains.worker_handover;
+        wh.on_turn_ended(&w, "No key.").await.unwrap();
+        let card = stuck(&h, &t).remove(0);
+        let next = |a: &captain_core::Ask, i| carried_over(a, i, &w, "r_99999999999");
+        let (reason, body) = next(&card, TaskIntent::Blocked).unwrap();
+        assert_eq!(reason, AskReason::WorkerBlocked);
+        assert!(
+            body.contains("r_99999999") && !body.contains(&w[..10]),
+            "{body}"
+        );
+        assert!(next(&card, TaskIntent::Todo).is_none(), "the task moved on");
+
+        let mut reworded = card.clone();
+        reworded.body = card.body.replace(BLOCKED, " gave up.");
+        assert!(next(&reworded, TaskIntent::Blocked).is_some());
+        let mut old = card;
+        old.reason = None;
+        assert!(next(&old, TaskIntent::Blocked).is_some());
+        old.author = "run:r_1".into();
+        assert!(
+            next(&old, TaskIntent::Blocked).is_none(),
+            "an agent's words"
+        );
     }
 
     #[tokio::test]

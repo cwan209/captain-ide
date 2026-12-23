@@ -47,6 +47,7 @@ async fn a_check_that_cannot_start_is_one_card_until_it_starts() {
     let cards = open(&h, &id);
     assert_eq!(cards.len(), 1, "{cards:?}");
     assert_eq!(cards[0].route_to, "user");
+    assert!(cards[0].is_for(captain_protocol::AskReason::NotChecked));
     let body = &cards[0].body;
     assert!(
         body.starts_with("Captain could not verify \"t\": "),
