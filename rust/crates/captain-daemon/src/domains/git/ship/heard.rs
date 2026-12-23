@@ -31,7 +31,7 @@ impl ShipTrees {
             let mut ids = finished(&since(&self.store, mark, "task")?);
             ids.extend(self.to_retry(&answered(&since(&self.store, mark, "ask")?)));
             for id in ids {
-                if !out.done.contains(&id) && !matches!(self.finished_tree(&id), Ok(None)) {
+                if !out.done.contains(&id) && self.has_to_go(&id) {
                     self.begun(&id);
                     out.done.push(id);
                 }
