@@ -48,8 +48,18 @@ fn last_set(c: &Core, task_id: &str) -> Result<Option<Event>, CaptainError> {
 
 /// Whether the person (or Captain for them) gave the task the status it has, not a check or an agent.
 pub(crate) fn by_person(c: &Core, task_id: &str) -> Result<bool, CaptainError> {
-    let set = last_set(c, task_id)?;
-    Ok(set.is_some_and(|e| e.actor != "system" && !e.actor.starts_with("run:")))
+    Ok(last_decision(c, task_id)?.is_some_and(|(_, person)| person))
+}
+
+/// When the task got the status it has, and whether it was [`by_person`].
+pub(crate) fn last_decision(
+    c: &Core,
+    task_id: &str,
+) -> Result<Option<(String, bool)>, CaptainError> {
+    Ok(last_set(c, task_id)?.map(|e| {
+        let person = e.actor != "system" && !e.actor.starts_with("run:");
+        (e.ts, person)
+    }))
 }
 
 /// Refuses an agent's change of status away from one that is not its to undo. Called in the same
