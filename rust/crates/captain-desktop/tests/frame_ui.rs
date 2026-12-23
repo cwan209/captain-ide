@@ -4,6 +4,7 @@
 
 mod support;
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use captain_desktop::app::nav::KEYS;
@@ -175,6 +176,85 @@ fn menu_items_run_by_click_and_by_key(cx: &mut TestAppContext) {
     act(&|w, cx| w.press("d", cx));
     act(&|w, cx| support::click_label(w, "彻底删除", cx));
     act(&|_, cx| assert_eq!(row.read(cx).picked.len(), 4));
+}
+
+/// A task row whose menu is made again on each use, as the sidebar's and the tree's are.
+struct Changing {
+    kids: Rc<Cell<u32>>,
+    deleted: Rc<Cell<u32>>,
+}
+
+impl Render for Changing {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let (kids, deleted) = (Rc::clone(&self.kids), Rc::clone(&self.deleted));
+        div().size_full().child(
+            div()
+                .id("row")
+                .test_support()
+                .w(px(200.))
+                .h(px(30.))
+                .child("任务行")
+                .captain_menu_with(
+                    Rc::new(move |_| {
+                        let menu = Menu::new().item("delete", "删除", Some('d'));
+                        Rc::new(menu.confirm_with(format!("删 {} 个？", kids.get()), "彻底删除"))
+                    }),
+                    Rc::new(move |_, _, _| deleted.set(deleted.get() + 1)),
+                ),
+        )
+    }
+}
+
+/// "Delete X?" also deleted the subtask an agent added while the question was open.
+#[gpui_kit::test]
+fn a_question_that_changed_is_asked_again(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (kids, deleted) = (Rc::new(Cell::new(1)), Rc::new(Cell::new(0)));
+    let view = Changing {
+        kids: Rc::clone(&kids),
+        deleted: Rc::clone(&deleted),
+    };
+    let handle = cx.open_window(
+        size(px(600.), px(400.)),
+        |window, cx: &mut Context<Root>| {
+            let view = cx.new(|_| view);
+            Root::new(view, window, cx)
+        },
+    );
+    cx.run_until_parked();
+    let mut act = |f: &dyn Fn(&mut Window, &mut gpui_kit::App)| {
+        cx.update_window(handle.into(), |_, w, cx| {
+            w.render_frame(cx);
+            f(w, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    for by_key in [true, false] {
+        let before = deleted.get();
+        act(&|w, cx| w.right_click("row", cx));
+        act(&|w, cx| w.press("d", cx));
+        let old = format!("删 {} 个？", kids.get());
+        act(&|w, _| assert!(w.try_find_by_label(&old).is_some()));
+        kids.set(kids.get() + 1);
+        if by_key {
+            act(&|w, cx| w.press("tab", cx));
+            act(&|w, cx| w.press("enter", cx));
+        } else {
+            act(&|w, cx| support::click_label(w, "彻底删除", cx));
+        }
+        assert_eq!(deleted.get(), before, "not what was agreed to");
+        let new = format!("刚刚有变化，请再看一次：删 {} 个？", kids.get());
+        act(&|w, _| assert!(w.try_find_by_label(&new).is_some(), "{new}"));
+        if by_key {
+            act(&|w, cx| w.press("tab", cx));
+            act(&|w, cx| w.press("enter", cx));
+        } else {
+            act(&|w, cx| support::click_label(w, "彻底删除", cx));
+        }
+        assert_eq!(deleted.get(), before + 1);
+        act(&|w, _| assert!(w.try_find_by_label(&new).is_none(), "closed"));
+    }
 }
 
 #[gpui_kit::test]
