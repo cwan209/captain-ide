@@ -48,6 +48,9 @@ pub fn known(e: &CaptainError) -> Option<String> {
             "{program} was not found: install {what}; if it is installed, run `capi daemon install` in a terminal where {program} works"
         ));
     }
+    if let Some(why) = no_room(m) {
+        return Some(own(why));
+    }
     match e.code() {
         ErrorCode::DaemonUnavailable => {
             return Some(own(t!(
@@ -98,6 +101,17 @@ fn own(s: &str) -> String {
     s.to_owned()
 }
 
+/// The system's own words when it starts no further program or opens no further file.
+fn no_room(m: &str) -> Option<&'static str> {
+    let programs = m.contains("spawn") && m.contains("Resource temporarily unavailable");
+    (programs || m.contains("Too many open files")).then(|| {
+        t!(
+            "这台电脑上开着的程序太多，起不了新的；关掉一些再试",
+            "too many programs are open on this computer to start another; close some and try again"
+        )
+    })
+}
+
 /// What git itself said, out of "git worktree add --quiet /long/path … failed (128): fatal: …"
 /// (`domains/git/cmd.rs`): the command and its paths hid the reason on a one-line notice.
 fn git_says(m: &str) -> Option<&str> {
@@ -117,7 +131,10 @@ fn git_says(m: &str) -> Option<&str> {
 /// [`known`] for a reason inside a longer text, a card's: there is no error code then.
 #[must_use]
 pub fn in_text(m: &str) -> Option<String> {
-    with_place(m).or_else(|| git_says(m).map(own))
+    no_room(m)
+        .map(own)
+        .or_else(|| with_place(m))
+        .or_else(|| git_says(m).map(own))
 }
 
 const NO_REPO: &str = " has no repository to run in: ";

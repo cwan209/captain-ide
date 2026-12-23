@@ -395,6 +395,31 @@ mod tests {
         assert_eq!(sh_git(&s.upper_dir, &["rev-parse", "HEAD"]), now);
     }
 
+    /// Real Claude, 12/23: a verifier counted what else was on main as the upper one's change.
+    #[tokio::test]
+    async fn what_came_from_below_is_not_the_upper_ones_work() {
+        let s = stack().await;
+        let own = async || {
+            let own = s.worktrees.own_work_of(&s.upper.id).await.unwrap().unwrap();
+            assert_eq!(own.landed, []);
+            sh_git(&s.upper_dir, &["diff", "--name-only", &own.base, "HEAD"])
+        };
+        assert_eq!(own().await, "notes.txt");
+        // The lower one changes, and the upper one takes it in.
+        let low = s.worktrees.ensure(&s.lower.id).await.unwrap();
+        commit_file(Path::new(&low.path), "below.txt", "x\n");
+        let from = branch_of(&s.lower.id);
+        sh_git(&s.upper_dir, &["merge", "-q", "--no-edit", &from]);
+        assert_eq!(own().await, "notes.txt");
+        // It lands, beside somebody else's work.
+        sh_git(&s.repo, &["push", "-q", "origin", &from]);
+        s.squash(None);
+        commit_file(&s.hub, "other.txt", "x\n");
+        sh_git(&s.hub, &["push", "-q", "origin", "main"]);
+        assert_eq!(s.restack().await, Restacked::Done);
+        assert_eq!(own().await, "notes.txt");
+    }
+
     #[tokio::test]
     async fn a_real_conflict_or_files_in_the_way_change_nothing() {
         let s = stack().await;

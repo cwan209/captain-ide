@@ -5,7 +5,7 @@ fn lines(cols: usize, color: bool) -> String {
     let Ok(r) = Report::parse(&fixtures::report()) else {
         panic!("fixture parses")
     };
-    plain(&render(&r, cols, color))
+    plain(&render(&r, Lang::Zh, cols, color))
 }
 
 #[test]
@@ -15,7 +15,7 @@ fn an_estimated_cost_says_why_it_is_one() {
     let Ok(r) = Report::parse(&v) else {
         panic!("fixture parses")
     };
-    assert!(plain(&render(&r, 100, false)).contains("~$ 是估算"));
+    assert!(plain(&render(&r, Lang::Zh, 100, false)).contains("~$ 是估算"));
     assert!(!lines(100, false).contains("~$ 是估算"));
 }
 
@@ -31,7 +31,7 @@ fn plan_checks_are_named_with_what_everything_cost() {
     let Ok(r) = Report::parse(&v) else {
         panic!("fixture parses")
     };
-    let text = plain(&render(&r, 100, false));
+    let text = plain(&render(&r, Lang::Zh, 100, false));
     assert!(
         text.contains("另有 2 次计划检查 $0.25 · 加上共 $1.75"),
         "{text}"
@@ -91,7 +91,7 @@ fn ansi_only_adds_escape_codes() {
     let Ok(report) = Report::parse(&fixtures::report()) else {
         panic!("parse")
     };
-    let rendered = render(&report, 80, true);
+    let rendered = render(&report, Lang::Zh, 80, true);
     let a = ansi(&rendered);
     assert!(a.contains("\x1b[35m"));
     let stripped: String = {
@@ -133,14 +133,48 @@ fn helpers() {
 
 #[test]
 fn parser_labels_read_in_the_ui_language() {
-    assert_eq!(local_label("waiting for input"), "等输入");
-    assert_eq!(local_label("reply: Built it."), "回复：Built it.");
-    assert_eq!(local_label("→ Bash ×2"), "调用 Bash ×2");
-    assert_eq!(local_label("sleep 0.3"), "sleep 0.3");
+    assert_eq!(local_label("waiting for input", Lang::Zh), "等输入");
+    assert_eq!(local_label("reply: Built it.", Lang::Zh), "回复：Built it.");
+    assert_eq!(local_label("→ Bash ×2", Lang::Zh), "调用 Bash ×2");
+    assert_eq!(local_label("sleep 0.3", Lang::Zh), "sleep 0.3");
 }
 
 #[test]
 fn an_empty_report_says_so() {
     let r = Report::default();
-    assert_eq!(plain(&render(&r, 80, false)), "这个任务还没有报告");
+    assert_eq!(
+        plain(&render(&r, Lang::Zh, 80, false)),
+        "这个任务还没有报告"
+    );
+}
+
+#[test]
+fn in_english_no_chinese_is_left_but_the_persons_own() {
+    let mut v = fixtures::report();
+    v["tasks"][0]["subtree"]["costIsEstimate"] = serde_json::json!(true);
+    let mut plan = v["tasks"][0]["subtree"].clone();
+    plan["runs"] = serde_json::json!(1);
+    v["planning"] = plan;
+    // Titles, labels and hints are the task's own words or the daemon's.
+    let Ok(mut r) = Report::parse(&v) else {
+        panic!("fixture parses")
+    };
+    r.tasks.iter_mut().for_each(|t| t.title = "t".into());
+    r.hints.iter_mut().for_each(|h| h.message = "h".into());
+    for s in r.runs.iter_mut().flat_map(|x| &mut x.segments) {
+        s.label = "l".into();
+    }
+    let han = |s: &str| {
+        s.chars().any(|c| {
+            ('\u{3000}'..='\u{9fff}').contains(&c) || ('\u{ff00}'..='\u{ffef}').contains(&c)
+        })
+    };
+    for cols in [60, 100] {
+        let text = plain(&render(&r, Lang::En, cols, false));
+        let left: Vec<&str> = text.lines().filter(|l| han(l)).collect();
+        assert!(left.is_empty(), "{left:#?}");
+        assert!(text.contains("plus 1 plan check "), "{text}");
+    }
+    r.runs.clear();
+    assert!(!han(&plain(&render(&r, Lang::En, 100, false))));
 }

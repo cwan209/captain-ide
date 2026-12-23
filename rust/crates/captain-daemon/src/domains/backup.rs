@@ -159,13 +159,16 @@ impl Backups {
         }
     }
 
+    /// A backup dated in the future was made while the clock was wrong: counting it would stop the
+    /// daily ones until that day.
     fn due(&self) -> bool {
+        let now = self.rt.clock.now_ms();
         let latest = list_backups(&self.dir)
             .into_iter()
-            .find(|b| b.kind == BackupKind::Daily);
-        latest
-            .and_then(|b| ms_from_iso(&b.at))
-            .is_none_or(|at| self.rt.clock.now_ms() - at >= self.opts.interval_ms)
+            .filter(|b| b.kind == BackupKind::Daily)
+            .filter_map(|b| ms_from_iso(&b.at))
+            .find(|at| *at <= now);
+        latest.is_none_or(|at| now - at >= self.opts.interval_ms)
     }
 
     /// Takes a backup, or answers with the one that finished while this call waited for it.
@@ -467,6 +470,22 @@ mod tests {
         assert_eq!(b.prune_idempotency().unwrap(), 0);
         rt.clock.advance(120_000);
         assert_eq!(b.prune_idempotency().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_backup_dated_in_the_future_does_not_stop_the_daily_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = runtime_with(dir.path(), &[]);
+        let store = store(&rt);
+        let opts = BackupOptions::from_config(&rt.config);
+        let b = Backups::new(Arc::clone(&rt), Arc::clone(&store), opts);
+        let ahead = iso_from_ms(rt.clock.now_ms() + 30 * opts.interval_ms);
+        store.query(|c| c.backup(&b.dir, &ahead, None)).unwrap();
+        assert!(b.due());
+        b.run().await.unwrap();
+        assert!(!b.due(), "once a day, not every hour");
+        rt.clock.advance(opts.interval_ms + 60_000);
+        assert!(b.due());
     }
 
     #[tokio::test]

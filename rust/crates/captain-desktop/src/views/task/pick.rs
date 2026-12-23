@@ -5,6 +5,7 @@
 use serde_json::json;
 
 use super::menu::calls::{Call, Pick};
+use super::menu::is_live;
 use crate::store::model::{Data, Node};
 use crate::{t, tf};
 
@@ -130,13 +131,34 @@ pub fn chosen(d: &Data, n: &Node, pick: Pick, target: &Node) -> Call {
         Pick::Dep => Call::new(
             "task.addDep",
             json!({"blockerId": target.id, "blockedId": n.id}),
-            tf!(
-                "「{}」现在等「{}」做完",
-                "“{}” now waits for “{}” to finish",
-                n.title,
-                target.title
-            ),
+            now_waits(d, n, target),
         ),
+    }
+}
+
+/// What a new dependency does: `n` does not stop for it once it is at work, and nobody waits for a
+/// task that is over.
+#[must_use]
+pub fn now_waits(d: &Data, n: &Node, first: &Node) -> String {
+    let (then, first_title) = (&n.title, &first.title);
+    if matches!(first.intent.as_str(), "done" | "cancelled") {
+        tf!(
+            "「{then}」排在「{first_title}」后面了。「{first_title}」已经结束，不用等",
+            "“{then}” comes after “{first_title}”, which is over: nothing to wait for"
+        )
+    } else if d
+        .run_of(n)
+        .is_some_and(|r| is_live(r) && r.state != "queued")
+    {
+        tf!(
+            "已记下，但「{then}」已经在干活，不会停下来等「{first_title}」",
+            "Saved, but “{then}” is already at work and does not stop to wait for “{first_title}”"
+        )
+    } else {
+        tf!(
+            "「{then}」现在等「{first_title}」做完",
+            "“{then}” now waits for “{first_title}” to finish"
+        )
     }
 }
 

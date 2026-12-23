@@ -320,6 +320,35 @@ fn open_task(id: &str, cx: &mut App) {
     nav::go(to, cx);
 }
 
+/// What it waits for and who waits for it; once nobody waits any more, only the order.
+fn dependencies(x: &Detail, cx: &App) -> Vec<AnyElement> {
+    let waiting = if x.holds.len() == 1 {
+        t!(" 在等它", " waits for it")
+    } else {
+        t!(" 在等它", " wait for it")
+    };
+    [
+        ("detail-waits", t!("⇠ 等 ", "⇠ waits for "), "", &x.waits),
+        ("detail-holds", "⇢ ", waiting, &x.holds),
+        (
+            "detail-before",
+            t!("⇠ 前一步 ", "⇠ comes after "),
+            "",
+            &x.before,
+        ),
+        (
+            "detail-after",
+            t!("⇢ 后一步 ", "⇢ comes before "),
+            "",
+            &x.after,
+        ),
+    ]
+    .into_iter()
+    .filter(|(.., refs)| !refs.is_empty())
+    .map(|(id, head, tail, refs)| task_refs(id, head.into(), tail.into(), refs, cx))
+    .collect()
+}
+
 /// `⇠ 等 [A]、[B]` with each task a link to its page. With one task the whole row opens it: a
 /// click on 在等它 or the gap missed before.
 fn task_refs(
@@ -657,29 +686,7 @@ impl Render for DetailPanel {
             rows.push(line("detail-meta", x.meta.clone(), Tone::Muted, cx));
         }
         rows.extend(self.repo(&x, cx));
-        if !x.waits.is_empty() {
-            rows.push(task_refs(
-                "detail-waits",
-                t!("⇠ 等 ", "⇠ waits for ").into(),
-                String::new(),
-                &x.waits,
-                cx,
-            ));
-        }
-        if !x.holds.is_empty() {
-            rows.push(task_refs(
-                "detail-holds",
-                "⇢ ".into(),
-                if x.holds.len() == 1 {
-                    t!(" 在等它", " waits for it")
-                } else {
-                    t!(" 在等它", " wait for it")
-                }
-                .into(),
-                &x.holds,
-                cx,
-            ));
-        }
+        rows.extend(dependencies(&x, cx));
         if x.options > 0 {
             let t = tf!(
                 "{} 个拆法待选：在计划页选一个",
