@@ -6,6 +6,7 @@ mod support;
 
 use captain_desktop::app::routes::{Route, TaskTab};
 use captain_desktop::store::model::{Ask, Data, Run};
+use captain_desktop::store::picks;
 use captain_desktop::views::asks::held;
 use captain_protocol::{CaptainError, ErrorCode};
 use gpui_kit::TestAppContext;
@@ -238,4 +239,25 @@ fn a_card_that_opened_by_itself_waits_to_be_turned_to(cx: &mut TestAppContext) {
     app.window(cx, |w, cx| w.press("]", cx));
     app.window(cx, |w, cx| w.press("1", cx));
     assert_eq!(answers(&app, cx), 1);
+}
+
+/// A finished eval waited for a pick and nothing said so (walk-through 12/23).
+#[gpui_kit::test]
+fn an_eval_to_pick_from_waits_with_the_others(cx: &mut TestAppContext) {
+    let mut d = quiet();
+    let row = picks::Row {
+        id: "tr_1".into(),
+        task_id: "t_a".into(),
+        state: "done".into(),
+        ended_at: None,
+    };
+    d.picks = vec![picks::ask(row)];
+    let app = open(cx, d);
+    assert_eq!(label(&app, cx, "needs-you"), "等你处理 1");
+    app.window(cx, |w, cx| w.click("ask-pick-tr_1-0", cx));
+    let to = Route::Task {
+        id: "t_a".into(),
+        tab: TaskTab::Trial,
+    };
+    assert_eq!(app.route(cx), to);
 }
