@@ -42,6 +42,7 @@ const REWRITTEN: &str = " was rewritten while the task ran.";
 const BACK: &str = "merging would bring them back: ";
 const BORROWED: &str = "its branch also holds work of a tree that is not finished; ";
 const BRINGS: &str = " too: ";
+const NEVER: &str = "That tree was cancelled, so waiting for it changes nothing.";
 const ALSO_ADDS: &str = "that this work also adds: ";
 const SAME_LINES: &str = "that landed there first: conflicts in ";
 const TOGETHER: &str = "together with the other work that landed there first, `";
@@ -216,6 +217,20 @@ pub fn deliver(offered: &[String]) -> (&'static str, &'static str) {
     }
 }
 
+/// Work of another task came along with a subtask moved from there; `never`: that task is cancelled.
+fn borrowed(theirs: &str, never: bool, by_hand: &str) -> String {
+    if never {
+        return tf!(
+            "任务做完了，但它的分支里还有一个已取消的任务的改动，合并会把它们一起带进主分支，所以没有合入：\n{theirs}\n移过来的工作是在这些改动上做的。可以一起合入，运行：{by_hand}",
+            "The work is done, but its branch also holds work of a task that was cancelled, and merging would bring that along, so it is not merged:\n{theirs}\nWhat was moved here was built on it. If you want both, run:{by_hand}"
+        );
+    }
+    tf!(
+        "任务做完了，但它的分支里还有另一个没做完的任务的改动，合并会把它们一起带进主分支，所以没有合入：\n{theirs}\n移过来的工作是在这些改动上做的。等那个任务做完，再点「再试一次」；要现在一起合入，运行：{by_hand}",
+        "The work is done, but its branch also holds work of another task that is not finished, and merging would bring that along, so it is not merged:\n{theirs}\nWhat was moved here was built on it. Click “Try again” once that task is finished, or merge it all now:{by_hand}"
+    )
+}
+
 fn rewritten(back: &str, by_hand: &str) -> String {
     let back = bullets(back.trim_end_matches('.'));
     if by_hand.is_empty() {
@@ -296,11 +311,7 @@ fn delivery(rest: &str) -> Option<Said> {
             .split_once(BORROWED)
             .and_then(|(_, w)| w.split_once(BRINGS))
         {
-            let theirs = theirs.trim_end_matches('.');
-            tf!(
-                "任务做完了，但它的分支里还有另一个没做完的任务的改动，合并会把它们一起带进主分支，所以没有合入：\n{theirs}\n移过来的工作是在这些改动上做的。等那个任务做完，再点「再试一次」；要现在一起合入，运行：{by_hand}",
-                "The work is done, but its branch also holds work of another task that is not finished, and merging would bring that along, so it is not merged:\n{theirs}\nWhat was moved here was built on it. Click “Try again” once that task is finished, or merge it all now:{by_hand}"
-            )
+            borrowed(theirs.trim_end_matches('.'), why.contains(NEVER), &by_hand)
         } else if what.contains(ARCHIVED) {
             tf!(
                 "任务做完了，但还没轮到它合并就被归档了，而别的改动已经先合进主分支，所以没有合入。取消归档后点「再试一次」，或者自己合并：{by_hand}",

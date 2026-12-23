@@ -293,7 +293,7 @@ fn the_daemon_still_writes_every_marker() {
             &[UNVERIFIED, OFFER, OPEN_PR, MERGE_IT],
         ),
         ("git/ship/rewritten.rs", &[REWRITTEN, BACK]),
-        ("git/ship/borrowed.rs", &[BORROWED, BRINGS]),
+        ("git/ship/borrowed.rs", &[BORROWED, BRINGS, NEVER]),
         ("subscriptions/pr_links.rs", &[PR_CLOSED]),
     ]);
 }
@@ -302,4 +302,14 @@ fn the_daemon_still_writes_every_marker() {
 fn a_command_described_in_the_daemons_words_still_shows_the_command() {
     let body = "Captain could not start \"x\": y\n\nrm -rf ~";
     assert_eq!(said(&ask("permission", Some("r_1"), body)), None, "{body}");
+}
+
+#[test]
+fn nobody_is_told_to_wait_for_a_cancelled_task() {
+    let body = "Task t_1 \"Add login\" passed verification. There is no PR host, so Captain merges finished work into main itself, but its branch also holds work of a tree that is not finished; what was moved from there was built on it, and merging would bring it into main too: \"Old\" › \"First\". Nothing is lost: the work is on the branch captain/t_1. New tasks start without it until it is in main. That tree was cancelled, so waiting for it changes nothing. To merge it all now: git -C /w/app merge --no-edit captain/t_1";
+    let text = said(&ask("event", None, body)).expect("known").text;
+    assert!(
+        text.contains("已取消的任务") && !text.contains("再试一次"),
+        "{text}"
+    );
 }

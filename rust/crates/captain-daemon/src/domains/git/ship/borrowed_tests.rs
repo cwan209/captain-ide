@@ -79,3 +79,15 @@ async fn a_subtask_that_was_merged_here_and_then_moved_away_holds_nothing_back()
     assert!(files_on_main(&s).contains("first.txt"));
     assert_eq!(s.asks(), Vec::<String>::new());
 }
+
+#[tokio::test]
+async fn nobody_waits_for_a_cancelled_tree() {
+    let s = Setup::new();
+    let (old, new, _) = second_moved_to_a_new_tree(&s).await;
+    set_intent(&s.st, &old.id, TaskIntent::Cancelled);
+    s.pass(&new).await;
+    let asks = s.asks();
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    let says = |what: &str| asks[0].contains(what);
+    assert!(says("That tree was cancelled, so") && !says("To wait"));
+}
