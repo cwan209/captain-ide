@@ -157,7 +157,7 @@ pub fn daemon_verb(verb: &str, ctx: &mut Ctx<'_>, g: &GlobalOpts) -> Result<i32,
                 path: launchd::daemon_path(&ctx.env),
                 extra_env: launchd::plist_extra_env(&ctx.env, &before),
             });
-            std::fs::write(&plist, content).map_err(|e| {
+            launchd::write_plist(&plist, &content).map_err(|e| {
                 CaptainError::new(ErrorCode::Internal, format!("{}: {e}", plist.display()))
             })?;
             // "not loaded" is expected when nothing was installed. Between this bootout and the

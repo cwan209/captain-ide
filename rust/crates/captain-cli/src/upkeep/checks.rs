@@ -8,7 +8,10 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::Value;
 
+use super::Env;
 use super::doctor::Deps;
+use super::launchd::plist_env_value;
+use super::layout::CLI_NAME;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -386,6 +389,35 @@ pub fn home_check(home: &Path) -> Option<Check> {
 
 const HOUR_MS: i64 = 3_600_000;
 
+/// The shell reaches the network through a proxy and the installed daemon does not know it: agents
+/// then cannot reach Claude. Its address stays out of the text, it may hold a password.
+#[must_use]
+pub fn proxy_check(env: &Env, plist: &str) -> Option<Check> {
+    let known = |k: &str| plist_env_value(plist, k).is_some();
+    let of_shell = PROXY
+        .iter()
+        .find(|k| env.get(k).is_some_and(|v| !v.is_empty()))?;
+    (!plist.is_empty() && !PROXY.iter().any(|k| known(k))).then(|| {
+        Check::new(
+            "proxy",
+            CheckStatus::Warn,
+            format!("this shell uses a proxy ({of_shell}), the daemon and its agents do not"),
+        )
+        .fix(format!(
+            "{CLI_NAME} daemon install (from this shell, once no run is working)"
+        ))
+    })
+}
+
+const PROXY: [&str; 6] = [
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+];
+
 fn age(ms: i64) -> String {
     let h = ms / HOUR_MS;
     if h < 1 {
@@ -592,5 +624,18 @@ mod tests {
         assert!(mac.contains("daemon install"), "{mac}");
         let linux = workspace_check(Some("/nope"), false).fix.unwrap();
         assert!(linux.contains("daemon run"), "{linux}");
+    }
+
+    #[test]
+    fn a_proxy_the_daemon_does_not_know_is_a_warning() {
+        let env = Env::from_pairs([("https_proxy", "http://me:secret@proxy:1")]);
+        let c = proxy_check(&env, "<plist></plist>").unwrap();
+        assert_eq!(c.status, CheckStatus::Warn);
+        assert!(!format!("{c:?}").contains("secret"));
+        let knows = "<key>HTTPS_PROXY</key><string>http://proxy:1</string>";
+        assert!(proxy_check(&env, knows).is_none());
+        // Not installed under launchd: the daemon has the environment it was started in.
+        assert!(proxy_check(&env, "").is_none());
+        assert!(proxy_check(&Env::from_pairs([("HOME", "/h")]), "<plist>").is_none());
     }
 }
