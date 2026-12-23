@@ -299,6 +299,9 @@ impl TaskPage {
         }
         let next = data.node(&self.opened).map(|n| detail(&data, n));
         self.detail.update(cx, |p, cx| p.set(next, cx));
+        if let Some(files) = self.detail.read(cx).files().cloned() {
+            self.links.update(cx, |l, cx| l.beside(files, cx));
+        }
         if data.connected {
             self.notice.take_if(|(text, _)| was_offline(text));
         }

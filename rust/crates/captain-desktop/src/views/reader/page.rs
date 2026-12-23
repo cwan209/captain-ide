@@ -248,8 +248,12 @@ impl ReaderPage {
                     .on_click(cx.listener(|this, _, _, cx| this.edit(cx))),
             )
             .child(
-                parts::secondary("reader-reveal", t!("在访达里看", "Show in Finder"), cx)
-                    .on_click(cx.listener(|this, _, _, cx| cx.reveal_path(&this.path))),
+                parts::secondary(
+                    "reader-reveal",
+                    t!("在 Finder 里显示", "Show in Finder"),
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| cx.reveal_path(&this.path))),
             )
     }
 

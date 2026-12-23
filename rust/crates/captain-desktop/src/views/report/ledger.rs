@@ -92,7 +92,16 @@ pub fn takeaway(r: &Report) -> Option<(String, String)> {
     let parts: Vec<String> = top
         .iter()
         .take(2)
-        .map(|(k, ms)| tf!("{}% 是{}", "{}% {}", pct(*ms, work), kind_phrase(Some(*k))))
+        .map(|(k, ms)| {
+            let phrase = kind_phrase(Some(*k));
+            // 「是 Captain 在处理」: a Latin word stands apart from the Chinese before it.
+            let gap = if phrase.starts_with(|c: char| c.is_ascii()) {
+                " "
+            } else {
+                ""
+            };
+            tf!("{}% 是{gap}{phrase}", "{}% {phrase}", pct(*ms, work))
+        })
         .collect();
     let mut more = String::new();
     if !parts.is_empty() {

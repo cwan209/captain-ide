@@ -1,7 +1,7 @@
 //! The files a task made ([`super::files`]), at the top of its detail: a click opens one the way
 //! the person would look at it, and Finder is one more click away.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use captain_client::{CallOptions, Env};
@@ -29,6 +29,8 @@ const PAUSE: Duration = Duration::from_secs(2);
 pub struct FilesPanel {
     store: Entity<Store>,
     task: String,
+    /// Where `files` are.
+    dir: PathBuf,
     files: Vec<File>,
     all: bool,
     /// The task and run news the files were read at.
@@ -53,6 +55,7 @@ impl FilesPanel {
         Self {
             store,
             task: String::new(),
+            dir: PathBuf::new(),
             files: Vec::new(),
             all: false,
             read_at: None,
@@ -100,19 +103,21 @@ impl FilesPanel {
                 (Ok(list), Ok(Ok(dir))) => {
                     cx.background_spawn(async move {
                         let dir = PathBuf::from(dir.path);
-                        if !plain {
-                            return files::read(&dir, files::documents(&list), None);
-                        }
-                        let since = started.filter(|_| !in_captain_home(&dir));
-                        files::read(&dir, files::names(&list), since)
+                        let files = if plain {
+                            let since = started.filter(|_| !in_captain_home(&dir));
+                            files::read(&dir, files::names(&list), since)
+                        } else {
+                            files::read(&dir, files::documents(&list), None)
+                        };
+                        (dir, files)
                     })
                     .await
                 }
-                _ => Vec::new(),
+                _ => <(PathBuf, Vec<File>)>::default(),
             };
             let _ = this.update(cx, |this, cx| {
-                if this.files != found {
-                    this.files = found;
+                if (&this.dir, &this.files) != (&found.0, &found.1) {
+                    (this.dir, this.files) = found;
                     cx.notify();
                 }
             });
@@ -128,6 +133,18 @@ impl FilesPanel {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.files.is_empty()
+    }
+
+    /// Whether the file `made` names is in this list.
+    #[must_use]
+    pub fn lists(&self, made: &Made) -> bool {
+        let path = Path::new(&made.path);
+        let here = match path.strip_prefix(&self.dir) {
+            Ok(inside) => inside,
+            Err(_) if path.is_relative() && made.task_id == self.task => path,
+            Err(_) => return false,
+        };
+        self.files.iter().any(|f| Path::new(&f.path) == here)
     }
 
     fn made(&self, f: &File) -> Made {

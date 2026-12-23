@@ -111,6 +111,12 @@ impl DetailPanel {
         }
     }
 
+    /// The list of files this column shows, once a task is open.
+    #[must_use]
+    pub fn files(&self) -> Option<&Entity<FilesPanel>> {
+        self.files.as_ref()
+    }
+
     /// The title gets the task menu, as in the sidebar; picks report through `say`.
     pub fn set_say(&mut self, say: Say) {
         self.say = Some(say);

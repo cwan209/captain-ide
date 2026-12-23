@@ -4,8 +4,11 @@
 
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::*;
-use gpui_kit::{ClickEvent, Context, EventEmitter, SharedString, TestSupportExt as _, Window, div};
+use gpui_kit::{
+    App, ClickEvent, Context, Entity, EventEmitter, SharedString, TestSupportExt as _, Window, div,
+};
 
+use super::files_view::FilesPanel;
 use super::links::{Group, Link, Open};
 use crate::t;
 use crate::ui::paths::Made;
@@ -22,6 +25,8 @@ pub enum LinkEvent {
 #[derive(Debug, Default)]
 pub struct LinksPanel {
     groups: Vec<Group>,
+    /// The files listed above this column, which are not said twice.
+    files: Option<Entity<FilesPanel>>,
 }
 
 impl EventEmitter<LinkEvent> for LinksPanel {}
@@ -30,6 +35,23 @@ impl LinksPanel {
     pub fn set_groups(&mut self, groups: Vec<Group>, cx: &mut Context<Self>) {
         self.groups = groups;
         cx.notify();
+    }
+
+    /// Leaves out what `files` lists. Said again for the same list, it changes nothing.
+    pub fn beside(&mut self, files: Entity<FilesPanel>, cx: &mut Context<Self>) {
+        if self.files.as_ref() == Some(&files) {
+            return;
+        }
+        cx.observe(&files, |_, _, cx| cx.notify()).detach();
+        self.files = Some(files);
+        cx.notify();
+    }
+
+    fn listed(&self, l: &Link, cx: &App) -> bool {
+        match (&l.open, &self.files) {
+            (Open::File(made), Some(files)) => files.read(cx).lists(made),
+            _ => false,
+        }
     }
 
     #[must_use]
@@ -88,7 +110,12 @@ impl Render for LinksPanel {
             );
         }
         for g in &groups {
-            let links: Vec<_> = g.links.iter().map(|l| Self::link(l, cx)).collect();
+            let mut links = g.links.clone();
+            links.retain(|l| !self.listed(l, cx));
+            if links.is_empty() {
+                continue;
+            }
+            let links: Vec<_> = links.iter().map(|l| Self::link(l, cx)).collect();
             col = col.child(
                 v_flex()
                     .gap_1()

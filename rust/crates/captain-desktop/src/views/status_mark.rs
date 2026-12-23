@@ -8,7 +8,7 @@ use crate::ui::progress::Segment;
 use crate::ui::status_ring::{Ring, StatusRing};
 use crate::ui::tone::Tone;
 
-/// The mark of a task's state, 14 px wide unless told otherwise. `id` names one mark on the page
+/// The mark of a task's state, as large as the text beside it unless told otherwise. `id` names one mark on the page
 /// (`("sidebar-mark", task)`), so that its ✓ bounces when the task becomes done.
 #[derive(Debug, IntoElement)]
 pub struct StatusMark(StatusRing);

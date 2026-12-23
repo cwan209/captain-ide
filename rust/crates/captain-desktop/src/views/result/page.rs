@@ -10,7 +10,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Entity, FontWeight, SharedString, Subscription, Task,
-    TestSupportExt as _, Window, base::MarkdownExtensions, div, px,
+    TestSupportExt as _, Window, base::MarkdownExtensions, div, px, rems,
 };
 use serde_json::Value;
 
@@ -336,7 +336,7 @@ fn subtask(s: &Sub, cx: &App) -> AnyElement {
         nav::go(Route::Task { id, tab }, cx);
     })
     // The mark beside the title's line, not above it.
-    .child(div().pt(px(4.)).child(StatusMark::new(
+    .child(div().pt(rems(0.25)).child(StatusMark::new(
         SharedString::from(format!("result-ring-{}", s.id)),
         s.status,
     )))
