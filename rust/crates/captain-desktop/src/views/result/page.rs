@@ -27,6 +27,7 @@ use crate::ui::paths::{Made, Target, from_uri};
 use crate::ui::tone::Tone;
 use crate::views::asks::verdict::Mark;
 use crate::views::captain::bubbles::{now_secs, text_style};
+use crate::views::problem::reason;
 use crate::views::sidebar::menu::Say;
 use crate::views::status_mark::StatusMark;
 use crate::views::task::files_view::FilesPanel;
@@ -137,7 +138,7 @@ impl ResultTab {
             match result.await {
                 Ok(v) => read.replies = model::replies(&v),
                 Err(e) => {
-                    let why = e.body.message;
+                    let why = reason(&e);
                     read.failed =
                         Some(tf!("读不到结果：{why}", "Could not read the result: {why}"));
                 }
@@ -218,7 +219,7 @@ impl ResultTab {
 
     fn answer(&self, state: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
         let read = self.read.as_ref()?;
-        let done = state == "done";
+        let done = matches!(state, "done" | "cancelled");
         if state == "draft" {
             // A leader has only spoken about its plan so far, perhaps one word to Captain.
             let text = t!(

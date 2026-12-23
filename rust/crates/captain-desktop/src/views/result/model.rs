@@ -56,6 +56,7 @@ pub struct Headline {
 #[must_use]
 pub fn headline(d: &Data, n: &Node) -> Headline {
     let x = detail(d, n);
+    let cancelled = n.display_state == "cancelled";
     let by = x.judged_by.map(|who| tf!("{who} 判定", "judged by {who}"));
     match x.evidence {
         Some((Evidence::Checking, text)) => Headline {
@@ -66,10 +67,15 @@ pub fn headline(d: &Data, n: &Node) -> Headline {
         Some((kind, verdict)) => {
             let done = n.display_state == "done";
             let text = match kind {
+                _ if cancelled => tf!(
+                    "已取消（之前验收{verdict}）",
+                    "Cancelled (earlier check: {verdict})"
+                ),
                 Evidence::Pass if done => tf!("做完了，验收{verdict}", "Done. Check: {verdict}"),
                 _ => tf!("验收{verdict}", "Check: {verdict}"),
             };
             let tone = match kind {
+                _ if cancelled => Tone::Muted,
                 Evidence::Pass => Tone::Success,
                 Evidence::Bad => Tone::Caution,
                 _ => Tone::Muted,
@@ -80,6 +86,8 @@ pub fn headline(d: &Data, n: &Node) -> Headline {
             let status = Status::of(d, n);
             let text = if n.display_state == "done" {
                 t!("做完了，没有验收记录", "Done, with no check on record").to_owned()
+            } else if cancelled {
+                t!("已取消", "Cancelled").to_owned()
             } else {
                 let now = status.label();
                 tf!("还没做完：{now}", "Not done yet: {now}")
@@ -228,15 +236,22 @@ pub fn subtasks(d: &Data, task: &str, replies: &[Reply]) -> Vec<Sub> {
 
 /// The first line with words, without the marks Markdown puts around them.
 fn first_line(text: &str) -> Option<String> {
-    text.lines()
-        .map(|l| {
-            l.trim_start_matches(['#', '>', '-', '*', ' '])
-                .replace("**", "")
-                .replace('`', "")
-                .trim()
-                .to_owned()
-        })
-        .find(|l| l.chars().any(char::is_alphanumeric))
+    // "## What I did" says nothing: a heading only when there is nothing else.
+    let words = |headings: bool| {
+        text.lines()
+            .filter(|l| headings || !l.trim_start().starts_with('#'))
+            .map(plain)
+            .find(|l| l.chars().any(char::is_alphanumeric))
+    };
+    words(false).or_else(|| words(true))
+}
+
+fn plain(l: &str) -> String {
+    l.trim_start_matches(['#', '>', '-', '*', ' '])
+        .replace("**", "")
+        .replace('`', "")
+        .trim()
+        .to_owned()
 }
 
 /// The agent's Markdown with pictures as links: a page must not fetch an address an agent chose.
@@ -281,6 +296,13 @@ mod tests {
         assert_eq!(headline(&d, &judged("fail", 1, 2)).tone, Tone::Caution);
         assert_eq!(say(&node("done", "")), "做完了，没有验收记录");
         assert!(say(&node("running", "")).starts_with("还没做完："));
+        let gone = Node {
+            display_state: "cancelled".into(),
+            ..judged("pass", 2, 2)
+        };
+        assert_eq!(say(&gone), "已取消（之前验收通过 2/2）");
+        assert_eq!(headline(&d, &gone).tone, Tone::Muted);
+        assert_eq!(say(&node("cancelled", "")), "已取消");
     }
 
     #[test]
@@ -326,7 +348,11 @@ mod tests {
             {"taskId": "t_2", "text": "\n---\n## **三家**里 `A` 最便宜\n更多", "role": "worker"}]}));
         assert_eq!(r.reply, None);
         let s = subtasks(&d, "t_1", &r.subtasks);
-        assert_eq!(s[0].said.as_deref(), Some("三家里 A 最便宜"));
+        assert_eq!(s[0].said.as_deref(), Some("更多"), "not the heading");
+        assert_eq!(
+            first_line("## **三家**里 `A` 最便宜").as_deref(),
+            Some("三家里 A 最便宜")
+        );
     }
 
     #[test]
