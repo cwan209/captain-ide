@@ -25,6 +25,7 @@ use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::watch;
 
 use crate::clock::Clock;
+use crate::run_control::stopping;
 use crate::terminal::{Attached, TerminalClient, TerminalHost, TerminalSink, encode_snapshot};
 pub use backend::ProgramStatus;
 pub use backend::{Backend, Exit, MuxBackend, PtyProcess, PtySpec, Screen};
@@ -217,10 +218,6 @@ struct Keyframes {
     last: u64,
     /// [`STOP_MARK`] is written: the screen from here on is the program's exit.
     stopped: bool,
-}
-
-fn stopping() -> CaptainError {
-    CaptainError::new(ErrorCode::DaemonUnavailable, "the daemon is stopping")
 }
 
 struct State {

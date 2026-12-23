@@ -58,7 +58,8 @@ impl Palette {
 
     fn open(&self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(hit) = self.hits.get(i) {
-            nav::go(Route::task(hit.id.clone()), cx);
+            let to = Route::opening(nav::store(cx).read(cx).data(), &hit.id);
+            nav::go(to, cx);
             window.close_dialog(cx);
         }
     }

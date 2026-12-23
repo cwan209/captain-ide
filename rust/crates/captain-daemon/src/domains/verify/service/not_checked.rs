@@ -10,7 +10,7 @@ use captain_core::{Ask, AskKind, AskListParams, AskState, TaskIntent};
 use captain_protocol::{CaptainError, ErrorCode};
 
 use super::{Verify, VerifyOut};
-use crate::run_control::short_id;
+use crate::run_control::{cut_off, short_id};
 
 /// How these cards start and go on: how the daemon finds its own again, and what the desktop app
 /// reads.
@@ -60,6 +60,9 @@ impl Verify {
         failed: Failed,
         err: &CaptainError,
     ) -> Result<(), CaptainError> {
+        if cut_off(err) {
+            return Ok(());
+        }
         let task = match self.store.query(|c| c.task_get(task_id)) {
             Ok(t) => t.task.task,
             // Deleted meanwhile.
