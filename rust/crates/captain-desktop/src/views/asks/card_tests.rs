@@ -182,13 +182,14 @@ fn a_failed_check_is_accepted_with_the_daemon_s_words() {
         (c.label, labels(c).as_str()),
         (
             "没法全部验收",
-            "就这样接受 · 说要怎么改… · 重新验收 · 不处理"
+            "看成果 · 就这样接受 · 说要怎么改… · 重新验收 · 不处理"
         )
     );
     assert!(c.body[1].starts_with("没有哪条没过"), "{:?}", c.body);
     assert_eq!(c.checks.len(), 2);
-    let Act::Call(s) = &c.buttons[0].act else {
-        panic!("{:?}", c.buttons[0]);
+    assert_eq!(c.buttons[0].act, Act::OpenResult("t_2".into()));
+    let Act::Call(s) = &c.buttons[1].act else {
+        panic!("{:?}", c.buttons[1]);
     };
     assert_eq!(s.call.method, "ask.answer");
     assert_eq!(s.call.params, json!({"id": "a_2", "text": "Accept as is"}));
@@ -576,6 +577,7 @@ fn unread_work_is_not_called_failed_and_cannot_be_accepted() {
     let c = &cards(&d)[0];
     assert_eq!(c.label, "没法验收");
     assert!(!c.buttons.iter().any(|b| b.label == "就这样接受"));
+    assert!(!c.buttons.iter().any(|b| b.label == "看成果"));
     assert!(c.buttons.iter().any(|b| b.label == "重新验收"));
     assert!(!c.body.join("\n").contains("接受"), "{:?}", c.body);
 }
