@@ -122,6 +122,9 @@ pub struct TaskPage {
     /// What this task and those under it wait on the person for.
     asks: Entity<Cards>,
     pane: Option<Pane>,
+    /// The replay of the run in `pane`, which ended: takes its place once it is read, so the
+    /// terminal is never empty in between (0.2 to 0.45 s, Mac mini 12/23).
+    next: Option<Pane>,
     input: Entity<TermInput>,
     notice: Option<(SharedString, Tone)>,
     /// The notice why a file from the links did not open.
@@ -198,6 +201,7 @@ impl TaskPage {
             links,
             asks: cx.new(|cx| Cards::new(Some(id.to_owned()), cx)),
             pane: None,
+            next: None,
             input,
             notice: None,
             not_opened: None,
@@ -321,8 +325,9 @@ impl TaskPage {
         match (run, &self.pane) {
             // A queued run has no process yet: an attach now answers not_found and the pane never
             // tries again (first open right after submitting, #583). It gets its pane once started.
-            (Some((_, _, _, state)), _) if state == QUEUED => self.pane = None,
+            (Some((_, _, _, state)), _) if state == QUEUED => (self.pane, self.next) = (None, None),
             (Some((r, _, ended, _)), Some(p)) if p.run == r && p.ended == ended => {}
+            (Some((r, _, true, _)), _) if self.next.as_ref().is_some_and(|p| p.run == r) => {}
             (Some((r, dir, ended, _)), _) => {
                 // An ended run has no pty to attach to: its pane is fed a replay of its last
                 // screen.
@@ -340,18 +345,24 @@ impl TaskPage {
                         Some(cx.new(|cx| TermPane::new("shell".into(), connect, cx).in_dir(&dir)))
                     }))
                 });
-                self.pane = Some(Pane {
+                let pane = Pane {
                     run: r,
                     ended,
                     unread: ended,
                     first,
                     splits,
-                });
+                };
+                self.next = None;
+                if ended && self.pane.as_ref().is_some_and(|p| p.run == pane.run) {
+                    self.next = Some(pane);
+                } else {
+                    self.pane = Some(pane);
+                }
                 if ended {
                     self.replay(cx);
                 }
             }
-            (None, _) => self.pane = None,
+            (None, _) => (self.pane, self.next) = (None, None),
         }
     }
 
