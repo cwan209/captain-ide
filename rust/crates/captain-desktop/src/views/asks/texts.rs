@@ -10,6 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Entity, base::text::TextView};
 
 use super::view::Cards;
+use crate::ui::bold::as_meant;
 use crate::views::captain::refs::Known;
 use crate::views::captain::rich;
 
@@ -25,7 +26,7 @@ impl Texts {
         let entry = self.seen.entry(text.to_owned()).or_insert_with(|| {
             // An agent's text must not make the app fetch a picture.
             let words = rich::sanitize(text, &Known::default()).replace("![", "!\\[");
-            let state = cx.new(|cx| TextViewState::markdown(&words, cx));
+            let state = cx.new(|cx| TextViewState::markdown(&as_meant(&words), cx));
             cx.observe(&state, |_, _, cx| cx.notify()).detach();
             (state, true)
         });

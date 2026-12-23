@@ -82,9 +82,11 @@ fn link_destinations_open_the_web_or_a_file_and_no_other_scheme() {
     assert_eq!(from_uri("file:///a/b%20c.md"), file("/a/b c.md", None));
     assert_eq!(from_uri("file://mac.local/a.rs#L3"), file("/a.rs", Some(3)));
     assert_eq!(from_uri("docs/a.md:4"), file("docs/a.md", Some(4)));
-    for no in ["vscode://x", "x-man-page://ls", "#top", "", "a%0Ab", "a%zz"] {
+    for no in ["vscode://x", "x-man-page://ls", "#top", "", "a%0Ab"] {
         assert_eq!(from_uri(no), None, "{no}");
     }
+    // A name may hold a `%` of its own.
+    assert_eq!(from_uri("涨 5%.md"), file("涨 5%.md", None));
     // Not an address either: it is looked for as a file, and there is none.
     assert_eq!(
         from_uri("javascript:alert(1)"),

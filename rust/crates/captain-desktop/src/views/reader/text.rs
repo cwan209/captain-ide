@@ -9,6 +9,7 @@ use markdown::mdast::Node;
 use markdown::{Constructs, ParseOptions, to_mdast};
 
 use crate::t;
+use crate::ui::bold::as_meant;
 
 /// HTML that means something in a document. Scripts, frames and forms have no meaning here either
 /// way: gpui-kit draws text, lists, tables and pictures and drops the rest.
@@ -94,6 +95,7 @@ pub struct Prepared {
 /// Not for the UI thread: a long file takes a while to parse.
 #[must_use]
 pub fn prepare(source: &str) -> Prepared {
+    let source = &as_meant(source);
     let options = ParseOptions {
         constructs: Constructs {
             frontmatter: true,

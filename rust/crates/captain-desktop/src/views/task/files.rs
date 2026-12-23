@@ -85,6 +85,8 @@ fn kept(mut files: Vec<String>) -> Vec<String> {
         !f.split('/')
             .any(|part| part.starts_with('.') || TOOL_DIRS.contains(&part))
     });
+    // By name, a report written in Chinese is the last of thousands.
+    files.sort_by_key(|f| rank(f));
     files.truncate(MAX_READ);
     files
 }
@@ -170,6 +172,10 @@ mod tests {
             "node_modules/x/index.js", "src/__pycache__/m.pyc"]});
         assert_eq!(names(&tree), ["REPORT.html", "a/b.csv"]);
         assert!(names(&json!({})).is_empty());
+        let mut many: Vec<_> = (0..MAX_READ).map(|i| format!("many/{i}.txt")).collect();
+        many.push("报告/周报.md".into());
+        let names = names(&json!({ "files": many }));
+        assert_eq!((names.len(), names[0].as_str()), (MAX_READ, "报告/周报.md"));
     }
 
     #[test]
@@ -177,7 +183,7 @@ mod tests {
         let f = |path: &str, status: &str| json!({"path": path, "status": status, "tasks": []});
         let diff = json!({"files": [f("REPORT.md", "added"), f("README.md", "modified"),
             f("src/lib.rs", "added"), f("out/page.html", "untracked"), f("old.md", "deleted")]});
-        assert_eq!(documents(&diff), ["REPORT.md", "out/page.html"]);
+        assert_eq!(documents(&diff), ["out/page.html", "REPORT.md"]);
     }
 
     #[test]
