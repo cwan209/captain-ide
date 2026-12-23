@@ -221,15 +221,22 @@ async fn a_tree_whose_subtasks_are_finished_must_go_on() {
         "taskId": root, "stage": "verifier", "result": "fail", "passed": 0, "total": 1, "summary": "does not\nbuild"
     }))
     .unwrap();
-    c.h.rt.clock.advance(1000);
-    c.h.store
-        .command_as("system", |x, ctx| x.verdict_record(ctx, &p))
-        .unwrap();
+    let fails = || {
+        c.h.rt.clock.advance(1000);
+        c.h.store
+            .command_as("system", |x, ctx| x.verdict_record(ctx, &p))
+            .unwrap();
+    };
+    fails();
     let why = Why::NotPassed {
         leader: Some(leader),
         said: "does not build".into(),
     };
     assert_eq!(c.found(), vec![(root.clone(), why)]);
+    // "Verify again" closed the card; the check failed once more and nobody heard (P63a, 12/23).
+    let before = c.all()[0].moved.clone();
+    fails();
+    assert!(c.all()[0].moved > before);
     c.intent(&kid, TaskIntent::Todo);
     c.intent(&kid, TaskIntent::Done);
     assert_eq!(

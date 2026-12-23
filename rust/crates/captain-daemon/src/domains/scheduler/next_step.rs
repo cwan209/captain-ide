@@ -596,6 +596,10 @@ impl<'a> Look<'a> {
             see(r.ended_at.as_ref());
             see(r.last_signal_at.as_ref());
         }
+        // One the person asked for from the card may fail again, and changes nothing else.
+        for v in &self.c.verdict_list(&n.task.id)? {
+            see(Some(&v.created_at));
+        }
         let trials = self.c.trials_of_task(&n.task.id)?;
         for t in &trials {
             see(t.trial.ended_at.as_ref());
