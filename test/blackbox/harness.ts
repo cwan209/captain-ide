@@ -21,40 +21,25 @@ import type { FakePr } from '../fake-gh/state.ts';
 import { startStubDaemon, type StubDaemon } from './stub-daemon.ts';
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-export const CAP_BUNDLE = join(REPO_ROOT, 'packages/cli/dist/capi.mjs');
-export const DAEMON_ENTRY = join(REPO_ROOT, 'packages/daemon/src/main.ts');
 export const FAKE_AGENT = join(REPO_ROOT, 'test/fake-agent/main.ts');
 
-/**
- * Which implementation the black-box suite drives (docs/proposals/V2-RUST.md §6): `ts` (default) or
- * `rust`, so the same cases are the spec for both while v2 is ported. Rust ships one binary: `capi`
- * is the CLI and `capi daemon run` the daemon.
- */
-export const IMPL = process.env['CAPTAIN_BLACKBOX_IMPL'] === 'rust' ? 'rust' : 'ts';
-/**
- * Which `capi` drives the daemon: IMPL unless CAPTAIN_BLACKBOX_CLI says otherwise. `rust` with the
- * TS daemon is milestone A (the Rust CLI and TUI on the unchanged TS daemon): agents and hooks then
- * call the Rust `capi` too, so every case checks it.
- */
-export const CLI_IMPL =
-  process.env['CAPTAIN_BLACKBOX_CLI'] === 'rust' || process.env['CAPTAIN_BLACKBOX_CLI'] === 'ts'
-    ? process.env['CAPTAIN_BLACKBOX_CLI']
-    : IMPL;
+/** Nothing asks this any more; branches from before 12/23 still import it. Remove once they landed. */
+export const IMPL: 'rust' | 'ts' = 'rust';
+/** The one binary: `capi` is the CLI and `capi daemon run` the daemon. */
 export const RUST_CAPI =
   process.env['CAPTAIN_BLACKBOX_RUST_CAPI'] ?? join(REPO_ROOT, 'rust/target/debug/capi');
 
 /** The program and leading args that run `capi`. */
 export function capiCommand(): [string, string[]] {
-  return CLI_IMPL === 'rust' ? [RUST_CAPI, []] : [process.execPath, [CAP_BUNDLE]];
+  return [RUST_CAPI, []];
 }
 
 /** The program and args that run the daemon in the foreground. */
 export function daemonCommand(): [string, string[]] {
-  return IMPL === 'rust' ? [RUST_CAPI, ['daemon', 'run']] : [process.execPath, [DAEMON_ENTRY]];
+  return [RUST_CAPI, ['daemon', 'run']];
 }
 
-const daemonBuilt = (): boolean => existsSync(IMPL === 'rust' ? RUST_CAPI : DAEMON_ENTRY);
-const capiBuilt = (): boolean => existsSync(CLI_IMPL === 'rust' ? RUST_CAPI : CAP_BUNDLE);
+const built = (): boolean => existsSync(RUST_CAPI);
 export const FAKE_AGENT_SCRIPTS = join(REPO_ROOT, 'test/fake-agent/scripts');
 export const FAKE_GH = join(REPO_ROOT, 'test/fake-gh/main.ts');
 
@@ -63,7 +48,7 @@ export const FAKE_GH = join(REPO_ROOT, 'test/fake-gh/main.ts');
  * those cases spawn real processes and take several seconds each.
  */
 export function realDaemonAvailable(): boolean {
-  return process.env['CAPTAIN_BLACKBOX_REAL'] === '1' && daemonBuilt();
+  return process.env['CAPTAIN_BLACKBOX_REAL'] === '1' && built();
 }
 
 const EnvelopeSchema = z.union([
@@ -154,15 +139,10 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
   const kind = opts.daemon ?? 'real';
   if (kind === 'real' && !realDaemonAvailable()) {
     throw new Error(
-      `no daemon at ${DAEMON_ENTRY} yet; use { daemon: 'stub' } or skipIf(!realDaemonAvailable())`,
+      `no daemon at ${RUST_CAPI} (cargo build in rust/) or CAPTAIN_BLACKBOX_REAL is not 1; use { daemon: 'stub' } or skipIf(!realDaemonAvailable())`,
     );
   }
-  if (!capiBuilt())
-    throw new Error(
-      CLI_IMPL === 'rust'
-        ? `capi is not built: run cargo build in rust/`
-        : `capi is not built: run pnpm --filter @captain/cli build`,
-    );
+  if (!built()) throw new Error('capi is not built: run cargo build in rust/');
 
   // macOS's tmpdir() (/var/folders/…) is long enough to push a run's inbox socket over the 104-byte
   // Unix socket path limit; /tmp is short on both platforms.
@@ -242,7 +222,7 @@ export async function world(opts: WorldOptions = {}): Promise<World> {
     ...ghEnv,
     // The Rust daemon runs Captain as interactive Claude in a pty (V2-RUST §5), which test mode
     // turns off unless asked. Test what ships; a case that still needs the old dock sets it to 0.
-    ...(IMPL === 'rust' ? { CAPTAIN_CAPTAIN_TERMINAL: '1' } : {}),
+    CAPTAIN_CAPTAIN_TERMINAL: '1',
     ...opts.env,
   };
 

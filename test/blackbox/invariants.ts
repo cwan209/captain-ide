@@ -8,7 +8,7 @@ import {
   type Run,
   type RunState,
 } from '@captain/protocol';
-import { CLI_IMPL, IMPL, type AgentLogEntry, type World } from './harness.ts';
+import { type AgentLogEntry, type World } from './harness.ts';
 import { stalledTasks } from './stalls.ts';
 
 export interface InvariantReport {
@@ -84,18 +84,13 @@ export async function checkInvariants(w: World): Promise<InvariantReport> {
   unchecked.push('deliveries settled: subscriptions arrive in M2');
   unchecked.push('one lease holder per branch: leases arrive in M2');
   // 4. The database file is sound and its event log rebuilds its state tables (§5.1, §17.5).
-  if (IMPL === 'rust' && CLI_IMPL === 'rust') {
-    const s = await w.capJson<StateCheck>`call system.checkState`;
-    for (const line of s.integrity) violations.push(`integrity_check: ${line}`);
-    for (const line of s.replay) violations.push(`replay ≠ tables: ${line}`);
-    for (const line of s.known) unchecked.push(`replay ≠ tables, known gap: ${line}`);
-  } else {
-    // The frozen TS daemon and CLI have no system.checkState (a Rust test-build method).
-    unchecked.push('integrity_check and replay = tables: only the Rust daemon and capi check them');
-  }
+  const s = await w.capJson<StateCheck>`call system.checkState`;
+  for (const line of s.integrity) violations.push(`integrity_check: ${line}`);
+  for (const line of s.replay) violations.push(`replay ≠ tables: ${line}`);
+  for (const line of s.known) unchecked.push(`replay ≠ tables, known gap: ${line}`);
   // 5. No task stands still in silence. Last: it may wait for work that is still settling. The
   // frozen TS daemon has the gaps the Rust one fixed.
-  if (IMPL === 'rust') violations.push(...(await stalledTasks(w)));
+  violations.push(...(await stalledTasks(w)));
   return { violations, unchecked };
 }
 

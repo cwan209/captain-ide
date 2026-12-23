@@ -133,6 +133,9 @@ impl Runs {
             for a in &stuck {
                 self.dismiss(&a.id, "its run was interrupted by a Captain restart");
             }
+            if self.set_variant_aside(&item) {
+                continue;
+            }
             let task = run
                 .task_id
                 .as_ref()
@@ -148,12 +151,10 @@ impl Runs {
                 self.passed_on(&run.id);
                 continue;
             }
-            // A trial variant is not resumed: its turn was cut, so its numbers would not compare
-            // with the other variants'. The trials domain ends it as failed (§21.2). A verifier's
-            // panel (who answered, what the worktree looked like) is the verify domain's: it
+            // A verifier's panel (who answered, what the worktree looked like) is the verify domain's: it
             // finishes or restarts the verification itself (#245); resumed here, the verifier's
             // verdict would reach no panel.
-            if run.trial_id.is_some() || run.role == RunRole::Verifier {
+            if run.role == RunRole::Verifier {
                 continue;
             }
             if self
@@ -217,8 +218,7 @@ impl Runs {
                 brief,
                 model: run.model.clone(),
                 effort: run.effort.clone(),
-                // A trial variant lives in its own worktree, not the task's place.
-                cwd: run.trial_id.is_some().then(|| run.cwd.clone()),
+                cwd: None,
                 policy: None,
                 adapter: None,
                 resume: Some(crate::run_control::Resume {
@@ -226,8 +226,8 @@ impl Runs {
                     note: Some(note.to_owned()),
                 }),
                 interactive: false,
-                headless: run.trial_id.is_some(),
-                trial: run_trial(run.trial_id.as_ref(), run.variant),
+                headless: false,
+                trial: None,
                 follow_up: false,
             };
             let checked = self.rt.clock.now_iso();
@@ -588,6 +588,7 @@ impl Runs {
             self.close_early_exits();
         }
         self.load_limit();
+        self.load_unanswered();
         let spooled = super::spool::take_spool(&self.opts.spool_dir);
         let replayed = spooled.len();
         for l in spooled {

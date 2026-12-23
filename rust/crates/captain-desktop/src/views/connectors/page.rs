@@ -99,9 +99,14 @@ impl Page {
     }
 
     /// What the add form asks for, or a notice saying what is missing.
-    pub fn add(&mut self, name: String, url: String) -> Option<Act> {
+    pub fn add(&mut self, name: &str, url: &str) -> Option<Act> {
         let missing = match (name.trim().is_empty(), url.trim().is_empty()) {
-            (false, false) => return Some(Act::Add { name, url }),
+            (false, false) => {
+                return Some(Act::Add {
+                    name: sent_name(name),
+                    url: sent_url(url),
+                });
+            }
             (true, true) => t!("名字和地址还没填", "Enter a name and an address first"),
             (true, false) => t!("名字还没填", "Enter a name first"),
             (false, true) => t!("地址还没填", "Enter an address first"),
@@ -238,4 +243,20 @@ fn fail(act: &Act, e: &CaptainError) -> String {
         Act::Remove(_) => t!("移除", "Remove"),
     };
     failed(label, e)
+}
+
+/// People write "Atlassian"; a connector's name is in small letters.
+#[must_use]
+pub fn sent_name(typed: &str) -> String {
+    typed.trim().to_lowercase()
+}
+
+/// People leave out the `https://`.
+#[must_use]
+pub fn sent_url(typed: &str) -> String {
+    let url = typed.trim();
+    if url.is_empty() || url.contains("://") {
+        return url.to_owned();
+    }
+    format!("https://{url}")
 }

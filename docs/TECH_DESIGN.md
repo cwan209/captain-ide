@@ -1,5 +1,8 @@
 # Captain 技术方案（v0.3 草稿）
 
+> **历史设计记录，不是现状。** 现在的架构看 [`ARCHITECTURE.md`](ARCHITECTURE.md)。12/19 起后台和命令行换成了 Rust，Electron 和 TUI 已去掉。
+> 这里留着是因为代码注释引用它的章节号（`§x.y`）；不要改章节号。
+
 > 状态：草稿 v0.3（v0.2 吸收了 5 个方向的 review，见 §25；v0.3 吸收了 SOLID 和安全 review，并加了 curl 安装、浏览器版、任务清理，见 §26），内嵌浏览器（§20）、模型实验（§21）在 v0.3 合并后加入。待 Luke review。日期 2026-12-14。
 > 输入：`design/DECISIONS.md`（UI 设计 v1）、12/14 语音通话里的技术决定。
 > 本文是"怎么造"，UI 长什么样以 `design/` 为准。
@@ -1870,6 +1873,7 @@ Captain 不单独收提醒，而是在人的下一条消息下面附一行 `[sys
   草稿任务（自己或上面任何一层是草稿）只有人能直接 `run.start`；agent 和外部令牌一律拒绝，Captain 只能给顶层草稿启动 leader 写计划（12/22）。
   agent 限额（§10.4）改：Captain 的 actor 是固定的 `captain`，原来“一辈子最多建 8 个任务”会把 Captain 永久锁死，一套方案又要 10–20 个草稿；
   现在 Captain 建草稿不计数（人批准前什么都不跑），已批准任务按每小时计。worker / leader 不变。
+  12/23 再改：人对这个 agent 说过话（给 Captain 发消息，或回答它的卡）就重新计数。上限防的是 agent 自己转圈，以前忙的一小时里连人的新要求也被拒，回了卡也没用。
 - worker 完成后 `capi task verify` → 起一个 headless verifier run（便宜模型）检查验收，写 `verdicts`；FAIL 生成 `asks(kind='verify_fail')`。
   实现（#102，协议 1.3.0）：`task.verify {id, model?}` 先在任务的 worktree 里依次跑 `verify.commands`（每条默认 600 秒超时），
   有命令配置就记一条 `stage=commands` 的 verdict；失败就不起 verifier。通过后起 verifier（默认 haiku，`CAPTAIN_VERIFIER_MODEL`），
@@ -3173,7 +3177,7 @@ capi trial stats --size M --since 30d --json   # 历史汇总：按 模型 × ef
 ### 22.4 外部文本
 
 - 外部文本（PR 评论、CI 日志、文档、接口返回）**只有来自可信来源时才会自动送进 agent**。可信 = 作者是 Luke，或在白名单里，
-  或 GitHub 的 `author_association ∈ {OWNER, MEMBER, COLLABORATOR}`，或白名单里的 bot。其他来源一律走 `ask_user`，
+  或能往这个仓库推送的人（组织成员和 collaborator 可能只有读权限，要问过 GitHub 才算；问不到就不算），或白名单里的 bot。其他来源一律走 `ask_user`，
   由 Luke 决定要不要转给 agent。项目开源后任何人都能评论，这一条尤其重要。
 - `spawn_run` 的 brief 只放模板和链接，不放外部正文（brief 是 agent 最信任的首条消息）。
 - 模板里的摘要也不带 PR 标题之类的外部字段，必须带时经过 `fence()`（有 lint 规则检查，§4.10）。

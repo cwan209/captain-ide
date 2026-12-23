@@ -6,7 +6,7 @@ import { chmodSync, existsSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -63,7 +63,7 @@ const opts = {
   env: { CAPTAIN_AUTO_VERIFY: '1', CAPTAIN_AUTO_PR: '1' },
 };
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'a daemon stopped while it shipped a finished task finishes that when it is back',
   { timeout: 120_000 },
   () => {

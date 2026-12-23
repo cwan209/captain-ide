@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use captain_adapters::claude_code::role_prompt::{TaskLanguage, task_language};
+use captain_adapters::role_prompt::{TaskLanguage, task_language};
 use captain_adapters::{LaunchKind, LaunchPlan, Place, SandboxSpec, SpawnSpec};
 use captain_core::{Confidence, CreateRunParams, Run, RunRole, RunState, StartedParams};
 use captain_protocol::{CaptainError, ErrorCode, Id, IdKind};
@@ -14,10 +14,10 @@ use super::super::policy::{
     with_follow_up_rules, with_looser_verifier, with_role_rules, with_trial_rules,
     without_worker_limits,
 };
-use crate::domains::git::NOT_CHINESE_REPO;
 use crate::domains::git::land::{
     NO_ORIGIN_REPO, ORIGIN_PUSH_LEADER, ORIGIN_PUSH_WORKER, has_no_origin,
 };
+use crate::domains::git::{CHINESE_DOCS_REPO, NOT_CHINESE_REPO, RepoWrites};
 use crate::run_control::{STOPPED_EARLY, StartRunRequest};
 use crate::supervisor::{self, StartResult};
 
@@ -397,13 +397,17 @@ impl Runs {
             && !plain_place
             && task_language(&req.brief) == TaskLanguage::Zh
             && let (Some(t), Some(w)) = (&req.task_id, &self.worktrees)
-            && w.repo_writes_chinese(t).await == Some(false)
+            && let Some(text) = match w.repo_writes(t).await {
+                Some(RepoWrites::NoChinese) => Some(NOT_CHINESE_REPO),
+                Some(RepoWrites::ChineseDocs) => Some(CHINESE_DOCS_REPO),
+                Some(RepoWrites::Chinese) | None => None,
+            }
         {
             let p = &mut spec.policy.append_prompt;
-            *p = Some(p.take().map_or_else(
-                || NOT_CHINESE_REPO.to_owned(),
-                |a| format!("{a}\n\n{NOT_CHINESE_REPO}"),
-            ));
+            *p = Some(
+                p.take()
+                    .map_or_else(|| text.to_owned(), |a| format!("{a}\n\n{text}")),
+            );
         }
         // How to push depends on whether there is anywhere to push to.
         if matches!(req.role, RunRole::Worker | RunRole::Leader)

@@ -104,6 +104,10 @@ impl ReaderPage {
     fn look(&mut self, cx: &mut Context<Self>) -> Task<()> {
         let here = matches!(nav::navigator(cx).read(cx).current(), Route::Reader { path, .. } if Path::new(path) == self.path);
         let first = matches!(self.shown, Shown::Reading);
+        if !here {
+            // Said about the last look at the file; coming back is a new one.
+            self.notice = None;
+        }
         if !here && !first {
             return Task::ready(());
         }
@@ -115,6 +119,9 @@ impl ReaderPage {
         cx.spawn(async move |this, cx| {
             if let Some((now, got)) = got.await {
                 let _ = this.update(cx, |this, cx| {
+                    if this.stamp != now {
+                        this.notice = None;
+                    }
                     this.stamp = now;
                     this.show(got, cx);
                     this.go_to_line(cx);

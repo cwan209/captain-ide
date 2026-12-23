@@ -7,7 +7,6 @@ import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import {
   FAKE_AGENT,
-  IMPL,
   closeAllWorlds,
   realDaemonAvailable,
   world,
@@ -72,7 +71,7 @@ async function finish(w: World, tree: { root: Task; kids: Record<string, Task> }
   await until('done', async () => (await node(w, tree.root.id)).intent === 'done', 80_000);
 }
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'an agent that ends as soon as it starts',
   { timeout: 120_000 },
   () => {

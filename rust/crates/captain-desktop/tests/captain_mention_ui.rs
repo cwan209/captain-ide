@@ -5,6 +5,7 @@
 
 mod support;
 
+use captain_desktop::store::live::Dirty;
 use captain_desktop::views::captain::picker::Picker;
 use captain_protocol::{CaptainError, ErrorCode};
 use gpui_kit::component::input::TextareaState;
@@ -149,4 +150,38 @@ fn an_input_method_at_work_keeps_its_keys(cx: &mut TestAppContext) {
         input.update(cx, |s, cx| s.replace_text_in_range(None, "测试", w, cx));
     });
     assert!(is_open(cx));
+}
+
+/// A pull request registered while the app runs comes as a `task` event of the type
+/// `artifact.added`; waiting for an entity `artifact`, the app knew it only after a reconnect.
+#[gpui_kit::test]
+fn a_pull_request_opened_meanwhile_is_known(cx: &mut TestAppContext) {
+    let app = open(cx, false);
+    // The open tray reads the list too, for the pull requests that wait for a review.
+    app.window(cx, |w, cx| w.click("tray-close", cx));
+    app.window(cx, |w, cx| w.click("captain-input", cx));
+    let tell = |cx: &mut TestAppContext, event: serde_json::Value| {
+        let mut data = cx.update(|cx| app.store.read(cx).data().clone());
+        Dirty::default().note(&event, &mut data);
+        app.set_data(cx, data);
+        cx.run_until_parked();
+    };
+    let reads = |cx: &mut TestAppContext| {
+        let calls = app.calls(cx);
+        let all = calls.iter().filter(|c| c.method == "artifact.list").count();
+        all - 1 // the tray's, before it was closed
+    };
+    tell(
+        cx,
+        json!({"entity": "captain", "type": "captain.message_added"}),
+    );
+    typed(&app, "@", cx);
+    assert_eq!(reads(cx), 2, "the chat's links and the list");
+    tell(cx, json!({"entity": "task", "type": "artifact.added"}));
+    assert_eq!(reads(cx), 3, "the chat's links, with no news from Captain");
+    typed(&app, "1", cx);
+    assert_eq!(reads(cx), 4, "the list");
+    tell(cx, json!({"entity": "task", "type": "task.updated"}));
+    typed(&app, "2", cx);
+    assert_eq!(reads(cx), 4);
 }

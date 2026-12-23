@@ -4,7 +4,7 @@ import { execFileSync, execSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { IMPL, closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 import { checkInvariants } from '../../invariants.ts';
 import { node, until } from '../m3/live-tree.ts';
 
@@ -15,7 +15,7 @@ const git = (cwd: string, ...args: string[]) =>
 const ME = ['-c', 'user.name=t', '-c', 'user.email=t@example.com'];
 const LOCAL = ['-c', 'protocol.file.allow=always'];
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'a tree that points at an unpushed submodule commit',
   { timeout: 120_000 },
   () => {
@@ -27,6 +27,7 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       const lib = join(dirname(w.home), 'lib-origin');
       git(w.repo, 'clone', '-q', '--bare', w.repo, lib);
       git(w.repo, ...LOCAL, 'submodule', 'add', '-q', lib, 'lib');
+      git(join(w.repo, 'lib'), 'config', 'protocol.file.allow', 'always');
       git(w.repo, ...ME, 'commit', '-q', '-m', 'add lib');
       const { task } = await w.capJson<{
         task: Task;
@@ -53,6 +54,11 @@ describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
       // The command the card ends in.
       execSync(/by itself: (.*)$/.exec(card?.body ?? '')?.[1] ?? 'false', { stdio: 'pipe' });
       await until('it to land', () => Promise.resolve(pointer() === git(sub, 'rev-parse', 'HEAD')));
+      // The person's checkout has the library the landed work needs, not the old one.
+      await until('the submodule to follow', () =>
+        Promise.resolve(git(join(w.repo, 'lib'), 'rev-parse', 'HEAD') === pointer()),
+      );
+      expect(git(w.repo, 'status', '--porcelain')).toBe('');
       expect(await cards()).toEqual([]);
       expect((await checkInvariants(w)).violations).toEqual([]);
     });

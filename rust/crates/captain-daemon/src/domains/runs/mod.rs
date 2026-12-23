@@ -1,5 +1,4 @@
-//! The runs domain (§4.6, §6, §7): agent processes, their state, approvals, recovery. Ported from
-//! TS `packages/daemon/src/domains/runs` and the `run.*` handlers of `server/handlers.ts`.
+//! The runs domain (§4.6, §6, §7): agent processes, their state, approvals, recovery.
 
 pub mod agent_setup;
 mod draft;
@@ -429,7 +428,11 @@ impl RunsDomain {
     ) -> Result<SendOutcome, CaptainError> {
         let person = origin == Origin::User;
         let request = !person && self.runs.reopens(id);
-        let (outcome, run_id) = self.runs.send_or_resume(id, text, origin).await?;
+        let (outcome, run_id) = if self.runs.sent_before(id, text, origin) {
+            (SendOutcome::Delivered, id.to_owned())
+        } else {
+            self.runs.send_or_resume(id, text, origin).await?
+        };
         if request {
             self.runs.note_request(&run_id, words);
         }
@@ -474,6 +477,8 @@ impl Domain for RunsDomain {
             // The person and Captain can write to a run that ended: its session is resumed.
             let outcome = if matches!(call.caller.kind, Role::User | Role::Captain) {
                 me.write(&p.id, &p.text, &p.text, origin).await?
+            } else if me.runs.sent_before(&p.id, &p.text, origin) {
+                SendOutcome::Delivered
             } else {
                 me.runs.send_to_run(&p.id, &p.text, origin).await?
             };
@@ -606,6 +611,14 @@ impl RunControl for RunsDomain {
         origin: Origin,
     ) -> BoxFuture<'a, Result<SendOutcome, CaptainError>> {
         Box::pin(self.write(run_id, text, words, origin))
+    }
+
+    fn resume_variant<'a>(
+        &'a self,
+        run_id: &'a str,
+        policy: captain_adapters::RunPolicy,
+    ) -> BoxFuture<'a, Result<Run, CaptainError>> {
+        Box::pin(self.runs.resume_variant(run_id, policy))
     }
 
     fn is_stopping(&self, run_id: &str) -> bool {

@@ -15,6 +15,7 @@ use captain_core::{
 };
 use captain_core::{TrialCommands, TrialOutcome, TrialState};
 use captain_protocol::{CaptainError, ErrorCode, Id, IdKind};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::budget;
@@ -30,14 +31,15 @@ use crate::run_control::{StartRunRequest, StopOptions, short_id};
 pub(super) mod asking;
 mod brief;
 mod numbers;
+pub(super) mod restart;
 mod stop;
 mod views;
 
-use numbers::cost_of;
+pub(super) use numbers::cost_of;
 use numbers::variant_place;
 
 /// A verifier's answer for one variant.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Judged {
     pub result: VerdictResult,
     pub passed: Option<i64>,
@@ -213,7 +215,15 @@ impl Trials {
         let me = Arc::clone(self);
         let run_id = run_id.to_owned();
         tokio::spawn(async move {
-            if let Err(err) = me.collect(&key.0, key.1, &run_id).await {
+            let res = async {
+                let ended = me.store.query(|c| c.run_get(&run_id))?.run;
+                if restart::session_gone(&ended) {
+                    return me.start_over(&key.0, key.1).await;
+                }
+                me.save_ended(&key.0, key.1, &run_id, ended.state);
+                me.collect(&key.0, key.1, &run_id, ended.state).await
+            };
+            if let Err(err) = res.await {
                 tracing::error!(trial = key.0, variant = key.1, error = %err, "could not finish a trial variant");
                 me.lock().variants.remove(&key);
             }
@@ -225,8 +235,8 @@ impl Trials {
         trial_id: &str,
         k: i64,
         run_id: &str,
+        state_at_end: RunState,
     ) -> Result<(), CaptainError> {
-        let state_at_end = self.store.query(|c| c.run_get(run_id))?.run.state;
         self.stop_quietly(run_id).await;
         let full = self.trial(trial_id)?;
         let row = Self::row(&full, k)?.clone();
@@ -348,6 +358,7 @@ impl Trials {
         req.trial = Some(version);
         match self.rt.run_control().start_run(req, "system").await {
             Ok(v) => {
+                self.save_judging(&trial_id, k, commands_result, &before);
                 {
                     let mut st = self.lock();
                     st.by_run.insert(v.id.clone(), (trial_id.clone(), k));
@@ -406,6 +417,7 @@ impl Trials {
             summary: p.summary.clone(),
         };
         let accepted = key.is_some_and(|key| {
+            self.save_verdict(&key.0, key.1, &judged);
             let mut st = self.lock();
             match st.variants.get_mut(&key).map(|l| &mut l.phase) {
                 Some(Phase::Judging {
@@ -593,6 +605,10 @@ impl Trials {
         total: Option<i64>,
         summary: Option<String>,
     ) -> Result<(), CaptainError> {
+        // What looks like an end may be the daemon's own stop; the next one takes it up again.
+        if self.rt.shutdown.is_cancelled() {
+            return Ok(());
+        }
         let live = self.forget(trial_id, k);
         let full = self.trial(trial_id)?;
         let row = Self::row(&full, k)?.clone();
@@ -605,6 +621,7 @@ impl Trials {
         p.verdict_summary = summary;
         self.store
             .command_as("system", |c, ctx| c.trial_variant_end(ctx, &p))?;
+        self.forget_saved(trial_id, k);
         tracing::info!(
             trial = trial_id,
             variant = k,

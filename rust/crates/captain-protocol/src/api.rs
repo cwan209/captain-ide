@@ -11,7 +11,7 @@ use crate::error::{CaptainError, ErrorCode};
 use crate::version::PROTOCOL_VERSION;
 
 /// The snapshot `pnpm protocol:api` wrote for [`PROTOCOL_VERSION`]. Never edited by hand.
-pub const SNAPSHOT_JSON: &str = include_str!("../../../../packages/protocol/api/1.49.0.json");
+pub const SNAPSHOT_JSON: &str = include_str!("../../../../packages/protocol/api/1.50.0.json");
 
 /// Who is calling (TECH_DESIGN §10.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
@@ -253,14 +253,19 @@ fn check(v: &Validator, instance: &Value, what: &str) -> Result<(), CaptainError
         .iter_errors(instance)
         .map(|e| serde_json::json!({ "path": e.instance_path().to_string(), "message": issue_message(&e) }))
         .collect();
-    if errors.is_empty() {
-        Ok(())
+    let Some(first) = errors.first() else {
+        return Ok(());
+    };
+    // The app shows only the message: "invalid connector.add params" told nobody what to change.
+    let text = |k: &str| first.get(k).and_then(Value::as_str).unwrap_or_default();
+    let path = text("path").trim_start_matches('/').replace('/', ".");
+    let at = if path.is_empty() {
+        String::new()
     } else {
-        Err(
-            CaptainError::new(ErrorCode::Validation, format!("invalid {what}"))
-                .with_data(Value::Array(errors)),
-        )
-    }
+        format!("{path}: ")
+    };
+    let said = format!("invalid {what}: {at}{}", text("message"));
+    Err(CaptainError::new(ErrorCode::Validation, said).with_data(Value::Array(errors)))
 }
 
 /// What a person reads for one failing field. jsonschema's own text prints the raw regex and cuts

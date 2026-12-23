@@ -2,7 +2,7 @@
 
 use captain_adapters::{LaunchKind, MessageSource, Origin, RunContext, ScreenProbe};
 use captain_core::{Ask, AskKind, Confidence, Run, RunRole, RunState};
-use captain_protocol::CaptainError;
+use captain_protocol::{AskReason, CaptainError};
 
 use crate::run_control::{SendOutcome, StopOptions};
 use crate::runtime::Phase;
@@ -40,6 +40,7 @@ impl Runs {
             st.last_output.remove(run_id);
             st.probing.remove(run_id);
             st.typing.remove(run_id);
+            st.claude_pids.remove(run_id);
             st.plans.remove(run_id);
             st.requests.remove(run_id);
             st.stopping.remove(run_id);
@@ -78,7 +79,8 @@ impl Runs {
                 let mut v = c.ask_open_stuck_of_run(run_id)?;
                 v.extend(c.ask_open_of_run(run_id)?.into_iter().filter(|a| {
                     a.kind == AskKind::Question
-                        && (a.body.starts_with(NOT_DELIVERED) || (a.author == own && !replaced))
+                        && (a.is_card(AskReason::NotDelivered, NOT_DELIVERED)
+                            || (a.author == own && !replaced))
                 }));
                 Ok(v)
             })
@@ -183,6 +185,13 @@ impl Runs {
     /// them into the terminal. Everything else goes where the agent sees it as relayed, and never
     /// falls back to typing, which would let Captain or another agent speak as the person.
     async fn deliver(&self, run: &Run, m: Queued) -> SendOutcome {
+        let msg_id = m.msg_id.clone();
+        let outcome = self.deliver_now(run, m).await;
+        self.answered(&msg_id);
+        outcome
+    }
+
+    async fn deliver_now(&self, run: &Run, m: Queued) -> SendOutcome {
         let (Ok(adapter), Some(plan)) = (self.adapter(&run.adapter), self.plan_of(&run.id)) else {
             self.sent(&run.id, &m.msg_id, false);
             return SendOutcome::AskedUser;
@@ -194,6 +203,7 @@ impl Runs {
             self.sending(&mut st, &run.id, &m, busy);
             self.save_unread(&st, &run.id);
         }
+        self.not_answered_yet(run, &m);
         let from = if origin == Origin::User {
             MessageSource::User
         } else {

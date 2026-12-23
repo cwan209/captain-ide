@@ -95,8 +95,8 @@ impl LeaderQuestions {
         closed
     }
 
-    /// A question the person closed unanswered: without a word the leader keeps waiting for it,
-    /// and asks again.
+    /// A question the person closed unanswered: without a word its agent keeps waiting for it. A
+    /// leader asked again; a worker waited for good, and an eval with it never ended (12/23).
     async fn on_closed(&self, ask_id: &str) -> Result<(), CaptainError> {
         let ask = self.store.query(|c| c.ask_get(ask_id))?.ask;
         let Some(run_id) = ask.author.strip_prefix("run:") else {
@@ -109,11 +109,13 @@ impl LeaderQuestions {
         let Some(run) = self.store.query(|c| c.run_carrying_on(run_id))? else {
             return Ok(());
         };
-        if run.role != RunRole::Leader {
-            return Ok(());
-        }
+        let say_where = match run.role {
+            RunRole::Leader => "in the plan or the task",
+            RunRole::Worker => "in your last message",
+            _ => return Ok(()),
+        };
         let text = format!(
-            "[Captain] The person closed your question {} without an answer:\n{}\nSettle it yourself with the choice you think best, say in the plan or the task what you chose, and do not ask it again.",
+            "[Captain] The person closed your question {} without an answer:\n{}\nSettle it yourself with the choice you think best, say {say_where} what you chose, and do not ask it again.",
             short_id(&ask.id),
             clip(ask.body.trim(), 400)
         );
@@ -201,6 +203,7 @@ impl LeaderQuestions {
             return Ok(());
         }
         let p = CreateAskParams {
+            reason: None,
             options: Vec::new(),
             body: format!(
                 "The leader of \"{}\" ({}) is waiting on you:\n{}",

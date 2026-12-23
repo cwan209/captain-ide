@@ -1,5 +1,5 @@
 //! What `capi` prints (TECH_DESIGN §10.3): the JSON envelope for agents, a plain YAML-like form for
-//! people. Same shapes as the TS `capi` (`packages/cli/src/output.ts`).
+//! people.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -179,9 +179,10 @@ fn issues_of(data: Option<&Value>) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Keep only `fields` on every object inside top-level arrays (items, nodes, events…). An array
-/// whose objects have none of the fields is left whole: `task tree --fields title` must not turn
-/// `deps` (edges, no title) into rows of empty objects (#194).
+/// Keep only `fields` on every object inside top-level arrays (items, nodes, events…), on a single
+/// object (`task get`) and on a flat answer (`status`). What has none of the fields is left whole:
+/// `task tree --fields title` must not turn `deps` (edges, no title) into rows of empty objects
+/// (#194).
 fn project(data: &Value, fields: &[String]) -> Value {
     let pick = |o: &Value| match o {
         Value::Object(m) => Value::Object(
@@ -192,11 +193,12 @@ fn project(data: &Value, fields: &[String]) -> Value {
         ),
         v => v.clone(),
     };
+    let has = |o: &Value| {
+        o.as_object()
+            .is_some_and(|m| fields.iter().any(|f| m.contains_key(f)))
+    };
     let pick_all = |a: &[Value]| {
-        let any = a.iter().any(|o| {
-            o.as_object()
-                .is_some_and(|m| fields.iter().any(|f| m.contains_key(f)))
-        });
+        let any = a.iter().any(has);
         Value::Array(if any {
             a.iter().map(pick).collect()
         } else {
@@ -205,11 +207,13 @@ fn project(data: &Value, fields: &[String]) -> Value {
     };
     match data {
         Value::Array(a) => pick_all(a),
+        Value::Object(m) if has(data) && !m.values().any(is_container) => pick(data),
         Value::Object(m) => Value::Object(
             m.iter()
                 .map(|(k, v)| {
                     let v = match v {
                         Value::Array(a) => pick_all(a),
+                        v if has(v) => pick(v),
                         v => v.clone(),
                     };
                     (k.clone(), v)
@@ -218,6 +222,10 @@ fn project(data: &Value, fields: &[String]) -> Value {
         ),
         v => v.clone(),
     }
+}
+
+fn is_container(v: &Value) -> bool {
+    v.is_array() || v.is_object()
 }
 
 fn is_nonempty_container(v: &Value) -> bool {
@@ -333,6 +341,19 @@ mod tests {
         assert_eq!(
             project(&v, &["title".into()]),
             json!({"nodes": [{"title": "A"}], "deps": [{"from": 1, "to": 2}]})
+        );
+    }
+
+    #[test]
+    fn fields_pick_from_a_single_object_too() {
+        let of = |v: Value| project(&v, &["version".into(), "phase".into()]);
+        assert_eq!(
+            of(json!({"task": {"version": 3, "brief": "long"}, "badges": {"n": 1}})),
+            json!({"task": {"version": 3}, "badges": {"n": 1}})
+        );
+        assert_eq!(
+            of(json!({"phase": "ready", "pid": 1})),
+            json!({"phase": "ready"})
         );
     }
 

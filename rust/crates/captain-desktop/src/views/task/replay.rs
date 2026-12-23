@@ -10,7 +10,7 @@ use captain_protocol::{CaptainError, ErrorCode};
 use serde_json::{Value, json};
 
 use crate::store::live::Reply;
-use crate::store::model::Run;
+use crate::store::model::{Node, Run};
 use crate::{t, tf};
 
 /// How much log is replayed at most: `run.log`'s cap, as in the TUI.
@@ -93,22 +93,46 @@ pub fn conversation_end(log: &[u8]) -> usize {
         .unwrap_or(log.len())
 }
 
+/// How the person goes on after a run that ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum After {
+    /// A message box under the terminal says it.
+    Box,
+    Start,
+    /// A finished or paused task starts nothing before it is open again.
+    Reopen,
+}
+
+impl After {
+    #[must_use]
+    pub fn of(n: &Node, boxed: bool) -> Self {
+        match n.intent.as_str() {
+            _ if boxed => Self::Box,
+            "done" | "cancelled" | "blocked" => Self::Reopen,
+            _ => Self::Start,
+        }
+    }
+}
+
 /// Says that the run ended. A message box under the terminal says itself how to go on; without one
 /// the line does.
 #[must_use]
-pub fn end_line(state: &str, boxed: bool) -> String {
+pub fn end_line(state: &str, next: After) -> String {
     let how = match state {
         "killed" => t!("运行已被停止", "The run was stopped"),
         "interrupted" => t!("运行被中断", "The run was interrupted"),
         _ => t!("运行已结束", "The run ended"),
     };
-    let next = if boxed {
-        ""
-    } else {
-        t!(
+    let next = match next {
+        After::Box => "",
+        After::Start => t!(
             " · 右键任务 → 启动运行，或 换模型重跑…",
             " · right-click the task → Start run, or Rerun with another model…"
-        )
+        ),
+        After::Reopen => t!(
+            " · 要接着做：右键任务 → 重新打开，再启动运行",
+            " · to go on: right-click the task → Reopen, then Start run"
+        ),
     };
     let replay = t!("只读回放", "read-only replay");
     format!("── {how} · {replay}{next} ──")
@@ -259,7 +283,10 @@ mod tests {
         ));
         let all = bytes(&evs);
         assert_eq!(all, "screenmore");
-        assert_eq!(end_line("exited", true), "── 运行已结束 · 只读回放 ──");
+        assert_eq!(
+            end_line("exited", After::Box),
+            "── 运行已结束 · 只读回放 ──"
+        );
         assert!(matches!(
             evs.last(),
             Some(TermEvent::Ended {
@@ -365,8 +392,19 @@ mod tests {
     #[test]
     fn nothing_recorded_still_says_it_ended() {
         assert_eq!(events(None, Vec::new(), "killed", None).len(), 1);
-        let line = end_line("killed", false);
+        let line = end_line("killed", After::Start);
         assert!(line.contains("运行已被停止") && line.contains("启动运行"));
+        let after = |intent: &str, boxed| {
+            let n = Node {
+                intent: intent.into(),
+                ..Node::default()
+            };
+            After::of(&n, boxed)
+        };
+        assert_eq!(after("todo", false), After::Start);
+        assert_eq!(after("blocked", false), After::Reopen);
+        assert_eq!(after("blocked", true), After::Box);
+        assert!(end_line("exited", After::Reopen).contains("重新打开"));
     }
 
     #[test]

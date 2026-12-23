@@ -52,8 +52,15 @@ if [ "$(uname)" = Darwin ]; then
   test "$(/usr/libexec/PlistBuddy -c 'Print :CaptainBuildHash' "$app/Contents/Info.plist")" \
     = "$(cat "$current/BUILD_HASH")"
   test ! -e "$current/Captain.app"
-  # It starts and stays up next to the daemon (a crash at launch exits at once).
-  "$app/Contents/MacOS/captain-desktop" >"$work/desktop.log" 2>&1 &
+  # It starts and stays up next to the daemon (a crash at launch exits at once). A copy with the test
+  # identifier starts: macOS keeps permissions per identifier, and this Mac's owner uses Captain.
+  trial="$work/Captain Test.app"
+  cp -R "$app" "$trial"
+  /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier dev.captain.desktop.test' \
+    -c 'Set :CFBundleName Captain Test' -c 'Set :CFBundleDisplayName Captain Test' \
+    "$trial/Contents/Info.plist"
+  codesign --force --sign - --timestamp=none "$trial"
+  "$trial/Contents/MacOS/captain-desktop" >"$work/desktop.log" 2>&1 &
   desktop=$!
   sleep 8
   kill -0 "$desktop" || { cat "$work/desktop.log"; exit 1; }

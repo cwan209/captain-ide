@@ -25,7 +25,7 @@ async fn try_again(s: &Setup, done: impl Fn() -> bool) {
     };
     s.st.command_as("user", |c, ctx| c.ask_answer(ctx, &p))
         .unwrap();
-    for _ in 0..200 {
+    for _ in 0..600 {
         if done() {
             return;
         }

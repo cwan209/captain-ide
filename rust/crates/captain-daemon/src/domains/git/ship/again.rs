@@ -16,22 +16,35 @@ use crate::domains::git::worktrees::Restacked;
 /// One PR as `gh pr list --json` describes it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Pr {
-    number: u64,
-    url: String,
+pub(super) struct Pr {
+    pub number: u64,
+    pub url: String,
     /// `OPEN`, `CLOSED` or `MERGED`.
-    state: String,
-    head_ref_oid: String,
-    base_ref_name: String,
+    pub state: String,
+    pub head_ref_oid: String,
+    pub base_ref_name: String,
+    /// What the merge made on the base; GitHub gives none for a PR that was not merged.
+    #[serde(default)]
+    pub merge_commit: Option<Commit>,
     #[serde(default)]
     is_cross_repository: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub(super) struct Commit {
+    pub oid: String,
 }
 
 /// What a branch's earlier PRs mean for the work on it now.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Past {
     /// This PR carries the work; what to say about it.
-    Has { url: String, note: String },
+    Has {
+        url: String,
+        note: String,
+        /// It can still be merged, so its text matters.
+        open: bool,
+    },
     /// No PR does. The one before, if any, for the note.
     Needs(Option<String>),
 }
@@ -62,6 +75,7 @@ impl ShipTrees {
             Ok(Past::Has {
                 url: last.url.clone(),
                 note,
+                open: last.state == "OPEN",
             })
         };
         if last.state == "OPEN" {
@@ -81,17 +95,21 @@ impl ShipTrees {
                 last.url
             ));
         }
+        let mut ended = format!("{} is {was}", last.url);
         if last.state == "MERGED"
             && last.base_ref_name == base
             && base == self.worktrees.default_branch(repo_p).await
         {
             let old = Box::pin(git_ok(repo_p, &["rev-parse", &full], &opts)).await?;
-            match self
-                .worktrees
-                .follow(repo_p, task, &last.head_ref_oid)
-                .await
-            {
-                Ok(Restacked::Done) => {
+            let (merged, reverted) = self.follow_merged(repo_p, task, base, &last).await?;
+            if reverted {
+                ended = format!(
+                    "{} was merged and then reverted on {base}, and the new one has all of the task's work again",
+                    last.url
+                );
+            }
+            match merged {
+                Restacked::Done => {
                     let onto = format!("refs/remotes/origin/{base}");
                     let same = ["diff", "--quiet", &onto, &full, "--"];
                     if Box::pin(git(repo_p, &same, &opts)).await.code == 0 {
@@ -108,15 +126,30 @@ impl ShipTrees {
                     }
                 }
                 // The new PR shows the conflict, and that wakes the task's agent (§14.4).
-                Ok(why) => {
+                why => {
                     tracing::info!(task = task.id, ?why, "new PR without the default branch");
-                }
-                Err(e) => {
-                    tracing::warn!(task = task.id, error = %e, "new PR without the default branch");
                 }
             }
         }
-        Ok(Past::Needs(Some(format!("{} is {was}", last.url))))
+        Ok(Past::Needs(Some(ended)))
+    }
+
+    /// Whether a PR has everything on `branch`, open or not: then its page and its state say where
+    /// the work is. When gh does not answer, one on record counts.
+    pub(super) async fn in_a_pr(
+        &self,
+        task: &Task,
+        repo_p: &Path,
+        branch: &str,
+    ) -> Result<bool, CaptainError> {
+        let Some(last) = self.last_pr(repo_p, branch).await else {
+            return Ok(!self.prs_under(&task.id)?.is_empty());
+        };
+        self.fetch_head(repo_p, &last).await;
+        let full = format!("refs/heads/{branch}");
+        let inside = ["merge-base", "--is-ancestor", &full, &last.head_ref_oid];
+        let opts = self.worktrees.git_options(repo_p);
+        Ok(Box::pin(git(repo_p, &inside, &opts)).await.code == 0)
     }
 
     /// The last commit of `branch` that its newest PR brought into the base, if it was merged.
@@ -125,8 +158,8 @@ impl ShipTrees {
         (last.state == "MERGED").then_some(last.head_ref_oid)
     }
 
-    async fn last_pr(&self, repo_p: &Path, branch: &str) -> Option<Pr> {
-        let fields = "number,url,state,headRefOid,baseRefName,isCrossRepository";
+    pub(super) async fn last_pr(&self, repo_p: &Path, branch: &str) -> Option<Pr> {
+        let fields = "number,url,state,headRefOid,baseRefName,mergeCommit,isCrossRepository";
         let args = [
             "pr", "list", "--head", branch, "--state", "all", "--json", fields, "--limit", "50",
         ];

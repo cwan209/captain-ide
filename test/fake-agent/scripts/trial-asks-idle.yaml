@@ -1,0 +1,24 @@
+# A trial variant that ends its turn with a question and works once it has the answer.
+- repeat:
+    steps:
+      - branch:
+          cases:
+            - contains: port 8080
+              steps:
+                - sh: |
+                    set -e
+                    echo "port 8080" > work.txt
+                    git add -A
+                    git -c user.name=fake -c user.email=fake@example.com commit -q -m "trial work"
+                - stop: 'Committed.'
+            - contains: closed your question
+              steps:
+                - sh: |
+                    set -e
+                    echo "my own pick" > work.txt
+                    git add -A
+                    git -c user.name=fake -c user.email=fake@example.com commit -q -m "trial work"
+                - stop: 'Committed with a port of my own.'
+          default:
+            - sh: capi ask create "Which port should the server use?" --json
+            - stop: 'Waiting for an answer.'

@@ -96,6 +96,9 @@ pub fn check_tag(tag: &str) -> Result<(), CaptainError> {
     }
 }
 
+/// How long a server may take to accept, and then to begin its answer.
+const ANSWER: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Network access self-update needs; tests stand in for it.
 pub trait Fetch {
     fn get(&self, url: &str) -> Result<Vec<u8>, String>;
@@ -112,7 +115,14 @@ impl Fetch for Https {
         let tls = ureq::tls::TlsConfig::builder()
             .root_certs(ureq::tls::RootCerts::PlatformVerifier)
             .build();
-        let agent: ureq::Agent = ureq::Agent::config_builder().tls_config(tls).build().into();
+        // A proxy or firewall that swallows the request must not hold the upgrade for good. No limit
+        // on the body: a slow line may take minutes for it.
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .tls_config(tls)
+            .timeout_connect(Some(ANSWER))
+            .timeout_recv_response(Some(ANSWER))
+            .build()
+            .into();
         let mut res = agent
             .get(url)
             .header("accept", "application/vnd.github+json")

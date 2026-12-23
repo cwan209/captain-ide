@@ -3,11 +3,11 @@
 // approved it. A subtask under a draft is part of that draft's plan, so `approved` is refused there.
 import type { Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')('subtasks of a draft', () => {
+describe.skipIf(!realDaemonAvailable())('subtasks of a draft', () => {
   test('an approved subtask under a draft is refused; one without a phase joins the draft', async () => {
     const w = await world();
     const { task: root } = await w.capJson<{ task: Task }>`task new ${'Plan root'} --phase draft`;

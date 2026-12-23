@@ -5,14 +5,14 @@
 
 use captain_core::domains::asks::DismissParams;
 use captain_core::{Ask, AskKind, AskListParams, AskState, CreateAskParams, TaskIntent};
-use captain_protocol::CaptainError;
+use captain_protocol::{AskReason, CaptainError};
 
 use super::{DOES_NOT_MERGE, Integration, OWN_PR};
 use crate::domains::git::worktrees::MergeProblem;
 use crate::run_control::short_id;
 
-/// How the card starts and goes on: how the daemon finds its own again, and what the desktop app
-/// reads.
+/// How the card starts and goes on: what the desktop app reads, and how a card from before cards
+/// had a reason is known.
 const LEAD: &str = "Captain could not merge the finished subtasks of \"";
 const AGAIN: &str = " It tries again when another subtask finishes";
 
@@ -75,6 +75,7 @@ impl Integration {
             body,
             task_id: Some(task.id),
             kind: Some(AskKind::Stuck),
+            reason: Some(AskReason::MergeFailed),
             route_to: Some("user".into()),
             ..CreateAskParams::default()
         };
@@ -87,13 +88,19 @@ impl Integration {
     /// or everyone's.
     pub(super) fn conflict_cards(&self, task: Option<&str>) -> Result<Vec<Ask>, CaptainError> {
         let mut open = self.stuck_cards(task)?;
-        open.retain(|a| a.body.contains(DOES_NOT_MERGE) || a.body.contains(OWN_PR));
+        open.retain(|a| {
+            a.is_for(AskReason::MergeConflict)
+                || (a.reason.is_none()
+                    && (a.body.contains(DOES_NOT_MERGE) || a.body.contains(OWN_PR)))
+        });
         Ok(open)
     }
 
     fn cards(&self, parent: &str) -> Result<Vec<Ask>, CaptainError> {
         let mut open = self.stuck_cards(Some(parent))?;
-        open.retain(|a| a.body.starts_with(LEAD));
+        open.retain(|a| {
+            a.is_for(AskReason::MergeFailed) || (a.reason.is_none() && a.body.starts_with(LEAD))
+        });
         Ok(open)
     }
 
@@ -164,6 +171,10 @@ mod tests {
             let cards = open();
             assert_eq!(cards.len(), 1, "{cards:?}");
             assert_eq!(cards[0].route_to, "user");
+            assert!(
+                cards[0].is_for(captain_protocol::AskReason::MergeFailed),
+                "{cards:?}"
+            );
             assert!(cards[0].body.starts_with(super::LEAD), "{}", cards[0].body);
         }
         std::fs::rename(&away, &h.ws).unwrap();

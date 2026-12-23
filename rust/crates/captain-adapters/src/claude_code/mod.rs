@@ -1,4 +1,4 @@
-//! The Claude Code adapter (TECH_DESIGN §8.2), ported from packages/adapters/src/claude-code.
+//! The Claude Code adapter (TECH_DESIGN §8.2).
 
 pub mod approval;
 pub mod closing_log;
@@ -12,7 +12,6 @@ pub mod launch;
 pub mod models;
 mod read_only;
 pub mod recall;
-pub mod role_prompt;
 mod same_file;
 pub mod sandbox;
 pub mod screen;

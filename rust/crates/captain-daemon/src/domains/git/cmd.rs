@@ -200,6 +200,11 @@ fn git_env(opts: &GitOptions) -> BTreeMap<String, String> {
     env
 }
 
+/// The command that makes what was moved to `new` findable at `old` again.
+pub(super) fn link_back(new: &str, old: &Path) -> String {
+    format!("ln -s {new} '{}'", old.display())
+}
+
 pub async fn git(cwd: &Path, args: &[&str], opts: &GitOptions) -> Output {
     if let Some(GitPin::Refused(why)) = &opts.pin {
         return Output {
@@ -227,6 +232,13 @@ pub async fn git(cwd: &Path, args: &[&str], opts: &GitOptions) -> Output {
     // "No such file or directory" would read as if git were missing.
     if out.code == proc::NOT_STARTED && !cwd.is_dir() {
         out.stderr = format!("the folder {} is not there", cwd.display());
+        // A worktree is Captain's own: nobody moves one.
+        if !cwd.components().any(|c| c.as_os_str() == "worktrees") {
+            let link = link_back("<where it is now>", cwd);
+            out.stderr
+                .push_str(". If you moved it, a link at the old place is enough: ");
+            out.stderr.push_str(&link);
+        }
     }
     let took = started.elapsed();
     if took > DEFAULT_TIMEOUT {

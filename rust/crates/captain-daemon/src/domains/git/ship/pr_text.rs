@@ -11,6 +11,7 @@ use captain_protocol::CaptainError;
 use super::ShipTrees;
 use super::units::Base;
 use crate::domains::git::cmd::git;
+use crate::domains::git::worktrees::branch_of;
 use crate::run_control::short_id;
 
 /// Past this many the list says how many more there are.
@@ -78,7 +79,7 @@ pub(super) fn changes(commits: &[Commit]) -> Option<String> {
 }
 
 /// One task's commits open with the change itself, and what follows corrects it. The first commit
-/// of a tree is only its first subtask's, and so may be that of a branch with others' work in it.
+/// of a tree is only its first subtask's.
 pub(super) fn title(task: &Task, commits: &[Commit], shared: bool) -> String {
     match commits {
         [first, rest @ ..] if rest.is_empty() || !shared => first.subject.clone(),
@@ -89,11 +90,27 @@ pub(super) fn title(task: &Task, commits: &[Commit], shared: bool) -> String {
 impl ShipTrees {
     /// The commits the PR would show, oldest first; none when git cannot say. Not those of an
     /// earlier PR of the branch that was merged: a squash leaves them out of the base, and the
-    /// second PR of a task then had the title and text of the first (real use, 12/23).
-    async fn commits(&self, repo_p: &Path, branch: &str, base: &str) -> Vec<Commit> {
+    /// second PR of a task then had the title and text of the first (real use, 12/23). Nor those
+    /// of the subtasks a subtask builds on, which stay in its branch after they were squashed:
+    /// each PR of the tree had the first one's title.
+    async fn commits(
+        &self,
+        task: &Task,
+        repo_p: &Path,
+        branch: &str,
+        base: &str,
+    ) -> Result<Vec<Commit>, CaptainError> {
         let opts = self.worktrees.git_options(repo_p);
         let mut out = vec![format!("refs/remotes/origin/{base}")];
         out.extend(self.merged_head(repo_p, branch).await);
+        if self.worktrees.is_pr_unit(task)? {
+            let below = self.worktrees.stacked_on(repo_p, task).await?;
+            out.extend(
+                below
+                    .iter()
+                    .map(|t| format!("refs/heads/{}", branch_of(&t.id))),
+            );
+        }
         let mut known = vec![format!(
             "^{}",
             self.worktrees.branch_ref(repo_p, base).await
@@ -118,11 +135,28 @@ impl ShipTrees {
         ];
         args.extend(known.iter().map(String::as_str));
         let log = Box::pin(git(repo_p, &args, &opts)).await;
-        if log.code == 0 {
+        Ok(if log.code == 0 {
             parse(&log.stdout)
         } else {
             Vec::new()
-        }
+        })
+    }
+
+    /// [`Self::pr_text`] of the task's branch with what a reviewer must know before it.
+    pub(super) async fn whole_text(
+        &self,
+        task: &Task,
+        repo_p: &Path,
+        base: &Base,
+    ) -> Result<PrText, CaptainError> {
+        let text = self
+            .pr_text(task, repo_p, &branch_of(&task.id), base)
+            .await?;
+        let hook = self.skipped_hook(repo_p).await;
+        Ok(PrText {
+            body: format!("{}{}{}", base.note(), text.body, hook.in_pr()),
+            title: text.title,
+        })
     }
 
     /// A task still being worked on may carry an old failed verdict, which says nothing about what
@@ -134,8 +168,9 @@ impl ShipTrees {
         branch: &str,
         base: &Base,
     ) -> Result<PrText, CaptainError> {
-        let commits = self.commits(repo_p, branch, &base.branch).await;
-        let passed = task.intent == TaskIntent::Done;
+        let commits = self.commits(task, repo_p, branch, &base.branch).await?;
+        let done = task.intent == TaskIntent::Done;
+        let passed = done && self.passed(&task.id)?;
         let verdict = self
             .store
             .query(|c| c.verdict_list(&task.id))?
@@ -154,7 +189,7 @@ impl ShipTrees {
             .filter(|n| n.task.id != task.id && n.task.intent != TaskIntent::Cancelled)
             .map(|n| format!("- {}", n.task.title))
             .collect();
-        let shared = !kids.is_empty() || !base.also.is_empty();
+        let shared = !kids.is_empty();
         let parts = [
             changes(&commits)
                 .map_or_else(|| task.brief.clone(), |c| format!("## What changed\n\n{c}")),
@@ -177,6 +212,8 @@ impl ShipTrees {
                 short_id(&task.id),
                 if passed {
                     "after its tree passed verification"
+                } else if done {
+                    "after it was marked done; it did not pass a verification"
                 } else {
                     "before its verification"
                 }

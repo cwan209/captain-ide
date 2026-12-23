@@ -17,6 +17,7 @@ use tokio::sync::{Semaphore, oneshot};
 
 use super::reaper::{Awake, ReaperLimits};
 use crate::domains::git::worktrees::Worktrees;
+use crate::domains::verify::in_flight::InFlightFile;
 use crate::run_control::StartRunRequest;
 use crate::runtime::Runtime;
 use crate::store::Store;
@@ -34,6 +35,7 @@ mod lifecycle;
 mod limit;
 mod network;
 mod never_started;
+mod own_process;
 mod own_tmp;
 mod popups;
 pub use failed_turn::{asks_for_model, not_started_on};
@@ -51,7 +53,9 @@ mod signals;
 mod start;
 mod start_again;
 mod started_over;
+mod unanswered;
 mod unread;
+mod variants;
 use start_again::StartAgain;
 
 /// Starts of one request at a trust dialog before the person is asked instead (#173).
@@ -244,6 +248,9 @@ struct State {
     preparing: Vec<String>,
     /// Runs the daemon stops because their work is finished: they end `exited`, not `killed`.
     finishing: HashSet<String>,
+    left_unanswered: unanswered::Left,
+    /// Trial variants a restart cut off, and what they were doing (`variants.rs`).
+    cut_variants: HashMap<String, RunState>,
     /// Runs told to stop, until they end: what they still do in that time changes no status.
     stopping: HashSet<String>,
     /// Runs the person stopped: their end is no news for Captain (desktop acceptance 12/20).
@@ -284,6 +291,8 @@ struct State {
     unread: HashMap<String, Vec<unread::Sent>>,
     /// Per run, the message typed last; held while one is typed (`unread.rs`).
     typing: HashMap<String, Arc<tokio::sync::Mutex<Option<String>>>>,
+    /// Per run, its own Claude process, as its hooks name it (`own_process.rs`).
+    claude_pids: HashMap<String, i32>,
     /// Runs whose process ended with this daemon: the next one resumes them.
     left_for_next: HashSet<String>,
     /// Runs whose terminal cannot take the person's words now: they wait in `queued` (`drafts.rs`).
@@ -310,6 +319,8 @@ pub struct Runs {
     started_over: Mutex<started_over::StartedOver>,
     /// The same holds for this one.
     limit: Mutex<limit::LimitState>,
+    /// Messages that are safe but whose sender has no answer yet (`unanswered.rs`).
+    unanswered: InFlightFile<unanswered::Unanswered>,
     /// Held while a message resumes an ended run.
     reviving: tokio::sync::Mutex<()>,
     /// The connectors' proxy servers, once the connectors domain plugs them in.
@@ -434,6 +445,7 @@ impl Runs {
             }
         }
         let start_again = opts.start_again;
+        let unanswered = InFlightFile::named(&opts.home, unanswered::FILE);
         Arc::new_cyclic(|me: &Weak<Runs>| {
             let mut so = supervisor::SupervisorOptions::new(
                 opts.runs_dir.clone(),
@@ -469,6 +481,7 @@ impl Runs {
                 limit: Mutex::default(),
                 start_again: Mutex::new(StartAgain::new(start_again)),
                 started_over: Mutex::default(),
+                unanswered,
                 reviving: tokio::sync::Mutex::new(()),
                 mcp_proxy: std::sync::OnceLock::new(),
                 me: me.clone(),

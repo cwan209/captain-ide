@@ -38,6 +38,8 @@ pub(super) struct Typing {
     pub at: usize,
     pub kind: TextKind,
     pub state: Entity<TextareaState>,
+    /// The person pressed one of the card's answers instead of sending these words.
+    pub chose: bool,
     _subs: [Subscription; 2],
 }
 
@@ -69,6 +71,8 @@ pub struct Cards {
     /// numbers answer no other, however it came to be the open one: an answer cannot be taken back,
     /// and what was typed was meant for something else (walk-through 12/23).
     turned: Option<String>,
+    /// The press under way is what turned to the card: its click must not close it.
+    turning: bool,
     /// When a letter was last typed at the cards: a number soon after is part of the same text.
     typed: Option<Instant>,
     /// Cards whose long text is shown whole.
@@ -135,6 +139,7 @@ impl Cards {
             current: None,
             shut: false,
             turned: None,
+            turning: false,
             typed: None,
             unfolded: HashSet::new(),
             leaving: None,
@@ -222,7 +227,16 @@ impl Cards {
         match &b.act {
             Act::Call(send) => {
                 self.leave(c, cx);
+                if let Some(t) = self.boxes.iter_mut().find(|t| t.ask_id == c.ask_id) {
+                    t.chose = true;
+                }
                 held::answer(c, send.clone(), None, cx);
+                // A click on the card's text gave that the keyboard, and it goes with the card: the
+                // next card then took no key (real keys, Mac mini 12/23). A button pressed while
+                // the person types to Captain leaves the keyboard there.
+                if self.focus.contains_focused(window, cx) {
+                    window.focus(&self.focus, cx);
+                }
             }
             Act::Text(kind) => {
                 self.open_box(c, *kind, window, cx);
@@ -307,11 +321,12 @@ impl Cards {
         .detach();
     }
 
-    /// Opens card `id`, or closes it when it is the open one.
+    /// Opens card `id`, or closes it when it is the open one. One that opened by itself stays open
+    /// when the click is what turned to it (real app, 12/23: it closed under the click).
     pub(super) fn toggle(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let cards = self.cards(cx);
         let was = self.open_at(&cards).map(|at| cards[at].ask_id == id);
-        self.shut = was == Some(true);
+        self.shut = was == Some(true) && !std::mem::take(&mut self.turning);
         self.current = Some(id.to_owned());
         self.turned.clone_from(&self.current);
         self.keep_in_view();
@@ -448,6 +463,7 @@ impl Cards {
             at: 0,
             kind,
             state,
+            chose: false,
             _subs: [sub, kept],
         });
         cx.notify();
@@ -480,7 +496,9 @@ impl Cards {
     }
 
     /// The person pressed the mouse on card `id`; the focus follows by itself.
-    pub(super) fn turn_to(&mut self, id: &str) {
+    pub(super) fn turn_to(&mut self, id: &str, window: &Window, cx: &App) {
+        self.turning =
+            self.turned.as_deref() != Some(id) || !self.focus.contains_focused(window, cx);
         self.turned = Some(id.to_owned());
     }
 
@@ -530,6 +548,8 @@ impl Cards {
         for t in &mut self.boxes {
             if let Some(at) = cards.iter().position(|c| c.ask_id == t.ask_id) {
                 t.at = at;
+                // It came back: the answer did not go through.
+                t.chose = false;
             }
         }
         self.boxes

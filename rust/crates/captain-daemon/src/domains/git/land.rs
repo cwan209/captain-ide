@@ -9,6 +9,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
+use super::checkout_state::{follow, half_way, only_submodules};
 use super::cmd::{GitOptions, git};
 use super::fast_forward::Left;
 use super::worktrees::{Worktrees, untracked_added};
@@ -120,6 +121,10 @@ pub(super) async fn ready(
     if !mine.is_empty() {
         let _ = write!(kept, " {}", also_adds(repo, &mine));
     }
+    // Before the branch: a rebase leaves the checkout on none, and git refuses to switch then.
+    if let Some(state) = half_way(repo, &opts).await {
+        return Err(format!("{start} {state}. {kept} Then run: {merge}"));
+    }
     // Not `--short`: with a tag of the same name git prints `heads/main` (exploratory G37).
     let head = ["symbolic-ref", "--quiet", "HEAD"];
     let head = Box::pin(git(repo, &head, &opts)).await;
@@ -140,6 +145,16 @@ pub(super) async fn ready(
             "{start} git could not tell whether {} is clean: {}. {kept} To merge it: {merge}",
             repo.display(),
             status.stderr.trim().trim_end_matches('.')
+        ));
+    }
+    let links = only_submodules(repo, &opts).await;
+    if !links.is_empty() {
+        return Err(format!(
+            "{start} these submodules in {} are at another commit than {base} asks for: {}. If that is not on purpose, bring them back with `{} submodule update {}`; if it is, commit it. {kept} Then run: {merge}",
+            repo.display(),
+            links.join(", "),
+            git_in(repo),
+            links.join(" ")
         ));
     }
     if !status.stdout.trim().is_empty() {
@@ -193,11 +208,15 @@ pub async fn land(
     };
     let prev = run(vec!["rev-parse".into(), "HEAD".into()]).await;
     let prev = prev.stdout.trim().to_owned();
-    let merged = match worktrees.fast_forward(repo, &prev, sha).await {
+    let merged = match worktrees.fast_forward(repo, base, &prev, sha).await {
         Ok(out) => out,
         Err(left) => return Landing::Blocked(half_done(repo, branch, base, &left)),
     };
     if merged.code != 0 {
+        // The person went on working since it was checked: the same card as if they had before.
+        if let Err(why) = ready(worktrees, repo, branch, base).await {
+            return Landing::Blocked(why);
+        }
         let inside = vec![
             "merge-base".into(),
             "--is-ancestor".into(),
@@ -267,14 +286,17 @@ pub(super) async fn published(
         ))
         .await;
         if push.code == 0 {
-            let _ = write!(note, ". Pushed {base} to origin.");
+            let _ = write!(note, ". Pushed {base} to origin");
         } else {
             let _ = write!(
                 note,
-                ". Could not push {base} to origin ({}); origin is left as it was.",
+                ". Could not push {base} to origin ({}); origin is left as it was",
                 push.stderr.trim()
             );
         }
+    }
+    if let Some(left) = follow(repo, prev, now, &worktrees.git_options(repo)).await {
+        let _ = write!(note, ". {left}");
     }
     note
 }

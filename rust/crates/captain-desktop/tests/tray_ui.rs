@@ -4,6 +4,9 @@
 
 mod support;
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use captain_desktop::app::routes::{Route, TaskTab};
 use captain_desktop::store::model::{Ask, Data, Run};
 use captain_desktop::store::picks;
@@ -11,6 +14,7 @@ use captain_desktop::views::asks::held;
 use captain_protocol::{CaptainError, ErrorCode};
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
+use serde_json::json;
 use support::{TestApp, open, wait};
 
 fn shows(app: &TestApp, cx: &mut TestAppContext, id: &str) -> bool {
@@ -50,6 +54,22 @@ fn quiet() -> Data {
     let mut d = support::sample();
     d.loose_asks.clear();
     d.ask_trees.clear();
+    d
+}
+
+/// Three questions, each in its own words: one text is drawn once for all cards that have it.
+fn questions() -> Data {
+    let mut d = quiet();
+    d.loose_asks = (0..3)
+        .map(|i| Ask {
+            id: format!("a_{i}"),
+            kind: "question".into(),
+            body: format!("第 {i} 个服务用哪个端口？"),
+            options: vec!["8080".into(), "9090".into()],
+            state: "open".into(),
+            ..Ask::default()
+        })
+        .collect();
     d
 }
 
@@ -248,6 +268,70 @@ fn what_is_typed_on_home_goes_to_captain_and_answers_no_card(cx: &mut TestAppCon
     assert_eq!(answers(&app, cx), 1);
 }
 
+/// Real keys on the Mac mini, 12/23: the text that was clicked had the keyboard and went away with
+/// its card, and the next card took no key.
+#[gpui_kit::test]
+fn the_next_card_takes_keys_after_a_click_on_the_text_of_the_last(cx: &mut TestAppContext) {
+    let d = questions();
+    let app = open(cx, d);
+    app.window(cx, |w, cx| w.click("ask-a_0-body", cx));
+    for n in 1..=3 {
+        app.window(cx, |w, cx| w.press("1", cx));
+        wait(cx, 600);
+        assert_eq!(answers(&app, cx), n);
+    }
+}
+
+/// Half an answer written, then an offered one pressed: it said "answered elsewhere" (12/23).
+#[gpui_kit::test]
+fn words_beside_a_chosen_answer_are_not_blamed_on_someone_else(cx: &mut TestAppContext) {
+    let app = open(cx, questions());
+    app.window(cx, |w, cx| w.click("ask-a_0-input", cx));
+    app.window(cx, |w, cx| w.input("也许", cx));
+    app.window(cx, |w, cx| w.click("ask-a_0-0", cx));
+    wait(cx, 600);
+    assert_eq!(answers(&app, cx), 1);
+    let left = label(&app, cx, "ask-a_0-left");
+    assert_eq!(left, "你的选择已经送出，写的这段话没有发出去：");
+}
+
+/// The mouse on a card's button leaves the keyboard with what is being typed to Captain.
+#[gpui_kit::test]
+fn a_card_answered_with_the_mouse_leaves_the_keyboard_in_the_chat(cx: &mut TestAppContext) {
+    let app = open(cx, questions());
+    app.window(cx, |w, cx| w.click("captain-input", cx));
+    app.window(cx, |w, cx| w.input("再加", cx));
+    app.window(cx, |w, cx| w.click("ask-a_0-0", cx));
+    wait(cx, 600);
+    assert_eq!(answers(&app, cx), 1);
+    app.window(cx, |w, cx| w.press("1", cx));
+    app.window(cx, |w, cx| w.input(" 个测试", cx));
+    wait(cx, 600);
+    assert_eq!(answers(&app, cx), 1);
+    app.window(cx, |w, cx| w.press("enter", cx));
+    let calls = app.calls(cx);
+    let sent = calls.iter().find(|c| c.method == "captain.send");
+    assert_eq!(
+        sent.map(|c| &c.params["text"]),
+        Some(&"再加1 个测试".into())
+    );
+}
+
+/// Clicking the heading of the card that had opened by itself closed it.
+#[gpui_kit::test]
+fn a_click_on_the_heading_turns_to_the_card_before_it_closes_it(cx: &mut TestAppContext) {
+    let app = open(cx, support::sample());
+    app.window(cx, |w, cx| w.click("ask-a_1-head", cx));
+    wait(cx, 600);
+    assert!(shows(&app, cx, "ask-a_1-body"));
+    app.window(cx, |w, cx| w.click("ask-a_1-head", cx));
+    wait(cx, 600);
+    assert!(!shows(&app, cx, "ask-a_1-body"));
+    app.window(cx, |w, cx| w.click("ask-a_1-head", cx));
+    app.window(cx, |w, cx| w.press("1", cx));
+    assert_eq!(answers(&app, cx), 1);
+}
+
 /// The open card was answered elsewhere, or the last one was answered and a new one came: the card
 /// that opens in its place is not the one the person turned to.
 #[gpui_kit::test]
@@ -283,4 +367,48 @@ fn an_eval_to_pick_from_waits_with_the_others(cx: &mut TestAppContext) {
         tab: TaskTab::Trial,
     };
     assert_eq!(app.route(cx), to);
+}
+
+/// Real Claude, 12/23: "nothing needs you" while finished PRs waited to be read and merged.
+#[gpui_kit::test]
+fn finished_prs_are_a_quiet_line_under_the_cards(cx: &mut TestAppContext) {
+    let mut d = quiet();
+    d.nodes[2].display_state = "done".into();
+    let app = open(cx, d.clone());
+    let pr = |n: u32, title: &str| {
+        json!({"taskId": "t_b", "url": format!("https://github.com/o/r/pull/{n}"), "title": title,
+            "doing": {"state": "watching"},
+            "status": {"state": "OPEN", "draft": true, "checks": "SUCCESS"}})
+    };
+    let two = Rc::new(Cell::new(false));
+    let more = Rc::clone(&two);
+    cx.update(|cx| {
+        app.store.update(cx, |s, _| {
+            s.answer_with(move |method, _| {
+                let mut prs = vec![pr(4, "标出部分付款")];
+                prs.extend(more.get().then(|| pr(5, "候补人数上限")));
+                Ok(match method {
+                    "artifact.list" => json!({"items": [{"taskId": "t_b"}]}),
+                    "task.prs" => json!({"items": prs, "failed": []}),
+                    _ => json!({}),
+                })
+            });
+        });
+    });
+    app.window(cx, |w, cx| w.click("needs-you", cx));
+    cx.run_until_parked();
+    // It is no card and is not counted.
+    assert_eq!(label(&app, cx, "needs-you"), "没有等你的事");
+    let line = label(&app, cx, "prs-to-review");
+    assert_eq!(line, "1 个 PR 等你看：标出部分付款");
+
+    two.set(true);
+    // One added to a finished task while the tray shows.
+    d.bumps.insert("artifact.added".into(), 1);
+    app.set_data(cx, d);
+    cx.run_until_parked();
+    assert_eq!(label(&app, cx, "prs-to-review"), "2 个 PR 等你看 ▾");
+    app.window(cx, |w, cx| w.click("prs-to-review", cx));
+    app.window(cx, |w, cx| w.click("pr-to-review-1", cx));
+    assert_eq!(app.route(cx), Route::task("t_b"));
 }

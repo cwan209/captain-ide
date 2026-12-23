@@ -2,11 +2,12 @@
 
 use std::collections::BTreeMap;
 
+use captain_protocol::network_env::network_env;
 use serde_json::{Value, json};
 
-use super::role_prompt::{role_prompt, task_language, with_less_sandbox};
 use super::sandbox::personal_files;
 use super::settings::{McpHook, Writes, build_settings};
+use crate::role_prompt::{role_prompt, task_language, with_less_sandbox};
 use crate::types::{
     AgentRole, AutoApprove, Confine, LaunchKind, LaunchPlan, PermissionMode, PlanError,
     Precondition, SetupFile, SpawnSpec,
@@ -45,6 +46,7 @@ pub fn build_env(spec: &SpawnSpec, kind: LaunchKind) -> BTreeMap<String, String>
             env.insert(key.to_owned(), v.clone());
         }
     }
+    env.extend(network_env(&spec.host_env));
     // Agents call `capi`; the daemon's own copy comes first so agent and daemon never differ.
     let cap_dir = dirname(&spec.cap_path);
     let path = env

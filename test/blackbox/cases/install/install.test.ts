@@ -1,8 +1,7 @@
 // Install (§7.8, §17.2 "安装"): build the real tarball, sign it with a throwaway key, run the real
-// install.sh into a temp HOME. Test mode swaps in the throwaway key (and, for v1, this Node);
+// install.sh into a temp HOME. Test mode swaps in the throwaway key;
 // everything else (signature check, layout, `current` switch, capi shim) is the shipped path.
-// launchd stays out. IMPL=rust builds and installs the v2 tarball (one Rust `capi`, checked with
-// `ssh-keygen -Y verify`); ts the frozen v1 one.
+// launchd stays out.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { generateKeyPairSync, type KeyObject, sign } from 'node:crypto';
 import {
@@ -20,10 +19,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
 import { sshsig } from '../../../../scripts/release/sshsig.ts';
-import { closeAllWorlds, IMPL, realDaemonAvailable, REPO_ROOT, world } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, REPO_ROOT, world } from '../../harness.ts';
 
-const rust = IMPL === 'rust';
-const INSTALL = join(REPO_ROOT, 'scripts', rust ? 'install.sh' : 'install-ts.sh');
+const INSTALL = join(REPO_ROOT, 'scripts/install.sh');
 
 /** Both signature files a release carries: the raw `.sig` and v2's `.sshsig`. */
 function signFile(file: string, key: KeyObject): void {
@@ -47,9 +45,7 @@ beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), 'cpt-install-'));
   execFileSync(
     process.execPath,
-    rust
-      ? [join(REPO_ROOT, 'scripts/release/build-rust.ts'), '--out', dir, '--no-ui', '--no-desktop']
-      : [join(REPO_ROOT, 'scripts/release/build.ts'), '--out', dir],
+    [join(REPO_ROOT, 'scripts/release/build-rust.ts'), '--out', dir, '--no-ui', '--no-desktop'],
     { stdio: 'pipe' },
   );
   const built = readdirSync(dir).find((f) => f.endsWith('.tar.gz'));
@@ -94,7 +90,7 @@ describe('install.sh', () => {
       const target = readlinkSync(current);
       const hash = readFileSync(join(current, 'BUILD_HASH'), 'utf8').trim();
       expect(target.endsWith(`/daemon/${hash}`)).toBe(true);
-      expect(existsSync(join(current, rust ? 'bin/capi' : 'captaind.mjs'))).toBe(true);
+      expect(existsSync(join(current, 'bin/capi'))).toBe(true);
 
       const cap = spawnSync(join(home, '.local', 'bin', 'capi'), ['--help'], { encoding: 'utf8' });
       expect(cap.status).toBe(0);
@@ -208,8 +204,7 @@ describe('capi self-update, doctor, uninstall on an installed build', () => {
       expect(same.status).toBe(0);
 
       const next = nextBuild('next');
-      // `upgrade` is the v2 name; the frozen TS CLI only knows `self-update`.
-      const up = capi(home, [rust ? 'upgrade' : 'self-update', '--from', next]);
+      const up = capi(home, ['upgrade', '--from', next]);
       expect(up.stderr).toBe('');
       expect(up.status).toBe(0);
       expect(up.stdout).toMatch(/signature OK/);
@@ -238,7 +233,7 @@ describe('capi self-update, doctor, uninstall on an installed build', () => {
   }, 60_000);
 
   // Captain's session stays open all day: counted as a live run, it refused every upgrade (12/22).
-  test.runIf(rust && realDaemonAvailable())(
+  test.runIf(realDaemonAvailable())(
     'upgrade does not wait for Captain sitting at its prompt',
     async () => {
       const home = mkdtempSync(join(tmpdir(), 'cpt-home-'));
@@ -266,60 +261,56 @@ describe('capi self-update, doctor, uninstall on an installed build', () => {
 
   // The signature covers the tarball only, so a replayed older signed release would pass it; the
   // VERSION inside the signed tarball is what self-update compares. v2 only (TS is frozen).
-  test.runIf(rust)(
-    'self-update refuses an older signed release unless --allow-downgrade',
-    () => {
-      const home = mkdtempSync(join(tmpdir(), 'cpt-home-'));
-      try {
-        expect(install(home, tarball).status).toBe(0);
-        const current = join(home, '.captain', 'daemon', 'current');
-        const before = readFileSync(join(current, 'BUILD_HASH'), 'utf8').trim();
-        const hashNow = () => readFileSync(join(current, 'BUILD_HASH'), 'utf8').trim();
+  test('self-update refuses an older signed release unless --allow-downgrade', () => {
+    const home = mkdtempSync(join(tmpdir(), 'cpt-home-'));
+    try {
+      expect(install(home, tarball).status).toBe(0);
+      const current = join(home, '.captain', 'daemon', 'current');
+      const before = readFileSync(join(current, 'BUILD_HASH'), 'utf8').trim();
+      const hashNow = () => readFileSync(join(current, 'BUILD_HASH'), 'utf8').trim();
 
-        // An install without VERSION (every one so far) compares with nothing.
-        const v3 = capi(home, ['self-update', '--from', nextBuild('v3', { VERSION: 'v0.3.0\n' })]);
-        expect(v3.stderr).toBe('');
-        expect(v3.status).toBe(0);
-        expect(hashNow()).toBe(`${before}-v3`);
+      // An install without VERSION (every one so far) compares with nothing.
+      const v3 = capi(home, ['self-update', '--from', nextBuild('v3', { VERSION: 'v0.3.0\n' })]);
+      expect(v3.stderr).toBe('');
+      expect(v3.status).toBe(0);
+      expect(hashNow()).toBe(`${before}-v3`);
 
-        const older = nextBuild('v2', { VERSION: 'v0.2.0\n' });
-        const refused = capi(home, ['self-update', '--from', older]);
-        expect(refused.status).toBe(4);
-        expect(refused.stderr).toMatch(/v0\.2\.0 is older than the installed v0\.3\.0/);
-        expect(refused.stderr).toMatch(/--allow-downgrade/);
-        expect(hashNow()).toBe(`${before}-v3`);
+      const older = nextBuild('v2', { VERSION: 'v0.2.0\n' });
+      const refused = capi(home, ['self-update', '--from', older]);
+      expect(refused.status).toBe(4);
+      expect(refused.stderr).toMatch(/v0\.2\.0 is older than the installed v0\.3\.0/);
+      expect(refused.stderr).toMatch(/--allow-downgrade/);
+      expect(hashNow()).toBe(`${before}-v3`);
 
-        // A build that says nothing about its version could be any older one.
-        const bare = capi(home, ['self-update', '--from', nextBuild('bare')]);
-        expect(bare.status).toBe(4);
-        expect(hashNow()).toBe(`${before}-v3`);
+      // A build that says nothing about its version could be any older one.
+      const bare = capi(home, ['self-update', '--from', nextBuild('bare')]);
+      expect(bare.status).toBe(4);
+      expect(hashNow()).toBe(`${before}-v3`);
 
-        const plan9 = nextBuild('plan9', { VERSION: 'v0.4.0\n', PLATFORM: 'plan9-mips\n' });
-        const wrong = capi(home, ['self-update', '--from', plan9, '--allow-downgrade']);
-        expect(wrong.status).toBe(7);
-        expect(wrong.stderr).toMatch(/plan9-mips/);
-        expect(hashNow()).toBe(`${before}-v3`);
+      const plan9 = nextBuild('plan9', { VERSION: 'v0.4.0\n', PLATFORM: 'plan9-mips\n' });
+      const wrong = capi(home, ['self-update', '--from', plan9, '--allow-downgrade']);
+      expect(wrong.status).toBe(7);
+      expect(wrong.stderr).toMatch(/plan9-mips/);
+      expect(hashNow()).toBe(`${before}-v3`);
 
-        const same = capi(home, [
-          'self-update',
-          '--from',
-          nextBuild('again', { VERSION: 'v0.3.0\n' }),
-        ]);
-        expect(same.status).toBe(0);
-        expect(same.stdout).toMatch(/already on v0\.3\.0/);
-        expect(hashNow()).toBe(`${before}-v3`);
+      const same = capi(home, [
+        'self-update',
+        '--from',
+        nextBuild('again', { VERSION: 'v0.3.0\n' }),
+      ]);
+      expect(same.status).toBe(0);
+      expect(same.stdout).toMatch(/already on v0\.3\.0/);
+      expect(hashNow()).toBe(`${before}-v3`);
 
-        const back = capi(home, ['self-update', '--from', older, '--allow-downgrade']);
-        expect(back.stderr).toBe('');
-        expect(back.status).toBe(0);
-        expect(hashNow()).toBe(`${before}-v2`);
-        expect(readFileSync(join(current, 'VERSION'), 'utf8').trim()).toBe('v0.2.0');
-      } finally {
-        rmSync(home, { recursive: true, force: true });
-      }
-    },
-    60_000,
-  );
+      const back = capi(home, ['self-update', '--from', older, '--allow-downgrade']);
+      expect(back.stderr).toBe('');
+      expect(back.status).toBe(0);
+      expect(hashNow()).toBe(`${before}-v2`);
+      expect(readFileSync(join(current, 'VERSION'), 'utf8').trim()).toBe('v0.2.0');
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, 60_000);
 
   test('doctor checks the installed build: native modules load and a pty opens', () => {
     const home = mkdtempSync(join(tmpdir(), 'cpt-home-'));

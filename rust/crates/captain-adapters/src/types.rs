@@ -1,5 +1,5 @@
-//! The adapter interface (TECH_DESIGN §8.1, revised after the M0 spike, docs/spikes/M0.md §11),
-//! ported from packages/adapters/src/types.ts. Adapters only translate: how to launch, how to
+//! The adapter interface (TECH_DESIGN §8.1, revised after the M0 spike, docs/spikes/M0.md §11).
+//! Adapters only translate: how to launch, how to
 //! encode a message, how to read signals. The daemon's supervisor owns the processes and must
 //! uphold these rules for every adapter:
 //!

@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::checks::{
     Check, CheckStatus, claude_hooks_check, claude_trust_file, claude_version_check, config_check,
     connectors_check, daemon_workspace, db_backup_check, gh_check, git_check, global_claude_hooks,
-    home_check, on_path, path_line, short, workspace_check, workspace_trust_check,
+    home_check, on_path, path_line, proxy_check, short, workspace_check, workspace_trust_check,
 };
 use super::desktop_app::{app_check, app_path};
 use super::launchd::{label_for, plist_env_value, plist_path, plist_program};
@@ -274,6 +274,7 @@ pub fn run_checks(d: &Deps<'_>) -> Vec<Check> {
         }
     }
 
+    checks.extend(proxy_check(d.env, &plist));
     checks.extend(config_check(&l.home));
 
     // 5. PATH: our command first, nothing else with its name; leftovers of the old name.

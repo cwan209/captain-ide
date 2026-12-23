@@ -22,6 +22,7 @@ pub mod page;
 pub mod race;
 mod reply;
 pub mod req;
+pub mod said;
 #[cfg(any(target_os = "macos", captain_desktop_linux))]
 mod start;
 pub mod state;
@@ -35,6 +36,8 @@ mod diff_tests;
 mod head_tests;
 #[cfg(test)]
 mod launch_tests;
+#[cfg(all(test, any(target_os = "macos", captain_desktop_linux)))]
+mod page_tests;
 #[cfg(test)]
 mod race_tests;
 #[cfg(test)]

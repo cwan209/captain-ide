@@ -18,7 +18,7 @@ pub struct Resume {
     pub note: Option<String>,
 }
 
-/// TS `StartRunRequest` (packages/daemon/src/domains/runs/service.ts).
+/// What a new run is started with.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StartRunRequest {
     pub task_id: Option<String>,
@@ -144,6 +144,16 @@ pub trait RunControl: Send + Sync {
     /// when delivered. Default: nothing to interrupt.
     fn interrupt_run<'a>(&'a self, _run_id: &'a str) -> BoxFuture<'a, Result<bool, CaptainError>> {
         Box::pin(async { Ok(false) })
+    }
+
+    /// Goes on with the session of a trial variant's worker that the last daemon's end cut off
+    /// (`runs/service/variants.rs`). Default: nothing to go on with.
+    fn resume_variant<'a>(
+        &'a self,
+        _run_id: &'a str,
+        _policy: RunPolicy,
+    ) -> BoxFuture<'a, Result<Run, CaptainError>> {
+        Box::pin(async { Err(unavailable()) })
     }
 
     /// A session that only answers about a finished task (`runs/service/follow_up.rs`): finishing

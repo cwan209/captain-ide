@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Ask, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { IMPL, closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -59,7 +59,7 @@ describe.skipIf(!realDaemonAvailable())('finished tree → draft PR', { timeout:
   });
 
   // Exploratory MR4 (12/23): Captain's own git runs no hooks, on purpose, and nobody was told.
-  test.skipIf(IMPL !== 'rust')('says once that the pre-push hook did not run', async () => {
+  test('says once that the pre-push hook did not run', async () => {
     const w = await world({
       github: { viewer: 'luke' },
       agents: { worker: 'commit-task', verifier: 'verify-pass' },

@@ -7,7 +7,6 @@ import { join } from 'node:path';
 import type { Ask, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import {
-  IMPL,
   asCaptain,
   closeAllWorlds,
   realDaemonAvailable,
@@ -53,53 +52,49 @@ async function until<T>(fn: () => Promise<T | undefined>, what: string, ms = 20_
 const getTask = async (w: World, id: string) =>
   (await w.capJson<{ task: Task }>`task get ${id}`).task;
 
-describe.skipIf(IMPL === 'ts' || !realDaemonAvailable())(
-  'repo outside the workspace',
-  { timeout: 90_000 },
-  () => {
-    test("Captain's repo outside the workspace waits for the person's Allow", async () => {
-      const outside = outsideRepo();
-      const w = await world({ agents: { captain: 'captain-exec' } });
-      await asCaptain(w, 'capi task new "Elsewhere" --json');
-      const root = (await w.capJson<{ nodes: Task[] }>`task tree --depth 1`).nodes.find(
-        (t) => t.title === 'Elsewhere',
-      );
-      if (root === undefined) throw new Error('Captain made no task');
-      await asCaptain(
-        w,
-        `capi task set ${root.id} --repo ${outside} --expect-version ${root.version} --json || true`,
-      );
+describe.skipIf(!realDaemonAvailable())('repo outside the workspace', { timeout: 90_000 }, () => {
+  test("Captain's repo outside the workspace waits for the person's Allow", async () => {
+    const outside = outsideRepo();
+    const w = await world({ agents: { captain: 'captain-exec' } });
+    await asCaptain(w, 'capi task new "Elsewhere" --json');
+    const root = (await w.capJson<{ nodes: Task[] }>`task tree --depth 1`).nodes.find(
+      (t) => t.title === 'Elsewhere',
+    );
+    if (root === undefined) throw new Error('Captain made no task');
+    await asCaptain(
+      w,
+      `capi task set ${root.id} --repo ${outside} --expect-version ${root.version} --json || true`,
+    );
 
-      const ask = await until(async () => {
-        const { items } = await w.capJson<{ items: Ask[] }>`ask list --task-id ${root.id}`;
-        return items.find((a) => a.kind === 'permission' && a.state === 'open');
-      }, 'a repo ask');
-      expect(ask).toMatchObject({ routeTo: 'user', author: 'system', taskId: root.id });
-      expect(ask.body).toContain(outside);
-      expect((await getTask(w, root.id)).repo).toBeNull();
-
-      await w.capJson`ask decide ${ask.id} --decision allow`;
-      const repo = await until(async () => {
-        const t = await getTask(w, root.id);
-        return t.repo ?? undefined;
-      }, 'the repo to be set');
-      expect(repo).toBe(outside);
-    });
-
-    test('a repo under the workspace is applied at once', async () => {
-      const w = await world({ agents: { captain: 'captain-exec' } });
-      await asCaptain(w, 'capi task new "Here" --json');
-      const root = (await w.capJson<{ nodes: Task[] }>`task tree --depth 1`).nodes.find(
-        (t) => t.title === 'Here',
-      );
-      if (root === undefined) throw new Error('Captain made no task');
-      await asCaptain(
-        w,
-        `capi task set ${root.id} --repo ${w.repo} --expect-version ${root.version} --json`,
-      );
-      expect((await getTask(w, root.id)).repo).toBe(w.repo);
+    const ask = await until(async () => {
       const { items } = await w.capJson<{ items: Ask[] }>`ask list --task-id ${root.id}`;
-      expect(items.filter((a) => a.kind === 'permission')).toHaveLength(0);
-    });
-  },
-);
+      return items.find((a) => a.kind === 'permission' && a.state === 'open');
+    }, 'a repo ask');
+    expect(ask).toMatchObject({ routeTo: 'user', author: 'system', taskId: root.id });
+    expect(ask.body).toContain(outside);
+    expect((await getTask(w, root.id)).repo).toBeNull();
+
+    await w.capJson`ask decide ${ask.id} --decision allow`;
+    const repo = await until(async () => {
+      const t = await getTask(w, root.id);
+      return t.repo ?? undefined;
+    }, 'the repo to be set');
+    expect(repo).toBe(outside);
+  });
+
+  test('a repo under the workspace is applied at once', async () => {
+    const w = await world({ agents: { captain: 'captain-exec' } });
+    await asCaptain(w, 'capi task new "Here" --json');
+    const root = (await w.capJson<{ nodes: Task[] }>`task tree --depth 1`).nodes.find(
+      (t) => t.title === 'Here',
+    );
+    if (root === undefined) throw new Error('Captain made no task');
+    await asCaptain(
+      w,
+      `capi task set ${root.id} --repo ${w.repo} --expect-version ${root.version} --json`,
+    );
+    expect((await getTask(w, root.id)).repo).toBe(w.repo);
+    const { items } = await w.capJson<{ items: Ask[] }>`ask list --task-id ${root.id}`;
+    expect(items.filter((a) => a.kind === 'permission')).toHaveLength(0);
+  });
+});

@@ -11,7 +11,7 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use captain_core::domains::tasks::LogParams;
-use captain_core::{AskKind, CreateAskParams, Task, TaskIntent, VerdictResult};
+use captain_core::{AskKind, CreateAskParams, Task, TaskIntent};
 use captain_protocol::CaptainError;
 use regex::Regex;
 
@@ -31,11 +31,15 @@ use crate::run_control::short_id;
 use crate::runtime::Runtime;
 use crate::store::Store;
 use again::Past;
+use pr_refresh::{By, signed};
 use units::Base;
+pub(crate) use unverified::UNVERIFIED_MARK;
 
 mod again;
 mod cards;
+mod heard;
 mod landing;
+mod lfs;
 #[cfg(test)]
 mod no_default_tests;
 mod offline;
@@ -43,10 +47,12 @@ mod open_pr;
 pub mod outgrown;
 #[cfg(test)]
 mod own_work_tests;
+mod pr_refresh;
 mod pr_text;
 #[cfg(test)]
 mod pr_text_tests;
 mod retry;
+mod reverted;
 mod rewritten;
 mod skipped_hook;
 mod stack;
@@ -54,6 +60,7 @@ mod submodules;
 mod theirs;
 mod unfinished;
 mod units;
+mod unverified;
 
 static PR_URL: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+").ok());
@@ -83,6 +90,7 @@ pub struct ShipTrees {
     /// Tasks being pushed, opened as a PR or landed, for the next daemon to finish
     /// (`unfinished.rs`).
     saved: InFlightFile,
+    heard: heard::Heard,
     waits: offline::Waits,
     sub: Mutex<Option<Subscription>>,
 }
@@ -110,6 +118,7 @@ impl ShipTrees {
     #[must_use]
     pub fn new(rt: Arc<Runtime>, store: Arc<Store>, worktrees: Arc<Worktrees>) -> Arc<Self> {
         let saved = InFlightFile::named(&rt.config.home, "landing-in-flight.json");
+        let heard = heard::Heard::new(&rt.config.home);
         Arc::new(Self {
             rt,
             store,
@@ -117,6 +126,7 @@ impl ShipTrees {
             in_flight: Mutex::default(),
             landing: Mutex::default(),
             saved,
+            heard,
             waits: offline::Waits::default(),
             sub: Mutex::new(None),
         })
@@ -124,6 +134,18 @@ impl ShipTrees {
 
     /// What of a finished task has to go out, and how; `None` when nothing does.
     fn due(&self, root_id: &str) -> Result<Option<(Task, String, PullRequestMode)>, CaptainError> {
+        let Some(found) = self.finished_tree(root_id)? else {
+            return Ok(None);
+        };
+        let goes = self.passed(root_id)? || self.told_to_deliver(&found.0)?;
+        Ok(goes.then_some(found))
+    }
+
+    /// A done task that goes out by itself, not inside its parent; verified or not.
+    fn finished_tree(
+        &self,
+        root_id: &str,
+    ) -> Result<Option<(Task, String, PullRequestMode)>, CaptainError> {
         let mut mode = auto_pr(&self.rt.config);
         let task = self.store.query(|c| c.task_get(root_id))?.task.task;
         let unit = self.worktrees.is_pr_unit(&task)?;
@@ -137,20 +159,12 @@ impl ShipTrees {
         if (task.parent_id.is_some() && !unit) || task.intent != TaskIntent::Done {
             return Ok(None);
         }
-        let passed = self
-            .store
-            .query(|c| c.verdict_list(root_id))?
-            .first()
-            .is_some_and(|v| v.result == VerdictResult::Pass);
-        if !passed {
-            return Ok(None);
-        }
         let rec = self.store.query(|c| c.worktree_for_task(root_id))?;
         Ok(rec.map(|r| (task, r.repo, mode)))
     }
 
     pub async fn ship(&self, root_id: &str) -> Result<Option<String>, CaptainError> {
-        let Some((task, repo, mode)) = self.due(root_id)? else {
+        let Some((task, repo, mode)) = self.finished_tree(root_id)? else {
             return Ok(None);
         };
         if !self
@@ -164,7 +178,11 @@ impl ShipTrees {
         // Before the first push: from here on the next daemon finishes what this one can't.
         self.begun(&task.id);
         self.waits.begin(&task.id);
-        let out = self.send(&task, &repo, mode).await;
+        let out = match self.due(root_id) {
+            Ok(Some(_)) => self.send(&task, &repo, mode).await,
+            Ok(None) => self.offer(&task, &repo).await.map(|()| None),
+            Err(e) => Err(e),
+        };
         // A failure nobody hears of would leave the task done and its work on its branch. When not
         // even the card can be written (the daemon is stopping), the next daemon tries again.
         let told = match &out {
@@ -228,6 +246,7 @@ impl ShipTrees {
 
     /// Never forced: commits on origin that the branch lacks make it fail, with git's reason.
     async fn push_branch(&self, repo_p: &Path, branch: &str) -> Result<(), String> {
+        self.upload_lfs(repo_p, branch).await?;
         let opts = GitOptions {
             network: true,
             ..self.worktrees.git_options(repo_p)
@@ -284,9 +303,12 @@ impl ShipTrees {
         mode: PullRequestMode,
     ) -> Result<Option<String>, CaptainError> {
         match self.past_pr(task, repo_p, branch, &base.branch).await? {
-            Past::Has { url, note } => {
+            Past::Has { url, note, open } => {
                 self.note(&task.id, note)?;
                 record_pr(&self.store, &task.id, &url);
+                if open {
+                    self.refresh_text(task, repo_p, base, &url).await;
+                }
                 return Ok(Some(url));
             }
             Past::Needs(Some(ended)) => self.note(
@@ -295,9 +317,9 @@ impl ShipTrees {
             )?,
             Past::Needs(None) => {}
         }
-        let text = self.pr_text(task, repo_p, branch, base).await?;
+        let text = self.whole_text(task, repo_p, base).await?;
         let hook = self.skipped_hook(repo_p).await;
-        let body = format!("{}{}{}", base.note(), text.body, hook.in_pr());
+        let body = signed(By::Captain, &text.title, &text.body);
         let new = NewPr {
             branch,
             base: &base.branch,
@@ -371,14 +393,16 @@ impl ShipTrees {
 
     fn ask_offering(&self, task: &Task, text: &str, options: &[&str]) -> Result<(), CaptainError> {
         let p = CreateAskParams {
+            reason: None,
             options: options.iter().map(|&o| o.to_owned()).collect(),
             kind: Some(AskKind::Event),
             route_to: Some("user".into()),
             task_id: Some(task.id.clone()),
             body: format!(
-                "Task {} \"{}\" passed verification. {text}",
+                "Task {} \"{}\"{}{text}",
                 short_id(&task.id),
-                task.title
+                task.title,
+                self.mark(&task.id)?
             ),
             run_id: None,
             request_id: None,
@@ -411,14 +435,18 @@ impl ShipTrees {
         if done.is_empty() {
             return;
         }
+        let seq = batch.0.last().map_or(0, |e| e.seq);
+        self.heard.begin(seq);
         let me = Arc::clone(self);
         tokio::spawn(async move {
             // All of them first: shipping one can take minutes, and the others wait for it.
             for id in &done {
-                if matches!(me.due(id), Ok(Some(_))) {
+                // An error counts too: a stopping daemon can't read its store any more.
+                if !matches!(me.finished_tree(id), Ok(None)) {
                     me.begun(id);
                 }
             }
+            me.heard.saved(seq);
             for id in done {
                 if let Err(e) = super::outputs::record(&me.store, &me.worktrees, &id) {
                     tracing::warn!(task = id, error = %e, "could not list what a task made");
@@ -450,7 +478,11 @@ impl Domain for ShipTrees {
         let sub = self.rt.bus.on(move |c: &Committed| me.on_committed(c));
         *self.sub.lock().unwrap_or_else(PoisonError::into_inner) = Some(sub);
         self.watch_cards();
-        let pending = self.saved.load().into_keys().collect();
+        let mut pending: HashSet<String> = self.saved.load().into_keys().collect();
+        match self.unheard() {
+            Ok(ids) => pending.extend(ids),
+            Err(e) => tracing::warn!(error = %e, "could not look for tasks that became done"),
+        }
         // Read now: what finishes from here on is this daemon's own work.
         let done = self.finished_before(&pending);
         tokio::spawn(Arc::clone(&self).finish_shipping(pending, done));

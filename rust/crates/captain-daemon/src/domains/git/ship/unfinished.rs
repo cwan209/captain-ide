@@ -14,13 +14,13 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::Arc;
 
-use captain_core::domains::tasks::HistoryParams;
 use captain_core::{
     AskKind, AskListParams, CreateAskParams, Task, TaskIntent, TaskTreeParams, VerdictResult,
 };
 use captain_protocol::CaptainError;
 
 use super::units::PARENT_NOTE;
+use super::unverified::sets_intent;
 use super::{ShipTrees, auto_pr, pr_url};
 use crate::domains::git::cmd::{git, git_ok};
 use crate::domains::git::land::{by_hand, git_in, has_no_origin, published};
@@ -29,7 +29,7 @@ use crate::domains::workspace_config::PullRequestMode;
 
 /// The note on each task the card names, so that it is named once.
 const NAMED_NOTE: &str = "Not delivered when an earlier Captain stopped:";
-/// What `ShipTrees::ask` writes into every card about a finished task.
+/// What `ShipTrees::ask` writes into every card about a verified task.
 pub(super) const CARD_MARK: &str = " passed verification. ";
 
 impl ShipTrees {
@@ -190,38 +190,26 @@ impl ShipTrees {
 
     /// Whether the task's history or a card says how shipping ended since it was last done.
     fn heard_of(&self, task: &Task) -> Result<bool, CaptainError> {
-        let (mut heard, mut since, mut cursor) = (false, String::new(), None);
-        loop {
-            let page = self.store.query(|c| {
-                c.task_history(&HistoryParams {
-                    id: task.id.clone(),
-                    limit: Some(500),
-                    cursor: cursor.clone(),
-                })
-            })?;
-            for i in page.items {
-                if i.kind == "task.updated" && i.text.contains("intent: ") {
-                    heard = false;
-                    since = i.ts;
-                } else if i.kind == "task.logged" {
-                    // Any PR: the next push to it is the person's or the agent's to see to.
-                    if pr_url(&i.text).is_some() {
-                        return Ok(true);
-                    }
-                    heard |= [
-                        "No PR host: merged ",
-                        "Nothing to open",
-                        PARENT_NOTE,
-                        NAMED_NOTE,
-                    ]
-                    .iter()
-                    .any(|end| i.text.contains(end));
-                }
+        let (mut heard, mut had_pr, mut since) = (false, false, String::new());
+        self.each_past(task, |i| {
+            if sets_intent(&i) {
+                heard = false;
+                since = i.ts;
+            } else if i.kind == "task.logged" {
+                had_pr |= pr_url(&i.text).is_some();
+                heard |= [
+                    "No PR host: merged ",
+                    "Nothing to open",
+                    PARENT_NOTE,
+                    NAMED_NOTE,
+                ]
+                .iter()
+                .any(|end| i.text.contains(end));
             }
-            cursor = page.next_cursor;
-            if cursor.is_none() {
-                break;
-            }
+        })?;
+        // Any PR: the next push to it is the person's or the agent's to see to.
+        if had_pr {
+            return Ok(true);
         }
         let asks = self.store.query(|c| {
             c.ask_list(&AskListParams {
@@ -234,7 +222,7 @@ impl ShipTrees {
     }
 
     /// Whether merging `branch` would change nothing in `base`: the person squashed or copied it.
-    async fn holds(&self, repo: &Path, branch: &str, base: &str) -> bool {
+    pub(super) async fn holds(&self, repo: &Path, branch: &str, base: &str) -> bool {
         let opts = self.worktrees.git_options(repo);
         let base = self.worktrees.branch_ref(repo, base).await;
         let branch = format!("refs/heads/{branch}");
@@ -251,6 +239,7 @@ impl ShipTrees {
             let _ = write!(body, "\n\n- \"{}\": {how}", t.title);
         }
         let p = CreateAskParams {
+            reason: None,
             options: Vec::new(),
             kind: Some(AskKind::Event),
             route_to: Some("user".into()),

@@ -6,6 +6,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
+use captain_protocol::{CaptainError, ErrorCode};
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -53,6 +54,29 @@ impl Drop for EndOnDrop {
     }
 }
 
+/// `git` said "No such file or directory", and nobody could tell that git was what is missing.
+/// `None`: something else failed, such as a working directory that is gone.
+fn not_found(program: &str, cwd: Option<&Path>, e: &std::io::Error) -> Option<String> {
+    let here = cwd.is_none_or(Path::is_dir);
+    (e.kind() == std::io::ErrorKind::NotFound && here && !program.contains('/')).then(|| {
+        format!("{program} is not installed, or not on the daemon's PATH (`capi doctor` checks)")
+    })
+}
+
+/// Why an agent could not be started, and what to do when its program is what is missing.
+#[must_use]
+pub fn cannot_start(program: &str, cwd: &Path, e: &std::io::Error) -> CaptainError {
+    let Some(missing) = not_found(program, Some(cwd), e) else {
+        return CaptainError::new(ErrorCode::Internal, format!("spawn {program}: {e}"));
+    };
+    let hint = if program == "claude" {
+        "install Claude Code (https://docs.claude.com/en/docs/claude-code), sign in, then restart the daemon"
+    } else {
+        "install it, then restart the daemon"
+    };
+    CaptainError::new(ErrorCode::Internal, missing).with_hint(hint)
+}
+
 /// The daemon's own environment, as the base a caller filters.
 #[must_use]
 pub fn host_env() -> BTreeMap<String, String> {
@@ -83,7 +107,7 @@ pub async fn run(spec: Spec<'_>) -> Output {
             return Output {
                 code: NOT_STARTED,
                 stdout: String::new(),
-                stderr: e.to_string(),
+                stderr: not_found(spec.program, spec.cwd, &e).unwrap_or_else(|| e.to_string()),
                 timed_out: false,
             };
         }

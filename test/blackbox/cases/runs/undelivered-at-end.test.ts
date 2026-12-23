@@ -4,7 +4,7 @@
 import { renameSync } from 'node:fs';
 import type { Ask, CaptainMessage, Run, Task } from '@captain/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
-import { closeAllWorlds, IMPL, realDaemonAvailable, world, type World } from '../../harness.ts';
+import { closeAllWorlds, realDaemonAvailable, world, type World } from '../../harness.ts';
 
 afterEach(closeAllWorlds);
 
@@ -19,7 +19,7 @@ async function until(what: string, fn: () => Promise<boolean>, ms = 30_000): Pro
 const history = async (w: World) =>
   (await w.capJson<{ items: CaptainMessage[] }>`captain history`).items.map((m) => m.body);
 
-describe.skipIf(!realDaemonAvailable() || IMPL !== 'rust')(
+describe.skipIf(!realDaemonAvailable())(
   'a message the run ended before taking',
   { timeout: 90_000 },
   () => {

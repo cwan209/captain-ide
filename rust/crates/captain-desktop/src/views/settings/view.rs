@@ -342,7 +342,7 @@ impl SettingsPage {
                     .text_color(Tone::NeedsYou.hsla(cx))
                     .child(p)
             }))
-            .when(s.exists && s.problem.is_none(), |d| {
+            .when(s.exists && !s.lines.is_empty(), |d| {
                 d.child(
                     v_flex()
                         .id("settings-file")

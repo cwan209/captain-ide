@@ -56,6 +56,8 @@ fn ours_needs_the_bundle_id_and_one_of_this_homes_builds() {
     let app = app_path(&e);
     write_app(&app, &plist(BUNDLE_ID, "abc123"));
     assert!(is_our_app(&app, &l));
+    write_app(&app, &plist(TEST_BUNDLE_ID, "abc123"));
+    assert!(is_our_app(&app, &l), "a test build is removed too");
     write_app(&app, &plist(BUNDLE_ID, "other9"));
     assert!(!is_our_app(&app, &l), "another Captain home's build");
     write_app(&app, &plist("com.example.captain", "abc123"));

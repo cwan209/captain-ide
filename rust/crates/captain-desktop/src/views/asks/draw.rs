@@ -311,7 +311,7 @@ impl Cards {
             .bg(Tone::Surface.hsla(cx))
             .on_mouse_down(MouseButton::Left, {
                 let id = id.clone();
-                cx.listener(move |this, _, _, _| this.turn_to(&id))
+                cx.listener(move |this, _, window, cx| this.turn_to(&id, window, cx))
             })
             .child(self.head(c, open, cx))
             .child(motion::fold(fold, open, window, cx, |_, _| inside))
@@ -382,8 +382,8 @@ impl Render for Cards {
             .child(looks)
             .when(empty, |l| {
                 let text = t!(
-                    "没有等你的事。有新的会出现在这里。",
-                    "Nothing needs you. New ones appear here."
+                    "没有要你回答的。有新的会出现在这里。",
+                    "Nothing to answer. New ones appear here."
                 );
                 l.child(
                     div()

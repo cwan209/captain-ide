@@ -75,3 +75,61 @@ async fn approving_with_open_comments_hands_them_to_the_agents_only() {
         .to_owned();
     assert!(brief.contains("which b?"), "{brief}");
 }
+
+/// Real-Claude day, 12/23: the leader answered a finding and left it for the person, who approved.
+/// It stayed open as if the person had written it, and told the worker to address it.
+#[tokio::test]
+async fn approving_settles_the_findings_the_person_said_nothing_about() {
+    let h = Harness::new(true).await;
+    let captain = h.agent(RunRole::Captain, None);
+    let as_captain = |method: &'static str, params: serde_json::Value| {
+        let (h, captain) = (&h, &captain);
+        async move {
+            h.call_as(captain, method, params, CallOptions::default())
+                .await
+                .unwrap()
+        }
+    };
+    let root = as_captain(
+        "task.create",
+        json!({"title": "plan", "brief": "b", "acceptance": "a"}),
+    )
+    .await["task"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    as_captain("plan.submit", json!({"id": root})).await;
+    let checker = h.agent(RunRole::Verifier, Some(&root));
+    let mut threads = Vec::new();
+    for body in ["too coarse", "no order"] {
+        let p = serde_json::from_value(
+            json!({"taskId": root, "field": "node", "body": body, "label": "gap"}),
+        )
+        .unwrap();
+        let t = h
+            .store
+            .command_as(&checker.actor, |c, ctx| c.comment_add(ctx, &p))
+            .unwrap();
+        threads.push(t.thread.id.clone());
+    }
+    h.ok(
+        "comment.reply",
+        json!({"threadId": threads[1], "body": "do fix this"}),
+    )
+    .await;
+    let v = h.ok("task.get", json!({"id": root})).await["task"]["version"].clone();
+    h.ok("plan.approve", json!({"id": root, "expectVersion": v}))
+        .await;
+    settle().await;
+    let open = h
+        .ok("comment.list", json!({"rootId": root, "state": "open"}))
+        .await["threads"]
+        .clone();
+    assert_eq!(open.as_array().unwrap().len(), 1, "{open}");
+    assert_eq!(open[0]["id"], threads[1]);
+    let brief = h.ok("task.brief", json!({"id": root})).await["brief"].to_string();
+    assert!(
+        brief.contains("do fix this") && !brief.contains("too coarse"),
+        "{brief}"
+    );
+}
